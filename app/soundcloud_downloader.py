@@ -123,6 +123,9 @@ _FFMPEG_PROTOCOL_WHITELIST = "https,tls,tcp,crypto,httpproxy"
 # What an HLS fetch cannot do without; crypto/httpproxy stay optional.
 _HLS_REQUIRED_PROTOCOLS = ("https", "tls", "tcp")
 
+_PLAIN_STREAM_PROTOCOLS = ("progressive", "hls")
+_QUALITY_RANK = {"hq": 2, "sq": 1, "lq": 0}
+
 # v2 API — needed for `media.transcodings[]`. The public v1 (api.soundcloud.com)
 # doesn't expose the transcoding URLs used by the web player.
 _V2_API_BASE = "https://api-v2.soundcloud.com"
@@ -546,89 +549,114 @@ def _resolve_stream_via_transcodings(
         )
         return None
 
-    # Rank: prefer hq (Go+) > sq, then progressive > hls (simpler muxing).
-    # SC only returns `hq` when the authenticated account is Go+ — we honor
-    # whatever SC chose to expose; we never probe for paid quality.
-    def _rank(t: dict) -> tuple:
-        quality = 1 if t.get("quality") == "hq" else 0
-        proto = 1 if (t.get("format") or {}).get("protocol") == "progressive" else 0
-        return (quality, proto)
+    # Only plain streams: `cbc-/ctr-encrypted-hls` is DRM and stays untouched (legal
+    # boundary). Ranked before choosing — picking first and checking after failed a
+    # track whose encrypted entry happened to come first.
+    playable = [
+        t
+        for t in full_transcodings
+        if (t.get("format") or {}).get("protocol") in _PLAIN_STREAM_PROTOCOLS
+    ]
+    if not playable:
+        logger.warning(
+            "[SC-DL] sc_id=%s offers no plain stream (protocols=%s) — DRM or unsupported",
+            sc_track_id,
+            sorted({str((t.get("format") or {}).get("protocol")) for t in full_transcodings}),
+        )
+        return None
 
-    best = sorted(full_transcodings, key=_rank, reverse=True)[0]
+    # Rank: hq (Go+) > sq > lq, then progressive > hls (simpler muxing), then a fixed
+    # bitrate preset over adaptive `abr_*`. Without the lq step a list that starts
+    # with the 96 kbps `lq` entry kept it over `sq` (PC test 2026-11-28). SC only
+    # returns `hq` when the authenticated account is Go+ — we honor whatever SC
+    # chose to expose; we never probe for paid quality.
+    def _rank(t: dict) -> tuple:
+        quality = _QUALITY_RANK.get(str(t.get("quality")), 0)
+        proto = 1 if (t.get("format") or {}).get("protocol") == "progressive" else 0
+        fixed = 0 if str(t.get("preset") or "").startswith("abr") else 1
+        return (quality, proto, fixed)
+
+    def _sign(tc_url: str) -> tuple[dict | None, bool]:
+        """(signed body, denied). `denied`: every attempt got 401/403."""
+        # `tc_url` comes out of a response body, so the token rides along only when
+        # it points at SoundCloud itself.
+        with_auth = used_auth
+        if with_auth and not _is_sc_first_party_url(tc_url):
+            logger.warning(
+                "[SC-DL] Transcoding URL off SoundCloud (host=%s) — signing without the token",
+                _url_host(tc_url),
+            )
+            with_auth = False
+        sign_params = {"client_id": client_id}
+        if track_auth:
+            sign_params["track_authorization"] = track_auth
+        sign_attempts = [(auth_headers if with_auth else base_headers, "primary")]
+        if with_auth:
+            sign_attempts.append((base_headers, "anon-fallback"))
+        denials = 0
+        for s_headers, s_label in sign_attempts:
+            try:
+                resp = requests.get(
+                    tc_url, headers=s_headers, params=sign_params, timeout=_API_TIMEOUT
+                )
+                if resp.status_code >= 400:
+                    # Status only: requests' HTTPError text carries the full query
+                    # (client_id, track_authorization).
+                    logger.info(
+                        "[SC-DL] Transcoding sign HTTP %s on %s for sc_id=%s",
+                        resp.status_code,
+                        s_label,
+                        sc_track_id,
+                    )
+                    denials += resp.status_code in (401, 403)
+                    continue
+                return resp.json(), False
+            except requests.RequestException as exc:
+                logger.warning(
+                    "[SC-DL] Transcoding sign error %s sc_id=%s: %s",
+                    s_label,
+                    sc_track_id,
+                    type(exc).__name__,
+                )
+            except ValueError:
+                logger.warning(
+                    "[SC-DL] Transcoding sign non-JSON %s sc_id=%s",
+                    s_label,
+                    sc_track_id,
+                )
+        return None, denials == len(sign_attempts)
+
+    # Step 2 — resolve the signed CDN URL, best candidate first ───────────────────
+    # A candidate whose signing fails hands over to the next: the adaptive `abr_sq`
+    # entry 404s on signing for some tracks while the fixed `lq` one signs fine. A
+    # 401/403 is SoundCloud refusing this account — respected, no other candidate.
+    signed = None
+    best: dict = {}
+    for candidate in sorted(playable, key=_rank, reverse=True):
+        tc_url = candidate.get("url")
+        if not tc_url:
+            continue
+        signed, denied = _sign(tc_url)
+        if signed is not None and signed.get("url"):
+            best = candidate
+            break
+        signed = None
+        if denied:
+            break
+
+    if signed is None:
+        logger.warning(
+            "[SC-DL] Transcoding sign denied for sc_id=%s (all %d candidates failed)",
+            sc_track_id,
+            len(playable),
+        )
+        return None
+
     fmt = best.get("format") or {}
     protocol = fmt.get("protocol")
     mime = fmt.get("mime_type", "")
     quality = best.get("quality", "sq")
-    tc_url = best.get("url")
-
-    if not tc_url or protocol not in ("progressive", "hls"):
-        logger.error(
-            "[SC-DL] Unusable transcoding for sc_id=%s: protocol=%s url=%s",
-            sc_track_id,
-            protocol,
-            bool(tc_url),
-        )
-        return None
-
-    # Step 2 — resolve the signed CDN URL ──────────────────────────────────────
-    # Use whichever variant succeeded for metadata. `tc_url` comes out of a response
-    # body, so the token rides along only when it points at SoundCloud itself.
-    if used_auth and not _is_sc_first_party_url(tc_url):
-        logger.warning(
-            "[SC-DL] Transcoding URL off SoundCloud (host=%s) — signing without the token",
-            _url_host(tc_url),
-        )
-        used_auth = False
-    sign_headers = auth_headers if used_auth else base_headers
-    sign_params = {"client_id": client_id}
-    if track_auth:
-        sign_params["track_authorization"] = track_auth
-
-    signed = None
-    sign_attempts = [(sign_headers, "primary")]
-    if used_auth:
-        sign_attempts.append((base_headers, "anon-fallback"))
-    for s_headers, s_label in sign_attempts:
-        try:
-            resp = requests.get(tc_url, headers=s_headers, params=sign_params, timeout=_API_TIMEOUT)
-            if resp.status_code in (401, 403):
-                logger.info(
-                    "[SC-DL] Transcoding sign HTTP %s on %s for sc_id=%s",
-                    resp.status_code,
-                    s_label,
-                    sc_track_id,
-                )
-                continue
-            resp.raise_for_status()
-            signed = resp.json()
-            break
-        except requests.RequestException as exc:
-            logger.warning(
-                "[SC-DL] Transcoding sign error %s sc_id=%s: %s",
-                s_label,
-                sc_track_id,
-                exc,
-            )
-            continue
-        except ValueError:
-            logger.warning(
-                "[SC-DL] Transcoding sign non-JSON %s sc_id=%s",
-                s_label,
-                sc_track_id,
-            )
-            continue
-
-    if signed is None:
-        logger.warning(
-            "[SC-DL] Transcoding sign denied for sc_id=%s (all attempts failed)",
-            sc_track_id,
-        )
-        return None
-
-    cdn_url = signed.get("url")
-    if not cdn_url:
-        logger.error("[SC-DL] Sign response had no url field for sc_id=%s", sc_track_id)
-        return None
+    cdn_url = signed["url"]
 
     logger.info(
         "[SC-DL] Resolved transcoding: sc_id=%s protocol=%s quality=%s mime=%s",

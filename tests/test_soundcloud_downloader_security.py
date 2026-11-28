@@ -369,3 +369,92 @@ class TestTranscodingResolve:
         assert out is not None
         assert rec.calls[0] == ("https://api-v2.soundcloud.com/tracks/1", True)
         assert rec.calls[1] == ("https://attacker.example.com/sign", False)
+
+
+def _tc(protocol: str, quality: str, preset: str) -> dict:
+    return {
+        "url": f"https://api-v2.soundcloud.com/media/x/{preset}/{protocol}",
+        "quality": quality,
+        "preset": preset,
+        "snipped": False,
+        "format": {"protocol": protocol, "mime_type": 'audio/mp4; codecs="mp4a.40.2"'},
+    }
+
+
+class TestTranscodingChoice:
+    """Lists as api-v2 served them for liked tracks on 2026-11-28."""
+
+    def _pick(
+        self, monkeypatch, transcodings: list[dict], sign_status: dict[str, int] | None = None
+    ) -> tuple[dict | None, list[str]]:
+        monkeypatch.setattr(soundcloud_api, "_scrape_web_client_id", lambda: "web-player-id")
+        signed: list[str] = []
+
+        def get(url, headers=None, params=None, **kw):
+            if "/tracks/" in url:
+                return _Resp(body={"media": {"transcodings": transcodings}})
+            signed.append(url)
+            preset = url.split("/")[-2]
+            status = (sign_status or {}).get(preset, 200)
+            return _Resp(
+                status, body={"url": "https://playback.media-streaming.soundcloud.cloud/x.m3u8"}
+            )
+
+        monkeypatch.setattr(dl.requests, "get", get)
+        return dl._resolve_stream_via_transcodings("1", None, allow_aggressive=False), signed
+
+    def test_sq_beats_an_lq_entry_listed_first(self, monkeypatch) -> None:
+        out, signed = self._pick(
+            monkeypatch, [_tc("hls", "lq", "aac_96k"), _tc("hls", "sq", "abr_sq")]
+        )
+        assert out is not None and out["quality"] == "sq"
+        assert signed == ["https://api-v2.soundcloud.com/media/x/abr_sq/hls"]
+
+    def test_fixed_preset_beats_adaptive_at_equal_quality(self, monkeypatch) -> None:
+        out, signed = self._pick(
+            monkeypatch, [_tc("hls", "sq", "abr_sq"), _tc("hls", "sq", "aac_160k")]
+        )
+        assert out is not None
+        assert signed == ["https://api-v2.soundcloud.com/media/x/aac_160k/hls"]
+
+    def test_a_candidate_that_404s_on_signing_hands_over(self, monkeypatch) -> None:
+        """Seen live: `abr_sq` 404s on signing, the fixed `lq` entry signs fine."""
+        out, signed = self._pick(
+            monkeypatch,
+            [_tc("hls", "lq", "aac_96k"), _tc("hls", "sq", "abr_sq")],
+            sign_status={"abr_sq": 404},
+        )
+        assert out is not None and out["quality"] == "lq"
+        assert signed == [
+            "https://api-v2.soundcloud.com/media/x/abr_sq/hls",
+            "https://api-v2.soundcloud.com/media/x/aac_96k/hls",
+        ]
+
+    def test_a_403_on_signing_is_respected(self, monkeypatch) -> None:
+        """SoundCloud refusing the account is final — no other candidate is tried."""
+        out, signed = self._pick(
+            monkeypatch,
+            [_tc("hls", "lq", "aac_96k"), _tc("hls", "sq", "aac_160k")],
+            sign_status={"aac_160k": 403},
+        )
+        assert out is None
+        assert signed == ["https://api-v2.soundcloud.com/media/x/aac_160k/hls"]
+
+    def test_plain_hls_is_found_behind_encrypted_entries(self, monkeypatch) -> None:
+        out, signed = self._pick(
+            monkeypatch,
+            [_tc("cbc-encrypted-hls", "sq", "aac_160k"), _tc("hls", "sq", "aac_160k")],
+        )
+        assert out is not None and out["protocol"] == "hls"
+        assert signed == ["https://api-v2.soundcloud.com/media/x/aac_160k/hls"]
+
+    def test_drm_only_track_is_refused_without_signing(self, monkeypatch) -> None:
+        out, signed = self._pick(
+            monkeypatch,
+            [
+                _tc("cbc-encrypted-hls", "sq", "aac_160k"),
+                _tc("ctr-encrypted-hls", "sq", "aac_160k"),
+            ],
+        )
+        assert out is None
+        assert signed == []
