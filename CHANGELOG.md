@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- USB stick extras:
+  - Fixed: CDJ settings with Play Mode "Continue" were never saved:
+    `MYSETTING.DAT` was silently not written while the app said "saved". One
+    unknown value also dropped the whole file. Bad values are now refused with
+    the reason and nothing is written.
+  - Fixed: saving the CDJ/DJM settings rebuilt each file from defaults, which
+    reset settings rekordbox 7 writes but the app does not show (7 bytes in
+    `MYSETTING2.DAT` / `DJMMYSETTING.DAT`) and every field the request left out.
+    A save now changes only the fields you changed.
 - Rekordbox XML bridge:
   - Fixed: the XML export wrote no cue points for a live (master.db) library.
     Hot cues, memory cues and loops now go out as `POSITION_MARK`.

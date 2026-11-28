@@ -195,6 +195,8 @@ name = "CDJ/DJM-Hardware-Settings"
 status = "shipped"
 test = "testen"
 desc = "MYSETTING/MYSETTING2/DJMMYSETTING.DAT, 42 Felder, Reset auf Defaults."
-paths = ["app/usb_mysettings.py", "frontend/src/components/UsbSettingsView.jsx"]
+paths = ["app/usb_mysettings.py", "frontend/src/components/UsbSettingsView.jsx", "tests/test_usb_mysettings_roundtrip.py"]
 routes = ["/api/usb/mysettings"]
 related = ["shared-portal-tooltip"]
+notes = "PC-Test 2026-11-28 (Ordner-Stick, Library-Kopie, eigener Byte-Parser + pyrekordbox 0.1.7): 155/155 Optionen einzeln gespeichert und zurückgelesen, alle 42 Felder gleichzeitig auf Nicht-Default, Reset = Seed-Dateien byte-gleich, CRC-16/XMODEM ok, Größen 148/148/160/140, DEVSETTING = rekordbox 7.1.4 byte-gleich. Gefixt (fix/usb-extras-pc-test): Play Mode 'continue' (pyrekordbox continue_) brach den Build ab, MYSETTING.DAT wurde still nicht geschrieben, Route sagte ok; ein falscher Wert verwarf die ganze Datei. Speichern patcht jetzt eine gültige Datei Byte für Byte (nur geänderte Felder + CRC), vorher setzte jeder Save die 7 Bytes, die rekordbox 7.1.4 schreibt und pyrekordbox nicht kennt (MYSETTING2 Body 5-6, DJMMYSETTING Body 25-29), und alle nicht gesendeten Felder auf Default. Falsche Werte/Schlüssel -> 422, nichts geschrieben; Schreibfehler -> 500. Müll-Dateien: leer/Nullen werden neu gesät, unlesbare bleiben liegen (GET zeigt Defaults, Save schreibt gültig)."
+todo = ["Frische Sticks bekommen 00 in den 7 Bytes, die rekordbox 7.1.4 mit 80/82/84/81 füllt (MYSETTING2 Body 5-6, DJMMYSETTING Body 25-29) - ob CDJ/DJM das als Default liest, nur mit Hardware prüfbar"]

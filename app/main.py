@@ -5759,7 +5759,13 @@ def usb_mysettings_write(r: UsbMySettingsReq):
     drive = profile.get("drive")
     if not drive:
         raise HTTPException(400, "Profile has no drive letter")
+    problems = usb_mysettings.invalid_values(Path(drive), r.values)
+    if problems:
+        raise HTTPException(422, "Not saved: " + "; ".join(problems))
     written = usb_mysettings.write_settings(Path(drive), r.values)
+    failed = sorted(set(usb_mysettings.SCHEMA) - set(written))
+    if failed:
+        raise HTTPException(500, f"Could not write {', '.join(failed)} to the stick (see log)")
     return {"status": "ok", "written": written}
 
 

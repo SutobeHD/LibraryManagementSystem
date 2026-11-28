@@ -1440,6 +1440,7 @@ USB MYSETTING / DJMMYSETTING file read/write + schema for frontend.
 - `get_schema()` — Return the full editable-field schema, plus the current default value
 - `read_settings()` — Read all four MYSETTING files from a stick (use defaults where missing).
 - `write_settings()` — Write MYSETTING files to <USB>/PIONEER/.
+- `invalid_values()` — Why `values` cannot be saved: unknown files, keys or option values.
 - `build_devsetting()` — A valid 140-byte DEVSETTING.DAT with rekordbox's device defaults.
 - `write_devsetting()` — Seed PIONEER/DEVSETTING.DAT when missing or blank.
 - `write_defaults()` — Seed all four settings files with defaults where missing or blank.
@@ -5829,6 +5830,22 @@ Tests for app/usb_mysettings.py — Pioneer MYSETTING file schema + I/O.
 - `test_every_field_has_required_keys_and_unique()`
 - `test_io_degrades_without_pyrekordbox()`
 - `test_enum_options_empty_without_pyrekordbox()`
+
+### `tests/test_usb_mysettings_roundtrip.py`
+
+MYSETTING saves round-trip every option and keep what they do not change (PC test 2026-11-28).
+
+- `test_every_offered_option_round_trips()`
+- `test_play_mode_continue_is_written()`
+- `test_unchanged_save_keeps_the_file_byte_for_byte()`
+- `test_one_change_touches_its_byte_and_the_crc_only()`
+- `test_partial_body_keeps_the_other_fields_on_the_stick()`
+- `test_a_file_with_a_wrong_crc_is_not_patched()`
+- `test_invalid_values_names_every_problem()`
+- `test_an_unknown_code_on_the_stick_can_be_posted_back()`
+- `stick()`
+- `test_route_refuses_a_bad_value_and_writes_nothing()`
+- `test_route_writes_play_mode_continue()`
 
 ### `tests/test_usb_profile_route.py`
 
