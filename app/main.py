@@ -89,7 +89,13 @@ KEYRING_SERVICE = "library_management_system"
 # Keyring entry name for the SoundCloud OAuth bearer token.
 KEYRING_SC_TOKEN = "sc_token"
 
-from . import audio_tags, download_registry, folder_watcher, playable_audio
+from . import (
+    audio_tags,
+    download_registry,
+    folder_watcher,
+    playable_audio,
+    terminate_worker_processes,
+)
 from . import soundcloud_api as sc_api
 from . import soundcloud_auth as sc_auth
 from .artist_store import attribution as artist_attribution
@@ -5329,7 +5335,10 @@ def _graceful_shutdown():
     # Give time for pending requests to complete
     time.sleep(0.5)
     _flush_pending_db_saves()
-    logger.info("Shutdown complete.")
+    # os._exit skips the executors' teardown: end the pool workers here, or the
+    # PyInstaller bootloader finds its temp dir still locked when it cleans up.
+    ended = terminate_worker_processes()
+    logger.info("Shutdown complete (%d worker process(es) ended).", ended)
     os._exit(0)
 
 
@@ -5433,6 +5442,7 @@ async def restart(request: Request):
         logger.info("Restarting backend...")
         time.sleep(0.5)
         _flush_pending_db_saves()
+        terminate_worker_processes()
         if getattr(sys, "frozen", False):
             os.execv(sys.executable, sys.argv)
         else:

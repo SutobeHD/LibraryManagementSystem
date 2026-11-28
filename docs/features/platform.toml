@@ -165,7 +165,7 @@ status = "shipped"
 test = "getestet"
 tested = "2026-11-14"
 desc = "Health ohne Auth, Heartbeat alle 5 s, Shutdown/Restart mit Auth + Rate-Limit."
-paths = ["tests/test_system_health.py"]
+paths = ["tests/test_system_health.py", "app/__init__.py", "tests/test_worker_processes.py"]
 routes = ["/api/system/health", "/api/system/heartbeat", "/api/system/shutdown", "/api/system/restart"]
 notes = "Heartbeat wird gespeichert, aber kein Watchdog wertet ihn aus. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
