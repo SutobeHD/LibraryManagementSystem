@@ -95,10 +95,14 @@ id = "clean-titles"
 group = "Bereinigung & Normalisierung"
 name = "Titel bereinigen"
 status = "shipped"
-desc = "Tags/Encoding-Müll aus Titeln der aktuellen Ansicht entfernen."
+test = "getestet"
+tested = "2026-11-28"
+desc = "Künstlernamen aus Titeln der geöffneten Playlist entfernen ('Artist - Title' -> 'Title'), mit Vorschau vor dem Schreiben."
 paths = ["tests/test_clean_titles.py"]
 routes = ["/api/library/clean-titles"]
 depends_on = ["track-metadata-update"]
+todo = ["Regel erkennt vertauschte Felder nicht: Artist 'TANZEN, Hard-Trance, ...' + Titel '... - Paraçek & SARAH4K' wird zu Titel 'Paraçek & SARAH4K' (Vorschau zeigt es, alter Titel steht in der Antwort)"]
+notes = "PC-Test 2026-11-28 (Batch 2, Library-Kopie, write_tags_to_files=false): Route rief db.update_track_title auf, die es nirgends gibt -> 500 beim ersten zu ändernden Titel, nichts bereinigt. Gefixt: eine Regel (Trenner ' - ', ' – ', ' — ', ' | '; erster oder letzter Teil = Artist, Groß/Klein egal), Schreiben über den normalen Track-Edit, dry_run-Vorschau, nie leerer Titel. Kopie: Vorschau 65, geschrieben dieselben 65 (49 mit Nicht-ASCII, 24 mit Klammern, feat./Remix-Klammern bleiben), 0 andere Zeilen geändert, 0 leere Titel, Live-Ansicht = frischer rbox-Read, 15 Negativ-Kontrollen unverändert, 80 Audiodateien (56 vorhanden) Größe/mtime/sha256 unverändert. UI: Clean auf 'setlist 160' zeigt 5 Vorher/Nachher-Paare, Abbrechen schreibt nichts, Bestätigen schreibt die 5 (frischer Read ok)."
 
 [[feature]]
 id = "batch-rename-comment"
