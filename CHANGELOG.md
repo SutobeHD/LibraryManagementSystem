@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Playlists and tags:
+  - Fixed: Rekordbox intelligent playlists showed the wrong tracks in live mode.
+    The app read Rekordbox's rule codes from an old table ("is" as "contains",
+    "greater" as "equals", "less" as "not equals"), so 13 of 38 lists on a
+    5041-track library were wrong: "Fast Trance" (BPM > 159) was empty, "Kein
+    Genre" listed the whole library. All 38 now match the list definitions.
 - Rekordbox XML bridge:
   - Fixed: the XML export wrote no cue points for a live (master.db) library.
     Hot cues, memory cues and loops now go out as `POSITION_MARK`.

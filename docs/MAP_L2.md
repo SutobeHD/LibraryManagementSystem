@@ -5002,6 +5002,24 @@ Live master.db writers refuse while Rekordbox runs (B13); playlist create + XML 
 - `test_export_refuses_unusable_names()`
 - `test_export_with_no_known_track_is_400()`
 
+### `tests/test_rekordbox_smart_list_rules.py`
+
+Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes.
+
+- `live()`
+- `test_is_means_equal_not_contains()`
+- `test_contains_and_does_not_contain()`
+- `test_starts_and_ends_with()`
+- `test_bpm_greater_less_range_are_bpm_times_100()`
+- `test_duration_greater()`
+- `test_empty_genre_is_the_no_genre_list()`
+- `test_empty_rating_counts_as_no_stars()`
+- `test_rating_range_and_colour()`
+- `test_mytag_signed_id_contains_and_not_contains()`
+- `test_any_is_logical_operator_2()`
+- `test_rekordbox_property_names()`
+- `test_stock_date_in_the_last()`
+
 ### `tests/test_require_session.py`
 
 Phase-2 require_session dual-acceptance tests (T3 — app/auth.py).
