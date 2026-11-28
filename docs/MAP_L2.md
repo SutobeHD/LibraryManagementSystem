@@ -4380,6 +4380,31 @@ Tests for app.library_format_swap.
 - `  TestMasterDbWriteLock.test_db_lock_is_the_global_write_lock()` — Not a second private RLock that only serialises this module.
 - `  TestMasterDbWriteLock.test_every_master_db_mutation_holds_the_lock()`
 - `  TestMasterDbWriteLock.test_rollback_db_restore_holds_the_lock()` — rollback() overwrites master.db wholesale via shutil.copy2.
+- `swap_env()` — One m4a library row on disk + an engine wired to tmp dirs; ffmpeg faked.
+- `TestRekordboxRunningBatch`
+- `  TestRekordboxRunningBatch.test_refused_batch_is_stored_finished_with_the_error()`
+- `  TestRekordboxRunningBatch.test_execute_route_answers_409_before_starting_a_batch()`
+- `TestInPlaceFileSafety`
+- `  TestInPlaceFileSafety.test_converted_file_lands_under_the_target_name()`
+- `  TestInPlaceFileSafety.test_failed_encode_leaves_no_partial_file()`
+- `  TestInPlaceFileSafety.test_leftover_work_file_of_a_killed_run_is_replaced()`
+- `  TestInPlaceFileSafety.test_existing_target_file_is_never_overwritten()`
+- `  TestInPlaceFileSafety.test_aif_source_is_already_aiff()`
+- `TestPcmBitDepth`
+- `  TestPcmBitDepth.test_probe_bit_depth()`
+- `  TestPcmBitDepth.test_codec_keeps_24_bit()`
+- `  TestPcmBitDepth.test_cmd_uses_the_24_bit_codec()`
+- `  TestPcmBitDepth.test_24_bit_source_fails_instead_of_truncating()`
+- `  TestPcmBitDepth.test_24_bit_encode_uses_a_binary_with_that_encoder()`
+- `TestCoverCopy`
+- `  TestCoverCopy.test_cover_lands_in_an_aiff()`
+- `  TestCoverCopy.test_cover_lands_in_an_mp3()`
+- `  TestCoverCopy.test_source_without_cover_leaves_the_file_alone()`
+- `  TestCoverCopy.test_in_place_convert_copies_the_cover()`
+- `TestRollbackReloadsTheLibrary`
+- `  TestRollbackReloadsTheLibrary.test_rollback_reloads_after_the_snapshot_restore()`
+- `TestExportPartialCleanup`
+- `  TestExportPartialCleanup.test_failed_export_removes_its_partial_file()`
 
 ### `tests/test_library_quality_stats.py`
 

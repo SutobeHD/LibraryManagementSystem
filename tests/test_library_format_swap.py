@@ -699,3 +699,325 @@ class TestMasterDbWriteLock:
         assert copies, "rollback no longer restores master.db by copy2 — update this test"
         unguarded = [ln for ln in copies if not self._guarded_by_db_lock(tree, ln)]
         assert not unguarded, f"rollback copy2 outside db_lock at line(s) {unguarded}"
+
+
+# ── PC-test 2026-11-28 regressions ──────────────────────────────────────────
+
+_JPEG = b"\xff\xd8\xff\xe0" + b"cover-bytes" * 20
+
+
+def _tiny_aiff(path: Path) -> Path:
+    """Smallest AIFF mutagen accepts: COMM + SSND, 10 stereo 16-bit frames, 44.1 kHz."""
+    import struct
+
+    frames = 10
+    comm = struct.pack(">hIh", 2, frames, 16) + bytes.fromhex("400eac44000000000000")
+    ssnd = struct.pack(">II", 0, 0) + b"\x00\x00" * 2 * frames
+    body = (
+        b"AIFF"
+        + b"COMM"
+        + struct.pack(">I", len(comm))
+        + comm
+        + b"SSND"
+        + struct.pack(">I", len(ssnd))
+        + ssnd
+    )
+    path.write_bytes(b"FORM" + struct.pack(">I", len(body)) + body)
+    return path
+
+
+def _mp3_with_cover(path: Path) -> Path:
+    from mutagen.id3 import APIC, ID3
+
+    path.write_bytes(b"\xff\xfb\x90\x00" + b"\x00" * 400)
+    tags = ID3()
+    tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=_JPEG))
+    tags.save(str(path))
+    return path
+
+
+@pytest.fixture
+def swap_env(tmp_path, monkeypatch):
+    """One m4a library row on disk + an engine wired to tmp dirs; ffmpeg faked."""
+    music = tmp_path / "music"
+    music.mkdir()
+    src = music / "a.m4a"
+    src.write_bytes(b"m4a-original" * 100)
+    content = _make_content("7", folder_path=str(src), file_type=FILE_TYPE_M4A, file_size=1200)
+    content.file_name_l = src.name
+    live = MagicMock()
+    live.db.get_content_by_id.return_value = content
+    live.tracks = {"7": {"ID": "7", "path": str(src)}}
+    monkeypatch.setattr(lfs, "_backup_root", lambda: tmp_path / "backups")
+    monkeypatch.setattr(lfs, "_rekordbox_dir", lambda: tmp_path / "rb")
+    monkeypatch.setattr(lfs, "_check_rekordbox_running", lambda: False)
+    monkeypatch.setattr(lfs, "_probe_sample_rate", lambda _p: 44100)
+    return SimpleNamespace(
+        src=src,
+        dst=music / "a.aiff",
+        work=music / "a.lms-convert.aiff",
+        content=content,
+        live=live,
+        engine=FormatSwapEngine(live, "aiff"),
+        scope={"kind": "track_ids", "ids": ["7"]},
+    )
+
+
+class TestRekordboxRunningBatch:
+    def test_refused_batch_is_stored_finished_with_the_error(self, monkeypatch):
+        # Raised before _store_batch, the UI polled /batch/<id> into a 404 forever.
+        monkeypatch.setattr(lfs, "_check_rekordbox_running", lambda: True)
+        engine = FormatSwapEngine(MagicMock(), "aiff")
+        with pytest.raises(RuntimeError, match="Rekordbox is running"):
+            engine.execute({"kind": "track_ids", "ids": ["1"]}, batch_id="rb-running-1")
+        stored = _get_batch("rb-running-1")
+        assert stored is not None
+        assert stored.finished is True
+        assert "Rekordbox is running" in (stored.error or "")
+        assert stored.tracks_converted == 0
+
+    def test_execute_route_answers_409_before_starting_a_batch(self, monkeypatch, auth_token):
+        import httpx
+
+        from app import main
+
+        live = SimpleNamespace(mode="live", active_db=SimpleNamespace(list_mytags=lambda: []))
+        monkeypatch.setattr(main, "db", live)
+        monkeypatch.setattr(main, "_is_rekordbox_running", lambda: True)
+
+        def _tripwire(*_a, **_k):
+            raise AssertionError("engine built while Rekordbox runs")
+
+        monkeypatch.setattr(lfs, "FormatSwapEngine", _tripwire)
+
+        async def _go():
+            transport = httpx.ASGITransport(app=main.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+                return await c.post(
+                    "/api/library/format-swap/execute",
+                    json={"target": "aiff", "scope": {"kind": "track_ids", "ids": ["1"]}},
+                    headers=auth_token,
+                )
+
+        r = asyncio.run(_go())
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"].startswith("Rekordbox is running")
+
+
+class TestInPlaceFileSafety:
+    def test_converted_file_lands_under_the_target_name(self, swap_env, monkeypatch):
+        calls: list[Path] = []
+
+        def _fake(src, dst, sample_rate, target, ffmpeg_bin=None):
+            calls.append(dst)
+            dst.write_bytes(b"A" * 4096)
+
+        monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _fake)
+        res = swap_env.engine.execute(swap_env.scope)
+        assert res.tracks_converted == 1, res.failures
+        assert calls == [swap_env.work]  # ffmpeg writes the work file, never the target
+        assert swap_env.dst.read_bytes() == b"A" * 4096
+        assert not swap_env.work.exists()
+        assert not swap_env.src.exists()  # renamed to .backup-<ts>
+        assert swap_env.content.folder_path == str(swap_env.dst)
+        assert swap_env.content.file_type == FILE_TYPE_AIFF
+        # The loaded library follows: the old path no longer exists on disk.
+        assert swap_env.live.tracks["7"]["path"] == str(swap_env.dst)
+
+    def test_failed_encode_leaves_no_partial_file(self, swap_env, monkeypatch):
+        def _fake(src, dst, sample_rate, target, ffmpeg_bin=None):
+            dst.write_bytes(b"partial" * 1000)
+            raise RuntimeError("ffmpeg failed: rc=15")
+
+        monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _fake)
+        original = swap_env.src.read_bytes()
+        res = swap_env.engine.execute(swap_env.scope)
+        assert res.tracks_failed == 1 and res.tracks_converted == 0
+        assert "rc=15" in res.failures[0]["error"]
+        assert not swap_env.work.exists()
+        assert not swap_env.dst.exists()
+        assert swap_env.src.read_bytes() == original
+        swap_env.live.db.update_content.assert_not_called()
+
+    def test_leftover_work_file_of_a_killed_run_is_replaced(self, swap_env, monkeypatch):
+        swap_env.work.write_bytes(b"truncated by a kill")
+
+        def _fake(src, dst, sample_rate, target, ffmpeg_bin=None):
+            assert not dst.exists(), "stale work file not cleared"
+            dst.write_bytes(b"B" * 4096)
+
+        monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _fake)
+        res = swap_env.engine.execute(swap_env.scope)
+        assert res.tracks_converted == 1
+        assert swap_env.dst.read_bytes() == b"B" * 4096
+
+    def test_existing_target_file_is_never_overwritten(self, swap_env, monkeypatch):
+        # ffmpeg -y overwrote a sibling 'a.aiff'; a rollback then deleted it.
+        swap_env.dst.write_bytes(b"someone else's aiff")
+
+        def _tripwire(*_a, **_k):
+            raise AssertionError("encoded over an existing file")
+
+        monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _tripwire)
+        dry = swap_env.engine.dry_run(swap_env.scope)
+        assert dry.tracks[0]["target_exists"] is True
+        assert "already exist" in (dry.warning or "")
+        res = swap_env.engine.execute(swap_env.scope)
+        assert res.tracks_failed == 1
+        assert "target file already exists" in res.failures[0]["error"]
+        assert swap_env.dst.read_bytes() == b"someone else's aiff"
+        assert swap_env.src.exists()
+        swap_env.live.db.update_content.assert_not_called()
+
+    def test_aif_source_is_already_aiff(self):
+        engine = FormatSwapEngine(MagicMock(), "aiff")
+        assert engine._track_needs_conversion(_make_content("1", folder_path="/m/x.AIF")) is False
+        assert engine._track_needs_conversion(_make_content("2", folder_path="/m/x.m4a")) is True
+
+
+class TestPcmBitDepth:
+    @pytest.mark.parametrize(
+        ("stream", "expected"),
+        [
+            ({"bits_per_raw_sample": "24", "bits_per_sample": 0}, 24),  # FLAC 24
+            ({"bits_per_raw_sample": "N/A", "bits_per_sample": 24}, 24),  # WAV 24
+            ({"bits_per_raw_sample": "16", "bits_per_sample": 0}, 16),
+            ({"bits_per_sample": 0}, None),  # AAC / MP3
+        ],
+    )
+    def test_probe_bit_depth(self, monkeypatch, stream, expected):
+        out = json.dumps({"streams": [stream]})
+        monkeypatch.setattr(lfs, "_ffprobe_bin", lambda: "ffprobe")
+        monkeypatch.setattr(
+            lfs.subprocess, "run", lambda *_a, **_k: SimpleNamespace(stdout=out, returncode=0)
+        )
+        assert lfs._probe_bit_depth(Path("/m/x.flac")) == expected
+
+    @pytest.mark.parametrize(
+        ("target", "depth", "codec"),
+        [
+            ("aiff", 24, "pcm_s24be"),  # the aiff muxer has no pcm_s24le tag
+            ("wav", 24, "pcm_s24le"),
+            ("aiff", 16, None),
+            ("wav", None, None),
+            ("flac", 24, None),  # flac keeps the source depth by itself
+            ("mp3", 24, None),
+        ],
+    )
+    def test_codec_keeps_24_bit(self, monkeypatch, target, depth, codec):
+        monkeypatch.setattr(lfs, "_probe_bit_depth", lambda _p: depth)
+        assert lfs._pcm_codec_for(Path("/m/x.flac"), target) == codec
+
+    def test_cmd_uses_the_24_bit_codec(self):
+        cmd = _build_ffmpeg_cmd(
+            Path("/m/x.flac"), Path("/m/x.aiff"), 44100, "aiff", "ff", None, "pcm_s24be"
+        )
+        assert cmd[cmd.index("-c:a") + 1] == "pcm_s24be"
+
+    def test_24_bit_source_fails_instead_of_truncating(self, monkeypatch):
+        monkeypatch.setattr(lfs, "_probe_bit_depth", lambda _p: 24)
+        monkeypatch.setattr(
+            lfs.ffmpeg_resolver,
+            "resolve_for_encoder",
+            lambda enc: ResolvedFfmpeg(available=False, binary=None, source=None, reason="none"),
+        )
+        monkeypatch.setattr(lfs, "_exec_ffmpeg", lambda *_a: pytest.fail("encoded at 16 bit"))
+        with pytest.raises(RuntimeError, match="pcm_s24be"):
+            lfs._run_ffmpeg_convert(Path("/m/x.flac"), Path("/m/x.aiff"), 44100, "aiff", "ff")
+
+    def test_24_bit_encode_uses_a_binary_with_that_encoder(self, monkeypatch):
+        cmds: list[list[str]] = []
+        monkeypatch.setattr(lfs, "_probe_bit_depth", lambda _p: 24)
+        monkeypatch.setattr(
+            lfs.ffmpeg_resolver,
+            "resolve_for_encoder",
+            lambda enc: ResolvedFfmpeg(
+                available=True, binary=f"full-{enc}", source="x", reason=None
+            ),
+        )
+        monkeypatch.setattr(lfs, "_exec_ffmpeg", lambda cmd, dst: cmds.append(cmd))
+        monkeypatch.setattr(lfs, "_embed_cover", lambda *_a: False)
+        lfs._run_ffmpeg_convert(Path("/m/x.wav"), Path("/m/x.aiff"), 44100, "aiff", "stripped")
+        assert cmds[0][0] == "full-pcm_s24be"
+        assert cmds[0][cmds[0].index("-c:a") + 1] == "pcm_s24be"
+
+
+class TestCoverCopy:
+    def test_cover_lands_in_an_aiff(self, tmp_path):
+        from mutagen.aiff import AIFF
+
+        src = _mp3_with_cover(tmp_path / "s.mp3")
+        dst = _tiny_aiff(tmp_path / "d.aiff")
+        assert lfs._embed_cover(src, dst) is True
+        pics = AIFF(str(dst)).tags.getall("APIC")
+        assert [p.data for p in pics] == [_JPEG]
+
+    def test_cover_lands_in_an_mp3(self, tmp_path):
+        from mutagen.id3 import ID3
+
+        src = _mp3_with_cover(tmp_path / "s.mp3")
+        dst = tmp_path / "d.mp3"
+        dst.write_bytes(b"\xff\xfb\x90\x00" + b"\x00" * 400)
+        assert lfs._embed_cover(src, dst) is True
+        assert [p.data for p in ID3(str(dst)).getall("APIC")] == [_JPEG]
+
+    def test_source_without_cover_leaves_the_file_alone(self, tmp_path):
+        src = tmp_path / "s.mp3"
+        src.write_bytes(b"\xff\xfb\x90\x00" + b"\x00" * 400)
+        dst = _tiny_aiff(tmp_path / "d.aiff")
+        before = dst.read_bytes()
+        assert lfs._embed_cover(src, dst) is False
+        assert dst.read_bytes() == before
+
+    @pytest.mark.parametrize(("target", "embeds"), [("aiff", True), ("mp3", True), ("wav", False)])
+    def test_in_place_convert_copies_the_cover(self, monkeypatch, target, embeds):
+        # -vn dropped every cover; the stripped PATH ffmpeg cannot stream-copy one into AIFF.
+        seen: list[Path] = []
+        monkeypatch.setattr(lfs, "_probe_bit_depth", lambda _p: 16)
+        monkeypatch.setattr(lfs, "_probe_bitrate_bps", lambda _p: 256_000)
+        monkeypatch.setattr(lfs, "_exec_ffmpeg", lambda *_a: None)
+        monkeypatch.setattr(lfs, "_embed_cover", lambda s, d: seen.append(d) or True)
+        dst = Path(f"/m/x.lms-convert.{target}")
+        lfs._run_ffmpeg_convert(Path("/m/x.m4a"), dst, 44100, target, "ff")
+        assert seen == ([dst] if embeds else [])
+
+
+class TestRollbackReloadsTheLibrary:
+    def test_rollback_reloads_after_the_snapshot_restore(self, tmp_path, monkeypatch):
+        backups = tmp_path / "backups" / "20260101-000000"
+        backups.mkdir(parents=True)
+        (backups / "manifest-20260101-000000.json").write_text(
+            json.dumps({"timestamp": "20260101-000000", "db_backups": {}, "tracks": []})
+        )
+        monkeypatch.setattr(lfs, "_backup_root", lambda: tmp_path / "backups")
+        monkeypatch.setattr(lfs, "_check_rekordbox_running", lambda: False)
+        live = MagicMock()
+        live.load.return_value = True
+        result = FormatSwapEngine(live, "aiff").rollback("manifest-20260101-000000.json")
+        live.load.assert_called_once()
+        assert result["library_reloaded"] is True
+
+
+class TestExportPartialCleanup:
+    def test_failed_export_removes_its_partial_file(self, tmp_path, monkeypatch):
+        src = tmp_path / "a.m4a"
+        src.write_bytes(b"m4a" * 100)
+        live = MagicMock()
+        live.db.get_content_by_id.return_value = _make_content("3", folder_path=str(src))
+        monkeypatch.setattr(
+            lfs.ffmpeg_resolver,
+            "resolve_for_encoder",
+            lambda enc: ResolvedFfmpeg(available=True, binary="ff", source="x", reason=None),
+        )
+        monkeypatch.setattr(lfs, "_probe_sample_rate", lambda _p: 44100)
+
+        def _fake(src_, dst, *_a):
+            dst.write_bytes(b"partial" * 500)
+            raise RuntimeError("ffmpeg failed: rc=1")
+
+        monkeypatch.setattr(lfs, "_run_export_convert", _fake)
+        dest = tmp_path / "out"
+        res = FormatSwapEngine(live, "mp3").export_copies({"kind": "track_ids", "ids": ["3"]}, dest)
+        assert res.tracks_failed == 1
+        assert not (dest / "a.mp3").exists()
+        assert src.exists()
