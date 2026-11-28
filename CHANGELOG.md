@@ -11,6 +11,17 @@
     reset settings rekordbox 7 writes but the app does not show (7 bytes in
     `MYSETTING2.DAT` / `DJMMYSETTING.DAT`) and every field the request left out.
     A save now changes only the fields you changed.
+  - Fixed: "Sync Metadata to USB" did nothing (the button had no action), and
+    the backend metadata sync rewrote only `rekordbox.xml`: `exportLibrary.db`
+    and `export.pdb`, which the players read, kept the old titles, ratings and
+    comments, and after a rename they pointed at files the sync had moved
+    away. The metadata sync now rewrites all three for the tracks of the last
+    sync and copies no audio; tracks not on the stick yet are left out and
+    counted. Smart/manual mode, "USB is Main" and the category choice are
+    shown disabled (not built).
+  - Fixed: track colours never reached the stick, and four template slots
+    gave every stick a wrong colour on its 3rd, 4th, 10th and 11th track.
+  - The stick's `rekordbox.xml` now carries the track comment in live mode.
 - Rekordbox XML bridge:
   - Fixed: the XML export wrote no cue points for a live (master.db) library.
     Hot cues, memory cues and loops now go out as `POSITION_MARK`.

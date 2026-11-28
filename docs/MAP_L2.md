@@ -1425,7 +1425,7 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbSyncEngine.calculate_diff()` — What a sync would change on the stick.
 - `  UsbSyncEngine.sync_collection()`
 - `  UsbSyncEngine.sync_playlists()`
-- `  UsbSyncEngine.sync_metadata()`
+- `  UsbSyncEngine.sync_metadata()` — PC -> stick: rewrite exportLibrary.db, export.pdb and rekordbox.xml, copy no audio.
 - `UsbActions` — High-level USB operations.
 - `  UsbActions.eject()` — Safely eject a USB drive on Windows with timeout/verification (Req 23).
 - `  UsbActions.set_label()` — Sets the volume label for a drive.
@@ -5816,6 +5816,16 @@ Tests for `app/usb_manager.py`.
 - `  TestFormatDriveGate.test_posix_refuses_non_block_paths()`
 - `  TestFormatDriveGate.test_posix_refuses_the_root_device()` — Formatting /dev/sda destroys / even when / is mounted from /dev/sda1.
 - `  TestFormatDriveGate.test_format_drive_refuses_without_spawning_a_subprocess()`
+
+### `tests/test_usb_metadata_sync.py`
+
+Metadata sync rewrites the stick databases and copies no audio (PC test 2026-11-28).
+
+- `no_analysis()`
+- `test_colour_lands_in_both_databases()`
+- `test_metadata_only_rewrites_rows_and_copies_no_audio()`
+- `test_engine_metadata_sync_needs_an_export()`
+- `test_engine_metadata_sync_runs_both_writers_without_copying()`
 
 ### `tests/test_usb_mysettings.py`
 
