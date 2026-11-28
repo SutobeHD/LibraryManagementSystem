@@ -619,7 +619,15 @@ class LibraryTools:
         # Basic duplicate detection by Name and Artist
         counts = defaultdict(list)
         for tid, track in db.tracks.items():
-            key = (track.get("Title", "").lower(), track.get("Artist", "").lower())
+            # `or ""`: a live row can hold Title None (16 on a real library), which
+            # crashed the scan. No title is no evidence of a duplicate: 14 untitled
+            # "New Import" rows formed one group.
+            key = (
+                (track.get("Title") or "").strip().lower(),
+                (track.get("Artist") or "").strip().lower(),
+            )
+            if not key[0]:
+                continue
             counts[key].append(tid)
 
         duplicates = []
