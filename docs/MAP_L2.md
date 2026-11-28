@@ -580,6 +580,13 @@ Download Registry — SQLite-based deduplication & analysis history log.
 - `get_stats()` — Aggregate statistics for the history dashboard widget.
 - `compute_sha256()` — Stream-hash a file with SHA-256.
 
+### `app/duplicate_merge.py`
+
+Merge duplicate library tracks into one master track (XML library).
+
+- `track_id()` — Library id of a track dict: live ``ID``, XML ``id``, raw XML ``TrackID``.
+- `merge_tracks()` — Fold ``remove_ids`` into ``keep_id``: playlist entries, play counts, then delete.
+
 ### `app/external_track_match.py`
 
 external_track_match — shared title/version parsing + fuzzy-match + fingerprint.
@@ -739,6 +746,7 @@ LibrarySource — uniform abstraction over Live (master.db) and XML modes.
 - `  LiveRekordboxDB.attach_import_anlz()` — Write a new track's ANLZ trio into Rekordbox's share and record it in master.db.
 - `  LiveRekordboxDB.delete_track()` — Always False: rbox 0.1.7 cannot delete a djmdContent row.
 - `  LiveRekordboxDB.update_track_comment()`
+- `  LiveRekordboxDB.update_track_path()` — Point a row at its renamed file: ``FolderPath`` (full path) + ``FileNameL``.
 - `  LiveRekordboxDB.update_track_metadata()` — Write ``updates`` to one master.db row.
 - `  LiveRekordboxDB.update_tracks_metadata()` — Write ``updates`` to every row in ``track_ids``, all or nothing.
 - `  LiveRekordboxDB.list_mytags()` — Return all defined MyTag entries as [{id, name}, …].
@@ -831,7 +839,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `FileRevealReq`
 - `file_reveal()` — Open the OS file explorer pointing at the given audio file path.
 - `file_write()` — Writes text content to a file (used for .rbep project saving).
-- `clean_xml()`
+- `clean_xml()` — Load an uploaded Rekordbox XML as the XML library.
 - `get_genres()`
 - `genre_atlas_suggest()` — Ranked genre candidates (with reasons) for free-form track metadata.
 - `track_genre_suggestions()` — Genre candidates for a library track, each with the library's own spelling if present.
@@ -1294,6 +1302,14 @@ Smart-Playlist evaluator.
 - `to_xml_attrs()` — Serialize SmartList criteria to XML <SmartList> attributes (root-level).
 - `from_xml_node()` — Parse <SmartList> XML element → criteria dict.
 
+### `app/smart_rename.py`
+
+Smart-rename: audio files on disk from a token pattern, library row follows the file.
+
+- `build_name()` — File stem for ``track``; "" when nothing usable is left.
+- `free_target()` — ``src``'s folder + ``stem`` + suffix; ``_1``, ``_2``...
+- `rename_tracks()` — Rename each track's file and point its library row at the new name.
+
 ### `app/soundcloud_api.py`
 
 SoundCloud API client — playlists, likes, per-artist catalogue, and track search.
@@ -1524,6 +1540,14 @@ Rekordbox collection XML (DJ_PLAYLISTS) writer for the /api/rekordbox/export bri
 - `RekordboxXML`
 - `  RekordboxXML.generate()` — Write ``tracks_data`` (info, beatGrid, cues) as DJ_PLAYLISTS XML; return its path.
 - `  RekordboxXML.generate_for_track()` — Legacy wrapper for single track generation.
+
+### `app/xml_upload.py`
+
+Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/clean``).
+
+- `InvalidLibraryXml` — The upload is no Rekordbox library XML; nothing was replaced.
+- `check_library_xml()` — Raise ``InvalidLibraryXml`` unless ``path`` parses as ``DJ_PLAYLISTS`` + ``COLLECTION``.
+- `replace_library_xml()` — Validate the upload, keep the old ``target``, swap the upload in and load it.
 
 
 ## frontend/src/ — React Frontend
@@ -2087,6 +2111,16 @@ Tiny module-level auth state shared across the frontend.
 
 AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kick / Punch) - Mid: 400 Hz - 200…
 
+### `frontend/src/utils/insightsStats.js`
+
+Insights dashboard numbers, derived from the library track list (`GET /api/library/tracks?light=true`).
+
+- `deriveStatsFromTracks()` — Insights dashboard numbers, derived from the library track list (`GET /api/library/tracks?light=tru…
+
+### `frontend/src/utils/insightsStats.test.js`
+
+30 rare keys first in track order, the common key last: the grid used to show
+
 ### `frontend/src/utils/log.js`
 
 Dev-only logging utility.
@@ -2103,6 +2137,16 @@ Open a web link outside the app: the system browser in Tauri, a new tab in the b
 ### `frontend/src/utils/openExternal.test.js`
 
 node:test — `node --test frontend/src/utils/openExternal.test.js`
+
+### `frontend/src/utils/renamePattern.js`
+
+Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
+
+- `RENAME_TOKENS()` — Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
+
+### `frontend/src/utils/renamePattern.test.js`
+
+Same cases as tests/test_smart_rename.py: the preview must name files like the backend.
 
 ### `frontend/src/utils/theme.js`
 
@@ -2271,7 +2315,7 @@ PRIVACY: do not hold the actual OAuth token in React state — the real
 
 ### `frontend/src/components/ToolsView.jsx`
 
-Mirror of LibraryTools.smart_rename's token substitution + sanitisation,
+*(no module docstring)*
 
 ### `frontend/src/components/TrackTable.jsx`
 
@@ -2300,7 +2344,7 @@ Waveform editor used by Ranking mode (simpleMode): master + overview WaveSurfer,
 
 ### `frontend/src/components/XmlCleanView.jsx`
 
-Using existing endpoint but improved backend logic
+*(no module docstring)*
 
 ### `frontend/src/components/artistHub/ArtistDetail.jsx`
 
@@ -4140,6 +4184,17 @@ Duplicate finder: O(n) digest grouping, parallel fingerprinting, location index.
 - `test_location_index_matches_like_windows_path_equality()`
 - `test_member_info_survives_bad_numeric_metadata()`
 
+### `tests/test_duplicate_merge.py`
+
+Duplicate merges: refuse a live library, really merge an XML library.
+
+- `test_live_library_merge_is_refused_before_any_write()`
+- `xml_library()`
+- `test_path_merge_removes_dup_moves_playlist_entries_and_sums_plays()`
+- `test_path_merge_unknown_master_is_404()`
+- `test_id_merge_counts_real_removals()`
+- `test_merge_all_keeps_playlists_and_skips_blank_or_none_titles()`
+
 ### `tests/test_export_waits_for_beatgrids.py`
 
 The Rekordbox XML export must never write a live library's tracks without beat grids.
@@ -4380,6 +4435,14 @@ Tests for app.library_format_swap.
 - `  TestMasterDbWriteLock.test_db_lock_is_the_global_write_lock()` — Not a second private RLock that only serialises this module.
 - `  TestMasterDbWriteLock.test_every_master_db_mutation_holds_the_lock()`
 - `  TestMasterDbWriteLock.test_rollback_db_restore_holds_the_lock()` — rollback() overwrites master.db wholesale via shutil.copy2.
+
+### `tests/test_library_health_routes.py`
+
+Library-Health lists (/api/insights/low_quality|lost|no_artwork) answer light rows.
+
+- `library()`
+- `test_health_list_is_light_and_complete()`
+- `test_health_routes_run_in_the_threadpool()`
 
 ### `tests/test_library_quality_stats.py`
 
@@ -5218,6 +5281,19 @@ Tests for app/smart_playlist_engine.py — the smart-playlist rule evaluator.
 - `test_from_xml_node_parses_conditions()`
 - `test_from_xml_node_none_returns_empty()`
 - `test_to_xml_attrs_roundtrips_root_flags()`
+
+### `tests/test_smart_rename.py`
+
+Smart-rename: the library row follows the file, names match the preview.
+
+- `test_build_name_matches_the_preview()`
+- `test_row_follows_file_and_collisions_get_free_suffixes()`
+- `test_refused_library_update_restores_the_file_name()`
+- `test_unusable_names_are_errors_and_touch_nothing()`
+- `test_unchanged_name_is_left_alone()`
+- `test_live_update_track_path_writes_folder_path_and_file_name()`
+- `test_live_update_track_path_write_failure_is_false()`
+- `test_facade_live_mode_delegates_to_the_live_backend()`
 
 ### `tests/test_soundcloud_api.py`
 
@@ -6071,6 +6147,17 @@ Tests for app/xml_generator.py — Rekordbox collection XML export.
 - `test_route_track_ids_with_a_name_form_one_playlist()`
 - `test_route_track_ids_without_a_name_keep_root_alone()`
 - `test_route_refuses_without_writing()`
+
+### `tests/test_xml_upload.py`
+
+POST /api/xml/clean: refuse a live library, never lose the previous XML library.
+
+- `xml_db()` — XML library loaded from ``rekordbox.xml`` in the cwd, like the default XML mode.
+- `test_live_library_is_refused_and_no_file_written()`
+- `test_upload_becomes_the_library_and_the_old_file_is_kept()`
+- `test_bad_upload_is_400_and_changes_nothing()`
+- `test_failed_load_puts_the_old_file_back()`
+- `test_pending_changes_are_saved_into_the_backup_not_over_the_upload()`
 
 
 ## scripts/ — Dev/Build Utilities
