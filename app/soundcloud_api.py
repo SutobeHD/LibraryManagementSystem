@@ -466,6 +466,18 @@ def _rate_limit_wait(resp: requests.Response, fallback: float) -> float:
     return min(max(fallback, 0.0), SC_MAX_BACKOFF_SECONDS)
 
 
+def _is_sc_api_url(url: str) -> bool:
+    """https on soundcloud.com or a subdomain — the only place the OAuth header may go."""
+    try:
+        parsed = urlparse(str(url))
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower()
+    return parsed.scheme == "https" and (
+        host == "soundcloud.com" or host.endswith(".soundcloud.com")
+    )
+
+
 def _log_url(url: str) -> str:
     """A URL safe to log: path only, query dropped.
 
@@ -693,6 +705,15 @@ def _sc_paginate(
             reason = "max_items" if truncated else ""
             break
 
+        if next_url and not _is_sc_api_url(next_url):
+            # The cursor is server-supplied and the next GET would carry the OAuth
+            # header: it only goes to SoundCloud itself.
+            logger.warning(
+                "[SC] paginate: next_href off SoundCloud (%s) — stopping.", _log_url(next_url)
+            )
+            truncated, reason = True, "foreign_next_href"
+            break
+
         if next_url:
             time.sleep(page_sleep)
 
@@ -839,11 +860,15 @@ class SoundCloudPlaylistAPI:
 
         logger.info("[SC] Resolving URL: %s", permalink_url)
         try:
+            # auth_404=False: /resolve 404s for a mistyped or deleted track. Read as an
+            # expired login, the URL download answered 401 and the client burned a
+            # token refresh on a typo (PC test 2026-11-28).
             resp = _sc_get(
                 f"{SC_API_BASE}/resolve",
                 headers=headers,
                 params=params,
                 timeout=10,
+                auth_404=False,
             )
             data = resp.json()
 
