@@ -4922,6 +4922,9 @@ Tests for app/playcount_sync.py — USB <-> PC play-count sync engine.
 - `test_roundtrip_meta_is_json_serializable()`
 - `test_pc_db_write_holds_db_lock()` — Every master.db writer serialises on ``app.database._db_write_lock``.
 - `test_no_pc_db_skips_the_pc_side_and_patches_the_usb_xml()` — XML library (``pc_db_path=None``): rbox is never touched, the USB XML still is.
+- `test_neither_side_newer_after_a_sync_is_a_conflict_not_usb()`
+- `test_pc_write_sets_dj_play_count_through_update_content()`
+- `test_diff_route_matches_live_cache_rows_by_id()`
 
 ### `tests/test_popularity_engine.py`
 

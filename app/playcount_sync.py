@@ -227,6 +227,20 @@ def diff_playcounts(
                     "source": "pc",
                 }
             )
+        elif not usb_changed:
+            # Neither side has a play date after the last sync (master.db stores none,
+            # a stick XML only the one this app wrote): no way to tell which count is right.
+            conflicts.append(
+                {
+                    "track_id": tid,
+                    "title": title,
+                    "artist": artist,
+                    "pc_count": pc_count,
+                    "usb_count": usb_count,
+                    "pc_last_played": pc_lp,
+                    "usb_last_played": usb_lp,
+                }
+            )
         else:
             # Only USB changed → take USB
             auto.append(
@@ -285,9 +299,17 @@ def _apply_strategy(
 
 
 def _write_pc_playcounts(
-    pc_db_path: str, finals: dict[str, tuple[int, float]], errors: list[str]
+    pc_db_path: str,
+    finals: dict[str, tuple[int, float]],
+    errors: list[str],
+    written: dict[str, int] | None = None,
 ) -> int:
-    """Write ``finals`` into master.db via rbox under ``db_lock``; returns tracks updated.
+    """Write the counts of ``finals`` into master.db under ``db_lock``; returns tracks updated.
+
+    rbox 0.1.7 has no ``set_play_count``: the count goes into the row's
+    ``dj_play_count`` and back through ``update_content`` (the path every other
+    master.db writer here uses). master.db has no last-played column, so the date
+    is not stored. ``written`` collects ``{track_id: count}`` of every row updated.
 
     Best-effort: every failure lands in ``errors`` instead of raising, so the USB XML
     can still be patched.
@@ -305,22 +327,17 @@ def _write_pc_playcounts(
         # Every master.db writer serialises on db_lock (coding-rules "Backend concurrency").
         with db_lock():
             master_db = rbox.MasterDb(str(db_path))
-            for tid, (count, lp) in finals.items():
+            for tid, (count, _lp) in finals.items():
                 try:
-                    # rbox integer track ids
-                    int_tid = int(tid)
-                    # rbox 0.1.x API: set_play_count(track_id, count)
-                    # last_played update may not be available in all versions —
-                    # we attempt it and fall back gracefully.
-                    master_db.set_play_count(int_tid, count)
-                    try:
-                        master_db.set_last_played(int_tid, int(lp))
-                    except AttributeError:
-                        logger.warning(
-                            "resolve_playcounts: rbox.set_last_played not available for track=%s",
-                            tid,
-                        )
+                    item = master_db.get_content_by_id(str(tid))
+                    if item is None:
+                        raise LookupError("not in master.db")
+                    if int(item.dj_play_count or 0) != count:
+                        item.dj_play_count = count
+                        master_db.update_content(item)
                     committed += 1
+                    if written is not None:
+                        written[tid] = count
                     logger.info("resolve_playcounts: PC updated track=%s count=%d", tid, count)
                 except Exception as exc:
                     msg = f"PC DB update failed for track {tid}: {exc}"
@@ -367,7 +384,9 @@ def resolve_playcounts(
 
     Returns:
         {"committed": int (master.db tracks updated), "usb_updated": int (USB XML
-        tracks patched), "pc_db_skipped": bool, "errors": list[str]}
+        tracks patched), "pc_db_skipped": bool, "pc_counts": {track_id: count written
+        to master.db}, "errors": list[str]}. A last-played date is never stored on
+        the PC: master.db has no such column.
     """
     logger.info(
         "resolve_playcounts: %d resolutions, db=%s, xml=%s",
@@ -377,12 +396,14 @@ def resolve_playcounts(
     )
     errors: list[str] = []
     committed = 0
+    pc_counts: dict[str, int] = {}
 
     def _result(usb_updated: int) -> dict:
         return {
             "committed": committed,
             "usb_updated": usb_updated,
             "pc_db_skipped": pc_db_path is None,
+            "pc_counts": pc_counts,
             "errors": errors,
         }
 
@@ -420,7 +441,7 @@ def resolve_playcounts(
     if pc_db_path is None:
         logger.info("resolve_playcounts: no master.db (XML library) — PC side skipped")
     else:
-        committed = _write_pc_playcounts(pc_db_path, finals, errors)
+        committed = _write_pc_playcounts(pc_db_path, finals, errors, pc_counts)
 
     # ── 2. Patch USB XML ────────────────────────────────────────────────────
     usb_path = Path(usb_xml_path)

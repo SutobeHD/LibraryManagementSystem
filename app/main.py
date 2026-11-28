@@ -7380,7 +7380,8 @@ async def usb_playcount_diff(usb_root: str, usb_xml_path: str):
         for t in pc_tracks_raw:
             pc_tracks.append(
                 {
-                    "track_id": str(t.get("TrackID") or t.get("track_id") or ""),
+                    # live cache rows carry "ID", XML rows "TrackID"
+                    "track_id": str(t.get("TrackID") or t.get("ID") or t.get("track_id") or ""),
                     "title": t.get("Name") or t.get("title") or "",
                     "artist": t.get("Artist") or t.get("artist") or "",
                     "play_count": int(t.get("PlayCount") or t.get("play_count") or 0),
@@ -7425,6 +7426,10 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
             None,
             lambda: resolve_playcounts(resolutions_dicts, pc_db_path, body.usb_xml_path),
         )
+        # The next diff reads the library cache, not master.db.
+        for tid, count in result.get("pc_counts", {}).items():
+            if tid in db.tracks:
+                db.tracks[tid]["PlayCount"] = count
 
         # Update sync metadata timestamp
         meta = load_usb_sync_meta(body.usb_root)

@@ -22,6 +22,13 @@
   - Fixed: track colours never reached the stick, and four template slots
     gave every stick a wrong colour on its 3rd, 4th, 10th and 11th track.
   - The stick's `rekordbox.xml` now carries the track comment in live mode.
+  - Fixed: Play Count Sync found no track in a live library (it looked for
+    the wrong id field), could not write the PC side (it called an rbox
+    function that does not exist), never wrote counts that changed on one side
+    only, and read a stick path that does not exist. It now matches every
+    track, writes the count into the library, sends one-side changes too, and
+    says where the stick counts come from. Not yet: counts a CDJ records (the
+    stick's play history) are not read, and a sync still clears that history.
 - Rekordbox XML bridge:
   - Fixed: the XML export wrote no cue points for a live (master.db) library.
     Hot cues, memory cues and loops now go out as `POSITION_MARK`.

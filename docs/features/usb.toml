@@ -185,11 +185,17 @@ id = "usb-playcount-sync"
 group = "Sync & Extras"
 name = "Playcount-Sync PC <-> USB"
 status = "shipped"
+test = "testen"
 desc = "Drei-Wege-Diff der Playcounts, Konflikte auflösen."
 paths = ["app/playcount_sync.py", "frontend/src/components/usb/PlayCountSync.jsx"]
 routes = ["/api/usb/playcount"]
-todo = ["PC-Seite schreibt nie: rbox 0.1.7 MasterDb hat kein set_play_count/set_last_played -> jeder Track landet in errors, nur das USB-XML wird gepatcht"]
-notes = "2026-11-23 (fix/api-route-hygiene): Rekordbox-Sperre, Live-master.db-Pfad, Write-Schleife unter db_lock; im XML-Modus wird nur das USB-XML gepatcht (pc_db_skipped=true, usb_updated zählt). UI zeigt den Backend-detail-Text bei Fehlern."
+todo = [
+  "Stick-Seite liest nur PlayCount aus PIONEER/rekordbox.xml - unser Export schreibt keins, ein CDJ schreibt nie XML; nur ein früherer Resolve dieser App setzt es. CDJ-Plays liegen als History im Stick (export.pdb Tabellen 11/12, exportLibrary.db history/history_content) - nicht gelesen. Nötig: History lesen, Plays je Track zählen, gegen Snapshot abgleichen",
+  "Jeder Sync baut exportLibrary.db aus dem Template neu (0 History) und export.pdb mit leeren Tabellen 11/12 -> vom Player aufgezeichnete History ist nach dem nächsten Sync weg (Code: usb_one_library Stage 1; gemessen 0 History-Zeilen nach jedem Sync). Test mit echter History offen: rbox 0.1.7 create_history scheitert ('Invalid parent ID: 0')",
+  "master.db hat keine Last-Played-Spalte -> last_played wird nie gespeichert; nach dem ersten Resolve hat der Diff keine Daten mehr, abweichende Zahlen werden Konflikte",
+  "djPlayCount kommt nicht auf den Stick: rbox 0.1.7 OneLibrary-Content hat kein Feld, export.pdb play_count = 0",
+]
+notes = "PC-Test 2026-11-28 (Ordner-Stick 40 Tracks, Library-Kopie, master.db frisch zurückgelesen): vorher passte der Diff auf keinen Track (Live-Cache hat 'ID', Route las 'TrackID') -> 0 auto/0 Konflikte; PC-Write rief das nicht vorhandene rbox set_play_count; die UI schickte nur Konflikte, Auto-Zeilen nie; nach einem Resolve wurde jede Abweichung 'USB geändert' mit USB-Zahl (auch 0); UI las sel.path/mount_point (gibt es nicht) und PIONEER/rekordbox/export.xml (gibt es nicht). Gefixt (fix/usb-extras-pc-test): Route liest 'ID', PC-Write = get_content_by_id + dj_play_count + update_content unter db_lock, nur bei Änderung; Cache wird nachgezogen; ohne neuere Seite -> Konflikt statt USB; UI schickt Auto-Zeilen mit take_pc/take_usb, Commit-Knopf auch ohne Konflikte, Pfad = drive/PIONEER/rekordbox.xml, Hinweis was gelesen wird. Gemessen: 40/40 Tracks im Diff (30 gleich, 7 PC, 1 USB, 2 Konflikte), Resolve 10 -> committed 10, master.db 3 Zahlen geändert (0->5, 3->8, 1->6), 7 schon gleich (kein Write), Stick-XML 10 gepatcht, Diff danach 40 gleich. 2026-11-23 (fix/api-route-hygiene): Rekordbox-Sperre, Live-master.db-Pfad, Write-Schleife unter db_lock; im XML-Modus wird nur das USB-XML gepatcht (pc_db_skipped=true, usb_updated zählt). UI zeigt den Backend-detail-Text bei Fehlern."
 
 [[feature]]
 id = "usb-mysettings"
