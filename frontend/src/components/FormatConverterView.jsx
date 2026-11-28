@@ -37,7 +37,7 @@ const TARGETS = [
     { value: 'aiff', label: 'AIFF (uncompressed PCM)' },
     { value: 'flac', label: 'FLAC (lossless compressed)' },
     { value: 'wav', label: 'WAV (uncompressed PCM)' },
-    { value: 'mp3', label: 'MP3 (LAME -q:a 0, lossy)' },
+    { value: 'mp3', label: 'MP3 (320 kbps CBR, lossy sources keep their bitrate)' },
 ];
 
 const isBatchRunning = (status) => !status?.finished;
