@@ -44,6 +44,12 @@ export const AUDIO_IMPORT_TIMEOUT_MS = 0;
 // the backend; the import_tracker snapshot is cheap (in-memory dict copy).
 export const IMPORT_TASK_POLL_INTERVAL_MS = 1000;
 
+// Axios timeout for loading a Rekordbox XML as the library (/api/xml/clean:
+// upload + parse). A whole-library export (4960 tracks with beat grids, 265 MB)
+// took 36-38 s on the PC; the 10 s default reported a failure while the backend
+// went on and loaded the file.
+export const XML_IMPORT_TIMEOUT_MS = 300_000;
+
 // Poll cadence for a running artist-merge job (POST /api/artists/merge/apply →
 // job_id, then GET /api/artists/merge/status). Slower than the import poll: a
 // merge chunk is 200 rows and the progress numbers only move per chunk.

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import api from '../api/api';
+import { XML_IMPORT_TIMEOUT_MS } from '../config/constants';
 import { confirmModal } from './ConfirmModal';
 import { Upload, FileCode, CheckCircle, AlertTriangle, Zap, Server } from 'lucide-react';
 
@@ -38,7 +39,9 @@ const XmlCleanView = () => {
 
         try {
             // Using existing endpoint but improved backend logic
-            const res = await api.post('/api/xml/clean', formData);
+            const res = await api.post('/api/xml/clean', formData, {
+                timeout: XML_IMPORT_TIMEOUT_MS,
+            });
             // Expected response: { status: "success", tracks: 1234, playlists: 50, ... }
             if (res.data.status === 'success' || res.data.tracks !== undefined) {
                 setScanResult(res.data);
