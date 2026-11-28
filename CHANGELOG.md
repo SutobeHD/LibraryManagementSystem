@@ -23,7 +23,13 @@
   - Fixed: "Clean" (remove the artist from titles like "Artist - Title") failed
     on the first title it would change and cleaned nothing. It now writes
     each title like a normal edit (file tag only with "write tags to files"
-    on), never empties a title, and `dry_run` previews the changes.
+    on), never empties a title, and `dry_run` previews the changes. The
+    "Clean" button now shows the first before/after pairs and asks first.
+  - Fixed: setting MyTags on a track in live mode answered "success" although
+    nothing reached master.db (rbox 0.1.7 cannot write MyTags), and a failed
+    removal vanished from the app's view anyway. The route now answers with an
+    error and the view keeps what master.db holds. MyTags linked twice in
+    master.db ("Schranz, Schranz") show once.
 - Rekordbox XML bridge:
   - Fixed: the XML export wrote no cue points for a live (master.db) library.
     Hot cues, memory cues and loops now go out as `POSITION_MARK`.

@@ -4493,6 +4493,16 @@ An imported track's analysis must reach master.db (B4, 0.1 core-loop test).
 - `test_import_puts_anlz_in_the_share_in_live_mode_never_next_to_the_audio()`
 - `test_import_never_attaches_anlz_from_an_unusable_analysis()`
 
+### `tests/test_live_mytags.py`
+
+Live MyTag writes: report failure, keep the cache equal to master.db, hold db_lock.
+
+- `test_load_lists_each_tag_once_per_track()`
+- `test_failed_writes_raise_and_leave_the_cache_alone()`
+- `test_written_changes_update_every_cached_view_under_db_lock()`
+- `test_partial_failure_keeps_what_was_written()`
+- `test_route_reports_a_failed_write()`
+
 ### `tests/test_live_playlist_b11.py`
 
 Live playlist operations end to end against an rbox stand-in (B11, 0.1 core-loop test).

@@ -167,6 +167,7 @@ group = "Bewertung & Tags"
 name = "MyTags & Genres"
 status = "shipped"
 desc = "MyTag-Definitionen anlegen/löschen, pro Track setzen, Genre-Liste."
+paths = ["tests/test_live_mytags.py"]
 routes = ["/api/mytags", "/api/track/{tid}/mytags", "/api/genres"]
 depends_on = ["live-master-db"]
 

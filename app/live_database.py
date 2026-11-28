@@ -223,6 +223,8 @@ class LiveRekordboxDB:
                     tag_contents = self.db.get_my_tag_contents(tid)
                     for content in tag_contents:
                         cid = str(content.id)
+                        if tid in self.track_to_tag_ids[cid]:
+                            continue  # master.db links some tracks to a tag twice
                         self.track_to_tags[cid].append(name)
                         self.track_to_tag_ids[cid].append(tid)
                 except Exception as tag_err:
@@ -1502,108 +1504,109 @@ class LiveRekordboxDB:
                     logger.warning("rbox.%s(%s) raised: %s", name, args, exc)
         return False, None, last
 
+    # rbox 0.1.7's MasterDb reads MyTags (get_my_tag*) but has no writer for them,
+    # so every write below raises today (measured 2026-11-28). The name probes keep
+    # a later rbox with a writer working; the cache changes only for what was written.
+    _MYTAG_ADD = (
+        "add_to_my_tag",
+        "add_song_to_my_tag",
+        "create_my_tag_song",
+        "add_content_to_my_tag",
+        "add_my_tag_song",
+    )
+    _MYTAG_REMOVE = (
+        "remove_from_my_tag",
+        "delete_my_tag_song",
+        "delete_song_from_my_tag",
+        "remove_content_from_my_tag",
+        "remove_my_tag_song",
+    )
+
     def create_mytag(self, name: str) -> str:
         """Create a new MyTag definition. Returns the new tag id."""
-        ok, result, err = self._try_call(
-            ["create_my_tag", "add_my_tag", "create_mytag", "add_mytag"],
-            name,
-        )
-        if not ok:
-            raise Exception(f"rbox: no create_my_tag method available ({err})")
-        new_id = str(getattr(result, "id", result))
-        self.tag_id_to_name[new_id] = name
+        from .database import db_lock
+
+        with db_lock():
+            ok, result, err = self._try_call(
+                ["create_my_tag", "add_my_tag", "create_mytag", "add_mytag"],
+                name,
+            )
+            if not ok:
+                raise RuntimeError(f"rbox cannot write MyTags ({err or 'no create method'})")
+            new_id = str(getattr(result, "id", result))
+            self.tag_id_to_name[new_id] = name
         return new_id
 
     def delete_mytag(self, tag_id: str) -> bool:
-        ok, _, err = self._try_call(
-            ["delete_my_tag", "remove_my_tag", "delete_mytag"],
-            str(tag_id),
-        )
-        if not ok:
-            raise Exception(f"rbox: no delete_my_tag method available ({err})")
-        self.tag_id_to_name.pop(str(tag_id), None)
-        for cid, ids in list(self.track_to_tag_ids.items()):
-            self.track_to_tag_ids[cid] = [i for i in ids if i != str(tag_id)]
+        from .database import db_lock
+
+        tag_id = str(tag_id)
+        with db_lock():
+            ok, _, err = self._try_call(["delete_my_tag", "remove_my_tag", "delete_mytag"], tag_id)
+            if not ok:
+                raise RuntimeError(f"rbox cannot write MyTags ({err or 'no delete method'})")
+            self.tag_id_to_name.pop(tag_id, None)
+            for cid, ids in list(self.track_to_tag_ids.items()):
+                if tag_id in ids:
+                    self._set_track_tag_cache(cid, [i for i in ids if i != tag_id])
         return True
 
+    def _set_track_tag_cache(self, tid: str, ids: list[str]) -> None:
+        """Point every cached view of one track's MyTags (smart lists read TagIDs) at ``ids``."""
+        self.track_to_tag_ids[tid] = ids
+        self.track_to_tags[tid] = [self.tag_id_to_name.get(i, "?") for i in ids]
+        track = self.tracks.get(tid)
+        if track is not None:
+            track["TagIDs"] = ids
+            track["MyTag"] = ", ".join(self.track_to_tags[tid])
+
+    def _tag_song_call(self, names: tuple[str, ...], tag_id: str, tid: str) -> str | None:
+        """Run one add/remove probe in either argument order. None on success, else the error."""
+        ok, _, err = self._try_call(list(names), tag_id, tid)
+        if not ok:
+            ok, _, err = self._try_call(list(names), tid, tag_id)
+        if ok:
+            return None
+        return str(err) if err else "rbox has no MyTag write method"
+
     def set_track_mytags(self, tid: str, tag_ids: list) -> dict:
+        """Replace the set of MyTags on a track.
+
+        Raises when any change was not written; the cache then holds exactly what
+        was. (It used to answer success with an ``errors`` list and drop the tags it
+        had failed to remove from the cache, so the view no longer matched master.db.)
         """
-        Replace the set of MyTags on a track. Adds tags missing from the
-        current set and removes tags no longer wanted. Returns a summary.
-        """
+        from .database import db_lock
+
         tid = str(tid)
         wanted = {str(x) for x in tag_ids}
-        current = {str(x) for x in self.track_to_tag_ids.get(tid, [])}
-
-        added, removed, errors = [], [], []
-
-        for new_id in wanted - current:
-            ok, _, err = self._try_call(
-                [
-                    "add_to_my_tag",
-                    "add_song_to_my_tag",
-                    "create_my_tag_song",
-                    "add_content_to_my_tag",
-                    "add_my_tag_song",
-                ],
-                str(new_id),
-                tid,
+        added: list[str] = []
+        removed: list[str] = []
+        errors: list[dict[str, str]] = []
+        with db_lock():
+            before = list(self.track_to_tag_ids.get(tid, []))
+            current = set(before)
+            for tag_id in sorted(wanted - current):
+                err = self._tag_song_call(self._MYTAG_ADD, tag_id, tid)
+                if err is None:
+                    added.append(tag_id)
+                else:
+                    errors.append({"tag_id": tag_id, "error": err})
+            for tag_id in sorted(current - wanted):
+                err = self._tag_song_call(self._MYTAG_REMOVE, tag_id, tid)
+                if err is None:
+                    removed.append(tag_id)
+                else:
+                    errors.append({"tag_id": tag_id, "error": err})
+            if added or removed:
+                kept = [i for i in before if i not in removed]
+                self._set_track_tag_cache(tid, kept + added)
+        if errors:
+            raise RuntimeError(
+                f"{len(errors)} MyTag change(s) not written "
+                f"({len(added)} added, {len(removed)} removed): {errors[0]['error']}"
             )
-            if not ok:
-                # Try (tid, tag) argument order as a fallback.
-                ok, _, err = self._try_call(
-                    [
-                        "add_to_my_tag",
-                        "add_song_to_my_tag",
-                        "create_my_tag_song",
-                        "add_content_to_my_tag",
-                        "add_my_tag_song",
-                    ],
-                    tid,
-                    str(new_id),
-                )
-            if ok:
-                added.append(str(new_id))
-            else:
-                errors.append({"tag_id": str(new_id), "error": str(err) or "no method"})
-
-        for old_id in current - wanted:
-            ok, _, err = self._try_call(
-                [
-                    "remove_from_my_tag",
-                    "delete_my_tag_song",
-                    "delete_song_from_my_tag",
-                    "remove_content_from_my_tag",
-                    "remove_my_tag_song",
-                ],
-                str(old_id),
-                tid,
-            )
-            if not ok:
-                ok, _, err = self._try_call(
-                    [
-                        "remove_from_my_tag",
-                        "delete_my_tag_song",
-                        "delete_song_from_my_tag",
-                        "remove_content_from_my_tag",
-                        "remove_my_tag_song",
-                    ],
-                    tid,
-                    str(old_id),
-                )
-            if ok:
-                removed.append(str(old_id))
-            else:
-                errors.append({"tag_id": str(old_id), "error": str(err) or "no method"})
-
-        # Refresh in-memory cache so subsequent reads reflect the change.
-        new_set = (
-            current - {x["tag_id"] for x in errors if x["tag_id"] in current - wanted}
-        ) | set(added) - set(removed)
-        self.track_to_tag_ids[tid] = list(new_set)
-        self.track_to_tags[tid] = [self.tag_id_to_name.get(i, "?") for i in new_set]
-
-        return {"added": added, "removed": removed, "errors": errors}
+        return {"added": added, "removed": removed, "errors": []}
 
     def get_analysis_writer(self):
         """
