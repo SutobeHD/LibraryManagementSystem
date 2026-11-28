@@ -99,6 +99,10 @@ _MAX_DOWNLOAD_BYTES = 1_073_741_824  # 1 GiB
 _ALLOWED_CDN_HOST_SUFFIXES = (
     "sndcdn.com",
     "soundcloud.com",
+    # Signed HLS playlists: api-v2 hands out playback.media-streaming.soundcloud.cloud
+    # (PC test 2026-11-28). Without it every stream-only track failed. Kept out of the
+    # first-party list below: the URL is signed and never needs the user's token.
+    "media-streaming.soundcloud.cloud",
     "amazonaws.com",
     "cloudfront.net",
     "akamaihd.net",
@@ -264,6 +268,14 @@ def _host_matches_suffixes(
     return host in suffixes or any(host.endswith("." + s) for s in suffixes)
 
 
+def _url_host(url: str) -> str:
+    """Hostname only, for log lines: a signed CDN query never belongs in a log."""
+    try:
+        return urlparse(url).hostname or "?"
+    except ValueError:
+        return "?"
+
+
 def _is_sc_first_party_url(url: str) -> bool:
     """The OAuth bearer must only ever leave the process for these hosts."""
     return _host_matches_suffixes(url, _SC_FIRST_PARTY_HOST_SUFFIXES)
@@ -419,7 +431,7 @@ def _resolve_stream_via_transcodings(
       - SC denies access (401/403) — paywall or removed content.
       - A network error occurs.
     """
-    from .soundcloud_api import get_sc_client_id
+    from .soundcloud_api import get_sc_web_client_id
 
     base_headers = {"User-Agent": _UA, "Accept": "application/json"}
     auth_headers = dict(base_headers)
@@ -427,7 +439,7 @@ def _resolve_stream_via_transcodings(
         auth_headers["Authorization"] = f"OAuth {auth_token}"
 
     try:
-        client_id = get_sc_client_id()
+        client_id = get_sc_web_client_id()
     except RuntimeError as exc:
         logger.error("[SC-DL] No client_id available for sc_id=%s: %s", sc_track_id, exc)
         return None
@@ -559,7 +571,14 @@ def _resolve_stream_via_transcodings(
         return None
 
     # Step 2 — resolve the signed CDN URL ──────────────────────────────────────
-    # Use whichever variant succeeded for metadata.
+    # Use whichever variant succeeded for metadata. `tc_url` comes out of a response
+    # body, so the token rides along only when it points at SoundCloud itself.
+    if used_auth and not _is_sc_first_party_url(tc_url):
+        logger.warning(
+            "[SC-DL] Transcoding URL off SoundCloud (host=%s) — signing without the token",
+            _url_host(tc_url),
+        )
+        used_auth = False
     sign_headers = auth_headers if used_auth else base_headers
     sign_params = {"client_id": client_id}
     if track_auth:
@@ -655,7 +674,9 @@ def _download_hls_to_temp(
     # SC's authenticated API — if SC ever pointed us elsewhere, we'd hand
     # the OAuth header to a stranger.
     if not _is_allowed_cdn_url(m3u8_url):
-        logger.warning("[SC-DL] HLS m3u8 URL rejected by CDN allowlist")
+        logger.warning(
+            "[SC-DL] HLS m3u8 URL rejected by CDN allowlist host=%s", _url_host(m3u8_url)
+        )
         return None
 
     # The PATH ffmpeg can be a decode-only build without network protocols
@@ -762,7 +783,9 @@ def _stream_file_to_temp(
     # vs. _resolve_official_download_url's check — direct callers in tests or
     # future code paths can't bypass it.
     if not _is_allowed_cdn_url(download_url):
-        logger.warning("[SC-DL] download URL rejected by CDN allowlist")
+        logger.warning(
+            "[SC-DL] download URL rejected by CDN allowlist host=%s", _url_host(download_url)
+        )
         return None
 
     headers: dict[str, str] = {
@@ -805,6 +828,7 @@ def _stream_file_to_temp(
         content_type = resp.headers.get("Content-Type", "")
         ext = _guess_extension(content_type, download_url)
 
+        oversize = False
         with tempfile.NamedTemporaryFile(prefix="rbpro_sc_", suffix=ext, delete=False) as tf:
             tmp_path = Path(tf.name)
             total = 0
@@ -816,15 +840,20 @@ def _stream_file_to_temp(
                 # Protects against malicious / corrupted upstreams that
                 # omit Content-Length or lie about it.
                 if total > _MAX_DOWNLOAD_BYTES:
-                    logger.warning(
-                        "[SC-DL] Stream exceeded size limit (%d > %d) — aborting",
-                        total,
-                        _MAX_DOWNLOAD_BYTES,
-                    )
-                    resp.close()
-                    tmp_path.unlink(missing_ok=True)
-                    return None
+                    oversize = True
+                    break
                 tf.write(chunk)
+        if oversize:
+            # Unlinked only after the `with` closed the handle: Windows refuses to
+            # delete an open file, which left the partial (up to 1 GiB) in %TEMP%.
+            logger.warning(
+                "[SC-DL] Stream exceeded size limit (%d > %d) — aborting",
+                total,
+                _MAX_DOWNLOAD_BYTES,
+            )
+            resp.close()
+            tmp_path.unlink(missing_ok=True)
+            return None
 
         logger.info("[SC-DL] Streamed %d bytes to temp=%s", total, tmp_path.name)
         return tmp_path
@@ -849,7 +878,7 @@ def _fetch_sc_metadata(
     Tries OAuth first, then anonymous client_id — same fallback pattern as
     `_resolve_stream_via_transcodings`. Returns the raw v2 dict or None.
     """
-    from .soundcloud_api import get_sc_client_id
+    from .soundcloud_api import get_sc_web_client_id
 
     base_headers = {"User-Agent": _UA, "Accept": "application/json"}
     auth_headers = dict(base_headers)
@@ -857,7 +886,7 @@ def _fetch_sc_metadata(
         auth_headers["Authorization"] = f"OAuth {auth_token}"
 
     try:
-        client_id = get_sc_client_id()
+        client_id = get_sc_web_client_id()
     except RuntimeError:
         return None
 

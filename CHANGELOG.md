@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- SoundCloud downloads:
+  - Fixed: tracks without the creator's download button never downloaded
+    ("no stream available"), and no download got tags or a cover. The web-player
+    API refuses the app's own client id (HTTP 403) and the stream now comes from a
+    new SoundCloud host; the downloader uses the web-player id there and accepts
+    `media-streaming.soundcloud.cloud` (without the login token).
+  - Fixed: an oversized stream left its partial file (up to 1 GiB) in the temp
+    folder on Windows.
 - Rekordbox XML bridge:
   - Fixed: the XML export wrote no cue points for a live (master.db) library.
     Hot cues, memory cues and loops now go out as `POSITION_MARK`.
