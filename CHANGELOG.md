@@ -20,6 +20,10 @@
     each run (two runs = each label twice). A re-run now reuses the playlist,
     adds only tracks that gained the label and removes nothing; the response
     says how many lists are new, updated and unchanged.
+  - Fixed: "Clean" (remove the artist from titles like "Artist - Title") failed
+    on the first title it would change and cleaned nothing. It now writes
+    each title like a normal edit (file tag only with "write tags to files"
+    on), never empties a title, and `dry_run` previews the changes.
 - Rekordbox XML bridge:
   - Fixed: the XML export wrote no cue points for a live (master.db) library.
     Hot cues, memory cues and loops now go out as `POSITION_MARK`.

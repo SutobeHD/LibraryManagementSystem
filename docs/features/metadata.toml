@@ -96,6 +96,7 @@ group = "Bereinigung & Normalisierung"
 name = "Titel bereinigen"
 status = "shipped"
 desc = "Tags/Encoding-Müll aus Titeln der aktuellen Ansicht entfernen."
+paths = ["tests/test_clean_titles.py"]
 routes = ["/api/library/clean-titles"]
 depends_on = ["track-metadata-update"]
 

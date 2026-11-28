@@ -581,6 +581,7 @@ class SmartPlReq(BaseModel):
 
 class CleanTitlesReq(BaseModel):
     track_ids: list[str]
+    dry_run: bool = False
 
 
 class DeleteTrackReq(BaseModel):
@@ -3742,8 +3743,20 @@ def batch_comment(r: BatchCommentReq) -> dict[str, Any]:
 
 @app.post("/api/library/clean-titles", dependencies=[Depends(require_session)])
 def clean_titles(r: CleanTitlesReq):
+    """Drop the artist from titles that repeat it. ``dry_run`` previews, writes nothing.
+
+    Each change is a normal title edit (master.db, then the file tag when
+    ``write_tags_to_files`` is on); ``success`` lists ``{id, old, new, file_tags}``.
+    """
     _reject_while_rekordbox_runs("editing tracks")
-    return LibraryTools.clean_track_titles(r.track_ids)
+
+    def _write(tid: str, title: str) -> str:
+        file_tags = _update_tracks_then_tags([tid], {"Title": title})
+        if file_tags is None:
+            raise RuntimeError("library write returned False")
+        return file_tags[tid]
+
+    return LibraryTools.clean_track_titles(r.track_ids, dry_run=r.dry_run, write_title=_write)
 
 
 # ── Library Format-Swap (Stage-4 of evaluated_library-format-converter) ────

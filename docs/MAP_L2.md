@@ -923,7 +923,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `get_dupes()`
 - `BatchCommentReq`
 - `batch_comment()` — Apply one comment action to every track of the library (``LIB``) or a playlist.
-- `clean_titles()`
+- `clean_titles()` — Drop the artist from titles that repeat it.
 - `FormatSwapDryRunReq`
 - `FormatSwapExecuteReq`
 - `FormatSwapExportReq`
@@ -1255,7 +1255,8 @@ Constant-time equality helper for tokens, secrets, HMAC outputs.
 - `  FileManager.move_track()`
 - `LibraryTools`
 - `  LibraryTools.find_duplicates()`
-- `  LibraryTools.clean_track_titles()` — Removes artist name from track title if redundant.
+- `  LibraryTools.plan_clean_titles()` — Titles that repeat the artist, ``[{id, old, new}]``.
+- `  LibraryTools.clean_track_titles()` — Apply ``plan_clean_titles``.
 - `  LibraryTools.generate_smart_playlists()` — Build the "By Label" auto-playlists.
 - `  LibraryTools.smart_rename()`
 - `SettingsManager`
@@ -2011,6 +2012,7 @@ Frontend-wide constants.
 - `ARTIST_DOWNLOAD_MAX_POLL_FAILURES()` — Consecutive failed download-status polls tolerated before the view stops waiting and says it lost t…
 - `ARTIST_CATALOGUE_PAGE_SIZE()` — Rows one catalogue bucket renders before the "show more" button.
 - `SMART_PLAYLIST_LABEL_THRESHOLD()` — Minimum tracks a label needs before POST /api/library/smart-playlists writes a playlist for it.
+- `CLEAN_TITLES_PREVIEW_ROWS()` — Before/after pairs the "Clean" confirm dialog lists before it writes any title.
 - `ARTIST_DISCOVER_TIMEOUT_MS()` — Axios timeout for GET /api/artists/discover.
 - `ARTIST_SYNC_RUN_TIMEOUT_MS()` — Axios timeout for POST /api/artists/sync/run.
 - `ARTIST_SYNC_STATUS_POLL_MS()` — Poll cadence for GET /api/artists/sync/status while the Artists tab is open.
@@ -3920,6 +3922,16 @@ BPM from a regression line through all beats, uniform grid for steady tracks (B5
 - `engine()`
 - `test_steady_128_bpm_track_gets_exact_tempo_and_uniform_grid()`
 - `test_tempo_change_keeps_the_tracked_beats()`
+
+### `tests/test_clean_titles.py`
+
+Clean titles: drop the artist from titles that repeat it, preview first.
+
+- `lib()`
+- `test_plan_covers_both_ends_keeps_brackets_and_unicode()`
+- `test_dry_run_writes_nothing()`
+- `test_failed_write_is_reported_and_the_rest_goes_through()`
+- `test_route_previews_then_writes_each_title_once()`
 
 ### `tests/test_compare_rekordbox.py`
 

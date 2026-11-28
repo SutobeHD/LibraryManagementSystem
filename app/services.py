@@ -635,41 +635,73 @@ class LibraryTools:
                 )
         return duplicates
 
+    TITLE_ARTIST_SEPARATORS = (" - ", " – ", " — ", " | ")
+
     @staticmethod
-    def clean_track_titles(track_ids):
-        """Removes artist name from track title if redundant."""
-        results = {"success": [], "errors": []}
-        for tid in track_ids:
+    def plan_clean_titles(track_ids: list[str]) -> list[dict[str, str]]:
+        """Titles that repeat the artist, ``[{id, old, new}]``. Reads only.
+
+        One rule: the title split at the first separator (" - ", " – ", " — ", " | ")
+        whose first or last part equals the artist (case-insensitive) loses that
+        part: "Odymel - Your Eyes" by Odymel -> "Your Eyes". Brackets ("(feat. X)",
+        "[Remix]") and non-ASCII stay as they are. A title that would come out
+        empty is left alone.
+        """
+        plan: list[dict[str, str]] = []
+        for tid in dict.fromkeys(str(t) for t in track_ids):
             track = db.get_track_details(tid)
             if not track:
                 continue
-
-            title = track.get("Title", "")
-            artist = track.get("Artist", "")
+            title = track.get("Title") or ""
+            artist = (track.get("Artist") or "").strip().casefold()
             if not title or not artist:
                 continue
-
-            # Pattern 1: "Artist - Title"
-            # Pattern 2: "Title (feat. Artist)" - maybe keep this?
-            # User specifically mentioned "Artist in title field".
-
             new_title = title
-            # Try some common delimiters
-            for sep in [" - ", " – ", " — ", " | "]:
-                if sep in title:
-                    parts = title.split(sep)
-                    # If the first part matches the artist (ignore case)
-                    if parts[0].strip().lower() == artist.lower():
-                        new_title = sep.join(parts[1:]).strip()
-                        break
-                    # Or second part matches
-                    elif parts[-1].strip().lower() == artist.lower():
-                        new_title = sep.join(parts[:-1]).strip()
-                        break
+            for sep in LibraryTools.TITLE_ARTIST_SEPARATORS:
+                if sep not in title:
+                    continue
+                parts = title.split(sep)
+                if parts[0].strip().casefold() == artist:
+                    new_title = sep.join(parts[1:]).strip()
+                    break
+                if parts[-1].strip().casefold() == artist:
+                    new_title = sep.join(parts[:-1]).strip()
+                    break
+            if new_title and new_title != title:
+                plan.append({"id": tid, "old": title, "new": new_title})
+        return plan
 
-            if new_title != title:
-                db.update_track_title(tid, new_title)
-                results["success"].append({"id": tid, "old": title, "new": new_title})
+    @staticmethod
+    def clean_track_titles(
+        track_ids: list[str],
+        dry_run: bool = False,
+        write_title: Any = None,
+    ) -> dict[str, Any]:
+        """Apply ``plan_clean_titles``. ``dry_run`` returns the plan, writes nothing.
+
+        ``write_title(tid, title)`` writes one title and returns the file-tag
+        status; the route passes the normal track edit (master.db, then the file
+        tag when ``write_tags_to_files`` is on). Default: master.db only. ``success``
+        keeps each old title, so a caller can write it back.
+        """
+        plan = LibraryTools.plan_clean_titles(track_ids)
+        results: dict[str, Any] = {"dry_run": dry_run, "success": [], "errors": []}
+        if dry_run:
+            results["success"] = plan
+            return results
+        for item in plan:
+            try:
+                if write_title is not None:
+                    file_tags = write_title(item["id"], item["new"])
+                elif db.update_tracks_metadata([item["id"]], {"Title": item["new"]}):
+                    file_tags = "skipped"
+                else:
+                    raise RuntimeError("library write returned False")
+            except Exception as e:  # rbox and the track-field checks raise their own types
+                logger.warning("op=clean_titles tid=%s err=%s", item["id"], e)
+                results["errors"].append({"id": item["id"], "error": str(e)})
+                continue
+            results["success"].append({**item, "file_tags": file_tags})
         return results
 
     @staticmethod
