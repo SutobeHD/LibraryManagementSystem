@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+- Format converter:
+  - Fixed: 24-bit FLAC/WAV sources came out of an AIFF or WAV conversion as
+    16-bit files while the library still said 24 bit. They now stay 24-bit
+    (bit-exact); a machine without a 24-bit-capable ffmpeg fails the track
+    instead of truncating it.
+  - Fixed: every conversion dropped the embedded cover. AIFF, FLAC and MP3
+    results now carry the source's cover (WAV has none).
+  - Fixed: a file that already sat under the target name (e.g. `Song.aiff`
+    next to `Song.m4a`) was overwritten, and a rollback then deleted it. The
+    track is now skipped, and the dry-run warns about it.
+  - Fixed: a failed or killed conversion left a half-written file under the
+    target name. Conversions write a `.lms-convert` work file and rename it
+    only when ffmpeg succeeded.
+  - Fixed: with Rekordbox running, "Execute" said "Batch started" and the
+    progress spinner never ended. It now answers with "Rekordbox is running"
+    right away.
+  - Fixed: after a conversion the track list still pointed at the old,
+    renamed file until the library was reloaded; a rollback now reloads it.
+  - Fixed: the MP3 target was labelled "LAME -q:a 0"; it is 320 kbps CBR,
+    and lossy sources keep their own bitrate.
 - Rekordbox XML bridge:
   - Fixed: the XML export wrote no cue points for a live (master.db) library.
     Hot cues, memory cues and loops now go out as `POSITION_MARK`.

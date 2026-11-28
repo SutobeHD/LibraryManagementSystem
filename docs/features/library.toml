@@ -194,7 +194,8 @@ name = "Import-Settings-Panel"
 status = "partial"
 test = "testen"
 desc = "Rechte Spalte im Import: Lossless/Lossy-Analyse, Zielformat, Safe-Delete."
-notes = "Zielformat und Backup gehen nie ans Backend. Qualitäts-Zahlen kommen seit B16 von GET /api/library/quality-stats (nach Dateiendung, .m4a = lossy); vorher zeigte das Panel hart 1247/892."
+todo = ["'Convert on import' (Zielformat, Bitrate, Sample Rate) und 'Backup originals' wirken nicht: weder /api/library/import-paths noch /api/audio/import bekommen sie. An die Import-Route anbinden oder aus dem Panel nehmen (Entscheidung)", "Pfad '~/Music/RB_Backups/originals/' ist hart codiert, existiert im Backend nicht", "Zahlen zählen auch Rows ohne Datei (PC: 8 lossless + 12 lossy fehlen auf der Platte)"]
+notes = "PC-Test 2026-11-28 (Library-Kopie, 5042 Rows): GET /api/library/quality-stats = lossless 3247 / lossy 1683 / total 4930, gleich der Zählung nach Endung direkt aus master.db (112 Rows ohne Pfad/Streaming zählen nicht); auf der Platte existieren 3239 + 1671; alle 849 vorhandenen .m4a sind AAC (kein ALAC falsch als lossy). Zielformat und Backup gehen nie ans Backend. Qualitäts-Zahlen kommen seit B16 von GET /api/library/quality-stats (nach Dateiendung, .m4a = lossy); vorher zeigte das Panel hart 1247/892."
 
 [[feature]]
 id = "folder-watcher"
@@ -298,8 +299,8 @@ paths = ["frontend/src/components/FormatConverterView.jsx", "frontend/src/compon
 routes = ["/api/library/format-swap"]
 depends_on = ["live-master-db", "db-write-lock", "rekordbox-running-guard", "rekordbox-write-backups", "ffmpeg-resolver"]
 related = ["quality-upgrade-finder", "download-format-setting", "hardwerk-format-copies"]
-todo = ["FileType-Fix landen (fix/rekordbox-filetype-codes)", "MP3 320 CBR statt V0 (nur PR #58)", "ffprobe-Preflight, abgeschnittene Dateien bei Abbruch, WAL-Snapshot", "FLAC-Bit-Depth-Policy", "3049 *.m4a.backup-* (32 GB) nach Verify löschen", "Research-Doc -> implemented_ (Owner-Sign-off)"]
-notes = "Auf main ausgeliefert, Doc steht noch auf evaluated_."
+todo = ["Ausgabe-Preflight: nach dem Encode Dauer/Sample-Zahl der neuen Datei per ffprobe gegen die Quelle prüfen, bevor das Original umbenannt wird (heute nur rc=0 + >= 1 KB)", "Rollback stellt den ganzen master.db-Snapshot zurück: jede Änderung nach dem Batch geht verloren (PC: Comment-Edit weg). Pro Track nur FolderPath/FileNameL/FileType/FileSize aus dem Manifest zurückschreiben", "WAL-Snapshot: Backup kopiert master.db, -wal, -shm einzeln (unter db_lock, ohne SQLite-Backup-API); Rollback kopiert sie über die offene rbox-Verbindung zurück. PC: integrity ok, Folge-Edit ok - trotzdem auf sqlite3 backup()/Neu-Öffnen umstellen", "FLAC-Bit-Depth-Policy: lossy -> FLAC wird 24 bit (s32), AAC/MP3 haben keine Bittiefe - 16 bit festlegen? (Entscheidung)", "Row BitRate/BitDepth/SampleRate bleiben die alten Werte (MP3 320 -> AIFF-Row zeigt 320 kbps). Echte Datei-Werte schreiben oder Herkunft behalten? (Entscheidung, betrifft quality-tiers)", "Export-Kopien-Modus hat keine UI (nur POST /api/library/format-swap/export)", "Batch ohne einen konvertierbaren Track (alle übersprungen) legt trotzdem Snapshot + Manifest an; Rollback davon setzt die DB zurück", "Cue/Grid-Lage nach MP3/AAC -> PCM in Rekordbox/am CDJ prüfen (Encoder-Delay; Hardware-Phase)", "3049 *.m4a.backup-* (32 GB) nach Verify löschen", "Research-Doc -> implemented_ (Owner-Sign-off)"]
+notes = "PC-Test 2026-11-28 (fix/format-converter-pc-test, Library-Kopie, 13 echte Rows auf Kopien in tmp/fc umgehängt: MP3 CBR320 LAME/ohne Info/VBR/Umlaut, 2x M4A AAC 257k (1x poln. Name), FLAC 16+24, WAV 16+24, 1-s-WAV 24, AIFF FileType 12 + 6; jede Quelle x AIFF/FLAC/WAV/MP3 = 41 Konvertierungen): alle dekodieren mit gleicher Sample-Zahl wie die Quelle, lossless->lossless PCM-md5 bit-gleich (16 und 24 bit), lossy->PCM gleich dem Quell-Decode; Row zeigt die neue Datei mit FileType + FileSize, BPM/Length/AnalysisDataPath/Key/Rating/Cues/Playlists unverändert, die 5029 übrigen Rows hash-gleich; Original liegt sha-gleich als .backup-<ts> daneben (wie die UI sagt); 2. Lauf = 0 geplant, kein Manifest. Rollback: 11 Dateien sha-gleich zurück, 11 Ziele gelöscht, 13 Rows identisch, integrity_check ok. Abbruch (ffmpeg gekillt): Original + Row unverändert, keine Restdatei. Ersatz-rekordbox.exe: execute 409, Rollback 409, Dateien unverändert; Export (kein Gate) 13/13 je Ziel. Tags (ffprobe) bleiben, außer WAV-INFO (kein Key/Composer/AlbumArtist) und M4A->AIFF/MP3-Datum ohne .000Z. Vorher auf main bewiesen + gefixt: 24 bit -> 16 bit bei AIFF/WAV (jetzt pcm_s24be/pcm_s24le), Cover fehlte immer (jetzt mutagen; WAV ohne Cover), ffmpeg -y überschrieb eine vorhandene X.aiff und Rollback löschte sie (jetzt übersprungen + Dry-Run-Warnung), gekilltes ffmpeg ließ 5,7 MB Rest liegen (jetzt .lms-convert-Arbeitsdatei), Rekordbox-Sperre: execute 200 und /batch 404 endlos (jetzt 409 + Batch gespeichert), Track-Liste zeigte nach dem Batch den alten Pfad (jetzt Cache-Pfad, Rollback lädt neu), .aif wurde erneut konvertiert, MP3-Label 'LAME -q:a 0'. Doc steht noch auf evaluated_."
 
 [[feature]]
 id = "format-converter-filetype-fix"
@@ -309,7 +310,8 @@ name = "Pioneer-FileType-Codes"
 status = "shipped"
 test = "testen"
 desc = "Converter schreibt korrekte FileType-Codes (AIFF 12, WAV 11, FLAC 5)."
-notes = "Basiert auf main. Mit PR #58 nur MAP.md-Konflikt (regen)."
+todo = ["2868 alte AIFF-Rows tragen noch FileType 6 (frühere Builds); der Converter überspringt sie als schon-AIFF - Migration auf 12 oder Rekordbox-Neuanalyse abwarten (Entscheidung)"]
+notes = "PC-Test 2026-11-28 (Library-Kopie): jede Konvertierung schreibt den Pioneer-Code des Ziels - AIFF 12 (aus FileType 1/4/5/11), FLAC 5 (aus 1/4/11/12/6), WAV 11 (aus 1/4/5/12/6), MP3 1 (aus 4/5/11/12/6); nicht konvertierte Rows behalten ihren Code. Auf main seit 240f97a (Merge e9fc792)."
 
 [[feature]]
 id = "format-converter-mp3-cbr"
@@ -319,6 +321,7 @@ name = "MP3 320 CBR statt V0"
 status = "shipped"
 test = "testen"
 desc = "MP3-Export einheitlich 320 kbps CBR (K9), keine Bitrate-Inflation bei lossy Quellen."
+notes = "PC-Test 2026-11-28 (Library-Kopie, Frame-Walk der Ausgabe): FLAC 16/24, WAV 16/24, AIFF x2, 1-s-WAV -> MP3 alle Frames 320 kbps + LAME-Info-Header (CBR); M4A AAC 257 kbps -> alle Frames 256 kbps (nicht 320); Sample-Zahl gleich der Quelle (Gapless-Header). MP3-Quellen werden bei Ziel MP3 übersprungen. UI-Label hieß noch 'LAME -q:a 0', jetzt '320 kbps CBR'. Auf main seit 2572f8a."
 
 [[feature]]
 id = "format-converter-parallel-impl"
