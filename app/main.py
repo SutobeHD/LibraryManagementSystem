@@ -157,6 +157,7 @@ from .usb_manager import (
     UsbSyncEngine,
     refuse_reason_for_format,
 )
+from .xml_upload import InvalidLibraryXml, replace_library_xml
 
 # Per-operation lock — prevents race conditions on concurrent sync requests (Criterion 10)
 _sync_lock = asyncio.Lock()
@@ -1106,16 +1107,17 @@ async def file_write(r: FileWriteReq):
         raise HTTPException(500, safe_error_message(e))
 
 
-def _replace_and_load_xml(src: BinaryIO, target_path: Path) -> None:
-    """Overwrite ``target_path`` with the upload and reload the library from it.
+def _replace_and_load_xml(src: BinaryIO, target_path: Path) -> Path | None:
+    """Swap the upload in as ``target_path`` and load it (see ``app/xml_upload.py``).
 
     Under db_lock: once loaded, target_path *is* the library file, so the
-    overwrite must not interleave with a save_xml from another thread.
+    overwrite must not interleave with a save_xml from another thread. Pending
+    changes are flushed first: load_xml would otherwise flush them over the upload.
     """
     with db_lock():
-        with open(target_path, "wb") as f:
-            shutil.copyfileobj(src, f, _STREAM_CHUNK_BYTES)
-        db.load_library(str(target_path))
+        if not db.xml_db.flush():
+            raise HTTPException(500, "Could not save the current library; nothing was replaced.")
+        return replace_library_xml(src, target_path, db.load_library, _STREAM_CHUNK_BYTES)
 
 
 @app.post("/api/xml/clean", dependencies=[Depends(require_session)])
@@ -1124,6 +1126,16 @@ async def clean_xml(
     artist_folder: str = Form("_AUTO_ARTISTS"),
     label_folder: str = Form("_AUTO_LABELS"),
 ):
+    """Load an uploaded Rekordbox XML as the XML library. Cleans nothing (see xml_upload).
+
+    409 in live mode: there it overwrote ``rekordbox.xml`` and reloaded master.db.
+    """
+    if getattr(db, "mode", None) == "live":
+        raise HTTPException(
+            409,
+            "Loading a Rekordbox XML replaces the XML library and works in XML mode only. "
+            "Your Rekordbox library is open.",
+        )
     try:
         # SECURITY: Validate file extension
         if not file.filename or not file.filename.lower().endswith(".xml"):
@@ -1131,14 +1143,17 @@ async def clean_xml(
 
         # SECURITY: Fixed target path — no user-controlled filename
         target_path = Path("rekordbox.xml")
-        await asyncio.to_thread(_replace_and_load_xml, file.file, target_path)
+        backup = await asyncio.to_thread(_replace_and_load_xml, file.file, target_path)
 
         return {
             "status": "success",
             "message": "XML Uploaded and Scanned",
             "tracks": len(db.tracks),
             "playlists": len(db.playlists),
+            "backup": backup.name if backup else None,
         }
+    except InvalidLibraryXml as e:
+        raise HTTPException(400, str(e)) from e
     except HTTPException:
         raise
     except Exception as e:
