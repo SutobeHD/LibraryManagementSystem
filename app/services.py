@@ -4,7 +4,6 @@ import datetime
 import json
 import logging
 import os
-import re
 import shutil
 import subprocess
 import threading
@@ -783,29 +782,9 @@ class LibraryTools:
 
     @staticmethod
     def smart_rename(track_ids, pattern):
-        results = {"success": [], "errors": []}
-        for tid in track_ids:
-            track = db.get_track_details(tid)
-            if not track:
-                continue
-            new_name = (
-                pattern.replace("%Artist%", track.get("Artist", ""))
-                .replace("%Title%", track.get("Title", ""))
-                .replace("%BPM%", str(round(track.get("BPM", 0))))
-                .replace("%Key%", track.get("Key", ""))
-            )
-            new_name = re.sub(r'[<>:"/\\|?*]', "", new_name).strip()
-            src = Path(track["path"])
-            target = src.parent / (new_name + src.suffix)
-            try:
-                if target.exists() and target != src:
-                    target = src.parent / (f"{new_name}_1{src.suffix}")
-                os.rename(src, target)
-                db.update_track_path(tid, str(target))
-                results["success"].append({"id": tid})
-            except Exception as e:
-                results["errors"].append(str(e))
-        return results
+        from .smart_rename import rename_tracks
+
+        return rename_tracks(db, track_ids, pattern)
 
 
 class SettingsManager:

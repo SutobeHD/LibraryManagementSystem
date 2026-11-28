@@ -1502,14 +1502,10 @@ class RekordboxDB:
         derived from path, not stored separately in memory). The XML file
         is persisted before returning.
 
-        Live mode: rbox's master.db stores FolderPath / FileNameL as two
-        separate columns and the rbox API does not expose a stable
-        write path for the file-name component. We attempt the in-memory
-        cache update so the UI stays consistent, but the master.db itself
-        is not modified — direct file-rename inside Rekordbox is fragile
-        and best done via Rekordbox's own "Relocate" feature. Returns
-        False in live mode after logging a warning so callers can surface
-        the limitation to the user.
+        Live mode: ``LiveRekordboxDB.update_track_path`` writes the row's
+        FolderPath (full path) + FileNameL, the way the format swap relinks a
+        row. It used to update the cache only and return False, which the
+        rename ignored: the master.db row kept the old, now missing file.
         """
         tid = str(tid)
         if self.mode == "xml":
@@ -1520,20 +1516,9 @@ class RekordboxDB:
             self.xml_db.save_xml()
             logger.info("update_track_path: XML track %s -> %s", tid, new_path)
             return True
-        else:
-            # Live mode: keep the cached path in sync so the UI reflects
-            # the on-disk rename, but don't touch master.db — rbox track
-            # path mutations require split FolderPath/FileNameL writes
-            # that are not safely exposed.
-            if self.live_db and tid in self.live_db.tracks:
-                self.live_db.tracks[tid]["path"] = new_path
-            logger.warning(
-                "update_track_path: live-mode rename for track %s — in-memory cache "
-                "updated but master.db FolderPath/FileNameL was NOT persisted. Use "
-                "Rekordbox's 'Relocate' feature to repair the link.",
-                tid,
-            )
+        if self.live_db is None:
             return False
+        return self.live_db.update_track_path(tid, new_path)
 
     # --- Artist-entity passthroughs (Artist-Hub merge) -------------------
     #

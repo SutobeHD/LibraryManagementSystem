@@ -3496,8 +3496,9 @@ def ren_t(r: RenameReq):
 
     Pattern tokens: %Artist%, %Title%, %BPM%, %Key%. Windows-illegal
     characters are stripped. Returns {"success": [...], "errors": [...]}.
-    See LibraryTools.smart_rename for details.
+    The library row follows each renamed file (see app/smart_rename.py).
     """
+    _reject_while_rekordbox_runs("renaming files")
     try:
         return LibraryTools.smart_rename(r.track_ids, r.pattern)
     except Exception as e:

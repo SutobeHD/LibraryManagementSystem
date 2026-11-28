@@ -50,6 +50,7 @@ GUARDED: list[tuple[str, str, dict[str, Any] | None]] = [
     ("POST", "/api/tools/duplicates/merge", {"keep_id": "1", "remove_ids": ["2"]}),
     ("POST", "/api/tools/duplicates/merge-all", None),
     ("POST", "/api/duplicates/merge", {"keep_path": "C:/a.mp3", "remove_paths": ["C:/b.mp3"]}),
+    ("POST", "/api/tools/rename", {"track_ids": ["1"], "pattern": "%Title%"}),
     ("POST", "/api/soundcloud/sync", {"playlist_ids": [1]}),
     ("POST", "/api/soundcloud/sync-all", None),
     ("POST", "/api/soundcloud/merge", {"playlist_ids": [1], "merged_name": "M"}),
@@ -105,6 +106,7 @@ def tripwires(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         (main.LibraryTools, "clean_track_titles"),
         (main.LibraryTools, "generate_smart_playlists"),
         (main.LibraryTools, "find_duplicates"),
+        (main.LibraryTools, "smart_rename"),
         (main.ImportManager, "process_import"),
         (main.RekordboxBridge, "import_library"),
     ):

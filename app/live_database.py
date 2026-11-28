@@ -1284,6 +1284,32 @@ class LiveRekordboxDB:
     def update_track_comment(self, tid: str, comment: str) -> bool:
         return self.update_track_metadata(tid, {"Comment": comment})
 
+    def update_track_path(self, tid: str, new_path: str) -> bool:
+        """Point a row at its renamed file: ``FolderPath`` (full path) + ``FileNameL``.
+
+        Same two columns ``library_format_swap`` writes when it relinks a row. False
+        (cache untouched) when the row is unknown or the write fails.
+        """
+        from .database import db_lock
+
+        tid = str(tid)
+        target = Path(new_path)
+        try:
+            with db_lock():
+                item = self.db.get_content_by_id(tid)
+                if item is None:
+                    logger.warning("op=update_track_path tid=%s unknown row", tid)
+                    return False
+                item.folder_path = str(target)
+                item.file_name_l = target.name
+                self.db.update_content(item)
+        except Exception as e:  # rbox raises its own MasterDbError (no common base)
+            logger.error("op=update_track_path tid=%s write failed: %s", tid, e)
+            return False
+        if tid in self.tracks:
+            self.tracks[tid]["path"] = str(target)
+        return True
+
     def update_track_metadata(self, tid: str, updates: dict[str, Any]) -> bool:
         """Write ``updates`` to one master.db row. True once every field landed.
 
