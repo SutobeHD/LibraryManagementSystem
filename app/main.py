@@ -1304,8 +1304,20 @@ def get_library_tracks(light: bool = False) -> Response:
         return Response(content=b"[]", media_type="application/json")
 
 
+def _health_list_response(tracks: list[dict[str, Any]]) -> Response:
+    """Library-Health list: light rows, encoded in the threadpool like /api/library/tracks.
+
+    A returned list of full track dicts was serialised on the event loop: with the beat
+    grids loaded, "Lost" (4403 of 5042 tracks) was 130 MB and froze the backend for 19 s.
+    """
+    return Response(
+        content=_encode_track_list([_light_track(t) for t in tracks]),
+        media_type="application/json",
+    )
+
+
 @app.get("/api/insights/low_quality")
-def get_low_quality_tracks():
+def get_low_quality_tracks() -> Response:
     threshold = 320
     try:
         from .services import SettingsManager
@@ -1326,20 +1338,20 @@ def get_low_quality_tracks():
         except (ValueError, TypeError) as e:
             logger.debug(f"Skipping track with invalid bitrate: {t.get('Name', '?')}: {e}")
 
-    return tracks
+    return _health_list_response(tracks)
 
 
 @app.get("/api/insights/no_artwork")
-def get_no_artwork_tracks():
+def get_no_artwork_tracks() -> Response:
     try:
-        return db.get_tracks_missing_artwork()
+        return _health_list_response(db.get_tracks_missing_artwork())
     except Exception as e:
         logger.error(f"Error fetching no-artwork tracks: {e}")
-        return []
+        return _health_list_response([])
 
 
 @app.get("/api/insights/lost")
-def get_lost_tracks():
+def get_lost_tracks() -> Response:
     logger.info("Fetching lost tracks (low play count)...")
 
     threshold = 0
@@ -1359,7 +1371,7 @@ def get_lost_tracks():
                 tracks.append(t)
         except (ValueError, TypeError) as e:
             logger.debug(f"Skipping track with invalid playcount: {t.get('Name', '?')}: {e}")
-    return tracks
+    return _health_list_response(tracks)
 
 
 @app.get("/api/labels")
