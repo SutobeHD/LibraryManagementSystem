@@ -20,7 +20,7 @@ from mutagen.flac import FLAC
 from mutagen.id3 import APIC, ID3
 
 from .config import EXPORT_DIR, FFMPEG_BIN, REKORDBOX_ROOT
-from .database import db
+from .database import db, db_lock
 
 try:
     import soundfile as sf
@@ -708,7 +708,16 @@ class LibraryTools:
         Returns a report. ``legacy_by_artist`` is non-None while a folder from
         the old generator is still in the library — nothing deletes it here; the
         user's playlists are theirs to keep or remove.
+
+        Re-runs reuse the label's playlist in "By Label" and only add tracks it
+        lacks (``labels_updated`` / ``tracks_added``); nothing is ever removed.
+        Every run used to create each label playlist again, side by side.
         """
+        with db_lock():
+            return LibraryTools._generate_label_playlists(label_threshold)
+
+    @staticmethod
+    def _generate_label_playlists(label_threshold: int) -> dict[str, Any]:
         artists_note = {
             "source": "artist_hub",
             "endpoint": "/api/artists/projection/sync",
@@ -757,18 +766,44 @@ class LibraryTools:
                 "By Label", parent_id=auto_folder_id, is_folder=True
             )
 
-        labels_created = 0
+        labels_created = labels_updated = labels_unchanged = tracks_added = 0
+        failed: list[str] = [] if lbl_folder_node else ["By Label"]
         if lbl_folder_node:
             lbl_folder_id = lbl_folder_node["ID"]
+            existing = {
+                p["Name"]: p
+                for p in db.playlists
+                if p.get("ParentID") == lbl_folder_id and p.get("Type") == "1"
+            }
             for lbl, tids in label_map.items():
-                if len(tids) >= label_threshold:
-                    db.create_playlist(lbl, parent_id=lbl_folder_id, tracks=tids)
-                    labels_created += 1
+                if len(tids) < label_threshold:
+                    continue
+                node = existing.get(lbl)
+                if node is None:
+                    if db.create_playlist(lbl, parent_id=lbl_folder_id, tracks=tids):
+                        labels_created += 1
+                    else:
+                        failed.append(lbl)
+                    continue
+                have = set(db.get_playlist_track_ids(node["ID"]))
+                missing = [t for t in tids if t not in have]
+                added = sum(1 for t in missing if db.add_track_to_playlist(node["ID"], t))
+                tracks_added += added
+                if added < len(missing):
+                    failed.append(lbl)
+                if added:
+                    labels_updated += 1
+                elif not missing:
+                    labels_unchanged += 1
 
         db.save()
         return {
-            "ok": True,
+            "ok": not failed,
             "labels_created": labels_created,
+            "labels_updated": labels_updated,
+            "labels_unchanged": labels_unchanged,
+            "tracks_added": tracks_added,
+            "labels_failed": failed,
             "artists": artists_note,
             "legacy_by_artist": legacy_by_artist,
         }

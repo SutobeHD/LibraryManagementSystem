@@ -16,6 +16,10 @@
     restarts; afterwards the list is a plain empty playlist.
   - Fixed: smart-playlist rules "is not" / "does not contain" on Title or
     Comment skipped tracks that have no title or comment.
+  - Fixed: "Auto Playlists > By Label" created every label playlist again on
+    each run (two runs = each label twice). A re-run now reuses the playlist,
+    adds only tracks that gained the label and removes nothing; the response
+    says how many lists are new, updated and unchanged.
 - Rekordbox XML bridge:
   - Fixed: the XML export wrote no cue points for a live (master.db) library.
     Hot cues, memory cues and loops now go out as `POSITION_MARK`.

@@ -5172,6 +5172,10 @@ Tests for `app/services.py`.
 - `  TestSmartPlaylistsRetiredArtistBranch.test_existing_by_artist_folder_is_reported_never_deleted()` — A user who already ran the old generator keeps their playlists.
 - `  TestSmartPlaylistsRetiredArtistBranch.test_no_legacy_folder_reports_none()`
 - `  TestSmartPlaylistsRetiredArtistBranch.test_unreachable_auto_folder_reports_not_ok()`
+- `TestLabelPlaylistsRerun` — A second run reuses the label playlists (it created each one again, side by side).
+- `  TestLabelPlaylistsRerun.test_second_run_changes_nothing()`
+- `  TestLabelPlaylistsRerun.test_newly_labelled_track_is_added_and_nothing_removed()`
+- `  TestLabelPlaylistsRerun.test_failed_playlist_write_is_reported()`
 
 ### `tests/test_settings_caps.py`
 
