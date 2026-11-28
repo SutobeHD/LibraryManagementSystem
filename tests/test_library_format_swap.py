@@ -996,6 +996,42 @@ class TestRollbackReloadsTheLibrary:
         result = FormatSwapEngine(live, "aiff").rollback("manifest-20260101-000000.json")
         live.load.assert_called_once()
         assert result["library_reloaded"] is True
+        assert result["restart_required"] is False
+
+    def test_partial_db_restore_asks_for_a_restart_instead_of_reloading(
+        self, tmp_path, monkeypatch
+    ):
+        # PC 2026-11-28: copy2 over the mapped master.db-shm failed (EINVAL); the
+        # reload then read the restored WAL through the stale wal-index and failed.
+        rb = tmp_path / "rb"
+        rb.mkdir()
+        backups = tmp_path / "backups" / "20260101-000000"
+        backups.mkdir(parents=True)
+        db_backups = {}
+        for suffix in ("", "-wal", "-shm"):
+            (rb / f"master.db{suffix}").write_bytes(b"live")
+            (backups / f"master.db{suffix}").write_bytes(b"snap")
+            db_backups[str(rb / f"master.db{suffix}")] = str(backups / f"master.db{suffix}")
+        (backups / "manifest-20260101-000000.json").write_text(
+            json.dumps({"timestamp": "20260101-000000", "db_backups": db_backups, "tracks": []})
+        )
+        monkeypatch.setattr(lfs, "_backup_root", lambda: tmp_path / "backups")
+        monkeypatch.setattr(lfs, "_check_rekordbox_running", lambda: False)
+        real_copy = lfs.shutil.copy2
+
+        def _copy(src, dst, *a, **k):
+            if str(dst).endswith("-shm"):
+                raise OSError(22, "Invalid argument")
+            return real_copy(src, dst, *a, **k)
+
+        monkeypatch.setattr(lfs.shutil, "copy2", _copy)
+        live = MagicMock()
+        result = FormatSwapEngine(live, "aiff").rollback("manifest-20260101-000000.json")
+        live.load.assert_not_called()
+        assert result["restart_required"] is True
+        assert result["db_restore_failed"] == ["master.db-shm"]
+        assert result["db_restored"] is False
+        assert (rb / "master.db").read_bytes() == b"snap"
 
 
 class TestExportPartialCleanup:

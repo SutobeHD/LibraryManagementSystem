@@ -1607,6 +1607,7 @@ class FormatSwapEngine:
 
         with _engine_lock:
             # Wholesale master.db overwrite — must exclude every other writer.
+            restore_failed: list[str] = []
             with db_lock():
                 for orig_str, bk_str in (manifest.get("db_backups") or {}).items():
                     bk = Path(bk_str)
@@ -1616,6 +1617,7 @@ class FormatSwapEngine:
                             shutil.copy2(bk, orig)
                         except OSError as e:
                             logger.warning("rollback: DB restore failed for %s: %s", orig, e)
+                            restore_failed.append(orig.name)
 
             restored_audio = 0
             deleted_target = 0
@@ -1651,9 +1653,19 @@ class FormatSwapEngine:
 
             # master.db was replaced wholesale: reload, or the app keeps showing
             # converted paths (deleted above) and edits the snapshot dropped.
+            # A partial restore (PC 2026-11-28: the -shm is memory-mapped by the
+            # open connections, copy2 fails with EINVAL) leaves the old wal-index
+            # over the restored WAL: every read in this session then fails
+            # ("hmac check failed", "disk I/O error") while the files on disk
+            # are consistent. Only a restart reads them cleanly — no reload.
             reloaded = False
             load = getattr(self.live_db, "load", None)
-            if callable(load):
+            if restore_failed:
+                logger.error(
+                    "rollback: %s not restored — restart the app before any other change",
+                    ", ".join(restore_failed),
+                )
+            elif callable(load):
                 try:
                     reloaded = bool(load())
                 except Exception as e:  # rbox raises its own exception types
@@ -1664,7 +1676,9 @@ class FormatSwapEngine:
             "tracks_in_manifest": len(manifest.get("tracks") or []),
             "audio_restored": restored_audio,
             "target_deleted": deleted_target,
-            "db_restored": bool(manifest.get("db_backups")),
+            "db_restored": bool(manifest.get("db_backups")) and not restore_failed,
+            "db_restore_failed": restore_failed,
+            "restart_required": bool(restore_failed),
             "library_reloaded": reloaded,
         }
 

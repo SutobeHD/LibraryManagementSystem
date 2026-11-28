@@ -4403,6 +4403,7 @@ Tests for app.library_format_swap.
 - `  TestCoverCopy.test_in_place_convert_copies_the_cover()`
 - `TestRollbackReloadsTheLibrary`
 - `  TestRollbackReloadsTheLibrary.test_rollback_reloads_after_the_snapshot_restore()`
+- `  TestRollbackReloadsTheLibrary.test_partial_db_restore_asks_for_a_restart_instead_of_reloading()`
 - `TestExportPartialCleanup`
 - `  TestExportPartialCleanup.test_failed_export_removes_its_partial_file()`
 

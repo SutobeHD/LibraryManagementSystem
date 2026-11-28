@@ -239,9 +239,16 @@ const FormatConverterView = () => {
             const res = await api.post('/api/library/format-swap/rollback', {
                 manifest_filename: rollbackTarget,
             });
-            toast.success(
-                `Rolled back: ${res.data.audio_restored} files, ${res.data.target_deleted} targets removed.`
-            );
+            if (res.data.restart_required) {
+                // The files on disk are back, but this session can no longer read master.db.
+                toast.error(
+                    `Rolled back ${res.data.audio_restored} files, but ${(res.data.db_restore_failed || []).join(', ')} was locked. Restart the app now, before any other change.`
+                );
+            } else {
+                toast.success(
+                    `Rolled back: ${res.data.audio_restored} files, ${res.data.target_deleted} targets removed.`
+                );
+            }
             await fetchManifests();
             setRollbackTarget('');
         } catch (err) {
