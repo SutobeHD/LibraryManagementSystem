@@ -3594,9 +3594,13 @@ def create_smart_pl(r: SmartPlaylistCreateReq):
 def update_smart_pl(r: SmartPlaylistUpdateReq):
     try:
         ok = db.update_smart_playlist(r.pid, r.criteria)
-        return {"status": "success" if ok else "error"}
     except Exception as e:
         raise HTTPException(500, safe_error_message(e))
+    if not ok:
+        raise HTTPException(
+            409, "Unknown smart playlist, or a Rekordbox intelligent list: edit those in Rekordbox."
+        )
+    return {"status": "success"}
 
 
 @app.get("/api/playlists/smart/{pid}/evaluate")

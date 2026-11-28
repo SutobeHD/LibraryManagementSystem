@@ -5236,6 +5236,11 @@ Tests for app/smart_playlist_engine.py — the smart-playlist rule evaluator.
 - `test_from_xml_node_parses_conditions()`
 - `test_from_xml_node_none_returns_empty()`
 - `test_to_xml_attrs_roundtrips_root_flags()`
+- `test_missing_text_value_counts_as_empty()`
+- `test_app_smart_list_track_list_shows_its_matches()`
+- `test_update_keeps_tree_node_and_track_list_in_step()`
+- `test_update_refuses_rekordbox_lists_and_unknown_ids()`
+- `test_update_route_refused_edit_is_409_not_success()`
 
 ### `tests/test_soundcloud_api.py`
 

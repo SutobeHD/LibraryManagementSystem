@@ -8,6 +8,14 @@
     "greater" as "equals", "less" as "not equals"), so 13 of 38 lists on a
     5041-track library were wrong: "Fast Trance" (BPM > 159) was empty, "Kein
     Genre" listed the whole library. All 38 now match the list definitions.
+  - Fixed: a smart playlist made in the app showed no tracks when opened in live
+    mode (only the editor preview listed them). It now lists its matches, and
+    the editor reopens with the saved rules. Editing a Rekordbox intelligent
+    list is refused with a message instead of a false "updated" toast.
+    Known gap: in live mode the rules still live only until the backend
+    restarts; afterwards the list is a plain empty playlist.
+  - Fixed: smart-playlist rules "is not" / "does not contain" on Title or
+    Comment skipped tracks that have no title or comment.
 - Rekordbox XML bridge:
   - Fixed: the XML export wrote no cue points for a live (master.db) library.
     Hot cues, memory cues and loops now go out as `POSITION_MARK`.
