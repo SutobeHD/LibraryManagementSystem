@@ -431,6 +431,13 @@ class _FakePlaylistDb:
         self.playlists.append(node)
         return node
 
+    def get_playlist_track_ids(self, pid) -> list:
+        return list(next(p for p in self.playlists if p["ID"] == pid)["Tracks"])
+
+    def add_track_to_playlist(self, pid, tid) -> bool:
+        next(p for p in self.playlists if p["ID"] == pid)["Tracks"].append(tid)
+        return True
+
     def save(self) -> None:
         self.saved += 1
 
@@ -540,3 +547,59 @@ class TestSmartPlaylistsRetiredArtistBranch:
         assert report["ok"] is False
         assert report["labels_created"] == 0
         assert fake.saved == 0
+
+
+class TestLabelPlaylistsRerun:
+    """A second run reuses the label playlists (it created each one again, side by side)."""
+
+    def test_second_run_changes_nothing(self, monkeypatch) -> None:
+        from app import services
+
+        fake = _FakePlaylistDb(tracks=_library())
+        monkeypatch.setattr(services, "db", fake)
+
+        services.LibraryTools.generate_smart_playlists(label_threshold=3)
+        before = [dict(p, Tracks=list(p["Tracks"])) for p in fake.playlists]
+        report = services.LibraryTools.generate_smart_playlists(label_threshold=3)
+
+        assert fake.playlists == before
+        assert report["labels_created"] == 0
+        assert report["labels_unchanged"] == 1
+        assert (report["labels_updated"], report["tracks_added"]) == (0, 0)
+        assert report["ok"] is True
+
+    def test_newly_labelled_track_is_added_and_nothing_removed(self, monkeypatch) -> None:
+        from app import services
+
+        fake = _FakePlaylistDb(tracks=_library(n_artist=0, n_label=4))
+        monkeypatch.setattr(services, "db", fake)
+        services.LibraryTools.generate_smart_playlists(label_threshold=3)
+        label_pl = next(p for p in fake.playlists if p["Name"] == "Boysnoize Records")
+        label_pl["Tracks"].append("hand-picked")  # the user's own addition stays
+
+        fake.tracks["new"] = {"Artist": "X", "Label": "Boysnoize Records"}
+        report = services.LibraryTools.generate_smart_playlists(label_threshold=3)
+
+        assert [p["Name"] for p in fake.playlists].count("Boysnoize Records") == 1
+        assert label_pl["Tracks"] == ["b0", "b1", "b2", "b3", "hand-picked", "new"]
+        assert (report["labels_updated"], report["tracks_added"]) == (1, 1)
+
+    def test_failed_playlist_write_is_reported(self, monkeypatch) -> None:
+        from app import services
+
+        fake = _FakePlaylistDb(tracks=_library())
+        real_create = fake.create_playlist
+        monkeypatch.setattr(
+            fake,
+            "create_playlist",
+            lambda name, *a, **k: (
+                None if name == "Boysnoize Records" else real_create(name, *a, **k)
+            ),
+        )
+        monkeypatch.setattr(services, "db", fake)
+
+        report = services.LibraryTools.generate_smart_playlists(label_threshold=3)
+
+        assert report["ok"] is False
+        assert report["labels_created"] == 0
+        assert report["labels_failed"] == ["Boysnoize Records"]

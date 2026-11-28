@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+- Playlists and tags:
+  - Fixed: Rekordbox intelligent playlists showed the wrong tracks in live mode.
+    The app read Rekordbox's rule codes from an old table ("is" as "contains",
+    "greater" as "equals", "less" as "not equals"), so 13 of 38 lists on a
+    5041-track library were wrong: "Fast Trance" (BPM > 159) was empty, "Kein
+    Genre" listed the whole library. All 38 now match the list definitions.
+  - Fixed: a smart playlist made in the app showed no tracks when opened in live
+    mode (only the editor preview listed them). It now lists its matches, and
+    the editor reopens with the saved rules. Editing a Rekordbox intelligent
+    list is refused with a message instead of a false "updated" toast.
+    Known gap: in live mode the rules still live only until the backend
+    restarts; afterwards the list is a plain empty playlist.
+  - Fixed: smart-playlist rules "is not" / "does not contain" on Title or
+    Comment skipped tracks that have no title or comment.
+  - Fixed: "Auto Playlists > By Label" created every label playlist again on
+    each run (two runs = each label twice). A re-run now reuses the playlist,
+    adds only tracks that gained the label and removes nothing; the response
+    says how many lists are new, updated and unchanged.
+  - Fixed: "Clean" (remove the artist from titles like "Artist - Title") failed
+    on the first title it would change and cleaned nothing. It now writes
+    each title like a normal edit (file tag only with "write tags to files"
+    on), never empties a title, and `dry_run` previews the changes. The
+    "Clean" button now shows the first before/after pairs and asks first.
+  - Fixed: setting MyTags on a track in live mode answered "success" although
+    nothing reached master.db (rbox 0.1.7 cannot write MyTags), and a failed
+    removal vanished from the app's view anyway. The route now answers with an
+    error and the view keeps what master.db holds. MyTags linked twice in
+    master.db ("Schranz, Schranz") show once.
 - Rekordbox XML bridge:
   - Fixed: the XML export wrote no cue points for a live (master.db) library.
     Hot cues, memory cues and loops now go out as `POSITION_MARK`.
