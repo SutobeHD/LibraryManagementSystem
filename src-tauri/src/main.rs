@@ -13,9 +13,13 @@ use soundcloud_client::{ScTokenSet, Track};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager, State};
 #[cfg(not(debug_assertions))]
-use tauri_plugin_shell::{process::CommandEvent, ShellExt};
+use tauri_plugin_shell::{
+    process::{CommandChild, CommandEvent},
+    ShellExt,
+};
 
 /// Release-build sidecar program name. Must match `bundle.externalBin`
 /// (`binaries/RB_Backend`) in `tauri.conf.json`, the `shell:allow-spawn`
@@ -25,6 +29,23 @@ use tauri_plugin_shell::{process::CommandEvent, ShellExt};
 /// `sidecar_name_tests` below.
 #[cfg_attr(debug_assertions, allow(dead_code))]
 const SIDECAR_NAME: &str = "RB_Backend";
+
+/// Loopback origin the Python sidecar binds (`app/main.py`, fixed port).
+const BACKEND_ORIGIN: &str = "http://127.0.0.1:8000";
+
+/// How long the exiting app keeps offering the shutdown request to a sidecar
+/// that does not take it yet. A one-file sidecar unpacks and imports for about
+/// 8 s before it listens; killing it in that phase leaves its whole unpacked
+/// temp dir (hundreds of MB) behind, so the app waits for it to come up.
+const BACKEND_ACCEPT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long the sidecar gets to end after it accepted the shutdown request.
+/// Covers its 0.5 s drain + save flush and the PyInstaller bootloader deleting
+/// the unpacked temp dir afterwards.
+const BACKEND_EXIT_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Per-attempt budget of the shutdown request sent while exiting.
+const SHUTDOWN_REQUEST_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// Shared boot-time session token captured from the Python sidecar's stdout.
 ///
@@ -156,6 +177,167 @@ fn try_capture_token(line: &str, token: &Arc<Mutex<String>>) -> bool {
         }
     }
     true
+}
+
+/// Ask the sidecar to shut itself down (`POST /api/system/shutdown`).
+///
+/// Returns `true` only for a 2xx answer. `false` covers a backend that is not
+/// listening (still booting, already gone), a foreign process on the port
+/// (401 — not our token), a timeout and a token that was never captured. The
+/// token travels in the `Authorization` header only and is never logged.
+fn request_backend_shutdown(app: &tauri::AppHandle) -> bool {
+    let token = app
+        .try_state::<SessionToken>()
+        .and_then(|state| state.0.lock().ok().map(|guard| guard.clone()))
+        .unwrap_or_default();
+    if token.is_empty() {
+        return false;
+    }
+    tauri::async_runtime::block_on(async {
+        let client = match reqwest::Client::builder()
+            .no_proxy()
+            // Nothing listening must fail fast: Windows otherwise retries a
+            // refused loopback connect for about two seconds.
+            .connect_timeout(Duration::from_millis(300))
+            .timeout(SHUTDOWN_REQUEST_TIMEOUT)
+            .build()
+        {
+            Ok(client) => client,
+            Err(e) => {
+                log::warn!("[backend] Shutdown request not sent: {e}");
+                return false;
+            }
+        };
+        client
+            .post(format!("{BACKEND_ORIGIN}/api/system/shutdown"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map(|resp| resp.status().is_success())
+            .unwrap_or(false)
+    })
+}
+
+/// Let a backend the app started itself end on its own terms.
+///
+/// Asks it to shut down — so it flushes pending library saves and, in the
+/// frozen build, the PyInstaller bootloader gets to delete its unpacked temp
+/// dir — then polls `has_exited`. The request is repeated until one is
+/// accepted (`BACKEND_ACCEPT_TIMEOUT`): a sidecar that was still booting when
+/// the window closed starts listening a few seconds later. From then on it
+/// has `BACKEND_EXIT_TIMEOUT` to end.
+///
+/// Returns `true` when the process ended by itself, `false` when the caller
+/// has to kill it.
+fn stop_backend_gracefully(app: &tauri::AppHandle, mut has_exited: impl FnMut() -> bool) -> bool {
+    let started = Instant::now();
+    let mut accepted_at: Option<Instant> = None;
+    loop {
+        if has_exited() {
+            return true;
+        }
+        match accepted_at {
+            Some(at) if at.elapsed() >= BACKEND_EXIT_TIMEOUT => return false,
+            Some(_) => {}
+            None if started.elapsed() >= BACKEND_ACCEPT_TIMEOUT => return false,
+            None => {
+                if request_backend_shutdown(app) {
+                    accepted_at = Some(Instant::now());
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Kill `pid` together with every process below it.
+///
+/// `Child::kill` ends exactly one process, and both things the app starts are
+/// trees: the one-file sidecar is a PyInstaller bootloader running the real
+/// interpreter (plus its worker processes) as children, and the dev Vite
+/// server sits behind `cmd.exe /c npm run dev`. Killing the root alone left
+/// the leaf alive and listening on its port.
+#[cfg(target_os = "windows")]
+fn kill_process_tree(label: &str, pid: u32) {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let outcome = Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    match outcome {
+        Ok(status) if status.success() => log::info!("[{label}] Process tree {pid} killed."),
+        // 128 = no such process: it ended between the check and the kill.
+        Ok(status) => log::info!("[{label}] taskkill for {pid} ended with {status}."),
+        Err(e) => log::warn!("[{label}] Could not run taskkill for {pid}: {e}"),
+    }
+}
+
+/// The release sidecar, kept so the app can stop it when it exits.
+///
+/// `tauri-plugin-shell` only tracks (and kills on exit) children spawned over
+/// IPC from the webview; a child spawned from Rust is the app's own job.
+/// Without this the sidecar outlived every window close that did not go
+/// through the in-app Close button, kept port 8000, and the next start talked
+/// to it with a token it did not know (401 on every mutation).
+#[cfg(not(debug_assertions))]
+struct SidecarProcess {
+    child: Mutex<Option<CommandChild>>,
+    /// Set by the stdout loop on `CommandEvent::Terminated`.
+    exited: Arc<AtomicBool>,
+}
+
+#[cfg(not(debug_assertions))]
+fn stop_backend_on_exit(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<SidecarProcess>() else {
+        return;
+    };
+    let Some(child) = state.child.lock().ok().and_then(|mut guard| guard.take()) else {
+        return;
+    };
+    let exited = Arc::clone(&state.exited);
+    if stop_backend_gracefully(app, || exited.load(Ordering::SeqCst)) {
+        log::info!("[backend] Sidecar stopped.");
+        return;
+    }
+    log::warn!("[backend] Sidecar did not stop on request — killing its process tree.");
+    #[cfg(target_os = "windows")]
+    kill_process_tree("backend", child.pid());
+    let _ = child.kill();
+}
+
+#[cfg(debug_assertions)]
+fn stop_backend_on_exit(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<DevBackendChild>() else {
+        return;
+    };
+    let Ok(mut guard) = state.0.lock() else {
+        return;
+    };
+    if let Some(mut child) = guard.backend.take() {
+        if stop_backend_gracefully(app, || matches!(child.try_wait(), Ok(Some(_)))) {
+            log::info!("[backend] Stopped on app exit.");
+        } else {
+            kill_dev_child("backend", &mut child);
+        }
+    }
+    if let Some(mut child) = guard.vite.take() {
+        kill_dev_child("vite", &mut child);
+    }
+}
+
+#[cfg(debug_assertions)]
+fn kill_dev_child(label: &str, child: &mut std::process::Child) {
+    #[cfg(target_os = "windows")]
+    kill_process_tree(label, child.id());
+    let _ = child.kill();
+    log::info!("[{label}] Killed on app exit.");
 }
 
 #[cfg(debug_assertions)]
@@ -403,7 +585,8 @@ fn spawn_window_watchdog(app: &tauri::AppHandle) {
             .unwrap_or(false);
         if hidden {
             log::warn!(
-                "[window] main still hidden after {}s — frontend never called                  close_splashscreen; revealing it anyway",
+                "[window] main still hidden after {}s — frontend never called \
+                 close_splashscreen; revealing it anyway",
                 REVEAL_DEADLINE.as_secs()
             );
             reveal_main_window(&handle);
@@ -754,10 +937,14 @@ fn main() {
                     .spawn()
                     .map_err(|e| format!("failed to spawn sidecar: {}", e))?;
 
+                let exited = Arc::new(AtomicBool::new(false));
+                app.manage(SidecarProcess {
+                    child: Mutex::new(Some(child)),
+                    exited: Arc::clone(&exited),
+                });
+
                 let token_for_loop = token_handle.clone();
                 tauri::async_runtime::spawn(async move {
-                    // Keep the child alive in this scope
-                    let _child = child;
                     while let Some(event) = rx.recv().await {
                         match event {
                             CommandEvent::Stdout(line) => {
@@ -779,6 +966,17 @@ fn main() {
                             }
                             CommandEvent::Error(err) => {
                                 log::error!("backend-critical: {}", err);
+                            }
+                            CommandEvent::Terminated(payload) => {
+                                exited.store(true, Ordering::SeqCst);
+                                match payload.code {
+                                    Some(0) => log::info!("[backend] Sidecar exited."),
+                                    code => log::error!(
+                                        "[backend] Sidecar exited unexpectedly (code {:?}); \
+                                         the backend stays down until the app is restarted.",
+                                        code
+                                    ),
+                                }
                             }
                             _ => {}
                         }
@@ -808,24 +1006,9 @@ fn main() {
             eprintln!("[fatal] error while building tauri application: {err}");
             std::process::exit(1);
         })
-        .run(|_app_handle, _event| {
-            #[cfg(debug_assertions)]
-            {
-                if let tauri::RunEvent::Exit = _event {
-                    use tauri::Manager;
-                    if let Some(state) = _app_handle.try_state::<DevBackendChild>() {
-                        if let Ok(mut guard) = state.0.lock() {
-                            if let Some(mut child) = guard.backend.take() {
-                                let _ = child.kill();
-                                log::info!("[backend] Killed on app exit.");
-                            }
-                            if let Some(mut child) = guard.vite.take() {
-                                let _ = child.kill();
-                                log::info!("[vite] Killed on app exit.");
-                            }
-                        }
-                    }
-                }
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                stop_backend_on_exit(app_handle);
             }
         });
 }
