@@ -20,6 +20,10 @@
     right away.
   - Fixed: after a conversion the track list still pointed at the old,
     renamed file until the library was reloaded; a rollback now reloads it.
+  - Changed: when a rollback cannot restore `master.db-shm` (Windows keeps it
+    locked while the app runs), the app can no longer read the library until
+    it restarts. The rollback now says so in a red message instead of
+    reporting success; the files on disk are correct after the restart.
   - Fixed: the MP3 target was labelled "LAME -q:a 0"; it is 320 kbps CBR,
     and lossy sources keep their own bitrate.
 - Rekordbox XML bridge:
