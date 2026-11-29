@@ -22,11 +22,11 @@ use tauri_plugin_shell::{
 };
 
 /// Release-build sidecar program name. Must match `bundle.externalBin`
-/// (`binaries/RB_Backend`) in `tauri.conf.json`, the `shell:allow-spawn`
-/// scope in `capabilities/main.json`, and `name=` in `backend.spec` —
+/// (`binaries/RB_Backend`) in `tauri.conf.json` and `name=` in `backend.spec` —
 /// `tauri-plugin-shell` resolves it to `<exe_dir>/RB_Backend.exe`, so any
 /// drift panics the installed app at boot with `os error 2`. Guarded by
-/// `sidecar_name_tests` below.
+/// `sidecar_name_tests` below. No capability is involved: those gate IPC
+/// from the webview, and the sidecar is spawned from Rust.
 #[cfg_attr(debug_assertions, allow(dead_code))]
 const SIDECAR_NAME: &str = "RB_Backend";
 
@@ -1037,24 +1037,32 @@ mod sidecar_name_tests {
         assert_eq!(bins, vec![expected_bin_path().as_str()]);
     }
 
+    /// The sidecar is spawned from Rust, which needs no capability. A process
+    /// permission here would only let webview JS start programs — a second
+    /// backend, for one, which overwrites the session-token file.
     #[test]
-    fn capability_spawn_scope_matches_sidecar_name() {
+    fn capability_lets_the_webview_start_no_process() {
         let cap: serde_json::Value =
             serde_json::from_str(CAPABILITY).expect("capabilities/main.json");
-        let spawn = cap["permissions"]
+        let process_permissions: Vec<&str> = cap["permissions"]
             .as_array()
             .expect("permissions array")
             .iter()
-            .find(|p| p["identifier"] == "shell:allow-spawn")
-            .expect("shell:allow-spawn permission");
-        let scoped: Vec<&str> = spawn["allow"]
-            .as_array()
-            .expect("allow array")
-            .iter()
-            .filter(|e| e["sidecar"] == true)
-            .filter_map(|e| e["name"].as_str())
+            .filter_map(|p| p.as_str().or_else(|| p["identifier"].as_str()))
+            .filter(|id| {
+                matches!(
+                    *id,
+                    "shell:allow-spawn"
+                        | "shell:allow-execute"
+                        | "shell:allow-kill"
+                        | "shell:allow-stdin-write"
+                )
+            })
             .collect();
-        assert_eq!(scoped, vec![expected_bin_path().as_str()]);
+        assert!(
+            process_permissions.is_empty(),
+            "capabilities/main.json grants the webview {process_permissions:?}"
+        );
     }
 
     #[test]

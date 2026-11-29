@@ -1,21 +1,12 @@
 {
     "$schema": "../gen/schemas/desktop-capability.json",
     "identifier": "main-capability",
-    "description": "Capability for the main window to run sidecars",
+    "description": "What the main window's webview may ask for over IPC: external links, file dialogs, export writes, its own window controls. The sidecar is spawned from Rust and needs no permission here.",
     "windows": [
         "main"
     ],
     "permissions": [
         "core:default",
-        {
-            "identifier": "shell:allow-spawn",
-            "allow": [
-                {
-                    "name": "binaries/RB_Backend",
-                    "sidecar": true
-                }
-            ]
-        },
         "shell:allow-open",
         "dialog:default",
         "dialog:allow-open",
