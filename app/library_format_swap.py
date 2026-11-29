@@ -43,7 +43,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from app import ffmpeg_resolver, import_tracker
 from app.config import FFMPEG_BIN
@@ -117,6 +117,24 @@ TARGET_CONFIG: dict[str, dict[str, Any]] = {
         "required_encoder": "libmp3lame",
     },
 }
+
+# Extensions that already are the target format (an .aif row is AIFF too).
+_SAME_FORMAT_EXTS: dict[str, tuple[str, ...]] = {
+    "aiff": (".aiff", ".aif"),
+    "flac": (".flac",),
+    "wav": (".wav",),
+    "mp3": (".mp3",),
+}
+
+# 24-bit PCM codec per container. The aiff muxer has no pcm_s24le tag, so 24-bit
+# AIFF is big-endian. 16-bit stays pcm_s16le (AIFF-C 'sowt'): the only PCM encoder
+# of the stripped PATH ffmpeg, and what the library's AIFF files already are.
+_PCM24_CODEC = {"aiff": "pcm_s24be", "wav": "pcm_s24le"}
+
+# Targets whose container carries a cover. WAV gets none (ffmpeg's wav muxer
+# refuses picture streams). Export copies stream-copy it for mp3/flac.
+_COVER_TARGETS = frozenset({"aiff", "flac", "mp3"})
+_STREAM_COVER_TARGETS = frozenset({"mp3", "flac"})
 
 # MPEG-1 Layer III CBR rates. 320 is the format's ceiling and the top of the
 # CDJ-3000 MP3 spec; libmp3lame clamps anything above it to 320 anyway.
@@ -355,6 +373,115 @@ def _probe_bitrate_bps(audio_path: Path) -> int | None:
     return None
 
 
+def _probe_bit_depth(audio_path: Path) -> int | None:
+    """PCM bit depth of the first audio stream; None for lossy codecs or a failed probe."""
+    try:
+        r = subprocess.run(
+            [
+                _ffprobe_bin(),
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=bits_per_raw_sample,bits_per_sample",
+                "-of",
+                "json",
+                str(audio_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        stream = (json.loads(r.stdout or "{}").get("streams") or [{}])[0]
+    except (subprocess.SubprocessError, OSError, ValueError) as e:
+        logger.debug("ffprobe bit depth failed for %s: %s", audio_path.name, e)
+        return None
+    depths = []
+    for raw in (stream.get("bits_per_raw_sample"), stream.get("bits_per_sample")):
+        try:
+            depths.append(int(raw))
+        except (TypeError, ValueError):  # "N/A", missing
+            continue
+    best = max(depths, default=0)
+    return best or None
+
+
+def _pcm_codec_for(src: Path, target: str) -> str | None:
+    """24-bit PCM codec for an AIFF/WAV encode of a >16-bit source, else None (16-bit)."""
+    codec = _PCM24_CODEC.get(target)
+    if codec is None:
+        return None
+    depth = _probe_bit_depth(src)
+    return codec if depth is not None and depth > 16 else None
+
+
+def _encoder_binary(codec: str) -> str:
+    """ffmpeg binary that carries ``codec``; ``RuntimeError`` when none does."""
+    resolved = ffmpeg_resolver.resolve_for_encoder(codec)
+    if not resolved.available or not resolved.binary:
+        raise RuntimeError(
+            f"24-bit source needs an ffmpeg build with {codec} "
+            f"({resolved.reason or 'none found'}) — not truncated to 16 bit"
+        )
+    return resolved.binary
+
+
+def _embed_cover(src: Path, dst: Path) -> bool:
+    """Copy the source's embedded cover into ``dst`` with mutagen; False when none was written.
+
+    ffmpeg runs with ``-vn``: the stripped PATH build cannot stream-copy an MP3/M4A
+    cover into AIFF ("dimensions not set"). Best effort — the converted audio stays
+    when this fails.
+    """
+    import mutagen
+    from mutagen.aiff import AIFF
+    from mutagen.flac import FLAC, Picture
+    from mutagen.id3 import APIC, ID3, ID3NoHeaderError
+
+    from app.usb_artwork import _extract_embedded
+
+    image = _extract_embedded(src)
+    if not image:
+        return False
+    mime = "image/png" if image[:4] == b"\x89PNG" else "image/jpeg"
+    suffix = dst.suffix.lower()
+    try:
+        apic = APIC(encoding=3, mime=mime, type=3, desc="Cover", data=image)
+        if suffix in (".aiff", ".aif"):
+            aiff = AIFF(str(dst))
+            if aiff.tags is None:
+                aiff.add_tags()
+            cast(Any, aiff.tags).add(apic)  # mypy keeps the narrowed None after add_tags()
+            aiff.save()
+        elif suffix == ".flac":
+            flac = FLAC(str(dst))
+            pic = Picture()
+            pic.type = 3
+            pic.mime = mime
+            pic.data = image
+            flac.add_picture(pic)
+            flac.save()
+        elif suffix == ".mp3":
+            try:
+                id3 = ID3(str(dst))
+            except ID3NoHeaderError:
+                id3 = ID3()
+            id3.add(apic)
+            id3.save(str(dst))
+        else:
+            return False
+    except (mutagen.MutagenError, OSError, ValueError) as e:
+        logger.warning("cover not copied into %s: %s", dst.name, e)
+        return False
+    return True
+
+
+def _convert_tmp_path(dst: Path) -> Path:
+    """Work file next to ``dst``; ffmpeg picks the muxer from the kept extension."""
+    return dst.with_name(f"{dst.stem}.lms-convert{dst.suffix}")
+
+
 def _mp3_kbps_cap(source_bps: int) -> int:
     """Largest standard MP3 CBR rate not above the source's (2 % slack, floor 32k)."""
     limit_kbps = source_bps / 1000 * _SOURCE_BITRATE_SLACK
@@ -387,11 +514,13 @@ def _build_ffmpeg_cmd(
     target: str,
     ffmpeg_bin: str | None = None,
     mp3_kbps: int | None = None,
+    pcm_codec: str | None = None,
 ) -> list[str]:
-    """``mp3_kbps`` overrides the MP3 target's 320k CBR (see ``_mp3_kbps_for``)."""
+    """``mp3_kbps`` overrides the MP3 target's 320k CBR (see ``_mp3_kbps_for``);
+    ``pcm_codec`` the AIFF/WAV 16-bit codec (see ``_pcm_codec_for``)."""
     cfg = TARGET_CONFIG[target]
     if ffmpeg_bin is None:
-        resolved = ffmpeg_resolver.resolve_for_encoder(str(cfg["required_encoder"]))
+        resolved = ffmpeg_resolver.resolve_for_encoder(pcm_codec or str(cfg["required_encoder"]))
         ffmpeg_bin = resolved.binary or FFMPEG_BIN
     cmd: list[str] = [
         ffmpeg_bin,
@@ -405,6 +534,8 @@ def _build_ffmpeg_cmd(
     codec_args = list(cfg["codec_args"])
     if mp3_kbps is not None and target == "mp3":
         codec_args[codec_args.index("-b:a") + 1] = f"{min(mp3_kbps, MP3_MAX_KBPS)}k"
+    if pcm_codec is not None and target in _PCM24_CODEC:
+        codec_args[1] = pcm_codec
     cmd.extend(codec_args)
     cmd.extend(
         [
@@ -429,15 +560,16 @@ def _build_export_ffmpeg_cmd(
     keep_cover: bool,
     ffmpeg_bin: str | None,
     mp3_kbps: int | None = None,
+    pcm_codec: str | None = None,
 ) -> list[str]:
     """Export variant: mp3/flac can carry embedded cover art via stream copy.
 
     ``-map 0:v:0?`` — the ``?`` makes the video map optional so cover-less
-    sources don't error. aiff/wav muxers can't carry attached pics; they keep
-    the plain ``-vn`` command.
+    sources don't error. aiff/wav keep the plain ``-vn`` command (AIFF gets
+    its cover from ``_embed_cover`` afterwards).
     """
-    cmd = _build_ffmpeg_cmd(src, dst, sample_rate, target, ffmpeg_bin, mp3_kbps)
-    if keep_cover and target in ("mp3", "flac"):
+    cmd = _build_ffmpeg_cmd(src, dst, sample_rate, target, ffmpeg_bin, mp3_kbps, pcm_codec)
+    if keep_cover and target in _STREAM_COVER_TARGETS:
         idx = cmd.index("-vn")
         cmd[idx : idx + 1] = ["-map", "0:a:0", "-map", "0:v:0?", "-c:v", "copy"]
     return cmd
@@ -463,9 +595,17 @@ def _run_ffmpeg_convert(
     target: str,
     ffmpeg_bin: str | None = None,
 ) -> None:
-    """Raises ``RuntimeError`` on failure (incl. an unprobeable lossy-source MP3)."""
+    """Raises ``RuntimeError`` on failure (incl. an unprobeable lossy-source MP3 and
+    a 24-bit source without a 24-bit PCM encoder). Copies the cover afterwards."""
     mp3_kbps = _mp3_kbps_for(src, target)
-    _exec_ffmpeg(_build_ffmpeg_cmd(src, dst, sample_rate, target, ffmpeg_bin, mp3_kbps), dst)
+    pcm_codec = _pcm_codec_for(src, target)
+    if pcm_codec is not None:
+        ffmpeg_bin = _encoder_binary(pcm_codec)
+    _exec_ffmpeg(
+        _build_ffmpeg_cmd(src, dst, sample_rate, target, ffmpeg_bin, mp3_kbps, pcm_codec), dst
+    )
+    if target in _COVER_TARGETS:
+        _embed_cover(src, dst)
 
 
 def _run_export_convert(
@@ -478,21 +618,27 @@ def _run_export_convert(
 ) -> None:
     """Cover-preserving convert with a single ``-vn`` retry on failure."""
     mp3_kbps = _mp3_kbps_for(src, target)
+    pcm_codec = _pcm_codec_for(src, target)
+    if pcm_codec is not None:
+        ffmpeg_bin = _encoder_binary(pcm_codec)
     cmd_a = _build_export_ffmpeg_cmd(
-        src, dst, sample_rate, target, keep_cover, ffmpeg_bin, mp3_kbps
+        src, dst, sample_rate, target, keep_cover, ffmpeg_bin, mp3_kbps, pcm_codec
     )
-    cmd_plain = _build_ffmpeg_cmd(src, dst, sample_rate, target, ffmpeg_bin, mp3_kbps)
+    cmd_plain = _build_ffmpeg_cmd(src, dst, sample_rate, target, ffmpeg_bin, mp3_kbps, pcm_codec)
+    cover_mapped = cmd_a != cmd_plain
     try:
         _exec_ffmpeg(cmd_a, dst)
-        return
     except RuntimeError:
-        if cmd_a == cmd_plain:
+        if not cover_mapped:
             raise
         logger.warning(
             "export convert: cover-map attempt failed for %s — retrying with -vn",
             src.name,
         )
-    _exec_ffmpeg(cmd_plain, dst)
+        _exec_ffmpeg(cmd_plain, dst)
+        cover_mapped = False
+    if keep_cover and not cover_mapped and target in _COVER_TARGETS:
+        _embed_cover(src, dst)
 
 
 def _backup_master_db(timestamp: str) -> dict[str, str]:
@@ -740,7 +886,7 @@ class FormatSwapEngine:
         if not fp:
             return False
         # Skip if already at target format
-        return not fp.endswith(self.target_ext.lower())
+        return not fp.endswith(_SAME_FORMAT_EXTS[self.target])
 
     def build_plans(self, scope: dict[str, Any]) -> list[TrackPlan]:
         plans: list[TrackPlan] = []
@@ -857,6 +1003,16 @@ class FormatSwapEngine:
             except OSError as e:
                 warning = f"Disk-free check failed: {e}"
 
+        blocked = [p for p in plans if p.target_path.exists()]
+        if blocked:
+            names = ", ".join(p.target_path.name for p in blocked[:3])
+            more = f" (+{len(blocked) - 3} more)" if len(blocked) > 3 else ""
+            note = (
+                f"{len(blocked)} target file(s) already exist next to the source and will "
+                f"be skipped, never overwritten: {names}{more}"
+            )
+            warning = f"{warning} · {note}" if warning else note
+
         return DryRunResult(
             scope=scope,
             target=self.target,
@@ -866,6 +1022,7 @@ class FormatSwapEngine:
                     "source": str(p.source_path),
                     "target": str(p.target_path),
                     "source_size": p.source_file_size,
+                    "target_exists": p in blocked,
                 }
                 for p in plans
             ],
@@ -994,13 +1151,31 @@ class FormatSwapEngine:
         Holds ``_engine_lock`` for the entire batch — serialises any other
         format-swap call — and takes ``db_lock()`` narrowly around the
         master.db snapshot and each per-track ``update_content``.
-        Raises ``RuntimeError`` if Rekordbox is running.
+        Raises ``RuntimeError`` if Rekordbox is running — after storing the batch
+        as finished with that error, so a poll of ``batch_id`` ends instead of
+        answering 404 forever.
         """
-        if _check_rekordbox_running():
-            raise RuntimeError("Rekordbox is running — close it before format-swap.")
-
         bid = batch_id or uuid.uuid4().hex[:12]
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        if _check_rekordbox_running():
+            msg = "Rekordbox is running — close it before format-swap."
+            _store_batch(
+                bid,
+                ExecuteResult(
+                    batch_id=bid,
+                    manifest_path="",
+                    tracks_planned=0,
+                    tracks_converted=0,
+                    tracks_failed=0,
+                    failures=[],
+                    aborted=True,
+                    timestamp=timestamp,
+                    finished=True,
+                    error=msg,
+                ),
+            )
+            raise RuntimeError(msg)
+
         plans = self.build_plans(scope)
 
         result = ExecuteResult(
@@ -1073,6 +1248,15 @@ class FormatSwapEngine:
                     result.failures.append({"id": plan.content_id, "error": "source missing"})
                     _store_batch(bid, result)
                     continue
+                if dst.exists():
+                    # Another file (often its own library row) owns that name; a
+                    # rollback would delete it as "the converted target".
+                    err = f"target file already exists: {dst.name}"
+                    import_tracker.update(task_id, status="Skipped", progress=100, error=err)
+                    result.tracks_failed += 1
+                    result.failures.append({"id": plan.content_id, "error": err})
+                    _store_batch(bid, result)
+                    continue
 
                 import_tracker.update(task_id, status="Analyzing", progress=10)
                 sample_rate = _probe_sample_rate(src)
@@ -1089,9 +1273,17 @@ class FormatSwapEngine:
                     continue
 
                 import_tracker.update(task_id, status="Analyzing", progress=30)
+                # Encode into a work file, rename on success: a failed or killed
+                # ffmpeg never leaves a truncated file under the target name.
+                work = _convert_tmp_path(dst)
                 try:
-                    _run_ffmpeg_convert(src, dst, sample_rate, self.target)
-                except RuntimeError as e:
+                    with contextlib.suppress(FileNotFoundError):
+                        work.unlink()  # leftover of an interrupted run
+                    _run_ffmpeg_convert(src, work, sample_rate, self.target)
+                    work.rename(dst)
+                except (RuntimeError, OSError) as e:
+                    with contextlib.suppress(OSError):
+                        work.unlink(missing_ok=True)
                     logger.error("convert failed for %s: %s", src.name, e)
                     import_tracker.update(task_id, status="Failed", progress=100, error=str(e))
                     result.tracks_failed += 1
@@ -1195,6 +1387,7 @@ class FormatSwapEngine:
                     },
                 }
                 save_manifest()
+                self._set_cached_path(plan.content_id, str(dst))
                 result.tracks_converted += 1
                 import_tracker.update(task_id, status="Completed", progress=100)
                 _store_batch(bid, result)
@@ -1203,6 +1396,20 @@ class FormatSwapEngine:
         result.finished = True
         _store_batch(bid, result)
         return result
+
+    def _set_cached_path(self, content_id: str, path: str) -> None:
+        """Point the loaded library's cached row at ``path``.
+
+        Without it the track list kept the renamed-away source path until the
+        next library reload, and the folder watcher took the new file for an
+        unknown one.
+        """
+        tracks = getattr(self.live_db, "tracks", None)
+        if not isinstance(tracks, dict):
+            return
+        row = tracks.get(content_id)
+        if isinstance(row, dict):
+            row["path"] = path
 
     # — Export copies —
 
@@ -1340,6 +1547,9 @@ class FormatSwapEngine:
                         )
                 except (RuntimeError, OSError) as e:
                     logger.error("export failed for %s: %s", src.name, e)
+                    # The plan picked a free name, so anything there now is our partial file.
+                    with contextlib.suppress(OSError):
+                        dst.unlink(missing_ok=True)
                     entry["status"] = "failed"
                     entry["error"] = str(e)
                     report["totals"]["failed"] += 1
@@ -1397,6 +1607,7 @@ class FormatSwapEngine:
 
         with _engine_lock:
             # Wholesale master.db overwrite — must exclude every other writer.
+            restore_failed: list[str] = []
             with db_lock():
                 for orig_str, bk_str in (manifest.get("db_backups") or {}).items():
                     bk = Path(bk_str)
@@ -1406,6 +1617,7 @@ class FormatSwapEngine:
                             shutil.copy2(bk, orig)
                         except OSError as e:
                             logger.warning("rollback: DB restore failed for %s: %s", orig, e)
+                            restore_failed.append(orig.name)
 
             restored_audio = 0
             deleted_target = 0
@@ -1439,12 +1651,35 @@ class FormatSwapEngine:
                     except OSError as e:
                         logger.warning("rollback: target delete failed for %s: %s", new_audio, e)
 
+            # master.db was replaced wholesale: reload, or the app keeps showing
+            # converted paths (deleted above) and edits the snapshot dropped.
+            # A partial restore (PC 2026-11-28: the -shm is memory-mapped by the
+            # open connections, copy2 fails with EINVAL) leaves the old wal-index
+            # over the restored WAL: every read in this session then fails
+            # ("hmac check failed", "disk I/O error") while the files on disk
+            # are consistent. Only a restart reads them cleanly — no reload.
+            reloaded = False
+            load = getattr(self.live_db, "load", None)
+            if restore_failed:
+                logger.error(
+                    "rollback: %s not restored — restart the app before any other change",
+                    ", ".join(restore_failed),
+                )
+            elif callable(load):
+                try:
+                    reloaded = bool(load())
+                except Exception as e:  # rbox raises its own exception types
+                    logger.warning("rollback: library reload failed: %s", e)
+
         return {
             "manifest": str(mp),
             "tracks_in_manifest": len(manifest.get("tracks") or []),
             "audio_restored": restored_audio,
             "target_deleted": deleted_target,
-            "db_restored": bool(manifest.get("db_backups")),
+            "db_restored": bool(manifest.get("db_backups")) and not restore_failed,
+            "db_restore_failed": restore_failed,
+            "restart_required": bool(restore_failed),
+            "library_reloaded": reloaded,
         }
 
     # — Manifest listing —

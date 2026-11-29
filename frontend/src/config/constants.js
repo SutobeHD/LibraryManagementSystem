@@ -90,6 +90,9 @@ export const ARTIST_CATALOGUE_PAGE_SIZE = 50;
 // the Artist Hub projection owns the "Artists" folder.
 export const SMART_PLAYLIST_LABEL_THRESHOLD = 3;
 
+// Before/after pairs the "Clean" confirm dialog lists before it writes any title.
+export const CLEAN_TITLES_PREVIEW_ROWS = 8;
+
 // Axios timeout for GET /api/artists/discover. One `/related` call per linked
 // favourite, spaced by the client's own sleep, so the 10 s default would abort a
 // legitimate run. `0` disables the client abort — the backend's CallBudget is the cap.
