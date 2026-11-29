@@ -1221,6 +1221,12 @@ class RekordboxDB:
         return []
 
     def get_playlist_tracks(self, pid: str) -> list[dict[str, Any]]:
+        # A smart list made in the app holds criteria, no track rows; the backends'
+        # own lookup listed it as empty. Rekordbox's lists carry XML, not a dict.
+        node = next((p for p in self.playlists if str(p.get("ID")) == str(pid)), None)
+        criteria = node.get("SmartList") if node and node.get("Type") == "4" else None
+        if isinstance(criteria, dict) and criteria.get("conditions"):
+            return self._filter_tracks(self.evaluate_smart_playlist(pid))
         return self._filter_tracks(self.active_db.get_playlist_tracks(pid))
 
     def get_track_details(self, tid: str) -> dict[str, Any] | None:
@@ -1315,9 +1321,16 @@ class RekordboxDB:
     def update_smart_playlist(self, pid: str, criteria: dict[str, Any]) -> bool:
         if hasattr(self.active_db, "update_smart_playlist"):
             return self.active_db.update_smart_playlist(pid, criteria)
+        node = next((p for p in self.playlists if str(p.get("ID")) == str(pid)), None)
+        if node is None or node.get("smart_list"):
+            # A Rekordbox intelligent list keeps its rules in master.db, which this
+            # path never writes: an edit would hold for this session only.
+            return False
         if not hasattr(self, "_smart_overlay"):
             self._smart_overlay = {}
         self._smart_overlay[str(pid)] = criteria
+        node["Type"] = "4"
+        node["SmartList"] = criteria  # the tree hands this to the editor
         return True
 
     def evaluate_smart_playlist(self, pid: str) -> list[dict[str, Any]]:

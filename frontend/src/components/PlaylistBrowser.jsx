@@ -48,7 +48,7 @@ import RenameModal from './RenameModal';
 import SmartPlaylistEditor from './SmartPlaylistEditor';
 import { confirmModal } from './ConfirmModal';
 import { promptModal } from './PromptModal';
-import { SMART_PLAYLIST_LABEL_THRESHOLD } from '../config/constants';
+import { CLEAN_TITLES_PREVIEW_ROWS, SMART_PLAYLIST_LABEL_THRESHOLD } from '../config/constants';
 
 const PlaylistNode = ({
     node,
@@ -345,11 +345,37 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         setIsProcessing(true);
         try {
             const trackIds = currentTracks.map((t) => t.id);
-            const res = await api.post('/api/library/clean-titles', { track_ids: trackIds });
-            toast.success(`Cleaned ${res.data.success.length} titles!`);
+            const preview = await api.post('/api/library/clean-titles', {
+                track_ids: trackIds,
+                dry_run: true,
+            });
+            const changes = preview.data?.success || [];
+            if (!changes.length) {
+                toast.info('No title repeats its artist.');
+                return;
+            }
+            const sample = changes
+                .slice(0, CLEAN_TITLES_PREVIEW_ROWS)
+                .map((c) => `${c.old}  →  ${c.new}`)
+                .join('\n');
+            const more = changes.length - CLEAN_TITLES_PREVIEW_ROWS;
+            const ok = await confirmModal({
+                title: `Remove the artist from ${changes.length} title(s)?`,
+                message: more > 0 ? `${sample}\n… and ${more} more` : sample,
+                confirmLabel: 'Clean titles',
+            });
+            if (!ok) return;
+            const res = await api.post('/api/library/clean-titles', {
+                track_ids: changes.map((c) => c.id),
+            });
+            const failed = res.data?.errors?.length || 0;
+            const cleaned = res.data?.success?.length || 0;
+            if (failed) toast.error(`Cleaned ${cleaned} title(s), ${failed} failed.`);
+            else toast.success(`Cleaned ${cleaned} title(s).`);
             if (selectedPlaylist) handleSelect(selectedPlaylist);
             else loadAllTracks();
         } catch (err) {
+            console.error('[PlaylistBrowser] clean titles failed', err);
             toast.error('Cleanup failed.');
         } finally {
             setIsProcessing(false);

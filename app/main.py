@@ -51,6 +51,11 @@ try:
     from dotenv import load_dotenv
 
     load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env", override=False)
+    # Dev launcher (scripts/run-backend.mjs) names the main checkout's file when this
+    # code runs from a git worktree, which has none of its own.
+    _extra_env_file = os.environ.get("LMS_ENV_FILE")
+    if _extra_env_file and Path(_extra_env_file).is_file():
+        load_dotenv(dotenv_path=_extra_env_file, override=False)
 except ImportError:
     pass  # dotenv not installed — rely on shell environment variables
 
@@ -587,6 +592,7 @@ class SmartPlReq(BaseModel):
 
 class CleanTitlesReq(BaseModel):
     track_ids: list[str]
+    dry_run: bool = False
 
 
 class DeleteTrackReq(BaseModel):
@@ -3600,9 +3606,13 @@ def create_smart_pl(r: SmartPlaylistCreateReq):
 def update_smart_pl(r: SmartPlaylistUpdateReq):
     try:
         ok = db.update_smart_playlist(r.pid, r.criteria)
-        return {"status": "success" if ok else "error"}
     except Exception as e:
         raise HTTPException(500, safe_error_message(e))
+    if not ok:
+        raise HTTPException(
+            409, "Unknown smart playlist, or a Rekordbox intelligent list: edit those in Rekordbox."
+        )
+    return {"status": "success"}
 
 
 @app.get("/api/playlists/smart/{pid}/evaluate")
@@ -3744,8 +3754,20 @@ def batch_comment(r: BatchCommentReq) -> dict[str, Any]:
 
 @app.post("/api/library/clean-titles", dependencies=[Depends(require_session)])
 def clean_titles(r: CleanTitlesReq):
+    """Drop the artist from titles that repeat it. ``dry_run`` previews, writes nothing.
+
+    Each change is a normal title edit (master.db, then the file tag when
+    ``write_tags_to_files`` is on); ``success`` lists ``{id, old, new, file_tags}``.
+    """
     _reject_while_rekordbox_runs("editing tracks")
-    return LibraryTools.clean_track_titles(r.track_ids)
+
+    def _write(tid: str, title: str) -> str:
+        file_tags = _update_tracks_then_tags([tid], {"Title": title})
+        if file_tags is None:
+            raise RuntimeError("library write returned False")
+        return file_tags[tid]
+
+    return LibraryTools.clean_track_titles(r.track_ids, dry_run=r.dry_run, write_title=_write)
 
 
 # ── Library Format-Swap (Stage-4 of evaluated_library-format-converter) ────

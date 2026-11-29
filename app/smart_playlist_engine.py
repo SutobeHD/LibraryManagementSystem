@@ -114,7 +114,9 @@ def _check_condition(track: dict, cond: dict) -> bool:
     track_key, kind = fmap
     track_val = track.get(track_key)
     if track_val is None:
-        return False
+        if kind is not str or track_key == "StockDate":
+            return False
+        track_val = ""  # no title / comment: "is not X" and "does not contain X" hold
 
     # Date fields → timestamp; numeric "days ago"
     if track_key == "StockDate":
