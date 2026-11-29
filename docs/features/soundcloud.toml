@@ -23,11 +23,13 @@ id = "sc-session-status"
 group = "Login"
 name = "SC-Session + Account-Chip"
 status = "shipped"
-test = "testen"
+test = "getestet"
+tested = "2026-11-29"
 desc = "Token im OS-Keyring, auth-status ohne Netz-Roundtrip, /me-Chip in der Navigation."
 paths = ["tests/test_soundcloud_auth_status.py"]
 routes = ["/api/soundcloud/auth-token", "/api/soundcloud/auth-status", "/api/soundcloud/me"]
 depends_on = ["sc-oauth-pkce"]
+notes = "PC-Test 2026-11-28/29 (echtes Konto, Worktree-Backend + Browser-Dev): auth-status ohne Netz: abgelaufener Token -> authenticated true, refreshable true, source oauth, expires_in_s 0 (Ablauf seit 2,5 Tagen, korrekt auf 0 geklemmt); nach dem stillen Refresh 3598. Account-Chip in der SoundCloud-Navigation: Link 'Logged in as <Konto>' = username aus /me, Avatar-URL gesetzt; SoundCloudView 'AUTHENTICATED' + Text zur Selbst-Erneuerung (refreshable). Nach gescheitertem Refresh -> Chip 'Not connected'. Siehe sc-persistent-login für die Bedeutung von authenticated."
 
 [[feature]]
 id = "sc-persistent-login"
@@ -50,11 +52,11 @@ group = "Login"
 parent = "sc-persistent-login"
 name = "401-Auto-Refresh im Client"
 status = "partial"
-test = "testen"
+test = "getestet"
+tested = "2026-11-29"
 desc = "401 -> stilles Refresh -> Tauri-Login; unterscheidet tote Session von abgelaufenem SC-Login."
 paths = ["frontend/src/api/scRefreshClassification.js", "frontend/src/api/scRefreshClassification.test.js"]
-todo = ["Erfolgspfad (401 -> Refresh 200 -> Retry) testen - braucht Backend mit SC-Credentials (siehe sc-persistent-login)"]
-notes = "2026-11-07 Browser-Dev mit echter abgelaufener Session: 401 -> /api/soundcloud/refresh 401 -> UI 'session expired, sign in again'. 2026-11-07 tauri dev: 401 -> Refresh 401 -> Tauri-Login öffnet Browser -> Token gespeichert."
+notes = "PC-Test 2026-11-29 (Browser-Dev gegen Worktree-Backend mit echten SC-Credentials; Test-Hook im Start-Skript simuliert die SC-401 auf /me, Keyring unberührt): 401 -> POST /api/soundcloud/refresh 200 (echtes Refresh, Token rotiert) -> Retry /me 200 -> Chip zeigt das Konto. Gescheitertes Refresh (Hook: refresh -> auth_expired, Keyring bleibt) -> /me 401 -> refresh 401 -> kein Retry, kein Login-Fenster (Browser-Dev), Chip 'Not connected'; SoundCloudView zeigte weiter 'AUTHENTICATED', weil die Simulation den Keyring nicht löscht (echte Ablehnung löscht ihn, dann sagt auth-status false). Tippfehler-URL -> 400, kein Refresh mehr (vorher 401 -> Refresh, siehe sc-api-client). 2026-11-07 Browser-Dev mit echter abgelaufener Session: 401 -> /api/soundcloud/refresh 401 -> UI 'session expired, sign in again'. 2026-11-07 tauri dev: 401 -> Refresh 401 -> Tauri-Login öffnet Browser -> Token gespeichert."
 
 # ── Sync ──────────────────────────────────────────────────────────────────
 
@@ -118,12 +120,13 @@ id = "sc-url-download"
 group = "Downloads"
 name = "SC-Download per URL"
 status = "shipped"
-test = "testen"
+test = "getestet"
+tested = "2026-11-29"
 desc = "URL einfügen -> Download-Task, Task-Liste."
 paths = ["frontend/src/components/SoundCloudView.jsx"]
 routes = ["/api/soundcloud/download", "/api/soundcloud/tasks"]
 depends_on = ["sc-downloader"]
-notes = "Redundanz zu SoundCloudSyncView klären (sc-ui-polish)."
+notes = "PC-Test 2026-11-28/29 (echtes Konto): POST /api/soundcloud/download {url} löst per /resolve auf (0,2 s) und startet den Task; 4 Downloads end to end (siehe sc-download-pipeline), gleiche URL erneut -> Task 'Skipped' duplicate:true. Im Browser: Tippfehler-URL -> 400, Toast jetzt 'Download failed: URL does not point to a valid SoundCloud track.' (vorher nur 'Failed to start download'; Backend antwortete vorher 401 'token expired'). Task-Liste 'ACTIVE & RECENT TASKS' liest /api/soundcloud/tasks (nur im Speicher, nach Neustart leer). Redundanz zu SoundCloudSyncView klären (sc-ui-polish)."
 
 [[feature]]
 id = "sc-downloader"
@@ -220,7 +223,7 @@ research = "download-format-setting"
 desc = "Heute sc_download_format auto|aiff. Geplant: AIFF-Default + Dropdown mit 6 Zielen, -map_metadata 0 + Art-Overlay-Fix."
 related = ["format-converter", "unified-downloader", "ffmpeg-resolver"]
 todo = ["_convert_to_target_format + Artwork-Drop-Fix", "_do_download-Switch", "Dropdown + Format-Badge", "offen: auch für lokale Imports?"]
-notes = "PC-Test 2026-11-28 (Stand main): SetReq + SettingsManager kennen auto|aiff, Default auto; UI: Select in Einstellungen > Netzwerk > SoundCloud Sync (2 Optionen), nicht im geplanten SettingsExport. Backend: aiff -> _convert_to_aiff (pcm_s16le, AIFF-C sowt), Tags + Cover danach per mutagen aus den SC-Daten -> Cover im AIFF vorhanden (61/59 KB gemessen); ohne -map_metadata 0 gehen nur eigene Tags der Quelldatei verloren. auto -> Quellcodec (MP3 256k offiziell, m4a AAC aus HLS). Lossy bleibt lossy, AIFF ~7x größer (1,2 MB m4a -> 10,6 MB AIFF bei 60 s). Doc accepted_ (0/4). Widerspruch: unified-downloader sagt 'nur AIFF'."
+notes = "PC-Test 2026-11-28/29 (Stand main): SetReq + SettingsManager kennen auto|aiff, Default auto; UI (Browser geprüft): Select in Einstellungen > Netzwerk > SoundCloud Sync mit 2 Optionen (auto, aiff), nicht im geplanten SettingsExport; aiff + 'Save Changes' -> settings.json sc_download_format aiff. POST /api/settings ersetzt die ganze Datei (kein Merge): ein Teil-POST setzt sc_download_format auf null (= auto); die UI schickt immer das ganze Objekt. Backend: aiff -> _convert_to_aiff (pcm_s16le, AIFF-C sowt), Tags + Cover danach per mutagen aus den SC-Daten -> Cover im AIFF vorhanden (61/59 KB gemessen); ohne -map_metadata 0 gehen nur eigene Tags der Quelldatei verloren. auto -> Quellcodec (MP3 256k offiziell, m4a AAC aus HLS). Lossy bleibt lossy, AIFF ~7x größer (1,2 MB m4a -> 10,6 MB AIFF bei 60 s). Doc accepted_ (0/4). Widerspruch: unified-downloader sagt 'nur AIFF'."
 
 [[feature]]
 id = "ffmpeg-resolver"

@@ -5449,6 +5449,13 @@ Security regression tests for app/soundcloud_downloader.
 - `  TestTranscodingResolve.test_v2_uses_web_player_client_id()`
 - `  TestTranscodingResolve.test_web_client_id_falls_back_to_env_when_scrape_fails()`
 - `  TestTranscodingResolve.test_token_not_sent_to_off_sc_transcoding_url()`
+- `TestTranscodingChoice` — Lists as api-v2 served them for liked tracks on 2026-11-28.
+- `  TestTranscodingChoice.test_sq_beats_an_lq_entry_listed_first()`
+- `  TestTranscodingChoice.test_fixed_preset_beats_adaptive_at_equal_quality()`
+- `  TestTranscodingChoice.test_a_candidate_that_404s_on_signing_hands_over()` — Seen live: `abr_sq` 404s on signing, the fixed `lq` entry signs fine.
+- `  TestTranscodingChoice.test_a_403_on_signing_is_respected()` — SoundCloud refusing the account is final — no other candidate is tried.
+- `  TestTranscodingChoice.test_plain_hls_is_found_behind_encrypted_entries()`
+- `  TestTranscodingChoice.test_drm_only_track_is_refused_without_signing()`
 
 ### `tests/test_soundcloud_log_redaction.py`
 
