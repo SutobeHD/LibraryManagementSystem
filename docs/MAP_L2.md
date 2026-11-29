@@ -844,7 +844,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `get_albums()`
 - `merge_metadata()`
 - `get_artists()`
-- `get_artist_tracks()`
+- `get_artist_tracks()` — ``light=false`` adds beatGrid, Cues, positionMarks and phrases.
 - `get_artist_hub()` — Favourite artists + Tier-1 backlog.
 - `browse_artists()` — Every artist in the library, paged, with favourite state per row.
 - `add_artist_favourite()` — Favourite an artist by sidecar id, or by the raw library name a backlog row shows.
@@ -880,8 +880,8 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `artist_discover_route()` — Artists the user does not own yet, seeded from their favourites.
 - `artist_sync_status()` — Is a background pass allowed to run right now, and what did the last one do.
 - `artist_sync_run()` — Run one background pass now.
-- `get_label_tracks()`
-- `get_album_tracks()`
+- `get_label_tracks()` — ``light=false`` adds beatGrid, Cues, positionMarks and phrases.
+- `get_album_tracks()` — ``light=false`` adds beatGrid, Cues, positionMarks and phrases.
 - `get_track()`
 - `get_cues()`
 - `get_beatgrid()`
@@ -917,7 +917,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `SmartPlaylistUpdateReq`
 - `create_smart_pl()`
 - `update_smart_pl()`
-- `evaluate_smart_pl()` — Run smart-playlist criteria → list of matching track dicts.
+- `evaluate_smart_pl()` — Run smart-playlist criteria → matching tracks, light unless ``light=false``.
 - `UsbHistoryReq`
 - `read_usb_history()` — Read CDJ-written history (history_entries / history_contents) from a USB stick
 - `create_folder_pl()` — Convenience: create a folder (Type=0).
@@ -957,7 +957,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `get_import_tasks()` — Live status of every local-file import (drag-drop / folder browse).
 - `clear_import_tasks()` — Drop all completed/failed/skipped tasks from the tracker.
 - `get_artwork()` — Serves artwork image from absolute path or Rekordbox relative path.
-- `get_ptracks()`
+- `get_ptracks()` — Playlist rows, light unless ``light=false``, encoded off the event loop.
 - `list_projects()`
 - `save_project()`
 - `load_project_endpoint()`
@@ -4974,6 +4974,22 @@ Tests for app/playcount_sync.py — USB <-> PC play-count sync engine.
 - `test_roundtrip_meta_is_json_serializable()`
 - `test_pc_db_write_holds_db_lock()` — Every master.db writer serialises on ``app.database._db_write_lock``.
 - `test_no_pc_db_skips_the_pc_side_and_patches_the_usb_xml()` — XML library (``pc_db_path=None``): rbox is never touched, the USB XML still is.
+
+### `tests/test_playlist_tracks_light.py`
+
+Track-list routes answer light rows by default (app/main.py ``_track_list_response``).
+
+- `facade()`
+- `test_playlist_rows_are_light_by_default()`
+- `test_playlist_light_false_keeps_the_heavy_fields()`
+- `test_playlist_payload_per_track_stays_small()`
+- `test_unknown_playlist_is_an_empty_list()`
+- `test_playlist_list_is_encoded_in_the_threadpool()`
+- `test_usb_source_keeps_grids_after_a_light_playlist_fetch()`
+- `test_smart_evaluate_is_light_by_default()`
+- `test_smart_evaluate_light_false_is_the_full_rows()`
+- `test_metadata_track_lists_are_light_by_default()`
+- `test_artist_local_tracks_are_light_by_default()`
 
 ### `tests/test_popularity_engine.py`
 

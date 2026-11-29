@@ -325,9 +325,11 @@ id = "playlist-tracks-light"
 group = "Performance"
 parent = "performance-overhaul"
 name = "Playlist-Tracks ohne Beatgrids"
-status = "idea"
+status = "in_progress"
+branch = "perf/playlist-tracks-light"
 desc = "Playlist-, Smart-Playlist- und Artist-Tracklisten ohne beatGrid/Cues ausliefern wie die leichte Collection-Liste."
-routes = ["/api/playlist/{pid}/tracks"]
+paths = ["tests/test_playlist_tracks_light.py"]
+routes = ["/api/playlist/{pid}/tracks", "/api/playlists/smart/{pid}/evaluate", "/api/artists/{collection_id}/local-tracks", "/api/artist/{aid}/tracks", "/api/label/{aid}/tracks", "/api/album/{aid}/tracks"]
 related = ["perf-backend-quickwins", "collection-view"]
 todo = ["/api/playlist/{pid}/tracks liefert volle beatGrids: ~31 kB pro Track (31 Tracks = 0,96 MB), 1000er-Playlist ~30 MB -> Backend blockiert wieder Sekunden", "Smart-Playlist-evaluate und /api/artists/{id}/local-tracks auf dasselbe prüfen"]
 notes = "Gefunden 2026-11-07 beim Nachmessen von feat/light-library-tracks: dort ist nur /api/library/tracks leicht (light=true)."
