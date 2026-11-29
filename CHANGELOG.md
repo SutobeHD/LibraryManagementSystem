@@ -20,6 +20,22 @@
   - Fixed: smart-rename renamed the files but left the Rekordbox library pointing
     at the old names, so the tracks went missing. The library entry now follows
     the file; name clashes get `_1`, `_2`…, and empty or overlong names are refused.
+- Desktop app (window and backend process):
+  - Fixed: closing the window with Alt+F4 or from the taskbar left the backend
+    running. It kept port 8000, so the next start could not bring up its own
+    backend and every change failed with "401". The app now stops its backend
+    on every exit: it asks it to shut down, waits, and only then kills it.
+  - Fixed: closing the app while the library was still loading its beat grids
+    left a background process behind (about 190 MB) and part of the unpacked
+    backend in the temp folder.
+  - Fixed: the mode selection and loading screens covered the top bar, so the
+    frameless window had no minimise, maximise or close button there and could
+    not be dragged. These screens now carry their own window buttons.
+  - Changed: a double-click on the top bar maximises on the second press
+    instead of waiting for a double-click event that the window drag can
+    swallow.
+  - Changed: the main window no longer holds a permission to start the backend
+    binary itself; the backend is started by the app shell only.
 - SoundCloud downloads:
   - Fixed: tracks without the creator's download button never downloaded
     ("no stream available"), and no download got tags or a cover. The web-player
