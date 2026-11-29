@@ -11,10 +11,12 @@ id = "tauri-sidecar-supervisor"
 group = "Desktop-Runtime"
 name = "Sidecar-Supervisor"
 status = "shipped"
-test = "testen"
+test = "getestet"
+tested = "2026-11-29"
 desc = "Startet die Python-Sidecar, fängt das Token aus stdout ab und filtert es, Kill bei Exit, Dev-Autospawn."
 related = ["bearer-session-auth", "pyinstaller-backend-bundle"]
-notes = "Code in src-tauri/src/main.rs (Hub). Test: testen - 2026-11-14 Release-Sidecar-Name auf RB_Backend vereinheitlicht (SIDECAR_NAME, war rb-backend -> Release-EXE panicte os error 2; Branch fix/release-sidecar-cors). Release-Build kompilierte auf main gar nicht (Release-only-Imports von f92de03 als unused entfernt) - Fix 59d0c34 aus PR #60 übernommen. get_session_token las im Release vor Sidecar-Boot den Token des Vorlaufs aus .session-token -> Frontend cachte ihn -> 401 auf allen Mutationen; Datei-Fallback jetzt nur Debug. Installierte App (MSI/NSIS) vom User prüfen. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): B1 (Release-EXE startete Sidecar unter falschem Namen) in PR #80 gefixt - installierte App neu prüfen."
+todo = ["Kein Hinweis/Neustart, wenn die Sidecar stirbt: Rust loggt es jetzt, die UI zeigt weiter 'ACTIVE' - Toast + Neustart-Angebot", "Harter Kill der App (Taskmanager) lässt die Sidecar weiter leben: Job-Object (KILL_ON_JOB_CLOSE) oder Heartbeat-Watchdog im Backend", "/api/system/restart im Release kaputt - der Supervisor muss den Neustart übernehmen (siehe system-lifecycle-routes)", "Debug-Direktstart der EXE: erste Navigation läuft vor Vite, Fenster erst nach ~10 s", "Installierte App (MSI/NSIS) vom User prüfen"]
+notes = "PC-Test 2026-11-28/29 (Release-EXE aus `tauri build --no-bundle` + frisch gebautes RB_Backend, Debug-EXE direkt, Library-Kopie, eigenes WebView-Profil): Sidecar startet (Bootloader -> Python), Port 8000 nach 6,7-9,2 s, /api/system/health 200. Token: Live-Token per IPC geholt (nie ausgegeben), 0 Treffer und 0x 'LMS_TOKEN' in App-stdout/stderr, logs/app.log, usb_sync.log (Release, Debug, auch nach /restart). Gefixt: (1) Fenster-Schließen ohne In-App-Close (WM_CLOSE = Alt+F4/Taskleiste) ließ die Sidecar laufen - plugin-shell beendet nur per IPC gestartete Kinder. Vorher gemessen: App weg, Port 8000 LISTEN, health 200; nächster Start: neue Sidecar '[Errno 10048]', App-Token passt nicht zum Waisen -> gated Call 401. Jetzt hält main.rs das Kind, fragt bei Exit /api/system/shutdown an (bis 20 s, falls die Sidecar noch bootet), wartet 8 s, sonst taskkill /T /F. Nachher: WM_CLOSE im Beatgrid-Scan -> Port zu nach 0,7 s, alle Sidecar-Prozesse weg nach 2,4 s, App weg nach 3,1 s, kein _MEI-Rest; In-App-Close 2,0/2,1 s; Schließen 4 s nach Start (Sidecar entpackt noch) -> kam hoch, nahm den Shutdown, weg nach 5,4 s; zweiter Start danach ohne Bind-Fehler, gated Call 200. (2) Debug-Direktstart: '[vite] Killed' traf nur cmd.exe, node blieb auf 5173 - jetzt Prozessbaum-Kill, kein Prozess mehr im Baum. (3) Sidecar-Ende wird geloggt (CommandEvent::Terminated fiel durch). Kein Auto-Restart: vor dem Fix getestet - Python gekillt, kein Log, UI zeigt weiter 'ACTIVE 5.042 tracks', nur Konsolenfehler. Paralleltests: jeder `import app.main` überschreibt die gemeinsame .session-token-Datei - trifft nur den Debug-Dateifallback, Release holt das Token per IPC. Code in src-tauri/src/main.rs (Hub). Test: testen - 2026-11-14 Release-Sidecar-Name auf RB_Backend vereinheitlicht (SIDECAR_NAME, war rb-backend -> Release-EXE panicte os error 2; Branch fix/release-sidecar-cors). Release-Build kompilierte auf main gar nicht (Release-only-Imports von f92de03 als unused entfernt) - Fix 59d0c34 aus PR #60 übernommen. get_session_token las im Release vor Sidecar-Boot den Token des Vorlaufs aus .session-token -> Frontend cachte ihn -> 401 auf allen Mutationen; Datei-Fallback jetzt nur Debug. Installierte App (MSI/NSIS) vom User prüfen. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): B1 (Release-EXE startete Sidecar unter falschem Namen) in PR #80 gefixt - installierte App neu prüfen."
 
 [[feature]]
 id = "pyinstaller-backend-bundle"
@@ -25,17 +27,19 @@ test = "getestet"
 tested = "2026-11-14"
 desc = "backend_entry + backend.spec -> RB_Backend-Binary als Tauri externalBin."
 paths = ["backend_entry.py", "backend.spec"]
-notes = "Sidecar-Name überall RB_Backend (backend.spec, externalBin, Capability, main.rs SIDECAR_NAME); cargo test sidecar_name_tests hält das synchron. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+notes = "PC-Test 2026-11-28: frisch aus backend.spec gebaut (PyInstaller 6.11.1, 196 s, 181 MB, ohne essentia) und als externalBin im Release-Build gelaufen. Sidecar-Name überall RB_Backend (backend.spec, externalBin, main.rs SIDECAR_NAME; die Capability nennt die Sidecar seit 2026-11-28 nicht mehr); cargo test sidecar_name_tests hält das synchron. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
 id = "tauri-capabilities"
 group = "Desktop-Runtime"
 name = "Tauri-Capabilities"
-status = "partial"
-test = "testen"
-desc = "Rechte: shell (Sidecar-Spawn), dialog, fs read/write/mkdir."
+status = "shipped"
+test = "getestet"
+tested = "2026-11-29"
+desc = "Rechte des Hauptfensters: shell.open (Links), dialog, fs read/write/mkdir, Fenstersteuerung. Kein Prozess-Recht."
 paths = ["src-tauri/capabilities/main.json"]
-notes = "shell:allow-execute steht auf main noch drin (main.json:19) - entfernt auf PR #58 (1af45ae). Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): B1 (Capability-Scope binaries/rb-backend vs RB_Backend) in PR #80 gefixt - installierte App neu prüfen."
+todo = ["fs-Schreib-Scope nach nativem Ordner-Dialog mit dem User prüfen (DAW-Export in gewählten Ordner, auch Unterordner) - ohne OS-Eingabe nicht testbar"]
+notes = "PC-Test 2026-11-28/29 (Release-EXE, ACL per IPC aus dem WebView geprüft): erlaubt und genutzt: shell.open (nur http/https/mailto/tel - file:// scheitert an der Scope-Regex), dialog.open, fs mkdir/write_file, Fenster minimize/toggle_maximize/close/start_dragging. Abgelehnt: window.set_title, set_always_on_top, shell.execute, shell.spawn, fs.write_text_file ('not allowed by ACL'); fs mkdir/exists/read außerhalb der App-Ordner ('forbidden path'). shell:allow-spawn (Sidecar-Scope) entfernt: die Sidecar wird aus Rust gestartet, das keine Capability braucht - die Release-EXE ohne den Eintrag startet sie, health 200; der Eintrag erlaubte nur dem WebView-JS eine zweite Sidecar. cargo test prüft jetzt, dass das Fenster kein Prozess-Recht hat. shell:allow-execute ist seit 1af45ae weg. Redundant, harmlos: dialog:allow-open/-save, fs:allow-read-file/-mkdir stecken schon in den Defaults; dialog.save/message ungenutzt. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): B1 (Capability-Scope binaries/rb-backend vs RB_Backend) in PR #80 gefixt - installierte App neu prüfen."
 
 # ── Auth & Security ───────────────────────────────────────────────────────
 
@@ -162,12 +166,12 @@ id = "system-lifecycle-routes"
 group = "Infra"
 name = "Health/Heartbeat/Shutdown/Restart"
 status = "shipped"
-test = "getestet"
-tested = "2026-11-14"
+test = "testen"
 desc = "Health ohne Auth, Heartbeat alle 5 s, Shutdown/Restart mit Auth + Rate-Limit."
 paths = ["tests/test_system_health.py", "app/__init__.py", "tests/test_worker_processes.py"]
 routes = ["/api/system/health", "/api/system/heartbeat", "/api/system/shutdown", "/api/system/restart"]
-notes = "Heartbeat wird gespeichert, aber kein Watchdog wertet ihn aus. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+todo = ["Restart im Release: der Supervisor muss neu starten (Tauri-Command: Sidecar beenden, neu spawnen, Token neu fangen, Frontend neu bootstrappen) - bis dahin den Button 'Restart Backend Service' im Release ausblenden oder die Route im Frozen-Build ablehnen"]
+notes = "PC-Test 2026-11-28 (Release-EXE): Shutdown ok, beendet jetzt auch die Pool-Worker (vorher blieb beim Schließen im Beatgrid-Scan ein RB_Backend-Worker mit 188 MB liegen und hielt 61 MB vom PyInstaller-Temp-Ordner fest; Fix: Eltern-Wächter in app/__init__.py + terminate_worker_processes vor os._exit/os.execv, tests/test_worker_processes.py). /api/system/restart im Release KAPUTT: Antwort 200, aber der neu gestartete Prozess hat einen neuen Token (App-Token -> 401 auf jede Mutation, auch Shutdown), kein rbox ('NoneType' object has no attribute 'MasterDb', library_loaded false) und hängt nicht mehr am Supervisor - beim Schließen bleibt er als Waise auf Port 8000. Heartbeat wird gespeichert, aber kein Watchdog wertet ihn aus. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
 id = "config-platform-paths"
