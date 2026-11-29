@@ -418,6 +418,8 @@ def test_apply_and_revert_write_no_tags_when_the_setting_is_off(
     """PC test 2026-11-29: the hub never sends ``write_tags``, so the request default
     re-tagged the audio files although Settings > write tags to files was off."""
     tag_setting["write_tags_to_files"] = False
+    preview = _request("POST", "/api/artists/merge/preview", json=_apply_body()).json()
+    assert preview["write_tags"] is False
 
     applied = _request(
         "POST", "/api/artists/merge/apply", json=_apply_body(), headers=auth_token

@@ -68,6 +68,13 @@ test('files effect says what it cannot count', () => {
     assert.match(filesEffect(preview({ files_measured: false })), /could not be counted/);
 });
 
+test('files effect follows the tag setting (PC test 2026-11-29)', () => {
+    const text = filesEffect(preview({ write_tags: false }));
+    assert.match(text, /No audio file is re-tagged/);
+    assert.doesNotMatch(text, /162/);
+    assert.match(filesEffect(preview({ write_tags: true })), /162 audio files are re-tagged/);
+});
+
 test('usb effect quotes the measured size and says "moved, not re-copied"', () => {
     const text = usbEffect(preview());
     assert.match(text, /2 folders merge into Contents\/Boys Noize/);

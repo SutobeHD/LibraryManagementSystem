@@ -1631,7 +1631,11 @@ def artist_merge_preview(r: ArtistMergePreviewReq):
         raise HTTPException(400, "Library not loaded")
     names = _artist_merge_names(r.names)
     try:
-        return artist_merge.preview(db, names, r.canonical).as_dict()
+        # write_tags: what an apply from the hub (no write_tags sent) would do to files.
+        return {
+            **artist_merge.preview(db, names, r.canonical).as_dict(),
+            "write_tags": _merge_writes_tags(True),
+        }
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
 

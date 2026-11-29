@@ -66,6 +66,9 @@ export const databaseEffect = (preview) => {
 
 /** Effect 2 — the audio files on disk. */
 export const filesEffect = (preview) => {
+    if (preview?.write_tags === false) {
+        return 'No audio file is re-tagged — "write tags to files" is off in the settings, so only Rekordbox changes.';
+    }
     if (preview?.files_measured === false) {
         return 'The artist tag is rewritten inside the audio file of every rewritten track. The files could not be counted before the run.';
     }

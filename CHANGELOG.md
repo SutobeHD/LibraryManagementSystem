@@ -8,7 +8,8 @@
     that group on a library copy). Such tracks now stay as they are; the dialog
     counts them, and a group with nothing else to merge cannot be applied.
   - Fixed: a merge and its revert re-tagged the audio files even with
-    "write tags to files" switched off in the settings.
+    "write tags to files" switched off in the settings. The merge dialog now
+    says when no file is re-tagged.
 - Artist Hub downloads:
   - Fixed: "Download missing" reported a track the download registry already held
     as "1 downloaded"; it now counts as skipped ("already downloaded").
