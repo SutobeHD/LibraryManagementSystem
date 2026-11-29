@@ -1630,6 +1630,15 @@ def artist_merge_preview(r: ArtistMergePreviewReq):
         raise HTTPException(400, str(e)) from None
 
 
+def _merge_writes_tags(requested: bool) -> bool:
+    """A merge touches file tags only when the request asks AND the global switch allows.
+
+    The hub never sends `write_tags`, so the request default (True) used to re-tag the
+    audio files even with Settings > "write tags to files" off.
+    """
+    return bool(requested) and bool(SettingsManager.load().get("write_tags_to_files", True))
+
+
 @app.post("/api/artists/merge/apply", dependencies=[Depends(require_session)])
 async def artist_merge_apply(r: ArtistMergeApplyReq, background_tasks: BackgroundTasks):
     """Repoint a variant group onto one canonical artist. Journalled, revertable.
@@ -1653,6 +1662,13 @@ async def artist_merge_apply(r: ArtistMergeApplyReq, background_tasks: Backgroun
         raise HTTPException(
             400, f"Nothing to merge into {plan.canonical!r} — the group has one spelling"
         )
+    if plan.counts_exact and not plan.tracks_to_rewrite:
+        raise HTTPException(
+            400,
+            f"Nothing to merge into {plan.canonical!r} — every track of the other spelling(s) "
+            "credits more than this artist and is left unchanged",
+        )
+    write_tags = _merge_writes_tags(r.write_tags)
 
     if _artist_job_lock.locked():
         raise HTTPException(409, "An artist-hub job is already running")
@@ -1663,7 +1679,7 @@ async def artist_merge_apply(r: ArtistMergeApplyReq, background_tasks: Backgroun
             db,
             names,
             r.canonical,
-            write_tags=r.write_tags,
+            write_tags=write_tags,
             verify_bytes=r.verify_bytes,
             delete_orphans=r.delete_orphans,
         ).as_dict()
@@ -1705,13 +1721,14 @@ async def artist_merge_revert(
         raise HTTPException(409, _RB_RUNNING_MERGE)
 
     pending = sum(1 for m in fixer_log.get_mutations(run_id) if not m["reverted"])
+    write_tags = _merge_writes_tags(r.write_tags)
 
     if _artist_job_lock.locked():
         raise HTTPException(409, "An artist-hub job is already running")
     await _artist_job_lock.acquire()
 
     def _work() -> dict[str, Any]:
-        return artist_merge.revert(db, run_id, write_tags=r.write_tags).as_dict()
+        return artist_merge.revert(db, run_id, write_tags=write_tags).as_dict()
 
     job_id = _start_artist_job(background_tasks, ARTIST_JOB_MERGE_REVERT, pending, _work)
     return {"status": "ok", "data": {"job_id": job_id, "total": pending, "run_id": run_id}}

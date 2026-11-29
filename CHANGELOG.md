@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- Artist Hub merge:
+  - Fixed: merging spellings rewrote shared credits too. A track credited to
+    "Bad Bunny, Pietro GAIN, Free DL" ended up as "FREE DL" (30 of 30 tracks of
+    that group on a library copy). Such tracks now stay as they are; the dialog
+    counts them, and a group with nothing else to merge cannot be applied.
+  - Fixed: a merge and its revert re-tagged the audio files even with
+    "write tags to files" switched off in the settings.
 - SoundCloud downloads:
   - Fixed: tracks without the creator's download button never downloaded
     ("no stream available"), and no download got tags or a cover. The web-player

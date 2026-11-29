@@ -247,6 +247,7 @@ artist_store.merge — duplicate-artist detection, preview, apply and revert (T-
 - `MergeUnavailable` — The library backend cannot repoint artists (XML mode, rbox absent) — HTTP 400.
 - `RekordboxRunningError` — Rekordbox holds the library — writing now races it — HTTP 409.
 - `fold_key()` — Deterministic grouping key for an artist name.
+- `credit_names_only()` — True when a track's whole artist credit is nothing but spellings of the group.
 - `group_id_for()` — Stable id for a fold group.
 - `suggest_canonical()` — Best-spelled variant of a group: most tracks, ties to mixed case, then A-Z.
 - `MergeVariant` — One spelling of an artist as the library currently holds it.
@@ -1812,7 +1813,7 @@ mergeCopy — the sentences the merge dialog has to say out loud.
 - `databaseEffect()` — export const dryRunLine = (preview) => `${pluralise(preview?.tracks_to_rewrite, 'track', 'tracks')}…
 - `usbEffect()` — export const filesEffect = (preview) => { if (preview?.files_measured === false) { return 'The arti…
 - `usbFolderList()` — export const mergeEffects = (preview) => [ { id: 'db', text: databaseEffect(preview) }, { id: 'file…
-- `compoundWarning()` — Repointing a track whose artist row names more than this group flattens the credit ("boys noize, Ob…
+- `compoundWarning()` — A track whose artist row names more than this group ("boys noize, Objekt") is left out of the merge…
 - `confirmMessage()` — export const ORPHAN_WARNING_LINE = 'Hard delete, no tombstone — it also clears Remixer, Original-Ar…
 - `revertSummary()` — export const applySummary = (result) => { if (!result) return 'Merge finished.'; const parts = [`${…
 
@@ -3432,6 +3433,8 @@ Artist-Hub merge apply/revert tests (T-6 + T-11a — app/artist_store/merge.py).
 - `test_run_note_marks_the_run_as_an_artist_merge()`
 - `test_apply_refuses_a_backend_without_the_artist_writers()`
 - `test_apply_refuses_a_group_with_nothing_to_absorb()`
+- `test_apply_leaves_a_shared_credit_alone()` — PC test 2026-11-29 on a library copy: the FREE DL group repointed 30 of 30
+- `test_apply_refuses_when_every_track_shares_its_credit()`
 - `test_apply_refuses_a_bare_artist_name_where_a_group_id_belongs()`
 - `test_tag_updates_only_ever_carries_the_allowlisted_field()`
 - `test_apply_snapshots_db_and_playlist_xml_before_the_first_write()`
@@ -3465,6 +3468,9 @@ Artist-Hub merge detection + preview tests (T-5 — app/artist_store/merge.py).
 - `test_preview_accepts_explicit_names_and_a_canonical_outside_the_library()`
 - `test_preview_defaults_to_the_suggested_canonical()`
 - `test_preview_deduplicates_a_track_credited_to_two_variants()` — One track, two spellings of the same artist in its credit — still one rewrite.
+- `test_preview_leaves_shared_credits_out_of_the_rewrite()` — PC test 2026-11-29: 30 of 30 FREE DL rewrites were credits like 'Bad Bunny,
+- `test_credit_names_only()`
+- `test_credit_separators_match_the_library_split()` — The merge splits credits like ``_split_artists`` does, minus the normalisation.
 - `test_preview_measure_files_off_skips_the_filesystem()`
 - `test_preview_falls_back_to_variant_counts_without_a_track_lookup()`
 - `test_preview_rejects_an_unknown_group_id()`
@@ -3481,6 +3487,7 @@ Artist-Hub merge + projection route tests (T-8 rest — app/main.py, plan row T1
 
 - `library()` — Fake facade + no device-token lookup, so no real user file is opened.
 - `tags()` — Tag reads/writes and hashing are faked: no route may need a real audio file.
+- `tag_setting()` — The developer's own ``settings.json`` must not decide whether tags are written.
 - `test_all_mutations_require_session()`
 - `test_all_mutations_reject_wrong_bearer()`
 - `test_rejected_mutation_starts_no_job_and_writes_nothing()`
@@ -3490,6 +3497,8 @@ Artist-Hub merge + projection route tests (T-8 rest — app/main.py, plan row T1
 - `test_preview_needs_a_loaded_library()`
 - `test_projection_status_is_a_read_without_auth()`
 - `test_apply_returns_a_job_id_the_status_endpoint_reports()`
+- `test_apply_and_revert_write_no_tags_when_the_setting_is_off()` — PC test 2026-11-29: the hub never sends ``write_tags``, so the request default
+- `test_apply_refuses_a_group_whose_tracks_all_share_credits()` — PC test 2026-11-29: FREE DL group, 30 of 30 tracks like 'Bad Bunny, Pietro GAIN,
 - `test_unknown_job_id_is_404()`
 - `test_second_apply_while_one_runs_gets_409()` — Single-flight: the in-flight job holds ``_artist_job_lock`` for its whole run.
 - `test_apply_409_when_rekordbox_is_running()`

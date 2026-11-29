@@ -124,16 +124,16 @@ export const usbFolderList = (preview) => {
 };
 
 /**
- * Repointing a track whose artist row names more than this group flattens the
- * credit ("boys noize, Objekt" → "Boys Noize"). The preview counts them; the
- * dialog has to say so. Returns `null` when the group has none.
+ * A track whose artist row names more than this group ("boys noize, Objekt") is
+ * left out of the merge: repointing it would flatten the credit to the canonical
+ * name. The preview counts them; the dialog says so. `null` when there are none.
  */
 export const compoundWarning = (preview) => {
     const n = Number(preview?.compound_artist_tracks) || 0;
     if (n <= 0) return null;
     const names = preview?.compound_artist_names ?? [];
     const examples = names.length ? ` (e.g. ${names.slice(0, 3).join(', ')})` : '';
-    return `${pluralise(n, 'track credits', 'tracks credit')} more than this artist${examples}. Merging repoints them to the canonical artist and flattens that credit.`;
+    return `${pluralise(n, 'track credits', 'tracks credit')} more than this artist${examples}. The merge leaves those credits unchanged.`;
 };
 
 /** One-line warning under the opt-in orphan checkbox. */

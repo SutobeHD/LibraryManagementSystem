@@ -103,7 +103,7 @@ test('compound credits are surfaced, and absent when there are none', () => {
         preview({ compound_artist_tracks: 7, compound_artist_names: ['boys noize, Objekt'] })
     );
     assert.match(text, /7 tracks credit more than this artist/);
-    assert.match(text, /flattens that credit/);
+    assert.match(text, /leaves those credits unchanged/);
 });
 
 test('confirm message states the three effects, the orphan warning and the journal', () => {
