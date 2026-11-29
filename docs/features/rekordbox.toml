@@ -77,6 +77,7 @@ desc = "Library ohne Rekordbox als rekordbox.xml: neu/laden/speichern, eigene ma
 paths = ["app/library_source.py"]
 routes = ["/api/library/new", "/api/library/sync", "/api/debug/load_xml"]
 related = ["live-master-db"]
+todo = ["save_xml schreibt PlayCount/BitRate/Year/DateAdded/SampleRate nicht zurück - nach jedem Speichern weg (Byte-Hash in test_database_save_cache pinnt das Format)", "load_xml: doppelte TrackID überschreibt still den ersten Track"]
 notes = "Eigene master.db nutzt rbox OneLibrary.create (in 0.1.7 kaputt). Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
@@ -107,10 +108,13 @@ notes = "Fix + PC-Test 2026-11-25 (fix/xml-cues-and-import, Library-Kopie): (1) 
 id = "xml-cleaner"
 group = "Standalone & XML"
 name = "XML-Cleaner / Automator"
-status = "shipped"
+status = "partial"
+test = "testen"
 desc = "Rekordbox-XML säubern, Artist/Label-Ordner bauen."
-paths = ["frontend/src/components/XmlCleanView.jsx"]
+paths = ["frontend/src/components/XmlCleanView.jsx", "app/xml_upload.py", "tests/test_xml_upload.py"]
 routes = ["/api/xml/clean"]
+todo = ["Säubern + Artist/Label-Ordner gibt es nicht: die Route lädt die XML nur als XML-Library (artist_folder/label_folder ignoriert). Bauen oder Tab 'XML Cleaner' umbenennen/entfernen - Produktentscheidung", "Defekte bleiben drin: doppelte TrackID überschreibt still einen Track (18 von 19 geladen), Zwillinge, fehlende Dateien, Leerzeichen-Titel unverändert"]
+notes = "PC-Test 2026-11-28/29 (fix/library-tools-pc-test, Library-Kopie live, cwd = Worktree, Sentinel-rekordbox.xml als Nutzer-Library): echter Export (15 Tracks + Playlist, 995 KB), Datei mit eingebauten Defekten, ganze Library (4960 Tracks, 265 MB). Vorher: live 200 'XML Uploaded and Scanned' mit den Live-Zahlen 5054/335, Upload nie geladen, rekordbox.xml im Arbeitsordner überschrieben; XML-Modus: Library-Datei ohne Backup ersetzt; abgeschnittene Datei ebenfalls ersetzt + 200 (alte Library nur noch im Speicher); offene Änderungen schrieb load_xml über den Upload; 265 MB brauchen 36-38 s, UI-Timeout 10 s. Jetzt: live 409 (Datei unverändert), Upload wird vorab geparst (400, Datei unverändert), vorher Flush, alte Datei -> rekordbox.backup-<stamp>.xml, misslungenes Laden stellt sie zurück, Timeout 5 min; XmlCleanView zeigt den Grund. Es wird nichts gesäubert."
 
 # ── ANLZ ──────────────────────────────────────────────────────────────────
 

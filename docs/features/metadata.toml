@@ -104,10 +104,12 @@ id = "batch-rename-comment"
 group = "Bereinigung & Normalisierung"
 name = "Smart-Rename & Batch-Comment"
 status = "partial"
+test = "testen"
 desc = "Dateien per Pattern %Artist%/%Title%/%BPM% umbenennen, Kommentare per Find/Replace setzen."
-paths = ["frontend/src/components/ToolsView.jsx", "app/batch_worker.py"]
+paths = ["frontend/src/components/ToolsView.jsx", "app/batch_worker.py", "app/smart_rename.py", "frontend/src/utils/renamePattern.js", "frontend/src/utils/renamePattern.test.js", "tests/test_smart_rename.py"]
 routes = ["/api/tools/rename", "/api/tools/batch-comment"]
-notes = "ToolsView wird nie gerendert (im UI unerreichbar). batch-comment blockiert den Event-Loop (K3, Fix auf PR #58)."
+todo = ["ToolsView in die Navigation hängen (oder Rename/Comment in eine bestehende View) - Produktentscheidung; ohne UI kein getestet", "Rename arbeitet auf ALLEN Library-Tracks (keine Auswahl); Vorschau kennt Kollisions-Suffix _1/_2 nicht (Ergebnis nennt die Endnamen)", "Batch-Comment über LIB: 5072 Zeilen ~6 min in einem Request (UI-Timeout 10 s), Loop-Lag bis 1,3 s (rbox hält den GIL); append+remove kein Rundweg (strip entfernt führendes Leerzeichen, 186 Kommentare ' /* Tag */')"]
+notes = "PC-Test 2026-11-28 (fix/library-tools-pc-test, Library-Kopie live, 5042 Tracks), nur Kopien unter tmp/ umbenannt: Rename vorher - 7/9 Dateien umbenannt, 'success', aber jede master.db-Zeile blieb auf dem alten, jetzt fehlenden Namen (update_track_path schrieb live nur den Cache); Vorschau [129] vs. Datei [128] (Python rundet 128.5 auf gerade); 2. Kollision WinError 183; leerer Titel -> Datei '.mp3'; 'CON.mp3' angelegt. Jetzt (app/smart_rename.py): live schreibt FolderPath + FileNameL (wie der Format-Swap), verweigertes Update benennt die Datei zurück, Kollisionen _1/_2, leer / >255 Zeichen / Pfad >259 / reservierte Namen behandelt, BPM wie die Vorschau gerundet (utils/renamePattern.js, gleiche Testfälle), Rekordbox-läuft-Sperre. Kopie neu: 6 umbenannt, 9/9 Zeilen zeigen auf eine existierende Datei, Vorschau = Ergebnis bei freien Namen; Umlaute/日本 ok. Batch-Comment: Playlist-Scope 12/12 append, andere Zeilen 0, replace/remove ok; LIB append 4875/5072 in 368 s (197 verweigert, weil ein Decoy-rekordbox.exe mitten im Lauf startete - Zahl ehrlich), läuft im Threadpool; unbekannte Playlist 404, falsche Aktion 422. ToolsView wird nie gerendert (im UI unerreichbar)."
 
 # ── Genre ─────────────────────────────────────────────────────────────────
 

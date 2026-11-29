@@ -224,11 +224,13 @@ id = "duplicate-finder"
 group = "Qualität & Duplikate"
 name = "Duplikat-Finder"
 status = "partial"
+test = "testen"
 desc = "Scan, Gruppen, Master wählen, Playcounts mergen."
-paths = ["frontend/src/components/DuplicateView.jsx"]
+paths = ["frontend/src/components/DuplicateView.jsx", "app/duplicate_merge.py", "tests/test_duplicate_merge.py"]
 routes = ["/api/duplicates", "/api/tools/duplicates"]
 related = ["rust-acoustic-fingerprint", "variant-detector"]
-notes = "Fingerprint = MD5 auf 30 s PCM (Hamming darauf sinnlos). Rust-Fingerprint nie aufgerufen."
+todo = ["Merge in der Live-Library: rbox 0.1.7 kann keine djmdContent-Zeile löschen -> 409. Braucht Content-Delete oder einen Merge ohne Löschen (Playlist-Einträge + Plays auf den Master, Duplikat markieren) - Produktentscheidung", "Merge-Button im Live-Modus ausblenden statt 409-Toast", "Erkennt nur gleiche PCM-Daten der ersten 30 s: verpasst MP3 aus derselben AIFF, 320->128-Re-Encode, gekürzte Kopie -> echter Akustik-Fingerprint (rust-acoustic-fingerprint)", "Scan nicht abbrechbar (keine Cancel-Route, Job läuft nach Verlassen der Seite weiter); Loop-Lag bis 2,4 s beim Library-Scan"]
+notes = "PC-Test 2026-11-28 (fix/library-tools-pc-test, Library-Kopie live, 5042 Tracks), 12 kontrollierte Kopien unter tmp/: Kontrollset 8,7 s - gefunden: gleiche Datei 2x, gleiches Audio als AIFF/WAV/FLAC, umgetaggte Kopie; verpasst: MP3 aus derselben AIFF, 128k-Re-Encode, um 20 s gekürzte Kopie; verschiedene Mixe mit gleichem Titel nicht gruppiert (richtig). Ganze Library 4922/5054 Pfade (Rest Streaming/fehlend) in 81 s, 56 Gruppen (51 echte, 105 Dateien). Bugs gefixt: /api/duplicates/merge las TrackID/track_id -> 0 entfernt, 200 ok, UI 'Group merged', master.db unverändert; /api/tools/duplicates/merge meldete removed 1, löschte nichts und hängte den Master in die Playlists des Duplikats; merge-all + GET /api/tools/duplicates 500 bei Title None (16 echte Zeilen); Gruppen ohne Titel/Bitrate (119/119, las Name/BitRate). Jetzt: alle 3 Merges 409 im Live-Modus vor jedem Write (master.db nachgelesen: unverändert); XML-Modus: app/duplicate_merge.py setzt den Master an die Stelle des Duplikats in jeder Playlist, löscht es, summiert Plays (XML-Writer speichert PlayCount nicht, s. standalone-library-mode), zählt echte Löschungen; Titel-Suche ignoriert Zeilen ohne Titel (14 'New Import' waren eine Gruppe). Dateien werden nie gelöscht. Fingerprint = MD5 auf 30 s PCM (Hamming darauf sinnlos). Rust-Fingerprint nie aufgerufen."
 
 [[feature]]
 id = "library-health-filters"
@@ -236,10 +238,10 @@ group = "Qualität & Duplikate"
 name = "Library-Health-Filter"
 status = "shipped"
 desc = "Utilities-Tabs: Low Quality (Bitrate), Lost, No Cover."
-paths = ["frontend/src/components/UtilitiesView.jsx"]
+paths = ["frontend/src/components/UtilitiesView.jsx", "tests/test_library_health_routes.py"]
 routes = ["/api/insights"]
 related = ["quality-tiers-audit"]
-notes = "'Lost' heißt PlayCount <= Schwelle, nicht fehlende Datei."
+notes = "PC-Test 2026-11-28 (fix/library-tools-pc-test, Library-Kopie live, 5042 Tracks): Low Quality 139 / Lost 4403 / No Cover 241 = unabhängige rbox-Zählung, ID-Mengen gleich (Schwellen 320 kbps / 0 Plays). Fix: Listen schickten volle Track-Dicts samt Beatgrid, im Event-Loop serialisiert - Lost nach dem Grid-Laden 130 MB, 18,8 s, Loop 18,8 s blockiert; jetzt leichte Zeilen im Threadpool: 2,9 MB / 54 ms / Loop-Lag 26 ms (Low Quality 6 ms, No Cover 5 ms). 'Lost' heißt PlayCount <= Schwelle, nicht fehlende Datei."
 
 [[feature]]
 id = "insights-dashboard"
@@ -247,8 +249,9 @@ group = "Qualität & Duplikate"
 name = "Insights-Dashboard"
 status = "partial"
 desc = "DJ-Stil-Statistik: BPM/Key/Genre-Verteilung."
-paths = ["frontend/src/components/InsightsView.jsx"]
-notes = "/api/insights/dj_stats existiert nicht - läuft immer über den Client-Fallback."
+paths = ["frontend/src/components/InsightsView.jsx", "frontend/src/utils/insightsStats.js", "frontend/src/utils/insightsStats.test.js"]
+todo = ["Top Genre zählt 'Unknown' (51 % ohne Genre) als Genre - benannte Genres bevorzugen? (Produktentscheidung)", "Genre-Schreibweisen getrennt (Hard Techno 312 / HARD TECHNO 10) - zusammenfassen?"]
+notes = "PC-Test 2026-11-28 (fix/library-tools-pc-test, Library-Kopie live, 5042 Tracks): Kacheln kommen aus /api/library/tracks?light (Client-Ableitung, utils/insightsStats.js): Total 5042, Ø BPM 150, 42 Keys, Top Genre 'Unknown' (2579 ohne Genre), BPM-Bins / Top-10-Genres / Top 10 gespielt = unabhängige master.db-Zählung. Fix: Key-Raster zeigte die ersten 24 Keys in Track-Reihenfolge - 18 von 42 Keys (2825 Tracks) fehlten, darunter 6A (627) und 8A (517); jetzt alle, häufigste zuerst. /api/insights/dj_stats existiert nicht - läuft immer über den Client-Fallback."
 
 [[feature]]
 id = "quality-tiers-audit"
