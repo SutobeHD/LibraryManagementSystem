@@ -4011,6 +4011,7 @@ def format_swap_execute(r: FormatSwapExecuteReq):
     poll. Frontend polls ``GET /api/library/format-swap/batch/{batch_id}`` for
     batch-level status and ``GET /api/import/progress`` for per-track progress.
     """
+    _reject_while_rekordbox_runs("converting tracks")
     from app import ffmpeg_resolver
     from app.library_format_swap import TARGET_CONFIG, FormatSwapEngine
 
