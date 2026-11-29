@@ -12,6 +12,11 @@
     tracks in it again.
   - Fixed: while a sync ran, the whole app stopped answering (seconds per playlist,
     minutes for "Sync all").
+  - Fixed: with Rekordbox open, Sync, Sync all and Merge said "Sync läuft bereits"
+    instead of asking to close Rekordbox.
+  - Fixed: downloading a playlist whose tracks were all downloaded already said
+    "2 Downloads gestartet" and never offered to download them again. It now says
+    how many were already there and asks.
 - Desktop app (window and backend process):
   - Fixed: closing the window with Alt+F4 or from the taskbar left the backend
     running. It kept port 8000, so the next start could not bring up its own
