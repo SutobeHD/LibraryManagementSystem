@@ -198,7 +198,7 @@ Marker convention in the route tables below:
 | POST | `/api/usb/profiles/prune` `[AUTH]` | Drop sync profiles for devices no longer present |
 | GET | `/api/usb/{device_id}/contents` | List tracks/playlists on USB device |
 | GET | `/api/usb/diff/{device_id}` | Calculate diff: what would change in a sync |
-| POST | `/api/usb/sync` `[AUTH]` | Run USB sync for specific playlists (long-running, no timeout — can take minutes for large libraries) |
+| POST | `/api/usb/sync` `[AUTH]` | Run USB sync for specific playlists (long-running, no timeout — can take minutes for large libraries). `sync_type=metadata`: both writers for the profile's `sync_playlists`, no audio copied, `not_on_stick` counted |
 | POST | `/api/usb/sync/all` `[AUTH]` | Sync entire local library to USB |
 | POST | `/api/usb/eject` `[AUTH]` | Eject a USB device |
 | POST | `/api/usb/reset` `[AUTH]` | Reset USB library to factory state |
@@ -209,7 +209,7 @@ Marker convention in the route tables below:
 | POST | `/api/usb/history` `[AUTH]` | Append a sync-history entry |
 | GET | `/api/usb/mysettings/schema` | Hardware-settings field schema (dropdowns/enums) |
 | GET | `/api/usb/mysettings/{device_id}` | Read CDJ/DJM settings from a USB device |
-| POST | `/api/usb/mysettings` `[AUTH]` | Write CDJ/DJM settings to a USB device |
+| POST | `/api/usb/mysettings` `[AUTH]` | Write CDJ/DJM settings to a USB device: patches a valid file byte by byte; 422 for an unknown file/key/value (nothing written), 500 when a file fails |
 | POST | `/api/usb/format/preview` `[AUTH]` | Dry-run preview of a USB format operation |
 | POST | `/api/usb/format/confirm` `[AUTH]` | Execute a USB format operation |
 
@@ -588,7 +588,7 @@ New module for three-way play-count diffing between PC and USB.
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/usb/playcount/diff` | Diff PC vs USB play counts |
-| POST | `/api/usb/playcount/resolve` `[AUTH]` `[RB]` | Commit resolved play counts: live mode → the live library's master.db (`_live_master_db_path`) under `db_lock()`, then the USB XML. XML library → USB XML only, `pc_db_skipped: true`. Returns `{committed (master.db tracks), usb_updated (USB XML tracks), pc_db_skipped, errors}` |
+| POST | `/api/usb/playcount/resolve` `[AUTH]` `[RB]` | Commit resolved play counts: live mode → the live library's master.db (`_live_master_db_path`) under `db_lock()`, then the USB XML. XML library → USB XML only, `pc_db_skipped: true`. Writes `dj_play_count` via `update_content` (no last-played column in master.db) and updates the library cache. Returns `{committed (master.db tracks), usb_updated (USB XML tracks), pc_db_skipped, pc_counts, errors}` |
 
 ---
 

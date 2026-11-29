@@ -65,11 +65,13 @@ id = "usb-onelibrary-export"
 group = "Export-Formate"
 name = "OneLibrary exportLibrary.db"
 status = "partial"
-test = "testen"
+test = "getestet"
+tested = "2026-11-28"
 desc = "PIONEER/rekordbox/exportLibrary.db über Template-DB - Rekordbox 6/7 erkennt den Stick."
 paths = ["app/usb_one_library.py", "app/templates/", "tests/test_onelibrary_wal_flush.py"]
 depends_on = ["usb-anlz-export", "usb-artwork"]
-notes = "Groß/Klein-Ordner gefixt (fix/usb-extras): FolderNames gibt jedem Ordner unter Contents/ eine Schreibweise pro Stick (vorhandener Ordner, wenn ein Track ihn so will, sonst erste); OneLibrary- und rekordbox.xml-Pass teilen sie, DB-Pfade = Groß/Klein auf der Platte, Re-Sync verschiebt nichts. Template-Reste gefixt (fix/usb-extras): unbenutzte Template-Artists/Alben/Genre/Keys/Labels werden gelöscht, rbox 0.1.7 setzt verbliebene Content-FKs dabei auf NULL (Track ohne Key = id 0 in export.pdb); Datei öffnet wieder, Re-Sync ok. Leere image-Zeilen gelöschter Slots bleiben. PC-Test 2026-11-22: Zeilen, numberOfContents, bpm, Länge, Titel/Artist/Key/Genre/Jahr, Playlist-Reihenfolge korrekt (38 und 328 Tracks). Template-Hack, weil rbox create_content in 0.1.7 kaputt ist. Slots wachsen über 16 hinaus (usb-onelibrary-track-limit). Playlist-Links seit fix/usb-onelibrary-track-limit lückenlos nummeriert - vorher leerte ein fehlender Track den Rest der Playlist. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): bpmx100=0/length=0 auf dem Stick (Folge von B4) in PR #82 gefixt - neu prüfen. BPM wird auf dem Stick gerundet statt abgeschnitten (fix/usb-resync, auch export.pdb). Exportfelder gefixt (fix/usb-export-data, 2026-11-23): Album, Dateityp, Samplerate, Bittiefe, Dateigröße aus der Datei, Bewertung 0..5 statt x51. PC-Test 41 echte Tracks: alle Felder = Datei/Library, export.pdb gleich."
+todo = ["Jeder Sync baut exportLibrary.db aus dem Template neu und export.pdb mit leeren History-Tabellen: vom Player aufgezeichnete History geht verloren (siehe usb-playcount-sync)"]
+notes = "PC-Test 2026-11-28 (Ordner-Sticks, Library-Kopie, frischer Prozess: rbox OneLibrary + export.pdb-Seitenleser aus tests/ gegen master.db): 40 Tracks und 314 Tracks (AcidGrooves, 7,3 GB) - Zeilen = Playlist, numberOfContents = Zeilen, Titel/Artist/Album/Genre/Key/bpmx100/Länge/Bewertung/Farbe/Kommentar/Jahr 0 Abweichungen, Dateigröße = Datei, Audio + ANLZ je Zeile vorhanden, Playlist-Reihenfolge = PC, export.pdb = exportLibrary.db in 11 Feldern, WAL 0 B; pytest test_onelibrary_wal_flush + test_pdb_structure grün. Nur am CDJ prüfbar: Stick wird erkannt und Tracks laden (Template-DB), Wellenform/Cues/Farben/Sterne sichtbar, Browse-Menüs aus dem Template, History-Aufzeichnung auf unseren Sticks, rekordbox 7 meldet keine beschädigte Device Library. Farbe gefixt (fix/usb-extras-pc-test, 2026-11-28): der Writer setzte color_id nie, die Template-Slots 2, 3, 9, 10 tragen Farbe 6 -> auf dem 40-Track-Stick 13/40 Farben falsch (8x Farbe 6 statt keine, 5 fehlend), jetzt 40/40 in exportLibrary.db und export.pdb = master.db. Groß/Klein-Ordner gefixt (fix/usb-extras): FolderNames gibt jedem Ordner unter Contents/ eine Schreibweise pro Stick (vorhandener Ordner, wenn ein Track ihn so will, sonst erste); OneLibrary- und rekordbox.xml-Pass teilen sie, DB-Pfade = Groß/Klein auf der Platte, Re-Sync verschiebt nichts. Template-Reste gefixt (fix/usb-extras): unbenutzte Template-Artists/Alben/Genre/Keys/Labels werden gelöscht, rbox 0.1.7 setzt verbliebene Content-FKs dabei auf NULL (Track ohne Key = id 0 in export.pdb); Datei öffnet wieder, Re-Sync ok. Leere image-Zeilen gelöschter Slots bleiben. PC-Test 2026-11-22: Zeilen, numberOfContents, bpm, Länge, Titel/Artist/Key/Genre/Jahr, Playlist-Reihenfolge korrekt (38 und 328 Tracks). Template-Hack, weil rbox create_content in 0.1.7 kaputt ist. Slots wachsen über 16 hinaus (usb-onelibrary-track-limit). Playlist-Links seit fix/usb-onelibrary-track-limit lückenlos nummeriert - vorher leerte ein fehlender Track den Rest der Playlist. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): bpmx100=0/length=0 auf dem Stick (Folge von B4) in PR #82 gefixt - neu prüfen. BPM wird auf dem Stick gerundet statt abgeschnitten (fix/usb-resync, auch export.pdb). Exportfelder gefixt (fix/usb-export-data, 2026-11-23): Album, Dateityp, Samplerate, Bittiefe, Dateigröße aus der Datei, Bewertung 0..5 statt x51. PC-Test 41 echte Tracks: alle Felder = Datei/Library, export.pdb gleich."
 
 [[feature]]
 id = "usb-onelibrary-track-limit"
@@ -173,28 +175,40 @@ id = "usb-metadata-sync"
 group = "Sync & Extras"
 name = "USB-Metadaten-Sync"
 status = "shipped"
+test = "testen"
 desc = "Nur Metadaten auf den Stick, Smart- oder manueller Modus."
-paths = ["frontend/src/components/usb/MetadataSyncPanel.jsx"]
+paths = ["frontend/src/components/usb/MetadataSyncPanel.jsx", "tests/test_usb_metadata_sync.py"]
 depends_on = ["usb-sync-engine"]
+notes = "PC-Test 2026-11-28 (Ordner-Stick 40 Tracks, Library-Kopie, frisch zurückgelesen: rbox OneLibrary, export.pdb-Seitenleser aus tests/, ElementTree): vorher hatte der Knopf kein onClick und sync_type=metadata schrieb nur rekordbox.xml (exportLibrary.db/export.pdb unverändert, 0/15 Treffer bei 5 geänderten Tracks x Titel/Artist/Bewertung/Farbe/Kommentar), verschob dabei aber die Audiodateien umbenannter Tracks -> 5/40 Pfade in exportLibrary.db und export.pdb zeigten ins Leere. Gefixt (fix/usb-extras-pc-test): Metadaten-Sync = beide Writer für die Playlists des letzten Syncs mit copy_new_audio=False; danach 15/15 (exportLibrary.db + export.pdb Titel/Artist/Bewertung/Farbe/Kommentar, rekordbox.xml Titel/Artist/Kommentar), 0 fehlende Pfade, Contents/ 40 Dateien sha256+mtime unverändert (5 nur umbenannt), 35/35 unberührte Zeilen gleich bis auf die Farbkorrektur. Zweiter Sync: alle Zeilen gleich, export.pdb + rekordbox.xml byte-gleich, Contents unberührt; exportLibrary.db-Bytes ändern sich (Neuaufbau aus Template). Tracks, deren Datei noch nicht auf dem Stick ist, bleiben draußen und werden gezählt. UI 2026-11-29 (Browser-Pane, Ordner-Stick per Test-Hook als verbunden gemeldet): Knopf -> 'Metadata written to exportLibrary.db, export.pdb and rekordbox.xml.', per API geänderter Kommentar stand danach in exportLibrary.db, 40/40 Zeilen = master.db; Smart/Manuell/USB-Main/Kategorien deaktiviert sichtbar."
+todo = ["Smart-/Manuell-Modus, USB ist Main (Stick -> PC) und Kategorien-Auswahl nicht gebaut - UI zeigt sie deaktiviert; Produktentscheidung", "Play Counts gehen nicht auf den Stick: rbox 0.1.7 OneLibrary-Content hat kein djPlayCount-Feld, export.pdb play_count bleibt 0", "rekordbox.xml auf dem Stick hat im Live-Modus keine Colour (Palette-Mapping fehlt) und Tonality = Key-ID statt Name"]
 
 [[feature]]
 id = "usb-playcount-sync"
 group = "Sync & Extras"
 name = "Playcount-Sync PC <-> USB"
 status = "shipped"
+test = "testen"
 desc = "Drei-Wege-Diff der Playcounts, Konflikte auflösen."
 paths = ["app/playcount_sync.py", "frontend/src/components/usb/PlayCountSync.jsx"]
 routes = ["/api/usb/playcount"]
-todo = ["PC-Seite schreibt nie: rbox 0.1.7 MasterDb hat kein set_play_count/set_last_played -> jeder Track landet in errors, nur das USB-XML wird gepatcht"]
-notes = "2026-11-23 (fix/api-route-hygiene): Rekordbox-Sperre, Live-master.db-Pfad, Write-Schleife unter db_lock; im XML-Modus wird nur das USB-XML gepatcht (pc_db_skipped=true, usb_updated zählt). UI zeigt den Backend-detail-Text bei Fehlern."
+todo = [
+  "Stick-Seite liest nur PlayCount aus PIONEER/rekordbox.xml - unser Export schreibt keins, ein CDJ schreibt nie XML; nur ein früherer Resolve dieser App setzt es. CDJ-Plays liegen als History im Stick (export.pdb Tabellen 11/12, exportLibrary.db history/history_content) - nicht gelesen. Nötig: History lesen, Plays je Track zählen, gegen Snapshot abgleichen",
+  "Jeder Sync baut exportLibrary.db aus dem Template neu (0 History) und export.pdb mit leeren Tabellen 11/12 -> vom Player aufgezeichnete History ist nach dem nächsten Sync weg (Code: usb_one_library Stage 1; gemessen 0 History-Zeilen nach jedem Sync). Test mit echter History offen: rbox 0.1.7 create_history scheitert ('Invalid parent ID: 0')",
+  "master.db hat keine Last-Played-Spalte -> last_played wird nie gespeichert; nach dem ersten Resolve hat der Diff keine Daten mehr, abweichende Zahlen werden Konflikte",
+  "djPlayCount kommt nicht auf den Stick: rbox 0.1.7 OneLibrary-Content hat kein Feld, export.pdb play_count = 0",
+]
+notes = "PC-Test 2026-11-28 (Ordner-Stick 40 Tracks, Library-Kopie, master.db frisch zurückgelesen): vorher passte der Diff auf keinen Track (Live-Cache hat 'ID', Route las 'TrackID') -> 0 auto/0 Konflikte; PC-Write rief das nicht vorhandene rbox set_play_count; die UI schickte nur Konflikte, Auto-Zeilen nie; nach einem Resolve wurde jede Abweichung 'USB geändert' mit USB-Zahl (auch 0); UI las sel.path/mount_point (gibt es nicht) und PIONEER/rekordbox/export.xml (gibt es nicht). Gefixt (fix/usb-extras-pc-test): Route liest 'ID', PC-Write = get_content_by_id + dj_play_count + update_content unter db_lock, nur bei Änderung; Cache wird nachgezogen; ohne neuere Seite -> Konflikt statt USB; UI schickt Auto-Zeilen mit take_pc/take_usb, Commit-Knopf auch ohne Konflikte, Pfad = drive/PIONEER/rekordbox.xml, Hinweis was gelesen wird. Gemessen: 40/40 Tracks im Diff (30 gleich, 7 PC, 1 USB, 2 Konflikte), Resolve 10 -> committed 10, master.db 3 Zahlen geändert (0->5, 3->8, 1->6), 7 schon gleich (kein Write), Stick-XML 10 gepatcht, Diff danach 40 gleich. UI 2026-11-29 (Browser-Pane): Analyse 30 gleich/10 Konflikte (der Metadaten-Sync davor hatte rekordbox.xml ohne PlayCount neu geschrieben), Write Sync -> '10 track(s) in the PC library, 10 in the stick XML', danach 40 gleich; Konflikt-Tabelle zeigte '(unknown)' statt Titel (Cache hat 'Title') - gefixt. 2026-11-23 (fix/api-route-hygiene): Rekordbox-Sperre, Live-master.db-Pfad, Write-Schleife unter db_lock; im XML-Modus wird nur das USB-XML gepatcht (pc_db_skipped=true, usb_updated zählt). UI zeigt den Backend-detail-Text bei Fehlern."
 
 [[feature]]
 id = "usb-mysettings"
 group = "Sync & Extras"
 name = "CDJ/DJM-Hardware-Settings"
 status = "shipped"
-test = "testen"
+test = "getestet"
+tested = "2026-11-29"
 desc = "MYSETTING/MYSETTING2/DJMMYSETTING.DAT, 42 Felder, Reset auf Defaults."
-paths = ["app/usb_mysettings.py", "frontend/src/components/UsbSettingsView.jsx"]
+paths = ["app/usb_mysettings.py", "frontend/src/components/UsbSettingsView.jsx", "tests/test_usb_mysettings_roundtrip.py"]
 routes = ["/api/usb/mysettings"]
 related = ["shared-portal-tooltip"]
+notes = "PC-Test 2026-11-28 (Ordner-Stick, Library-Kopie, eigener Byte-Parser + pyrekordbox 0.1.7): 155/155 Optionen einzeln gespeichert und zurückgelesen, alle 42 Felder gleichzeitig auf Nicht-Default, Reset = Seed-Dateien byte-gleich, CRC-16/XMODEM ok, Größen 148/148/160/140, DEVSETTING = rekordbox 7.1.4 byte-gleich. Gefixt (fix/usb-extras-pc-test): Play Mode 'continue' (pyrekordbox continue_) brach den Build ab, MYSETTING.DAT wurde still nicht geschrieben, Route sagte ok; ein falscher Wert verwarf die ganze Datei. Speichern patcht jetzt eine gültige Datei Byte für Byte (nur geänderte Felder + CRC), vorher setzte jeder Save die 7 Bytes, die rekordbox 7.1.4 schreibt und pyrekordbox nicht kennt (MYSETTING2 Body 5-6, DJMMYSETTING Body 25-29), und alle nicht gesendeten Felder auf Default. Falsche Werte/Schlüssel -> 422, nichts geschrieben; Schreibfehler -> 500. Müll-Dateien: leer/Nullen werden neu gesät, unlesbare bleiben liegen (GET zeigt Defaults, Save schreibt gültig). UI 2026-11-29 (Browser-Pane, Ordner-Stick): Play Mode -> Continue, Save to Stick -> 200, nur MYSETTING.DAT geändert (3 andere sha256 gleich), pyrekordbox liest continue, CRC ok, GET zeigt continue."
+todo = ["Frische Sticks bekommen 00 in den 7 Bytes, die rekordbox 7.1.4 mit 80/82/84/81 füllt (MYSETTING2 Body 5-6, DJMMYSETTING Body 25-29) - ob CDJ/DJM das als Default liest, nur mit Hardware prüfbar"]

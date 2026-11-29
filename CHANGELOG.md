@@ -2,6 +2,33 @@
 
 ## [Unreleased]
 
+- USB stick extras:
+  - Fixed: CDJ settings with Play Mode "Continue" were never saved:
+    `MYSETTING.DAT` was silently not written while the app said "saved". One
+    unknown value also dropped the whole file. Bad values are now refused with
+    the reason and nothing is written.
+  - Fixed: saving the CDJ/DJM settings rebuilt each file from defaults, which
+    reset settings rekordbox 7 writes but the app does not show (7 bytes in
+    `MYSETTING2.DAT` / `DJMMYSETTING.DAT`) and every field the request left out.
+    A save now changes only the fields you changed.
+  - Fixed: "Sync Metadata to USB" did nothing (the button had no action), and
+    the backend metadata sync rewrote only `rekordbox.xml`: `exportLibrary.db`
+    and `export.pdb`, which the players read, kept the old titles, ratings and
+    comments, and after a rename they pointed at files the sync had moved
+    away. The metadata sync now rewrites all three for the tracks of the last
+    sync and copies no audio; tracks not on the stick yet are left out and
+    counted. Smart/manual mode, "USB is Main" and the category choice are
+    shown disabled (not built).
+  - Fixed: track colours never reached the stick, and four template slots
+    gave every stick a wrong colour on its 3rd, 4th, 10th and 11th track.
+  - The stick's `rekordbox.xml` now carries the track comment in live mode.
+  - Fixed: Play Count Sync found no track in a live library (it looked for
+    the wrong id field), could not write the PC side (it called an rbox
+    function that does not exist), never wrote counts that changed on one side
+    only, and read a stick path that does not exist. It now matches every
+    track, writes the count into the library, sends one-side changes too, and
+    says where the stick counts come from. Not yet: counts a CDJ records (the
+    stick's play history) are not read, and a sync still clears that history.
 - Desktop app (window and backend process):
   - Fixed: closing the window with Alt+F4 or from the taskbar left the backend
     running. It kept port 8000, so the next start could not bring up its own
