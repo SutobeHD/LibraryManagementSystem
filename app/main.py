@@ -6541,6 +6541,9 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
     task_ids = []
     skipped = 0
     forced_reset = 0
+    # Registry hits still get a task (it links the file into SC_<title>) but download
+    # nothing; counted apart so the UI stops announcing them as started downloads.
+    already = 0
     for t in sc_tracks:
         sc_id = t.get("id")
         title = t.get("title", "")
@@ -6556,6 +6559,7 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
                     forced_reset += 1
             except Exception as e:
                 logger.debug(f"[SC-DL-PL] registry delete failed for {sc_id}: {e}")
+        in_registry = not r.force and download_registry.is_already_downloaded(str(sc_id))
 
         try:
             tid = sc_downloader.download_track(
@@ -6569,6 +6573,7 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
                 sc_playlist_title=r.playlist_title,
             )
             task_ids.append(tid)
+            already += in_registry
         except Exception as e:
             logger.warning(f"[SC-DL-PL] Skipped '{title}': {e}")
             skipped += 1
@@ -6576,10 +6581,14 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
     return {
         "status": "success",
         "queued": len(task_ids),
+        "already_downloaded": already,
         "skipped": skipped,
         "force_reset": forced_reset,
         "task_ids": task_ids,
-        "message": f"Queued {len(task_ids)} downloads ({skipped} skipped, {forced_reset} reset).",
+        "message": (
+            f"Queued {len(task_ids) - already} downloads ({already} already downloaded, "
+            f"{skipped} skipped, {forced_reset} reset)."
+        ),
     }
 
 

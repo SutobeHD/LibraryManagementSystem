@@ -9,6 +9,8 @@
 - Parallel download threads create ``SC_<title>`` once.
 - ``/sync`` and ``/sync-all`` run the engine off the event loop (two playlists stalled
   every other request for 2.4 s).
+- ``/download-playlist`` counts registry hits apart: the UI announced a re-run of a fully
+  downloaded playlist as "2 Downloads gestartet" and its re-download prompt never fired.
 """
 
 from __future__ import annotations
@@ -206,3 +208,48 @@ class TestSyncRoutes:
         r = asyncio.run(_go())
         assert r.status_code == 200, r.text
         assert on_loop_thread == [False]
+
+
+class TestDownloadPlaylistRoute:
+    @pytest.fixture
+    def queued(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> list[str]:
+        calls: list[str] = []
+        tracks = [{"id": 1, "title": "A"}, {"id": 2, "title": "B"}]
+        monkeypatch.setattr(main, "_sc_access_token", lambda: "tok")
+        monkeypatch.setattr(main, "MUSIC_DIR", tmp_path)
+        monkeypatch.setattr(
+            main.SoundCloudPlaylistAPI,
+            "get_full_playlist_tracks",
+            staticmethod(lambda _pid, _tok: [dict(t) for t in tracks]),
+        )
+        monkeypatch.setattr(main.download_registry, "is_already_downloaded", lambda i: i == "1")
+        monkeypatch.setattr(main.download_registry, "delete_entry", lambda _i: True)
+        monkeypatch.setattr(
+            main.sc_downloader,
+            "download_track",
+            lambda **kw: calls.append(kw["sc_track_id"]) or f"task_{kw['sc_track_id']}",
+        )
+        return calls
+
+    @staticmethod
+    def _post(body: dict, headers: dict[str, str]) -> dict:
+        async def _go() -> httpx.Response:
+            transport = httpx.ASGITransport(app=main.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://t") as ac:
+                return await ac.post(
+                    "/api/soundcloud/download-playlist", json=body, headers=headers
+                )
+
+        r = asyncio.run(_go())
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def test_registry_hits_are_counted_apart(self, queued, auth_token) -> None:
+        d = self._post({"playlist_id": 5}, auth_token)
+        assert (d["queued"], d["already_downloaded"], d["skipped"]) == (2, 1, 0)
+        assert queued == ["1", "2"]  # the hit still gets its task: it links into SC_<title>
+        assert d["message"].startswith("Queued 1 downloads (1 already downloaded")
+
+    def test_force_has_no_registry_hits(self, queued, auth_token) -> None:
+        d = self._post({"playlist_id": 5, "force": True}, auth_token)
+        assert (d["queued"], d["already_downloaded"], d["force_reset"]) == (2, 0, 2)

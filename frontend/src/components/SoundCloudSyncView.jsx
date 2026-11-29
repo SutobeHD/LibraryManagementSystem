@@ -486,11 +486,18 @@ const SoundCloudSyncView = () => {
                 playlist_title: playlist.title || null,
                 force,
             });
-            const { queued = 0, skipped = 0, force_reset = 0 } = res.data || {};
-            if (queued === 0 && skipped > 0 && !force) {
+            const {
+                queued = 0,
+                skipped = 0,
+                force_reset = 0,
+                already_downloaded: already = 0,
+            } = res.data || {};
+            // Registry hits get a task too (it links the file into SC_<title>), so
+            // "queued" alone never told "all downloaded already" apart.
+            if (queued > 0 && already === queued && !force) {
                 const ok = await confirmModal({
                     title: 'Erneut downloaden?',
-                    message: `Alle ${skipped} Tracks bereits in Registry. Erneut downloaden (Registry zurücksetzen)?`,
+                    message: `Alle ${already} Tracks bereits in Registry. Erneut downloaden (Registry zurücksetzen)?`,
                     confirmLabel: 'Ja',
                     cancelLabel: 'Nein',
                 });
@@ -500,8 +507,9 @@ const SoundCloudSyncView = () => {
                 }
             }
             const extra = force_reset ? ` · Registry-Reset: ${force_reset}` : '';
+            const done = already ? ` · ${already} bereits geladen` : '';
             toast.success(
-                `${queued} Downloads gestartet${skipped ? ` (${skipped} übersprungen)` : ''}${extra}.`
+                `${queued - already} Downloads gestartet${skipped ? ` (${skipped} übersprungen)` : ''}${done}${extra}.`
             );
         } catch (e) {
             const status = e.response?.status;
