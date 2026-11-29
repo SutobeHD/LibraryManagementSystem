@@ -354,3 +354,4 @@ def test_diff_route_matches_live_cache_rows_by_id(tmp_path, monkeypatch):
     seen = {a["track_id"] for a in data["auto"]} | {c["track_id"] for c in data["conflicts"]}
     assert seen == {"10", "11"}
     assert [(c["pc_count"], c["usb_count"]) for c in data["conflicts"]] == [(2, 4)]
+    assert data["conflicts"][0]["title"] == "A"  # live rows carry "Title", not "Name"

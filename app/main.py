@@ -7382,7 +7382,7 @@ async def usb_playcount_diff(usb_root: str, usb_xml_path: str):
                 {
                     # live cache rows carry "ID", XML rows "TrackID"
                     "track_id": str(t.get("TrackID") or t.get("ID") or t.get("track_id") or ""),
-                    "title": t.get("Name") or t.get("title") or "",
+                    "title": t.get("Name") or t.get("Title") or t.get("title") or "",
                     "artist": t.get("Artist") or t.get("artist") or "",
                     "play_count": int(t.get("PlayCount") or t.get("play_count") or 0),
                     "last_played": float(t.get("last_played") or 0.0),
