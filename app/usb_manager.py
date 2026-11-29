@@ -1277,6 +1277,10 @@ class UsbSyncEngine:
         from .usb_one_library import FolderNames
 
         self.folder_names = FolderNames(self.usb_root / "Contents")
+        # Metadata sync turns this off: rows are rewritten, no audio is copied, and a
+        # track whose file is not on the stick yet is left out (counted here).
+        self.copy_new_audio = True
+        self.not_on_stick = 0
 
         # Filesystem-aware path limit:
         # FAT32  → 260 chars total (Windows MAX_PATH), 240 conservative limit
@@ -1603,6 +1607,7 @@ class UsbSyncEngine:
                 copy_anlz=True,
                 playlist_filter=playlist_ids or None,
                 write_pdb=write_pdb,
+                copy_new_audio=self.copy_new_audio,
             )
         except Exception as e:
             logger.error(f"OneLibrary sync failed: {e}", exc_info=True)
@@ -1808,7 +1813,13 @@ class UsbSyncEngine:
         yield from self._relocate_planned(planned)
 
     def _copy_into_stick(self, src: Path, dest: Path) -> bool:
-        """Copy one audio file to the stick; False when an equal-size copy was already there."""
+        """Copy one audio file to the stick; False when an equal-size copy was already there.
+
+        With `copy_new_audio` off (metadata sync) nothing is copied: the file on the
+        stick stays as it is.
+        """
+        if not self.copy_new_audio:
+            return False
         copied = True
         for event in self._copy_file_stream(src, dest):
             if event.get("stage") == "copy_skip":
@@ -2047,6 +2058,9 @@ class UsbSyncEngine:
                     # Path is keyed on title (Pioneer-canonical), but we still
                     # surface album_name to the XML <Album> attribute below.
                     usb_dest_path = self._get_safe_dest_path(artist_name, title, local_file)
+                    if not self.copy_new_audio and not usb_dest_path.exists():
+                        self.not_on_stick += 1
+                        continue
                     try:
                         # Copy the file to USB with chunk streaming progress
                         if self._copy_into_stick(local_path, usb_dest_path):
@@ -2129,6 +2143,7 @@ class UsbSyncEngine:
                     AverageBpm=f"{float(getattr(t, 'bpm', 0) or 0):.2f}",
                     Tonality=self._xml_safe(getattr(t, "key_id", "") or ""),
                     Rating=str(getattr(t, "rating", 0) or 0),
+                    Comments=self._xml_safe(getattr(t, "commnt", "") or ""),
                     Location=loc_val,
                 )
                 if i % 10 == 0:
@@ -2283,6 +2298,9 @@ class UsbSyncEngine:
                 usb_dest_path = self._get_safe_dest_path(
                     t.get("artist", ""), t.get("title", ""), local_file
                 )
+                if not self.copy_new_audio and not usb_dest_path.exists():
+                    self.not_on_stick += 1
+                    continue
                 try:
                     if self._copy_into_stick(local_path, usb_dest_path):
                         copied_ok += 1
@@ -2394,49 +2412,52 @@ class UsbSyncEngine:
     def sync_metadata(
         self, profile: dict, library_types: list[str] | None = None
     ) -> Generator[dict, None, None]:
-        if library_types is None:
-            library_types = ["library_legacy"]
-        yield {"stage": "preparing", "message": "Syncing metadata...", "progress": 0}
+        """PC -> stick: rewrite exportLibrary.db, export.pdb and rekordbox.xml, copy no audio.
 
+        Covers the tracks of the stick's last sync (`sync_playlists`, else the whole
+        collection) whose files are on the stick already; the rest are counted and
+        left out. Only the PC side is read: nothing comes back from the stick.
+        """
+        types = library_types or ["library_one", "library_legacy"]
+        playlist_ids = list(profile.get("sync_playlists") or [])
+        if not (self.usb_db_path.exists() or (self.usb_pioneer / "rekordbox.xml").exists()):
+            yield {
+                "stage": "error",
+                "message": "No export on this stick yet. Run a normal sync first.",
+                "progress": -1,
+            }
+            return
+        self.copy_new_audio = False
+        self.not_on_stick = 0
+        last: dict = {}
         try:
-            did_sync = False
-
-            if "library_one" in library_types:
-                logger.warning(
-                    "Skipping Library One metadata sync: exportLibrary.db requires SQLCipher encryption."
-                )
-                yield {
-                    "stage": "info",
-                    "message": "Library One metadata sync disabled (Modern Rekordbox Database is Encrypted)",
-                    "progress": 50,
-                }
-                if "library_legacy" not in library_types:
-                    library_types = [*list(library_types), "library_legacy"]
-
-            if "library_legacy" in library_types or profile.get("sync_mirrored"):
-                yield {
-                    "stage": "info",
-                    "message": "Starting Legacy XML Metadata Sync...",
-                    "progress": 60,
-                }
-                for event in self._sync_library_legacy(profile, profile.get("sync_playlists", [])):
-                    yield {
-                        "stage": event.get("stage", "sync"),
-                        "message": f"Legacy: {event.get('message', '')}",
-                        "progress": 60 + int(event.get("progress", 0) * 0.4),
-                    }
-                did_sync = True
-
-            if not did_sync:
-                yield {
-                    "stage": "complete",
-                    "message": "Metadata Sync finished (No compatible libraries — enable Legacy XML)",
-                    "progress": 100,
-                }
-
-        except Exception as e:
-            logger.error(f"Metadata sync failed: {e}")
-            yield {"stage": "error", "message": str(e), "progress": -1}
+            run = (
+                self.sync_playlists(profile, playlist_ids, types)
+                if playlist_ids
+                else self.sync_collection(profile, types)
+            )
+            for event in run:
+                last = event
+                if event.get("stage") != "complete":
+                    yield event
+        finally:
+            self.copy_new_audio = True
+        if last.get("stage") != "complete":
+            yield last
+            return
+        skipped = (
+            f" {self.not_on_stick} track(s) not on the stick left out (no audio copied)."
+            if self.not_on_stick
+            else ""
+        )
+        yield {
+            "stage": "complete",
+            "message": (
+                f"Metadata written to exportLibrary.db, export.pdb and rekordbox.xml.{skipped}"
+            ),
+            "progress": 100,
+            "not_on_stick": self.not_on_stick,
+        }
 
     def _remap_paths(self, profile: dict):
         """Update FolderPath in USB DB to use the USB drive letter."""
