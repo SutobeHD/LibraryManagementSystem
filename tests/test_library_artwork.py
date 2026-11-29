@@ -18,7 +18,7 @@ import httpx
 import pytest
 from mutagen.id3 import APIC, ID3
 
-from app import library_artwork, services
+from app import audio_tags, library_artwork, services
 from app.library_artwork import ArtworkPathError, library_artwork_file, resolve_artwork_path
 
 REL = "/PIONEER/Artwork/0ab/12345-abcd/artwork.jpg"
@@ -187,3 +187,58 @@ def test_imported_cover_is_served_and_picked_for_the_stick(
     assert served.status_code == 200
     assert served.content == art
     assert library_artwork_file(stored) == Path(stored)
+
+
+def _pcm_with_cover(path: Path, art: bytes) -> None:
+    """A short PCM AIFF / WAV carrying `art` in its ID3 chunk."""
+    sf = pytest.importorskip("soundfile")
+    np = pytest.importorskip("numpy")
+    from mutagen.aiff import AIFF
+    from mutagen.wave import WAVE
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fmt = "WAV" if path.suffix == ".wav" else "AIFF"
+    sf.write(str(path), np.zeros(4410, dtype="float32"), 44100, format=fmt, subtype="PCM_16")
+    container = WAVE(str(path)) if fmt == "WAV" else AIFF(str(path))
+    container.add_tags()
+    container.tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=art))
+    container.save()
+
+
+@pytest.mark.parametrize("suffix", [".aiff", ".wav"])
+def test_imported_cover_from_an_id3_chunk_container(
+    share: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    """PC test 2026-11-28: a SoundCloud download converted to AIFF carried its cover
+    in the file (61 KB) but the import read covers from MP3 / FLAC only, so the
+    library row had none. `mutagen.id3.ID3()` alone cannot open the AIFF chunk."""
+    art = b"\xff\xd8\xff\xe0 aiff cover"
+    audio = tmp_path / "music" / f"track{suffix}"
+    _pcm_with_cover(audio, art)
+    assert audio_tags.read_artwork(audio) == art
+
+    facade = _Facade()
+    monkeypatch.setattr(services, "db", facade)
+    monkeypatch.setattr(services, "REKORDBOX_ROOT", share.parent)
+    monkeypatch.setattr("app.audio_tags.read_tags", lambda p: {"title": "T"})
+    monkeypatch.setattr(services.SettingsManager, "load", lambda: {"write_tags_to_files": False})
+    monkeypatch.setattr("app.anlz_sidecar.write_companion_anlz", lambda p, r=None: None)
+
+    services.ImportManager.process_import(
+        audio, analysis_result={"bpm": 120.0, "key": "Am", "duration": 0.1, "beats": []}
+    )
+
+    stored = facade.added[0]["Artwork"]
+    assert stored and Path(stored).read_bytes() == art
+
+
+def test_read_artwork_without_a_cover_is_none(tmp_path: Path) -> None:
+    sf = pytest.importorskip("soundfile")
+    np = pytest.importorskip("numpy")
+    plain = tmp_path / "plain.aiff"
+    sf.write(str(plain), np.zeros(441, dtype="float32"), 44100, format="AIFF", subtype="PCM_16")
+    assert audio_tags.read_artwork(plain) is None
+    junk = tmp_path / "junk.mp3"
+    junk.write_bytes(b"not audio")
+    assert audio_tags.read_artwork(junk) is None
+    assert audio_tags.read_artwork(tmp_path / "missing.m4a") is None
