@@ -14,7 +14,7 @@
 
 | File | Purpose |
 |------|---------|
-| `app/__init__.py` | *(no module docstring)* |
+| `app/__init__.py` | Backend package; inside a pool worker it arms a parent-death guard. |
 | `app/analysis_cache.py` | LibraryManagementSystem -- Analysis Result Cache |
 | `app/analysis_db_writer.py` | LibraryManagementSystem -- Analysis-to-Database Writer |
 | `app/analysis_engine.py` | LibraryManagementSystem -- High-Accuracy Analysis Engine (v2.0) |
@@ -416,6 +416,7 @@
 | `tests/test_variant_detector.py` | variant_schema + variant_detector tests (analysis-remix-detector T-2, T-3). |
 | `tests/test_variant_schema.py` | Tests for app/variant_schema.py — variants.db DDL + migration runner. |
 | `tests/test_waveform_cache.py` | GET /api/audio/waveform: off-loop compute, disk cache, in-flight dedup. |
+| `tests/test_worker_processes.py` | Pool workers must not outlive the backend process. |
 | `tests/test_xml_clean_offloop.py` | POST /api/xml/clean: upload copy + full library reload run off the event loop. |
 | `tests/test_xml_generator.py` | Tests for app/xml_generator.py — Rekordbox collection XML export. |
 

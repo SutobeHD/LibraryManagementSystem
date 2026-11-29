@@ -12,7 +12,9 @@
 
 ### `app/__init__.py`
 
-*(no module docstring)*
+Backend package; inside a pool worker it arms a parent-death guard.
+
+- `terminate_worker_processes()` — End this process's pool workers; returns how many were running.
 
 ### `app/analysis_cache.py`
 
@@ -6141,6 +6143,13 @@ GET /api/audio/waveform: off-loop compute, disk cache, in-flight dedup.
 - `test_compute_error_is_500_and_not_cached()`
 - `test_non_positive_pps_rejected()`
 - `test_sandbox_still_enforced()`
+
+### `tests/test_worker_processes.py`
+
+Pool workers must not outlive the backend process.
+
+- `test_worker_exits_when_its_parent_is_killed()`
+- `test_terminate_worker_processes_ends_the_pool()`
 
 ### `tests/test_xml_clean_offloop.py`
 
