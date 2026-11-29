@@ -417,6 +417,7 @@ audio_tags — write metadata back to the source audio file.
 - `tag_fields()` — The part of a library update the file's tags store (``ColorID`` is not one).
 - `FileWriteLocks` — Context manager holding the tag-write lock of every file in ``paths``.
 - `write_tags()` — Mirror updates into the audio file's native tag format.
+- `read_artwork()` — The first embedded cover of an audio file, or None.
 - `load_artwork()` — Read an artwork file from disk into bytes, or None on any failure.
 - `read_tags()` — Read metadata tags from any supported audio file.
 
@@ -1299,7 +1300,8 @@ Smart-Playlist evaluator.
 
 SoundCloud API client — playlists, likes, per-artist catalogue, and track search.
 
-- `get_sc_client_id()` — Resolve a valid SoundCloud client_id.
+- `get_sc_client_id()` — Resolve a valid SoundCloud client_id for the public API (`api.soundcloud.com`).
+- `get_sc_web_client_id()` — client_id for `api-v2.soundcloud.com` (the web player's API): the scraped one first.
 - `AuthExpiredError` — Raised when the SoundCloud OAuth token is invalid or has expired.
 - `RateLimitError` — Raised when the API rate limit is exceeded and retries are exhausted.
 - `NotFoundError` — Raised when a SoundCloud resource is really gone (404), not an auth problem.
@@ -4126,6 +4128,7 @@ Tests for app/download_registry.py — SoundCloud download dedup/history DB.
 - `registry()`
 - `test_register_and_dedup()`
 - `test_upsert_updates_status_keeps_metadata()`
+- `test_downloaded_upsert_records_the_file_format()` — The downloader inserts `downloading` first, then upserts `downloaded` with the
 - `test_update_analysis_and_persistence()`
 - `test_find_by_hash_and_mark_failed()`
 - `test_delete_entry_commits()`
@@ -4312,6 +4315,8 @@ One artwork resolver for the app and the stick (`app/library_artwork.py`).
 - `test_library_artwork_file_is_none_where_the_route_refuses()`
 - `test_route_serves_and_refuses_through_the_resolver()`
 - `test_imported_cover_is_served_and_picked_for_the_stick()`
+- `test_imported_cover_from_an_id3_chunk_container()` — PC test 2026-11-28: a SoundCloud download converted to AIFF carried its cover
+- `test_read_artwork_without_a_cover_is_none()`
 
 ### `tests/test_library_format_swap.py`
 
@@ -5310,6 +5315,13 @@ Tests for `app/soundcloud_api.py`.
 - `  TestSCGetStatus.test_429_then_200_succeeds()` — 429 then 200 → helper should sleep (we've stubbed it) and retry.
 - `  TestSCGetStatus.test_429_exhausted_raises_rate_limit()` — Persistent 429s beyond max_retries raise RateLimitError.
 - `  TestSCGetStatus.test_200_with_malformed_json_raises_value_error()` — Status 200 but body isn't JSON → ValueError, not silent success.
+- `TestResolveTrackFromUrl`
+- `  TestResolveTrackFromUrl.test_unknown_url_is_none_not_expired_login()` — A mistyped track URL 404s on /resolve.
+- `  TestResolveTrackFromUrl.test_401_still_means_expired_login()`
+- `TestPaginateNextHref`
+- `  TestPaginateNextHref.test_foreign_next_href_is_not_followed()` — The cursor is server-supplied; the next GET would carry the OAuth header.
+- `  TestPaginateNextHref.test_lookalike_hosts_rejected()`
+- `  TestPaginateNextHref.test_soundcloud_next_href_is_followed()`
 - `TestFuzzyMatch` — The matcher uses SequenceMatcher >=0.65 with an early-exit on
 - `  TestFuzzyMatch.engine()`
 - `  TestFuzzyMatch.test_exact_normalised_title_match()`
@@ -5500,6 +5512,29 @@ Security regression tests for app/soundcloud_downloader.
 - `TestSizeLimits` — The byte-budget constant must stay sane — too small breaks WAV/FLAC,
 - `  TestSizeLimits.test_budget_is_at_least_500_mib()`
 - `  TestSizeLimits.test_budget_is_at_most_4_gib()`
+- `tmp_tempdir()`
+- `TestStreamToTemp`
+- `  TestStreamToTemp.test_non_allowlisted_host_makes_no_request()`
+- `  TestStreamToTemp.test_advertised_oversize_aborts_before_body()`
+- `  TestStreamToTemp.test_body_over_cap_without_content_length_is_dropped()`
+- `  TestStreamToTemp.test_token_only_on_first_party()`
+- `TestOfficialDownloadRedirect`
+- `  TestOfficialDownloadRedirect.test_redirect_off_allowlist_is_refused()`
+- `TestHlsCommand`
+- `  TestHlsCommand.test_signed_playlist_gets_no_token_and_keeps_guards()`
+- `  TestHlsCommand.test_first_party_playlist_gets_the_token()`
+- `  TestHlsCommand.test_hostile_playlist_never_reaches_ffmpeg()`
+- `TestTranscodingResolve` — api-v2 path: web-player client_id; the token never goes to a URL off SoundCloud.
+- `  TestTranscodingResolve.test_v2_uses_web_player_client_id()`
+- `  TestTranscodingResolve.test_web_client_id_falls_back_to_env_when_scrape_fails()`
+- `  TestTranscodingResolve.test_token_not_sent_to_off_sc_transcoding_url()`
+- `TestTranscodingChoice` — Lists as api-v2 served them for liked tracks on 2026-11-28.
+- `  TestTranscodingChoice.test_sq_beats_an_lq_entry_listed_first()`
+- `  TestTranscodingChoice.test_fixed_preset_beats_adaptive_at_equal_quality()`
+- `  TestTranscodingChoice.test_a_candidate_that_404s_on_signing_hands_over()` — Seen live: `abr_sq` 404s on signing, the fixed `lq` entry signs fine.
+- `  TestTranscodingChoice.test_a_403_on_signing_is_respected()` — SoundCloud refusing the account is final — no other candidate is tried.
+- `  TestTranscodingChoice.test_plain_hls_is_found_behind_encrypted_entries()`
+- `  TestTranscodingChoice.test_drm_only_track_is_refused_without_signing()`
 
 ### `tests/test_soundcloud_log_redaction.py`
 

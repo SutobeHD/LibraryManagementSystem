@@ -29,6 +29,22 @@
     track, writes the count into the library, sends one-side changes too, and
     says where the stick counts come from. Not yet: counts a CDJ records (the
     stick's play history) are not read, and a sync still clears that history.
+- SoundCloud downloads:
+  - Fixed: tracks without the creator's download button never downloaded
+    ("no stream available"), and no download got tags or a cover. The web-player
+    API refuses the app's own client id (HTTP 403) and the stream now comes from a
+    new SoundCloud host; the downloader uses the web-player id there and accepts
+    `media-streaming.soundcloud.cloud` (without the login token).
+  - Fixed: an oversized stream left its partial file (up to 1 GiB) in the temp
+    folder on Windows.
+  - Fixed: a stream-only track got the 96 kbps version when SoundCloud listed it
+    first, and failed when its best stream could not be signed; the best plain
+    stream now wins and the next one is tried.
+  - Fixed: a mistyped or deleted track URL answered "auth token expired" (and
+    renewed the login for nothing); it now says the URL is not a SoundCloud track,
+    and the Download tab shows that reason.
+  - Fixed: tracks downloaded as AIFF or M4A had their cover in the file but none
+    in the library; the import now reads covers from AIFF, WAV and M4A too.
 - Format converter:
   - Fixed: 24-bit FLAC/WAV sources came out of an AIFF or WAV conversion as
     16-bit files while the library still said 24 bit. They now stay 24-bit

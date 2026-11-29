@@ -1487,6 +1487,12 @@ class ImportManager:
                             file_path,
                             e,
                         )
+                if not art_data:
+                    # AIFF / WAV (ID3 chunk) and M4A (covr): SoundCloud downloads as AIFF
+                    # and HLS streams (.m4a) lost their cover on import.
+                    from . import audio_tags
+
+                    art_data = audio_tags.read_artwork(file_path)
 
                 if art_data:
                     # Save with unique name based on file stem
