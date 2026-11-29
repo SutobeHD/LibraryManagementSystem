@@ -923,7 +923,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `get_dupes()`
 - `BatchCommentReq`
 - `batch_comment()` — Apply one comment action to every track of the library (``LIB``) or a playlist.
-- `clean_titles()`
+- `clean_titles()` — Drop the artist from titles that repeat it.
 - `FormatSwapDryRunReq`
 - `FormatSwapExecuteReq`
 - `FormatSwapExportReq`
@@ -1255,7 +1255,8 @@ Constant-time equality helper for tokens, secrets, HMAC outputs.
 - `  FileManager.move_track()`
 - `LibraryTools`
 - `  LibraryTools.find_duplicates()`
-- `  LibraryTools.clean_track_titles()` — Removes artist name from track title if redundant.
+- `  LibraryTools.plan_clean_titles()` — Titles that repeat the artist, ``[{id, old, new}]``.
+- `  LibraryTools.clean_track_titles()` — Apply ``plan_clean_titles``.
 - `  LibraryTools.generate_smart_playlists()` — Build the "By Label" auto-playlists.
 - `  LibraryTools.smart_rename()`
 - `SettingsManager`
@@ -2011,6 +2012,7 @@ Frontend-wide constants.
 - `ARTIST_DOWNLOAD_MAX_POLL_FAILURES()` — Consecutive failed download-status polls tolerated before the view stops waiting and says it lost t…
 - `ARTIST_CATALOGUE_PAGE_SIZE()` — Rows one catalogue bucket renders before the "show more" button.
 - `SMART_PLAYLIST_LABEL_THRESHOLD()` — Minimum tracks a label needs before POST /api/library/smart-playlists writes a playlist for it.
+- `CLEAN_TITLES_PREVIEW_ROWS()` — Before/after pairs the "Clean" confirm dialog lists before it writes any title.
 - `ARTIST_DISCOVER_TIMEOUT_MS()` — Axios timeout for GET /api/artists/discover.
 - `ARTIST_SYNC_RUN_TIMEOUT_MS()` — Axios timeout for POST /api/artists/sync/run.
 - `ARTIST_SYNC_STATUS_POLL_MS()` — Poll cadence for GET /api/artists/sync/status while the Artists tab is open.
@@ -3921,6 +3923,16 @@ BPM from a regression line through all beats, uniform grid for steady tracks (B5
 - `test_steady_128_bpm_track_gets_exact_tempo_and_uniform_grid()`
 - `test_tempo_change_keeps_the_tracked_beats()`
 
+### `tests/test_clean_titles.py`
+
+Clean titles: drop the artist from titles that repeat it, preview first.
+
+- `lib()`
+- `test_plan_covers_both_ends_keeps_brackets_and_unicode()`
+- `test_dry_run_writes_nothing()`
+- `test_failed_write_is_reported_and_the_rest_goes_through()`
+- `test_route_previews_then_writes_each_title_once()`
+
 ### `tests/test_compare_rekordbox.py`
 
 Unit tests for the pure comparison helpers in scripts/compare_rekordbox.py.
@@ -4507,6 +4519,16 @@ An imported track's analysis must reach master.db (B4, 0.1 core-loop test).
 - `test_import_puts_anlz_in_the_share_in_live_mode_never_next_to_the_audio()`
 - `test_import_never_attaches_anlz_from_an_unusable_analysis()`
 
+### `tests/test_live_mytags.py`
+
+Live MyTag writes: report failure, keep the cache equal to master.db, hold db_lock.
+
+- `test_load_lists_each_tag_once_per_track()`
+- `test_failed_writes_raise_and_leave_the_cache_alone()`
+- `test_written_changes_update_every_cached_view_under_db_lock()`
+- `test_partial_failure_keeps_what_was_written()`
+- `test_route_reports_a_failed_write()`
+
 ### `tests/test_live_playlist_b11.py`
 
 Live playlist operations end to end against an rbox stand-in (B11, 0.1 core-loop test).
@@ -5028,6 +5050,24 @@ Live master.db writers refuse while Rekordbox runs (B13); playlist create + XML 
 - `test_export_refuses_unusable_names()`
 - `test_export_with_no_known_track_is_400()`
 
+### `tests/test_rekordbox_smart_list_rules.py`
+
+Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes.
+
+- `live()`
+- `test_is_means_equal_not_contains()`
+- `test_contains_and_does_not_contain()`
+- `test_starts_and_ends_with()`
+- `test_bpm_greater_less_range_are_bpm_times_100()`
+- `test_duration_greater()`
+- `test_empty_genre_is_the_no_genre_list()`
+- `test_empty_rating_counts_as_no_stars()`
+- `test_rating_range_and_colour()`
+- `test_mytag_signed_id_contains_and_not_contains()`
+- `test_any_is_logical_operator_2()`
+- `test_rekordbox_property_names()`
+- `test_stock_date_in_the_last()`
+
 ### `tests/test_require_session.py`
 
 Phase-2 require_session dual-acceptance tests (T3 — app/auth.py).
@@ -5180,6 +5220,10 @@ Tests for `app/services.py`.
 - `  TestSmartPlaylistsRetiredArtistBranch.test_existing_by_artist_folder_is_reported_never_deleted()` — A user who already ran the old generator keeps their playlists.
 - `  TestSmartPlaylistsRetiredArtistBranch.test_no_legacy_folder_reports_none()`
 - `  TestSmartPlaylistsRetiredArtistBranch.test_unreachable_auto_folder_reports_not_ok()`
+- `TestLabelPlaylistsRerun` — A second run reuses the label playlists (it created each one again, side by side).
+- `  TestLabelPlaylistsRerun.test_second_run_changes_nothing()`
+- `  TestLabelPlaylistsRerun.test_newly_labelled_track_is_added_and_nothing_removed()`
+- `  TestLabelPlaylistsRerun.test_failed_playlist_write_is_reported()`
 
 ### `tests/test_settings_caps.py`
 
@@ -5244,6 +5288,11 @@ Tests for app/smart_playlist_engine.py — the smart-playlist rule evaluator.
 - `test_from_xml_node_parses_conditions()`
 - `test_from_xml_node_none_returns_empty()`
 - `test_to_xml_attrs_roundtrips_root_flags()`
+- `test_missing_text_value_counts_as_empty()`
+- `test_app_smart_list_track_list_shows_its_matches()`
+- `test_update_keeps_tree_node_and_track_list_in_step()`
+- `test_update_refuses_rekordbox_lists_and_unknown_ids()`
+- `test_update_route_refused_edit_is_409_not_success()`
 
 ### `tests/test_soundcloud_api.py`
 
