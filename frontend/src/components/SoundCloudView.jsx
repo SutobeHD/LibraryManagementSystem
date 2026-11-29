@@ -95,7 +95,13 @@ const SoundCloudView = () => {
             toast.success('Download started!');
             setUrl('');
         } catch (err) {
-            toast.error('Failed to start download');
+            // The backend says why (e.g. "URL does not point to a valid SoundCloud track.").
+            const detail = err?.response?.data?.detail;
+            toast.error(
+                typeof detail === 'string'
+                    ? `Download failed: ${detail}`
+                    : 'Failed to start download'
+            );
             setIsDownloading(false);
         }
     };

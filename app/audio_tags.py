@@ -479,6 +479,37 @@ def _write_file(
     return ok
 
 
+def read_artwork(path: str | Path) -> bytes | None:
+    """The first embedded cover of an audio file, or None.
+
+    One reader for every container ``write_tags`` writes a cover into: ID3 APIC (MP3,
+    and the ID3 chunk of AIFF / WAV, which ``mutagen.id3.ID3()`` alone cannot open),
+    FLAC pictures, MP4 ``covr``. Never raises.
+    """
+    try:
+        f = mutagen.File(str(path))
+    except Exception as exc:  # mutagen raises many types on broken or foreign files
+        logger.debug("op=read_artwork err=%s", type(exc).__name__)
+        return None
+    if f is None:
+        return None
+    pictures = getattr(f, "pictures", None)
+    if pictures:
+        return bytes(pictures[0].data)
+    tags = f.tags
+    if tags is None:
+        return None
+    if hasattr(tags, "getall"):
+        for frame in tags.getall("APIC"):
+            if frame.data:
+                return bytes(frame.data)
+        return None
+    covers = tags.get("covr") if hasattr(tags, "get") else None
+    if covers:
+        return bytes(covers[0])
+    return None
+
+
 def load_artwork(image_path: str | Path) -> bytes | None:
     """Read an artwork file from disk into bytes, or None on any failure."""
     if not image_path:

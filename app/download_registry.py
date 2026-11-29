@@ -285,6 +285,7 @@ def register_download(
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(sc_track_id) DO UPDATE SET
                     file_path        = COALESCE(excluded.file_path,        file_path),
+                    file_format      = COALESCE(excluded.file_format,      file_format),
                     file_size_bytes  = COALESCE(excluded.file_size_bytes,  file_size_bytes),
                     sha256_hash      = COALESCE(excluded.sha256_hash,      sha256_hash),
                     status           = excluded.status,
