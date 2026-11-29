@@ -2797,11 +2797,13 @@ async def _run_artist_download(
                 def _on_complete(
                     _task_id: str,
                     success: bool,
-                    _path: Any,
+                    path: Any,
                     _outcome: dict[str, Any] = outcome,
                     _done: threading.Event = finished,
                 ) -> None:
                     _outcome["success"] = bool(success)
+                    # The registry gate answers success with no file: nothing was fetched.
+                    _outcome["already"] = bool(success) and path is None
                     _done.set()
 
                 sc_downloader.download_track(
@@ -2821,6 +2823,11 @@ async def _run_artist_download(
                 if not signalled:
                     job["failed"] += 1
                     job["errors"].append({"sc_id": sc_id, "title": title, "error": "timed out"})
+                elif outcome.get("already"):
+                    job["skipped"] += 1
+                    job["errors"].append(
+                        {"sc_id": sc_id, "title": title, "error": "already downloaded"}
+                    )
                 elif outcome["success"]:
                     job["succeeded"] += 1
                 else:
