@@ -10,6 +10,14 @@
     `media-streaming.soundcloud.cloud` (without the login token).
   - Fixed: an oversized stream left its partial file (up to 1 GiB) in the temp
     folder on Windows.
+  - Fixed: a stream-only track got the 96 kbps version when SoundCloud listed it
+    first, and failed when its best stream could not be signed; the best plain
+    stream now wins and the next one is tried.
+  - Fixed: a mistyped or deleted track URL answered "auth token expired" (and
+    renewed the login for nothing); it now says the URL is not a SoundCloud track,
+    and the Download tab shows that reason.
+  - Fixed: tracks downloaded as AIFF or M4A had their cover in the file but none
+    in the library; the import now reads covers from AIFF, WAV and M4A too.
 - Rekordbox XML bridge:
   - Fixed: the XML export wrote no cue points for a live (master.db) library.
     Hot cues, memory cues and loops now go out as `POSITION_MARK`.
