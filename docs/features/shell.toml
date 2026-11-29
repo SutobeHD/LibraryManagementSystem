@@ -24,18 +24,21 @@ status = "shipped"
 test = "testen"
 desc = "decorations:false, eigene Min/Max/Close, startDragging, Doppelklick maximiert."
 related = ["system-lifecycle-routes"]
-notes = "Close ruft vorher /api/system/shutdown. Code in main.jsx + tauri.conf.json. 2026-11-07 tauri dev (PR #60): Close -> /api/system/shutdown -> Backend sauber beendet; Ziehen/Doppelklick weiter ungeprüft."
+todo = ["Mit echter Maus prüfen (30 s): Fenster an der Top-Bar und an der Leiste im Select-Mode ziehen; Doppelklick maximiert und stellt wieder her"]
+notes = "PC-Test 2026-11-28/29 (Release-EXE + Debug-EXE, Fensterzustand per user32 gelesen): Minimize -> IsIconic; Wiederherstellen -> altes Rect; Maximize -> IsZoomed, Rect [-8,-8,2568,1400], Inhalt 2560x1392 = Arbeitsbereich (Taskleiste frei); nochmal -> altes Rect; Close -> Shutdown + Prozess weg (2,1 s). Gefixt: (1) Auswahl-, XML- und Lade-Overlay (fixed inset-0, z-110/120) verdeckten die Top-Bar: im 'Select Mode'-Bildschirm (Erststart, nach Unload, bei jedem Release-Start ~2 s) gab es keine Fensterknöpfe und keine Zieh-Fläche (Hit-Test: alle drei Knöpfe unter dem Overlay). Die Overlays tragen jetzt eine eigene Leiste (OverlayWindowBar). (2) Doppelklick maximiert beim zweiten mousedown (detail===2, wie Tauris drag.js) statt über ein dblclick-Event, das nach startDragging am OS-Verschiebe-Loop hängt. Mit synthetischer, vertrauenswürdiger Maus (CDP) geprüft, Top-Bar und Overlay-Leiste: Einzelklick ändert nichts, Doppelklick maximiert bzw. stellt wieder her, Klick auf Minimize/Maximize wirkt, start_dragging-IPC ok. NICHT prüfbar ohne echte Maus: das Ziehen selbst (der OS-Verschiebe-Loop läuft nur bei gedrückter Taste) und der Doppelklick mit Hardware. Close ruft vorher /api/system/shutdown. Code in main.jsx + tauri.conf.json. 2026-11-07 tauri dev (PR #60): Close -> /api/system/shutdown -> Backend sauber beendet; Ziehen/Doppelklick weiter ungeprüft."
 
 [[feature]]
 id = "boot-splash"
 group = "Navigation & Fenster"
 name = "Splash + Boot-Reveal"
 status = "shipped"
-test = "testen"
+test = "getestet"
+tested = "2026-11-29"
 desc = "Splash-Fenster, Hauptfenster startet unsichtbar, Rust-Watchdog nach 10 s."
 paths = ["frontend/public/splashscreen.html"]
 related = ["tauri-sidecar-supervisor"]
-notes = "Fester 2-s-Splash (Perf-Overhaul)."
+todo = ["Release: der Reveal (2,4-3,3 s) kommt 4-6 s vor dem Backend (6,7-9,2 s) - 'Select Mode' blitzt trotz gemerktem Modus auf. Splash an Backend-Health koppeln oder die Modus-Auswahl erst nach dem ersten Backend-Kontakt zeigen", "Splash-Statuszeilen sind Attrappe ('Loading Neural Beat Analyzer...')", "Debug-Direktstart der EXE: Splash zeigt eine Fehlerseite, bis Vite läuft; Reveal erst nach ~10 s"]
+notes = "PC-Test 2026-11-28/29 (Release-EXE, Fenster per user32 alle 15 ms gepollt, 8 Starts): Splash sichtbar nach 0,36-1,15 s (kalt nach Reboot 0,64 s); Hauptfenster sichtbar und Splash weg nach 2,4-3,3 s (2-s-Timer ab React-Mount, FCP der Seite 180-570 ms); Backend-Port erst nach 6,7-9,2 s; Library in der UI (28 Zeilen) nach 7-10 s. Watchdog (10 s) kam nie zum Zug. Zwischen Reveal und Backend: erst 'Select Mode' (auch mit gemerktem Modus), ab ~4,5 s Lade-Overlay bzw. ab ~6 s Toast 'Starting backend...', dann 'NO LIBRARY 0 tracks', dann die Library. Fester 2-s-Splash (Perf-Overhaul)."
 
 # ── Feedback ──────────────────────────────────────────────────────────────
 
