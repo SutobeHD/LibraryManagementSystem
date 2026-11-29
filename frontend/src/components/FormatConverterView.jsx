@@ -37,7 +37,7 @@ const TARGETS = [
     { value: 'aiff', label: 'AIFF (uncompressed PCM)' },
     { value: 'flac', label: 'FLAC (lossless compressed)' },
     { value: 'wav', label: 'WAV (uncompressed PCM)' },
-    { value: 'mp3', label: 'MP3 (LAME -q:a 0, lossy)' },
+    { value: 'mp3', label: 'MP3 (320 kbps CBR, lossy sources keep their bitrate)' },
 ];
 
 const isBatchRunning = (status) => !status?.finished;
@@ -239,9 +239,16 @@ const FormatConverterView = () => {
             const res = await api.post('/api/library/format-swap/rollback', {
                 manifest_filename: rollbackTarget,
             });
-            toast.success(
-                `Rolled back: ${res.data.audio_restored} files, ${res.data.target_deleted} targets removed.`
-            );
+            if (res.data.restart_required) {
+                // The files on disk are back, but this session can no longer read master.db.
+                toast.error(
+                    `Rolled back ${res.data.audio_restored} files, but ${(res.data.db_restore_failed || []).join(', ')} was locked. Restart the app now, before any other change.`
+                );
+            } else {
+                toast.success(
+                    `Rolled back: ${res.data.audio_restored} files, ${res.data.target_deleted} targets removed.`
+                );
+            }
             await fetchManifests();
             setRollbackTarget('');
         } catch (err) {
