@@ -359,6 +359,10 @@ class RekordboxXMLDB:
 
             if os.name == "nt" and decoded.startswith("/") and ":" in decoded[0:10]:
                 decoded = decoded.lstrip("/")
+            elif os.name != "nt" and not decoded.startswith("/") and ":" not in decoded[0:3]:
+                # Writers (xml_generator.location_for_path, Rekordbox) drop the root
+                # slash after "localhost/"; on POSIX the path must get it back.
+                decoded = "/" + decoded
             return os.path.normpath(decoded)
         except Exception as e:
             logger.error(f"Error decoding path {location}: {e}")

@@ -6244,6 +6244,7 @@ Tests for app/xml_generator.py — Rekordbox collection XML export.
 - `test_control_characters_do_not_break_the_file()`
 - `test_tempo_uses_rekordbox_battito_attribute()`
 - `test_export_round_trips_through_the_xml_library_loader()`
+- `test_xml_library_keeps_an_absolute_local_path()` — Export then load gives back the same absolute path on this OS.
 - `test_without_playlists_root_stays_alone_with_count_zero()`
 - `test_playlist_node_keeps_order_and_repeats()`
 - `test_folders_nest_with_child_count()`

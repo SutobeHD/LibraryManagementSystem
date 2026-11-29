@@ -59,12 +59,24 @@ def free_target(src: Path, stem: str) -> Path:
     """``src``'s folder + ``stem`` + suffix; ``_1``, ``_2``... while another file has the name."""
     target = src.with_name(stem + src.suffix)
     n = 0
-    while target.exists() and not _same_file(target, src):
+    while _taken(target, src):
         n += 1
         if n > _MAX_COLLISION_SUFFIX:
             raise FileExistsError(f"no free name for {stem}{src.suffix}")
         target = src.with_name(f"{stem}_{n}{src.suffix}")
     return target
+
+
+def _taken(target: Path, src: Path) -> bool:
+    """Another file already has ``target``'s name.
+
+    A name the OS cannot even look up (POSIX ENAMETOOLONG; Windows answers False) is
+    not taken; the caller's length check refuses it.
+    """
+    try:
+        return target.exists() and not _same_file(target, src)
+    except OSError:
+        return False
 
 
 def _same_file(a: Path, b: Path) -> bool:
