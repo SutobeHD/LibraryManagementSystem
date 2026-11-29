@@ -1720,6 +1720,20 @@ class SoundCloudDownloader:
                 logger.warning("[SC-DL] Could not find/create playlist for '%s'", sc_playlist_title)
                 return
 
+            # A re-run of a playlist download links every already-downloaded track
+            # again; live mode's add never checks membership, so it stacked copies.
+            present = {
+                str(t.get("ID", t.get("id", ""))) for t in (db.get_playlist_tracks(pid) or [])
+            }
+            if str(local_track_id) in present:
+                logger.info(
+                    "[SC-DL] Track %s already in 'SC_%s' (pid=%s)",
+                    local_track_id,
+                    sc_playlist_title,
+                    pid,
+                )
+                return
+
             add_fn = (
                 db.add_track_to_playlist
                 if hasattr(db, "add_track_to_playlist")

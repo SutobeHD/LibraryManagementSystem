@@ -7093,7 +7093,9 @@ async def sync_soundcloud_playlists(r: ScSyncReq, request: Request):
                 likes = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
                 to_sync.append(likes)
 
-            results = engine.sync_all(to_sync, auth_token)
+            # Off the event loop: one SC fetch per playlist stalled every other request
+            # (2.4 s for two playlists in the PC test, minutes for sync-all).
+            results = await asyncio.to_thread(engine.sync_all, to_sync, auth_token)
 
             total_added = sum(res.get("added", 0) for res in results)
             total_matched = sum(res.get("matched", 0) for res in results)
@@ -7185,7 +7187,7 @@ async def sync_all_soundcloud(request: Request):
             likes = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
             all_playlists.append(likes)
 
-            results = engine.sync_all(all_playlists, auth_token)
+            results = await asyncio.to_thread(engine.sync_all, all_playlists, auth_token)
             total_added = sum(res.get("added", 0) for res in results)
             return {
                 "status": "success",
@@ -7276,7 +7278,10 @@ async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
             matched_for_pl: set = set()
             for sc_track in sc_tracks:
                 matched = engine._fuzzy_match_track(
-                    sc_track.get("title", ""), sc_track.get("artist", ""), local_tracks
+                    sc_track.get("title", ""),
+                    sc_track.get("artist", ""),
+                    local_tracks,
+                    sc_track.get("duration"),
                 )
                 if matched:
                     matched_for_pl.add(matched)

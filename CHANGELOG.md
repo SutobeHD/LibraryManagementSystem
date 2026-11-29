@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+- SoundCloud playlist sync:
+  - Fixed: a SoundCloud track could land in its `SC_` playlist as a different local
+    track with the same or a similar name (e.g. another artist's "Hollow"), even when
+    the right file was in the library. The match now ignores local tracks whose length
+    is more than 10 s off.
+  - Fixed: one local track matched by two SoundCloud entries was added to the `SC_`
+    playlist twice, and re-running a playlist download stacked already-downloaded
+    tracks in it again.
+  - Fixed: while a sync ran, the whole app stopped answering (seconds per playlist,
+    minutes for "Sync all").
+
 - SoundCloud downloads:
   - Fixed: tracks without the creator's download button never downloaded
     ("no stream available"), and no download got tags or a cover. The web-player
