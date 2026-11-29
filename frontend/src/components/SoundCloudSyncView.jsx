@@ -32,6 +32,10 @@ import MatchInspectorModal from './MatchInspectorModal';
 import { confirmModal } from './ConfirmModal';
 import { log } from '../utils/log';
 
+// A 409 is the sync lock or the Rekordbox-running guard; only the lock means "busy".
+const conflictMessage = (detail, busyText) =>
+    typeof detail === 'string' && detail.startsWith('Rekordbox') ? detail : busyText;
+
 const formatDuration = (ms) => {
     if (!ms) return '0:00';
     const mins = Math.floor(ms / 60000);
@@ -455,7 +459,7 @@ const SoundCloudSyncView = () => {
             const status = e.response?.status;
             const detail = e.response?.data?.detail || e.message;
             if (status === 409) {
-                toast.error('Sync läuft bereits. Bitte warten.');
+                toast.error(conflictMessage(detail, 'Sync läuft bereits. Bitte warten.'));
             } else if (status === 401 || detail === 'auth_expired') {
                 // Criterion 5: Mid-session token expiry
                 toast.error('Session abgelaufen. Bitte neu anmelden.');
@@ -526,7 +530,7 @@ const SoundCloudSyncView = () => {
             const status = e.response?.status;
             const detail = e.response?.data?.detail || e.message;
             if (status === 409) {
-                toast.error('Sync läuft bereits. Bitte warten.');
+                toast.error(conflictMessage(detail, 'Sync läuft bereits. Bitte warten.'));
             } else if (status === 401 || detail === 'auth_expired') {
                 toast.error('Session abgelaufen. Bitte neu anmelden.');
                 showLoginScreen();
@@ -570,7 +574,7 @@ const SoundCloudSyncView = () => {
             const status = e.response?.status;
             const detail = e.response?.data?.detail || e.message;
             if (status === 409) {
-                toast.error('Eine andere Operation läuft bereits.');
+                toast.error(conflictMessage(detail, 'Eine andere Operation läuft bereits.'));
             } else {
                 toast.error('Zusammenführen fehlgeschlagen: ' + detail);
             }
