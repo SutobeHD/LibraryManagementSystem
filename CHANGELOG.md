@@ -29,6 +29,58 @@
     track, writes the count into the library, sends one-side changes too, and
     says where the stick counts come from. Not yet: counts a CDJ records (the
     stick's play history) are not read, and a sync still clears that history.
+- Format converter:
+  - Fixed: 24-bit FLAC/WAV sources came out of an AIFF or WAV conversion as
+    16-bit files while the library still said 24 bit. They now stay 24-bit
+    (bit-exact); a machine without a 24-bit-capable ffmpeg fails the track
+    instead of truncating it.
+  - Fixed: every conversion dropped the embedded cover. AIFF, FLAC and MP3
+    results now carry the source's cover (WAV has none).
+  - Fixed: a file that already sat under the target name (e.g. `Song.aiff`
+    next to `Song.m4a`) was overwritten, and a rollback then deleted it. The
+    track is now skipped, and the dry-run warns about it.
+  - Fixed: a failed or killed conversion left a half-written file under the
+    target name. Conversions write a `.lms-convert` work file and rename it
+    only when ffmpeg succeeded.
+  - Fixed: with Rekordbox running, "Execute" said "Batch started" and the
+    progress spinner never ended. It now answers with "Rekordbox is running"
+    right away.
+  - Fixed: after a conversion the track list still pointed at the old,
+    renamed file until the library was reloaded; a rollback now reloads it.
+  - Changed: when a rollback cannot restore `master.db-shm` (Windows keeps it
+    locked while the app runs), the app can no longer read the library until
+    it restarts. The rollback now says so in a red message instead of
+    reporting success; the files on disk are correct after the restart.
+  - Fixed: the MP3 target was labelled "LAME -q:a 0"; it is 320 kbps CBR,
+    and lossy sources keep their own bitrate.
+- Playlists and tags:
+  - Fixed: Rekordbox intelligent playlists showed the wrong tracks in live mode.
+    The app read Rekordbox's rule codes from an old table ("is" as "contains",
+    "greater" as "equals", "less" as "not equals"), so 13 of 38 lists on a
+    5041-track library were wrong: "Fast Trance" (BPM > 159) was empty, "Kein
+    Genre" listed the whole library. All 38 now match the list definitions.
+  - Fixed: a smart playlist made in the app showed no tracks when opened in live
+    mode (only the editor preview listed them). It now lists its matches, and
+    the editor reopens with the saved rules. Editing a Rekordbox intelligent
+    list is refused with a message instead of a false "updated" toast.
+    Known gap: in live mode the rules still live only until the backend
+    restarts; afterwards the list is a plain empty playlist.
+  - Fixed: smart-playlist rules "is not" / "does not contain" on Title or
+    Comment skipped tracks that have no title or comment.
+  - Fixed: "Auto Playlists > By Label" created every label playlist again on
+    each run (two runs = each label twice). A re-run now reuses the playlist,
+    adds only tracks that gained the label and removes nothing; the response
+    says how many lists are new, updated and unchanged.
+  - Fixed: "Clean" (remove the artist from titles like "Artist - Title") failed
+    on the first title it would change and cleaned nothing. It now writes
+    each title like a normal edit (file tag only with "write tags to files"
+    on), never empties a title, and `dry_run` previews the changes. The
+    "Clean" button now shows the first before/after pairs and asks first.
+  - Fixed: setting MyTags on a track in live mode answered "success" although
+    nothing reached master.db (rbox 0.1.7 cannot write MyTags), and a failed
+    removal vanished from the app's view anyway. The route now answers with an
+    error and the view keeps what master.db holds. MyTags linked twice in
+    master.db ("Schranz, Schranz") show once.
 - Rekordbox XML bridge:
   - Fixed: the XML export wrote no cue points for a live (master.db) library.
     Hot cues, memory cues and loops now go out as `POSITION_MARK`.
