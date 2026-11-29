@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- Playlists and the USB stick:
+  - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
+    artist, label and album track lists leave out the beat grids (the editors load
+    those per track): the 2579-track list "Kein Genre" went from 78 MB in 8.8 s,
+    with every other request waiting, to 2 MB in 40 ms.
+  - Fixed: a track whose Rekordbox file name differed from its file (case, or a
+    stale "(1)") was renamed back and forth on the stick by every sync, or put on
+    it twice; both export passes now name it after the file itself.
 - SoundCloud downloads:
   - Fixed: tracks without the creator's download button never downloaded
     ("no stream available"), and no download got tags or a cover. The web-player

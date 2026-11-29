@@ -6034,6 +6034,11 @@ Tests for the USB relocation pass (`app/usb_one_library.py`).
 - `  TestUnreadableLocalPath.test_one_unreadable_file_does_not_cost_the_export()`
 - `TestSlotPruning` — Stage 3 deletes the placeholder slots nothing was written into.
 - `  TestSlotPruning.test_a_failed_slot_does_not_delete_a_populated_row()`
+- `TestLegacyStickFileName` — The legacy rekordbox.xml pass names the stick file like the OneLibrary pass.
+- `  TestLegacyStickFileName.legacy()`
+- `  TestLegacyStickFileName.test_a_case_only_lag_does_not_rename_the_stick_file()`
+- `  TestLegacyStickFileName.test_a_stale_name_does_not_put_a_second_copy_on_the_stick()`
+- `  TestLegacyStickFileName.test_file_name_l_is_only_the_fallback()`
 
 ### `tests/test_usb_resync.py`
 
