@@ -3087,6 +3087,7 @@ Artist-Hub SoundCloud route tests — binding, catalogue, batch download (T-13/T
 - `test_legacy_json_links_migrate_once_and_stay_unresolved()` — ``app_data.json`` held a URL but no URN — import it, flag it, never claim it works.
 - `test_download_missing_returns_a_job_id()`
 - `test_download_status_404s_on_an_unknown_job()`
+- `test_a_registry_skip_is_reported_as_skipped_not_downloaded()` — PC test 2026-11-29: a second run of the same track hit the registry gate (no
 - `test_batch_never_inherits_aggressive_mode()`
 - `test_auto_queue_takes_their_music_and_nothing_from_the_review_buckets()` — Their tracks AND their own remixes; never a foreign remix, a feature or a maybe (T11).
 - `test_a_review_bucket_track_must_be_requested_explicitly()` — Refused for the server to pick, accepted when the user points at the row.
@@ -3576,6 +3577,7 @@ Download recognizer tests (T-28 — app/artist_store/recognizer.py, rows T39 + T
 - `test_the_uploader_repeating_their_name_is_stripped()`
 - `test_a_handle_repeated_as_a_spelled_name_takes_the_spelling()`
 - `test_label_metadata_wins_over_uploader_and_prefix()`
+- `test_label_artist_inside_a_fuller_title_credit_takes_the_credit()` — PC test 2026-11-29, SC track 2418883386: publisher artist "mischluft", title
 - `test_no_name_at_all_stays_unknown_and_is_never_a_known_artist()`
 - `test_without_a_library_the_store_still_vouches()`
 - `test_a_label_upload_never_drops_a_different_non_latin_credit()`

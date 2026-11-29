@@ -9,6 +9,16 @@
     counts them, and a group with nothing else to merge cannot be applied.
   - Fixed: a merge and its revert re-tagged the audio files even with
     "write tags to files" switched off in the settings.
+- Artist Hub downloads:
+  - Fixed: "Download missing" reported a track the download registry already held
+    as "1 downloaded"; it now counts as skipped ("already downloaded").
+  - Fixed: a download whose label metadata names one artist and whose title names
+    the full credit ("Mischluft & David Löhlein (feat. Irgu) - Que Tipazo") kept
+    the credit in the title and dropped the partner; the file now gets
+    "Mischluft & David Löhlein (feat. Irgu)" / "Que Tipazo".
+  - The Artist Hub context menus and the download recognition panel are in
+    English now, like the rest of the app; the back button in an artist page has
+    a label.
 - SoundCloud downloads:
   - Fixed: tracks without the creator's download button never downloaded
     ("no stream available"), and no download got tags or a cover. The web-player
