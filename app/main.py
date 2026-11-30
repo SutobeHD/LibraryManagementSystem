@@ -1313,6 +1313,16 @@ def _encode_track_list(tracks: list[dict[str, Any]]) -> bytes:
     return ("[" + ",".join(parts) + "]").encode("utf-8")
 
 
+def _track_list_response(tracks: list[dict[str, Any]], light: bool) -> Response:
+    """A track list route's answer: light rows unless asked for the full ones.
+
+    Encoded here, in the threadpool: a returned list is serialised on the event loop.
+    The 2579-track smart list "Kein Genre" was 78 MB and blocked the backend for 8.8 s.
+    """
+    rows = [_light_track(t) for t in tracks] if light else tracks
+    return Response(content=_encode_track_list(rows), media_type="application/json")
+
+
 @app.get("/api/library/tracks")
 def get_library_tracks(light: bool = False) -> Response:
     """Every track of the loaded library (hide_streaming applied).
@@ -1433,8 +1443,9 @@ def get_artists():
 
 
 @app.get("/api/artist/{aid}/tracks")
-def get_artist_tracks(aid: str):
-    return db.get_tracks_by_artist(aid)
+def get_artist_tracks(aid: str, light: bool = True) -> Response:
+    """``light=false`` adds beatGrid, Cues, positionMarks and phrases."""
+    return _track_list_response(db.get_tracks_by_artist(aid) or [], light)
 
 
 # --- ARTIST HUB (artists.db sidecar) -------------------------------------------------
@@ -1660,9 +1671,22 @@ def artist_merge_preview(r: ArtistMergePreviewReq):
         raise HTTPException(400, "Library not loaded")
     names = _artist_merge_names(r.names)
     try:
-        return artist_merge.preview(db, names, r.canonical).as_dict()
+        # write_tags: what an apply from the hub (no write_tags sent) would do to files.
+        return {
+            **artist_merge.preview(db, names, r.canonical).as_dict(),
+            "write_tags": _merge_writes_tags(True),
+        }
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
+
+
+def _merge_writes_tags(requested: bool) -> bool:
+    """A merge touches file tags only when the request asks AND the global switch allows.
+
+    The hub never sends `write_tags`, so the request default (True) used to re-tag the
+    audio files even with Settings > "write tags to files" off.
+    """
+    return bool(requested) and bool(SettingsManager.load().get("write_tags_to_files", True))
 
 
 @app.post("/api/artists/merge/apply", dependencies=[Depends(require_session)])
@@ -1688,6 +1712,13 @@ async def artist_merge_apply(r: ArtistMergeApplyReq, background_tasks: Backgroun
         raise HTTPException(
             400, f"Nothing to merge into {plan.canonical!r} — the group has one spelling"
         )
+    if plan.counts_exact and not plan.tracks_to_rewrite:
+        raise HTTPException(
+            400,
+            f"Nothing to merge into {plan.canonical!r} — every track of the other spelling(s) "
+            "credits more than this artist and is left unchanged",
+        )
+    write_tags = _merge_writes_tags(r.write_tags)
 
     if _artist_job_lock.locked():
         raise HTTPException(409, "An artist-hub job is already running")
@@ -1698,7 +1729,7 @@ async def artist_merge_apply(r: ArtistMergeApplyReq, background_tasks: Backgroun
             db,
             names,
             r.canonical,
-            write_tags=r.write_tags,
+            write_tags=write_tags,
             verify_bytes=r.verify_bytes,
             delete_orphans=r.delete_orphans,
         ).as_dict()
@@ -1740,13 +1771,14 @@ async def artist_merge_revert(
         raise HTTPException(409, _RB_RUNNING_MERGE)
 
     pending = sum(1 for m in fixer_log.get_mutations(run_id) if not m["reverted"])
+    write_tags = _merge_writes_tags(r.write_tags)
 
     if _artist_job_lock.locked():
         raise HTTPException(409, "An artist-hub job is already running")
     await _artist_job_lock.acquire()
 
     def _work() -> dict[str, Any]:
-        return artist_merge.revert(db, run_id, write_tags=r.write_tags).as_dict()
+        return artist_merge.revert(db, run_id, write_tags=write_tags).as_dict()
 
     job_id = _start_artist_job(background_tasks, ARTIST_JOB_MERGE_REVERT, pending, _work)
     return {"status": "ok", "data": {"job_id": job_id, "total": pending, "run_id": run_id}}
@@ -2592,8 +2624,10 @@ def artist_soundcloud_candidates(collection_id: str) -> dict[str, Any]:
 
 
 @app.get("/api/artists/{collection_id}/local-tracks")
-def artist_local_tracks(collection_id: str) -> dict[str, Any]:
+def artist_local_tracks(collection_id: str, light: bool = True) -> dict[str, Any]:
     """The artist page's local half: every library track credited to them, with its role.
+
+    Light rows by default (``_light_track``); ``light=false`` keeps the grids.
 
     More than the Artist field — the Remixer field and title credits (`(X Remix)`,
     `feat. X`, `X - Title`) count too, and the user's own assign / exclude rows win over
@@ -2607,6 +2641,8 @@ def artist_local_tracks(collection_id: str) -> dict[str, Any]:
     payload = artist_attribution.local_tracks(db if db.loaded else None, collection_id)
     if payload is None:
         raise HTTPException(404, f"Unknown artist collection: {collection_id}")
+    if light:
+        payload["tracks"] = [_light_track(t) for t in payload["tracks"]]
     return {"status": "ok", **payload}
 
 
@@ -2815,11 +2851,13 @@ async def _run_artist_download(
                 def _on_complete(
                     _task_id: str,
                     success: bool,
-                    _path: Any,
+                    path: Any,
                     _outcome: dict[str, Any] = outcome,
                     _done: threading.Event = finished,
                 ) -> None:
                     _outcome["success"] = bool(success)
+                    # The registry gate answers success with no file: nothing was fetched.
+                    _outcome["already"] = bool(success) and path is None
                     _done.set()
 
                 sc_downloader.download_track(
@@ -2839,6 +2877,11 @@ async def _run_artist_download(
                 if not signalled:
                     job["failed"] += 1
                     job["errors"].append({"sc_id": sc_id, "title": title, "error": "timed out"})
+                elif outcome.get("already"):
+                    job["skipped"] += 1
+                    job["errors"].append(
+                        {"sc_id": sc_id, "title": title, "error": "already downloaded"}
+                    )
                 elif outcome["success"]:
                     job["succeeded"] += 1
                 else:
@@ -3146,13 +3189,15 @@ async def _artist_sync_scheduler() -> None:
 
 
 @app.get("/api/label/{aid}/tracks")
-def get_label_tracks(aid: str):
-    return db.get_tracks_by_label(aid)
+def get_label_tracks(aid: str, light: bool = True) -> Response:
+    """``light=false`` adds beatGrid, Cues, positionMarks and phrases."""
+    return _track_list_response(db.get_tracks_by_label(aid) or [], light)
 
 
 @app.get("/api/album/{aid}/tracks")
-def get_album_tracks(aid: str):
-    return db.get_tracks_by_album(aid)
+def get_album_tracks(aid: str, light: bool = True) -> Response:
+    """``light=false`` adds beatGrid, Cues, positionMarks and phrases."""
+    return _track_list_response(db.get_tracks_by_album(aid) or [], light)
 
 
 @app.get("/api/track/{tid}")
@@ -3653,10 +3698,10 @@ def update_smart_pl(r: SmartPlaylistUpdateReq):
 
 
 @app.get("/api/playlists/smart/{pid}/evaluate")
-def evaluate_smart_pl(pid: str):
-    """Run smart-playlist criteria → list of matching track dicts."""
+def evaluate_smart_pl(pid: str, light: bool = True) -> Response:
+    """Run smart-playlist criteria → matching tracks, light unless ``light=false``."""
     try:
-        return db.evaluate_smart_playlist(pid)
+        return _track_list_response(db.evaluate_smart_playlist(pid) or [], light)
     except Exception as e:
         logger.error(f"Smart eval failed: {e}")
         raise HTTPException(500, safe_error_message(e))
@@ -4968,13 +5013,14 @@ async def get_artwork(path: str):
 
 
 @app.get("/api/playlist/{pid}/tracks")
-def get_ptracks(pid: str):
+def get_ptracks(pid: str, light: bool = True) -> Response:
+    """Playlist rows, light unless ``light=false``, encoded off the event loop."""
     try:
         tracks = []
         raw_tracks = db.get_playlist_tracks(pid)
         logger.info(f"Fetching tracks for playlist {pid}. Found: {len(raw_tracks)}")
         for t in raw_tracks:
-            d = dict(t)
+            d = _light_track(t) if light else dict(t)
             # Ensure lowercase 'id' exists for frontend compatibility
             if "id" not in d and "ID" in d:
                 d["id"] = d["ID"]
@@ -4983,10 +5029,10 @@ def get_ptracks(pid: str):
             p = Path(d.get("path", ""))
             d["filename"] = urllib.parse.quote(p.name)
             tracks.append(d)
-        return tracks
+        return Response(content=_encode_track_list(tracks), media_type="application/json")
     except Exception as e:
         logger.error(f"Failed to fetch tracks for playlist {pid}: {e}")
-        return []
+        return Response(content=b"[]", media_type="application/json")
 
 
 @app.get("/api/projects")
@@ -6617,6 +6663,9 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
     task_ids = []
     skipped = 0
     forced_reset = 0
+    # Registry hits still get a task (it links the file into SC_<title>) but download
+    # nothing; counted apart so the UI stops announcing them as started downloads.
+    already = 0
     for t in sc_tracks:
         sc_id = t.get("id")
         title = t.get("title", "")
@@ -6632,6 +6681,7 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
                     forced_reset += 1
             except Exception as e:
                 logger.debug(f"[SC-DL-PL] registry delete failed for {sc_id}: {e}")
+        in_registry = not r.force and download_registry.is_already_downloaded(str(sc_id))
 
         try:
             tid = sc_downloader.download_track(
@@ -6645,6 +6695,7 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
                 sc_playlist_title=r.playlist_title,
             )
             task_ids.append(tid)
+            already += in_registry
         except Exception as e:
             logger.warning(f"[SC-DL-PL] Skipped '{title}': {e}")
             skipped += 1
@@ -6652,10 +6703,14 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
     return {
         "status": "success",
         "queued": len(task_ids),
+        "already_downloaded": already,
         "skipped": skipped,
         "force_reset": forced_reset,
         "task_ids": task_ids,
-        "message": f"Queued {len(task_ids)} downloads ({skipped} skipped, {forced_reset} reset).",
+        "message": (
+            f"Queued {len(task_ids) - already} downloads ({already} already downloaded, "
+            f"{skipped} skipped, {forced_reset} reset)."
+        ),
     }
 
 
@@ -7169,7 +7224,9 @@ async def sync_soundcloud_playlists(r: ScSyncReq, request: Request):
                 likes = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
                 to_sync.append(likes)
 
-            results = engine.sync_all(to_sync, auth_token)
+            # Off the event loop: one SC fetch per playlist stalled every other request
+            # (2.4 s for two playlists in the PC test, minutes for sync-all).
+            results = await asyncio.to_thread(engine.sync_all, to_sync, auth_token)
 
             total_added = sum(res.get("added", 0) for res in results)
             total_matched = sum(res.get("matched", 0) for res in results)
@@ -7261,7 +7318,7 @@ async def sync_all_soundcloud(request: Request):
             likes = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
             all_playlists.append(likes)
 
-            results = engine.sync_all(all_playlists, auth_token)
+            results = await asyncio.to_thread(engine.sync_all, all_playlists, auth_token)
             total_added = sum(res.get("added", 0) for res in results)
             return {
                 "status": "success",
@@ -7352,7 +7409,10 @@ async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
             matched_for_pl: set = set()
             for sc_track in sc_tracks:
                 matched = engine._fuzzy_match_track(
-                    sc_track.get("title", ""), sc_track.get("artist", ""), local_tracks
+                    sc_track.get("title", ""),
+                    sc_track.get("artist", ""),
+                    local_tracks,
+                    sc_track.get("duration"),
                 )
                 if matched:
                     matched_for_pl.add(matched)

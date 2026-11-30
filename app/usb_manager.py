@@ -1144,6 +1144,18 @@ def _is_streaming_pseudo_path(path_str: str) -> bool:
     )
 
 
+def _stick_file_name(content: Any) -> str:
+    """The name a master.db track's audio gets on the stick: the local file's own name.
+
+    Same rule as the OneLibrary writer (``Path(path).name``). FileNameL can lag the path:
+    4 of 4930 rows of a real library carry a "(1)" the file no longer has. Preferring it
+    put a second copy on the stick for rekordbox.xml, and a case-only lag made the two
+    relocation passes rename the file back and forth on every sync.
+    """
+    name = Path(getattr(content, "folder_path", "") or "").name
+    return name or getattr(content, "file_name_l", "") or ""
+
+
 class _NameLookup:
     """`id -> name` for one rbox entity table, fetched with ONE bulk query.
 
@@ -2001,7 +2013,7 @@ class UsbSyncEngine:
                         self._raw_dest_path(
                             artist_name_of(getattr(t, "artist_id", None)),
                             getattr(t, "title", "") or "",
-                            getattr(t, "file_name_l", "") or os.path.basename(raw_path),
+                            _stick_file_name(t),
                         ),
                     )
                 )
@@ -2025,7 +2037,7 @@ class UsbSyncEngine:
                 # with zero files copied. See debug survey: 3322/3322 local tracks
                 # have folder_path as a full file path, 0 have it as a real folder.
                 local_path_str = getattr(t, "folder_path", "") or ""
-                local_file = getattr(t, "file_name_l", "") or os.path.basename(local_path_str)
+                local_file = _stick_file_name(t)
 
                 # Skip streaming-service pseudo-tracks (SoundCloud, Spotify, etc.)
                 # — they store a URI scheme in folder_path instead of a real path.

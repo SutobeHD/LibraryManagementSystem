@@ -66,6 +66,9 @@ export const databaseEffect = (preview) => {
 
 /** Effect 2 — the audio files on disk. */
 export const filesEffect = (preview) => {
+    if (preview?.write_tags === false) {
+        return 'No audio file is re-tagged — "write tags to files" is off in the settings, so only Rekordbox changes.';
+    }
     if (preview?.files_measured === false) {
         return 'The artist tag is rewritten inside the audio file of every rewritten track. The files could not be counted before the run.';
     }
@@ -124,16 +127,16 @@ export const usbFolderList = (preview) => {
 };
 
 /**
- * Repointing a track whose artist row names more than this group flattens the
- * credit ("boys noize, Objekt" → "Boys Noize"). The preview counts them; the
- * dialog has to say so. Returns `null` when the group has none.
+ * A track whose artist row names more than this group ("boys noize, Objekt") is
+ * left out of the merge: repointing it would flatten the credit to the canonical
+ * name. The preview counts them; the dialog says so. `null` when there are none.
  */
 export const compoundWarning = (preview) => {
     const n = Number(preview?.compound_artist_tracks) || 0;
     if (n <= 0) return null;
     const names = preview?.compound_artist_names ?? [];
     const examples = names.length ? ` (e.g. ${names.slice(0, 3).join(', ')})` : '';
-    return `${pluralise(n, 'track credits', 'tracks credit')} more than this artist${examples}. Merging repoints them to the canonical artist and flattens that credit.`;
+    return `${pluralise(n, 'track credits', 'tracks credit')} more than this artist${examples}. The merge leaves those credits unchanged.`;
 };
 
 /** One-line warning under the opt-in orphan checkbox. */
