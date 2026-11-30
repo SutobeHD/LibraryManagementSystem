@@ -1,4 +1,4 @@
-/** Toast body for a backend that ended without being asked to (hooks/useBackendLifecycle). */
+// Toast body for a backend that ended without being asked to (hooks/useBackendLifecycle).
 export default function BackendExitedHint({ code, onRestart }) {
     return (
         <div className="flex items-center gap-3">
