@@ -118,7 +118,7 @@ def heading_text(line: str) -> str:
 
 def parse_fragment(path: Path, text: str) -> tuple[Fragment | None, list[Problem]]:
     where = f"{FRAGMENT_DIR}/{path.name}"
-    text = text.lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n")
+    text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     lines = [ln.rstrip() for ln in text.split("\n")]
     filled = [i for i, ln in enumerate(lines) if ln]
     if not filled:
