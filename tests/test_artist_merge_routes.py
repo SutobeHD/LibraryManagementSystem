@@ -270,6 +270,14 @@ def tags(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def tag_setting(monkeypatch) -> dict[str, Any]:
+    """The developer's own ``settings.json`` must not decide whether tags are written."""
+    settings: dict[str, Any] = {"write_tags_to_files": True}
+    monkeypatch.setattr(main.SettingsManager, "load", staticmethod(lambda: dict(settings)))
+    return settings
+
+
+@pytest.fixture(autouse=True)
 def _no_real_lock(monkeypatch):
     """``db_lock()`` stand-in — the real one is exercised in test_artist_merge_apply."""
 
@@ -402,6 +410,50 @@ def test_apply_returns_a_job_id_the_status_endpoint_reports(auth_token, library,
     canonical_id = library.get_artist_by_name(CANONICAL).id
     assert [library.artist_id_of(cid) for cid in ("t1", "t2")] == [canonical_id, canonical_id]
     assert sorted(path for path, _ in tags) == ["C:/music/t1.aiff", "C:/music/t2.aiff"]
+
+
+def test_apply_and_revert_write_no_tags_when_the_setting_is_off(
+    auth_token, library, tags, tag_setting
+) -> None:
+    """PC test 2026-11-29: the hub never sends ``write_tags``, so the request default
+    re-tagged the audio files although Settings > write tags to files was off."""
+    tag_setting["write_tags_to_files"] = False
+    preview = _request("POST", "/api/artists/merge/preview", json=_apply_body()).json()
+    assert preview["write_tags"] is False
+
+    applied = _request(
+        "POST", "/api/artists/merge/apply", json=_apply_body(), headers=auth_token
+    ).json()["data"]
+    result = _job(applied["job_id"])["result"]
+    assert result["tracks_rewritten"] == 2
+    assert result["write_tags"] is False
+    assert result["files_retagged"] == 0
+
+    reverted = _request(
+        "POST", f"/api/artists/merge/revert/{result['run_id']}", headers=auth_token
+    ).json()["data"]
+    assert _job(reverted["job_id"])["result"]["tracks_restored"] == 2
+    assert tags == []
+
+
+def test_apply_refuses_a_group_whose_tracks_all_share_credits(auth_token, monkeypatch) -> None:
+    """PC test 2026-11-29: FREE DL group, 30 of 30 tracks like 'Bad Bunny, Pietro GAIN,
+    Free DL' — the apply repointed each to 'FREE DL' and dropped the other names."""
+    facade = _Facade((("t1", "FREE DL"), ("t2", "Free DL")))
+    facade.tracks_by_ui_id["art_1"][0]["Artist"] = "Bad Bunny, Pietro GAIN, Free DL"
+    monkeypatch.setattr(main, "db", facade)
+
+    body = {"names": ["FREE DL", "Free DL"], "canonical": "FREE DL"}
+    preview = _request("POST", "/api/artists/merge/preview", json=body).json()
+    assert preview["tracks_to_rewrite"] == 0
+    assert preview["compound_artist_tracks"] == 1
+    assert preview["compound_artist_names"] == ["Bad Bunny, Pietro GAIN, Free DL"]
+
+    res = _request("POST", "/api/artists/merge/apply", json=body, headers=auth_token)
+    assert res.status_code == 400, res.text
+    assert "left unchanged" in res.json()["detail"]
+    assert facade.update_content_calls == []
+    assert fixer_log.list_runs() == []
 
 
 def test_unknown_job_id_is_404() -> None:

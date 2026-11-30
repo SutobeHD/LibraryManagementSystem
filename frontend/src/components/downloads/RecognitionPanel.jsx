@@ -3,7 +3,7 @@
  * (artist hub T-31): who is credited and whether the library knows them, the names
  * the file got and why, and a suggestion the recognizer would not apply on its own.
  *
- * "Übernehmen" / "Rückgängig" write through
+ * "Apply" / "Undo" write through
  * `POST /api/soundcloud/downloads/{sc_track_id}/names` — library row + file tags,
  * only ever for a track this app downloaded. The next task poll carries the result
  * (`recognition.applied`), so the panel keeps no copy of it. The one exception: a
@@ -70,7 +70,7 @@ const RecognitionPanel = ({ task }) => {
             }
         } catch (err) {
             console.error('[RecognitionPanel] writing names failed', err);
-            toast.error(err?.response?.data?.detail || 'Namen konnten nicht geschrieben werden');
+            toast.error(err?.response?.data?.detail || 'Could not write the names');
         } finally {
             setBusy(false);
         }
@@ -110,7 +110,7 @@ const RecognitionPanel = ({ task }) => {
                 >
                     <Wand2 size={11} className="text-ok shrink-0" />
                     <span className="truncate">
-                        Name korrigiert:{' '}
+                        Name corrected:{' '}
                         <span className="line-through opacity-60">{correction.before}</span>
                         {' → '}
                         <span className="text-ink-secondary">{correction.after}</span>
@@ -122,25 +122,23 @@ const RecognitionPanel = ({ task }) => {
                 <div className="flex items-center gap-2 rounded-lg border border-amber2/30 bg-amber2/5 px-2 py-1.5">
                     <Lightbulb size={11} className="text-amber2 shrink-0" />
                     <span className="flex-1 min-w-0 truncate" title={suggestion.reason}>
-                        {suggestion.state === 'applied' ? 'Übernommen: ' : 'Vorschlag: '}
+                        {suggestion.state === 'applied' ? 'Applied: ' : 'Suggestion: '}
                         <span className="text-ink-primary">{suggestion.names}</span>
                     </span>
                     {suggestion.state === 'applied' ? (
                         <button
                             type="button"
                             disabled={busy}
-                            onClick={() =>
-                                writeNames(suggestion.undo, 'Ursprüngliche Namen wiederhergestellt')
-                            }
+                            onClick={() => writeNames(suggestion.undo, 'Original names restored')}
                             className="flex items-center gap-1 px-2 py-0.5 rounded border border-white/10 text-ink-secondary hover:text-white disabled:opacity-40"
-                            title="Artist und Titel wieder so schreiben wie vor dem Übernehmen"
+                            title="Write artist and title back as they were before applying"
                         >
                             {busy ? (
                                 <Loader2 size={10} className="animate-spin" />
                             ) : (
                                 <Undo2 size={10} />
                             )}
-                            Rückgängig
+                            Undo
                         </button>
                     ) : (
                         <>
@@ -150,14 +148,14 @@ const RecognitionPanel = ({ task }) => {
                                 onClick={() =>
                                     writeNames(
                                         { artist: suggestion.artist, title: suggestion.title },
-                                        'Namen übernommen'
+                                        'Names applied'
                                     )
                                 }
                                 className="flex items-center gap-1 px-2 py-0.5 rounded bg-amber2/20 text-amber2 border border-amber2/40 hover:bg-amber2/30 disabled:opacity-40 disabled:cursor-not-allowed"
                                 title={
                                     suggestion.state === 'waiting'
-                                        ? 'Erst möglich, wenn der Track in der Library ist'
-                                        : 'Artist und Titel so in Library und Datei schreiben'
+                                        ? 'Possible once the track is in the library'
+                                        : 'Write this artist and title to the library and the file'
                                 }
                             >
                                 {busy ? (
@@ -165,14 +163,14 @@ const RecognitionPanel = ({ task }) => {
                                 ) : (
                                     <Check size={10} />
                                 )}
-                                Übernehmen
+                                Apply
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setDismissed(true)}
                                 className="px-2 py-0.5 rounded text-ink-muted hover:text-ink-secondary"
                             >
-                                Ignorieren
+                                Ignore
                             </button>
                         </>
                     )}
@@ -188,16 +186,16 @@ const RecognitionPanel = ({ task }) => {
                     <button
                         type="button"
                         disabled={busy}
-                        onClick={() => writeNames(staleFile, 'Datei-Tags geschrieben')}
+                        onClick={() => writeNames(staleFile, 'File tags written')}
                         className="flex items-center gap-1 px-2 py-0.5 rounded border border-white/10 text-ink-secondary hover:text-white disabled:opacity-40"
-                        title="Artist und Titel noch einmal in die Datei schreiben"
+                        title="Write artist and title to the file again"
                     >
                         {busy ? (
                             <Loader2 size={10} className="animate-spin" />
                         ) : (
                             <RotateCw size={10} />
                         )}
-                        Erneut schreiben
+                        Write again
                     </button>
                 </div>
             )}
