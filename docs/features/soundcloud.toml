@@ -233,6 +233,7 @@ status = "in_progress"
 branch = "feat/download-format-setting"
 research = "download-format-setting"
 desc = "Heute sc_download_format auto|aiff. Geplant: AIFF-Default + Dropdown mit 6 Zielen, -map_metadata 0 + Art-Overlay-Fix."
+paths = ["frontend/src/utils/downloadFormat.js", "frontend/src/utils/downloadFormat.test.js", "tests/test_soundcloud_downloader.py", "tests/test_sc_download_format_e2e.py"]
 related = ["format-converter", "unified-downloader", "ffmpeg-resolver"]
 todo = ["_convert_to_target_format + Artwork-Drop-Fix", "_do_download-Switch", "Dropdown + Format-Badge", "offen: auch für lokale Imports?"]
 notes = "PC-Test 2026-11-28/29 (Stand main): SetReq + SettingsManager kennen auto|aiff, Default auto; UI (Browser geprüft): Select in Einstellungen > Netzwerk > SoundCloud Sync mit 2 Optionen (auto, aiff), nicht im geplanten SettingsExport; aiff + 'Save Changes' -> settings.json sc_download_format aiff. POST /api/settings ersetzt die ganze Datei (kein Merge): ein Teil-POST setzt sc_download_format auf null (= auto); die UI schickt immer das ganze Objekt. Backend: aiff -> _convert_to_aiff (pcm_s16le, AIFF-C sowt), Tags + Cover danach per mutagen aus den SC-Daten -> Cover im AIFF vorhanden (61/59 KB gemessen); ohne -map_metadata 0 gehen nur eigene Tags der Quelldatei verloren. auto -> Quellcodec (MP3 256k offiziell, m4a AAC aus HLS). Lossy bleibt lossy, AIFF ~7x größer (1,2 MB m4a -> 10,6 MB AIFF bei 60 s). Doc accepted_ (0/4). Widerspruch: unified-downloader sagt 'nur AIFF'."

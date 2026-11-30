@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useTaskPolling, IMPORT_TASKS_ENDPOINT, SC_TASKS_ENDPOINT } from '../hooks/useTaskPolling';
 import RecognitionPanel from './downloads/RecognitionPanel';
+import { formatBadge } from '../utils/downloadFormat';
 import {
     Download,
     CheckCircle,
@@ -133,6 +134,24 @@ const StagePipeline = ({ task }) => {
     );
 };
 
+// What the download-format setting did to this file (e.g. "AAC → AIFF").
+const FormatBadge = ({ task }) => {
+    const badge = formatBadge(task);
+    if (!badge) return null;
+    return (
+        <span
+            title={badge.title}
+            className={`px-1.5 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider border shrink-0 ${
+                badge.failed
+                    ? 'bg-bad/10 text-bad border-bad/30'
+                    : 'bg-white/5 text-ink-secondary border-white/10'
+            }`}
+        >
+            {badge.text}
+        </span>
+    );
+};
+
 const TaskCard = ({ task }) => {
     const isFailed = FAILURE_STATES.has(task.status);
     const isSkip = SKIP_STATES.has(task.status);
@@ -183,6 +202,7 @@ const TaskCard = ({ task }) => {
                                 >
                                     {task.title || '(unbekannt)'}
                                 </h3>
+                                {task._src !== 'import' && <FormatBadge task={task} />}
                             </div>
                             <div className="flex items-center gap-2 text-[11px] text-ink-muted">
                                 {task.artist && (
