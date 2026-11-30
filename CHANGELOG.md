@@ -10,6 +10,24 @@
   - Fixed: a track whose Rekordbox file name differed from its file (case, or a
     stale "(1)") was renamed back and forth on the stick by every sync, or put on
     it twice; both export passes now name it after the file itself.
+- Artist Hub merge:
+  - Fixed: merging spellings rewrote shared credits too. A track credited to
+    "Bad Bunny, Pietro GAIN, Free DL" ended up as "FREE DL" (30 of 30 tracks of
+    that group on a library copy). Such tracks now stay as they are; the dialog
+    counts them, and a group with nothing else to merge cannot be applied.
+  - Fixed: a merge and its revert re-tagged the audio files even with
+    "write tags to files" switched off in the settings. The merge dialog now
+    says when no file is re-tagged.
+- Artist Hub downloads:
+  - Fixed: "Download missing" reported a track the download registry already held
+    as "1 downloaded"; it now counts as skipped ("already downloaded").
+  - Fixed: a download whose label metadata names one artist and whose title names
+    the full credit ("Mischluft & David Löhlein (feat. Irgu) - Que Tipazo") kept
+    the credit in the title and dropped the partner; the file now gets
+    "Mischluft & David Löhlein (feat. Irgu)" / "Que Tipazo".
+  - The Artist Hub context menus and the download recognition panel are in
+    English now, like the rest of the app; the back button in an artist page has
+    a label.
 - Library tools (Utilities):
   - Fixed: the Lost / Low Quality / No Cover lists sent every track with its
     full beat grid. On a 5000-track library "Lost" was 130 MB and froze the

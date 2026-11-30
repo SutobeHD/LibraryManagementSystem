@@ -126,6 +126,11 @@ _SEPARATORS = ".-_\u2010\u2011\u2012\u2013\u2014\u2015"
 _FOLD_TABLE: dict[int, str | None] = {ord(c): None for c in _APOSTROPHES}
 _FOLD_TABLE.update({ord(c): " " for c in _SEPARATORS})
 
+# The separators of the library's artist split (``LiveRekordboxDB._split_artists``),
+# without its name normalisation: a part like "PREMIERE: X" or "X Remix" is more than
+# a spelling of X, and rewriting that credit would drop the extra text.
+_CREDIT_SEPARATORS = re.compile(r"(?i),|&|/|;|\s+feat\.?\s+|\s+ft\.?\s+|\s+vs\.?\s+|\s+with\s+")
+
 _SEGMENT_FALLBACK_BAD = '<>:"/\\|?*'
 
 _segment_fn: Any = None
@@ -271,6 +276,29 @@ def fold_key(name: str) -> str:
     text = _AMPERSAND.sub(" and ", text)
     text = text.translate(_FOLD_TABLE)
     return _WS_RUN.sub(" ", text).strip().casefold()
+
+
+def credit_names_only(credit: str, keys: Iterable[str]) -> bool:
+    """True when a track's whole artist credit is nothing but spellings of the group.
+
+    The library lists ``"Bad Bunny, Pietro GAIN, Free DL"`` under ``Free DL`` too, but
+    a merge repoints the track's ONE artist row: rewriting that track would replace
+    the whole credit with the canonical name (PC test 2026-11-29: 30 of 30 tracks of
+    the FREE DL group). Such a compound credit is left alone; ``"boys noize, BOYS
+    NOIZE"`` is only this artist and may be merged.
+    """
+    text = str(credit or "").strip()
+    wanted = set(keys)
+    if not text or not wanted:
+        return False
+    if fold_key(text) in wanted:
+        return True
+    parts = [p for p in _CREDIT_SEPARATORS.split(text) if p.strip()]
+    return bool(parts) and all(fold_key(p) in wanted for p in parts)
+
+
+def _credit(track: Mapping[str, Any]) -> str:
+    return str(track.get("Artist") or track.get("artist") or "").strip()
 
 
 def group_id_for(key: str, kind: str = KIND_ARTIST) -> str:
@@ -514,9 +542,10 @@ class MergePreview:
     normalised (``_split_artists``), so a variant is not guaranteed to be exactly one
     ``DjmdArtist`` row; deleting those rows is opt-in in the apply anyway.
 
-    ``compound_artist_tracks`` are affected tracks whose artist row names more than this
-    group (``"boys noize, Objekt"``). Repointing them to the canonical artist flattens
-    the credit — the dialog has to say so before the user confirms.
+    ``compound_artist_tracks`` are tracks of an absorbed spelling whose artist row names
+    more than this group (``"boys noize, Objekt"``). Repointing them would flatten the
+    credit to the canonical name, so the merge leaves them as they are; they are NOT in
+    ``tracks_to_rewrite``.
     """
 
     group_id: str
@@ -637,6 +666,12 @@ class _MergePlan:
     artist_ids: dict[str, str]
     affected: dict[str, dict[str, Any]]
     counts_exact: bool
+    #: Tracks of an absorbed variant whose credit names more than this group. Never
+    #: rewritten (see :func:`credit_names_only`); the preview counts them.
+    compound: dict[str, dict[str, Any]]
+    #: Absorbed variants with at least one track in ``affected`` — the ones whose own
+    #: artist entry the merge empties.
+    emptied: tuple[str, ...]
 
 
 def _plan(
@@ -659,7 +694,10 @@ def _plan(
     variants = tuple(MergeVariant(n, variant_counts[n]) for n in ordered)
     absorbing = tuple(v for v in variants if v.name != target)
 
+    keys = {fold_key(n) for n in variant_counts} - {""}
     affected: dict[str, dict[str, Any]] = {}
+    compound: dict[str, dict[str, Any]] = {}
+    emptied: list[str] = []
     counts_exact = True
     for variant in absorbing:
         rows = _variant_tracks(db, variant.name, ids)
@@ -670,8 +708,16 @@ def _plan(
             if variant.track_count:
                 counts_exact = False
             continue
+        rewrites = 0
         for row in rows:
-            affected.setdefault(_track_key(row), row)
+            key = _track_key(row)
+            if credit_names_only(_credit(row), keys):
+                affected.setdefault(key, row)
+                rewrites += 1
+            else:
+                compound.setdefault(key, row)
+        if rewrites:
+            emptied.append(variant.name)
 
     return _MergePlan(
         group_id=group_id or group_id_for(fold_key(target), kind),
@@ -683,6 +729,8 @@ def _plan(
         artist_ids=ids,
         affected=affected,
         counts_exact=counts_exact,
+        compound=compound,
+        emptied=tuple(emptied),
     )
 
 
@@ -721,11 +769,11 @@ def preview(
         tracks_already_canonical = variant_counts.get(target, 0)
     else:
         canonical_keys = {_track_key(r) for r in canonical_rows}
-        tracks_already_canonical = len(canonical_keys - set(affected))
+        tracks_already_canonical = len(canonical_keys - set(affected) - set(plan.compound))
 
     if counts_exact:
         tracks_to_rewrite = len(affected)
-        total_tracks = tracks_to_rewrite + tracks_already_canonical
+        total_tracks = tracks_to_rewrite + tracks_already_canonical + len(plan.compound)
     else:
         tracks_to_rewrite = sum(v.track_count for v in absorbing)
         total_tracks = sum(v.track_count for v in variants)
@@ -734,6 +782,8 @@ def preview(
     files_to_retag = 0
     files_missing = 0
     compound: dict[str, int] = defaultdict(int)
+    for row in plan.compound.values():
+        compound[_credit(row)] += 1
     folders: dict[str, dict[str, Any]] = {}
     target_folder = _usb_folder(target)
     target_segment = _usb_segment(target)
@@ -745,10 +795,10 @@ def preview(
         else:
             files_to_retag += 1
 
-        artist_name = str(row.get("Artist") or row.get("artist") or "").strip()
+        artist_name = _credit(row)
+        # A folder named after a multi-spelling credit ("boys noize, BOYS NOIZE"); the
+        # track itself is mergeable, compound credits never reach this loop.
         is_compound = bool(artist_name) and artist_name not in variant_names
-        if is_compound:
-            compound[artist_name] += 1
         folder_key = artist_name or target
         entry = folders.get(folder_key)
         if entry is None:
@@ -818,7 +868,9 @@ def preview(
         # Not just the opt-out: a library that cannot enumerate its tracks yields file
         # and USB figures covering only part of the group, so they are not "measured".
         files_measured=measure_files and counts_exact,
-        orphans_after=sum(1 for v in absorbing if v.track_count > 0),
+        orphans_after=len(plan.emptied)
+        if counts_exact
+        else sum(1 for v in absorbing if v.track_count > 0),
         compound_artist_tracks=sum(compound.values()),
         compound_artist_names=tuple(sorted(compound)),
         usb=usb,
@@ -991,6 +1043,9 @@ class MergeApplyResult:
     abort_reason: str
     elapsed_s: float
     library_backup: tuple[str, ...] = ()
+    #: Tracks of an absorbed spelling left alone because their credit names more
+    #: than this group (:func:`credit_names_only`).
+    tracks_compound_skipped: int = 0
 
     @property
     def revertable(self) -> bool:
@@ -1023,6 +1078,7 @@ class MergeApplyResult:
             "abort_reason": self.abort_reason,
             "revertable": self.revertable,
             "library_backup": [Path(b).name for b in self.library_backup],
+            "tracks_compound_skipped": self.tracks_compound_skipped,
             "elapsed_s": round(self.elapsed_s, 3),
         }
 
@@ -1215,6 +1271,11 @@ def apply(
         raise ValueError(f"nothing to merge into {plan.canonical!r} — the group has one spelling")
 
     rows = list(plan.affected.values())
+    if not rows:
+        raise ValueError(
+            f"nothing to merge into {plan.canonical!r} — every track of the absorbed spelling(s) "
+            "credits more than this artist"
+        )
     total = len(rows)
     verify = bool(write_tags) and (
         total <= VERIFY_BYTES_MAX_TRACKS if verify_bytes is None else bool(verify_bytes)
@@ -1396,6 +1457,7 @@ def apply(
         abort_reason=abort_reason,
         elapsed_s=elapsed,
         library_backup=library_backup,
+        tracks_compound_skipped=len(plan.compound),
     )
 
 

@@ -150,6 +150,24 @@ def test_label_metadata_wins_over_uploader_and_prefix() -> None:
     assert someone_else.suggestion is None
 
 
+def test_label_artist_inside_a_fuller_title_credit_takes_the_credit() -> None:
+    """PC test 2026-11-29, SC track 2418883386: publisher artist "mischluft", title
+    "Mischluft & David Löhlein (feat. Irgu) - Que Tipazo" kept the whole title and
+    credited nobody but mischluft and Irgu."""
+    title = "Mischluft & David Löhlein (feat. Irgu) - Que Tipazo"
+    rec = recognizer.recognize(
+        _sc(title, "mischluft", label_artist="mischluft"), _library("mischluft")
+    )
+
+    assert (rec.artist, rec.title) == ("Mischluft & David Löhlein (feat. Irgu)", "Que Tipazo")
+    assert rec.corrections == (recognizer.CORRECTION_TITLE_REPEATS_ARTIST,)
+    assert _credits(rec) == {
+        "Mischluft": ("primary", True),
+        "David Löhlein": ("primary", False),
+        "Irgu": ("featured", False),
+    }
+
+
 def test_no_name_at_all_stays_unknown_and_is_never_a_known_artist() -> None:
     rec = recognizer.recognize({"title": "Starter"}, _library("Unknown Artist", "Unknown Artist"))
 

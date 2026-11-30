@@ -774,10 +774,10 @@ const ArtistHubView = ({ active, onSelectTrack, onEditTrack, onPlayTrack, librar
     const copyArtistName = useCallback(async (name) => {
         try {
             await navigator.clipboard.writeText(name);
-            toast.success(`Kopiert: ${name}`);
+            toast.success(`Copied: ${name}`);
         } catch (err) {
             console.error('[ArtistHubView] clipboard write failed', err);
-            toast.error('Zwischenablage nicht verfügbar');
+            toast.error('Clipboard not available');
         }
     }, []);
 
@@ -788,21 +788,21 @@ const ArtistHubView = ({ active, onSelectTrack, onEditTrack, onPlayTrack, librar
             const items = [
                 {
                     id: 'open',
-                    label: 'Tracks anzeigen',
+                    label: 'Show tracks',
                     icon: ListMusic,
                     onSelect: () => openArtist(row),
                 },
                 isFav
                     ? {
                           id: 'unfav',
-                          label: 'Aus Favoriten entfernen',
+                          label: 'Remove from favourites',
                           icon: StarOff,
                           danger: true,
                           onSelect: () => removeFavourite(row),
                       }
                     : {
                           id: 'fav',
-                          label: 'Zu Favoriten hinzufügen',
+                          label: 'Add to favourites',
                           icon: Star,
                           onSelect: () => addFavourite(row),
                       },
@@ -821,21 +821,21 @@ const ArtistHubView = ({ active, onSelectTrack, onEditTrack, onPlayTrack, librar
                 { separator: true },
                 {
                     id: 'merge',
-                    label: 'Schreibweisen zusammenführen…',
+                    label: 'Merge spellings…',
                     icon: GitMerge,
                     onSelect: () => openMergeDialog(row.name),
                 },
                 {
                     id: 'sc-update',
-                    label: 'Von SoundCloud aktualisieren',
+                    label: 'Update from SoundCloud',
                     icon: Cloud,
                     disabled: !row.sc_linked || updatingId === row.collection_id,
-                    hint: row.sc_linked ? undefined : 'nicht verknüpft',
+                    hint: row.sc_linked ? undefined : 'not linked',
                     onSelect: () => updateArtistCatalogue(row),
                 },
                 {
                     id: 'copy',
-                    label: 'Namen kopieren',
+                    label: 'Copy name',
                     icon: Copy,
                     onSelect: () => copyArtistName(row.name),
                 },
@@ -980,9 +980,12 @@ const ArtistHubView = ({ active, onSelectTrack, onEditTrack, onPlayTrack, librar
                     <div className="flex items-center gap-4 min-w-0">
                         <button
                             onClick={() => setSelected(null)}
-                            className="p-2 hover:bg-white/10 rounded-full transition-colors text-ink-secondary hover:text-white shrink-0"
+                            title="Back to all artists"
+                            aria-label="Back to all artists"
+                            className="flex items-center gap-1.5 pl-2 pr-3 py-1.5 hover:bg-white/10 rounded-full transition-colors text-ink-secondary hover:text-white shrink-0"
                         >
-                            <ArrowLeft size={22} />
+                            <ArrowLeft size={20} />
+                            <span className="text-sm font-medium">Artists</span>
                         </button>
                         <div className="min-w-0">
                             <h1 className="text-2xl font-bold text-white flex items-center gap-2.5 truncate">
