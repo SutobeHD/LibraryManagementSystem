@@ -5607,6 +5607,30 @@ Downloader hook for the artist recognizer (artist hub T-29, plan row T41).
 - `test_note_names_moves_every_task_of_the_track_and_marks_what_was_applied()` — Apply / undo from the Download Manager (artist hub T-31).
 - `test_note_names_for_a_track_without_tasks_touches_nothing()`
 
+### `tests/test_soundcloud_downloader.py`
+
+Download format (``sc_download_format``): the setting and the per-target encode.
+
+- `test_the_setting_picks_the_target()`
+- `test_a_settings_error_keeps_the_source_format()`
+- `test_a_fresh_install_downloads_aiff()`
+- `test_an_existing_auto_setting_keeps_its_behaviour()` — No silent switch on upgrade: a stored "auto" still means the source format.
+- `test_the_settings_post_accepts_every_target()`
+- `test_the_settings_post_rejects_other_values()`
+- `fake_ffmpeg()` — ffmpeg that writes a 2 KB output; probes, resolver and tag carry-over stubbed.
+- `test_each_target_gets_its_codec_and_depth()`
+- `test_mp3_is_cbr_and_never_inflates_a_lossy_source()`
+- `test_an_unprobeable_lossy_source_is_not_guessed_to_320k()`
+- `test_nothing_is_encoded_twice()`
+- `test_an_alac_file_stays_for_the_alac_target()`
+- `test_alac_from_aac_replaces_the_m4a_in_place()` — Same extension: encoded into a work file first, then swapped in.
+- `test_a_failed_encode_keeps_the_source()`
+- `test_no_ffmpeg_keeps_the_source()`
+- `test_a_convert_never_overwrites_another_file()` — The old AIFF step ran ``-y`` onto ``<title>.aiff``: another download of that name died.
+- `test_the_task_card_names_the_codec()`
+- `sources()` — Three tagged sources with a cover: MP3 128k, AAC 160k (.m4a), 24-bit WAV.
+- `test_real_encode_keeps_audio_tags_and_cover()`
+
 ### `tests/test_soundcloud_downloader_security.py`
 
 Security regression tests for app/soundcloud_downloader.

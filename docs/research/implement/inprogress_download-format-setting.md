@@ -371,7 +371,7 @@ Stage 3 Test-Plan-Agent.
 
 ## Task Queue
 
-- [ ] Task 1 — backend `SetReq` field + `SettingsManager` default + `_convert_to_target_format` helper extending existing `_convert_to_aiff` (S, covers Steps 1-3, tests T1-T5)
+- [x] Task 1 — backend `SetReq` field + `SettingsManager` default + `_convert_to_target_format` helper extending existing `_convert_to_aiff` (S, covers Steps 1-3, tests T1-T5)
 - [ ] Task 2 — wire into `SoundCloudDownloader._do_download` Step 3a (replace `_aiff_requested()` branch with full target-format switch) (S, covers Step 4, test T7)
 - [ ] Task 3 — frontend Settings-Dropdown + format-badge on task card (M, covers Step 5, test T6)
 - [ ] Task 4 — docs sync: `FILE_MAP.md`, `backend-index.md` if SetReq layout entry, `CHANGELOG.md` user-visible (S)
@@ -413,15 +413,15 @@ Stage 3 Reviewer-Agent (`review_`). Unchecked box or rework reason → `rework_`
 
 ## Implementation Log
 
-### YYYY-MM-DD — Approach Probe (task N)
-- Sketches considered: A (…), B (…), C (…)
-- Selected: <letter> — why
-- Rejected: … — why
+### 2026-11-30 — Approach Probe (task 1)
+- Sketches considered: A (call `library_format_swap._build_ffmpeg_cmd` as is), B (own encode table, converter probes reused).
+- Selected: B — converter matrix has no ALAC, no FLAC/ALAC sample_fmt pin, forces `-ar`; its `_build_ffmpeg_cmd` signature changes on `fix/format-converter-safe-rollback`.
+- Rejected: A — would need ALAC + depth patches into a private builder of another feature.
 
-### YYYY-MM-DD — Implementation
-- Built: …
-- Surprised: …
-- Deviation from plan: …
+### 2026-11-30 — Implementation (`feat/download-format-setting`)
+- Task 1: `SetReq.sc_download_format` → aiff|alac|flac|wav|mp3|original + "auto" alias. `SettingsManager.DEFAULT` → aiff. `_download_target()`: "auto"/null/unknown/read error → original (no silent switch; both real settings.json hold "auto"). `_convert_to_target_format(src, target)`: per-target table, converter probes reused (`_probe_bit_depth`, `_mp3_kbps_for`: lossy MP3 capped at source rate, lossless 320k CBR), `-map_metadata 0` (+ `-write_id3v2 1` AIFF), source tags + cover re-applied via `audio_tags`, work file + `_free_path` (no overwrite), timeout 360 s. Tests T1-T5: `tests/test_soundcloud_downloader.py` 62 (10 real round trips, need `LMS_FFMPEG_FULL`).
+- Surprised: ffmpeg encodes AAC/MP3 → FLAC/ALAC as 24 bit (s32) unless `-sample_fmt` pinned (measured 426 vs 115 kbps FLAC). Old AIFF step ran `-y` onto `<title>.aiff`: could overwrite another download.
+- Deviation from plan: WAV tags via mutagen ID3 chunk (ffmpeg writes only RIFF INFO). `audio_tags` writes no MP4 key atom → key lost on ALAC target / AAC source (pre-existing tag-layer gap).
 
 ---
 

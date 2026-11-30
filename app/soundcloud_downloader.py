@@ -1053,6 +1053,180 @@ def _apply_sc_metadata(
         return False
 
 
+# ── Download format (setting sc_download_format) ───────────────────────────────
+
+# Setting values. "auto" is the old name of "original" and stays valid in settings.json.
+DOWNLOAD_FORMATS = ("aiff", "alac", "flac", "wav", "mp3", "original")
+
+# Per target: extension, codec args for a 16-bit or lossy source, codec args for a deeper
+# lossless source. Rules of the format converter (app/library_format_swap.py): AIFF stays
+# pcm_s16le (AIFF-C 'sowt', like the library's AIFF files) unless the source has more than
+# 16 bit. A lossy source has no bit depth: pinned to 16 bit, ffmpeg would otherwise write
+# its float samples as 24-bit FLAC/ALAC (measured 2026-11-30).
+_TARGET_ENCODE: dict[str, tuple[str, list[str], list[str]]] = {
+    "aiff": (".aiff", ["-c:a", "pcm_s16le"], ["-c:a", "pcm_s24be"]),
+    "wav": (".wav", ["-c:a", "pcm_s16le"], ["-c:a", "pcm_s24le"]),
+    "flac": (
+        ".flac",
+        ["-c:a", "flac", "-sample_fmt", "s16"],
+        ["-c:a", "flac", "-sample_fmt", "s32"],
+    ),
+    "alac": (
+        ".m4a",
+        ["-c:a", "alac", "-sample_fmt", "s16p"],
+        ["-c:a", "alac", "-sample_fmt", "s32p"],
+    ),
+    "mp3": (".mp3", ["-c:a", "libmp3lame"], ["-c:a", "libmp3lame"]),
+}
+# A file that already is the target is never encoded again (an MP3 stays the MP3 it is).
+_TARGET_SAME_EXTS = {
+    "aiff": (".aiff", ".aif"),
+    "wav": (".wav",),
+    "flac": (".flac",),
+    "mp3": (".mp3",),
+}
+# A 60-min set to lossless PCM can take minutes on a slow disk (plan perf budget).
+_CONVERT_TIMEOUT = _DOWNLOAD_TIMEOUT * 2
+
+
+def _download_target() -> str:
+    """The ``sc_download_format`` setting as one of DOWNLOAD_FORMATS.
+
+    "auto", null (a settings POST without the key) and unknown values keep the file as
+    SoundCloud served it, as before the dropdown; so does any error reading the setting.
+    """
+    try:
+        from .services import SettingsManager
+
+        value = SettingsManager.load().get("sc_download_format")
+    except Exception as exc:
+        logger.warning("[SC-DL] sc_download_format unreadable, keeping the source format: %s", exc)
+        return "original"
+    return value if value in DOWNLOAD_FORMATS else "original"
+
+
+def _is_alac(path: Path) -> bool:
+    """True for an .m4a holding Apple Lossless; an HLS download is AAC."""
+    import mutagen
+    from mutagen.mp4 import MP4
+
+    try:
+        info = MP4(str(path)).info
+    except (mutagen.MutagenError, OSError, ValueError) as exc:
+        logger.debug("[SC-DL] codec probe failed for %s: %s", path.name, exc)
+        return False
+    # getattr: mutagen types FileType.info as None, MP4 sets an MP4Info at load.
+    return str(getattr(info, "codec", "")).startswith("alac")
+
+
+def _format_label(path: Path) -> str:
+    """Format name for the download task card: AAC or ALAC for an .m4a, else the extension."""
+    suffix = path.suffix.lower()
+    if suffix in (".m4a", ".mp4"):
+        return "ALAC" if _is_alac(path) else "AAC"
+    if suffix == ".aif":
+        return "AIFF"
+    return suffix.lstrip(".").upper() or "?"
+
+
+def _free_path(path: Path) -> Path:
+    """``path``, or ``stem (N).ext`` when that name is taken: a convert never overwrites."""
+    candidate, n = path, 1
+    while candidate.exists():
+        candidate = path.with_name(f"{path.stem} ({n}){path.suffix}")
+        n += 1
+    return candidate
+
+
+def _convert_to_target_format(src_path: Path, target: str) -> Path | None:
+    """Encode a fresh download into ``target`` (one of DOWNLOAD_FORMATS).
+
+    Returns the new file (the source is deleted), ``src_path`` itself when there is
+    nothing to do ("original", or the file already is that format), or None when the
+    conversion failed and the source stays as it is.
+
+    ``-map_metadata 0`` keeps the source's own tags. ``-vn`` drops its cover, which not
+    every container takes as a stream; mutagen writes it back, with the tag fields the
+    app reads. MP3 is CBR: 320k from a lossless source, a lossy one keeps its own rate
+    (a 256k AAC never becomes 320k).
+    """
+    encode = _TARGET_ENCODE.get(target)
+    if encode is None or src_path.suffix.lower() in _TARGET_SAME_EXTS.get(target, ()):
+        return src_path
+    if target == "alac" and _is_alac(src_path):
+        return src_path
+
+    from . import audio_tags
+    from . import library_format_swap as converter
+
+    ext, args_16, args_deep = encode
+    try:
+        if target == "mp3":
+            args = [*args_16, "-b:a", f"{converter._mp3_kbps_for(src_path, 'mp3')}k"]
+        else:
+            depth = converter._probe_bit_depth(src_path)
+            args = args_deep if depth is not None and depth > 16 else args_16
+    except RuntimeError as exc:  # a lossy source whose bitrate cannot be probed
+        logger.error("[SC-DL] %s conversion skipped for %s: %s", target, src_path.name, exc)
+        return None
+
+    ffmpeg = resolve_for_encoder(args[1])
+    if not ffmpeg.available or not ffmpeg.binary:
+        logger.error("[SC-DL] %s conversion skipped, no usable ffmpeg: %s", target, ffmpeg.reason)
+        return None
+
+    work = src_path.with_name(f"{src_path.stem}.tmp{ext}")
+    cmd = [ffmpeg.binary, "-hide_banner", "-loglevel", "error", "-i", str(src_path), "-vn"]
+    cmd += [*args, "-map_metadata", "0"]
+    if target == "aiff":
+        cmd += ["-write_id3v2", "1"]  # the source's tags into the ID3 chunk Rekordbox reads
+    cmd += ["-y", str(work)]
+    started = time.monotonic()
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=_CONVERT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        logger.error("[SC-DL] %s conversion timed out after %ds", target, _CONVERT_TIMEOUT)
+        work.unlink(missing_ok=True)
+        return None
+    except OSError as exc:
+        logger.error("[SC-DL] ffmpeg unavailable for %s conversion: %s", target, exc)
+        return None
+    if result.returncode != 0 or not work.is_file() or work.stat().st_size < 1024:
+        logger.error(
+            "[SC-DL] %s conversion failed (code=%s): %s",
+            target,
+            result.returncode,
+            (result.stderr or "")[:300],
+        )
+        work.unlink(missing_ok=True)
+        return None
+
+    # ffmpeg maps tags per container (WAV only gets a RIFF INFO list mutagen and the
+    # importer do not read): the source's fields and cover go on once more via mutagen.
+    carried = {k: v for k, v in audio_tags.read_tags(src_path).items() if v}
+    cover = audio_tags.read_artwork(src_path)
+    if (carried or cover) and not audio_tags.write_tags(work, carried, artwork=cover, backup=False):
+        logger.warning("[SC-DL] source tags/cover not carried into %s", work.name)
+    try:
+        src_path.unlink()
+    except OSError as exc:
+        logger.warning("[SC-DL] could not remove the pre-convert source %s: %s", src_path, exc)
+    final = _free_path(src_path.with_suffix(ext))
+    try:
+        work.replace(final)
+    except OSError as exc:  # the source may be gone already: keep the converted file
+        logger.warning("[SC-DL] converted file kept as %s: %s", work.name, exc)
+        final = work
+    logger.info(
+        "[SC-DL] Converted to %s in %.1fs: %s (%d bytes)",
+        target,
+        time.monotonic() - started,
+        final.name,
+        final.stat().st_size,
+    )
+    return final
+
+
 def _convert_to_aiff(src_path: Path) -> Path | None:
     """Convert any audio file to AIFF (PCM s16le) via ffmpeg.
 

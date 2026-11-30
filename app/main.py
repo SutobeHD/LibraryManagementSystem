@@ -503,7 +503,10 @@ class SetReq(BaseModel):
     waveform_color_high: _HexColor | None = None
     locale: _Literal["de", "en"] | None = None
     sc_sync_folder_id: _PathStr | None = None
-    sc_download_format: _Literal["auto", "aiff"] | None = None
+    # SoundCloud download target; "auto" is the old name of "original", still accepted.
+    sc_download_format: (
+        _Literal["aiff", "alac", "flac", "wav", "mp3", "original", "auto"] | None
+    ) = None
     # Consent surface for the SC OAuth flow: in-app webview window (default)
     # or the OS browser. Consumed by the Tauri command, not the backend.
     sc_auth_mode: _Literal["gui", "browser"] | None = None
