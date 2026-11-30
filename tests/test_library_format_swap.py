@@ -1078,6 +1078,8 @@ class TestPerTrackRollback:
     def test_restores_the_batch_columns_and_keeps_later_edits(self, rollback_env):
         env = rollback_env
         original = env.src.read_bytes()
+        stored = env.src.as_posix()  # Rekordbox stores "C:/..."; restored verbatim
+        env.fake.rows["7"]["folder_path"] = stored
         manifest = env.convert()
         # Edits after the batch: one on the converted row, one in another master.db page.
         env.fake.rows["7"]["commnt"] = "edited after the batch"
@@ -1090,7 +1092,7 @@ class TestPerTrackRollback:
         assert res["skipped"] == [] and res["aborted"] is False
         row = env.fake.rows["7"]
         assert (row["folder_path"], row["file_name_l"], row["file_type"], row["file_size"]) == (
-            str(env.src),
+            stored,
             "a.m4a",
             FILE_TYPE_M4A,
             1200,
@@ -1099,7 +1101,7 @@ class TestPerTrackRollback:
         assert env.src.read_bytes() == original
         assert not env.dst.exists()
         assert not list(env.src.parent.glob("*.backup-*"))
-        assert env.live.tracks["7"]["path"] == str(env.src)
+        assert env.live.tracks["7"]["path"] == stored
         env.live.load.assert_not_called()  # nothing was swapped under the session
         assert (env.rb / "master.db").read_bytes() == b"live db, later edits"
         assert (env.rb / "master.db-wal").read_bytes() == b"live wal"

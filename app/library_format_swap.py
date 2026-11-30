@@ -1887,7 +1887,8 @@ class FormatSwapEngine:
                     file_type = orig.get("file_type")
                     file_type = int(file_type) if file_type is not None else file_type_for(original)
                     file_size = orig.get("file_size")
-                    row.folder_path = str(original)
+                    # The stored string as it was ("C:/..." from Rekordbox), not str(Path).
+                    row.folder_path = str(orig["folder_path"])
                     row.file_name_l = orig.get("file_name_l") or original.name
                     if file_type:
                         row.file_type = file_type
@@ -1910,7 +1911,7 @@ class FormatSwapEngine:
 
         # Here the row is on the original again (or gone) and the original is back.
         if on_original:
-            self._set_cached_path(cid, str(original))
+            self._set_cached_path(cid, str(orig["folder_path"]))
         if converted is not None and converted != original and converted.exists():
             try:
                 converted.unlink()
