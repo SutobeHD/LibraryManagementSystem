@@ -213,6 +213,23 @@ def test_export_round_trips_through_the_xml_library_loader(tmp_path):
     assert (got["StockDate"], got["Rating"], got["BPM"]) == ("2020-01-02", 102, 126.5)
 
 
+def test_xml_library_keeps_an_absolute_local_path(tmp_path: Path) -> None:
+    """Export then load gives back the same absolute path on this OS.
+
+    The writer drops the root slash after ``file://localhost/``; on POSIX the loader
+    turned ``/tmp/x.mp3`` into the relative ``tmp/x.mp3`` (CI, 2026-11-29).
+    """
+    from app.database import RekordboxXMLDB
+
+    song = tmp_path / "music" / "a b.mp3"
+    path = RekordboxXML.generate([{"TrackID": "7", "path": str(song)}], tmp_path / "out")
+    lib = RekordboxXMLDB()
+    assert lib.load_xml(path)
+    got = Path(lib.tracks["7"]["path"])
+    assert got.is_absolute()
+    assert os.path.normcase(str(got)) == os.path.normcase(str(song))
+
+
 # --- Playlist NODEs + streaming tracks (PC test 2026-11-22) ------------------------
 
 

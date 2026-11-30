@@ -116,6 +116,8 @@ from .artist_store import sync as artist_sync
 from .audio_analyzer import LIBROSA_AVAILABLE, AudioAnalyzer, fingerprint_pcm_md5
 from .config import EXPORT_DIR, LOG_DIR, MUSIC_DIR, TEMP_DIR
 from .database import _STREAMING_PREFIXES, db, db_lock
+from .duplicate_merge import merge_tracks
+from .duplicate_merge import track_id as merge_track_id
 from .genre_atlas import get_atlas, library_spelling
 from .library_artwork import COVERS_DIR, ArtworkPathError, resolve_artwork_path
 from .metadata_fixer import schema as fixer_log
@@ -166,6 +168,7 @@ from .usb_manager import (
     UsbSyncEngine,
     refuse_reason_for_format,
 )
+from .xml_upload import InvalidLibraryXml, replace_library_xml
 
 # Per-operation lock — prevents race conditions on concurrent sync requests (Criterion 10)
 _sync_lock = asyncio.Lock()
@@ -1116,16 +1119,17 @@ async def file_write(r: FileWriteReq):
         raise HTTPException(500, safe_error_message(e))
 
 
-def _replace_and_load_xml(src: BinaryIO, target_path: Path) -> None:
-    """Overwrite ``target_path`` with the upload and reload the library from it.
+def _replace_and_load_xml(src: BinaryIO, target_path: Path) -> Path | None:
+    """Swap the upload in as ``target_path`` and load it (see ``app/xml_upload.py``).
 
     Under db_lock: once loaded, target_path *is* the library file, so the
-    overwrite must not interleave with a save_xml from another thread.
+    overwrite must not interleave with a save_xml from another thread. Pending
+    changes are flushed first: load_xml would otherwise flush them over the upload.
     """
     with db_lock():
-        with open(target_path, "wb") as f:
-            shutil.copyfileobj(src, f, _STREAM_CHUNK_BYTES)
-        db.load_library(str(target_path))
+        if not db.xml_db.flush():
+            raise HTTPException(500, "Could not save the current library; nothing was replaced.")
+        return replace_library_xml(src, target_path, db.load_library, _STREAM_CHUNK_BYTES)
 
 
 @app.post("/api/xml/clean", dependencies=[Depends(require_session)])
@@ -1134,6 +1138,16 @@ async def clean_xml(
     artist_folder: str = Form("_AUTO_ARTISTS"),
     label_folder: str = Form("_AUTO_LABELS"),
 ):
+    """Load an uploaded Rekordbox XML as the XML library. Cleans nothing (see xml_upload).
+
+    409 in live mode: there it overwrote ``rekordbox.xml`` and reloaded master.db.
+    """
+    if getattr(db, "mode", None) == "live":
+        raise HTTPException(
+            409,
+            "Loading a Rekordbox XML replaces the XML library and works in XML mode only. "
+            "Your Rekordbox library is open.",
+        )
     try:
         # SECURITY: Validate file extension
         if not file.filename or not file.filename.lower().endswith(".xml"):
@@ -1141,14 +1155,17 @@ async def clean_xml(
 
         # SECURITY: Fixed target path — no user-controlled filename
         target_path = Path("rekordbox.xml")
-        await asyncio.to_thread(_replace_and_load_xml, file.file, target_path)
+        backup = await asyncio.to_thread(_replace_and_load_xml, file.file, target_path)
 
         return {
             "status": "success",
             "message": "XML Uploaded and Scanned",
             "tracks": len(db.tracks),
             "playlists": len(db.playlists),
+            "backup": backup.name if backup else None,
         }
+    except InvalidLibraryXml as e:
+        raise HTTPException(400, str(e)) from e
     except HTTPException:
         raise
     except Exception as e:
@@ -1316,8 +1333,20 @@ def get_library_tracks(light: bool = False) -> Response:
         return Response(content=b"[]", media_type="application/json")
 
 
+def _health_list_response(tracks: list[dict[str, Any]]) -> Response:
+    """Library-Health list: light rows, encoded in the threadpool like /api/library/tracks.
+
+    A returned list of full track dicts was serialised on the event loop: with the beat
+    grids loaded, "Lost" (4403 of 5042 tracks) was 130 MB and froze the backend for 19 s.
+    """
+    return Response(
+        content=_encode_track_list([_light_track(t) for t in tracks]),
+        media_type="application/json",
+    )
+
+
 @app.get("/api/insights/low_quality")
-def get_low_quality_tracks():
+def get_low_quality_tracks() -> Response:
     threshold = 320
     try:
         from .services import SettingsManager
@@ -1338,20 +1367,20 @@ def get_low_quality_tracks():
         except (ValueError, TypeError) as e:
             logger.debug(f"Skipping track with invalid bitrate: {t.get('Name', '?')}: {e}")
 
-    return tracks
+    return _health_list_response(tracks)
 
 
 @app.get("/api/insights/no_artwork")
-def get_no_artwork_tracks():
+def get_no_artwork_tracks() -> Response:
     try:
-        return db.get_tracks_missing_artwork()
+        return _health_list_response(db.get_tracks_missing_artwork())
     except Exception as e:
         logger.error(f"Error fetching no-artwork tracks: {e}")
-        return []
+        return _health_list_response([])
 
 
 @app.get("/api/insights/lost")
-def get_lost_tracks():
+def get_lost_tracks() -> Response:
     logger.info("Fetching lost tracks (low play count)...")
 
     threshold = 0
@@ -1371,7 +1400,7 @@ def get_lost_tracks():
                 tracks.append(t)
         except (ValueError, TypeError) as e:
             logger.debug(f"Skipping track with invalid playcount: {t.get('Name', '?')}: {e}")
-    return tracks
+    return _health_list_response(tracks)
 
 
 @app.get("/api/labels")
@@ -3467,18 +3496,25 @@ async def system_health() -> HealthResponse:
     return HealthResponse(status="ok", library_loaded=bool(getattr(db, "loaded", False)))
 
 
-def _reject_track_delete_in_live_mode() -> None:
+_LIVE_DELETE_REFUSED = (
+    "Deleting tracks from the Rekordbox library is not supported yet. "
+    "Remove the track in Rekordbox."
+)
+_LIVE_MERGE_REFUSED = (
+    "Merging duplicates is not supported for the Rekordbox library yet: it cannot "
+    "remove a track. Remove the duplicates in Rekordbox."
+)
+
+
+def _reject_track_delete_in_live_mode(detail: str = _LIVE_DELETE_REFUSED) -> None:
     """409 in live mode: rbox 0.1.7 has no way to delete a djmdContent row.
 
     The old live path dropped the track from the in-memory cache only and reported
-    success; the track was back after the next restart.
+    success; the track was back after the next restart. The duplicate merges removed
+    nothing and answered ok (one of them first added the master to playlists).
     """
     if getattr(db, "mode", None) == "live":
-        raise HTTPException(
-            409,
-            "Deleting tracks from the Rekordbox library is not supported yet. "
-            "Remove the track in Rekordbox.",
-        )
+        raise HTTPException(409, detail)
 
 
 @app.post("/api/track/delete", dependencies=[Depends(require_session)])
@@ -3500,8 +3536,9 @@ def ren_t(r: RenameReq):
 
     Pattern tokens: %Artist%, %Title%, %BPM%, %Key%. Windows-illegal
     characters are stripped. Returns {"success": [...], "errors": [...]}.
-    See LibraryTools.smart_rename for details.
+    The library row follows each renamed file (see app/smart_rename.py).
     """
+    _reject_while_rekordbox_runs("renaming files")
     try:
         return LibraryTools.smart_rename(r.track_ids, r.pattern)
     except Exception as e:
@@ -6009,41 +6046,28 @@ def usb_save_settings(r: UsbSettingsReq):
 def merge_duplicates(r: DupMergeReq):
     """Merge duplicate tracks: keep one, transfer playlist memberships, delete others."""
     _reject_while_rekordbox_runs("merging duplicates")
+    _reject_track_delete_in_live_mode(_LIVE_MERGE_REFUSED)
     try:
         if not db.active_db:
             raise HTTPException(400, "No database loaded")
-
-        keep_id = r.keep_id
-        remove_ids = r.remove_ids
-
-        # Transfer playlist memberships
-        if hasattr(db.active_db, "db"):
-            for rid in remove_ids:
-                # Find all playlists containing the track to remove
-                for pl in db.playlists:
-                    pl_tracks = db.get_playlist_tracks(pl.get("ID", ""))
-                    track_ids = [str(t.get("id", t.get("ID", ""))) for t in pl_tracks]
-                    if str(rid) in track_ids and str(keep_id) not in track_ids:
-                        # Add the kept track to this playlist
-                        with contextlib.suppress(Exception):
-                            db.add_track_to_playlist(str(pl.get("ID", "")), str(keep_id))
-
-                # Delete the duplicate track
-                try:
-                    db.delete_track(str(rid))
-                except Exception as e:
-                    logger.warning(f"Could not delete duplicate {rid}: {e}")
-
-        return {"status": "success", "kept": keep_id, "removed": len(remove_ids)}
+        with db_lock():
+            result = merge_tracks(db, r.keep_id, r.remove_ids)
+            db.save()
+        return {"status": "success", "kept": r.keep_id, "removed": result["removed"]}
+    except KeyError as e:
+        raise HTTPException(404, f"Track not found: {r.keep_id}") from e
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Merge failed: {e}")
-        raise HTTPException(500, str(e))
+        raise HTTPException(500, safe_error_message(e))
 
 
 @app.post("/api/tools/duplicates/merge-all", dependencies=[Depends(require_session)])
 def merge_all_duplicates():
     """Auto-merge all duplicate groups using best-metadata heuristic."""
     _reject_while_rekordbox_runs("merging duplicates")
+    _reject_track_delete_in_live_mode(_LIVE_MERGE_REFUSED)
     try:
         groups = LibraryTools.find_duplicates()
         merged = 0
@@ -6067,13 +6091,11 @@ def merge_all_duplicates():
                     best_id = tid
 
             remove_ids = [i for i in ids if i != best_id]
-
-            # Transfer memberships and delete
-            for rid in remove_ids:
-                with contextlib.suppress(Exception):
-                    db.delete_track(str(rid))
-
-            merged += 1
+            with db_lock():
+                if merge_tracks(db, best_id, remove_ids)["removed"]:
+                    merged += 1
+        with db_lock():
+            db.save()
 
         return {"status": "success", "groups_merged": merged}
     except Exception as e:
@@ -8158,9 +8180,12 @@ def _dup_member_info(path: str, index: Mapping[str, list[Mapping[str, Any]]]) ->
         matches = index.get(_dup_location_key(path))
         if matches:
             t = matches[0]
-            track_meta["title"] = t.get("Name") or t.get("title") or ""
+            # Library dicts carry Title / Bitrate; Name / BitRate are raw XML attributes.
+            track_meta["title"] = t.get("Title") or t.get("Name") or t.get("title") or ""
             track_meta["artist"] = t.get("Artist") or t.get("artist") or ""
-            track_meta["bitrate"] = int(t.get("BitRate") or t.get("bitrate") or 0)
+            track_meta["bitrate"] = int(
+                t.get("Bitrate") or t.get("BitRate") or t.get("bitrate") or 0
+            )
             track_meta["play_count"] = int(t.get("PlayCount") or t.get("play_count") or 0)
     except (TypeError, ValueError) as meta_exc:
         logger.debug("[DUP] metadata lookup failed for %s: %s", path, meta_exc)
@@ -8341,6 +8366,7 @@ def duplicates_merge(body: DuplicateMergeRequest):
     Returns: {status, data: {removed, merged_play_count}}
     """
     _reject_while_rekordbox_runs("merging duplicates")
+    _reject_track_delete_in_live_mode(_LIVE_MERGE_REFUSED)
     logger.info(
         "[DUP] merge: keep=%s remove=%d paths merge_pc=%s",
         body.keep_path,
@@ -8355,63 +8381,38 @@ def duplicates_merge(body: DuplicateMergeRequest):
         if not db.loaded:
             raise HTTPException(status_code=400, detail="Library not loaded")
 
-        removed_count = 0
-        merged_play_count = 0
-
         # One lock span: the location index is a snapshot, the deletes must
         # act on that same library state.
         with db_lock():
             index = _dup_location_index(db.get_all_tracks() or [])
 
             masters = index.get(_dup_location_key(body.keep_path))
-            master_track = masters[0] if masters else None
-            if master_track is None:
+            master_id = merge_track_id(masters[0]) if masters else ""
+            if not master_id:
                 raise HTTPException(
                     status_code=404, detail=f"Master track not found: {body.keep_path}"
                 )
-
-            master_pc = int(master_track.get("PlayCount") or master_track.get("play_count") or 0)
-            merged_play_count = master_pc
-
-            # Remove every library entry at each path and accumulate play counts.
-            # removed_ids mirrors the old per-path re-read: a path listed twice
-            # must not count a deleted track again.
-            removed_ids: set[str] = set()
-            for path in body.remove_paths:
-                for t in index.get(_dup_location_key(path), []):
-                    tid = str(t.get("TrackID") or t.get("track_id") or "")
-                    if not tid or tid in removed_ids:
-                        continue
-                    pc = int(t.get("PlayCount") or t.get("play_count") or 0)
-                    if body.merge_play_counts:
-                        merged_play_count += pc
-                    try:
-                        db.delete_track(tid)
-                        removed_ids.add(tid)
-                        removed_count += 1
-                        logger.info("[DUP] removed track id=%s path=%s", tid, path)
-                    except Exception as del_exc:
-                        logger.error("[DUP] delete failed for id=%s: %s", tid, del_exc)
-
-            # Update master play count if merging
-            if body.merge_play_counts and master_track:
-                master_id = str(master_track.get("TrackID") or master_track.get("track_id") or "")
-                if master_id:
-                    try:
-                        db.save()  # persist deletions first
-                    except Exception as save_exc:
-                        logger.warning("[DUP] merge save failed: %s", save_exc)
+            # Every library entry at each path; a second row at the master's own
+            # path is a duplicate too.
+            remove_ids = [
+                merge_track_id(t)
+                for path in [body.keep_path, *body.remove_paths]
+                for t in index.get(_dup_location_key(path), [])
+            ]
+            result = merge_tracks(db, master_id, remove_ids, body.merge_play_counts)
+            db.save()
 
         logger.info(
             "[DUP] merge complete: removed=%d merged_play_count=%d",
-            removed_count,
-            merged_play_count,
+            result["removed"],
+            result["merged_play_count"],
         )
         return {
             "status": "ok",
             "data": {
-                "removed": removed_count,
-                "merged_play_count": merged_play_count,
+                "removed": result["removed"],
+                "merged_play_count": result["merged_play_count"],
+                "playlist_entries_moved": result["playlist_entries_moved"],
             },
         }
 
