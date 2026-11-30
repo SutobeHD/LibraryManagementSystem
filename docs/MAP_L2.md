@@ -982,7 +982,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `folder_watcher_add()`
 - `folder_watcher_remove()`
 - `shutdown()` — Trigger sidecar shutdown.
-- `restart()` — Trigger sidecar restart.
+- `restart()` — Re-exec a dev backend (``python -m app.main``).
 - `select_db_dialog()`
 - `NewLibReq`
 - `create_new_lib()`
@@ -5703,6 +5703,18 @@ Contract tests for ``GET /api/system/health`` -- unauth'd liveness probe.
 - `  TestHealthLeaksNothing.test_response_model_filters_undeclared_fields()` — ``response_model`` pins the schema so future edits can't leak.
 - `TestHealthHasNoSideEffects`
 - `  TestHealthHasNoSideEffects.test_does_not_lazily_build_live_db()` — ``db.active_db`` constructs ``LiveRekordboxDB`` on first touch.
+
+### `tests/test_system_restart.py`
+
+``POST /api/system/restart``: re-exec only a dev backend nobody supervises.
+
+- `reexec_calls()`
+- `test_refused_while_the_desktop_app_supervises()`
+- `test_refused_for_a_frozen_sidecar_without_supervisor()`
+- `test_dev_backend_reexecs_the_module_invocation()`
+- `test_windows_argv_is_quoted_per_argument()`
+- `test_posix_argv_is_left_alone()`
+- `test_restart_without_bearer_is_401()`
 
 ### `tests/test_tag_backups.py`
 
