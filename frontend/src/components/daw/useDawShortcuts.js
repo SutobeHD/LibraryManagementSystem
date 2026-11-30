@@ -15,6 +15,7 @@
 import { useEffect, useRef } from 'react';
 
 import api from '../../api/api';
+import { SETTINGS_SAVED_EVENT } from '../../utils/settingsEvents';
 import { isTypingTarget, matches } from './shortcutMatch';
 
 const DEFAULT_SHORTCUTS = {
@@ -40,16 +41,21 @@ export default function useDawShortcuts({ handlers, onShiftDown, onShiftUp, onHo
     // the latest value without needing to be re-registered on every settings change.
     const shortcutsRef = useRef({ ...DEFAULT_SHORTCUTS });
 
-    // Load configurable shortcuts from settings on mount
+    // Load configurable shortcuts from settings on mount, and again on every
+    // Settings save: the DAW stays mounted after its first visit, so a binding
+    // saved later otherwise only applied after an app reload.
     useEffect(() => {
+        const apply = (saved) => {
+            if (saved && typeof saved === 'object') {
+                shortcutsRef.current = { ...DEFAULT_SHORTCUTS, ...saved };
+            }
+        };
         api.get('/api/settings')
-            .then((res) => {
-                const saved = res.data?.shortcuts;
-                if (saved && typeof saved === 'object') {
-                    shortcutsRef.current = { ...shortcutsRef.current, ...saved };
-                }
-            })
-            .catch(() => {}); // non-fatal — defaults remain in ref
+            .then((res) => apply(res.data?.shortcuts))
+            .catch((err) => console.warn('[useDawShortcuts] settings load failed', err));
+        const onSaved = (e) => apply(e.detail?.shortcuts);
+        window.addEventListener(SETTINGS_SAVED_EVENT, onSaved);
+        return () => window.removeEventListener(SETTINGS_SAVED_EVENT, onSaved);
     }, []);
 
     // KEYBOARD SHORTCUTS (EC8: capture all DAW-relevant keys)

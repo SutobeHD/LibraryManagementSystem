@@ -2165,6 +2165,10 @@ Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
 
 Same cases as tests/test_smart_rename.py: the preview must name files like the backend.
 
+### `frontend/src/utils/settingsEvents.js`
+
+settingsEvents — app-wide notice that /api/settings was saved.
+
 ### `frontend/src/utils/theme.js`
 
 theme — UI skin selection (per device, localStorage).

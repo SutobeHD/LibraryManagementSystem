@@ -16,6 +16,9 @@
   - Fixed: in the DJ Edit editor no Ctrl+letter shortcut worked (undo, split,
     copy, paste, duplicate, save, open, and any Ctrl+letter set in Settings);
     only Ctrl+Shift+Z did.
+  - Fixed: a shortcut saved in Settings reached the DJ Edit editor only after an
+    app restart once the editor had been opened; it now applies on save, as the
+    Settings page says.
 - Library tools (Utilities):
   - Fixed: the Lost / Low Quality / No Cover lists sent every track with its
     full beat grid. On a 5000-track library "Lost" was 130 MB and froze the

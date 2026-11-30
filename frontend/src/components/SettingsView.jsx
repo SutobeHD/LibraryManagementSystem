@@ -47,6 +47,7 @@ import SettingsAnalysis from './settings/SettingsAnalysis';
 import SettingsAppearance from './settings/SettingsAppearance';
 import SettingsShortcuts from './settings/SettingsShortcuts';
 import SettingsNetwork from './settings/SettingsNetwork';
+import { announceSettingsSaved } from '../utils/settingsEvents';
 
 // ── Default settings ──────────────────────────────────────────────────────────
 // Merged with whatever the backend returns; unrecognised keys are preserved.
@@ -159,6 +160,7 @@ const SettingsView = () => {
         try {
             await api.post('/api/settings', settings);
             setScAuthMode(settings.sc_auth_mode);
+            announceSettingsSaved(settings);
             toast.success('Settings saved');
         } catch {
             toast.error('Failed to save settings');

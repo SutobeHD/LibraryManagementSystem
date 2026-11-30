@@ -136,7 +136,7 @@ group = "Settings"
 name = "Tastatur-Shortcuts"
 status = "shipped"
 desc = "Konfigurierbare DAW-Shortcuts (Key-Capture), Editor- und Waveform-Hotkeys."
-paths = ["frontend/src/components/settings/SettingsShortcuts.jsx", "frontend/src/components/daw/useDawShortcuts.js", "frontend/src/components/daw/useDawKeyhandlers.js", "frontend/src/components/daw/shortcutMatch.js", "frontend/src/components/daw/shortcutMatch.test.js"]
+paths = ["frontend/src/components/settings/SettingsShortcuts.jsx", "frontend/src/components/daw/useDawShortcuts.js", "frontend/src/components/daw/useDawKeyhandlers.js", "frontend/src/components/daw/shortcutMatch.js", "frontend/src/components/daw/shortcutMatch.test.js", "frontend/src/utils/settingsEvents.js"]
 notes = "Nur DAW konfigurierbar; kein globaler App-Hotkey-Layer."
 
 # ── Theming ───────────────────────────────────────────────────────────────
