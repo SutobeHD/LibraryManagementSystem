@@ -322,6 +322,7 @@ status = "partial"
 test = "getestet"
 tested = "2026-11-30"
 branch = "fix/format-converter-safe-rollback"
+pr = 127
 research = "library-format-converter"
 desc = "m4a/mp3 -> AIFF/FLAC/WAV/MP3 in place, content_id bleibt (Cues/Grid/Playlists), Dry-Run, Rollback, Export-Kopien."
 paths = ["frontend/src/components/FormatConverterView.jsx", "frontend/src/components/format-swap/", "app/library_format_swap.py", "scripts/dev/safe_format_swap.py", "tests/test_library_format_swap.py"]
