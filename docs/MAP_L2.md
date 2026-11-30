@@ -99,7 +99,7 @@ LibraryManagementSystem -- Analysis Settings
 
 anlz_cue_patch.py — non-destructive memory-cue injection into existing ANLZ files.
 
-- `read_beats_from_anlz()` — Read beat timestamps (in seconds) from a track's ANLZ PQTZ tag.
+- `read_beats_from_anlz()` — Beat timestamps (s) from a track's ANLZ PQTZ tag, from its first downbeat on.
 - `patch_memory_cues()` — Inject `memory_cues` into the existing ANLZ files in `anlz_dir`, preserving
 
 ### `app/anlz_safe.py`
@@ -4908,6 +4908,15 @@ One master.db open per phrase batch via `resolve_anlz_dirs`.
 - `  TestPhraseBatchOpens.test_empty_map_after_failed_prefetch_falls_back()`
 - `  TestPhraseBatchOpens.test_stale_map_entry_is_rechecked()`
 - `  TestPhraseBatchOpens.test_not_analysed_in_map_raises_without_open()`
+
+### `tests/test_phrase_bars.py`
+
+Phrase length is in bars, and the phrase grid starts on a downbeat.
+
+- `test_generate_route_reads_phrase_length_as_bars()`
+- `test_batch_reads_phrase_length_as_bars()`
+- `test_beats_start_on_the_first_downbeat()`
+- `test_beats_of_a_grid_starting_on_a_downbeat_are_all_kept()`
 
 ### `tests/test_phrase_batch.py`
 
