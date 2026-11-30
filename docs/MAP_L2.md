@@ -5201,6 +5201,30 @@ SoundCloud sync matcher: the indexed matcher answers exactly like the old brute 
 - `test_import_soundcloud_api_does_not_load_numpy()`
 - `test_index_still_matches_after_lazy_import()`
 
+### `tests/test_sc_playlist_sync.py`
+
+SoundCloud playlist sync: findings of the PC test on the real library (2026-11-29).
+
+- `TestLengthVeto`
+- `  TestLengthVeto.test_same_title_of_other_length_gives_way_to_the_right_one()`
+- `  TestLengthVeto.test_fuzzy_candidate_of_other_length_gives_way_to_the_right_one()`
+- `  TestLengthVeto.test_no_candidate_of_the_right_length_is_a_miss()`
+- `  TestLengthVeto.test_unknown_length_never_vetoes()`
+- `  TestLengthVeto.test_within_tolerance_still_matches()`
+- `TestSyncPlaylist`
+- `  TestSyncPlaylist.test_two_sc_entries_of_one_local_track_add_it_once()`
+- `  TestSyncPlaylist.test_preview_and_sync_take_the_right_length()`
+- `  TestSyncPlaylist.test_failed_add_is_an_error_not_an_add()`
+- `TestDownloadAutoSort`
+- `  TestDownloadAutoSort.test_relinking_a_downloaded_track_does_not_stack_it()`
+- `  TestDownloadAutoSort.test_parallel_threads_create_the_playlist_once()`
+- `TestSyncRoutes`
+- `  TestSyncRoutes.test_engine_runs_off_the_event_loop()`
+- `TestDownloadPlaylistRoute`
+- `  TestDownloadPlaylistRoute.queued()`
+- `  TestDownloadPlaylistRoute.test_registry_hits_are_counted_apart()`
+- `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
+
 ### `tests/test_security_compare.py`
 
 Tests for ``app/security_compare.py::safe_compare``.
