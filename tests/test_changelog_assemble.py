@@ -385,8 +385,21 @@ def _standard_groups(cl: ca.Changelog) -> list[tuple[int, list[tuple[int, int]],
     return out
 
 
+def _appears_elsewhere(cl: ca.Changelog, start: int, stop: int) -> bool:
+    """True if lines[start:stop] also sit somewhere else in [Unreleased]."""
+    reduced = ca.Changelog(
+        cl.lines[:start] + cl.lines[stop:], "\n", True, cl.start, cl.end - (stop - start)
+    )
+    return ca.find_block(reduced, tuple(ln.rstrip() for ln in cl.lines[start:stop])) is not None
+
+
 def test_real_changelog_round_trips_through_fragments(tmp_path):
-    """Today's [Unreleased] entries, cut back out into fragments, fold back byte for byte."""
+    """Today's [Unreleased] entries, cut back out into fragments, fold back byte for byte.
+
+    Only cases whose answer does not depend on the file's history are folded: a
+    heading that exists twice or an entry that exists twice would be merged on
+    purpose, so those are left out instead of failing an unrelated PR.
+    """
     real = (ROOT / "CHANGELOG.md").read_bytes().decode("utf-8")
     cl, problems = ca.parse_changelog(real)
     assert cl is not None, problems
@@ -394,12 +407,17 @@ def test_real_changelog_round_trips_through_fragments(tmp_path):
     if not groups:
         pytest.skip("[Unreleased] holds no '- X:' group right now")
     lines = cl.lines
+    keys = [ca.group_key(lines[h]) for h, _, _ in groups]
     checked = 0
 
     # The top group, folded back in as a new group.
     first_content = next(i for i in range(cl.start + 1, cl.end) if lines[i].strip())
-    heading, _, end = groups[0]
-    if heading == first_content:
+    heading, entries, end = groups[0]
+    if (
+        heading == first_content
+        and keys.count(keys[0]) == 1
+        and not _appears_elsewhere(cl, entries[0][0], end)
+    ):
         root = make_repo(
             tmp_path / "top",
             changelog=cl.render(lines[:heading] + lines[end:]),
@@ -410,11 +428,10 @@ def test_real_changelog_round_trips_through_fragments(tmp_path):
         checked += 1
 
     # The first entry of every multi-entry group whose heading is unique, merged back in.
-    keys = [ca.group_key(lines[h]) for h, _, _ in groups]
     for n, (heading, entries, _) in enumerate(groups):
-        if len(entries) < 2 or keys.count(keys[n]) > 1:
-            continue
         start, stop = entries[0]
+        if len(entries) < 2 or keys.count(keys[n]) > 1 or _appears_elsewhere(cl, start, stop):
+            continue
         root = make_repo(
             tmp_path / f"entry{n}",
             changelog=cl.render(lines[:start] + lines[stop:]),
@@ -423,7 +440,8 @@ def test_real_changelog_round_trips_through_fragments(tmp_path):
         assert run(root) == 0
         assert read_changelog(root) == real, lines[heading]
         checked += 1
-    assert checked
+    if not checked:
+        pytest.skip("no [Unreleased] group fits a byte-exact round trip right now")
 
 
 def test_repo_fragments_pass_check(capsys):
