@@ -712,7 +712,7 @@ class TestMasterDbWriteLock:
             for f in funcs
             for n in ast.walk(f)
             if isinstance(n, ast.Call)
-            and getattr(n.func, "attr", None)
+            and (getattr(n.func, "attr", None) or getattr(n.func, "id", None))
             in ("copy2", "copy", "copyfile", "move", "replace", "_backup_master_db")
         ]
         assert not copies, f"rollback copies/replaces files at line(s) {copies}"
