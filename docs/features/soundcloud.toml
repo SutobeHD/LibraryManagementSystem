@@ -77,21 +77,28 @@ id = "sc-playlist-sync"
 group = "Sync"
 name = "SC-Playlists/Likes <-> Library"
 status = "shipped"
+test = "getestet"
+tested = "2026-11-30"
 desc = "SC-Playlists + Likes laden, Fuzzy-Match gegen die Library, Merge, Sync-All, Match-Inspector."
-paths = ["frontend/src/components/SoundCloudSyncView.jsx", "frontend/src/components/MatchInspectorModal.jsx"]
+paths = ["frontend/src/components/SoundCloudSyncView.jsx", "frontend/src/components/MatchInspectorModal.jsx", "tests/test_sc_playlist_sync.py"]
 routes = ["/api/soundcloud/playlists", "/api/soundcloud/preview-matches", "/api/soundcloud/sync", "/api/soundcloud/sync-all"]
 depends_on = ["sc-api-client", "sc-session-status"]
 related = ["sc-collection-sync"]
+todo = ["Recall: 22 von 24 Misses lagen lokal vor. SC-Titel 'Artist - Titel [KAT001]' / '(Free DL)' gegen lokale Artist-Felder mit Label/Katalog ('Krozt, UNSR-033') -> Titel-Kern-Abgleich (Präfix/Klammern strippen) + Längentreffer; Designentscheidung", "Rest-Fehltreffer: gleicher Uploader, anderer kurzer Titel, Länge zufällig innerhalb 10 s (7 von 3033 SC-Einträgen, z. B. EFESIAN 'The Smoke' -> 'Up 2 Speed') -> eigene Schwelle für die Titel-Ähnlichkeit", "sync-all lässt sich nicht begrenzen: 106 Playlists + Likes = ~110 API-Calls, legt für jede SC-Playlist ein SC_ an", "SC_-Playlist entsteht auch ohne einen Treffer (echte Library: SC_tresor layer mit 0 Tracks)", "Sync-Ergebnis nennt nur Zahlen, nicht welche Tracks fehlen (nur der Match Inspector zeigt sie)", "/api/soundcloud/merge im PC-Test nur am Guard geprüft, nicht live gemergt"]
+notes = "PC-Test 2026-11-29/30 (echtes Konto, in-process gegen die Library-Kopie live, 5042 Tracks; Rekordbox-Guard per gepatchtem Prozess-Scan): GET /playlists 200 in 2,9 s (106 Playlists, 500 Likes, 8 API-Calls). preview-matches auf Underground (15 Tracks: 13 Treffer), acid setlist (19: 15), deep techno (37: 19), schreibt nichts (333 Playlists vorher/nachher). Alle 47 Treffer + 24 Misses von Hand geprüft: 2 falsche Treffer ('ÆSIR' -> 'Elirith' 55 s daneben, 'Hollow' von P.E.A.R.L. statt bsquared 83 s daneben, die richtige Datei lag jeweils in der Library), alle 45 richtigen innerhalb 3 s Länge; 22 der 24 Misses lagen lokal vor (Recall 65 %). Gefixt: Längen-Veto 10 s im Matcher (danach 47/47 richtig; Likes: 40 von 151 Treffern zufällig geprüft, alle richtig; über alle 3033 SC-Einträge änderte das Veto 137 Zuordnungen, die knappsten Fälle waren fast alle alte Fehltreffer); ein lokaler Track, den zwei SC-Einträge trafen, kam doppelt ins SC_ (SC_acid setlist hatte Elirith 2x; die echte Library hält einen Track 3x in 'SC_❤️ Liked Tracks'); fehlgeschlagenes Add zählte als added; /sync + /sync-all liefen auf dem Event-Loop (2,4 s Stillstand bei 2 Playlists, jetzt 0,5 s); UI meldete den Rekordbox-409 als 'Sync läuft bereits'. sync Underground + acid setlist -> SC_Underground 13 / SC_acid setlist 15 Tracks in SC-Reihenfolge, frisch per rbox gelesen, keine Duplikate; zweiter sync added 0. sync-all (Liste per Patch auf 2 Playlists + 500 Likes begrenzt): 152 added, zweiter Lauf 0. Guard: sync/sync-all/merge 409 'Rekordbox is running. Close it before ...', 0 API-Calls, Library unverändert; preview läuft weiter (read-only). Library 'SC_❤️ Liked Tracks' hat den alten 3x-Eintrag noch (Sync räumt bestehende Duplikate nicht auf). UI 2026-11-30 (Browser-Dev gegen Worktree-Backend auf der Kopie, Playlist-Liste aus dem gespeicherten Abruf, Prozess-Scan per Hook): SoundCloud > Library zeigt '106 Playlisten · 500 Likes', 107 Karten; Match Inspector auf acid setlist '19 Tracks, 15 erkannt, 4 nicht gefunden', ÆSIR -> 'Viruks - ÆSIR' #147005685; mit 'Rekordbox läuft' Sync + 'Alle Synchronisieren' -> Toast 'Rekordbox is running. Close it before syncing SoundCloud playlists.' (409); danach Sync baron -> 'Synced 1 playlists: 0 tracks added, 5 matched, 0 not in library'; Konsole nur die zwei erwarteten 409."
 
 [[feature]]
 id = "sc-playlist-export"
 group = "Sync"
 name = "Lokale Playlist -> SoundCloud"
 status = "shipped"
+test = "testen"
 desc = "Tracks auf SC suchen, SC-Playlist anlegen, Fortschritts-Modal."
 paths = ["frontend/src/components/SoundCloudProgressModal.jsx"]
 depends_on = ["sc-oauth-pkce"]
 related = ["sc-playlist-write"]
+todo = ["Treffer nur nach Länge: das Suchergebnis mit der kleinsten Längendifferenz <= 10 s gewinnt, Titel/Artist werden nicht verglichen (Fake-Test: anderer Titel 0,1 s daneben schlägt den richtigen 9 s daneben) -> falsche Tracks in der SC-Playlist möglich", "Jeder Export öffnet einen neuen SC-Login statt die Session aus dem Keyring zu nutzen", "Zweiter Export derselben Playlist legt eine zweite SC-Playlist gleichen Namens an (kein Abgleich)", "Tracks mit TotalTime 0 finden nie einen Treffer (Länge 0 ± 10 s)", "Echter Lauf durch den User (schreibt aufs Konto): kleine Playlist exportieren, SC-Playlist prüfen, wieder löschen"]
+notes = "PC-Test 2026-11-30 (nicht gegen SoundCloud ausgeführt: legt eine Playlist auf dem echten Konto an): 3 Rust-Tests gegen einen Fake-SC-Server auf 127.0.0.1 (soundcloud_client.rs, Naht search_*_at(base)): pro Track GET /tracks?q=<Artist Titel>&limit=10 mit OAuth-Header, 300 ms Pause, dann ein POST /playlists {playlist: {title, sharing private, tracks [{id}]}}; nicht gefundene Tracks stehen in der Meldung; ohne einen Treffer kein POST, Fehler 'No tracks were found on SoundCloud.'. Echter Lauf laut Code: export_to_soundcloud startet jedes Mal einen neuen OAuth-Login (Fenster oder Browser) statt die gespeicherte Session zu nutzen; Reihenfolge = sortierte Tracktabelle; Länge aus TotalTime."
 
 [[feature]]
 id = "sc-collection-sync"
@@ -160,18 +167,24 @@ id = "sc-playlist-download"
 group = "Downloads"
 name = "Ganze SC-Playlist laden"
 status = "shipped"
+test = "getestet"
+tested = "2026-11-30"
 desc = "Download-Button pro SC-Playlist, alles in die Queue."
 routes = ["/api/soundcloud/download-playlist"]
 depends_on = ["sc-downloader", "sc-playlist-sync"]
+todo = ["Tracks, die schon in der Library liegen (Matcher-Treffer), werden erneut geladen und doppelt importiert (PC-Test: zweite Zeile für LINIX) -> verlinken statt laden? Produktentscheidung", "Reihenfolge in SC_<Titel> = Reihenfolge, in der die Downloads fertig werden, nicht die SC-Reihenfolge", "Kein Parallel-Limit: jeder Track startet sofort einen eigenen Download- und Analyse-Thread (run_full_analysis im Thread, nicht im Pool); bei 50+ Tracks RAM/CPU-Spitze. Im PC-Test nur mit 2 Tracks gelaufen", "Route hat keinen eigenen Rekordbox-Guard: Downloads starten, der Import scheitert dann an rbox (siehe sc-downloader)"]
+notes = "PC-Test 2026-11-29 (echtes Konto, in-process, Library-Kopie live, Sandbox tmp/sc-dl): Playlist 'SoundCloudRemixe' (2 Tracks, 112 + 219 s, keiner in der Library): queued 2 in 0,4 s, parallel geladen, m4a 1,4 + 4,4 MB in tmp/sc-dl/music/SoundCloud/<Artist>/, Analyse + Import fertig nach 50 s, Library 5042 -> 5044, SC_SoundCloudRemixe mit 2 Tracks, Registry status analyzed + file_format m4a. Zweiter Lauf im frischen Prozess: 2x 'Linked' in 0,3 s, kein Download, 1 API-Call, Playlist bleibt bei 2 (vorher hängte jeder Lauf die Tracks erneut an, siehe sc-playlist-sync). Gefixt: Route meldet already_downloaded; die UI sagte bei so einem Lauf '2 Downloads gestartet', die Frage 'Erneut downloaden?' kam nie. Track schon in der Library (LINIX 'Unendlichkeit Hypertechno', 177 s, liegt in Downloads/SoundCloud): wird trotzdem geladen -> zweite Library-Zeile (5044 -> 5045). UI 2026-11-30: Download auf SoundCloudRemixe (beide Tracks in der Registry) -> Dialog 'Erneut downloaden? Alle 2 Tracks bereits in Registry', 'Nein' -> Toast '0 Downloads gestartet · 2 bereits geladen.', Backend: 2x verlinkt ('already in SC_SoundCloudRemixe'), Playlist frisch gelesen weiter 2 Tracks."
 
 [[feature]]
 id = "sc-aggressive-mode"
 group = "Downloads"
 name = "Aggressive Download Mode"
 status = "shipped"
+test = "testen"
 desc = "Verstecktes Opt-in (5x tippen), akzeptiert auch Preview-Transcodings."
 depends_on = ["sc-downloader"]
-notes = "Artist-Hub-Batch erbt das Setting absichtlich nicht."
+todo = ["SC liefert für preview-Tracks heute nur DRM-HLS, keine snipped-Transcodings -> Setting wirkungslos: entfernen oder UI-Text korrigieren; Entscheidung", "Mit Setting an steht ein snipped-Transcoding nicht hinter einem vollen (Rang nur Qualität/Protokoll/Preset); bei gemischter Liste könnte die Vorschau gewinnen. Live kein Fall gefunden", "Reveal-Flags _sc_expert_clicks/_sc_expert_revealed liegen im Settings-Objekt und landen beim Speichern in settings.json (SetReq erlaubt extras) -> Schalter bleibt danach dauerhaft sichtbar"]
+notes = "PC-Test 2026-11-29 (echtes Konto, nur GETs, kein Download): Das Setting wirkt nur in _resolve_stream_via_transcodings und lässt dort den snipped-Filter weg, sonst nichts (der UI-Text 'any signing path' stimmt nicht); der Artist-Batch übergibt allow_aggressive=False (Unit-Tests). Likes-Seite: 181 von 196 playable, 15 preview; die 5 kürzesten preview-Tracks (policy MONETIZE): v2-Metadaten mit OAuth 403, anonym 200, nur cbc/ctr-encrypted-hls (DRM), keins snipped -> Resolver None mit Setting aus UND an. Auf diesem Konto keine messbare Wirkung. UI 2026-11-30: Settings > Network, der Punkt unter 'SoundCloud Sync' blendet den Schalter nach dem 5. Klick ein (nach 4 noch nicht); nicht gespeichert. Artist-Hub-Batch erbt das Setting absichtlich nicht."
 
 [[feature]]
 id = "download-registry"
