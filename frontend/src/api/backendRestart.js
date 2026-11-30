@@ -14,16 +14,17 @@ import toast from 'react-hot-toast';
 import api from './api';
 import { getSessionToken, setBootstrapFailed, setSessionToken } from '../store/authStore';
 import {
-    BACKEND_RESTART_POLL_MS,
-    BACKEND_RESTART_TIMEOUT_MS,
+    BACKEND_WAIT_POLL_MS,
+    BACKEND_WAIT_TIMEOUT_MS,
     TOAST_DURATION_LONG_MS,
 } from '../config/constants';
+import { pollUntil } from '../utils/pollUntil';
 
-/** DOM event on window after the UI switched to a restarted backend. */
+// DOM event on window after the UI switched to a restarted backend.
 export const BACKEND_RESTARTED_EVENT = 'lms:backend-restarted';
-/** Tauri event: the sidecar ended without being asked to (src-tauri/src/main.rs). */
+// Tauri event: the sidecar ended without being asked to (src-tauri/src/main.rs).
 export const BACKEND_EXITED_EVENT = 'backend-exited';
-/** Toast id of the "backend stopped" hint; a successful restart closes it. */
+// Toast id of the "backend stopped" hint; a successful restart closes it.
 export const BACKEND_EXITED_TOAST_ID = 'backend-exited';
 
 const RESTART_TOAST_ID = 'backend-restart';
@@ -43,14 +44,12 @@ export function isTauriWindow() {
     return !!(window.__TAURI_INTERNALS__ || window.__TAURI_METADATA__ || window.__TAURI__);
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 async function invokeTauri(command) {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke(command);
 }
 
-/** The token of the backend that runs now, or '' while there is none yet. */
+// The token of the backend that runs now, or '' while there is none yet.
 async function readCurrentToken() {
     try {
         if (isTauriWindow()) return String((await invokeTauri('get_session_token')) || '');
@@ -72,7 +71,18 @@ async function answersHealth() {
     }
 }
 
-/** Desktop app: resolves with the new token once the new sidecar serves. */
+const WAIT = { intervalMs: BACKEND_WAIT_POLL_MS, timeoutMs: BACKEND_WAIT_TIMEOUT_MS };
+
+/**
+ * Resolves to `true` once the backend answers `/api/system/health`, `false` after
+ * BACKEND_WAIT_TIMEOUT_MS. The desktop sidecar prints its session token seconds
+ * before it listens, so a token alone does not mean requests get through.
+ */
+export async function waitForBackend() {
+    return Boolean(await pollUntil(answersHealth, WAIT));
+}
+
+// Desktop app: resolves with the new token once the new sidecar serves.
 async function restartViaSupervisor() {
     await invokeTauri('restart_backend');
     const token = await readCurrentToken();
@@ -80,18 +90,17 @@ async function restartViaSupervisor() {
     return token;
 }
 
-/** Backend without the desktop supervisor: the route re-execs it. */
+// Backend without the desktop supervisor: the route re-execs it.
 async function restartViaRoute() {
     // The token the running backend wrote; the re-exec'd one writes another.
     const before = (await readCurrentToken()) || getSessionToken();
     await api.post('/api/system/restart');
-    const deadline = Date.now() + BACKEND_RESTART_TIMEOUT_MS;
-    while (Date.now() < deadline) {
-        await sleep(BACKEND_RESTART_POLL_MS);
-        const token = await readCurrentToken();
-        if (token && token !== before && (await answersHealth())) return token;
-    }
-    throw new Error('The backend did not come back within 90 s.');
+    const token = await pollUntil(async () => {
+        const current = await readCurrentToken();
+        return current && current !== before && (await answersHealth()) ? current : null;
+    }, WAIT);
+    if (!token) throw new Error('The backend did not come back within 90 s.');
+    return token;
 }
 
 function adoptToken(token) {
