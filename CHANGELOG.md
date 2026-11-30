@@ -10,6 +10,21 @@
   - Fixed: a track whose Rekordbox file name differed from its file (case, or a
     stale "(1)") was renamed back and forth on the stick by every sync, or put on
     it twice; both export passes now name it after the file itself.
+- SoundCloud playlist sync:
+  - Fixed: a SoundCloud track could land in its `SC_` playlist as a different local
+    track with the same or a similar name (e.g. another artist's "Hollow"), even when
+    the right file was in the library. The match now ignores local tracks whose length
+    is more than 10 s off.
+  - Fixed: one local track matched by two SoundCloud entries was added to the `SC_`
+    playlist twice, and re-running a playlist download stacked already-downloaded
+    tracks in it again.
+  - Fixed: while a sync ran, the whole app stopped answering (seconds per playlist,
+    minutes for "Sync all").
+  - Fixed: with Rekordbox open, Sync, Sync all and Merge said "Sync läuft bereits"
+    instead of asking to close Rekordbox.
+  - Fixed: downloading a playlist whose tracks were all downloaded already said
+    "2 Downloads gestartet" and never offered to download them again. It now says
+    how many were already there and asks.
 - Artist Hub merge:
   - Fixed: merging spellings rewrote shared credits too. A track credited to
     "Bad Bunny, Pietro GAIN, Free DL" ended up as "FREE DL" (30 of 30 tracks of
