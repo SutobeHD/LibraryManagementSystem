@@ -13,6 +13,12 @@ export const HEARTBEAT_INTERVAL_MS = 5000;
 // the heartbeat because we want the splash to clear the moment the DB lands.
 export const LIBRARY_STATUS_INTERVAL_MS = 1000;
 
+// Backend restart without the desktop supervisor (browser dev): how often we
+// look for the re-exec'd backend's new session token, and for how long. Same
+// budget as the Rust side (BACKEND_START_TIMEOUT in src-tauri/src/main.rs).
+export const BACKEND_RESTART_POLL_MS = 500;
+export const BACKEND_RESTART_TIMEOUT_MS = 90_000;
+
 // Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
 // Large stems / MP3 encodes take real time; 3 minutes is the upper bound
 // before we declare the render hung.

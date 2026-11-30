@@ -26,6 +26,11 @@ export function getSessionToken() {
     return _sessionToken;
 }
 
+/** True when an `Authorization` header value carries a token other than the current one. */
+export function isStaleAuthHeader(header) {
+    return Boolean(_sessionToken) && header !== `Bearer ${_sessionToken}`;
+}
+
 export function setBootstrapFailed(flag) {
     _authBootstrapFailed = !!flag;
 }

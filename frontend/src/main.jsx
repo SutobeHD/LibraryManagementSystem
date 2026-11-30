@@ -84,6 +84,7 @@ const InsightsView = lazy(() => import('./components/InsightsView'));
 
 import api from './api/api';
 import { connectTaskPolling } from './hooks/useTaskPolling';
+import useBackendLifecycle from './hooks/useBackendLifecycle';
 
 // Error Boundary Configuration
 class ErrorBoundary extends Component {
@@ -810,6 +811,9 @@ const App = () => {
             console.error('Failed to check library status', e);
         }
     }, []);
+
+    // Reload the library after a backend restart; "backend died" hint.
+    useBackendLifecycle({ appMode, libraryStatus, setLibraryStatus, checkLibraryStatus });
 
     const handleModeSelect = useCallback(async (mode) => {
         if (mode === 'xml') {
