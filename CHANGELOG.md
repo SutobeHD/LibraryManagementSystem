@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Import, cues and shortcuts (PC test):
+  - Fixed: the Rekordbox XML every import writes
+    (`%APPDATA%/Pioneer/exports/rekordbox_export.xml`) was never written. A
+    SoundCloud download failed with "Auto-export failed: 'time'" because its beat
+    grid stayed in the analysis engine's raw format; every other import failed on
+    the missing `exports` folder.
 - Library tools (Utilities):
   - Fixed: the Lost / Low Quality / No Cover lists sent every track with its
     full beat grid. On a 5000-track library "Lost" was 130 MB and froze the

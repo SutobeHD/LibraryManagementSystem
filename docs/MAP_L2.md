@@ -4327,6 +4327,16 @@ Route tests for the genre-atlas hints (app/main.py).
 - `test_track_route_fills_library_spelling()`
 - `test_track_route_library_genre_none_without_match()`
 
+### `tests/test_import_auto_export.py`
+
+Import -> auto-export XML (``ImportManager.process_import`` -> ``export_collection``).
+
+- `facade()`
+- `audio()`
+- `test_precomputed_analysis_reaches_the_library_in_the_grid_shape()`
+- `test_import_auto_export_writes_every_beat_as_tempo()`
+- `test_beat_analyzer_and_import_share_one_conversion()`
+
 ### `tests/test_import_dedup.py`
 
 Import dedup — ``/api/library/import-paths``, ``/api/library/scan-folder`` and
