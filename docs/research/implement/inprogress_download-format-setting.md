@@ -28,6 +28,7 @@ superseded_by: []
 - 2026-05-29 — `research/evaluated_` — GATE B PASSED (user-delegated authority) + wave-2 verification run on the wave-1 body: Adversarial (artwork-drop, remux-wording, fake-lossless, storage), Citation Quality (code PASS / web MEDIUM, Pioneer 403), Research Verification PASS; Options + Recommendation (Option A) written.
 - 2026-05-29 — `implement/draftplan_`→`review_`→`plangate_` — research-plan: Implementation Plan filled, Threat Model STRIDE table (TM1-4→tests), API/UX corrected PUT→POST, Review 14/14 PASS. Pre-scaffolded Migration/Perf/Telemetry/Test-Plan/Task-Queue retained.
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED (user-delegated authority for PASS-verified plans). Ready for `inprogress_`; load-bearing task = the `-map_metadata 0` + mutagen art-overlay fix (gated by T3).
+- 2026-11-30 — `implement/inprogress_` — Tasks 1-4 started on `feat/download-format-setting` (stacked on PR #123 `fix/sc-sync-pc-test`, still open).
 
 ## Original Idea (verbatim — never edit)
 
