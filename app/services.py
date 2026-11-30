@@ -4,7 +4,6 @@ import datetime
 import json
 import logging
 import os
-import re
 import shutil
 import subprocess
 import threading
@@ -619,7 +618,15 @@ class LibraryTools:
         # Basic duplicate detection by Name and Artist
         counts = defaultdict(list)
         for tid, track in db.tracks.items():
-            key = (track.get("Title", "").lower(), track.get("Artist", "").lower())
+            # `or ""`: a live row can hold Title None (16 on a real library), which
+            # crashed the scan. No title is no evidence of a duplicate: 14 untitled
+            # "New Import" rows formed one group.
+            key = (
+                (track.get("Title") or "").strip().lower(),
+                (track.get("Artist") or "").strip().lower(),
+            )
+            if not key[0]:
+                continue
             counts[key].append(tid)
 
         duplicates = []
@@ -842,29 +849,9 @@ class LibraryTools:
 
     @staticmethod
     def smart_rename(track_ids, pattern):
-        results = {"success": [], "errors": []}
-        for tid in track_ids:
-            track = db.get_track_details(tid)
-            if not track:
-                continue
-            new_name = (
-                pattern.replace("%Artist%", track.get("Artist", ""))
-                .replace("%Title%", track.get("Title", ""))
-                .replace("%BPM%", str(round(track.get("BPM", 0))))
-                .replace("%Key%", track.get("Key", ""))
-            )
-            new_name = re.sub(r'[<>:"/\\|?*]', "", new_name).strip()
-            src = Path(track["path"])
-            target = src.parent / (new_name + src.suffix)
-            try:
-                if target.exists() and target != src:
-                    target = src.parent / (f"{new_name}_1{src.suffix}")
-                os.rename(src, target)
-                db.update_track_path(tid, str(target))
-                results["success"].append({"id": tid})
-            except Exception as e:
-                results["errors"].append(str(e))
-        return results
+        from .smart_rename import rename_tracks
+
+        return rename_tracks(db, track_ids, pattern)
 
 
 class SettingsManager:
