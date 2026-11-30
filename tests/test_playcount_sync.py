@@ -225,10 +225,11 @@ def test_pc_db_write_holds_db_lock(tmp_path, monkeypatch):
             assert path == str(master)
             held.append(_taken_by_this_thread())
 
-        def set_play_count(self, tid: int, count: int) -> None:
+        def get_content_by_id(self, tid: str):
             held.append(_taken_by_this_thread())
+            return types.SimpleNamespace(id=tid, dj_play_count=1)
 
-        def set_last_played(self, tid: int, lp: int) -> None:
+        def update_content(self, item) -> None:
             held.append(_taken_by_this_thread())
 
     monkeypatch.setitem(sys.modules, "rbox", types.SimpleNamespace(MasterDb=_FakeMasterDb))
@@ -261,6 +262,96 @@ def test_no_pc_db_skips_the_pc_side_and_patches_the_usb_xml(tmp_path, monkeypatc
         usb_xml_path=str(xml),
     )
 
-    assert res == {"committed": 0, "usb_updated": 1, "pc_db_skipped": True, "errors": []}
+    assert res == {
+        "committed": 0,
+        "usb_updated": 1,
+        "pc_db_skipped": True,
+        "pc_counts": {},
+        "errors": [],
+    }
     rows = {r["track_id"]: r for r in ps.read_usb_xml_playcounts(str(xml))}
     assert rows["10"]["play_count"] == 6
+
+
+# --- PC test 2026-11-28 ------------------------------------------------------
+# On a copy of the real library the diff matched no track (live cache rows carry
+# "ID", the route read "TrackID"), the PC write called a non-existent rbox
+# `set_play_count`, and after the first resolve every differing track came out as
+# "USB changed" with the stick's count, 0 included.
+
+
+def test_neither_side_newer_after_a_sync_is_a_conflict_not_usb():
+    out = ps.diff_playcounts([_t("1", 4, 0.0)], [_t("1", 0, 0.0)], last_sync_ts=100.0)
+    assert out["auto"] == []
+    assert out["conflicts"][0]["pc_count"] == 4 and out["conflicts"][0]["usb_count"] == 0
+
+
+def test_pc_write_sets_dj_play_count_through_update_content(tmp_path, monkeypatch):
+    import types
+
+    master = tmp_path / "master.db"
+    master.write_bytes(b"")
+    rows = {
+        "10": types.SimpleNamespace(dj_play_count=1),
+        "11": types.SimpleNamespace(dj_play_count=6),
+    }
+    updated: list[tuple[str, int]] = []
+
+    class _FakeMasterDb:
+        def __init__(self, path: str) -> None:
+            pass
+
+        def get_content_by_id(self, tid: str):
+            return rows.get(tid)
+
+        def update_content(self, item) -> None:
+            tid = next(k for k, v in rows.items() if v is item)
+            updated.append((tid, item.dj_play_count))
+
+    monkeypatch.setitem(sys.modules, "rbox", types.SimpleNamespace(MasterDb=_FakeMasterDb))
+    res = ps.resolve_playcounts(
+        [
+            {"track_id": "10", "strategy": "take_usb", "pc_count": 1, "usb_count": 6},
+            {"track_id": "11", "strategy": "take_pc", "pc_count": 6, "usb_count": 2},
+            {"track_id": "12", "strategy": "take_usb", "pc_count": 0, "usb_count": 3},
+        ],
+        pc_db_path=str(master),
+        usb_xml_path=str(tmp_path / "no.xml"),
+    )
+
+    assert updated == [("10", 6)]  # 11 already holds 6: no write
+    assert res["committed"] == 2
+    assert res["pc_counts"] == {"10": 6, "11": 6}
+    assert any("track 12" in e for e in res["errors"])
+
+
+def test_diff_route_matches_live_cache_rows_by_id(tmp_path, monkeypatch):
+    import asyncio
+
+    import httpx
+
+    from app import main
+
+    xml = tmp_path / "PIONEER" / "rekordbox.xml"
+    xml.parent.mkdir(parents=True)
+    xml.write_text(_XML, encoding="utf-8")
+    monkeypatch.setattr(main.db, "loaded", True)
+    monkeypatch.setattr(
+        main.db,
+        "get_all_tracks",
+        lambda: [{"ID": "10", "Title": "A", "PlayCount": 2}, {"ID": "11", "PlayCount": 0}],
+    )
+
+    async def _go():
+        transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+            return await ac.get(
+                "/api/usb/playcount/diff",
+                params={"usb_root": str(tmp_path), "usb_xml_path": str(xml)},
+            )
+
+    data = asyncio.run(_go()).json()["data"]
+    seen = {a["track_id"] for a in data["auto"]} | {c["track_id"] for c in data["conflicts"]}
+    assert seen == {"10", "11"}
+    assert [(c["pc_count"], c["usb_count"]) for c in data["conflicts"]] == [(2, 4)]
+    assert data["conflicts"][0]["title"] == "A"  # live rows carry "Title", not "Name"

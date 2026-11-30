@@ -121,21 +121,26 @@ def _humanize(value: str) -> str:
     return value.replace("_", " ").strip().title()
 
 
+def _enum_codes(enum_name: str) -> dict[str, int]:
+    """`{clean option value: byte code}` of one pyrekordbox construct enum.
+
+    pyrekordbox names a member that is a Python keyword with a trailing `_`
+    (PlayMode `continue_`); the API and the UI use the clean name.
+    """
+    if not _PYRB_AVAILABLE:
+        return {}
+    enum_obj = getattr(_ms_structs, enum_name, None)
+    members = getattr(enum_obj, "encmapping", None) or {}
+    return {str(name).rstrip("_"): int(code) for name, code in members.items()}
+
+
 def _enum_options(enum_name: str) -> list[dict[str, str]]:
     """Pull `value → display label` pairs from pyrekordbox's construct enums."""
-    if not _PYRB_AVAILABLE:
-        return []
-    enum_obj = getattr(_ms_structs, enum_name, None)
-    if enum_obj is None:
-        return []
-    # construct Enum stores its mapping in `.encmapping`
-    members = getattr(enum_obj, "encmapping", None) or {}
-    out: list[dict[str, str]] = []
-    for name in members:
-        # Python identifier suffix `_` is used to avoid keyword collisions
-        clean = name.rstrip("_")
-        out.append({"value": clean, "label": _humanize(clean)})
-    return out
+    return [{"value": v, "label": _humanize(v)} for v in _enum_codes(enum_name)]
+
+
+def _clean_value(value: Any) -> str:
+    return str(value).rstrip("_")
 
 
 # Full schema — each entry maps a pyrekordbox file → its editable fields.
@@ -473,7 +478,7 @@ def get_schema() -> dict[str, Any]:
         for f in fields:
             options = _enum_options(f["enum"])
             default_raw = defaults_inst.get(f["key"])
-            default_value = str(default_raw) if default_raw is not None else None
+            default_value = _clean_value(default_raw) if default_raw is not None else None
             out_fields.append(
                 {
                     **{k: v for k, v in f.items() if k != "enum"},
@@ -524,7 +529,7 @@ def read_settings(usb_root: Path) -> dict[str, dict[str, str]]:
         except Exception as exc:
             logger.warning("[mysettings] read %s failed (%s) — using defaults", path, exc)
             inst = cls()
-        out[file_id] = {f["key"]: str(inst.get(f["key"])) for f in SCHEMA[file_id]}
+        out[file_id] = {f["key"]: _clean_value(inst.get(f["key"])) for f in SCHEMA[file_id]}
     return out
 
 
@@ -537,13 +542,19 @@ def write_settings(
     """Write MYSETTING files to <USB>/PIONEER/. Returns {file_id: written_path}.
 
     `values` shape: {"MYSETTING": {"auto_cue": "off", …}, "MYSETTING2": {…}, …}.
-    Unknown file_ids / fields are silently skipped (forward-compat).
-    Missing file_ids fall back to defaults.
+    Unknown file_ids / fields are skipped.
 
     `only_create_missing=True` skips files that already exist on the stick —
     used by the sync engine so we don't clobber a user's hand-edited stick. A
     blank file (empty or all zeros, as an older `initialize` wrote) is not a
     setting and gets replaced.
+
+    A valid file on the stick (right size, header, CRC) is patched byte by byte:
+    fields not in `values`, values that are not an option (an unknown code a newer
+    player wrote) and the bytes pyrekordbox does not model (rekordbox 7.1.4 fills
+    MYSETTING2 body 5-6 and DJMMYSETTING body 25-29) keep what the file holds.
+    Anything else starts from pyrekordbox's defaults. Callers check `values` with
+    `invalid_values` first.
     """
     if not _PYRB_AVAILABLE:
         logger.warning("[mysettings] pyrekordbox unavailable — skipping write")
@@ -559,38 +570,88 @@ def write_settings(
             continue
 
         cls = _file_class(file_id)
-        # Start with file's pyrekordbox defaults (ensures no missing key crashes)
-        inst = cls()
-
-        # Overlay supplied values; ignore unknown keys, log on failure but
-        # keep going (other fields shouldn't suffer from one typo).
-        for key, val in (values or {}).get(file_id, {}).items():
-            if val is None or val == "":
-                continue
-            valid = {f["key"] for f in SCHEMA[file_id]}
-            if key not in valid:
-                logger.debug("[mysettings] %s: ignoring unknown key %s", file_id, key)
-                continue
-            try:
-                inst.set(key, val)
-            except Exception as exc:
-                logger.warning(
-                    "[mysettings] %s.%s = %r rejected: %s — keeping default",
-                    file_id,
-                    key,
-                    val,
-                    exc,
-                )
-
         try:
-            data = inst.build()
-            target.write_bytes(data)
+            buf = bytearray(_verified_bytes(target, file_id) or cls().build())
+            offsets = _body_offsets(file_id)
+            enums = {f["key"]: f["enum"] for f in SCHEMA[file_id]}
+            for key, val in (values or {}).get(file_id, {}).items():
+                code = _enum_codes(enums.get(key, "")).get(str(val)) if key in enums else None
+                if code is None:
+                    logger.debug("[mysettings] %s.%s = %r kept as on stick", file_id, key, val)
+                    continue
+                buf[_HEADER_BYTES + offsets[key]] = code
+            struct.pack_into("<H", buf, len(buf) - 4, _checksum(bytes(buf), file_id))
+            cls.parse(bytes(buf))
+            target.write_bytes(bytes(buf))
             written[file_id] = str(target)
-            logger.info("[mysettings] wrote %s (%d B)", target, len(data))
+            logger.info("[mysettings] wrote %s (%d B)", target, len(buf))
         except Exception as exc:
             logger.error("[mysettings] build/write %s failed: %s", target, exc, exc_info=True)
 
     return written
+
+
+# Brand / software / version strings + length fields before the settings body.
+_HEADER_BYTES = 104
+
+
+def _body_offsets(file_id: str) -> dict[str, int]:
+    """`{field key: byte offset in the body}` from pyrekordbox's struct layout."""
+    body = _file_class(file_id).struct.data.subcon
+    out: dict[str, int] = {}
+    offset = 0
+    for sub in body.subcons:
+        out[sub.name] = offset
+        offset += sub.sizeof()
+    return out
+
+
+def _checksum(data: bytes, file_id: str) -> int:
+    from pyrekordbox.mysettings.file import compute_checksum
+
+    return int(compute_checksum(data, _file_class(file_id).struct))
+
+
+def _verified_bytes(path: Path, file_id: str) -> bytes | None:
+    """The file's bytes when it is a settings file we can trust, else None."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if len(data) != len(_file_class(file_id)().build()):
+        return None
+    try:
+        _file_class(file_id).parse(data)
+    except Exception:
+        return None
+    if struct.unpack_from("<H", data, len(data) - 4)[0] != _checksum(data, file_id):
+        return None
+    return data
+
+
+def invalid_values(usb_root: Path, values: dict[str, dict[str, str]]) -> list[str]:
+    """Why `values` cannot be saved: unknown files, keys or option values.
+
+    A value equal to what the stick already holds passes even when it is no
+    option (an unknown code a player wrote), so a form posted back unchanged saves.
+    """
+    if not _PYRB_AVAILABLE:
+        return []
+    current = read_settings(usb_root)
+    problems: list[str] = []
+    for file_id, fields in (values or {}).items():
+        if file_id not in SCHEMA:
+            problems.append(f"{file_id}: unknown settings file")
+            continue
+        enums = {f["key"]: f["enum"] for f in SCHEMA[file_id]}
+        for key, val in (fields or {}).items():
+            if key not in enums:
+                problems.append(f"{file_id}.{key}: unknown setting")
+            elif str(val) not in _enum_codes(enums[key]) and str(val) != current.get(
+                file_id, {}
+            ).get(key):
+                problems.append(f"{file_id}.{key}: {val!r} is not an option")
+    return problems
 
 
 def _is_blank(path: Path) -> bool:

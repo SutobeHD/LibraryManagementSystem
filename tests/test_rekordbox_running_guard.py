@@ -286,7 +286,13 @@ def test_playcount_resolve_in_xml_mode_patches_only_the_usb_xml(
 
     assert r.status_code == 200, r.text
     data = r.json()["data"]
-    assert data == {"committed": 0, "usb_updated": 1, "pc_db_skipped": True, "errors": []}
+    assert data == {
+        "committed": 0,
+        "usb_updated": 1,
+        "pc_db_skipped": True,
+        "pc_counts": {},
+        "errors": [],
+    }
     track = ET.parse(usb_xml).getroot().find(".//TRACK")
     assert track is not None and track.get("PlayCount") == "5"  # take_max(2, 5)
     assert saved and saved[0]["last_sync_ts"] > 0
