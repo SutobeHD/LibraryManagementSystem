@@ -3984,6 +3984,7 @@ Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md.
 - `test_no_fragments_leaves_changelog_untouched()`
 - `test_new_group_goes_to_the_top_and_the_fragment_is_deleted()`
 - `test_existing_heading_gets_the_entries_at_the_top_of_its_group()`
+- `test_new_groups_and_existing_groups_in_one_fold()` — New groups go above everything; entries for the top group and a lower group
 - `test_topmost_group_wins_when_a_heading_exists_twice()`
 - `test_order_follows_file_names_not_creation_order()`
 - `test_continuation_and_nested_lines_are_kept_trailing_spaces_dropped()`
