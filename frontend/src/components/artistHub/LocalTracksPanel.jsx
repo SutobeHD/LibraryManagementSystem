@@ -356,21 +356,21 @@ const LocalTracksPanel = ({
                 (value) => !(role?.source === 'manual' && role?.role === value)
             ).map((value) => ({
                 id: `role-${value}`,
-                label: `Rolle: ${LOCAL_ROLE_LABEL[value]}`,
+                label: `Role: ${LOCAL_ROLE_LABEL[value]}`,
                 icon: Tag,
                 onSelect: () => act(id, { action: 'assign', role: value }),
             }));
             if (role?.source === 'manual') {
                 items.push({
                     id: 'clear',
-                    label: 'Zuordnung zurücksetzen (automatisch)',
+                    label: 'Reset assignment (automatic)',
                     icon: RotateCcw,
                     onSelect: () => act(id, { action: 'clear' }),
                 });
             }
             items.push({
                 id: 'exclude',
-                label: `Nicht von ${artist?.name || 'diesem Artist'}`,
+                label: `Not by ${artist?.name || 'this artist'}`,
                 icon: UserX,
                 danger: true,
                 onSelect: () => act(id, { action: 'exclude' }),
