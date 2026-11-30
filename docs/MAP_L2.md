@@ -5174,6 +5174,15 @@ Routing-table invariant: no duplicate (method, path) registrations.
 - `test_no_duplicate_method_path()`
 - `test_deduplicated_path_has_single_handler()`
 
+### `tests/test_sc_download_format_e2e.py`
+
+T7: a SoundCloud download end to end under each download-format setting.
+
+- `pipeline()`
+- `test_the_default_aiff_download_carries_tags_cover_and_badge()`
+- `test_original_keeps_the_served_file()`
+- `test_a_failed_convert_keeps_the_download_and_shows_it()`
+
 ### `tests/test_sc_fuzzy_index.py`
 
 SoundCloud sync matcher: the indexed matcher answers exactly like the old brute force.

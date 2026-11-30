@@ -1227,82 +1227,6 @@ def _convert_to_target_format(src_path: Path, target: str) -> Path | None:
     return final
 
 
-def _convert_to_aiff(src_path: Path) -> Path | None:
-    """Convert any audio file to AIFF (PCM s16le) via ffmpeg.
-
-    AIFF stores uncompressed PCM, identical to WAV — no further quality loss
-    beyond whatever was in the source. Returns the new path on success, or
-    None on any failure (caller should keep the original file).
-    """
-    if src_path.suffix.lower() in (".aiff", ".aif"):
-        return src_path  # already AIFF
-
-    ffmpeg = resolve_for_encoder("pcm_s16le")
-    if not ffmpeg.available or not ffmpeg.binary:
-        logger.error("[SC-DL] AIFF conversion skipped, no usable ffmpeg: %s", ffmpeg.reason)
-        return None
-
-    aiff_path = src_path.with_suffix(".aiff")
-    cmd = [
-        ffmpeg.binary,
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-i",
-        str(src_path),
-        "-c:a",
-        "pcm_s16le",
-        "-vn",  # drop embedded artwork — re-applied via mutagen afterwards
-        "-y",
-        str(aiff_path),
-    ]
-    try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=_DOWNLOAD_TIMEOUT,
-        )
-        if result.returncode != 0 or not aiff_path.exists() or aiff_path.stat().st_size < 1024:
-            logger.error(
-                "[SC-DL] AIFF conversion failed (code=%s): %s",
-                result.returncode,
-                (result.stderr or "")[:300],
-            )
-            aiff_path.unlink(missing_ok=True)
-            return None
-
-        # Conversion succeeded — remove the original to free the slot
-        try:
-            src_path.unlink()
-        except OSError as exc:
-            logger.debug("[SC-DL] could not remove pre-AIFF source %s: %s", src_path, exc)
-
-        logger.info(
-            "[SC-DL] Converted to AIFF: %s (%d bytes)",
-            aiff_path.name,
-            aiff_path.stat().st_size,
-        )
-        return aiff_path
-    except subprocess.TimeoutExpired:
-        logger.error("[SC-DL] ffmpeg AIFF conversion timed out")
-        aiff_path.unlink(missing_ok=True)
-        return None
-    except OSError as exc:
-        logger.error("[SC-DL] ffmpeg unavailable for AIFF conversion: %s", exc)
-        return None
-
-
-def _aiff_requested() -> bool:
-    """Cheap settings probe — defaults to False on any error."""
-    try:
-        from .services import SettingsManager
-
-        return SettingsManager.load().get("sc_download_format", "auto") == "aiff"
-    except Exception:
-        return False
-
-
 # ── Downloader ─────────────────────────────────────────────────────────────────
 
 
@@ -1597,22 +1521,31 @@ class SoundCloudDownloader:
             tmp_path = None  # moved, no longer needs cleanup
             logger.info("[SC-DL] Saved: %s", final_path)
 
-            # Step 3a — Optional AIFF conversion (lossless PCM via ffmpeg) ─────
-            # The source codec is whatever SC served (MP3/AAC/WAV/FLAC). PCM AIFF
-            # neither gains nor loses quality vs. the source — it just lifts the
-            # file into a DJ-friendly uncompressed container. Hash + tags are
-            # applied to the AIFF artifact, not the discarded source.
-            if _aiff_requested():
+            # Step 3a — Download format (sc_download_format, AIFF by default) ──
+            # The source codec is whatever SC served (MP3/AAC/WAV/FLAC). A lossless
+            # target re-wraps it without further loss but cannot add quality: a lossy
+            # stream stays lossy inside. Hash + tags go onto the converted file.
+            target = _download_target()
+            source_format = _format_label(final_path)
+            logger.info("[SC-DL] format-policy=%s source=%s", target, ext.lstrip("."))
+            if target != "original":
                 self._update_task(task_id, status="Converting", progress=82)
-                aiff_path = _convert_to_aiff(final_path)
-                if aiff_path:
-                    final_path = aiff_path
-                    ext = ".aiff"
-                else:
+                converted = _convert_to_target_format(final_path, target)
+                if converted is None:
                     logger.warning(
-                        "[SC-DL] AIFF conversion failed, keeping source format: %s",
+                        "[SC-DL] %s conversion failed, keeping source format: %s",
+                        target,
                         final_path.name,
                     )
+                else:
+                    final_path = converted
+                    ext = final_path.suffix.lower()
+            self._update_task(
+                task_id,
+                format_target=target,
+                format_source=source_format,
+                format_result=_format_label(final_path),
+            )
 
             # Step 3b — Write SC metadata + cover art onto the file ────────────
             self._update_task(task_id, status="Tagging", progress=84)
