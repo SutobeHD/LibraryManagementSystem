@@ -1313,6 +1313,16 @@ def _encode_track_list(tracks: list[dict[str, Any]]) -> bytes:
     return ("[" + ",".join(parts) + "]").encode("utf-8")
 
 
+def _track_list_response(tracks: list[dict[str, Any]], light: bool) -> Response:
+    """A track list route's answer: light rows unless asked for the full ones.
+
+    Encoded here, in the threadpool: a returned list is serialised on the event loop.
+    The 2579-track smart list "Kein Genre" was 78 MB and blocked the backend for 8.8 s.
+    """
+    rows = [_light_track(t) for t in tracks] if light else tracks
+    return Response(content=_encode_track_list(rows), media_type="application/json")
+
+
 @app.get("/api/library/tracks")
 def get_library_tracks(light: bool = False) -> Response:
     """Every track of the loaded library (hide_streaming applied).
@@ -1433,8 +1443,9 @@ def get_artists():
 
 
 @app.get("/api/artist/{aid}/tracks")
-def get_artist_tracks(aid: str):
-    return db.get_tracks_by_artist(aid)
+def get_artist_tracks(aid: str, light: bool = True) -> Response:
+    """``light=false`` adds beatGrid, Cues, positionMarks and phrases."""
+    return _track_list_response(db.get_tracks_by_artist(aid) or [], light)
 
 
 # --- ARTIST HUB (artists.db sidecar) -------------------------------------------------
@@ -2613,8 +2624,10 @@ def artist_soundcloud_candidates(collection_id: str) -> dict[str, Any]:
 
 
 @app.get("/api/artists/{collection_id}/local-tracks")
-def artist_local_tracks(collection_id: str) -> dict[str, Any]:
+def artist_local_tracks(collection_id: str, light: bool = True) -> dict[str, Any]:
     """The artist page's local half: every library track credited to them, with its role.
+
+    Light rows by default (``_light_track``); ``light=false`` keeps the grids.
 
     More than the Artist field — the Remixer field and title credits (`(X Remix)`,
     `feat. X`, `X - Title`) count too, and the user's own assign / exclude rows win over
@@ -2628,6 +2641,8 @@ def artist_local_tracks(collection_id: str) -> dict[str, Any]:
     payload = artist_attribution.local_tracks(db if db.loaded else None, collection_id)
     if payload is None:
         raise HTTPException(404, f"Unknown artist collection: {collection_id}")
+    if light:
+        payload["tracks"] = [_light_track(t) for t in payload["tracks"]]
     return {"status": "ok", **payload}
 
 
@@ -3174,13 +3189,15 @@ async def _artist_sync_scheduler() -> None:
 
 
 @app.get("/api/label/{aid}/tracks")
-def get_label_tracks(aid: str):
-    return db.get_tracks_by_label(aid)
+def get_label_tracks(aid: str, light: bool = True) -> Response:
+    """``light=false`` adds beatGrid, Cues, positionMarks and phrases."""
+    return _track_list_response(db.get_tracks_by_label(aid) or [], light)
 
 
 @app.get("/api/album/{aid}/tracks")
-def get_album_tracks(aid: str):
-    return db.get_tracks_by_album(aid)
+def get_album_tracks(aid: str, light: bool = True) -> Response:
+    """``light=false`` adds beatGrid, Cues, positionMarks and phrases."""
+    return _track_list_response(db.get_tracks_by_album(aid) or [], light)
 
 
 @app.get("/api/track/{tid}")
@@ -3681,10 +3698,10 @@ def update_smart_pl(r: SmartPlaylistUpdateReq):
 
 
 @app.get("/api/playlists/smart/{pid}/evaluate")
-def evaluate_smart_pl(pid: str):
-    """Run smart-playlist criteria → list of matching track dicts."""
+def evaluate_smart_pl(pid: str, light: bool = True) -> Response:
+    """Run smart-playlist criteria → matching tracks, light unless ``light=false``."""
     try:
-        return db.evaluate_smart_playlist(pid)
+        return _track_list_response(db.evaluate_smart_playlist(pid) or [], light)
     except Exception as e:
         logger.error(f"Smart eval failed: {e}")
         raise HTTPException(500, safe_error_message(e))
@@ -4996,13 +5013,14 @@ async def get_artwork(path: str):
 
 
 @app.get("/api/playlist/{pid}/tracks")
-def get_ptracks(pid: str):
+def get_ptracks(pid: str, light: bool = True) -> Response:
+    """Playlist rows, light unless ``light=false``, encoded off the event loop."""
     try:
         tracks = []
         raw_tracks = db.get_playlist_tracks(pid)
         logger.info(f"Fetching tracks for playlist {pid}. Found: {len(raw_tracks)}")
         for t in raw_tracks:
-            d = dict(t)
+            d = _light_track(t) if light else dict(t)
             # Ensure lowercase 'id' exists for frontend compatibility
             if "id" not in d and "ID" in d:
                 d["id"] = d["ID"]
@@ -5011,10 +5029,10 @@ def get_ptracks(pid: str):
             p = Path(d.get("path", ""))
             d["filename"] = urllib.parse.quote(p.name)
             tracks.append(d)
-        return tracks
+        return Response(content=_encode_track_list(tracks), media_type="application/json")
     except Exception as e:
         logger.error(f"Failed to fetch tracks for playlist {pid}: {e}")
-        return []
+        return Response(content=b"[]", media_type="application/json")
 
 
 @app.get("/api/projects")
