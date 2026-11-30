@@ -293,6 +293,45 @@ def _is_allowed_cdn_url(url: str) -> bool:
 
 # ── Network helpers ────────────────────────────────────────────────────────────
 
+# The downloader's own calls to api / api-v2 back off on HTTP 429: a playlist burst
+# otherwise ended in "no stream / paywall" failures. Waits follow SoundCloud's answer
+# (soundcloud_api._rate_limit_wait), capped so one track cannot hold a thread for long.
+_MAX_429_RETRIES = 3
+_MAX_429_WAIT_S = 60.0
+
+
+class SoundCloudRateLimited(RuntimeError):
+    """SoundCloud still answered 429 after every backoff."""
+
+
+def _api_get(url: str, **kwargs) -> requests.Response:
+    """``requests.get`` that waits and retries up to _MAX_429_RETRIES times on HTTP 429.
+
+    Raises SoundCloudRateLimited when the limit outlasts the retries; network errors
+    propagate as before.
+    """
+    from .soundcloud_api import _rate_limit_wait
+
+    fallback = 2.0
+    for attempt in range(_MAX_429_RETRIES + 1):
+        resp = requests.get(url, **kwargs)
+        if resp.status_code != 429:
+            return resp
+        wait = min(_rate_limit_wait(resp, fallback), _MAX_429_WAIT_S)
+        resp.close()
+        if attempt == _MAX_429_RETRIES:
+            break
+        logger.warning(
+            "[SC-DL] HTTP 429 from %s, retry %d/%d in %.1fs",
+            _url_host(url),
+            attempt + 1,
+            _MAX_429_RETRIES,
+            wait,
+        )
+        time.sleep(wait)
+        fallback *= 2
+    raise SoundCloudRateLimited(f"HTTP 429 from {_url_host(url)}")
+
 
 def _resolve_official_download_url(
     sc_track_id: str,
@@ -327,7 +366,7 @@ def _resolve_official_download_url(
         # explicit close the underlying urllib3 connection leaks back into
         # the pool with un-drained body bytes. ``with`` guarantees release
         # via ``resp.close()`` on every exit path.
-        with requests.get(
+        with _api_get(
             url,
             headers=headers,
             params=params,
@@ -364,6 +403,9 @@ def _resolve_official_download_url(
         logger.error(
             "[SC-DL] Network error resolving download URL (sc_id=%s): %s", sc_track_id, exc
         )
+        return None
+    except SoundCloudRateLimited as exc:  # the stream path below has its own backoff
+        logger.warning("[SC-DL] Official download rate-limited (sc_id=%s): %s", sc_track_id, exc)
         return None
 
 
@@ -460,7 +502,7 @@ def _resolve_stream_via_transcodings(
     attempts.append((base_headers, "anon"))
     for attempt_headers, attempt_label in attempts:
         try:
-            resp = requests.get(
+            resp = _api_get(
                 f"{_V2_API_BASE}/tracks/{sc_track_id}",
                 headers=attempt_headers,
                 params=params,
@@ -596,9 +638,7 @@ def _resolve_stream_via_transcodings(
         denials = 0
         for s_headers, s_label in sign_attempts:
             try:
-                resp = requests.get(
-                    tc_url, headers=s_headers, params=sign_params, timeout=_API_TIMEOUT
-                )
+                resp = _api_get(tc_url, headers=s_headers, params=sign_params, timeout=_API_TIMEOUT)
                 if resp.status_code >= 400:
                     # Status only: requests' HTTPError text carries the full query
                     # (client_id, track_authorization).
@@ -923,7 +963,7 @@ def _fetch_sc_metadata(
 
     for headers, label in attempts:
         try:
-            resp = requests.get(
+            resp = _api_get(
                 f"{_V2_API_BASE}/tracks/{sc_track_id}",
                 headers=headers,
                 params=params,
@@ -933,6 +973,9 @@ def _fetch_sc_metadata(
                 continue
             resp.raise_for_status()
             return resp.json()
+        except SoundCloudRateLimited as exc:  # tags are best effort: the file stays
+            logger.warning("[SC-DL] metadata for tags skipped: %s", exc)
+            return None
         except (requests.RequestException, ValueError) as exc:
             logger.debug("[SC-DL] metadata fetch failed (%s): %s", label, exc)
             continue
@@ -1659,7 +1702,10 @@ class SoundCloudDownloader:
             if tmp_path and tmp_path.exists():
                 with contextlib.suppress(OSError):
                     tmp_path.unlink()
-            err = f"Interner Fehler: {exc}"
+            if isinstance(exc, SoundCloudRateLimited):
+                err = f"SoundCloud drosselt gerade ({exc}) — später erneut versuchen."
+            else:
+                err = f"Interner Fehler: {exc}"
             self._update_task(task_id, status="Error", error=err)
             registry.mark_failed(sc_track_id, err)
             if on_complete:

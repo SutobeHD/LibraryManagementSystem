@@ -1374,6 +1374,7 @@ SoundCloud OAuth token store + silent refresh (persistent login, Option A).
 
 SoundCloud Downloader — Dedup-aware download pipeline with two acquisition paths.
 
+- `SoundCloudRateLimited` — SoundCloud still answered 429 after every backoff.
 - `SoundCloudDownloader` — Queue-based manager for SoundCloud downloads.
 - `  SoundCloudDownloader.download_track()` — Queue a track for download.
 - `  SoundCloudDownloader.get_task_status()`
@@ -5660,6 +5661,18 @@ Download format (``sc_download_format``): the setting and the per-target encode.
 - `test_the_task_card_names_the_codec()`
 - `sources()` — Three tagged sources with a cover: MP3 128k, AAC 160k (.m4a), 24-bit WAV.
 - `test_real_encode_keeps_audio_tags_and_cover()`
+
+### `tests/test_soundcloud_downloader_ratelimit.py`
+
+HTTP 429 on the downloader's own SoundCloud API calls: wait, retry, then say so.
+
+- `sleeps()`
+- `test_a_429_waits_as_told_and_retries()`
+- `test_a_limit_that_outlasts_the_retries_raises()`
+- `test_other_statuses_pass_straight_through()`
+- `test_the_stream_resolve_survives_a_short_limit()`
+- `test_tag_metadata_gives_up_quietly()`
+- `test_a_rate_limited_download_fails_with_the_reason()`
 
 ### `tests/test_soundcloud_downloader_security.py`
 
