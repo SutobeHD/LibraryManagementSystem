@@ -129,7 +129,7 @@ Byte-Layout ist gegen pyrekordbox-Referenz + `test_pdb_structure.py` verifiziert
 - Nach jeder Audio-Stack-Änderung: `audio-stack-reviewer`-Subagent (läuft cargo/ruff/mypy aktiv).
 - Kein Synthetik-Overfit: Branch-Fix nur behalten, wenn er Self-Test verbessert **ohne** die passenden Bänder zu regredieren; echte Tracks sind der finale Gate.
 - `git`-Identität, Commit-Stil, Auto-Push: siehe `.claude/rules/commit-and-git.md`. Atomare Commits, `style`-Reformat von Logik trennen (der Format-Hook reformatiert ganze Dateien — separat committen).
-- Doku-Sync (`regen_maps.py --check`, CHANGELOG) nach Symbol-/Datei-Änderungen.
+- Doku-Sync (`regen_maps.py --check`, Changelog-Fragment `changelog.d/<slug>.md` statt `CHANGELOG.md`-Edit) nach Symbol-/Datei-Änderungen.
 
 ---
 

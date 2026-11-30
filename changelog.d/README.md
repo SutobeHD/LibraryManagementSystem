@@ -6,8 +6,11 @@ them merges. Fragment files never collide.
 
 ## Write one
 
-`changelog.d/<slug>.md` — slug = branch name or feature id, lowercase
-(`a-z 0-9 - _ .`). Content = the block that used to go into `[Unreleased]`:
+`changelog.d/<slug>.md` — slug = your branch name with `/` → `-`
+(`fix/usb-colours` → `fix-usb-colours.md`), lowercase `a-z 0-9 - _ .`. The
+branch name is unique, so two PRs never add the same file. Several areas on
+one branch → one file per area (`fix-usb-colours-player.md`). Content = the
+block that used to go into `[Unreleased]`:
 
 ```markdown
 - USB stick extras:
