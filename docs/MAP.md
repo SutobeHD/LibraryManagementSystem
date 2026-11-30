@@ -408,7 +408,9 @@
 | `tests/test_usb_export_fields.py` | Per-track fields of a stick export (PC test 2026-11-22). |
 | `tests/test_usb_lookup_batching.py` | Batched master.db lookups in the USB scan / diff / legacy-export paths. |
 | `tests/test_usb_manager.py` | Tests for `app/usb_manager.py`. |
+| `tests/test_usb_metadata_sync.py` | Metadata sync rewrites the stick databases and copies no audio (PC test 2026-11-28). |
 | `tests/test_usb_mysettings.py` | Tests for app/usb_mysettings.py — Pioneer MYSETTING file schema + I/O. |
+| `tests/test_usb_mysettings_roundtrip.py` | MYSETTING saves round-trip every option and keep what they do not change (PC test 2026-11-28). |
 | `tests/test_usb_profile_route.py` | POST /api/usb/profiles merges a partial body into the stored profile (PC test 2026-11-22). |
 | `tests/test_usb_relocate.py` | Tests for the USB relocation pass (`app/usb_one_library.py`). |
 | `tests/test_usb_resync.py` | Re-syncing a stick that already holds an export (PC test 2026-11-22). |

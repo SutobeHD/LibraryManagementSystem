@@ -1430,7 +1430,7 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbSyncEngine.calculate_diff()` — What a sync would change on the stick.
 - `  UsbSyncEngine.sync_collection()`
 - `  UsbSyncEngine.sync_playlists()`
-- `  UsbSyncEngine.sync_metadata()`
+- `  UsbSyncEngine.sync_metadata()` — PC -> stick: rewrite exportLibrary.db, export.pdb and rekordbox.xml, copy no audio.
 - `UsbActions` — High-level USB operations.
 - `  UsbActions.eject()` — Safely eject a USB drive on Windows with timeout/verification (Req 23).
 - `  UsbActions.set_label()` — Sets the volume label for a drive.
@@ -1445,6 +1445,7 @@ USB MYSETTING / DJMMYSETTING file read/write + schema for frontend.
 - `get_schema()` — Return the full editable-field schema, plus the current default value
 - `read_settings()` — Read all four MYSETTING files from a stick (use defaults where missing).
 - `write_settings()` — Write MYSETTING files to <USB>/PIONEER/.
+- `invalid_values()` — Why `values` cannot be saved: unknown files, keys or option values.
 - `build_devsetting()` — A valid 140-byte DEVSETTING.DAT with rekordbox's device defaults.
 - `write_devsetting()` — Seed PIONEER/DEVSETTING.DAT when missing or blank.
 - `write_defaults()` — Seed all four settings files with defaults where missing or blank.
@@ -4976,6 +4977,9 @@ Tests for app/playcount_sync.py — USB <-> PC play-count sync engine.
 - `test_roundtrip_meta_is_json_serializable()`
 - `test_pc_db_write_holds_db_lock()` — Every master.db writer serialises on ``app.database._db_write_lock``.
 - `test_no_pc_db_skips_the_pc_side_and_patches_the_usb_xml()` — XML library (``pc_db_path=None``): rbox is never touched, the USB XML still is.
+- `test_neither_side_newer_after_a_sync_is_a_conflict_not_usb()`
+- `test_pc_write_sets_dj_play_count_through_update_content()`
+- `test_diff_route_matches_live_cache_rows_by_id()`
 
 ### `tests/test_popularity_engine.py`
 
@@ -5952,6 +5956,16 @@ Tests for `app/usb_manager.py`.
 - `  TestFormatDriveGate.test_posix_refuses_the_root_device()` — Formatting /dev/sda destroys / even when / is mounted from /dev/sda1.
 - `  TestFormatDriveGate.test_format_drive_refuses_without_spawning_a_subprocess()`
 
+### `tests/test_usb_metadata_sync.py`
+
+Metadata sync rewrites the stick databases and copies no audio (PC test 2026-11-28).
+
+- `no_analysis()`
+- `test_colour_lands_in_both_databases()`
+- `test_metadata_only_rewrites_rows_and_copies_no_audio()`
+- `test_engine_metadata_sync_needs_an_export()`
+- `test_engine_metadata_sync_runs_both_writers_without_copying()`
+
 ### `tests/test_usb_mysettings.py`
 
 Tests for app/usb_mysettings.py — Pioneer MYSETTING file schema + I/O.
@@ -5965,6 +5979,22 @@ Tests for app/usb_mysettings.py — Pioneer MYSETTING file schema + I/O.
 - `test_every_field_has_required_keys_and_unique()`
 - `test_io_degrades_without_pyrekordbox()`
 - `test_enum_options_empty_without_pyrekordbox()`
+
+### `tests/test_usb_mysettings_roundtrip.py`
+
+MYSETTING saves round-trip every option and keep what they do not change (PC test 2026-11-28).
+
+- `test_every_offered_option_round_trips()`
+- `test_play_mode_continue_is_written()`
+- `test_unchanged_save_keeps_the_file_byte_for_byte()`
+- `test_one_change_touches_its_byte_and_the_crc_only()`
+- `test_partial_body_keeps_the_other_fields_on_the_stick()`
+- `test_a_file_with_a_wrong_crc_is_not_patched()`
+- `test_invalid_values_names_every_problem()`
+- `test_an_unknown_code_on_the_stick_can_be_posted_back()`
+- `stick()`
+- `test_route_refuses_a_bad_value_and_writes_nothing()`
+- `test_route_writes_play_mode_continue()`
 
 ### `tests/test_usb_profile_route.py`
 

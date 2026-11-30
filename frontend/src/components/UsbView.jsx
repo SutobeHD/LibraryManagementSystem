@@ -34,6 +34,13 @@ import UsbFormatWizard from './usb/UsbFormatWizard';
 import MetadataSyncPanel from './usb/MetadataSyncPanel';
 import PlayCountSync from './usb/PlayCountSync';
 
+// Devices and profiles carry `drive` ("E:" or a folder); no `path` / `mount_point`.
+// Trailing slash so "E:" means the drive root, not E:'s current directory.
+const stickRoot = (device) => {
+    const drive = (device?.drive || '').replace(/[\\/]+$/, '');
+    return drive ? `${drive}/` : '';
+};
+
 const UsbView = () => {
     const [devices, setDevices] = useState([]);
     const [profiles, setProfiles] = useState([]);
@@ -512,11 +519,10 @@ const UsbView = () => {
                                     {isConnected(sel) && (
                                         <>
                                             <PlayCountSync
-                                                usbRoot={sel.path || sel.mount_point || ''}
+                                                usbRoot={stickRoot(sel)}
                                                 usbXmlPath={
-                                                    sel.rekordbox_xml_path ||
-                                                    (sel.path || sel.mount_point || '') +
-                                                        '/PIONEER/rekordbox/export.xml'
+                                                    stickRoot(sel) &&
+                                                    `${stickRoot(sel)}PIONEER/rekordbox.xml`
                                                 }
                                             />
                                             <MetadataSyncPanel device={sel} />
