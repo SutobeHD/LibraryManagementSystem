@@ -1861,6 +1861,16 @@ node --import ./frontend/src/components/artistHub/useArtistCatalogue.test.resolv
 
 useArtistDetailActions — the click handlers of the artist detail view.
 
+### `frontend/src/components/daw/shortcutMatch.js`
+
+shortcutMatch — pure key-combo matching for the DJ Edit DAW shortcuts.
+
+- `matches()` — shortcutMatch — pure key-combo matching for the DJ Edit DAW shortcuts.
+
+### `frontend/src/components/daw/shortcutMatch.test.js`
+
+Tests for the DAW shortcut matcher (shortcutMatch.js).
+
 ### `frontend/src/components/daw/timeline/useTimelineEvents.js`
 
 useTimelineEvents — Event-handler layer for DawTimeline Owns: - Hit-testing for cue flags (hot + memory) - Mouse down/move/up handlers (cli…
@@ -1897,7 +1907,6 @@ useDawProject — Project persistence hook for the DJ Edit DAW Owns: • File in
 
 useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW.
 
-- `matches()` — Returns true if a KeyboardEvent matches a combo string.
 - `useDawShortcuts()`
 
 ### `frontend/src/components/daw/usePlayheadClock.js`
