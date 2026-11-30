@@ -10,6 +10,24 @@
   - Fixed: a track whose Rekordbox file name differed from its file (case, or a
     stale "(1)") was renamed back and forth on the stick by every sync, or put on
     it twice; both export passes now name it after the file itself.
+- Library tools (Utilities):
+  - Fixed: the Lost / Low Quality / No Cover lists sent every track with its
+    full beat grid. On a 5000-track library "Lost" was 130 MB and froze the
+    backend for about 19 s; it is now 3 MB in about 50 ms.
+  - Fixed: the Insights key grid showed only the first 24 keys in track order and
+    hid the most common ones. It now shows every key, most common first.
+  - Fixed: "Merge — Remove Duplicates" said "Group merged" on a Rekordbox library
+    but changed nothing. Merging needs to remove a track, which the Rekordbox
+    library does not support yet, so it now says so. In an XML library a merge
+    really removes the duplicate, moves its playlist entries to the kept track and
+    adds up the play counts. Duplicate groups show title and bitrate again.
+  - Fixed: the XML Cleaner page overwrote `rekordbox.xml` while a Rekordbox
+    library was open and reported success. It now refuses there. In XML mode the
+    previous library file is kept as `rekordbox.backup-<date>.xml`, and a broken
+    file is refused instead of replacing the library.
+  - Fixed: smart-rename renamed the files but left the Rekordbox library pointing
+    at the old names, so the tracks went missing. The library entry now follows
+    the file; name clashes get `_1`, `_2`…, and empty or overlong names are refused.
 - USB stick extras:
   - Fixed: CDJ settings with Play Mode "Continue" were never saved:
     `MYSETTING.DAT` was silently not written while the app said "saved". One
