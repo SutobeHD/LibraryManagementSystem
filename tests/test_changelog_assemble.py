@@ -92,6 +92,31 @@ def test_existing_heading_gets_the_entries_at_the_top_of_its_group(tmp_path):
     )
 
 
+def test_new_groups_and_existing_groups_in_one_fold(tmp_path):
+    """New groups go above everything; entries for the top group and a lower group
+    land at the top of their own group - the insert positions do not shift each other."""
+    fragments = {
+        "a-library.md": "- Library:\n  - Fixed: lower group.\n",
+        "b-player.md": PLAYER,
+        "c-usb.md": "- USB stick extras:\n  - Fixed: top group.\n",
+        "d-waveforms.md": "- Waveforms:\n  - Fixed: second new group.\n",
+    }
+    root = make_repo(tmp_path, fragments=fragments)
+
+    assert run(root) == 0
+
+    assert read_changelog(root) == (
+        "# Changelog\n\n## [Unreleased]\n\n"
+        "- Player:\n  - Fixed: seek jumped back.\n"
+        "- Waveforms:\n  - Fixed: second new group.\n"
+        "- USB stick extras:\n  - Fixed: top group.\n  - Fixed: settings were never saved.\n"
+        "- Library:\n  - Fixed: lower group.\n  - Added: every column sorts.\n"
+        "    Second line of the entry.\n\n"
+        "## v1.0.0-beta — 2026-05-07\n\nFirst public beta.\n"
+    )
+    assert left(root) == ["README.md"]
+
+
 def test_topmost_group_wins_when_a_heading_exists_twice(tmp_path):
     changelog = BASE.replace(
         "- Library:\n", "- Library:\n  - Fixed: old.\n- Player:\n  - Fixed: x.\n- Library:\n"
