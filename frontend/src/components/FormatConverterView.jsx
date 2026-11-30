@@ -225,10 +225,8 @@ const FormatConverterView = () => {
                 `Manifest: ${rollbackTarget}`,
                 `Tracks: ${m?.tracks ?? '?'}`,
                 '',
-                'Each converted track goes back to its original file: path, name,',
-                'type and size in the library, .backup-<ts> renamed back. The',
-                'converted files (.aiff / .flac / etc.) are deleted. Changes made',
-                'after the batch (comments, ratings, cues, other tracks) stay.',
+                'Each converted track goes back to its original file (path, name, type and size in the library) and its .backup-<ts> file is renamed back. The converted files (.aiff / .flac / etc.) are deleted.',
+                'Changes made after the batch (comments, ratings, cues, other tracks) stay.',
                 '',
                 'Rekordbox MUST be closed.',
             ].join('\n'),
@@ -242,9 +240,11 @@ const FormatConverterView = () => {
                 manifest_filename: rollbackTarget,
             });
             const { rows_restored, audio_restored, target_deleted, skipped = [] } = res.data;
-            toast.success(
-                `Rolled back: ${rows_restored} tracks, ${audio_restored} originals restored, ${target_deleted} converted files removed.`
-            );
+            if (skipped.length === 0 || rows_restored + audio_restored + target_deleted > 0) {
+                toast.success(
+                    `Rolled back: ${rows_restored} tracks, ${audio_restored} originals restored, ${target_deleted} converted files removed.`
+                );
+            }
             if (skipped.length > 0) {
                 // Left as they are (moved or converted again since, name taken, audio gone).
                 const reasons = skipped
