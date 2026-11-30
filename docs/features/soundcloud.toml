@@ -157,6 +157,7 @@ status = "shipped"
 test = "getestet"
 tested = "2026-11-28"
 desc = "Optional AIFF, Tags + Cover, SHA-256, Analyse, Auto-Import, Playlist SC_<name>."
+paths = ["tests/test_soundcloud_download_import_retry.py"]
 depends_on = ["sc-downloader", "download-format-setting"]
 related = ["analysis-on-import"]
 todo = ["Auto-Import scheitert (z.B. Rekordbox läuft, live gesehen) -> Task 'Completed' ohne local_track_id, Registry 'analyzed' -> erneuter Download 'Skipped': Track kommt nie in die Library. Braucht Status 'Import Failed' (+ FAILURE_STATES in 3 Frontend-Dateien) und Import-Retry aus der vorhandenen Datei beim Dedup-Skip", "Live-Import schreibt das Cover nicht nach master.db (ImagePath leer, nur App-Cache) und BitRate/SampleRate NULL -> nach Neustart kein Cover (gemessen, siehe live-master-db)"]

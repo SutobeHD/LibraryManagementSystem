@@ -5609,6 +5609,15 @@ Tests for GET /api/soundcloud/auth-status.
 - `test_route_survives_a_raising_token_status()` — Belt-and-braces: even if the store itself throws, the route answers 200.
 - `test_response_never_contains_token_material()` — Belt-and-suspenders: the payload must never leak a stored secret.
 
+### `tests/test_soundcloud_download_import_retry.py`
+
+A download whose library import failed: truthful status, and a retry imports it.
+
+- `env()`
+- `test_a_failed_import_is_not_completed_and_a_new_request_imports_the_file()`
+- `test_a_crashed_analysis_frees_the_track_for_a_retry()`
+- `test_which_rows_are_retried()`
+
 ### `tests/test_soundcloud_download_recognition.py`
 
 Downloader hook for the artist recognizer (artist hub T-29, plan row T41).

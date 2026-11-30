@@ -34,7 +34,7 @@ const STAGES = [
     { key: 'Completed', label: 'Fertig', icon: CheckCircle, color: 'text-ok' },
 ];
 
-const FAILURE_STATES = new Set(['Failed', 'Error', 'Analysis Failed']);
+const FAILURE_STATES = new Set(['Failed', 'Error', 'Analysis Failed', 'Import Failed']);
 // Successful end-states that aren't a fresh full pipeline run.
 // "Skipped" = registry hit but no playlist target.
 // "Linked"  = registry hit + linked into a SC_<…> playlist.
@@ -57,6 +57,7 @@ const STATUS_LABELS = {
     Failed: 'Fehler',
     Error: 'Fehler',
     'Analysis Failed': 'Analyse-Fehler',
+    'Import Failed': 'Import-Fehler',
 };
 
 // The file steps between download and "Downloaded" — convert, tag (the artist

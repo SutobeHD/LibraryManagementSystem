@@ -400,6 +400,7 @@
 | `tests/test_soundcloud_artist_api.py` | Artist-Hub SoundCloud client tests (T-12 + T-13 — app/soundcloud_api.py). |
 | `tests/test_soundcloud_auth.py` | Tests for `app/soundcloud_auth.py` — token store + silent refresh. |
 | `tests/test_soundcloud_auth_status.py` | Tests for GET /api/soundcloud/auth-status. |
+| `tests/test_soundcloud_download_import_retry.py` | A download whose library import failed: truthful status, and a retry imports it. |
 | `tests/test_soundcloud_download_recognition.py` | Downloader hook for the artist recognizer (artist hub T-29, plan row T41). |
 | `tests/test_soundcloud_downloader.py` | Download format (``sc_download_format``): the setting and the per-target encode. |
 | `tests/test_soundcloud_downloader_security.py` | Security regression tests for app/soundcloud_downloader. |

@@ -1227,6 +1227,22 @@ def _convert_to_target_format(src_path: Path, target: str) -> Path | None:
     return final
 
 
+def _import_retry_file(record: dict) -> Path | None:
+    """The file of a download that never reached the library, for a retry; else None.
+
+    'import_failed' rows, and 'analyzed' rows without a library id: what a failed import
+    left behind before that status existed. In-flight rows are left alone (their own
+    thread may still import), and the file must still be where the download put it.
+    """
+    if record.get("status") not in ("import_failed", "analyzed"):
+        return None
+    if _normalize_track_id(record.get("local_track_id")):
+        return None
+    raw = record.get("file_path")
+    path = Path(raw) if raw else None
+    return path if path is not None and path.is_file() else None
+
+
 # ── Downloader ─────────────────────────────────────────────────────────────────
 
 
@@ -1298,13 +1314,24 @@ class SoundCloudDownloader:
 
         # ── Gate: Deduplication — skip download but STILL link to playlist ────
         if registry.is_already_downloaded(sc_track_id):
+            existing = registry.get_record(sc_track_id) or {}
+            retry_file = _import_retry_file(existing)
+            if retry_file is not None:
+                return self._retry_import(
+                    task_id,
+                    sc_track_id=sc_track_id,
+                    title=title,
+                    artist=artist,
+                    file_path=retry_file,
+                    sc_playlist_title=sc_playlist_title,
+                    on_complete=on_complete,
+                )
             logger.info(
                 "[SC-DL] Skipped download sc_id=%s '%s' — already in registry. "
                 "Linking to playlist if applicable.",
                 sc_track_id,
                 title,
             )
-            existing = registry.get_record(sc_track_id) or {}
             raw_id = existing.get("local_track_id")
             local_track_id = _normalize_track_id(raw_id)
             # Self-heal: if registry held a Tuple-string blob, persist the cleaned ID
@@ -1724,7 +1751,7 @@ class SoundCloudDownloader:
                         key=key,
                         file_path=str(file_path),
                     )
-                local_track_id = self._auto_import(file_path, analysis_result=result)
+                local_track_id, import_error = self._auto_import(file_path, analysis_result=result)
                 if task_id and local_track_id:
                     self._update_task(task_id, local_track_id=local_track_id)
 
@@ -1751,8 +1778,16 @@ class SoundCloudDownloader:
                     local_track_id,
                 )
 
+                if not local_track_id:
+                    # On disk but not in the library (Rekordbox holding master.db, say).
+                    # Not "Completed": the next download request imports this file.
+                    self._mark_import_failed(
+                        task_id, sc_track_id, f"Library-Import fehlgeschlagen: {import_error}"
+                    )
+                    return
+
                 # Auto-sort into SC playlist after import
-                if sc_playlist_title and local_track_id:
+                if sc_playlist_title:
                     if task_id:
                         self._update_task(task_id, status="Sorting", progress=98)
                     self._auto_add_to_playlist(local_track_id, sc_playlist_title)
@@ -1771,14 +1806,73 @@ class SoundCloudDownloader:
                     self._update_task(
                         task_id, status="Analysis Failed", progress=100, error=str(exc)
                     )
+                if not local_track_id:
+                    # Left at 'analyzing', every later request was skipped as a duplicate.
+                    self._mark_import_failed(None, sc_track_id, f"Analyse fehlgeschlagen: {exc}")
 
         thread = threading.Thread(target=_analyze, daemon=True, name=f"sc-analyze-{sc_track_id}")
         thread.start()
 
-    def _auto_import(self, file_path: Path, analysis_result: dict | None = None) -> str | None:
+    def _mark_import_failed(self, task_id: str | None, sc_track_id: str, reason: str) -> None:
+        """Registry 'import_failed' (the dedup gate retries it) + a truthful task status."""
+        message = f"{reason[:300]} — Datei liegt bereit, erneuter Download importiert sie."
+        registry.register_download(
+            sc_track_id=sc_track_id,
+            title="",
+            artist="",
+            status="import_failed",
+            error_message=message,
+        )
+        if task_id:
+            self._update_task(task_id, status="Import Failed", progress=100, error=message)
+
+    def _retry_import(
+        self,
+        task_id: str,
+        *,
+        sc_track_id: str,
+        title: str,
+        artist: str,
+        file_path: Path,
+        sc_playlist_title: str | None,
+        on_complete: Callable | None,
+    ) -> str:
+        """Analyse + import a file whose earlier import failed; nothing is downloaded."""
+        logger.info("[SC-DL] Import retry sc_id=%s from %s", sc_track_id, file_path.name)
+        # Before the thread starts: a second request meanwhile sees 'analyzing' and skips.
+        registry.register_download(sc_track_id=sc_track_id, title="", artist="", status="analyzing")
+        now = time.time()
+        self._set_task(
+            task_id,
+            {
+                "id": task_id,
+                "sc_track_id": sc_track_id,
+                "title": title,
+                "artist": artist,
+                "playlist_title": sc_playlist_title or "",
+                "status": "Analyzing",
+                "progress": 88,
+                "error": None,
+                "start_time": now,
+                "stage_history": [{"stage": "Analyzing", "ts": now}],
+                "import_retry": True,
+                "local_track_id": None,
+                "bpm": None,
+                "key": None,
+                "file_path": str(file_path),
+            },
+        )
+        if on_complete:
+            on_complete(task_id, True, None)  # no new file, as for a dedup skip
+        self._trigger_analysis_async(sc_track_id, file_path, sc_playlist_title, task_id=task_id)
+        return task_id
+
+    def _auto_import(
+        self, file_path: Path, analysis_result: dict | None = None
+    ) -> tuple[str | None, str | None]:
         """
         Import the downloaded track into the library.
-        Returns the new local track_id string, or None on failure.
+        Returns ``(track_id, None)``, or ``(None, reason)`` when the import failed.
         Passes full analysis result (if any) so the importer skips re-analysis.
         """
         try:
@@ -1792,12 +1886,12 @@ class SoundCloudDownloader:
                 track_id = result
             if track_id:
                 logger.info("[SC-DL] Imported into library: track_id=%s", track_id)
-            else:
-                logger.warning("[SC-DL] Import returned no track_id for %s", file_path)
-            return str(track_id) if track_id else None
+                return str(track_id), None
+            logger.warning("[SC-DL] Import returned no track_id for %s", file_path)
+            return None, "keine Track-ID vom Import"
         except Exception as exc:
             logger.error("[SC-DL] Auto-import failed for %s: %s", file_path, exc)
-            return None
+            return None, str(exc) or type(exc).__name__
 
     def _write_companion_anlz(self, file_path: Path, result: dict) -> None:
         """Write DAT/EXT/2EX into the LMS ANLZ cache (never next to the audio file).
