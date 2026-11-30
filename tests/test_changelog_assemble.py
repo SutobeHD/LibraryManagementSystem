@@ -281,7 +281,7 @@ def test_check_accepts_valid_fragments(tmp_path, capsys):
         ("entry-only.md", "  - Fixed: x\n", "changelog.d/entry-only.md:1", "group heading"),
         ("no-colon.md", "- Player\n  - Fixed: x\n", "changelog.d/no-colon.md:1", "group heading"),
         ("no-entry.md", "- Player:\n", "changelog.d/no-entry.md:1", "no entry below the heading"),
-        ("flat.md", "- Player:\n- Fixed: x\n", "changelog.d/flat.md:2", "one group per fragment"),
+        ("flat.md", "- Player:\n- Fixed: x\n", "changelog.d/flat.md:2", "entry not indented"),
         (
             "two-groups.md",
             "- Player:\n  - Fixed: x\n- Library:\n  - Fixed: y\n",

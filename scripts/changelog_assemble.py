@@ -153,14 +153,13 @@ def parse_fragment(path: Path, text: str) -> tuple[Fragment | None, list[Problem
                 problems.append(
                     Problem(where, no, "the line below the heading must start an entry: '  - ...'")
                 )
+        elif GROUP_RE.fullmatch(ln):
+            problems.append(
+                Problem(where, no, "second group heading - one group per fragment, own file for it")
+            )
         elif ln.startswith("- "):
             problems.append(
-                Problem(
-                    where,
-                    no,
-                    "second top-level line - one group per fragment; "
-                    "put the other group into its own file",
-                )
+                Problem(where, no, "entry not indented - entries start with '  - ' (two spaces)")
             )
         else:
             problems.append(
