@@ -320,6 +320,7 @@ group = "Format-Konvertierung"
 name = "Format-Converter (Library-weit)"
 status = "partial"
 test = "testen"
+branch = "fix/format-converter-safe-rollback"
 research = "library-format-converter"
 desc = "m4a/mp3 -> AIFF/FLAC/WAV/MP3 in place, content_id bleibt (Cues/Grid/Playlists), Dry-Run, Rollback, Export-Kopien."
 paths = ["frontend/src/components/FormatConverterView.jsx", "frontend/src/components/format-swap/", "app/library_format_swap.py", "scripts/dev/safe_format_swap.py", "tests/test_library_format_swap.py"]
