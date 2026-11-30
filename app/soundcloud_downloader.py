@@ -559,10 +559,9 @@ def _resolve_stream_via_transcodings(
     # "what I can stream" into "what I'm circumventing".
     #
     # OPT-IN OVERRIDE: a hidden user setting (sc_aggressive_mode = true) skips
-    # this gate so the downloader behaves like the soundcloud-dl extension and
-    # tries every transcoding — including snipped ones. The user is explicitly
-    # opting in via Settings; we surface the resulting file size + duration in
-    # the registry so they can see whether they got a preview clip.
+    # this one gate: snipped transcodings join the candidates. Nothing else moves —
+    # DRM streams stay out, a 401/403 still ends the track, signing is unchanged.
+    # The user opts in via Settings; the registry row keeps the file size.
     # `allow_aggressive=False` makes the setting unreachable: the artist batch path
     # passes it so a per-track opt-in cannot silently become a bulk policy (ToU).
     aggressive = False

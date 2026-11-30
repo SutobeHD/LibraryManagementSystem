@@ -84,14 +84,15 @@ const SettingsNetwork = ({ settings, setSettings }) => {
                             label="Aggressive Download Mode"
                         />
                         <p className="text-[10px] text-red-300/70 mt-1.5 leading-relaxed">
-                            Bypasses streaming-rights gate. Accepts snipped/preview transcodings and
-                            any signing path SC exposes — same approach as the soundcloud-dl
-                            extension.{' '}
+                            Does one thing: also accepts snipped transcodings, the 30-second
+                            previews SoundCloud serves when this account has no full access. The
+                            result is then a 30-second preview, not the track. Everything else
+                            stays: a 401/403 still stops the download, DRM-encrypted streams stay
+                            untouched, artist batch downloads never use it. Many preview-only tracks
+                            come as DRM streams only — then this switch changes nothing.{' '}
                             <strong>
                                 Use only for tracks you have a personal right to download.
-                            </strong>{' '}
-                            Output may sometimes be a 30s preview when SC doesn't expose more —
-                            registry surfaces file size for transparency.
+                            </strong>
                         </p>
                     </div>
                 )}
