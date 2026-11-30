@@ -4,7 +4,6 @@ import datetime
 import json
 import logging
 import os
-import re
 import shutil
 import subprocess
 import threading
@@ -21,7 +20,7 @@ from mutagen.id3 import APIC, ID3
 
 from .analysis_cache import DEFAULT_DEPTH, DEPTH_RANK
 from .config import EXPORT_DIR, FFMPEG_BIN, REKORDBOX_ROOT
-from .database import db
+from .database import db, db_lock
 
 try:
     import soundfile as sf
@@ -620,7 +619,15 @@ class LibraryTools:
         # Basic duplicate detection by Name and Artist
         counts = defaultdict(list)
         for tid, track in db.tracks.items():
-            key = (track.get("Title", "").lower(), track.get("Artist", "").lower())
+            # `or ""`: a live row can hold Title None (16 on a real library), which
+            # crashed the scan. No title is no evidence of a duplicate: 14 untitled
+            # "New Import" rows formed one group.
+            key = (
+                (track.get("Title") or "").strip().lower(),
+                (track.get("Artist") or "").strip().lower(),
+            )
+            if not key[0]:
+                continue
             counts[key].append(tid)
 
         duplicates = []
@@ -636,41 +643,73 @@ class LibraryTools:
                 )
         return duplicates
 
+    TITLE_ARTIST_SEPARATORS = (" - ", " – ", " — ", " | ")
+
     @staticmethod
-    def clean_track_titles(track_ids):
-        """Removes artist name from track title if redundant."""
-        results = {"success": [], "errors": []}
-        for tid in track_ids:
+    def plan_clean_titles(track_ids: list[str]) -> list[dict[str, str]]:
+        """Titles that repeat the artist, ``[{id, old, new}]``. Reads only.
+
+        One rule: the title split at the first separator (" - ", " – ", " — ", " | ")
+        whose first or last part equals the artist (case-insensitive) loses that
+        part: "Odymel - Your Eyes" by Odymel -> "Your Eyes". Brackets ("(feat. X)",
+        "[Remix]") and non-ASCII stay as they are. A title that would come out
+        empty is left alone.
+        """
+        plan: list[dict[str, str]] = []
+        for tid in dict.fromkeys(str(t) for t in track_ids):
             track = db.get_track_details(tid)
             if not track:
                 continue
-
-            title = track.get("Title", "")
-            artist = track.get("Artist", "")
+            title = track.get("Title") or ""
+            artist = (track.get("Artist") or "").strip().casefold()
             if not title or not artist:
                 continue
-
-            # Pattern 1: "Artist - Title"
-            # Pattern 2: "Title (feat. Artist)" - maybe keep this?
-            # User specifically mentioned "Artist in title field".
-
             new_title = title
-            # Try some common delimiters
-            for sep in [" - ", " – ", " — ", " | "]:
-                if sep in title:
-                    parts = title.split(sep)
-                    # If the first part matches the artist (ignore case)
-                    if parts[0].strip().lower() == artist.lower():
-                        new_title = sep.join(parts[1:]).strip()
-                        break
-                    # Or second part matches
-                    elif parts[-1].strip().lower() == artist.lower():
-                        new_title = sep.join(parts[:-1]).strip()
-                        break
+            for sep in LibraryTools.TITLE_ARTIST_SEPARATORS:
+                if sep not in title:
+                    continue
+                parts = title.split(sep)
+                if parts[0].strip().casefold() == artist:
+                    new_title = sep.join(parts[1:]).strip()
+                    break
+                if parts[-1].strip().casefold() == artist:
+                    new_title = sep.join(parts[:-1]).strip()
+                    break
+            if new_title and new_title != title:
+                plan.append({"id": tid, "old": title, "new": new_title})
+        return plan
 
-            if new_title != title:
-                db.update_track_title(tid, new_title)
-                results["success"].append({"id": tid, "old": title, "new": new_title})
+    @staticmethod
+    def clean_track_titles(
+        track_ids: list[str],
+        dry_run: bool = False,
+        write_title: Any = None,
+    ) -> dict[str, Any]:
+        """Apply ``plan_clean_titles``. ``dry_run`` returns the plan, writes nothing.
+
+        ``write_title(tid, title)`` writes one title and returns the file-tag
+        status; the route passes the normal track edit (master.db, then the file
+        tag when ``write_tags_to_files`` is on). Default: master.db only. ``success``
+        keeps each old title, so a caller can write it back.
+        """
+        plan = LibraryTools.plan_clean_titles(track_ids)
+        results: dict[str, Any] = {"dry_run": dry_run, "success": [], "errors": []}
+        if dry_run:
+            results["success"] = plan
+            return results
+        for item in plan:
+            try:
+                if write_title is not None:
+                    file_tags = write_title(item["id"], item["new"])
+                elif db.update_tracks_metadata([item["id"]], {"Title": item["new"]}):
+                    file_tags = "skipped"
+                else:
+                    raise RuntimeError("library write returned False")
+            except Exception as e:  # rbox and the track-field checks raise their own types
+                logger.warning("op=clean_titles tid=%s err=%s", item["id"], e)
+                results["errors"].append({"id": item["id"], "error": str(e)})
+                continue
+            results["success"].append({**item, "file_tags": file_tags})
         return results
 
     @staticmethod
@@ -709,7 +748,16 @@ class LibraryTools:
         Returns a report. ``legacy_by_artist`` is non-None while a folder from
         the old generator is still in the library — nothing deletes it here; the
         user's playlists are theirs to keep or remove.
+
+        Re-runs reuse the label's playlist in "By Label" and only add tracks it
+        lacks (``labels_updated`` / ``tracks_added``); nothing is ever removed.
+        Every run used to create each label playlist again, side by side.
         """
+        with db_lock():
+            return LibraryTools._generate_label_playlists(label_threshold)
+
+    @staticmethod
+    def _generate_label_playlists(label_threshold: int) -> dict[str, Any]:
         artists_note = {
             "source": "artist_hub",
             "endpoint": "/api/artists/projection/sync",
@@ -758,47 +806,53 @@ class LibraryTools:
                 "By Label", parent_id=auto_folder_id, is_folder=True
             )
 
-        labels_created = 0
+        labels_created = labels_updated = labels_unchanged = tracks_added = 0
+        failed: list[str] = [] if lbl_folder_node else ["By Label"]
         if lbl_folder_node:
             lbl_folder_id = lbl_folder_node["ID"]
+            existing = {
+                p["Name"]: p
+                for p in db.playlists
+                if p.get("ParentID") == lbl_folder_id and p.get("Type") == "1"
+            }
             for lbl, tids in label_map.items():
-                if len(tids) >= label_threshold:
-                    db.create_playlist(lbl, parent_id=lbl_folder_id, tracks=tids)
-                    labels_created += 1
+                if len(tids) < label_threshold:
+                    continue
+                node = existing.get(lbl)
+                if node is None:
+                    if db.create_playlist(lbl, parent_id=lbl_folder_id, tracks=tids):
+                        labels_created += 1
+                    else:
+                        failed.append(lbl)
+                    continue
+                have = set(db.get_playlist_track_ids(node["ID"]))
+                missing = [t for t in tids if t not in have]
+                added = sum(1 for t in missing if db.add_track_to_playlist(node["ID"], t))
+                tracks_added += added
+                if added < len(missing):
+                    failed.append(lbl)
+                if added:
+                    labels_updated += 1
+                elif not missing:
+                    labels_unchanged += 1
 
         db.save()
         return {
-            "ok": True,
+            "ok": not failed,
             "labels_created": labels_created,
+            "labels_updated": labels_updated,
+            "labels_unchanged": labels_unchanged,
+            "tracks_added": tracks_added,
+            "labels_failed": failed,
             "artists": artists_note,
             "legacy_by_artist": legacy_by_artist,
         }
 
     @staticmethod
     def smart_rename(track_ids, pattern):
-        results = {"success": [], "errors": []}
-        for tid in track_ids:
-            track = db.get_track_details(tid)
-            if not track:
-                continue
-            new_name = (
-                pattern.replace("%Artist%", track.get("Artist", ""))
-                .replace("%Title%", track.get("Title", ""))
-                .replace("%BPM%", str(round(track.get("BPM", 0))))
-                .replace("%Key%", track.get("Key", ""))
-            )
-            new_name = re.sub(r'[<>:"/\\|?*]', "", new_name).strip()
-            src = Path(track["path"])
-            target = src.parent / (new_name + src.suffix)
-            try:
-                if target.exists() and target != src:
-                    target = src.parent / (f"{new_name}_1{src.suffix}")
-                os.rename(src, target)
-                db.update_track_path(tid, str(target))
-                results["success"].append({"id": tid})
-            except Exception as e:
-                results["errors"].append(str(e))
-        return results
+        from .smart_rename import rename_tracks
+
+        return rename_tracks(db, track_ids, pattern)
 
 
 class SettingsManager:
@@ -1419,7 +1473,8 @@ class ImportManager:
             artwork_path = ""
             try:
                 # Ensure covers dir exists
-                COVERS_DIR = Path(REKORDBOX_ROOT).parent / "app" / "data" / "covers"
+                from .library_artwork import COVERS_DIR
+
                 COVERS_DIR.mkdir(parents=True, exist_ok=True)
 
                 # Each import re-extracts cover art rather than hash-matching against existing
@@ -1451,6 +1506,12 @@ class ImportManager:
                             file_path,
                             e,
                         )
+                if not art_data:
+                    # AIFF / WAV (ID3 chunk) and M4A (covr): SoundCloud downloads as AIFF
+                    # and HLS streams (.m4a) lost their cover on import.
+                    from . import audio_tags
+
+                    art_data = audio_tags.read_artwork(file_path)
 
                 if art_data:
                     # Save with unique name based on file stem
@@ -1458,7 +1519,6 @@ class ImportManager:
                     bg_path = COVERS_DIR / bg_name
                     with open(bg_path, "wb") as f:
                         f.write(art_data)
-                    artwork_path = str(bg_path.relative_to(Path(REKORDBOX_ROOT).parent))
                     # Fix path for frontend: absolute or relative strictly?
                     # Let's use absolute path for internally managed, but relative for portability?
                     # Rekordbox uses absolute. Let's stick to absolute for now to be safe with serving.

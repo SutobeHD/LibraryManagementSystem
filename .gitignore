@@ -164,6 +164,7 @@ test_*.json
 # --- Local test / library artifacts ---
 standalone.xml
 rekordbox.xml
+rekordbox.backup-*.xml
 download_registry.db
 
 # --- uv artifact (project uses pip/requirements.txt, not uv; uv.lock is a

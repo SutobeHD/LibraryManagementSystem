@@ -3,6 +3,7 @@ import api, { fetchLibraryTracks } from '../api/api';
 import toast from 'react-hot-toast';
 import { confirmModal } from './ConfirmModal';
 import { log } from '../utils/log';
+import { RENAME_TOKENS, buildRenameName } from '../utils/renamePattern';
 import {
     Download,
     RefreshCw,
@@ -21,25 +22,6 @@ import {
 
 const RENAME_PATTERN_LS_KEY = 'rb-editor:smart-rename:last-pattern';
 const DEFAULT_RENAME_PATTERN = '%Artist% - %Title% [%BPM%]';
-const RENAME_TOKENS = ['%Artist%', '%Title%', '%BPM%', '%Key%'];
-
-// Mirror of LibraryTools.smart_rename's token substitution + sanitisation,
-// used for the client-side preview only. The backend remains the source of
-// truth for the actual rename.
-const buildRenameName = (track, pattern) => {
-    const artist = track.Artist || '';
-    const title = track.Title || '';
-    const bpm = String(Math.round(Number(track.BPM) || 0));
-    const key = track.Key || '';
-    let name = pattern
-        .replaceAll('%Artist%', artist)
-        .replaceAll('%Title%', title)
-        .replaceAll('%BPM%', bpm)
-        .replaceAll('%Key%', key);
-    // Match Python re.sub(r'[<>:"/\\|?*]', '', ...).strip()
-    name = name.replace(/[<>:"/\\|?*]/g, '').trim();
-    return name;
-};
 
 const ToolsView = () => {
     const [activeTab, setActiveTab] = useState('duplicates');

@@ -47,6 +47,19 @@ def test_upsert_updates_status_keeps_metadata(registry):
     assert rec["title"] == "Real"  # not clobbered with the empty re-register
 
 
+def test_downloaded_upsert_records_the_file_format(registry):
+    """The downloader inserts `downloading` first, then upserts `downloaded` with the
+    format; the upsert used to drop it, so every row read file_format NULL (PC test
+    2026-11-28: mp3 + aiff downloads)."""
+    registry.register_download(sc_track_id="sc1", title="S", artist="A", status="downloading")
+    registry.register_download(
+        sc_track_id="sc1", title="S", artist="A", file_format="aiff", status="downloaded"
+    )
+    # the analysis thread's status-only upsert must not clear it again
+    registry.register_download(sc_track_id="sc1", title="", artist="", status="analyzing")
+    assert registry.get_record("sc1")["file_format"] == "aiff"
+
+
 def test_update_analysis_and_persistence(registry):
     registry.register_download(sc_track_id="sc1", title="S", artist="A")
     assert registry.update_analysis(sc_track_id="sc1", bpm=128.0, key_str="8A", confidence=0.9)

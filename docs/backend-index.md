@@ -142,7 +142,7 @@ Marker convention in the route tables below:
 |--------|------|-------------|
 | POST | `/api/xml/clean` `[AUTH]` | Clean Rekordbox XML (strip tags, fix encoding, normalize) |
 | POST | `/api/rekordbox/export` `[AUTH]` | Export tracks to Rekordbox-compatible XML. Body `RbxSyncReq {track_ids?, filename?, playlist_id?, playlist_name?}`: `playlist_id` = one library playlist, or a folder with its subtree as nested `NODE Type="0" Count`, tracks in playlist-view order; `track_ids` + `playlist_name` = those tracks as one playlist (`NODE Type="1" KeyType="0" Entries`); `track_ids` alone = PLAYLISTS holds ROOT only (`Count="0"`). `playlist_name` also renames a `playlist_id` export. Streaming tracks (`soundcloud:`/`spotify:`/`tidal:`/`beatport:`/`http(s):`) are left out of COLLECTION and playlists. `filename` reduced to its basename, `.xml` appended when missing, default `rekordbox_export.xml`, must resolve inside `EXPORT_DIR` (`_rbx_export_path`) → `{status, message, path, exported, skipped_streaming, playlist}`. 400 on an unusable name (`..`, `?<>|:`, control chars), on `playlist_id` + `track_ids`, or when no exportable track is left (none known / all streaming); 404 for an unknown `playlist_id` |
-| POST | `/api/rekordbox/import` `[AUTH]` `[RB]` | Import tracks from a Rekordbox XML export. 404 when `xml_path` does not exist (was turned into a 500) |
+| POST | `/api/rekordbox/import` `[AUTH]` `[RB]` | Add/update tracks from a Rekordbox XML export, matched by normalised path; writes only fields the active library stores and only changed ones (`details`: added/updated/unchanged/errors/not_written). `status` success/partial/error. 404 when `xml_path` does not exist |
 | POST | `/api/file/write` `[AUTH]` | Write raw XML content to a file (sandboxed) |
 | POST | `/api/file/reveal` `[AUTH]` | Open OS file-manager at the given sandboxed path |
 
@@ -198,7 +198,7 @@ Marker convention in the route tables below:
 | POST | `/api/usb/profiles/prune` `[AUTH]` | Drop sync profiles for devices no longer present |
 | GET | `/api/usb/{device_id}/contents` | List tracks/playlists on USB device |
 | GET | `/api/usb/diff/{device_id}` | Calculate diff: what would change in a sync |
-| POST | `/api/usb/sync` `[AUTH]` | Run USB sync for specific playlists (long-running, no timeout — can take minutes for large libraries) |
+| POST | `/api/usb/sync` `[AUTH]` | Run USB sync for specific playlists (long-running, no timeout — can take minutes for large libraries). `sync_type=metadata`: both writers for the profile's `sync_playlists`, no audio copied, `not_on_stick` counted |
 | POST | `/api/usb/sync/all` `[AUTH]` | Sync entire local library to USB |
 | POST | `/api/usb/eject` `[AUTH]` | Eject a USB device |
 | POST | `/api/usb/reset` `[AUTH]` | Reset USB library to factory state |
@@ -209,7 +209,7 @@ Marker convention in the route tables below:
 | POST | `/api/usb/history` `[AUTH]` | Append a sync-history entry |
 | GET | `/api/usb/mysettings/schema` | Hardware-settings field schema (dropdowns/enums) |
 | GET | `/api/usb/mysettings/{device_id}` | Read CDJ/DJM settings from a USB device |
-| POST | `/api/usb/mysettings` `[AUTH]` | Write CDJ/DJM settings to a USB device |
+| POST | `/api/usb/mysettings` `[AUTH]` | Write CDJ/DJM settings to a USB device: patches a valid file byte by byte; 422 for an unknown file/key/value (nothing written), 500 when a file fails |
 | POST | `/api/usb/format/preview` `[AUTH]` | Dry-run preview of a USB format operation |
 | POST | `/api/usb/format/confirm` `[AUTH]` | Execute a USB format operation |
 
@@ -588,7 +588,7 @@ New module for three-way play-count diffing between PC and USB.
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/usb/playcount/diff` | Diff PC vs USB play counts |
-| POST | `/api/usb/playcount/resolve` `[AUTH]` `[RB]` | Commit resolved play counts: live mode → the live library's master.db (`_live_master_db_path`) under `db_lock()`, then the USB XML. XML library → USB XML only, `pc_db_skipped: true`. Returns `{committed (master.db tracks), usb_updated (USB XML tracks), pc_db_skipped, errors}` |
+| POST | `/api/usb/playcount/resolve` `[AUTH]` `[RB]` | Commit resolved play counts: live mode → the live library's master.db (`_live_master_db_path`) under `db_lock()`, then the USB XML. XML library → USB XML only, `pc_db_skipped: true`. Writes `dj_play_count` via `update_content` (no last-played column in master.db) and updates the library cache. Returns `{committed (master.db tracks), usb_updated (USB XML tracks), pc_db_skipped, pc_counts, errors}` |
 
 ---
 

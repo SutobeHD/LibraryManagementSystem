@@ -50,6 +50,7 @@ GUARDED: list[tuple[str, str, dict[str, Any] | None]] = [
     ("POST", "/api/tools/duplicates/merge", {"keep_id": "1", "remove_ids": ["2"]}),
     ("POST", "/api/tools/duplicates/merge-all", None),
     ("POST", "/api/duplicates/merge", {"keep_path": "C:/a.mp3", "remove_paths": ["C:/b.mp3"]}),
+    ("POST", "/api/tools/rename", {"track_ids": ["1"], "pattern": "%Title%"}),
     ("POST", "/api/soundcloud/sync", {"playlist_ids": [1]}),
     ("POST", "/api/soundcloud/sync-all", None),
     ("POST", "/api/soundcloud/merge", {"playlist_ids": [1], "merged_name": "M"}),
@@ -105,6 +106,7 @@ def tripwires(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         (main.LibraryTools, "clean_track_titles"),
         (main.LibraryTools, "generate_smart_playlists"),
         (main.LibraryTools, "find_duplicates"),
+        (main.LibraryTools, "smart_rename"),
         (main.ImportManager, "process_import"),
         (main.RekordboxBridge, "import_library"),
     ):
@@ -286,7 +288,13 @@ def test_playcount_resolve_in_xml_mode_patches_only_the_usb_xml(
 
     assert r.status_code == 200, r.text
     data = r.json()["data"]
-    assert data == {"committed": 0, "usb_updated": 1, "pc_db_skipped": True, "errors": []}
+    assert data == {
+        "committed": 0,
+        "usb_updated": 1,
+        "pc_db_skipped": True,
+        "pc_counts": {},
+        "errors": [],
+    }
     track = ET.parse(usb_xml).getroot().find(".//TRACK")
     assert track is not None and track.get("PlayCount") == "5"  # take_max(2, 5)
     assert saved and saved[0]["last_sync_ts"] > 0
@@ -356,6 +364,9 @@ class _TrackSource:
         if tid != "1":
             return None
         return {"ID": "1", "Title": "T", "path": "C:/Music/t.aiff", "StockDate": "2022-02-02"}
+
+    def wait_for_beatgrids(self, timeout: float | None = None) -> bool:
+        return True
 
 
 @pytest.fixture

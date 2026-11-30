@@ -25,6 +25,10 @@ logger = logging.getLogger(__name__)
 
 _MISSING = object()
 
+# How long a grid writer (XML export) waits for the background beat-grid loader
+# before it gives up. Measured 2026-11-25 on a 5041-track library copy: 27 s.
+BEATGRID_WAIT_TIMEOUT_S = 90.0
+
 
 class LiveRekordboxDB:
     def __init__(self, db_path: str):
@@ -37,6 +41,12 @@ class LiveRekordboxDB:
         self.genres = []
         self.loaded = False
         self.loading_status = "Idle"
+        # Beat-grid passes requested by loads vs. passes finished; see
+        # _start_beatgrid_background_load and wait_for_beatgrids.
+        self._grid_cv = threading.Condition()
+        self._grid_requested = 0
+        self._grid_done = 0
+        self._beatgrid_thread: threading.Thread | None = None
 
     @property
     def db(self):
@@ -53,8 +63,8 @@ class LiveRekordboxDB:
         it goes through subprocess-isolated rbox calls (see
         `app.anlz_safe`) and a buggy DB row could otherwise stall the
         library load. Tracks become visible in the UI immediately;
-        beatgrids fill in as soon as the worker finishes (typically
-        within a few seconds of the load returning).
+        beatgrids fill in when the worker finishes (27 s for 5041 tracks).
+        Code that writes grids to a file calls `wait_for_beatgrids` first.
         """
         try:
             logger.info("Opening Live Database...")
@@ -100,24 +110,56 @@ class LiveRekordboxDB:
             return False
 
     def _start_beatgrid_background_load(self) -> None:
-        """Spawn a daemon thread to populate ANLZ beatgrids out of band."""
-        if getattr(self, "_beatgrid_thread", None) and self._beatgrid_thread.is_alive():
-            logger.debug("Beatgrid loader already running; skipping new spawn")
-            return
+        """Populate ANLZ beatgrids for the current track dict on a daemon thread.
 
-        def _runner() -> None:
+        Every call requests one pass. A call while a pass runs only adds the
+        request: that pass read the previous track dict, so the thread runs once
+        more before ``wait_for_beatgrids`` reports the grids loaded.
+        """
+        with self._grid_cv:
+            if self._beatgrid_thread is not None:
+                self._grid_requested += 1
+                logger.debug("Beatgrid loader already running; it re-runs for this load")
+                return
+            thread = threading.Thread(
+                target=self._run_beatgrid_passes,
+                name="anlz-beatgrid-loader",
+                daemon=True,
+            )
+            thread.start()
+            self._grid_requested += 1
+            self._beatgrid_thread = thread
+        logger.info("ANLZ beatgrid loader running in background")
+
+    def _run_beatgrid_passes(self) -> None:
+        while True:
+            with self._grid_cv:
+                target = self._grid_requested
             try:
                 self._load_beatgrids_from_anlz()
             except Exception as e:
                 logger.error("Background beatgrid loader crashed: %s", e, exc_info=True)
+            with self._grid_cv:
+                self._grid_done = target
+                self._grid_cv.notify_all()
+                if self._grid_requested == target:
+                    self._beatgrid_thread = None
+                    return
 
-        self._beatgrid_thread = threading.Thread(
-            target=_runner,
-            name="anlz-beatgrid-loader",
-            daemon=True,
-        )
-        self._beatgrid_thread.start()
-        logger.info("ANLZ beatgrid loader running in background")
+    def wait_for_beatgrids(self, timeout: float | None = None) -> bool:
+        """Block until the latest load's beat grids are in ``tracks``; False on timeout.
+
+        ``load()`` returns before the grids: they arrive from the background
+        loader, ~30 s later on a 5000-track library. Until then every track has
+        no ``beatGrid``, so a writer that does not wait writes files without grids.
+        ``timeout`` None = ``BEATGRID_WAIT_TIMEOUT_S``.
+        """
+        cv = getattr(self, "_grid_cv", None)
+        if cv is None:  # built without __init__
+            return True
+        limit = BEATGRID_WAIT_TIMEOUT_S if timeout is None else timeout
+        with cv:
+            return cv.wait_for(lambda: self._grid_done >= self._grid_requested, limit)
 
     def _load_metadata_maps(self):
         """Creates ID -> Name maps for joined tables."""
@@ -181,6 +223,8 @@ class LiveRekordboxDB:
                     tag_contents = self.db.get_my_tag_contents(tid)
                     for content in tag_contents:
                         cid = str(content.id)
+                        if tid in self.track_to_tag_ids[cid]:
+                            continue  # master.db links some tracks to a tag twice
                         self.track_to_tags[cid].append(name)
                         self.track_to_tag_ids[cid].append(tid)
                 except Exception as tag_err:
@@ -266,10 +310,14 @@ class LiveRekordboxDB:
                 "ISRC": getattr(item, "isrc", ""),
             }
 
-    # Rekordbox POSITION_MARK convention, shared by xml_generator.py:56 and
-    # TimelineCanvas.jsx:416 — Num -1 is a memory cue, 0-7 are hot cues A-H.
-    # djmdCue.Kind counts the other way: 0 = memory cue, 1..N = hot slot.
+    # Rekordbox POSITION_MARK convention, shared by xml_generator.py and
+    # TimelineCanvas.jsx — Num -1 is a memory cue, 0-7 are hot cues A-H.
+    # djmdCue.Kind: 0 = memory cue, hot cues A-H = 1, 2, 3, 5, 6, 7, 8, 9 (no 4).
+    # Measured on a 5041-track library: Kind values 0-3 and 5-9 only, and a track
+    # with all eight hot cues carries exactly 1, 2, 3, 5, 6, 7, 8, 9. Kind - 1 put
+    # D-G one pad late and H on a ninth pad that does not exist.
     MEMORY_CUE_NUM = -1
+    HOT_CUE_NUM_BY_KIND = {1: 0, 2: 1, 3: 2, 5: 3, 6: 4, 7: 5, 8: 6, 9: 7}
     CUE_TYPE_LOOP = 4
     CUE_TYPE_MARKER = 0
 
@@ -294,14 +342,16 @@ class LiveRekordboxDB:
         """One cue in the shape every consumer reads.
 
         Color / ColorTableIndex / ActiveLoop are the raw djmdCue values (None
-        when the source row lacks them); nothing interprets them yet.
+        when the source row lacks them); nothing interprets them yet. A Kind
+        outside ``HOT_CUE_NUM_BY_KIND`` stays a memory cue: its position survives,
+        no pad is guessed.
         """
         kind = int(kind or 0)
         out_msec = int(out_msec or -1)
         return {
             "ID": str(ident or ""),
             "Kind": kind,  # raw Rekordbox value, never clamped
-            "Num": LiveRekordboxDB.MEMORY_CUE_NUM if kind == 0 else kind - 1,
+            "Num": LiveRekordboxDB.HOT_CUE_NUM_BY_KIND.get(kind, LiveRekordboxDB.MEMORY_CUE_NUM),
             "Type": (
                 LiveRekordboxDB.CUE_TYPE_LOOP if out_msec > 0 else LiveRekordboxDB.CUE_TYPE_MARKER
             ),
@@ -857,7 +907,7 @@ class LiveRekordboxDB:
     def _parse_smart_rules(self, xml_str):
         try:
             root = ET.fromstring(xml_str)
-            logical_op = int(root.get("LogicalOperator", "1"))  # 1=AND, 0=OR
+            logical_op = int(root.get("LogicalOperator", "1"))
             conditions = []
             for cond in root.findall("CONDITION"):
                 # Rekordbox uses PropertyName, not RuleId in some versions/XML formats
@@ -868,6 +918,7 @@ class LiveRekordboxDB:
                         "Operator": int(cond.get("Operator", "1")),
                         "ValueLeft": cond.get("ValueLeft"),
                         "ValueRight": cond.get("ValueRight"),
+                        "ValueUnit": cond.get("ValueUnit"),
                     }
                 )
             res = {"op": logical_op, "conditions": conditions}
@@ -886,107 +937,119 @@ class LiveRekordboxDB:
 
         # logger.debug(f"Applying rules to track: {track.get('Title')}")
 
-        # AND (LogicalOperator=1)
+        # LogicalOperator 1 = all conditions, 2 = any (Rekordbox)
         if logical_op == 1:
             return all(self._check_condition(track, cond) for cond in conditions)
-        # OR (LogicalOperator=0)
         else:
             return any(self._check_condition(track, cond) for cond in conditions)
 
+    # Rekordbox intelligent-list rules (djmdPlaylist.SmartList, <CONDITION Operator=...>).
+    # Operator codes as Rekordbox writes them (same table as pyrekordbox db6/smartlist.py):
+    # 1 is, 2 is not, 3 greater, 4 less, 5 in range, 6 in the last, 7 not in the last,
+    # 8 contains, 9 does not contain, 10 starts with, 11 ends with. myTag uses 8 / 9.
+    # Measured 2026-11-28 on a 5041-track library: the older table here (1 = contains,
+    # 3 = equals, 4 = not equals) got 13 of its 38 intelligent lists wrong.
+    SMART_PROPERTIES: ClassVar[dict[str, tuple[str, str]]] = {
+        "artist": ("Artist", "text"),
+        "album": ("Album", "text"),
+        "genre": ("Genre", "text"),
+        "label": ("Label", "text"),
+        "key": ("Key", "text"),
+        "name": ("Title", "text"),
+        "comments": ("Comment", "text"),
+        "remixedBy": ("Remixer", "text"),
+        "producer": ("Composer", "text"),
+        "fileName": ("path", "file"),
+        "bpm": ("BPM", "bpm"),
+        "rating": ("Rating", "number"),
+        "grouping": ("ColorID", "number"),  # Rekordbox colour label
+        "duration": ("TotalTime", "number"),  # seconds
+        "counter": ("PlayCount", "number"),
+        "year": ("ReleaseYear", "number"),
+        "stockDate": ("StockDate", "date"),
+        "myTag": ("TagIDs", "tag"),
+        "title": ("Title", "text"),  # spellings older app code wrote
+        "comment": ("Comment", "text"),
+    }
+    _SMART_UNIT_DAYS: ClassVar[dict[str, int]] = {"day": 1, "week": 7, "month": 30, "year": 365}
+
     def _check_condition(self, track, cond):
-        rule_id = cond["RuleId"]
+        prop = self.SMART_PROPERTIES.get(cond["RuleId"])
+        if not prop:
+            logger.debug("_check_condition: unknown rule_id=%r — skipped", cond["RuleId"])
+            return False
+        field, kind = prop
         op = cond["Operator"]
-        val_l = cond["ValueLeft"]
-        val_r = cond["ValueRight"]
+        val_l = cond["ValueLeft"] or ""
+        val_r = cond["ValueRight"] or ""
+        value = track.get(field)
 
-        # Map Rekordbox smart-playlist PropertyName → track dict field.
-        # "grouping" = ColorID (Rekordbox color tag, stored as integer 0-8).
-        # "duration" = TotalTime in seconds (rbox `length` column).
-        # "bpm"      = BPM decimal (already ÷100 in track cache); rules store BPM×100.
-        field_map = {
-            "artist": "Artist",
-            "title": "Title",
-            "album": "Album",
-            "genre": "Genre",
-            "label": "Label",
-            "bpm": "BPM",
-            "rating": "Rating",
-            "comment": "Comment",
-            "key": "Key",
-            "myTag": "TagIDs",
-            "grouping": "ColorID",  # Rekordbox color label, used as grouping
-            "duration": "TotalTime",  # Track length in seconds
-        }
-
-        field = field_map.get(rule_id)
-        if not field:
-            logger.debug("_check_condition: unknown rule_id=%r — skipped", rule_id)
-            return False
-
-        target = track.get(field)
-        if target is None:
-            return False
-
-        res = False
-        # MyTag Matching (Operator 8 = Tag ID is in list, Operator 9 = not in list)
-        # IMPORTANT: rbox stores IDs as unsigned 32-bit integers ("3979022742"),
-        # but the SmartList XML uses signed 32-bit ("-315944554") for large IDs.
-        # Both forms represent the same bit pattern — normalize ValueLeft to unsigned.
-        if rule_id == "myTag":
+        if kind == "tag":
+            # SmartList XML carries large ids as signed 32-bit ("-315944554"); rbox
+            # hands out the unsigned form ("3979022742"). Same bit pattern.
             try:
                 n = int(val_l)
-                norm = str(n & 0xFFFFFFFF) if n < 0 else val_l
-            except (ValueError, TypeError):
-                norm = val_l
+                tag = str(n & 0xFFFFFFFF) if n < 0 else str(n)
+            except ValueError:
+                tag = val_l
+            has = tag in (value or [])
+            return has if op == 8 else (not has if op == 9 else False)
+
+        if kind in ("text", "file"):
+            text = str(value or "")
+            if kind == "file":
+                text = Path(text.replace("\\", "/")).name
+            text, needle = text.casefold(), val_l.casefold()
+            if op == 1:
+                return text == needle
+            if op == 2:
+                return text != needle
             if op == 8:
-                return norm in target  # target is list of unsigned tag ID strings
+                return needle in text
             if op == 9:
-                return norm not in target
+                return needle not in text
+            if op == 10:
+                return text.startswith(needle)
+            if op == 11:
+                return text.endswith(needle)
             return False
 
-        # String Matching (artist, title, album, genre, label, comment, key)
-        # op=8/9 are used when Rekordbox shows a dropdown (e.g. genre picked from list)
-        # rather than a free-text box — semantics are "Is" / "Is not".
-        if isinstance(target, str):
-            t_low = target.lower()
-            v_low = val_l.lower() if val_l else ""
-            if op == 1:
-                res = v_low in t_low  # Contains
-            elif op == 2:
-                res = v_low not in t_low  # Does not contain
-            elif op in (3, 8):
-                res = t_low == v_low  # Is / Dropdown-Is
-            elif op in (4, 9):
-                res = t_low != v_low  # Is not / Dropdown-Is not
+        if kind == "date":
+            day = str(value or "")[:10]
+            if not day:
+                return False
+            if op in (6, 7):
+                days = self._SMART_UNIT_DAYS.get(str(cond.get("ValueUnit") or "").lower())
+                try:
+                    cutoff = date.fromordinal(date.today().toordinal() - int(val_l) * days)
+                except (TypeError, ValueError):
+                    return False
+                return (day >= cutoff.isoformat()) if op == 6 else (day < cutoff.isoformat())
+            left, right = val_l[:10], val_r[:10]
+            return {
+                1: day == left,
+                2: day != left,
+                3: day > left,
+                4: day < left,
+                5: left <= day <= right,
+            }.get(op, False)
 
-        # Numeric Matching (bpm, rating, grouping/ColorID, duration)
-        elif isinstance(target, (int, float)):
-            try:
-                l_num = float(val_l) if val_l else 0.0
-                r_num = float(val_r) if val_r else 0.0
-
-                compare_val = float(target)
-                # BPM: track cache stores decimal BPM (e.g. 132.0).
-                # Rekordbox smart-playlist rules store BPM×100 (e.g. 13200).
-                # Rule PropertyName is lowercase "bpm" — fix: match lowercase.
-                if rule_id == "bpm":
-                    compare_val = compare_val * 100.0
-
-                if op == 1 or op == 3:
-                    res = abs(compare_val - l_num) < 0.5  # Equals (wider tolerance for BPM×100)
-                elif op == 4:
-                    res = abs(compare_val - l_num) >= 0.5  # Not equals
-                elif op == 5:
-                    res = l_num <= compare_val <= r_num  # Between
-                elif op == 6:
-                    res = compare_val > l_num  # Greater than
-                elif op == 7:
-                    res = compare_val < l_num  # Less than
-            except Exception as exc:
-                logger.debug("_check_condition numeric error: %s", exc)
-                res = False
-
-        return res
+        # Numbers. An empty value counts as 0 ("rating is <empty>" = no stars).
+        try:
+            num = float(value or 0)
+            left = float(val_l or 0)
+            right = float(val_r or 0)
+        except (TypeError, ValueError):
+            return False
+        if kind == "bpm":
+            num = round(num * 100)  # rules store BPM x 100
+        return {
+            1: num == left,
+            2: num != left,
+            3: num > left,
+            4: num < left,
+            5: left <= num <= right,
+        }.get(op, False)
 
     def get_track_details(self, tid: str) -> dict[str, Any] | None:
         return self.tracks.get(tid)
@@ -1236,6 +1299,32 @@ class LiveRekordboxDB:
     def update_track_comment(self, tid: str, comment: str) -> bool:
         return self.update_track_metadata(tid, {"Comment": comment})
 
+    def update_track_path(self, tid: str, new_path: str) -> bool:
+        """Point a row at its renamed file: ``FolderPath`` (full path) + ``FileNameL``.
+
+        Same two columns ``library_format_swap`` writes when it relinks a row. False
+        (cache untouched) when the row is unknown or the write fails.
+        """
+        from .database import db_lock
+
+        tid = str(tid)
+        target = Path(new_path)
+        try:
+            with db_lock():
+                item = self.db.get_content_by_id(tid)
+                if item is None:
+                    logger.warning("op=update_track_path tid=%s unknown row", tid)
+                    return False
+                item.folder_path = str(target)
+                item.file_name_l = target.name
+                self.db.update_content(item)
+        except Exception as e:  # rbox raises its own MasterDbError (no common base)
+            logger.error("op=update_track_path tid=%s write failed: %s", tid, e)
+            return False
+        if tid in self.tracks:
+            self.tracks[tid]["path"] = str(target)
+        return True
+
     def update_track_metadata(self, tid: str, updates: dict[str, Any]) -> bool:
         """Write ``updates`` to one master.db row. True once every field landed.
 
@@ -1441,108 +1530,109 @@ class LiveRekordboxDB:
                     logger.warning("rbox.%s(%s) raised: %s", name, args, exc)
         return False, None, last
 
+    # rbox 0.1.7's MasterDb reads MyTags (get_my_tag*) but has no writer for them,
+    # so every write below raises today (measured 2026-11-28). The name probes keep
+    # a later rbox with a writer working; the cache changes only for what was written.
+    _MYTAG_ADD = (
+        "add_to_my_tag",
+        "add_song_to_my_tag",
+        "create_my_tag_song",
+        "add_content_to_my_tag",
+        "add_my_tag_song",
+    )
+    _MYTAG_REMOVE = (
+        "remove_from_my_tag",
+        "delete_my_tag_song",
+        "delete_song_from_my_tag",
+        "remove_content_from_my_tag",
+        "remove_my_tag_song",
+    )
+
     def create_mytag(self, name: str) -> str:
         """Create a new MyTag definition. Returns the new tag id."""
-        ok, result, err = self._try_call(
-            ["create_my_tag", "add_my_tag", "create_mytag", "add_mytag"],
-            name,
-        )
-        if not ok:
-            raise Exception(f"rbox: no create_my_tag method available ({err})")
-        new_id = str(getattr(result, "id", result))
-        self.tag_id_to_name[new_id] = name
+        from .database import db_lock
+
+        with db_lock():
+            ok, result, err = self._try_call(
+                ["create_my_tag", "add_my_tag", "create_mytag", "add_mytag"],
+                name,
+            )
+            if not ok:
+                raise RuntimeError(f"rbox cannot write MyTags ({err or 'no create method'})")
+            new_id = str(getattr(result, "id", result))
+            self.tag_id_to_name[new_id] = name
         return new_id
 
     def delete_mytag(self, tag_id: str) -> bool:
-        ok, _, err = self._try_call(
-            ["delete_my_tag", "remove_my_tag", "delete_mytag"],
-            str(tag_id),
-        )
-        if not ok:
-            raise Exception(f"rbox: no delete_my_tag method available ({err})")
-        self.tag_id_to_name.pop(str(tag_id), None)
-        for cid, ids in list(self.track_to_tag_ids.items()):
-            self.track_to_tag_ids[cid] = [i for i in ids if i != str(tag_id)]
+        from .database import db_lock
+
+        tag_id = str(tag_id)
+        with db_lock():
+            ok, _, err = self._try_call(["delete_my_tag", "remove_my_tag", "delete_mytag"], tag_id)
+            if not ok:
+                raise RuntimeError(f"rbox cannot write MyTags ({err or 'no delete method'})")
+            self.tag_id_to_name.pop(tag_id, None)
+            for cid, ids in list(self.track_to_tag_ids.items()):
+                if tag_id in ids:
+                    self._set_track_tag_cache(cid, [i for i in ids if i != tag_id])
         return True
 
+    def _set_track_tag_cache(self, tid: str, ids: list[str]) -> None:
+        """Point every cached view of one track's MyTags (smart lists read TagIDs) at ``ids``."""
+        self.track_to_tag_ids[tid] = ids
+        self.track_to_tags[tid] = [self.tag_id_to_name.get(i, "?") for i in ids]
+        track = self.tracks.get(tid)
+        if track is not None:
+            track["TagIDs"] = ids
+            track["MyTag"] = ", ".join(self.track_to_tags[tid])
+
+    def _tag_song_call(self, names: tuple[str, ...], tag_id: str, tid: str) -> str | None:
+        """Run one add/remove probe in either argument order. None on success, else the error."""
+        ok, _, err = self._try_call(list(names), tag_id, tid)
+        if not ok:
+            ok, _, err = self._try_call(list(names), tid, tag_id)
+        if ok:
+            return None
+        return str(err) if err else "rbox has no MyTag write method"
+
     def set_track_mytags(self, tid: str, tag_ids: list) -> dict:
+        """Replace the set of MyTags on a track.
+
+        Raises when any change was not written; the cache then holds exactly what
+        was. (It used to answer success with an ``errors`` list and drop the tags it
+        had failed to remove from the cache, so the view no longer matched master.db.)
         """
-        Replace the set of MyTags on a track. Adds tags missing from the
-        current set and removes tags no longer wanted. Returns a summary.
-        """
+        from .database import db_lock
+
         tid = str(tid)
         wanted = {str(x) for x in tag_ids}
-        current = {str(x) for x in self.track_to_tag_ids.get(tid, [])}
-
-        added, removed, errors = [], [], []
-
-        for new_id in wanted - current:
-            ok, _, err = self._try_call(
-                [
-                    "add_to_my_tag",
-                    "add_song_to_my_tag",
-                    "create_my_tag_song",
-                    "add_content_to_my_tag",
-                    "add_my_tag_song",
-                ],
-                str(new_id),
-                tid,
+        added: list[str] = []
+        removed: list[str] = []
+        errors: list[dict[str, str]] = []
+        with db_lock():
+            before = list(self.track_to_tag_ids.get(tid, []))
+            current = set(before)
+            for tag_id in sorted(wanted - current):
+                err = self._tag_song_call(self._MYTAG_ADD, tag_id, tid)
+                if err is None:
+                    added.append(tag_id)
+                else:
+                    errors.append({"tag_id": tag_id, "error": err})
+            for tag_id in sorted(current - wanted):
+                err = self._tag_song_call(self._MYTAG_REMOVE, tag_id, tid)
+                if err is None:
+                    removed.append(tag_id)
+                else:
+                    errors.append({"tag_id": tag_id, "error": err})
+            if added or removed:
+                kept = [i for i in before if i not in removed]
+                self._set_track_tag_cache(tid, kept + added)
+        if errors:
+            raise RuntimeError(
+                f"{len(errors)} MyTag change(s) not written "
+                f"({len(added)} added, {len(removed)} removed): {errors[0]['error']}"
             )
-            if not ok:
-                # Try (tid, tag) argument order as a fallback.
-                ok, _, err = self._try_call(
-                    [
-                        "add_to_my_tag",
-                        "add_song_to_my_tag",
-                        "create_my_tag_song",
-                        "add_content_to_my_tag",
-                        "add_my_tag_song",
-                    ],
-                    tid,
-                    str(new_id),
-                )
-            if ok:
-                added.append(str(new_id))
-            else:
-                errors.append({"tag_id": str(new_id), "error": str(err) or "no method"})
-
-        for old_id in current - wanted:
-            ok, _, err = self._try_call(
-                [
-                    "remove_from_my_tag",
-                    "delete_my_tag_song",
-                    "delete_song_from_my_tag",
-                    "remove_content_from_my_tag",
-                    "remove_my_tag_song",
-                ],
-                str(old_id),
-                tid,
-            )
-            if not ok:
-                ok, _, err = self._try_call(
-                    [
-                        "remove_from_my_tag",
-                        "delete_my_tag_song",
-                        "delete_song_from_my_tag",
-                        "remove_content_from_my_tag",
-                        "remove_my_tag_song",
-                    ],
-                    tid,
-                    str(old_id),
-                )
-            if ok:
-                removed.append(str(old_id))
-            else:
-                errors.append({"tag_id": str(old_id), "error": str(err) or "no method"})
-
-        # Refresh in-memory cache so subsequent reads reflect the change.
-        new_set = (
-            current - {x["tag_id"] for x in errors if x["tag_id"] in current - wanted}
-        ) | set(added) - set(removed)
-        self.track_to_tag_ids[tid] = list(new_set)
-        self.track_to_tags[tid] = [self.tag_id_to_name.get(i, "?") for i in new_set]
-
-        return {"added": added, "removed": removed, "errors": errors}
+        return {"added": added, "removed": removed, "errors": []}
 
     def get_analysis_writer(self):
         """

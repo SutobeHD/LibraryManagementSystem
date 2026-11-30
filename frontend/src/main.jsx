@@ -234,6 +234,106 @@ const viewOfTab = (tab) =>
  */
 const KEEP_ALIVE_VIEWS = new Set(['library', 'artists', 'editor', 'import', 'ranking', 'sc-sync']);
 
+const IS_TAURI =
+    typeof window !== 'undefined' &&
+    !!(window.__TAURI_INTERNALS__ || window.__TAURI__ || window.__TAURI_METADATA__);
+
+// Frameless window (decorations:false): we draw our own minimize / maximize /
+// close controls. Close pings the sidecar shutdown route first (Bearer
+// auto-attached by the api.js interceptor) before tearing the window down.
+const winCtl = async (action) => {
+    if (action === 'close') {
+        try {
+            await api.post('/api/system/shutdown');
+        } catch (e) {
+            // Best-effort — backend may already be down by the time this resolves.
+            log.debug('shutdown ping failed', e);
+        }
+    }
+    if (!IS_TAURI) {
+        if (action === 'close') {
+            window.close();
+            document.body.innerHTML =
+                "<div style='color:white;display:flex;justify-content:center;height:100vh;align-items:center;background:#0f172a;font-family:sans-serif'>Application Closed</div>";
+        }
+        return;
+    }
+    try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        const w = getCurrentWindow();
+        if (action === 'min') return await w.minimize();
+        if (action === 'max') return await w.toggleMaximize();
+        if (action === 'close') return await w.close();
+    } catch (e) {
+        log.debug('window control failed', e);
+    }
+};
+
+// Frameless drag handle. `data-tauri-drag-region` proved unreliable on
+// Windows WebView2 when the draggable strip is split by interactive children,
+// so we call startDragging() explicitly on a primary-button press that did not
+// land on a control. The second press of a double-click toggles maximize,
+// matching a native bar — decided on mousedown (`detail`), like Tauri's own
+// drag-region script: startDragging() hands the mouse to the OS move loop,
+// which takes the button-up, so a `dblclick` handler cannot be relied on.
+const isBarControl = (el) => el?.closest?.('button, a, input, select, textarea, [role="button"]');
+const onBarMouseDown = async (e) => {
+    if (e.button !== 0 || isBarControl(e.target) || !IS_TAURI) return;
+    if (e.detail === 2) {
+        winCtl('max');
+        return;
+    }
+    if (e.detail !== 1) return;
+    try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        await getCurrentWindow().startDragging();
+    } catch (err) {
+        log.debug('startDragging failed', err);
+    }
+};
+
+/** Minimize / maximize / close — stand-ins for the native title-bar buttons. */
+const WindowButtons = () => (
+    <>
+        <button
+            onClick={() => winCtl('min')}
+            title="Minimize"
+            className="flex items-center px-3 border-l border-line-subtle text-ink-secondary hover:text-ink-primary hover:bg-mx-hover transition-colors shrink-0"
+        >
+            <Minus size={15} />
+        </button>
+        <button
+            onClick={() => winCtl('max')}
+            title="Maximize"
+            className="flex items-center px-3 border-l border-line-subtle text-ink-secondary hover:text-ink-primary hover:bg-mx-hover transition-colors shrink-0"
+        >
+            <Square size={12} />
+        </button>
+        <button
+            onClick={() => winCtl('close')}
+            title="Close"
+            className="flex items-center px-3 border-l border-line-subtle text-ink-secondary hover:text-white hover:bg-bad transition-colors shrink-0"
+        >
+            <X size={15} />
+        </button>
+    </>
+);
+
+/**
+ * Drag strip + window buttons for the full-screen overlays (mode selection,
+ * loading). They cover the top bar, so without this the frameless window could
+ * not be moved, minimised or closed while one of them is up.
+ */
+const OverlayWindowBar = () =>
+    IS_TAURI ? (
+        <div
+            onMouseDown={onBarMouseDown}
+            className="absolute top-0 inset-x-0 z-20 flex h-10 items-stretch justify-end select-none"
+        >
+            <WindowButtons />
+        </div>
+    ) : null;
+
 /**
  * TopBar — single unified app bar. Carries the brand, the Blender-style
  * workspace tabs, the active workspace's view tabs, the library-status
@@ -250,65 +350,9 @@ const TopBar = ({
     onLoadLibrary,
     onUnloadLibrary,
 }) => {
-    const isTauri =
-        typeof window !== 'undefined' &&
-        !!(window.__TAURI_INTERNALS__ || window.__TAURI__ || window.__TAURI_METADATA__);
-
-    // Frameless window (decorations:false): we draw our own minimize / maximize /
-    // close controls. Close pings the sidecar shutdown route first (Bearer
-    // auto-attached by the api.js interceptor) before tearing the window down.
-    const winCtl = async (action) => {
-        if (action === 'close') {
-            try {
-                await api.post('/api/system/shutdown');
-            } catch (e) {
-                // Best-effort — backend may already be down by the time this resolves.
-                log.debug('shutdown ping failed', e);
-            }
-        }
-        if (!isTauri) {
-            if (action === 'close') {
-                window.close();
-                document.body.innerHTML =
-                    "<div style='color:white;display:flex;justify-content:center;height:100vh;align-items:center;background:#0f172a;font-family:sans-serif'>Application Closed</div>";
-            }
-            return;
-        }
-        try {
-            const { getCurrentWindow } = await import('@tauri-apps/api/window');
-            const w = getCurrentWindow();
-            if (action === 'min') return await w.minimize();
-            if (action === 'max') return await w.toggleMaximize();
-            if (action === 'close') return await w.close();
-        } catch (e) {
-            log.debug('window control failed', e);
-        }
-    };
-
-    // Frameless drag handle. `data-tauri-drag-region` proved unreliable on
-    // Windows WebView2 when the draggable strip is split by interactive children,
-    // so we call startDragging() explicitly on a primary-button press that did not
-    // land on a control. Double-click toggles maximize, matching a native bar.
-    const isBarControl = (el) =>
-        el?.closest?.('button, a, input, select, textarea, [role="button"]');
-    const onBarMouseDown = async (e) => {
-        if (e.button !== 0 || isBarControl(e.target) || !isTauri) return;
-        try {
-            const { getCurrentWindow } = await import('@tauri-apps/api/window');
-            await getCurrentWindow().startDragging();
-        } catch (err) {
-            log.debug('startDragging failed', err);
-        }
-    };
-    const onBarDoubleClick = (e) => {
-        if (isBarControl(e.target)) return;
-        winCtl('max');
-    };
-
     return (
         <div
             onMouseDown={onBarMouseDown}
-            onDoubleClick={onBarDoubleClick}
             className="flex items-stretch h-10 bg-mx-shell border-b border-line-subtle shrink-0 select-none relative z-20"
         >
             {/* Brand */}
@@ -403,27 +447,7 @@ const TopBar = ({
             </button>
 
             {/* Window controls (frameless — replaces the native title bar) */}
-            <button
-                onClick={() => winCtl('min')}
-                title="Minimize"
-                className="flex items-center px-3 border-l border-line-subtle text-ink-secondary hover:text-ink-primary hover:bg-mx-hover transition-colors shrink-0"
-            >
-                <Minus size={15} />
-            </button>
-            <button
-                onClick={() => winCtl('max')}
-                title="Maximize"
-                className="flex items-center px-3 border-l border-line-subtle text-ink-secondary hover:text-ink-primary hover:bg-mx-hover transition-colors shrink-0"
-            >
-                <Square size={12} />
-            </button>
-            <button
-                onClick={() => winCtl('close')}
-                title="Close"
-                className="flex items-center px-3 border-l border-line-subtle text-ink-secondary hover:text-white hover:bg-bad transition-colors shrink-0"
-            >
-                <X size={15} />
-            </button>
+            <WindowButtons />
         </div>
     );
 };
@@ -586,6 +610,7 @@ const XmlSubmodeView = ({ onPick, onBack }) => {
     return (
         <div className="fixed inset-0 z-[110] bg-mx-deepest flex flex-col items-center justify-center p-8 animate-fade-in">
             <DotGridBackdrop />
+            <OverlayWindowBar />
             <div className="relative z-10 flex flex-col items-center max-w-5xl w-full">
                 <div className="flex items-end gap-1 mb-10">
                     {[28, 36, 44, 32, 20].map((h, i) => (
@@ -642,6 +667,7 @@ const XmlSubmodeView = ({ onPick, onBack }) => {
 const SelectionView = ({ onSelect }) => (
     <div className="fixed inset-0 z-[110] bg-mx-deepest flex flex-col items-center justify-center p-8 animate-fade-in">
         <DotGridBackdrop />
+        <OverlayWindowBar />
 
         <div className="relative z-10 flex flex-col items-center max-w-4xl w-full">
             {/* Bar-graph logo, large */}
@@ -1056,6 +1082,7 @@ const App = () => {
             {isInitialLoading && (
                 <div className="fixed inset-0 z-[120] bg-mx-deepest flex flex-col items-center justify-center p-8 animate-fade-in font-sans">
                     <DotGridBackdrop />
+                    <OverlayWindowBar />
 
                     <div className="relative z-10 flex flex-col items-center max-w-md w-full">
                         {/* Bar-graph logo, animated */}

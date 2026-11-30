@@ -61,11 +61,23 @@ logger = logging.getLogger(__name__)
 
 _DYNAMIC_CLIENT_ID: str | None = None
 _DYNAMIC_CLIENT_ID_EXPIRES: float = 0.0
+# A failed scrape is not retried for this long: a download asks for the id three
+# times, and every attempt costs 1 + N page fetches with 5 s timeouts.
+_SCRAPE_RETRY_AFTER_S = 60.0
+_SCRAPE_FAILED_UNTIL: float = 0.0
+
+
+_NO_CLIENT_ID_MSG = (
+    "Could not resolve a SoundCloud client_id. "
+    "Set SOUNDCLOUD_CLIENT_ID in your .env file (see .env.example), "
+    "or check your network connection to soundcloud.com."
+)
 
 
 def get_sc_client_id() -> str:
     """
-    Resolve a valid SoundCloud client_id. Resolution order:
+    Resolve a valid SoundCloud client_id for the public API (`api.soundcloud.com`).
+    Resolution order:
       1. SOUNDCLOUD_CLIENT_ID environment variable (preferred — set in .env).
       2. In-memory cache from a previous successful scrape (1-hour TTL).
       3. Live scrape of soundcloud.com to extract the public web-player ID.
@@ -75,16 +87,40 @@ def get_sc_client_id() -> str:
     (b) couple this codebase to a single shared client_id that could be
     revoked at any time.
     """
-    global _DYNAMIC_CLIENT_ID, _DYNAMIC_CLIENT_ID_EXPIRES
-    now = time.time()
-
     env_id = os.environ.get("SOUNDCLOUD_CLIENT_ID")
     if env_id:
         return env_id
+    web_id = _scrape_web_client_id()
+    if web_id:
+        return web_id
+    raise RuntimeError(_NO_CLIENT_ID_MSG)
+
+
+def get_sc_web_client_id() -> str:
+    """client_id for `api-v2.soundcloud.com` (the web player's API): the scraped one first.
+
+    api-v2 answers 403 to the OAuth app's SOUNDCLOUD_CLIENT_ID — with and without the
+    user's token (PC test 2026-11-28) — and to that token even beside the web-player
+    id. Preferring the env id here made every v2 call of the downloader fail: no tags,
+    no cover, no stream for a track without the creator's download button. The env id
+    stays the fallback for a failed scrape.
+    """
+    web_id = _scrape_web_client_id()
+    if web_id:
+        return web_id
+    return get_sc_client_id()
+
+
+def _scrape_web_client_id() -> str | None:
+    """The public web-player client_id from soundcloud.com's JS bundles; cached 1 h."""
+    global _DYNAMIC_CLIENT_ID, _DYNAMIC_CLIENT_ID_EXPIRES, _SCRAPE_FAILED_UNTIL
+    now = time.time()
 
     # Pre-checks: use cached ID if still valid
     if _DYNAMIC_CLIENT_ID and now < _DYNAMIC_CLIENT_ID_EXPIRES:
         return _DYNAMIC_CLIENT_ID
+    if now < _SCRAPE_FAILED_UNTIL:
+        return None
 
     # STEALTH HEADERS: Mimic a standard desktop Chrome browser to bypass simple bot checks
     stealth_headers = {
@@ -158,11 +194,8 @@ def get_sc_client_id() -> str:
     # No hardcoded fallback by design — see module docstring. The user must
     # either provide their own SOUNDCLOUD_CLIENT_ID in .env, or accept that
     # SC public endpoints are unreachable when the scrape fails.
-    raise RuntimeError(
-        "Could not resolve a SoundCloud client_id. "
-        "Set SOUNDCLOUD_CLIENT_ID in your .env file (see .env.example), "
-        "or check your network connection to soundcloud.com."
-    )
+    _SCRAPE_FAILED_UNTIL = now + _SCRAPE_RETRY_AFTER_S
+    return None
 
 
 # SoundCloud API base URL.
@@ -433,6 +466,18 @@ def _rate_limit_wait(resp: requests.Response, fallback: float) -> float:
     return min(max(fallback, 0.0), SC_MAX_BACKOFF_SECONDS)
 
 
+def _is_sc_api_url(url: str) -> bool:
+    """https on soundcloud.com or a subdomain — the only place the OAuth header may go."""
+    try:
+        parsed = urlparse(str(url))
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower()
+    return parsed.scheme == "https" and (
+        host == "soundcloud.com" or host.endswith(".soundcloud.com")
+    )
+
+
 def _log_url(url: str) -> str:
     """A URL safe to log: path only, query dropped.
 
@@ -660,6 +705,15 @@ def _sc_paginate(
             reason = "max_items" if truncated else ""
             break
 
+        if next_url and not _is_sc_api_url(next_url):
+            # The cursor is server-supplied and the next GET would carry the OAuth
+            # header: it only goes to SoundCloud itself.
+            logger.warning(
+                "[SC] paginate: next_href off SoundCloud (%s) — stopping.", _log_url(next_url)
+            )
+            truncated, reason = True, "foreign_next_href"
+            break
+
         if next_url:
             time.sleep(page_sleep)
 
@@ -806,11 +860,15 @@ class SoundCloudPlaylistAPI:
 
         logger.info("[SC] Resolving URL: %s", permalink_url)
         try:
+            # auth_404=False: /resolve 404s for a mistyped or deleted track. Read as an
+            # expired login, the URL download answered 401 and the client burned a
+            # token refresh on a typo (PC test 2026-11-28).
             resp = _sc_get(
                 f"{SC_API_BASE}/resolve",
                 headers=headers,
                 params=params,
                 timeout=10,
+                auth_404=False,
             )
             data = resp.json()
 

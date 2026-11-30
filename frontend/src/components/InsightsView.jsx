@@ -21,6 +21,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { fetchLibraryTracks } from '../api/api';
+import { deriveStatsFromTracks } from '../utils/insightsStats';
 import {
     BarChart3,
     Music,
@@ -170,68 +171,6 @@ const InsightsView = ({ libraryStatus }) => {
     );
 };
 
-// ─── DERIVED STATS (Fallback) ──────────────────────────────────────────────────
-
-function deriveStatsFromTracks(tracks) {
-    const totalTracks = tracks.length;
-    const bpms = tracks.map((t) => parseFloat(t.AverageBpm || t.BPM || 0)).filter((b) => b > 0);
-    const avgBpm = bpms.length ? Math.round(bpms.reduce((s, b) => s + b, 0) / bpms.length) : 0;
-
-    // Genre stats
-    const genreCounts = {};
-    for (const t of tracks) {
-        const g = (t.Genre || 'Unknown').trim() || 'Unknown';
-        genreCounts[g] = (genreCounts[g] || 0) + 1;
-    }
-    const genreStats = Object.entries(genreCounts)
-        .sort(([, a], [, b]) => b - a)
-        .slice(0, 10)
-        .map(([name, count]) => ({ name, count, pct: Math.round((count / totalTracks) * 100) }));
-
-    // Key stats
-    const keyCounts = {};
-    for (const t of tracks) {
-        const k = (t.Tonality || t.Key || '').trim();
-        if (k) keyCounts[k] = (keyCounts[k] || 0) + 1;
-    }
-    const uniqueKeys = Object.keys(keyCounts).length;
-    const keyDistribution = Object.entries(keyCounts).map(([key, count]) => ({ key, count }));
-
-    // BPM histogram (5 BPM bins, 60-200)
-    const bins = {};
-    for (const b of bpms) {
-        const bin = Math.floor(b / 5) * 5;
-        bins[bin] = (bins[bin] || 0) + 1;
-    }
-    const bpmHistogram = Object.entries(bins)
-        .map(([bin, count]) => ({ label: `${bin}`, value: count }))
-        .sort((a, b) => parseInt(a.label) - parseInt(b.label));
-
-    // Top played
-    const topPlayed = [...tracks]
-        .filter((t) => parseInt(t.PlayCount || 0) > 0)
-        .sort((a, b) => parseInt(b.PlayCount || 0) - parseInt(a.PlayCount || 0))
-        .slice(0, 10)
-        .map((t) => ({
-            title: t.Title || 'Untitled',
-            artist: t.Artist || 'Unknown',
-            plays: parseInt(t.PlayCount || 0),
-            bpm: parseFloat(t.AverageBpm || t.BPM || 0),
-            key: t.Tonality || t.Key || '',
-        }));
-
-    return {
-        totalTracks,
-        avgBpm,
-        uniqueKeys,
-        topGenre: genreStats[0]?.name || '—',
-        bpmHistogram,
-        keyDistribution,
-        genreStats,
-        topPlayed,
-    };
-}
-
 // ─── COMPONENTS ────────────────────────────────────────────────────────────────
 
 const KpiCard = ({ icon: Icon, label, value, color, small }) => (
@@ -293,7 +232,7 @@ const KeyGrid = ({ keys }) => {
     const max = Math.max(...keys.map((k) => k.count));
     return (
         <div className="grid grid-cols-6 gap-2">
-            {keys.slice(0, 24).map((k) => (
+            {keys.map((k) => (
                 <div
                     key={k.key}
                     className="px-2 py-1.5 rounded-mx-sm border border-line-subtle bg-mx-input flex items-center justify-between"

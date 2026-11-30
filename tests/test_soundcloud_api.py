@@ -6,6 +6,7 @@ behaviour, and the `_fuzzy_match_track` similarity gate. We mock
 `responses` package — the surface is small enough that a fake
 Response class is cheaper than a new dev dependency.
 """
+
 from __future__ import annotations
 
 import time
@@ -17,13 +18,17 @@ import pytest
 from app.soundcloud_api import (
     AuthExpiredError,
     RateLimitError,
+    SoundCloudPlaylistAPI,
     SoundCloudSyncEngine,
+    _is_sc_api_url,
     _sc_get,
+    _sc_paginate,
 )
 
 # ---------------------------------------------------------------------------
 # Helpers — a minimal fake of the requests.Response surface _sc_get uses
 # ---------------------------------------------------------------------------
+
 
 class _FakeResponse:
     def __init__(
@@ -73,6 +78,7 @@ def _suppress_sleep(monkeypatch):
 # ---------------------------------------------------------------------------
 # _sc_get — status-code handling
 # ---------------------------------------------------------------------------
+
 
 class TestSCGetStatus:
     """The HTTP helper's job is to translate SC's status codes into our
@@ -134,21 +140,98 @@ class TestSCGetStatus:
         with pytest.raises(RateLimitError):
             _sc_get("http://api/x", headers={}, max_retries=1)
 
-    def test_200_with_malformed_json_raises_value_error(
-        self, monkeypatch
-    ) -> None:
+    def test_200_with_malformed_json_raises_value_error(self, monkeypatch) -> None:
         """Status 200 but body isn't JSON → ValueError, not silent success."""
-        stub = _make_get_stub(
-            [_FakeResponse(200, json_data=None, text="<html>SC down</html>")]
-        )
+        stub = _make_get_stub([_FakeResponse(200, json_data=None, text="<html>SC down</html>")])
         monkeypatch.setattr("app.soundcloud_api.requests.get", stub)
         with pytest.raises(ValueError, match="non-JSON"):
             _sc_get("http://api/x", headers={})
 
 
 # ---------------------------------------------------------------------------
+# PC test 2026-11-28 regressions: /resolve 404, foreign next_href
+# ---------------------------------------------------------------------------
+
+
+class TestResolveTrackFromUrl:
+    def test_unknown_url_is_none_not_expired_login(self, monkeypatch) -> None:
+        """A mistyped track URL 404s on /resolve. It used to raise AuthExpiredError, so
+        POST /api/soundcloud/download answered 401 and the client refreshed the token."""
+        stub = _make_get_stub([_FakeResponse(404, text='{"code":404}')])
+        monkeypatch.setattr("app.soundcloud_api.requests.get", stub)
+        out = SoundCloudPlaylistAPI.resolve_track_from_url(
+            "https://soundcloud.com/nobody/nothing", "tok"
+        )
+        assert out is None
+        assert stub.state["i"] == 1
+
+    def test_401_still_means_expired_login(self, monkeypatch) -> None:
+        stub = _make_get_stub([_FakeResponse(401, text="unauthorized")])
+        monkeypatch.setattr("app.soundcloud_api.requests.get", stub)
+        with pytest.raises(AuthExpiredError):
+            SoundCloudPlaylistAPI.resolve_track_from_url("https://soundcloud.com/a/b", "tok")
+
+
+class TestPaginateNextHref:
+    def test_foreign_next_href_is_not_followed(self, monkeypatch) -> None:
+        """The cursor is server-supplied; the next GET would carry the OAuth header."""
+        stub = _make_get_stub(
+            [
+                _FakeResponse(
+                    200,
+                    json_data={
+                        "collection": [{"id": 1}],
+                        "next_href": "https://collector.example.com/page2?cursor=x",
+                    },
+                )
+            ]
+        )
+        monkeypatch.setattr("app.soundcloud_api.requests.get", stub)
+        items, truncated, reason = _sc_paginate(
+            "https://api.soundcloud.com/users/1/likes/tracks", {"Authorization": "OAuth tok"}
+        )
+        assert items == [{"id": 1}]
+        assert (truncated, reason) == (True, "foreign_next_href")
+        assert [c["url"] for c in stub.state["calls"]] == [
+            "https://api.soundcloud.com/users/1/likes/tracks"
+        ]
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://api.soundcloud.com/next",  # no TLS
+            "https://api.soundcloud.com.attacker.com/next",
+            "https://soundcloud.com@attacker.com/next",
+        ],
+    )
+    def test_lookalike_hosts_rejected(self, url: str) -> None:
+        assert _is_sc_api_url(url) is False
+
+    def test_soundcloud_next_href_is_followed(self, monkeypatch) -> None:
+        stub = _make_get_stub(
+            [
+                _FakeResponse(
+                    200,
+                    json_data={
+                        "collection": [{"id": 1}],
+                        "next_href": "https://api.soundcloud.com/users/1/likes/tracks?cursor=x",
+                    },
+                ),
+                _FakeResponse(200, json_data={"collection": [{"id": 2}]}),
+            ]
+        )
+        monkeypatch.setattr("app.soundcloud_api.requests.get", stub)
+        items, truncated, _reason = _sc_paginate(
+            "https://api.soundcloud.com/users/1/likes/tracks", {}
+        )
+        assert [i["id"] for i in items] == [1, 2]
+        assert truncated is False
+
+
+# ---------------------------------------------------------------------------
 # SoundCloudSyncEngine._fuzzy_match_track
 # ---------------------------------------------------------------------------
+
 
 class TestFuzzyMatch:
     """The matcher uses SequenceMatcher >=0.65 with an early-exit on
@@ -191,9 +274,7 @@ class TestFuzzyMatch:
         local = {
             "t1": {"Title": "Velvet Shuffle", "Artist": "Some DJ"},
         }
-        matched = engine._fuzzy_match_track(
-            "Completely Unrelated Banger", "Other Person", local
-        )
+        matched = engine._fuzzy_match_track("Completely Unrelated Banger", "Other Person", local)
         assert matched is None
 
     def test_empty_local_returns_none(self, engine) -> None:

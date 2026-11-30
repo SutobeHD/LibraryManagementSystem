@@ -1,0 +1,140 @@
+"""POST /api/xml/clean: refuse a live library, never lose the previous XML library.
+
+Measured on a copy of a real library: in live mode the route overwrote ``rekordbox.xml``
+in the working directory and reloaded master.db (answer: "success", live counts); in XML
+mode it replaced the library file without a backup; a broken upload replaced it too and
+still answered "success".
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import httpx
+import pytest
+
+from app import main
+from app.database import RekordboxDB
+
+
+def _xml(*titles: str) -> bytes:
+    tracks = "".join(
+        f'<TRACK TrackID="{i}" Name="{t}" Artist="A" Location="file://localhost/C:/m/{i}.mp3"/>'
+        for i, t in enumerate(titles, start=1)
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><DJ_PLAYLISTS Version="1.0.0">'
+        f'<COLLECTION Entries="{len(titles)}">{tracks}</COLLECTION>'
+        '<PLAYLISTS><NODE Type="0" Name="ROOT" Count="0"/></PLAYLISTS></DJ_PLAYLISTS>'
+    ).encode()
+
+
+def _upload(data: bytes, headers: dict[str, str], name: str = "lib.xml") -> httpx.Response:
+    async def _go() -> httpx.Response:
+        transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+            return await ac.post(
+                "/api/xml/clean", files={"file": (name, data, "application/xml")}, headers=headers
+            )
+
+    return asyncio.run(_go())
+
+
+@pytest.fixture
+def xml_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RekordboxDB:
+    """XML library loaded from ``rekordbox.xml`` in the cwd, like the default XML mode."""
+    monkeypatch.chdir(tmp_path)
+    Path("rekordbox.xml").write_bytes(_xml("Old one"))
+    db = RekordboxDB()
+    db.mode = "xml"
+    assert db.load_library("rekordbox.xml")
+    monkeypatch.setattr(main, "db", db)
+    return db
+
+
+def _backups() -> list[Path]:
+    return sorted(Path().glob("rekordbox.backup-*.xml"))
+
+
+def test_live_library_is_refused_and_no_file_written(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, auth_token: dict[str, str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("rekordbox.xml").write_bytes(b"user library")
+    db = RekordboxDB()
+    db.mode = "live"
+    monkeypatch.setattr(main, "db", db)
+    monkeypatch.setattr(db, "load_library", lambda *_a: pytest.fail("loaded in live mode"))
+
+    r = _upload(_xml("New"), auth_token)
+
+    assert r.status_code == 409, r.text
+    assert "XML mode only" in r.json()["detail"]
+    assert Path("rekordbox.xml").read_bytes() == b"user library"
+    assert sorted(p.name for p in Path().iterdir()) == ["rekordbox.xml"]
+
+
+def test_upload_becomes_the_library_and_the_old_file_is_kept(
+    xml_db: RekordboxDB, auth_token: dict[str, str]
+) -> None:
+    old = Path("rekordbox.xml").read_bytes()
+
+    r = _upload(_xml("New one", "New two"), auth_token)
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["tracks"] == 2
+    [backup] = _backups()
+    assert body["backup"] == backup.name
+    assert backup.read_bytes() == old
+    assert Path("rekordbox.xml").read_bytes() == _xml("New one", "New two")
+    assert sorted(t["Title"] for t in xml_db.xml_db.tracks.values()) == ["New one", "New two"]
+    assert not list(Path().glob("*.upload"))
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b"<DJ_PLAYLISTS><COLLECTION>", b"<?xml version='1.0'?><html><body/></html>", b""],
+    ids=["truncated", "not-rekordbox", "empty"],
+)
+def test_bad_upload_is_400_and_changes_nothing(
+    xml_db: RekordboxDB, auth_token: dict[str, str], data: bytes
+) -> None:
+    old = Path("rekordbox.xml").read_bytes()
+
+    r = _upload(data, auth_token)
+
+    assert r.status_code == 400, r.text
+    assert Path("rekordbox.xml").read_bytes() == old
+    assert _backups() == [] and not list(Path().glob("*.upload"))
+    assert [t["Title"] for t in xml_db.xml_db.tracks.values()] == ["Old one"]
+
+
+def test_failed_load_puts_the_old_file_back(
+    xml_db: RekordboxDB, monkeypatch: pytest.MonkeyPatch, auth_token: dict[str, str]
+) -> None:
+    old = Path("rekordbox.xml").read_bytes()
+    monkeypatch.setattr(xml_db, "load_library", lambda *_a: False)
+
+    r = _upload(_xml("New"), auth_token)
+
+    assert r.status_code == 400, r.text
+    assert Path("rekordbox.xml").read_bytes() == old
+    assert _backups() == []
+
+
+def test_pending_changes_are_saved_into_the_backup_not_over_the_upload(
+    xml_db: RekordboxDB, auth_token: dict[str, str]
+) -> None:
+    xml_db.xml_db.flush_delay_s = xml_db.xml_db.flush_max_delay_s = 3600
+    assert xml_db.xml_db.create_playlist("Edited, not saved yet")
+    assert xml_db.xml_db.pending_save
+
+    r = _upload(_xml("Imported"), auth_token)
+
+    assert r.status_code == 200, r.text
+    assert [t["Title"] for t in xml_db.xml_db.tracks.values()] == ["Imported"]
+    assert Path("rekordbox.xml").read_bytes() == _xml("Imported")
+    [backup] = _backups()
+    assert b"Edited, not saved yet" in backup.read_bytes()

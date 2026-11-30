@@ -12,7 +12,9 @@
 
 ### `app/__init__.py`
 
-*(no module docstring)*
+Backend package; inside a pool worker it arms a parent-death guard.
+
+- `terminate_worker_processes()` — End this process's pool workers; returns how many were running.
 
 ### `app/analysis_cache.py`
 
@@ -439,6 +441,7 @@ audio_tags — write metadata back to the source audio file.
 - `tag_fields()` — The part of a library update the file's tags store (``ColorID`` is not one).
 - `FileWriteLocks` — Context manager holding the tag-write lock of every file in ``paths``.
 - `write_tags()` — Mirror updates into the audio file's native tag format.
+- `read_artwork()` — The first embedded cover of an audio file, or None.
 - `load_artwork()` — Read an artwork file from disk into bytes, or None on any failure.
 - `read_tags()` — Read metadata tags from any supported audio file.
 
@@ -535,6 +538,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 - `  RekordboxDB.get_tracks_by_album()`
 - `  RekordboxDB.get_playlist_tracks()`
 - `  RekordboxDB.get_track_details()`
+- `  RekordboxDB.wait_for_beatgrids()` — True once the active library's beat grids are in memory; False on timeout.
 - `  RekordboxDB.add_track()`
 - `  RekordboxDB.attach_import_anlz()` — Live mode: ANLZ into Rekordbox's share + ``AnalysisDataPath``.
 - `  RekordboxDB.delete_track()`
@@ -600,6 +604,13 @@ Download Registry — SQLite-based deduplication & analysis history log.
 - `get_history()` — Paginated history log, newest-first.
 - `get_stats()` — Aggregate statistics for the history dashboard widget.
 - `compute_sha256()` — Stream-hash a file with SHA-256.
+
+### `app/duplicate_merge.py`
+
+Merge duplicate library tracks into one master track (XML library).
+
+- `track_id()` — Library id of a track dict: live ``ID``, XML ``id``, raw XML ``TrackID``.
+- `merge_tracks()` — Fold ``remove_ids`` into ``keep_id``: playlist entries, play counts, then delete.
 
 ### `app/external_track_match.py`
 
@@ -692,6 +703,7 @@ Library artwork path -> image file on disk.
 
 - `ArtworkPathError` — An artwork path the resolver refuses; `status` is what `/api/artwork` answers.
 - `rekordbox_share_dir()` — Rekordbox 6/7 share folder (root of ImagePath), or None without APPDATA.
+- `legacy_covers_dirs()` — Folders older builds wrote imported covers to; read, never written.
 - `resolve_artwork_path()` — The image file a library artwork path points at.
 - `library_artwork_file()` — `resolve_artwork_path`, or None where the route would answer an error.
 
@@ -745,6 +757,7 @@ LibrarySource — uniform abstraction over Live (master.db) and XML modes.
 - `LiveRekordboxDB`
 - `  LiveRekordboxDB.db()` — Thread-safe access to the database connection.
 - `  LiveRekordboxDB.load()` — Loads the library from the live master.db.
+- `  LiveRekordboxDB.wait_for_beatgrids()` — Block until the latest load's beat grids are in ``tracks``; False on timeout.
 - `  LiveRekordboxDB.get_all_labels()`
 - `  LiveRekordboxDB.get_all_albums()`
 - `  LiveRekordboxDB.get_all_tracks()`
@@ -758,6 +771,7 @@ LibrarySource — uniform abstraction over Live (master.db) and XML modes.
 - `  LiveRekordboxDB.attach_import_anlz()` — Write a new track's ANLZ trio into Rekordbox's share and record it in master.db.
 - `  LiveRekordboxDB.delete_track()` — Always False: rbox 0.1.7 cannot delete a djmdContent row.
 - `  LiveRekordboxDB.update_track_comment()`
+- `  LiveRekordboxDB.update_track_path()` — Point a row at its renamed file: ``FolderPath`` (full path) + ``FileNameL``.
 - `  LiveRekordboxDB.update_track_metadata()` — Write ``updates`` to one master.db row.
 - `  LiveRekordboxDB.update_tracks_metadata()` — Write ``updates`` to every row in ``track_ids``, all or nothing.
 - `  LiveRekordboxDB.list_mytags()` — Return all defined MyTag entries as [{id, name}, …].
@@ -851,7 +865,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `FileRevealReq`
 - `file_reveal()` — Open the OS file explorer pointing at the given audio file path.
 - `file_write()` — Writes text content to a file (used for .rbep project saving).
-- `clean_xml()`
+- `clean_xml()` — Load an uploaded Rekordbox XML as the XML library.
 - `get_genres()`
 - `genre_atlas_suggest()` — Ranked genre candidates (with reasons) for free-form track metadata.
 - `track_genre_suggestions()` — Genre candidates for a library track, each with the library's own spelling if present.
@@ -943,7 +957,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `get_dupes()`
 - `BatchCommentReq`
 - `batch_comment()` — Apply one comment action to every track of the library (``LIB``) or a playlist.
-- `clean_titles()`
+- `clean_titles()` — Drop the artist from titles that repeat it.
 - `FormatSwapDryRunReq`
 - `FormatSwapExecuteReq`
 - `FormatSwapExportReq`
@@ -967,7 +981,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `load_lib()`
 - `unload_lib()`
 - `rbx_export()` — Write tracks, or one playlist/folder with its NODE tree, as Rekordbox XML into ``EXPORT_DIR``.
-- `rbx_import()` — Imports tracks and metadata from a Rekordbox XML file.
+- `rbx_import()` — Add/update library tracks from a Rekordbox XML file, matched by path.
 - `gen_smart()` — Rebuild the "By Label" auto-playlists.
 - `PathRequest` — Generic single-path body used by every endpoint that needs to point at
 - `ImportPathsReq` — Drag-drop import body.
@@ -1146,7 +1160,8 @@ pairing_store — in-memory one-shot pairing codes (Phase-2 auth, T2).
 phrase_db_writer.py — write phrase memory cues into Rekordbox master.db (djmdCue).
 
 - `RekordboxLockedError` — master.db is locked — Rekordbox is probably running.
-- `backup_master_db()` — Copy `db_path` (+ its -wal) to timestamped `.phrasebak-*` files.
+- `backup_master_db()` — Copy `db_path` (+ its -wal + `masterPlaylists6.xml`) to timestamped backups.
+- `prune_backup_sets()` — Delete all but the newest `keep` sets of one backup family.
 - `restore_master_db()` — Roll master.db back from ONE backup set (all files, one timestamp).
 - `write_phrase_memory_cues()` — Write phrase memory cues (Kind=0) into djmdCue for one track.
 
@@ -1232,11 +1247,12 @@ RBEP Parser — Parses Rekordbox Editor Project (.rbep) files.
 *(no module docstring)*
 
 - `PlaylistNotFoundError`
+- `BeatgridsLoadingError` — The live library's beat grids are still loading; an export now would have no TEMPO.
 - `RbxExportResult`
 - `RekordboxBridge`
 - `  RekordboxBridge.export_collection()` — Selected tracks as Rekordbox XML.
 - `  RekordboxBridge.export_playlist()` — One library playlist, or a folder with its subtree, as Rekordbox XML.
-- `  RekordboxBridge.import_library()` — Imports data from a Rekordbox XML and updates the local database.
+- `  RekordboxBridge.import_library()` — Add or update library tracks from a Rekordbox XML COLLECTION, matched by path.
 
 ### `app/rekordbox_export.py`
 
@@ -1273,7 +1289,8 @@ Constant-time equality helper for tokens, secrets, HMAC outputs.
 - `  FileManager.move_track()`
 - `LibraryTools`
 - `  LibraryTools.find_duplicates()`
-- `  LibraryTools.clean_track_titles()` — Removes artist name from track title if redundant.
+- `  LibraryTools.plan_clean_titles()` — Titles that repeat the artist, ``[{id, old, new}]``.
+- `  LibraryTools.clean_track_titles()` — Apply ``plan_clean_titles``.
 - `  LibraryTools.generate_smart_playlists()` — Build the "By Label" auto-playlists.
 - `  LibraryTools.smart_rename()`
 - `SettingsManager`
@@ -1313,11 +1330,20 @@ Smart-Playlist evaluator.
 - `to_xml_attrs()` — Serialize SmartList criteria to XML <SmartList> attributes (root-level).
 - `from_xml_node()` — Parse <SmartList> XML element → criteria dict.
 
+### `app/smart_rename.py`
+
+Smart-rename: audio files on disk from a token pattern, library row follows the file.
+
+- `build_name()` — File stem for ``track``; "" when nothing usable is left.
+- `free_target()` — ``src``'s folder + ``stem`` + suffix; ``_1``, ``_2``...
+- `rename_tracks()` — Rename each track's file and point its library row at the new name.
+
 ### `app/soundcloud_api.py`
 
 SoundCloud API client — playlists, likes, per-artist catalogue, and track search.
 
-- `get_sc_client_id()` — Resolve a valid SoundCloud client_id.
+- `get_sc_client_id()` — Resolve a valid SoundCloud client_id for the public API (`api.soundcloud.com`).
+- `get_sc_web_client_id()` — client_id for `api-v2.soundcloud.com` (the web player's API): the scraped one first.
 - `AuthExpiredError` — Raised when the SoundCloud OAuth token is invalid or has expired.
 - `RateLimitError` — Raised when the API rate limit is exceeded and retries are exhausted.
 - `NotFoundError` — Raised when a SoundCloud resource is really gone (404), not an auth problem.
@@ -1377,6 +1403,19 @@ SoundCloud Downloader — Dedup-aware download pipeline with two acquisition pat
 - `  SoundCloudDownloader.note_names()` — Every task of one SoundCloud track shows the names the track carries now.
 - `  SoundCloudDownloader.cleanup_processes()` — No-op: kept for API compatibility.
 
+### `app/tag_backups.py`
+
+tag_backups — exact copy of an audio file before the app first rewrites its tags.
+
+- `BackupEntry` — One generation: the exact copy and its manifest.
+- `backup_root()` — ``%APPDATA%/MusicLibraryManager/tag-write-backups`` (format-swap's convention).
+- `file_key()` — Store key of one audio file: stable across spellings of the same path.
+- `generations()` — Every intact generation of one file, oldest first.
+- `ensure_backup()` — The generation holding this file's state before the app's writes; copy if none.
+- `record_written()` — Remember the app's own write, so the next one is not mistaken for a foreign edit.
+- `atomic_rewrite()` — Run ``mutate`` on a temp copy beside ``path``, then swap it in with ``os.replace``.
+- `restore()` — Put a generation (default: the newest) back over ``path``, byte for byte.
+
 ### `app/templates/build_template.py`
 
 Build a clean exportLibrary_template.db from any Rekordbox-exported USB stick.
@@ -1431,7 +1470,7 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbSyncEngine.calculate_diff()` — What a sync would change on the stick.
 - `  UsbSyncEngine.sync_collection()`
 - `  UsbSyncEngine.sync_playlists()`
-- `  UsbSyncEngine.sync_metadata()`
+- `  UsbSyncEngine.sync_metadata()` — PC -> stick: rewrite exportLibrary.db, export.pdb and rekordbox.xml, copy no audio.
 - `UsbActions` — High-level USB operations.
 - `  UsbActions.eject()` — Safely eject a USB drive on Windows with timeout/verification (Req 23).
 - `  UsbActions.set_label()` — Sets the volume label for a drive.
@@ -1446,6 +1485,7 @@ USB MYSETTING / DJMMYSETTING file read/write + schema for frontend.
 - `get_schema()` — Return the full editable-field schema, plus the current default value
 - `read_settings()` — Read all four MYSETTING files from a stick (use defaults where missing).
 - `write_settings()` — Write MYSETTING files to <USB>/PIONEER/.
+- `invalid_values()` — Why `values` cannot be saved: unknown files, keys or option values.
 - `build_devsetting()` — A valid 140-byte DEVSETTING.DAT with rekordbox's device defaults.
 - `write_devsetting()` — Seed PIONEER/DEVSETTING.DAT when missing or blank.
 - `write_defaults()` — Seed all four settings files with defaults where missing or blank.
@@ -1530,6 +1570,14 @@ Rekordbox collection XML (DJ_PLAYLISTS) writer for the /api/rekordbox/export bri
 - `RekordboxXML`
 - `  RekordboxXML.generate()` — Write ``tracks_data`` (info, beatGrid, cues) as DJ_PLAYLISTS XML; return its path.
 - `  RekordboxXML.generate_for_track()` — Legacy wrapper for single track generation.
+
+### `app/xml_upload.py`
+
+Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/clean``).
+
+- `InvalidLibraryXml` — The upload is no Rekordbox library XML; nothing was replaced.
+- `check_library_xml()` — Raise ``InvalidLibraryXml`` unless ``path`` parses as ``DJ_PLAYLISTS`` + ``COLLECTION``.
+- `replace_library_xml()` — Validate the upload, keep the old ``target``, swap the upload in and load it.
 
 
 ## frontend/src/ — React Frontend
@@ -2017,6 +2065,7 @@ Frontend-wide constants.
 - `TOAST_DURATION_LONG_MS()` — Duration for long-form error toasts that the user needs time to read (full failure paths in DAW / e…
 - `AUDIO_IMPORT_TIMEOUT_MS()` — Axios timeout for the synchronous audio-import endpoint (/api/audio/import → full analysis pipeline…
 - `IMPORT_TASK_POLL_INTERVAL_MS()` — Poll cadence for /api/import/tasks while one or more uploaded files are still being analysed in the…
+- `XML_IMPORT_TIMEOUT_MS()` — Axios timeout for loading a Rekordbox XML as the library (/api/xml/clean: upload + parse).
 - `ARTIST_MERGE_POLL_INTERVAL_MS()` — Poll cadence for a running artist-merge job (POST /api/artists/merge/apply → job_id, then GET /api/…
 - `ARTIST_MERGE_MAX_POLL_FAILURES()` — Consecutive failed status polls tolerated before the dialog stops waiting and tells the user it los…
 - `ARTIST_LONG_OP_TIMEOUT_MS()` — Axios timeout for the long artist-hub mutations (merge apply, merge revert, projection sync).
@@ -2025,6 +2074,7 @@ Frontend-wide constants.
 - `ARTIST_DOWNLOAD_MAX_POLL_FAILURES()` — Consecutive failed download-status polls tolerated before the view stops waiting and says it lost t…
 - `ARTIST_CATALOGUE_PAGE_SIZE()` — Rows one catalogue bucket renders before the "show more" button.
 - `SMART_PLAYLIST_LABEL_THRESHOLD()` — Minimum tracks a label needs before POST /api/library/smart-playlists writes a playlist for it.
+- `CLEAN_TITLES_PREVIEW_ROWS()` — Before/after pairs the "Clean" confirm dialog lists before it writes any title.
 - `ARTIST_DISCOVER_TIMEOUT_MS()` — Axios timeout for GET /api/artists/discover.
 - `ARTIST_SYNC_RUN_TIMEOUT_MS()` — Axios timeout for POST /api/artists/sync/run.
 - `ARTIST_SYNC_STATUS_POLL_MS()` — Poll cadence for GET /api/artists/sync/status while the Artists tab is open.
@@ -2104,6 +2154,16 @@ Tiny module-level auth state shared across the frontend.
 
 AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kick / Punch) - Mid: 400 Hz - 200…
 
+### `frontend/src/utils/insightsStats.js`
+
+Insights dashboard numbers, derived from the library track list (`GET /api/library/tracks?light=true`).
+
+- `deriveStatsFromTracks()` — Insights dashboard numbers, derived from the library track list (`GET /api/library/tracks?light=tru…
+
+### `frontend/src/utils/insightsStats.test.js`
+
+30 rare keys first in track order, the common key last: the grid used to show
+
 ### `frontend/src/utils/log.js`
 
 Dev-only logging utility.
@@ -2120,6 +2180,16 @@ Open a web link outside the app: the system browser in Tauri, a new tab in the b
 ### `frontend/src/utils/openExternal.test.js`
 
 node:test — `node --test frontend/src/utils/openExternal.test.js`
+
+### `frontend/src/utils/renamePattern.js`
+
+Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
+
+- `RENAME_TOKENS()` — Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
+
+### `frontend/src/utils/renamePattern.test.js`
+
+Same cases as tests/test_smart_rename.py: the preview must name files like the backend.
 
 ### `frontend/src/utils/theme.js`
 
@@ -2288,7 +2358,7 @@ PRIVACY: do not hold the actual OAuth token in React state — the real
 
 ### `frontend/src/components/ToolsView.jsx`
 
-Mirror of LibraryTools.smart_rename's token substitution + sanitisation,
+*(no module docstring)*
 
 ### `frontend/src/components/TrackTable.jsx`
 
@@ -2317,7 +2387,7 @@ Waveform editor used by Ranking mode (simpleMode): master + overview WaveSurfer,
 
 ### `frontend/src/components/XmlCleanView.jsx`
 
-Using existing endpoint but improved backend logic
+*(no module docstring)*
 
 ### `frontend/src/components/artistHub/ArtistDetail.jsx`
 
@@ -3552,6 +3622,12 @@ Artist-Hub merge apply/revert tests (T-6 + T-11a — app/artist_store/merge.py).
 - `test_apply_refuses_a_group_with_nothing_to_absorb()`
 - `test_apply_refuses_a_bare_artist_name_where_a_group_id_belongs()`
 - `test_tag_updates_only_ever_carries_the_allowlisted_field()`
+- `test_apply_snapshots_db_and_playlist_xml_before_the_first_write()`
+- `test_snapshot_comes_before_the_canonical_artist_is_created()`
+- `test_a_failed_snapshot_refuses_the_merge_before_any_write()`
+- `test_revert_takes_its_own_snapshot()`
+- `test_merge_keeps_only_the_newest_snapshot_sets()`
+- `test_a_fake_backend_takes_no_snapshot()`
 
 ### `tests/test_artist_merge_preview.py`
 
@@ -4040,6 +4116,16 @@ BPM from a regression line through all beats, uniform grid for steady tracks (B5
 - `test_steady_128_bpm_track_gets_exact_tempo_and_uniform_grid()`
 - `test_tempo_change_keeps_the_tracked_beats()`
 
+### `tests/test_clean_titles.py`
+
+Clean titles: drop the artist from titles that repeat it, preview first.
+
+- `lib()`
+- `test_plan_covers_both_ends_keeps_brackets_and_unicode()`
+- `test_dry_run_writes_nothing()`
+- `test_failed_write_is_reported_and_the_rest_goes_through()`
+- `test_route_previews_then_writes_each_title_once()`
+
 ### `tests/test_compare_rekordbox.py`
 
 Unit tests for the pure comparison helpers in scripts/compare_rekordbox.py.
@@ -4232,6 +4318,7 @@ Tests for app/download_registry.py — SoundCloud download dedup/history DB.
 - `registry()`
 - `test_register_and_dedup()`
 - `test_upsert_updates_status_keeps_metadata()`
+- `test_downloaded_upsert_records_the_file_format()` — The downloader inserts `downloading` first, then upserts `downloaded` with the
 - `test_update_analysis_and_persistence()`
 - `test_find_by_hash_and_mark_failed()`
 - `test_delete_entry_commits()`
@@ -4258,6 +4345,31 @@ Duplicate finder: O(n) digest grouping, parallel fingerprinting, location index.
 - `test_location_index_first_match_wins_and_keeps_all()`
 - `test_location_index_matches_like_windows_path_equality()`
 - `test_member_info_survives_bad_numeric_metadata()`
+
+### `tests/test_duplicate_merge.py`
+
+Duplicate merges: refuse a live library, really merge an XML library.
+
+- `test_live_library_merge_is_refused_before_any_write()`
+- `xml_library()`
+- `test_path_merge_removes_dup_moves_playlist_entries_and_sums_plays()`
+- `test_path_merge_unknown_master_is_404()`
+- `test_id_merge_counts_real_removals()`
+- `test_merge_all_keeps_playlists_and_skips_blank_or_none_titles()`
+
+### `tests/test_export_waits_for_beatgrids.py`
+
+The Rekordbox XML export must never write a live library's tracks without beat grids.
+
+- `live()`
+- `library()`
+- `exports()`
+- `test_wait_returns_only_after_the_loader_pass()`
+- `test_a_reload_during_a_pass_waits_for_a_second_pass()`
+- `test_export_during_the_grid_load_waits_and_writes_every_tempo()`
+- `test_export_answers_503_instead_of_a_file_without_grids()`
+- `test_tracks_that_carry_their_own_grid_do_not_wait()`
+- `test_xml_mode_has_nothing_to_wait_for()`
 
 ### `tests/test_external_track_match.py`
 
@@ -4414,10 +4526,15 @@ One artwork resolver for the app and the stick (`app/library_artwork.py`).
 - `share()` — APPDATA -> tmp; returns the Rekordbox share folder (with one cover in it).
 - `test_imagepath_resolves_inside_the_share()`
 - `test_absolute_path_in_the_covers_folder_passes()`
+- `test_covers_dir_is_the_per_user_data_folder_not_the_code_tree()`
+- `test_legacy_covers_folders_stay_readable()`
 - `test_refusals_carry_the_routes_status()`
 - `test_without_appdata_a_share_path_is_refused()`
 - `test_library_artwork_file_is_none_where_the_route_refuses()`
 - `test_route_serves_and_refuses_through_the_resolver()`
+- `test_imported_cover_is_served_and_picked_for_the_stick()`
+- `test_imported_cover_from_an_id3_chunk_container()` — PC test 2026-11-28: a SoundCloud download converted to AIFF carried its cover
+- `test_read_artwork_without_a_cover_is_none()`
 
 ### `tests/test_library_format_swap.py`
 
@@ -4499,6 +4616,40 @@ Tests for app.library_format_swap.
 - `  TestMasterDbWriteLock.test_db_lock_is_the_global_write_lock()` — Not a second private RLock that only serialises this module.
 - `  TestMasterDbWriteLock.test_every_master_db_mutation_holds_the_lock()`
 - `  TestMasterDbWriteLock.test_rollback_db_restore_holds_the_lock()` — rollback() overwrites master.db wholesale via shutil.copy2.
+- `swap_env()` — One m4a library row on disk + an engine wired to tmp dirs; ffmpeg faked.
+- `TestRekordboxRunningBatch`
+- `  TestRekordboxRunningBatch.test_refused_batch_is_stored_finished_with_the_error()`
+- `  TestRekordboxRunningBatch.test_execute_route_answers_409_before_starting_a_batch()`
+- `TestInPlaceFileSafety`
+- `  TestInPlaceFileSafety.test_converted_file_lands_under_the_target_name()`
+- `  TestInPlaceFileSafety.test_failed_encode_leaves_no_partial_file()`
+- `  TestInPlaceFileSafety.test_leftover_work_file_of_a_killed_run_is_replaced()`
+- `  TestInPlaceFileSafety.test_existing_target_file_is_never_overwritten()`
+- `  TestInPlaceFileSafety.test_aif_source_is_already_aiff()`
+- `TestPcmBitDepth`
+- `  TestPcmBitDepth.test_probe_bit_depth()`
+- `  TestPcmBitDepth.test_codec_keeps_24_bit()`
+- `  TestPcmBitDepth.test_cmd_uses_the_24_bit_codec()`
+- `  TestPcmBitDepth.test_24_bit_source_fails_instead_of_truncating()`
+- `  TestPcmBitDepth.test_24_bit_encode_uses_a_binary_with_that_encoder()`
+- `TestCoverCopy`
+- `  TestCoverCopy.test_cover_lands_in_an_aiff()`
+- `  TestCoverCopy.test_cover_lands_in_an_mp3()`
+- `  TestCoverCopy.test_source_without_cover_leaves_the_file_alone()`
+- `  TestCoverCopy.test_in_place_convert_copies_the_cover()`
+- `TestRollbackReloadsTheLibrary`
+- `  TestRollbackReloadsTheLibrary.test_rollback_reloads_after_the_snapshot_restore()`
+- `  TestRollbackReloadsTheLibrary.test_partial_db_restore_asks_for_a_restart_instead_of_reloading()`
+- `TestExportPartialCleanup`
+- `  TestExportPartialCleanup.test_failed_export_removes_its_partial_file()`
+
+### `tests/test_library_health_routes.py`
+
+Library-Health lists (/api/insights/low_quality|lost|no_artwork) answer light rows.
+
+- `library()`
+- `test_health_list_is_light_and_complete()`
+- `test_health_routes_run_in_the_threadpool()`
 
 ### `tests/test_library_measure_anlz.py`
 
@@ -4610,7 +4761,7 @@ Cue loading in `app.live_database`.
 - `test_mirror_carries_colour_fields_and_tolerates_their_absence()`
 - `test_falls_back_to_the_mirror_when_djmd_cue_raises()` — The real-world case: one bad row kills the whole batch read.
 - `test_fallback_warns_that_it_may_under_report()`
-- `test_kind_maps_to_the_position_mark_num_convention()` — Kind 0 is a memory cue (-1); hot slot N is Num N-1, i.e.
+- `test_kind_maps_to_the_position_mark_num_convention()` — Kind 0 is a memory cue (-1); Kinds 1-3, 5-9 are A-H; any other Kind stays a memory cue.
 - `test_out_point_marks_a_loop()`
 - `test_cues_land_on_their_own_track()`
 - `test_cue_for_an_unknown_track_is_ignored()`
@@ -4643,6 +4794,16 @@ An imported track's analysis must reach master.db (B4, 0.1 core-loop test).
 - `test_attach_import_anlz_refuses_a_uuid_that_escapes_the_share()`
 - `test_import_puts_anlz_in_the_share_in_live_mode_never_next_to_the_audio()`
 - `test_import_never_attaches_anlz_from_an_unusable_analysis()`
+
+### `tests/test_live_mytags.py`
+
+Live MyTag writes: report failure, keep the cache equal to master.db, hold db_lock.
+
+- `test_load_lists_each_tag_once_per_track()`
+- `test_failed_writes_raise_and_leave_the_cache_alone()`
+- `test_written_changes_update_every_cached_view_under_db_lock()`
+- `test_partial_failure_keeps_what_was_written()`
+- `test_route_reports_a_failed_write()`
 
 ### `tests/test_live_playlist_b11.py`
 
@@ -5018,6 +5179,12 @@ Unit tests for app/phrase_db_writer.py (djmdCue memory-cue writer).
 - `test_restore_refuses_a_set_without_the_main_db()`
 - `test_restore_returns_zero_when_no_backups()`
 - `test_restore_refuses_while_rekordbox_runs()`
+- `test_backup_set_includes_the_playlist_xml()`
+- `test_restore_puts_the_playlist_xml_back_with_the_db()`
+- `test_restore_leaves_an_xml_the_set_does_not_hold()`
+- `test_a_decrypted_copy_never_pulls_in_the_playlist_xml()` — The XML belongs to master.db; a copy's set must not carry (and restore) it.
+- `test_backup_families_never_mix()`
+- `test_prune_keeps_the_newest_sets_of_one_family()`
 - `TestMasterDbWriteLock` — Snapshot and restore are master.db writers — they hold the global lock.
 - `  TestMasterDbWriteLock.test_db_lock_is_the_global_write_lock()`
 - `  TestMasterDbWriteLock.test_snapshot_is_taken_under_the_lock()` — Outside it, another writer can commit between copy and write.
@@ -5078,6 +5245,9 @@ Tests for app/playcount_sync.py — USB <-> PC play-count sync engine.
 - `test_roundtrip_meta_is_json_serializable()`
 - `test_pc_db_write_holds_db_lock()` — Every master.db writer serialises on ``app.database._db_write_lock``.
 - `test_no_pc_db_skips_the_pc_side_and_patches_the_usb_xml()` — XML library (``pc_db_path=None``): rbox is never touched, the USB XML still is.
+- `test_neither_side_newer_after_a_sync_is_a_conflict_not_usb()`
+- `test_pc_write_sets_dj_play_count_through_update_content()`
+- `test_diff_route_matches_live_cache_rows_by_id()`
 
 ### `tests/test_popularity_engine.py`
 
@@ -5121,11 +5291,21 @@ Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser.
 
 ### `tests/test_rekordbox_bridge.py`
 
-Tests for app/rekordbox_bridge.py — Rekordbox XML <-> local DB import.
+Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library.
 
-- `test_import_updates_existing_and_adds_new()`
+- `xml()`
+- `test_live_import_matches_forward_slash_paths_and_sends_only_changes()`
+- `test_reimport_of_identical_tags_writes_nothing()`
+- `test_new_unanalysed_track_is_added_without_invented_values()`
+- `test_xml_mode_import_takes_grid_cues_bpm_key_and_raw_rating()`
+- `test_live_rating_is_converted_to_stars()`
+- `test_track_without_tempo_keeps_the_library_grid()`
+- `test_failed_track_is_named_in_errors()`
 - `test_import_no_collection_raises()`
-- `test_import_parses_beatgrid()`
+- `test_import_route_status_reflects_failures()`
+- `test_export_writes_live_cues_as_position_marks()`
+- `test_export_keeps_xml_library_position_marks()`
+- `test_path_key_is_the_same_on_every_os()` — CI runs on Linux, where os.path.normcase/normpath leave backslashes alone.
 
 ### `tests/test_rekordbox_running_guard.py`
 
@@ -5148,6 +5328,24 @@ Live master.db writers refuse while Rekordbox runs (B13); playlist create + XML 
 - `test_export_stays_inside_exports()`
 - `test_export_refuses_unusable_names()`
 - `test_export_with_no_known_track_is_400()`
+
+### `tests/test_rekordbox_smart_list_rules.py`
+
+Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes.
+
+- `live()`
+- `test_is_means_equal_not_contains()`
+- `test_contains_and_does_not_contain()`
+- `test_starts_and_ends_with()`
+- `test_bpm_greater_less_range_are_bpm_times_100()`
+- `test_duration_greater()`
+- `test_empty_genre_is_the_no_genre_list()`
+- `test_empty_rating_counts_as_no_stars()`
+- `test_rating_range_and_colour()`
+- `test_mytag_signed_id_contains_and_not_contains()`
+- `test_any_is_logical_operator_2()`
+- `test_rekordbox_property_names()`
+- `test_stock_date_in_the_last()`
 
 ### `tests/test_require_session.py`
 
@@ -5301,6 +5499,10 @@ Tests for `app/services.py`.
 - `  TestSmartPlaylistsRetiredArtistBranch.test_existing_by_artist_folder_is_reported_never_deleted()` — A user who already ran the old generator keeps their playlists.
 - `  TestSmartPlaylistsRetiredArtistBranch.test_no_legacy_folder_reports_none()`
 - `  TestSmartPlaylistsRetiredArtistBranch.test_unreachable_auto_folder_reports_not_ok()`
+- `TestLabelPlaylistsRerun` — A second run reuses the label playlists (it created each one again, side by side).
+- `  TestLabelPlaylistsRerun.test_second_run_changes_nothing()`
+- `  TestLabelPlaylistsRerun.test_newly_labelled_track_is_added_and_nothing_removed()`
+- `  TestLabelPlaylistsRerun.test_failed_playlist_write_is_reported()`
 
 ### `tests/test_settings_caps.py`
 
@@ -5365,6 +5567,24 @@ Tests for app/smart_playlist_engine.py — the smart-playlist rule evaluator.
 - `test_from_xml_node_parses_conditions()`
 - `test_from_xml_node_none_returns_empty()`
 - `test_to_xml_attrs_roundtrips_root_flags()`
+- `test_missing_text_value_counts_as_empty()`
+- `test_app_smart_list_track_list_shows_its_matches()`
+- `test_update_keeps_tree_node_and_track_list_in_step()`
+- `test_update_refuses_rekordbox_lists_and_unknown_ids()`
+- `test_update_route_refused_edit_is_409_not_success()`
+
+### `tests/test_smart_rename.py`
+
+Smart-rename: the library row follows the file, names match the preview.
+
+- `test_build_name_matches_the_preview()`
+- `test_row_follows_file_and_collisions_get_free_suffixes()`
+- `test_refused_library_update_restores_the_file_name()`
+- `test_unusable_names_are_errors_and_touch_nothing()`
+- `test_unchanged_name_is_left_alone()`
+- `test_live_update_track_path_writes_folder_path_and_file_name()`
+- `test_live_update_track_path_write_failure_is_false()`
+- `test_facade_live_mode_delegates_to_the_live_backend()`
 
 ### `tests/test_soundcloud_api.py`
 
@@ -5378,6 +5598,13 @@ Tests for `app/soundcloud_api.py`.
 - `  TestSCGetStatus.test_429_then_200_succeeds()` — 429 then 200 → helper should sleep (we've stubbed it) and retry.
 - `  TestSCGetStatus.test_429_exhausted_raises_rate_limit()` — Persistent 429s beyond max_retries raise RateLimitError.
 - `  TestSCGetStatus.test_200_with_malformed_json_raises_value_error()` — Status 200 but body isn't JSON → ValueError, not silent success.
+- `TestResolveTrackFromUrl`
+- `  TestResolveTrackFromUrl.test_unknown_url_is_none_not_expired_login()` — A mistyped track URL 404s on /resolve.
+- `  TestResolveTrackFromUrl.test_401_still_means_expired_login()`
+- `TestPaginateNextHref`
+- `  TestPaginateNextHref.test_foreign_next_href_is_not_followed()` — The cursor is server-supplied; the next GET would carry the OAuth header.
+- `  TestPaginateNextHref.test_lookalike_hosts_rejected()`
+- `  TestPaginateNextHref.test_soundcloud_next_href_is_followed()`
 - `TestFuzzyMatch` — The matcher uses SequenceMatcher >=0.65 with an early-exit on
 - `  TestFuzzyMatch.engine()`
 - `  TestFuzzyMatch.test_exact_normalised_title_match()`
@@ -5568,6 +5795,29 @@ Security regression tests for app/soundcloud_downloader.
 - `TestSizeLimits` — The byte-budget constant must stay sane — too small breaks WAV/FLAC,
 - `  TestSizeLimits.test_budget_is_at_least_500_mib()`
 - `  TestSizeLimits.test_budget_is_at_most_4_gib()`
+- `tmp_tempdir()`
+- `TestStreamToTemp`
+- `  TestStreamToTemp.test_non_allowlisted_host_makes_no_request()`
+- `  TestStreamToTemp.test_advertised_oversize_aborts_before_body()`
+- `  TestStreamToTemp.test_body_over_cap_without_content_length_is_dropped()`
+- `  TestStreamToTemp.test_token_only_on_first_party()`
+- `TestOfficialDownloadRedirect`
+- `  TestOfficialDownloadRedirect.test_redirect_off_allowlist_is_refused()`
+- `TestHlsCommand`
+- `  TestHlsCommand.test_signed_playlist_gets_no_token_and_keeps_guards()`
+- `  TestHlsCommand.test_first_party_playlist_gets_the_token()`
+- `  TestHlsCommand.test_hostile_playlist_never_reaches_ffmpeg()`
+- `TestTranscodingResolve` — api-v2 path: web-player client_id; the token never goes to a URL off SoundCloud.
+- `  TestTranscodingResolve.test_v2_uses_web_player_client_id()`
+- `  TestTranscodingResolve.test_web_client_id_falls_back_to_env_when_scrape_fails()`
+- `  TestTranscodingResolve.test_token_not_sent_to_off_sc_transcoding_url()`
+- `TestTranscodingChoice` — Lists as api-v2 served them for liked tracks on 2026-11-28.
+- `  TestTranscodingChoice.test_sq_beats_an_lq_entry_listed_first()`
+- `  TestTranscodingChoice.test_fixed_preset_beats_adaptive_at_equal_quality()`
+- `  TestTranscodingChoice.test_a_candidate_that_404s_on_signing_hands_over()` — Seen live: `abr_sq` 404s on signing, the fixed `lq` entry signs fine.
+- `  TestTranscodingChoice.test_a_403_on_signing_is_respected()` — SoundCloud refusing the account is final — no other candidate is tried.
+- `  TestTranscodingChoice.test_plain_hls_is_found_behind_encrypted_entries()`
+- `  TestTranscodingChoice.test_drm_only_track_is_refused_without_signing()`
 
 ### `tests/test_soundcloud_log_redaction.py`
 
@@ -5657,6 +5907,31 @@ Contract tests for ``GET /api/system/health`` -- unauth'd liveness probe.
 - `  TestHealthLeaksNothing.test_response_model_filters_undeclared_fields()` — ``response_model`` pins the schema so future edits can't leak.
 - `TestHealthHasNoSideEffects`
 - `  TestHealthHasNoSideEffects.test_does_not_lazily_build_live_db()` — ``db.active_db`` constructs ``LiveRekordboxDB`` on first touch.
+
+### `tests/test_tag_backups.py`
+
+Tag writes keep an exact copy first, rewrite atomically and respect the size cap.
+
+- `store()`
+- `test_first_write_keeps_an_exact_copy_and_later_writes_do_not()`
+- `test_every_spelling_of_one_path_shares_the_copy()`
+- `test_an_outside_edit_gets_its_own_generation()`
+- `test_a_restored_file_reuses_its_generation()`
+- `test_backup_false_takes_no_copy()`
+- `test_cap_prunes_the_oldest_copies_first()`
+- `test_a_copy_larger_than_the_cap_is_still_kept()`
+- `test_crash_leftovers_are_swept_but_an_unreadable_manifest_keeps_its_copy()`
+- `test_a_writer_failing_mid_save_leaves_the_original_byte_identical()`
+- `test_a_file_held_open_by_another_process_is_not_replaced()`
+- `test_a_file_changed_while_its_copy_was_edited_is_not_replaced()`
+- `test_a_track_streaming_to_the_player_does_not_block_the_write()` — The stream reader holds no handle between chunks (Windows refuses os.replace then).
+- `test_a_killed_process_leaves_the_original_untouched()` — A hard kill mid-save (no finally, no except) — the strongest crash we can stage.
+- `test_no_copy_means_no_write()`
+- `test_a_read_only_file_is_refused_without_a_copy()`
+- `test_log_lines_carry_no_path()`
+- `test_tags_land_audio_and_cover_stay_and_restore_is_byte_exact()`
+- `test_restore_refuses_a_damaged_copy()`
+- `test_restore_without_a_copy_is_a_no_op()`
 
 ### `tests/test_track_batch_tags.py`
 
@@ -5938,6 +6213,16 @@ Tests for `app/usb_manager.py`.
 - `  TestFormatDriveGate.test_posix_refuses_the_root_device()` — Formatting /dev/sda destroys / even when / is mounted from /dev/sda1.
 - `  TestFormatDriveGate.test_format_drive_refuses_without_spawning_a_subprocess()`
 
+### `tests/test_usb_metadata_sync.py`
+
+Metadata sync rewrites the stick databases and copies no audio (PC test 2026-11-28).
+
+- `no_analysis()`
+- `test_colour_lands_in_both_databases()`
+- `test_metadata_only_rewrites_rows_and_copies_no_audio()`
+- `test_engine_metadata_sync_needs_an_export()`
+- `test_engine_metadata_sync_runs_both_writers_without_copying()`
+
 ### `tests/test_usb_mysettings.py`
 
 Tests for app/usb_mysettings.py — Pioneer MYSETTING file schema + I/O.
@@ -5951,6 +6236,22 @@ Tests for app/usb_mysettings.py — Pioneer MYSETTING file schema + I/O.
 - `test_every_field_has_required_keys_and_unique()`
 - `test_io_degrades_without_pyrekordbox()`
 - `test_enum_options_empty_without_pyrekordbox()`
+
+### `tests/test_usb_mysettings_roundtrip.py`
+
+MYSETTING saves round-trip every option and keep what they do not change (PC test 2026-11-28).
+
+- `test_every_offered_option_round_trips()`
+- `test_play_mode_continue_is_written()`
+- `test_unchanged_save_keeps_the_file_byte_for_byte()`
+- `test_one_change_touches_its_byte_and_the_crc_only()`
+- `test_partial_body_keeps_the_other_fields_on_the_stick()`
+- `test_a_file_with_a_wrong_crc_is_not_patched()`
+- `test_invalid_values_names_every_problem()`
+- `test_an_unknown_code_on_the_stick_can_be_posted_back()`
+- `stick()`
+- `test_route_refuses_a_bad_value_and_writes_nothing()`
+- `test_route_writes_play_mode_continue()`
 
 ### `tests/test_usb_profile_route.py`
 
@@ -6154,6 +6455,13 @@ GET /api/audio/waveform: off-loop compute, disk cache, in-flight dedup.
 - `test_non_positive_pps_rejected()`
 - `test_sandbox_still_enforced()`
 
+### `tests/test_worker_processes.py`
+
+Pool workers must not outlive the backend process.
+
+- `test_worker_exits_when_its_parent_is_killed()`
+- `test_terminate_worker_processes_ends_the_pool()`
+
 ### `tests/test_xml_clean_offloop.py`
 
 POST /api/xml/clean: upload copy + full library reload run off the event loop.
@@ -6179,6 +6487,7 @@ Tests for app/xml_generator.py — Rekordbox collection XML export.
 - `test_control_characters_do_not_break_the_file()`
 - `test_tempo_uses_rekordbox_battito_attribute()`
 - `test_export_round_trips_through_the_xml_library_loader()`
+- `test_xml_library_keeps_an_absolute_local_path()` — Export then load gives back the same absolute path on this OS.
 - `test_without_playlists_root_stays_alone_with_count_zero()`
 - `test_playlist_node_keeps_order_and_repeats()`
 - `test_folders_nest_with_child_count()`
@@ -6193,6 +6502,17 @@ Tests for app/xml_generator.py — Rekordbox collection XML export.
 - `test_route_track_ids_with_a_name_form_one_playlist()`
 - `test_route_track_ids_without_a_name_keep_root_alone()`
 - `test_route_refuses_without_writing()`
+
+### `tests/test_xml_upload.py`
+
+POST /api/xml/clean: refuse a live library, never lose the previous XML library.
+
+- `xml_db()` — XML library loaded from ``rekordbox.xml`` in the cwd, like the default XML mode.
+- `test_live_library_is_refused_and_no_file_written()`
+- `test_upload_becomes_the_library_and_the_old_file_is_kept()`
+- `test_bad_upload_is_400_and_changes_nothing()`
+- `test_failed_load_puts_the_old_file_back()`
+- `test_pending_changes_are_saved_into_the_backup_not_over_the_upload()`
 
 
 ## scripts/ — Dev/Build Utilities
