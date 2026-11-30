@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Performance (PC re-measure of the 0.5 perf work):
+  - Fixed: assigning, excluding or clearing a track on an artist page answered with
+    the track's full row including its beat grid (~26 kB per click on a real
+    library). It now answers with the light row (~1 kB); `light=false` keeps the
+    full one.
 - Library tools (Utilities):
   - Fixed: the Lost / Low Quality / No Cover lists sent every track with its
     full beat grid. On a 5000-track library "Lost" was 130 MB and froze the

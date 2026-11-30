@@ -2638,9 +2638,12 @@ def artist_local_track_candidates(
     dependencies=[Depends(require_session)],
 )
 def artist_local_track_assign(
-    collection_id: str, track_id: str, r: ArtistTrackAssignReq
+    collection_id: str, track_id: str, r: ArtistTrackAssignReq, light: bool = True
 ) -> dict[str, Any]:
     """Correct the automatic attribution for one library track: assign, exclude or clear.
+
+    The answer's ``track`` row is light (``_light_track``) unless ``light=false``: with the
+    beat grids loaded a full row is ~30 kB, and the UI reads only its ``artist_role``.
 
     The automatic layers read names, and a DJ library is full of names that lie; the user
     knows. `exclude` beats every automatic match, `assign` adds any track under the role
@@ -2672,6 +2675,8 @@ def artist_local_track_assign(
         raise HTTPException(409, str(exc)) from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
+    if light and result.get("track") is not None:
+        result["track"] = _light_track(result["track"])
     return {"status": "ok", **result}
 
 
