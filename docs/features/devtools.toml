@@ -41,6 +41,17 @@ paths = ["docs/features/_roadmap.toml"]
 todo = ["Versionszuordnung mit dem User durchgehen und anpassen"]
 notes = "Gestapelt auf feat/feature-map-phases (PR #61). Erstbelegung 2026-11-14: alle 207 App-Features verteilt (+2 Tooling-Punkte in 0.5), devtools sonst nicht versioniert."
 
+[[feature]]
+id = "changelog-fragments"
+group = "Arbeitsweise"
+name = "Changelog-Fragmente"
+status = "in_progress"
+branch = "chore/changelog-fragments"
+desc = "Jede Änderung legt eine Datei changelog.d/<slug>.md an statt CHANGELOG.md zu editieren - parallele PRs kollidieren nicht mehr; scripts/changelog_assemble.py faltet sie deterministisch in [Unreleased], --check in CI + pre-commit."
+paths = ["scripts/changelog_assemble.py", "changelog.d/", "tests/test_changelog_assemble.py", ".claude/commands/changelog-bump.md"]
+related = ["claude-slash-commands", "ci-pipeline", "pre-commit-hooks", "feature-map"]
+notes = "Fragmente stehen in _meta.toml unter ignore: sie zählen in --active nicht als Baustelle oder Überschneidung."
+
 # ── Research-Pipeline ─────────────────────────────────────────────────────
 
 [[feature]]
@@ -117,8 +128,9 @@ id = "claude-slash-commands"
 group = "Claude-Setup"
 name = "Slash-Commands"
 status = "shipped"
-desc = "commit, pr-new, sync-check, changelog-bump, full-check, test-py, dev-full, tauri-*, route-add, help."
-paths = [".claude/commands/commit.md", ".claude/commands/pr-new.md", ".claude/commands/sync-check.md", ".claude/commands/changelog-bump.md", ".claude/commands/full-check.md", ".claude/commands/test-py.md", ".claude/commands/dev-full.md", ".claude/commands/tauri-*.md", ".claude/commands/route-add.md", ".claude/commands/help.md"]
+desc = "commit, pr-new, sync-check, full-check, test-py, dev-full, tauri-*, route-add, help (changelog-bump: changelog-fragments)."
+paths = [".claude/commands/commit.md", ".claude/commands/pr-new.md", ".claude/commands/sync-check.md", ".claude/commands/full-check.md", ".claude/commands/test-py.md", ".claude/commands/dev-full.md", ".claude/commands/tauri-*.md", ".claude/commands/route-add.md", ".claude/commands/help.md"]
+related = ["changelog-fragments"]
 
 [[feature]]
 id = "claude-agents-rules"

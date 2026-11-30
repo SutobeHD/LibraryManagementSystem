@@ -37,6 +37,7 @@ ignore = [
   "docs/architecture.md",
   "docs/research/_INDEX.md",
   "docs/features/**",
+  "changelog.d/",
 ]
 
 # Branches never shown as construction sites.
