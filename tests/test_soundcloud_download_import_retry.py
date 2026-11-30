@@ -131,6 +131,42 @@ def test_a_crashed_analysis_frees_the_track_for_a_retry(env, monkeypatch) -> Non
     assert imports == []
 
 
+def test_a_retry_of_a_file_already_in_the_library_links_it(env, monkeypatch) -> None:
+    """An earlier attempt got the row in and failed after it: "already exists" is done."""
+    import app.database as database
+
+    downloader, audio, _imports, state = env
+    state["fail"] = f"Track already exists in Rekordbox: {audio.name}"
+    library = types.SimpleNamespace(tracks={"7001": {"path": str(audio.absolute())}})
+    monkeypatch.setattr(database, "db", library)
+    _downloaded(audio)
+    downloader.tasks["t1"] = {"id": "t1", "sc_track_id": SC_ID, "stage_history": []}
+
+    downloader._trigger_analysis_async(SC_ID, audio, None, task_id="t1")
+    task = _wait(downloader, "t1", {"Completed", "Import Failed", "Analysis Failed"})
+
+    assert (task["status"], task["local_track_id"]) == ("Completed", "7001")
+    row = download_registry.get_record(SC_ID)
+    assert (row["status"], row["local_track_id"]) == ("analyzed", "7001")
+
+
+def test_a_lock_failure_is_not_mistaken_for_a_library_track(env, monkeypatch) -> None:
+    import app.database as database
+
+    downloader, audio, _imports, _state = env
+    other = audio.with_name("Other.aiff")
+    monkeypatch.setattr(
+        database, "db", types.SimpleNamespace(tracks={"7002": {"path": str(other.absolute())}})
+    )
+    _downloaded(audio)
+    downloader.tasks["t1"] = {"id": "t1", "sc_track_id": SC_ID, "stage_history": []}
+
+    downloader._trigger_analysis_async(SC_ID, audio, None, task_id="t1")
+    task = _wait(downloader, "t1", {"Completed", "Import Failed", "Analysis Failed"})
+
+    assert task["status"] == "Import Failed"
+
+
 @pytest.mark.parametrize(
     ("status", "local_id", "file_there", "retried"),
     [

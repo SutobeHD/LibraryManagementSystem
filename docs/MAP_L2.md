@@ -5633,6 +5633,8 @@ A download whose library import failed: truthful status, and a retry imports it.
 - `env()`
 - `test_a_failed_import_is_not_completed_and_a_new_request_imports_the_file()`
 - `test_a_crashed_analysis_frees_the_track_for_a_retry()`
+- `test_a_retry_of_a_file_already_in_the_library_links_it()` — An earlier attempt got the row in and failed after it: "already exists" is done.
+- `test_a_lock_failure_is_not_mistaken_for_a_library_track()`
 - `test_which_rows_are_retried()`
 
 ### `tests/test_soundcloud_download_recognition.py`

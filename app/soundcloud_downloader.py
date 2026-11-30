@@ -1269,6 +1269,23 @@ def _convert_to_target_format(src_path: Path, target: str) -> Path | None:
     return final
 
 
+def _library_track_for(file_path: Path) -> str | None:
+    """Id of the library track whose file is ``file_path``, or None."""
+    try:
+        from .database import db
+
+        tracks = dict(getattr(db, "tracks", None) or {})
+    except Exception as exc:  # no library loaded: nothing to match
+        logger.debug("[SC-DL] library lookup skipped: %s", exc)
+        return None
+    target = file_path.absolute()  # MUSIC_DIR is cwd-relative; library paths are absolute
+    for tid, track in tracks.items():
+        path = track.get("path") if isinstance(track, dict) else None
+        if path and Path(path) == target:
+            return str(tid)
+    return None
+
+
 def _import_retry_file(record: dict) -> Path | None:
     """The file of a download that never reached the library, for a retry; else None.
 
@@ -1936,6 +1953,11 @@ class SoundCloudDownloader:
             return None, "keine Track-ID vom Import"
         except Exception as exc:
             logger.error("[SC-DL] Auto-import failed for %s: %s", file_path, exc)
+            known = _library_track_for(file_path)
+            if known:
+                # An earlier attempt got the row in and failed after it ("already exists").
+                logger.info("[SC-DL] %s is in the library already as %s", file_path.name, known)
+                return known, None
             return None, str(exc) or type(exc).__name__
 
     def _write_companion_anlz(self, file_path: Path, result: dict) -> None:
