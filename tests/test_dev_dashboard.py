@@ -427,6 +427,69 @@ def test_tested_growth_cumulates_and_counts_month_dates() -> None:
     assert g["last7"] == 2
 
 
+# ── research pipeline + run meta ───────────────────────────────────────────
+
+
+def test_pipeline_state_groups_docs_gates_and_unknown_states(tmp_path: Path) -> None:
+    import pipeline_status as ps
+
+    def doc(stage: str, state: str, slug: str, last: date | None) -> ps.Doc:
+        return ps.Doc(stage, state, slug, tmp_path / f"{state}_{slug}.md", last)
+
+    docs = [
+        doc("implement", "approvalgate", "recording-booth", date(2026, 6, 1)),
+        doc("research", "exploring", "waveform-overhaul", date(2026, 11, 22)),
+        doc("research", "weird", "odd-one", None),
+        doc("archived", "implemented", "security-x_2026-05-17", date(2026, 5, 17)),
+    ]
+    p = dd.pipeline_state(docs, {"recording-booth": "recording-booth", "security-x": "sec-x"})
+    assert p["total"] == 4
+    assert [(g["slug"], g["label"], g["feature"]) for g in p["gates"]] == [
+        ("recording-booth", "Approval", "recording-booth")
+    ]
+    research = next(s for s in p["stages"] if s["stage"] == "research")
+    lanes = {lane["state"]: lane for lane in research["lanes"]}
+    assert lanes["exploring"]["count"] == 1 and lanes["exploring"]["label"] == "Erkundung"
+    assert lanes["weird"]["known"] is False  # unexpected prefix stays visible
+    archived = next(s for s in p["stages"] if s["stage"] == "archived")
+    impl = next(lane for lane in archived["lanes"] if lane["state"] == "implemented")
+    assert impl["docs"][0]["feature"] == "sec-x"  # archive date suffix stripped for the lookup
+    assert p["last_move"] == "2026-11-22"
+
+
+def test_run_meta_reads_escaped_description_and_session_title(tmp_path: Path) -> None:
+    session = tmp_path / "sess"
+    scripts = session / "workflows" / "scripts"
+    scripts.mkdir(parents=True)
+    (scripts / "my-run-wf_x.js").write_text(
+        "export const meta = { name: 'my-run', description: 'it\\'s the round', "
+        'phases: [ { title: "Build" }, { title: "Review" } ] }',
+        encoding="utf-8",
+    )
+    (session / "custom-title.json").write_text("not json", encoding="utf-8")
+    meta = dd.run_meta(session, "wf_x")
+    assert meta["name"] == "my-run" and meta["script"] == "my-run-wf_x.js"
+    assert meta["description"] == "it's the round"
+    assert meta["phases"] == ["Build", "Review"]
+    assert meta["session"] == ""  # broken title file ignored
+    assert dd.run_meta(session, "wf_missing")["name"] == "wf_missing"
+
+
+def test_default_projects_dir_is_the_main_checkout_slug() -> None:
+    runner = FakeRunner(
+        {
+            "git rev-parse --path-format=absolute --git-common-dir": (
+                0,
+                "/home/u/My Repo.v2/.git\n",
+                "",
+            )
+        }
+    )
+    path = dd.default_projects_dir(runner)
+    assert path.parent == Path.home() / ".claude" / "projects"
+    assert path.name == "-home-u-My-Repo-v2"
+
+
 # ── gh + git (mocked runner) ───────────────────────────────────────────────
 
 

@@ -4150,6 +4150,9 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `test_roadmap_state_fixture_bar_phases_and_order()`
 - `test_roadmap_state_matches_feature_map_on_the_real_registry()`
 - `test_tested_growth_cumulates_and_counts_month_dates()`
+- `test_pipeline_state_groups_docs_gates_and_unknown_states()`
+- `test_run_meta_reads_escaped_description_and_session_title()`
+- `test_default_projects_dir_is_the_main_checkout_slug()`
 - `FakeRunner`
 - `test_open_prs_parses_ci_per_job_and_drops_bad_urls()`
 - `test_merged_prs_sorted_newest_first()`
