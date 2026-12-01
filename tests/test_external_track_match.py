@@ -1,8 +1,9 @@
-"""external_track_match unit tests (external-track-match-unified-module T-3..T-9).
+"""external_track_match unit tests (external-track-match-unified-module T-3..T-10).
 
 Covers the standalone module: pure title functions, version-tag parser (per the
-remix-detector regex catalogue), verbatim fuzzy-match port, fingerprint PATH-detect
-shell, adapter registry, and the no-DB-writer-imports invariant.
+remix-detector regex catalogue), fuzzy matcher (brute force + ``LocalTrackIndex``) and
+its SoundCloud-sync baseline, fingerprint PATH-detect shell, adapter registry, and the
+no-DB-writer-imports invariant.
 
 The ≥200-row labelled-corpus recall test (T8/T12) is owner-labelling work and is
 NOT included here — these cases gate function correctness, not the recall metric.
@@ -11,11 +12,16 @@ NOT included here — these cases gate function correctness, not the recall metr
 from __future__ import annotations
 
 import ast
+import json
+import random
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
 from app import external_track_match as etm
+
+_FIXTURES = Path(__file__).parent / "fixtures" / "external_track_match"
 
 
 @pytest.fixture(autouse=True)
@@ -165,6 +171,87 @@ def test_fuzzy_match_picks_best_above_threshold():
     tid, score = etm.fuzzy_match_with_score("Strobe Radio Edit", "Deadmau5", cands)
     assert tid == "t1"
     assert 0.65 <= score <= 1.0
+
+
+def test_fuzzy_match_duration_vetoes_exact_title_of_other_length():
+    cands = {
+        "long": {"Title": "Hollow", "Artist": "A", "TotalTime": 352},
+        "right": {"Title": "Hollow", "Artist": "B", "TotalTime": 268},
+    }
+    assert etm.fuzzy_match_with_score("Hollow", "x", cands) == ("long", 1.0)
+    assert etm.fuzzy_match_with_score("Hollow", "x", cands, duration_s=268.6) == ("right", 1.0)
+    assert etm.fuzzy_match_with_score("Hollow", "x", cands, duration_s=600) == (None, 0.0)
+
+
+def test_fuzzy_match_unknown_length_never_vetoes():
+    cands = {"t": {"Title": "Hollow", "Artist": "A", "TotalTime": 0}}
+    assert etm.fuzzy_match_with_score("Hollow", "x", cands, duration_s=999) == ("t", 1.0)
+    timed = {"t": {"Title": "Hollow", "Artist": "A", "TotalTime": 352}}
+    for unknown in (None, 0):
+        assert etm.fuzzy_match_with_score("Hollow", "x", timed, duration_s=unknown) == ("t", 1.0)
+
+
+def _sc_baseline() -> dict:
+    return json.loads((_FIXTURES / "sc_baseline.json").read_text(encoding="utf-8"))
+
+
+def test_fuzzy_match_with_score_equivalence_to_sc_baseline():
+    """T13: 50 queries recorded from the SC sync engine BEFORE T-10 moved its matcher here.
+
+    The module brute force, ``LocalTrackIndex`` and the engine (now a delegate) must all
+    still give the recorded ``(local_id, score)`` pair — veto, ties and Unicode included.
+    """
+    from app.soundcloud_api import SoundCloudSyncEngine
+
+    doc = _sc_baseline()
+    library = doc["library"]
+    assert len(doc["queries"]) == 50
+    index = etm.LocalTrackIndex(library)
+    engine = SoundCloudSyncEngine(MagicMock())
+    for q in doc["queries"]:
+        want = tuple(q["expected"])
+        ms = q["duration_ms"]
+        seconds = ms / 1000 if ms is not None else None
+        title, artist = q["title"], q["artist"]
+        assert etm.fuzzy_match_with_score(title, artist, library, duration_s=seconds) == want, q
+        assert index.best_match(title, artist, seconds) == want, q
+        assert engine._fuzzy_match_with_score(title, artist, library, ms) == want, q
+
+
+def test_local_track_index_equals_brute_force_with_lengths():
+    """Small vocabulary: many same-title tracks, equal ratios and veto hits at once."""
+    rng = random.Random(7)
+    words = ("deep", "water", "hollow", "night", "drive", "acid", "rain", "echo", "ritual")
+
+    def phrase() -> str:
+        return " ".join(rng.choice(words) for _ in range(rng.randint(1, 3)))
+
+    library = {
+        str(i): {
+            "Title": phrase(),
+            "Artist": rng.choice(("ana", "bo", "cy", "")),
+            "TotalTime": rng.choice((0, 180, 185, 300, 305, 420)),
+        }
+        for i in range(300)
+    }
+    index = etm.LocalTrackIndex(library)
+    for _ in range(300):
+        title, artist = phrase(), rng.choice(("ana", "bo", "cy", "zed"))
+        seconds = rng.choice((None, 0, 182.0, 300.0, 311.0, 500.0))
+        assert index.best_match(title, artist, seconds) == etm.fuzzy_match_with_score(
+            title, artist, library, duration_s=seconds
+        ), (title, artist, seconds)
+
+
+def test_soundcloud_engine_uses_the_module_index():
+    """T-10: the SC engine keeps no matcher of its own."""
+    from app import soundcloud_api
+
+    assert soundcloud_api._LocalTrackIndex is etm.LocalTrackIndex
+    engine = soundcloud_api.SoundCloudSyncEngine(MagicMock())
+    assert engine._normalize_title("Café, Olé!") == etm.normalize_title(
+        "Café, Olé!", nfd_fold=False
+    )
 
 
 # ── adapter registry ─────────────────────────────────────────────────────────

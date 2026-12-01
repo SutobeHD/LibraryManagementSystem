@@ -30,7 +30,6 @@ never as a cache key.
 
 from __future__ import annotations
 
-import functools
 import logging
 import os
 import re
@@ -39,15 +38,12 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from difflib import SequenceMatcher
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import requests
 
-if TYPE_CHECKING:
-    import numpy as np
-    import numpy.typing as npt
+from . import external_track_match as etm
 
 logger = logging.getLogger(__name__)
 
@@ -1671,225 +1667,9 @@ def search_tracks_many(
 # Local-library match index
 # ──────────────────────────────────────────────────────────────────────────────
 
-#: Minimum combined ``artist - title`` ``SequenceMatcher`` ratio for a fuzzy match.
-_FUZZY_MATCH_THRESHOLD = 0.65
-_LCS_WORD_BITS = 64
-
-
-@functools.lru_cache(maxsize=1)
-def _numpy() -> Any:
-    """numpy on first use only: ``app.main`` imports this module at sidecar boot."""
-    import numpy
-
-    return numpy
-
-
-@functools.lru_cache(maxsize=1)
-def _bit_tables() -> tuple[Any, Any]:
-    """``(all-ones uint64, per-byte popcount table)``, built on the first index query."""
-    np = _numpy()
-    all_ones = np.uint64(0xFFFF_FFFF_FFFF_FFFF)
-    byte_popcount = np.array([bin(i).count("1") for i in range(256)], dtype=np.int64)
-    return all_ones, byte_popcount
-
-
-#: A char present in at least this share of rows gets a dense mask column (whole-array
-#: ops); rarer chars update only their own rows via fancy indexing.
-_DENSE_COLUMN_MIN_SHARE = 0.25
-#: ``bound >= ratio`` holds exactly in float (same ``2.0 * n / total`` rounding, ``n`` larger).
-#: The slack only buys extra ``ratio()`` calls, never a missed or different match.
-_BOUND_SLACK = 1e-9
-#: A local track whose length differs from the SC track's by more than this is another
-#: recording. PC test 2026-11-29 (71 SC tracks, 3 playlists): all 45 correct matches were
-#: within 3 s; both wrong ones were 55 s and 83 s off, and the right file was in the library.
-_LENGTH_TOLERANCE_S = 10.0
-
-
-def _normalize_match_title(title: str) -> str:
-    return re.sub(r"[^\w\s]", "", title.lower().strip())
-
-
-def _track_seconds(track: Mapping[str, Any]) -> float:
-    """Local track length in seconds (``TotalTime``), 0.0 when unknown."""
-    try:
-        return max(float(track.get("TotalTime") or 0), 0.0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-class _LocalTrackIndex:
-    """Snapshot of the local library, built once per sync / preview, for SC track matching.
-
-    Answers exactly what the old per-SC-track brute force answered: the first track (dict
-    order) whose normalised title equals the SC title wins with ``1.0``; otherwise the first
-    track with the highest ``SequenceMatcher(None, sc, local).ratio()`` >= threshold.
-
-    It just skips the ``ratio()`` calls that cannot change the answer. ``ratio`` is
-    ``2*M / (len(a)+len(b))`` and the characters ``M`` in SequenceMatcher's matching blocks
-    form a common subsequence, so ``M <= LCS(a, b)``. LCS against every local track at once:
-    bit-parallel LCS (Allison-Dix / Hyyro) over one uint64 row per 64-char chunk of each
-    local string. Summed chunk LCS >= whole-string LCS, so long strings stay a valid bound.
-    Tracks are then scored best-bound-first and the scan stops once no bound can beat the
-    best ratio found.
-
-    With the SC track's length given, a local track more than ``_LENGTH_TOLERANCE_S``
-    off is no candidate (unknown lengths never veto): the next exact-title hit or the
-    next-best fuzzy candidate wins instead.
-    """
-
-    _dense: dict[str, npt.NDArray[np.uint64]]
-    _sparse: dict[str, tuple[npt.NDArray[np.intp], npt.NDArray[np.uint64]]]
-
-    def __init__(self, local_tracks: Mapping[str, Mapping[str, Any]]) -> None:
-        self._source = local_tracks
-        self._size = len(local_tracks)
-        self._tids: list[str] = []
-        self._combined: list[str] = []
-        self._exact: dict[str, list[int]] = {}
-        seconds: list[float] = []
-        first_row: list[int] = []
-        row_lengths: list[int] = []
-        char_rows: dict[str, tuple[list[int], list[int]]] = {}
-
-        for tid, track in local_tracks.items():
-            local_title = (track.get("Title") or "").lower()
-            local_artist = (track.get("Artist") or "").lower()
-            combined = f"{local_artist} - {local_title}"
-            norm_title = _normalize_match_title(local_title)
-            if norm_title:
-                self._exact.setdefault(norm_title, []).append(len(self._tids))
-            self._tids.append(tid)
-            self._combined.append(combined)
-            seconds.append(_track_seconds(track))
-            first_row.append(len(row_lengths))
-            for start in range(0, len(combined), _LCS_WORD_BITS):
-                chunk = combined[start : start + _LCS_WORD_BITS]
-                row = len(row_lengths)
-                masks: dict[str, int] = {}
-                bit = 1
-                for ch in chunk:
-                    masks[ch] = masks.get(ch, 0) | bit
-                    bit <<= 1
-                for ch, mask in masks.items():
-                    entry = char_rows.get(ch)
-                    if entry is None:
-                        char_rows[ch] = ([row], [mask])
-                    else:
-                        entry[0].append(row)
-                        entry[1].append(mask)
-                row_lengths.append(len(chunk))
-
-        self._n_rows = len(row_lengths)
-        np = _numpy()
-        self._lengths = np.array([len(c) for c in self._combined], dtype=np.int64)
-        self._seconds = np.array(seconds, dtype=np.float64)
-        self._first_row = np.array(first_row, dtype=np.intp)
-        self._row_lengths = np.array(row_lengths, dtype=np.int64)
-        self._row_low_bits = np.array([(1 << n) - 1 for n in row_lengths], dtype=np.uint64)
-        self._dense = {}
-        self._sparse = {}
-        dense_min_rows = self._n_rows * _DENSE_COLUMN_MIN_SHARE
-        for ch, (rows, row_masks) in char_rows.items():
-            row_idx = np.array(rows, dtype=np.intp)
-            mask_arr = np.array(row_masks, dtype=np.uint64)
-            if len(rows) >= dense_min_rows:
-                column = np.zeros(self._n_rows, dtype=np.uint64)
-                column[row_idx] = mask_arr
-                self._dense[ch] = column
-            else:
-                self._sparse[ch] = (row_idx, mask_arr)
-
-    @property
-    def n_rows(self) -> int:
-        return self._n_rows
-
-    def covers(self, local_tracks: Mapping[str, Mapping[str, Any]]) -> bool:
-        """True while ``local_tracks`` is the same, unresized mapping this index was built from.
-
-        In-place edits of a track's Title/Artist are not detected: the index is a snapshot,
-        meant to live for one request's engine.
-        """
-        return local_tracks is self._source and len(local_tracks) == self._size
-
-    def lcs_upper_bounds(self, query: str) -> npt.NDArray[np.int64]:
-        """Per local track (dict order): an upper bound on ``LCS(query, combined)``.
-
-        Exact for local strings up to 64 chars, sum of per-chunk LCS beyond that.
-        """
-        np = _numpy()
-        all_ones, byte_popcount = _bit_tables()
-        if not self._tids:
-            return np.zeros(0, dtype=np.int64)
-        v = np.full(self._n_rows, all_ones, dtype=np.uint64)
-        u = np.empty_like(v)
-        kept = np.empty_like(v)
-        for ch in query:
-            column = self._dense.get(ch)
-            if column is not None:
-                np.bitwise_and(v, column, out=u)
-                # u is a subset of v's bits, so v - u == v & ~column: no borrow crosses bits.
-                np.subtract(v, u, out=kept)
-                # Wraps mod 2**64; carries only travel upward, out of the row's low bits.
-                np.add(v, u, out=v)
-                np.bitwise_or(v, kept, out=v)
-                continue
-            sparse = self._sparse.get(ch)
-            if sparse is None:
-                # Char in no local track: u == 0 everywhere, v unchanged.
-                continue
-            rows, row_masks = sparse
-            v_rows = v[rows]
-            u_rows = v_rows & row_masks
-            v[rows] = (v_rows + u_rows) | (v_rows - u_rows)
-        np.bitwise_and(v, self._row_low_bits, out=v)
-        ones = byte_popcount[v.view(np.uint8)].reshape(-1, 8).sum(axis=1)
-        return np.add.reduceat(self._row_lengths - ones, self._first_row)
-
-    def _length_agrees(self, idx: int, sc_seconds: float) -> bool:
-        local = float(self._seconds[idx])
-        return not sc_seconds or not local or abs(local - sc_seconds) <= _LENGTH_TOLERANCE_S
-
-    def best_match(
-        self, sc_title: str, sc_artist: str, sc_seconds: float | None = None
-    ) -> tuple[str | None, float]:
-        """``(local_track_id, score)`` for one SC track; ``(None, 0.0)`` below threshold.
-
-        ``sc_seconds``: the SC track's length; None or 0 matches on names alone.
-        """
-        sc_s = float(sc_seconds) if sc_seconds and sc_seconds > 0 else 0.0
-        sc_combined = f"{sc_artist} - {sc_title}".lower()
-        sc_norm_title = _normalize_match_title(sc_title)
-        if sc_norm_title:
-            for hit in self._exact.get(sc_norm_title, ()):
-                if self._length_agrees(hit, sc_s):
-                    return self._tids[hit], 1.0
-        if not self._tids:
-            return None, 0.0
-
-        np = _numpy()
-        bounds = 2.0 * self.lcs_upper_bounds(sc_combined) / (self._lengths + len(sc_combined))
-        candidates = np.flatnonzero(bounds >= _FUZZY_MATCH_THRESHOLD - _BOUND_SLACK)
-        if sc_s:
-            local = self._seconds[candidates]
-            candidates = candidates[(local <= 0) | (np.abs(local - sc_s) <= _LENGTH_TOLERANCE_S)]
-        # Highest bound first; equal bounds in dict order so ties resolve like the old loop.
-        order = candidates[np.lexsort((candidates, -bounds[candidates]))]
-
-        best_idx = -1
-        best_ratio = 0.0
-        for idx, bound in zip(order.tolist(), bounds[order].tolist(), strict=True):
-            if bound < best_ratio - _BOUND_SLACK:
-                break
-            ratio = SequenceMatcher(None, sc_combined, self._combined[idx]).ratio()
-            if ratio < _FUZZY_MATCH_THRESHOLD:
-                continue
-            if ratio > best_ratio or (ratio == best_ratio and idx < best_idx):
-                best_ratio = ratio
-                best_idx = idx
-
-        if best_idx < 0:
-            return None, 0.0
-        return self._tids[best_idx], round(best_ratio, 3)
+#: The matcher lives in ``external_track_match`` (T-10 of the unified-module plan); the
+#: engine only keeps one index per request. Module-level name, so tests can swap it.
+_LocalTrackIndex = etm.LocalTrackIndex
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -1907,12 +1687,14 @@ class SoundCloudSyncEngine:
 
     def __init__(self, db_manager: Any) -> None:
         self.db = db_manager
-        self._match_index: _LocalTrackIndex | None = None
+        self._match_index: etm.LocalTrackIndex | None = None
 
     def _normalize_title(self, title: str) -> str:
-        return _normalize_match_title(title)
+        return etm.normalize_title(title, nfd_fold=False)
 
-    def _match_index_for(self, local_tracks: Mapping[str, Mapping[str, Any]]) -> _LocalTrackIndex:
+    def _match_index_for(
+        self, local_tracks: Mapping[str, Mapping[str, Any]]
+    ) -> etm.LocalTrackIndex:
         """Index for ``local_tracks``, built once and reused while that mapping is unchanged.
 
         One engine lives for one request, so a ``sync_all`` or merge run indexes the

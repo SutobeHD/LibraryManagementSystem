@@ -28,6 +28,7 @@ related: [analysis-remix-detector, library-extended-remix-finder, library-qualit
 - 2026-05-29 — `implement/plangate_` — awaiting GATE C
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED by user; **critical-path feature** — sister-doc prereq for 3 other accepted_ docs (remix-detector, extended-remix-finder, quality-upgrade-finder); ready for `inprogress_`
 - 2026-05-29 — `implement/inprogress_` — promoted; the standalone module (T-3..T-9) shipped on `claude/research-continuation-7rm30` — `app/external_track_match.py` + 26-test suite (ruff + mypy clean). **Deferred:** T-1/T-2 (owner ≥200-row corpus labelling), T-10 (SC delegate refactor — regression-gated, needs full SC import), T-12 doc-sync (folded into commit). Sister docs can now consume `parse_version_tag`/`extract_title_stem`.
+- 2026-12-01 — `implement/inprogress_` — T-1, T-10, T-11, T-12 on `feat/external-track-match-delegate`; T-2 (owner labelling) open.
 
 ---
 
@@ -797,7 +798,7 @@ User-visible status: none in M1.
 - [x] T-7 Add `is_fingerprinting_available` + `fingerprint` — **DONE 2026-05-29** cached PATH-detect; subprocess with timeout + sandbox (is_relative_to roots, lazy app.main import); BinaryMissing/Timeout/DecodeError sentinels; logs path+elapsed
 - [x] T-8 Add `tests/test_external_track_match.py` — **DONE 2026-05-29** 26 tests + autouse _reset_registry (corpus-recall row excluded; cases gate correctness)
 - [x] T-9 `test_module_has_no_db_writer_imports` — **DONE 2026-05-29** AST-walk asserts no rbox/pyrekordbox/app.database/app.live_database import
-- [ ] T-10 Refactor `app/soundcloud_api.py`: add `etm` import, replace 2 method bodies with delegates — covers Step 6, tests T13 T27
+- [x] T-10 Refactor `app/soundcloud_api.py`: add `etm` import, replace 2 method bodies with delegates — covers Step 6, tests T13 T27 — **DONE 2026-12-01** matcher body since grew an index + 10 s length veto (PR #123) → moved whole into etm (`LocalTrackIndex`, `fuzzy_match_with_score(duration_s=)`); SC keeps the per-request index cache; T13 baseline `sc_baseline.json` (50 queries, recorded on pre-move code)
 - [ ] T-11 Run quality gates (`pytest` + `mypy` + `ruff`); fix until green — covers Step 8
 - [ ] T-12 Regen MAP docs (`python scripts/regen_maps.py`) + `doc-syncer` for FILE_MAP — covers Step 9
 
@@ -827,8 +828,11 @@ User-visible status: none in M1.
 
 Filled during `inprogress_`. Dated entries. What built / surprised / changed-from-plan.
 
-### YYYY-MM-DD
-- …
+### 2026-12-01 — T-10 SC delegate
+- Changed-from-plan: plan = 2 one-line delegates. SC body no longer brute force — bit-parallel LCS index (2026-11-08) + 10 s length veto (PR #123). Delegating to the old brute force = veto lost + ~400× slower (20k × 500 bench: 1.25 s vs ~496 s).
+- Built: `_LocalTrackIndex` + helpers moved verbatim to etm as public `LocalTrackIndex` (numpy lazy, first use). `fuzzy_match_with_score` gains kw-only `duration_s` (same veto, default None = old behaviour) — brute-force reference of the index.
+- SC: `_normalize_title` → `etm.normalize_title(nfd_fold=False)`; `_LocalTrackIndex = etm.LocalTrackIndex` alias (tests swap it); per-request index cache stays in engine.
+- Proof: SC suites unchanged + green (88 tests); T13 fixture 50 queries recorded on pre-move code, brute == index == engine. Real data (library copy 5042 tracks, saved SC dump 3033 entries): hand check 47/47 + 24/24 misses before and after; all 3033 (id, score) identical before/after; brute vs index 0 diffs.
 
 ---
 
