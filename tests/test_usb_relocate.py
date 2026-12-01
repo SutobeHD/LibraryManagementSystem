@@ -697,9 +697,9 @@ class TestContentIsProvenBeforeMovingOrDeleting:
         report = _relocate(stick, [(local, occupied)])
 
         assert occupied.read_bytes() == b"E" * 1000, "the occupant was overwritten"
-        assert report["duplicates_removed"] == 0, (
-            "a file was deleted from the stick on a name+size match alone"
-        )
+        assert (
+            report["duplicates_removed"] == 0
+        ), "a file was deleted from the stick on a name+size match alone"
         survivors = sorted(p.name for p in occupied.parent.iterdir())
         assert len(survivors) == 2, f"one of the two recordings was lost: {survivors}"
         assert not cand.exists() or cand.read_bytes() == b"D" * 1000
@@ -1094,3 +1094,125 @@ class TestSlotPruning:
         survivors = db.survivors()
         assert [row.title for row in survivors] == ["Keeper"]
         assert survivors[0].path == "/Contents/New/Keeper/b.aiff"
+
+
+# ---------------------------------------------------------------------------
+# Both writers name the stick file after the local file (PC test 2026-11-29)
+# ---------------------------------------------------------------------------
+
+
+class _FakeMasterDb:
+    """The rbox 0.1.7 MasterDb read surface the legacy pass touches."""
+
+    def __init__(self, contents: list[SimpleNamespace]) -> None:
+        self._contents = contents
+
+    def get_contents(self) -> list[SimpleNamespace]:
+        return list(self._contents)
+
+    def get_artists(self) -> list[SimpleNamespace]:
+        return [SimpleNamespace(id="1", name="A")]
+
+    def get_albums(self) -> list[SimpleNamespace]:
+        return []
+
+    def get_playlists(self) -> list[SimpleNamespace]:
+        return []
+
+    def get_playlist_contents(self, _ident: str) -> list[SimpleNamespace]:
+        return []
+
+
+class TestLegacyStickFileName:
+    """The legacy rekordbox.xml pass names the stick file like the OneLibrary pass.
+
+    The OneLibrary writer takes the name of the file at `folder_path`; the legacy pass
+    took `file_name_l`, which can lag behind it (4 of 4930 rows of a real library). On a
+    copy of that library a case-only lag made the passes rename the stick file back and
+    forth: exportLibrary.db and export.pdb then named a case the disk no longer had. A
+    "(1)" lag put a second copy of the track on the stick for rekordbox.xml.
+    """
+
+    @pytest.fixture
+    def legacy(self, tmp_path: Path, monkeypatch):
+        import sys
+        import types
+
+        from app import usb_manager
+
+        monkeypatch.setattr(usb_manager.time, "sleep", lambda _s: None)
+        state: dict = {}
+        mod = types.ModuleType("rbox")
+        mod.MasterDb = lambda _path: state["db"]  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "rbox", mod)
+        usb = tmp_path / "usb"
+        (usb / "PIONEER").mkdir(parents=True)
+        engine = usb_manager.UsbSyncEngine(str(tmp_path / "master.db"), str(usb))
+
+        def run(content: SimpleNamespace) -> list[dict]:
+            state["db"] = _FakeMasterDb([content])
+            return list(engine._sync_library_legacy({"drive": str(usb)}, None))
+
+        return engine, run
+
+    @staticmethod
+    def _content(local: Path, file_name_l: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            id="1",
+            title="T",
+            artist_id="1",
+            album_id=None,
+            length=300,
+            bpm=12800,
+            key_id="",
+            rating=0,
+            folder_path=str(local),
+            file_name_l=file_name_l,
+        )
+
+    @staticmethod
+    def _xml_names(engine) -> list[str]:
+        import urllib.parse
+        import xml.etree.ElementTree as ET
+
+        root = ET.parse(engine.usb_pioneer / "rekordbox.xml").getroot()
+        return [
+            urllib.parse.unquote(t.get("Location", "")).rsplit("/", 1)[-1]
+            for t in root.iter("TRACK")
+        ]
+
+    def test_a_case_only_lag_does_not_rename_the_stick_file(
+        self, tmp_path: Path, legacy, no_copies
+    ) -> None:
+        engine, run = legacy
+        local = _write(tmp_path / "music" / "dj tallboy - tiktok.flac", BLOCK)
+        on_stick = _write(engine.usb_root / "Contents" / "A" / "T" / local.name, BLOCK)
+
+        events = run(self._content(local, "DJ TALLBOY - TIKTOK.flac"))
+
+        assert events[-1]["stage"] == "complete", events[-1]
+        assert not [e for e in events if e.get("stage") == "relocate"], "renamed the file"
+        assert os.listdir(on_stick.parent) == [local.name]
+        assert self._xml_names(engine) == [local.name]
+
+    def test_a_stale_name_does_not_put_a_second_copy_on_the_stick(
+        self, tmp_path: Path, legacy
+    ) -> None:
+        engine, run = legacy
+        local = _write(tmp_path / "music" / "Chain Reaction.m4a", BLOCK)
+        on_stick = _write(engine.usb_root / "Contents" / "A" / "T" / local.name, BLOCK)
+
+        events = run(self._content(local, "Chain Reaction(1).m4a"))
+
+        assert events[-1]["stage"] == "complete", events[-1]
+        assert events[-1]["copied"] == 0
+        assert os.listdir(on_stick.parent) == [local.name]
+        assert self._xml_names(engine) == [local.name]
+
+    def test_file_name_l_is_only_the_fallback(self) -> None:
+        from app.usb_manager import _stick_file_name
+
+        lagging = SimpleNamespace(folder_path="/m/a b.mp3", file_name_l="A B.mp3")
+        assert _stick_file_name(lagging) == "a b.mp3"
+        assert _stick_file_name(SimpleNamespace(folder_path="", file_name_l="x.mp3")) == "x.mp3"
+        assert _stick_file_name(SimpleNamespace()) == ""

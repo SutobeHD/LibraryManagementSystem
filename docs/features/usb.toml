@@ -162,11 +162,13 @@ id = "usb-folder-relocation"
 group = "Export-Formate"
 name = "Stick-Dateien verschieben statt kopieren"
 status = "shipped"
-test = "testen"
+test = "getestet"
+tested = "2026-11-29"
 desc = "Nach Artist-Rename die Datei auf dem Stick verschieben (Case-Rename in 2 Schritten, Content-Hash als Beweis)."
 paths = ["tests/test_usb_relocate.py"]
 depends_on = ["usb-onelibrary-export"]
 related = ["artist-merge"]
+notes = "PC-Test 2026-11-29 (Library-Kopie, Stick-Ordner in %TEMP%, 40 Tracks/1,38 GB): nach Artist-, Titel-, Groß/Klein-Ordner- und Groß/Klein-Dateinamen-Änderung 12 Dateien verschoben, 0 Bytes kopiert, alle 40 mit gleicher Datei-ID/mtime/sha256, Platz -0,27 MB (Sync 1: -1618 MB); exportLibrary.db, export.pdb, rekordbox.xml je 40 Pfade, 0 fehlend, alte Ordner weg, nicht leerer Variantenordner bleibt, keine Temp-Reste; 3. Sync verschiebt/kopiert nichts. Gefixt (perf/playlist-tracks-light): Legacy-Pass nahm FileNameL statt des echten Dateinamens - bei Groß/Klein-Abweichung benannten die zwei Pässe die Datei hin und her (exportLibrary.db/export.pdb zeigten dann 2 falsche Schreibweisen), bei '(1)'-Abweichung (4 von 4930 Zeilen der echten Library) lag eine zweite Kopie für rekordbox.xml auf dem Stick."
 
 # ── Sync & Extras ─────────────────────────────────────────────────────────
 
