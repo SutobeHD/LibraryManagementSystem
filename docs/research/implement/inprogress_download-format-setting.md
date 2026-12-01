@@ -409,7 +409,7 @@ Stage 3 Reviewer-Agent (`review_`). Unchecked box or rework reason → `rework_`
 
 | Task | Branch | PR | CI | Std Rev | Sec Rev | Test Cov | Doc Sync | Merged |
 |---|---|---|---|---|---|---|---|---|
-| … | `routine/<slug>-task-N` | #… | pass/fail | pass/fail | pass/fail | pass/fail | pass/fail | YYYY-MM-DD |
+| 1-4 + fixes a-c | `feat/download-format-setting` | #128 | pending | — | — | — | pass | — |
 
 ## Implementation Log
 
