@@ -3,7 +3,7 @@ slug: tools-nav-and-label-button
 title: Smart Rename + Batch Comment as Utilities tabs; label-playlist button back
 owner: claude
 created: 2026-12-01
-last_updated: 2026-12-01
+last_updated: 2026-12-02
 tags: [frontend, utilities, playlists, labels, metadata]
 related: []
 supersedes: []
@@ -73,7 +73,7 @@ Context (not the user's words): point 3 = Tools view (Smart Rename, Batch Commen
 
 - [x] T1 Utilities tabs `util-rename` / `util-comments`; ToolsView one tool per tab (scope, preview rows, timeouts) — tests: `renamePattern.test.js` — `50fad48`
 - [x] T2 Label-playlist button in the playlist sidebar header + count toast — `97eccd8`, timeout fix `faecca0`
-- [ ] T3 PC test on the library copy (UI + read-back) + registry (`batch-rename-comment`, `auto-label-playlists`) + CHANGELOG
+- [x] T3 PC test on the library copy (UI + read-back) + registry (`batch-rename-comment`, `auto-label-playlists`) + CHANGELOG — CHANGELOG `4eca724`, registry + log with this doc
 
 ## Implementation Log
 
@@ -88,3 +88,12 @@ Context (not the user's words): point 3 = Tools view (Smart Rename, Batch Commen
 - Rename (`%Artist% - %Title% [%BPM%]`): preview = result 3/3; fresh rbox read: the 3 rows point at the new existing files, no other row and no playlist changed.
 - Batch comment append on the playlist: 3 changed, exactly those rows; remove: all 5045 rows equal the pre-append read.
 - Labels (second master.db-only copy): run 1 39.5 s, 3 new (Mutual Rytm 258, techlab.bp 105, Pure Echo 25 = exactly the label's tracks) + folders `Auto Playlists` › `By Label`; run 2 0.1 s, 3 unchanged, no playlist / row change, USN unchanged.
+
+### 2026-12-02 — PC test (UI, Browser pane, own library copy)
+- Backend live on the copy (status path = `tmp/kl/appdata`), `write_tags_to_files=false`; fresh rbox read before = state after the API test.
+- Utilities nav: `Smart Rename` + `Batch Comment` between Converter and Low Quality. Scope list 223 entries incl. playlists in folders.
+- Rename: library preview 5045 = 4930 rename / 3 keep / 112 no local file (not applied). `NAVTOOLS TEST` + `%Artist% - %Title%`: preview 3, confirm names scope + pattern, toast "Renamed 3 file(s)", result list = preview. Fresh read: exactly the 3 rows → new existing files, old names gone, 0 other rows, 0 playlists.
+- Batch comment: append `NAVTOOLS-UI` on `NAVTOOLS TEST` → 3 rows; remove → all 5045 rows equal the pre-append read.
+- Labels (main copy): run 1 33.3 s, button disabled meanwhile, toast "3 new, 0 updated (+0 tracks), 0 unchanged, 0 failed"; fresh read: `Auto Playlists` › `By Label` + 3 playlists = exact label tracks, 0 rows changed. Run 2 0.1 s, "0 new, 0 updated (+0 tracks), 3 unchanged, 0 failed", no playlist / row change, USN same.
+- Real files: 10/10 unchanged (size + mtime_ns + sha256). Real `master.db` mtime moved at 00:42:59 together with `automixPlaylist6.xml` / `master.backup.db` = the user's Rekordbox exit, before this backend started (00:49).
+- Open (registry todos): rename deletes `/` in artists (`Volker RosinNoiseflow`); rename scope starts on the whole library; no progress for long runs; label run holds `db_lock` 33-40 s.

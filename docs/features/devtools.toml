@@ -91,6 +91,7 @@ name = "MAP-Regenerator"
 status = "shipped"
 desc = "MAP.md/MAP_L2.md deterministisch aus AST; CI prüft Drift."
 paths = ["scripts/regen_maps.py", ".claude/commands/regen-maps.md"]
+todo = ["JS-Parser: einzeiliges /** … */ öffnet einen Block, der erst beim nächsten */ schließt - der folgende Export fehlt in MAP_L2.md (gefunden an renamePattern.js buildRenameName, dort mehrzeiliges JSDoc als Workaround; _parse_js)"]
 
 [[feature]]
 id = "doc-sync-agent"

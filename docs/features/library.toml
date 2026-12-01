@@ -114,7 +114,7 @@ group = "Playlists"
 name = "Auto-Playlists nach Label"
 status = "shipped"
 test = "getestet"
-tested = "2026-11-28"
+tested = "2026-12-02"
 desc = "Ordner 'By Label' mit einer Playlist pro Label ab Schwelle."
 paths = ["frontend/src/utils/labelPlaylists.js", "frontend/src/utils/labelPlaylists.test.js"]
 routes = ["/api/library/smart-playlists"]
@@ -122,10 +122,10 @@ research = "tools-nav-and-label-button"
 depends_on = ["playlist-tree-crud"]
 related = ["artist-projection-rekordbox", "library-folder-projections"]
 todo = [
-  "UI-Button fehlt seit aad67cd (März 2026): handleSmartPlaylists in PlaylistBrowser.jsx wird nirgends aufgerufen - nur per API erreichbar",
+  "Lauf 1 dauert 33-40 s für 388 Tracks (ein rbox-Write je Song, USN +786) und hält db_lock die ganze Zeit - andere master.db-Schreiber warten so lange; UI zeigt nur einen Start-Toast",
   "Label-Gruppierung nach rohem String (Groß/Klein = zwei Playlists); Tracks, die ihr Label verlieren, bleiben in der Playlist (Re-Run entfernt nichts)",
 ]
-notes = "PC-Test 2026-11-28 (Batch 2, Library-Kopie, Schwelle 3): Lauf 1 legt Auto Playlists > By Label + 3 Label-Playlists an (Mutual Rytm 258, techlab.bp 105, Pure Echo 25 = exakt die Tracks mit diesem Label, frischer rbox-Read), sonst ändert sich kein Knoten (333 -> 338). Lauf 2 legte jede Label-Playlist nochmal an (+3 Duplikate) - gefixt: Re-Run nutzt die Playlist, ergänzt nur fehlende Tracks, Lauf 2 = +0/-0, USN unverändert; Antwort meldet created/updated/unchanged/tracks_added/failed. 'By Artist' baut main nicht mehr (alte Notiz erledigt). Label-Tag nur auf 389 von 5042 Tracks, 4 Labels."
+notes = "PC-Test 2026-12-01/02 (feat/tools-nav-label-button, Library-Kopie 5045 Zeilen, Schwelle 3): Tag-Knopf im Kopf der Playlist-Sidebar zurück (dort war er bis aad67cd), ein Toast mit neu / aktualisiert (+Tracks) / unverändert / fehlgeschlagen (utils/labelPlaylists.js). Vorlauf auf einer 2. master.db-Kopie per API: Lauf 1 39,5 s, 3 neu (Mutual Rytm 258, techlab.bp 105, Pure Echo 25 = exakt die Label-Tracks, frischer rbox-Read) + Auto Playlists › By Label; Lauf 2 0,1 s, 3 unverändert, keine Playlist/Zeile geändert, USN gleich. Der 10-s-Client-Timeout hätte Lauf 1 als Fehler gemeldet - aus. UI 2026-12-02 (Browser-Pane, Hauptkopie): Lauf 1 per Tag-Knopf 33,3 s, Knopf währenddessen gesperrt, Toast '3 new, 0 updated (+0 tracks), 0 unchanged, 0 failed', frischer rbox-Read: Auto Playlists › By Label + Mutual Rytm 258 / techlab.bp 105 / Pure Echo 25 = exakt die Label-Tracks, 0 Zeilen geändert; Lauf 2 0,1 s, Toast '0 new, 0 updated (+0 tracks), 3 unchanged, 0 failed', keine Playlist/Zeile geändert, USN gleich. PC-Test 2026-11-28 (Batch 2, Library-Kopie, Schwelle 3): Lauf 1 legt Auto Playlists > By Label + 3 Label-Playlists an (Mutual Rytm 258, techlab.bp 105, Pure Echo 25 = exakt die Tracks mit diesem Label, frischer rbox-Read), sonst ändert sich kein Knoten (333 -> 338). Lauf 2 legte jede Label-Playlist nochmal an (+3 Duplikate) - gefixt: Re-Run nutzt die Playlist, ergänzt nur fehlende Tracks, Lauf 2 = +0/-0, USN unverändert; Antwort meldet created/updated/unchanged/tracks_added/failed. 'By Artist' baut main nicht mehr (alte Notiz erledigt). Label-Tag nur auf 389 von 5042 Tracks, 4 Labels."
 
 [[feature]]
 id = "library-folder-projections"
