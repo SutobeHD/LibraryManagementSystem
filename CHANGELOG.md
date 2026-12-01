@@ -10,6 +10,13 @@
   - Fixed: a track whose Rekordbox file name differed from its file (case, or a
     stale "(1)") was renamed back and forth on the stick by every sync, or put on
     it twice; both export passes now name it after the file itself.
+- SoundCloud playlist export:
+  - Fixed: exporting a playlist to SoundCloud picked each track by length alone, so
+    another upload of a similar length could end up in the SoundCloud playlist. The
+    title now has to match too (same rule as the sync); a track without a known length
+    is found by its title.
+  - Fixed: exporting the same playlist again created a second SoundCloud playlist of
+    that name. The export now stops with a message before searching anything.
 - SoundCloud playlist sync:
   - Fixed: syncing a SoundCloud playlist with no track in the library left an empty
     `SC_` playlist behind; the `SC_` playlist is now created with its first match.
