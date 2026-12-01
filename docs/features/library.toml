@@ -96,22 +96,34 @@ id = "smart-playlists"
 group = "Playlists"
 name = "Smart Playlists"
 status = "partial"
+test = "testen"
 desc = "Regel-Editor (BPM/Key/Genre/Rating/Datum), Auswertung, Rekordbox-Intelligent-Playlists lesen."
-paths = ["frontend/src/components/SmartPlaylistEditor.jsx", "app/smart_playlist_engine.py"]
+paths = ["frontend/src/components/SmartPlaylistEditor.jsx", "app/smart_playlist_engine.py", "tests/test_smart_playlist_engine.py", "tests/test_rekordbox_smart_list_rules.py"]
 routes = ["/api/playlists/smart"]
 depends_on = ["playlist-tree-crud"]
-notes = "Live-Modus hält Kriterien nur im RAM (_smart_overlay), nach Neustart weg."
+todo = [
+  "Live-Modus: Kriterien in master.db speichern (rbox create_playlist_node attribute=4 + smart_list XML). Braucht Mapping Editor-Felder <-> Rekordbox-PropertyName (Bitrate gibt es in Rekordbox nicht) und einen Update-Weg (rbox 0.1.7 hat kein Update für smart_list) - Produktentscheidung",
+  "Editor kann Rekordbox-Intelligent-Listen nicht laden/bearbeiten (Knoten tragen smart_list-XML, Editor liest SmartList-Dict); Speichern wird jetzt mit 409 abgelehnt",
+  "Duplizieren einer Rekordbox-Liste legt eine App-Smartliste ohne Bedingungen an (= ganze Library)",
+]
+notes = "PC-Test 2026-11-28 (Batch 2, Library-Kopie 5042 Tracks, 38 Rekordbox-Intelligent-Listen): Live-Auswertung las Rekordbox-Operatoren falsch (1 = enthält, 3 = gleich, 4 = ungleich) -> 13/38 Listen falsch (Fast Trance 0 statt 48, Kein Genre 5042 statt 2579); gefixt, jetzt 38/38 gleich unabhängiger Auswertung, 31/38 gleich pyrekordbox 0.4.4 (Rest: pyrekordbox vergleicht 'ist' case-sensitiv, z.B. Mischluft 8 statt 25, und leer = NULL, z.B. 'noo rating' 14 statt 3385 = Rating 0). Editor: 89/89 Einzelregeln (14 Felder x alle Operatoren) und 4/4 alle/mindestens-eine-Kombis gleich Zählung aus frischem rbox-Read; Titel/Kommentar ohne Wert fehlten bei 'ist nicht'/'enthält nicht' (gefixt). Neue App-Smartliste zeigte in der Liste 0 Tracks (gefixt: 2037 bei BPM > 150, im UI geprüft; Bearbeiten öffnet mit gespeicherten Regeln, < 120 -> 27). Nach Backend-Neustart ist sie eine leere normale Playlist (Type 1, 0 Tracks, smart_list NULL in master.db) - todo. Live-Modus hält Kriterien nur im RAM (_smart_overlay)."
 
 [[feature]]
 id = "auto-label-playlists"
 group = "Playlists"
 name = "Auto-Playlists nach Label"
 status = "shipped"
+test = "getestet"
+tested = "2026-11-28"
 desc = "Ordner 'By Label' mit einer Playlist pro Label ab Schwelle."
 routes = ["/api/library/smart-playlists"]
 depends_on = ["playlist-tree-crud"]
 related = ["artist-projection-rekordbox", "library-folder-projections"]
-notes = "main baut noch zusätzlich 'By Artist' (doppelt je Lauf). PR #58 legt das still."
+todo = [
+  "UI-Button fehlt seit aad67cd (März 2026): handleSmartPlaylists in PlaylistBrowser.jsx wird nirgends aufgerufen - nur per API erreichbar",
+  "Label-Gruppierung nach rohem String (Groß/Klein = zwei Playlists); Tracks, die ihr Label verlieren, bleiben in der Playlist (Re-Run entfernt nichts)",
+]
+notes = "PC-Test 2026-11-28 (Batch 2, Library-Kopie, Schwelle 3): Lauf 1 legt Auto Playlists > By Label + 3 Label-Playlists an (Mutual Rytm 258, techlab.bp 105, Pure Echo 25 = exakt die Tracks mit diesem Label, frischer rbox-Read), sonst ändert sich kein Knoten (333 -> 338). Lauf 2 legte jede Label-Playlist nochmal an (+3 Duplikate) - gefixt: Re-Run nutzt die Playlist, ergänzt nur fehlende Tracks, Lauf 2 = +0/-0, USN unverändert; Antwort meldet created/updated/unchanged/tracks_added/failed. 'By Artist' baut main nicht mehr (alte Notiz erledigt). Label-Tag nur auf 389 von 5042 Tracks, 4 Labels."
 
 [[feature]]
 id = "library-folder-projections"
@@ -165,10 +177,18 @@ notes = "f4cf807 von feat/artist-hub auf PR #58 cherry-picked (0c33733). feat/ge
 id = "mytag-management"
 group = "Bewertung & Tags"
 name = "MyTags & Genres"
-status = "shipped"
+status = "partial"
+test = "testen"
 desc = "MyTag-Definitionen anlegen/löschen, pro Track setzen, Genre-Liste."
+paths = ["tests/test_live_mytags.py"]
 routes = ["/api/mytags", "/api/track/{tid}/mytags", "/api/genres"]
 depends_on = ["live-master-db"]
+todo = [
+  "Live-Modus kann keine MyTags schreiben: rbox 0.1.7 MasterDb hat nur get_my_tag*, kein create/delete/add/remove (pyrekordbox 0.1.7 in .venv auch nicht). Anlegen/Löschen/Zuweisen antwortet 500. Braucht neuen Schreibweg (Dependency-/Versionsentscheidung)",
+  "/api/mytags liefert die 4 Gruppen (attribute 1: SubGenre, Components, Service, Athmosphere) als normale Tags; doppelte Namen (Acid, Minimal) ohne Gruppe nicht unterscheidbar",
+  "Namen mit Umlaut/Emoji/300 Zeichen nicht prüfbar, solange nichts geschrieben werden kann",
+]
+notes = "PC-Test 2026-11-28 (Batch 2, Library-Kopie): Lesen stimmt - 42 Einträge = frischer rbox-Read, Tag-Mengen pro Track auf allen 5042 Tracks gleich (3328 getaggt), GET /api/track/{tid}/mytags auf 80 Tracks 0 Abweichungen, myTag-Filter 'enthält'/'enthält nicht' für alle 42 x 2 = 84 Regeln exakt die Tag-Mitglieder. /api/genres 37 Genres, Zähler = frischer Read. Schreiben unmöglich (rbox), dabei antwortete Zuweisen 200 'success' mit errors-Liste und ein gescheitertes Entfernen verschwand trotzdem aus dem Cache (Ansicht != master.db) - gefixt: 500 + Cache = master.db, db_lock() um alle drei Writer; 1094 Tracks zeigten einen Tag doppelt (master.db verlinkt Paar zweimal) - gefixt. Alle Writer 409 bei laufendem Rekordbox (Attrappe), master.db danach identisch."
 
 # ── Import ────────────────────────────────────────────────────────────────
 
@@ -194,7 +214,8 @@ name = "Import-Settings-Panel"
 status = "partial"
 test = "testen"
 desc = "Rechte Spalte im Import: Lossless/Lossy-Analyse, Zielformat, Safe-Delete."
-notes = "Zielformat und Backup gehen nie ans Backend. Qualitäts-Zahlen kommen seit B16 von GET /api/library/quality-stats (nach Dateiendung, .m4a = lossy); vorher zeigte das Panel hart 1247/892."
+todo = ["'Convert on import' (Zielformat, Bitrate, Sample Rate) und 'Backup originals' wirken nicht: weder /api/library/import-paths noch /api/audio/import bekommen sie. An die Import-Route anbinden oder aus dem Panel nehmen (Entscheidung)", "Pfad '~/Music/RB_Backups/originals/' ist hart codiert, existiert im Backend nicht", "Zahlen zählen auch Rows ohne Datei (PC: 8 lossless + 12 lossy fehlen auf der Platte)"]
+notes = "PC-Test 2026-11-28 (Library-Kopie, 5042 Rows): GET /api/library/quality-stats = lossless 3247 / lossy 1683 / total 4930, gleich der Zählung nach Endung direkt aus master.db (112 Rows ohne Pfad/Streaming zählen nicht); auf der Platte existieren 3239 + 1671; alle 849 vorhandenen .m4a sind AAC (kein ALAC falsch als lossy). UI zeigt Lossless 3247 / Lossy 1683. Convert on import an, Ziel MP3, Backup aus: kein einziger Request (XHR/fetch mitgeschnitten, nur Heartbeat + Task-Polls). Zielformat und Backup gehen nie ans Backend. Qualitäts-Zahlen kommen seit B16 von GET /api/library/quality-stats (nach Dateiendung, .m4a = lossy); vorher zeigte das Panel hart 1247/892."
 
 [[feature]]
 id = "folder-watcher"
@@ -224,31 +245,38 @@ id = "duplicate-finder"
 group = "Qualität & Duplikate"
 name = "Duplikat-Finder"
 status = "partial"
+test = "testen"
 desc = "Scan, Gruppen, Master wählen, Playcounts mergen."
-paths = ["frontend/src/components/DuplicateView.jsx"]
+paths = ["frontend/src/components/DuplicateView.jsx", "app/duplicate_merge.py", "tests/test_duplicate_merge.py"]
 routes = ["/api/duplicates", "/api/tools/duplicates"]
 related = ["rust-acoustic-fingerprint", "variant-detector"]
-notes = "Fingerprint = MD5 auf 30 s PCM (Hamming darauf sinnlos). Rust-Fingerprint nie aufgerufen."
+todo = ["Merge in der Live-Library: rbox 0.1.7 kann keine djmdContent-Zeile löschen -> 409. Braucht Content-Delete oder einen Merge ohne Löschen (Playlist-Einträge + Plays auf den Master, Duplikat markieren) - Produktentscheidung", "Merge-Button im Live-Modus ausblenden statt 409-Toast", "Erkennt nur gleiche PCM-Daten der ersten 30 s: verpasst MP3 aus derselben AIFF, 320->128-Re-Encode, gekürzte Kopie -> echter Akustik-Fingerprint (rust-acoustic-fingerprint)", "Scan nicht abbrechbar (keine Cancel-Route, Job läuft nach Verlassen der Seite weiter); Loop-Lag bis 2,4 s beim Library-Scan"]
+notes = "PC-Test 2026-11-28 (fix/library-tools-pc-test, Library-Kopie live, 5042 Tracks), 12 kontrollierte Kopien unter tmp/: Kontrollset 8,7 s - gefunden: gleiche Datei 2x, gleiches Audio als AIFF/WAV/FLAC, umgetaggte Kopie; verpasst: MP3 aus derselben AIFF, 128k-Re-Encode, um 20 s gekürzte Kopie; verschiedene Mixe mit gleichem Titel nicht gruppiert (richtig). Ganze Library 4922/5054 Pfade (Rest Streaming/fehlend) in 81 s, 56 Gruppen (51 echte, 105 Dateien). Bugs gefixt: /api/duplicates/merge las TrackID/track_id -> 0 entfernt, 200 ok, UI 'Group merged', master.db unverändert; /api/tools/duplicates/merge meldete removed 1, löschte nichts und hängte den Master in die Playlists des Duplikats; merge-all + GET /api/tools/duplicates 500 bei Title None (16 echte Zeilen); Gruppen ohne Titel/Bitrate (119/119, las Name/BitRate). Jetzt: alle 3 Merges 409 im Live-Modus vor jedem Write (master.db nachgelesen: unverändert); XML-Modus: app/duplicate_merge.py setzt den Master an die Stelle des Duplikats in jeder Playlist, löscht es, summiert Plays (XML-Writer speichert PlayCount nicht, s. standalone-library-mode), zählt echte Löschungen; Titel-Suche ignoriert Zeilen ohne Titel (14 'New Import' waren eine Gruppe). Dateien werden nie gelöscht. UI 2026-11-29: Scan Library 4932 Pfade, 56 Gruppen in ~80 s, Karten mit Titel + Bitrate (echte AIFF 1536 kbps als Auto-Master), Merge -> roter Toast mit dem 409-Grund, keine 'Group merged'-Anzeige. Fingerprint = MD5 auf 30 s PCM (Hamming darauf sinnlos). Rust-Fingerprint nie aufgerufen."
 
 [[feature]]
 id = "library-health-filters"
 group = "Qualität & Duplikate"
 name = "Library-Health-Filter"
 status = "shipped"
+test = "getestet"
+tested = "2026-11-29"
 desc = "Utilities-Tabs: Low Quality (Bitrate), Lost, No Cover."
-paths = ["frontend/src/components/UtilitiesView.jsx"]
+paths = ["frontend/src/components/UtilitiesView.jsx", "tests/test_library_health_routes.py"]
 routes = ["/api/insights"]
 related = ["quality-tiers-audit"]
-notes = "'Lost' heißt PlayCount <= Schwelle, nicht fehlende Datei."
+notes = "PC-Test 2026-11-28 (fix/library-tools-pc-test, Library-Kopie live, 5042 Tracks): Low Quality 139 / Lost 4403 / No Cover 241 = unabhängige rbox-Zählung, ID-Mengen gleich (Schwellen 320 kbps / 0 Plays). Fix: Listen schickten volle Track-Dicts samt Beatgrid, im Event-Loop serialisiert - Lost nach dem Grid-Laden 130 MB, 18,8 s, Loop 18,8 s blockiert; jetzt leichte Zeilen im Threadpool: 2,9 MB / 54 ms / Loop-Lag 26 ms (Low Quality 6 ms, No Cover 5 ms). UI 2026-11-29 (5072 Zeilen inkl. Testkopien): Tabs zeigen 139 / 4429 / 271 = frische rbox-Zählung, Lost-Request 69 ms / 2,9 MB. 'Lost' heißt PlayCount <= Schwelle, nicht fehlende Datei."
 
 [[feature]]
 id = "insights-dashboard"
 group = "Qualität & Duplikate"
 name = "Insights-Dashboard"
 status = "partial"
+test = "getestet"
+tested = "2026-11-29"
 desc = "DJ-Stil-Statistik: BPM/Key/Genre-Verteilung."
-paths = ["frontend/src/components/InsightsView.jsx"]
-notes = "/api/insights/dj_stats existiert nicht - läuft immer über den Client-Fallback."
+paths = ["frontend/src/components/InsightsView.jsx", "frontend/src/utils/insightsStats.js", "frontend/src/utils/insightsStats.test.js"]
+todo = ["Top Genre zählt 'Unknown' (51 % ohne Genre) als Genre - benannte Genres bevorzugen? (Produktentscheidung)", "Genre-Schreibweisen getrennt (Hard Techno 312 / HARD TECHNO 10) - zusammenfassen?"]
+notes = "PC-Test 2026-11-28 (fix/library-tools-pc-test, Library-Kopie live, 5042 Tracks): Kacheln kommen aus /api/library/tracks?light (Client-Ableitung, utils/insightsStats.js): Total 5042, Ø BPM 150, 42 Keys, Top Genre 'Unknown' (2579 ohne Genre), BPM-Bins / Top-10-Genres / Top 10 gespielt = unabhängige master.db-Zählung. Fix: Key-Raster zeigte die ersten 24 Keys in Track-Reihenfolge - 18 von 42 Keys (2825 Tracks) fehlten, darunter 6A (627) und 8A (517); jetzt alle, häufigste zuerst. UI 2026-11-29: Kacheln 5072 / 150 / 42 / Unknown (2609, 51 %) = frische rbox-Zählung, Key-Raster 42 Felder, 6A 627 zuerst. /api/insights/dj_stats existiert nicht - läuft immer über den Client-Fallback."
 
 [[feature]]
 id = "quality-tiers-audit"
@@ -298,8 +326,8 @@ paths = ["frontend/src/components/FormatConverterView.jsx", "frontend/src/compon
 routes = ["/api/library/format-swap"]
 depends_on = ["live-master-db", "db-write-lock", "rekordbox-running-guard", "rekordbox-write-backups", "ffmpeg-resolver"]
 related = ["quality-upgrade-finder", "download-format-setting", "hardwerk-format-copies"]
-todo = ["FileType-Fix landen (fix/rekordbox-filetype-codes)", "MP3 320 CBR statt V0 (nur PR #58)", "ffprobe-Preflight, abgeschnittene Dateien bei Abbruch, WAL-Snapshot", "FLAC-Bit-Depth-Policy", "3049 *.m4a.backup-* (32 GB) nach Verify löschen", "Research-Doc -> implemented_ (Owner-Sign-off)"]
-notes = "Auf main ausgeliefert, Doc steht noch auf evaluated_."
+todo = ["Ausgabe-Preflight: nach dem Encode Dauer/Sample-Zahl der neuen Datei per ffprobe gegen die Quelle prüfen, bevor das Original umbenannt wird (heute nur rc=0 + >= 1 KB)", "DRINGEND Rollback: kopiert den ganzen master.db-Snapshot (db, -wal, -shm) über die offenen Verbindungen. Echter Server 2026-11-28: copy2 auf master.db-shm scheitert (EINVAL, gemappt), db + -wal werden zurückgesetzt, danach jede Leseoperation der laufenden Sitzung 'hmac check failed' / 'disk I/O error' bis zum Neustart (Dateien auf der Platte konsistent, integrity ok). Außerdem gehen alle Änderungen nach dem Batch verloren (PC: Comment-Edit weg). Vorschlag: pro Track FolderPath/FileNameL/FileType/FileSize aus dem Manifest per update_content zurückschreiben, Snapshot nur als manuelles Notfall-Backup behalten (Entscheidung). Jetzt: Teil-Restore -> kein Reload, restart_required, roter UI-Toast 'Restart the app now'", "FLAC-Bit-Depth-Policy: lossy -> FLAC wird 24 bit (s32), AAC/MP3 haben keine Bittiefe - 16 bit festlegen? (Entscheidung)", "Row BitRate/BitDepth/SampleRate bleiben die alten Werte (MP3 320 -> AIFF-Row zeigt 320 kbps). Echte Datei-Werte schreiben oder Herkunft behalten? (Entscheidung, betrifft quality-tiers)", "Export-Kopien-Modus hat keine UI (nur POST /api/library/format-swap/export)", "Batch ohne einen konvertierbaren Track (alle übersprungen) legt trotzdem Snapshot + Manifest an; Rollback davon setzt die DB zurück", "Cue/Grid-Lage nach MP3/AAC -> PCM in Rekordbox/am CDJ prüfen (Encoder-Delay; Hardware-Phase)", "3049 *.m4a.backup-* (32 GB) nach Verify löschen", "Research-Doc -> implemented_ (Owner-Sign-off)"]
+notes = "PC-Test 2026-11-28 (fix/format-converter-pc-test, Library-Kopie, 13 echte Rows auf Kopien in tmp/fc umgehängt: MP3 CBR320 LAME/ohne Info/VBR/Umlaut, 2x M4A AAC 257k (1x poln. Name), FLAC 16+24, WAV 16+24, 1-s-WAV 24, AIFF FileType 12 + 6; jede Quelle x AIFF/FLAC/WAV/MP3 = 41 Konvertierungen): alle dekodieren mit gleicher Sample-Zahl wie die Quelle, lossless->lossless PCM-md5 bit-gleich (16 und 24 bit), lossy->PCM gleich dem Quell-Decode; Row zeigt die neue Datei mit FileType + FileSize, BPM/Length/AnalysisDataPath/Key/Rating/Cues/Playlists unverändert, die 5029 übrigen Rows hash-gleich; Original liegt sha-gleich als .backup-<ts> daneben (wie die UI sagt); 2. Lauf = 0 geplant, kein Manifest. Rollback (in-process): 11 Dateien sha-gleich zurück, 11 Ziele gelöscht, 13 Rows identisch, integrity_check ok; im echten Server bricht er die laufende Sitzung (siehe todo, 2x reproduziert); jetzt roter Toast 'Restart the app now', nach Neustart 5042 Tracks, keine Lesefehler, Row zurück, integrity ok. Test-Tag bleibt testen, bis der Rollback entschieden ist. ANLZ-Dateien (DAT/EXT/2EX/3EX) aller 13 Tracks byte-gleich zur unberührten Kopie. UI (echter Server, Browser): MP3-Label neu, Dry-Run zeigt die Warnung für die vorhandene X.aiff, Execute mit Ersatz-rekordbox.exe -> Toast 'Rekordbox is running. Close it before converting tracks.' ohne Spinner, Execute ohne -> Batch done 1/1, AIFF mit Cover, Track-Liste zeigt sofort den .aiff-Pfad. Abbruch (ffmpeg gekillt): Original + Row unverändert, keine Restdatei. Ersatz-rekordbox.exe: execute 409, Rollback 409, Dateien unverändert; Export (kein Gate) 13/13 je Ziel. Tags (ffprobe) bleiben, außer WAV-INFO (kein Key/Composer/AlbumArtist) und M4A->AIFF/MP3-Datum ohne .000Z. Vorher auf main bewiesen + gefixt: 24 bit -> 16 bit bei AIFF/WAV (jetzt pcm_s24be/pcm_s24le), Cover fehlte immer (jetzt mutagen; WAV ohne Cover), ffmpeg -y überschrieb eine vorhandene X.aiff und Rollback löschte sie (jetzt übersprungen + Dry-Run-Warnung), gekilltes ffmpeg ließ 5,7 MB Rest liegen (jetzt .lms-convert-Arbeitsdatei), Rekordbox-Sperre: execute 200 und /batch 404 endlos (jetzt 409 + Batch gespeichert), Track-Liste zeigte nach dem Batch den alten Pfad (jetzt Cache-Pfad, Rollback lädt neu), .aif wurde erneut konvertiert, MP3-Label 'LAME -q:a 0'. Doc steht noch auf evaluated_."
 
 [[feature]]
 id = "format-converter-filetype-fix"
@@ -307,9 +335,11 @@ group = "Format-Konvertierung"
 parent = "format-converter"
 name = "Pioneer-FileType-Codes"
 status = "shipped"
-test = "testen"
+test = "getestet"
+tested = "2026-11-29"
 desc = "Converter schreibt korrekte FileType-Codes (AIFF 12, WAV 11, FLAC 5)."
-notes = "Basiert auf main. Mit PR #58 nur MAP.md-Konflikt (regen)."
+todo = ["2868 alte AIFF-Rows tragen noch FileType 6 (frühere Builds); der Converter überspringt sie als schon-AIFF - Migration auf 12 oder Rekordbox-Neuanalyse abwarten (Entscheidung)"]
+notes = "PC-Test 2026-11-28 (Library-Kopie): jede Konvertierung schreibt den Pioneer-Code des Ziels - AIFF 12 (aus FileType 1/4/5/11), FLAC 5 (aus 1/4/11/12/6), WAV 11 (aus 1/4/5/12/6), MP3 1 (aus 4/5/11/12/6); nicht konvertierte Rows behalten ihren Code. Auf main seit 240f97a (Merge e9fc792)."
 
 [[feature]]
 id = "format-converter-mp3-cbr"
@@ -317,8 +347,10 @@ group = "Format-Konvertierung"
 parent = "format-converter"
 name = "MP3 320 CBR statt V0"
 status = "shipped"
-test = "testen"
+test = "getestet"
+tested = "2026-11-29"
 desc = "MP3-Export einheitlich 320 kbps CBR (K9), keine Bitrate-Inflation bei lossy Quellen."
+notes = "PC-Test 2026-11-28 (Library-Kopie, Frame-Walk der Ausgabe): FLAC 16/24, WAV 16/24, AIFF x2, 1-s-WAV -> MP3 alle Frames 320 kbps + LAME-Info-Header (CBR); M4A AAC 257 kbps -> alle Frames 256 kbps (nicht 320); Sample-Zahl gleich der Quelle (Gapless-Header). MP3-Quellen werden bei Ziel MP3 übersprungen. UI-Label hieß noch 'LAME -q:a 0', jetzt '320 kbps CBR'. Auf main seit 2572f8a."
 
 [[feature]]
 id = "format-converter-parallel-impl"

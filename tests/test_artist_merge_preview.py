@@ -407,8 +407,58 @@ def test_preview_deduplicates_a_track_credited_to_two_variants(tmp_path) -> None
     assert result.total_tracks == 2
     assert sum(v.track_count for v in result.variants) == 3
     assert result.usb.bytes_local_source == 11
+    # Both names in the credit are this artist: nothing else to lose, so it merges.
+    assert result.compound_artist_tracks == 0
+    assert result.compound_artist_names == ()
+
+
+def test_preview_leaves_shared_credits_out_of_the_rewrite(tmp_path) -> None:
+    """PC test 2026-11-29: 30 of 30 FREE DL rewrites were credits like 'Bad Bunny,
+    Pietro GAIN, Free DL'; repointing them dropped the other names."""
+    db = _library(
+        {"Artist": "Free DL", "path": _audio(tmp_path, "a.aiff", 4)},
+        {"Artist": "Bad Bunny, Pietro GAIN, Free DL", "path": _audio(tmp_path, "b.aiff", 8)},
+        {"Artist": "FREE DL", "path": _audio(tmp_path, "c.aiff", 2)},
+        {"Artist": "FREE DL", "path": _audio(tmp_path, "d.aiff", 2)},
+    )
+
+    result = merge.preview(db, ["FREE DL", "Free DL"], "FREE DL")
+
+    assert result.tracks_to_rewrite == 1
     assert result.compound_artist_tracks == 1
-    assert result.compound_artist_names == ("boys noize, BOYS NOIZE",)
+    assert result.compound_artist_names == ("Bad Bunny, Pietro GAIN, Free DL",)
+    assert result.total_tracks == 4
+    assert result.files_to_retag == 1
+    assert result.usb.bytes_local_source == 4
+    assert result.orphans_after == 1
+
+
+@pytest.mark.parametrize(
+    ("credit", "merges"),
+    [
+        ("Free DL", True),
+        ("free dl", True),
+        ("Free DL, FREE DL", True),
+        ("Free DL & FREE DL", True),
+        ("Bad Bunny, Pietro GAIN, Free DL", False),
+        ("PREMIERE: Free DL", False),
+        ("Free DL Remix", False),
+        ("Free DL feat. Objekt", False),
+        ("", False),
+    ],
+)
+def test_credit_names_only(credit: str, merges: bool) -> None:
+    assert merge.credit_names_only(credit, {merge.fold_key("FREE DL")}) is merges
+
+
+@pytest.mark.parametrize(
+    "credit",
+    ["A, B", "A & B", "A/B", "A; B", "A feat. B", "A ft B", "A vs. B", "A with B", "A FEAT B"],
+)
+def test_credit_separators_match_the_library_split(credit: str) -> None:
+    """The merge splits credits like ``_split_artists`` does, minus the normalisation."""
+    raw = [p.strip() for p in merge._CREDIT_SEPARATORS.split(credit) if p.strip()]
+    assert raw == LiveRekordboxDB("x.db")._split_artists(credit)
 
 
 def test_preview_measure_files_off_skips_the_filesystem(merge_library, monkeypatch) -> None:

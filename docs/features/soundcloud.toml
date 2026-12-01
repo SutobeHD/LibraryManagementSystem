@@ -23,25 +23,28 @@ id = "sc-session-status"
 group = "Login"
 name = "SC-Session + Account-Chip"
 status = "shipped"
-test = "testen"
+test = "getestet"
+tested = "2026-11-29"
 desc = "Token im OS-Keyring, auth-status ohne Netz-Roundtrip, /me-Chip in der Navigation."
 paths = ["tests/test_soundcloud_auth_status.py"]
 routes = ["/api/soundcloud/auth-token", "/api/soundcloud/auth-status", "/api/soundcloud/me"]
 depends_on = ["sc-oauth-pkce"]
+notes = "PC-Test 2026-11-28/29 (echtes Konto, Worktree-Backend + Browser-Dev): auth-status ohne Netz: abgelaufener Token -> authenticated true, refreshable true, source oauth, expires_in_s 0 (Ablauf seit 2,5 Tagen, korrekt auf 0 geklemmt); nach dem stillen Refresh 3598. Account-Chip in der SoundCloud-Navigation: Link 'Logged in as <Konto>' = username aus /me, Avatar-URL gesetzt; SoundCloudView 'AUTHENTICATED' + Text zur Selbst-Erneuerung (refreshable). Nach gescheitertem Refresh -> Chip 'Not connected'. Siehe sc-persistent-login für die Bedeutung von authenticated."
 
 [[feature]]
 id = "sc-persistent-login"
 group = "Login"
 name = "Persistenter SC-Login"
 status = "partial"
-test = "testen"
+test = "getestet"
+tested = "2026-11-28"
 research = "soundcloud-persistent-login"
 desc = "Refresh-Token im Keyring, stilles Single-Flight-Refresh im Backend - Login überlebt Neustart."
 paths = ["app/soundcloud_auth.py", "tests/test_soundcloud_auth.py", "tests/test_soundcloud_refresh_route.py"]
 routes = ["/api/soundcloud/refresh"]
 depends_on = ["sc-session-status", "rate-limiter"]
-todo = ["nach #58-Merge Doc -> archived/implemented_", "Keyring-Blob chunken, falls > 1280 Zeichen", "Stilles Refresh mit echtem SC testen - im Worktree nicht möglich: Backend liest .env nur aus dem eigenen Repo-Root (app/main.py load_dotenv), POST /api/soundcloud/refresh -> 503 'client id not set'; Rust findet die .env per dotenvy im Haupt-Checkout", "Prüfen: findet das gebündelte Backend (PyInstaller) seine .env? Pfad ist Path(__file__).parent.parent", "Bestandsuser müssen sich einmal neu einloggen", "auth-status meldet authenticated:true bei abgelaufenem Legacy-Token (source=legacy, refreshable=false, SC antwortet 401) - UI zeigt trotzdem 'Not connected'"]
-notes = "Gebaut als Artist-Hub T-19. Doc steht noch auf evaluated_. 2026-11-07 tauri dev: Login -> App komplett beendet + neu gestartet -> auth-status source=oauth refreshable=true, /me + Playlists 200, kein neuer Login."
+todo = ["nach #58-Merge Doc -> archived/implemented_", "Keyring-Blob chunken erst nötig, wenn das Access-JWT um > 347 Zeichen wächst (gemessen 933/1280); bis dahin greift der legacy_only-Fallback (op=sc_token_store outcome=legacy_only, dann kein stilles Refresh)", "Gebündeltes Backend findet keine .env: Path(__file__).parent.parent zeigt in _MEIPASS (nicht in datas); Credentials nur über die von Tauri geerbte Env (dotenvy sucht .env ab cwd aufwärts) oder System-Env -> installierte App ohne .env: kein Login, kein Refresh. Produktentscheidung: Credential-Quelle für die Distribution", "Bestandsuser müssen sich einmal neu einloggen", "auth-status authenticated heißt 'etwas gespeichert', nicht 'gültig': Legacy-only (ohne Ablaufzeit) und oauth ohne Refresh-Token bei expires_in_s 0 melden true, SoundCloudView zeigt dann 'verbunden'. Entscheiden: authenticated nur wenn gültig oder refreshbar (Legacy-only im PC-Test nicht nachstellbar, Keyring hält oauth)"]
+notes = "PC-Test 2026-11-28 (in-process, echtes Konto, Worktree-Backend mit LMS_ENV_FILE aus PR #114): Keyring WinVault, Blob 933 Zeichen (1866 B UTF-16) von 1280, Access-JWT 801, Refresh 32, Legacy-Spiegel == Access. Token seit 2,5 Tagen abgelaufen (auth-status expires_in_s 0) -> GET /api/soundcloud/me -> stilles Refresh (Access + Refresh rotiert, op=sc_token_refresh outcome=ok) -> 200 in 0,37 s, expires_in_s 3598. Zweiter Prozess (Backend-Neustart): kein Refresh, /me 200 in 0,13 s, kein Login. Gebaut als Artist-Hub T-19. Doc steht noch auf evaluated_. 2026-11-07 tauri dev: Login -> App komplett beendet + neu gestartet -> auth-status source=oauth refreshable=true, /me + Playlists 200, kein neuer Login."
 
 [[feature]]
 id = "sc-refresh-interceptor"
@@ -49,11 +52,11 @@ group = "Login"
 parent = "sc-persistent-login"
 name = "401-Auto-Refresh im Client"
 status = "partial"
-test = "testen"
+test = "getestet"
+tested = "2026-11-29"
 desc = "401 -> stilles Refresh -> Tauri-Login; unterscheidet tote Session von abgelaufenem SC-Login."
 paths = ["frontend/src/api/scRefreshClassification.js", "frontend/src/api/scRefreshClassification.test.js"]
-todo = ["Erfolgspfad (401 -> Refresh 200 -> Retry) testen - braucht Backend mit SC-Credentials (siehe sc-persistent-login)"]
-notes = "2026-11-07 Browser-Dev mit echter abgelaufener Session: 401 -> /api/soundcloud/refresh 401 -> UI 'session expired, sign in again'. 2026-11-07 tauri dev: 401 -> Refresh 401 -> Tauri-Login öffnet Browser -> Token gespeichert."
+notes = "PC-Test 2026-11-29 (Browser-Dev gegen Worktree-Backend mit echten SC-Credentials; Test-Hook im Start-Skript simuliert die SC-401 auf /me, Keyring unberührt): 401 -> POST /api/soundcloud/refresh 200 (echtes Refresh, Token rotiert) -> Retry /me 200 -> Chip zeigt das Konto. Gescheitertes Refresh (Hook: refresh -> auth_expired, Keyring bleibt) -> /me 401 -> refresh 401 -> kein Retry, kein Login-Fenster (Browser-Dev), Chip 'Not connected'; SoundCloudView zeigte weiter 'AUTHENTICATED', weil die Simulation den Keyring nicht löscht (echte Ablehnung löscht ihn, dann sagt auth-status false). Tippfehler-URL -> 400, kein Refresh mehr (vorher 401 -> Refresh, siehe sc-api-client). 2026-11-07 Browser-Dev mit echter abgelaufener Session: 401 -> /api/soundcloud/refresh 401 -> UI 'session expired, sign in again'. 2026-11-07 tauri dev: 401 -> Refresh 401 -> Tauri-Login öffnet Browser -> Token gespeichert."
 
 # ── Sync ──────────────────────────────────────────────────────────────────
 
@@ -62,31 +65,40 @@ id = "sc-api-client"
 group = "Sync"
 name = "SoundCloud-API-Client"
 status = "shipped"
-test = "testen"
+test = "getestet"
+tested = "2026-11-28"
 desc = "Inoffizielle v2-API: client_id-Scraping, Backoff, Pagination, Proxy."
 paths = ["app/soundcloud_api.py", "tests/test_soundcloud_api.py"]
-notes = "Artist-Katalog/Suche/CallBudget nur auf PR #58."
+todo = ["GET /api/soundcloud/me fängt RateLimitError nicht -> 500 statt 429 (Chip zeigt nur 'Not connected')", "likes.track_count ist die geladene Anzahl (Cap 500), nicht die SC-Gesamtzahl (siehe sc-collection-sync)"]
+notes = "PC-Test 2026-11-28 (echtes Konto, in-process): GET /api/soundcloud/playlists 200 in 3,1 s: 106 Playlists (2 Seiten), 500 Likes (3 Seiten, Cap 500), alle mit id/title/permalink, 41 downloadable, Dauer 56 s bis 59 min; /me 3x pro Aufruf. resolve_track_from_url 0,2 s, id stimmt. 429: _sc_get wartet nach Retry-After/reset_time (max 300 s), dann RateLimitError -> /playlists 429; per Unit-Test (Fake) belegt, live nicht provoziert. Gefixt: /resolve-404 (Tippfehler-URL) war AuthExpiredError -> URL-Download antwortete 401 'token expired' und der Client verbrannte ein Refresh, jetzt 400 (live geprüft, kein Token rotiert); _sc_paginate folgte next_href mit OAuth-Header zu jedem Host, jetzt nur https *.soundcloud.com (reason foreign_next_href); get_sc_web_client_id() für api-v2 (siehe sc-downloader), fehlgeschlagener Scrape 60 s nicht wiederholt. Artist-Katalog/Suche/CallBudget nur auf PR #58."
 
 [[feature]]
 id = "sc-playlist-sync"
 group = "Sync"
 name = "SC-Playlists/Likes <-> Library"
 status = "shipped"
+test = "getestet"
+tested = "2026-11-30"
 desc = "SC-Playlists + Likes laden, Fuzzy-Match gegen die Library, Merge, Sync-All, Match-Inspector."
-paths = ["frontend/src/components/SoundCloudSyncView.jsx", "frontend/src/components/MatchInspectorModal.jsx"]
+paths = ["frontend/src/components/SoundCloudSyncView.jsx", "frontend/src/components/MatchInspectorModal.jsx", "tests/test_sc_playlist_sync.py"]
 routes = ["/api/soundcloud/playlists", "/api/soundcloud/preview-matches", "/api/soundcloud/sync", "/api/soundcloud/sync-all"]
 depends_on = ["sc-api-client", "sc-session-status"]
 related = ["sc-collection-sync"]
+todo = ["Recall: 22 von 24 Misses lagen lokal vor. SC-Titel 'Artist - Titel [KAT001]' / '(Free DL)' gegen lokale Artist-Felder mit Label/Katalog ('Krozt, UNSR-033') -> Titel-Kern-Abgleich (Präfix/Klammern strippen) + Längentreffer; Designentscheidung", "Rest-Fehltreffer: gleicher Uploader, anderer kurzer Titel, Länge zufällig innerhalb 10 s (7 von 3033 SC-Einträgen, z. B. EFESIAN 'The Smoke' -> 'Up 2 Speed') -> eigene Schwelle für die Titel-Ähnlichkeit", "sync-all lässt sich nicht begrenzen: 106 Playlists + Likes = ~110 API-Calls, legt für jede SC-Playlist ein SC_ an", "SC_-Playlist entsteht auch ohne einen Treffer (echte Library: SC_tresor layer mit 0 Tracks)", "Sync-Ergebnis nennt nur Zahlen, nicht welche Tracks fehlen (nur der Match Inspector zeigt sie)", "/api/soundcloud/merge im PC-Test nur am Guard geprüft, nicht live gemergt"]
+notes = "PC-Test 2026-11-29/30 (echtes Konto, in-process gegen die Library-Kopie live, 5042 Tracks; Rekordbox-Guard per gepatchtem Prozess-Scan): GET /playlists 200 in 2,9 s (106 Playlists, 500 Likes, 8 API-Calls). preview-matches auf Underground (15 Tracks: 13 Treffer), acid setlist (19: 15), deep techno (37: 19), schreibt nichts (333 Playlists vorher/nachher). Alle 47 Treffer + 24 Misses von Hand geprüft: 2 falsche Treffer ('ÆSIR' -> 'Elirith' 55 s daneben, 'Hollow' von P.E.A.R.L. statt bsquared 83 s daneben, die richtige Datei lag jeweils in der Library), alle 45 richtigen innerhalb 3 s Länge; 22 der 24 Misses lagen lokal vor (Recall 65 %). Gefixt: Längen-Veto 10 s im Matcher (danach 47/47 richtig; Likes: 40 von 151 Treffern zufällig geprüft, alle richtig; über alle 3033 SC-Einträge änderte das Veto 137 Zuordnungen, die knappsten Fälle waren fast alle alte Fehltreffer); ein lokaler Track, den zwei SC-Einträge trafen, kam doppelt ins SC_ (SC_acid setlist hatte Elirith 2x; die echte Library hält einen Track 3x in 'SC_❤️ Liked Tracks'); fehlgeschlagenes Add zählte als added; /sync + /sync-all liefen auf dem Event-Loop (2,4 s Stillstand bei 2 Playlists, jetzt 0,5 s); UI meldete den Rekordbox-409 als 'Sync läuft bereits'. sync Underground + acid setlist -> SC_Underground 13 / SC_acid setlist 15 Tracks in SC-Reihenfolge, frisch per rbox gelesen, keine Duplikate; zweiter sync added 0. sync-all (Liste per Patch auf 2 Playlists + 500 Likes begrenzt): 152 added, zweiter Lauf 0. Guard: sync/sync-all/merge 409 'Rekordbox is running. Close it before ...', 0 API-Calls, Library unverändert; preview läuft weiter (read-only). Library 'SC_❤️ Liked Tracks' hat den alten 3x-Eintrag noch (Sync räumt bestehende Duplikate nicht auf). UI 2026-11-30 (Browser-Dev gegen Worktree-Backend auf der Kopie, Playlist-Liste aus dem gespeicherten Abruf, Prozess-Scan per Hook): SoundCloud > Library zeigt '106 Playlisten · 500 Likes', 107 Karten; Match Inspector auf acid setlist '19 Tracks, 15 erkannt, 4 nicht gefunden', ÆSIR -> 'Viruks - ÆSIR' #147005685; mit 'Rekordbox läuft' Sync + 'Alle Synchronisieren' -> Toast 'Rekordbox is running. Close it before syncing SoundCloud playlists.' (409); danach Sync baron -> 'Synced 1 playlists: 0 tracks added, 5 matched, 0 not in library'; Konsole nur die zwei erwarteten 409."
 
 [[feature]]
 id = "sc-playlist-export"
 group = "Sync"
 name = "Lokale Playlist -> SoundCloud"
 status = "shipped"
+test = "testen"
 desc = "Tracks auf SC suchen, SC-Playlist anlegen, Fortschritts-Modal."
 paths = ["frontend/src/components/SoundCloudProgressModal.jsx"]
 depends_on = ["sc-oauth-pkce"]
 related = ["sc-playlist-write"]
+todo = ["Treffer nur nach Länge: das Suchergebnis mit der kleinsten Längendifferenz <= 10 s gewinnt, Titel/Artist werden nicht verglichen (Fake-Test: anderer Titel 0,1 s daneben schlägt den richtigen 9 s daneben) -> falsche Tracks in der SC-Playlist möglich", "Jeder Export öffnet einen neuen SC-Login statt die Session aus dem Keyring zu nutzen", "Zweiter Export derselben Playlist legt eine zweite SC-Playlist gleichen Namens an (kein Abgleich)", "Tracks mit TotalTime 0 finden nie einen Treffer (Länge 0 ± 10 s)", "Echter Lauf durch den User (schreibt aufs Konto): kleine Playlist exportieren, SC-Playlist prüfen, wieder löschen"]
+notes = "PC-Test 2026-11-30 (nicht gegen SoundCloud ausgeführt: legt eine Playlist auf dem echten Konto an): 3 Rust-Tests gegen einen Fake-SC-Server auf 127.0.0.1 (soundcloud_client.rs, Naht search_*_at(base)): pro Track GET /tracks?q=<Artist Titel>&limit=10 mit OAuth-Header, 300 ms Pause, dann ein POST /playlists {playlist: {title, sharing private, tracks [{id}]}}; nicht gefundene Tracks stehen in der Meldung; ohne einen Treffer kein POST, Fehler 'No tracks were found on SoundCloud.'. Echter Lauf laut Code: export_to_soundcloud startet jedes Mal einen neuen OAuth-Login (Fenster oder Browser) statt die gespeicherte Session zu nutzen; Reihenfolge = sortierte Tracktabelle; Länge aus TotalTime."
 
 [[feature]]
 id = "sc-collection-sync"
@@ -115,53 +127,64 @@ id = "sc-url-download"
 group = "Downloads"
 name = "SC-Download per URL"
 status = "shipped"
-test = "testen"
+test = "getestet"
+tested = "2026-11-29"
 desc = "URL einfügen -> Download-Task, Task-Liste."
 paths = ["frontend/src/components/SoundCloudView.jsx"]
 routes = ["/api/soundcloud/download", "/api/soundcloud/tasks"]
 depends_on = ["sc-downloader"]
-notes = "Redundanz zu SoundCloudSyncView klären (sc-ui-polish)."
+notes = "PC-Test 2026-11-28/29 (echtes Konto): POST /api/soundcloud/download {url} löst per /resolve auf (0,2 s) und startet den Task; 4 Downloads end to end (siehe sc-download-pipeline), gleiche URL erneut -> Task 'Skipped' duplicate:true. Im Browser: Tippfehler-URL -> 400, Toast jetzt 'Download failed: URL does not point to a valid SoundCloud track.' (vorher nur 'Failed to start download'; Backend antwortete vorher 401 'token expired'). Task-Liste 'ACTIVE & RECENT TASKS' liest /api/soundcloud/tasks (nur im Speicher, nach Neustart leer). Redundanz zu SoundCloudSyncView klären (sc-ui-polish)."
 
 [[feature]]
 id = "sc-downloader"
 group = "Downloads"
 name = "SC-Downloader (2-stufig)"
 status = "shipped"
-test = "testen"
+test = "getestet"
+tested = "2026-11-28"
 desc = "Offizieller Download, sonst v2-Transcodings (progressive/HLS -> ffmpeg); Previews übersprungen."
 paths = ["app/soundcloud_downloader.py", "tests/test_soundcloud_downloader*.py"]
 routes = ["/api/soundcloud/download", "/api/soundcloud/task/{task_id}"]
 depends_on = ["sc-api-client", "download-registry"]
-todo = ["B18: AIFF als pcm_s16le (AIFF-C sowt) statt pcm_s16be (klassisches AIFF)"]
-notes = "Host-Allowlist (SSRF), 1-GiB-Cap, ffmpeg protocol_whitelist - Schicht-A-Invarianten. B18 (Teil ffmpeg) gefixt: HLS-Mux nimmt per ffmpeg_resolver ein ffmpeg mit https/tls/tcp, AIFF-Konvertierung eins mit pcm_s16le; ohne passendes ffmpeg klare Fehlermeldung statt stillem Scheitern. AIFF-C sowt bleibt bis zum CDJ-Test."
+todo = ["B18: AIFF als pcm_s16le (AIFF-C sowt) statt pcm_s16be (klassisches AIFF)", "DRM-only-Track (nur cbc-/ctr-encrypted-hls, live gesehen) meldet 'privat/Paywall' statt 'DRM-geschützt'", "v2-Calls des Downloaders laufen über requests direkt, nicht _sc_get: kein 429-Backoff (429 -> 'kein verfügbarer Stream')", "ffmpeg holt die Segment-URLs aus der HLS-Playlist ohne Host-Allowlist (nur protocol_whitelist https/tls/tcp)", "_fetch_artwork_bytes: keine Host-Allowlist, kein Größenlimit (resp.content)", "Track ohne artwork_url bekommt kein Cover (SC zeigt dort den Uploader-Avatar)"]
+notes = "PC-Test 2026-11-28 (echtes Konto, 4 kurze Likes, in-process, Sandbox tmp/sc-dl): offizieller /download (56 s) -> MP3 256 kbps CBR wie hochgeladen; Stream-only (60/96/103 s) -> HLS von playback.media-streaming.soundcloud.cloud -> m4a (AAC). Spy über alle requests-Hops + ffmpeg-Aufrufe: OAuth-Header nur an api.soundcloud.com und api-v2.soundcloud.com, nie an sndcdn/soundcloud.cloud/Scrape. Gefixt: (1) api-v2 lehnt die App-client_id aus .env mit 403 ab (mit und ohne Token) -> jeder v2-Call scheiterte: keine Tags, kein Cover, kein Stream ohne Download-Button; jetzt Web-Player-ID (get_sc_web_client_id). (2) Signierte HLS-Playlists liegen auf playback.media-streaming.soundcloud.cloud, fehlte in der Allowlist -> jetzt drin, aber nicht First-Party (kein Token). (3) Token an tc_url nur noch, wenn die URL auf SoundCloud zeigt. (4) Oversize-Stream: unlink bei offenem Handle -> WinError 32, Teil-Datei (bis 1 GiB) blieb in %TEMP%; jetzt nach dem Schließen. (5) Rang hq > sq > lq, dann progressive, dann fester Preset vor abr_*; lq-first-Liste nahm vorher lq. (6) abr_sq 404t beim Signieren (live) -> nächster Kandidat, 401/403 bleibt endgültig. (7) DRM (encrypted-hls) vor der Wahl gefiltert. (8) Sign-Fehler loggen nur Status, nicht die Query (client_id, track_authorization). Unit-Fakes: Host außerhalb Allowlist -> kein Request; Content-Length > 1 GiB -> Abbruch ohne Body; Body > Cap ohne Content-Length -> None, Temp weg; Redirect off-Allowlist -> None; HLS-cmd mit -protocol_whitelist + -fs 1 GiB. Host-Allowlist (SSRF), 1-GiB-Cap, ffmpeg protocol_whitelist - Schicht-A-Invarianten. B18 (Teil ffmpeg) gefixt: HLS-Mux nimmt per ffmpeg_resolver ein ffmpeg mit https/tls/tcp, AIFF-Konvertierung eins mit pcm_s16le; ohne passendes ffmpeg klare Fehlermeldung statt stillem Scheitern. AIFF-C sowt bleibt bis zum CDJ-Test."
 
 [[feature]]
 id = "sc-download-pipeline"
 group = "Downloads"
 name = "Post-Download-Pipeline"
 status = "shipped"
-test = "testen"
+test = "getestet"
+tested = "2026-11-28"
 desc = "Optional AIFF, Tags + Cover, SHA-256, Analyse, Auto-Import, Playlist SC_<name>."
 depends_on = ["sc-downloader", "download-format-setting"]
 related = ["analysis-on-import"]
+todo = ["Auto-Import scheitert (z.B. Rekordbox läuft, live gesehen) -> Task 'Completed' ohne local_track_id, Registry 'analyzed' -> erneuter Download 'Skipped': Track kommt nie in die Library. Braucht Status 'Import Failed' (+ FAILURE_STATES in 3 Frontend-Dateien) und Import-Retry aus der vorhandenen Datei beim Dedup-Skip", "Live-Import schreibt das Cover nicht nach master.db (ImagePath leer, nur App-Cache) und BitRate/SampleRate NULL -> nach Neustart kein Cover (gemessen, siehe live-master-db)"]
+notes = "PC-Test 2026-11-28 (echtes Konto, in-process, Library-Kopie live, Sandbox tmp/sc-dl): 4 Downloads end to end. MP3 56 s (Format auto): Tags Titel/Artist/Jahr/Kommentar-URL, kein Cover (Track hat kein artwork_url), Analyse + Import 5042 -> 5043 in 22 s. AIFF 60 s + 103 s (Format aiff): m4a -> AIFF pcm_s16le sowt 16 bit/44,1 kHz (10,6 + 18,2 MB), Tags + Cover (61/59 KB) im AIFF, Import -> 5045, Library-Artwork gesetzt. m4a 96 s (auto): Tags + Cover 72 KB. Zweiter POST derselben URL -> 'Skipped' duplicate:true in 0,2 s, kein Netz-Download. SHA-256 je Datei in der Registry. Frischer Prozess (pyrekordbox auf der Kopie): 4 Zeilen mit Titel/Artist/FileType/Länge/BPM/ANLZ-Pfad. Gefixt: Registry schrieb file_format nie (Upsert ohne Spalte, alle NULL) -> jetzt mp3/aiff/m4a; Import las Cover nur aus MP3/FLAC -> AIFF/WAV/M4A-Downloads ohne Library-Cover, jetzt audio_tags.read_artwork(). Echte Dateien (4 Musikdateien, Haupt-settings.json, Haupt-download_registry.db, echte master.db) vorher/nachher gleich."
 
 [[feature]]
 id = "sc-playlist-download"
 group = "Downloads"
 name = "Ganze SC-Playlist laden"
 status = "shipped"
+test = "getestet"
+tested = "2026-11-30"
 desc = "Download-Button pro SC-Playlist, alles in die Queue."
 routes = ["/api/soundcloud/download-playlist"]
 depends_on = ["sc-downloader", "sc-playlist-sync"]
+todo = ["Tracks, die schon in der Library liegen (Matcher-Treffer), werden erneut geladen und doppelt importiert (PC-Test: zweite Zeile für LINIX) -> verlinken statt laden? Produktentscheidung", "Reihenfolge in SC_<Titel> = Reihenfolge, in der die Downloads fertig werden, nicht die SC-Reihenfolge", "Kein Parallel-Limit: jeder Track startet sofort einen eigenen Download- und Analyse-Thread (run_full_analysis im Thread, nicht im Pool); bei 50+ Tracks RAM/CPU-Spitze. Im PC-Test nur mit 2 Tracks gelaufen", "Route hat keinen eigenen Rekordbox-Guard: Downloads starten, der Import scheitert dann an rbox (siehe sc-downloader)"]
+notes = "PC-Test 2026-11-29 (echtes Konto, in-process, Library-Kopie live, Sandbox tmp/sc-dl): Playlist 'SoundCloudRemixe' (2 Tracks, 112 + 219 s, keiner in der Library): queued 2 in 0,4 s, parallel geladen, m4a 1,4 + 4,4 MB in tmp/sc-dl/music/SoundCloud/<Artist>/, Analyse + Import fertig nach 50 s, Library 5042 -> 5044, SC_SoundCloudRemixe mit 2 Tracks, Registry status analyzed + file_format m4a. Zweiter Lauf im frischen Prozess: 2x 'Linked' in 0,3 s, kein Download, 1 API-Call, Playlist bleibt bei 2 (vorher hängte jeder Lauf die Tracks erneut an, siehe sc-playlist-sync). Gefixt: Route meldet already_downloaded; die UI sagte bei so einem Lauf '2 Downloads gestartet', die Frage 'Erneut downloaden?' kam nie. Track schon in der Library (LINIX 'Unendlichkeit Hypertechno', 177 s, liegt in Downloads/SoundCloud): wird trotzdem geladen -> zweite Library-Zeile (5044 -> 5045). UI 2026-11-30: Download auf SoundCloudRemixe (beide Tracks in der Registry) -> Dialog 'Erneut downloaden? Alle 2 Tracks bereits in Registry', 'Nein' -> Toast '0 Downloads gestartet · 2 bereits geladen.', Backend: 2x verlinkt ('already in SC_SoundCloudRemixe'), Playlist frisch gelesen weiter 2 Tracks."
 
 [[feature]]
 id = "sc-aggressive-mode"
 group = "Downloads"
 name = "Aggressive Download Mode"
 status = "shipped"
+test = "testen"
 desc = "Verstecktes Opt-in (5x tippen), akzeptiert auch Preview-Transcodings."
 depends_on = ["sc-downloader"]
-notes = "Artist-Hub-Batch erbt das Setting absichtlich nicht."
+todo = ["SC liefert für preview-Tracks heute nur DRM-HLS, keine snipped-Transcodings -> Setting wirkungslos: entfernen oder UI-Text korrigieren; Entscheidung", "Mit Setting an steht ein snipped-Transcoding nicht hinter einem vollen (Rang nur Qualität/Protokoll/Preset); bei gemischter Liste könnte die Vorschau gewinnen. Live kein Fall gefunden", "Reveal-Flags _sc_expert_clicks/_sc_expert_revealed liegen im Settings-Objekt und landen beim Speichern in settings.json (SetReq erlaubt extras) -> Schalter bleibt danach dauerhaft sichtbar"]
+notes = "PC-Test 2026-11-29 (echtes Konto, nur GETs, kein Download): Das Setting wirkt nur in _resolve_stream_via_transcodings und lässt dort den snipped-Filter weg, sonst nichts (der UI-Text 'any signing path' stimmt nicht); der Artist-Batch übergibt allow_aggressive=False (Unit-Tests). Likes-Seite: 181 von 196 playable, 15 preview; die 5 kürzesten preview-Tracks (policy MONETIZE): v2-Metadaten mit OAuth 403, anonym 200, nur cbc/ctr-encrypted-hls (DRM), keins snipped -> Resolver None mit Setting aus UND an. Auf diesem Konto keine messbare Wirkung. UI 2026-11-30: Settings > Network, der Punkt unter 'SoundCloud Sync' blendet den Schalter nach dem 5. Klick ein (nach 4 noch nicht); nicht gespeichert. Artist-Hub-Batch erbt das Setting absichtlich nicht."
 
 [[feature]]
 id = "download-registry"
@@ -207,12 +230,13 @@ id = "download-format-setting"
 group = "Downloads"
 name = "Download-Format (AIFF-Default)"
 status = "partial"
-test = "testen"
+test = "getestet"
+tested = "2026-11-28"
 research = "download-format-setting"
 desc = "Heute sc_download_format auto|aiff. Geplant: AIFF-Default + Dropdown mit 6 Zielen, -map_metadata 0 + Art-Overlay-Fix."
 related = ["format-converter", "unified-downloader", "ffmpeg-resolver"]
 todo = ["_convert_to_target_format + Artwork-Drop-Fix", "_do_download-Switch", "Dropdown + Format-Badge", "offen: auch für lokale Imports?"]
-notes = "Doc accepted_ (0/4). Widerspruch: unified-downloader sagt 'nur AIFF'."
+notes = "PC-Test 2026-11-28/29 (Stand main): SetReq + SettingsManager kennen auto|aiff, Default auto; UI (Browser geprüft): Select in Einstellungen > Netzwerk > SoundCloud Sync mit 2 Optionen (auto, aiff), nicht im geplanten SettingsExport; aiff + 'Save Changes' -> settings.json sc_download_format aiff. POST /api/settings ersetzt die ganze Datei (kein Merge): ein Teil-POST setzt sc_download_format auf null (= auto); die UI schickt immer das ganze Objekt. Backend: aiff -> _convert_to_aiff (pcm_s16le, AIFF-C sowt), Tags + Cover danach per mutagen aus den SC-Daten -> Cover im AIFF vorhanden (61/59 KB gemessen); ohne -map_metadata 0 gehen nur eigene Tags der Quelldatei verloren. auto -> Quellcodec (MP3 256k offiziell, m4a AAC aus HLS). Lossy bleibt lossy, AIFF ~7x größer (1,2 MB m4a -> 10,6 MB AIFF bei 60 s). Doc accepted_ (0/4). Widerspruch: unified-downloader sagt 'nur AIFF'."
 
 [[feature]]
 id = "ffmpeg-resolver"

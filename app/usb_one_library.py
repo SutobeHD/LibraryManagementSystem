@@ -98,6 +98,15 @@ def _audio_format(path: Path) -> tuple[int, int, int, int]:
     return file_type, sample_rate, bit_depth, file_size
 
 
+def _color_id(value: Any) -> int:
+    """Library colour (1 Pink .. 8 Purple) as the stick's colour id; anything else 0."""
+    try:
+        cid = int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+    return cid if 1 <= cid <= 8 else 0
+
+
 def _needs_copy(src: Path, dst: Path) -> bool:
     """True when ``dst`` is missing or does not match ``src``'s size.
 
@@ -791,8 +800,12 @@ class OneLibraryUsbWriter:
         copy_anlz: bool = True,
         playlist_filter: list[str] | None = None,
         write_pdb: bool = True,
+        copy_new_audio: bool = True,
     ) -> Generator[dict, None, None]:
         """Main entry: yields progress events.
+
+        `copy_new_audio=False` (metadata sync): no audio file is copied; a track
+        whose file is not on the stick yet is left out of both databases.
 
         TEMPLATE-BASED APPROACH (rbox 0.1.7 workaround):
 
@@ -1001,10 +1014,16 @@ class OneLibraryUsbWriter:
                 }
 
         # Stage 2 — populate slots via update_content (the working path)
+        not_on_stick = 0
         for i, t in enumerate(all_tracks):
             if i >= slot_count:
                 skipped_overflow += 1
                 continue
+            if not copy_new_audio and audio_copy and t.get("path"):
+                src = Path(t["path"])
+                if _exists_safe(src) and not _exists_safe(self._planned_dest(t, src)):
+                    not_on_stick += 1
+                    continue
             try:
                 slot = placeholders[i]
 
@@ -1030,7 +1049,7 @@ class OneLibraryUsbWriter:
                 src_path = Path(t["path"]) if t.get("path") else None
                 if audio_copy and src_path is not None and _exists_safe(src_path):
                     dest_path = self._planned_dest(t, src_path)
-                    if _needs_copy(src_path, dest_path):
+                    if copy_new_audio and _needs_copy(src_path, dest_path):
                         dest_path.parent.mkdir(parents=True, exist_ok=True)
                         _copy_file_atomic(src_path, dest_path)
                     usb_rel_path = "/" + str(dest_path.relative_to(self.usb_root)).replace(
@@ -1054,6 +1073,9 @@ class OneLibraryUsbWriter:
                 # Stars 0..5 as-is: x51 (255 for five stars) shows no stars on
                 # CDJ-3000X / XDJ-AZ (rbxport, observed on hardware).
                 slot.rating = max(0, min(5, int(t.get("rating") or 0)))
+                # Template slots 2, 3, 9, 10 carry colour 6: without this every
+                # stick showed that colour on those tracks and lost the real ones.
+                slot.color_id = _color_id(t.get("color_id"))
                 slot.release_year = int(t.get("release_year") or 0)
                 slot.bitrate = int(t.get("bitrate") or 0)
                 slot.isrc = ""
@@ -1238,6 +1260,7 @@ class OneLibraryUsbWriter:
                 "stage": "complete",
                 "message": f"OneLibrary export written: {used_slots} tracks",
                 "progress": 100,
+                "not_on_stick": not_on_stick,
             }
 
     # ─── helpers ─────────────────────────────────────────────────────────

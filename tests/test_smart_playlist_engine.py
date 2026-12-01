@@ -162,3 +162,103 @@ def test_to_xml_attrs_roundtrips_root_flags():
     attrs = spe.to_xml_attrs({"LogicalOperator": "any", "AutomaticUpdate": "0"})
     assert attrs == {"LogicalOperator": "any", "AutomaticUpdate": "0"}
     assert spe.to_xml_attrs({}) == {}
+
+
+def test_missing_text_value_counts_as_empty():
+    # 16 library rows carry no title: "is not X" / "does not contain X" must keep them
+    tracks = [{"id": 1, "Title": None}, {"id": 2, "Title": "Unknown"}]
+    assert [t["id"] for t in spe.evaluate(_crit([_cond(1, 2, "Unknown")]), tracks)] == [1]
+    assert [t["id"] for t in spe.evaluate(_crit([_cond(1, 6, "nkn")]), tracks)] == [1]
+    assert [t["id"] for t in spe.evaluate(_crit([_cond(1, 1, "Unknown")]), tracks)] == [2]
+    assert spe.evaluate(_crit([_cond(10, 3, "10", unit="1")]), [{"id": 3}]) == []
+
+
+# --- facade: smart lists made in the app (live mode keeps criteria in RAM) ----------
+
+
+class _LiveStub:
+    """Live backend without smart-list methods, as LiveRekordboxDB: the overlay path."""
+
+    def __init__(self) -> None:
+        self.tracks = {
+            "1": {"ID": "1", "BPM": 128.0},
+            "2": {"ID": "2", "BPM": 140.0},
+            "3": {"ID": "3", "BPM": 141.0},
+        }
+        self.playlists = [
+            {
+                "ID": "50",
+                "Name": "Fast Trance",
+                "Type": "4",
+                "ParentID": "ROOT",
+                "smart_list": "<NODE/>",
+            }
+        ]
+
+    def create_playlist(self, name, parent_id="ROOT", is_folder=False):
+        node = {"ID": "77", "Name": name, "Type": "1", "ParentID": parent_id}
+        self.playlists.append(node)
+        return node
+
+    def get_playlist_tracks(self, pid):
+        return []  # LiveRekordboxDB: a Type-1 row without songs
+
+
+def _facade(monkeypatch):
+    from app.database import RekordboxDB
+
+    facade = RekordboxDB.__new__(RekordboxDB)
+    facade.mode = "live"
+    facade.live_db = _LiveStub()
+    monkeypatch.setattr(RekordboxDB, "_get_hide_streaming_setting", lambda self: False)
+    return facade
+
+
+def test_app_smart_list_track_list_shows_its_matches(monkeypatch):
+    facade = _facade(monkeypatch)
+    node = facade.create_smart_playlist("130+", _crit([_cond(8, 3, "130")]))
+
+    assert [t["ID"] for t in facade.get_playlist_tracks(node["ID"])] == ["2", "3"]
+    assert facade.get_playlist_tracks("50") == []  # Rekordbox list: backend's own lookup
+
+
+def test_update_keeps_tree_node_and_track_list_in_step(monkeypatch):
+    facade = _facade(monkeypatch)
+    node = facade.create_smart_playlist("130+", _crit([_cond(8, 3, "130")]))
+    new = _crit([_cond(8, 4, "130")])
+
+    assert facade.update_smart_playlist(node["ID"], new) is True
+    tree_node = next(p for p in facade.playlists if p["ID"] == node["ID"])
+    assert tree_node["SmartList"] == new  # the editor opens with what was saved
+    assert [t["ID"] for t in facade.get_playlist_tracks(node["ID"])] == ["1"]
+
+
+def test_update_refuses_rekordbox_lists_and_unknown_ids(monkeypatch):
+    facade = _facade(monkeypatch)
+    assert facade.update_smart_playlist("50", _crit([_cond(8, 3, "1")])) is False
+    assert facade.update_smart_playlist("404", _crit([_cond(8, 3, "1")])) is False
+    assert "SmartList" not in facade.playlists[0]
+
+
+def test_update_route_refused_edit_is_409_not_success(monkeypatch, auth_token):
+    # the editor toasted "updated" on {"status": "error"} with HTTP 200
+    import asyncio
+
+    import httpx
+
+    from app import main
+
+    facade = _facade(monkeypatch)
+    monkeypatch.setattr(main, "db", facade)
+
+    async def _post(body):
+        transport = httpx.ASGITransport(app=main.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as ac:
+            return await ac.post("/api/playlists/smart/update", json=body, headers=auth_token)
+
+    refused = asyncio.run(_post({"pid": "50", "criteria": _crit([_cond(8, 3, "1")])}))
+    assert refused.status_code == 409, refused.text
+
+    node = facade.create_smart_playlist("130+", _crit([_cond(8, 3, "130")]))
+    ok = asyncio.run(_post({"pid": node["ID"], "criteria": _crit([_cond(8, 3, "1")])}))
+    assert ok.status_code == 200 and ok.json() == {"status": "success"}

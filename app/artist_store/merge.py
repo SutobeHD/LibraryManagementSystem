@@ -100,6 +100,13 @@ FIELD_ARTIST_ROW = "artist_row"
 TAG_FIELD_ARTIST = "Artist"
 _ALLOWED_TAG_FIELDS = frozenset({TAG_FIELD_ARTIST})
 
+#: Backup family of the ``master.db`` snapshot each apply / revert takes before its
+#: first write (``app/phrase_db_writer.py:backup_master_db``, beside ``master.db``).
+LIBRARY_BACKUP_MARKER = ".mergebak-"
+
+#: Snapshot sets kept beside ``master.db``; older merge sets are pruned after a new one.
+LIBRARY_BACKUP_KEEP = 5
+
 SKIP_TAG_WRITE_FAILED = "tag_write_failed"
 SKIP_NO_LOCAL_FILE = "no_local_file"
 ABORT_REKORDBOX_RUNNING = "rekordbox_running"
@@ -118,6 +125,11 @@ _SEPARATORS = ".-_\u2010\u2011\u2012\u2013\u2014\u2015"
 
 _FOLD_TABLE: dict[int, str | None] = {ord(c): None for c in _APOSTROPHES}
 _FOLD_TABLE.update({ord(c): " " for c in _SEPARATORS})
+
+# The separators of the library's artist split (``LiveRekordboxDB._split_artists``),
+# without its name normalisation: a part like "PREMIERE: X" or "X Remix" is more than
+# a spelling of X, and rewriting that credit would drop the extra text.
+_CREDIT_SEPARATORS = re.compile(r"(?i),|&|/|;|\s+feat\.?\s+|\s+ft\.?\s+|\s+vs\.?\s+|\s+with\s+")
 
 _SEGMENT_FALLBACK_BAD = '<>:"/\\|?*'
 
@@ -155,6 +167,47 @@ def _write_tags(path: str, updates: Mapping[str, Any]) -> bool:
     from app import audio_tags
 
     return bool(audio_tags.write_tags(path, dict(updates)))
+
+
+def _snapshot_library(db: Any) -> tuple[str, ...]:
+    """Snapshot ``master.db`` (+ -wal + ``masterPlaylists6.xml``) before the first write.
+
+    One restorable set per run: ``restore_master_db(path, backups=<these>,
+    marker=LIBRARY_BACKUP_MARKER)`` puts the db and the playlist XML back together.
+    Taken under ``db_lock()`` so no other writer commits between copy and run. ``()``
+    when the backend is not a live ``master.db`` (XML mode, a test fake). Raises
+    ``OSError`` when the copy fails; the caller refuses the run.
+    """
+    if getattr(db, "mode", None) != "live":
+        return ()
+    path = getattr(db, "live_db_path", None)
+    if not path or not Path(path).is_file():
+        return ()
+    from app import phrase_db_writer as snapshots
+
+    with _db_lock():
+        created = snapshots.backup_master_db(str(path), marker=LIBRARY_BACKUP_MARKER)
+        snapshots.prune_backup_sets(
+            str(path), marker=LIBRARY_BACKUP_MARKER, keep=LIBRARY_BACKUP_KEEP
+        )
+    logger.info(
+        "op=artist_merge_backup files=%d playlist_xml=%s",
+        len(created),
+        any(Path(c).name.startswith("masterPlaylists6.xml") for c in created),
+    )
+    return tuple(created)
+
+
+def _take_snapshot(db: Any) -> tuple[str, ...]:
+    """:func:`_snapshot_library`, a failed copy turned into a refusal (no write yet)."""
+    try:
+        return _snapshot_library(db)
+    except OSError as e:
+        logger.warning("op=artist_merge_backup status=failed err=%s", e.strerror)
+        raise MergeError(
+            f"could not back up master.db before writing ({e.strerror or type(e).__name__}) "
+            "— nothing was changed"
+        ) from e
 
 
 def _read_tag_artist(path: str | None) -> str | None:
@@ -223,6 +276,29 @@ def fold_key(name: str) -> str:
     text = _AMPERSAND.sub(" and ", text)
     text = text.translate(_FOLD_TABLE)
     return _WS_RUN.sub(" ", text).strip().casefold()
+
+
+def credit_names_only(credit: str, keys: Iterable[str]) -> bool:
+    """True when a track's whole artist credit is nothing but spellings of the group.
+
+    The library lists ``"Bad Bunny, Pietro GAIN, Free DL"`` under ``Free DL`` too, but
+    a merge repoints the track's ONE artist row: rewriting that track would replace
+    the whole credit with the canonical name (PC test 2026-11-29: 30 of 30 tracks of
+    the FREE DL group). Such a compound credit is left alone; ``"boys noize, BOYS
+    NOIZE"`` is only this artist and may be merged.
+    """
+    text = str(credit or "").strip()
+    wanted = set(keys)
+    if not text or not wanted:
+        return False
+    if fold_key(text) in wanted:
+        return True
+    parts = [p for p in _CREDIT_SEPARATORS.split(text) if p.strip()]
+    return bool(parts) and all(fold_key(p) in wanted for p in parts)
+
+
+def _credit(track: Mapping[str, Any]) -> str:
+    return str(track.get("Artist") or track.get("artist") or "").strip()
 
 
 def group_id_for(key: str, kind: str = KIND_ARTIST) -> str:
@@ -466,9 +542,10 @@ class MergePreview:
     normalised (``_split_artists``), so a variant is not guaranteed to be exactly one
     ``DjmdArtist`` row; deleting those rows is opt-in in the apply anyway.
 
-    ``compound_artist_tracks`` are affected tracks whose artist row names more than this
-    group (``"boys noize, Objekt"``). Repointing them to the canonical artist flattens
-    the credit — the dialog has to say so before the user confirms.
+    ``compound_artist_tracks`` are tracks of an absorbed spelling whose artist row names
+    more than this group (``"boys noize, Objekt"``). Repointing them would flatten the
+    credit to the canonical name, so the merge leaves them as they are; they are NOT in
+    ``tracks_to_rewrite``.
     """
 
     group_id: str
@@ -589,6 +666,12 @@ class _MergePlan:
     artist_ids: dict[str, str]
     affected: dict[str, dict[str, Any]]
     counts_exact: bool
+    #: Tracks of an absorbed variant whose credit names more than this group. Never
+    #: rewritten (see :func:`credit_names_only`); the preview counts them.
+    compound: dict[str, dict[str, Any]]
+    #: Absorbed variants with at least one track in ``affected`` — the ones whose own
+    #: artist entry the merge empties.
+    emptied: tuple[str, ...]
 
 
 def _plan(
@@ -611,7 +694,10 @@ def _plan(
     variants = tuple(MergeVariant(n, variant_counts[n]) for n in ordered)
     absorbing = tuple(v for v in variants if v.name != target)
 
+    keys = {fold_key(n) for n in variant_counts} - {""}
     affected: dict[str, dict[str, Any]] = {}
+    compound: dict[str, dict[str, Any]] = {}
+    emptied: list[str] = []
     counts_exact = True
     for variant in absorbing:
         rows = _variant_tracks(db, variant.name, ids)
@@ -622,8 +708,16 @@ def _plan(
             if variant.track_count:
                 counts_exact = False
             continue
+        rewrites = 0
         for row in rows:
-            affected.setdefault(_track_key(row), row)
+            key = _track_key(row)
+            if credit_names_only(_credit(row), keys):
+                affected.setdefault(key, row)
+                rewrites += 1
+            else:
+                compound.setdefault(key, row)
+        if rewrites:
+            emptied.append(variant.name)
 
     return _MergePlan(
         group_id=group_id or group_id_for(fold_key(target), kind),
@@ -635,6 +729,8 @@ def _plan(
         artist_ids=ids,
         affected=affected,
         counts_exact=counts_exact,
+        compound=compound,
+        emptied=tuple(emptied),
     )
 
 
@@ -673,11 +769,11 @@ def preview(
         tracks_already_canonical = variant_counts.get(target, 0)
     else:
         canonical_keys = {_track_key(r) for r in canonical_rows}
-        tracks_already_canonical = len(canonical_keys - set(affected))
+        tracks_already_canonical = len(canonical_keys - set(affected) - set(plan.compound))
 
     if counts_exact:
         tracks_to_rewrite = len(affected)
-        total_tracks = tracks_to_rewrite + tracks_already_canonical
+        total_tracks = tracks_to_rewrite + tracks_already_canonical + len(plan.compound)
     else:
         tracks_to_rewrite = sum(v.track_count for v in absorbing)
         total_tracks = sum(v.track_count for v in variants)
@@ -686,6 +782,8 @@ def preview(
     files_to_retag = 0
     files_missing = 0
     compound: dict[str, int] = defaultdict(int)
+    for row in plan.compound.values():
+        compound[_credit(row)] += 1
     folders: dict[str, dict[str, Any]] = {}
     target_folder = _usb_folder(target)
     target_segment = _usb_segment(target)
@@ -697,10 +795,10 @@ def preview(
         else:
             files_to_retag += 1
 
-        artist_name = str(row.get("Artist") or row.get("artist") or "").strip()
+        artist_name = _credit(row)
+        # A folder named after a multi-spelling credit ("boys noize, BOYS NOIZE"); the
+        # track itself is mergeable, compound credits never reach this loop.
         is_compound = bool(artist_name) and artist_name not in variant_names
-        if is_compound:
-            compound[artist_name] += 1
         folder_key = artist_name or target
         entry = folders.get(folder_key)
         if entry is None:
@@ -770,7 +868,9 @@ def preview(
         # Not just the opt-out: a library that cannot enumerate its tracks yields file
         # and USB figures covering only part of the group, so they are not "measured".
         files_measured=measure_files and counts_exact,
-        orphans_after=sum(1 for v in absorbing if v.track_count > 0),
+        orphans_after=len(plan.emptied)
+        if counts_exact
+        else sum(1 for v in absorbing if v.track_count > 0),
         compound_artist_tracks=sum(compound.values()),
         compound_artist_names=tuple(sorted(compound)),
         usb=usb,
@@ -942,6 +1042,10 @@ class MergeApplyResult:
     aborted: bool
     abort_reason: str
     elapsed_s: float
+    library_backup: tuple[str, ...] = ()
+    #: Tracks of an absorbed spelling left alone because their credit names more
+    #: than this group (:func:`credit_names_only`).
+    tracks_compound_skipped: int = 0
 
     @property
     def revertable(self) -> bool:
@@ -973,6 +1077,8 @@ class MergeApplyResult:
             "aborted": self.aborted,
             "abort_reason": self.abort_reason,
             "revertable": self.revertable,
+            "library_backup": [Path(b).name for b in self.library_backup],
+            "tracks_compound_skipped": self.tracks_compound_skipped,
             "elapsed_s": round(self.elapsed_s, 3),
         }
 
@@ -997,6 +1103,7 @@ class MergeRevertResult:
     abort_reason: str
     complete: bool
     elapsed_s: float
+    library_backup: tuple[str, ...] = ()
 
     @property
     def orphan_links_not_restored(self) -> bool:
@@ -1017,6 +1124,7 @@ class MergeRevertResult:
             "complete": self.complete,
             "orphan_links_not_restored": self.orphan_links_not_restored,
             "orphan_warning": ORPHAN_WARNING if self.artists_restored else "",
+            "library_backup": [Path(b).name for b in self.library_backup],
             "elapsed_s": round(self.elapsed_s, 3),
         }
 
@@ -1134,6 +1242,9 @@ def apply(
     * The pre-image is journalled **before** the write, so a crash can only ever leave
       a revert entry for a change that did not happen (a harmless no-op restore) —
       never a change with no way back.
+    * Before the first write, ``master.db`` (+ -wal + ``masterPlaylists6.xml``) is
+      snapshotted beside the db (:func:`_snapshot_library`, ``.mergebak-<stamp>``,
+      newest :data:`LIBRARY_BACKUP_KEEP` sets kept). A failed copy refuses the run.
 
     ``write_tags`` mirrors the new artist into the audio file. A file that cannot be
     written — locked, read-only, missing, unsupported format — is skipped and reported
@@ -1160,10 +1271,17 @@ def apply(
         raise ValueError(f"nothing to merge into {plan.canonical!r} — the group has one spelling")
 
     rows = list(plan.affected.values())
+    if not rows:
+        raise ValueError(
+            f"nothing to merge into {plan.canonical!r} — every track of the absorbed spelling(s) "
+            "credits more than this artist"
+        )
     total = len(rows)
     verify = bool(write_tags) and (
         total <= VERIFY_BYTES_MAX_TRACKS if verify_bytes is None else bool(verify_bytes)
     )
+    # Before the first write — resolving the canonical artist may already create a row.
+    library_backup = _take_snapshot(db)
     canonical_artist_id = _resolve_canonical_artist(db, plan.canonical)
 
     run_id = fixer_log.create_run(
@@ -1180,6 +1298,7 @@ def apply(
                 "write_tags": bool(write_tags),
                 "verify_bytes": verify,
                 "delete_orphans": bool(delete_orphans),
+                "library_backup": [Path(b).name for b in library_backup],
             }
         ),
     )
@@ -1337,6 +1456,8 @@ def apply(
         aborted=aborted,
         abort_reason=abort_reason,
         elapsed_s=elapsed,
+        library_backup=library_backup,
+        tracks_compound_skipped=len(plan.compound),
     )
 
 
@@ -1413,6 +1534,7 @@ def revert(db: Any, run_id: str, *, write_tags: bool = True) -> MergeRevertResul
     _merge_run_note(run)
 
     pending = [m for m in fixer_log.get_mutations(run_id, reverse=True) if not m["reverted"]]
+    library_backup = _take_snapshot(db) if pending else ()
     remap: dict[str, str] = {}
     artists_restored = artists_failed = 0
     content_rows: list[Mapping[str, Any]] = []
@@ -1516,12 +1638,15 @@ def revert(db: Any, run_id: str, *, write_tags: bool = True) -> MergeRevertResul
         abort_reason=abort_reason,
         complete=complete,
         elapsed_s=elapsed,
+        library_backup=library_backup,
     )
 
 
 __all__ = [
     "CHUNK_SIZE",
     "FOLD_VERSION",
+    "LIBRARY_BACKUP_KEEP",
+    "LIBRARY_BACKUP_MARKER",
     "ORPHAN_WARNING",
     "VERIFY_BYTES_MAX_TRACKS",
     "MergeApplyResult",

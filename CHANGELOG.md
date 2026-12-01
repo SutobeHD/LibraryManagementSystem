@@ -2,6 +2,208 @@
 
 ## [Unreleased]
 
+- Playlists and the USB stick:
+  - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
+    artist, label and album track lists leave out the beat grids (the editors load
+    those per track): the 2579-track list "Kein Genre" went from 78 MB in 8.8 s,
+    with every other request waiting, to 2 MB in 40 ms.
+  - Fixed: a track whose Rekordbox file name differed from its file (case, or a
+    stale "(1)") was renamed back and forth on the stick by every sync, or put on
+    it twice; both export passes now name it after the file itself.
+- SoundCloud playlist sync:
+  - Fixed: a SoundCloud track could land in its `SC_` playlist as a different local
+    track with the same or a similar name (e.g. another artist's "Hollow"), even when
+    the right file was in the library. The match now ignores local tracks whose length
+    is more than 10 s off.
+  - Fixed: one local track matched by two SoundCloud entries was added to the `SC_`
+    playlist twice, and re-running a playlist download stacked already-downloaded
+    tracks in it again.
+  - Fixed: while a sync ran, the whole app stopped answering (seconds per playlist,
+    minutes for "Sync all").
+  - Fixed: with Rekordbox open, Sync, Sync all and Merge said "Sync läuft bereits"
+    instead of asking to close Rekordbox.
+  - Fixed: downloading a playlist whose tracks were all downloaded already said
+    "2 Downloads gestartet" and never offered to download them again. It now says
+    how many were already there and asks.
+- Artist Hub merge:
+  - Fixed: merging spellings rewrote shared credits too. A track credited to
+    "Bad Bunny, Pietro GAIN, Free DL" ended up as "FREE DL" (30 of 30 tracks of
+    that group on a library copy). Such tracks now stay as they are; the dialog
+    counts them, and a group with nothing else to merge cannot be applied.
+  - Fixed: a merge and its revert re-tagged the audio files even with
+    "write tags to files" switched off in the settings. The merge dialog now
+    says when no file is re-tagged.
+- Artist Hub downloads:
+  - Fixed: "Download missing" reported a track the download registry already held
+    as "1 downloaded"; it now counts as skipped ("already downloaded").
+  - Fixed: a download whose label metadata names one artist and whose title names
+    the full credit ("Mischluft & David Löhlein (feat. Irgu) - Que Tipazo") kept
+    the credit in the title and dropped the partner; the file now gets
+    "Mischluft & David Löhlein (feat. Irgu)" / "Que Tipazo".
+  - The Artist Hub context menus and the download recognition panel are in
+    English now, like the rest of the app; the back button in an artist page has
+    a label.
+- Library tools (Utilities):
+  - Fixed: the Lost / Low Quality / No Cover lists sent every track with its
+    full beat grid. On a 5000-track library "Lost" was 130 MB and froze the
+    backend for about 19 s; it is now 3 MB in about 50 ms.
+  - Fixed: the Insights key grid showed only the first 24 keys in track order and
+    hid the most common ones. It now shows every key, most common first.
+  - Fixed: "Merge — Remove Duplicates" said "Group merged" on a Rekordbox library
+    but changed nothing. Merging needs to remove a track, which the Rekordbox
+    library does not support yet, so it now says so. In an XML library a merge
+    really removes the duplicate, moves its playlist entries to the kept track and
+    adds up the play counts. Duplicate groups show title and bitrate again.
+  - Fixed: the XML Cleaner page overwrote `rekordbox.xml` while a Rekordbox
+    library was open and reported success. It now refuses there. In XML mode the
+    previous library file is kept as `rekordbox.backup-<date>.xml`, and a broken
+    file is refused instead of replacing the library.
+  - Fixed: smart-rename renamed the files but left the Rekordbox library pointing
+    at the old names, so the tracks went missing. The library entry now follows
+    the file; name clashes get `_1`, `_2`…, and empty or overlong names are refused.
+- USB stick extras:
+  - Fixed: CDJ settings with Play Mode "Continue" were never saved:
+    `MYSETTING.DAT` was silently not written while the app said "saved". One
+    unknown value also dropped the whole file. Bad values are now refused with
+    the reason and nothing is written.
+  - Fixed: saving the CDJ/DJM settings rebuilt each file from defaults, which
+    reset settings rekordbox 7 writes but the app does not show (7 bytes in
+    `MYSETTING2.DAT` / `DJMMYSETTING.DAT`) and every field the request left out.
+    A save now changes only the fields you changed.
+  - Fixed: "Sync Metadata to USB" did nothing (the button had no action), and
+    the backend metadata sync rewrote only `rekordbox.xml`: `exportLibrary.db`
+    and `export.pdb`, which the players read, kept the old titles, ratings and
+    comments, and after a rename they pointed at files the sync had moved
+    away. The metadata sync now rewrites all three for the tracks of the last
+    sync and copies no audio; tracks not on the stick yet are left out and
+    counted. Smart/manual mode, "USB is Main" and the category choice are
+    shown disabled (not built).
+  - Fixed: track colours never reached the stick, and four template slots
+    gave every stick a wrong colour on its 3rd, 4th, 10th and 11th track.
+  - The stick's `rekordbox.xml` now carries the track comment in live mode.
+  - Fixed: Play Count Sync found no track in a live library (it looked for
+    the wrong id field), could not write the PC side (it called an rbox
+    function that does not exist), never wrote counts that changed on one side
+    only, and read a stick path that does not exist. It now matches every
+    track, writes the count into the library, sends one-side changes too, and
+    says where the stick counts come from. Not yet: counts a CDJ records (the
+    stick's play history) are not read, and a sync still clears that history.
+- Desktop app (window and backend process):
+  - Fixed: closing the window with Alt+F4 or from the taskbar left the backend
+    running. It kept port 8000, so the next start could not bring up its own
+    backend and every change failed with "401". The app now stops its backend
+    on every exit: it asks it to shut down, waits, and only then kills it.
+  - Fixed: closing the app while the library was still loading its beat grids
+    left a background process behind (about 190 MB) and part of the unpacked
+    backend in the temp folder.
+  - Fixed: the mode selection and loading screens covered the top bar, so the
+    frameless window had no minimise, maximise or close button there and could
+    not be dragged. These screens now carry their own window buttons.
+  - Changed: a double-click on the top bar maximises on the second press
+    instead of waiting for a double-click event that the window drag can
+    swallow.
+  - Changed: the main window no longer holds a permission to start the backend
+    binary itself; the backend is started by the app shell only.
+- SoundCloud downloads:
+  - Fixed: tracks without the creator's download button never downloaded
+    ("no stream available"), and no download got tags or a cover. The web-player
+    API refuses the app's own client id (HTTP 403) and the stream now comes from a
+    new SoundCloud host; the downloader uses the web-player id there and accepts
+    `media-streaming.soundcloud.cloud` (without the login token).
+  - Fixed: an oversized stream left its partial file (up to 1 GiB) in the temp
+    folder on Windows.
+  - Fixed: a stream-only track got the 96 kbps version when SoundCloud listed it
+    first, and failed when its best stream could not be signed; the best plain
+    stream now wins and the next one is tried.
+  - Fixed: a mistyped or deleted track URL answered "auth token expired" (and
+    renewed the login for nothing); it now says the URL is not a SoundCloud track,
+    and the Download tab shows that reason.
+  - Fixed: tracks downloaded as AIFF or M4A had their cover in the file but none
+    in the library; the import now reads covers from AIFF, WAV and M4A too.
+- Format converter:
+  - Fixed: 24-bit FLAC/WAV sources came out of an AIFF or WAV conversion as
+    16-bit files while the library still said 24 bit. They now stay 24-bit
+    (bit-exact); a machine without a 24-bit-capable ffmpeg fails the track
+    instead of truncating it.
+  - Fixed: every conversion dropped the embedded cover. AIFF, FLAC and MP3
+    results now carry the source's cover (WAV has none).
+  - Fixed: a file that already sat under the target name (e.g. `Song.aiff`
+    next to `Song.m4a`) was overwritten, and a rollback then deleted it. The
+    track is now skipped, and the dry-run warns about it.
+  - Fixed: a failed or killed conversion left a half-written file under the
+    target name. Conversions write a `.lms-convert` work file and rename it
+    only when ffmpeg succeeded.
+  - Fixed: with Rekordbox running, "Execute" said "Batch started" and the
+    progress spinner never ended. It now answers with "Rekordbox is running"
+    right away.
+  - Fixed: after a conversion the track list still pointed at the old,
+    renamed file until the library was reloaded; a rollback now reloads it.
+  - Changed: when a rollback cannot restore `master.db-shm` (Windows keeps it
+    locked while the app runs), the app can no longer read the library until
+    it restarts. The rollback now says so in a red message instead of
+    reporting success; the files on disk are correct after the restart.
+  - Fixed: the MP3 target was labelled "LAME -q:a 0"; it is 320 kbps CBR,
+    and lossy sources keep their own bitrate.
+- Playlists and tags:
+  - Fixed: Rekordbox intelligent playlists showed the wrong tracks in live mode.
+    The app read Rekordbox's rule codes from an old table ("is" as "contains",
+    "greater" as "equals", "less" as "not equals"), so 13 of 38 lists on a
+    5041-track library were wrong: "Fast Trance" (BPM > 159) was empty, "Kein
+    Genre" listed the whole library. All 38 now match the list definitions.
+  - Fixed: a smart playlist made in the app showed no tracks when opened in live
+    mode (only the editor preview listed them). It now lists its matches, and
+    the editor reopens with the saved rules. Editing a Rekordbox intelligent
+    list is refused with a message instead of a false "updated" toast.
+    Known gap: in live mode the rules still live only until the backend
+    restarts; afterwards the list is a plain empty playlist.
+  - Fixed: smart-playlist rules "is not" / "does not contain" on Title or
+    Comment skipped tracks that have no title or comment.
+  - Fixed: "Auto Playlists > By Label" created every label playlist again on
+    each run (two runs = each label twice). A re-run now reuses the playlist,
+    adds only tracks that gained the label and removes nothing; the response
+    says how many lists are new, updated and unchanged.
+  - Fixed: "Clean" (remove the artist from titles like "Artist - Title") failed
+    on the first title it would change and cleaned nothing. It now writes
+    each title like a normal edit (file tag only with "write tags to files"
+    on), never empties a title, and `dry_run` previews the changes. The
+    "Clean" button now shows the first before/after pairs and asks first.
+  - Fixed: setting MyTags on a track in live mode answered "success" although
+    nothing reached master.db (rbox 0.1.7 cannot write MyTags), and a failed
+    removal vanished from the app's view anyway. The route now answers with an
+    error and the view keeps what master.db holds. MyTags linked twice in
+    master.db ("Schranz, Schranz") show once.
+- Rekordbox XML bridge:
+  - Fixed: the XML export wrote no cue points for a live (master.db) library.
+    Hot cues, memory cues and loops now go out as `POSITION_MARK`.
+  - Fixed: hot cues D-H sat one pad late and H on a ninth pad that does not
+    exist. Rekordbox numbers hot cues A-H as 1, 2, 3, 5, 6, 7, 8, 9 in master.db;
+    the app read them as 1-8.
+  - Fixed: "Pull from Rekordbox" (XML import) updated no track and still said
+    "Import complete". Paths stored with `/` never matched, and every update sent
+    fields the library refuses. It now matches paths in any separator style,
+    writes only the tags the library stores and only when they changed, and
+    shows failures in a red toast with the track name.
+- Editor track browser:
+  - Fixed: covers in the editor's track browser never loaded: the image URL
+    was `/api/artwork/<path>` (the static covers mount, 404 for library
+    paths). It now uses `/api/artwork?path=` like the track table and player.
+- Backups before writes:
+  - Added: an artist merge (and its revert) now copies `master.db`, its `-wal`
+    and `masterPlaylists6.xml` beside the database before its first write
+    (`.mergebak-<stamp>`, newest 5 sets kept). Restoring the set puts the
+    playlist XML back together with the database. If the copy fails, the merge
+    is refused before anything is written.
+  - Added: before the app first writes tags into an audio file, it keeps an
+    exact copy of the file in `%APPDATA%/MusicLibraryManager/tag-write-backups/`
+    (capped at 5 GiB, oldest copies pruned first). Later edits of the same file
+    add no copy; a file changed outside the app since gets a new one. If the copy
+    cannot be made, the tags are not written. Fresh SoundCloud downloads are not
+    copied.
+  - Fixed: tag writes are atomic. The tags go into a temp copy beside the file,
+    which then replaces the original, so a crash mid-save leaves the original
+    untouched instead of a half-written file.
+  - Changed: the audio stream reopens the file for every 1 MiB chunk, so a
+    playing track no longer holds it open and blocks the tag write on Windows.
 - Rekordbox XML export:
   - Added: right-click a playlist, smart playlist or folder -> "Export as
     Rekordbox XML" writes `exports/<name>.xml` (a folder with its whole
@@ -14,6 +216,15 @@
     5 minutes.
   - Fixed: the playlist right-click menu could run up to 55 px past the
     bottom of the window; it is now clamped by its measured size.
+  - Fixed: an export started in the first ~30 s after the live library loaded
+    (or the mode switched) wrote every track without beat grid and reported
+    success: the grids come from a background loader that was still running.
+    On a copy of the real library (5041 tracks) the whole-library export at
+    t=0 had 4929 of 4929 tracks without TEMPO (2.2 MB instead of 265 MB). The
+    export now waits for the loader (up to 90 s) and writes 265 MB with TEMPO
+    on every track that has a grid; if the grids are still not there it
+    answers 503 "Beat grids are still loading" and writes no file. The USB
+    export was not affected: it copies the ANLZ files themselves.
 - USB covers:
   - Fixed: the stick got its covers from the audio file's embedded tags, else
     a `cover.jpg` / `folder.jpg` next to it, not from the library. It now takes
@@ -27,6 +238,17 @@
   - Changed: `/api/artwork` checks its folder jail with `Path.is_relative_to`
     instead of a string prefix, so a sibling folder like `share_evil` no
     longer passes.
+- Import covers:
+  - Fixed: the cover the import extracts from a file was saved to
+    `%APPDATA%/Pioneer/app/data/covers`, a folder `GET /api/artwork` and the
+    USB export refuse, so an imported track showed no cover (403) and the stick
+    got the embedded image. Covers now go to
+    `%APPDATA%/MusicLibraryManager/covers`, which the import, `/api/artwork`
+    and the USB export share (not the code tree: in the installed app that is a
+    temp folder deleted on exit). Covers already in the old folders stay
+    readable. Importing an MP3 and a FLAC into a copy of the real library:
+    before 403 for both, after 200 with the embedded bytes and the stick picks
+    the library cover.
 - Beat grid (MP3):
   - Fixed: MP3 beat grids sat about 25 ms away from Rekordbox's. The grid was
     shifted by a fixed 22.5 ms because the LAME header was never actually read.

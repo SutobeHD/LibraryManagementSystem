@@ -105,6 +105,20 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
                 pc_last_played: c.pc_last_played,
                 usb_last_played: c.usb_last_played,
             }));
+            // Auto rows changed on one side only: that side's count goes to the other.
+            (diffData?.auto || [])
+                .filter((a) => a.source === 'pc' || a.source === 'usb')
+                .forEach((a) => {
+                    const fromPc = a.source === 'pc';
+                    resolutions.push({
+                        track_id: a.track_id,
+                        strategy: fromPc ? 'take_pc' : 'take_usb',
+                        pc_count: fromPc ? a.resolved_count : 0,
+                        usb_count: fromPc ? 0 : a.resolved_count,
+                        pc_last_played: fromPc ? a.resolved_last_played : 0,
+                        usb_last_played: fromPc ? 0 : a.resolved_last_played,
+                    });
+                });
             const res = await api.post('/api/usb/playcount/resolve', {
                 resolutions,
                 usb_root: usbRoot,
@@ -122,6 +136,10 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
             setCommitting(false);
         }
     };
+
+    const pendingAuto = (diffData?.auto || []).filter(
+        (a) => a.source === 'pc' || a.source === 'usb'
+    ).length;
 
     const formatTs = (ts) => {
         if (!ts || ts === 0) return 'Never';
@@ -172,6 +190,12 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
                         )}
                     </div>
 
+                    <p className="text-[10px] text-ink-muted">
+                        Stick counts come only from PIONEER/rekordbox.xml (PlayCount, written by
+                        this app). Plays a CDJ records go into the stick's history, which is not
+                        read yet. The PC library stores the count only, no last-played date.
+                    </p>
+
                     {/* Error */}
                     {error && (
                         <div className="text-bad text-[11px] bg-bad/5 border border-bad/20 rounded-mx-sm px-3 py-2 flex items-center gap-2">
@@ -184,9 +208,12 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
                         <div className="text-ok text-[11px] bg-ok/5 border border-ok/20 rounded-mx-sm px-3 py-2">
                             {commitResult.pc_db_skipped
                                 ? `Sync written to the USB stick — ${commitResult.usb_updated ?? 0} track(s) updated. PC library is XML, so no Rekordbox database was changed.`
-                                : `Sync written — ${commitResult.committed} track(s) updated.`}
+                                : `Sync written — ${commitResult.committed} track(s) in the PC library, ${commitResult.usb_updated ?? 0} in the stick XML.`}
                             {(commitResult.errors || []).length > 0 && (
-                                <span className="text-amber2 ml-2">
+                                <span
+                                    className="text-amber2 ml-2"
+                                    title={commitResult.errors.join('\n')}
+                                >
                                     {commitResult.errors.length} warning(s)
                                 </span>
                             )}
@@ -198,9 +225,13 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
                             {/* Auto-resolved summary */}
                             <div className="flex items-center gap-4 text-[11px] font-mono">
                                 <span className="text-ink-secondary">
-                                    Auto:{' '}
+                                    One side changed:{' '}
+                                    <span className="text-ok font-semibold">{pendingAuto}</span>
+                                </span>
+                                <span className="text-ink-secondary">
+                                    Equal:{' '}
                                     <span className="text-ok font-semibold">
-                                        {(diffData.auto || []).length}
+                                        {(diffData.auto || []).length - pendingAuto}
                                     </span>
                                 </span>
                                 <span className="text-ink-secondary">
@@ -282,69 +313,70 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
                                             ))}
                                         </div>
                                     </div>
+                                </div>
+                            )}
 
-                                    {/* Commit button — double-confirm */}
-                                    <div className="flex items-center gap-2 pt-1">
-                                        {confirmStep === 0 && (
+                            {/* Commit button — double-confirm */}
+                            {(diffData.conflicts || []).length + pendingAuto > 0 && (
+                                <div className="flex items-center gap-2 pt-1">
+                                    {confirmStep === 0 && (
+                                        <button
+                                            onClick={handleCommit}
+                                            className="btn-secondary text-[11px] py-1.5 px-3"
+                                        >
+                                            Write Sync
+                                        </button>
+                                    )}
+                                    {confirmStep === 1 && (
+                                        <>
+                                            <span className="text-amber2 text-[11px]">
+                                                This will modify both PC DB and USB XML.
+                                            </span>
                                             <button
                                                 onClick={handleCommit}
                                                 className="btn-secondary text-[11px] py-1.5 px-3"
                                             >
-                                                Write Sync
+                                                Confirm
                                             </button>
-                                        )}
-                                        {confirmStep === 1 && (
-                                            <>
-                                                <span className="text-amber2 text-[11px]">
-                                                    This will modify both PC DB and USB XML.
-                                                </span>
-                                                <button
-                                                    onClick={handleCommit}
-                                                    className="btn-secondary text-[11px] py-1.5 px-3"
-                                                >
-                                                    Confirm
-                                                </button>
-                                                <button
-                                                    onClick={() => setConfirmStep(0)}
-                                                    className="text-[10px] text-ink-muted hover:text-ink-secondary"
-                                                >
-                                                    Cancel
-                                                </button>
-                                            </>
-                                        )}
-                                        {confirmStep === 2 && (
-                                            <>
-                                                <span className="text-bad text-[11px] font-semibold">
-                                                    Last chance — this cannot be undone.
-                                                </span>
-                                                <button
-                                                    onClick={handleCommit}
-                                                    disabled={committing}
-                                                    className="btn-primary text-[11px] py-1.5 px-3 flex items-center gap-1.5"
-                                                >
-                                                    {committing ? (
-                                                        <Loader2
-                                                            size={11}
-                                                            className="animate-spin"
-                                                        />
-                                                    ) : null}
-                                                    Write Now
-                                                </button>
-                                                <button
-                                                    onClick={() => setConfirmStep(0)}
-                                                    className="text-[10px] text-ink-muted hover:text-ink-secondary"
-                                                >
-                                                    Cancel
-                                                </button>
-                                            </>
-                                        )}
-                                    </div>
+                                            <button
+                                                onClick={() => setConfirmStep(0)}
+                                                className="text-[10px] text-ink-muted hover:text-ink-secondary"
+                                            >
+                                                Cancel
+                                            </button>
+                                        </>
+                                    )}
+                                    {confirmStep === 2 && (
+                                        <>
+                                            <span className="text-bad text-[11px] font-semibold">
+                                                Last chance — this cannot be undone.
+                                            </span>
+                                            <button
+                                                onClick={handleCommit}
+                                                disabled={committing}
+                                                className="btn-primary text-[11px] py-1.5 px-3 flex items-center gap-1.5"
+                                            >
+                                                {committing ? (
+                                                    <Loader2 size={11} className="animate-spin" />
+                                                ) : null}
+                                                Write Now
+                                            </button>
+                                            <button
+                                                onClick={() => setConfirmStep(0)}
+                                                className="text-[10px] text-ink-muted hover:text-ink-secondary"
+                                            >
+                                                Cancel
+                                            </button>
+                                        </>
+                                    )}
                                 </div>
                             )}
 
                             {(diffData.conflicts || []).length === 0 && (
                                 <p className="text-ok text-[11px]">
-                                    No conflicts — all play counts auto-resolved.
+                                    {pendingAuto > 0
+                                        ? `No conflicts — ${pendingAuto} count(s) changed on one side only; Write Sync copies them to the other side.`
+                                        : 'Nothing to write — PC and stick counts are equal.'}
                                 </p>
                             )}
                         </>

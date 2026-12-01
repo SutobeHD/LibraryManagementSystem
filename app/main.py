@@ -51,6 +51,11 @@ try:
     from dotenv import load_dotenv
 
     load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env", override=False)
+    # Dev launcher (scripts/run-backend.mjs) names the main checkout's file when this
+    # code runs from a git worktree, which has none of its own.
+    _extra_env_file = os.environ.get("LMS_ENV_FILE")
+    if _extra_env_file and Path(_extra_env_file).is_file():
+        load_dotenv(dotenv_path=_extra_env_file, override=False)
 except ImportError:
     pass  # dotenv not installed — rely on shell environment variables
 
@@ -89,7 +94,13 @@ KEYRING_SERVICE = "library_management_system"
 # Keyring entry name for the SoundCloud OAuth bearer token.
 KEYRING_SC_TOKEN = "sc_token"
 
-from . import audio_tags, download_registry, folder_watcher, playable_audio
+from . import (
+    audio_tags,
+    download_registry,
+    folder_watcher,
+    playable_audio,
+    terminate_worker_processes,
+)
 from . import soundcloud_api as sc_api
 from . import soundcloud_auth as sc_auth
 from .artist_store import attribution as artist_attribution
@@ -105,6 +116,8 @@ from .artist_store import sync as artist_sync
 from .audio_analyzer import LIBROSA_AVAILABLE, AudioAnalyzer, fingerprint_pcm_md5
 from .config import EXPORT_DIR, LOG_DIR, MUSIC_DIR, TEMP_DIR
 from .database import _STREAMING_PREFIXES, db, db_lock
+from .duplicate_merge import merge_tracks
+from .duplicate_merge import track_id as merge_track_id
 from .genre_atlas import get_atlas, library_spelling
 from .library_artwork import COVERS_DIR, ArtworkPathError, resolve_artwork_path
 from .metadata_fixer import schema as fixer_log
@@ -125,7 +138,7 @@ from .playcount_sync import (
 )
 from .rbep_parser import list_projects as rbep_list_projects
 from .rbep_parser import parse_project as rbep_parse_project
-from .rekordbox_bridge import PlaylistNotFoundError, RekordboxBridge
+from .rekordbox_bridge import BeatgridsLoadingError, PlaylistNotFoundError, RekordboxBridge
 from .services import (
     AudioEngine,
     BeatAnalyzer,
@@ -155,6 +168,7 @@ from .usb_manager import (
     UsbSyncEngine,
     refuse_reason_for_format,
 )
+from .xml_upload import InvalidLibraryXml, replace_library_xml
 
 # Per-operation lock — prevents race conditions on concurrent sync requests (Criterion 10)
 _sync_lock = asyncio.Lock()
@@ -581,6 +595,7 @@ class SmartPlReq(BaseModel):
 
 class CleanTitlesReq(BaseModel):
     track_ids: list[str]
+    dry_run: bool = False
 
 
 class DeleteTrackReq(BaseModel):
@@ -858,16 +873,21 @@ _STREAM_MEDIA_TYPES = {
 
 
 def _read_file_range(file_path: Path, start: int, end: int) -> Iterator[bytes]:
-    """Bytes ``start..end`` (inclusive) of ``file_path`` in 1 MiB reads. Blocking."""
-    with open(file_path, "rb") as f:
-        f.seek(start)
-        remaining = end - start + 1
-        while remaining > 0:
-            data = f.read(min(_STREAM_CHUNK_BYTES, remaining))
-            if not data:
-                break
-            remaining -= len(data)
-            yield data
+    """Bytes ``start..end`` (inclusive) of ``file_path`` in 1 MiB reads. Blocking.
+
+    Reopened per chunk, like ``playable_audio._read_block``: the browser reads a playing
+    track slowly, and a handle held between chunks blocks the tag writer's atomic
+    ``os.replace`` (``app/tag_backups.py``) on Windows for as long as it plays.
+    """
+    pos = start
+    while pos <= end:
+        with open(file_path, "rb") as f:
+            f.seek(pos)
+            data = f.read(min(_STREAM_CHUNK_BYTES, end - pos + 1))
+        if not data:
+            break
+        pos += len(data)
+        yield data
 
 
 def _byte_range_response(
@@ -1099,16 +1119,17 @@ async def file_write(r: FileWriteReq):
         raise HTTPException(500, safe_error_message(e))
 
 
-def _replace_and_load_xml(src: BinaryIO, target_path: Path) -> None:
-    """Overwrite ``target_path`` with the upload and reload the library from it.
+def _replace_and_load_xml(src: BinaryIO, target_path: Path) -> Path | None:
+    """Swap the upload in as ``target_path`` and load it (see ``app/xml_upload.py``).
 
     Under db_lock: once loaded, target_path *is* the library file, so the
-    overwrite must not interleave with a save_xml from another thread.
+    overwrite must not interleave with a save_xml from another thread. Pending
+    changes are flushed first: load_xml would otherwise flush them over the upload.
     """
     with db_lock():
-        with open(target_path, "wb") as f:
-            shutil.copyfileobj(src, f, _STREAM_CHUNK_BYTES)
-        db.load_library(str(target_path))
+        if not db.xml_db.flush():
+            raise HTTPException(500, "Could not save the current library; nothing was replaced.")
+        return replace_library_xml(src, target_path, db.load_library, _STREAM_CHUNK_BYTES)
 
 
 @app.post("/api/xml/clean", dependencies=[Depends(require_session)])
@@ -1117,6 +1138,16 @@ async def clean_xml(
     artist_folder: str = Form("_AUTO_ARTISTS"),
     label_folder: str = Form("_AUTO_LABELS"),
 ):
+    """Load an uploaded Rekordbox XML as the XML library. Cleans nothing (see xml_upload).
+
+    409 in live mode: there it overwrote ``rekordbox.xml`` and reloaded master.db.
+    """
+    if getattr(db, "mode", None) == "live":
+        raise HTTPException(
+            409,
+            "Loading a Rekordbox XML replaces the XML library and works in XML mode only. "
+            "Your Rekordbox library is open.",
+        )
     try:
         # SECURITY: Validate file extension
         if not file.filename or not file.filename.lower().endswith(".xml"):
@@ -1124,14 +1155,17 @@ async def clean_xml(
 
         # SECURITY: Fixed target path — no user-controlled filename
         target_path = Path("rekordbox.xml")
-        await asyncio.to_thread(_replace_and_load_xml, file.file, target_path)
+        backup = await asyncio.to_thread(_replace_and_load_xml, file.file, target_path)
 
         return {
             "status": "success",
             "message": "XML Uploaded and Scanned",
             "tracks": len(db.tracks),
             "playlists": len(db.playlists),
+            "backup": backup.name if backup else None,
         }
+    except InvalidLibraryXml as e:
+        raise HTTPException(400, str(e)) from e
     except HTTPException:
         raise
     except Exception as e:
@@ -1279,6 +1313,16 @@ def _encode_track_list(tracks: list[dict[str, Any]]) -> bytes:
     return ("[" + ",".join(parts) + "]").encode("utf-8")
 
 
+def _track_list_response(tracks: list[dict[str, Any]], light: bool) -> Response:
+    """A track list route's answer: light rows unless asked for the full ones.
+
+    Encoded here, in the threadpool: a returned list is serialised on the event loop.
+    The 2579-track smart list "Kein Genre" was 78 MB and blocked the backend for 8.8 s.
+    """
+    rows = [_light_track(t) for t in tracks] if light else tracks
+    return Response(content=_encode_track_list(rows), media_type="application/json")
+
+
 @app.get("/api/library/tracks")
 def get_library_tracks(light: bool = False) -> Response:
     """Every track of the loaded library (hide_streaming applied).
@@ -1299,8 +1343,20 @@ def get_library_tracks(light: bool = False) -> Response:
         return Response(content=b"[]", media_type="application/json")
 
 
+def _health_list_response(tracks: list[dict[str, Any]]) -> Response:
+    """Library-Health list: light rows, encoded in the threadpool like /api/library/tracks.
+
+    A returned list of full track dicts was serialised on the event loop: with the beat
+    grids loaded, "Lost" (4403 of 5042 tracks) was 130 MB and froze the backend for 19 s.
+    """
+    return Response(
+        content=_encode_track_list([_light_track(t) for t in tracks]),
+        media_type="application/json",
+    )
+
+
 @app.get("/api/insights/low_quality")
-def get_low_quality_tracks():
+def get_low_quality_tracks() -> Response:
     threshold = 320
     try:
         from .services import SettingsManager
@@ -1321,20 +1377,20 @@ def get_low_quality_tracks():
         except (ValueError, TypeError) as e:
             logger.debug(f"Skipping track with invalid bitrate: {t.get('Name', '?')}: {e}")
 
-    return tracks
+    return _health_list_response(tracks)
 
 
 @app.get("/api/insights/no_artwork")
-def get_no_artwork_tracks():
+def get_no_artwork_tracks() -> Response:
     try:
-        return db.get_tracks_missing_artwork()
+        return _health_list_response(db.get_tracks_missing_artwork())
     except Exception as e:
         logger.error(f"Error fetching no-artwork tracks: {e}")
-        return []
+        return _health_list_response([])
 
 
 @app.get("/api/insights/lost")
-def get_lost_tracks():
+def get_lost_tracks() -> Response:
     logger.info("Fetching lost tracks (low play count)...")
 
     threshold = 0
@@ -1354,7 +1410,7 @@ def get_lost_tracks():
                 tracks.append(t)
         except (ValueError, TypeError) as e:
             logger.debug(f"Skipping track with invalid playcount: {t.get('Name', '?')}: {e}")
-    return tracks
+    return _health_list_response(tracks)
 
 
 @app.get("/api/labels")
@@ -1387,8 +1443,9 @@ def get_artists():
 
 
 @app.get("/api/artist/{aid}/tracks")
-def get_artist_tracks(aid: str):
-    return db.get_tracks_by_artist(aid)
+def get_artist_tracks(aid: str, light: bool = True) -> Response:
+    """``light=false`` adds beatGrid, Cues, positionMarks and phrases."""
+    return _track_list_response(db.get_tracks_by_artist(aid) or [], light)
 
 
 # --- ARTIST HUB (artists.db sidecar) -------------------------------------------------
@@ -1614,9 +1671,22 @@ def artist_merge_preview(r: ArtistMergePreviewReq):
         raise HTTPException(400, "Library not loaded")
     names = _artist_merge_names(r.names)
     try:
-        return artist_merge.preview(db, names, r.canonical).as_dict()
+        # write_tags: what an apply from the hub (no write_tags sent) would do to files.
+        return {
+            **artist_merge.preview(db, names, r.canonical).as_dict(),
+            "write_tags": _merge_writes_tags(True),
+        }
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
+
+
+def _merge_writes_tags(requested: bool) -> bool:
+    """A merge touches file tags only when the request asks AND the global switch allows.
+
+    The hub never sends `write_tags`, so the request default (True) used to re-tag the
+    audio files even with Settings > "write tags to files" off.
+    """
+    return bool(requested) and bool(SettingsManager.load().get("write_tags_to_files", True))
 
 
 @app.post("/api/artists/merge/apply", dependencies=[Depends(require_session)])
@@ -1642,6 +1712,13 @@ async def artist_merge_apply(r: ArtistMergeApplyReq, background_tasks: Backgroun
         raise HTTPException(
             400, f"Nothing to merge into {plan.canonical!r} — the group has one spelling"
         )
+    if plan.counts_exact and not plan.tracks_to_rewrite:
+        raise HTTPException(
+            400,
+            f"Nothing to merge into {plan.canonical!r} — every track of the other spelling(s) "
+            "credits more than this artist and is left unchanged",
+        )
+    write_tags = _merge_writes_tags(r.write_tags)
 
     if _artist_job_lock.locked():
         raise HTTPException(409, "An artist-hub job is already running")
@@ -1652,7 +1729,7 @@ async def artist_merge_apply(r: ArtistMergeApplyReq, background_tasks: Backgroun
             db,
             names,
             r.canonical,
-            write_tags=r.write_tags,
+            write_tags=write_tags,
             verify_bytes=r.verify_bytes,
             delete_orphans=r.delete_orphans,
         ).as_dict()
@@ -1694,13 +1771,14 @@ async def artist_merge_revert(
         raise HTTPException(409, _RB_RUNNING_MERGE)
 
     pending = sum(1 for m in fixer_log.get_mutations(run_id) if not m["reverted"])
+    write_tags = _merge_writes_tags(r.write_tags)
 
     if _artist_job_lock.locked():
         raise HTTPException(409, "An artist-hub job is already running")
     await _artist_job_lock.acquire()
 
     def _work() -> dict[str, Any]:
-        return artist_merge.revert(db, run_id, write_tags=r.write_tags).as_dict()
+        return artist_merge.revert(db, run_id, write_tags=write_tags).as_dict()
 
     job_id = _start_artist_job(background_tasks, ARTIST_JOB_MERGE_REVERT, pending, _work)
     return {"status": "ok", "data": {"job_id": job_id, "total": pending, "run_id": run_id}}
@@ -2546,8 +2624,10 @@ def artist_soundcloud_candidates(collection_id: str) -> dict[str, Any]:
 
 
 @app.get("/api/artists/{collection_id}/local-tracks")
-def artist_local_tracks(collection_id: str) -> dict[str, Any]:
+def artist_local_tracks(collection_id: str, light: bool = True) -> dict[str, Any]:
     """The artist page's local half: every library track credited to them, with its role.
+
+    Light rows by default (``_light_track``); ``light=false`` keeps the grids.
 
     More than the Artist field — the Remixer field and title credits (`(X Remix)`,
     `feat. X`, `X - Title`) count too, and the user's own assign / exclude rows win over
@@ -2561,6 +2641,8 @@ def artist_local_tracks(collection_id: str) -> dict[str, Any]:
     payload = artist_attribution.local_tracks(db if db.loaded else None, collection_id)
     if payload is None:
         raise HTTPException(404, f"Unknown artist collection: {collection_id}")
+    if light:
+        payload["tracks"] = [_light_track(t) for t in payload["tracks"]]
     return {"status": "ok", **payload}
 
 
@@ -2769,11 +2851,13 @@ async def _run_artist_download(
                 def _on_complete(
                     _task_id: str,
                     success: bool,
-                    _path: Any,
+                    path: Any,
                     _outcome: dict[str, Any] = outcome,
                     _done: threading.Event = finished,
                 ) -> None:
                     _outcome["success"] = bool(success)
+                    # The registry gate answers success with no file: nothing was fetched.
+                    _outcome["already"] = bool(success) and path is None
                     _done.set()
 
                 sc_downloader.download_track(
@@ -2793,6 +2877,11 @@ async def _run_artist_download(
                 if not signalled:
                     job["failed"] += 1
                     job["errors"].append({"sc_id": sc_id, "title": title, "error": "timed out"})
+                elif outcome.get("already"):
+                    job["skipped"] += 1
+                    job["errors"].append(
+                        {"sc_id": sc_id, "title": title, "error": "already downloaded"}
+                    )
                 elif outcome["success"]:
                     job["succeeded"] += 1
                 else:
@@ -3100,13 +3189,15 @@ async def _artist_sync_scheduler() -> None:
 
 
 @app.get("/api/label/{aid}/tracks")
-def get_label_tracks(aid: str):
-    return db.get_tracks_by_label(aid)
+def get_label_tracks(aid: str, light: bool = True) -> Response:
+    """``light=false`` adds beatGrid, Cues, positionMarks and phrases."""
+    return _track_list_response(db.get_tracks_by_label(aid) or [], light)
 
 
 @app.get("/api/album/{aid}/tracks")
-def get_album_tracks(aid: str):
-    return db.get_tracks_by_album(aid)
+def get_album_tracks(aid: str, light: bool = True) -> Response:
+    """``light=false`` adds beatGrid, Cues, positionMarks and phrases."""
+    return _track_list_response(db.get_tracks_by_album(aid) or [], light)
 
 
 @app.get("/api/track/{tid}")
@@ -3422,18 +3513,25 @@ async def system_health() -> HealthResponse:
     return HealthResponse(status="ok", library_loaded=bool(getattr(db, "loaded", False)))
 
 
-def _reject_track_delete_in_live_mode() -> None:
+_LIVE_DELETE_REFUSED = (
+    "Deleting tracks from the Rekordbox library is not supported yet. "
+    "Remove the track in Rekordbox."
+)
+_LIVE_MERGE_REFUSED = (
+    "Merging duplicates is not supported for the Rekordbox library yet: it cannot "
+    "remove a track. Remove the duplicates in Rekordbox."
+)
+
+
+def _reject_track_delete_in_live_mode(detail: str = _LIVE_DELETE_REFUSED) -> None:
     """409 in live mode: rbox 0.1.7 has no way to delete a djmdContent row.
 
     The old live path dropped the track from the in-memory cache only and reported
-    success; the track was back after the next restart.
+    success; the track was back after the next restart. The duplicate merges removed
+    nothing and answered ok (one of them first added the master to playlists).
     """
     if getattr(db, "mode", None) == "live":
-        raise HTTPException(
-            409,
-            "Deleting tracks from the Rekordbox library is not supported yet. "
-            "Remove the track in Rekordbox.",
-        )
+        raise HTTPException(409, detail)
 
 
 @app.post("/api/track/delete", dependencies=[Depends(require_session)])
@@ -3455,8 +3553,9 @@ def ren_t(r: RenameReq):
 
     Pattern tokens: %Artist%, %Title%, %BPM%, %Key%. Windows-illegal
     characters are stripped. Returns {"success": [...], "errors": [...]}.
-    See LibraryTools.smart_rename for details.
+    The library row follows each renamed file (see app/smart_rename.py).
     """
+    _reject_while_rekordbox_runs("renaming files")
     try:
         return LibraryTools.smart_rename(r.track_ids, r.pattern)
     except Exception as e:
@@ -3589,16 +3688,20 @@ def create_smart_pl(r: SmartPlaylistCreateReq):
 def update_smart_pl(r: SmartPlaylistUpdateReq):
     try:
         ok = db.update_smart_playlist(r.pid, r.criteria)
-        return {"status": "success" if ok else "error"}
     except Exception as e:
         raise HTTPException(500, safe_error_message(e))
+    if not ok:
+        raise HTTPException(
+            409, "Unknown smart playlist, or a Rekordbox intelligent list: edit those in Rekordbox."
+        )
+    return {"status": "success"}
 
 
 @app.get("/api/playlists/smart/{pid}/evaluate")
-def evaluate_smart_pl(pid: str):
-    """Run smart-playlist criteria → list of matching track dicts."""
+def evaluate_smart_pl(pid: str, light: bool = True) -> Response:
+    """Run smart-playlist criteria → matching tracks, light unless ``light=false``."""
     try:
-        return db.evaluate_smart_playlist(pid)
+        return _track_list_response(db.evaluate_smart_playlist(pid) or [], light)
     except Exception as e:
         logger.error(f"Smart eval failed: {e}")
         raise HTTPException(500, safe_error_message(e))
@@ -3733,8 +3836,20 @@ def batch_comment(r: BatchCommentReq) -> dict[str, Any]:
 
 @app.post("/api/library/clean-titles", dependencies=[Depends(require_session)])
 def clean_titles(r: CleanTitlesReq):
+    """Drop the artist from titles that repeat it. ``dry_run`` previews, writes nothing.
+
+    Each change is a normal title edit (master.db, then the file tag when
+    ``write_tags_to_files`` is on); ``success`` lists ``{id, old, new, file_tags}``.
+    """
     _reject_while_rekordbox_runs("editing tracks")
-    return LibraryTools.clean_track_titles(r.track_ids)
+
+    def _write(tid: str, title: str) -> str:
+        file_tags = _update_tracks_then_tags([tid], {"Title": title})
+        if file_tags is None:
+            raise RuntimeError("library write returned False")
+        return file_tags[tid]
+
+    return LibraryTools.clean_track_titles(r.track_ids, dry_run=r.dry_run, write_title=_write)
 
 
 # ── Library Format-Swap (Stage-4 of evaluated_library-format-converter) ────
@@ -3978,6 +4093,7 @@ def format_swap_execute(r: FormatSwapExecuteReq):
     poll. Frontend polls ``GET /api/library/format-swap/batch/{batch_id}`` for
     batch-level status and ``GET /api/import/progress`` for per-track progress.
     """
+    _reject_while_rekordbox_runs("converting tracks")
     from app import ffmpeg_resolver
     from app.library_format_swap import TARGET_CONFIG, FormatSwapEngine
 
@@ -4528,7 +4644,9 @@ def rbx_export(r: RbxSyncReq) -> dict[str, Any]:
 
     Streaming tracks have no file and are left out (``skipped_streaming``). 400 on a bad
     name, on ``playlist_id`` together with ``track_ids``, or when nothing exportable is
-    left; 404 for an unknown ``playlist_id``.
+    left; 404 for an unknown ``playlist_id``. Right after a live-library load it waits
+    for the beat grids (``BEATGRID_WAIT_TIMEOUT_S``), then 503 rather than writing
+    tracks without TEMPO.
     """
     output_path = _rbx_export_path(r.filename)
     name = (r.playlist_name or "").strip() or None
@@ -4541,6 +4659,8 @@ def rbx_export(r: RbxSyncReq) -> dict[str, Any]:
             result = RekordboxBridge.export_collection(r.track_ids, output_path, name)
     except PlaylistNotFoundError as e:
         raise HTTPException(404, str(e)) from e
+    except BeatgridsLoadingError as e:
+        raise HTTPException(503, str(e), headers={"Retry-After": "10"}) from e
     except ValueError as e:  # no id resolved to a track, or only streaming tracks
         raise HTTPException(400, str(e)) from e
     except Exception as e:
@@ -4561,16 +4681,29 @@ def rbx_export(r: RbxSyncReq) -> dict[str, Any]:
 
 @app.post("/api/rekordbox/import", dependencies=[Depends(require_session)])
 async def rbx_import(r: RbxImportReq):
-    """Imports tracks and metadata from a Rekordbox XML file."""
+    """Add/update library tracks from a Rekordbox XML file, matched by path.
+
+    ``status`` is ``success`` only without failed tracks, ``partial`` when some failed,
+    ``error`` when all did; ``details.errors`` names each failed track. It said success
+    for an import that changed nothing and failed every track.
+    """
     await asyncio.to_thread(_reject_while_rekordbox_runs, "importing tracks")
     try:
         if not os.path.exists(r.xml_path):
             raise HTTPException(404, "XML file not found")
 
         results = RekordboxBridge.import_library(r.xml_path)
+        failed = len(results["errors"])
+        done = results["added"] + results["updated"] + results["unchanged"]
+        message = (
+            f"Import complete: {results['added']} added, {results['updated']} updated, "
+            f"{results['unchanged']} unchanged"
+        )
+        if failed:
+            message += f", {failed} failed (first: {results['errors'][0]})"
         return {
-            "status": "success",
-            "message": f"Import complete: {results['added']} added, {results['updated']} updated.",
+            "status": "success" if not failed else ("partial" if done else "error"),
+            "message": message + ".",
             "details": results,
         }
     except HTTPException:
@@ -4880,13 +5013,14 @@ async def get_artwork(path: str):
 
 
 @app.get("/api/playlist/{pid}/tracks")
-def get_ptracks(pid: str):
+def get_ptracks(pid: str, light: bool = True) -> Response:
+    """Playlist rows, light unless ``light=false``, encoded off the event loop."""
     try:
         tracks = []
         raw_tracks = db.get_playlist_tracks(pid)
         logger.info(f"Fetching tracks for playlist {pid}. Found: {len(raw_tracks)}")
         for t in raw_tracks:
-            d = dict(t)
+            d = _light_track(t) if light else dict(t)
             # Ensure lowercase 'id' exists for frontend compatibility
             if "id" not in d and "ID" in d:
                 d["id"] = d["ID"]
@@ -4895,10 +5029,10 @@ def get_ptracks(pid: str):
             p = Path(d.get("path", ""))
             d["filename"] = urllib.parse.quote(p.name)
             tracks.append(d)
-        return tracks
+        return Response(content=_encode_track_list(tracks), media_type="application/json")
     except Exception as e:
         logger.error(f"Failed to fetch tracks for playlist {pid}: {e}")
-        return []
+        return Response(content=b"[]", media_type="application/json")
 
 
 @app.get("/api/projects")
@@ -5307,7 +5441,10 @@ def _graceful_shutdown():
     # Give time for pending requests to complete
     time.sleep(0.5)
     _flush_pending_db_saves()
-    logger.info("Shutdown complete.")
+    # os._exit skips the executors' teardown: end the pool workers here, or the
+    # PyInstaller bootloader finds its temp dir still locked when it cleans up.
+    ended = terminate_worker_processes()
+    logger.info("Shutdown complete (%d worker process(es) ended).", ended)
     os._exit(0)
 
 
@@ -5411,6 +5548,7 @@ async def restart(request: Request):
         logger.info("Restarting backend...")
         time.sleep(0.5)
         _flush_pending_db_saves()
+        terminate_worker_processes()
         if getattr(sys, "frozen", False):
             os.execv(sys.executable, sys.argv)
         else:
@@ -5737,7 +5875,13 @@ def usb_mysettings_write(r: UsbMySettingsReq):
     drive = profile.get("drive")
     if not drive:
         raise HTTPException(400, "Profile has no drive letter")
+    problems = usb_mysettings.invalid_values(Path(drive), r.values)
+    if problems:
+        raise HTTPException(422, "Not saved: " + "; ".join(problems))
     written = usb_mysettings.write_settings(Path(drive), r.values)
+    failed = sorted(set(usb_mysettings.SCHEMA) - set(written))
+    if failed:
+        raise HTTPException(500, f"Could not write {', '.join(failed)} to the stick (see log)")
     return {"status": "ok", "written": written}
 
 
@@ -5920,41 +6064,28 @@ def usb_save_settings(r: UsbSettingsReq):
 def merge_duplicates(r: DupMergeReq):
     """Merge duplicate tracks: keep one, transfer playlist memberships, delete others."""
     _reject_while_rekordbox_runs("merging duplicates")
+    _reject_track_delete_in_live_mode(_LIVE_MERGE_REFUSED)
     try:
         if not db.active_db:
             raise HTTPException(400, "No database loaded")
-
-        keep_id = r.keep_id
-        remove_ids = r.remove_ids
-
-        # Transfer playlist memberships
-        if hasattr(db.active_db, "db"):
-            for rid in remove_ids:
-                # Find all playlists containing the track to remove
-                for pl in db.playlists:
-                    pl_tracks = db.get_playlist_tracks(pl.get("ID", ""))
-                    track_ids = [str(t.get("id", t.get("ID", ""))) for t in pl_tracks]
-                    if str(rid) in track_ids and str(keep_id) not in track_ids:
-                        # Add the kept track to this playlist
-                        with contextlib.suppress(Exception):
-                            db.add_track_to_playlist(str(pl.get("ID", "")), str(keep_id))
-
-                # Delete the duplicate track
-                try:
-                    db.delete_track(str(rid))
-                except Exception as e:
-                    logger.warning(f"Could not delete duplicate {rid}: {e}")
-
-        return {"status": "success", "kept": keep_id, "removed": len(remove_ids)}
+        with db_lock():
+            result = merge_tracks(db, r.keep_id, r.remove_ids)
+            db.save()
+        return {"status": "success", "kept": r.keep_id, "removed": result["removed"]}
+    except KeyError as e:
+        raise HTTPException(404, f"Track not found: {r.keep_id}") from e
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Merge failed: {e}")
-        raise HTTPException(500, str(e))
+        raise HTTPException(500, safe_error_message(e))
 
 
 @app.post("/api/tools/duplicates/merge-all", dependencies=[Depends(require_session)])
 def merge_all_duplicates():
     """Auto-merge all duplicate groups using best-metadata heuristic."""
     _reject_while_rekordbox_runs("merging duplicates")
+    _reject_track_delete_in_live_mode(_LIVE_MERGE_REFUSED)
     try:
         groups = LibraryTools.find_duplicates()
         merged = 0
@@ -5978,13 +6109,11 @@ def merge_all_duplicates():
                     best_id = tid
 
             remove_ids = [i for i in ids if i != best_id]
-
-            # Transfer memberships and delete
-            for rid in remove_ids:
-                with contextlib.suppress(Exception):
-                    db.delete_track(str(rid))
-
-            merged += 1
+            with db_lock():
+                if merge_tracks(db, best_id, remove_ids)["removed"]:
+                    merged += 1
+        with db_lock():
+            db.save()
 
         return {"status": "success", "groups_merged": merged}
     except Exception as e:
@@ -6496,6 +6625,9 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
     task_ids = []
     skipped = 0
     forced_reset = 0
+    # Registry hits still get a task (it links the file into SC_<title>) but download
+    # nothing; counted apart so the UI stops announcing them as started downloads.
+    already = 0
     for t in sc_tracks:
         sc_id = t.get("id")
         title = t.get("title", "")
@@ -6511,6 +6643,7 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
                     forced_reset += 1
             except Exception as e:
                 logger.debug(f"[SC-DL-PL] registry delete failed for {sc_id}: {e}")
+        in_registry = not r.force and download_registry.is_already_downloaded(str(sc_id))
 
         try:
             tid = sc_downloader.download_track(
@@ -6524,6 +6657,7 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
                 sc_playlist_title=r.playlist_title,
             )
             task_ids.append(tid)
+            already += in_registry
         except Exception as e:
             logger.warning(f"[SC-DL-PL] Skipped '{title}': {e}")
             skipped += 1
@@ -6531,10 +6665,14 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
     return {
         "status": "success",
         "queued": len(task_ids),
+        "already_downloaded": already,
         "skipped": skipped,
         "force_reset": forced_reset,
         "task_ids": task_ids,
-        "message": f"Queued {len(task_ids)} downloads ({skipped} skipped, {forced_reset} reset).",
+        "message": (
+            f"Queued {len(task_ids) - already} downloads ({already} already downloaded, "
+            f"{skipped} skipped, {forced_reset} reset)."
+        ),
     }
 
 
@@ -7048,7 +7186,9 @@ async def sync_soundcloud_playlists(r: ScSyncReq, request: Request):
                 likes = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
                 to_sync.append(likes)
 
-            results = engine.sync_all(to_sync, auth_token)
+            # Off the event loop: one SC fetch per playlist stalled every other request
+            # (2.4 s for two playlists in the PC test, minutes for sync-all).
+            results = await asyncio.to_thread(engine.sync_all, to_sync, auth_token)
 
             total_added = sum(res.get("added", 0) for res in results)
             total_matched = sum(res.get("matched", 0) for res in results)
@@ -7140,7 +7280,7 @@ async def sync_all_soundcloud(request: Request):
             likes = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
             all_playlists.append(likes)
 
-            results = engine.sync_all(all_playlists, auth_token)
+            results = await asyncio.to_thread(engine.sync_all, all_playlists, auth_token)
             total_added = sum(res.get("added", 0) for res in results)
             return {
                 "status": "success",
@@ -7231,7 +7371,10 @@ async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
             matched_for_pl: set = set()
             for sc_track in sc_tracks:
                 matched = engine._fuzzy_match_track(
-                    sc_track.get("title", ""), sc_track.get("artist", ""), local_tracks
+                    sc_track.get("title", ""),
+                    sc_track.get("artist", ""),
+                    local_tracks,
+                    sc_track.get("duration"),
                 )
                 if matched:
                     matched_for_pl.add(matched)
@@ -7352,8 +7495,9 @@ async def usb_playcount_diff(usb_root: str, usb_xml_path: str):
         for t in pc_tracks_raw:
             pc_tracks.append(
                 {
-                    "track_id": str(t.get("TrackID") or t.get("track_id") or ""),
-                    "title": t.get("Name") or t.get("title") or "",
+                    # live cache rows carry "ID", XML rows "TrackID"
+                    "track_id": str(t.get("TrackID") or t.get("ID") or t.get("track_id") or ""),
+                    "title": t.get("Name") or t.get("Title") or t.get("title") or "",
                     "artist": t.get("Artist") or t.get("artist") or "",
                     "play_count": int(t.get("PlayCount") or t.get("play_count") or 0),
                     "last_played": float(t.get("last_played") or 0.0),
@@ -7397,6 +7541,10 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
             None,
             lambda: resolve_playcounts(resolutions_dicts, pc_db_path, body.usb_xml_path),
         )
+        # The next diff reads the library cache, not master.db.
+        for tid, count in result.get("pc_counts", {}).items():
+            if tid in db.tracks:
+                db.tracks[tid]["PlayCount"] = count
 
         # Update sync metadata timestamp
         meta = load_usb_sync_meta(body.usb_root)
@@ -8064,9 +8212,12 @@ def _dup_member_info(path: str, index: Mapping[str, list[Mapping[str, Any]]]) ->
         matches = index.get(_dup_location_key(path))
         if matches:
             t = matches[0]
-            track_meta["title"] = t.get("Name") or t.get("title") or ""
+            # Library dicts carry Title / Bitrate; Name / BitRate are raw XML attributes.
+            track_meta["title"] = t.get("Title") or t.get("Name") or t.get("title") or ""
             track_meta["artist"] = t.get("Artist") or t.get("artist") or ""
-            track_meta["bitrate"] = int(t.get("BitRate") or t.get("bitrate") or 0)
+            track_meta["bitrate"] = int(
+                t.get("Bitrate") or t.get("BitRate") or t.get("bitrate") or 0
+            )
             track_meta["play_count"] = int(t.get("PlayCount") or t.get("play_count") or 0)
     except (TypeError, ValueError) as meta_exc:
         logger.debug("[DUP] metadata lookup failed for %s: %s", path, meta_exc)
@@ -8247,6 +8398,7 @@ def duplicates_merge(body: DuplicateMergeRequest):
     Returns: {status, data: {removed, merged_play_count}}
     """
     _reject_while_rekordbox_runs("merging duplicates")
+    _reject_track_delete_in_live_mode(_LIVE_MERGE_REFUSED)
     logger.info(
         "[DUP] merge: keep=%s remove=%d paths merge_pc=%s",
         body.keep_path,
@@ -8261,63 +8413,38 @@ def duplicates_merge(body: DuplicateMergeRequest):
         if not db.loaded:
             raise HTTPException(status_code=400, detail="Library not loaded")
 
-        removed_count = 0
-        merged_play_count = 0
-
         # One lock span: the location index is a snapshot, the deletes must
         # act on that same library state.
         with db_lock():
             index = _dup_location_index(db.get_all_tracks() or [])
 
             masters = index.get(_dup_location_key(body.keep_path))
-            master_track = masters[0] if masters else None
-            if master_track is None:
+            master_id = merge_track_id(masters[0]) if masters else ""
+            if not master_id:
                 raise HTTPException(
                     status_code=404, detail=f"Master track not found: {body.keep_path}"
                 )
-
-            master_pc = int(master_track.get("PlayCount") or master_track.get("play_count") or 0)
-            merged_play_count = master_pc
-
-            # Remove every library entry at each path and accumulate play counts.
-            # removed_ids mirrors the old per-path re-read: a path listed twice
-            # must not count a deleted track again.
-            removed_ids: set[str] = set()
-            for path in body.remove_paths:
-                for t in index.get(_dup_location_key(path), []):
-                    tid = str(t.get("TrackID") or t.get("track_id") or "")
-                    if not tid or tid in removed_ids:
-                        continue
-                    pc = int(t.get("PlayCount") or t.get("play_count") or 0)
-                    if body.merge_play_counts:
-                        merged_play_count += pc
-                    try:
-                        db.delete_track(tid)
-                        removed_ids.add(tid)
-                        removed_count += 1
-                        logger.info("[DUP] removed track id=%s path=%s", tid, path)
-                    except Exception as del_exc:
-                        logger.error("[DUP] delete failed for id=%s: %s", tid, del_exc)
-
-            # Update master play count if merging
-            if body.merge_play_counts and master_track:
-                master_id = str(master_track.get("TrackID") or master_track.get("track_id") or "")
-                if master_id:
-                    try:
-                        db.save()  # persist deletions first
-                    except Exception as save_exc:
-                        logger.warning("[DUP] merge save failed: %s", save_exc)
+            # Every library entry at each path; a second row at the master's own
+            # path is a duplicate too.
+            remove_ids = [
+                merge_track_id(t)
+                for path in [body.keep_path, *body.remove_paths]
+                for t in index.get(_dup_location_key(path), [])
+            ]
+            result = merge_tracks(db, master_id, remove_ids, body.merge_play_counts)
+            db.save()
 
         logger.info(
             "[DUP] merge complete: removed=%d merged_play_count=%d",
-            removed_count,
-            merged_play_count,
+            result["removed"],
+            result["merged_play_count"],
         )
         return {
             "status": "ok",
             "data": {
-                "removed": removed_count,
-                "merged_play_count": merged_play_count,
+                "removed": result["removed"],
+                "merged_play_count": result["merged_play_count"],
+                "playlist_entries_moved": result["playlist_entries_moved"],
             },
         }
 
