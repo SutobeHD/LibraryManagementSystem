@@ -1,12 +1,13 @@
-"""external_track_match unit tests (external-track-match-unified-module T-3..T-10).
+"""external_track_match unit tests (external-track-match-unified-module T-1, T-3..T-10).
 
 Covers the standalone module: pure title functions, version-tag parser (per the
 remix-detector regex catalogue), fuzzy matcher (brute force + ``LocalTrackIndex``) and
 its SoundCloud-sync baseline, fingerprint PATH-detect shell, adapter registry, and the
 no-DB-writer-imports invariant.
 
-The ≥200-row labelled-corpus recall test (T8/T12) is owner-labelling work and is
-NOT included here — these cases gate function correctness, not the recall metric.
+The labelled-corpus recall gate (T8) reads ``fixtures/external_track_match/
+titles_corpus.json`` (T-1 scaffold). Its rows are owner labelling (T-2): every row's
+shape is checked now, the recall gate skips until the corpus holds ``min_rows`` rows.
 """
 
 from __future__ import annotations
@@ -252,6 +253,67 @@ def test_soundcloud_engine_uses_the_module_index():
     assert engine._normalize_title("Café, Olé!") == etm.normalize_title(
         "Café, Olé!", nfd_fold=False
     )
+
+
+# ── labelled titles corpus (T-1 scaffold; rows = T-2 owner labelling) ────────
+
+
+def _corpus() -> dict:
+    return json.loads((_FIXTURES / "titles_corpus.json").read_text(encoding="utf-8"))
+
+
+def _check_row(row: dict, labels: set[str]) -> None:
+    assert isinstance(row.get("title"), str) and row["title"].strip(), row
+    assert row.get("expected_label") is None or row["expected_label"] in labels, row
+    assert row.get("expected_remixer") is None or isinstance(row["expected_remixer"], str), row
+    mods = row.get("expected_modifiers")
+    assert isinstance(mods, list) and all(isinstance(m, str) for m in mods), row
+    assert isinstance(row.get("source"), str), row
+
+
+def test_titles_corpus_header_matches_module():
+    schema = _corpus()["schema"]
+    assert schema["version"] == 1
+    assert set(schema["labels"]) == etm.VERSION_LABELS
+    assert set(schema["fields"]) >= {
+        "title",
+        "expected_label",
+        "expected_remixer",
+        "expected_modifiers",
+        "source",
+    }
+    assert schema["min_rows"] >= 200
+    _check_row(schema["example_row"], set(schema["labels"]))
+
+
+def test_titles_corpus_rows_are_well_formed():
+    doc = _corpus()
+    labels = set(doc["schema"]["labels"])
+    titles = [row["title"] for row in doc["rows"]]
+    assert len(titles) == len(set(titles)), "duplicate titles in the corpus"
+    for row in doc["rows"]:
+        _check_row(row, labels)
+
+
+def test_parse_version_tag_label_recall():
+    """T8: label recall >= recall_target over the labelled corpus (Goals metric)."""
+    doc = _corpus()
+    schema, rows = doc["schema"], doc["rows"]
+    if len(rows) < schema["min_rows"]:
+        pytest.skip(f"T-2 pending: {len(rows)}/{schema['min_rows']} labelled titles")
+    per_label: dict[str, int] = {}
+    tagged = hits = 0
+    for row in rows:
+        want = row["expected_label"]
+        if want is None:
+            continue
+        per_label[want] = per_label.get(want, 0) + 1
+        tagged += 1
+        tag = etm.parse_version_tag(row["title"])
+        hits += tag is not None and tag.label == want
+    thin = {lab: n for lab, n in per_label.items() if n < schema["min_rows_per_label"]}
+    assert not thin, f"labels below min_rows_per_label: {thin}"
+    assert hits / tagged >= schema["recall_target"], f"recall {hits}/{tagged}"
 
 
 # ── adapter registry ─────────────────────────────────────────────────────────

@@ -789,7 +789,7 @@ User-visible status: none in M1.
 
 ## Task Queue
 
-- [ ] T-1 Scaffold `tests/fixtures/external_track_match/` + JSON schema header — covers Step 1, tests T8
+- [x] T-1 Scaffold `tests/fixtures/external_track_match/` + JSON schema header — covers Step 1, tests T8 — **DONE 2026-12-01** `titles_corpus.json` (schema v1: fields, 12 labels, min_rows 200, min_rows_per_label 15, recall_target 0.95, example_row; `rows` empty for T-2); row-shape tests run now, recall gate T8 skips until 200 rows
 - [ ] T-2 Owner labels ≥200 titles in `titles_corpus.json` (manual, ≥15 per primary tag) — covers Step 1, tests T8 T12
 - [x] T-3 Add `app/external_track_match.py` skeleton (imports + types + registry) — **DONE 2026-05-29** dataclasses (VersionTag/Candidate/Fingerprint), FingerprintUnavailable union, AdapterError x4, SourcePlugin Protocol, ADAPTER_REGISTRY + register/get/list
 - [x] T-4 Add `normalize_title` + `extract_title_stem` (with `lru_cache`) — **DONE 2026-05-29** NFD-fold flag (default on; off = byte-equiv old matcher); stem strips repeated tail groups + feat. + trailing-dash
@@ -833,6 +833,11 @@ Filled during `inprogress_`. Dated entries. What built / surprised / changed-fro
 - Built: `_LocalTrackIndex` + helpers moved verbatim to etm as public `LocalTrackIndex` (numpy lazy, first use). `fuzzy_match_with_score` gains kw-only `duration_s` (same veto, default None = old behaviour) — brute-force reference of the index.
 - SC: `_normalize_title` → `etm.normalize_title(nfd_fold=False)`; `_LocalTrackIndex = etm.LocalTrackIndex` alias (tests swap it); per-request index cache stays in engine.
 - Proof: SC suites unchanged + green (88 tests); T13 fixture 50 queries recorded on pre-move code, brute == index == engine. Real data (library copy 5042 tracks, saved SC dump 3033 entries): hand check 47/47 + 24/24 misses before and after; all 3033 (id, score) identical before/after; brute vs index 0 diffs.
+
+### 2026-12-01 — T-1 corpus scaffold
+- `tests/fixtures/external_track_match/titles_corpus.json`: JSON (no PyYAML pin), schema header + empty `rows`. Owner fills rows (T-2); no rows invented.
+- Tests: header labels == `VERSION_LABELS`, row shape + unique titles (run now), T8 recall + per-label floor (skip until `min_rows`).
+- Surprise for T-2: `parse_version_tag("X (Deadmau5 Club Mix)")` → label `extended` (remixer + modifiers Club/Mix); Findings table maps `club mix` → `club`. Corpus will measure it.
 
 ---
 

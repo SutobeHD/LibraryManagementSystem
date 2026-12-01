@@ -4403,7 +4403,7 @@ The Rekordbox XML export must never write a live library's tracks without beat g
 
 ### `tests/test_external_track_match.py`
 
-external_track_match unit tests (external-track-match-unified-module T-3..T-10).
+external_track_match unit tests (external-track-match-unified-module T-1, T-3..T-10).
 
 - `test_normalize_title_lowercases_and_strips_punct()`
 - `test_normalize_title_handles_accents()`
@@ -4429,6 +4429,9 @@ external_track_match unit tests (external-track-match-unified-module T-3..T-10).
 - `test_fuzzy_match_with_score_equivalence_to_sc_baseline()` — T13: 50 queries recorded from the SC sync engine BEFORE T-10 moved its matcher here.
 - `test_local_track_index_equals_brute_force_with_lengths()` — Small vocabulary: many same-title tracks, equal ratios and veto hits at once.
 - `test_soundcloud_engine_uses_the_module_index()` — T-10: the SC engine keeps no matcher of its own.
+- `test_titles_corpus_header_matches_module()`
+- `test_titles_corpus_rows_are_well_formed()`
+- `test_parse_version_tag_label_recall()` — T8: label recall >= recall_target over the labelled corpus (Goals metric).
 - `test_register_get_list_adapter()`
 - `test_register_adapter_idempotent_replace()`
 - `test_get_adapter_unknown_raises()`

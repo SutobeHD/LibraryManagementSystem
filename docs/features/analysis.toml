@@ -120,7 +120,7 @@ research = "external-track-match-unified-module"
 desc = "Version-Tag parsen, Titel-Stem, Fuzzy-Score, Fingerprint-Hülle, Adapter-Registry - gemeinsamer Kern für 4 Features."
 paths = ["app/external_track_match.py", "tests/test_external_track_match.py", "tests/fixtures/external_track_match/"]
 related = ["variant-detector", "extended-remix-finder", "quality-upgrade-finder", "unified-downloader", "artist-catalogue-diff"]
-todo = ["T-1/T-2: >= 200 Titel labeln (Owner)", "T-11/T-12 Gates + Doc-Sync"]
+todo = ["T-2: >= 200 Titel in tests/fixtures/external_track_match/titles_corpus.json labeln (Owner, >= 15 je Label); bis dahin überspringt der Recall-Test", "parse_version_tag('X (Remixer Club Mix)') liefert extended statt club (Plan-Tabelle: club mix -> club) - mit dem Korpus prüfen", "T-11/T-12 Gates + Doc-Sync"]
 notes = "Critical Path. dreamy-taussig hat eine eigene, kollidierende Fassung."
 
 [[feature]]
