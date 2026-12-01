@@ -1681,6 +1681,7 @@ DawState helpers — pure utilities and the initial-state factory.
 - `createInitialState()` — DawState helpers — pure utilities and the initial-state factory.
 - `normalizeRegion()` — ─── REGION NORMALISATION ────────────────────────────────────────────────────── Coerce a region int…
 - `normalizeRegions()`
+- `timelineLength()` — Edit length in seconds: where the last region ends on the timeline (what an export renders).
 - `getSnapUnit()` — ─── GRID SNAP UTILITIES ─────────────────────────────────────────────────────── Calculate the snap …
 - `snapToGrid()` — Snap a time value to the nearest grid position.
 - `getPositionInfo()` — Get the beat number at a given time.

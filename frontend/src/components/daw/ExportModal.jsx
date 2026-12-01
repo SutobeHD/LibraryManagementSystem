@@ -16,6 +16,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { X, FolderOpen, Music, CheckCircle2, AlertCircle, Download, Loader2 } from 'lucide-react';
 import * as DawEngine from '../../audio/DawEngine';
+import { timelineLength } from '../../audio/dawState/helpers';
 import api from '../../api/api';
 import { log } from '../../utils/log';
 import { RENDER_API_TIMEOUT_MS, BLOB_URL_REVOKE_DELAY_MS } from '../../config/constants';
@@ -304,9 +305,9 @@ const ExportModal = React.memo(({ state, onClose }) => {
         }
     }, [outputDir, filename, format, normalize, state]);
 
-    // ── Formatted duration ──
+    // ── Formatted duration: the edit's length, not the source's ──
     const durStr = (() => {
-        const d = state.totalDuration || 0;
+        const d = timelineLength(state.regions) || state.totalDuration || 0;
         const m = Math.floor(d / 60);
         const s = Math.floor(d % 60);
         return `${m}:${s.toString().padStart(2, '0')}`;

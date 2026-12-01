@@ -23,6 +23,8 @@
     nothing. The row now carries the edit's name and the full path.
   - Fixed: the 16-bar markers Auto-Cue adds were saved as "Memory"; their names ("16 Bar 1",
     …) now go into the `.rbep` and come back when it is opened.
+  - Fixed: after cutting a library track the export dialog still showed the length of the
+    whole track (5:47 for a 5:18 edit); it now shows the length of the edit it renders.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load

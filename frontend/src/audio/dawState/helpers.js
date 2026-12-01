@@ -168,6 +168,18 @@ export function normalizeRegions(regions) {
     return out;
 }
 
+/**
+ * Edit length in seconds: where the last region ends on the timeline (what an export
+ * renders). `totalDuration` stays the source length for a library track, even after a cut.
+ *
+ * @param {Array} regions
+ * @returns {number}
+ */
+export function timelineLength(regions) {
+    if (!Array.isArray(regions)) return 0;
+    return regions.reduce((end, r) => Math.max(end, r.timelineStart + (r.duration || 0)), 0);
+}
+
 // ─── GRID SNAP UTILITIES ───────────────────────────────────────────────────────
 
 /**

@@ -18,7 +18,7 @@ import {
     serializeRbep,
     stateFromRbepTrack,
 } from './RbepSerializer.js';
-import { createInitialState, cuePointsToState } from './dawState/helpers.js';
+import { createInitialState, cuePointsToState, timelineLength } from './dawState/helpers.js';
 import { dawReducer } from './DawState.js';
 
 // Node has no DOMParser: enough of one for the selectors parseRbep uses ("a", "a > b").
@@ -312,4 +312,26 @@ test('a 16-bar marker keeps its text through save + reopen', () => {
     const reopened = cuePointsToState(save(state).tracks[0].cuePoints);
 
     assert.equal(reopened.memoryCues[0].name, '16 Bar 1');
+});
+
+test('the export length of a cut library track is the edit, not the source', () => {
+    // PC: a 5:47 track cut to 5:18 showed 5:47 in the export dialog (state.totalDuration).
+    let state = createInitialState({
+        totalDuration: 30,
+        regions: [{ id: 'r', timelineStart: 0, duration: 30, sourceStart: 0, sourceDuration: 30 }],
+    });
+    state = dawReducer(state, {
+        type: 'SPLIT_REGION_AT',
+        payload: { regionId: 'r', splitTime: 10 },
+    });
+    const right = state.regions.find((r) => r.timelineStart === 10);
+    state = dawReducer(state, {
+        type: 'SPLIT_REGION_AT',
+        payload: { regionId: right.id, splitTime: 20 },
+    });
+    const middle = state.regions.find((r) => r.timelineStart === 10);
+    state = dawReducer(state, { type: 'RIPPLE_DELETE', payload: middle.id });
+
+    assert.equal(state.totalDuration, 30);
+    assert.equal(timelineLength(state.regions), 20);
 });
