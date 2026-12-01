@@ -47,7 +47,8 @@ const suffixOf = (name) => {
 /**
  * Preview row for `track` under `pattern`. `status`: `rename` (the file becomes `to`),
  * `keep` (already named so), `empty` (the pattern leaves no name) or `stream` (no
- * local file). Only `rename` rows go to the backend, which skips the others anyway.
+ * local file). Only `rename` rows go to the backend: it skips unchanged names and
+ * answers empty names and missing files with errors.
  */
 export const renamePreviewRow = (track, pattern) => {
     const id = String(track.id ?? track.ID ?? '');
