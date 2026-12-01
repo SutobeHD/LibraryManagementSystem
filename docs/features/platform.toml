@@ -279,7 +279,7 @@ parent = "performance-overhaul"
 name = "Backend Event-Loop + Duplikat-Scan"
 status = "shipped"
 desc = "Waveform off-loop + Disk-Cache, Stream-Generatoren sync (1 MiB), librosa lazy beim Boot, clean_xml off-loop, Duplikat-Scan parallel + O(n), Shutdown-Flush vor os._exit, Phrase-Batch mit einem MasterDb-Open."
-paths = ["tests/test_waveform_cache.py", "tests/test_stream_chunking.py", "tests/test_librosa_lazy_import.py", "tests/test_xml_clean_offloop.py", "tests/test_duplicate_grouping.py", "tests/test_shutdown_flush.py", "tests/test_phrase_anlz_dirs.py"]
+paths = ["tests/test_waveform_cache.py", "tests/test_stream_chunking.py", "tests/test_librosa_lazy_import.py", "tests/test_xml_clean_offloop.py", "tests/test_duplicate_grouping.py", "tests/test_duplicate_scan_offloop.py", "tests/test_shutdown_flush.py", "tests/test_phrase_anlz_dirs.py"]
 related = ["duplicate-finder", "phrase-cue-generator"]
 notes = "PR #71. Tauri-App nicht geprüft."
 
@@ -289,9 +289,11 @@ group = "Performance"
 parent = "performance-overhaul"
 name = "database.py Settings-Cache + XML-Save"
 status = "shipped"
+test = "testen"
 desc = "hide_streaming per settings.json-mtime gecacht, gefilterte Track-Sicht memoisiert; XML-Saves gebündelt (2 s Debounce, 10 s max, Flush bei save/load/exit)."
 paths = ["tests/test_database_save_cache.py"]
-notes = "PR #67. 100 XML-Mutationen 318 s auf 3,4 s; Ausgabe byte-identisch. Kein manueller App-Test im XML-Modus."
+todo = ["XML-Writer schreiben Steuerzeichen aus echten Titeln roh (Kopie: 33 Stück, z.B. Titel 'Bh'+U+0001+'c'+U+0001, Artist 'ANN'+U+0012): die geschriebene rekordbox.xml lädt danach nicht mehr (ET ParseError invalid token), XML-Modus sperrt sich selbst aus. Betrifft _write_xml (database.py) und vermutlich jeden ET-Writer (usb Legacy-Export, rekordbox_export, playcount_sync, services.XmlProcessor). Entscheidung nötig: entfernen oder ersetzen", "Debounce-Write mit echter Library (240 MB XML, 3,86 Mio. TEMPO) läuft 18,7 s im Thread und bremst den Event-Loop über den GIL (Health p95 188 ms, max 1,1 s); XML laden 9,4 s, POST /api/xml/clean 26,5 s (Loop-Latenz max 651 ms). Idee: Write in Subprozess oder Streaming-Writer"]
+notes = "PC-Test 2026-12-01 (Kopie 5042 Tracks, in-process): 1000x db.tracks hide_streaming aus 50,2 ms, an 52,9 ms (4930/5042), 0 settings.json-Lesungen; Umschalten greift beim nächsten Zugriff. XML-Modus mit rekordbox.xml aus der Kopie (5042 Tracks + Grids, 240 MB, Steuerzeichen vorher entfernt): ein Voll-Save 11,9-13,3 s, 100 Mutationen (50 Imports + Playlist-Adds) 53 ms + 1 Write (18,7 s) statt 100 Writes (~1246 s); Datei = expliziter Save, Reload 5092 Tracks / 50 Playlist-Einträge. Shutdown: Edit im Debounce-Fenster überlebt _graceful_shutdown, nacktes os._exit verliert ihn. PR #67. Kein manueller App-Test im XML-Modus (UI)."
 
 [[feature]]
 id = "perf-sc-fuzzy-index"
@@ -299,9 +301,11 @@ group = "Performance"
 parent = "performance-overhaul"
 name = "SoundCloud Fuzzy-Match Index"
 status = "shipped"
+test = "getestet"
+tested = "2026-12-01"
 desc = "Lokale Library einmal pro Sync indexiert (bit-parallele LCS-Schranke statt SequenceMatcher über alles); 20k x 500 in 0,69 s statt ~335 s, Ergebnisse identisch. numpy lazy, damit app.main ohne numpy bootet."
 paths = ["tests/test_sc_fuzzy_index.py", "tests/test_sc_lazy_numpy.py"]
-notes = "PRs #68 + #73."
+notes = "PC-Test 2026-12-01 (Kopie 5042 Tracks, main 9b6415d nach #123): 500 SC-artige Anfragen gegen die echte Library, Index 0,31 s inkl. Aufbau (5452 Zeilen) statt 73,3 s Brute-Force, 0 Abweichungen (315 Treffer, 108 exakt). import app.main ohne numpy/scipy/librosa (1,40-1,46 s). PRs #68 + #73."
 
 [[feature]]
 id = "perf-usb-lookups"
@@ -309,10 +313,13 @@ group = "Performance"
 parent = "performance-overhaul"
 name = "USB-Export N+1 Lookups"
 status = "shipped"
+test = "getestet"
+tested = "2026-12-01"
 desc = "Artist/Album-Maps einmal pro Export, ein MasterDb-Open pro Diff, Diff per Index; 8498 Einzelabfragen auf 0, Export byte-identisch."
 paths = ["tests/test_usb_lookup_batching.py"]
 related = ["usb-sync-engine"]
-notes = "PR #70. Nebenbei gefixt: Diff-Vorschau zeigte leere Artists (rbox hat kein get_artist). Altfund offen: exportLibrary.db wird mit plain sqlite3 gelesen, Stick-Seite der Diff leer, Datei bei jedem Sync-Start gelöscht (eigene Karte). Kein Test an echtem Stick."
+todo = ["Diff-Vorschau gegen LEEREN Stick meldet 'unchanged 178' (Kopie 5042 Tracks): calculate_diff fasst Tracks mit gleichem Title|Artist|Duration|BPM (Format-Kopien) zu einem Hash zusammen, unchanged = local - to_add - to_update. Schon vor PR #70 so (aad67cd)"]
+notes = "PC-Test 2026-12-01 (Kopie 5042 Tracks, Stick = Ordner tmp/stick_perf, rbox.MasterDb gezählt): Diff ganze Library 0,28 s, 1 MasterDb-Open, 1x get_artists, 0 By-id-Abfragen; Playlist-Diff 0,27 s, 1 Open; Legacy-Export Playlist 'Labels' (7 Tracks, 94,8 MB) 2,16 s, 1 Open, je 1x get_artists/get_albums, 0 By-id, rekordbox.xml 3898 B. PR #70. Nebenbei gefixt: Diff-Vorschau zeigte leere Artists (rbox hat kein get_artist). Altfund offen: exportLibrary.db wird mit plain sqlite3 gelesen, Stick-Seite der Diff leer, Datei bei jedem Sync-Start gelöscht (eigene Karte). Kein Test an echtem Stick."
 
 [[feature]]
 id = "perf-build-profile"
