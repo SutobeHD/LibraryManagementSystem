@@ -4,7 +4,7 @@ No writes. No filesystem touches — operates on plain ``{"title", "artist"}``
 dicts the caller already loaded (from ``read_tags`` / ``DjmdContent``).
 
 Each rule maps to a class in the malformation catalogue
-(docs/research/implement/accepted_metadata-name-fixer.md, Findings 2026-05-15):
+(docs/research/implement/inprogress_metadata-name-fixer.md, Findings 2026-05-15):
 
   1 — artist embedded in title parens   (empty artist + "Title (Artist)")
   2 — "feat." in title field            (suggestion-only; policy unresolved)
@@ -65,22 +65,48 @@ _TRAILING_PAREN_RE = re.compile(r"^(?P<stem>.+?)\s*\((?P<inner>[^()]+)\)\s*$")
 _FEAT_RE = re.compile(r"\b(?:feat\.?|ft\.?|featuring)\b", re.IGNORECASE)
 
 # A paren payload that looks like a mix/version descriptor, a year, or a
-# remaster note is NOT an artist (guards rule 1 false-positives).
+# remaster note is NOT an artist (guards rule 1 false-positives). PC test
+# 2026-11-30 on the real library: both rule-1 hits were "(X Mashup)" credits.
 _PAREN_NOT_ARTIST_RE = re.compile(
     r"(?i)\b(?:mix|remix|edit|version|remaster(?:ed)?|bootleg|vip|dub|"
-    r"instrumental|acapella|live|demo|\d{4})\b"
+    r"instrumental|acapella|live|demo|mashup|mash-up|rework|refix|flip|cover|"
+    r"blend|medley|intro|outro|extended|radio|original|premiere|official|"
+    r"free\s*(?:dl|download)|\d{4})\b"
+)
+
+# Rule 7 false positives on the real library (PC test 2026-11-30): SoundCloud rows
+# whose ARTIST field holds a title fragment ("BULLETS, VIP OPENING MIX",
+# "I Need Your Lovin Remix (Future.666)"), or whose remainder is a bare remix
+# credit ("LA ISLA BONITA, FREE DL - BRUNO WØLF EDIT"). Stripping the "prefix"
+# there leaves a credit or an artist name as the title.
+_VERSION_WORD_RE = re.compile(
+    r"(?i)\b(?:mix|remix|edit|bootleg|vip|rework|refix|flip|mashup|mash-up)\b"
+)
+_BARE_CREDIT_TAIL_RE = re.compile(
+    r"(?i)\b(?:mix|remix|edit|bootleg|vip|rework|refix|flip|mashup|mash-up)\s*$"
 )
 
 
 @dataclass(frozen=True)
 class Match:
-    """One detected malformation. ``before``/``suggested`` carry only changed fields."""
+    """One detected malformation. ``before``/``suggested`` carry only changed fields.
+
+    ``preselect`` False = a rewrite the UI offers but leaves unticked (rule 6 when
+    only the NFC normalisation changes the bytes — CDJ check pending, OQ9).
+    """
 
     rule_id: int
     rule_name: str
     confidence: float
     before: dict[str, str]
     suggested: dict[str, str]
+    preselect: bool = True
+    note: str = ""
+
+    @property
+    def rewrites(self) -> bool:
+        """True when applying it changes a field (rule 2 only flags, never rewrites)."""
+        return any(self.before.get(k) != v for k, v in self.suggested.items())
 
 
 @dataclass(frozen=True)
@@ -109,6 +135,9 @@ def _rule_1_artist_in_title_parens(track: Mapping[str, str]) -> Match | None:
     inner = m.group("inner").strip()
     stem = m.group("stem").strip()
     if not inner or not stem or _PAREN_NOT_ARTIST_RE.search(inner):
+        return None
+    if " - " in stem:
+        # "Artist - Title (X)": the artist sits in the stem, the paren is a credit.
         return None
     return Match(
         rule_id=1,
@@ -172,22 +201,30 @@ def _rule_5_html_entities(track: Mapping[str, str]) -> Match | None:
 def _rule_6_smart_quotes(track: Mapping[str, str]) -> Match | None:
     out: dict[str, str] = {}
     before: dict[str, str] = {}
+    nfc_only = True
     for fieldname in ("title", "artist"):
         val = _s(track, fieldname)
         if not val:
             continue
-        fixed = unicodedata.normalize("NFC", val.translate(_SMART_QUOTES))
+        translated = val.translate(_SMART_QUOTES)
+        fixed = unicodedata.normalize("NFC", translated)
         if fixed != val:
             before[fieldname] = val
             out[fieldname] = fixed
+            if translated != val:
+                nfc_only = False
     if not out:
         return None
+    # Same glyphs, other bytes (decomposed "é"): offered, not preselected until the
+    # CDJ check of OQ9 says NFC is what the players want.
     return Match(
         rule_id=6,
         rule_name="smart_quotes",
         confidence=0.98,
         before=before,
         suggested=out,
+        preselect=not nfc_only,
+        note="unicode_nfc_only" if nfc_only else "",
     )
 
 
@@ -199,6 +236,9 @@ def _rule_7_double_encoded_artist_prefix(track: Mapping[str, str]) -> Match | No
     prefix, _, rest = title.partition(" - ")
     if prefix.strip().casefold() != artist.casefold() or not rest.strip():
         return None
+    rest = rest.strip()
+    if _VERSION_WORD_RE.search(artist) or _BARE_CREDIT_TAIL_RE.search(rest):
+        return None  # artist field is a title fragment / remainder is a bare credit
     return Match(
         rule_id=7,
         rule_name="double_encoded_artist_prefix",
@@ -264,3 +304,31 @@ def scan(
             if match is not None:
                 results.append((track, match))
     return results
+
+
+def rules() -> list[Rule]:
+    """The catalogue in apply order (the report's legend + the route's rule filter)."""
+    return list(_CATALOGUE)
+
+
+def compose(track: Mapping[str, str], rule_ids: Iterable[int]) -> list[Match]:
+    """Rewrite steps for ``track`` when ``rule_ids`` are applied together. Pure.
+
+    Rules run in catalogue order, each on the result of the previous ones, so two
+    fixes of one field stack ("01 - Don’t" -> rule 4 -> rule 6 -> "Don't") instead
+    of the second overwriting the first with a rewrite of the original. Each step's
+    ``before`` is the value it saw. Rules that only flag (rule 2) or no longer fire
+    on the evolving value are left out.
+    """
+    wanted = frozenset(rule_ids)
+    state = {"title": _s(track, "title"), "artist": _s(track, "artist")}
+    steps: list[Match] = []
+    for rule in _CATALOGUE:
+        if rule.rule_id not in wanted:
+            continue
+        match = rule.match_fn(state)
+        if match is None or not match.rewrites:
+            continue
+        steps.append(match)
+        state.update(match.suggested)
+    return steps

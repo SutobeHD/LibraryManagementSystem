@@ -151,3 +151,12 @@ export const ANALYZE_FULL_TIMEOUT_MS = 0;
 // TrackTable: width reserved for each %-width text column (Title/Artist/Album)
 // when computing the table's min width, so they never collapse to 0 px.
 export const TRACK_TABLE_TEXT_COL_MIN_PX = 160;
+
+// Metadata fixer (Utilities → Name Fixer): apply / revert job polling. A run of a few
+// hundred title writes finishes in seconds, so the poll is tighter than the merge's.
+export const METADATA_FIXER_POLL_INTERVAL_MS = 750;
+export const METADATA_FIXER_MAX_POLL_FAILURES = 5;
+
+// "I reviewed N tracks" confirmation above this many tracks. The scan report carries
+// the backend's own value (`review_gate_tracks`); this is the fallback only.
+export const METADATA_FIXER_REVIEW_GATE_TRACKS = 50;

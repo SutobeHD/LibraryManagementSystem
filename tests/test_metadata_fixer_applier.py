@@ -393,3 +393,277 @@ def test_pre_v2_row_still_reverts(tmp_path, monkeypatch, lock_counter, no_tag_wr
         if getattr(schema._local, "conn", None) is not None:
             schema._local.conn.close()
             del schema._local.conn
+
+
+# --- pre-image, stale guard, conflict guard, raw column restore, abort ------
+
+
+class LiveCacheDB(FakeDB):
+    """``get_track_details`` hands out the LIVE cache dict, as ``LiveRekordboxDB`` does."""
+
+    def get_track_details(self, tid):
+        return self.tracks.get(tid)
+
+
+def test_pre_image_is_journalled_before_the_write(fresh_db, lock_counter, no_tag_write):
+    # The write updates the live cache dict in place; journalling that dict itself
+    # recorded the AFTER value as the pre-image.
+    db = LiveCacheDB({"1": {"Title": "01 - Intro", "path": None}})
+    run_id, _ = applier.apply_fixes(
+        db, [applier.FixRequest("1", 4, "Title", "Intro")], rule_ids=[4]
+    )
+    (mut,) = fresh_db.get_mutations(run_id)
+    assert mut["before_json"]["Title"] == "01 - Intro"
+    assert mut["before_value"] == "01 - Intro"
+
+
+def test_row_changed_since_the_scan_is_skipped_not_overwritten(
+    fresh_db, lock_counter, no_tag_write
+):
+    db = FakeDB({"1": {"Title": "01 - Intro (edited)", "path": "/m/1.mp3"}})
+    stats = applier.RunStats()
+    run_id, applied = applier.apply_fixes(
+        db,
+        [applier.FixRequest("1", 4, "Title", "Intro", expect_before="01 - Intro")],
+        rule_ids=[4],
+        stats=stats,
+    )
+    assert applied == 0
+    assert stats.stale == 1
+    assert db.tracks["1"]["Title"] == "01 - Intro (edited)"
+    assert no_tag_write == []
+    assert fresh_db.get_run(run_id)["mutation_count"] == 0
+
+
+def test_expect_before_ignores_surrounding_whitespace(fresh_db, lock_counter, no_tag_write):
+    db = FakeDB({"1": {"Title": "01 - Intro  ", "path": None}})
+    run_id, applied = applier.apply_fixes(
+        db,
+        [applier.FixRequest("1", 4, "Title", "Intro", expect_before="01 - Intro")],
+        rule_ids=[4],
+    )
+    assert applied == 1
+    applier.revert_run(db, run_id)
+    assert db.tracks["1"]["Title"] == "01 - Intro  "  # the raw value comes back, spaces too
+
+
+def test_revert_leaves_a_field_edited_after_the_run(fresh_db, lock_counter, no_tag_write):
+    db = FakeDB(
+        {"1": {"Title": "01 - Intro", "path": None}, "2": {"Title": "02 - B", "path": None}}
+    )
+    run_id, _ = applier.apply_fixes(
+        db,
+        [applier.FixRequest("1", 4, "Title", "Intro"), applier.FixRequest("2", 4, "Title", "B")],
+        rule_ids=[4],
+    )
+    db.tracks["1"]["Title"] = "Intro (Club Mix)"  # the user fixed it by hand afterwards
+
+    stats = applier.RunStats()
+    assert applier.revert_run(db, run_id, stats=stats) == 1
+    assert stats.conflicts == 1
+    assert db.tracks["1"]["Title"] == "Intro (Club Mix)"  # later edit kept
+    assert db.tracks["2"]["Title"] == "02 - B"
+    assert fresh_db.get_run(run_id)["status"] == schema.RUN_REVERT_PARTIAL
+    pending = [m for m in fresh_db.get_mutations(run_id) if not m["reverted"]]
+    assert [m["content_id"] for m in pending] == ["1"]
+
+
+class RefusingDB(FakeDB):
+    """Rows stay readable, writes are refused (rbox while Rekordbox runs)."""
+
+    refuse = False
+
+    def update_tracks_metadata(self, ids, updates):
+        return False if self.refuse else super().update_tracks_metadata(ids, updates)
+
+
+_STACKED_BEFORE = "02 - Don’t Stop"
+
+
+def _stacked_run(db):
+    """Two fixes of one title, as ``compose`` plans them: rule 4, then rule 6."""
+    run_id, applied = applier.apply_fixes(
+        db,
+        [
+            applier.FixRequest("1", 4, "Title", "Don’t Stop"),
+            applier.FixRequest("1", 6, "Title", "Don't Stop"),
+        ],
+        rule_ids=[4, 6],
+    )
+    assert applied == 2
+    return run_id
+
+
+def test_refused_revert_of_a_stacked_field_is_no_conflict(fresh_db, lock_counter, no_tag_write):
+    # PC test 2026-12-01: a revert refused while Rekordbox ran reported 4 "edited after
+    # the fix" fields — the older fix of each stacked title faced the newer value.
+    db = RefusingDB({"1": {"Title": _STACKED_BEFORE, "path": None}})
+    run_id = _stacked_run(db)
+
+    db.refuse = True
+    stats = applier.RunStats()
+    assert applier.revert_run(db, run_id, stats=stats) == 0
+    assert stats.conflicts == 0
+    assert db.tracks["1"]["Title"] == "Don't Stop"
+    assert fresh_db.get_run(run_id)["status"] == schema.RUN_REVERT_PARTIAL
+
+    db.refuse = False  # Rekordbox closed: the retry takes both back
+    stats = applier.RunStats()
+    assert applier.revert_run(db, run_id, stats=stats) == 2
+    assert stats.conflicts == 0
+    assert db.tracks["1"]["Title"] == _STACKED_BEFORE
+    assert fresh_db.get_run(run_id)["status"] == schema.RUN_REVERTED
+
+
+def test_user_edit_of_a_stacked_field_counts_once(fresh_db, lock_counter, no_tag_write):
+    db = FakeDB({"1": {"Title": _STACKED_BEFORE, "path": None}})
+    run_id = _stacked_run(db)
+    db.tracks["1"]["Title"] = "Don't Stop (Club Mix)"  # edited by hand after the run
+
+    stats = applier.RunStats()
+    assert applier.revert_run(db, run_id, stats=stats) == 0
+    assert stats.conflicts == 1  # one field kept, not one per stacked fix
+    assert db.tracks["1"]["Title"] == "Don't Stop (Club Mix)"
+    assert all(not m["reverted"] for m in fresh_db.get_mutations(run_id))
+
+
+class _Row:
+    """A raw ``DjmdContent`` row: plain attributes + ``to_dict`` like rbox's objects."""
+
+    def __init__(self, **cols):
+        self.__dict__.update(cols)
+
+    def to_dict(self):
+        return dict(self.__dict__)
+
+
+class RawDB:
+    """Live-like facade: raw rows + a live cache; artist writes mint ids like rbox.
+
+    ``update_tracks_metadata({"Artist": name})`` finds-or-creates an artist row by
+    name — also for ``""``, the way ``update_content_artist`` mints an empty-name row.
+    Every write bumps ``rb_local_usn``, as ``update_content`` does.
+    """
+
+    def __init__(self, rows):
+        self.rows = {tid: _Row(id=tid, **cols) for tid, cols in rows.items()}
+        self.artist_ids = {"Somebody": "A1"}
+        self.minted_names = []
+        self.cache = {
+            tid: {
+                "ID": tid,
+                "Title": r.title,
+                "Artist": self._name(r.artist_id),
+                "path": r.folder_path,
+            }
+            for tid, r in self.rows.items()
+        }
+
+    def _name(self, artist_id):
+        return next((n for n, i in self.artist_ids.items() if i == artist_id), "")
+
+    def get_track_details(self, tid):
+        return self.cache.get(tid)
+
+    def get_content_by_id(self, tid):
+        row = self.rows.get(tid)
+        return None if row is None else _Row(**row.to_dict())
+
+    def update_content(self, item):
+        item.rb_local_usn = self.rows[item.id].rb_local_usn + 1
+        self.rows[item.id] = _Row(**item.to_dict())
+        return True
+
+    def update_tracks_metadata(self, ids, updates):
+        for tid in ids:
+            row = self.rows[tid]
+            if "Title" in updates:
+                row.title = updates["Title"]
+                self.cache[tid]["Title"] = updates["Title"]
+            if "Artist" in updates:
+                name = updates["Artist"]
+                if name not in self.artist_ids:
+                    self.artist_ids[name] = f"A{len(self.artist_ids) + 1}"
+                    self.minted_names.append(name)
+                row.artist_id = self.artist_ids[name]
+                self.cache[tid]["Artist"] = name
+            row.rb_local_usn += 1
+        return True
+
+
+def test_raw_column_restore_puts_back_the_artist_link(fresh_db, lock_counter, no_tag_write):
+    db = RawDB(
+        {
+            "1": {
+                "title": "Strobe (Deadmau5)",
+                "artist_id": None,
+                "rb_local_usn": 10,
+                "bpm": 12800,
+                "folder_path": None,
+            }
+        }
+    )
+    pre = db.rows["1"].to_dict()
+    fixes = [
+        applier.FixRequest("1", 1, "Artist", "Deadmau5", expect_before=""),
+        applier.FixRequest("1", 1, "Title", "Strobe", expect_before="Strobe (Deadmau5)"),
+    ]
+    run_id, applied = applier.apply_fixes(db, fixes, rule_ids=[1])
+    assert applied == 2
+    assert db.rows["1"].artist_id == "A2"
+    assert db.rows["1"].title == "Strobe"
+
+    assert applier.revert_run(db, run_id) == 2
+    after = db.rows["1"].to_dict()
+    assert after["artist_id"] is None  # the link is cleared, not pointed at a "" artist
+    assert "" not in db.minted_names
+    unchanged = {k: v for k, v in after.items() if k != "rb_local_usn"}
+    assert unchanged == {k: v for k, v in pre.items() if k != "rb_local_usn"}
+    assert after["rb_local_usn"] > pre["rb_local_usn"]  # Rekordbox must see the revert
+    assert db.cache["1"]["Artist"] == ""
+    assert db.cache["1"]["Title"] == "Strobe (Deadmau5)"
+    # the journalled raw pre-image is exactly the row before the apply
+    first = fresh_db.get_mutations(run_id)[0]
+    assert first["before_json"]["djmd_content"] == pre
+
+
+def test_abort_stops_before_the_next_write(fresh_db, lock_counter, no_tag_write, monkeypatch):
+    monkeypatch.setattr(applier, "ABORT_CHECK_EVERY", 1)
+    answers = iter([False, False, True])
+    db = FakeDB({str(i): {"Title": f"0{i} - T{i}", "path": None} for i in range(1, 6)})
+    stats = applier.RunStats()
+    run_id, applied = applier.apply_fixes(
+        db,
+        [applier.FixRequest(str(i), 4, "Title", f"T{i}") for i in range(1, 6)],
+        rule_ids=[4],
+        stats=stats,
+        should_abort=lambda: next(answers),
+    )
+    assert applied == 2
+    assert stats.aborted is True
+    assert db.tracks["3"]["Title"] == "03 - T3"
+    assert fresh_db.get_run(run_id)["status"] == schema.RUN_FAILED
+    assert applier.revert_run(db, run_id) == 2  # an aborted run is still revertable
+    assert db.tracks["1"]["Title"] == "01 - T1"
+
+
+def test_revert_without_tag_writes_counts_the_files_left(
+    fresh_db, lock_counter, tmp_path, monkeypatch
+):
+    audio = tmp_path / "t.mp3"
+    audio.write_bytes(b"01 - Intro")
+
+    def fake_write(src, updates):
+        audio.write_bytes(updates["Title"].encode())
+        return True
+
+    monkeypatch.setattr(applier, "_write_tags", fake_write)
+    db = FakeDB({"1": {"Title": "01 - Intro", "path": str(audio)}})
+    run_id, _ = applier.apply_fixes(
+        db, [applier.FixRequest("1", 4, "Title", "Intro")], rule_ids=[4]
+    )
+    stats = applier.RunStats()
+    assert applier.revert_run(db, run_id, write_tags=False, stats=stats) == 1
+    assert db.tracks["1"]["Title"] == "01 - Intro"
+    assert stats.files_left == 1
+    assert audio.read_bytes() == b"Intro"  # the setting forbids touching the file

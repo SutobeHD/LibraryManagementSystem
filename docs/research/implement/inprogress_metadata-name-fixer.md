@@ -38,6 +38,7 @@ related: []
 - 2026-05-29 — `implement/inprogress_` — T1 (M0 detector) shipped on `claude/research-continuation-7rm30` (12 tests green, ruff clean). T2–T10 remain `[ ]` for `research-implement` routine.
 - 2026-05-29 — `implement/inprogress_` — T4 (`app/metadata_fixer/schema.py` undo-log) shipped (7 tests green, ruff clean). T2/T3/T5–T10 remain `[ ]`.
 - 2026-05-29 — `implement/inprogress_` — T5 (`app/metadata_fixer/applier.py` apply/revert) shipped (6 tests green, ruff clean). T2/T3/T6–T10 remain `[ ]`.
+- 2026-12-01 — `implement/inprogress_` — T2/T6/T7/T8 shipped + T3 PC parts measured on `feat/metadata-fixer-m0-m1` (PC test, real library copy). Open: T3 hardware/Rekordbox parts, T9/T10 (dep-gated), T7 LLM-suggest.
 
 ---
 
@@ -95,9 +96,9 @@ Status: **(R) resolved this iteration**, **(P) parked till evaluated_/draftplan_
 6. **(R)** Audit-log format and location? → **Sidecar SQLite at app-data dir** (`metadata_fixer_log.db`), one row per field-mutation. Not `master.db` — avoids `_db_write_lock` contention during fix run. JSONL rejected (no query support for "revert run X by user").
 7. **(P)** Revert granularity: per-change row / per-run / per-track? → All three offered in UI; backend stores per-row, computes per-run and per-track as filters. Final UI shape decided at `draftplan_`.
 8. **(R)** Snapshot requirement given backup-engine removal? → **Yes, narrowly scoped**. Fixer captures (a) original ID3 byte-block as sidecar in app-data dir and (b) original `DjmdContent` row JSON, both into undo log, **per-track-per-run** before any mutation. No project-wide `master.db` copy — too expensive on 30k libraries and Rekordbox holds the lock often.
-9. **(P)** Smart-quotes / unicode normalisation: NFC vs NFKC? → **NFC for storage** (CDJ-3000 historically more tolerant of NFC); NFKC considered too aggressive (collapses ligatures, full-width chars). Verify on hardware before M1 lock-in.
+9. **(P)** Smart-quotes / unicode normalisation: NFC vs NFKC? → **NFC for storage** (CDJ-3000 historically more tolerant of NFC); NFKC considered too aggressive (collapses ligatures, full-width chars). Verify on hardware before M1 lock-in. PC data 2026-12-01: NFC changes 2 / 9532 stored strings, NFKC 3 more (Findings 2026-12-01). NFC-only rewrites ship offered, not preselected. CDJ render check still open (hardware).
 10. **(P)** Featuring placement: `Artist feat. X` vs `Title (feat. X)`? → Need empirical pass: export 5 known-good Rekordbox tracks with `feat.` artists and inspect what Rekordbox itself writes to the exported ANLZ + PDB. Decision deferred till that empirical sample exists. Default policy in M1: **leave `feat.` in whichever field it was found**, surface as suggestion only. M0 Gate captures the sample → Class {2} policy resolvable at M1 start, not perpetually deferred.
-11. **(P)** ANLZ string-cache regen after metadata mutation? → `.DAT`/`.EXT` files cache title/artist for CDJ overlays. Two possibilities: (a) Rekordbox lazy-regens on next library reload (no fixer action); (b) ANLZ retains stale strings until explicit re-analyse (fixer triggers via `app/anlz_writer.py:737 write_anlz_files`). Resolve at **M0 Gate** (moved from M1) via pre/post-mutation + Rekordbox-reload `ANLZ0000.DAT` SHA on one fixture track. **Same SHA after reload = stale = fixer owns regen (case b)**; **different SHA after reload = Rekordbox regenerated = fixer no-op (case a)**. M1 ships `write_anlz_files` call in apply path only if (b) confirms.
+11. **(P)** ANLZ string-cache regen after metadata mutation? → `.DAT`/`.EXT` files cache title/artist for CDJ overlays. Two possibilities: (a) Rekordbox lazy-regens on next library reload (no fixer action); (b) ANLZ retains stale strings until explicit re-analyse (fixer triggers via `app/anlz_writer.py:737 write_anlz_files`). Resolve at **M0 Gate** (moved from M1) via pre/post-mutation + Rekordbox-reload `ANLZ0000.DAT` SHA on one fixture track. **Same SHA after reload = stale = fixer owns regen (case b)**; **different SHA after reload = Rekordbox regenerated = fixer no-op (case a)**. M1 ships `write_anlz_files` call in apply path only if (b) confirms. → **(R) 2026-12-01 by PC measurement:** Rekordbox-written ANLZ files hold no title/artist string outside the `PPTH` file path (5040 tracks, 15120 files, 0 hits in 16 other tag types). Nothing to go stale; fixer does no ANLZ regen (filenames never mutated). Findings 2026-12-01.
 12. **(P)** MusicBrainz client lib: `musicbrainzngs==0.7.1` (PyPI, ships own rate-limiter, requests-based, ~500 LOC surface) vs hand-rolled `httpx.AsyncClient` + token-bucket. → Defer to M2 draftplan. `musicbrainzngs` smaller surface + battle-tested rate-limit, but `httpx` async aligns with `coding-rules.md` "no `requests.get()` in `async def`". Pick at draftplan time alongside dep-add user-approval.
 
 ## Findings / Investigation
@@ -227,6 +228,18 @@ Status: **(R) resolved this iteration**, **(P) parked till evaluated_/draftplan_
 - Counter-example for `_TRACK_NUM_PREFIX_RE` (`^\d{1,2}\s*[-.\s]\s*`): matches `"19 - Naughty Forty"` (real release name) → strips legit `"19 - "`. Needs negative-corpus test.
 - Tag-SHA equality after revert assumes mutagen 1.47.0 stable — pin holds, but ID3v2.3 vs v2.4 conversion path on write_tags is untested for round-trip.
 - `db_lock` retrofit is parked but parallel writers from existing 85 routes can still corrupt during a fixer run — fixer can't gate other routes' writes.
+
+### 2026-12-01 — PC test on a copy of the real library (5042 tracks)
+
+- **Scan** (route, copy): 97 findings / 95 tracks. r1 0, r2 11 (flag), r4 7, r5 1, r6 6, r7 54, r8 18. Applicable 86, preselected 84 on 82 tracks (2 NFC-only r6 offered unticked). 26.5 ms server, ~35 ms route. CSV 98 lines. Scan/CSV/runs create no log file.
+- **Real-library FPs found + fixed first** (385e8ca): r1 2/2 FP (`(X Mashup)` credits); r7 9 FP (SoundCloud artist field = title fragment, bare `... Edit`/`Remix` tail left as title).
+- **Precision sample** (30 random, seed 20261201): 27/27 applicable fixes correct, 3/3 r2 flags correct.
+- **Apply + revert, tags on** (10 tmp/ copies, 2 each mp3/flac/aiff/wav/m4a, imported with malformed titles): 13 fixes, tags 13/13, 2.4 s. Undo-log pre-image == fresh `DjmdContent` read-back 10/10. Revert 13/13, 0 conflicts, files byte-exact 10/10 (tag-write backup), rows == pre-image except `rb_local_usn`/`updated_at` 10/10.
+- **Mass fix, tags off**: 98 fixes / 92 tracks, 10.6 s. Gate: no `reviewed` 400, `reviewed`=91 400, =92 200. 40-track folder stick (all 6 active rules): `export.pdb` 225 KB, `test_pdb_structure` invariants 8/8, title fields fixed 40/40, `exportLibrary.db` fixed titles 40/40. Mass revert 98/98, rows == pre-image 92/92.
+- **OQ11:** Rekordbox ANLZ (5040 tracks, 15120 `.DAT/.EXT/.2EX`, 17 tag types): title/artist bytes only in `PPTH` (file path, 17906 hits), 0 elsewhere. No string cache to regen.
+- **OQ9:** 2 / 9532 stored title/artist strings change under NFC (one decomposed `é` title on 2 tracks); NFKC changes 3 more (math-bold letters, `ℂ`).
+- **Album = old title** on singles: 3/40 stick tracks keep the malformed string as album (`1. Old On`, `We’ll Never Die`, `&amp;`). Album out of scope (Non-goal) → follow-up.
+- **Rekordbox open:** rbox refuses every write, also on a copy ("Rekordbox is running"). Refused revert stays `revert_partial`; retry after close reverted 98/98. Stacked fixes of one field were miscounted as user-edit conflicts (4) → fixed a398d24.
 
 ## Citation Quality
 
@@ -460,16 +473,16 @@ Followed by 8 `def _rule_{1..8}(track: dict) -> Match | None` functions register
 > Small, independently-committable; each = one `routine/metadata-name-fixer-task-N` branch = one PR. Ordered so earlier unblock later.
 
 - [x] **T1 (M0, Step 1):** `app/metadata_fixer/{__init__,detector.py}` — 7 `Rule` classes {1,2,4,5,6,7,8} (class 3 deferred to M2 per plan), `scan()` pure/read-only + `ACTIVE_RULE_IDS` subset; `tests/test_metadata_fixer_detector.py` 12 tests (per-class + 6×{pos100,neg100} corpus precision/recall + zero-write smoke + none-tolerant). **DONE 2026-05-29** — 12/12 pass, ruff clean. Negative-corpus guard ("19 - Naughty Forty" survives) verified.
-- [ ] **T2 (M0, Step 1):** `GET /api/metadata-fixer/scan` route (`require_session`) + `MetadataFixerReport.jsx` (read-only, CSV export) + `metadataFixer.js`. Deps: T1. Tests: scan smoke + zero-write smoke.
-- [ ] **T3 (M0 gate, Step 1):** empirical gate harness — OQ10 `feat.` sample, OQ11 ANLZ SHA diff, OQ9 NFC hardware check, per-format tag round-trip. Deps: T1. Resolves OQ9/10/11.
+- [x] **T2 (M0, Step 1):** `GET /api/metadata-fixer/scan` route (`require_session`) + `MetadataFixerReport.jsx` (read-only, CSV export) + `metadataFixer.js`. Deps: T1. Tests: scan smoke + zero-write smoke. **DONE 2026-12-01** — `scan` + `scan.csv` routes over `app/metadata_fixer/service.py`; view = Utilities → Name Fixer. Copy: 5042 tracks, 97 findings, 26.5 ms, no log file created.
+- [ ] **T3 (M0 gate, Step 1):** empirical gate harness — OQ10 `feat.` sample, OQ11 ANLZ SHA diff, OQ9 NFC hardware check, per-format tag round-trip. Deps: T1. Resolves OQ9/10/11. **PC parts DONE 2026-12-01:** per-format round-trip (`tests/test_metadata_fixer_formats.py`), OQ11 resolved (no ANLZ title/artist), OQ9 counts. **Open:** OQ10 sample (needs a Rekordbox export), OQ9 CDJ render check (hardware).
 - [x] **T4 (M1, Step 2):** `schema.py` sidecar DDL + `metadata_fixer_log.db` (`runs`+`mutations`). Deps: T1. **DONE 2026-05-29** — `app/metadata_fixer/schema.py` (mirrors `auth_db.py`: WAL, per-thread conn, writer Lock, MainProcess-guard). `mutations` carries full DjmdContent pre-image JSON + before/after SHA-1 + reverted flag → byte-for-byte revert via `get_mutations(reverse=True)`. `tests/test_metadata_fixer_schema.py` 7/7 (schema-create, run round-trip, revert-row shape, undo ordering, idempotent revert, status/listing), ruff clean.
 - [x] **T5 (M1, Step 2):** `applier.py` atomic 6-step mutation + `db_lock()`. Deps: T4. **DONE 2026-05-29** — `app/metadata_fixer/applier.py`: `apply_fixes` (6-step: before_sha1→snapshot→locked write→tag mirror→after_sha1→journal) + `revert_run` (reverse replay, idempotent). DB injected; `db_lock`/`audio_tags` lazy-indirected (no heavy import at load). `tests/test_metadata_fixer_applier.py` 6/6 (`test_apply_holds_db_write_lock`, db write+journal, apply→revert DB byte-identity, file-SHA-1 round-trip, write_tags=False skip, failed-write skip).
-- [ ] **T6 (M1, Step 2):** `POST apply` / `POST revert` / `GET runs` routes (`require_session`, `db_lock` on writers). Deps: T5. Tests: route smoke + revert.
-- [ ] **T7 (M1, Step 2):** frontend apply UI — checkboxes, rule grouping, "I reviewed N" modal (N>50), per-track LLM-suggest. Deps: T2, T6. Tests: `test_no_mutation_without_explicit_apply_click` (e2e).
-- [ ] **T8 (M1 gate, Step 2):** `test_pdb_structure_green_after_mass_fix`. Deps: T5, T6.
+- [x] **T6 (M1, Step 2):** `POST apply` / `POST revert` / `GET runs` routes (`require_session`, `db_lock` on writers). Deps: T5. Tests: route smoke + revert. **DONE 2026-12-01** — + `GET jobs/{id}`; apply/revert = single-flight background jobs; > 50 tracks need `reviewed` == track count (server-side too); 409 while Rekordbox / an artist-hub job runs. `tests/test_metadata_fixer_routes.py`.
+- [x] **T7 (M1, Step 2):** frontend apply UI — checkboxes, rule grouping, "I reviewed N" modal (N>50), per-track LLM-suggest. Deps: T2, T6. Tests: `test_no_mutation_without_explicit_apply_click` (e2e). **DONE 2026-12-01 except LLM-suggest** (needs an LLM provider + dep decision). UI check 2026-12-02 (Browser pane): no write before Apply, review gate blocks until ticked, apply + revert from the UI — Implementation Log.
+- [x] **T8 (M1 gate, Step 2):** `test_pdb_structure_green_after_mass_fix`. Deps: T5, T6. **DONE 2026-12-01** — `tests/test_metadata_fixer_pdb.py` (100-track mass fix → `export.pdb` invariants, shared `pdb_invariants`). Copy: 98 fixes → 40-track folder stick, invariants 8/8.
 - [ ] **T9 (M2, Step 3):** `musicbrainz_client.py` (lib chosen draftplan) + cache table + ISRC fast-path + enable Class {3}. **Blocked on user dep-approval.** Deps: T5. Tests: 50-track ISRC corpus ≥95%.
 - [ ] **T10 (M2, Step 3):** Settings contact-email + enable-MB toggle (`SetReq` field). Deps: T9.
-- [ ] **T-docs:** `backend-index.md` (+3 routes), `frontend-index.md` (+1 component), `CHANGELOG.md` (user-visible). Folds into each task's PR.
+- [x] **T-docs:** `backend-index.md` (+3 routes), `frontend-index.md` (+1 component), `CHANGELOG.md` (user-visible). Folds into each task's PR. **DONE 2026-12-01** (6 routes, 3 frontend files, CHANGELOG, registry).
 
 ## Review
 
@@ -510,6 +523,17 @@ Followed by 8 `def _rule_{1..8}(track: dict) -> Match | None` functions register
 - **No deviation** from the 6-step plan order. Revert restores per-field pre-image value (single-field fixes → byte-identical); full row JSON snapshot retained for future multi-field restore.
 - Tests: 6/6 (`tests/test_metadata_fixer_applier.py`), ruff clean, applier mypy-clean. Real-temp-file SHA-1 round-trip proves bytes restored after revert.
 - **Remaining:** T6 (apply/revert/runs routes — touch `app/main.py`), T2/T3 (scan route + M0 gate harness), T7+ (UI), T9/T10 (MB, dep-gated).
+
+### 2026-12-01 — T2/T6/T7/T8 + T3 PC parts (agent `mdfix`, `feat/metadata-fixer-m0-m1`)
+- Built `app/metadata_fixer/service.py`: `scan_report`, `report_csv` (BOM, formula-lead cells quoted), `plan_fixes` (reviewed `before` re-checked against the live row, several fixes of one track stacked via `detector.compose`), `run_apply`/`run_revert`, single-flight `JOBS`. 6 routes in `app/main.py` (`scan`, `scan.csv`, `apply`, `revert`, `runs`, `jobs/{id}`), all `require_session`; writes only through the applier under `db_lock()`.
+- Frontend: `MetadataFixerReport.jsx` (Utilities → Name Fixer tab, DuplicateView layout), `metadataFixer/fixerModel.js` (8 node tests), `api/metadataFixer.js`.
+- **Deviation:** apply/revert are polled background jobs, not one request — a mass run overruns the 10 s axios timeout. `jobs/{id}` route added for it.
+- **Deviation:** pre-image journalled before the write (0711fcd; was the live cache dict = after-image). Revert restores the raw `DjmdContent` column (`title` / `artist_id`); `update_content` bumps `rb_local_usn` + `updated_at`, so those two differ after a revert by design.
+- **Not built:** T7 per-track LLM-suggest (no LLM provider/dep). Rule 8 drops the catalogue number from the title without storing it (plan: label/catno extraction; `DjmdContent` has no catno column) — user decision.
+- Detector FPs from the real library fixed (385e8ca). Revert miscounted stacked fixes as user-edit conflicts (a398d24). PC numbers: Findings 2026-12-01.
+- Tests: `test_metadata_fixer_{routes,applier,formats,pdb}.py` + existing; fixer suite 91 passed, 1 xfail (FLAC: re-writing the old title rebuilds the Vorbis block — exact restore from the tag-write backup covers it).
+- UI check 2026-12-02 (Browser pane, dev backend + Vite on the copy, tags off): open = 109 findings, 96 ticked / 92 tracks. ≤ 50 tracks → "Apply fixes?" confirm, Cancel. 92 tracks → review gate, Apply disabled until "I reviewed all 92 tracks" ticked; disabled click / Enter / Escape send nothing. Copy `master.db` SHA unchanged, no log file until Apply. Apply via gate: 98 fixes / 92 tracks, 8.8 s, read-back 94/94 fields. Revert from History: 98/98, 0 conflicts, rows == before 92/92 (except `rb_local_usn`/`updated_at`). Console 0 errors. Stands in for `test_no_mutation_without_explicit_apply_click`.
+- **Remaining:** T3 OQ10 sample + OQ9 CDJ check (Rekordbox/hardware), T9/T10 (dep-gated; reuse `app/musicbrainz_client.py`, on main since PR #58), T7 LLM-suggest.
 
 ---
 
