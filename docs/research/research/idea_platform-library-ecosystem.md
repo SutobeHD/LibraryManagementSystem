@@ -21,6 +21,7 @@ superseded_by: []
 ## Lifecycle
 
 - 2026-12-01 — `research/idea_` — created from template; Original Idea = user chat message verbatim
+- 2026-12-01 — `research/idea_` — user clarification 1 (multi-device model) recorded in `## Goals / Non-goals`; planning interactive with user
 
 ## Original Idea (verbatim — never edit)
 
@@ -54,10 +55,14 @@ Stage 1 Worker. ≤60 words (soft). What / why / cost-of-not-doing.
 ## Goals / Non-goals
 
 **Goals**
-- …
+- One library format, shared by an app family: library manager (LMS), DJ app, player app, mobile streaming, OSS streaming DJ app (Original Idea).
+- Multi-device via installed app instances — every install = peer with own replica. Which apps: open. Plain minimal client must suffice as peer (user 2026-12-01).
+- Purpose of multi-device: (a) backups on several devices, (b) sync between devices (user 2026-12-01).
+- No central server, no cloud (project principle: local-first). Streaming = optional peer capability, not the sync backbone.
 
 **Non-goals**
-- …
+- Live SQLite file shared via file-sync tools (Syncthing/Dropbox) — corruption/conflict risk; sync must go through format-aware protocol.
+- Replacing OneLibrary — stays USB export target, not master format.
 
 ## Constraints
 

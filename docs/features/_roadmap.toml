@@ -329,6 +329,8 @@ features = [
   "library-format-spec",
   "library-core-sdk",
   "library-multi-device-sync",
+  "library-sync-node",
+  "library-backup-history",
   "library-server",
   "eco-player-app",
   "eco-dj-app",

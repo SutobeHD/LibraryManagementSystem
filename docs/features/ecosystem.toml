@@ -40,24 +40,47 @@ todo = ["Sprache/Bindings entscheiden (Kandidat: Rust-Kern + PyO3 für die Sidec
 [[feature]]
 id = "library-multi-device-sync"
 group = "Format & Kern"
-name = "Geräte-Sync (local-first)"
+name = "Geräte-Sync (P2P, local-first)"
 status = "idea"
 parent = "library-ecosystem"
 depends_on = ["library-core-sdk"]
-desc = "Änderungen auf mehreren Geräten (PC, Laptop, Handy) offline machen und später zusammenführen, ohne Cloud."
+related = ["paired-device-tokens"]
+desc = "Jede installierte Ökosystem-App ist ein Peer mit eigener Kopie der Library: Änderungen offline machen, direkt zwischen Geräten abgleichen, ohne zentralen Server und ohne Cloud."
+todo = ["Metadaten per Änderungs-Log (Feld-genau, Geräte-Uhr), Audio/Analyse/Artwork per Inhalts-Hash übertragen", "Pro Gerät wählbar: komplette Kopie vs. Teilmenge (Handy)", "Transport: LAN-Discovery + Verbindung übers Internet ohne Port-Freigabe (Kandidat iroh 1.x: Hole-Punching + Relay, BLAKE3-Blobs)", "Pairing: Geräteschlüssel gegenseitig statt Bearer-Token vom Zentralserver - paired-device-tokens als Vorlage"]
+notes = "User 2026-12-01: Mehrgeräte-Betrieb über mehrere installierte Apps (welche noch offen), auch ein einfacher Client soll reichen - Zweck Backups auf mehreren Geräten + Sync zwischen Geräten. Nie die laufende SQLite-Datei per Dateisync (Syncthing/Dropbox) kopieren - Konflikte/Korruption."
+
+[[feature]]
+id = "library-sync-node"
+group = "Format & Kern"
+name = "Einfacher Sync-Client (Backup-Knoten)"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-multi-device-sync"]
+related = ["docker-deploy"]
+desc = "Schlanke App ohne Oberfläche (oder mit Status-Seite) für PC, NAS, Raspberry Pi oder Docker: hält eine komplette Kopie der Library samt Audio und antwortet anderen Geräten beim Abgleich."
+
+[[feature]]
+id = "library-backup-history"
+group = "Format & Kern"
+name = "Backup-Verlauf & Wiederherstellen"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-multi-device-sync"]
+desc = "Sync ist kein Backup: Löschungen und Fehler wandern mit. Darum Verlauf (Änderungs-Log aufbewahren, Snapshots), Papierkorb für Audio auf Backup-Knoten und Wiederherstellen auf einen Zeitpunkt."
 
 # ── Server ────────────────────────────────────────────────────────────────
 
 [[feature]]
 id = "library-server"
 group = "Server"
-name = "Library-Server (headless)"
+name = "Streaming-Schnittstelle (OpenSubsonic)"
 status = "idea"
 parent = "library-ecosystem"
-depends_on = ["library-core-sdk"]
+depends_on = ["library-sync-node"]
 related = ["audio-stream-route", "paired-device-tokens", "mobile-companion", "docker-deploy"]
-desc = "LMS-Backend ohne Oberfläche auf PC/NAS: stellt die Library im LAN/Tunnel bereit - OpenSubsonic-kompatibel plus LMS-Erweiterungen für DJ-Daten."
-todo = ["OpenSubsonic-API: sofort kompatibel mit bestehenden Mobile-Clients (Symfonium, Amperfy, Supersonic, Feishin ...)"]
+desc = "Optionale Fähigkeit eines Peers (z. B. Sync-Knoten auf PC/NAS): Library per OpenSubsonic streamen - fremde Mobile-Apps funktionieren sofort, ohne eigene Kopie auf dem Handy."
+todo = ["OpenSubsonic-API: kompatibel mit bestehenden Mobile-Clients (Symfonium, Amperfy, Supersonic, Feishin ...)"]
+notes = "Seit User-Antwort 2026-12-01 kein zentraler Server mehr: Sync läuft P2P zwischen Peers, Streaming ist nur ein Zusatz für Geräte ohne eigene Kopie."
 
 # ── Apps ──────────────────────────────────────────────────────────────────
 
@@ -87,9 +110,9 @@ group = "Apps"
 name = "Mobile-Streaming-App"
 status = "idea"
 parent = "library-ecosystem"
-depends_on = ["library-server"]
-related = ["mobile-companion", "paired-device-tokens"]
-desc = "Handy-App: Library vom eigenen Server streamen, Offline-Cache, Bewertungen/Playlists zurücksyncen."
+depends_on = ["library-multi-device-sync"]
+related = ["mobile-companion", "paired-device-tokens", "library-server"]
+desc = "Handy-App als Teil-Peer: Metadaten komplett, Audio-Auswahl offline, Rest per Stream von einem anderen Peer; Bewertungen/Playlists wandern per Sync zurück."
 
 [[feature]]
 id = "eco-oss-streaming-dj"
