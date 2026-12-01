@@ -21,6 +21,8 @@
   - Fixed: an MP3/FLAC export from the DAW added the edit to the library as an untitled
     track with the path `exports/<name>` — in live mode a Rekordbox row that points at
     nothing. The row now carries the edit's name and the full path.
+  - Fixed: the 16-bar markers Auto-Cue adds were saved as "Memory"; their names ("16 Bar 1",
+    …) now go into the `.rbep` and come back when it is opened.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load

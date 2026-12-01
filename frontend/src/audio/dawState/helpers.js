@@ -287,10 +287,10 @@ export function stateToCuePoints(hotCues, memoryCues, loops) {
         });
     }
 
-    // Memory cues → Type 0 (Num = -1)
+    // Memory cues → Type 0 (Num = -1). Auto-Cue markers carry their text as `label`.
     for (const mem of memoryCues) {
         points.push({
-            name: mem.name || 'Memory',
+            name: mem.name || mem.label || 'Memory',
             type: 0,
             start: mem.time,
             end: null,

@@ -301,3 +301,15 @@ test('hot cues, memory cues and loops survive save + reopen', () => {
     assert.equal(reopened.memoryCues[0].time, 7.5);
     assert.deepEqual([reopened.loops[0].startTime, reopened.loops[0].endTime], [3.75, 5.625]);
 });
+
+test('a 16-bar marker keeps its text through save + reopen', () => {
+    // DjEditDaw's Auto-Cue adds { time, label }; the save wrote every memory cue as "Memory".
+    let state = openFixture();
+    state = dawReducer(state, {
+        type: 'ADD_MEMORY_CUE',
+        payload: { time: 7.5, label: '16 Bar 1' },
+    });
+    const reopened = cuePointsToState(save(state).tracks[0].cuePoints);
+
+    assert.equal(reopened.memoryCues[0].name, '16 Bar 1');
+});
