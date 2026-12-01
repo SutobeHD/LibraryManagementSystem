@@ -93,6 +93,15 @@ export const SMART_PLAYLIST_LABEL_THRESHOLD = 3;
 // Before/after pairs the "Clean" confirm dialog lists before it writes any title.
 export const CLEAN_TITLES_PREVIEW_ROWS = 8;
 
+// Rows the Smart Rename preview and its result list show before "… and N more".
+export const RENAME_PREVIEW_ROWS = 50;
+
+// Axios timeout for POST /api/tools/rename and /api/tools/batch-comment. Both work the
+// whole scope in one request: a library-wide comment edit took ~6 min for 5072 rows
+// (PC test 2026-11-28), so the 10 s default said "failed" while the backend went on
+// writing. `0` disables the client abort.
+export const LIBRARY_TOOL_TIMEOUT_MS = 0;
+
 // Axios timeout for GET /api/artists/discover. One `/related` call per linked
 // favourite, spaced by the client's own sleep, so the 10 s default would abort a
 // legitimate run. `0` disables the client abort — the backend's CallBudget is the cap.

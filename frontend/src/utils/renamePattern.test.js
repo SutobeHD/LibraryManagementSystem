@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildRenameName } from './renamePattern.js';
+import { buildRenameName, renamePreviewRow } from './renamePattern.js';
 
 // Same cases as tests/test_smart_rename.py: the preview must name files like the backend.
 const CASES = [
@@ -30,5 +30,53 @@ const CASES = [
 test('preview names match the backend rename', () => {
     for (const [track, pattern, expected] of CASES) {
         assert.equal(buildRenameName(track, pattern), expected, JSON.stringify(track));
+    }
+});
+
+const PATTERN = '%Artist% - %Title%';
+
+test('preview row: a changed name keeps the extension (Windows and POSIX paths)', () => {
+    const win = { ID: 7, Artist: 'A', Title: 'B', path: 'C:\\Music\\old name.mp3' };
+    assert.deepEqual(renamePreviewRow(win, PATTERN), {
+        id: '7',
+        from: 'old name.mp3',
+        to: 'A - B.mp3',
+        status: 'rename',
+    });
+    const posix = { id: 'x1', Artist: 'A', Title: 'B', path: '/music/sub/track.v2.aiff' };
+    assert.equal(renamePreviewRow(posix, PATTERN).to, 'A - B.aiff');
+});
+
+test('preview row: a name that would not change is kept, a case change is a rename', () => {
+    const same = { id: 1, Artist: 'A', Title: 'B', path: 'C:/m/A - B.flac' };
+    assert.equal(renamePreviewRow(same, PATTERN).status, 'keep');
+    const upper = { id: 1, Artist: 'A', Title: 'B', path: 'C:/m/a - b.flac' };
+    assert.equal(renamePreviewRow(upper, PATTERN).status, 'rename');
+});
+
+test('preview row: empty names and streaming rows are skipped, not renamed', () => {
+    const empty = { id: 2, Artist: '', Title: '', path: 'C:/m/x.mp3' };
+    assert.deepEqual(renamePreviewRow(empty, '%Title%'), {
+        id: '2',
+        from: 'x.mp3',
+        to: '',
+        status: 'empty',
+    });
+    for (const path of ['soundcloud:tracks:408977091', 'Spotify:track:1', '']) {
+        const row = renamePreviewRow({ id: 3, Artist: 'A', Title: 'B', path }, PATTERN);
+        assert.equal(row.status, 'stream', path);
+        assert.equal(row.to, '', path);
+    }
+});
+
+test('preview row: suffix rule follows Python Path.suffix', () => {
+    const cases = [
+        ['C:/m/noext', 'A - B'],
+        ['C:/m/.hidden', 'A - B'],
+        ['C:/m/trailing.', 'A - B'],
+        ['C:/m/two.dots.wav', 'A - B.wav'],
+    ];
+    for (const [path, to] of cases) {
+        assert.equal(renamePreviewRow({ id: 4, Artist: 'A', Title: 'B', path }, PATTERN).to, to);
     }
 });
