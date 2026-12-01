@@ -52,10 +52,12 @@ id = "wavesurfer-waveform-editor"
 group = "Waveform"
 name = "WaveSurfer-Waveform-Editor"
 status = "partial"
+test = "getestet"
+tested = "2026-12-01"
 desc = "WaveSurfer + Overview, blue/rgb/3band-Layer, Cuts, Hot-Cues, Loop, Zoom."
 paths = ["frontend/src/components/WaveformEditor.jsx", "frontend/src/components/waveform/"]
 depends_on = ["multiband-waveform-data", "audio-stream-route"]
-notes = "Voller Modus nicht mehr gemountet (ersetzt durch DjEditDaw); nur simpleMode im Ranking."
+notes = "PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie, Audio stumm): Ranking-simpleMode mit 7 Tracks (mp3, m4a, flac, 2x wav inkl. 'Wavegroß', 2x aiff inkl. 'ÖTAK - Haymaker') dekodiert und spielt, Klick-Seek rastet auf Beats; simpleMode hat keinen Zoom; Haymaker startete beim ersten Play erst nach >20 s. Voller Modus nicht mehr gemountet (ersetzt durch DjEditDaw); nur simpleMode im Ranking."
 
 [[feature]]
 id = "waveform-overhaul"
@@ -76,7 +78,10 @@ id = "dj-edit-daw"
 group = "DAW-Editor"
 name = "DJ-Edit-DAW (Studio)"
 status = "shipped"
+test = "getestet"
+tested = "2026-12-01"
 desc = "Studio-Tab: Web-Audio-Playback, Regionen split/ripple-delete, Track-Browser."
+notes = "PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie, Audio stumm): 7 Tracks (mp3, m4a, flac, 2x wav, 2x aiff inkl. Umlaut-Namen) laden in 0,9-2,0 s mit Rekordbox-Grid (899/957/648/416/608/421/320 Beats) und 16k Band-Peaks; Play, Seek mit Beat-Snap, Zoom; Split bei 60,059 + 89,865 s und Ripple-Delete: 347,82 s -> 318,014 s. Behoben: Klick auf ein Projekt im Projects-Tab öffnete den Datei-Dialog statt des Projekts."
 paths = ["frontend/src/components/daw/DjEditDaw.jsx", "frontend/src/components/daw/DawLayout.jsx", "frontend/src/components/daw/DawToolbar.jsx", "frontend/src/components/daw/DawBrowser.jsx", "frontend/src/components/daw/useTrackLoader.js", "frontend/src/audio/DawEngine.js", "frontend/src/audio/AudioRegion.js"]
 depends_on = ["daw-state-reducer", "daw-timeline-canvas", "multiband-waveform-data"]
 
@@ -85,15 +90,21 @@ id = "daw-state-reducer"
 group = "DAW-Editor"
 name = "DAW-State + Undo/Redo"
 status = "shipped"
+test = "getestet"
+tested = "2026-12-01"
 desc = "Reducer für Regionen, Cues, Selection, Transport, History-Snapshots."
 paths = ["frontend/src/audio/DawState.js", "frontend/src/audio/dawState/"]
+notes = "PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test): node:test dawReducer 13/13 + .rbep-Roundtrip 11/11; im UI (Library-Kopie) Split, Ripple-Delete, Cue-/Loop-Edits und Grid-Shift als State bis in die gespeicherte .rbep."
 
 [[feature]]
 id = "daw-timeline-canvas"
 group = "DAW-Editor"
 name = "DAW-Timeline + Mini-Map"
 status = "shipped"
+test = "getestet"
+tested = "2026-12-01"
 desc = "Canvas-Timeline (Path2D), Beatgrid, Playhead, Scrollbar, Overview."
+notes = "PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie): Timeline zeichnet Wellenform + Rekordbox-Grid für 7 Formate, Playhead folgt Seek, Zoom 100 -> 300 -> 100 und 250. Keine Canvas-Unit-Tests vorhanden (nur UI-Prüfung)."
 paths = ["frontend/src/components/daw/DawTimeline.jsx", "frontend/src/components/daw/timeline/", "frontend/src/components/daw/DawScrollbar.jsx", "frontend/src/components/daw/WaveformOverview.jsx", "frontend/src/components/shared/WaveformMiniCanvas.jsx"]
 depends_on = ["daw-state-reducer"]
 
@@ -102,33 +113,41 @@ id = "daw-cue-loop-grid-edit"
 group = "DAW-Editor"
 name = "Cue/Loop/Grid-Edit in der DAW"
 status = "partial"
+test = "testen"
 desc = "Hot/Memory-Cues, Loops, Snap-to-Grid, Auto-Cue alle 16 Takte."
 paths = ["frontend/src/components/daw/DawControlStrip.jsx"]
 depends_on = ["dj-edit-daw"]
 related = ["rbep-projects", "rekordbox-cue-beatgrid-write"]
-notes = "Edits bleiben im DAW-State/.rbep - kein Rückschreiben nach Rekordbox."
+todo = ["Auto-Cue an einem Library-Track scheitert mit 'BPM or track duration not set.': DjEditDaw liest state.project.bpm, useTrackLoader setzt nur state.bpm; zählt außerdem 16 Takte ab 0 s statt ab dem ersten Downbeat", "Track-Wechsel behält Hot-Cues und Loops des vorigen Tracks (useTrackLoader setzt sie nicht zurück). Repro: Haymaker laden, Hot A + Loop setzen, Glitch Vortex laden -> beide noch da", "Memory-Cues lassen sich im UI weder setzen noch löschen (nur per Auto-Cue anlegen und ziehen)"]
+notes = "PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie, Audio stumm): Hot A gesetzt (11,2545 s, Beat-Snap) und gezogen (-> 12,8029), Hot B per Rechtsklick gelöscht, Loop 17,448-19,384 s gesetzt, zweiter Loop gesetzt + gelöscht, Grid +30 ms; Speichern schreibt alles in die .rbep (POSITION_MARK A + Loop, orggrid erster Beat 58 ms), Neu-Öffnen stellt es wieder her; master.db der Kopie unverändert (djmdContentCue 712). Behoben: Auto-Cue-Marker ('16 Bar N') kamen nach Speichern als 'Memory' zurück. Edits bleiben im DAW-State/.rbep - kein Rückschreiben nach Rekordbox."
 
 [[feature]]
 id = "daw-export"
 group = "DAW-Editor"
 name = "DAW-Export (WAV/MP3/FLAC)"
-status = "shipped"
+status = "partial"
+test = "getestet"
+tested = "2026-12-01"
 desc = "Export-Dialog: WAV via WebAudio-Render, MP3/FLAC via ffmpeg."
 paths = ["frontend/src/components/daw/ExportModal.jsx", "tests/test_render_library_row.py"]
 routes = ["/api/audio/render"]
 depends_on = ["dj-edit-daw"]
-notes = "Hartcodiertes localhost:8000 (HANDOVER 4.3)."
+todo = ["Format-Labels stimmen nicht: WAV '32-bit float' liefert 16-bit PCM in der AudioContext-Rate (44,1-kHz-MP3 -> 48 kHz), FLAC '24-bit' liefert 16 bit/44,1 kHz - Label oder Export anpassen (Entscheidung)", "MP3/FLAC (Backend-Render) ignorieren Lücken zwischen Regionen und .rbep-Volume-Hüllkurven, der WAV-Export (WebAudio) nicht", "MP3 ohne LAME/Xing-Gapless-Header: Dekoder liefern 1105 Frames Vorlauf + Padding (+1829 Frames bei 318 s)", "Render legt die master.db-Zeile ohne Rekordbox-läuft-Prüfung an (_reject_while_rekordbox_runs fehlt)"]
+notes = "PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie, Audio stumm): WAV aus dem Dialog 15.264.670 Frames = ceil(318,01394 s x 48 kHz), Region 0 bit-gleich zur Quelle, Naht <= 1 LSB; FLAC 6.616.411 Frames = Summe der Regionen exakt, Nähte Lag 0; MP3 +1829 Frames (1105 Vorlauf), Nähte Lag 0. /api/audio/render mit mp3/m4a/wav/aiff/ÖTAK-aiff/flac-Quellen: WAV/FLAC 1.119.126 = 1.119.126 Frames, Nähte Lag 0, maxdiff 0. Behoben: Library-Zeile des Renders hatte relativen Pfad 'exports/...' und keinen Titel; Dialog zeigte die Quell- statt der Edit-Länge (5:47 statt 5:18). Hartcodiertes localhost:8000 (HANDOVER 4.3)."
 
 [[feature]]
 id = "rbep-projects"
 group = "DAW-Editor"
 name = ".rbep Editor-Projekte"
 status = "partial"
+test = "getestet"
+tested = "2026-12-01"
 desc = "Rekordbox-Edit-Projekte parsen/speichern, Beat <-> Sekunde über Tempo-Map."
 paths = ["frontend/src/audio/RbepSerializer.js", "frontend/src/audio/RbepSerializer.test.js", "frontend/src/components/daw/useDawProject.js", "app/rbep_parser.py", "tests/test_rbep_parser.py", "tests/test_rbep_project_save.py"]
 routes = ["/api/projects", "/api/projects/save", "/api/projects/rbep/list"]
 related = ["dj-edit-daw"]
-notes = "Lade-Fallback ruft /api/file/read - die Route gibt es nicht."
+todo = ["Hot-Cues, die Rekordbox in <prepared> (in Beats) ablegt, zeigt die DAW nicht an; beim Speichern werden sie nur durchgereicht", "Memory-Cues als POSITION_MARK Num=-1 geschrieben - ob Rekordbox sie so annimmt, ist ungeprüft", "DAW-Browser holt die Projektliste nur beim Mount - ein eben gespeichertes Projekt fehlt bis zum Neuladen der Ansicht"]
+notes = "PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie + 14 echte Rekordbox-Projekte als Kopie): alle 14 öffnen und speichern unverändert byte-gleich zurück; DAW-Projekt speichern -> archive/data/prj, CRLF ohne doppeltes CR, Neu-Öffnen: Regionen auf 4 Nachkommastellen gleich, Hot-Cue, Loop, Grid-Shift +30 ms erhalten. Behoben: Speichern 403, Crash beim Speichern geöffneter Projekte, verlorene Grids/Split-Hälften/Duplikat-Position/Grid-Shift, verlorene Rekordbox-Daten (<prepared>, <settings>, Zahlformat), CR CR LF, Projekt aus der Liste öffnen. loadRbepFile (ungenutzt) ruft /api/file/read - die Route gibt es nicht."
 
 [[feature]]
 id = "non-destructive-editor"
@@ -152,8 +171,8 @@ branch = "backup/gallant-lumiere-2026-09-25"
 desc = "Cue-, Loop-, Beatgrid- und Metadaten-Panels, 3-Schritt-Undo, Cue-Vorhören."
 depends_on = ["rekordbox-cue-beatgrid-write"]
 related = ["waveform-overhaul", "wavesurfer-waveform-editor"]
-todo = ["Panels gezielt portieren statt mergen (Facade 4a206e7 schon portiert)", "loop_numerator u32/u16-Fehler", "playheadStore-Ruckel-Fix aus dem WIP sichten"]
-notes = "Nur auf Backup-Branch. claude/gallant-lumiere-cff8ae hat Commits mit KIT-Mail - nie pushen."
+todo = ["Panels gezielt portieren statt mergen (Facade 4a206e7 schon portiert)", "loop_numerator u32/u16-Fehler", "playheadStore-Ruckel-Fix aus dem WIP sichten", "Vor dem Port entscheiden, wo die Panels hängen: sie sitzen im vollen WaveformEditor-Modus, der nicht mehr gemountet ist (DAW-Seitenleiste oder Ranking?); Speichern braucht rekordbox-cue-beatgrid-write (Idee)"]
+notes = "PC-Test 2026-12-01: nicht testbar, nichts portiert - nur auf backup/gallant-lumiere-2026-09-25 (8 Commits, 30 Dateien, +3740 Zeilen inkl. 1051-Zeilen-Research-Doc); berührt die mit #77 gemergten Editor-Dateien (WaveformEditor, DjEditDaw, useTimelineRender, useWaveSurfer) und database.py (+126). Nur auf Backup-Branch. claude/gallant-lumiere-cff8ae hat Commits mit KIT-Mail - nie pushen."
 
 # ── Rust-Audio (ungenutzt) ────────────────────────────────────────────────
 
