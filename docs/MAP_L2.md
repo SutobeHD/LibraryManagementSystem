@@ -4164,6 +4164,7 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `test_source_cold_start_computes_once_for_concurrent_callers()`
 - `test_server_serves_page_and_state_and_rejects_foreign_hosts()`
 - `test_second_server_on_a_listening_port_fails()`
+- `test_page_polls_once_per_interval_even_when_the_tab_flickers()`
 - `test_render_page_embeds_state_without_breaking_the_script_block()`
 
 ### `tests/test_download_names_route.py`

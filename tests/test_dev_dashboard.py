@@ -10,6 +10,8 @@ import http.client
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -790,6 +792,111 @@ def test_second_server_on_a_listening_port_fails() -> None:
             dd.DashboardServer(("127.0.0.1", port), _stub_board())
     finally:
         first.server_close()
+
+
+# Runs the page script in node against a fake DOM, fake timers and a fake fetch.
+_POLL_HARNESS = r"""
+const fs = require("fs");
+const vm = require("vm");
+const [, , jsFile, stateFile] = process.argv;
+const state = fs.readFileSync(stateFile, "utf8");
+let now = 1700000000000, seq = 0, fetches = 0;
+const timers = new Map();
+const flush = () => new Promise((r) => setImmediate(r));
+const later = (fn, ms, every) => { timers.set(++seq, { at: now + (ms || 0), fn, every }); return seq; };
+async function advance(ms) {
+  const end = now + ms;
+  for (;;) {
+    let next = null;
+    for (const [id, t] of timers) if (t.at <= end && (!next || t.at < next[1].at)) next = [id, t];
+    if (!next) break;
+    const [id, t] = next;
+    now = t.at;
+    if (t.every) t.at += t.every; else timers.delete(id);
+    t.fn();
+    await flush();
+  }
+  now = end;
+}
+class FakeDate extends Date {
+  constructor(...a) { super(...(a.length ? a : [now])); }
+  static now() { return now; }
+}
+const els = {};
+const el = (id) => els[id] || (els[id] = {
+  id, innerHTML: "", textContent: "", hidden: false, disabled: false, style: {}, dataset: {},
+  clientWidth: 600, classList: { add() {}, remove() {}, toggle() {} },
+  querySelectorAll: () => [], querySelector: () => null, addEventListener() {},
+  getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 20 }),
+  setAttribute() {}, getAttribute: () => null, replaceChildren() {},
+});
+el("initial-state").textContent = "null";
+const listeners = {};
+const document = {
+  hidden: false,
+  getElementById: el,
+  addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+  createElement: () => el("_new" + ++seq),
+  body: { classList: { add() {}, remove() {} } },
+};
+const flip = (hidden) => {
+  document.hidden = hidden;
+  (listeners.visibilitychange || []).forEach((f) => f());
+};
+const ctx = {
+  document, console, Date: FakeDate,
+  window: { innerWidth: 1280, innerHeight: 900, addEventListener() {} },
+  setTimeout: (fn, ms) => later(fn, ms, 0), setInterval: (fn, ms) => later(fn, ms, ms),
+  clearTimeout: (id) => timers.delete(id), clearInterval: (id) => timers.delete(id),
+  fetch: async () => { fetches++; return { ok: true, json: async () => JSON.parse(state) }; },
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(jsFile, "utf8"), ctx);
+(async () => {
+  await flush();
+  const first = fetches;
+  flip(true);
+  for (let i = 0; i < 30; i++) {  // 30 s hidden, flashed visible once per second
+    await advance(1000);
+    flip(false);
+    await flush();
+    flip(true);
+  }
+  const flicker = fetches - first;
+  await advance(60000);  // a minute hidden: no fetch
+  const hidden = fetches - first - flicker;
+  flip(false);  // back on the tab: one fetch at once
+  await flush();
+  const back = fetches - first - flicker - hidden;
+  console.log(JSON.stringify({ first, flicker, hidden, back, status: el("status").textContent }));
+})();
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_page_polls_once_per_interval_even_when_the_tab_flickers(tmp_path: Path) -> None:
+    # The Claude Browser pane flashes a hidden tab visible ~1x/s; each flash used to fetch.
+    js = tmp_path / "page.js"
+    js.write_text(dd._JS.replace("__POLL_MS__", str(dd.POLL_SECONDS * 1000)), encoding="utf-8")
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps(_stub_board().state()), encoding="utf-8")
+    harness = tmp_path / "harness.js"
+    harness.write_text(_POLL_HARNESS, encoding="utf-8")
+    res = subprocess.run(
+        ["node", str(harness), str(js), str(state)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["first"] == 1
+    assert out["flicker"] == 2  # 30 s of flashes = the polls due at 15 s and 30 s
+    assert out["hidden"] == 0
+    assert out["back"] == 1
+    assert "nicht erreichbar" not in out["status"]
 
 
 def test_render_page_embeds_state_without_breaking_the_script_block() -> None:

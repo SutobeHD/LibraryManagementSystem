@@ -2164,7 +2164,7 @@ document.addEventListener("scroll", () => { if (tipFor) hideTip(); }, { passive:
 let resizeTimer = 0;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderCharts, 150); });
 
-let timer = 0, nextAt = 0, failing = "", busy = false;
+let timer = 0, nextAt = 0, lastFetch = 0, failing = "", busy = false;
 function tick() {
   if (STATIC) return;
   const left = Math.max(0, Math.round((nextAt - Date.now()) / 1000));
@@ -2179,6 +2179,7 @@ async function load() {
   if (document.hidden) { nextAt = Date.now() + POLL_MS; timer = setTimeout(load, POLL_MS); return; }
   if (busy) return;
   busy = true;
+  lastFetch = Date.now();
   $("refresh").disabled = true;
   try {
     const r = await fetch("/api/state", { cache: "no-store" });
@@ -2205,7 +2206,11 @@ if (STATIC) {
   $("refresh").hidden = true;
 } else {
   $("refresh").addEventListener("click", load);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+  // Back on the tab: refresh at once, but only when a poll is due. The Claude Browser pane
+  // flashes hidden tabs visible about once per second - that was one fetch per second.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && Date.now() - lastFetch >= POLL_MS) load();
+  });
   setInterval(tick, 1000);
   load();
 }
