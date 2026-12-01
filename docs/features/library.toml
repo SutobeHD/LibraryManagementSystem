@@ -117,6 +117,7 @@ test = "getestet"
 tested = "2026-11-28"
 desc = "Ordner 'By Label' mit einer Playlist pro Label ab Schwelle."
 routes = ["/api/library/smart-playlists"]
+research = "tools-nav-and-label-button"
 depends_on = ["playlist-tree-crud"]
 related = ["artist-projection-rekordbox", "library-folder-projections"]
 todo = [
