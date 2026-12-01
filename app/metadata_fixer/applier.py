@@ -392,10 +392,12 @@ def _restore_column(
     return True
 
 
-#: ``_revert_content`` outcomes.
+#: ``_revert_content`` outcomes. ``_HELD``: a newer change of the same field is still
+#: in place, so this older one waits for it (no write tried, no user edit).
 _REVERTED = "reverted"
 _FAILED = "failed"
 _CONFLICT = "conflict"
+_HELD = "held"
 
 
 def _revert_content(db: _DB, mutation: dict[str, Any]) -> str:
@@ -459,7 +461,8 @@ def revert_run(
     """Undo a run in reverse order. Returns the number of restored mutations.
 
     Content rows get their pre-image back; entity rows are re-INSERTed. A field the
-    user edited after the run is left alone (``stats.conflicts``). With
+    user edited after the run is left alone (``stats.conflicts``, once per field: its
+    older changes wait behind the newest one, as they do behind a failed write). With
     ``write_tags`` the files the run re-tagged (rows with an ``after_sha1``) are put
     back too; without, they keep the run's tags (``stats.files_left``). Rows that
     fail, conflict or are cut off by ``should_abort`` stay pending and leave the run
@@ -472,6 +475,10 @@ def revert_run(
     failed = 0
     retagged: dict[str, list[dict[str, Any]]] = defaultdict(list)
     left: set[str] = set()
+    # (content_id, field) whose newer change this pass left in place. Its older changes
+    # (two fixes stacked on one title) would face the newer value and count as a user
+    # edit — measured 2026-12-01: a revert refused while Rekordbox ran reported 4.
+    held: set[tuple[str, str]] = set()
     for index, m in enumerate(pending):
         if _abort_now(should_abort, index, stats):
             failed += len(pending) - index
@@ -480,9 +487,12 @@ def revert_run(
         if kind != schema.ENTITY_CONTENT:
             outcome = _REVERTED if _restore_entity(db, m) else _FAILED
         else:
-            outcome = _revert_content(db, m)
+            key = (str(m["content_id"]), str(m["field"]))
+            outcome = _HELD if key in held else _revert_content(db, m)
             if outcome == _FAILED:
                 logger.warning("metadata_fixer: revert db update failed for %s", m["content_id"])
+            if outcome != _REVERTED:
+                held.add(key)
         if outcome == _REVERTED:
             schema.mark_mutation_reverted(str(m["mutation_id"]))
             reverted += 1

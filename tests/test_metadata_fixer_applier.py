@@ -468,6 +468,65 @@ def test_revert_leaves_a_field_edited_after_the_run(fresh_db, lock_counter, no_t
     assert [m["content_id"] for m in pending] == ["1"]
 
 
+class RefusingDB(FakeDB):
+    """Rows stay readable, writes are refused (rbox while Rekordbox runs)."""
+
+    refuse = False
+
+    def update_tracks_metadata(self, ids, updates):
+        return False if self.refuse else super().update_tracks_metadata(ids, updates)
+
+
+_STACKED_BEFORE = "02 - Don’t Stop"
+
+
+def _stacked_run(db):
+    """Two fixes of one title, as ``compose`` plans them: rule 4, then rule 6."""
+    run_id, applied = applier.apply_fixes(
+        db,
+        [
+            applier.FixRequest("1", 4, "Title", "Don’t Stop"),
+            applier.FixRequest("1", 6, "Title", "Don't Stop"),
+        ],
+        rule_ids=[4, 6],
+    )
+    assert applied == 2
+    return run_id
+
+
+def test_refused_revert_of_a_stacked_field_is_no_conflict(fresh_db, lock_counter, no_tag_write):
+    # PC test 2026-12-01: a revert refused while Rekordbox ran reported 4 "edited after
+    # the fix" fields — the older fix of each stacked title faced the newer value.
+    db = RefusingDB({"1": {"Title": _STACKED_BEFORE, "path": None}})
+    run_id = _stacked_run(db)
+
+    db.refuse = True
+    stats = applier.RunStats()
+    assert applier.revert_run(db, run_id, stats=stats) == 0
+    assert stats.conflicts == 0
+    assert db.tracks["1"]["Title"] == "Don't Stop"
+    assert fresh_db.get_run(run_id)["status"] == schema.RUN_REVERT_PARTIAL
+
+    db.refuse = False  # Rekordbox closed: the retry takes both back
+    stats = applier.RunStats()
+    assert applier.revert_run(db, run_id, stats=stats) == 2
+    assert stats.conflicts == 0
+    assert db.tracks["1"]["Title"] == _STACKED_BEFORE
+    assert fresh_db.get_run(run_id)["status"] == schema.RUN_REVERTED
+
+
+def test_user_edit_of_a_stacked_field_counts_once(fresh_db, lock_counter, no_tag_write):
+    db = FakeDB({"1": {"Title": _STACKED_BEFORE, "path": None}})
+    run_id = _stacked_run(db)
+    db.tracks["1"]["Title"] = "Don't Stop (Club Mix)"  # edited by hand after the run
+
+    stats = applier.RunStats()
+    assert applier.revert_run(db, run_id, stats=stats) == 0
+    assert stats.conflicts == 1  # one field kept, not one per stacked fix
+    assert db.tracks["1"]["Title"] == "Don't Stop (Club Mix)"
+    assert all(not m["reverted"] for m in fresh_db.get_mutations(run_id))
+
+
 class _Row:
     """A raw ``DjmdContent`` row: plain attributes + ``to_dict`` like rbox's objects."""
 
