@@ -41,6 +41,19 @@ paths = ["docs/features/_roadmap.toml"]
 todo = ["Versionszuordnung mit dem User durchgehen und anpassen"]
 notes = "Gestapelt auf feat/feature-map-phases (PR #61). Erstbelegung 2026-11-14: alle 207 App-Features verteilt (+2 Tooling-Punkte in 0.5), devtools sonst nicht versioniert."
 
+[[feature]]
+id = "changelog-fragments"
+group = "Arbeitsweise"
+name = "Changelog-Fragmente"
+status = "shipped"
+test = "getestet"
+tested = "2026-11-30"
+desc = "Jede Änderung legt eine Datei changelog.d/<slug>.md an statt CHANGELOG.md zu editieren - parallele PRs kollidieren nicht mehr; scripts/changelog_assemble.py faltet sie deterministisch in [Unreleased], --check in CI + pre-commit."
+paths = ["scripts/changelog_assemble.py", "changelog.d/", "tests/test_changelog_assemble.py", ".claude/commands/changelog-bump.md"]
+related = ["claude-slash-commands", "ci-pipeline", "pre-commit-hooks", "feature-map"]
+todo = ["22 laufende Research-Docs (accepted_/inprogress_/research) nennen in Checklisten/Task-Queues noch CHANGELOG.md - beim nächsten Anfassen auf Fragment umstellen (Regeln gelten schon)"]
+notes = "PC-Test 2026-11-30 (Repo-Stand + main f24b176): Problem gemessen - seit 2026-11-01 33 Updates von PR-Branches mit main, 20 mit Konflikt, alle 20 in CHANGELOG.md (19 nur dort). Replay PR #121 + #123: alt (beide oben in [Unreleased]) -> Konflikt CHANGELOG.md; als 3 Fragmente -> sauberer Merge, Falten ergibt dieselben 3 Gruppenblöcke wie main (Reihenfolge nach Dateiname statt Merge-Reihenfolge). Rundreise echtes CHANGELOG main (26 Gruppen/130 Einträge): 22 Fälle byteidentisch, einziger Unterschied = doppelte Überschrift 'Rekordbox XML export' (wird absichtlich zusammengelegt, Test klammert das aus). No-op auf echtem Stand: --check/--dry-run/Falten ohne Fragmente, sha256 + mtime von CHANGELOG.md gleich. pre-commit-Probe (nichts committet): kaputtes Fragment -> Failed mit Datei:Zeile, Falten ohne gestagte Fragment-Löschung -> Failed 'already in CHANGELOG.md', mit Löschung -> Passed. 37 Tests, volle Suite 3394 passed / 3 skipped. Fragmente stehen in _meta.toml unter ignore: sie zählen in --active nicht als Baustelle oder Überschneidung."
+
 # ── Research-Pipeline ─────────────────────────────────────────────────────
 
 [[feature]]
@@ -117,8 +130,9 @@ id = "claude-slash-commands"
 group = "Claude-Setup"
 name = "Slash-Commands"
 status = "shipped"
-desc = "commit, pr-new, sync-check, changelog-bump, full-check, test-py, dev-full, tauri-*, route-add, help."
-paths = [".claude/commands/commit.md", ".claude/commands/pr-new.md", ".claude/commands/sync-check.md", ".claude/commands/changelog-bump.md", ".claude/commands/full-check.md", ".claude/commands/test-py.md", ".claude/commands/dev-full.md", ".claude/commands/tauri-*.md", ".claude/commands/route-add.md", ".claude/commands/help.md"]
+desc = "commit, pr-new, sync-check, full-check, test-py, dev-full, tauri-*, route-add, help (changelog-bump: changelog-fragments)."
+paths = [".claude/commands/commit.md", ".claude/commands/pr-new.md", ".claude/commands/sync-check.md", ".claude/commands/full-check.md", ".claude/commands/test-py.md", ".claude/commands/dev-full.md", ".claude/commands/tauri-*.md", ".claude/commands/route-add.md", ".claude/commands/help.md"]
+related = ["changelog-fragments"]
 
 [[feature]]
 id = "claude-agents-rules"

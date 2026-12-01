@@ -327,6 +327,7 @@
 | `tests/test_batch_comment_route.py` | POST /api/tools/batch-comment. |
 | `tests/test_batch_worker.py` | Tests for app/batch_worker.py — the comment transform and the batch loop. |
 | `tests/test_bpm_regression_grid.py` | BPM from a regression line through all beats, uniform grid for steady tracks (B5). |
+| `tests/test_changelog_assemble.py` | Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md. |
 | `tests/test_clean_titles.py` | Clean titles: drop the artist from titles that repeat it, preview first. |
 | `tests/test_compare_rekordbox.py` | Unit tests for the pure comparison helpers in scripts/compare_rekordbox.py. |
 | `tests/test_cue_beatgrid_persistence.py` | Round-trip tests for the cue / beatgrid sidecar persistence. |
@@ -441,6 +442,7 @@
 
 | File | Purpose |
 |------|---------|
+| `scripts/changelog_assemble.py` | Fold changelog fragments from changelog.d/ into the [Unreleased] section of CHANGELOG.md. |
 | `scripts/check_attr_defined.py` | Fail if mypy reports any `attr-defined` error in app/. |
 | `scripts/compare_rekordbox.py` | compare_rekordbox.py — A/B accuracy harness: our engine vs Rekordbox. |
 | `scripts/dev/phrase_spike.py` | phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write. |

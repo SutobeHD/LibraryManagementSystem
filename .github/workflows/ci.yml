@@ -69,6 +69,9 @@ jobs:
       - name: Validate feature registry
         run: python scripts/feature_map.py --check   # docs/features/*.toml — ids, refs, live paths; stdlib only
 
+      - name: Validate changelog fragments
+        run: python scripts/changelog_assemble.py --check   # changelog.d/*.md format + CHANGELOG.md [Unreleased]; stdlib only
+
   rust-lint-test:
     name: Rust — clippy + cargo test
     runs-on: windows-latest

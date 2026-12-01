@@ -1,57 +1,40 @@
 ---
-description: Append unreleased commits to CHANGELOG.md under [Unreleased], grouped by Conventional Commits type
-argument-hint: "[release version, e.g. 1.2.0 — if omitted, just refreshes [Unreleased]]"
+description: Fold the changelog.d/ fragments into CHANGELOG.md [Unreleased] (optionally cut a release)
+argument-hint: "[release version, e.g. 1.2.0 — if omitted, only folds the fragments into [Unreleased]]"
 allowed-tools: Bash, Read, Edit
 ---
 
-Update CHANGELOG.md from recent commits. Optional release version: $ARGUMENTS
+Fold the pending changelog fragments into CHANGELOG.md. Optional release version: $ARGUMENTS
+
+New entries never go straight into CHANGELOG.md: each change adds one fragment `changelog.d/<slug>.md` (format: `changelog.d/README.md`), so parallel PRs never conflict on the changelog. This command folds them in.
 
 ## Process
 
-1. **Find the cut-off point:**
+1. **Base.** `git fetch --quiet && git status -sb` — fold on an up-to-date `main`, or on a `chore/changelog-fold-<date>` branch + PR if the user wants it reviewed (the user's call, ask once). Fragments of PRs not merged yet are not in the tree; the next fold takes them.
+
+2. **Validate.** `python scripts/changelog_assemble.py --check` — fix every reported fragment (`file:line: reason`) first.
+
+3. **Preview.** `python scripts/changelog_assemble.py --dry-run` — unified diff + where each fragment lands. Order is deterministic: fragments by file name; a heading already in `[Unreleased]` gets the entries at the top of its group, a new heading becomes a group at the top.
+
+4. **Fold.** `python scripts/changelog_assemble.py` — writes CHANGELOG.md, deletes the folded fragments. A fragment whose entries are already in `[Unreleased]` is deleted without folding it twice.
+
+5. **If `<version>` was given:** rename `## [Unreleased]` → `## v<version> — YYYY-MM-DD` (style of the existing `## v1.0.0-beta — 2026-05-07`), then put a fresh `## [Unreleased]` + blank line above it.
+
+6. **Commit changelog and deletions together:**
    ```bash
-   # Last tag (release), or the commit that last touched CHANGELOG.md as fallback
-   LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null)
-   if [ -z "$LAST_TAG" ]; then
-     LAST_CHANGELOG_COMMIT=$(git log -1 --format=%H -- CHANGELOG.md)
-     RANGE="${LAST_CHANGELOG_COMMIT}..HEAD"
-   else
-     RANGE="${LAST_TAG}..HEAD"
-   fi
-   git log --pretty=format:"%h%x09%s" $RANGE -- . ':!CHANGELOG.md'
+   git add CHANGELOG.md changelog.d
+   git commit -m "docs(docs): fold <N> changelog fragments"
    ```
+   The pre-commit hook re-runs `--check` and fails if the fragment deletions were left out.
 
-2. **Parse commits by Conventional-Commits type.** Group into buckets:
-   - `Added` ← `feat(...)`
-   - `Fixed` ← `fix(...)`
-   - `Changed` ← `refactor(...)`, `perf(...)`
-   - `Removed` ← `revert(...)`
-   - `Documentation` ← `docs(...)`
-   - `Tests` ← `test(...)`
-   - `Build` ← `build(...)`, `ci(...)`, `chore(deps...)`, `chore(claude...)`
-   - `Internal` ← everything else (`chore` without notable scope)
+7. **Report (3 lines max):** fragments folded, groups touched, commit SHA (or "not committed").
 
-   Drop the type/scope prefix from the subject for readability. Keep scope as suffix in parens: `subject (scope)`.
+## Gap check (optional)
 
-3. **Read existing CHANGELOG.md.** Identify the `## [Unreleased]` section (or create one at the top if missing — under the `# Changelog` heading).
-
-4. **Merge — never duplicate:** for each grouped commit, check if a line with the same `(<hash>)` reference already exists. If yes, skip.
-
-5. **If `<version>` argument was provided:**
-   - Rename `## [Unreleased]` → `## [<version>] - YYYY-MM-DD`
-   - Add a fresh empty `## [Unreleased]` at the top.
-
-6. **Write the updated CHANGELOG.md.** Preserve formatting style of the existing file (Keep a Changelog convention is the default).
-
-7. **Report (3 lines max):**
-   - Commits ingested: N
-   - Section updated: `[Unreleased]` (or `[<version>] - <date>`)
-   - Suggested commit message: `docs(changelog): bump unreleased section with N commits`
+Merged PRs with a user-visible effect but no fragment: `git log --merges --oneline <last fold commit>..HEAD`, look at each PR's files. Missing one → write a fragment in plain user words (what was wrong, what happens now, measured numbers — like the existing entries; not the commit subject), then fold again.
 
 ## Don'ts
 
-- Don't commit the changelog update — let the user review first.
+- Don't add entries by editing `[Unreleased]` by hand — write a fragment and fold it.
+- Don't commit the fold without the fragment deletions (or the reverse).
 - Don't tag a release (`git tag`) — that's an explicit user action.
-- Don't include commits that already appear in earlier release sections.
-- Don't summarise commits creatively. Use the actual commit subject (cleaned of type/scope prefix). The commit message is the source of truth.
-- Don't include commits to `CHANGELOG.md` itself — would be self-referential.

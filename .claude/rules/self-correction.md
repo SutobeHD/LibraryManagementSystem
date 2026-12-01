@@ -28,11 +28,13 @@ Not the entire suite unless cross-cutting.
 
 **Type-check passing ≠ feature working.** Either produce real proof (screenshot + console check via `e2e-tester`) or state plainly you could not visually verify — never imply a UI change works off a green type-check alone. If the user needs to see it, hand a paste-ready `cd <worktree-path> && npm run dev:full` rather than waiting to be asked.
 
-## 4. FILE_MAP / index docs
+## 4. FILE_MAP / index docs / changelog
 
 Added file or significantly changed existing → re-read `docs/FILE_MAP.md` or run `python scripts/regen_maps.py` for `MAP.md`/`MAP_L2.md`.
 
 Non-trivial multi-file → `doc-syncer` subagent (also handles `backend-index.md` / `frontend-index.md` / `rust-index.md` / `docs/research/_INDEX.md`).
+
+User-visible change → one fragment `changelog.d/<slug>.md` in the same commit (format: `changelog.d/README.md`; check: `python scripts/changelog_assemble.py --check`). Never edit `CHANGELOG.md` on a feature branch — every other open PR conflicts there. `/changelog-bump` folds the fragments.
 
 ## 5. Research-pipeline graduation
 

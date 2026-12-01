@@ -246,7 +246,7 @@ Rename + doc updates. **Before** the `git mv` → `archived/implemented_`:
 1. `docs/architecture.md` — data flows reflect shipped behavior
 2. `docs/FILE_MAP.md` — new files have one-line entries
 3. `docs/{backend,frontend,rust}-index.md` — new endpoints/symbols
-4. `CHANGELOG.md` if user-visible
+4. Changelog fragment `changelog.d/<slug>.md` if user-visible — never a direct `CHANGELOG.md` edit on a `routine/*` branch (parallel PRs conflict there); `/changelog-bump` folds the fragments
 
 `## Decision / Outcome` section in doc has checkbox list — audit trail explicit.
 
