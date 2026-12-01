@@ -1622,13 +1622,19 @@ DawState — Central state management for the DJ Edit DAW.
 
 RbepSerializer — .rbep XML Parser/Serializer Handles the critical Beat ↔ Seconds conversion for Rekordbox Edit Project files.
 
-- `buildTempoMap()` — RbepSerializer — .rbep XML Parser/Serializer Handles the critical Beat ↔ Seconds conversion for Rek…
+- `buildTempoMap()` — ─── TEMPO MAP UTILITIES ─────────────────────────────────────────────────────── Build a tempo map f…
 - `beatsToSeconds()` — Convert a beat index to seconds using a tempo map.
 - `secondsToBeats()` — Convert seconds to a beat index using a tempo map.
 - `parseRbep()` — ─── .rbep XML PARSER ────────────────────────────────────────────────────────── Parse a .rbep XML s…
+- `stateFromRbepTrack()` — ─── DAW STATE ↔ PROJECT ─────────────────────────────────────────────────────── DAW timeline state …
+- `projectFromDawState()` — Serialisable project from DAW state.
 - `serializeRbep()` — ─── .rbep XML SERIALIZER ────────────────────────────────────────────────────── Serialize a runtime…
 - `loadRbepFile()` — ─── PROJECT FILE I/O ────────────────────────────────────────────────────────── Load a .rbep file f…
 - `saveRbepFile()` — Save a project to a .rbep file.
+
+### `frontend/src/audio/RbepSerializer.test.js`
+
+.rbep round trip: parse -> DAW state -> edit with the real dawReducer -> save -> parse.
 
 ### `frontend/src/audio/TimelineState.js`
 

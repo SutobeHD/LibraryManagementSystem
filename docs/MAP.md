@@ -105,6 +105,7 @@
 | `frontend/src/audio/DawEngine.js` | DawEngine — Web Audio API Playback Engine Manages AudioContext lifecycle, audio loading, and region-based pla… |
 | `frontend/src/audio/DawState.js` | DawState — Central state management for the DJ Edit DAW. |
 | `frontend/src/audio/RbepSerializer.js` | RbepSerializer — .rbep XML Parser/Serializer Handles the critical Beat ↔ Seconds conversion for Rekordbox Edi… |
+| `frontend/src/audio/RbepSerializer.test.js` | .rbep round trip: parse -> DAW state -> edit with the real dawReducer -> save -> parse. |
 | `frontend/src/audio/TimelineState.js` | TimelineState - State management for the non-destructive audio editor Manages all timeline state including re… |
 | `frontend/src/audio/dawState/cues.js` | cuesReducer — hot cues, memory cues, and loops. |
 | `frontend/src/audio/dawState/dawReducer.test.js` | Tests for the composed dawReducer (DawState.js barrel) — Phase 4B split. |

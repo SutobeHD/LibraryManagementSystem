@@ -17,56 +17,16 @@ import { useCallback, useEffect, useRef } from 'react';
 import toast from 'react-hot-toast';
 
 import * as DawEngine from '../../audio/DawEngine';
-import { createInitialState, cuePointsToState, stateToCuePoints } from '../../audio/DawState';
-import { parseRbep, buildTempoMap, saveRbepFile } from '../../audio/RbepSerializer';
+import { createInitialState } from '../../audio/DawState';
+import {
+    parseRbep,
+    projectFromDawState,
+    saveRbepFile,
+    stateFromRbepTrack,
+} from '../../audio/RbepSerializer';
 import AudioBandAnalyzer from '../../utils/AudioBandAnalyzer';
 import { promptModal } from '../PromptModal';
 import { TOAST_DURATION_LONG_MS } from '../../config/constants';
-
-/**
- * Build a serialisable project object from current DAW state.
- * Moved out of the container because it's only used by handleSave.
- */
-function buildProjectFromState(state) {
-    const cuePoints = stateToCuePoints(state.hotCues, state.memoryCues, state.loops);
-
-    return {
-        info: { app: 'rekordbox', version: '1' },
-        tracks: [
-            {
-                trackId: '1',
-                song: {
-                    id: state.trackMeta.id || crypto.randomUUID(),
-                    uuid: state.trackMeta.uuid || crypto.randomUUID(),
-                    title: state.trackMeta.title,
-                    artist: state.trackMeta.artist,
-                    album: state.trackMeta.album,
-                    filepath: state.trackMeta.filepath,
-                },
-                cuePoints,
-                regions: state.regions,
-                volume: state.volumeData,
-                bpm: state.bpm,
-                songTempoMap: state.tempoMap,
-                songGridInfo:
-                    state.tempoMap.length > 0
-                        ? {
-                              length: state.tempoMap.length,
-                              bpm: state.bpm,
-                              indexOffset: 1,
-                          }
-                        : null,
-            },
-        ],
-        mastergrid:
-            state.masterTempoMap.length > 0
-                ? {
-                      indexOffset: 1,
-                      beats: state.masterTempoMap,
-                  }
-                : null,
-    };
-}
 
 export default function useDawProject({ state, dispatch, setActiveTrack }) {
     const fileInputRef = useRef(null);
@@ -125,35 +85,18 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
                     // Load audio for the track
                     const audioBuffer = await DawEngine.loadAudio(audioPath);
 
-                    // Hydrate state
-                    const newState = createInitialState();
+                    // Hydrate state: edit length, timeline grid, cues, regions, volume and
+                    // the file's own grids (written back on save) come from the project.
+                    const timeline = stateFromRbepTrack(project, trackData, audioBuffer.duration);
+                    const newState = createInitialState(timeline);
 
-                    // BUGFIX: The .rbep edit timeline can be LONGER (or shorter) than the source audio
-                    // because edit projects rearrange/repeat sections. Compute timeline duration from
-                    // the maximum region timelineEnd — falling back to source audio duration only if
-                    // no regions exist. Without this, totalDuration was being set to the source song
-                    // length (e.g. 6:49 for VELVET SHUFFLE) instead of the edit length (e.g. 8:01),
-                    // causing the timeline UI, playhead, and export to be clipped to the wrong length.
-                    const editTimelineEnd =
-                        trackData.regions && trackData.regions.length > 0
-                            ? trackData.regions.reduce(
-                                  (max, r) => Math.max(max, r.timelineEnd || 0),
-                                  0
-                              )
-                            : audioBuffer.duration;
-
-                    // BUGFIX: parseRbep returns project.info (not project.header), so the previous
-                    // `project.header?.bpm` always returned undefined and BPM defaulted to 128.
-                    // The actual track BPM is parsed from <edit><bpm><section bpm="..."/> into
-                    // trackData.bpm (defaults to 128 in RbepSerializer if absent).
                     const projectName =
                         project.info?.name || file.name.replace('.rbep', '') || 'Untitled Project';
-                    const projectBpm = parseFloat(trackData.bpm || 128);
                     newState.project = {
                         name: projectName,
                         filepath: null, // We don't know the full path from browser input
                         dirty: false,
-                        bpm: projectBpm,
+                        bpm: timeline.bpm,
                         quantize: project.info?.quantize === 'ON',
                     };
 
@@ -163,8 +106,6 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
                         ...trackData.song,
                         duration: audioBuffer.duration,
                     };
-                    newState.totalDuration = editTimelineEnd;
-                    newState.bpm = projectBpm;
                     newState.sourceBuffer = audioBuffer;
 
                     // Generate waveform peaks — matches loadTrack path (32k base
@@ -186,60 +127,6 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
                             '[DjEditDaw] Band peaks failed during open, using fallback:',
                             err
                         );
-                    }
-
-                    // BUGFIX: Prefer the project's <mastergrid> as the timeline tempo map (it
-                    // reflects the edited timeline's beat positions, e.g. 1284 beats / 481.5s for
-                    // VELVET SHUFFLE). Fall back to the per-track <songgrid>/orggrid, then to a
-                    // synthesized constant-BPM map sized to the edit length.
-                    newState.tempoMap =
-                        project.mastergrid?.beats?.length > 0
-                            ? project.mastergrid.beats
-                            : trackData.songTempoMap?.length > 0
-                              ? trackData.songTempoMap
-                              : buildTempoMap(
-                                    newState.project.bpm,
-                                    0,
-                                    newState.totalDuration * 1000
-                                );
-
-                    // BUGFIX: parseRbep stores cue points in `cuePoints` (not `positionMarks`).
-                    // Using the wrong property name silently dropped all hot/memory cues + loops.
-                    const { hotCues, memoryCues, loops } = cuePointsToState(
-                        trackData.cuePoints || []
-                    );
-                    newState.hotCues = hotCues;
-                    newState.memoryCues = memoryCues;
-                    newState.loops = loops;
-
-                    // Set regions
-                    newState.regions = trackData.regions || [];
-
-                    // Convert .rbep volume sections (beat-indexed) to seconds for export
-                    // The parser stores volume as { startBeat, endBeat, vol } — we need seconds
-                    if (trackData.volume && trackData.volume.length > 0) {
-                        const timelineTempoMap = newState.tempoMap;
-                        newState.volumeData = trackData.volume.map((v) => ({
-                            startSec:
-                                timelineTempoMap.length > 0
-                                    ? (timelineTempoMap[
-                                          Math.min(
-                                              Math.floor(v.startBeat),
-                                              timelineTempoMap.length - 1
-                                          )
-                                      ]?.positionMs || 0) / 1000
-                                    : v.startBeat * (60 / newState.bpm),
-                            endSec:
-                                timelineTempoMap.length > 0
-                                    ? (timelineTempoMap[
-                                          Math.min(
-                                              Math.floor(v.endBeat),
-                                              timelineTempoMap.length - 1
-                                          )
-                                      ]?.positionMs || 0) / 1000
-                                    : v.endBeat * (60 / newState.bpm),
-                            vol: v.vol,
-                        }));
                     }
 
                     // Resume context and play (optional)
@@ -292,7 +179,7 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
                 });
             }
 
-            const project = buildProjectFromState(state);
+            const project = projectFromDawState(state);
             // If we have a filepath, use it. Otherwise construct one.
             // Using a simple archive/prj folder structure relative to backend run location
             const filepath = state.project.filepath || `archive/prj/${projectName}.rbep`;

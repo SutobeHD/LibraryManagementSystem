@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- DJ-Edit DAW (.rbep projects):
+  - Fixed: saving a project opened from a Rekordbox `.rbep` failed with "Cannot read
+    properties of undefined (reading 'toFixed')". Past that, the save wrote the edit
+    grid over the song grid and dropped the edit grid, put the left half of a split
+    and a duplicated region at the beat they came from, rounded a 1/16 split to one
+    decimal and ignored a grid shift. 15 real Rekordbox edit projects now save back
+    with identical sections, song grid, edit grid and volume.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load
