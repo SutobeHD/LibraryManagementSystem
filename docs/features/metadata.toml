@@ -64,10 +64,11 @@ name = "Metadata-Name-Fixer"
 status = "partial"
 research = "metadata-name-fixer"
 desc = "Kaputte Artist/Title-Paare erkennen (feat., Reverse-Order, Track-Nr.), atomar anwenden/zurücknehmen, Undo-Log."
-paths = ["app/metadata_fixer/", "tests/test_metadata_fixer_*.py"]
+paths = ["app/metadata_fixer/", "tests/test_metadata_fixer_*.py", "frontend/src/components/MetadataFixerReport.jsx", "frontend/src/components/metadataFixer/", "frontend/src/api/metadataFixer.js"]
+routes = ["/api/metadata-fixer"]
 related = ["artist-merge", "variant-detector"]
-todo = ["T2 Scan-Route + Report-UI", "T3 empirische Gates (feat., ANLZ-SHA, NFC)", "T6 apply/revert/runs-Routen", "T7 Apply-UI", "T9 MusicBrainz: PR #58 hat schon app/musicbrainz_client.py - wiederverwenden"]
-notes = "Kein Route/UI. Detector + Schema + Applier (T1/T4/T5) fertig."
+todo = ["T3 Rest: OQ10 feat.-Stichprobe (braucht Rekordbox-Export), OQ9 NFC auf dem CDJ prüfen (Hardware)", "T9/T10 MusicBrainz + Settings: app/musicbrainz_client.py wiederverwenden, Dep-Freigabe nötig", "T7 Rest: LLM-Vorschlag pro Track (Provider/Dep-Entscheidung)", "Regel 8 wirft die Katalognummer weg (nur im Undo-Log) - wohin damit? (Entscheidung)", "Album = alter Titel bei Singles bleibt kaputt (3/40 auf dem Test-Stick) - Album mitreparieren? (Entscheidung, Album ist Non-goal)"]
+notes = "T1-T8 gebaut (Scan/CSV/Apply/Revert/Runs-Routen + Utilities > Name Fixer); T9/T10 dep-gated. Bei offenem Rekordbox verweigert rbox jedes Schreiben (auch auf einer Kopie): Revert bleibt revert_partial, zweiter Revert holt den Rest."
 
 [[feature]]
 id = "name-normalisation"
