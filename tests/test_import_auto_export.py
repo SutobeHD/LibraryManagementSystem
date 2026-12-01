@@ -118,7 +118,9 @@ def test_import_auto_export_writes_every_beat_as_tempo(
 ) -> None:
     if not precomputed:  # BeatAnalyzer.analyze hands over the converted grid
         plain = {"bpm": 128.0, "key": "Am", "camelot": "8A", "beats": _GRID, "totalTime": 60.0}
-        monkeypatch.setattr(services.BeatAnalyzer, "analyze", staticmethod(lambda p: dict(plain)))
+        monkeypatch.setattr(
+            services.BeatAnalyzer, "analyze", staticmethod(lambda p, **_kw: dict(plain))
+        )
     assert not _auto_export(tmp_path).parent.exists()
 
     with caplog.at_level(logging.INFO, logger="app.services"):
