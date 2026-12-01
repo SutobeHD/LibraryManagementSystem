@@ -36,7 +36,9 @@ const MODES = [
 const RENDER_CAP = 300; // max rows rendered in a checklist/picker (search to narrow)
 
 const tid = (t) => t.ID ?? t.id ?? t.TrackID ?? t.track_id;
-const tname = (t) => t.Name || t.title || '(untitled)';
+// Library tracks carry `Title` (live and XML mode); without it every row read
+// "(untitled)" and the title search found nothing.
+const tname = (t) => t.Title || t.Name || t.title || '(untitled)';
 const tartist = (t) => t.Artist || t.artist || '';
 
 const log = (level, msg, data) => console[level]?.(`[PhraseScopePicker] ${msg}`, data ?? '');

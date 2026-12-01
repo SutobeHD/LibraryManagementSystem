@@ -135,9 +135,11 @@ id = "keyboard-shortcuts"
 group = "Settings"
 name = "Tastatur-Shortcuts"
 status = "shipped"
+test = "testen"
 desc = "Konfigurierbare DAW-Shortcuts (Key-Capture), Editor- und Waveform-Hotkeys."
-paths = ["frontend/src/components/settings/SettingsShortcuts.jsx", "frontend/src/components/daw/useDawShortcuts.js", "frontend/src/components/daw/useDawKeyhandlers.js"]
-notes = "Nur DAW konfigurierbar; kein globaler App-Hotkey-Layer."
+paths = ["frontend/src/components/settings/SettingsShortcuts.jsx", "frontend/src/components/daw/useDawShortcuts.js", "frontend/src/components/daw/useDawKeyhandlers.js", "frontend/src/components/daw/shortcutMatch.js", "frontend/src/components/daw/shortcutMatch.test.js", "frontend/src/utils/settingsEvents.js"]
+todo = ["DAW bleibt nach dem ersten Besuch gemountet: Space/Delete/1-8 in Library & Co. steuern den versteckten Editor (Space startet Wiedergabe) - braucht active-Flag DjEditDaw.jsx -> useDawShortcuts (PR #77)"]
+notes = "PC-Test 2026-11-30 (Browser, DAW mit Scarlett): alle 14 Settings-Shortcuts + 1-8 ausgelöst (Strg+E Split, Strg+Z/Strg+Umschalt+Z, Strg+C/V/D, Space, Home/End/Pfeile, Delete, 1 -> Hot Cue A); vorher feuerte kein Strg+Buchstabe ('z' vs 'Z') - gefixt. Im Textfeld feuert keiner. Gespeicherte Bindung griff erst nach Neustart - gefixt (lms:settings-saved). useEditorKeyboard/NonDestructiveEditor ist nirgends eingebunden. Nur DAW konfigurierbar; kein globaler App-Hotkey-Layer."
 
 # ── Theming ───────────────────────────────────────────────────────────────
 

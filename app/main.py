@@ -122,6 +122,7 @@ from .genre_atlas import get_atlas, library_spelling
 from .library_artwork import COVERS_DIR, ArtworkPathError, resolve_artwork_path
 from .metadata_fixer import schema as fixer_log
 from .phrase_generator import (
+    BEATS_PER_BAR,
     PhraseNotAnalysedError,
     commit_phrase_cues,
     detect_first_downbeat,
@@ -7651,7 +7652,7 @@ async def phrase_generate(body: PhraseGenerateRequest):
             # Trim beats before detected downbeat
             beats = [b for b in beats if b >= downbeat_t - 0.01]
 
-        cues = generate_phrase_cues(beats, phrase_length=phrase_len)
+        cues = generate_phrase_cues(beats, phrase_length=phrase_len * BEATS_PER_BAR)
         logger.info("[PHRASE] generated %d cues for track_id=%d", len(cues), body.track_id)
         return {"status": "ok", "data": {"cues": cues}}
 
@@ -7886,7 +7887,7 @@ async def _run_phrase_batch(
                     )
                     beats = [b for b in beats if b >= downbeat_t - 0.01]
 
-                cues = generate_phrase_cues(beats, phrase_length=phrase_length)
+                cues = generate_phrase_cues(beats, phrase_length=phrase_length * BEATS_PER_BAR)
                 if not any(c.get("type") == "phrase_start" for c in cues):
                     job["skipped"] += 1
                     _phrase_append_error(job, tid, title, "no phrase cues")
