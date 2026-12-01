@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+- Format converter:
+  - Fixed: rolling a batch back copied the whole library database snapshot over
+    the open database. The copy failed on a locked file and every following read
+    failed until the app was restarted, and it threw away every library change
+    made after the batch. Rollback now undoes only the batch, track by track:
+    each converted track points at its original file again, the original is
+    renamed back and the converted file is deleted. Changes made after the
+    batch stay, and the app keeps running. The snapshot stays in the backup
+    folder as a manual emergency backup (see its README.txt).
+  - Fixed: an MP3 or AAC track converted to FLAC became a 24-bit file. It is
+    16-bit now, like lossy to AIFF/WAV; 24-bit sources stay 24-bit.
+  - Fixed: a converted file that came out shorter than the source (cut off)
+    replaced the original. Each new file is now decoded and compared with the
+    source first; on a mismatch the track fails and the original stays.
+  - Fixed: a batch in which every track was skipped still wrote a database
+    snapshot and an empty rollback entry.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load

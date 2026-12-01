@@ -12,11 +12,15 @@ Production port of ``scripts/dev/safe_format_swap.py`` (proof artefact, commit
 Design source: ``docs/research/research/evaluated_library-format-converter.md``
 (Stage-2 evaluated, Option A recommended). Behaviour parity with the proof
 script: snapshot ``master.db`` trio (db + WAL + SHM) under
-``%APPDATA%/MusicLibraryManager/format-swap-backups/<ts>/`` before any write,
-mutate ``rbox.MasterDb`` ``Content`` rows in place (preserves ``content_id`` →
-beatgrid / cues / hot-cues / memory-cues / MyTag / playlist membership all stay
-linked), Pioneer auto-restart watchdog every 50 tracks, per-track 600s FFmpeg
-timeout, atomic JSON manifest written after every track.
+``%APPDATA%/MusicLibraryManager/format-swap-backups/<ts>/`` before the first
+write, mutate ``rbox.MasterDb`` ``Content`` rows in place (preserves
+``content_id`` → beatgrid / cues / hot-cues / memory-cues / MyTag / playlist
+membership all stay linked), Pioneer auto-restart watchdog every 50 tracks,
+per-track 600s FFmpeg timeout, atomic JSON manifest written after every track.
+
+Rollback undoes a batch track by track from its manifest (row columns, file
+renames, converted file). The master.db snapshot is a manual emergency backup
+only (``README.txt`` next to it); the app never copies it back.
 
 Why deviates from rule ``coding-rules.md:35`` 30s subprocess default: a 60-min
 DJ-set source converts in 60-180s on slow USB / antivirus-scanned targets per
@@ -147,6 +151,12 @@ _SOURCE_BITRATE_SLACK = 1.02
 # OQ3 — 600s per-track subprocess timeout (deviates from 30s default; see docstring)
 PER_TRACK_TIMEOUT_SEC = 600
 WATCHDOG_INTERVAL = 50
+
+# Output preflight slack. PC 2026-11-30: every source kind x target decoded to the
+# exact source sample count; an MP3's header length counts encoder delay + padding
+# (up to 52 ms over the decoded length). The slack also covers priming that two
+# ffmpeg builds trim differently (encoder binary vs PATH ffprobe).
+PREFLIGHT_TOLERANCE_SEC = 0.1
 
 # OQ4 — disk-space pre-flight thresholds
 DISK_HARD_ABORT_FACTOR = 1.5
@@ -416,6 +426,20 @@ def _pcm_codec_for(src: Path, target: str) -> str | None:
     return codec if depth is not None and depth > 16 else None
 
 
+def _flac_sample_fmt_for(src: Path, target: str) -> str | None:
+    """``s16`` for a FLAC encode of a lossy source, else None (the encoder keeps the depth).
+
+    AAC/MP3 decode to float, and ffmpeg's flac encoder turns float into a 24-bit
+    file (s32) from a source that never had a bit depth. Lossy to AIFF/WAV is
+    16 bit (pcm_s16le); lossy to FLAC now matches it. Lossless sources keep their
+    depth (16 -> 16, 24 -> 24) — so does ALAC in an .m4a, which probes a depth.
+    """
+    if target != "flac" or src.suffix.lower() not in LOSSY_SOURCE_EXTS:
+        return None
+    depth = _probe_bit_depth(src)
+    return "s16" if depth is None or depth <= 16 else None
+
+
 def _encoder_binary(codec: str) -> str:
     """ffmpeg binary that carries ``codec``; ``RuntimeError`` when none does."""
     resolved = ffmpeg_resolver.resolve_for_encoder(codec)
@@ -515,9 +539,11 @@ def _build_ffmpeg_cmd(
     ffmpeg_bin: str | None = None,
     mp3_kbps: int | None = None,
     pcm_codec: str | None = None,
+    sample_fmt: str | None = None,
 ) -> list[str]:
     """``mp3_kbps`` overrides the MP3 target's 320k CBR (see ``_mp3_kbps_for``);
-    ``pcm_codec`` the AIFF/WAV 16-bit codec (see ``_pcm_codec_for``)."""
+    ``pcm_codec`` the AIFF/WAV 16-bit codec (see ``_pcm_codec_for``);
+    ``sample_fmt`` pins the FLAC sample format (see ``_flac_sample_fmt_for``)."""
     cfg = TARGET_CONFIG[target]
     if ffmpeg_bin is None:
         resolved = ffmpeg_resolver.resolve_for_encoder(pcm_codec or str(cfg["required_encoder"]))
@@ -536,6 +562,8 @@ def _build_ffmpeg_cmd(
         codec_args[codec_args.index("-b:a") + 1] = f"{min(mp3_kbps, MP3_MAX_KBPS)}k"
     if pcm_codec is not None and target in _PCM24_CODEC:
         codec_args[1] = pcm_codec
+    if sample_fmt is not None and target == "flac":
+        codec_args.extend(["-sample_fmt", sample_fmt])
     cmd.extend(codec_args)
     cmd.extend(
         [
@@ -561,6 +589,7 @@ def _build_export_ffmpeg_cmd(
     ffmpeg_bin: str | None,
     mp3_kbps: int | None = None,
     pcm_codec: str | None = None,
+    sample_fmt: str | None = None,
 ) -> list[str]:
     """Export variant: mp3/flac can carry embedded cover art via stream copy.
 
@@ -568,7 +597,9 @@ def _build_export_ffmpeg_cmd(
     sources don't error. aiff/wav keep the plain ``-vn`` command (AIFF gets
     its cover from ``_embed_cover`` afterwards).
     """
-    cmd = _build_ffmpeg_cmd(src, dst, sample_rate, target, ffmpeg_bin, mp3_kbps, pcm_codec)
+    cmd = _build_ffmpeg_cmd(
+        src, dst, sample_rate, target, ffmpeg_bin, mp3_kbps, pcm_codec, sample_fmt
+    )
     if keep_cover and target in _STREAM_COVER_TARGETS:
         idx = cmd.index("-vn")
         cmd[idx : idx + 1] = ["-map", "0:a:0", "-map", "0:v:0?", "-c:v", "copy"]
@@ -599,10 +630,14 @@ def _run_ffmpeg_convert(
     a 24-bit source without a 24-bit PCM encoder). Copies the cover afterwards."""
     mp3_kbps = _mp3_kbps_for(src, target)
     pcm_codec = _pcm_codec_for(src, target)
+    sample_fmt = _flac_sample_fmt_for(src, target)
     if pcm_codec is not None:
         ffmpeg_bin = _encoder_binary(pcm_codec)
     _exec_ffmpeg(
-        _build_ffmpeg_cmd(src, dst, sample_rate, target, ffmpeg_bin, mp3_kbps, pcm_codec), dst
+        _build_ffmpeg_cmd(
+            src, dst, sample_rate, target, ffmpeg_bin, mp3_kbps, pcm_codec, sample_fmt
+        ),
+        dst,
     )
     if target in _COVER_TARGETS:
         _embed_cover(src, dst)
@@ -619,12 +654,15 @@ def _run_export_convert(
     """Cover-preserving convert with a single ``-vn`` retry on failure."""
     mp3_kbps = _mp3_kbps_for(src, target)
     pcm_codec = _pcm_codec_for(src, target)
+    sample_fmt = _flac_sample_fmt_for(src, target)
     if pcm_codec is not None:
         ffmpeg_bin = _encoder_binary(pcm_codec)
     cmd_a = _build_export_ffmpeg_cmd(
-        src, dst, sample_rate, target, keep_cover, ffmpeg_bin, mp3_kbps, pcm_codec
+        src, dst, sample_rate, target, keep_cover, ffmpeg_bin, mp3_kbps, pcm_codec, sample_fmt
     )
-    cmd_plain = _build_ffmpeg_cmd(src, dst, sample_rate, target, ffmpeg_bin, mp3_kbps, pcm_codec)
+    cmd_plain = _build_ffmpeg_cmd(
+        src, dst, sample_rate, target, ffmpeg_bin, mp3_kbps, pcm_codec, sample_fmt
+    )
     cover_mapped = cmd_a != cmd_plain
     try:
         _exec_ffmpeg(cmd_a, dst)
@@ -641,8 +679,110 @@ def _run_export_convert(
         _embed_cover(src, dst)
 
 
+@dataclass(frozen=True)
+class DecodedLength:
+    samples: int
+    sample_rate: int
+    header_duration: float | None  # the container's own length, None when it has none
+
+
+def _probe_decoded_length(path: Path) -> DecodedLength:
+    """Decode the first audio stream with ffprobe: sum of every frame's sample count,
+    sample rate and the container's duration. ``RuntimeError`` when it does not decode."""
+    try:
+        r = subprocess.run(
+            [
+                _ffprobe_bin(),
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "frame=nb_samples:stream=sample_rate:format=duration",
+                "-of",
+                "compact",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=PER_TRACK_TIMEOUT_SEC,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(f"ffprobe decode timeout after {PER_TRACK_TIMEOUT_SEC}s") from e
+    except OSError as e:
+        raise RuntimeError(f"ffprobe launch failed: {e}") from e
+    samples = 0
+    rate = 0
+    duration: float | None = None
+    for line in (r.stdout or "").splitlines():
+        section, _, rest = line.partition("|")
+        fields = dict(kv.split("=", 1) for kv in rest.split("|") if "=" in kv)
+        try:
+            if section == "frame":
+                samples += int(fields.get("nb_samples") or 0)
+            elif section == "stream":
+                rate = int(fields.get("sample_rate") or 0)
+            elif section == "format":
+                duration = float(fields["duration"])
+        except (KeyError, ValueError):  # "N/A"
+            continue
+    if r.returncode != 0 or samples <= 0 or rate <= 0:
+        msg = (r.stderr or "").strip()[:200] or f"rc={r.returncode}, {samples} samples"
+        raise RuntimeError(f"ffprobe could not decode {path.name}: {msg}")
+    return DecodedLength(samples, rate, duration)
+
+
+def _check_output(src: Path, out: Path) -> None:
+    """Raise ``RuntimeError`` unless ``out`` holds the whole of ``src``.
+
+    Runs before the original is renamed: decoded sample count and sample rate
+    against the source's decode, the output's header length against the source's
+    decoded length (a truncated file, or one whose header lies, fails the track).
+    """
+    want = _probe_decoded_length(src)
+    got = _probe_decoded_length(out)
+    if got.sample_rate != want.sample_rate:
+        raise RuntimeError(
+            f"output check failed: {got.sample_rate} Hz, source {want.sample_rate} Hz"
+        )
+    if abs(got.samples - want.samples) > want.sample_rate * PREFLIGHT_TOLERANCE_SEC:
+        raise RuntimeError(
+            f"output check failed: {got.samples} samples, source {want.samples} "
+            f"({(got.samples - want.samples) / want.sample_rate:+.3f} s)"
+        )
+    want_sec = want.samples / want.sample_rate
+    if got.header_duration is None:
+        raise RuntimeError("output check failed: output header has no duration")
+    if abs(got.header_duration - want_sec) > PREFLIGHT_TOLERANCE_SEC:
+        raise RuntimeError(
+            f"output check failed: header says {got.header_duration:.3f} s, "
+            f"source decodes to {want_sec:.3f} s"
+        )
+
+
+_SNAPSHOT_README = """\
+Emergency backup of master.db, taken before format-converter batch {timestamp}.
+
+The app never restores it. Rollback in the Format Converter undoes the batch
+track by track (row path / name / type / size, file renames, converted file)
+and keeps every library change made after the batch.
+
+Manual restore - drops EVERY library change made after {timestamp}:
+  1. Close this app and Rekordbox.
+  2. In {rb_dir} delete master.db-wal and master.db-shm.
+  3. Copy the master.db* files from this folder into {rb_dir}.
+"""
+
+
 def _backup_master_db(timestamp: str) -> dict[str, str]:
-    """Snapshot master.db + WAL + SHM. Returns ``{original_path: backup_path}``."""
+    """Snapshot master.db + WAL + SHM. Returns ``{original_path: backup_path}``.
+
+    Manual emergency backup only: rollback never copies it back (an open
+    connection maps the -shm; PC 2026-11-28 the copy failed and broke the
+    session, and it dropped every edit made after the batch).
+    """
     rb_dir = _rekordbox_dir()
     backup_dir = _backup_root() / timestamp
     backup_dir.mkdir(parents=True, exist_ok=True)
@@ -653,6 +793,13 @@ def _backup_master_db(timestamp: str) -> dict[str, str]:
             dst = backup_dir / f"master.db{suffix}"
             shutil.copy2(src, dst)
             out[str(src)] = str(dst)
+    if out:
+        try:
+            (backup_dir / "README.txt").write_text(
+                _SNAPSHOT_README.format(timestamp=timestamp, rb_dir=rb_dir), encoding="utf-8"
+            )
+        except OSError as e:
+            logger.warning("snapshot README not written in %s: %s", backup_dir, e)
     return out
 
 
@@ -1198,32 +1345,37 @@ class FormatSwapEngine:
 
         target_file_type = int(TARGET_CONFIG[self.target]["file_type"])
         backup_dir = _backup_root() / timestamp
-        backup_dir.mkdir(parents=True, exist_ok=True)
         manifest_path = backup_dir / f"manifest-{timestamp}.json"
-        result.manifest_path = str(manifest_path)
-        _store_batch(bid, result)
-
-        # Snapshot copies master.db + -wal + -shm one after another; a
-        # concurrent write between the copies yields a torn backup, and this
-        # is the only restore path after a batch renames thousands of files.
-        with db_lock():
-            db_backups = _backup_master_db(timestamp)
-        manifest: dict[str, Any] = {
-            "timestamp": timestamp,
-            "batch_id": bid,
-            "scope": scope,
-            "target": self.target,
-            "target_file_type": target_file_type,
-            "db_backups": db_backups,
-            "tracks": [],
-        }
+        # Snapshot + manifest are written when the first track reaches its
+        # rename: a batch that converts nothing (every track skipped or failed)
+        # leaves no backup folder and nothing to roll back.
+        manifest: dict[str, Any] | None = None
 
         def save_manifest() -> None:
+            if manifest is None:
+                return
             tmp = manifest_path.with_suffix(".json.tmp")
             tmp.write_text(json.dumps(manifest, indent=2, default=str), encoding="utf-8")
             tmp.replace(manifest_path)
 
-        save_manifest()
+        def start_manifest() -> dict[str, Any]:
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            # Snapshot copies master.db + -wal + -shm one after another; a
+            # concurrent write between the copies yields a torn backup. Manual
+            # emergency backup only — rollback works from the manifest.
+            with db_lock():
+                db_backups = _backup_master_db(timestamp)
+            result.manifest_path = str(manifest_path)
+            _store_batch(bid, result)
+            return {
+                "timestamp": timestamp,
+                "batch_id": bid,
+                "scope": scope,
+                "target": self.target,
+                "target_file_type": target_file_type,
+                "db_backups": db_backups,
+                "tracks": [],
+            }
 
         with _engine_lock:
             rbox_db = self.live_db.db
@@ -1280,6 +1432,7 @@ class FormatSwapEngine:
                     with contextlib.suppress(FileNotFoundError):
                         work.unlink()  # leftover of an interrupted run
                     _run_ffmpeg_convert(src, work, sample_rate, self.target)
+                    _check_output(src, work)
                     work.rename(dst)
                 except (RuntimeError, OSError) as e:
                     with contextlib.suppress(OSError):
@@ -1293,19 +1446,29 @@ class FormatSwapEngine:
 
                 import_tracker.update(task_id, status="Importing", progress=70)
                 backup_audio = src.with_name(src.name + f".backup-{timestamp}")
+                if manifest is None:
+                    manifest = start_manifest()
+                audio_size: int | None = None
+                with contextlib.suppress(OSError):  # stays None: rollback skips its size check
+                    audio_size = src.stat().st_size
                 # Provisional entry FIRST: the rename below is the point of no
                 # return for this track. A hard abort (power loss, kill -9)
                 # between rename and the manifest append further down would
                 # otherwise orphan the .backup-<ts> file with nothing pointing
-                # at it. `new` is filled in once the DB row is updated.
+                # at it. `new` is filled in once the DB row is updated; until
+                # then `target` names the converted file for a rollback.
                 track_idx = len(manifest["tracks"])
                 manifest["tracks"].append(
                     {
                         "id": plan.content_id,
+                        "target": str(dst),
                         "original": {
                             "folder_path": str(src),
                             "file_name_l": src.name,
+                            "file_type": plan.source_file_type,
+                            "file_size": plan.source_file_size,
                             "audio_backup": str(backup_audio),
+                            "audio_size": audio_size,
                         },
                         "new": None,
                     }
@@ -1330,14 +1493,15 @@ class FormatSwapEngine:
                     continue
 
                 try:
-                    c = rbox_db.get_content_by_id(plan.content_id)
-                    old_folder_path = c.folder_path
-                    old_file_name_l = c.file_name_l
-                    old_file_type = int(c.file_type)
-                    old_file_size = int(c.file_size or 0)
                     new_size = dst.stat().st_size
-
+                    # Read inside the lock: update_content writes the whole row, so
+                    # an edit landing between a read outside it and the write is lost.
                     with db_lock():
+                        c = rbox_db.get_content_by_id(plan.content_id)
+                        old_folder_path = c.folder_path
+                        old_file_name_l = c.file_name_l
+                        old_file_type = int(c.file_type)
+                        old_file_size = int(c.file_size or 0)
                         c.folder_path = str(dst)
                         c.file_name_l = dst.name
                         c.file_type = target_file_type
@@ -1372,12 +1536,14 @@ class FormatSwapEngine:
 
                 manifest["tracks"][track_idx] = {
                     "id": plan.content_id,
+                    "target": str(dst),
                     "original": {
                         "folder_path": old_folder_path,
                         "file_name_l": old_file_name_l,
                         "file_type": old_file_type,
                         "file_size": old_file_size,
                         "audio_backup": str(backup_audio),
+                        "audio_size": audio_size,
                     },
                     "new": {
                         "folder_path": str(dst),
@@ -1576,8 +1742,22 @@ class FormatSwapEngine:
     # — Rollback —
 
     def rollback(self, manifest_filename: str) -> dict[str, Any]:
-        """Restore from a manifest. Returns counters.
+        """Undo one batch, track by track, from its manifest. Returns counters.
 
+        Per track only what the batch changed goes back: the row's FolderPath,
+        FileNameL, FileType and FileSize (``db_lock`` + ``update_content``, the
+        batch's own write path), the ``.backup-<ts>`` file to its original name,
+        and the converted file is deleted. Other columns and rows stay as they
+        are, so edits made after the batch survive. master.db is never copied:
+        the snapshot next to the manifest is a manual emergency backup. Copying
+        it over the open database broke the running session (PC 2026-11-28:
+        the mapped -shm refused, every read failed until a restart) and dropped
+        every edit made after the batch.
+
+        A track whose row no longer points at the converted file (moved or
+        converted again since), whose original name holds another file, or
+        whose original audio is gone stays as it is and is listed in
+        ``skipped``. Running it twice changes nothing the second time.
         ``manifest_filename`` may be a basename (searched under all backup
         timestamp subdirs) or an absolute path.
         """
@@ -1605,82 +1785,140 @@ class FormatSwapEngine:
         except (OSError, json.JSONDecodeError) as e:
             raise RuntimeError(f"manifest parse error: {e}") from e
 
-        with _engine_lock:
-            # Wholesale master.db overwrite — must exclude every other writer.
-            restore_failed: list[str] = []
-            with db_lock():
-                for orig_str, bk_str in (manifest.get("db_backups") or {}).items():
-                    bk = Path(bk_str)
-                    orig = Path(orig_str)
-                    if bk.exists():
-                        try:
-                            shutil.copy2(bk, orig)
-                        except OSError as e:
-                            logger.warning("rollback: DB restore failed for %s: %s", orig, e)
-                            restore_failed.append(orig.name)
-
-            restored_audio = 0
-            deleted_target = 0
-            for track in manifest.get("tracks") or []:
-                try:
-                    backup_audio = Path(track["original"]["audio_backup"])
-                    original_audio = Path(track["original"]["folder_path"])
-                except (KeyError, TypeError):
-                    continue
-                # Separate extraction: a provisional entry (rename recorded,
-                # DB update never reached) carries `new: None`. Folding this
-                # into the try above would `continue` past it and leave the
-                # user's audio sitting in a .backup-<ts> file forever.
-                new_audio = None
-                with contextlib.suppress(KeyError, TypeError):
-                    new_audio = Path(track["new"]["folder_path"])
-                if backup_audio.exists():
-                    try:
-                        backup_audio.rename(original_audio)
-                        restored_audio += 1
-                    except OSError as e:
-                        logger.warning(
-                            "rollback: audio restore failed for %s: %s",
-                            backup_audio,
-                            e,
-                        )
-                if new_audio is not None and new_audio.exists():
-                    try:
-                        new_audio.unlink()
-                        deleted_target += 1
-                    except OSError as e:
-                        logger.warning("rollback: target delete failed for %s: %s", new_audio, e)
-
-            # master.db was replaced wholesale: reload, or the app keeps showing
-            # converted paths (deleted above) and edits the snapshot dropped.
-            # A partial restore (PC 2026-11-28: the -shm is memory-mapped by the
-            # open connections, copy2 fails with EINVAL) leaves the old wal-index
-            # over the restored WAL: every read in this session then fails
-            # ("hmac check failed", "disk I/O error") while the files on disk
-            # are consistent. Only a restart reads them cleanly — no reload.
-            reloaded = False
-            load = getattr(self.live_db, "load", None)
-            if restore_failed:
-                logger.error(
-                    "rollback: %s not restored — restart the app before any other change",
-                    ", ".join(restore_failed),
-                )
-            elif callable(load):
-                try:
-                    reloaded = bool(load())
-                except Exception as e:  # rbox raises its own exception types
-                    logger.warning("rollback: library reload failed: %s", e)
-
-        return {
+        tracks = manifest.get("tracks") or []
+        summary: dict[str, Any] = {
             "manifest": str(mp),
-            "tracks_in_manifest": len(manifest.get("tracks") or []),
-            "audio_restored": restored_audio,
-            "target_deleted": deleted_target,
-            "db_restored": bool(manifest.get("db_backups")) and not restore_failed,
-            "db_restore_failed": restore_failed,
-            "restart_required": bool(restore_failed),
-            "library_reloaded": reloaded,
+            "tracks_in_manifest": len(tracks),
+            "rows_restored": 0,
+            "audio_restored": 0,
+            "target_deleted": 0,
+            "skipped": [],
+            "aborted": False,
+            # master.db snapshot of the batch: manual emergency backup (README.txt)
+            "emergency_backup_dir": str(mp.parent),
         }
+        target_ext = str(TARGET_CONFIG.get(str(manifest.get("target")), {}).get("ext") or "")
+        with _engine_lock:
+            rbox_db = self.live_db.db
+            for track in tracks:
+                done = self._rollback_track(rbox_db, track, target_ext)
+                for key in ("rows_restored", "audio_restored", "target_deleted"):
+                    summary[key] += done[key]
+                if done["skip"]:
+                    tid = track.get("id") if isinstance(track, dict) else None
+                    summary["skipped"].append({"id": str(tid), "reason": done["skip"]})
+                    logger.warning("rollback: track %s left as it is: %s", tid, done["skip"])
+                if done["abort"]:
+                    summary["aborted"] = True
+                    break
+        logger.info(
+            "rollback %s: %d rows, %d files back, %d converted removed, %d skipped",
+            mp.name,
+            summary["rows_restored"],
+            summary["audio_restored"],
+            summary["target_deleted"],
+            len(summary["skipped"]),
+        )
+        return summary
+
+    def _rollback_track(self, rbox_db: Any, track: Any, target_ext: str) -> dict[str, Any]:
+        """Undo one manifest entry; see ``rollback``. Nothing changes when it is skipped.
+
+        Order keeps the row on an existing file at every step: original file back
+        first, then the row, then the converted file goes.
+        """
+        done: dict[str, Any] = {
+            "rows_restored": 0,
+            "audio_restored": 0,
+            "target_deleted": 0,
+            "skip": None,
+            "abort": False,
+        }
+        try:
+            cid = str(track["id"])
+            orig = track["original"]
+            original = Path(orig["folder_path"])
+            backup = Path(orig["audio_backup"])
+        except (KeyError, TypeError):
+            done["skip"] = "manifest entry incomplete"
+            return done
+        # A provisional entry (renamed, row update not reached) has `new: None`;
+        # its converted file is `target`, or the batch's `src.with_suffix(ext)`
+        # in manifests written before `target` existed.
+        new = track.get("new")
+        if not isinstance(new, dict):
+            new = {}
+        converted_str = new.get("folder_path") or track.get("target")
+        converted: Path | None = None
+        if converted_str:
+            converted = Path(converted_str)
+        elif target_ext:
+            converted = original.with_suffix(target_ext)
+        audio_size = orig.get("audio_size")
+
+        on_original = False
+        try:
+            with db_lock():
+                row: Any = rbox_db.get_content_by_id(cid)
+                current = Path(row.folder_path) if row is not None and row.folder_path else None
+                on_converted = converted is not None and current == converted
+                on_original = current == original
+                if row is not None and not (on_converted or on_original):
+                    done["skip"] = f"row now points at {current}"
+                    return done
+                if backup.exists():
+                    if original.exists():
+                        done["skip"] = f"{original.name} exists next to its backup"
+                        return done
+                    backup.rename(original)
+                    done["audio_restored"] = 1
+                elif (row is None or on_original) and not (
+                    converted is not None and converted.exists()
+                ):
+                    return done  # rolled back before: nothing of the batch is left
+                elif not original.exists():
+                    done["skip"] = f"original audio missing ({backup.name})"
+                    return done
+                elif audio_size is not None and original.stat().st_size != audio_size:
+                    done["skip"] = f"{original.name} is another file now"
+                    return done
+                if on_converted:
+                    # Provisional entries of older manifests carry no type/size.
+                    file_type = orig.get("file_type")
+                    file_type = int(file_type) if file_type is not None else file_type_for(original)
+                    file_size = orig.get("file_size")
+                    # The stored string as it was ("C:/..." from Rekordbox), not str(Path).
+                    row.folder_path = str(orig["folder_path"])
+                    row.file_name_l = orig.get("file_name_l") or original.name
+                    if file_type:
+                        row.file_type = file_type
+                    row.file_size = (
+                        int(file_size) if file_size is not None else original.stat().st_size
+                    )
+                    rbox_db.update_content(row)
+                    done["rows_restored"] = 1
+                    on_original = True
+        except OSError as e:
+            done["skip"] = f"file: {e}"
+            return done
+        except Exception as e:  # rbox raises its own MasterDbError (no common base)
+            # Read failed: nothing changed. Write failed: the original is back under
+            # its name and the row still on the converted file — consistent, and a
+            # second rollback finishes the track.
+            done["skip"] = f"row not reset: {e}"
+            done["abort"] = "Rekordbox is running" in str(e)
+            return done
+
+        # Here the row is on the original again (or gone) and the original is back.
+        if on_original:
+            self._set_cached_path(cid, str(orig["folder_path"]))
+        if converted is not None and converted != original and converted.exists():
+            try:
+                converted.unlink()
+                done["target_deleted"] = 1
+            except OSError as e:
+                logger.warning("rollback: converted file %s not deleted: %s", converted, e)
+        return done
 
     # — Manifest listing —
 
