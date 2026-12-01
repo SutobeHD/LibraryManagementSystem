@@ -281,7 +281,7 @@ status = "shipped"
 desc = "Waveform off-loop + Disk-Cache, Stream-Generatoren sync (1 MiB), librosa lazy beim Boot, clean_xml off-loop, Duplikat-Scan parallel + O(n), Shutdown-Flush vor os._exit, Phrase-Batch mit einem MasterDb-Open."
 paths = ["tests/test_waveform_cache.py", "tests/test_stream_chunking.py", "tests/test_librosa_lazy_import.py", "tests/test_xml_clean_offloop.py", "tests/test_duplicate_grouping.py", "tests/test_duplicate_scan_offloop.py", "tests/test_shutdown_flush.py", "tests/test_phrase_anlz_dirs.py"]
 related = ["duplicate-finder", "phrase-cue-generator"]
-notes = "PR #71. Tauri-App nicht geprüft."
+notes = "PC-Test 2026-12-01 (Kopie 5042 Tracks, Health-Ping alle 50 ms, Wert = Verzug + Latenz): Waveform AIFF 6:01 kalt 3,9 s (Health max 141 ms), warm 8-12 ms aus dem Disk-Cache, gleiche 1,08 MB; MP3 kalt 1,1 s. Stream AIFF->WAV 69,4 MB in 68 Chunks <= 1 MiB außerhalb des Loops, Range 206 ok. import app.main 1,40-1,46 s ohne numpy/scipy/librosa. POST /api/xml/clean 240 MB gegen echten Server 14,3 s, Loop frei bis auf GIL-Spitzen (max 440 ms, siehe perf-database-cache-xml). Duplikat-Scan 200 Pfade 3,7 s kalt / 1,3 s warm (Health max 101 ms); ganze Library (5042 Pfade, 4910 gültig): Pfadprüfung im async-Handler hielt den Loop 1,36 s -> gefixt (_valid_scan_paths im Worker-Thread), danach max 128 ms, Ergebnis gleich (51 Gruppen, 105 Treffer). Shutdown: Edit im Debounce-Fenster überlebt _graceful_shutdown, nacktes os._exit verliert ihn. Phrase-Batch Playlist 394 Tracks: 1 MasterDb-Open, 394 ANLZ-Writes nur in der Kopie, 8,7 s (22 ms/Track). PR #71. Tauri-App nicht geprüft."
 
 [[feature]]
 id = "perf-database-cache-xml"
@@ -292,7 +292,7 @@ status = "shipped"
 test = "testen"
 desc = "hide_streaming per settings.json-mtime gecacht, gefilterte Track-Sicht memoisiert; XML-Saves gebündelt (2 s Debounce, 10 s max, Flush bei save/load/exit)."
 paths = ["tests/test_database_save_cache.py"]
-todo = ["XML-Writer schreiben Steuerzeichen aus echten Titeln roh (Kopie: 33 Stück, z.B. Titel 'Bh'+U+0001+'c'+U+0001, Artist 'ANN'+U+0012): die geschriebene rekordbox.xml lädt danach nicht mehr (ET ParseError invalid token), XML-Modus sperrt sich selbst aus. Betrifft _write_xml (database.py) und vermutlich jeden ET-Writer (usb Legacy-Export, rekordbox_export, playcount_sync, services.XmlProcessor). Entscheidung nötig: entfernen oder ersetzen", "Debounce-Write mit echter Library (240 MB XML, 3,86 Mio. TEMPO) läuft 18,7 s im Thread und bremst den Event-Loop über den GIL (Health p95 188 ms, max 1,1 s); XML laden 9,4 s, POST /api/xml/clean 26,5 s (Loop-Latenz max 651 ms). Idee: Write in Subprozess oder Streaming-Writer"]
+todo = ["XML-Writer schreiben Steuerzeichen aus echten Titeln roh (Kopie: 33 Stück, z.B. Titel 'Bh'+U+0001+'c'+U+0001, Artist 'ANN'+U+0012): die geschriebene rekordbox.xml lädt danach nicht mehr (ET ParseError invalid token), XML-Modus sperrt sich selbst aus. Betrifft _write_xml (database.py) und vermutlich jeden ET-Writer (usb Legacy-Export, rekordbox_export, playcount_sync, services.XmlProcessor). Entscheidung nötig: entfernen oder ersetzen", "Debounce-Write mit echter Library (240 MB XML, 3,86 Mio. TEMPO) läuft 18,7 s im Thread und bremst den Event-Loop über den GIL (Health p95 188 ms, max 1,1 s); XML laden 9,4 s. POST /api/xml/clean gegen echten Server (eigener Port, Client im eigenen Prozess): 14,3 s, Health p95 135 ms, max 440 ms, 13 von 244 Pings > 100 ms, alle in der Parse/Load-Phase des Threads. Idee: Parse + Write in Subprozess oder Streaming-Writer"]
 notes = "PC-Test 2026-12-01 (Kopie 5042 Tracks, in-process): 1000x db.tracks hide_streaming aus 50,2 ms, an 52,9 ms (4930/5042), 0 settings.json-Lesungen; Umschalten greift beim nächsten Zugriff. XML-Modus mit rekordbox.xml aus der Kopie (5042 Tracks + Grids, 240 MB, Steuerzeichen vorher entfernt): ein Voll-Save 11,9-13,3 s, 100 Mutationen (50 Imports + Playlist-Adds) 53 ms + 1 Write (18,7 s) statt 100 Writes (~1246 s); Datei = expliziter Save, Reload 5092 Tracks / 50 Playlist-Einträge. Shutdown: Edit im Debounce-Fenster überlebt _graceful_shutdown, nacktes os._exit verliert ihn. PR #67. Kein manueller App-Test im XML-Modus (UI)."
 
 [[feature]]
@@ -327,9 +327,11 @@ group = "Performance"
 parent = "performance-overhaul"
 name = "Cargo Release-Profil + Release-Build-Fix"
 status = "shipped"
+test = "getestet"
+tested = "2026-12-01"
 desc = "Cargo [profile.release] thin-LTO, codegen-units=1, strip (EXE 18,7 MB); html2canvas entfernt; cfg-gated Shell-Imports wiederhergestellt + Release-Clippy in CI."
 related = ["pyinstaller-backend-bundle"]
-notes = "PRs #62 + #69. Release-Build mit gebündeltem Sidecar nicht geprüft."
+notes = "PC-Test 2026-12-01 (Konfig + vorhandene EXE, nicht neu gebaut): Cargo.toml [profile.release] lto=thin, codegen-units=1, strip=true; html2canvas 0 Treffer in package.json/src; Shell-Imports cfg(not(debug_assertions)) main.rs:18; CI clippy --release ci.yml:115. Release-EXE im geteilten target (2026-11-30 18:13, seitdem keine Rust-Änderung) 19.119.104 B, PDB 5,4 MB (PR #62: 18.992.640 B; Zuwachs = eingebettetes frontend/dist). PRs #62 + #69. Release-Build mit gebündeltem Sidecar nicht geprüft."
 
 [[feature]]
 id = "playlist-tracks-light"
