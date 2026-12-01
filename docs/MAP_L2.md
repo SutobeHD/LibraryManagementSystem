@@ -5118,6 +5118,15 @@ Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser.
 - `test_list_projects_empty_for_missing_dir()`
 - `test_list_and_parse_project_by_name()`
 
+### `tests/test_rbep_project_save.py`
+
+The DJ-Edit DAW's Save writes its .rbep through /api/file/write into the project folder.
+
+- `prj_dir()`
+- `test_daw_save_lands_in_the_project_folder_and_is_listed()`
+- `test_project_folder_takes_only_rbep()`
+- `test_rbep_outside_the_project_folder_stays_blocked()`
+
 ### `tests/test_rekordbox_bridge.py`
 
 Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library.

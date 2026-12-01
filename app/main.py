@@ -136,6 +136,7 @@ from .playcount_sync import (
     resolve_playcounts,
     save_usb_sync_meta,
 )
+from .rbep_parser import DEFAULT_PRJ_DIR as RBEP_PRJ_DIR
 from .rbep_parser import list_projects as rbep_list_projects
 from .rbep_parser import parse_project as rbep_parse_project
 from .rekordbox_bridge import BeatgridsLoadingError, PlaylistNotFoundError, RekordboxBridge
@@ -1097,7 +1098,13 @@ async def file_write(r: FileWriteReq):
                 detail=f"File extension not allowed for write: {resolved.suffix}",
             )
 
-        if not any(resolved.is_relative_to(root) for root in ALLOWED_AUDIO_ROOTS):
+        # The DAW saves its .rbep projects into the folder /api/projects/rbep/list reads.
+        in_project_dir = resolved.suffix.lower() == ".rbep" and resolved.is_relative_to(
+            RBEP_PRJ_DIR.resolve()
+        )
+        if not in_project_dir and not any(
+            resolved.is_relative_to(root) for root in ALLOWED_AUDIO_ROOTS
+        ):
             logger.warning(
                 "SECURITY: Blocked /api/file/write outside allowed roots: %s",
                 resolved,

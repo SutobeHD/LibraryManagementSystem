@@ -28,6 +28,10 @@ import AudioBandAnalyzer from '../../utils/AudioBandAnalyzer';
 import { promptModal } from '../PromptModal';
 import { TOAST_DURATION_LONG_MS } from '../../config/constants';
 
+// app/rbep_parser.py DEFAULT_PRJ_DIR, relative to the app root /api/file/write resolves
+// against: the folder /api/projects/rbep/list shows in the DAW browser.
+const RBEP_PROJECT_DIR = 'archive/data/prj';
+
 export default function useDawProject({ state, dispatch, setActiveTrack }) {
     const fileInputRef = useRef(null);
 
@@ -180,9 +184,9 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
             }
 
             const project = projectFromDawState(state);
-            // If we have a filepath, use it. Otherwise construct one.
-            // Using a simple archive/prj folder structure relative to backend run location
-            const filepath = state.project.filepath || `archive/prj/${projectName}.rbep`;
+            // An opened file is saved as a copy in the project folder, never over the original.
+            const fileName = projectName.replace(/[<>:"/\\|?*]/g, '_').trim() || 'Untitled Project';
+            const filepath = state.project.filepath || `${RBEP_PROJECT_DIR}/${fileName}.rbep`;
 
             // Update project object with new name/path before saving
             project.header = { ...project.header, name: projectName };

@@ -1,0 +1,66 @@
+"""The DJ-Edit DAW's Save writes its .rbep through /api/file/write into the project folder.
+
+PC test 2026-12-01: the DAW posted ``archive/prj/<name>.rbep`` (relative to the app root),
+which lies outside ALLOWED_AUDIO_ROOTS, so every Save answered 403 "Path outside allowed
+directories". The folder /api/projects/rbep/list reads (``rbep_parser.DEFAULT_PRJ_DIR``)
+now takes .rbep writes; nothing else changes about the sandbox.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import httpx
+import pytest
+
+from app import main, rbep_parser
+
+
+def _post(url: str, json: dict, headers: dict[str, str]) -> httpx.Response:
+    async def _go() -> httpx.Response:
+        transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+            return await ac.post(url, json=json, headers=headers)
+
+    return asyncio.run(_go())
+
+
+@pytest.fixture
+def prj_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    directory = tmp_path / "archive" / "data" / "prj"
+    monkeypatch.setattr(main, "RBEP_PRJ_DIR", directory, raising=False)
+    monkeypatch.setattr(rbep_parser, "DEFAULT_PRJ_DIR", directory)
+    return directory
+
+
+def test_daw_save_lands_in_the_project_folder_and_is_listed(
+    prj_dir: Path, auth_token: dict[str, str]
+) -> None:
+    target = prj_dir / "Wavegroß (Edit).rbep"
+    r = _post("/api/file/write", {"path": str(target), "content": "<project/>"}, headers=auth_token)
+
+    assert r.status_code == 200, r.text
+    assert target.read_text(encoding="utf-8") == "<project/>"
+    assert [p["name"] for p in rbep_parser.list_projects()] == ["Wavegroß (Edit)"]
+
+
+@pytest.mark.parametrize("name", ["notes.txt", "list.m3u"])
+def test_project_folder_takes_only_rbep(
+    prj_dir: Path, name: str, auth_token: dict[str, str]
+) -> None:
+    target = prj_dir / name
+    r = _post("/api/file/write", {"path": str(target), "content": "x"}, headers=auth_token)
+
+    assert r.status_code == 403
+    assert not target.exists()
+
+
+def test_rbep_outside_the_project_folder_stays_blocked(
+    prj_dir: Path, tmp_path: Path, auth_token: dict[str, str]
+) -> None:
+    escape = prj_dir / ".." / ".." / "escape.rbep"
+    r = _post("/api/file/write", {"path": str(escape), "content": "x"}, headers=auth_token)
+
+    assert r.status_code == 403
+    assert not (tmp_path / "archive" / "escape.rbep").exists()
