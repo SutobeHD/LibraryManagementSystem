@@ -799,8 +799,8 @@ User-visible status: none in M1.
 - [x] T-8 Add `tests/test_external_track_match.py` — **DONE 2026-05-29** 26 tests + autouse _reset_registry (corpus-recall row excluded; cases gate correctness)
 - [x] T-9 `test_module_has_no_db_writer_imports` — **DONE 2026-05-29** AST-walk asserts no rbox/pyrekordbox/app.database/app.live_database import
 - [x] T-10 Refactor `app/soundcloud_api.py`: add `etm` import, replace 2 method bodies with delegates — covers Step 6, tests T13 T27 — **DONE 2026-12-01** matcher body since grew an index + 10 s length veto (PR #123) → moved whole into etm (`LocalTrackIndex`, `fuzzy_match_with_score(duration_s=)`); SC keeps the per-request index cache; T13 baseline `sc_baseline.json` (50 queries, recorded on pre-move code)
-- [ ] T-11 Run quality gates (`pytest` + `mypy` + `ruff`); fix until green — covers Step 8
-- [ ] T-12 Regen MAP docs (`python scripts/regen_maps.py`) + `doc-syncer` for FILE_MAP — covers Step 9
+- [x] T-11 Run quality gates (`pytest` + `mypy` + `ruff`); fix until green — covers Step 8 — **DONE 2026-12-01** full suite 3562 passed / 4 skipped (274 s); ruff + mypy clean on etm + soundcloud_api; Rust clippy debug+release + cargo test 30 green
+- [x] T-12 Regen MAP docs (`python scripts/regen_maps.py`) + `doc-syncer` for FILE_MAP — covers Step 9 — **DONE 2026-12-01** maps regen per commit; FILE_MAP rows by hand (no doc-syncer agent in this run): etm new, soundcloud_api + soundcloud_client.rs updated
 
 ## Review
 
@@ -838,6 +838,10 @@ Filled during `inprogress_`. Dated entries. What built / surprised / changed-fro
 - `tests/fixtures/external_track_match/titles_corpus.json`: JSON (no PyYAML pin), schema header + empty `rows`. Owner fills rows (T-2); no rows invented.
 - Tests: header labels == `VERSION_LABELS`, row shape + unique titles (run now), T8 recall + per-label floor (skip until `min_rows`).
 - Surprise for T-2: `parse_version_tag("X (Deadmau5 Club Mix)")` → label `extended` (remixer + modifiers Club/Mix); Findings table maps `club mix` → `club`. Corpus will measure it.
+
+### 2026-12-01 — T-11 gates + T-12 doc sync
+- Gates: `pytest tests/` 3562 passed, 4 skipped; ruff + `mypy` clean on both changed modules; SC regression suites untouched + green.
+- Docs: MAP/MAP_L2 regen; FILE_MAP rows; backend-index `/me` + `/sync` notes; `_INDEX.md` line. Doc stays `inprogress_` — T-2 open, `implemented_` = user sign-off.
 
 ---
 

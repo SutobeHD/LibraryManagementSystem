@@ -116,12 +116,13 @@ id = "external-track-match"
 group = "Matching & Klassifikation"
 name = "External-Track-Match (Kern-Modul)"
 status = "partial"
+test = "testen"
 research = "external-track-match-unified-module"
 desc = "Version-Tag parsen, Titel-Stem, Fuzzy-Score, Fingerprint-Hülle, Adapter-Registry - gemeinsamer Kern für 4 Features."
 paths = ["app/external_track_match.py", "tests/test_external_track_match.py", "tests/fixtures/external_track_match/"]
 related = ["variant-detector", "extended-remix-finder", "quality-upgrade-finder", "unified-downloader", "artist-catalogue-diff"]
-todo = ["T-2: >= 200 Titel in tests/fixtures/external_track_match/titles_corpus.json labeln (Owner, >= 15 je Label); bis dahin überspringt der Recall-Test", "parse_version_tag('X (Remixer Club Mix)') liefert extended statt club (Plan-Tabelle: club mix -> club) - mit dem Korpus prüfen", "T-11/T-12 Gates + Doc-Sync"]
-notes = "Critical Path. dreamy-taussig hat eine eigene, kollidierende Fassung."
+todo = ["T-2: >= 200 Titel in tests/fixtures/external_track_match/titles_corpus.json labeln (Owner, >= 15 je Label); bis dahin überspringt der Recall-Test", "parse_version_tag('X (Remixer Club Mix)') liefert extended statt club (Plan-Tabelle: club mix -> club) - mit dem Korpus prüfen"]
+notes = "PC-Test 2026-12-01 (in-process gegen die Library-Kopie live, 5042 Tracks; SC-Daten aus dem gespeicherten Abruf vom 2026-11-29, 3033 Einträge, kein SC-Call): T-10 - der SC-Sync-Matcher (Index + 10-s-Längen-Veto aus PR #123) lebt jetzt hier (LocalTrackIndex, fuzzy_match_with_score(duration_s=) als Brute-Force-Referenz), soundcloud_api delegiert. Handprüfung der 71 SC-Tracks aus 3 Playlists vorher und nachher gleich: 47/47 Treffer richtig, 24/24 Misses bleiben Misses; alle 3033 (Track-ID, Score) vorher == nachher; Brute Force == Index auf allen 3033 (0 Abweichungen, 62 s gegen 1,7 s); Benchmark 20k x 500: Index 1,25 s, Brute Force ~496 s. T13-Fixture sc_baseline.json (50 Abfragen, auf dem Code vor dem Umzug aufgenommen; Mutationsprobe: ohne Veto 15, Schwelle 0,70 3 Abweichungen). T-1: titles_corpus.json mit Schema-Kopf, rows leer (T-2 Owner); Recall-Test überspringt bis 200 Zeilen. Versions-Parser nicht an echten Daten gemessen (wartet auf T-2). Critical Path. dreamy-taussig hat eine eigene, kollidierende Fassung."
 
 [[feature]]
 id = "variant-detector"
