@@ -69,7 +69,7 @@ test = "getestet"
 tested = "2026-11-28"
 desc = "Inoffizielle v2-API: client_id-Scraping, Backoff, Pagination, Proxy."
 paths = ["app/soundcloud_api.py", "tests/test_soundcloud_api.py"]
-todo = ["GET /api/soundcloud/me fängt RateLimitError nicht -> 500 statt 429 (Chip zeigt nur 'Not connected')", "likes.track_count ist die geladene Anzahl (Cap 500), nicht die SC-Gesamtzahl (siehe sc-collection-sync)"]
+todo = ["Chip zeigt bei 429 von /me 'Not connected' (Frontend unterscheidet 429 nicht von abgemeldet)", "likes.track_count ist die geladene Anzahl (Cap 500), nicht die SC-Gesamtzahl (siehe sc-collection-sync)"]
 notes = "PC-Test 2026-11-28 (echtes Konto, in-process): GET /api/soundcloud/playlists 200 in 3,1 s: 106 Playlists (2 Seiten), 500 Likes (3 Seiten, Cap 500), alle mit id/title/permalink, 41 downloadable, Dauer 56 s bis 59 min; /me 3x pro Aufruf. resolve_track_from_url 0,2 s, id stimmt. 429: _sc_get wartet nach Retry-After/reset_time (max 300 s), dann RateLimitError -> /playlists 429; per Unit-Test (Fake) belegt, live nicht provoziert. Gefixt: /resolve-404 (Tippfehler-URL) war AuthExpiredError -> URL-Download antwortete 401 'token expired' und der Client verbrannte ein Refresh, jetzt 400 (live geprüft, kein Token rotiert); _sc_paginate folgte next_href mit OAuth-Header zu jedem Host, jetzt nur https *.soundcloud.com (reason foreign_next_href); get_sc_web_client_id() für api-v2 (siehe sc-downloader), fehlgeschlagener Scrape 60 s nicht wiederholt. Artist-Katalog/Suche/CallBudget nur auf PR #58."
 
 [[feature]]

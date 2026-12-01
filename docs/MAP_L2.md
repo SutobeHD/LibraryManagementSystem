@@ -5694,6 +5694,8 @@ Tests for `app/soundcloud_api.py`.
 - `  TestFuzzyMatch.test_empty_local_returns_none()`
 - `  TestFuzzyMatch.test_picks_highest_score_among_candidates()` — When several candidates pass the threshold, the best wins.
 - `  TestFuzzyMatch.test_match_with_score_returns_tuple()` — The underlying API used by the preview endpoint returns (id, score).
+- `TestMeRoute`
+- `  TestMeRoute.test_rate_limit_is_429_not_500()` — SoundCloud keeps answering 429: the route says so instead of a 500 'server error'.
 
 ### `tests/test_soundcloud_artist_api.py`
 
