@@ -5124,6 +5124,7 @@ The DJ-Edit DAW's Save writes its .rbep through /api/file/write into the project
 
 - `prj_dir()`
 - `test_daw_save_lands_in_the_project_folder_and_is_listed()`
+- `test_crlf_content_is_written_byte_for_byte()`
 - `test_project_folder_takes_only_rbep()`
 - `test_rbep_outside_the_project_folder_stays_blocked()`
 
