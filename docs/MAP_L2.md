@@ -4132,6 +4132,36 @@ taste-vector store tests (recommender-taste-llm-audio T1 — app/db_taste.py).
 - `test_empty_profile_id_rejected()`
 - `test_list_and_delete_profile()`
 
+### `tests/test_dev_dashboard.py`
+
+Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadmap summary,
+
+- `projects()` — One live run (retry, results, a running and a stalled agent) + one run older than 3 days.
+- `test_parse_journal_groups_retries_and_skips_bad_lines()`
+- `test_scan_runs_reads_name_phases_states_and_issue_counts()`
+- `test_snapshot_newer_than_journal_ends_the_run()`
+- `test_quiet_run_without_snapshot_becomes_stale()`
+- `test_scan_runs_without_projects_dir_is_empty()`
+- `test_summarize_result_shapes()`
+- `test_link_reviews_attaches_verdicts_to_the_built_pr()`
+- `test_decisions_toml_validation_and_order()`
+- `test_decisions_toml_parse_error_and_missing_file()`
+- `test_repo_decisions_file_is_valid_and_open_first()`
+- `test_roadmap_state_fixture_bar_phases_and_order()`
+- `test_roadmap_state_matches_feature_map_on_the_real_registry()`
+- `test_tested_growth_cumulates_and_counts_month_dates()`
+- `FakeRunner`
+- `test_open_prs_parses_ci_per_job_and_drops_bad_urls()`
+- `test_merged_prs_sorted_newest_first()`
+- `test_gh_missing_or_offline_raises_a_readable_source_error()`
+- `test_dashboard_state_survives_missing_gh()`
+- `test_commits_per_day_zero_fills_and_picks_the_newer_main()`
+- `test_main_ref_prefers_local_main_when_it_contains_origin()`
+- `test_source_cache_ttl_stale_while_refresh_and_errors()`
+- `test_source_cold_start_computes_once_for_concurrent_callers()`
+- `test_server_serves_page_and_state_and_rejects_foreign_hosts()`
+- `test_render_page_embeds_state_without_breaking_the_script_block()`
+
 ### `tests/test_download_names_route.py`
 
 ``POST /api/soundcloud/downloads/{sc_track_id}/names`` (artist hub T-31, Threat T18).
