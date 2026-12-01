@@ -5461,6 +5461,8 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `TestSyncPlaylist`
 - `  TestSyncPlaylist.test_two_sc_entries_of_one_local_track_add_it_once()`
 - `  TestSyncPlaylist.test_preview_and_sync_take_the_right_length()`
+- `  TestSyncPlaylist.test_no_match_creates_no_playlist()`
+- `  TestSyncPlaylist.test_first_match_still_creates_the_playlist()`
 - `  TestSyncPlaylist.test_failed_add_is_an_error_not_an_add()`
 - `TestDownloadAutoSort`
 - `  TestDownloadAutoSort.test_relinking_a_downloaded_track_does_not_stack_it()`

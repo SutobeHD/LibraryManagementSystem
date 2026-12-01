@@ -11,6 +11,8 @@
     stale "(1)") was renamed back and forth on the stick by every sync, or put on
     it twice; both export passes now name it after the file itself.
 - SoundCloud playlist sync:
+  - Fixed: syncing a SoundCloud playlist with no track in the library left an empty
+    `SC_` playlist behind; the `SC_` playlist is now created with its first match.
   - Fixed: a SoundCloud track could land in its `SC_` playlist as a different local
     track with the same or a similar name (e.g. another artist's "Hollow"), even when
     the right file was in the library. The match now ignores local tracks whose length

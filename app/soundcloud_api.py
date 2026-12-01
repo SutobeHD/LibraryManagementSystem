@@ -1809,20 +1809,8 @@ class SoundCloudSyncEngine:
             result["errors"].append("No live tracks found in playlist (all may have been deleted).")
             return result
 
-        pid = self.find_or_create_playlist(title)
-        if not pid:
-            result["errors"].append("Could not create or find local playlist.")
-            return result
-
-        # Existing track IDs in the local playlist (to skip re-adds)
-        existing_track_ids: set = set()
-        try:
-            existing = self.db.get_playlist_tracks(pid)
-            existing_track_ids = {str(t.get("id", t.get("ID", ""))) for t in existing}
-        except Exception:
-            pass
-
         local_tracks = self.db.tracks if hasattr(self.db, "tracks") else {}
+        matches: list[tuple[str, str]] = []  # (sc_title, local track id), SC order
 
         for sc_track in sc_tracks:
             sc_title = sc_track.get("title", "")
@@ -1837,25 +1825,46 @@ class SoundCloudSyncEngine:
             )
             if matched_tid:
                 result["matched"] += 1
-                if matched_tid in existing_track_ids:
-                    result["already_synced"] += 1
-                else:
-                    try:
-                        add = getattr(self.db, "add_track_to_playlist", None) or getattr(
-                            self.db.active_db, "add_track_to_playlist", None
-                        )
-                        if add is None:
-                            pass
-                        elif add(pid, matched_tid) is False:
-                            result["errors"].append(f"Failed to add '{sc_title}'")
-                        else:
-                            result["added"] += 1
-                            # Two SC entries of one local track: the second is no re-add.
-                            existing_track_ids.add(matched_tid)
-                    except Exception as exc:
-                        result["errors"].append(f"Failed to add '{sc_title}': {exc}")
+                matches.append((sc_title, matched_tid))
             else:
                 result["unmatched"] += 1
+
+        # Nothing of it is in the library: creating SC_<title> would only leave an empty
+        # playlist behind (PC test: 'SC_tresor layer' with 0 tracks in the real library).
+        if not matches:
+            return result
+
+        pid = self.find_or_create_playlist(title)
+        if not pid:
+            result["errors"].append("Could not create or find local playlist.")
+            return result
+
+        # Existing track IDs in the local playlist (to skip re-adds)
+        existing_track_ids: set = set()
+        try:
+            existing = self.db.get_playlist_tracks(pid)
+            existing_track_ids = {str(t.get("id", t.get("ID", ""))) for t in existing}
+        except Exception as exc:
+            logger.warning("op=sc_sync_existing_tracks playlist=%s err=%s", pid, exc)
+
+        for sc_title, matched_tid in matches:
+            if matched_tid in existing_track_ids:
+                result["already_synced"] += 1
+                continue
+            try:
+                add = getattr(self.db, "add_track_to_playlist", None) or getattr(
+                    self.db.active_db, "add_track_to_playlist", None
+                )
+                if add is None:
+                    pass
+                elif add(pid, matched_tid) is False:
+                    result["errors"].append(f"Failed to add '{sc_title}'")
+                else:
+                    result["added"] += 1
+                    # Two SC entries of one local track: the second is no re-add.
+                    existing_track_ids.add(matched_tid)
+            except Exception as exc:
+                result["errors"].append(f"Failed to add '{sc_title}': {exc}")
 
         return result
 
