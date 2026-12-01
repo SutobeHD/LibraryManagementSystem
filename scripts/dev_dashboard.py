@@ -45,6 +45,7 @@ import glob
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -1220,11 +1221,20 @@ def render_page(state: dict | None = None) -> str:
 
 class DashboardServer(ThreadingHTTPServer):
     daemon_threads = True
+    # http.server sets SO_REUSEADDR. On Windows that lets a second process bind a port that is
+    # still listening: both run, requests land on either (an old instance keeps answering) and
+    # the "port taken" error never shows. POSIX only reuses TIME_WAIT ports, so keep it there.
+    allow_reuse_address = os.name != "nt"
 
     def __init__(self, addr: tuple[str, int], board: Dashboard) -> None:
         super().__init__(addr, Handler)
         self.board = board
         self.page = render_page(None).encode("utf-8")
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):  # Windows only: no later bind on top of us
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 class Handler(BaseHTTPRequestHandler):

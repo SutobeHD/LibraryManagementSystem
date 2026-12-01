@@ -4163,6 +4163,7 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `test_source_cache_ttl_stale_while_refresh_and_errors()`
 - `test_source_cold_start_computes_once_for_concurrent_callers()`
 - `test_server_serves_page_and_state_and_rejects_foreign_hosts()`
+- `test_second_server_on_a_listening_port_fails()`
 - `test_render_page_embeds_state_without_breaking_the_script_block()`
 
 ### `tests/test_download_names_route.py`
@@ -6502,6 +6503,7 @@ Live development dashboard: roadmap, running work, history, open decisions, rese
 - `  Dashboard.state()`
 - `render_page()` — The page; with `state` a static snapshot (embedded data, no polling).
 - `DashboardServer`
+- `  DashboardServer.server_bind()`
 - `Handler`
 - `  Handler.do_GET()`
 - `  Handler.log_message()`

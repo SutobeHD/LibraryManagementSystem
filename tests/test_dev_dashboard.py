@@ -781,6 +781,17 @@ def test_server_serves_page_and_state_and_rejects_foreign_hosts() -> None:
         server.server_close()
 
 
+def test_second_server_on_a_listening_port_fails() -> None:
+    # Windows SO_REUSEADDR used to let a 2nd dashboard bind the same port silently.
+    first = dd.DashboardServer(("127.0.0.1", 0), _stub_board())
+    try:
+        port = first.server_address[1]
+        with pytest.raises(OSError):
+            dd.DashboardServer(("127.0.0.1", port), _stub_board())
+    finally:
+        first.server_close()
+
+
 def test_render_page_embeds_state_without_breaking_the_script_block() -> None:
     state = {"generated": "2026-12-01T10:00:00", "title": "</script><script>alert(1)</script>"}
     page = dd.render_page(state)
