@@ -4141,6 +4141,7 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `test_scan_runs_reads_name_phases_states_and_issue_counts()`
 - `test_snapshot_newer_than_journal_ends_the_run()`
 - `test_quiet_run_without_snapshot_becomes_stale()`
+- `test_running_runs_keep_their_order_when_activity_alternates()`
 - `test_scan_runs_without_projects_dir_is_empty()`
 - `test_summarize_result_shapes()`
 - `test_link_reviews_attaches_verdicts_to_the_built_pr()`

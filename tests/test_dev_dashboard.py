@@ -209,6 +209,23 @@ def test_quiet_run_without_snapshot_becomes_stale(projects: Path) -> None:
     assert r["counts"]["running"] == 0
 
 
+def test_running_runs_keep_their_order_when_activity_alternates(tmp_path: Path) -> None:
+    root = tmp_path / "projects"
+    start = {"wf_old0001-aaa": NOW - 7200, "wf_new0001-bbb": NOW - 600}
+    started = {"type": "started", "key": "k", "agentId": "x", "label": "build:a", "phase": "Build"}
+    for run_id, t in start.items():
+        _touch(_write_run(root, "sess", run_id, [started], NOW - 5) / "agent-x.meta.json", t)
+    orders = []
+    for busy in start:  # each run in turn wrote last
+        for run_id in start:
+            transcript = root / "sess" / "subagents" / "workflows" / run_id / "agent-x.jsonl"
+            _touch(transcript, NOW - (1 if run_id == busy else 60))
+        runs = dd.scan_runs(root, now=NOW)
+        assert {r["status"] for r in runs} == {"running"}
+        orders.append([r["id"] for r in runs])
+    assert orders == [["wf_new0001-bbb", "wf_old0001-aaa"]] * 2
+
+
 def test_scan_runs_without_projects_dir_is_empty(tmp_path: Path) -> None:
     assert dd.scan_runs(None) == []
     assert dd.scan_runs(tmp_path / "missing") == []

@@ -985,7 +985,10 @@ def scan_runs(
         with contextlib.suppress(OSError):
             runs.append(read_run(journal, now, idle_minutes))
     rank = {"running": 0, "idle": 1}
-    runs.sort(key=lambda r: (rank.get(r["status"], 2), -r["last_activity"]))
+    # Newest start first, not last activity: two live runs swapped places on every poll.
+    runs.sort(
+        key=lambda r: (rank.get(r["status"], 2), -(r["started"] or r["last_activity"]), r["id"])
+    )
     return runs
 
 
