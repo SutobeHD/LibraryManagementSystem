@@ -330,6 +330,8 @@ features = [
   "library-core-sdk",
   "library-multi-device-sync",
   "library-sync-node",
+  "library-remote-access",
+  "library-device-transcodes",
   "library-backup-history",
   "library-server",
   "eco-player-app",

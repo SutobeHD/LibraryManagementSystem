@@ -60,6 +60,29 @@ related = ["docker-deploy"]
 desc = "Schlanke App ohne Oberfläche (oder mit Status-Seite) für PC, NAS, Raspberry Pi oder Docker: hält eine komplette Kopie der Library samt Audio und antwortet anderen Geräten beim Abgleich."
 
 [[feature]]
+id = "library-remote-access"
+group = "Format & Kern"
+name = "Unterwegs erreichbar"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-multi-device-sync"]
+desc = "Geräte gleichen auch außerhalb des Heimnetzes ab (Handy unterwegs <-> PC/Sync-Knoten zu Hause), ohne Port-Freigabe im Router."
+todo = ["Relay-Wahl: öffentliche iroh-Relays (Ende-zu-Ende-verschlüsselt, Betreiber sieht IPs) vs. eigener Relay auf kleinem VPS vs. Tailscale"]
+notes = "User 2026-12-01: 'irgendwann auch unterwegs erreichbar' -> spätere Phase; zuerst nur Heimnetz. Protokoll von Anfang an so bauen, dass Unterwegs nur ein weiterer Verbindungsweg ist."
+
+[[feature]]
+id = "library-device-transcodes"
+group = "Format & Kern"
+name = "Offline-Kopien in wählbarer Qualität"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-multi-device-sync"]
+related = ["format-converter", "download-format-setting", "audio-stream-route"]
+desc = "Teil-Geräte (Handy) halten Audio offline wahlweise im Original oder als kleinere Kopie (z. B. AAC/Opus) - pro Gerät/Playlist einstellbar, Original im WLAN nachladbar."
+todo = ["Qualitätsstufen festlegen (Original / Hoch / Sparsam) + Speicher-Budget pro Gerät", "Umwandeln auf PC/Sync-Knoten (Auftrag), Ergebnis dort zwischenspeichern; Handy holt nur die fertige Kopie", "Kopie hat eigenen Hash, gehört aber zur Track-Identität des Originals - Bearbeitungen landen immer am Track, nie an der Kopie", "Encoder-Vorlauf (AAC-Priming ~48 ms, siehe evaluated_library-format-converter) beim Abspielen/Cue-Setzen auf der Kopie ausgleichen - sonst verschieben sich Cues/Beatgrid gegenüber dem Original"]
+notes = "User 2026-12-01: Audio auch offline aufs Handy, aber nicht immer in voller Originalqualität."
+
+[[feature]]
 id = "library-backup-history"
 group = "Format & Kern"
 name = "Backup-Verlauf & Wiederherstellen"

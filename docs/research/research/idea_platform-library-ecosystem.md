@@ -23,6 +23,7 @@ superseded_by: []
 - 2026-12-01 — `research/idea_` — created from template; Original Idea = user chat message verbatim
 - 2026-12-01 — `research/idea_` — user clarification 1 (multi-device model) recorded in `## Goals / Non-goals`; planning interactive with user
 - 2026-12-01 — `research/idea_` — user clarification 2 (editing on phone) recorded in `## Goals / Non-goals`
+- 2026-12-01 — `research/idea_` — user clarification 3 (remote reach later, offline audio at reduced quality) recorded in `## Goals / Non-goals`
 
 ## Original Idea (verbatim — never edit)
 
@@ -60,6 +61,8 @@ Stage 1 Worker. ≤60 words (soft). What / why / cost-of-not-doing.
 - Multi-device via installed app instances — every install = peer with own replica. Which apps: open. Plain minimal client must suffice as peer (user 2026-12-01).
 - Purpose of multi-device: (a) backups on several devices, (b) sync between devices (user 2026-12-01).
 - Editing on phone too (user 2026-12-01) — every peer is a writer; multi-writer conflict handling mandatory, no "only PC edits" shortcut.
+- Reachable on the road eventually (user 2026-12-01) — home LAN first, remote = later phase; protocol must treat remote as just another transport.
+- Phone holds audio offline, not always in full original quality (user 2026-12-01) — per-device/playlist quality profiles, transcodes tied to original track identity.
 - No central server, no cloud (project principle: local-first). Streaming = optional peer capability, not the sync backbone.
 
 **Non-goals**
