@@ -71,8 +71,20 @@ Context (not the user's words): point 3 = Tools view (Smart Rename, Batch Commen
 
 ## Task Queue
 
-- [ ] T1 Utilities tabs `util-rename` / `util-comments`; ToolsView one tool per tab (scope, preview rows, timeouts) — tests: `renamePattern.test.js`
-- [ ] T2 Label-playlist button in the playlist sidebar header + count toast
+- [x] T1 Utilities tabs `util-rename` / `util-comments`; ToolsView one tool per tab (scope, preview rows, timeouts) — tests: `renamePattern.test.js` — `50fad48`
+- [x] T2 Label-playlist button in the playlist sidebar header + count toast — `97eccd8`, timeout fix `faecca0`
 - [ ] T3 PC test on the library copy (UI + read-back) + registry (`batch-rename-comment`, `auto-label-playlists`) + CHANGELOG
 
 ## Implementation Log
+
+### 2026-12-01 — Implementation
+- Built: T1 + T2 as planned. Rename preview row logic in `utils/renamePattern.js` (`renamePreviewRow`), toast text in `utils/labelPlaylists.js` (`labelPlaylistsSummary`), both node:test-covered (13 cases).
+- Surprised: label run 1 on the library copy took 39.5 s (388 tracks, one rbox write per song, USN +786) → 10 s axios default would have said "failed". `LABEL_PLAYLISTS_TIMEOUT_MS = 0` + start toast.
+- Surprised: `regen_maps.py` JS parser never closes a one-line `/** … */` block → next export lost from `MAP_L2.md` (`buildRenameName` was missing). Worked around with a multi-line JSDoc; parser not touched.
+- Deviation from plan: none.
+
+### 2026-12-01 — PC test (API, in-process, own library copy, 5045 rows)
+- Set: 3 copies of real MP3s under `tmp/navtools_audio`, 3 rows + playlist `NAVTOOLS TEST` in the copy's `master.db`.
+- Rename (`%Artist% - %Title% [%BPM%]`): preview = result 3/3; fresh rbox read: the 3 rows point at the new existing files, no other row and no playlist changed.
+- Batch comment append on the playlist: 3 changed, exactly those rows; remove: all 5045 rows equal the pre-append read.
+- Labels (second master.db-only copy): run 1 39.5 s, 3 new (Mutual Rytm 258, techlab.bp 105, Pure Echo 25 = exactly the label's tracks) + folders `Auto Playlists` › `By Label`; run 2 0.1 s, 3 unchanged, no playlist / row change, USN unchanged.
