@@ -83,7 +83,9 @@ const UtilitiesView = lazy(() => import('./components/UtilitiesView'));
 const InsightsView = lazy(() => import('./components/InsightsView'));
 
 import api from './api/api';
+import { waitForBackend } from './api/backendRestart';
 import { connectTaskPolling } from './hooks/useTaskPolling';
+import useBackendLifecycle from './hooks/useBackendLifecycle';
 
 // Error Boundary Configuration
 class ErrorBoundary extends Component {
@@ -811,6 +813,9 @@ const App = () => {
         }
     }, []);
 
+    // Reload the library after a backend restart; "backend died" hint.
+    useBackendLifecycle({ appMode, libraryStatus, setLibraryStatus, checkLibraryStatus });
+
     const handleModeSelect = useCallback(async (mode) => {
         if (mode === 'xml') {
             // XML branch shows a submode picker first — no API call yet.
@@ -1027,6 +1032,9 @@ const App = () => {
         autoInitDone.current = true;
         (async () => {
             try {
+                // The desktop sidecar's token comes seconds before it listens; a
+                // read in that gap failed and the remembered mode was lost.
+                await waitForBackend();
                 const res = await api.get('/api/settings');
                 if (res.data.remember_lib_mode && res.data.last_lib_mode) {
                     handleModeSelect(res.data.last_lib_mode);
