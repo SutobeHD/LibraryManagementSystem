@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+- Name Fixer (new, Utilities → Name Fixer):
+  - Finds broken artist/title names: a track number in front of the title
+    ("01 - Intro"), the artist repeated in the title, a catalogue number at the end
+    ("[TNT014]"), HTML entities ("&amp;"), curly quotes and long dashes, and an
+    artist in brackets when the artist field is empty. "feat." in a title is only
+    shown. A 5042-track library is scanned in well under a second (97 findings);
+    the report can be saved as CSV.
+  - Nothing is written until you click Apply. Findings are ticked per track and
+    grouped by rule; more than 50 tracks need "I reviewed all N tracks" first. File
+    tags follow Settings ("write tags to files").
+  - Every change is journalled. History reverts a run: the library rows come back
+    as they were, re-tagged files byte for byte. A field you edited since is kept.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load

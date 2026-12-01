@@ -4823,6 +4823,10 @@ metadata-fixer apply/revert tests (T5 — app/metadata_fixer/applier.py).
 - `test_row_changed_since_the_scan_is_skipped_not_overwritten()`
 - `test_expect_before_ignores_surrounding_whitespace()`
 - `test_revert_leaves_a_field_edited_after_the_run()`
+- `RefusingDB` — Rows stay readable, writes are refused (rbox while Rekordbox runs).
+- `  RefusingDB.update_tracks_metadata()`
+- `test_refused_revert_of_a_stacked_field_is_no_conflict()`
+- `test_user_edit_of_a_stacked_field_counts_once()`
 - `RawDB` — Live-like facade: raw rows + a live cache; artist writes mint ids like rbox.
 - `  RawDB.get_track_details()`
 - `  RawDB.get_content_by_id()`
