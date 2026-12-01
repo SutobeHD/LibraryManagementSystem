@@ -1115,7 +1115,9 @@ async def file_write(r: FileWriteReq):
             )
 
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        with open(resolved, "w", encoding="utf-8") as f:
+        # newline="": the content as sent. Text mode on Windows turned the CRLF of every
+        # saved .rbep into CR CR LF.
+        with open(resolved, "w", encoding="utf-8", newline="") as f:
             f.write(r.content)
 
         return {"status": "success", "path": str(resolved)}

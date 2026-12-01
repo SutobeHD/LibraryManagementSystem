@@ -6,7 +6,8 @@
   - Fixed: Save always failed with "Request failed with status code 403" — the DAW
     wrote into a folder the backend does not allow. Projects now go to the project
     folder the DAW's browser lists (`archive/data/prj`); an opened `.rbep` is saved
-    there as a copy, never over the original.
+    there as a copy, never over the original. On Windows every saved line also ended
+    in CR CR LF; the file is now written exactly as the DAW produced it.
   - Fixed: saving a project opened from a Rekordbox `.rbep` failed with "Cannot read
     properties of undefined (reading 'toFixed')". Past that, the save wrote the edit
     grid over the song grid and dropped the edit grid, put the left half of a split

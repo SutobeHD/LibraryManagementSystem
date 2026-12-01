@@ -45,6 +45,17 @@ def test_daw_save_lands_in_the_project_folder_and_is_listed(
     assert [p["name"] for p in rbep_parser.list_projects()] == ["Wavegroß (Edit)"]
 
 
+def test_crlf_content_is_written_byte_for_byte(prj_dir: Path, auth_token: dict[str, str]) -> None:
+    # serializeRbep joins lines with CRLF, as Rekordbox does. Text mode on Windows wrote
+    # every one as CR CR LF (PC test: 1331 of 1331 line ends of a saved project).
+    content = '<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<project>\r\n</project>\r\n'
+    target = prj_dir / "crlf.rbep"
+    r = _post("/api/file/write", {"path": str(target), "content": content}, headers=auth_token)
+
+    assert r.status_code == 200, r.text
+    assert target.read_bytes() == content.encode("utf-8")
+
+
 @pytest.mark.parametrize("name", ["notes.txt", "list.m3u"])
 def test_project_folder_takes_only_rbep(
     prj_dir: Path, name: str, auth_token: dict[str, str]
