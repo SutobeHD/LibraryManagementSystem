@@ -428,9 +428,12 @@ class AudioEngine:
                 kind_map = {".wav": "WAV File", ".mp3": "MP3 File", ".flac": "FLAC File"}
                 total_duration = sum([c["end"] - c["start"] for c in cuts])
 
+                edit_name = output_filename.rsplit(".", 1)[0]
                 track_data = {
                     "TrackID": new_tid,
-                    "Name": output_filename.rsplit(".", 1)[0],
+                    "Name": edit_name,
+                    # Live mode reads "Title" (master.db rows were created untitled)
+                    "Title": edit_name,
                     "Artist": orig_track.get("Artist", "LibraryManagementSystem")
                     if orig_track
                     else "LibraryManagementSystem",
@@ -442,7 +445,9 @@ class AudioEngine:
                     "DateAdded": datetime.datetime.now().strftime("%Y-%m-%d"),
                     "Bitrate": "320" if output_ext == ".mp3" else "2304",
                     "SampleRate": "44100",
-                    "path": str(final_path),
+                    # EXPORT_DIR is "./exports": a relative path made a master.db row
+                    # Rekordbox can never resolve ("exports/edit.wav").
+                    "path": str(final_path.resolve()),
                     "BPM": orig_track.get("BPM", orig_track.get("AverageBpm", "0"))
                     if orig_track
                     else "0",

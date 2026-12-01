@@ -5185,6 +5185,13 @@ Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes.
 - `test_rekordbox_property_names()`
 - `test_stock_date_in_the_last()`
 
+### `tests/test_render_library_row.py`
+
+The library row a DAW render adds must point at the rendered file and carry its name.
+
+- `library()`
+- `test_render_adds_the_edit_with_absolute_path_and_title()`
+
 ### `tests/test_require_session.py`
 
 Phase-2 require_session dual-acceptance tests (T3 — app/auth.py).

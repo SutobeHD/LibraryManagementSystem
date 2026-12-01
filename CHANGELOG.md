@@ -17,6 +17,9 @@
     quantize setting and palettes. Untouched, all 14 projects Rekordbox wrote now save
     back byte for byte (number format, `&#223;`-style names, line endings). A new
     project's song grid length is the song length, not the beat count.
+  - Fixed: an MP3/FLAC export from the DAW added the edit to the library as an untitled
+    track with the path `exports/<name>` — in live mode a Rekordbox row that points at
+    nothing. The row now carries the edit's name and the full path.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load
