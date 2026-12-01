@@ -2087,7 +2087,10 @@ Frontend-wide constants.
 - `ARTIST_DOWNLOAD_MAX_POLL_FAILURES()` — Consecutive failed download-status polls tolerated before the view stops waiting and says it lost t…
 - `ARTIST_CATALOGUE_PAGE_SIZE()` — Rows one catalogue bucket renders before the "show more" button.
 - `SMART_PLAYLIST_LABEL_THRESHOLD()` — Minimum tracks a label needs before POST /api/library/smart-playlists writes a playlist for it.
+- `LABEL_PLAYLISTS_TOAST_MS()` — The label-playlist toast carries four counts; the 3 s default is too short to read them.
 - `CLEAN_TITLES_PREVIEW_ROWS()` — Before/after pairs the "Clean" confirm dialog lists before it writes any title.
+- `RENAME_PREVIEW_ROWS()` — Rows the Smart Rename preview and its result list show before "… and N more".
+- `LIBRARY_TOOL_TIMEOUT_MS()` — Axios timeout for POST /api/tools/rename and /api/tools/batch-comment.
 - `ARTIST_DISCOVER_TIMEOUT_MS()` — Axios timeout for GET /api/artists/discover.
 - `ARTIST_SYNC_RUN_TIMEOUT_MS()` — Axios timeout for POST /api/artists/sync/run.
 - `ARTIST_SYNC_STATUS_POLL_MS()` — Poll cadence for GET /api/artists/sync/status while the Artists tab is open.
@@ -2177,6 +2180,16 @@ Insights dashboard numbers, derived from the library track list (`GET /api/libra
 
 30 rare keys first in track order, the common key last: the grid used to show
 
+### `frontend/src/utils/labelPlaylists.js`
+
+Toast for a `POST /api/library/smart-playlists` answer (`app/services.py` `_generate_label_playlists`): one line with the new / updated / u…
+
+- `labelPlaylistsSummary()` — Toast for a `POST /api/library/smart-playlists` answer (`app/services.py` `_generate_label_playlist…
+
+### `frontend/src/utils/labelPlaylists.test.js`
+
+Answer shapes of POST /api/library/smart-playlists (app/services.py).
+
 ### `frontend/src/utils/log.js`
 
 Dev-only logging utility.
@@ -2199,6 +2212,8 @@ node:test — `node --test frontend/src/utils/openExternal.test.js`
 Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
 
 - `RENAME_TOKENS()` — Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
+- `buildRenameName()` — File stem for `track` under `pattern`; '' when nothing usable is left.
+- `renamePreviewRow()` — Preview row for `track` under `pattern`.
 
 ### `frontend/src/utils/renamePattern.test.js`
 
@@ -2371,7 +2386,7 @@ PRIVACY: do not hold the actual OAuth token in React state — the real
 
 ### `frontend/src/components/ToolsView.jsx`
 
-*(no module docstring)*
+ToolsView — Smart Rename and Batch Comment, one tool per Utilities tab (`util-rename` / `util-comments`; UtilitiesView passes `tool`).
 
 ### `frontend/src/components/TrackTable.jsx`
 

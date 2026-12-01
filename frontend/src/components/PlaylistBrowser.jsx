@@ -16,6 +16,7 @@ import api, {
 } from '../api/api';
 import { log } from '../utils/log';
 import { SEARCH_SYNTAX_HINT, filterTracks } from '../utils/trackSearch';
+import { labelPlaylistsSummary } from '../utils/labelPlaylists';
 import { useToast } from './ToastContext';
 import {
     Folder,
@@ -48,7 +49,11 @@ import RenameModal from './RenameModal';
 import SmartPlaylistEditor from './SmartPlaylistEditor';
 import { confirmModal } from './ConfirmModal';
 import { promptModal } from './PromptModal';
-import { CLEAN_TITLES_PREVIEW_ROWS, SMART_PLAYLIST_LABEL_THRESHOLD } from '../config/constants';
+import {
+    CLEAN_TITLES_PREVIEW_ROWS,
+    LABEL_PLAYLISTS_TOAST_MS,
+    SMART_PLAYLIST_LABEL_THRESHOLD,
+} from '../config/constants';
 
 const PlaylistNode = ({
     node,
@@ -311,8 +316,9 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         });
     };
 
-    // Label playlists only. The "Artists" folder belongs to the Artist Hub
-    // projection now, so this must not claim to have generated artists.
+    // "Auto Playlists > By Label": one playlist per label with enough tracks. A re-run
+    // reuses each playlist and only adds missing tracks. Labels only — the "Artists"
+    // folder belongs to the Artist Hub projection.
     const handleSmartPlaylists = async () => {
         setIsProcessing(true);
         try {
@@ -320,20 +326,13 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                 label_threshold: SMART_PLAYLIST_LABEL_THRESHOLD,
             });
             loadTree();
-            const created = res.data?.labels_created ?? 0;
-            toast.success(
-                `${created} label playlist(s) written. Artist playlists live in the Artist Hub.`
-            );
-            const legacy = res.data?.legacy_by_artist;
-            if (legacy) {
-                toast.info(
-                    `An old "By Artist" folder with ${legacy.playlists} playlist(s) is still in ` +
-                        `your library. Nothing touched it — the Artist Hub replaces it.`
-                );
-            }
+            const { ok, text } = labelPlaylistsSummary(res.data, SMART_PLAYLIST_LABEL_THRESHOLD);
+            toast.addToast(text, ok ? 'success' : 'error', LABEL_PLAYLISTS_TOAST_MS);
         } catch (err) {
             console.error('[PlaylistBrowser] smart-playlists failed', err);
-            toast.error('Failed to generate label playlists.');
+            toast.error(
+                `Label playlists failed: ${err?.response?.data?.detail || err?.message || err}`
+            );
         } finally {
             setIsProcessing(false);
         }
@@ -861,6 +860,15 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                                 title="New Folder"
                             >
                                 <FolderPlus size={12} />
+                            </button>
+                            <button
+                                onClick={handleSmartPlaylists}
+                                disabled={isProcessing}
+                                className="p-1.5 hover:bg-white/5 rounded text-purple-400 disabled:opacity-30"
+                                aria-label="Label playlists"
+                                title={`Label playlists: one playlist per label with ${SMART_PLAYLIST_LABEL_THRESHOLD}+ tracks in Auto Playlists › By Label. Running it again only adds missing tracks.`}
+                            >
+                                <Tag size={12} className={isProcessing ? 'animate-pulse' : ''} />
                             </button>
                         </div>
                     </div>

@@ -116,6 +116,7 @@ status = "shipped"
 test = "getestet"
 tested = "2026-11-28"
 desc = "Ordner 'By Label' mit einer Playlist pro Label ab Schwelle."
+paths = ["frontend/src/utils/labelPlaylists.js", "frontend/src/utils/labelPlaylists.test.js"]
 routes = ["/api/library/smart-playlists"]
 research = "tools-nav-and-label-button"
 depends_on = ["playlist-tree-crud"]

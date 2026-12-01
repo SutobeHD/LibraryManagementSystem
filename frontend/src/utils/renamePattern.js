@@ -17,7 +17,9 @@ const bpmText = (value) => {
     return String(Number.isFinite(bpm) ? Math.floor(bpm + 0.5) : 0);
 };
 
-/** File stem for `track` under `pattern`; '' when nothing usable is left. */
+/**
+ * File stem for `track` under `pattern`; '' when nothing usable is left.
+ */
 export const buildRenameName = (track, pattern) => {
     let name = pattern
         .replaceAll('%Artist%', String(track.Artist || ''))

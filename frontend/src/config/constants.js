@@ -90,6 +90,9 @@ export const ARTIST_CATALOGUE_PAGE_SIZE = 50;
 // the Artist Hub projection owns the "Artists" folder.
 export const SMART_PLAYLIST_LABEL_THRESHOLD = 3;
 
+// The label-playlist toast carries four counts; the 3 s default is too short to read them.
+export const LABEL_PLAYLISTS_TOAST_MS = 6000;
+
 // Before/after pairs the "Clean" confirm dialog lists before it writes any title.
 export const CLEAN_TITLES_PREVIEW_ROWS = 8;
 
