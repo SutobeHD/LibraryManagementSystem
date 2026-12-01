@@ -329,12 +329,15 @@ id = "playlist-tracks-light"
 group = "Performance"
 parent = "performance-overhaul"
 name = "Playlist-Tracks ohne Beatgrids"
-status = "idea"
+status = "shipped"
+test = "getestet"
+tested = "2026-11-30"
 desc = "Playlist-, Smart-Playlist- und Artist-Tracklisten ohne beatGrid/Cues ausliefern wie die leichte Collection-Liste."
-routes = ["/api/playlist/{pid}/tracks"]
+paths = ["tests/test_playlist_tracks_light.py"]
+routes = ["/api/playlist/{pid}/tracks", "/api/playlists/smart/{pid}/evaluate", "/api/artists/{collection_id}/local-tracks", "/api/artist/{aid}/tracks", "/api/label/{aid}/tracks", "/api/album/{aid}/tracks"]
 related = ["perf-backend-quickwins", "collection-view"]
-todo = ["/api/playlist/{pid}/tracks liefert volle beatGrids: ~31 kB pro Track (31 Tracks = 0,96 MB), 1000er-Playlist ~30 MB -> Backend blockiert wieder Sekunden", "Smart-Playlist-evaluate und /api/artists/{id}/local-tracks auf dasselbe prüfen"]
-notes = "Gefunden 2026-11-07 beim Nachmessen von feat/light-library-tracks: dort ist nur /api/library/tracks leicht (light=true)."
+todo = ["POST /api/artists/{id}/local-tracks/{track} liefert seine eine Zeile noch voll (~31 kB, unkritisch)"]
+notes = "PC-Test 2026-11-29 (Library-Kopie, 5042 Tracks, Beatgrids geladen): Default jetzt leicht (light=false = voll), Liste im Threadpool kodiert. Kein Genre (2579): 78,3 MB / 8,8 s / Event-Loop 8,8 s blockiert -> 1,95 MB / 37 ms / 19 ms; 31er-Playlist 0,96 MB -> 24 kB; Smart-evaluate 2579: 78 MB / 8,6 s -> 1,6 MB / 24 ms; Artist local-tracks (151) 4,4 MB -> 0,12 MB; /api/artist/{id}/tracks (120) 3,5 MB -> 82 kB. Leichte Zeilen = volle minus 4 Felder (0 Abweichungen). UI: Kein Genre + 31er öffnen, Player, Editor-Laden (DJ-Edit), Drag-Umsortieren, Add to Playlist, Smart-Vorschau (38), Artist-Seite, Ranking, USB-Sync laufen. Kein Frontend-Aufrufer liest beatGrid/Cues aus Listenzeilen. Gefunden 2026-11-07 beim Nachmessen von feat/light-library-tracks."
 
 # ── Mobile ────────────────────────────────────────────────────────────────
 
