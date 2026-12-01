@@ -6444,6 +6444,7 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `  Registry.release()`
 - `  Registry.unplanned()`
 - `load_registry()`
+- `load_decisions()` — User decisions, open ones first (file order kept inside each group) + validation errors.
 - `release_summary()` — Progress of one release: phase counts, merge blockers, unbuilt features, state.
 - `current_release()` — First non-'later' release that is not reached yet.
 - `path_matches()`
@@ -6453,7 +6454,7 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `  Mapper.features_for()`
 - `Site` — One construction site: an unmerged branch and/or a worktree.
 - `  Site.label()`
-- `collect_sites()`
+- `collect_sites()` — `prs` (headRefName -> PR number) skips the gh lookup - for callers that already have it.
 - `attach_activity()` — Fill Feature.activity; return feature id -> live site names when >= 2 (overlaps).
 - `compute_shares()` — Features whose paths resolve to the same tracked file share code.
 - `tracked_files()`
