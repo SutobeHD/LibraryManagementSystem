@@ -1725,7 +1725,10 @@ const setText = (id, text) => { const el = $(id); if (el && el.textContent !== S
 
 /* ── header ── */
 function sourcesHTML(s) {
-  return s.sources.map((x) => {
+  const co = s.repo && s.repo.checkout
+    ? `<span class="src" title="Registry, Research-Docs und Entscheidungen kommen aus diesem Checkout">Checkout <code>${esc(s.repo.checkout)}</code></span>`
+    : "";
+  return co + s.sources.map((x) => {
     const bad = !!x.error;
     const t = bad ? `${x.label}: ${x.error}` : `${x.label}: geholt ${ago(x.age_s)}, ${x.ms} ms, Cache ${x.ttl_s} s`;
     return `<span class="src${bad ? " bad" : ""}" title="${esc(t)}">${dot(bad ? "var(--bad)" : "var(--good)")}${esc(x.label)} ${bad ? "Fehler" : `<span class="muted">${esc(ago(x.age_s))}</span>`}</span>`;
