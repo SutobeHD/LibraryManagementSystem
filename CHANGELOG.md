@@ -10,6 +10,27 @@
   - Fixed: a track whose Rekordbox file name differed from its file (case, or a
     stale "(1)") was renamed back and forth on the stick by every sync, or put on
     it twice; both export passes now name it after the file itself.
+- SoundCloud download format:
+  - New: Settings → Export → Format Defaults picks the format every SoundCloud
+    download is saved in: AIFF (default for new installs), ALAC, FLAC, WAV, MP3 or
+    Original. A stored "auto" keeps working as Original, so nothing changes for an
+    existing setup. Lossy streams stay lossy inside a lossless file (the note under
+    the dropdown says so); MP3 is 320 kbps CBR from lossless sources and keeps a
+    lossy source's own bitrate; lossy sources become 16-bit FLAC/ALAC, not 24-bit.
+  - New: each download card in the Download Manager shows what happened to the
+    format ("AAC → AIFF"), red when the conversion failed and the file stayed as
+    served.
+  - Fixed: the old AIFF conversion dropped the source file's own tags and could
+    overwrite another download of the same name.
+  - Fixed: a download whose library import failed (e.g. Rekordbox running) said
+    "Completed" and was skipped as a duplicate from then on, so it never reached the
+    library. It now says "Import Failed", and downloading it again imports the file
+    that is already there.
+  - Fixed: a SoundCloud rate limit (HTTP 429) failed downloads as "private or
+    paywall". The downloader now waits and retries, and says "rate limit" when
+    SoundCloud keeps refusing.
+  - Fixed: the hidden aggressive-download switch claimed to use "any signing path";
+    its text now says it only lets 30-second previews through.
 - SoundCloud playlist sync:
   - Fixed: a SoundCloud track could land in its `SC_` playlist as a different local
     track with the same or a similar name (e.g. another artist's "Hollow"), even when

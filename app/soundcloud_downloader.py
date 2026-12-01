@@ -293,6 +293,45 @@ def _is_allowed_cdn_url(url: str) -> bool:
 
 # ── Network helpers ────────────────────────────────────────────────────────────
 
+# The downloader's own calls to api / api-v2 back off on HTTP 429: a playlist burst
+# otherwise ended in "no stream / paywall" failures. Waits follow SoundCloud's answer
+# (soundcloud_api._rate_limit_wait), capped so one track cannot hold a thread for long.
+_MAX_429_RETRIES = 3
+_MAX_429_WAIT_S = 60.0
+
+
+class SoundCloudRateLimited(RuntimeError):
+    """SoundCloud still answered 429 after every backoff."""
+
+
+def _api_get(url: str, **kwargs) -> requests.Response:
+    """``requests.get`` that waits and retries up to _MAX_429_RETRIES times on HTTP 429.
+
+    Raises SoundCloudRateLimited when the limit outlasts the retries; network errors
+    propagate as before.
+    """
+    from .soundcloud_api import _rate_limit_wait
+
+    fallback = 2.0
+    for attempt in range(_MAX_429_RETRIES + 1):
+        resp = requests.get(url, **kwargs)
+        if resp.status_code != 429:
+            return resp
+        wait = min(_rate_limit_wait(resp, fallback), _MAX_429_WAIT_S)
+        resp.close()
+        if attempt == _MAX_429_RETRIES:
+            break
+        logger.warning(
+            "[SC-DL] HTTP 429 from %s, retry %d/%d in %.1fs",
+            _url_host(url),
+            attempt + 1,
+            _MAX_429_RETRIES,
+            wait,
+        )
+        time.sleep(wait)
+        fallback *= 2
+    raise SoundCloudRateLimited(f"HTTP 429 from {_url_host(url)}")
+
 
 def _resolve_official_download_url(
     sc_track_id: str,
@@ -327,7 +366,7 @@ def _resolve_official_download_url(
         # explicit close the underlying urllib3 connection leaks back into
         # the pool with un-drained body bytes. ``with`` guarantees release
         # via ``resp.close()`` on every exit path.
-        with requests.get(
+        with _api_get(
             url,
             headers=headers,
             params=params,
@@ -364,6 +403,9 @@ def _resolve_official_download_url(
         logger.error(
             "[SC-DL] Network error resolving download URL (sc_id=%s): %s", sc_track_id, exc
         )
+        return None
+    except SoundCloudRateLimited as exc:  # the stream path below has its own backoff
+        logger.warning("[SC-DL] Official download rate-limited (sc_id=%s): %s", sc_track_id, exc)
         return None
 
 
@@ -460,7 +502,7 @@ def _resolve_stream_via_transcodings(
     attempts.append((base_headers, "anon"))
     for attempt_headers, attempt_label in attempts:
         try:
-            resp = requests.get(
+            resp = _api_get(
                 f"{_V2_API_BASE}/tracks/{sc_track_id}",
                 headers=attempt_headers,
                 params=params,
@@ -517,10 +559,9 @@ def _resolve_stream_via_transcodings(
     # "what I can stream" into "what I'm circumventing".
     #
     # OPT-IN OVERRIDE: a hidden user setting (sc_aggressive_mode = true) skips
-    # this gate so the downloader behaves like the soundcloud-dl extension and
-    # tries every transcoding — including snipped ones. The user is explicitly
-    # opting in via Settings; we surface the resulting file size + duration in
-    # the registry so they can see whether they got a preview clip.
+    # this one gate: snipped transcodings join the candidates. Nothing else moves —
+    # DRM streams stay out, a 401/403 still ends the track, signing is unchanged.
+    # The user opts in via Settings; the registry row keeps the file size.
     # `allow_aggressive=False` makes the setting unreachable: the artist batch path
     # passes it so a per-track opt-in cannot silently become a bulk policy (ToU).
     aggressive = False
@@ -596,9 +637,7 @@ def _resolve_stream_via_transcodings(
         denials = 0
         for s_headers, s_label in sign_attempts:
             try:
-                resp = requests.get(
-                    tc_url, headers=s_headers, params=sign_params, timeout=_API_TIMEOUT
-                )
+                resp = _api_get(tc_url, headers=s_headers, params=sign_params, timeout=_API_TIMEOUT)
                 if resp.status_code >= 400:
                     # Status only: requests' HTTPError text carries the full query
                     # (client_id, track_authorization).
@@ -923,7 +962,7 @@ def _fetch_sc_metadata(
 
     for headers, label in attempts:
         try:
-            resp = requests.get(
+            resp = _api_get(
                 f"{_V2_API_BASE}/tracks/{sc_track_id}",
                 headers=headers,
                 params=params,
@@ -933,6 +972,9 @@ def _fetch_sc_metadata(
                 continue
             resp.raise_for_status()
             return resp.json()
+        except SoundCloudRateLimited as exc:  # tags are best effort: the file stays
+            logger.warning("[SC-DL] metadata for tags skipped: %s", exc)
+            return None
         except (requests.RequestException, ValueError) as exc:
             logger.debug("[SC-DL] metadata fetch failed (%s): %s", label, exc)
             continue
@@ -1053,80 +1095,211 @@ def _apply_sc_metadata(
         return False
 
 
-def _convert_to_aiff(src_path: Path) -> Path | None:
-    """Convert any audio file to AIFF (PCM s16le) via ffmpeg.
+# ── Download format (setting sc_download_format) ───────────────────────────────
 
-    AIFF stores uncompressed PCM, identical to WAV — no further quality loss
-    beyond whatever was in the source. Returns the new path on success, or
-    None on any failure (caller should keep the original file).
+# Setting values. "auto" is the old name of "original" and stays valid in settings.json.
+DOWNLOAD_FORMATS = ("aiff", "alac", "flac", "wav", "mp3", "original")
+
+# Per target: extension, codec args for a 16-bit or lossy source, codec args for a deeper
+# lossless source. Rules of the format converter (app/library_format_swap.py): AIFF stays
+# pcm_s16le (AIFF-C 'sowt', like the library's AIFF files) unless the source has more than
+# 16 bit. A lossy source has no bit depth: pinned to 16 bit, ffmpeg would otherwise write
+# its float samples as 24-bit FLAC/ALAC (measured 2026-11-30).
+_TARGET_ENCODE: dict[str, tuple[str, list[str], list[str]]] = {
+    "aiff": (".aiff", ["-c:a", "pcm_s16le"], ["-c:a", "pcm_s24be"]),
+    "wav": (".wav", ["-c:a", "pcm_s16le"], ["-c:a", "pcm_s24le"]),
+    "flac": (
+        ".flac",
+        ["-c:a", "flac", "-sample_fmt", "s16"],
+        ["-c:a", "flac", "-sample_fmt", "s32"],
+    ),
+    "alac": (
+        ".m4a",
+        ["-c:a", "alac", "-sample_fmt", "s16p"],
+        ["-c:a", "alac", "-sample_fmt", "s32p"],
+    ),
+    "mp3": (".mp3", ["-c:a", "libmp3lame"], ["-c:a", "libmp3lame"]),
+}
+# A file that already is the target is never encoded again (an MP3 stays the MP3 it is).
+_TARGET_SAME_EXTS = {
+    "aiff": (".aiff", ".aif"),
+    "wav": (".wav",),
+    "flac": (".flac",),
+    "mp3": (".mp3",),
+}
+# A 60-min set to lossless PCM can take minutes on a slow disk (plan perf budget).
+_CONVERT_TIMEOUT = _DOWNLOAD_TIMEOUT * 2
+
+
+def _download_target() -> str:
+    """The ``sc_download_format`` setting as one of DOWNLOAD_FORMATS.
+
+    "auto", null (a settings POST without the key) and unknown values keep the file as
+    SoundCloud served it, as before the dropdown; so does any error reading the setting.
     """
-    if src_path.suffix.lower() in (".aiff", ".aif"):
-        return src_path  # already AIFF
-
-    ffmpeg = resolve_for_encoder("pcm_s16le")
-    if not ffmpeg.available or not ffmpeg.binary:
-        logger.error("[SC-DL] AIFF conversion skipped, no usable ffmpeg: %s", ffmpeg.reason)
-        return None
-
-    aiff_path = src_path.with_suffix(".aiff")
-    cmd = [
-        ffmpeg.binary,
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-i",
-        str(src_path),
-        "-c:a",
-        "pcm_s16le",
-        "-vn",  # drop embedded artwork — re-applied via mutagen afterwards
-        "-y",
-        str(aiff_path),
-    ]
-    try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=_DOWNLOAD_TIMEOUT,
-        )
-        if result.returncode != 0 or not aiff_path.exists() or aiff_path.stat().st_size < 1024:
-            logger.error(
-                "[SC-DL] AIFF conversion failed (code=%s): %s",
-                result.returncode,
-                (result.stderr or "")[:300],
-            )
-            aiff_path.unlink(missing_ok=True)
-            return None
-
-        # Conversion succeeded — remove the original to free the slot
-        try:
-            src_path.unlink()
-        except OSError as exc:
-            logger.debug("[SC-DL] could not remove pre-AIFF source %s: %s", src_path, exc)
-
-        logger.info(
-            "[SC-DL] Converted to AIFF: %s (%d bytes)",
-            aiff_path.name,
-            aiff_path.stat().st_size,
-        )
-        return aiff_path
-    except subprocess.TimeoutExpired:
-        logger.error("[SC-DL] ffmpeg AIFF conversion timed out")
-        aiff_path.unlink(missing_ok=True)
-        return None
-    except OSError as exc:
-        logger.error("[SC-DL] ffmpeg unavailable for AIFF conversion: %s", exc)
-        return None
-
-
-def _aiff_requested() -> bool:
-    """Cheap settings probe — defaults to False on any error."""
     try:
         from .services import SettingsManager
 
-        return SettingsManager.load().get("sc_download_format", "auto") == "aiff"
-    except Exception:
+        value = SettingsManager.load().get("sc_download_format")
+    except Exception as exc:
+        logger.warning("[SC-DL] sc_download_format unreadable, keeping the source format: %s", exc)
+        return "original"
+    return value if value in DOWNLOAD_FORMATS else "original"
+
+
+def _is_alac(path: Path) -> bool:
+    """True for an .m4a holding Apple Lossless; an HLS download is AAC."""
+    import mutagen
+    from mutagen.mp4 import MP4
+
+    try:
+        info = MP4(str(path)).info
+    except (mutagen.MutagenError, OSError, ValueError) as exc:
+        logger.debug("[SC-DL] codec probe failed for %s: %s", path.name, exc)
         return False
+    # getattr: mutagen types FileType.info as None, MP4 sets an MP4Info at load.
+    return str(getattr(info, "codec", "")).startswith("alac")
+
+
+def _format_label(path: Path) -> str:
+    """Format name for the download task card: AAC or ALAC for an .m4a, else the extension."""
+    suffix = path.suffix.lower()
+    if suffix in (".m4a", ".mp4"):
+        return "ALAC" if _is_alac(path) else "AAC"
+    if suffix == ".aif":
+        return "AIFF"
+    return suffix.lstrip(".").upper() or "?"
+
+
+def _free_path(path: Path) -> Path:
+    """``path``, or ``stem (N).ext`` when that name is taken: a convert never overwrites."""
+    candidate, n = path, 1
+    while candidate.exists():
+        candidate = path.with_name(f"{path.stem} ({n}){path.suffix}")
+        n += 1
+    return candidate
+
+
+def _convert_to_target_format(src_path: Path, target: str) -> Path | None:
+    """Encode a fresh download into ``target`` (one of DOWNLOAD_FORMATS).
+
+    Returns the new file (the source is deleted), ``src_path`` itself when there is
+    nothing to do ("original", or the file already is that format), or None when the
+    conversion failed and the source stays as it is.
+
+    ``-map_metadata 0`` keeps the source's own tags. ``-vn`` drops its cover, which not
+    every container takes as a stream; mutagen writes it back, with the tag fields the
+    app reads. MP3 is CBR: 320k from a lossless source, a lossy one keeps its own rate
+    (a 256k AAC never becomes 320k).
+    """
+    encode = _TARGET_ENCODE.get(target)
+    if encode is None or src_path.suffix.lower() in _TARGET_SAME_EXTS.get(target, ()):
+        return src_path
+    if target == "alac" and _is_alac(src_path):
+        return src_path
+
+    from . import audio_tags
+    from . import library_format_swap as converter
+
+    ext, args_16, args_deep = encode
+    try:
+        if target == "mp3":
+            args = [*args_16, "-b:a", f"{converter._mp3_kbps_for(src_path, 'mp3')}k"]
+        else:
+            depth = converter._probe_bit_depth(src_path)
+            args = args_deep if depth is not None and depth > 16 else args_16
+    except RuntimeError as exc:  # a lossy source whose bitrate cannot be probed
+        logger.error("[SC-DL] %s conversion skipped for %s: %s", target, src_path.name, exc)
+        return None
+
+    ffmpeg = resolve_for_encoder(args[1])
+    if not ffmpeg.available or not ffmpeg.binary:
+        logger.error("[SC-DL] %s conversion skipped, no usable ffmpeg: %s", target, ffmpeg.reason)
+        return None
+
+    work = src_path.with_name(f"{src_path.stem}.tmp{ext}")
+    cmd = [ffmpeg.binary, "-hide_banner", "-loglevel", "error", "-i", str(src_path), "-vn"]
+    cmd += [*args, "-map_metadata", "0"]
+    if target == "aiff":
+        cmd += ["-write_id3v2", "1"]  # the source's tags into the ID3 chunk Rekordbox reads
+    cmd += ["-y", str(work)]
+    started = time.monotonic()
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=_CONVERT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        logger.error("[SC-DL] %s conversion timed out after %ds", target, _CONVERT_TIMEOUT)
+        work.unlink(missing_ok=True)
+        return None
+    except OSError as exc:
+        logger.error("[SC-DL] ffmpeg unavailable for %s conversion: %s", target, exc)
+        return None
+    if result.returncode != 0 or not work.is_file() or work.stat().st_size < 1024:
+        logger.error(
+            "[SC-DL] %s conversion failed (code=%s): %s",
+            target,
+            result.returncode,
+            (result.stderr or "")[:300],
+        )
+        work.unlink(missing_ok=True)
+        return None
+
+    # ffmpeg maps tags per container (WAV only gets a RIFF INFO list mutagen and the
+    # importer do not read): the source's fields and cover go on once more via mutagen.
+    carried = {k: v for k, v in audio_tags.read_tags(src_path).items() if v}
+    cover = audio_tags.read_artwork(src_path)
+    if (carried or cover) and not audio_tags.write_tags(work, carried, artwork=cover, backup=False):
+        logger.warning("[SC-DL] source tags/cover not carried into %s", work.name)
+    try:
+        src_path.unlink()
+    except OSError as exc:
+        logger.warning("[SC-DL] could not remove the pre-convert source %s: %s", src_path, exc)
+    final = _free_path(src_path.with_suffix(ext))
+    try:
+        work.replace(final)
+    except OSError as exc:  # the source may be gone already: keep the converted file
+        logger.warning("[SC-DL] converted file kept as %s: %s", work.name, exc)
+        final = work
+    logger.info(
+        "[SC-DL] Converted to %s in %.1fs: %s (%d bytes)",
+        target,
+        time.monotonic() - started,
+        final.name,
+        final.stat().st_size,
+    )
+    return final
+
+
+def _library_track_for(file_path: Path) -> str | None:
+    """Id of the library track whose file is ``file_path``, or None."""
+    try:
+        from .database import db
+
+        tracks = dict(getattr(db, "tracks", None) or {})
+    except Exception as exc:  # no library loaded: nothing to match
+        logger.debug("[SC-DL] library lookup skipped: %s", exc)
+        return None
+    target = file_path.absolute()  # MUSIC_DIR is cwd-relative; library paths are absolute
+    for tid, track in tracks.items():
+        path = track.get("path") if isinstance(track, dict) else None
+        if path and Path(path) == target:
+            return str(tid)
+    return None
+
+
+def _import_retry_file(record: dict) -> Path | None:
+    """The file of a download that never reached the library, for a retry; else None.
+
+    'import_failed' rows, and 'analyzed' rows without a library id: what a failed import
+    left behind before that status existed. In-flight rows are left alone (their own
+    thread may still import), and the file must still be where the download put it.
+    """
+    if record.get("status") not in ("import_failed", "analyzed"):
+        return None
+    if _normalize_track_id(record.get("local_track_id")):
+        return None
+    raw = record.get("file_path")
+    path = Path(raw) if raw else None
+    return path if path is not None and path.is_file() else None
 
 
 # ── Downloader ─────────────────────────────────────────────────────────────────
@@ -1200,13 +1373,24 @@ class SoundCloudDownloader:
 
         # ── Gate: Deduplication — skip download but STILL link to playlist ────
         if registry.is_already_downloaded(sc_track_id):
+            existing = registry.get_record(sc_track_id) or {}
+            retry_file = _import_retry_file(existing)
+            if retry_file is not None:
+                return self._retry_import(
+                    task_id,
+                    sc_track_id=sc_track_id,
+                    title=title,
+                    artist=artist,
+                    file_path=retry_file,
+                    sc_playlist_title=sc_playlist_title,
+                    on_complete=on_complete,
+                )
             logger.info(
                 "[SC-DL] Skipped download sc_id=%s '%s' — already in registry. "
                 "Linking to playlist if applicable.",
                 sc_track_id,
                 title,
             )
-            existing = registry.get_record(sc_track_id) or {}
             raw_id = existing.get("local_track_id")
             local_track_id = _normalize_track_id(raw_id)
             # Self-heal: if registry held a Tuple-string blob, persist the cleaned ID
@@ -1423,22 +1607,31 @@ class SoundCloudDownloader:
             tmp_path = None  # moved, no longer needs cleanup
             logger.info("[SC-DL] Saved: %s", final_path)
 
-            # Step 3a — Optional AIFF conversion (lossless PCM via ffmpeg) ─────
-            # The source codec is whatever SC served (MP3/AAC/WAV/FLAC). PCM AIFF
-            # neither gains nor loses quality vs. the source — it just lifts the
-            # file into a DJ-friendly uncompressed container. Hash + tags are
-            # applied to the AIFF artifact, not the discarded source.
-            if _aiff_requested():
+            # Step 3a — Download format (sc_download_format, AIFF by default) ──
+            # The source codec is whatever SC served (MP3/AAC/WAV/FLAC). A lossless
+            # target re-wraps it without further loss but cannot add quality: a lossy
+            # stream stays lossy inside. Hash + tags go onto the converted file.
+            target = _download_target()
+            source_format = _format_label(final_path)
+            logger.info("[SC-DL] format-policy=%s source=%s", target, ext.lstrip("."))
+            if target != "original":
                 self._update_task(task_id, status="Converting", progress=82)
-                aiff_path = _convert_to_aiff(final_path)
-                if aiff_path:
-                    final_path = aiff_path
-                    ext = ".aiff"
-                else:
+                converted = _convert_to_target_format(final_path, target)
+                if converted is None:
                     logger.warning(
-                        "[SC-DL] AIFF conversion failed, keeping source format: %s",
+                        "[SC-DL] %s conversion failed, keeping source format: %s",
+                        target,
                         final_path.name,
                     )
+                else:
+                    final_path = converted
+                    ext = final_path.suffix.lower()
+            self._update_task(
+                task_id,
+                format_target=target,
+                format_source=source_format,
+                format_result=_format_label(final_path),
+            )
 
             # Step 3b — Write SC metadata + cover art onto the file ────────────
             self._update_task(task_id, status="Tagging", progress=84)
@@ -1525,7 +1718,10 @@ class SoundCloudDownloader:
             if tmp_path and tmp_path.exists():
                 with contextlib.suppress(OSError):
                     tmp_path.unlink()
-            err = f"Interner Fehler: {exc}"
+            if isinstance(exc, SoundCloudRateLimited):
+                err = f"SoundCloud drosselt gerade ({exc}) — später erneut versuchen."
+            else:
+                err = f"Interner Fehler: {exc}"
             self._update_task(task_id, status="Error", error=err)
             registry.mark_failed(sc_track_id, err)
             if on_complete:
@@ -1621,7 +1817,7 @@ class SoundCloudDownloader:
                         key=key,
                         file_path=str(file_path),
                     )
-                local_track_id = self._auto_import(file_path, analysis_result=result)
+                local_track_id, import_error = self._auto_import(file_path, analysis_result=result)
                 if task_id and local_track_id:
                     self._update_task(task_id, local_track_id=local_track_id)
 
@@ -1648,8 +1844,16 @@ class SoundCloudDownloader:
                     local_track_id,
                 )
 
+                if not local_track_id:
+                    # On disk but not in the library (Rekordbox holding master.db, say).
+                    # Not "Completed": the next download request imports this file.
+                    self._mark_import_failed(
+                        task_id, sc_track_id, f"Library-Import fehlgeschlagen: {import_error}"
+                    )
+                    return
+
                 # Auto-sort into SC playlist after import
-                if sc_playlist_title and local_track_id:
+                if sc_playlist_title:
                     if task_id:
                         self._update_task(task_id, status="Sorting", progress=98)
                     self._auto_add_to_playlist(local_track_id, sc_playlist_title)
@@ -1668,14 +1872,73 @@ class SoundCloudDownloader:
                     self._update_task(
                         task_id, status="Analysis Failed", progress=100, error=str(exc)
                     )
+                if not local_track_id:
+                    # Left at 'analyzing', every later request was skipped as a duplicate.
+                    self._mark_import_failed(None, sc_track_id, f"Analyse fehlgeschlagen: {exc}")
 
         thread = threading.Thread(target=_analyze, daemon=True, name=f"sc-analyze-{sc_track_id}")
         thread.start()
 
-    def _auto_import(self, file_path: Path, analysis_result: dict | None = None) -> str | None:
+    def _mark_import_failed(self, task_id: str | None, sc_track_id: str, reason: str) -> None:
+        """Registry 'import_failed' (the dedup gate retries it) + a truthful task status."""
+        message = f"{reason[:300]} — Datei liegt bereit, erneuter Download importiert sie."
+        registry.register_download(
+            sc_track_id=sc_track_id,
+            title="",
+            artist="",
+            status="import_failed",
+            error_message=message,
+        )
+        if task_id:
+            self._update_task(task_id, status="Import Failed", progress=100, error=message)
+
+    def _retry_import(
+        self,
+        task_id: str,
+        *,
+        sc_track_id: str,
+        title: str,
+        artist: str,
+        file_path: Path,
+        sc_playlist_title: str | None,
+        on_complete: Callable | None,
+    ) -> str:
+        """Analyse + import a file whose earlier import failed; nothing is downloaded."""
+        logger.info("[SC-DL] Import retry sc_id=%s from %s", sc_track_id, file_path.name)
+        # Before the thread starts: a second request meanwhile sees 'analyzing' and skips.
+        registry.register_download(sc_track_id=sc_track_id, title="", artist="", status="analyzing")
+        now = time.time()
+        self._set_task(
+            task_id,
+            {
+                "id": task_id,
+                "sc_track_id": sc_track_id,
+                "title": title,
+                "artist": artist,
+                "playlist_title": sc_playlist_title or "",
+                "status": "Analyzing",
+                "progress": 88,
+                "error": None,
+                "start_time": now,
+                "stage_history": [{"stage": "Analyzing", "ts": now}],
+                "import_retry": True,
+                "local_track_id": None,
+                "bpm": None,
+                "key": None,
+                "file_path": str(file_path),
+            },
+        )
+        if on_complete:
+            on_complete(task_id, True, None)  # no new file, as for a dedup skip
+        self._trigger_analysis_async(sc_track_id, file_path, sc_playlist_title, task_id=task_id)
+        return task_id
+
+    def _auto_import(
+        self, file_path: Path, analysis_result: dict | None = None
+    ) -> tuple[str | None, str | None]:
         """
         Import the downloaded track into the library.
-        Returns the new local track_id string, or None on failure.
+        Returns ``(track_id, None)``, or ``(None, reason)`` when the import failed.
         Passes full analysis result (if any) so the importer skips re-analysis.
         """
         try:
@@ -1689,12 +1952,17 @@ class SoundCloudDownloader:
                 track_id = result
             if track_id:
                 logger.info("[SC-DL] Imported into library: track_id=%s", track_id)
-            else:
-                logger.warning("[SC-DL] Import returned no track_id for %s", file_path)
-            return str(track_id) if track_id else None
+                return str(track_id), None
+            logger.warning("[SC-DL] Import returned no track_id for %s", file_path)
+            return None, "keine Track-ID vom Import"
         except Exception as exc:
             logger.error("[SC-DL] Auto-import failed for %s: %s", file_path, exc)
-            return None
+            known = _library_track_for(file_path)
+            if known:
+                # An earlier attempt got the row in and failed after it ("already exists").
+                logger.info("[SC-DL] %s is in the library already as %s", file_path.name, known)
+                return known, None
+            return None, str(exc) or type(exc).__name__
 
     def _write_companion_anlz(self, file_path: Path, result: dict) -> None:
         """Write DAT/EXT/2EX into the LMS ANLZ cache (never next to the audio file).

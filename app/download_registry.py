@@ -5,7 +5,7 @@ Architecture:
   - sc_track_id (TEXT, UNIQUE): Primary dedup key. O(1) B-tree index lookup.
   - sha256_hash (TEXT, INDEXED): Content-based dedup catches re-uploads with new IDs.
   - device_id (TEXT): Stable UUID per machine — enables multi-device history aggregation.
-  - status flow: downloading → downloaded → analyzing → analyzed | failed
+  - status flow: downloading → downloaded → analyzing → analyzed | import_failed | failed
 
 Legal note:
   This registry only records tracks that were explicitly marked 'downloadable: true'
@@ -271,6 +271,8 @@ def register_download(
       'downloaded'   → file on disk, not yet analyzed
       'analyzing'    → BPM/key analysis in progress
       'analyzed'     → full pipeline complete
+      'import_failed'→ file on disk, library import failed; the next download request
+                       for the track imports that file (soundcloud_downloader)
       'failed'       → permanent failure (track can be retried by deleting this record)
     """
     now = datetime.now(timezone.utc).isoformat()
