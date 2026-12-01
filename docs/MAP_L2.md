@@ -6431,6 +6431,49 @@ Scan an audio library with ffprobe, aggregate codec/bitrate/sample-rate.
 - `classify()` — Bucket per club-readiness tier.
 - `main()`
 
+### `scripts/dev_dashboard.py`
+
+Live development dashboard: roadmap, running work, history, open decisions, research pipeline.
+
+- `SourceError` — Expected failure of a data source; the message is shown on the page.
+- `run_cmd()` — (returncode, stdout, stderr).
+- `default_projects_dir()` — Claude Code's project dir of the main checkout (where workflow journals land).
+- `Source` — One data source, computed at most once per `ttl` seconds.
+- `  Source.get()`
+- `  Source.status()`
+- `gh_json()`
+- `check_state()` — One statusCheckRollup entry -> pass | fail | pending | skip | unknown.
+- `short_check_name()` — 'Python — ruff + mypy + pytest' -> 'Python'.
+- `normalize_pr()`
+- `open_prs()`
+- `merged_prs()`
+- `main_ref()` — origin/<base> unless the local <base> contains it (or is the only one).
+- `commits_per_day()`
+- `feature_row()`
+- `roadmap_state()` — Per release the numbers of `feature_map.py --roadmap` plus the feature lists.
+- `decisions_state()`
+- `tested_growth()` — Cumulative count of tested features by their `tested` date (YYYY-MM counts on the 1st).
+- `registry_state()`
+- `site_row()`
+- `sites_state()`
+- `summarize_result()` — The parts of an agent's structured output worth a glance: PR, verdict, issue counts.
+- `parse_journal()` — Events of one run -> tasks keyed by journal key; a retry reuses its key.
+- `run_meta()` — Run name, description and phase titles from <session>/workflows/scripts/<name>-<run>.js.
+- `run_snapshot()` — <session>/workflows/<run>.json, written when a run ends - None if missing or older
+- `read_run()`
+- `scan_runs()` — Every workflow run whose journal changed within `days`, running ones first.
+- `link_reviews()` — Copies of the PR rows with the verdicts of the agents that built or reviewed them.
+- `pipeline_state()`
+- `kpis()`
+- `Dashboard` — The cached data sources and the /api/state assembly.
+- `  Dashboard.state()`
+- `render_page()` — The page; with `state` a static snapshot (embedded data, no polling).
+- `DashboardServer`
+- `Handler`
+- `  Handler.do_GET()`
+- `  Handler.log_message()`
+- `main()`
+
 ### `scripts/feature_map.py`
 
 Feature registry plus a live overlay of which branch or worktree touches which feature.
