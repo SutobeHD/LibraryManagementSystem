@@ -1981,6 +1981,7 @@ function commitsChart(c, W) {
     grid += `<line class="${v ? "grid" : "axis"}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="tick" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${n(v)}</text>`;
   }
   let cols = "", labels = "", maxDone = false;
+  const firstWeekly = (cnt - 1) % 7; // weekly ticks count back from today; day 0 only if apart
   c.days.forEach((d, i) => {
     const x0 = fx(L + i * band), x = fx(L + i * band + (band - bw) / 2);
     const lab = `${fmtDay(d.date, WDM)}${d.merges ? ` · ${n(d.merges)} PR-${s1(d.merges, "Merge", "Merges")}` : ""}`;
@@ -1990,7 +1991,7 @@ function commitsChart(c, W) {
       maxDone = true;
       labels += `<text class="val" x="${fx(x + bw / 2)}" y="${y(d.commits) - 6}" text-anchor="middle">${n(max)}</text>`;
     }
-    if (i === 0 || i === cnt - 1 || (cnt - 1 - i) % 7 === 0) {
+    if ((cnt - 1 - i) % 7 === 0 || (i === 0 && firstWeekly >= 4)) {
       labels += `<text class="tick" x="${fx(x0 + band / 2)}" y="${H - 8}" text-anchor="middle">${esc(fmtDay(d.date, DM))}</text>`;
     }
   });
