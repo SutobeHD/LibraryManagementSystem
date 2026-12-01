@@ -2,47 +2,91 @@
 
 M1 mutation engine. For each requested fix it runs the plan's 6-step order:
 
-  1. ``before_sha1`` = SHA-1 of the audio file bytes,
-  2. snapshot the current ``DjmdContent`` row (pre-image) to the sidecar,
-  3. under ``db_lock()``: write ``master.db`` (``update_tracks_metadata``),
+  1. snapshot the current ``DjmdContent`` row (pre-image) — inside ``db_lock()``,
+  2. under the same ``db_lock()`` hold: write ``master.db`` (``update_tracks_metadata``),
+  3. ``before_sha1`` = SHA-1 of the audio file bytes (file's tag-write lock held),
   4. best-effort mirror the change into the audio file's tags,
   5. ``after_sha1`` = SHA-1 of the file after the tag write,
   6. journal one undo-log row (``schema.record_mutation``).
 
-Steps 1 and 5 are skipped entirely when ``write_tags=False``: no file is touched,
-so hashing it twice would only read the whole library off disk for nothing.
+Steps 3-5 are skipped entirely when ``write_tags=False``: no file is touched, so
+hashing it twice would only read the whole library off disk for nothing. The file's
+tag-write lock is taken before the ``master.db`` lock is released (as the track-edit
+routes do), so a concurrent edit of the same track cannot land its tag in between.
 
-:func:`revert_run` replays a run's mutations in reverse, restoring each
-pre-image field value in ``master.db`` (+ tags) so the whole run is undone. A
-mutation journalled against a whole entity (``entity_kind != 'content'``, e.g. a
+The journalled pre-image (``before_json``) is a copy of the row as it was before the
+write: the cached ``ID``/``Title``/``Artist``/``path`` plus, when the backend can
+serve it, the raw ``DjmdContent`` row under ``djmd_content``. (It used to be the
+live cache dict itself, which the write updates in place — the "pre-image" was
+journalled after the write.)
+
+A :class:`FixRequest` may carry ``expect_before``: the value the user reviewed. It
+is compared inside the lock, right before the write; a row that changed since the
+scan is skipped (``RunStats.stale``), never overwritten.
+
+:func:`revert_run` replays a run's mutations in reverse. A field that no longer
+holds the value the run wrote (the user edited it since) is left alone and counted
+as a conflict — the revert never clobbers a later edit. A content row whose raw
+pre-image carries the field's column is restored column-for-column through
+``update_content`` (``RESTORE_COLUMNS``) — the field setter cannot do that for an
+artist: ``update_content_artist(tid, "")`` mints an empty-name ``DjmdArtist`` row
+instead of clearing ``artist_id``. Older rows fall back to the field setter. Files
+the run re-tagged are then put back: byte-for-byte from the tag-write backup
+(``app/tag_backups.py``) when the file is still exactly what the run left and a
+backup copy has the run's ``before_sha1``, else by re-writing the old tag values.
+A mutation journalled against a whole entity (``entity_kind != 'content'``, e.g. a
 ``DjmdArtist`` row an artist merge deleted) is instead re-INSERTed through the
 injected DB's ``restore_entity``.
 
-Every ``master.db`` write holds ``db_lock()`` — the M1 own-writers half of the
-invariant. The systemic retrofit of the other 85 unguarded writers is a parked
-topic (see the research doc Risks section); this module does not own that fix.
+``update_content`` bumps ``rb_local_usn`` + ``updated_at`` on every write, revert
+included — Rekordbox's change tracking must see the revert. Every other column
+comes back as the pre-image holds it.
 
-The DB handle is injected (not imported) so tests drive a fake. ``db_lock`` and
-``audio_tags`` are reached through the thin :func:`_db_lock` / :func:`_write_tags`
-indirections — lazily imported so importing this module doesn't pull the heavy
-``app.database`` → ``rbox``/``anlz_safe`` chain, and so tests can monkeypatch the
-lock and tag-write in isolation.
+Every ``master.db`` write holds ``db_lock()`` — the M1 own-writers half of the
+invariant. The systemic retrofit of the other unguarded writers is a parked topic
+(see the research doc Risks section); this module does not own that fix.
+
+The DB handle is injected (not imported) so tests drive a fake. ``db_lock``,
+``audio_tags`` and ``tag_backups`` are reached through thin lazily-imported
+indirections (:func:`_db_lock`, :func:`_write_tags`, :func:`_file_locks`,
+:func:`_restore_exact`) so importing this module doesn't pull the heavy
+``app.database`` → ``rbox``/``anlz_safe`` chain, and tests can monkeypatch them.
 """
 
 from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Iterable, Sequence
-from contextlib import AbstractContextManager
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Sequence
+from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
 from app.metadata_fixer import schema
-from app.track_fields import UnknownTrackIds
+from app.track_fields import TrackFieldError, UnknownTrackIds
 
 logger = logging.getLogger("METADATA_FIXER_APPLIER")
+
+#: Library field -> ``DjmdContent`` column a revert writes the journalled pre-image
+#: value back into. Measured 2026-11-30 on a library copy: ``update_content`` bumps
+#: only ``rb_local_usn`` + ``updated_at`` besides the column it sets.
+RESTORE_COLUMNS: dict[str, str] = {"Title": "title", "Artist": "artist_id"}
+
+#: Cached-track keys journalled next to the raw row. The cache also carries the beat
+#: grid and cues — neither needed for a revert nor small.
+_TRACK_KEYS = ("ID", "Title", "Artist", "path")
+
+#: Library paths that are no local file (streaming rows) never get a tag write.
+_STREAMING_PREFIXES = ("soundcloud:", "spotify:", "tidal:", "beatport:")
+
+#: ``should_abort`` is polled before every this-many writes (a process scan, ~20 ms).
+ABORT_CHECK_EVERY = 25
+
+ProgressFn = Callable[[int, int], None]
+AbortFn = Callable[[], bool]
 
 
 def _db_lock() -> AbstractContextManager[None]:
@@ -52,35 +96,83 @@ def _db_lock() -> AbstractContextManager[None]:
     return db_lock()
 
 
-def _write_tags(src: str, updates: dict[str, Any]) -> None:
+def _write_tags(src: str, updates: dict[str, Any]) -> bool:
     """Best-effort audio-file tag mirror (lazy import; monkeypatch target)."""
     from app import audio_tags
 
-    audio_tags.write_tags(src, updates)
+    return bool(audio_tags.write_tags(src, updates))
+
+
+def _file_locks(paths: list[str]) -> AbstractContextManager[Any]:
+    """Tag-write locks of ``paths`` (``audio_tags.FileWriteLocks``; monkeypatch target)."""
+    from app import audio_tags
+
+    return audio_tags.FileWriteLocks(paths)
+
+
+def _restore_exact(path: str, want_sha1: str) -> bool:
+    """Put back the tag-write backup copy whose bytes hash to ``want_sha1``.
+
+    Only a copy with exactly the run's pre-image qualifies: the backup store keeps the
+    file as it was before the app's FIRST write, which predates this run when another
+    edit wrote the file earlier — restoring that one would undo the other edit too.
+    Caller holds the file's tag-write lock. Never raises.
+    """
+    from app import tag_backups
+
+    try:
+        for entry, _payload in reversed(tag_backups.generations(path)):
+            if _file_sha1(str(entry.copy)) == want_sha1:
+                return bool(tag_backups.restore(path, entry))
+    except (OSError, ValueError) as exc:
+        logger.warning("metadata_fixer: exact file restore failed: %s", exc)
+    return False
 
 
 @dataclass(frozen=True)
 class FixRequest:
     """One requested change: set ``content_id``'s ``field`` to ``after_value``.
 
-    ``field`` is the ``master.db`` column key forwarded to
-    ``update_tracks_metadata`` (e.g. ``"Title"`` / ``"ArtistName"``). Mapping a
-    detector ``Match`` to a ``FixRequest`` is the route's job (T6), not the
-    applier's — this keeps the engine independent of the detector's shape.
+    ``field`` is the ``master.db`` key forwarded to ``update_tracks_metadata`` —
+    ``"Title"`` or ``"Artist"`` (``"ArtistName"`` is UI-only and refused by
+    ``app.track_fields``). Mapping a detector ``Match`` to a ``FixRequest`` is the
+    service's job (``service.plan_fixes``), not the applier's.
     """
 
     content_id: str
     rule_id: int
     field: str
     after_value: str
+    #: The (stripped) value the user reviewed; None = no check.
+    expect_before: str | None = None
+
+
+@dataclass
+class RunStats:
+    """Counters one apply / revert fills in (optional out-parameter)."""
+
+    skipped: int = 0  # apply: the library refused the row (unknown id, bad value)
+    stale: int = 0  # apply: the row no longer holds the reviewed value
+    tags_written: int = 0
+    tags_failed: int = 0
+    conflicts: int = 0  # revert: the field was edited after the run, left alone
+    files_exact: int = 0  # revert: file back byte-for-byte (or never changed)
+    files_rewritten: int = 0  # revert: old tag values written again
+    files_failed: int = 0
+    files_left: int = 0  # revert without tag writes: files keep the run's tags
+    aborted: bool = False  # should_abort() said stop (Rekordbox opened mid-run)
+
+    def as_dict(self) -> dict[str, int | bool]:
+        return dict(self.__dict__)
 
 
 class _DB(Protocol):
     """Minimal slice of ``RekordboxDB`` the applier needs (injected).
 
-    ``restore_entity(entity_kind, entity_id, row) -> bool`` is optional: only a
-    DB that journals whole-entity mutations (the artist merge) has to provide
-    it, and :func:`revert_run` probes for it instead of requiring it.
+    Optional, probed with ``getattr``: ``get_content_by_id`` / ``update_content``
+    (raw ``DjmdContent`` pre-image + column restore — the live facade has both) and
+    ``restore_entity(entity_kind, entity_id, row) -> bool`` (only a DB that journals
+    whole-entity mutations, the artist merge, provides it).
     """
 
     def get_track_details(self, tid: str) -> dict[str, Any] | None: ...
@@ -106,17 +198,147 @@ def _file_sha1(path: str | None) -> str | None:
     return h.hexdigest()
 
 
-def _write_one(db: _DB, content_id: str, updates: dict[str, Any]) -> bool:
-    """Single locked ``master.db`` write. Returns the DB's success flag.
+def _tag_target(src: Any) -> str | None:
+    """The path a tag write may touch: a non-empty, non-streaming library path."""
+    if not src or not isinstance(src, str) or src.startswith(_STREAMING_PREFIXES):
+        return None
+    return src
 
-    An id the library no longer holds is False (skipped), as before the facade
-    raised ``UnknownTrackIds`` for it.
+
+def _json_safe(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    return str(value)
+
+
+def _content_snapshot(db: _DB, content_id: str) -> dict[str, Any] | None:
+    """Raw ``DjmdContent`` row as JSON-safe dict, or None (XML mode, fake DB, rbox error)."""
+    getter = getattr(db, "get_content_by_id", None)
+    if getter is None:
+        return None
+    try:
+        item = getter(str(content_id))
+        raw = item.to_dict() if item is not None else None
+    except Exception as exc:  # rbox is a compiled extension: raised type not contractual
+        logger.warning("metadata_fixer: pre-image read failed for %s: %s", content_id, exc)
+        return None
+    if not isinstance(raw, dict):
+        return None
+    return {str(k): _json_safe(v) for k, v in raw.items()}
+
+
+def _pre_image(db: _DB, content_id: str, field: str) -> dict[str, Any]:
+    """Copy of the row before the write (``field`` included). Caller holds ``db_lock()``."""
+    cached = db.get_track_details(content_id) or {}
+    keys = (*_TRACK_KEYS, field)
+    image: dict[str, Any] = {k: _json_safe(cached.get(k)) for k in keys if k in cached}
+    raw = _content_snapshot(db, content_id)
+    if raw is not None:
+        image["djmd_content"] = raw
+    return image
+
+
+def _update(db: _DB, content_id: str, updates: dict[str, Any]) -> bool:
+    """One ``master.db`` write. Caller holds ``db_lock()``. False = row refused."""
+    try:
+        return bool(db.update_tracks_metadata([content_id], updates))
+    except (UnknownTrackIds, TrackFieldError) as exc:
+        logger.warning("metadata_fixer: library refused %s: %s", content_id, exc)
+        return False
+
+
+def _norm(value: Any) -> str:
+    return "" if value is None else str(value).strip()
+
+
+def _apply_one(db: _DB, run_id: str, fix: FixRequest, *, write_tags: bool, stats: RunStats) -> bool:
+    updates = {fix.field: fix.after_value}
+    with ExitStack() as held:
+        with _db_lock():
+            before_json = _pre_image(db, fix.content_id, fix.field)
+            before_value = before_json.get(fix.field)
+            if fix.expect_before is not None and _norm(before_value) != fix.expect_before:
+                stats.stale += 1  # edited since the scan: the reviewed fix no longer fits
+                return False
+            if not _update(db, fix.content_id, updates):
+                stats.skipped += 1
+                return False
+            src = before_json.get("path")
+            target = _tag_target(src) if write_tags else None
+            if target is not None:
+                held.enter_context(_file_locks([target]))
+        before_sha1 = after_sha1 = None
+        if target is not None:
+            before_sha1 = _file_sha1(target)
+            if _write_tags(target, updates):
+                stats.tags_written += 1
+            else:
+                stats.tags_failed += 1
+            after_sha1 = _file_sha1(target)
+
+    schema.record_mutation(
+        run_id,
+        fix.content_id,
+        fix.rule_id,
+        fix.field,
+        before_value=before_value,
+        after_value=fix.after_value,
+        before_json=before_json,
+        before_sha1=before_sha1,
+        after_sha1=after_sha1,
+        file_path=src if isinstance(src, str) else None,
+    )
+    return True
+
+
+def _abort_now(should_abort: AbortFn | None, index: int, stats: RunStats) -> bool:
+    """Poll ``should_abort`` every :data:`ABORT_CHECK_EVERY` items (index is 0-based)."""
+    if should_abort is None or index % ABORT_CHECK_EVERY:
+        return False
+    if should_abort():
+        stats.aborted = True
+    return stats.aborted
+
+
+def apply_fixes(
+    db: _DB,
+    fixes: Iterable[FixRequest],
+    *,
+    rule_ids: Sequence[int],
+    write_tags: bool = True,
+    note: str = "",
+    on_progress: ProgressFn | None = None,
+    stats: RunStats | None = None,
+    should_abort: AbortFn | None = None,
+) -> tuple[str, int]:
+    """Apply ``fixes`` in one journalled run. Returns ``(run_id, applied_count)``.
+
+    A row the library refuses is skipped (``stats.skipped``), one that changed since
+    the scan too (``stats.stale``). ``should_abort`` returning True stops the run
+    before its next write (``stats.aborted``, run ``failed``). Anything that raises
+    marks the run ``failed`` and propagates. Either way what was written so far
+    stays journalled, so the run can still be reverted.
     """
-    with _db_lock():
-        try:
-            return db.update_tracks_metadata([content_id], updates)
-        except UnknownTrackIds:
-            return False
+    stats = stats if stats is not None else RunStats()
+    todo = list(fixes)
+    run_id = schema.create_run(list(rule_ids), note)
+    applied = 0
+    try:
+        for index, fix in enumerate(todo):
+            if _abort_now(should_abort, index, stats):
+                logger.warning("metadata_fixer: run %s aborted after %d writes", run_id, applied)
+                break
+            if _apply_one(db, run_id, fix, write_tags=write_tags, stats=stats):
+                applied += 1
+            if on_progress is not None:
+                on_progress(index + 1, len(todo))
+    except Exception:
+        schema.set_run_status(run_id, schema.RUN_FAILED)
+        raise
+    schema.set_run_status(run_id, schema.RUN_FAILED if stats.aborted else schema.RUN_COMPLETED)
+    return run_id, applied
 
 
 def _restore_entity(db: _DB, mutation: dict[str, Any]) -> bool:
@@ -146,81 +368,146 @@ def _restore_entity(db: _DB, mutation: dict[str, Any]) -> bool:
         return bool(restore(entity_kind, str(entity_id), row))
 
 
-def apply_fixes(
+def _restore_column(
+    db: _DB, content_id: str, field: str, column: str, value: Any, before_value: Any
+) -> bool:
+    """Write one raw ``DjmdContent`` column back. Caller holds ``db_lock()``.
+
+    Re-reads the row inside the lock: ``update_content`` writes the WHOLE row, so a
+    stale object would clobber every other column.
+    """
+    try:
+        item = db.get_content_by_id(content_id)  # type: ignore[attr-defined]
+        if item is None:
+            return False
+        setattr(item, column, value)
+        if not db.update_content(item):  # type: ignore[attr-defined]
+            return False
+    except Exception as exc:  # rbox raises its own error types
+        logger.warning("metadata_fixer: column restore failed for %s: %s", content_id, exc)
+        return False
+    cached = db.get_track_details(content_id)
+    if cached is not None:
+        cached[field] = "" if before_value is None else before_value
+    return True
+
+
+#: ``_revert_content`` outcomes.
+_REVERTED = "reverted"
+_FAILED = "failed"
+_CONFLICT = "conflict"
+
+
+def _revert_content(db: _DB, mutation: dict[str, Any]) -> str:
+    content_id = str(mutation["content_id"])
+    field = str(mutation["field"])
+    before_value = mutation["before_value"]
+    pre = (mutation.get("before_json") or {}).get("djmd_content")
+    column = RESTORE_COLUMNS.get(field)
+    raw_backend = hasattr(db, "get_content_by_id") and hasattr(db, "update_content")
+    with _db_lock():
+        cached = db.get_track_details(content_id)
+        if cached is not None and _norm(cached.get(field)) != _norm(mutation.get("after_value")):
+            return _CONFLICT  # edited after the run: the user's later value stays
+        if raw_backend and isinstance(pre, dict) and column is not None and column in pre:
+            ok = _restore_column(db, content_id, field, column, pre[column], before_value)
+        else:
+            ok = _update(db, content_id, {field: before_value})
+    return _REVERTED if ok else _FAILED
+
+
+def _revert_file(
+    path: str,
+    run_rows: list[dict[str, Any]],
+    reverted_now: list[dict[str, Any]],
+    stats: RunStats,
+) -> None:
+    """Put one re-tagged file back. ``run_rows``: all of the run's rows of it, oldest first."""
+    first_before = run_rows[0].get("before_sha1")
+    last_after = run_rows[-1].get("after_sha1")
+    complete = all(r["reverted"] for r in run_rows)
+    with _file_locks([path]):
+        if complete and first_before:
+            current = _file_sha1(path)
+            if current == first_before:
+                stats.files_exact += 1  # the run never changed it (tag write failed)
+                return
+            if current == last_after and _restore_exact(path, str(first_before)):
+                stats.files_exact += 1
+                return
+        # Oldest pre-run value per field among the rows reverted in this pass
+        # (``reverted_now`` arrives newest first, the replay order).
+        values: dict[str, Any] = {}
+        for row in reversed(reverted_now):
+            values.setdefault(str(row["field"]), row["before_value"])
+        updates = {k: ("" if v is None else v) for k, v in values.items()}
+        if _write_tags(path, updates):
+            stats.files_rewritten += 1
+        else:
+            stats.files_failed += 1
+
+
+def revert_run(
     db: _DB,
-    fixes: Iterable[FixRequest],
+    run_id: str,
     *,
-    rule_ids: Sequence[int],
     write_tags: bool = True,
-) -> tuple[str, int]:
-    """Apply ``fixes`` in one journalled run. Returns ``(run_id, applied_count)``."""
-    run_id = schema.create_run(list(rule_ids))
-    applied = 0
-    for fix in fixes:
-        track = db.get_track_details(fix.content_id) or {}
-        src = track.get("path")
-        # No tag write => the file is never touched, so hashing it is pure I/O
-        # burn (two full reads per row; ~630 GiB over a 5000-AIFF run).
-        before_sha1 = _file_sha1(src) if write_tags else None
-        before_value = track.get(fix.field)
-        updates = {fix.field: fix.after_value}
-
-        if not _write_one(db, fix.content_id, updates):
-            logger.warning("metadata_fixer: db update failed for %s; skipping", fix.content_id)
-            continue
-        if write_tags and src:
-            _write_tags(src, updates)
-
-        schema.record_mutation(
-            run_id,
-            fix.content_id,
-            fix.rule_id,
-            fix.field,
-            before_value=before_value,
-            after_value=fix.after_value,
-            before_json=track,
-            before_sha1=before_sha1,
-            after_sha1=_file_sha1(src) if write_tags else None,
-            file_path=src,
-        )
-        applied += 1
-
-    schema.set_run_status(run_id, schema.RUN_COMPLETED)
-    return run_id, applied
-
-
-def revert_run(db: _DB, run_id: str, *, write_tags: bool = True) -> int:
+    on_progress: ProgressFn | None = None,
+    stats: RunStats | None = None,
+    should_abort: AbortFn | None = None,
+) -> int:
     """Undo a run in reverse order. Returns the number of restored mutations.
 
-    Content rows get their pre-image field value back; entity rows are
-    re-INSERTed. Rows that fail leave the run in ``RUN_REVERT_PARTIAL`` — the
-    run is only ``RUN_REVERTED`` when nothing was left behind.
+    Content rows get their pre-image back; entity rows are re-INSERTed. A field the
+    user edited after the run is left alone (``stats.conflicts``). With
+    ``write_tags`` the files the run re-tagged (rows with an ``after_sha1``) are put
+    back too; without, they keep the run's tags (``stats.files_left``). Rows that
+    fail, conflict or are cut off by ``should_abort`` stay pending and leave the run
+    in ``RUN_REVERT_PARTIAL`` — a later revert retries them. The run is only
+    ``RUN_REVERTED`` when nothing was left behind.
     """
+    stats = stats if stats is not None else RunStats()
+    pending = [m for m in schema.get_mutations(run_id, reverse=True) if not m["reverted"]]
     reverted = 0
     failed = 0
-    for m in schema.get_mutations(run_id, reverse=True):
-        if m["reverted"]:
-            continue
+    retagged: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    left: set[str] = set()
+    for index, m in enumerate(pending):
+        if _abort_now(should_abort, index, stats):
+            failed += len(pending) - index
+            break
         kind = str(m.get("entity_kind") or schema.ENTITY_CONTENT)
-
         if kind != schema.ENTITY_CONTENT:
-            if not _restore_entity(db, m):
-                failed += 1
-                continue
+            outcome = _REVERTED if _restore_entity(db, m) else _FAILED
         else:
-            content_id = str(m["content_id"])
-            updates = {str(m["field"]): m["before_value"]}
-            src = m["file_path"]
+            outcome = _revert_content(db, m)
+            if outcome == _FAILED:
+                logger.warning("metadata_fixer: revert db update failed for %s", m["content_id"])
+        if outcome == _REVERTED:
+            schema.mark_mutation_reverted(str(m["mutation_id"]))
+            reverted += 1
+            target = _tag_target(m.get("file_path"))
+            if kind == schema.ENTITY_CONTENT and target and m.get("after_sha1"):
+                if write_tags:
+                    retagged[target].append(m)
+                elif m.get("after_sha1") != m.get("before_sha1"):
+                    left.add(target)
+        else:
+            failed += 1
+            if outcome == _CONFLICT:
+                stats.conflicts += 1
+        if on_progress is not None:
+            on_progress(index + 1, len(pending))
+    stats.files_left = len(left)
 
-            if not _write_one(db, content_id, updates):
-                logger.warning("metadata_fixer: revert db update failed for %s", content_id)
-                failed += 1
-                continue
-            if write_tags and src:
-                _write_tags(str(src), updates)
-
-        schema.mark_mutation_reverted(str(m["mutation_id"]))
-        reverted += 1
+    if retagged:
+        by_file: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for row in schema.get_mutations(run_id):
+            target = _tag_target(row.get("file_path"))
+            if target in retagged and row.get("after_sha1"):
+                by_file[target].append(row)
+        for path, rows in retagged.items():
+            _revert_file(path, by_file[path], rows, stats)
 
     if failed:
         logger.warning(
