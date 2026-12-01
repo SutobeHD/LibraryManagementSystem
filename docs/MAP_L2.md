@@ -4856,6 +4856,21 @@ M0 detector tests — read-only malformation detection.
 - `test_compose_stacks_two_fixes_of_one_field()`
 - `test_compose_drops_flag_only_and_no_longer_firing_rules()`
 
+### `tests/test_metadata_fixer_formats.py`
+
+T3 (M0 gate, PC part): per-format tag round trip of a metadata-fixer apply + revert.
+
+- `undo_log()`
+- `test_apply_then_revert_tag_sha1_equal_per_format()`
+- `test_rewriting_the_old_title_round_trips_per_format()` — The revert's fallback path (no backup copy): is re-writing the value enough?
+
+### `tests/test_metadata_fixer_pdb.py`
+
+T8 (M1 gate): export.pdb stays structurally valid after a metadata-fixer mass fix.
+
+- `undo_log()`
+- `test_pdb_structure_green_after_mass_fix()`
+
 ### `tests/test_metadata_fixer_routes.py`
 
 Metadata-fixer routes (T2 scan + CSV, T6 apply / revert / runs / jobs — app/main.py).
@@ -4996,6 +5011,7 @@ The USB PDB writers must never leave a truncated file behind.
 PDB writer structural test against F: drive Pioneer reference.
 
 - `make_synthetic_input()` — Mimic the data shape that OneLibraryUsbWriter._write_pdb_from_db
+- `pdb_invariants()` — The structural invariants of one export.pdb: ``([(name, ok)], table descriptors)``.
 - `main()`
 - `test_export_pdb_invariants()` — pytest entry point — all export.pdb byte invariants must hold.
 - `test_playlist_entry_pages_hold_at_most_255_rows()` — 12-byte entries would fit ~284 per page; the >255-row header shape is
