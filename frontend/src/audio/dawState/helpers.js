@@ -44,7 +44,7 @@ export function createInitialState(overrides = {}) {
         gridOffsetSec: 0, // Manual grid shift (seconds)
         masterTempoMap: [], // [{index, bpm, positionMs}] for the edit timeline
         firstBeatMs: 0,
-        rbepGrids: null, // grids of the opened .rbep, written back on save (RbepSerializer)
+        rbepSource: null, // grids + untouched blocks of the opened .rbep, written back on save
 
         // Regions (the core edit data)
         regions: [],

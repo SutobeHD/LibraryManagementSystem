@@ -9,6 +9,10 @@
     and a duplicated region at the beat they came from, rounded a 1/16 split to one
     decimal and ignored a grid shift. 15 real Rekordbox edit projects now save back
     with identical sections, song grid, edit grid and volume.
+  - Fixed: re-saving a Rekordbox `.rbep` dropped the hot cues Rekordbox keeps in it, its
+    quantize setting and palettes. Untouched, all 14 projects Rekordbox wrote now save
+    back byte for byte (number format, `&#223;`-style names, line endings). A new
+    project's song grid length is the song length, not the beat count.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load

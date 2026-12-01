@@ -135,13 +135,44 @@ export function parseRbep(xmlString) {
     }
 
     // Parse tracks
+    const raw = rawPassthrough(xmlString);
     const trackEls = doc.querySelectorAll('tracks > track');
     for (const trackEl of trackEls) {
         const track = parseTrack(trackEl, project.mastergrid);
+        track.preparedXml = raw.prepared[project.tracks.length] ?? null;
         project.tracks.push(track);
     }
+    project.extraXml = raw.extra;
 
     return project;
+}
+
+/**
+ * Raw text of what the DAW does not model, so re-saving an opened file keeps it: each
+ * track's <prepared> block (Rekordbox's own hot cues, memory cues and censors) and the
+ * project elements after the grids (<settings quantizebeat>, <palettes>).
+ */
+function rawPassthrough(xmlString) {
+    const prepared = (xmlString.match(/<track\b[\s\S]*?<\/track>/g) || []).map(
+        (chunk) =>
+            chunk.match(/<prepared\b[^>]*\/>|<prepared\b[^>]*>[\s\S]*?<\/prepared>/)?.[0] ?? null
+    );
+    const gridsEnd = Math.max(
+        xmlString.lastIndexOf('</mastergrid>'),
+        xmlString.lastIndexOf('</tracks>')
+    );
+    const projectEnd = xmlString.lastIndexOf('</project>');
+    let extra = null;
+    if (gridsEnd >= 0 && projectEnd > gridsEnd) {
+        const tail = xmlString.slice(xmlString.indexOf('>', gridsEnd) + 1, projectEnd);
+        const lines = splitLines(tail).filter((l) => l.trim());
+        extra = lines.length > 0 ? lines : null;
+    }
+    return { prepared, extra };
+}
+
+function splitLines(text) {
+    return text.split(/\r\n|\r|\n/);
 }
 
 /**
@@ -298,7 +329,8 @@ function parseBeatData(dataEl) {
 
 /**
  * DAW timeline state for one parsed .rbep track: edit length, timeline grid, cues,
- * regions, volume. `rbepGrids` keeps the file's own grids for the next save.
+ * regions, volume. `rbepSource` keeps the file's grids and the blocks the DAW does not
+ * edit for the next save.
  *
  * @param {Object} project - parseRbep() result
  * @param {Object} trackData - one entry of project.tracks
@@ -339,28 +371,32 @@ export function stateFromRbepTrack(project, trackData, audioDurationSec) {
         loops,
         regions,
         volumeData,
-        rbepGrids: {
+        rbepSource: {
             songTempoMap,
             songGridInfo: trackData.songGridInfo,
             masterTempoMap: masterBeats,
             masterIndexOffset: project.mastergrid?.indexOffset,
             timelineMap: tempoMap,
+            preparedXml: trackData.preparedXml ?? null,
+            extraXml: project.extraXml ?? null,
         },
     };
 }
 
 /**
  * Serialisable project from DAW state. An opened .rbep's own grids (song grid, mastergrid)
- * are written back while the DAW still shows that project's timeline grid (`rbepGrids`
- * from stateFromRbepTrack); loading another track replaces `tempoMap` and drops them.
- * A manual grid shift moves the grid that defines the timeline.
+ * and untouched blocks are written back while the DAW still shows that project's timeline
+ * grid (`rbepSource` from stateFromRbepTrack); loading another track replaces `tempoMap`
+ * and drops them. A manual grid shift moves the grid that defines the timeline.
  *
  * @param {Object} state - DAW state
  * @returns {Object} runtime project for serializeRbep()
  */
 export function projectFromDawState(state) {
     const opened =
-        state.rbepGrids && state.rbepGrids.timelineMap === state.tempoMap ? state.rbepGrids : null;
+        state.rbepSource && state.rbepSource.timelineMap === state.tempoMap
+            ? state.rbepSource
+            : null;
     let songTempoMap = opened?.songTempoMap?.length ? opened.songTempoMap : state.tempoMap || [];
     let masterBeats = opened ? opened.masterTempoMap : state.masterTempoMap || [];
     const offsetMs = (state.gridOffsetSec || 0) * 1000;
@@ -369,6 +405,9 @@ export function projectFromDawState(state) {
         if (masterBeats.length > 0) masterBeats = shift(masterBeats);
         else songTempoMap = shift(songTempoMap);
     }
+
+    // Rekordbox writes the song length in whole seconds as milliseconds ("159000").
+    const sourceSec = state.sourceBuffer?.duration ?? state.trackMeta?.duration ?? 0;
 
     return {
         info: { app: 'rekordbox', version: '1' },
@@ -391,14 +430,16 @@ export function projectFromDawState(state) {
                 songGridInfo:
                     opened?.songGridInfo ||
                     (songTempoMap.length > 0
-                        ? { length: songTempoMap.length, bpm: state.bpm, indexOffset: 1 }
+                        ? { length: Math.round(sourceSec) * 1000, bpm: state.bpm, indexOffset: 1 }
                         : null),
+                preparedXml: opened?.preparedXml ?? null,
             },
         ],
         mastergrid:
             masterBeats.length > 0
                 ? { indexOffset: opened?.masterIndexOffset || 1, beats: masterBeats }
                 : null,
+        extraXml: opened?.extraXml ?? null,
     };
 }
 
@@ -435,17 +476,18 @@ export function serializeRbep(project) {
         lines.push(`  <mastergrid indexoffset="${project.mastergrid.indexOffset || 1}">`);
         lines.push('    <data>');
         for (const b of project.mastergrid.beats || []) {
-            lines.push(
-                `      <beat index="${b.index}" bpm="${b.bpm}" position="${b.positionMs}"/>`
-            );
+            lines.push(`      ${beatXml(b)}`);
         }
         lines.push('    </data>');
         lines.push('  </mastergrid>');
     }
 
+    // <settings>, <palettes> of an opened file, verbatim
+    lines.push(...(project.extraXml || []));
+
     lines.push('</project>');
 
-    return lines.join('\r\n');
+    return lines.join('\r\n') + '\r\n';
 }
 
 function serializeTrack(lines, track, mastergrid) {
@@ -519,37 +561,40 @@ function serializeTrack(lines, track, mastergrid) {
     lines.push('        <bpm>');
     lines.push('          <data>');
     lines.push(
-        `            <section start="0.0" end="${fmtNum(totalBeats)}" bpm="${(track.bpm || 128).toFixed(2)}"/>`
+        `            <section start="0.0" end="${fmtNum(totalBeats)}" bpm="${fmtNum(track.bpm || 128)}"/>`
     );
     lines.push('          </data>');
     lines.push('        </bpm>');
 
-    // Prepared (hotcue/memorycue/activecensor stubs)
-    lines.push('        <prepared>');
-    lines.push('          <hotcue>');
-    lines.push('            <data/>');
-    lines.push('          </hotcue>');
-    lines.push('          <memorycue>');
-    lines.push('            <data/>');
-    lines.push('          </memorycue>');
-    lines.push('          <activecensor>');
-    lines.push('            <data/>');
-    lines.push('          </activecensor>');
-    lines.push('        </prepared>');
+    if (track.preparedXml) {
+        // Rekordbox's own hot cues / memory cues / censors of an opened file, verbatim
+        const [first, ...rest] = splitLines(track.preparedXml);
+        lines.push(`        ${first}`, ...rest);
+    } else {
+        lines.push('        <prepared>');
+        lines.push('          <hotcue>');
+        lines.push('            <data/>');
+        lines.push('          </hotcue>');
+        lines.push('          <memorycue>');
+        lines.push('            <data/>');
+        lines.push('          </memorycue>');
+        lines.push('          <activecensor>');
+        lines.push('            <data/>');
+        lines.push('          </activecensor>');
+        lines.push('        </prepared>');
+    }
 
     lines.push('      </edit>');
 
     // Song grid
     if (track.songGridInfo && songTempoMap.length > 0) {
         lines.push(
-            `      <songgrid length="${track.songGridInfo.length}" bpm="${track.songGridInfo.bpm}" indexoffset="${track.songGridInfo.indexOffset}">`
+            `      <songgrid length="${track.songGridInfo.length}" bpm="${fmtAttr(track.songGridInfo.bpm)}" indexoffset="${track.songGridInfo.indexOffset}">`
         );
         lines.push(`        <orggrid indexoffset="${track.songGridInfo.orgIndexOffset || 0}">`);
         lines.push('          <data>');
         for (const b of songTempoMap) {
-            lines.push(
-                `            <beat index="${b.index}" bpm="${b.bpm}" position="${b.positionMs}"/>`
-            );
+            lines.push(`            ${beatXml(b)}`);
         }
         lines.push('          </data>');
         lines.push('        </orggrid>');
@@ -575,19 +620,35 @@ function regionBeat(cached, seconds, tempoMap) {
  * values keep 4 decimals, so a 1/16 split (x.25) does not move by rounding to x.3.
  */
 function fmtNum(value) {
-    const rounded = Math.round(value * 10000) / 10000;
-    const text = String(rounded);
-    return text.includes('.') || text.includes('e') ? text : rounded.toFixed(1);
+    return fmtAttr(Math.round(value * 10000) / 10000);
+}
+
+/**
+ * A grid value as Rekordbox writes it: whole numbers as "27.0", others with 16 significant
+ * digits ("800.0533368891259", where String() would give "800.053336889126").
+ */
+function fmtAttr(value) {
+    if (Number.isInteger(value)) return value.toFixed(1);
+    const text = value.toPrecision(16);
+    return text.includes('e') ? String(value) : text.replace(/\.?0+$/, '');
+}
+
+function beatXml(b) {
+    return `<beat index="${b.index}" bpm="${fmtAttr(b.bpm)}" position="${fmtAttr(b.positionMs)}"/>`;
 }
 
 function escXml(str) {
     if (str == null) return '';
-    return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&apos;');
+    return (
+        String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&apos;')
+            // Rekordbox writes non-ASCII as character references ("Wavegro&#223;")
+            .replace(/[\u0080-\u{10FFFF}]/gu, (c) => `&#${c.codePointAt(0)};`)
+    );
 }
 
 // ─── PROJECT FILE I/O ──────────────────────────────────────────────────────────

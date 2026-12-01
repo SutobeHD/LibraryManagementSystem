@@ -58,7 +58,10 @@ class El {
     }
 }
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-const unescape = (s) => s.replace(/&(amp|lt|gt|quot|apos);/g, (_, e) => ENTITIES[e]);
+const unescape = (s) =>
+    s.replace(/&(amp|lt|gt|quot|apos|#\d+);/g, (_, e) =>
+        e[0] === '#' ? String.fromCodePoint(Number(e.slice(1))) : ENTITIES[e]
+    );
 globalThis.DOMParser = class {
     parseFromString(xml) {
         const root = new El('#document', {}, null);
@@ -81,13 +84,17 @@ globalThis.DOMParser = class {
 };
 
 const MS_PER_BEAT = 60000 / 128;
-const beats = (n, firstMs) =>
+// Rekordbox's number format: "20.0", "488.75".
+const rb = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
+const beats = (n, firstMs, indent) =>
     Array.from(
         { length: n },
-        (_, i) => `<beat index="${i}" bpm="128.0" position="${firstMs + i * MS_PER_BEAT}"/>`
+        (_, i) =>
+            `${indent}<beat index="${i}" bpm="128.0" position="${rb(firstMs + i * MS_PER_BEAT)}"/>`
     ).join('\n');
 
 // 64-beat song (first beat 20 ms); edit: beats 0-16, 8-16 again, then 16-64 -> 72 beats.
+// Layout, number format, entities, <prepared> cue and trailing elements as Rekordbox writes them.
 const FIXTURE = `<?xml version="1.0" encoding="UTF-8"?>
 
 <project>
@@ -98,7 +105,7 @@ const FIXTURE = `<?xml version="1.0" encoding="UTF-8"?>
   <tracks>
     <track trackid="1">
       <song id="1001" uuid="00000000-0000-4000-8000-000000000001">
-        <title>Test &amp; Song</title>
+        <title>Test &amp; Wavegro&#223;</title>
         <artist>Test Artist</artist>
         <album>Test Album</album>
         <filepath>C:/Music/test.flac</filepath>
@@ -123,7 +130,14 @@ const FIXTURE = `<?xml version="1.0" encoding="UTF-8"?>
         </bpm>
         <prepared>
           <hotcue>
-            <data/>
+            <data>
+              <element cueid="0" loop="0" in="33.0" out="-1.797693134862316e308">
+                <appended cueid="-1037917393" status="1" color="-1" looplennumer="0" looplendenom="0"
+                          colortable="0">
+                  <comment></comment>
+                </appended>
+              </element>
+            </data>
           </hotcue>
           <memorycue>
             <data/>
@@ -136,7 +150,7 @@ const FIXTURE = `<?xml version="1.0" encoding="UTF-8"?>
       <songgrid length="30000" bpm="128.0" indexoffset="1">
         <orggrid indexoffset="3">
           <data>
-${beats(64, 20)}
+${beats(64, 20, '            ')}
           </data>
         </orggrid>
       </songgrid>
@@ -144,10 +158,13 @@ ${beats(64, 20)}
   </tracks>
   <mastergrid indexoffset="2">
     <data>
-${beats(72, 0)}
+${beats(72, 0, '      ')}
     </data>
   </mastergrid>
-</project>`;
+  <palettes/>
+  <settings quantizebeat="0"/>
+</project>
+`;
 
 // Same hydration as useDawProject.handleFileSelect (minus audio decode).
 function openFixture(xml = FIXTURE) {
@@ -179,7 +196,24 @@ test('an opened project saves back with its sections, grids and volume', () => {
     assert.deepEqual(again.mastergrid, original.mastergrid);
     assert.deepEqual(again.tracks[0].songGridInfo, original.tracks[0].songGridInfo);
     assert.deepEqual(again.tracks[0].volume, [{ startBeat: 0, endBeat: 72, vol: 0.75 }]);
-    assert.equal(again.tracks[0].song.title, 'Test & Song');
+    assert.equal(again.tracks[0].song.title, 'Test & Wavegroß');
+});
+
+test('an opened Rekordbox project saves back byte for byte', () => {
+    // <prepared> holds Rekordbox's own hot cue, <palettes>/<settings> its project settings:
+    // the DAW does not edit them, so they must come back unchanged.
+    const out = serializeRbep(projectFromDawState(openFixture()));
+    assert.equal(out, FIXTURE.replace(/\n/g, '\r\n'));
+});
+
+test("a library track's song grid length is the song length in ms, as Rekordbox writes it", () => {
+    const state = createInitialState({
+        bpm: 128,
+        tempoMap: buildTempoMap(128, 20, 301930),
+        trackMeta: { title: 'T', artist: 'A', album: '', filepath: 'C:/Music/t.aiff', id: '7' },
+        sourceBuffer: { duration: 301.930667 },
+    });
+    assert.equal(projectFromDawState(state).tracks[0].songGridInfo.length, 302000);
 });
 
 test('splitting an opened region saves both halves at the split beat', () => {
