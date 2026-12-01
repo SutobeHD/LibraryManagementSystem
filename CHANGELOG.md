@@ -7,6 +7,9 @@
     the track's full row including its beat grid (~26 kB per click on a real
     library). It now answers with the light row (~1 kB); `light=false` keeps the
     full one.
+  - Fixed: starting a duplicate scan froze the whole app for about 1.4 s on a
+    5000-track library while it checked every file path. The check now runs in
+    the background.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load

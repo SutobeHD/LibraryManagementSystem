@@ -4236,6 +4236,14 @@ Duplicate merges: refuse a live library, really merge an XML library.
 - `test_id_merge_counts_real_removals()`
 - `test_merge_all_keeps_playlists_and_skips_blank_or_none_titles()`
 
+### `tests/test_duplicate_scan_offloop.py`
+
+POST /api/duplicates/scan: the path check runs off the event loop.
+
+- `started()`
+- `test_scan_checks_paths_in_a_worker_thread()`
+- `test_scan_without_an_existing_file_is_400()`
+
 ### `tests/test_export_waits_for_beatgrids.py`
 
 The Rekordbox XML export must never write a live library's tracks without beat grids.

@@ -627,7 +627,7 @@ Background job system with Python fallback fingerprinting (librosa PCM / MD5).
 **API endpoints added to `app/main.py`**:
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/duplicates/scan` `[AUTH]` | Start background fingerprint scan, returns `job_id` |
+| POST | `/api/duplicates/scan` `[AUTH]` | Start background fingerprint scan, returns `job_id`. Path check (resolve + is_file per path, `_valid_scan_paths`) runs in a worker thread: the UI sends every library path |
 | GET | `/api/duplicates/results` | Poll scan status/results |
 | POST | `/api/duplicates/merge` `[AUTH]` `[RB]` | Merge duplicate tracks in library |
 
