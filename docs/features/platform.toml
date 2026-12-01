@@ -349,8 +349,9 @@ status = "research"
 research = "mobile-companion-ranking-app"
 desc = "Dünner PWA-Client für den Ranking-Modus; braucht die laufende Haupt-App im LAN/Tunnel."
 depends_on = ["paired-device-tokens"]
-related = ["ranking-mode"]
+related = ["ranking-mode", "eco-mobile-streaming"]
 todo = ["OQ14 QR-TTL 60 s Sign-off", "OQ7 nur Text vs. Cover-Thumb", "Tailscale-Funnel-Rezept"]
+notes = "Überschneidung mit eco-mobile-streaming (Ökosystem-Planung 2026-12-01: Handy als eigener Schreib-Peer mit Library-Kopie). Ob diese PWA Zwischenlösung bleibt oder abgelöst wird, ist offen."
 
 # ── Release & CI ──────────────────────────────────────────────────────────
 

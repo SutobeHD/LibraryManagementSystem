@@ -46,8 +46,8 @@ parent = "library-ecosystem"
 depends_on = ["library-core-sdk"]
 related = ["paired-device-tokens"]
 desc = "Jede installierte Ökosystem-App ist ein Peer mit eigener Kopie der Library: Änderungen offline machen, direkt zwischen Geräten abgleichen, ohne zentralen Server und ohne Cloud."
-todo = ["Metadaten per Änderungs-Log (Feld-genau, Geräte-Uhr), Audio/Analyse/Artwork per Inhalts-Hash übertragen", "Pro Gerät wählbar: komplette Kopie vs. Teilmenge (Handy)", "Transport: LAN-Discovery + Verbindung übers Internet ohne Port-Freigabe (Kandidat iroh 1.x: Hole-Punching + Relay, BLAKE3-Blobs)", "Pairing: Geräteschlüssel gegenseitig statt Bearer-Token vom Zentralserver - paired-device-tokens als Vorlage"]
-notes = "User 2026-12-01: Mehrgeräte-Betrieb über mehrere installierte Apps (welche noch offen), auch ein einfacher Client soll reichen - Zweck Backups auf mehreren Geräten + Sync zwischen Geräten. Nie die laufende SQLite-Datei per Dateisync (Syncthing/Dropbox) kopieren - Konflikte/Korruption."
+notes = "User 2026-12-01: Mehrgeräte-Betrieb über mehrere installierte Apps (welche noch offen), auch ein einfacher Client soll reichen - Zweck Backups auf mehreren Geräten + Sync zwischen Geräten. User 2026-12-01: auch am Handy bearbeiten -> jeder Peer schreibt, Mehrschreiber-Konfliktregeln Pflicht (nicht 'nur PC editiert'). Nie die laufende SQLite-Datei per Dateisync (Syncthing/Dropbox) kopieren - Konflikte/Korruption."
+todo = ["Metadaten per Änderungs-Log (Feld-genau, Geräte-Uhr), Audio/Analyse/Artwork per Inhalts-Hash übertragen", "Audio-Hash nur über die Audiodaten, nicht über Tag-Bereiche - sonst ändert jede Tag-Änderung die Identität der Datei", "Überschriebene Werte bei Konflikt im Verlauf behalten (wiederherstellbar); Konfliktliste für Beatgrid/Cues statt still überschreiben", "Pro Gerät wählbar: komplette Kopie vs. Teilmenge (Handy)", "Transport: LAN-Discovery + Verbindung übers Internet ohne Port-Freigabe (Kandidat iroh 1.x: Hole-Punching + Relay, BLAKE3-Blobs)", "Pairing: Geräteschlüssel gegenseitig statt Bearer-Token vom Zentralserver - paired-device-tokens als Vorlage"]
 
 [[feature]]
 id = "library-sync-node"
@@ -107,12 +107,14 @@ todo = ["Selbst bauen (Rust-Audio-Engine existiert) vs. Mixxx-Adapter - mit dem 
 [[feature]]
 id = "eco-mobile-streaming"
 group = "Apps"
-name = "Mobile-Streaming-App"
+name = "Mobile-App (bearbeiten + streamen)"
 status = "idea"
 parent = "library-ecosystem"
 depends_on = ["library-multi-device-sync"]
 related = ["mobile-companion", "paired-device-tokens", "library-server"]
-desc = "Handy-App als Teil-Peer: Metadaten komplett, Audio-Auswahl offline, Rest per Stream von einem anderen Peer; Bewertungen/Playlists wandern per Sync zurück."
+desc = "Handy-App als vollwertiger Schreib-Peer: Library bearbeiten (auch offline), Metadaten komplett, Audio-Auswahl offline, Rest per Stream von einem anderen Peer."
+todo = ["Plattform: Kandidat Tauri 2 Mobile (Rust-Kern + iroh laufen nativ, React-UI wiederverwendbar) - eine PWA kann kein P2P/Hintergrund-Sync", "Schwere Arbeit (Analyse, Konvertierung, Download) als Auftrag an PC/Sync-Knoten statt auf dem Handy rechnen"]
+notes = "User 2026-12-01: Man soll auch am Handy bearbeiten können. Überschneidung mit mobile-companion (PWA, dünner Client, braucht laufende Haupt-App) - Verhältnis klären: frühe Zwischenlösung oder abgelöst."
 
 [[feature]]
 id = "eco-oss-streaming-dj"
