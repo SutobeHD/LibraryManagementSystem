@@ -62,13 +62,15 @@ id = "metadata-fixer"
 group = "Bereinigung & Normalisierung"
 name = "Metadata-Name-Fixer"
 status = "partial"
+test = "getestet"
+tested = "2026-12-02"
 research = "metadata-name-fixer"
 desc = "Kaputte Artist/Title-Paare erkennen (feat., Reverse-Order, Track-Nr.), atomar anwenden/zurücknehmen, Undo-Log."
 paths = ["app/metadata_fixer/", "tests/test_metadata_fixer_*.py", "frontend/src/components/MetadataFixerReport.jsx", "frontend/src/components/metadataFixer/", "frontend/src/api/metadataFixer.js"]
 routes = ["/api/metadata-fixer"]
 related = ["artist-merge", "variant-detector"]
 todo = ["T3 Rest: OQ10 feat.-Stichprobe (braucht Rekordbox-Export), OQ9 NFC auf dem CDJ prüfen (Hardware)", "T9/T10 MusicBrainz + Settings: app/musicbrainz_client.py wiederverwenden, Dep-Freigabe nötig", "T7 Rest: LLM-Vorschlag pro Track (Provider/Dep-Entscheidung)", "Regel 8 wirft die Katalognummer weg (nur im Undo-Log) - wohin damit? (Entscheidung)", "Album = alter Titel bei Singles bleibt kaputt (3/40 auf dem Test-Stick) - Album mitreparieren? (Entscheidung, Album ist Non-goal)"]
-notes = "T1-T8 gebaut (Scan/CSV/Apply/Revert/Runs-Routen + Utilities > Name Fixer); T9/T10 dep-gated. Bei offenem Rekordbox verweigert rbox jedes Schreiben (auch auf einer Kopie): Revert bleibt revert_partial, zweiter Revert holt den Rest."
+notes = "PC-Test 2026-12-01/02 (feat/metadata-fixer-m0-m1, Library-Kopie 5042 Tracks, Tags nur auf tmp/-Kopien): Scan 97 Funde/95 Tracks (R2 11, R4 7, R5 1, R6 6, R7 54, R8 18), 26,5 ms; 30er-Stichprobe 27/27 Fixes + 3/3 Flags richtig; Apply 10 Tracks mit Tags 13/13, Revert byte-gleich (Pre-Image 10/10, Datei-SHA-1 10/10); Massen-Fix 98 Fixes/92 Tracks 10,6 s -> 40er-Ordner-Stick, export.pdb-Invarianten 8/8, Titel 40/40; UI (Browser): ohne Apply kein Schreiben (master.db-SHA gleich, kein Log), >50 Tracks -> 'I reviewed all 92 tracks'-Gate, Apply erst nach Haken; Apply 98/92 + Revert 98/98 aus dem UI, Zeilen 92/92 zurück. Behoben: Detector-Fehltreffer R1/R7, Pre-Image war After-Image, Revert zählte gestapelte Fixes als User-Edit. T1-T8 gebaut (Scan/CSV/Apply/Revert/Runs-Routen + Utilities > Name Fixer); T9/T10 dep-gated. Bei offenem Rekordbox verweigert rbox jedes Schreiben (auch auf einer Kopie): Revert bleibt revert_partial, zweiter Revert holt den Rest."
 
 [[feature]]
 id = "name-normalisation"
