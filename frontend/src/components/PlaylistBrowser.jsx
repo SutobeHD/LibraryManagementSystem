@@ -51,6 +51,7 @@ import { confirmModal } from './ConfirmModal';
 import { promptModal } from './PromptModal';
 import {
     CLEAN_TITLES_PREVIEW_ROWS,
+    LABEL_PLAYLISTS_TIMEOUT_MS,
     LABEL_PLAYLISTS_TOAST_MS,
     SMART_PLAYLIST_LABEL_THRESHOLD,
 } from '../config/constants';
@@ -321,10 +322,13 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
     // folder belongs to the Artist Hub projection.
     const handleSmartPlaylists = async () => {
         setIsProcessing(true);
+        toast.info('Building label playlists…');
         try {
-            const res = await api.post('/api/library/smart-playlists', {
-                label_threshold: SMART_PLAYLIST_LABEL_THRESHOLD,
-            });
+            const res = await api.post(
+                '/api/library/smart-playlists',
+                { label_threshold: SMART_PLAYLIST_LABEL_THRESHOLD },
+                { timeout: LABEL_PLAYLISTS_TIMEOUT_MS }
+            );
             loadTree();
             const { ok, text } = labelPlaylistsSummary(res.data, SMART_PLAYLIST_LABEL_THRESHOLD);
             toast.addToast(text, ok ? 'success' : 'error', LABEL_PLAYLISTS_TOAST_MS);

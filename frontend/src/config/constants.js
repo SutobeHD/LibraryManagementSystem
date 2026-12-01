@@ -93,6 +93,11 @@ export const SMART_PLAYLIST_LABEL_THRESHOLD = 3;
 // The label-playlist toast carries four counts; the 3 s default is too short to read them.
 export const LABEL_PLAYLISTS_TOAST_MS = 6000;
 
+// Axios timeout for POST /api/library/smart-playlists. The first run on a 5045-track
+// library (3 labels, 388 tracks) took 39.5 s (PC test 2026-12-01), so the 10 s default
+// reported "failed" while the backend went on creating them. `0` disables the client abort.
+export const LABEL_PLAYLISTS_TIMEOUT_MS = 0;
+
 // Before/after pairs the "Clean" confirm dialog lists before it writes any title.
 export const CLEAN_TITLES_PREVIEW_ROWS = 8;
 

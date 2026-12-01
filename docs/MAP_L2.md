@@ -2088,6 +2088,7 @@ Frontend-wide constants.
 - `ARTIST_CATALOGUE_PAGE_SIZE()` — Rows one catalogue bucket renders before the "show more" button.
 - `SMART_PLAYLIST_LABEL_THRESHOLD()` — Minimum tracks a label needs before POST /api/library/smart-playlists writes a playlist for it.
 - `LABEL_PLAYLISTS_TOAST_MS()` — The label-playlist toast carries four counts; the 3 s default is too short to read them.
+- `LABEL_PLAYLISTS_TIMEOUT_MS()` — Axios timeout for POST /api/library/smart-playlists.
 - `CLEAN_TITLES_PREVIEW_ROWS()` — Before/after pairs the "Clean" confirm dialog lists before it writes any title.
 - `RENAME_PREVIEW_ROWS()` — Rows the Smart Rename preview and its result list show before "… and N more".
 - `LIBRARY_TOOL_TIMEOUT_MS()` — Axios timeout for POST /api/tools/rename and /api/tools/batch-comment.
