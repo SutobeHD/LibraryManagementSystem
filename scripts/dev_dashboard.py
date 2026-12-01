@@ -1361,7 +1361,7 @@ body.offline main { opacity: .55; transition: opacity .3s; }
 a { color: var(--amber); text-decoration: none; }
 a:hover { text-decoration: underline; color: var(--amber-2); }
 code { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); background: var(--card);
-  border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere; }
 b { font-weight: 650; }
 .muted { color: var(--ink-2); }
 .warn-t { color: var(--warn); }
