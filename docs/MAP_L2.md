@@ -1606,6 +1606,14 @@ Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/clean``).
 - `fetchLibraryTracks()` — export function cancellablePost(url, data, config = {}) { const controller = new AbortController();…
 - `exportRekordboxXml()` — Write Rekordbox XML into the backend's `exports/` folder (`POST /api/rekordbox/export`).
 
+### `frontend/src/api/metadataFixer.js`
+
+metadataFixer — HTTP surface of the metadata (artist/title) fixer.
+
+- `fetchScanCsv()` — export const errorMessage = (error, fallback) => { const detail = detailOf(error); if (error?.respo…
+- `applyFixes()` — Write the ticked findings.
+- `revertRun()`
+
 ### `frontend/src/api/scRefreshClassification.js`
 
 scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means.
@@ -1993,6 +2001,23 @@ useEditorRegions - Region/palette/marker/zoom/snap/grid handlers.
 
 - `useEditorRegions()`
 
+### `frontend/src/components/metadataFixer/fixerModel.js`
+
+fixerModel — the pure half of the metadata-fixer view (no React, no axios), so the selection rules are testable with `node --test`.
+
+- `RULE_LABELS()` — fixerModel — the pure half of the metadata-fixer view (no React, no axios), so the selection rules …
+- `NOTE_TEXT()`
+- `ruleLabel()`
+- `groupByRule()` — export const defaultSelection = (matches) => new Set(matches.filter((m) => m.applicable && m.presel…
+- `needsReviewGate()` — export const selectedItems = (matches, selected) => matches .filter((m) => m.applicable && selected…
+- `setKeys()` — export const fieldChanges = (match) => { const before = match?.before ??
+- `applySummary()` — export const groupState = (matches, selected) => { const pickable = matches.filter((m) => m.applica…
+- `csvFileName()` — export const revertSummary = (result) => { const stats = result?.stats ??
+
+### `frontend/src/components/metadataFixer/fixerModel.test.js`
+
+node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixer view.
+
 ### `frontend/src/components/shared/seededWaveform.js`
 
 seededWaveform — deterministic pseudo-waveform generator + painter.
@@ -2090,6 +2115,9 @@ Frontend-wide constants.
 - `ARTIST_DISCOVER_LIMIT()` — Suggestions requested from GET /api/artists/discover.
 - `SC_REFRESH_TIMEOUT_MS()` — Headroom over the backend's own SoundCloud call (SC_REFRESH_TIMEOUT_S = 15 s in app/soundcloud_auth…
 - `TRACK_TABLE_TEXT_COL_MIN_PX()` — TrackTable: width reserved for each %-width text column (Title/Artist/Album) when computing the tab…
+- `METADATA_FIXER_POLL_INTERVAL_MS()` — Metadata fixer (Utilities → Name Fixer): apply / revert job polling.
+- `METADATA_FIXER_MAX_POLL_FAILURES()`
+- `METADATA_FIXER_REVIEW_GATE_TRACKS()` — "I reviewed N tracks" confirmation above this many tracks.
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -2285,6 +2313,10 @@ InsightsView — DJ-Style Analytics Dashboard Datenbasierte Einblicke in den eig
 ### `frontend/src/components/MatchInspectorModal.jsx`
 
 *(no module docstring)*
+
+### `frontend/src/components/MetadataFixerReport.jsx`
+
+MetadataFixerReport — Utilities → Name Fixer.
 
 ### `frontend/src/components/MetadataView.jsx`
 
