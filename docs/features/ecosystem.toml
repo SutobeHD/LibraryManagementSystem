@@ -1,0 +1,101 @@
+[area]
+id = "ecosystem"
+name = "Ökosystem & Library-Format"
+order = 14
+desc = "Ein offenes Library-Format, das eine Familie von Apps teilt: Library-Manager (LMS), DJ-App, Player-App, Mobile-Streaming, Open-Source-Streaming-DJ-App. Noch kein Code - Planung."
+
+# ── Format & Kern ─────────────────────────────────────────────────────────
+
+[[feature]]
+id = "library-ecosystem"
+group = "Format & Kern"
+name = "LMS-Ökosystem (Dach)"
+status = "idea"
+desc = "Eine Library, viele Apps: gemeinsames Format + SDK + Server, auf dem alle Ökosystem-Apps aufsetzen."
+research = "platform-library-ecosystem"
+related = ["standalone-library-mode", "rekordbox-free-workflow-toggles", "usb-onelibrary-export"]
+todo = ["Grundsatzfragen mit dem User klären: Quelle der Wahrheit (eigenes Format vs. master.db), Open-Source-Umfang, Bedeutung von 'Streaming' in der OSS-DJ-App, DJ-App selbst bauen vs. Mixxx-Anbindung"]
+notes = "Idee 2026-12-01 im Chat. Heute hat LMS kein eigenes Format: Wahrheit = Rekordbox master.db (Live) oder rekordbox.xml (Standalone) plus ~7 Sidecar-SQLite-Stores (artist_store, variants, popularity, taste, download_registry, auth, analysis_cache). Namenskollision: 'LMS' = auch 'Lightweight Music Server' (epoupon/lms, OpenSubsonic-Server)."
+
+[[feature]]
+id = "library-format-spec"
+group = "Format & Kern"
+name = "Offenes Library-Format (Spec)"
+status = "idea"
+parent = "library-ecosystem"
+desc = "Versioniertes, dokumentiertes Format (SQLite + Inhalts-Ordner) für Tracks, Playlists, Cues, Beatgrids, Analyse, Tags, History - lesbar/schreibbar von jeder Ökosystem-App."
+research = "platform-library-ecosystem"
+todo = ["Track-Identität geräteunabhängig (UUID + Audio-Hash, Pfade pro Gerät)", "Erweiterungs-Namespaces pro App, unbekannte Daten bleiben beim Round-Trip erhalten", "Verhältnis zu OneLibrary klären (Export-Ziel, nicht Master)"]
+
+[[feature]]
+id = "library-core-sdk"
+group = "Format & Kern"
+name = "Library-Core-SDK"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-format-spec"]
+desc = "Referenz-Implementierung des Formats: lesen, schreiben, migrieren, synchronisieren - eine Codebasis für Desktop, Mobile und Server."
+todo = ["Sprache/Bindings entscheiden (Kandidat: Rust-Kern + PyO3 für die Sidecar, uniffi für Mobile, WASM für Web)"]
+
+[[feature]]
+id = "library-multi-device-sync"
+group = "Format & Kern"
+name = "Geräte-Sync (local-first)"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-core-sdk"]
+desc = "Änderungen auf mehreren Geräten (PC, Laptop, Handy) offline machen und später zusammenführen, ohne Cloud."
+
+# ── Server ────────────────────────────────────────────────────────────────
+
+[[feature]]
+id = "library-server"
+group = "Server"
+name = "Library-Server (headless)"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-core-sdk"]
+related = ["audio-stream-route", "paired-device-tokens", "mobile-companion", "docker-deploy"]
+desc = "LMS-Backend ohne Oberfläche auf PC/NAS: stellt die Library im LAN/Tunnel bereit - OpenSubsonic-kompatibel plus LMS-Erweiterungen für DJ-Daten."
+todo = ["OpenSubsonic-API: sofort kompatibel mit bestehenden Mobile-Clients (Symfonium, Amperfy, Supersonic, Feishin ...)"]
+
+# ── Apps ──────────────────────────────────────────────────────────────────
+
+[[feature]]
+id = "eco-player-app"
+group = "Apps"
+name = "Player-App (Hören)"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-core-sdk"]
+desc = "Normale Musik-Player-App auf derselben Library: hören, Playlists, Bewertungen, Play-History zurück in die Library."
+
+[[feature]]
+id = "eco-dj-app"
+group = "Apps"
+name = "DJ-App (Desktop)"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-core-sdk"]
+related = ["rust-native-playback", "recording-booth"]
+desc = "Performance-DJ-App, die direkt auf der Ökosystem-Library läuft (Cues, Grids, History ohne Export-Umweg)."
+todo = ["Selbst bauen (Rust-Audio-Engine existiert) vs. Mixxx-Adapter - mit dem User klären"]
+
+[[feature]]
+id = "eco-mobile-streaming"
+group = "Apps"
+name = "Mobile-Streaming-App"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-server"]
+related = ["mobile-companion", "paired-device-tokens"]
+desc = "Handy-App: Library vom eigenen Server streamen, Offline-Cache, Bewertungen/Playlists zurücksyncen."
+
+[[feature]]
+id = "eco-oss-streaming-dj"
+group = "Apps"
+name = "Open-Source-Streaming-DJ-App"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-format-spec"]
+desc = "Quelloffene DJ-App, die Tracks gestreamt auflegt - Bedeutung von 'Streaming' (eigener Server vs. Streaming-Dienste) noch offen."

@@ -324,4 +324,14 @@ features = [
   "mobile-companion",
   "paired-device-tokens",
   "docker-deploy",
+  # Ökosystem (Planung 2026-12-01)
+  "library-ecosystem",
+  "library-format-spec",
+  "library-core-sdk",
+  "library-multi-device-sync",
+  "library-server",
+  "eco-player-app",
+  "eco-dj-app",
+  "eco-mobile-streaming",
+  "eco-oss-streaming-dj",
 ]
