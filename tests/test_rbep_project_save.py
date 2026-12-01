@@ -26,6 +26,15 @@ def _post(url: str, json: dict, headers: dict[str, str]) -> httpx.Response:
     return asyncio.run(_go())
 
 
+def _get(url: str) -> httpx.Response:
+    async def _go() -> httpx.Response:
+        transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+            return await ac.get(url)
+
+    return asyncio.run(_go())
+
+
 @pytest.fixture
 def prj_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     directory = tmp_path / "archive" / "data" / "prj"
@@ -75,3 +84,27 @@ def test_rbep_outside_the_project_folder_stays_blocked(
 
     assert r.status_code == 403
     assert not (tmp_path / "archive" / "escape.rbep").exists()
+
+
+def test_a_listed_project_opens_as_written(prj_dir: Path) -> None:
+    # PC test 2026-12-01: a click on a project in the DAW browser opened the file picker,
+    # the browser has no file path to hand it. The DAW now fetches the listed file itself.
+    prj_dir.mkdir(parents=True)
+    content = b'<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<project>\r\n</project>\r\n'
+    (prj_dir / "Wavegroß (Edit).rbep").write_bytes(content)
+    name = rbep_parser.list_projects()[0]["name"]
+
+    r = _get(f"/api/projects/rbep/{name}/raw")
+
+    assert r.status_code == 200, r.text
+    assert r.content == content
+
+
+@pytest.mark.parametrize("name", ["missing", "..%5Coutside"])
+def test_raw_open_stays_inside_the_project_folder(prj_dir: Path, name: str) -> None:
+    prj_dir.mkdir(parents=True)
+    (prj_dir.parent / "outside.rbep").write_text("<project/>", encoding="utf-8")
+
+    r = _get(f"/api/projects/rbep/{name}/raw")
+
+    assert r.status_code == 404

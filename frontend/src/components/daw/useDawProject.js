@@ -19,6 +19,7 @@ import toast from 'react-hot-toast';
 import * as DawEngine from '../../audio/DawEngine';
 import { createInitialState } from '../../audio/DawState';
 import {
+    fetchProjectXml,
     parseRbep,
     projectFromDawState,
     saveRbepFile,
@@ -55,6 +56,102 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
         }
     }, []);
 
+    // Hydrates the DAW from .rbep text: a picked file or a project from the DAW browser.
+    const openProjectXml = useCallback(
+        async (xmlString, fileName) => {
+            let audioPath = '';
+            try {
+                toast.loading('Opening project...', { id: 'daw-open' });
+
+                // Parse the XML content directly
+                const project = parseRbep(xmlString);
+
+                if (!project.tracks || project.tracks.length === 0) {
+                    toast.error('No tracks in project', { id: 'daw-open' });
+                    return;
+                }
+
+                const trackData = project.tracks[0];
+                audioPath = trackData.song.filepath || trackData.song.Location;
+
+                if (!audioPath) {
+                    toast.error('Project track missing audio path', { id: 'daw-open' });
+                    return;
+                }
+
+                // Load audio for the track
+                const audioBuffer = await DawEngine.loadAudio(audioPath);
+
+                // Hydrate state: edit length, timeline grid, cues, regions, volume and
+                // the file's own grids (written back on save) come from the project.
+                const timeline = stateFromRbepTrack(project, trackData, audioBuffer.duration);
+                const newState = createInitialState(timeline);
+
+                const projectName =
+                    project.info?.name || fileName.replace('.rbep', '') || 'Untitled Project';
+                newState.project = {
+                    name: projectName,
+                    filepath: null, // We don't know the full path from browser input
+                    dirty: false,
+                    bpm: timeline.bpm,
+                    quantize: project.info?.quantize === 'ON',
+                };
+
+                // Set Track info — keep `duration` as source-audio length (used for waveform
+                // mapping), but the timeline-level totalDuration is the edit length.
+                newState.trackMeta = {
+                    ...trackData.song,
+                    duration: audioBuffer.duration,
+                };
+                newState.sourceBuffer = audioBuffer;
+
+                // Generate waveform peaks — matches loadTrack path (32k base
+                // peaks, multi-resolution LOD). The peak arrays index against
+                // the SOURCE audio length (audioBuffer.duration), NOT the
+                // edit timeline — this is critical for .rbep projects whose
+                // editTimelineEnd can differ from audioBuffer.duration.
+                const samplesPerPixel = Math.ceil(audioBuffer.length / 16000);
+                const fallback = AudioBandAnalyzer.generatePeaks(audioBuffer, samplesPerPixel);
+                newState.fallbackPeaks = fallback;
+                try {
+                    const bandPeaks = await AudioBandAnalyzer.generateMultiResolutionPeaks(
+                        audioBuffer,
+                        samplesPerPixel
+                    );
+                    newState.bandPeaks = bandPeaks;
+                } catch (err) {
+                    console.warn('[DjEditDaw] Band peaks failed during open, using fallback:', err);
+                }
+
+                // Resume context and play (optional)
+                await DawEngine.resumeContext();
+
+                dispatch({ type: 'HYDRATE', payload: newState });
+                // Prevent the activeTrack useEffect from re-initializing audio + regions.
+                // Without this flag, the useEffect would replace the 9 parsed regions
+                // with a single default region spanning the full source (= original song).
+                skipNextAutoLoad.current = true;
+                setActiveTrack(newState.trackMeta);
+                toast.success(`Opened: ${projectName}`, { id: 'daw-open' });
+            } catch (err) {
+                console.error(err);
+                if (err.message.includes('fetch')) {
+                    // If fetch failed, it might be backend or path issue
+                    toast.error(`Failed to load: ${err.message} (${audioPath || 'Unknown Path'})`, {
+                        id: 'daw-open',
+                        duration: TOAST_DURATION_LONG_MS,
+                    });
+                } else {
+                    toast.error(`Failed to open project: ${err.message}`, {
+                        id: 'daw-open',
+                        duration: TOAST_DURATION_LONG_MS,
+                    });
+                }
+            }
+        },
+        [dispatch, setActiveTrack]
+    );
+
     const handleFileSelect = useCallback(
         async (e) => {
             const file = e.target.files[0];
@@ -64,104 +161,10 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
             e.target.value = null;
 
             const reader = new FileReader();
-            reader.onload = async (ev) => {
-                let audioPath = '';
-                try {
-                    const xmlString = ev.target.result;
-                    toast.loading('Opening project...', { id: 'daw-open' });
-
-                    // Parse the XML content directly
-                    const project = parseRbep(xmlString);
-
-                    if (!project.tracks || project.tracks.length === 0) {
-                        toast.error('No tracks in project', { id: 'daw-open' });
-                        return;
-                    }
-
-                    const trackData = project.tracks[0];
-                    audioPath = trackData.song.filepath || trackData.song.Location;
-
-                    if (!audioPath) {
-                        toast.error('Project track missing audio path', { id: 'daw-open' });
-                        return;
-                    }
-
-                    // Load audio for the track
-                    const audioBuffer = await DawEngine.loadAudio(audioPath);
-
-                    // Hydrate state: edit length, timeline grid, cues, regions, volume and
-                    // the file's own grids (written back on save) come from the project.
-                    const timeline = stateFromRbepTrack(project, trackData, audioBuffer.duration);
-                    const newState = createInitialState(timeline);
-
-                    const projectName =
-                        project.info?.name || file.name.replace('.rbep', '') || 'Untitled Project';
-                    newState.project = {
-                        name: projectName,
-                        filepath: null, // We don't know the full path from browser input
-                        dirty: false,
-                        bpm: timeline.bpm,
-                        quantize: project.info?.quantize === 'ON',
-                    };
-
-                    // Set Track info — keep `duration` as source-audio length (used for waveform
-                    // mapping), but the timeline-level totalDuration is the edit length.
-                    newState.trackMeta = {
-                        ...trackData.song,
-                        duration: audioBuffer.duration,
-                    };
-                    newState.sourceBuffer = audioBuffer;
-
-                    // Generate waveform peaks — matches loadTrack path (32k base
-                    // peaks, multi-resolution LOD). The peak arrays index against
-                    // the SOURCE audio length (audioBuffer.duration), NOT the
-                    // edit timeline — this is critical for .rbep projects whose
-                    // editTimelineEnd can differ from audioBuffer.duration.
-                    const samplesPerPixel = Math.ceil(audioBuffer.length / 16000);
-                    const fallback = AudioBandAnalyzer.generatePeaks(audioBuffer, samplesPerPixel);
-                    newState.fallbackPeaks = fallback;
-                    try {
-                        const bandPeaks = await AudioBandAnalyzer.generateMultiResolutionPeaks(
-                            audioBuffer,
-                            samplesPerPixel
-                        );
-                        newState.bandPeaks = bandPeaks;
-                    } catch (err) {
-                        console.warn(
-                            '[DjEditDaw] Band peaks failed during open, using fallback:',
-                            err
-                        );
-                    }
-
-                    // Resume context and play (optional)
-                    await DawEngine.resumeContext();
-
-                    dispatch({ type: 'HYDRATE', payload: newState });
-                    // Prevent the activeTrack useEffect from re-initializing audio + regions.
-                    // Without this flag, the useEffect would replace the 9 parsed regions
-                    // with a single default region spanning the full source (= original song).
-                    skipNextAutoLoad.current = true;
-                    setActiveTrack(newState.trackMeta);
-                    toast.success(`Opened: ${projectName}`, { id: 'daw-open' });
-                } catch (err) {
-                    console.error(err);
-                    if (err.message.includes('fetch')) {
-                        // If fetch failed, it might be backend or path issue
-                        toast.error(
-                            `Failed to load: ${err.message} (${audioPath || 'Unknown Path'})`,
-                            { id: 'daw-open', duration: TOAST_DURATION_LONG_MS }
-                        );
-                    } else {
-                        toast.error(`Failed to open project: ${err.message}`, {
-                            id: 'daw-open',
-                            duration: TOAST_DURATION_LONG_MS,
-                        });
-                    }
-                }
-            };
+            reader.onload = (ev) => openProjectXml(ev.target.result, file.name);
             reader.readAsText(file);
         },
-        [dispatch, setActiveTrack]
+        [openProjectXml]
     );
 
     const handleSave = useCallback(async () => {
@@ -204,11 +207,22 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
         }
     }, [dispatch]);
 
+    // A project from the DAW browser's list ({ name, filename }): the browser has no path to
+    // hand a file picker, so the file comes from the project folder through the backend.
     const handleOpenProject = useCallback(
-        (_filepath) => {
-            handleOpen();
+        async (prj) => {
+            try {
+                const xmlString = await fetchProjectXml(prj.name);
+                await openProjectXml(xmlString, prj.filename || `${prj.name}.rbep`);
+            } catch (err) {
+                console.error('[useDawProject] open from project list failed', err);
+                toast.error(`Failed to open project: ${err.message}`, {
+                    id: 'daw-open',
+                    duration: TOAST_DURATION_LONG_MS,
+                });
+            }
         },
-        [handleOpen]
+        [openProjectXml]
     );
 
     return {

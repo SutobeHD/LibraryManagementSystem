@@ -6139,6 +6139,16 @@ def rbep_list():
     return rbep_list_projects()
 
 
+@app.get("/api/projects/rbep/{name}/raw")
+def rbep_raw(name: str) -> FileResponse:
+    """A listed project's .rbep as written, for the DAW to open like a picked file."""
+    prj_dir = RBEP_PRJ_DIR.resolve()
+    path = (prj_dir / f"{name}.rbep").resolve()
+    if path.parent != prj_dir or not path.is_file():
+        raise HTTPException(404, f"Project '{name}' not found")
+    return FileResponse(path, media_type="application/xml")
+
+
 @app.get("/api/projects/rbep/{name}")
 def rbep_get(name: str):
     """Parse and return a .rbep project by name."""

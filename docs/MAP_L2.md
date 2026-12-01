@@ -1022,6 +1022,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `merge_duplicates()` — Merge duplicate tracks: keep one, transfer playlist memberships, delete others.
 - `merge_all_duplicates()` — Auto-merge all duplicate groups using best-metadata heuristic.
 - `rbep_list()` — List available .rbep project files.
+- `rbep_raw()` — A listed project's .rbep as written, for the DAW to open like a picked file.
 - `rbep_get()` — Parse and return a .rbep project by name.
 - `analyze_audio()` — Submit an audio file for high-accuracy background analysis.
 - `get_analysis_status()` — Check the status/result of a background audio analysis job.
@@ -1630,6 +1631,7 @@ RbepSerializer — .rbep XML Parser/Serializer Handles the critical Beat ↔ Sec
 - `projectFromDawState()` — Serialisable project from DAW state.
 - `serializeRbep()` — ─── .rbep XML SERIALIZER ────────────────────────────────────────────────────── Serialize a runtime…
 - `loadRbepFile()` — ─── PROJECT FILE I/O ────────────────────────────────────────────────────────── Load a .rbep file f…
+- `fetchProjectXml()` — The .rbep text of a project in the DAW's project folder (the list the DAW browser shows).
 - `saveRbepFile()` — Save a project to a .rbep file.
 
 ### `frontend/src/audio/RbepSerializer.test.js`
@@ -5128,6 +5130,8 @@ The DJ-Edit DAW's Save writes its .rbep through /api/file/write into the project
 - `test_crlf_content_is_written_byte_for_byte()`
 - `test_project_folder_takes_only_rbep()`
 - `test_rbep_outside_the_project_folder_stays_blocked()`
+- `test_a_listed_project_opens_as_written()`
+- `test_raw_open_stays_inside_the_project_folder()`
 
 ### `tests/test_rekordbox_bridge.py`
 

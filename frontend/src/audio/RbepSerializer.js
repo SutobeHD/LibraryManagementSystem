@@ -681,6 +681,21 @@ export async function loadRbepFile(filepath) {
 }
 
 /**
+ * The .rbep text of a project in the DAW's project folder (the list the DAW browser shows).
+ *
+ * @param {string} name - Project name as /api/projects/rbep/list reports it (the file stem)
+ * @returns {Promise<string>} The file as written
+ */
+export async function fetchProjectXml(name) {
+    const { default: api } = await import('../api/api.js');
+    const res = await api.get(`/api/projects/rbep/${encodeURIComponent(name)}/raw`, {
+        responseType: 'text',
+        transformResponse: [(d) => d], // keep the raw XML string
+    });
+    return res.data;
+}
+
+/**
  * Save a project to a .rbep file.
  *
  * @param {Object} project - Runtime project object
@@ -719,5 +734,6 @@ export default {
     stateFromRbepTrack,
     projectFromDawState,
     loadRbepFile,
+    fetchProjectXml,
     saveRbepFile,
 };
