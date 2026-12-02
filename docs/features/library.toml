@@ -109,6 +109,18 @@ todo = [
 notes = "PC-Test 2026-11-28 (Batch 2, Library-Kopie 5042 Tracks, 38 Rekordbox-Intelligent-Listen): Live-Auswertung las Rekordbox-Operatoren falsch (1 = enthält, 3 = gleich, 4 = ungleich) -> 13/38 Listen falsch (Fast Trance 0 statt 48, Kein Genre 5042 statt 2579); gefixt, jetzt 38/38 gleich unabhängiger Auswertung, 31/38 gleich pyrekordbox 0.4.4 (Rest: pyrekordbox vergleicht 'ist' case-sensitiv, z.B. Mischluft 8 statt 25, und leer = NULL, z.B. 'noo rating' 14 statt 3385 = Rating 0). Editor: 89/89 Einzelregeln (14 Felder x alle Operatoren) und 4/4 alle/mindestens-eine-Kombis gleich Zählung aus frischem rbox-Read; Titel/Kommentar ohne Wert fehlten bei 'ist nicht'/'enthält nicht' (gefixt). Neue App-Smartliste zeigte in der Liste 0 Tracks (gefixt: 2037 bei BPM > 150, im UI geprüft; Bearbeiten öffnet mit gespeicherten Regeln, < 120 -> 27). Nach Backend-Neustart ist sie eine leere normale Playlist (Type 1, 0 Tracks, smart_list NULL in master.db) - todo. Live-Modus hält Kriterien nur im RAM (_smart_overlay)."
 
 [[feature]]
+id = "smart-playlists-rekordbox-format"
+group = "Playlists"
+name = "Smart Playlists im Rekordbox-Format"
+status = "research"
+research = "smart-playlists-rekordbox-format"
+branch = "docs/research-smart-playlists-rekordbox-format"
+parent = "smart-playlists"
+desc = "App-Smartlisten genau wie Rekordbox speichern (djmdPlaylist Attribute 4 + SmartList-XML in master.db), Rekordbox-Intelligent-Listen im Editor bearbeiten, auf den USB-Stick statisch exportieren wie Rekordbox."
+related = ["rbox-upgrade", "live-master-db", "playlist-tree-crud", "sc-collection-sync", "usb-onelibrary-track-limit"]
+notes = "Idee User-Chat 2026-12-01. Hängt am Schreibweg (rbox 0.1.7 kann SmartList nicht ändern) -> Research-Doc own-rekordbox-db-layer (Branch docs/research-own-rekordbox-db-layer, noch nicht auf main). Lizenzen laut User erstmal kein Kriterium, nur notiert."
+
+[[feature]]
 id = "auto-label-playlists"
 group = "Playlists"
 name = "Auto-Playlists nach Label"
