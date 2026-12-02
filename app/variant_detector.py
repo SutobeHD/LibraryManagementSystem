@@ -80,6 +80,11 @@ def _db_path(db_path: Path | None = None) -> Path:
     return _DB_PATH
 
 
+def sidecar_path(db_path: Path | None = None) -> Path:
+    """The sidecar file a call with ``db_path`` reads and writes."""
+    return _db_path(db_path)
+
+
 def _conn(db_path: Path | None = None) -> sqlite3.Connection:
     """Open the sidecar; the schema is created/migrated on a path's first open."""
     path = _db_path(db_path)
@@ -332,7 +337,8 @@ def upsert_variant(row: dict[str, Any], *, db_path: Path | None = None) -> None:
         _insert_rows(c, [row])
 
 
-def _summary(rows: list[dict[str, Any]], tracks: int, started: float) -> dict[str, Any]:
+def summarize(rows: list[dict[str, Any]], tracks: int, started: float) -> dict[str, Any]:
+    """Counts over ``cluster_by_root(..., include_unlinked=True)`` rows; ms since ``started``."""
     sizes = Counter(r["normalised_root"] for r in rows if r["normalised_root"])
     cluster_sizes = [n for n in sizes.values() if n >= 2]
     edges = [r for r in rows if r["parent_track_id"] is not None]
@@ -369,7 +375,7 @@ def scan(tracks: Iterable[dict[str, Any]], *, db_path: Path | None = None) -> di
         rows = cluster_by_root(track_list, pinned=_pinned_ids(c), include_unlinked=True)
         c.execute("DELETE FROM track_variants WHERE source = ?", (SOURCE_TITLE,))
         _insert_rows(c, rows)
-        summary = _summary(rows, len(track_list), started)
+        summary = summarize(rows, len(track_list), started)
         _set_meta(
             c,
             {
@@ -437,7 +443,7 @@ def rescan_tracks(
     sizes = Counter(r["normalised_root"] for r in rows if r["normalised_root"])
     own = [r for r in rows if r["track_id"] in wanted]
     return {
-        **_summary(rows, len(wanted), started),
+        **summarize(rows, len(wanted), started),
         "affected_roots": len(affected),
         "cluster_size": max((sizes[r["normalised_root"]] for r in own), default=0),
     }
