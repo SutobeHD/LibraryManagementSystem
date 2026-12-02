@@ -148,9 +148,8 @@ def a_threshold(sample_rate: int | None) -> int:
 def lossy_tier(codec: str | None, kbps: int | None, encoder_settings: str | None = None) -> str:
     """Paper tier of a lossy stream from codec family + average bitrate."""
     family = _FAMILY.get((codec or "").lower(), "mp3")
-    if family == "mp3" and encoder_settings:
-        if any(p in encoder_settings for p in B_LAME_PRESETS):
-            return "B"
+    if family == "mp3" and encoder_settings and any(p in encoder_settings for p in B_LAME_PRESETS):
+        return "B"
     b_min, c_min = LOSSY_KBPS[family]
     k = kbps or 0
     if k >= b_min:

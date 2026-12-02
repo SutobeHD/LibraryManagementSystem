@@ -28,6 +28,8 @@ MARGIN_B = 30
 RANGE_DB = 100.0
 #: Rendered PNGs kept in memory (keyed by path + file signature).
 CACHE_SIZE = 24
+#: Vertical space one right-margin label needs (font size 11).
+LABEL_H = 13
 
 # Inferno-like ramp: dark -> purple -> orange -> pale yellow.
 _RAMP = np.array(
@@ -119,6 +121,21 @@ def _resample_rows(m: np.ndarray, rows: int) -> np.ndarray:
     return out
 
 
+def layout_labels(desired: list[int], height: int = LABEL_H) -> list[int]:
+    """Push labels down until none overlaps the one above it; returns y per input label.
+
+    A cutoff just above the A line (e.g. 21.1 kHz) or the squeezed tier lines of
+    a hi-res file would otherwise print their labels on top of each other.
+    """
+    out = list(desired)
+    last: int | None = None
+    for i in sorted(range(len(desired)), key=lambda k: desired[k]):
+        y = desired[i] if last is None else max(desired[i], last + height)
+        out[i] = y
+        last = y
+    return out
+
+
 def _font(size: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
     try:
         return ImageFont.load_default(size=size)
@@ -185,19 +202,21 @@ def render_png(
         ),
     ]
     x0, x1 = MARGIN_L, MARGIN_L + PLOT_W - 1
+    labels: list[tuple[int, str, tuple[int, int, int]]] = []
     for hz, label, color in lines:
         if hz >= nyq:
             continue
         y = y_of(hz)
         for xs in range(x0, x1, 12):
             d.line([(xs, y), (min(xs + 6, x1), y)], fill=color, width=1)
-        d.text((x1 + 8, y - 6), label, fill=color, font=f_small)
+        labels.append((y - 6, label, color))
     if cutoff_hz:
         y = y_of(cutoff_hz)
         d.line([(x0, y), (x1, y)], fill=(56, 189, 248), width=1)
-        d.text(
-            (x1 + 8, y + 6), f"cutoff {cutoff_hz / 1000:.2f}k", fill=(56, 189, 248), font=f_small
-        )
+        labels.append((y + 4, f"cutoff {cutoff_hz / 1000:.2f}k", (56, 189, 248)))
+    placed = layout_labels([lab[0] for lab in labels])
+    for ly, (_, text, color) in zip(placed, labels, strict=True):
+        d.text((x1 + 8, ly), text, fill=color, font=f_small)
 
     d.text((MARGIN_L, 6), title[:110], fill=(235, 235, 240), font=f_title)
     d.text((x1 + 8, 6), subtitle[:24], fill=(170, 170, 180), font=f_small)

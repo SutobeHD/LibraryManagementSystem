@@ -8,6 +8,7 @@ Only the last two tests need ffmpeg and skip without it.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import shutil
 import threading
 import time
@@ -518,3 +519,17 @@ def test_spectrogram_png(tmp_path: Path) -> None:
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     with pytest.raises(spectrogram.SpectrogramError):
         spectrogram.spectrogram_png(str(tmp_path / "missing.wav"))
+
+
+def test_spectrogram_labels_do_not_overlap() -> None:
+    """Cutoff 21.1 kHz sits 12 px above the 20.5 kHz line (PC check 2026-12-02)."""
+    from app.quality_audit import spectrogram
+
+    h = spectrogram.LABEL_H
+    a_label, cutoff_label, far = 100 - 6, 88 + 4, 300
+    ys = spectrogram.layout_labels([a_label, cutoff_label, far])
+    assert ys[2] == far  # untouched when free
+    assert abs(ys[0] - ys[1]) >= h
+    assert min(ys[0], ys[1]) == cutoff_label  # the upper label keeps its place
+    squeezed = spectrogram.layout_labels([50, 52, 54, 56])  # hi-res: tier lines 2 px apart
+    assert all(b - a >= h for a, b in itertools.pairwise(squeezed))
