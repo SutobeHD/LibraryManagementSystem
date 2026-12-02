@@ -41,14 +41,14 @@ _(none)_
 _(none)_
 
 ### review
-_(none)_
+- [review_own-rekordbox-db-layer.md](implement/review_own-rekordbox-db-layer.md) — Own Rekordbox DB layer instead of rbox; plan revision 2 after round-1 rework (gap trace 1-14, settings load repair, Cloud-Library-Sync threat + offline sandbox, backup family reused instead of a third path, T9 → T9a/b/c, unknown schema → rbox fallback, Schicht-A audit of `sqlcipher3` 0.6.5, shared closable handle); 17 steps, TM1-TM17, R1-R92, 20 tasks; Plan-Reviewer round 2 (2026-12-02)
 
 ### approvalgate ⛔ THE GATE
 - [approvalgate_sound-component-sorting.md](implement/approvalgate_sound-component-sorting.md) — ⛔ **AWAITING /approve** (revision 5.1) — Sort by sound components; user judged plan 4.1 good and asked for more features from the collected data → rework D + E: ≈ 16 more values (kick pitch, off-beat / rolling bass, one-note bass, big drop, longest stretch without the main part, bars after the last drop, …), 3 more kinds (Kick, Groove, Klang gesamt), 4 filters incl. mix partner, ≤ 33 ms extra per track, no new dependency; 8 gate decisions confirmed at defaults 2026-11-22; Plan-Reviewer PASS round 7 (2026-11-22)
 - [approvalgate_recording-booth.md](implement/approvalgate_recording-booth.md) — ⛔ **AWAITING /approve** (re-planned) — DJ-set recorder; **lead model now DDJ-GRV6** (4-channel / STEMS-native / GROOVE CIRCUIT + Sound-Color/Beat-FX + 4 decks) after gate-reject 2026-06-02. Plan re-scoped: GRV6 outline + full control map (stem-ISO/drum/FX), spike 1c extended (EQ + stem-ISO/sound-color/GROOVE-CIRCUIT on-the-wire), 4-deck timeline, 4-channel meters; mockup rebuilt 4-channel GRV6; 16 tasks (3 spikes + 10 core + 3 video); capture unchanged (class-MIDI → `midir`); live track-id unmet (PDL=Export-only) → post-hoc reconcile (2026-06-02)
 
 ### rework
-- [rework_own-rekordbox-db-layer.md](implement/rework_own-rekordbox-db-layer.md) — Own Rekordbox DB layer instead of rbox; plan rev 1 (Option A, 17 steps / 18 tasks) sent back by Plan-Reviewer round 1: 9 reasons (gaps 11-13, settings load-repair, cloud-sync threat, test gaps, T9 split, Schicht-A entry, backup relation, fallbacks) (2026-12-02)
+_(none)_
 
 ### accepted
 - [accepted_downloader-unified-multi-source.md](implement/accepted_downloader-unified-multi-source.md) — Unified multi-source downloader: owner sign-off granted; integrated with parallel research (matching delegated to `external_track_match`, auth via `require_session`, `quality_engine` reuse). Ready for `inprogress_` (2026-05-21)
