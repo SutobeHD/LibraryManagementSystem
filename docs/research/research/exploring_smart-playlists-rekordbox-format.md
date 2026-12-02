@@ -23,6 +23,7 @@ superseded_by: []
 - 2026-12-02 — `research/idea_` — created from template; Original Idea = user chat 2026-12-01 (verbatim)
 - 2026-12-02 — `research/drafting_` — handed to Stage 1 (agent res-smartlists runs the research-draft routine interactively; remote routines dead)
 - 2026-12-02 — `research/exploring_` — drafted (scout 24 refs + prior-art 7 docs + risk-surface 10 constraints + worker + verifier; verifier FAIL r1 → fixed → PASS r2), ready for explore
+- 2026-12-02 — `research/exploring_` — explore phase 1 done (tiered codebase+web+synthesis × 11 OQs; PR #115 dump re-analysed, 3 probes on stubs)
 
 ## Original Idea (verbatim — never edit)
 
@@ -122,13 +123,87 @@ App smart lists use an own format (field ids 1–15, operators 0–8: `app/smart
 
 ## Findings / Investigation
 
-Stage 2 Synthesis-Agents (one per OQ). Dated subsections, append-only. ≤150 words each (soft). Never edit past entries — supersede.
+Method: real-library facts come from the PR #115 rbox dump of the library copy (38 lists, 72 conditions, 5042 tracks; scratch files, not in repo — `master.db` itself is permission-blocked for agents) re-analysed 2026-12-02; probes ran on in-memory stubs (no `master.db`). Upstream code cited at pinned tags/commits; GPL code read for facts only.
 
-### YYYY-MM-DD — <label>
-- **Codebase:** … (`file:line` refs required)
-- **Web:** … (cited URLs required)
-- **Synthesis:** …
-- **Confidence:** high / medium / low
+### 2026-12-02 — OQ1: how Rekordbox stores an intelligent list in master.db
+- **Codebase:** loader keeps raw XML per attribute-4 row (`app/live_database.py:545-570`); XML shape in `tests/test_rekordbox_smart_list_rules.py:63-74`. Dump: root always `NODE` with `Id`, `LogicalOperator`, `AutomaticUpdate`; children only `CONDITION` with `PropertyName Operator ValueUnit ValueLeft ValueRight` (72/72). LogicalOperator `1` + AutomaticUpdate `0` on 38/38. `Id` = playlist ID as **signed int32** on 38/38 (20 as-is, 18 = ID − 2³²). 0 `djmdSongPlaylist` rows on all 38. In use: myTag 22, genre 21, rating 13, bpm 8, artist 5, grouping 2, duration 1. Values: BPM ×100 (`14900`), ValueUnit `0` on bpm only; rating stars `0`–`5` or `""`; grouping = colour id; myTag = tag id as signed int32 (5 negative); unused ValueRight = `0` on bpm + numeric rating, `""` elsewhere.
+- **Web:** operators 1–11, LogicalOperator 1 all / 2 any, 23 property names + valid operators per property — [pyrekordbox smartlist.py#L29-L126](https://github.com/dylanljones/pyrekordbox/blob/50b4604d98dfd52740aa9e76d80c3a32dfa451ba/pyrekordbox/masterdb/smartlist.py#L29-L126). Rekordbox 7.2.18 manual p. 58–59: same 11 operators, "Match all / any", "Edit the Intelligent Playlist" — [manual](https://cdn.rekordbox.com/files/20260807093645/rekordbox7.2.18_manual_EN.pdf). Real date rule `stockDate` Operator `6` ValueUnit `month` — [pyrekordbox #131](https://github.com/dylanljones/pyrekordbox/issues/131); AutomaticUpdate "seems to always be 0", contents "filled at runtime" — [discussion #110](https://github.com/dylanljones/pyrekordbox/discussions/110). rbox writes `Id` as int32 — [smart_list.rs#L28-L30](https://github.com/dylanljones/rbox/blob/v0.3.2/crates/rbox-masterdb/src/smart_list.rs#L28-L30); pyrekordbox writes ID − 2³² for every ID — [smartlist.py#L197-L199](https://github.com/dylanljones/pyrekordbox/blob/50b4604d98dfd52740aa9e76d80c3a32dfa451ba/pyrekordbox/masterdb/smartlist.py#L197-L199), [#L262-L266](https://github.com/dylanljones/pyrekordbox/blob/50b4604d98dfd52740aa9e76d80c3a32dfa451ba/pyrekordbox/masterdb/smartlist.py#L262-L266).
+- **Synthesis:** grammar pinned by real data for 7 properties + stockDate; Rekordbox = rbox's int32 `Id`, not pyrekordbox's. Other 15 names community-sourced; libraries disagree on `fileName`/`filename`, `mixName`/`mix_name`, `myTag`/`mytag` ([smart_list.rs#L199-L210](https://github.com/dylanljones/rbox/blob/v0.3.2/crates/rbox-masterdb/src/smart_list.rs#L199-L210)) — data proves `myTag` → pyrekordbox spelling wins where tested.
+- **Confidence:** high (7 used properties, `Id`, codes); medium (unused property names).
+
+### 2026-12-02 — OQ2: masterPlaylists6.xml
+- **Codebase:** library copy's file (Rekordbox 7.2.10): 384 `NODE Id(hex) ParentId Attribute Timestamp Lib_Type CheckType`, no names, no rules. All 333 db playlists present, Attribute equal on 333/333 (221×0, 74×1, 38×4); 51 extra stale nodes. Missing XML → rbox skips the update and Rekordbox drops the playlists on restart (`app/main.py:1820-1826`); rbox wrote hex ids on create (`docs/research/implement/inprogress_library-artist-hub.md:294`).
+- **Web:** rbox 0.1.7 `insert_playlist` adds a node with the row's `attribute` — [database.rs#L2818-L2833](https://github.com/dylanljones/rbox/blob/v0.1.7/rbox/src/masterdb/database.rs#L2818-L2833); `delete_playlist` removes it — [#L3140-L3157](https://github.com/dylanljones/rbox/blob/v0.1.7/rbox/src/masterdb/database.rs#L3140-L3157). pyrekordbox same — [database.py#L1206-L1208](https://github.com/dylanljones/pyrekordbox/blob/50b4604d98dfd52740aa9e76d80c3a32dfa451ba/pyrekordbox/masterdb/database.py#L1206-L1208).
+- **Synthesis:** XML = tree mirror only, rules live in `master.db` alone. A new smart list needs a node `Attribute="4"`; rbox's create path writes it when the file sits beside the db.
+- **Confidence:** high.
+
+### 2026-12-02 — OQ3: intelligent lists in rekordbox.xml
+- **Codebase:** app XML mode writes `NODE Type="4"` + own `<SmartList LogicalOperator="all" AutomaticUpdate="1"><CONDITION Field="8" …/>` + a TRACK snapshot (`app/database.py:910-951`); probe 2026-12-02 (temp library): written + reloaded in-app OK. USB rekordbox.xml from XML source copies `Type="4"` + TRACKs, no rules (`app/usb_manager.py:2377-2389`).
+- **Web:** official format list: NODE `Type` "0" (FOLDER) or "1" (PLAYLIST), `Entries`, `KeyType`, TRACK `Key` — no smart type, no rule element ([xml_format_list.pdf](https://cdn.rekordbox.com/files/20200410160904/xml_format_list.pdf)). Manual p. 253: XML export holds "all playlist information … and all track information in these playlists".
+- **Synthesis:** rekordbox.xml cannot carry rules; an intelligent list can only appear as Type `1` with its tracks (inferred, no Rekordbox sample found). App Type `4` = non-spec extension: fine inside the app, undefined for a Rekordbox import.
+- **Confidence:** high (spec); medium (Rekordbox's real export — owner check optional).
+
+### 2026-12-02 — OQ4: what Rekordbox writes to a USB stick
+- **Codebase:** app OneLibrary writer turns every non-folder into `create_playlist` + `create_playlist_content` links (`app/usb_one_library.py:2012-2063`); export.pdb rows built from those, folder flag only (`:1683-1704`). In-repo rbxport notes: `playlists3.sync` node `Attribute (0 pl/1 folder/4 smart)` (`docs/reference/rbxport/export.md:322`).
+- **Web:** export.pdb playlist tree row = parent_id, sort_order, id, raw_is_folder, name; tracks only via entry rows — [Deep Symmetry](https://djl-analysis.deepsymmetry.org/rekordbox-export-analysis/exports.html). OneLibrary `playlist` = playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent — no rule column — [pyrekordbox onelibrary/models.py#L773-L791](https://github.com/dylanljones/pyrekordbox/blob/50b4604d98dfd52740aa9e76d80c3a32dfa451ba/pyrekordbox/onelibrary/models.py#L773-L791). Sync record: `Attribute` "4 for an intelligent playlist", `Timestamp` = library entries' last change, observed on Rekordbox 7.2.14 — [rbxport usb-export-db.md#L904-L940](https://github.com/chrisle/rbxport/blob/243aa6bd1b1ae8efc9666aeacc52662b6e2c5f13/docs/reference/usb-export-db.md#L904-L940). Manual p. 50: synced playlists exported "in the latest status". Forum reply (page 403, search snippet only): an exported intelligent playlist is no longer intelligent, created as a regular playlist — [Pioneer forum](https://forums.pioneerdj.com/hc/es/community/posts/9974455744921/comments/9981789996697).
+- **Synthesis:** on the stick an intelligent list = plain playlist + explicit entries, frozen at export. Its origin lives only in Rekordbox's Sync Manager file (`Attribute="4"`), used to re-export the current matches on the next sync. Players never see rules. Confirms the user's note.
+- **Confidence:** high (format); medium (`exportLibrary.db` `playlist.attribute` value Rekordbox writes for such a list — unobserved).
+
+### 2026-12-02 — OQ5: where the app diverges from Rekordbox today
+- **Codebase:** (1) two rule formats + two engines: app codes (`app/smart_playlist_engine.py:13-64`) vs Rekordbox codes (`app/live_database.py:887-1052`). (2) live app list = Type-1 rbox playlist + RAM overlay (`app/database.py:1304-1323`), empty normal playlist after restart (`docs/features/library.toml:109`). (3) RB list cannot open in the editor: tree node = raw row with `smart_list` string (`app/live_database.py:789`), editor reads `node.SmartList` (`frontend/src/components/PlaylistBrowser.jsx:993-1000`); save → 409 (`app/main.py:3701-3704`). (4) duplicating an RB list → app list with `{}` = whole library (`PlaylistBrowser.jsx:451-459`). (5) probe: USB source = `LiveLibrarySource` on the live backend (`app/library_source.py:149-164`, `:225-229`) → app list `track_ids []`, RB list = evaluated ids → app lists reach the stick empty. (6) live rekordbox.xml export uses rbox `get_playlist_contents` (`app/usb_manager.py:2172-2191`), which joins `djmdSongPlaylist` ([djmd_playlist.rs#L289-L298](https://github.com/dylanljones/rbox/blob/v0.1.7/rbox/src/masterdb/models/djmd_playlist.rs#L289-L298)) → RB lists exported empty; only smart lists selected → "No tracks found" abort (`app/usb_manager.py:1953-1974`). (7) sync diff counts 0 members for smart lists (`:1469-1477`). (8) XML mode: app codes + non-spec Type 4 (OQ3); rating read raw 0–255 (`app/database.py:302`).
+- **Web:** —
+- **Synthesis:** 8 divergences, one root: an own rule format stored in RAM instead of Rekordbox's row. G1 alone fixes (2), (5) and half of (3).
+- **Confidence:** high (code + probe).
+
+### 2026-12-02 — OQ6: editor ↔ Rekordbox mapping
+- **Codebase:** editor fields/operators/units `frontend/src/components/SmartPlaylistEditor.jsx:6-50`, root flags `:82-86`; engine fields `app/smart_playlist_engine.py:48-64`.
+
+  | Editor field (id) | Rekordbox `PropertyName` | Operators | Value |
+  |---|---|---|---|
+  | Title 1 / Artist 2 / Album 3 / Genre 4 / Comment 5 / Key 12 / Label 15 | `name` / `artist` / `album` / `genre` / `comments` / `key` / `label` | text | text |
+  | Play Count 6 / Year 9 / Duration 13 | `counter` / `year` / `duration` | number | int (duration s) |
+  | Rating 7 | `rating` | number | stars `0`–`5`, `""` = none |
+  | BPM 8 | `bpm` | number | BPM × 100, ValueUnit `0` |
+  | Date Added 10 | `stockDate` | date | `YYYY-MM-DD`, or N + `day`/`month` |
+  | Colour 14 (engine only) | `grouping` | `1`, `2` | colour id |
+  | Bitrate 11 | — none | — | — |
+  | — (missing) | `myTag` | `8`, `9` | tag id, signed int32 |
+  | — (missing) | `remixedBy`, `producer`, `albumArtist`, `originalArtist`, `dateCreated`, `dateReleased`, `fileName`, `mixName` | per pyrekordbox | — |
+
+  Operators: text app `1/2/5/6/7/8` → RB `1/2/8/9/10/11`; number app `1/2/3/4/0` → RB `1/2/3/4/5`; date app `3` "within last" → `6`, `4` "older than" → `7`, app `0` (relative N–M units ago) → no twin (RB `5` = absolute dates); RB date `1`–`5` (absolute) missing in editor. Units: days → `day`, months → `month`, weeks → no twin. LogicalOperator `all/any` → `1/2`; AutomaticUpdate app `"1"` → RB `"0"`.
+- **Web:** valid operators + column per property — [smartlist.py#L101-L153](https://github.com/dylanljones/pyrekordbox/blob/50b4604d98dfd52740aa9e76d80c3a32dfa451ba/pyrekordbox/masterdb/smartlist.py#L101-L153); manual p. 58: "is in the last … days or months".
+- **Synthesis:** 23 of 38 user lists use `myTag` or `grouping` → not editable with today's editor. App-only: Bitrate, weeks, relative date range. 1 list cites a My Tag that no longer exists (id 945515545) → editor must keep unknown ids.
+- **Confidence:** high (used properties); medium (unused names).
+
+### 2026-12-02 — OQ7: create path with rbox 0.1.7
+- **Codebase:** stub `create_playlist_node(name, attribute: int, parent_id, seq, image_path, smart_list)` (`.venv/Lib/site-packages/rbox/_rbox.pyi:2361-2371`); facade today calls `create_playlist` (Type 1) + overlay (`app/database.py:1311-1322`); live create maps the returned row (`app/live_database.py:1755-1770`).
+- **Web:** rbox 0.1.7 `create_playlist_node` → `insert_playlist` — [database.rs#L2871-L2889](https://github.com/dylanljones/rbox/blob/v0.1.7/rbox/src/masterdb/database.rs#L2871-L2889); insert draws a random unused ID + UUID v4, USN +2 (+1 when siblings shift), stores `smart_list` verbatim — [djmd_playlist.rs#L601-L632](https://github.com/dylanljones/rbox/blob/v0.1.7/rbox/src/masterdb/models/djmd_playlist.rs#L601-L632); XML node from the row (OQ2). pyrekordbox sets the XML `Id` from the new ID before inserting — [database.py#L1127-L1134](https://github.com/dylanljones/pyrekordbox/blob/50b4604d98dfd52740aa9e76d80c3a32dfa451ba/pyrekordbox/masterdb/database.py#L1127-L1134).
+- **Synthesis:** yes for row + XML node + USN. No for `Id`: rbox picks the ID inside the insert, the XML goes in before → `Id` cannot equal the new ID (Rekordbox: 38/38 equal). Whether Rekordbox reads `Id` is unknown; pyrekordbox's own `Id` already differs from Rekordbox's for its 28-bit IDs with no bug report (weak hint it is ignored) → owner check on a copy before default-on.
+- **Confidence:** high (code); low (Rekordbox's use of `Id`).
+
+### 2026-12-02 — OQ8: update path
+- **Codebase:** stub playlist writers = insert / create / rename / move / delete only, no update (`_rbox.pyi:2357-2403`); app USB profiles store playlist ids (`app/usb_manager.py:1646`); `own-rekordbox-db-layer` lists "no smart-list update" as gap (6), plans it in phase P4 (branch doc, OQ2 + OQ11).
+- **Web:** rbox 0.1.7 has a model-level playlist update incl. `smart_list` + USN — [djmd_playlist.rs#L110-L144](https://github.com/dylanljones/rbox/blob/v0.1.7/rbox/src/masterdb/models/djmd_playlist.rs#L110-L144) — but no `MasterDb` method exposes it; 0.3.2 the same. 0.3.2 `get_playlist_contents` evaluates smart lists — [database.rs#L3139-L3154](https://github.com/dylanljones/rbox/blob/v0.3.2/crates/rbox-masterdb/src/database.rs#L3139-L3154) — via serde name `mytag` (real data: `myTag`), prints every condition to stdout, compares `=` case-sensitive — [smart_list.rs#L199-L210, #L437, #L554](https://github.com/dylanljones/rbox/blob/v0.3.2/crates/rbox-masterdb/src/smart_list.rs#L199-L210).
+- **Synthesis:** (A) delete + recreate via rbox works today: same parent + seq, new ID + UUID, XML node replaced, USN +3; loses the Sync-Manager tick on sticks and any stored ID (app USB profiles → remap). (B) own layer: in-place UPDATE, ID + `Id` right — waits on `own-rekordbox-db-layer` + its `sqlcipher3` decision. (C) pyrekordbox ≥ 0.4: ORM edit — same dependency churn as that doc's Option B. (D) rbox 0.3.x: no update, and its reader would fail on `myTag` lists → no.
+- **Confidence:** high.
+
+### 2026-12-02 — OQ9: evaluator semantics vs Rekordbox
+- **Codebase:** `is` compares casefolded (`app/live_database.py:1002-1004`); empty number = 0 (`:1037-1040`); units day 1 / week 7 / month 30 / year 365 days (`:974`). Re-run on the dump with today's code: 31/38 lists equal pyrekordbox 0.4.4; all 7 differences are Operator `1`: case (Mischluft 25 vs 8, klangkuenstler 15 vs 7, Hard Techno 322 vs 312, Trance 291 vs 290, No Schranz 192 vs 182) and empty value (noo rating 3385 vs 14, Kein Genre 2579 vs 2563). Registry records 38/38 vs an independent evaluator (`docs/features/library.toml:109`).
+- **Web:** pyrekordbox: SQL `==`, `""` → None — [smartlist.py#L225-L228, #L327-L328](https://github.com/dylanljones/pyrekordbox/blob/50b4604d98dfd52740aa9e76d80c3a32dfa451ba/pyrekordbox/masterdb/smartlist.py#L225-L228); months via relativedelta (`#L350-L352`). rbox: `= '…'`, calendar months — [smart_list.rs#L437, #L510-L517](https://github.com/dylanljones/rbox/blob/v0.3.2/crates/rbox-masterdb/src/smart_list.rs#L510-L517). Manual: `=` lists files that "fully match" (case not stated).
+- **Synthesis:** neither library is Rekordbox. Two points decide 7/38 snapshot counts (case, empty) → only Rekordbox's own counts settle them: owner reads 3 numbers in Rekordbox (Mischluft, noo rating, Kein Genre). Month = 30 days drifts from calendar months → align.
+- **Confidence:** medium (owner numbers pending).
+
+### 2026-12-02 — OQ10: XML (standalone) mode
+- **Codebase:** XML-mode create / update / evaluate (`app/database.py:750-784`) + save (`:910-951`) use app codes; reload path parses `Field` (`:395-403`); rating raw 0–255 (`:302`); XML-mode USB source = saved TRACK snapshot (`app/library_source.py:89-102`).
+- **Web:** spec Type 0/1 only (OQ3); Rekordbox reads an XML through its "rekordbox xml" tree (manual p. 82).
+- **Synthesis:** keep rules inside the app's own library XML (no Rekordbox twin exists there), but in Rekordbox grammar (`PropertyName`, numeric codes, stars) under the existing `<SmartList>` wrapper, plus the TRACK snapshot so spec readers still see tracks; every XML written for other software (stick rekordbox.xml) gets Type `1`. Old `Field` lists converted on load.
+- **Confidence:** medium (how Rekordbox treats Type 4 on import is unknown).
+
+### 2026-12-02 — OQ11: write guards
+- **Codebase:** facade smart create/update under `db_lock` (`app/database.py:1732-1733`); Rekordbox-running guard on create (`app/main.py:3681`), missing on update (`:3695-3705`); XML-present check only for artist projections (`app/main.py:1820-1826`); backup set db + wal + XML exists (`app/phrase_db_writer.py:133-148`, restore `:198`).
+- **Web:** rbox refuses writes while Rekordbox runs (`assert_write_mode`, [database.rs#L2818-L2821](https://github.com/dylanljones/rbox/blob/v0.1.7/rbox/src/masterdb/database.rs#L2818-L2821)).
+- **Synthesis:** every smart-list write: `db_lock` (have), Rekordbox closed (add on update + replace), `masterPlaylists6.xml` present (add), backup set before the first write of a session (reuse helper), XML-escaped values (ElementTree). Delete + recreate must sit in one lock hold.
+- **Confidence:** high.
 
 ## Adversarial Findings
 
