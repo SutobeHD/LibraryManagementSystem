@@ -14,7 +14,8 @@ Two stages, both pure numpy:
 * :func:`analyse_profile` reads the profile: the highest lowpass *step* into a
   flat floor (what every lossy encoder leaves behind) gives the cutoff and marks
   a hard edge; without a step the cutoff is the highest bin within 60 dB of the
-  profile peak (the user-confirmed "-60 dB" rule, memory "Quality Tiers").
+  profile peak (the user-confirmed "-60 dB" rule, memory "Quality Tiers"), or
+  clearly above the floor when the spectrum tilts smoothly to Nyquist.
 
 Profile units: ``10*log10(|rfft(hann * x)|^2)`` with ``x`` in [-1, 1]. A
 full-scale sine lands at about +60 dB per bin, the s16 rounding floor at about
@@ -65,6 +66,11 @@ LEVEL_BELOW_PEAK_DB = 60.0
 #: ... or this many dB above the top-band floor, whichever reaches higher. At a step:
 #: highest bin this many dB above the floor behind the step.
 FLOOR_MARGIN_DB = 10.0
+#: Without any drop >= STEP_MIN_DB above STEP_SEARCH_MIN_HZ (a smooth tilt to Nyquist),
+#: everything this many dB above the s16 rounding floor is content too. PC check
+#: 2026-12-02: a full-band acid WAV sat 22-25 dB above that floor up to 21.9 kHz but
+#: 60 dB under its bass peak, and both tests above put its cutoff at 15.4 kHz (D).
+ABOVE_QUANT_FLOOR_DB = 15.0
 #: A cutoff must hold over this bandwidth (a lone tone is not content).
 SUSTAIN_HZ = 200
 #: Below this many profile frames (~10 s at 44.1 kHz) the measurement is "short".
@@ -83,6 +89,11 @@ def fft_size_for(sample_rate: int) -> int:
 def full_scale_db(n_fft: int) -> float:
     """Profile level of a full-scale sine for ``n_fft`` (Hann: peak = n_fft/4)."""
     return float(20.0 * np.log10(n_fft / 4.0))
+
+
+def quantization_floor_db(n_fft: int) -> float:
+    """Profile level of s16 rounding noise: (q^2 / 12) * sum(hann^2), q = 1/32768."""
+    return float(10.0 * np.log10((1.0 / 32768.0) ** 2 / 12.0 * 3.0 * n_fft / 8.0))
 
 
 @dataclass(frozen=True)
@@ -327,10 +338,16 @@ def analyse_profile(profile_db: np.ndarray | None, sample_rate: int) -> ProfileA
     # because their lowpass is a step.
     start = round(1000 / df)
     hi = _highest_sustained(s[:top] > peak - LEVEL_BELOW_PEAK_DB, run, start)
+    tests = []
     if top_floor is not None:
-        hi_floor = _highest_sustained(s[:top] > top_floor + FLOOR_MARGIN_DB, run, start)
-        if hi_floor is not None and (hi is None or hi_floor > hi):
-            hi = hi_floor
+        tests.append(top_floor + FLOOR_MARGIN_DB)
+    smooth_tilt = cand_hi <= lo or float(np.nanmax(drop[lo:cand_hi])) < STEP_MIN_DB
+    if smooth_tilt:
+        tests.append(quantization_floor_db(2 * (n - 1)) + ABOVE_QUANT_FLOOR_DB)
+    for level in tests:
+        found = _highest_sustained(s[:top] > level, run, start)
+        if found is not None and (hi is None or found > hi):
+            hi = found
     cutoff = None if hi is None else round(min(hi, top - 1) * df)
     return ProfileAnalysis(
         cutoff_hz=cutoff,

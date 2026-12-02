@@ -79,6 +79,18 @@ def test_full_band_noise_has_no_step_and_rates_a() -> None:
     assert stats.frames_profile >= spectrum.MIN_RELIABLE_FRAMES
 
 
+def test_quiet_full_band_content_is_not_cut_off() -> None:
+    """HF 80 dB under a loud bass line, but far above the s16 floor (PC case 2026-12-02)."""
+    rng = np.random.default_rng(3)
+    t = np.arange(SR * 12) / SR
+    bass = 0.8 * np.sin(2 * np.pi * 55 * t)
+    x = np.stack([bass, bass], axis=1) + rng.standard_normal((t.size, 2)) * 0.002
+    a, _ = _analyse(x)
+    assert a.method == "level"
+    assert a.cutoff_hz >= tiers.CUT_A_MIN_44K
+    assert tiers.spectral_rating(a, SR).tier == "A"
+
+
 def test_silence_has_no_cutoff() -> None:
     a, stats = _analyse(np.zeros((SR * 2, 2)))
     assert a.cutoff_hz is None and a.method == "silent"

@@ -31,7 +31,7 @@ logger = logging.getLogger("QUALITY_AUDIT")
 #: Bump when the decode or the profile computation changes (forces re-decode).
 MEASURE_VERSION = 1
 #: Bump when analyse_profile() changes; rows are re-analysed from the stored profile.
-ANALYSIS_VERSION = 1
+ANALYSIS_VERSION = 2
 
 DEFAULT_WORKERS = 2
 MAX_WORKERS = 4
