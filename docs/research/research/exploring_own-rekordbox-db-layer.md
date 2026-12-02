@@ -23,6 +23,7 @@ superseded_by: []
 - 2026-12-02 — `research/idea_` — created from template; Original Idea = user chat 2026-12-01 (verbatim)
 - 2026-12-02 — `research/drafting_` — handed to Stage 1 (agent res-owndb runs the research-draft routine interactively; remote routines dead)
 - 2026-12-02 — `research/exploring_` — drafted (scout+prior-art+risk-surface+worker+verifier; verifier FAIL r1 → fixed → PASS r2), ready for explore
+- 2026-12-02 — `research/exploring_` — explore phase 1 done (tiered codebase+web+synthesis × 12 OQs)
 
 ## Original Idea (verbatim — never edit)
 
@@ -134,13 +135,77 @@ Exactly one binding gets picked (OQ8). No cargo / npm dep.
 
 ## Findings / Investigation
 
-Stage 2 Synthesis-Agents (one per OQ). Dated subsections, append-only. ≤150 words each (soft). Never edit past entries — supersede.
+### 2026-12-02 — OQ1: rbox call surface = parity target
+- **Codebase:** MasterDb opened per thread `app/live_database.py:51-57`; extra opens `app/anlz_safe.py:162`, `app/playcount_sync.py:329`, `app/phrase_generator.py:326`, `app/usb_manager.py:1404`, `:1938`; facade raw handle `app/database.py:1553-1560`. Handle-level census (regex over handle names, 11 modules): **32 MasterDb methods** — 16 writes (`create_artist create_content create_playlist create_playlist_folder create_playlist_song delete_artist delete_playlist delete_playlist_song move_playlist move_playlist_song rename_playlist update_content update_content_{album,artist,genre,key}`), 16 reads (`get_contents`, `get_content_by_id`, `get_cues`, `get_content_cues`, `get_my_tags`, `get_my_tag_contents`, 6 playlist getters, `get_keys`, `get_artist_by_name`, `playlist_xml_path`, `share_directory`). **42 OneLibrary methods** in `app/usb_one_library.py:888`, `app/templates/build_template.py:65`, `app/usb_manager.py:597`, `:913`, `:1359`, `app/main.py:3740`. Helper `rbox.is_rekordbox_running` at `app/main.py:6431`, `app/artist_store/merge.py:253`, `app/artist_store/projection.py:91`, `app/phrase_db_writer.py:99`. ANLZ: `rbox.Anlz` only in excluded dev file `app/analysis_inspector.py:33`; path lookup pure Python (`app/anlz_safe.py:138-159`); grids via pyrekordbox (`:246-252`).
+- **Web:** installed stub: `PyMasterDb` 145 public methods, `PyOneLibrary` 138 (`.venv/Lib/site-packages/rbox/_rbox.pyi:1924`, `:3138`).
+- **Synthesis:** parity target = 32 + 42 methods + 1 helper. ANLZ already off rbox. Census script reruns per task; `import rbox` count must reach 0.
+- **Confidence:** high.
 
-### YYYY-MM-DD — <label>
-- **Codebase:** … (`file:line` refs required)
-- **Web:** … (cited URLs required)
-- **Synthesis:** …
-- **Confidence:** high / medium / low
+### 2026-12-02 — OQ2: gap ledger (what rbox costs us)
+- **Codebase:** (1) `create_content` half rows / `NewContent` unconstructible → template + half-row repair (`app/usb_one_library.py:810-829`, `:1298-1312`, `app/templates/build_template.py:17-27`). (2) `OneLibrary.create` FK-broken → standalone `master.db` is the wrong format (`app/database.py:999-1015`, `docs/features/rekordbox.toml:81`). (3) no content delete → live delete + duplicate merge answer 409 (`app/live_database.py:1289-1295`, `app/main.py:3534-3540`, `docs/features/library.toml:47`, `:253`). (4) no MyTag write (`app/live_database.py:1533-1596`, `library.toml:187`). (5) no cue write → phrase writer unwired (`app/phrase_db_writer.py:4-29`). (6) no smart-list update → SC-side overlay (`app/database.py:1304-1312`, `library.toml:105`). (7) `get_cues` all-or-nothing on one NULL (`app/live_database.py:373-380`). (8) `unwrap()` aborts the process (`app/anlz_safe.py:6-16`, `:142-148`). (9) `update_content_artist` / `set_*_id` skip USN (`app/database.py:1542-1546`). (10) no `close()` → WAL hack (`app/usb_one_library.py:1224-1244`) + rollback over open handles = "hmac check failed" until restart (`library.toml:329`). (11) no play-count field on stick (`app/playcount_sync.py:309-312`, `docs/features/usb.toml:200`). (12) `create_history` parent-id error (`usb.toml:198`). (13) `Analysed` as C long → OverflowError (`app/analysis_db_writer.py:35-38`). (14) XML update silently skipped (`app/artist_store/projection.py:117-138`).
+- **Web:** rbox master (0.3.2, 2026-11-28): still no `delete_content`, no cue / MyTag / history / property writer, no smart-list update; `strip_prefix("/").unwrap()` (`database.rs:1411`), `parent().unwrap()` (`:1444`) remain — https://github.com/dylanljones/rbox/blob/master/crates/rbox-masterdb/src/database.rs. 0.3.x: `NewContent` constructible, failed INSERT rolled back, `OneLibrary(path)` takes a directory (`docs/research/implement/inprogress_usb-onelibrary-track-limit.md:59-64`).
+- **Synthesis:** 14 gaps: 5 block features (delete, MyTag, cue, smart list, stick play count), 9 cost workaround code + tests. Bump to 0.3.x fixes (1) partly + (10); (3)-(6), (8) stay.
+- **Confidence:** high.
+
+### 2026-12-02 — OQ3: SQLCipher + key for master.db (RB 6.x / 7.x)
+- **Codebase:** no binding in `.venv` (`inprogress_usb-onelibrary-track-limit.md:68`); `app/phrase_db_writer.py:26-29` names "SQLCipher DBAPI + key" as the blocker; live mode works only because rbox carries key + cipher inside.
+- **Web:** master.db = SQLCipher 4, "all databases are encrypted with the same key" — https://pyrekordbox.readthedocs.io/en/latest/formats/db6.html. pyrekordbox opens `sqlite+pysqlcipher://:{key}@/{path}` (only `PRAGMA key`, SQLCipher-4 defaults), key = `deobfuscate(BLOB)`, sanity prefix `402fd` — https://github.com/dylanljones/pyrekordbox/blob/master/pyrekordbox/masterdb/database.py#L118-L186. rekord-ripper: same constants "for rekordbox 6.x and 7.x", env override `REKORDBOX_KEY`, validates with `SELECT count(*) FROM sqlite_master` because a wrong key still "succeeds" — https://docs.rs/crate/rekord-ripper/0.1.0/source/src/db.rs. go-rekordbox: schema 6000, read-tested RB 7.2.4, 7.2.13 same schema version — https://github.com/dvcrn/go-rekordbox.
+- **Synthesis:** yes — plain SQLCipher-4 binding + constant key opens RB 6.x/7.x `master.db` (3 independent implementations agree). Own obfuscated constant + config/env override + validation read. pyrekordbox logs the key at DEBUG (`database.py:157`) → our layer never logs it.
+- **Confidence:** high up to RB 7.2.13; key rotation = risk (Adversarial).
+
+### 2026-12-02 — OQ4: write invariants the layer must keep
+- **Codebase:** wave 5: playlist / folder / song create = USN +2 each, `update_content` bumps `rb_local_usn` + `updated_at`, XML ids hex (`docs/research/implement/inprogress_library-artist-hub.md:287`, `:292`, `:294`). Diff harness: bookkeeping = `updated_at`, `rb_local_usn`; counter = `agentRegistry.localUpdateCount` (`int_1`, `updated_at`) (`scripts/validate_real_world.py:86-98`).
+- **Web:** schema dump: 46 tables, IDs `VARCHAR(255)`, **0 FOREIGN KEYs, 0 triggers**, 282 indexes; common columns `UUID, rb_data_status, rb_local_data_status, rb_local_deleted, rb_local_synced, usn, rb_local_usn, created_at NOT NULL, updated_at NOT NULL`; `djmdProperty(DBID, DBVersion, BaseDBDrive, CurrentDBDrive, DeviceID, Reserved1-5)` — https://github.com/dylanljones/rbox/blob/master/crates/rbox-masterdb/src/schema.sql. pyrekordbox: USN +1 per tracked create/update/delete, moved batch shares one USN (`registry.py#L313-L349`); IDs random 28-bit ≥ 100, checked unused (`database.py#L783-L803`); content insert fills `UUID` v4, `MasterDBID` (from `djmdDevice`), `MasterSongID = ID`, `rb_file_id`, `ContentLink`, `DeviceID`, `FileType`, `DateCreated`, `StockDate`, `HotCueAutoLoad` (`database.py#L1918-L1980`); XML NODE `Id` hex, `ParentId` hex / `0`, `Attribute` 0/1/4, `Timestamp` ms, `Lib_Type` 0, `CheckType` 0 (`aux_files.py#L29-L37`); commit refuses while RB runs + syncs XML timestamps (`database.py#L432-L466`). Links under https://github.com/dylanljones/pyrekordbox/blob/master/pyrekordbox/masterdb/. Issues #149 (special playlists 100000/200000 not in XML), #168 (`updated_at` format/timezone must match RB).
+- **Synthesis:** 8 rules: one transaction per op; global counter += n, each touched row `rb_local_usn` = its step; RB timestamp format; random unused 28-bit string IDs + UUID v4; referential cleanup by hand (no FK); XML node per playlist mutation; `DBVersion` allowlist; refuse while RB runs.
+- **Confidence:** medium-high (RB's own delete semantics unknown → OQ5).
+
+### 2026-12-02 — OQ5: how Rekordbox reacts to foreign writes
+- **Codebase:** missing XML node → playlist gone after RB restart (`app/artist_store/projection.py:18-21`; guard `app/main.py:1820-1826`). Writes blocked while RB runs (`app/main.py:6424-6444`); "Rekordbox MUST be closed — it locks master.db" (`app/phrase_db_writer.py:44-46`). Artist-hub's "open Rekordbox against the copy" check (`inprogress_library-artist-hub.md:262`) never ran — no row 5 in the wave-5 table (`:283-294`). No repo record of RB repairing or rejecting a DB after app writes.
+- **Web:** pyrekordbox `commit()` raises while RB runs (`database.py#L432-L437`); rekord-ripper's override flag `--i-know-rekordbox-is-open-and-may-corrupt-my-data` (docs.rs link above). pyrekordbox issues show **silent** damage, not repair prompts: #149, #169 (wrong call deleted a track from the library), #209 (move skipped USN), #225 (partial state) — https://github.com/dylanljones/pyrekordbox/issues/169, /209, /225. Pioneer forum snippet: RB keeps 3 automatic backups, one per launch (https://forums.pioneerdj.com/hc/en-us/articles/115005245643 — page returns 403, search snippet only). RB 7.2.12 withdrawn for broken USB export — https://rekordbox.com/en/2026/03/important-notice-regarding-rekordbox-v7212/.
+- **Synthesis:** known failure modes are silent (vanishing playlists, unsynced rows, data loss). Must be measured by the owner on a copy: (a) RB delete semantics (hard delete vs `rb_local_deleted`), (b) RB view of new MyTag links / cues / deleted content, (c) whether RB rewrites USN or XML on start → Test Plan "RB-diff" rows.
+- **Confidence:** medium (no first-hand observation yet).
+
+### 2026-12-02 — OQ6: stick exportLibrary.db — own writer from schema
+- **Codebase:** template with 16 slots mutated via `update_content` (`app/usb_one_library.py:810-829`), half-row growth (`:1298-1312`), WAL hack (`:1224-1244`); template = real stick export, seed rows kept (`app/templates/build_template.py:1-27`; `app/templates/exportLibrary_template.db` 127 KB, encrypted); gap table: rating ×51 vs 0..5, stale placeholder columns, WAL vs DELETE, `myTagMasterDBID` (`docs/reference/rbxport/export.md:457-460`, `:474`).
+- **Web:** rbxport builds from schema: SQLCipher 4, 22 tables, `journal_mode=DELETE`, `synchronous=EXTRA`, temp file → one transaction → rename → fsync, `dbVersion "1000"`, seed `menuItem/category/sort` (`docs/reference/rbxport/export.md:201-216`; source https://github.com/chrisle/rbxport). pyrekordbox OneLibrary: own constant key (prefix `r8gd`), row add/delete on an existing DB, **no create-from-schema** — https://github.com/dylanljones/pyrekordbox/blob/master/pyrekordbox/onelibrary/database.py#L104-L122. Sticks carry two formats: CDJ-3000X / OPUS-QUAD / OMNIS-DUO / XDJ-AZ read OneLibrary only; CDJ-3000 / XDJ-XZ read Device Library only — https://weraveyou.com/2026/03/alphatheta-adresses-recent-rekordbox-playlist-compatibility-issues/.
+- **Synthesis:** own writer from schema: DDL + seed rows extracted once from our real-export template into a plain SQL fixture (no rbxport code), fresh DB per sync in a temp file, `journal_mode=DELETE`, atomic rename. Removes slot cap, half-row trick, WAL hack, ×51 rating. export.pdb writer stays (CDJ-3000).
+- **Confidence:** high (facts); medium on seed-row completeness until a stick test.
+
+### 2026-12-02 — OQ7: language — Python vs Rust
+- **Codebase:** "HTTP / orchestration / DB → Python", realtime audio → Rust (`.claude/rules/coding-rules.md:21-22`); sidecar owns `db_lock` (`coding-rules.md:28`); `src-tauri/Cargo.toml` has no SQLite crate; no PyO3 / maturin build in the repo.
+- **Web:** Rust route = rusqlite `bundled-sqlcipher` / `bundled-sqlcipher-vendored-openssl` (https://docs.rs/crate/rusqlite/latest/features) + PyO3 wheel — the shape of rbox itself (https://pypi.org/project/rbox/).
+- **Synthesis:** Python. Rust either lands in the Tauri process (wrong side: sidecar owns DB + lock) or needs a maturin chain we don't run — and recreates the compiled black box the idea wants gone.
+- **Confidence:** high.
+
+### 2026-12-02 — OQ8: SQLCipher binding (Windows py3.11 + Linux CI + PyInstaller)
+- **Codebase:** native wheels already pinned (numpy, scipy, rbox); CI pip-installs `requirements.txt` on Linux (`.github/workflows/ci.yml:41-43`); PyInstaller bundles imported packages (`backend.spec:90-94`).
+- **Web (PyPI JSON, 2026-12-02):** `sqlcipher3` 0.6.5 (2026-11-05), self-contained since 0.6.2 ("requires no external dependencies"), cp311 `win_amd64` + `manylinux_2_28_x86_64`, Zlib, upstream pushed 2026-11-23 — https://pypi.org/project/sqlcipher3/. `sqlcipher3-wheels` 0.5.7 (2026-01-07), unofficial fork, same import name, what pyrekordbox ≥ 0.4 requires — https://pypi.org/project/sqlcipher3-wheels/. `apsw-sqlite3mc` 3.54.1.0, cp311 win wheel, SQLCipher-4 scheme via `cipher=sqlcipher`, `legacy=4` — https://pypi.org/project/apsw-sqlite3mc/, https://utelle.github.io/SQLite3MultipleCiphers/docs/ciphers/cipher_sqlcipher/. `pysqlcipher3` 1.2.0 sdist only (2023) — https://pypi.org/project/pysqlcipher3/.
+- **Synthesis:** `sqlcipher3` (official, DB-API 2 like stdlib `sqlite3`, wheels for all targets). Own AES page codec rejected (re-implements SQLite's pager). Never install `sqlcipher3-wheels` next to it (same package dir) → couples with `pyrekordbox-upgrade`.
+- **Confidence:** high on wheels; PyInstaller bundle unverified → Test Plan.
+
+### 2026-12-02 — OQ9: test strategy without Rekordbox in CI
+- **Codebase:** `scripts/validate_real_world.py` already does copy → write → whole-DB snapshot diff with a bookkeeping allowlist (`:79-98`, `diff_table` `:250`, `judge_db_diff` `:267`, `snapshot_tables` `:568`, `run_db_write` `:619`); helpers unit-tested (`tests/test_validate_real_world.py`); empirical probe pattern `scripts/dev/rbox_artist_merge_probe.py:15`; real-export fixture gate `tests/test_pdb_structure.py`.
+- **Web:** pyrekordbox tests against real RB 5.8.6 / 6.7.7 / 7.0.9 databases (https://pypi.org/project/pyrekordbox/); rbox ships a `rbox-testing` crate (https://github.com/dylanljones/rbox/tree/master/crates).
+- **Synthesis:** 4 layers — L1 unit tests on a synthetic encrypted fixture built from the schema DDL (CI); L2 shadow read parity rbox vs layer on a library copy, all tables, row by row; L3 write parity: same op via rbox and via layer on two copies → diff, only bookkeeping values may differ; L4 RB-diff + acceptance: owner does the op in Rekordbox on copy A, app on copy B; checklist "opens without repair" (starts, track count, playlists survive 2 restarts, no prompts).
+- **Confidence:** medium-high (L4 needs the owner).
+
+### 2026-12-02 — OQ10: separate repo vs in-repo package
+- **Codebase:** internal packages already exist (`app/artist_store/`, `app/metadata_fixer/`); maps + registry track paths (`scripts/regen_maps.py`, `docs/features/*.toml`); one CI workflow (`.github/workflows/ci.yml`).
+- **Web:** split later via `git subtree split --prefix` — https://github.com/git/git/blob/master/contrib/subtree/git-subtree.adoc.
+- **Synthesis:** in-repo package `app/rbdb/` with a hard boundary (no `app.*` imports, own tests, own README). One PR = code + tests + CI; no cross-repo version pins. Extraction to its own repo / PyPI package stays a one-command step — user's call ("musst du nicht").
+- **Confidence:** high (decision); preference open.
+
+### 2026-12-02 — OQ11: migration path off rbox
+- **Codebase:** seams: `LiveRekordboxDB.db` (`app/live_database.py:51-57`), facade passthroughs (`app/database.py:1553-1614`), per-module opens (OQ1 list), OneLibrary confined to `app/usb_one_library.py` + reads in `app/usb_manager.py` + `app/main.py:3740`.
+- **Web:** — (codebase question).
+- **Synthesis:** phases: P0 binding + key + open + schema fingerprint (read-only); P1 shadow reads behind a setting; P2 switch reads; P3 existing writes with bookkeeping (playlists + XML → content updates → artists → imports); P4 new writes (delete, MyTag, cue, smart list, history, play count); P5 OneLibrary writer from schema; P6 remove rbox (`is_rekordbox_running` → psutil, PyInstaller check). Setting `rekordbox_db_backend = rbox | own` makes each phase revertible until P6. ~13 PRs, each S–M; total XL.
+- **Confidence:** medium (effort estimate).
+
+### 2026-12-02 — OQ12: prior-art reuse; is adopting pyrekordbox cheaper?
+- **Codebase:** pyrekordbox used for ANLZ (`app/anlz_safe.py:240-252`) + MySetting (`app/usb_mysettings.py:51-57`); pinned 0.1.7 needs `sqlalchemy~=1.4.0` (dist-info METADATA) vs pinned `sqlalchemy==2.0.49` (`requirements.txt:24`) → its DB API unusable as installed. rbxport harvested under "facts only" (`docs/reference/rbxport/README.md:5`).
+- **Web:** pyrekordbox 0.5.0 (MIT, 2026-10-14, py ≥ 3.11; deps sqlalchemy ≥ 2, sqlcipher3-wheels, numpy, construct, psutil, bidict, dateutil): add/delete tracks, playlists + XML, USN autoincrement, RB 5/6/7 tested — https://pypi.org/project/pyrekordbox/, https://pyrekordbox.readthedocs.io/en/stable/development/changes.html. 0.3.2–0.4.x pulled `frida-tools` (PyPI JSON). Registry buffer = **class attribute** shared by all instances (`registry.py#L40-L42`); key logged at DEBUG; data-loss bugs #169, #225. Same maintainer as rbox (github.com/dylanljones). go-rekordbox MIT; crate-digger = export/ANLZ only, Java — https://github.com/Deep-Symmetry/crate-digger.
+- **Synthesis:** facts from all; MIT code (pyrekordbox models / registry logic) adaptable with attribution; GPL code never. Adopting pyrekordbox 0.5 = cheaper (M vs XL) but keeps a one-maintainer dependency + ORM weight + shared state; misses "komplett selber" → Option B.
+- **Confidence:** high.
 
 ## Adversarial Findings
 
