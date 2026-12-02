@@ -12,8 +12,8 @@
     properties of undefined (reading 'toFixed')". Past that, the save wrote the edit
     grid over the song grid and dropped the edit grid, put the left half of a split
     and a duplicated region at the beat they came from, rounded a 1/16 split to one
-    decimal and ignored a grid shift. 15 real Rekordbox edit projects now save back
-    with identical sections, song grid, edit grid and volume.
+    decimal and ignored a grid shift. 15 real edit projects (14 written by Rekordbox, one
+    by RBEditorPro) now save back with identical sections, song grid, edit grid and volume.
   - Fixed: re-saving a Rekordbox `.rbep` dropped the hot cues Rekordbox keeps in it, its
     quantize setting and palettes. Untouched, all 14 projects Rekordbox wrote now save
     back byte for byte (number format, `&#223;`-style names, line endings). A new
