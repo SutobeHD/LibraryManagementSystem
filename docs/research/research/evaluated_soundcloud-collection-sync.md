@@ -3,7 +3,7 @@ slug: soundcloud-collection-sync
 title: SoundCloud Collection Sync — likes + playlists mirrored into Rekordbox, incremental download, genre/sub-genre routing into the Genres tree
 owner: tb
 created: 2026-09-15
-last_updated: 2026-11-30
+last_updated: 2026-12-02
 tags: []
 related: []
 supersedes: []
@@ -24,6 +24,8 @@ superseded_by: []
 - 2026-09-15 — `research/drafting_` — Stage 1 filled interactively (2 read-only codebase scans + verification reads + SoundCloud OpenAPI spec; Prior Art, Problem, Goals / Non-goals, Constraints, Dependencies, 17 OQs, 5-agent Research Plan). Wave-1 codebase surface already banked in `## Findings`
 - 2026-09-16 — `research/exploring_` — Idea-Verifier PASS (4 defects fixed in place: derived-goal label, static-playlist classification in OQ7, 2 citation corrections, download-folder migration note); promoted. Ready for `research-explore`
 - 2026-11-30 — `research/exploring_` — explore phase 1 done (tiered codebase + web + synthesis × 17 OQs; drift re-scan vs `main` `b3eb82f`, artist hub merged since wave 1; master.db not read — deny-listed for agents, 4 empirical checks stay owner-run)
+- 2026-12-02 — `research/exploring_` — explore phase 2: drift to `main` `2c7bec1` (PR #123 merged), 2 executed experiments (`catalogue.diff` on collection input, `genre_atlas` on SC genre + tags), web re-verified with URLs; Adversarial 9 concerns; Citation FAIL (round 1, web URLs) → PASS (round 2); Research-Verifier PASS
+- 2026-12-02 — `research/evaluated_` — research verified (adversarial + citation PASS), recommendation written (Option A, 3 milestones)
 
 ## Original Idea (verbatim — never edit)
 
@@ -51,6 +53,7 @@ Mein Rekordbox-Library-System (Ordner wie Playlists, Artists, Genres …) hat ei
 - **In-code prior art — the feature is half-built:** `SoundCloudSyncEngine` (`app/soundcloud_api.py:588-800`) creates `SC_<title>` playlists in `sc_sync_folder_id` and adds fuzzy-matched local tracks; routes `POST /api/soundcloud/{sync,sync-all,preview-matches,merge,download-playlist}` (`app/main.py:4364-4509`, `:3990-4071`); UI `frontend/src/components/SoundCloudSyncView.jsx`; download-side dedup gate skips already-downloaded tracks **and still links them** to the `SC_` playlist (`app/soundcloud_downloader.py:1089-1151`). What is missing = the whole "kept in sync" half: persisted collection state, automatic re-run, likes beyond 500, removal handling, genre/tag routing (`tag_list` dropped at `app/soundcloud_api.py:347-356`), user-tree placement (`SC_` prefix, name-only lookup `:634-637`). **Absorb, never run beside it** — two writers per SC playlist is the artist-hub double-writer risk again.
 - **In-code prior art — taxonomy already exists twice:** chip vocabulary Genre / Subgenre / Components / Type hard-coded in `frontend/src/components/RankingView.jsx:9-14`, written into the free-text `Comment` (`:483-495`); live mode already **parses + evaluates** Rekordbox smart-list rules (`app/live_database.py:406-461`, `:785-917`). The user's `Genres` tree (screenshot 2026-09-15: `Raw / 4-5 / 130·140·150·160`, `Hypnotic`, `Clean Beat`, `Techno`, … as smart lists) is therefore readable by the app → the routing target can be **derived**, not typed.
 - **External precedent:** `scdl` (github.com/scdl-org/scdl, GPL-2.0, maintenance inactive) — `-f` likes, `-p` playlists, `--download-archive` "skip already-downloaded", `--sync [file]` "compares an archive file to a playlist and downloads/removes any changed tracks" = the incremental-ledger idea in CLI form; writes Title/Artist/Album/Artwork tags only, no genre routing. Rekordbox itself streams SoundCloud Go+ playlists/likes in-app (streaming-only, no local files, no tag write) — cite in explore.
+- **Shipped — genre resolver (added 2026-12-02, explore phase 2; missed in Stage 1):** registry `genre-atlas-hints` (`partial`, getestet 2026-11-07) — `app/genre_atlas.py`: explainable genre candidates from genre / tags / SC uploader scene / BPM + `library_spelling()` to the user's own Genre spelling; read-only today, registry todo "Vorschläge im Download-Manager zeigen". **Reuse:** resolver step of the routing (OQ8) instead of a new vocabulary; D5 `genre_sync` stays unmerged.
 
 ## Problem
 
@@ -206,24 +209,108 @@ Two parallel read-only scans (SoundCloud / download pipeline; Rekordbox genre / 
 
 **Still unverified (owner-run):** exact `Genres` subtree rules (OQ7 — master.db deny-listed for agents); likes order of `/me/likes/tracks` (OQ6); Rekordbox intelligent-list refresh after an rbox field write (OQ16); SC `genre` / `tag_list` distribution on the owner's likes (OQ17); which SC rate-limit page is live (read `X-Ratelimit-*` on one call).
 
+### 2026-12-02 — explore phase 2: drift to `main` `2c7bec1` + PC-test facts (line refs for the plan)
+
+- **Codebase (diff `b3eb82f..2c7bec1`):** PR #123 (`fix/sc-sync-pc-test`) merged — the 2026-11-30 OQ11 "open PR" is now `main`:
+  - 10 s length veto `_LENGTH_TOLERANCE_S` (`app/soundcloud_api.py:1705`), `best_match(…, sc_seconds)`; unknown length never vetoes (`tests/test_sc_playlist_sync.py:98-103`).
+  - find-or-create under `_FIND_OR_CREATE_LOCK` (`:1900`, `:1961-1969`); lookup still name-only over the whole tree (`:1974-1977`).
+  - add loop adds repeat SC entries of one local track once, failed add = error (`:2053-2074`); `active_db` fallback still there (`:2062-2064`).
+  - `/sync` runs the engine off the loop (`app/main.py:7200-7202`), `/sync-all` likewise (route `:7272`).
+  - downloader re-link skips a track already in `SC_<title>` (`app/soundcloud_downloader.py:1727-1739`).
+- **Refs @ `2c7bec1`** (`app/artist_store/*`, `app/live_database.py`, `app/download_registry.py`, `app/usb_*.py`, `app/genre_atlas.py` unchanged since `b3eb82f`): `SC_TRACK_FIELDS` `app/soundcloud_api.py:237`, `_rate_limit_wait` `:432`, `_sc_paginate` `:638`, `_normalize_track` `:809`, `get_playlists` `:898` (`/users/{urn}/playlists` `:913`), `get_likes` `:953` (`max_tracks=500`; title `❤️ Liked Tracks` `:985`), `representation=full` `:1004`, `normalize_catalogue_track` `:1076`. `app/main.py`: `download-playlist` `:6597`, SC `settings` `:7049` / `:7065`, `playlists` `:7075`, `sync` `:7174`, `preview-matches` `:7226`, `sync-all` `:7272`, `merge` `:7315`; artist `sync-mode` `:1525`, `_artist_job_lock` `:1552`, `projection/sync` `:1810`, `ARTIST_DOWNLOAD_MAX_TRACKS = 100` `:1891`, `_run_artist_download` `:2809` (sequential on purpose `:2823-2824`; no `sc_playlist_title` `:2870-2880`), `download-missing` `:2933`, poll 15 min `:3031`, run lock `:3035`, scheduler `:3163`, `_update_tracks_then_tags` `:3405`, `_is_rekordbox_running` `:6424`, `_reject_while_rekordbox_runs` `:6437`.
+- **PC-test facts** (registry notes `sc-playlist-sync` + `sc-playlist-download`, `docs/features/soundcloud.toml` @ `2c7bec1`; real account, library copy 5,042 tracks, 2026-11-29/30):
+  - owner library already holds `SC_❤️ Liked Tracks` (today's Likes mirror name) with one track 3×; sync never cleans old duplicates.
+  - 0.65 engine, 3 playlists: 47 matches / 2 wrong; 22 of 24 misses were in the library → recall 65 %; label-style titles (`Artist - Title [KAT001]`, `(Free DL)`) = main loss.
+  - `sync-all` ≈ 110 calls; creates `SC_<title>` even with 0 hits.
+  - `download-playlist` re-downloads tracks the library already holds (registry-only dedup) → second library row; mirror order = download completion order; one thread per track, no cap (`app/soundcloud_downloader.py:1323`).
+- **Synthesis:** Goal 2 owned-check needs the library match, not only the registry (duplicate rows proven). Collection downloads take the artist batch shape: sequential, cap 100, `allow_aggressive=False`, no `sc_playlist_title` → no legacy `SC_` auto-add beside the mirror, no playlist-title Album fallback (OQ13 solved by construction). Likes mirror = adopt `SC_❤️ Liked Tracks`.
+- **Confidence:** high (diff read at `2c7bec1`; registry numbers measured by the PC test).
+
+### 2026-12-02 — OQ11 deepened: `catalogue.diff` on collection-shaped input (executed)
+
+- **Codebase:** `catalogue.diff` blocks candidates by uploader + first stem token (`app/artist_store/catalogue.py:590-641`), gates derivation + token overlap (`:682-706`), scores via `_pair_score` → `fuzzy_match_with_score` (`:665-679`), which returns 1.0 on an equal normalised title **without looking at the artist** (`app/external_track_match.py:363-364`). No length check in `diff` (`:709-769`). `is_playable` also requires `sharing == "public"` (`:494-505`) → a private track inside an own playlist reads "not playable".
+- **Experiment** (`catalogue.diff` on `main` code; 7 local rows shaped like `tests/test_sc_playlist_sync.py:71-76` + the registry recall note; 6 SC rows; no DB, no network):
+
+  | SC title (uploader, length) | owned as | verdict |
+  |---|---|---|
+  | `Hollow` (bsquared, 268 s) | P.E.A.R.L. `Hollow` (352 s), 1.0 | wrong member |
+  | `Hollow` (unknown uploader, 199 s) | P.E.A.R.L. `Hollow`, 1.0 | **false owned** → never downloaded |
+  | `ÆSIR` (Viruks) | `Viruks - ÆSIR`, 1.0 | right (0.65 engine needed length) |
+  | `Krozt - Nachtfahrt [UNSR-033]` (label upload) | `Nachtfahrt` by `Krozt, UNSR-033`, 1.0 | right (0.65 engine misses) |
+  | `Tunnel Vision (Free DL)` | right, 1.0 | right |
+  | `Overdrive (Someone Remix)` | — | right (missing) |
+
+- **Synthesis (refines 2026-11-30 OQ11):** `catalogue.diff` fixes PR #123's recall loss (label titles, `(Free DL)`), but its artist-blind exact-title path makes another artist's same-title track "owned" — fatal for Goal 2 (skips a track the user lacks). Collection rule: `catalogue.diff` + the 10 s length veto on every candidate incl. the exact-title path (opt-in parameter; artist hub unchanged) + `access == playable` without the public-sharing clause for own collections. Benchmark = PR #123's 71 hand-labelled SC tracks (owner corpus, not in repo) → owner-run.
+- **Confidence:** high (executed against `main` code).
+
+### 2026-12-02 — OQ8 + OQ9 deepened: `genre_atlas` as resolver for SC genre + `tag_list` (executed; supersedes the 2026-11-30 OQ8 line "D5 is not on `main`, nothing to reuse today")
+
+- **Codebase:** missed in phase 1 — `app/genre_atlas.py` is on `main` (registry `genre-atlas-hints`, `docs/features/metadata.toml:143-155`): explainable `suggest(title, artist, genre, comment, label, soundcloud, bpm)` → ranked candidates with reasons (`app/genre_atlas.py:161-200`), SC uploader scenes (`:195-200`), canonical key shared with genre-normalization (`:52-62`), `library_spelling()` → the user's own Genre spelling (`:350-367`); routes `/api/genre-atlas/suggest` + `/api/track/{tid}/genre-suggestions` (`app/main.py:1242`, `:1273` @ `2c7bec1`); UI `frontend/src/components/GenreSuggestions.jsx`. Scenes know 25 of 1,601 library SC uploaders (`docs/features/metadata.toml:155`).
+- **Experiment** (atlas snapshot 301 genres / 29 tags / 116 scenes; `tag_list` split with the yt-dlp regex, fed as `comment`; library spellings `Techno, Hard Techno, Raw Techno, Hypnotic Techno, Trance, Acid, Groove`):
+
+  | SC genre + tags | top candidates → library spelling |
+  |---|---|
+  | `Hard Techno` + raw, industrial, "hard techno", schranz | Hard Techno 8.9 → `Hard Techno`; Schranz 4.9 → none |
+  | `Techno` + "hypnotic techno", deep, hypnotic | Hypnotic Techno 5.0 → `Hypnotic Techno`; Techno 3.8 |
+  | `Trance` + uplifting, psytrance | Trance Techno 3.1, Psytrance 2.5 — **`Trance` not in top 4** |
+  | (empty) + "acid techno", 303, acid | Acid Techno 7.5 → `Acid` |
+  | `Electronic` | Electronic 3.0 → none (novel) |
+
+- **Synthesis (OQ8 / OQ9):** resolver order per track: (1) user rule table (incl. answered Review-queue terms) → (2) raw SC `genre` that already exists as a library spelling (canonical key) → (3) top atlas candidate with a `library_spelling` → (4) none → Genre untouched, term into a per-run Review queue (never a dialog; Auto never blocks). Step 2 before the atlas fixes the `Trance` miss. Only the user's existing spellings get written → no invented vocabulary (D5 rule). Sub-genre: atlas names are compound Genre strings (`Hypnotic Techno`, `Acid Techno`) → reach `genre contains Techno` lists; Comment chips stay opt-in (no `comments` condition among the copied rules, `tests/test_rekordbox_smart_list_rules.py:76-124`). Rule table shrinks to user overrides + queue answers.
+- **Confidence:** medium-high (executed; 5-case sample; owner corpus OQ17 unmeasured).
+
+### 2026-12-02 — OQ16 deepened: who re-evaluates intelligent lists after a Genre write
+
+- **Codebase:** the app's own USB export evaluates intelligent lists at export time: live source calls `get_playlist_tracks(pid)` per playlist (`app/library_source.py:149-164`) → type `4` → `_get_smart_playlist_tracks(xml)` (`app/live_database.py:867-871`) over the in-memory rows (`:887-905`) that a Genre write updates in place (`:1387-1391`) → OneLibrary links type `1` + `4` playlists as plain track lists (`app/usb_one_library.py:2026-2030`). A routed Genre reaches the stick through the app's export with no Rekordbox restart.
+- **Web:** Rekordbox refreshes intelligent playlists on launch and on manual refresh ([We Are Crossfader — five library management tips](https://wearecrossfader.co.uk/blog/five-library-management-tips-in-rekordbox), secondary). Rekordbox's own USB export writes intelligent lists as regular playlists (Pioneer community thread https://forums.pioneerdj.com/hc/es/community/posts/9974455744921/comments/9981789996697 — 403 to fetch, search snippet only). No Pioneer primary source found.
+- **Synthesis:** app export = immediate; Rekordbox UI = next launch (writes only run with Rekordbox closed anyway, `app/main.py:6437` @ `2c7bec1`) → field-driven membership needs no refresh hook. Owner check on a library copy confirms the Rekordbox side.
+- **Confidence:** high (app path); low-medium (Rekordbox side, secondary web).
+
+### 2026-12-02 — OQ1 + OQ6 + OQ15 web re-verified with URLs (supersedes the 2026-11-30 OQ1+6+15 "Web" lines following citation failure: no URLs)
+
+- **Web (fetched 2026-12-02):**
+  - OpenAPI spec https://raw.githubusercontent.com/soundcloud/api/master/openapi/api.yaml — `/me/likes/tracks`: `limit` 1–200 (default 50), `access` default `playable,preview,blocked`, item = bare Track (no like timestamp), not deprecated; `/users/{user_urn}/likes/tracks`: `access` default `playable,preview`; `/me/likes/playlists` (`limit`, `linked_partitioning`); `/playlists/{urn}`: inline `tracks` (`show_tracks` default true), no `next_href`; `/playlists/{urn}/tracks`: paged (`linked_partitioning`, `access`, no `limit`). Track: `genre`, `tag_list`, `bpm`, `key_signature`, `label_name`, `isrc`, `release_year/month/day`, `metadata_artist`, `access` (`playable|preview|blocked`), `urn`; no `publisher_metadata`. Playlist: `last_modified`, `track_count`, `playlist_type`. Likes order: not stated.
+  - API guide https://developers.soundcloud.com/docs/api/guide — collections 50 default / 200 max, `linked_partitioning` + `next_href`; likes listing + order not documented.
+  - Rate limits https://developers.soundcloud.com/docs/api/rate-limits — per `client_id`; ~100 req/min shared; streams 1,500 / 24 h; search 3,000 / h; `/download` 10 / min; "liking, unliking, and listing likes" 500 requests / 24 h; `X-Ratelimit-Limit/Remaining/Reset` (reset = Unix seconds); 429 → `Retry-After` when present; `errors[].meta.reset_time` body no longer returned.
+  - LLM context https://developers.soundcloud.com/docs/llm-context — "15,000 play-stream requests per 24h per `client_id`; no global aggregate limit currently enforced" → contradicts the rate-limits page.
+  - API releases https://github.com/soundcloud/api/releases (2026-10-28) — "GET track responses no longer include machine tags in `tag_list`; only user-visible tags are returned."
+  - Playlists capped at 500 tracks, older larger ones split — Help Center https://help.soundcloud.com/hc/en-us/articles/360005673974-Playlist-Limits (403 to fetch; search snippet only).
+  - yt-dlp https://raw.githubusercontent.com/yt-dlp/yt-dlp/master/yt_dlp/extractor/soundcloud.py — `_TAGS_RE = re.compile(r'"([^"]+)"|([^ ]+)')`; set test expects tags `['Drum & Bass', 'Alternative', 'Ambient']` (the 2026-11-30 example "Uplifting Trance" is not in that file — corrected).
+- **Synthesis (call budget):** the likes bucket counts requests: 3,000 likes = 15 calls per full walk. The artist pass polls every 15 min (`app/main.py:3031` @ `2c7bec1`); a likes walk per poll = 1,440 calls/day ≫ 500 → collection refresh needs its own minimum interval: 6 h (= artist `MIN_RESYNC_INTERVAL_S` = `CACHE_TTL_S`, `app/artist_store/sync.py:82`, `app/artist_store/catalogue.py:93`) → 4 walks = 60 calls/day for 3,000 likes. Playlists: 2 listing calls (106 playlists) + 1 per playlist whose `last_modified` / `track_count` changed; page `/playlists/{urn}/tracks` when the inline list is shorter than `track_count`. `_rate_limit_wait` never reads `X-Ratelimit-*` (`app/soundcloud_api.py:432-467` @ `2c7bec1`) → background stop rule: `Remaining == 0` → stop until `Reset`, record in a daily ledger.
+- **Confidence:** high (spec + rate page fetched); medium (limits in practice — two SC pages disagree; owner probe reads live headers).
+
+### 2026-12-02 — OQ7 + OQ17: owner-run (no new data; probe spec for the plan)
+
+- master.db stays deny-listed for agents; agents do not use the SC token. Plan ships two read-only owner probes: (a) dump every node under the owner's `Genres` folder — smart vs static, each condition `PropertyName / Operator / ValueLeft` — through `_parse_smart_rules` (`app/live_database.py:907-929`) on a library copy; (b) owner-likes corpus: `genre` / `tag_list` top-50, % empty, % multi-word, live `X-Ratelimit-*` headers, first-page like order vs the SC web UI.
+- Hint: the owner's reference stick holds genre id 1 = `Raw` (`app/usb_pdb.py:503-505`) → sub-genre words already live in the Genre field.
+- **Confidence:** low until the probes run (carried as acknowledged risk).
+
 ## Adversarial Findings
 
-Stage 2 Adversarial-Agent (phase 2). Devil's-advocate — what could go wrong, what assumptions are weak, what dependencies betray us. ≤120 words. Append-only.
+### 2026-12-02
 
-### YYYY-MM-DD
-- **Weak assumption:** …
-- **Failure mode:** …
-- **Counter-example:** …
-
-If none survive scrutiny: **"No surviving objections — proceed with caution flags above."**
+- **Weak assumption (Findings 2026-11-30 OQ11):** "one rule: `catalogue.diff`" — executed 2026-12-02: same title by another artist = owned; delta download then skips a track the user lacks. Length veto on the exact-title path required.
+- **Failure mode (Findings 2026-11-30 OQ2-5):** name adoption inside the user's folder — a plain-titled mirror adopts a user-curated playlist of that name, `_diff` (`app/artist_store/projection.py:182-198`) strips the user's own rows. Adopt stored id or `SC_`-prefixed names only; remove only rows the ledger added.
+- **Failure mode (Findings 2026-12-02 OQ1/6/15):** artist poll cadence on likes = 1,440 calls/day vs 500 / 24 h → day-long 429 for every SC feature incl. artist hub.
+- **Weak assumption (Findings 2026-11-30 OQ7):** carrier = Genre rests on 38 copied fixture rules, not the `Genres` subtree; MyTag or static lists there → routing reaches 0 lists while tag writes "succeed".
+- **Failure mode (Constraints "Data shape — genre"):** Genre writes on already-owned tracks clobber curated genres, move tracks between existing smart lists unnoticed.
+- **Counter-example (Findings 2026-12-02 OQ8):** atlas ranks `Trance` below `Trance Techno` → atlas-first routing misfiles plain genres.
+- **Failure mode (Findings 2026-12-02 drift):** collection downloads passing `sc_playlist_title` re-create `SC_<title>` by name beside the mirror → two writers.
+- **Missing constraint (Constraints "Runtime"):** Rekordbox guard = process-name check, not a lock; background writes race a mid-run Rekordbox start.
+- **Weak assumption (Findings 2026-11-30 OQ1+6+15):** `/playlists/{urn}` inline list complete up to 500 tracks — unverified.
 
 ## Citation Quality
 
-Stage 2 Citation-Verifier (phase 2). Checks every `file:line` ref + URL in `## Findings` exists + says what the Finding claims. PASS / FAIL list. ≤80 words.
+### 2026-12-02 — FAIL (round 1)
+- PASS: every `file:line` in the 2026-11-30 block re-read at `b3eb82f` (the commit it names), ~70 refs — symbol + behaviour match (e.g. `app/artist_store/projection.py:45` `"genre": "Genres"`, `app/soundcloud_api.py:952` `max_tracks=500`, `docs/features/library.toml:126` "389 von 5042", `app/artist_store/sync.py:452-453` `downloads_queued` always 0).
+- NIT: `_KIND_PREFIX` dict is `app/artist_store/schema.py:72`; cited `:111` is its `kind[:1]` fallback — claim holds.
+- FAIL: 2026-11-30 OQ1+6+15 / OQ7+16 / OQ8 web lines name pages without URLs (OpenAPI, API guide, rate limits, LLM context, API releases, Help Center, Pioneer forum); yt-dlp example "Uplifting Trance" not in the extractor.
+- STALE: wave 1 (2026-09-15) refs pinned to that day's `main` (sync engine `app/soundcloud_api.py:588-800` is now `:1903+`); superseded by the 2026-11-30 drift block + 2026-12-02 refs @ `2c7bec1`; not load-bearing.
+- Action: web lines re-researched → 2026-12-02 OQ1+6+15 block (supersedes; URLs fetched).
 
-### YYYY-MM-DD — <PASS|FAIL>
-- PASS: Findings 1, 2, 4 — citations verified
-- FAIL: Finding 3 — `app/main.py:123` no such symbol, replace or remove
+### 2026-12-02 — PASS (round 2)
+- 2026-12-02 web block: 7 URLs fetched, each claim present on the page; Help Center + Pioneer thread answer 403 → marked snippet-only, not load-bearing.
+- 2026-12-02 codebase blocks: refs @ `2c7bec1` read from `git archive origin/main`; unchanged files read in place; both experiments re-run clean.
 
 ---
 
@@ -231,37 +318,51 @@ Stage 2 Citation-Verifier (phase 2). Checks every `file:line` ref + URL in `## F
 
 ## Research Verification
 
-Stage 2 wave-2 verifier over whole research body. ≤120 words. PASS → `evaluated_`; gaps → more Findings.
-
-### YYYY-MM-DD — <PASS|GAPS>
-- Coverage of Open Questions: …
-- Internal consistency: …
-- Citation quality (cross-ref `## Citation Quality`): …
-- Adversarial concerns addressed: …
+### 2026-12-02 — PASS
+- Coverage: 17 / 17 OQs carry ≥ 1 Finding. Resolved: OQ1-6, 8-15. Partly, with runtime fallback + owner probe: OQ7 (`Genres` subtree), OQ16 (Rekordbox side), OQ17 (corpus); likes order (OQ6) → full walk by default.
+- Internal consistency: 2026-11-30 OQ8 "nothing to reuse" superseded (atlas); OQ11 refined by the executed false-owned case; drift to `2c7bec1` mapped.
+- Citation quality: round 2 PASS.
+- Adversarial (9): 7 resolved by Findings / defaults (length veto, `SC_`-only adoption + remove-only-ours, 6 h interval + daily ledger, fill-only-empty + undo log, library-first resolver order, no `sc_playlist_title`, paged playlist tracks); 2 carried as acknowledged risks with plan tests (`Genres` subtree carrier, Rekordbox mid-run race).
 
 ## Options Considered
 
-Stage 2 Synthesis-Agent (phase 2 PASS). Per option: sketch ≤5 bullets, pros, cons, S/M/L/XL, risk, prior-art match.
-
-### Option A — <name>
+### Option A — Collection kinds in the artist-hub store; legacy sync absorbed
 - Sketch:
-- Pros:
-- Cons:
-- Effort:
-- Risk:
-- Prior-art match: <slug or "novel">
+  - sidecar v4: `collection_members` ledger + `routing_rules` + `routing_queue`; URN-keyed ids; kinds `playlist` / `likes` / `liked_playlist`.
+  - listing through `_sc_paginate` (likes uncapped, `last_modified` short-circuit, `X-Ratelimit` stop); owned = `catalogue.diff` + 10 s length veto.
+  - projection made kind-aware: parent = `sc_sync_folder_id`, adopt stored id / `SC_` names only, remove only ledger rows.
+  - Update = sequential capped downloads (artist batch shape) + projection; background refresh joins the artist scheduler.
+  - routing at download: rules → library spelling → atlas → Review queue; writes to owned tracks undo-logged.
+- Pros: one store, one scheduler, one job pattern (Goal 7); id-map survives renames; reuses shipped projection / catalogue / atlas / undo log; legacy `/sync` becomes a wrapper → one writer per SC playlist.
+- Cons: largest change; projection refactor touches the shipped artist path (regression risk); false-owned unless the veto lands first (Adversarial 2026-12-02); adoption hijack if the name rule slips (Adversarial 2026-12-02); new daily call ledger (Adversarial 2026-12-02).
+- Effort: L (16 PR-sized tasks).
+- Risk: medium.
+- Prior-art match: `library-artist-hub` (+ `genre-atlas-hints`).
 
-### Option B — <name>
+### Option B — Harden the legacy `SoundCloudSyncEngine` in place
 - Sketch:
-- Pros:
-- Cons:
-- Effort:
-- Risk:
-- Prior-art match: <slug or "novel">
+  - membership table beside the download registry; likes uncapped.
+  - remove-on-resync in `sync_playlist`; name-keyed `SC_` playlists stay.
+  - routing inside `_apply_sc_metadata`; manual buttons only, no background.
+- Pros: smallest diff to today's UI; no artist-hub coupling.
+- Cons: second store + second sync pattern beside the artist hub (breaks Goal 7); name-keyed playlists fork on rename; 0.65 matcher keeps 65 % recall (Adversarial 2026-12-02 counter-example shows `catalogue.diff` is needed anyway); "kept in sync" stays manual; artist-poll budget clash unsolved (Adversarial 2026-12-02).
+- Effort: M.
+- Risk: medium (silent divergence).
+- Prior-art match: novel (extends in-code prior art only).
+
+### Option C — Option A split: mirror now, genre routing as its own follow-up doc
+- Sketch:
+  - ship A's mirror + delta download + background (tasks 1-10).
+  - carve routing into a new `soundcloud-genre-routing` research doc.
+- Pros: smaller first approval; routing waits for owner probes (OQ7 / OQ17) + genre-normalization alignment (five genre sites in flight).
+- Cons: drops half the Original Idea ("Genre und Subgenre … automatisch") from this gate; second gate later; the carrier risk (Adversarial 2026-12-02) is only deferred.
+- Effort: M now + M later.
+- Risk: low-medium.
+- Prior-art match: `library-artist-hub`.
 
 ## Recommendation
 
-Stage 2 Synthesis-Agent (phase 2 PASS). ≤120 words. Which option + what blocks commit + which OQ each Finding answers.
+**Option A**, three milestones: M1 mirror + delta download (tasks 1-9), M2 background refresh (10), M3 genre routing + backfill (11-15), docs (16). Blocks commit: length veto before any delta download; `SC_`-only adoption + remove-only-ours before the first projection; owner probes (`Genres` dump, corpus, live rate headers) before M3 goes live — routing ships with a runtime preview, so "lands in 0 lists" shows instead of hiding. Owner decisions at the gate: background downloads (default off), liked playlists (opt-in), removal (drop from mirror only), Genre fill (empty / raw-SC only). OQ map: 1, 6, 15 → web block; 2-5, 10, 13 → 2026-11-30 + drift block; 7, 16, 17 → owner probes; 8, 9 → atlas; 11 → diff experiment; 12, 14 → 2026-11-30 OQ11 + 12.
 
 ---
 
