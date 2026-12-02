@@ -167,14 +167,14 @@ Marker convention in the route tables below:
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/soundcloud/playlists` | Fetch SC playlists for authenticated user |
-| GET | `/api/soundcloud/me` | Get authenticated SC user profile |
+| GET | `/api/soundcloud/me` | Get authenticated SC user profile (401 `auth_expired`, 429 on an SC rate limit) |
 | POST | `/api/soundcloud/auth-token` `[AUTH]` `[RL]` | Store the SC OAuth credentials (called after the Tauri OAuth flow). Body `{token, refresh_token?, expires_in?}` — `expires_in` 60..86400. Persists through `app/soundcloud_auth.py:store_tokens`; empty `token` = logout (`clear_tokens`). Returns `{status, persistent, refreshable}` — never any token material. Rate-limited: 5 req/min steady, burst 10, `key_mode="both"`. |
 | POST | `/api/soundcloud/refresh` `[AUTH]` `[RL]` | Renew the stored access token from the stored refresh token (`soundcloud_auth.refresh`, single-flight, stale-token guarded). `200 {status: "refreshed"}` · `401 {status: "expired"}` on `AuthExpiredError` (keyring already cleared → user must sign in) · `503 {status: "unavailable"}` on `TransientRefreshError` (SoundCloud unreachable, stored login kept). Returns no token. The axios 401 interceptor calls this **before** falling back to the interactive Tauri login, so browser-dev renews too. |
 | GET | `/api/soundcloud/auth-status` | Local keyring probe — `{authenticated, refreshable, source: "oauth"\|"legacy"\|null, expires_in_s}` without any network round-trip. `refreshable` is the only flag that entitles the UI to say the session renews itself; `expires_in_s` is clamped at 0 and `null` for a legacy session that carries no expiry. UI uses this on mount instead of `/me` to avoid the 100-500 ms SC round-trip and the `sc:auth-expired` interceptor noise. |
 | GET | `/api/soundcloud/settings` | Get SC-specific settings (target folder, etc.) |
 | PUT | `/api/soundcloud/settings` `[AUTH]` | Update SC settings |
 | POST | `/api/soundcloud/preview-matches` `[AUTH]` | Preview library matches for SC playlist tracks (dry run) |
-| POST | `/api/soundcloud/sync` `[AUTH]` `[RB]` | Run SC playlist sync (match + mark) |
+| POST | `/api/soundcloud/sync` `[AUTH]` `[RB]` | Run SC playlist sync (match + mark); `SC_<title>` is created only once a track matched |
 | POST | `/api/soundcloud/sync-all` `[AUTH]` `[RB]` | Sync all SC playlists at once |
 | POST | `/api/soundcloud/merge` `[AUTH]` `[RB]` | Merge SC playlist into local playlist |
 | POST | `/api/soundcloud/download` `[AUTH]` | Start legal download: body `ScDownloadRequest`. Accepts URL or pre-resolved track data. Rejects if `downloadable=false`. Uses official SC API only. Returns `{task_id}`. |
