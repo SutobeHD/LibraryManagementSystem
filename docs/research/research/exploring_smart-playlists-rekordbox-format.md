@@ -22,6 +22,7 @@ superseded_by: []
 
 - 2026-12-02 — `research/idea_` — created from template; Original Idea = user chat 2026-12-01 (verbatim)
 - 2026-12-02 — `research/drafting_` — handed to Stage 1 (agent res-smartlists runs the research-draft routine interactively; remote routines dead)
+- 2026-12-02 — `research/exploring_` — drafted (scout 24 refs + prior-art 7 docs + risk-surface 10 constraints + worker + verifier; verifier FAIL r1 → fixed → PASS r2), ready for explore
 
 ## Original Idea (verbatim — never edit)
 
@@ -39,67 +40,81 @@ ich möchte sie genauso wie Recordbox sie speichert auch speichern. Da musst du 
 
 ## Prior Art
 
-Stage 1 Prior-Art-Agent. Adjacent shipped / explored / abandoned work. ≤120 words. Link by slug (relative path).
-
-- **Shipped:** [implemented_<slug>_<date>](../archived/implemented_<slug>_<date>.md) — what it covers, what it doesn't
-- **Active research:** [<state>_<slug>](../research/<state>_<slug>.md) — overlap, conflict?
-- **Superseded / abandoned:** [<archived>](../archived/…) — why it didn't ship; lessons
-- **External precedent:** rekordbox/serato/traktor/library-manager behavior — cite source
-
-If no prior art: **"None — greenfield."**
+- **Shipped (no archived doc):** PR #115 (`1b0b608`, `74a7c23`) — live evaluator reads Rekordbox rule codes (38/38 lists = independent count), app lists kept in RAM overlay, editing a Rekordbox list → 409. Gaps listed as registry todos (`docs/features/library.toml:104-108`) = this idea's ground.
+- **Active research:** [exploring_soundcloud-collection-sync](exploring_soundcloud-collection-sync.md) reads RB smart lists for genre routing, writing rules = its non-goal (`:74`) → neighbour, no conflict. `own-rekordbox-db-layer` (`evaluated_`, branch `docs/research-own-rekordbox-db-layer` only) lists "no smart-list update" as rbox gap (6) + goal G3 → **dependency for the update path, not redundant** (it builds the layer, this doc the feature). [inprogress_library-artist-hub](../implement/inprogress_library-artist-hub.md) waves 4–5: rbox playlist create = USN +2, `masterPlaylists6.xml` ids hex, XML update skipped when file missing (`:271`, `:274`, `:294`) → reuse as facts. [inprogress_usb-onelibrary-track-limit](../implement/inprogress_usb-onelibrary-track-limit.md) → same USB writer, neighbour.
+- **Registry:** `rbox-upgrade` (idea) → touches the same read path (see OQ8).
+- **Neighbour:** [evaluated_metadata-genre-normalization](evaluated_metadata-genre-normalization.md) — genre rewrites change which tracks genre rules match; same case-sensitivity question (`:68`) as OQ9 → no conflict, cross-link.
+- **Superseded / abandoned:** none.
+- **External precedent:** Lexicon → Syndicate import flattens smartlists to static playlists, rules lost (`docs/reference/syndicate/library-export.md:45-46`); rbxport notes on Rekordbox's stick sync record (`docs/reference/rbxport/export.md:322`). Rekordbox / pyrekordbox / rbox / Deep Symmetry sources → Stage 2.
 
 ## Problem
 
-Stage 1 Worker. ≤60 words (soft). What / why / cost-of-not-doing.
+App smart lists use an own format (field ids 1–15, operators 0–8: `app/smart_playlist_engine.py:13-35`), not Rekordbox's. Live mode keeps them only in RAM → after restart an empty normal playlist (`docs/features/library.toml:109`). Rekordbox intelligent lists are read-only in the app (409). USB export reads the live backend past the RAM overlay (`app/library_source.py:149-164`, `:225-229`) → app lists likely leave empty (OQ5).
 
 ## Goals / Non-goals
 
 **Goals**
-- …
+- G1 — Live mode: an app smart list is stored exactly like a Rekordbox intelligent list — `djmdPlaylist` row with `Attribute = 4` + `SmartList` XML in Rekordbox's grammar, matching `masterPlaylists6.xml` node, no `djmdSongPlaylist` rows. Survives a restart; Rekordbox shows and evaluates it.
+- G2 — One rule model = Rekordbox's (PropertyName / Operator / ValueUnit / LogicalOperator). Every editor field + operator mapped; Rekordbox items the user's lists use (myTag, colour, …) editable; app-only items (Bitrate, …) resolved.
+- G3 — Rekordbox intelligent lists open in the app editor with their rules and save back to `master.db` (derived from G1: same format → same object).
+- G4 — USB: every smart list (Rekordbox-made + app-made) lands on the stick as a static playlist holding the tracks that match at export time, as Rekordbox does; a later sync refreshes it; no export path writes it empty.
+- G5 — Documented answer to the idea's question: where and how Rekordbox records intelligent lists (`master.db`, `masterPlaylists6.xml`, rekordbox.xml, stick files).
 
 **Non-goals**
-- …
+- Building the own `master.db` write layer (→ `own-rekordbox-db-layer`); this doc only consumes it.
+- Rule features Rekordbox lacks (nested AND/OR groups, new properties) — format fidelity first.
+- Emulating Rekordbox's Sync Manager on the stick (`playlists3.sync`) — answered as fact (G5), not built.
+- CDJ hardware tests — deferred by the user (2026-11-22).
 
 ## Constraints
 
-Stage 1 Worker + Risk-Surface-Agent. External facts bounding solution. Cite source per bullet.
-
-- **External APIs / rate limits:** …
-- **Data shape (`master.db`, ANLZ, USB PDB):** … (cite `file:line` invariant if applicable)
-- **Schicht-A pinning / library version:** … (cite `requirements.txt:N` or `Cargo.toml:N`)
-- **Perf / capacity:** … (latency budget, memory ceiling)
-- **Legal / compliance:** … (license, GDPR, region)
-- **Concurrency invariants:** `_db_write_lock`, `validate_audio_path`, `SafeAnlzParser` if relevant
+- **Data shape — master.db:** intelligent list = `djmdPlaylist.Attribute 4` + `SmartList` TEXT (`.venv/.../rbox/_rbox.pyi:1390-1395`); app maps attribute 4 → Type `"4"` and keeps the raw XML (`app/live_database.py:523-571`). Library copy: 38 lists (`docs/features/library.toml:109`); rule strings copied into `tests/test_rekordbox_smart_list_rules.py:1-8`.
+- **Data shape — playlist XML:** Rekordbox mirrors the tree in `masterPlaylists6.xml`; rbox skips that update silently when the file is not beside the db (`docs/research/implement/inprogress_library-artist-hub.md:274`); app checks before projections (`app/main.py:1820-1826`).
+- **Data shape — USB:** export.pdb byte invariants fixed (`.claude/rules/coding-rules.md` "Pioneer USB export"); OneLibrary writer turns every non-folder into a plain playlist + links (`app/usb_one_library.py:2012-2063`).
+- **Schicht-A pinning:** `rbox==0.1.7`, `pyrekordbox==0.1.7` (`requirements.txt:34-35`). rbox write API: `create_playlist_node(name, attribute, parent_id, seq, image_path, smart_list)` (`_rbox.pyi:2361-2371`); no playlist update method in the stub.
+- **Concurrency:** facade `create_smart_playlist` / `update_smart_playlist` run under `db_lock` (`app/database.py:1719-1747`, `:1732-1733`); writes refused while Rekordbox runs (`app/main.py:6437-6445`) — create calls it (`:3681`), update does not (`:3695-3705`).
+- **Security:** both smart routes behind `require_session` (`app/main.py:3679`, `:3695`); rule values are user text → XML-escaped, never SQL.
+- **Perf / capacity:** evaluation = full scan per list, 5042 tracks; a 2579-track list answer needed light rows (`app/main.py:1323-1330`).
+- **Legal (record only — user 2026-12-01: not a criterion now):** rbox GPL-3.0-only, pyrekordbox MIT, rbxport GPL-2.0-or-later → facts only, no code (`docs/reference/rbxport/export.md:8`).
+- **Data safety:** agents may not read or copy `master.db` (permission deny `Read(**/master.db)`, `.claude/settings.json:141`); Rekordbox-side checks are owner-run on a copy.
 
 ## Dependencies
 
-Stage 1 Risk-Surface-Agent. New libs / external services / hardware required. Each row sized for a Schicht-A audit decision.
-
-| Dep | Kind | Version | License | Schicht-A audit needed? | Why |
-|---|---|---|---|---|---|
-| <name> | py / npm / cargo / system | X.Y.Z | MIT/BSD/… | yes/no | <one-line reason> |
-
-If none: **"None — uses existing stack only."**
+**None — uses existing stack only.** Create path = rbox 0.1.7 (installed). Update path either reuses rbox or waits for `own-rekordbox-db-layer` (its own dependency decision: `sqlcipher3`) — OQ8.
 
 ## Open Questions
 
-Stage 1 Worker. Numbered. Each resolvable (yes/no or X vs Y), not philosophy. Each becomes a parallel research agent in Stage 2.
-
-1. …
+1. How does Rekordbox store an intelligent list in `master.db` — row fields, XML grammar (root attributes, `Id` rule), every PropertyName, operator code, `ValueUnit`, value encoding (BPM, rating, dates, colour, My Tag)?
+2. Does `masterPlaylists6.xml` hold the rules, or only a node with `Attribute="4"` — and must a new smart list add that node (yes/no)?
+3. How does an intelligent list appear in Rekordbox's XML export (`rekordbox.xml`): Type `1` + tracks, Type `4`, or left out?
+4. What does Rekordbox write to a USB stick for an intelligent list (export.pdb, exportLibrary.db, sync record) — static snapshot or rules; where is the "intelligent" origin recorded; when is it refreshed?
+5. Where does the app diverge from Rekordbox today — per path: live Rekordbox lists, app lists (create / edit / evaluate / restart / duplicate), XML mode, USB OneLibrary + export.pdb, USB rekordbox.xml, sync diff?
+6. Editor ↔ Rekordbox: which PropertyName / Operator / ValueUnit / value encoding per editor field, operator and unit; which app items have no Rekordbox twin; which items of the user's 38 lists does the editor lack?
+7. Create: does rbox 0.1.7 `create_playlist_node(attribute=4, smart_list=xml)` give a Rekordbox-identical row + XML node + USN (yes/no) — and how is the XML `Id` set when rbox picks the ID inside the insert?
+8. Update: delete + recreate via rbox vs own SQLCipher layer (`own-rekordbox-db-layer`) vs pyrekordbox ≥ 0.4 vs rbox 0.3.x — which keeps identity (ID, UUID, position, stick sync tick) and at what cost?
+9. Evaluation: are the app evaluator's semantics (case-insensitive `is`, empty = 0, day/month units, key names) Rekordbox's own — yes/no per point — so the stick snapshot equals Rekordbox's?
+10. XML (standalone) mode: keep the app's Type `4` extension with Rekordbox codes, or spec-only Type `1` + rules elsewhere?
+11. Which guards must every smart-list write pass (db_lock, Rekordbox closed, `masterPlaylists6.xml` present, backup) — which are missing today?
 
 ## Research Plan
 
-Stage 1 Worker. ≤120 words (soft). Which aspects Stage 2 researches in parallel — one bullet per agent. Drives the autonomous explore stage; phrase each bullet so two parallel agents (codebase + web) could split it.
-
-- Agent 1 (codebase + web): …
-- Agent 2 (codebase + web): …
+- Agent 1 (codebase + web): OQ1 + OQ2 — PR #115 dump of the 38 lists + `masterPlaylists6.xml` copy; pyrekordbox `smartlist.py`, rbox `smart_list.rs`, Rekordbox 7 manual.
+- Agent 2 (codebase + web): OQ3 + OQ4 + OQ10 — Rekordbox XML spec, Deep Symmetry export analysis, rbxport notes, pyrekordbox OneLibrary model; app XML + USB writers.
+- Agent 3 (codebase): OQ5 + OQ11 — every smart-list path in backend, frontend, USB; probes without `master.db`.
+- Agent 4 (codebase + web): OQ6 + OQ9 — editor ↔ Rekordbox table; evaluator vs pyrekordbox / rbox semantics; PR #115 numbers.
+- Agent 5 (codebase + web): OQ7 + OQ8 — rbox 0.1.7 + 0.3.2 source, `own-rekordbox-db-layer`, pyrekordbox write path.
 
 ## Idea Verification
 
-Stage 1 Verifier. Dated entries, append-only. PASS / FAIL + ≤40-word reason (checked vs `## Original Idea` + `## Prior Art`).
+### 2026-12-02 — FAIL (round 1)
+- Intent: OK — G1 = "genauso wie Rekordbox speichern", G4 = "statisch exportiert", G5 = "wie das vermerkt wird"; G3 labelled derived (same format ⇒ same object). Defect: Problem says USB path "unclear" — state the code fact.
+- Prior art: misses `evaluated_metadata-genre-normalization` (genre rewrites change what genre rules match; same case question as OQ9).
+- Tractability: OK (11 OQs → 5 agents). Defect: data-safety constraint lacks `file:line`.
 
-### YYYY-MM-DD — <PASS|FAIL>
-- …
+### 2026-12-02 — PASS (round 2)
+- Intent: Problem now names the code fact (USB reads the live backend past the RAM overlay). G1–G5 trace to the idea's three asks; G3 kept as derived; Sync-Manager emulation stays a non-goal (idea asks how it is recorded, not to rebuild it).
+- Prior art: genre-normalization added as neighbour; `own-rekordbox-db-layer` = dependency; no duplicate topic.
+- Tractability: OQ1+2 → A1, 3+4+10 → A2, 5+11 → A3, 6+9 → A4, 7+8 → A5; each yes/no or X-vs-Y; none orphaned.
 
 ---
 
