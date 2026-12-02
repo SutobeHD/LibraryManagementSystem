@@ -54,7 +54,8 @@ const DawBrowser = React.memo(({ onLoadTrack, onOpenProject, isCollapsed, onTogg
     useEffect(() => {
         const fetchProjects = async () => {
             try {
-                // /api/projects/rbep/list returns array of { name, filepath, modified }
+                // /api/projects/rbep/list returns [{ name, filename, size, modified }] - no path;
+                // a click opens the file via /api/projects/rbep/{name}/raw
                 const res = await api.get('/api/projects/rbep/list');
                 const raw = Array.isArray(res.data) ? res.data : res.data?.projects || [];
                 setProjects(raw);
