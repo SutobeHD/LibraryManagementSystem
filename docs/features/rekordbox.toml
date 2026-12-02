@@ -259,7 +259,7 @@ status = "research"
 research = "own-rekordbox-db-layer"
 branch = "docs/research-own-rekordbox-db-layer"
 desc = "Eigener Code für master.db (Rekordbox 6/7, SQLCipher) und den Stick-Export exportLibrary.db statt rbox: alle Schreibwege selbst in der Hand, selbst weiterentwickelbar."
-related = ["rbox-upgrade", "pyrekordbox-upgrade", "live-master-db", "usb-onelibrary-track-limit", "phrase-db-writer", "db-write-lock-retrofit"]
+related = ["rbox-upgrade", "pyrekordbox-upgrade", "live-master-db", "usb-onelibrary-track-limit", "phrase-db-writer", "db-write-lock-retrofit", "rekordbox-write-backups", "rekordbox-running-guard"]
 notes = "Idee User-Chat 2026-12-01 ('Airbox' = rbox). Lizenzen laut User erstmal kein Kriterium, nur notiert: rbox GPL-3.0-only, pyrekordbox MIT, App MIT."
 
 [[feature]]
