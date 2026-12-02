@@ -1078,6 +1078,11 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `sync_all_soundcloud()` — Sync ALL SoundCloud playlists + likes.
 - `ScMergeReq`
 - `merge_soundcloud_playlists()` — Merge multiple SoundCloud playlists into one local playlist.
+- `PopularityScanReq`
+- `popularity_scan_status()` — Progress of a background scan started by ``POST /api/popularity/scan``.
+- `get_popularity()` — Cached popularity of one track: aggregate score + band + confidence + per-platform
+- `refresh_popularity()` — Fetch one track's playcounts unless fresh within the TTL (``force`` bypasses it).
+- `scan_popularity()` — Background scan of every library track due for a fetch.
 - `PlayCountResolveItem` — A single conflict resolution for the play-count sync.
 - `PlayCountResolveRequest`
 - `usb_playcount_diff()` — Compare play counts between the PC Rekordbox library and a USB drive.
@@ -1205,17 +1210,68 @@ playcount_sync.py — USB Play-Count Sync Engine
 - `resolve_playcounts()` — Commit resolved play counts to both the PC Rekordbox DB and the USB XML.
 - `read_usb_xml_playcounts()` — Parse a Rekordbox-format XML file on the USB drive and return play-count data.
 
+### `app/popularity_audit.py`
+
+Library audit for popularity normalisation (underground-mainstream T7, OQ2/OQ12).
+
+- `normalize_genre()` — ``"Techno (Peak Time) "`` → ``"techno"``: lowercase, drop a trailing
+- `genre_mode()` — Decision rule of OQ2 for a measured genre coverage.
+- `track_source()` — Where a library track came from, as far as its row tells.
+- `run_audit()` — Genre + ISRC histograms over ``tracks`` (track id → track dict).
+- `validate_audit()` — Shape errors of an audit document; empty list = valid.
+- `write_audit()` — Atomic write (temp file + ``os.replace``), same as ``analysis_cache``'s index.
+- `read_audit()` — The stored audit, or None when missing, unreadable or malformed.
+- `log_summary()` — One structured line (``audit_summary`` telemetry) — counts only, no genre names.
+- `load_or_run_audit()` — Cached audit when younger than ``max_age`` and the library size is unchanged;
+
 ### `app/popularity_engine.py`
 
-Popularity sidecar engine — SoundCloud-only at M1 (underground-mainstream T1-T3).
+Popularity sidecar engine — SoundCloud-only at M1 (underground-mainstream T1-T10).
 
 - `PopularityStore` — Per-track per-platform popularity sidecar.
+- `  PopularityStore.db_path()`
+- `  PopularityStore.version()`
 - `  PopularityStore.schema_version()` — Stored schema version (0 if unstamped — should not happen post-init).
 - `  PopularityStore.upsert()` — Insert or replace one (track_id, platform) popularity row.
 - `  PopularityStore.get()` — Fetch one row, or ``None``.
 - `  PopularityStore.get_all()` — All platform rows for a track (the per-track breakdown panel).
+- `  PopularityStore.rows_for_platform()` — Every row of one platform (ECDF sample + scan planning).
 - `  PopularityStore.get_stale()` — Rows whose ``fetched_at`` is older than ``ttl_seconds`` (refresh queue).
+- `  PopularityStore.update_percentiles()` — Store recomputed percentiles (they move as the library sample grows).
 - `  PopularityStore.delete()` — Drop one platform row (or all rows for a track).
+- `log_count()` — ``log10(1 + raw)`` — squashes the six-order playcount range; None = no count.
+- `Ecdf` — Empirical CDF of one sample: ``percentile(x)`` = share of samples <= x.
+- `  Ecdf.percentile()`
+- `display_mode()` — How the 2D display reads a platform: ECDF percentile or the platform's own 0-100.
+- `normalize_for_aggregate()` — 0..1 score of one platform value; None when there is nothing to rank.
+- `score_to_band()` — underground < 0.25 <= niche < 0.55 <= rising < 0.75 <= mainstream (tunable).
+- `EcdfIndex` — Library-wide ECDF per platform plus per-genre ECDFs of eligible clusters.
+- `  EcdfIndex.lookup()` — The ECDF a track is ranked against + its basis label.
+- `build_ecdf_index()` — ECDFs over ``log10(1 + count)`` of the library's scored rows.
+- `aggregate()` — Weighted mean over platforms with a score AND a positive weight.
+- `parse_platforms()` — Known platform names in order, deduplicated; ValueError on anything else.
+- `PopularityConfig` — The popularity keys of ``settings.json``; a missing or invalid key = default.
+- `  PopularityConfig.from_settings()`
+- `PopularityTelemetry` — Counters for the M1 markers, logged as one ``op=popularity_telemetry`` line
+- `  PopularityTelemetry.count()`
+- `  PopularityTelemetry.flush()`
+- `OutboundHostDeniedError` — A popularity call aimed at a host outside ``ALLOWED_HOSTS``.
+- `Lookup` — Outcome of one platform lookup for one track.
+- `sc_permalink_from_comment()` — The SoundCloud track URL a Comment carries (downloads write it), or None.
+- `sc_search_query()` — ``artist title`` for the search path; None without both (a title-only search
+- `sc_can_lookup()`
+- `lookup_soundcloud()` — SoundCloud playcount of one library track — exactly one API call.
+- `is_fresh()`
+- `ScanJob` — One background scan; mutated by its worker thread, read by the status route.
+- `  ScanJob.summary()`
+- `PopularityService` — What the popularity routes call: per-track payload, refresh, background scan.
+- `  PopularityService.audit()` — Genre/ISRC audit, lazily run and cached 24 h next to the sidecar (T7).
+- `  PopularityService.ecdf_index()`
+- `  PopularityService.track_payload()` — GET shape: aggregate + band + confidence + per-platform 2D-display rows.
+- `  PopularityService.fetch_platforms()` — Platforms a refresh / scan fetches: settings ∩ request ∩ adapters that exist.
+- `  PopularityService.refresh()` — Fetch ``tid`` unless fresh within its TTL (``force`` bypasses); GET shape back.
+- `  PopularityService.start_scan()` — Queue every track due for a fetch and run them on a daemon thread.
+- `  PopularityService.scan_status()`
 
 ### `app/pyrekordbox_compat.py`
 
@@ -5290,9 +5346,24 @@ Track-list routes answer light rows by default (app/main.py ``_track_list_respon
 - `test_metadata_track_lists_are_light_by_default()`
 - `test_artist_local_tracks_are_light_by_default()`
 
+### `tests/test_popularity_audit.py`
+
+Library audit tests (underground-mainstream-classifier T7, OQ2/OQ12).
+
+- `test_genre_audit_coverage_ratio_basic()`
+- `test_genre_mode_decision_rules()`
+- `test_genre_audit_parenthetical_normalisation()`
+- `test_genre_audit_whitespace_collapse()`
+- `test_isrc_histogram_per_source()`
+- `test_audit_emits_valid_audit_json()`
+- `test_load_or_run_audit_caches_until_age_or_size_changes()`
+- `test_empty_library_audit()`
+- `test_clusters_ge_100_filter()`
+- `test_validate_audit_rejects_malformed()`
+
 ### `tests/test_popularity_engine.py`
 
-PopularityStore tests (underground-mainstream-classifier T1-T3).
+Popularity engine tests (underground-mainstream-classifier T1-T6, T9, T10).
 
 - `store()`
 - `test_init_creates_tables_and_stamps_version()`
@@ -5305,6 +5376,54 @@ PopularityStore tests (underground-mainstream-classifier T1-T3).
 - `test_delete_one_platform_and_whole_track()`
 - `test_upsert_validates_empty_keys()`
 - `test_migrate_runs_from_old_version()`
+- `test_store_concurrent_writes_no_corruption()`
+- `test_update_percentiles_writes_only_named_rows()`
+- `test_log_count_zero_returns_zero()`
+- `test_ecdf_within_genre_basic_distribution()`
+- `test_ecdf_library_wide_fallback_when_genre_null()`
+- `test_ecdf_genre_cluster_needs_min_samples()`
+- `test_ecdf_ignores_misses_and_tracks_outside_library()`
+- `test_band_thresholds_underground_niche_rising_mainstream()`
+- `test_spotify_carve_out_skips_log_and_ecdf()`
+- `test_soundcloud_full_chain_log_then_ecdf()`
+- `test_aggregate_score_weighted_two_platforms()`
+- `test_aggregate_score_single_platform_low_confidence()`
+- `test_aggregate_score_zero_platforms_unknown_band()`
+- `test_aggregate_zero_weight_platform_shown_not_counted()`
+- `test_settings_json_weights_override()`
+- `test_settings_defaults_and_invalid_values()`
+- `test_normalize_track_now_carries_playback_count()`
+- `test_normalize_track_playback_count_default_zero_null_kept()`
+- `FakeSC` — Stands in for ``_sc_get``: ``handler(endpoint, params)`` -> payload or raises.
+- `test_sc_permalink_from_comment()`
+- `test_lookup_permalink_resolves_exact()`
+- `test_lookup_permalink_404_or_not_a_track_is_no_match()`
+- `test_lookup_search_fuzzy_match_with_duration_veto()`
+- `test_lookup_search_label_upload_artist_in_title()`
+- `test_lookup_search_below_threshold_no_match()`
+- `test_lookup_no_query_without_artist_or_url()`
+- `test_lookup_network_error_is_error_and_rate_limit_propagates()`
+- `service()`
+- `test_service_payload_unknown_without_rows()`
+- `test_refresh_fetches_then_ttl_skips_then_force_refetches()`
+- `test_refresh_no_match_is_cached_as_none_row()`
+- `test_disabled_platform_rows_drop_out_of_payload()`
+- `test_host_allowlist_denies_other_hosts()`
+- `test_scan_job_runs_and_reports()`
+- `test_scan_limit_and_auth_stop()`
+- `test_scan_single_flight_returns_running_job()`
+- `test_scan_rate_limit_stops_without_caching_misses()`
+- `test_telemetry_flush_counts_only()`
+- `test_telemetry_flushes_after_1000_events()`
+- `api()`
+- `test_get_popularity_returns_404_for_unknown_track()`
+- `test_get_popularity_returns_score_for_seeded_track()`
+- `test_post_refresh_requires_session_token()`
+- `test_post_refresh_force_bypasses_ttl()`
+- `test_refresh_without_soundcloud_login_is_401()`
+- `test_refresh_rejects_unknown_platform()`
+- `test_scan_route_returns_job_and_status_route()`
+- `test_routes_404_when_disabled()`
 
 ### `tests/test_rate_limit.py`
 

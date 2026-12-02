@@ -99,6 +99,7 @@ from . import (
     download_registry,
     folder_watcher,
     playable_audio,
+    popularity_engine,
     terminate_worker_processes,
 )
 from . import soundcloud_api as sc_api
@@ -7450,6 +7451,125 @@ async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
     except Exception as e:
         logger.error(f"[SC] Merge failed: {e}", exc_info=True)
         raise HTTPException(500, safe_error_message(e))
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  POPULARITY (underground <-> mainstream) — research doc
+#  implement/inprogress_analysis-underground-mainstream-classifier.md (M1, SoundCloud)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+_popularity_service: popularity_engine.PopularityService | None = None
+_popularity_service_lock = threading.Lock()
+
+
+def _popularity() -> tuple[popularity_engine.PopularityService, popularity_engine.PopularityConfig]:
+    """Sidecar service + popularity settings.
+
+    ``popularity_enabled: false`` answers 404 before the sidecar is created, a platform
+    called or the library audited (feature flag with zero side effects).
+    """
+    global _popularity_service
+    config = popularity_engine.PopularityConfig.from_settings(SettingsManager.load())
+    if not config.enabled:
+        raise HTTPException(404, detail="popularity_disabled")
+    with _popularity_service_lock:
+        if _popularity_service is None:
+            _popularity_service = popularity_engine.PopularityService()
+        return _popularity_service, config
+
+
+def _popularity_platforms(values: list[str] | None) -> tuple[str, ...] | None:
+    if values is None:
+        return None
+    try:
+        return popularity_engine.parse_platforms(values)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from None
+
+
+def _popularity_library(tid: str) -> Mapping[str, Any]:
+    tracks = db.tracks
+    if tid not in tracks:
+        raise HTTPException(404, detail=f"Unknown track id: {tid}")
+    return tracks
+
+
+async def _popularity_sc_token(
+    service: popularity_engine.PopularityService,
+    config: popularity_engine.PopularityConfig,
+    wanted: tuple[str, ...] | None,
+) -> str:
+    """The SoundCloud token when SoundCloud is fetched at all; 401 when not signed in."""
+    if "soundcloud" not in service.fetch_platforms(config, wanted):
+        return ""
+    token = await asyncio.to_thread(_sc_access_token)
+    if not token:
+        raise HTTPException(401, detail="auth_expired")
+    return token
+
+
+class PopularityScanReq(BaseModel):
+    platforms: list[str] | None = None
+    limit: int | None = _Field(default=None, ge=1, le=1_000_000)
+    force: bool = False
+
+
+@app.get("/api/popularity/scan/{job_id}")
+async def popularity_scan_status(job_id: str) -> dict[str, Any]:
+    """Progress of a background scan started by ``POST /api/popularity/scan``."""
+    service, _config = _popularity()
+    status = service.scan_status(job_id)
+    if status is None:
+        raise HTTPException(404, detail="Unknown popularity scan job")
+    return status
+
+
+@app.get("/api/popularity/{tid}")
+async def get_popularity(tid: str) -> dict[str, Any]:
+    """Cached popularity of one track: aggregate score + band + confidence + per-platform
+    rows (2D display). Never calls a platform; the first call runs the library audit."""
+    service, config = _popularity()
+    tracks = _popularity_library(tid)
+    return await asyncio.to_thread(service.track_payload, tid, tracks, config)
+
+
+@app.post("/api/popularity/{tid}/refresh", dependencies=[Depends(require_session)])
+async def refresh_popularity(
+    tid: str, force: bool = False, platforms: list[str] | None = Query(default=None)
+) -> dict[str, Any]:
+    """Fetch one track's playcounts unless fresh within the TTL (``force`` bypasses it)."""
+    service, config = _popularity()
+    tracks = _popularity_library(tid)
+    wanted = _popularity_platforms(platforms)
+    token = await _popularity_sc_token(service, config, wanted)
+    try:
+        return await asyncio.to_thread(
+            service.refresh, tid, tracks, config, token=token, force=force, platforms=wanted
+        )
+    except AuthExpiredError:
+        raise HTTPException(401, detail="auth_expired") from None
+    except RateLimitError:
+        raise HTTPException(429, detail="sc_rate_limited") from None
+
+
+@app.post("/api/popularity/scan", dependencies=[Depends(require_session)])
+async def scan_popularity(r: PopularityScanReq = Body(default=None)) -> dict[str, Any]:
+    """Background scan of every library track due for a fetch. Single-flight: while one
+    runs, its job comes back with ``already_running``. Poll the status route."""
+    service, config = _popularity()
+    req = r or PopularityScanReq()
+    wanted = _popularity_platforms(req.platforms)
+    await _popularity_sc_token(service, config, wanted)
+    job, created = await asyncio.to_thread(
+        service.start_scan,
+        db.tracks,
+        config,
+        token_provider=_artist_sc_token,
+        platforms=wanted,
+        limit=req.limit,
+        force=req.force,
+    )
+    return {**job.summary(), "already_running": not created}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

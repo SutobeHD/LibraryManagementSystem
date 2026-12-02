@@ -68,7 +68,8 @@
 | `app/phrase_generator.py` | phrase_generator.py — Phrase & Auto-Cue Generator |
 | `app/playable_audio.py` | Browser-playable view of AIFF files: a virtual WAV computed from the source. |
 | `app/playcount_sync.py` | playcount_sync.py — USB Play-Count Sync Engine |
-| `app/popularity_engine.py` | Popularity sidecar engine — SoundCloud-only at M1 (underground-mainstream T1-T3). |
+| `app/popularity_audit.py` | Library audit for popularity normalisation (underground-mainstream T7, OQ2/OQ12). |
+| `app/popularity_engine.py` | Popularity sidecar engine — SoundCloud-only at M1 (underground-mainstream T1-T10). |
 | `app/pyrekordbox_compat.py` | Importing pyrekordbox without letting it reconfigure our logging. |
 | `app/rate_limit.py` | In-process token-bucket rate limiter for the FastAPI sidecar. |
 | `app/rbep_parser.py` | RBEP Parser — Parses Rekordbox Editor Project (.rbep) files. |
@@ -386,7 +387,8 @@
 | `tests/test_playable_audio.py` | AIFF served as a virtual WAV (app/playable_audio.py + both stream routes). |
 | `tests/test_playcount_sync.py` | Tests for app/playcount_sync.py — USB <-> PC play-count sync engine. |
 | `tests/test_playlist_tracks_light.py` | Track-list routes answer light rows by default (app/main.py ``_track_list_response``). |
-| `tests/test_popularity_engine.py` | PopularityStore tests (underground-mainstream-classifier T1-T3). |
+| `tests/test_popularity_audit.py` | Library audit tests (underground-mainstream-classifier T7, OQ2/OQ12). |
+| `tests/test_popularity_engine.py` | Popularity engine tests (underground-mainstream-classifier T1-T6, T9, T10). |
 | `tests/test_rate_limit.py` | Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter. |
 | `tests/test_rbep_parser.py` | Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser. |
 | `tests/test_rekordbox_bridge.py` | Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library. |

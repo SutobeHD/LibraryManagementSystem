@@ -839,6 +839,10 @@ class SoundCloudPlaylistAPI:
             "artwork_url": raw.get("artwork_url"),
             "downloadable": raw.get("downloadable", False),
             "download_url": raw.get("download_url"),  # None when not downloadable
+            # Popularity signal (app/popularity_engine.py). A null in the payload stays
+            # None = "count unknown", never 0 plays.
+            "playback_count": raw.get("playback_count", 0),
+            "favoritings_count": raw.get("favoritings_count", 0),
         }
 
     @staticmethod
