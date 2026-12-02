@@ -21,6 +21,7 @@ superseded_by: []
 ## Lifecycle
 
 - 2026-12-02 — `research/idea_` — created from template; Original Idea = user chat 2026-12-01 (verbatim)
+- 2026-12-02 — `research/drafting_` — handed to Stage 1 (agent res-owndb runs the research-draft routine interactively; remote routines dead)
 
 ## Original Idea (verbatim — never edit)
 
