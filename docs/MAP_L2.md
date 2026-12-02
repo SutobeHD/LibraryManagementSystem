@@ -5131,6 +5131,7 @@ The DJ-Edit DAW's Save writes its .rbep through /api/file/write into the project
 - `test_project_folder_takes_only_rbep()`
 - `test_rbep_outside_the_project_folder_stays_blocked()`
 - `test_a_listed_project_opens_as_written()`
+- `test_a_reopened_project_is_never_served_from_the_browser_cache()`
 - `test_raw_open_stays_inside_the_project_folder()`
 
 ### `tests/test_rekordbox_bridge.py`

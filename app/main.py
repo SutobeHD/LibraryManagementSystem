@@ -6146,7 +6146,9 @@ def rbep_raw(name: str) -> FileResponse:
     path = (prj_dir / f"{name}.rbep").resolve()
     if path.parent != prj_dir or not path.is_file():
         raise HTTPException(404, f"Project '{name}' not found")
-    return FileResponse(path, media_type="application/xml")
+    # no-store: with only Last-Modified the browser reused its first copy, so a project
+    # reopened after a save came back without the edits just saved.
+    return FileResponse(path, media_type="application/xml", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/projects/rbep/{name}")

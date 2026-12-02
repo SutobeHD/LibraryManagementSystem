@@ -26,7 +26,8 @@
   - Fixed: after cutting a library track the export dialog still showed the length of the
     whole track (5:47 for a 5:18 edit); it now shows the length of the edit it renders.
   - Fixed: a click on a project in the DAW browser's Projects tab opened the file picker
-    instead of the project; it now opens the project from the project folder.
+    instead of the project; it now opens the project from the project folder, always as last
+    saved (the browser never reuses an older copy of the file).
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load

@@ -100,6 +100,23 @@ def test_a_listed_project_opens_as_written(prj_dir: Path) -> None:
     assert r.content == content
 
 
+def test_a_reopened_project_is_never_served_from_the_browser_cache(prj_dir: Path) -> None:
+    # PC test 2026-12-02: the file came with Last-Modified but no Cache-Control, so the
+    # browser reused its first copy: a project reopened after a save lacked the 12 memory
+    # cues just saved, and the next save wrote the file without them.
+    prj_dir.mkdir(parents=True)
+    target = prj_dir / "Edit.rbep"
+    target.write_text("<project>before</project>", encoding="utf-8")
+    first = _get("/api/projects/rbep/Edit/raw")
+    target.write_text("<project>after save</project>", encoding="utf-8")
+
+    second = _get("/api/projects/rbep/Edit/raw")
+
+    assert first.headers["cache-control"] == "no-store"
+    assert second.headers["cache-control"] == "no-store"
+    assert second.text == "<project>after save</project>"
+
+
 @pytest.mark.parametrize("name", ["missing", "..%5Coutside"])
 def test_raw_open_stays_inside_the_project_folder(prj_dir: Path, name: str) -> None:
     prj_dir.mkdir(parents=True)
