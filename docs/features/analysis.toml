@@ -139,15 +139,17 @@ todo = ["T-1 200-Track-Korpus", "T-4 Routen", "T-5 Import-Hook + CLI", "T-7 Clus
 id = "popularity-classifier"
 group = "Matching & Klassifikation"
 name = "Underground/Mainstream-Klassifikator"
-status = "in_progress"
+status = "unmerged"
+test = "getestet"
+tested = "2026-12-02"
 branch = "feat/popularity-classifier-m1"
 research = "analysis-underground-mainstream-classifier"
 desc = "Popularität aus Playcounts: 2D-Display + 1D-Aggregat (SC 0.80 / Spotify 0.20), ECDF-Bänder."
 paths = ["app/popularity_engine.py", "app/popularity_audit.py", "scripts/dev/popularity_audit_cli.py", "tests/test_popularity_engine.py", "tests/test_popularity_audit.py"]
 routes = ["/api/popularity"]
 depends_on = ["external-track-match", "sc-api-client"]
-todo = ["T12 PC-Beweis: 30 echte SC-Tracks auf Library-Kopie", "M2 Spotify- + Last.fm-Adapter", "2D-Display-UI (M2)"]
-notes = "M1 T1-T11 auf feat/popularity-classifier-m1 (05e3e6e, fbb46a6): log10 + ECDF + Bänder, gewichtetes Aggregat (SC 0,80 / Spotify 0,20, settings.json), Genre-/ISRC-Audit + CLI, playback_count im SC-Payload, 4 Routen /api/popularity (GET, refresh, scan + Status), Telemetrie; 67 Tests. Ohne Spotify-Keys lauffähig. Kein UI (2D-Display = M2)."
+todo = ["M2 Spotify- + Last.fm-Adapter (Keys vom Nutzer)", "2D-Display-UI + Score-Spalte (M2)", "Voller Kalt-Scan der Library (~3400 SC-Calls) nicht gelaufen", "Genre-ECDF erst ab Genre-Abdeckung 0,50 (Library 0,488) - live ungetestet"]
+notes = "PC-Test 2026-12-02 (Branch 7d25a4d, Library-Kopie 5042 Tracks, run-backend.mjs, Sidecar unter tmp/home): 32 echte SC-Calls (28 resolve 200, 1 resolve 404, 3 Suche) -> 30 Tracks mit Playcount (28 Permalink, 2 fuzzy 1,0), 2 none-Zeilen (gelöschter Track, eigene Aufnahme); Playcounts 188 bis 7,09 Mio, Bänder 7 underground / 9 niche / 6 rising / 8 mainstream / 2 unknown (ECDF n=30, library_only, Genre-Abdeckung 0,488), confidence low (nur SC). GET 32x 200 ohne SC-Call, Sidecar frisch gelesen = GET (raw + Perzentil); TTL-Skip 0 Calls; Scan limit 1: queued 1, ttl_skipped 31, Single-Flight; 404/422/401 wie erwartet; audit JSON gültig; CLI exit 0 (ISRC 74/5042, SC-Downloads 0/3405). Fix: null-Titel im SC-Suchergebnis -> TypeError (546447f). M1 T1-T12: log10 + ECDF + Bänder, gewichtetes Aggregat (SC 0,80 / Spotify 0,20, settings.json), Genre-/ISRC-Audit + CLI, playback_count im SC-Payload, 4 Routen /api/popularity (GET, refresh, scan + Status), Telemetrie; 68 Tests. Ohne Spotify-Keys lauffähig. Kein UI (2D-Display = M2)."
 
 # ── Genre ─────────────────────────────────────────────────────────────────
 

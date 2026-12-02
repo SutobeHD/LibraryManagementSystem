@@ -34,7 +34,7 @@ ai_tasks: false  # set true to opt-in AI routines — see ## AI Tasks below
 - 2026-05-29 — `implement/plangate_` — awaiting GATE C
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED by user; ready for `inprogress_` Task Queue execution
 - 2026-05-29 — `implement/inprogress_` — promoted to execute the store-layer tasks. T1+T2+T3 (`app/popularity_engine.py` — skeleton + schema-version/migrate framework + CRUD) shipped on `claude/research-continuation-7rm30` (10 tests green, ruff + mypy clean). T4+ (ECDF/aggregator/SC-payload/routes — pull `app.database`/`app.main`) remain `[ ]` for `research-implement` routine.
-- 2026-12-02 — `implement/inprogress_` — M1 T4-T11 shipped on `feat/popularity-classifier-m1` (`05e3e6e`, `fbb46a6`; 67 tests). T12 exit gate = PC proof on a library copy. Stays `inprogress_`: M2 (Spotify + Last.fm adapters, 2D display) open; `implemented_` is the user's sign-off.
+- 2026-12-02 — `implement/inprogress_` — M1 T4-T12 done on `feat/popularity-classifier-m1` (`05e3e6e`, `fbb46a6`, fix `546447f`; 68 tests); T12 PC proof on a library copy passed (30 real SC play counts from 32 calls). Stays `inprogress_`: M2 (Spotify + Last.fm adapters, 2D display) open; `implemented_` is the user's sign-off.
 
 ## AI Tasks
 
@@ -642,6 +642,16 @@ def test_post_refresh_force_bypasses_ttl(client, seed_pop, monkeypatch): ...
 - Percentiles written back after refresh/scan (`update_percentiles`); GET re-ranks against the current ECDF (moves as the sample grows).
 - Nothing needs Spotify keys: Spotify/Last.fm have no adapter yet (M2) → not fetched; carve-out math live + tested.
 
+### 2026-12-02 — T12 exit gate, PC proof (agent, `feat/popularity-classifier-m1` `7d25a4d`)
+- Setup: worktree backend via `run-backend.mjs`, `APPDATA` = library copy (5042 tracks, path checked via `/api/library/status`), `USERPROFILE` = worktree `tmp/home` → sidecar + audit JSON outside the real `~/.cache`. Expired SC access token renewed silently by the app (no login).
+- 32 real SC calls (read-only): 31 × `POST /{tid}/refresh` (28 `/resolve` 200, 1 `/resolve` 404 = deleted track, 2 `/tracks?q=` search) + 1 × `POST /scan {"limit": 1}`. → 30 tracks with play count (28 permalink, 2 fuzzy conf 1.0), 2 `none` rows (deleted track, own recording). ~220 ms per refresh.
+- Scores (ECDF n=30, `library_only`, coverage 0.488): play counts 188 … 7 089 830; bands underground 7 / niche 9 / rising 6 / mainstream 8 / unknown 2; confidence `low` (single platform) everywhere; weights 0.80/0.20/0/0 echoed.
+- Routes: GET 32/32 200, 0 SC calls; re-refresh within TTL = 0 calls, `fetched_at` unchanged; scan: queued 1, ttl_skipped 31 (misses included), unmatchable 145, done/matched 1, second POST → same job `already_running`; 404 unknown track/job, 422 bad platform / `limit 0`, 401 refresh + scan without Bearer, GET without Bearer 200.
+- Read-back in a fresh process (sqlite read-only): 32 rows (30 counted, 2 `none`), schema v1, `raw_count` + percentile identical to GET; backend-written `popularity_audit.json` valid. Telemetry line counts/ratios only (fetches 32, permalink 0.875, fuzzy 0.062, no-match 0.062).
+- Bug found + fixed: search item with `"title": null` crashed the lookup (`re.split(None)`) → `546447f`, regression test.
+- Real data: real `master.db`, main-checkout `settings.json`, 3 audio files — size + mtime + sha256 identical before/after; no `popularity` dir in the real `~/.cache/rb_editor_pro`.
+- Not covered: full-library cold scan (~3400 SC calls) — budget; genre-aware ECDF path live (library coverage 0.488 < 0.50 → unit-tested only); UI (M2).
+
 ---
 
 ## Stage 3 Supplement
@@ -761,7 +771,7 @@ Never log: raw_count values (library composition fingerprint), API keys, track t
 - [x] T9 3 routes + `require_session` 3h, `route-architect` — **DONE 2026-12-02** `05e3e6e`: GET `/api/popularity/{tid}`, POST `/{tid}/refresh` + POST `/scan` `[AUTH]`, + GET `/scan/{job_id}` (background-job status). `popularity_enabled=false` → 404 before any side effect.
 - [x] T10 Telemetry structured logs 2h — **DONE 2026-12-02** `05e3e6e`: `op=popularity_telemetry` per 1000 events / 300 s (counts + ratios only); host allowlist `api.soundcloud.com` → `outbound_host_denied`.
 - [x] T11 Doc-sync `backend-index.md` + regen MAP 1h, `doc-syncer` — **DONE 2026-12-02**: `backend-index.md` Popularity section, `FILE_MAP.md` rows, CHANGELOG, `_INDEX.md`; MAP/MAP_L2 regenerated with the code commits.
-- [ ] T12 M1 exit gate: pytest green + audit JSON valid + GET endpoint valid 2h
+- [x] T12 M1 exit gate: pytest green + audit JSON valid + GET endpoint valid 2h — **DONE 2026-12-02** (PC proof, library copy 5042 tracks): full suite 3609 passed / 3 skipped; audit JSON (`validate_audit` = []) from route + CLI; GET 200 on 32/32 scored tracks, 0 SC calls; 30 real SC play counts from 32 calls. Numbers in Implementation Log.
 
 ## Decision / Outcome
 
