@@ -10,18 +10,18 @@ desc = "Ein offenes Library-Format, das eine Familie von Apps teilt: Library-Man
 id = "library-ecosystem"
 group = "Format & Kern"
 name = "LMS-Ökosystem (Dach)"
-status = "idea"
-desc = "Eine Library, viele Apps: gemeinsames Format + SDK + Server, auf dem alle Ökosystem-Apps aufsetzen."
+status = "research"
+desc = "Eine Library, viele Apps: gemeinsames Format + SDK + Geräte-Sync (P2P), auf dem alle Ökosystem-Apps aufsetzen."
 research = "platform-library-ecosystem"
 related = ["standalone-library-mode", "rekordbox-free-workflow-toggles", "usb-onelibrary-export"]
-todo = ["Grundsatzfragen mit dem User klären: Quelle der Wahrheit (eigenes Format vs. master.db), Open-Source-Umfang, Bedeutung von 'Streaming' in der OSS-DJ-App, DJ-App selbst bauen vs. Mixxx-Anbindung"]
+todo = ["8 User-Entscheidungen offen (OQ1-8 im Research-Doc, Recherche läuft auf Arbeits-Defaults): Rekordbox ablösen, Open-Source-Umfang, Handy-Bearbeitungsumfang, PWA-Companion, Zeitpunkt, Streaming-Bedeutung, DJ-Apps, Rust-Kern-Ausnahme"]
 notes = "Idee 2026-12-01 im Chat. Heute hat LMS kein eigenes Format: Wahrheit = Rekordbox master.db (Live) oder rekordbox.xml (Standalone) plus ~7 Sidecar-SQLite-Stores (artist_store, variants, popularity, taste, download_registry, auth, analysis_cache). Namenskollision: 'LMS' = auch 'Lightweight Music Server' (epoupon/lms, OpenSubsonic-Server)."
 
 [[feature]]
 id = "library-format-spec"
 group = "Format & Kern"
 name = "Offenes Library-Format (Spec)"
-status = "idea"
+status = "research"
 parent = "library-ecosystem"
 desc = "Versioniertes, dokumentiertes Format (SQLite + Inhalts-Ordner) für Tracks, Playlists, Cues, Beatgrids, Analyse, Tags, History - lesbar/schreibbar von jeder Ökosystem-App."
 research = "platform-library-ecosystem"
