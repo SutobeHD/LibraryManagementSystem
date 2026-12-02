@@ -41,6 +41,19 @@ paths = ["docs/features/_roadmap.toml"]
 todo = ["Versionszuordnung mit dem User durchgehen und anpassen"]
 notes = "Gestapelt auf feat/feature-map-phases (PR #61). Erstbelegung 2026-11-14: alle 207 App-Features verteilt (+2 Tooling-Punkte in 0.5), devtools sonst nicht versioniert."
 
+[[feature]]
+id = "dev-dashboard"
+group = "Arbeitsweise"
+name = "Dev-Dashboard (Live-Fortschritt)"
+status = "shipped"
+test = "getestet"
+tested = "2026-12-01"
+desc = "Lokale Live-Seite (127.0.0.1:8765, alle 15 s neu): Roadmap pro Version, offene PRs mit CI pro Job, Branches/Worktrees, laufende Agent-Workflows, Verlauf (Merges, Commits/Tag, getestete Features), offene Entscheidungen, Recherche-Pipeline."
+paths = ["scripts/dev_dashboard.py", "docs/features/_decisions.toml", ".claude/commands/devboard.md", "tests/test_dev_dashboard.py"]
+depends_on = ["feature-map", "feature-map-roadmap", "pipeline-cli-tools"]
+related = ["research-pipeline"]
+notes = "PC-Test 2026-12-01 (echter Repo-Stand, Browser-Pane): alle 5 Bereiche mit echten Daten; Roadmap 8/8 Versionen = feature_map --roadmap, 22 offene PRs = gh pr list (CI pro Job = gh pr checks bei #22/#56/#130), Lauf lms-round6 zeigt build:devboard + build:navtools laufend; /api/state kalt 4,9-7,3 s (Branches/Worktrees ~5 s), warm Median 15 ms, Seite 56 KB, 375 px ohne Querscrollen. Gefixt: zweiter Server auf belegtem Port (Windows SO_REUSEADDR), 1 Abruf/s statt 1/15 s bei flackernder Tab-Sichtbarkeit, springende Lauf-Reihenfolge, überlappende Datums-Labels. Nur stdlib, liest Registry, git, gh und die Workflow-Journale (~/.claude/projects/<Checkout-Slug>/*/subagents/workflows/*/journal.jsonl), schreibt nichts. Cache: gh max. 1x/60 s, git/Journale max. 1x/10 s, alter Stand sofort + Refresh im Hintergrund. Entscheidungen: docs/features/_decisions.toml, von feature_map --check validiert."
+
 # ── Research-Pipeline ─────────────────────────────────────────────────────
 
 [[feature]]

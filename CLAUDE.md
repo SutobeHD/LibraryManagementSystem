@@ -138,6 +138,7 @@ Defined in `.claude/commands/`:
 | `/feature-map` | Feature map: look up a feature/file before touching it, or show all construction sites + open the mindmap |
 | `/pipeline` | Show research pipeline state + the open approval gate |
 | `/dashboard` | Start the local research-pipeline web dashboard |
+| `/devboard` | Start the live dev dashboard: roadmap per version, PRs + CI, worktrees, agent runs, history, open decisions |
 | `/gate-list` | List the open approval gate + PRs waiting to test & merge |
 | `/gate-status` | Show one research doc's pipeline state + next step |
 | `/approve` | Approve the doc at `approvalgate_` — start implementation |

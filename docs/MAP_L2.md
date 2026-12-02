@@ -4289,6 +4289,42 @@ taste-vector store tests (recommender-taste-llm-audio T1 — app/db_taste.py).
 - `test_empty_profile_id_rejected()`
 - `test_list_and_delete_profile()`
 
+### `tests/test_dev_dashboard.py`
+
+Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadmap summary,
+
+- `projects()` — One live run (retry, results, a running and a stalled agent) + one run older than 3 days.
+- `test_parse_journal_groups_retries_and_skips_bad_lines()`
+- `test_scan_runs_reads_name_phases_states_and_issue_counts()`
+- `test_snapshot_newer_than_journal_ends_the_run()`
+- `test_quiet_run_without_snapshot_becomes_stale()`
+- `test_running_runs_keep_their_order_when_activity_alternates()`
+- `test_scan_runs_without_projects_dir_is_empty()`
+- `test_summarize_result_shapes()`
+- `test_link_reviews_attaches_verdicts_to_the_built_pr()`
+- `test_decisions_toml_validation_and_order()`
+- `test_decisions_toml_parse_error_and_missing_file()`
+- `test_repo_decisions_file_is_valid_and_open_first()`
+- `test_roadmap_state_fixture_bar_phases_and_order()`
+- `test_roadmap_state_matches_feature_map_on_the_real_registry()`
+- `test_tested_growth_cumulates_and_counts_month_dates()`
+- `test_pipeline_state_groups_docs_gates_and_unknown_states()`
+- `test_run_meta_reads_escaped_description_and_session_title()`
+- `test_default_projects_dir_is_the_main_checkout_slug()`
+- `FakeRunner`
+- `test_open_prs_parses_ci_per_job_and_drops_bad_urls()`
+- `test_merged_prs_sorted_newest_first()`
+- `test_gh_missing_or_offline_raises_a_readable_source_error()`
+- `test_dashboard_state_survives_missing_gh()`
+- `test_commits_per_day_zero_fills_and_picks_the_newer_main()`
+- `test_main_ref_prefers_local_main_when_it_contains_origin()`
+- `test_source_cache_ttl_stale_while_refresh_and_errors()`
+- `test_source_cold_start_computes_once_for_concurrent_callers()`
+- `test_server_serves_page_and_state_and_rejects_foreign_hosts()`
+- `test_second_server_on_a_listening_port_fails()`
+- `test_page_polls_once_per_interval_even_when_the_tab_flickers()`
+- `test_render_page_embeds_state_without_breaking_the_script_block()`
+
 ### `tests/test_download_names_route.py`
 
 ``POST /api/soundcloud/downloads/{sc_track_id}/names`` (artist hub T-31, Threat T18).
@@ -7408,6 +7444,50 @@ Task 9: hybrid structure distance = 0.5 RLE-NW (t3_metrics) + 0.5 binned 8-bar e
 - `ed_all()`
 - `score()`
 
+### `scripts/dev_dashboard.py`
+
+Live development dashboard: roadmap, running work, history, open decisions, research pipeline.
+
+- `SourceError` — Expected failure of a data source; the message is shown on the page.
+- `run_cmd()` — (returncode, stdout, stderr).
+- `default_projects_dir()` — Claude Code's project dir of the main checkout (where workflow journals land).
+- `Source` — One data source, computed at most once per `ttl` seconds.
+- `  Source.get()`
+- `  Source.status()`
+- `gh_json()`
+- `check_state()` — One statusCheckRollup entry -> pass | fail | pending | skip | unknown.
+- `short_check_name()` — 'Python — ruff + mypy + pytest' -> 'Python'.
+- `normalize_pr()`
+- `open_prs()`
+- `merged_prs()`
+- `main_ref()` — origin/<base> unless the local <base> contains it (or is the only one).
+- `commits_per_day()`
+- `feature_row()`
+- `roadmap_state()` — Per release the numbers of `feature_map.py --roadmap` plus the feature lists.
+- `decisions_state()`
+- `tested_growth()` — Cumulative count of tested features by their `tested` date (YYYY-MM counts on the 1st).
+- `registry_state()`
+- `site_row()`
+- `sites_state()`
+- `summarize_result()` — The parts of an agent's structured output worth a glance: PR, verdict, issue counts.
+- `parse_journal()` — Events of one run -> tasks keyed by journal key; a retry reuses its key.
+- `run_meta()` — Run name, description and phase titles from <session>/workflows/scripts/<name>-<run>.js.
+- `run_snapshot()` — <session>/workflows/<run>.json, written when a run ends - None if missing or older
+- `read_run()`
+- `scan_runs()` — Every workflow run whose journal changed within `days`, running ones first.
+- `link_reviews()` — Copies of the PR rows with the verdicts of the agents that built or reviewed them.
+- `pipeline_state()`
+- `kpis()`
+- `Dashboard` — The cached data sources and the /api/state assembly.
+- `  Dashboard.state()`
+- `render_page()` — The page; with `state` a static snapshot (embedded data, no polling).
+- `DashboardServer`
+- `  DashboardServer.server_bind()`
+- `Handler`
+- `  Handler.do_GET()`
+- `  Handler.log_message()`
+- `main()`
+
 ### `scripts/feature_map.py`
 
 Feature registry plus a live overlay of which branch or worktree touches which feature.
@@ -7421,6 +7501,7 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `  Registry.release()`
 - `  Registry.unplanned()`
 - `load_registry()`
+- `load_decisions()` — User decisions, open ones first (file order kept inside each group) + validation errors.
 - `release_summary()` — Progress of one release: phase counts, merge blockers, unbuilt features, state.
 - `current_release()` — First non-'later' release that is not reached yet.
 - `path_matches()`
@@ -7430,7 +7511,7 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `  Mapper.features_for()`
 - `Site` — One construction site: an unmerged branch and/or a worktree.
 - `  Site.label()`
-- `collect_sites()`
+- `collect_sites()` — `prs` (headRefName -> PR number) skips the gh lookup - for callers that already have it.
 - `attach_activity()` — Fill Feature.activity; return feature id -> live site names when >= 2 (overlaps).
 - `compute_shares()` — Features whose paths resolve to the same tracked file share code.
 - `tracked_files()`

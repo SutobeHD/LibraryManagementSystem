@@ -1,0 +1,284 @@
+# Entscheidungen, die auf den User warten - Quelle für "Wartet auf dich" im Dev-Dashboard
+# (python scripts/dev_dashboard.py). Validiert von: python scripts/feature_map.py --check
+#
+# [[decision]]
+#   id          kebab-case, eindeutig
+#   frage       die Frage in einem Satz
+#   erklaerung  optional: Hintergrund, damit die Frage ohne Vorwissen verständlich ist
+#   optionen    Liste der Wahlmöglichkeiten (leer bei Aufgaben wie Hardware-Tests)
+#   empfehlung  was Claude empfiehlt
+#   status      "offen" | "beantwortet"
+#   antwort     Antwort des Users (Pflicht bei "beantwortet")
+#   datum       YYYY-MM-DD: gestellt (offen) bzw. beantwortet
+#   feature     optional: Feature-id aus docs/features/*.toml
+#
+# Antwort eintragen: status = "beantwortet", antwort + datum setzen, im selben Commit wie die Umsetzung.
+
+# ── Offen ─────────────────────────────────────────────────────────────────
+
+[[decision]]
+id = "xml-cleaner-ziel"
+frage = "Welches Ziel soll der XML-Cleaner haben?"
+erklaerung = "Beschluss 2026-12-01: richtig bauen, Ziel vorher besprechen. Heute lädt der Tab die XML nur als Library; doppelte TrackIDs, Zwillinge, fehlende Dateien und Leerzeichen-Titel bleiben drin, Artist-/Label-Ordner gibt es nicht."
+optionen = [
+  "A: Rekordbox-XML säubern - Bericht der Defekte, Vorschau, saubere Kopie schreiben, Original bleibt",
+  "B: Artist-/Label-Ordner-Playlists aus der XML bauen (wie der Tab heute verspricht)",
+  "C: beides",
+  "D: Tab in 'XML importieren' umbenennen, Säubern nicht bauen",
+]
+empfehlung = "A: säubern mit Bericht und sauberer Kopie. Artist-Ordner baut schon der Artist Hub (artist-projection-rekordbox)."
+status = "offen"
+datum = "2026-12-01"
+feature = "xml-cleaner"
+
+[[decision]]
+id = "werkzeuge-design-strategie"
+frage = "Wie sollen fortgeschrittene Werkzeuge erreichbar sein, ohne im Weg zu stehen (Format-Converter und Co.)?"
+erklaerung = "Beschluss 2026-12-01: Format-Converter so gut wie möglich, den User nie einschränken - exotische Formate erlaubt, Standardformate einfach. Offen ist die Design-Strategie dafür."
+optionen = [
+  "A: Standard sichtbar, Extras hinter 'Erweitert' im selben Dialog",
+  "B: eigene Werkzeuge-Seite in der Navigation für alles Fortgeschrittene",
+  "C: Experten-Modus in den Einstellungen blendet Extras ein",
+]
+empfehlung = "A + B: Standardaktion vorne, Extras im Dialog hinter 'Erweitert'; seltene Werkzeuge gesammelt auf der Werkzeuge-Seite (kommt ohnehin in die Navigation)."
+status = "offen"
+datum = "2026-12-01"
+feature = "format-converter"
+
+[[decision]]
+id = "live-duplikat-merge"
+frage = "Duplikate in der echten Rekordbox-Library zusammenführen: jetzt ohne Löschen oder auf die eigene DB-Schicht warten?"
+erklaerung = "Im Live-Modus kann rbox 0.1.7 keine Track-Zeile aus master.db löschen, deshalb lehnt der Merge heute mit 409 ab. Merge ohne Löschen heißt: Playlist-Einträge und Plays gehen auf den Master-Track, das Duplikat bleibt in der Library und wird markiert (Farbe/Kommentar), löschen kannst du es danach selbst in Rekordbox. Mit der eigenen DB-Schicht (rbox-Ersatz) wäre ein echter Merge mit Löschen möglich."
+optionen = [
+  "A: jetzt Merge ohne Löschen (Playlists + Plays auf den Master, Duplikat markieren)",
+  "B: warten, bis die eigene DB-Schicht Zeilen löschen kann",
+  "C: Merge im Live-Modus ganz weglassen, nur XML-Modus",
+]
+empfehlung = "A jetzt: bringt sofort Nutzen, löscht nichts und ist umkehrbar. Echtes Löschen später mit der eigenen DB-Schicht nachrüsten."
+status = "offen"
+datum = "2026-12-01"
+feature = "duplicate-finder"
+
+[[decision]]
+id = "sc-aggressive-mode"
+frage = "Aggressiver Download-Modus: behalten oder entfernen?"
+erklaerung = "Versteckter Schalter (5x tippen). Er soll 30-s-Vorschauen erlauben, wenn SoundCloud kein volles Audio liefert. Test 2026-11-29: SoundCloud liefert für solche Tracks nur noch DRM-verschlüsseltes HLS, keine Vorschau-Dateien - der Schalter bewirkt heute nichts. Mit Schalter an könnte bei gemischten Angeboten eine Vorschau vor dem vollen Track landen."
+optionen = [
+  "A: entfernen",
+  "B: behalten, UI-Text korrigieren",
+]
+empfehlung = "A: entfernen - wirkungslos, verwirrt und birgt das Vorschau-Risiko."
+status = "offen"
+datum = "2026-12-01"
+feature = "sc-aggressive-mode"
+
+[[decision]]
+id = "eigene-db-schicht-umfang"
+frage = "Eigener rbox-Ersatz: welcher Umfang, und darf die SQLCipher-Abhängigkeit dazukommen?"
+erklaerung = "Beschluss 2026-12-01: eigenen Ersatz für rbox schreiben (eigenes Repo optional). master.db ist mit SQLCipher verschlüsselt - jede eigene Schicht braucht eine SQLCipher-Bindung als neue Abhängigkeit. Research-Doc own-rekordbox-db-layer läuft."
+optionen = [
+  "A: nur die fehlenden Schreibwege (MyTags, Track löschen, Smart-List-Update), Lesen bleibt bei rbox",
+  "B: kompletter Ersatz für Lesen und Schreiben",
+  "C: eigenes Repo als Bibliothek, LMS nutzt es",
+]
+empfehlung = "A zuerst, Details und die Wahl der SQLCipher-Bindung am Approval-Gate des Research-Docs."
+status = "offen"
+datum = "2026-12-01"
+feature = "rbox-upgrade"
+
+[[decision]]
+id = "smart-playlists-wie-rekordbox"
+frage = "Smart Playlists wie Rekordbox: Speicherweg freigeben, sobald die Recherche fertig ist"
+erklaerung = "Beschluss 2026-12-01: genau wie Rekordbox speichern; auf dem Stick gibt es keine intelligenten Listen (statisch exportiert). Research-Doc smart-playlists-rekordbox-format läuft - die Entscheidung kommt am Approval-Gate."
+optionen = []
+empfehlung = "Approval Summary des Research-Docs lesen, dann /approve oder /reject."
+status = "offen"
+datum = "2026-12-01"
+feature = "smart-playlists"
+
+[[decision]]
+id = "artist-hub-abnahme"
+frage = "Artist Hub abnehmen (Owner-Sign-off)?"
+erklaerung = "Du willst ihn selbst ausprobieren - er muss funktionieren. PC-Test 2026-11-29/30 ist grün; nach deinem Sign-off wird das Research-Doc implemented_."
+optionen = [
+  "Abnehmen",
+  "Mängelliste zurückgeben",
+]
+empfehlung = "Durchklicken: Hub, Local Tracks, Merge + Revert, Katalog, Sync-Panel - Mängel als todo zurück."
+status = "offen"
+datum = "2026-12-01"
+feature = "artist-hub"
+
+[[decision]]
+id = "fc-zeilen-bitrate"
+frage = "Format-Converter: welche Bitrate/Bit-Tiefe/Samplerate soll die Library-Zeile nach der Konvertierung zeigen?"
+erklaerung = "Heute bleiben die alten Werte stehen: aus MP3 320 wird eine AIFF, die Zeile zeigt weiter 320 kbps. Das betrifft die Qualitätsstufen."
+optionen = [
+  "A: echte Werte der neuen Datei schreiben",
+  "B: Herkunftswerte behalten",
+]
+empfehlung = "A, und die Herkunft (Quellformat + Bitrate) in der App merken, damit eine konvertierte MP3 nie als verlustfrei zählt."
+status = "offen"
+datum = "2026-12-01"
+feature = "format-converter"
+
+[[decision]]
+id = "import-panel-einstellungen"
+frage = "Import-Panel: 'Convert on import' und 'Backup originals' wirken nicht - anbinden oder aus dem Panel nehmen?"
+erklaerung = "Zielformat, Bitrate und Backup gehen heute nie ans Backend; der Backup-Pfad ist hart codiert."
+optionen = [
+  "A: an die Import-Route anbinden (Konvertierung über den Format-Converter)",
+  "B: aus dem Panel nehmen",
+]
+empfehlung = "A (passt zu 'User nie einschränken'); bis es gebaut ist, ausblenden."
+status = "offen"
+datum = "2026-12-01"
+feature = "import-quality-panel"
+
+[[decision]]
+id = "filetype-6-migration"
+frage = "2868 alte AIFF-Zeilen tragen FileType 6 statt 12 - migrieren oder Rekordbox-Neuanalyse abwarten?"
+erklaerung = "Frühere Builds schrieben FileType 6. Der Converter überspringt diese Zeilen als schon-AIFF."
+optionen = [
+  "A: einmalige Migration 6 -> 12 mit Backup und Dry-Run",
+  "B: abwarten, bis Rekordbox sie neu analysiert",
+]
+empfehlung = "A, vorher an 3 Zeilen im echten Rekordbox prüfen, dass 12 richtig angezeigt wird."
+status = "offen"
+datum = "2026-12-01"
+feature = "format-converter-filetype-fix"
+
+[[decision]]
+id = "hw-frameless-drag"
+frage = "Hardware-Test: rahmenloses Fenster mit echter Maus (30 s)"
+erklaerung = "Fenster an der Top-Bar und an der Leiste im Select-Mode ziehen; Doppelklick maximiert und stellt wieder her."
+optionen = []
+empfehlung = "Einmal kurz in der installierten App machen und Ergebnis sagen."
+status = "offen"
+datum = "2026-12-01"
+feature = "frameless-window"
+
+[[decision]]
+id = "hw-usb-stick"
+frage = "Hardware-Test: echten USB-Stick einstecken"
+erklaerung = "Danach darf der Agent Export und Sync am echten Stick testen. Vor Formatieren oder Zurücksetzen fragt er."
+optionen = []
+empfehlung = "Leeren oder Test-Stick nehmen und Bescheid geben, sobald er steckt."
+status = "offen"
+datum = "2026-12-01"
+feature = "usb-sync-engine"
+
+[[decision]]
+id = "hw-xml-import-rekordbox"
+frage = "Hardware-Test: exportierte XML in echtes Rekordbox importieren"
+erklaerung = "Prüft Cues, Loops, Ratings und Playlists aus dem XML-Export im echten Rekordbox."
+optionen = []
+empfehlung = "Kleine Playlist exportieren, in Rekordbox importieren, Cues an 2-3 Tracks vergleichen."
+status = "offen"
+datum = "2026-12-01"
+feature = "rekordbox-xml-bridge"
+
+[[decision]]
+id = "hw-cdj-test"
+frage = "Hardware-Test am CDJ-3000 (vielleicht Freitag)"
+erklaerung = "Checkliste: python scripts/validate_real_world.py checklist - Tempo/Länge, Cover/Waveform, Grid auf dem Kick, Cues, Sync-Drift, Stick mit mehr als 16 Tracks."
+optionen = []
+empfehlung = "Stick aus der App bauen und die Checkliste am Player abhaken."
+status = "offen"
+datum = "2026-12-01"
+feature = "cdj-hardware-validation"
+
+# ── Beantwortet ───────────────────────────────────────────────────────────
+
+[[decision]]
+id = "eigener-rbox-ersatz"
+frage = "MyTags schreiben geht mit rbox 0.1.7 nicht - wie weiter mit der Abhängigkeit?"
+antwort = "Eigenen Ersatz für rbox schreiben ('Airbox'), damit wir nicht abhängig sind und selbst weiterentwickeln können; eigenes Repo optional. -> Research-Doc own-rekordbox-db-layer."
+status = "beantwortet"
+datum = "2026-12-01"
+feature = "mytag-management"
+
+[[decision]]
+id = "smart-playlists-speicherung"
+frage = "Wie sollen Smart Playlists gespeichert werden?"
+antwort = "Genau wie Rekordbox. Auf USB-Sticks gibt es keine intelligenten Listen (statisch exportiert) - recherchieren, wie Rekordbox sie speichert und exportiert. -> Research-Doc."
+status = "beantwortet"
+datum = "2026-12-01"
+feature = "smart-playlists"
+
+[[decision]]
+id = "tools-view-navigation"
+frage = "Werkzeuge-Seite (Rename / Batch-Comment) in die Navigation?"
+antwort = "Ja, in die Navigation."
+status = "beantwortet"
+datum = "2026-12-01"
+feature = "batch-rename-comment"
+
+[[decision]]
+id = "xml-cleaner-bauen"
+frage = "XML-Cleaner bauen oder den Tab entfernen?"
+antwort = "Richtig bauen - aber das Ziel vorher besprechen (siehe xml-cleaner-ziel)."
+status = "beantwortet"
+datum = "2026-12-01"
+feature = "xml-cleaner"
+
+[[decision]]
+id = "label-playlists-knopf"
+frage = "Knopf für die Auto-Playlists nach Label zurückbringen?"
+antwort = "Ja, ein Knopf."
+status = "beantwortet"
+datum = "2026-12-01"
+feature = "auto-label-playlists"
+
+[[decision]]
+id = "usb-metadaten-sync-modi"
+frage = "Metadaten-Sync-Modi bauen (Smart/Manuell, USB ist Main, Kategorien)?"
+antwort = "Ja, bauen."
+status = "beantwortet"
+datum = "2026-12-01"
+feature = "usb-metadata-sync"
+
+[[decision]]
+id = "format-converter-grundsatz"
+frage = "Wie weit soll der Format-Converter gehen?"
+antwort = "So gut wie möglich, den User nie einschränken: exotische Formate erlaubt, Standardformate einfach. Design-Strategie noch offen (siehe werkzeuge-design-strategie)."
+status = "beantwortet"
+datum = "2026-12-01"
+feature = "format-converter"
+
+[[decision]]
+id = "sc-redownload-qualitaet"
+frage = "Wann darf ein SoundCloud-Track erneut heruntergeladen werden?"
+antwort = "Nie, außer die Qualität ist besser. Ist sie unbekannt: herunterladen, vergleichen, die bessere Datei behalten und tauschen (merge/swap)."
+status = "beantwortet"
+datum = "2026-12-01"
+feature = "sc-downloader"
+
+[[decision]]
+id = "background-sync-modi"
+frage = "Background-Sync: Tageslimit oder anderes Budget?"
+antwort = "Kein Tageslimit, sondern Ressourcen-Limits (Bandbreite, CPU), abschaltbar, mit Intensitäts-Stufen."
+status = "beantwortet"
+datum = "2026-12-01"
+feature = "artist-background-sync"
+
+[[decision]]
+id = "merge-pr-77-78"
+frage = "PR #77 (Editor-Beatgrid) und #78 (Analyse-Tiefe) mergen?"
+antwort = "Ja."
+status = "beantwortet"
+datum = "2026-12-01"
+
+[[decision]]
+id = "lizenzen"
+frage = "Spielen Lizenzen von Modellen/Bibliotheken jetzt eine Rolle?"
+antwort = "Erstmal nicht - persönliche Nutzung zuerst. Lizenz in notes festhalten, nie daran blockieren."
+status = "beantwortet"
+datum = "2026-12-01"
+
+[[decision]]
+id = "aufraeumen-kopien"
+frage = "Library-Kopien in Worktrees und Test-Sticks in %TEMP% aufräumen?"
+antwort = "Ja, aufräumen."
+status = "beantwortet"
+datum = "2026-12-01"
