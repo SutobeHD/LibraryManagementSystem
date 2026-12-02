@@ -64,6 +64,27 @@ MD5-of-PCM fingerprint misses every lossy copy (MP3 of an AIFF, 128k re-encode, 
 
 None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 
+## Findings / Investigation
+
+### 2026-12-02 — HK hash vs Rust fingerprint (controlled set)
+- **Set:** 29 files under `tmp/dupset/` (copies; real sources sha256-unchanged): AIFF + WAV/FLAC of it, MP3 320/128, 320->128, AAC 256, trims 20 s start/end (+128k), cut 60-90 s, gain -3 dB, 44.1k resample, m4a->mp3, same file twice, retagged copy, 4 same-title pairs (2 other mix, 2 other song). 36 related pairs, 370 unrelated.
+- **Rust port** (`src-tauri/src/audio/fingerprint.rs` faithful numpy port: nearest-neighbour 11025 Hz, 32 Goertzel bins, no offset search): 25/36 at sim >= 0.85, 0 FP. Misses all 20-s trims (sim 0.487 = random) and cut edit (0.66). Not callable from the sidecar anyway (`tauri::Window`).
+- **HK + FFT offset search** (2048/256): 36/36 at BER <= 0.20, 0 FP; unrelated minimum 0.469; trims found at +20.02 s.
+- **Synthesis:** HK in the sidecar. Rust stays unused (remix-detector M2 owns it).
+- **Confidence:** high
+
+### 2026-12-02 — encoder delay vs hop (library run 1)
+- First whole-library run (hop 256): same-length AIFF/MP3 pairs BER 0.10-0.17; loop techno aligned 3.6-8.6 s off -> shown as "possible".
+- PCM cross-correlation: lossy copies lag 13-25 ms (LAME 1105 samples @44.1k). Half a 46.4 ms hop = worst case.
+- Hop 128 (23.2 ms): same pairs BER 0.005-0.10 at offset +-0.02 s; unrelated min 0.468; hash 38 ms/file (was 20). N_FFT 4096/hop 256 weaker (unrelated min 0.434).
+- Fix: `HOP = 128`, `FP_VERSION = 2`; same-length pairs decided on best alignment within +-2 s first.
+- **Confidence:** high
+
+### 2026-12-02 — chained groups (library run 1)
+- Union-find glued unrelated songs via DJ-set recordings (`REC-2026-02-2x.wav`): one group of 9 with Lady Gaga + Big Time Rush members at BER 1.0.
+- Fix: split each component into reference + direct matches; leftovers group among themselves.
+- **Confidence:** high
+
 ## Options Considered
 
 ### Option A — wire the Rust fingerprint
