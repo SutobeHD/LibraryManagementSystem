@@ -17,7 +17,9 @@ const bpmText = (value) => {
     return String(Number.isFinite(bpm) ? Math.floor(bpm + 0.5) : 0);
 };
 
-/** File stem for `track` under `pattern`; '' when nothing usable is left. */
+/**
+ * File stem for `track` under `pattern`; '' when nothing usable is left.
+ */
 export const buildRenameName = (track, pattern) => {
     let name = pattern
         .replaceAll('%Artist%', String(track.Artist || ''))
@@ -31,4 +33,30 @@ export const buildRenameName = (track, pattern) => {
         .replace(/[. ]+$/, '');
     if (RESERVED.test(name)) name = `_${name}`;
     return name;
+};
+
+// Streaming rows (`soundcloud:tracks:1`, ...) have no file on disk to rename.
+const STREAMING = /^(soundcloud|spotify|tidal|beatport):/i;
+
+// Python's Path.suffix: from the last dot, not for a leading or a trailing dot.
+const suffixOf = (name) => {
+    const dot = name.lastIndexOf('.');
+    return dot > 0 && dot < name.length - 1 ? name.slice(dot) : '';
+};
+
+/**
+ * Preview row for `track` under `pattern`. `status`: `rename` (the file becomes `to`),
+ * `keep` (already named so), `empty` (the pattern leaves no name) or `stream` (no
+ * local file). Only `rename` rows go to the backend: it skips unchanged names and
+ * answers empty names and missing files with errors.
+ */
+export const renamePreviewRow = (track, pattern) => {
+    const id = String(track.id ?? track.ID ?? '');
+    const path = String(track.path || track.FolderPath || '');
+    const from = path.split(/[\\/]/).pop() || `(track ${id})`;
+    if (!path || STREAMING.test(path)) return { id, from, to: '', status: 'stream' };
+    const stem = buildRenameName(track, pattern);
+    if (!stem) return { id, from, to: '', status: 'empty' };
+    const to = `${stem}${suffixOf(from)}`;
+    return { id, from, to, status: to === from ? 'keep' : 'rename' };
 };

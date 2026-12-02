@@ -90,8 +90,25 @@ export const ARTIST_CATALOGUE_PAGE_SIZE = 50;
 // the Artist Hub projection owns the "Artists" folder.
 export const SMART_PLAYLIST_LABEL_THRESHOLD = 3;
 
+// The label-playlist toast carries four counts; the 3 s default is too short to read them.
+export const LABEL_PLAYLISTS_TOAST_MS = 6000;
+
+// Axios timeout for POST /api/library/smart-playlists. The first run on a 5045-track
+// library (3 labels, 388 tracks) took 39.5 s (PC test 2026-12-01), so the 10 s default
+// reported "failed" while the backend went on creating them. `0` disables the client abort.
+export const LABEL_PLAYLISTS_TIMEOUT_MS = 0;
+
 // Before/after pairs the "Clean" confirm dialog lists before it writes any title.
 export const CLEAN_TITLES_PREVIEW_ROWS = 8;
+
+// Rows the Smart Rename preview and its result list show before "… and N more".
+export const RENAME_PREVIEW_ROWS = 50;
+
+// Axios timeout for POST /api/tools/rename and /api/tools/batch-comment. Both work the
+// whole scope in one request: a library-wide comment edit took ~6 min for 5072 rows
+// (PC test 2026-11-28), so the 10 s default said "failed" while the backend went on
+// writing. `0` disables the client abort.
+export const LIBRARY_TOOL_TIMEOUT_MS = 0;
 
 // Axios timeout for GET /api/artists/discover. One `/related` call per linked
 // favourite, spaced by the client's own sleep, so the 10 s default would abort a

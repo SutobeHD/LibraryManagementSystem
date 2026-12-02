@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- Utilities and playlists:
+  - New: Smart Rename and Batch Comment have their own Utilities tabs (both were
+    built but could not be opened). Rename works on the whole library or one
+    playlist, shows every new name first and skips tracks without a local file.
+  - New: the Tag button in the playlist sidebar header builds the label playlists
+    (Auto Playlists › By Label) again and reports new / updated / unchanged /
+    failed in one message. A second run changes nothing.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load
