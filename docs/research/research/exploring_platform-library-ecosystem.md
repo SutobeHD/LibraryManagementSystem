@@ -26,6 +26,7 @@ superseded_by: []
 - 2026-12-01 — `research/idea_` — user clarification 3 (remote reach later, offline audio at reduced quality) recorded in `## Goals / Non-goals`
 - 2026-12-02 — `research/drafting_` — user said "continue" with 5 decisions still open; Stage 1 drafted interactively (scout + prior-art + risk-surface agents, worker = interactive agent with chat context), open decisions carried as OQs with working defaults
 - 2026-12-02 — `research/exploring_` — drafted (scout+prior-art+risk-surface+worker+verifier), Idea-Verifier PASS round 1 (nits applied), ready for explore; 22 OQs (8 user decisions with defaults), 7-agent plan
+- 2026-12-02 — `research/exploring_` — Prior Art amended: 2 parallel branches (own-rekordbox-db-layer, library-duplicate-fingerprint) surfaced by feature-map session digest
 
 ## Original Idea (verbatim — never edit)
 
@@ -53,6 +54,8 @@ Yo plane mit mir ein Eco System Um das lms Rum. Es soll ein libary system geben 
 - **Active research — ORTHOGONAL (perf input):** [drafting_performance-overhaul](drafting_performance-overhaul.md) — unpaginated 78 MB track list; sizes first full sync.
 - **In progress — OVERLAP:** [inprogress_usb-onelibrary-track-limit](../implement/inprogress_usb-onelibrary-track-limit.md) — OneLibrary built rbxport-style; may retire the rbox template quirk cited in Constraints. OneLibrary stays export target.
 - **In progress — OVERLAP:** [inprogress_external-track-match-unified-module](../implement/inprogress_external-track-match-unified-module.md) — shared fingerprint/matching module (`app/external_track_match.py`); input for OQ10 track identity.
+- **Parallel branch — OVERLAP:** `evaluated_own-rekordbox-db-layer` (branch `docs/research-own-rekordbox-db-layer`, 2026-12-02, not on `main`) — own reader/writer for `master.db` + OneLibrary replacing rbox (GPL-3.0-only, 0.1.7). Recommendation Option A, XL. Becomes the Rekordbox/OneLibrary adapter if OQ1 = replace; makes OQ15 bidirectional sync feasible without rbox quirks. Records user 2026-12-01: licence not a criterion now (input for OQ2).
+- **Parallel branch — OVERLAP:** `inprogress_library-duplicate-fingerprint` (branch `feat/duplicate-finder-fingerprint`, 2026-12-02) — transcoding-robust duplicate fingerprint + cached scan. Input for OQ10 identity and for linking transcodes (OQ18) to originals.
 - **Feature map — CONFLICT:** `standalone-library-mode` (`docs/features/rekordbox.toml`) — `save_xml` drops PlayCount/Year/… → XML mode unfit as lossless interchange truth. `docker-deploy` (`docs/features/platform.toml`) binds 127.0.0.1, HANDOVER says delete — ORTHOGONAL until sync node.
 - **External precedent:** rbxport `docs/reference/rbxport/export.md` (facts only, GPL) — file revisions + BLAKE3 (§7.2), stable IDs + keep other writers' rows (§7.4), journal publish (§7.7), Rekordbox never merges device edits back (§6). Syndicate `docs/reference/syndicate/library-export.md` — SQLite + per-track sidecar (§4), restore replaces not merges (§5). OneLibrary (AlphaTheta + Algoriddim + NI, 2025) = cross-vendor device format, vendor-controlled — export target. Engine Library via libdjinterop (LGPL, beta). Mixxx (GPL, SQLite library). OpenSubsonic (open streaming API, many clients). iroh 1.x (P2P QUIC, relay fallback). Name collision: "LMS" = Lightweight Music Server (epoupon/lms).
 
