@@ -96,7 +96,6 @@ KEYRING_SC_TOKEN = "sc_token"
 from . import (
     audio_tags,
     download_registry,
-    duplicate_scan,
     folder_watcher,
     playable_audio,
     terminate_worker_processes,
@@ -8285,6 +8284,9 @@ async def _run_duplicate_scan(job_id: str, track_paths: list[str]) -> None:
     current; cancellable through POST /api/duplicates/cancel. The Rust
     fingerprint needs a Tauri window, so the sidecar never calls it.
     """
+    # Imported here: duplicate_scan pulls numpy + scipy, which a sidecar boot must not load.
+    from . import duplicate_scan
+
     global _dup_scan_lock
     logger.info("[DUP] scan job %s: %d tracks", job_id, len(track_paths))
     job = _dup_jobs.setdefault(job_id, {})
@@ -8393,6 +8395,8 @@ async def duplicates_cancel(body: DuplicateCancelRequest):
         raise HTTPException(status_code=404, detail=f"Job not found: {body.job_id}")
     cancelled = job.get("status") == "running"
     if cancelled:
+        from . import duplicate_scan
+
         # Still queued (no control registered yet): run_scan reads the flag.
         job["cancel_requested"] = True
         duplicate_scan.request_cancel(body.job_id)
