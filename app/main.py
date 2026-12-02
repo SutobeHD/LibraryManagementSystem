@@ -16,7 +16,6 @@ import unicodedata
 import urllib.parse
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from concurrent.futures import Executor, ThreadPoolExecutor
 from contextlib import ExitStack, asynccontextmanager
 from pathlib import Path, PureWindowsPath
 from typing import Any, BinaryIO
@@ -97,6 +96,7 @@ KEYRING_SC_TOKEN = "sc_token"
 from . import (
     audio_tags,
     download_registry,
+    duplicate_scan,
     folder_watcher,
     playable_audio,
     terminate_worker_processes,
@@ -8052,15 +8052,23 @@ async def phrase_batch_cancel(body: PhraseBatchCancelRequest):
 #  ACOUSTIC DUPLICATE FINDER
 # ═══════════════════════════════════════════════════════════════════════════════
 
-# In-memory job store for background fingerprint jobs
-# {job_id: {"status": "running"|"done"|"error", "groups": [...], "error": str}}
+# In-memory job store for background fingerprint jobs (app/duplicate_scan.py fills it):
+# {job_id: {"status": "running"|"done"|"cancelled"|"error", "phase", "done", "total",
+#           "cached", "failed", "groups": [...], "error": str, "start_time", ...}}
 _dup_jobs: dict[str, dict[str, Any]] = {}
+_DUP_JOBS_KEPT = 5
 
 
 class DuplicateScanRequest(BaseModel):
     """Start a background duplicate scan over provided track paths."""
 
     track_paths: list[str]
+
+
+class DuplicateCancelRequest(BaseModel):
+    """Cancel a running duplicate scan by job id."""
+
+    job_id: str
 
 
 class DuplicateMergeRequest(BaseModel):
@@ -8074,10 +8082,8 @@ class DuplicateMergeRequest(BaseModel):
 # Name kept: the remix-detector research doc builds on it.
 _fingerprint_python_fallback = fingerprint_pcm_md5
 
-# Threads, not processes: librosa.load (soundfile/mpg123 decode + soxr) runs
-# with the GIL released. Measured 2026-11-08, 200 MP3/AIFF on 32 cores:
-# 1 thread 10.2 s, 8 threads 1.15 s, loop lag <= ~20 ms; an 8-process pool
-# lost ~5 s to spawn + per-worker librosa import. Cap leaves cores for the UI.
+# Each worker thread waits on one ffmpeg decode subprocess + numpy/scipy hashing
+# (GIL released). Cap leaves cores for the UI and the analysis pool.
 _DUP_SCAN_MAX_WORKERS = 8
 # One scan at a time: two scans plus AudioAnalyzer's pool would oversubscribe
 # the CPU. Created lazily so it binds to the running loop.
@@ -8235,22 +8241,20 @@ def _dup_member_info(path: str, index: Mapping[str, list[Mapping[str, Any]]]) ->
     return track_meta
 
 
-def _build_duplicate_groups(fingerprints: dict[str, Any]) -> list[dict[str, Any]]:
-    """Group fingerprints and enrich members with library metadata (blocking)."""
-    raw_groups = _group_duplicates(fingerprints)
+def _enrich_duplicate_groups(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Scan groups -> UI groups: ``members`` become ``duplicates`` with library metadata."""
     index: dict[str, list[Mapping[str, Any]]] = {}
-    if raw_groups and db.loaded:
+    if groups and db.loaded:
         try:
             index = _dup_location_index(db.get_all_tracks() or [])
         except Exception as exc:
             logger.warning("[DUP] library index failed, groups stay unenriched: %s", exc)
     return [
         {
-            "master": group["master"],
-            "similarity": group["similarity"],
-            "duplicates": [_dup_member_info(p, index) for p in group["members"]],
+            **{k: v for k, v in group.items() if k != "members"},
+            "duplicates": [{**_dup_member_info(m["path"], index), **m} for m in group["members"]],
         }
-        for group in raw_groups
+        for group in groups
     ]
 
 
@@ -8259,91 +8263,67 @@ def _dup_scan_worker_count(n_paths: int) -> int:
     return max(1, min(cpu - 1, _DUP_SCAN_MAX_WORKERS, n_paths))
 
 
-async def _fingerprint_paths(
-    paths: list[str],
-    executor: Executor | None,
-    workers: int,
-    on_progress: Callable[[], None],
-    fingerprint_fn: Callable[[str], Any] = fingerprint_pcm_md5,
-) -> dict[str, Any]:
-    """Fingerprint ``paths`` with ``workers`` jobs in flight.
+def _dup_running_job() -> str | None:
+    for job_id, job in _dup_jobs.items():
+        if job.get("status") == "running":
+            return job_id
+    return None
 
-    ``workers`` consumer coroutines share one iterator, so at most that many
-    executor jobs exist at any time (no 20k pending futures). Result dict is
-    in input order: _group_duplicates output depends on it.
-    """
-    loop = asyncio.get_running_loop()
-    results: dict[int, Any] = {}
-    jobs = iter(enumerate(paths))
 
-    async def _consume() -> None:
-        for idx, path in jobs:
-            fp = await loop.run_in_executor(executor, fingerprint_fn, path)
-            if fp is not None:
-                results[idx] = fp
-            on_progress()
-
-    await asyncio.gather(*(_consume() for _ in range(max(1, workers))))
-    return {paths[i]: results[i] for i in sorted(results)}
+def _prune_dup_jobs() -> None:
+    finished = [k for k, j in _dup_jobs.items() if j.get("status") != "running"]
+    for job_id in finished[: max(0, len(finished) - _DUP_JOBS_KEPT)]:
+        _dup_jobs.pop(job_id, None)
 
 
 async def _run_duplicate_scan(job_id: str, track_paths: list[str]) -> None:
     """
     Background task: fingerprint all tracks and group duplicates.
 
-    Updates _dup_jobs[job_id] with results when complete.
-    Uses Python fallback fingerprinting (librosa/MD5) since the Rust
-    fingerprint commands require a Tauri window context. Fingerprints run on
-    a per-scan thread pool (not the loop's default executor, which
-    asyncio.to_thread callers share); grouping + enrichment run in a thread.
+    app/duplicate_scan.py does the work (cached sub-band fingerprints, ffmpeg
+    decode on a thread pool, matching in a thread) and keeps _dup_jobs[job_id]
+    current; cancellable through POST /api/duplicates/cancel. The Rust
+    fingerprint needs a Tauri window, so the sidecar never calls it.
     """
     global _dup_scan_lock
     logger.info("[DUP] scan job %s: %d tracks", job_id, len(track_paths))
-    _dup_jobs[job_id] = {"status": "running", "groups": [], "total": len(track_paths), "done": 0}
-
+    job = _dup_jobs.setdefault(job_id, {})
+    job.update(status="running", phase="queued", groups=[], total=len(track_paths), done=0)
+    job.setdefault("start_time", time.time())
     if _dup_scan_lock is None:
         _dup_scan_lock = asyncio.Lock()
+    async with _dup_scan_lock:
+        await duplicate_scan.run_scan(
+            job_id,
+            job,
+            track_paths,
+            workers=_dup_scan_worker_count(len(track_paths)),
+            enrich=_enrich_duplicate_groups,
+        )
 
-    def _progress() -> None:
-        _dup_jobs[job_id]["done"] += 1
 
-    try:
-        async with _dup_scan_lock:
-            workers = _dup_scan_worker_count(len(track_paths))
-            t0 = time.monotonic()
-            executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="dup-fp")
-            try:
-                fingerprints = await _fingerprint_paths(track_paths, executor, workers, _progress)
-            finally:
-                executor.shutdown(wait=False, cancel_futures=True)
-            logger.info(
-                "[DUP] job %s: fingerprinted %d/%d tracks in %.1fs (%d workers)",
-                job_id,
-                len(fingerprints),
-                len(track_paths),
-                time.monotonic() - t0,
-                workers,
-            )
+def _valid_scan_paths(track_paths: list[str]) -> list[str]:
+    valid: list[str] = []
+    for p in track_paths:
+        try:
+            resolved = Path(p).resolve()
+            if resolved.is_file():
+                valid.append(str(resolved))
+        except (OSError, ValueError):
+            pass
+    return valid
 
-            enriched_groups = await asyncio.to_thread(_build_duplicate_groups, fingerprints)
 
-        _dup_jobs[job_id]["status"] = "done"
-        _dup_jobs[job_id]["groups"] = enriched_groups
-        logger.info("[DUP] job %s complete: %d groups", job_id, len(enriched_groups))
-
-    except Exception as exc:
-        logger.error("[DUP] job %s failed: %s", job_id, exc, exc_info=True)
-        _dup_jobs[job_id]["status"] = "error"
-        _dup_jobs[job_id]["error"] = str(exc)
+_dup_tasks: set[asyncio.Task[None]] = set()
 
 
 @app.post("/api/duplicates/scan", dependencies=[Depends(require_session)])
-async def duplicates_scan(body: DuplicateScanRequest, background_tasks: BackgroundTasks):
+async def duplicates_scan(body: DuplicateScanRequest):
     """
     Start a background duplicate scan across the provided track paths.
 
     Returns a job_id immediately.  Poll /api/duplicates/results?job_id=...
-    for status and results.
+    for status and results. One scan at a time: 409 while another runs.
 
     Request body: {track_paths: [...]}
     Returns: {status, data: {job_id, total}}
@@ -8352,25 +8332,70 @@ async def duplicates_scan(body: DuplicateScanRequest, background_tasks: Backgrou
 
     if not isinstance(body.track_paths, list) or len(body.track_paths) == 0:
         raise HTTPException(status_code=400, detail="track_paths must be a non-empty list")
+    running = _dup_running_job()
+    if running:
+        raise HTTPException(
+            status_code=409, detail=f"A duplicate scan is already running ({running})"
+        )
 
-    # Validate paths (security: only process paths within allowed roots)
-    valid_paths = []
-    for p in body.track_paths:
-        try:
-            resolved = Path(p).resolve()
-            if resolved.exists() and resolved.is_file():
-                valid_paths.append(str(resolved))
-        except (OSError, ValueError):
-            pass
-
+    # ~5k stat calls: off the event loop.
+    valid_paths = await asyncio.to_thread(_valid_scan_paths, body.track_paths)
     if not valid_paths:
         raise HTTPException(status_code=400, detail="No valid, accessible paths in track_paths")
+    running = _dup_running_job()
+    if running:
+        raise HTTPException(
+            status_code=409, detail=f"A duplicate scan is already running ({running})"
+        )
 
     job_id = str(uuid.uuid4())
     logger.info("[DUP] scan requested: job_id=%s paths=%d", job_id, len(valid_paths))
-
-    background_tasks.add_task(_run_duplicate_scan, job_id, valid_paths)
+    _prune_dup_jobs()
+    _dup_jobs[job_id] = {
+        "status": "running",
+        "phase": "queued",
+        "groups": [],
+        "total": len(valid_paths),
+        "done": 0,
+        "start_time": time.time(),
+    }
+    task = asyncio.create_task(_run_duplicate_scan(job_id, valid_paths))
+    _dup_tasks.add(task)
+    task.add_done_callback(_dup_tasks.discard)
     return {"status": "ok", "data": {"job_id": job_id, "total": len(valid_paths)}}
+
+
+@app.post("/api/duplicates/cancel", dependencies=[Depends(require_session)])
+async def duplicates_cancel(body: DuplicateCancelRequest):
+    """
+    Cancel a running duplicate scan. Running ffmpeg decodes are killed at once;
+    fingerprints finished so far stay cached, so the next scan resumes.
+
+    Request body: {job_id}
+    Returns: {status, data: {cancelled: bool, status}}  (404 if unknown job_id)
+    """
+    job = _dup_jobs.get(body.job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Job not found: {body.job_id}")
+    cancelled = job.get("status") == "running"
+    if cancelled:
+        # Still queued (no control registered yet): run_scan reads the flag.
+        job["cancel_requested"] = True
+        duplicate_scan.request_cancel(body.job_id)
+    return {"status": "ok", "data": {"cancelled": cancelled, "status": job.get("status")}}
+
+
+@app.get("/api/duplicates/latest")
+async def duplicates_latest():
+    """
+    The newest duplicate scan (running or finished) so a view can re-attach.
+
+    Returns: {status, data: {job_id, ...job} | null}
+    """
+    if not _dup_jobs:
+        return {"status": "ok", "data": None}
+    job_id, job = max(_dup_jobs.items(), key=lambda kv: kv[1].get("start_time") or 0)
+    return {"status": "ok", "data": {"job_id": job_id, **job}}
 
 
 @app.get("/api/duplicates/results")
@@ -8380,8 +8405,11 @@ async def duplicates_results(job_id: str):
 
     Query params: job_id
     Returns:
-      While running: {status, data: {status: "running", done, total}}
+      While running: {status, data: {status: "running", phase, done, total, cached, failed}}
       On completion: {status, data: {status: "done", groups: [...]}}
+        group: {master, match_class, confidence, similarity, duplicates: [
+                {path, title, ..., match_class, confidence, ber, offset_s, duration_s}]}
+      Cancelled:     {status, data: {status: "cancelled", done, total}}
       On error:      {status, data: {status: "error", error: str}}
     """
     if not job_id or job_id not in _dup_jobs:

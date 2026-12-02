@@ -1,0 +1,342 @@
+"""Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job runner."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from app import audio_fingerprint as afp
+from app import duplicate_scan as ds
+from tests.test_audio_fingerprint import SR, make_fp, music_like
+
+
+def noisy(pcm: np.ndarray, sigma: float, seed: int) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    return np.clip(pcm + rng.normal(0, sigma, len(pcm)), -32768, 32767).astype(np.int16)
+
+
+# ── classify ──────────────────────────────────────────────────────────────────
+
+
+def test_classify_exact_needs_same_audio_and_length() -> None:
+    pcm = music_like(40, 1)
+    a = make_fp(pcm, duration=300.0)
+    rel = ds.classify(a, make_fp(pcm.copy(), duration=300.0))
+    assert rel is not None and rel.kind == ds.KIND_EXACT and rel.confidence == 1.0
+    longer = ds.classify(a, make_fp(pcm.copy(), duration=320.0))
+    assert longer is not None and longer.kind == ds.KIND_PARTIAL, "same window, other length"
+
+
+def test_classify_other_encode() -> None:
+    pcm = music_like(40, 2)
+    rel = ds.classify(make_fp(pcm, 240.0), make_fp(noisy(pcm, 150, 3), 240.3))
+    assert rel is not None
+    assert rel.kind == ds.KIND_ENCODE
+    assert 0.8 < rel.confidence < 1.0
+    assert rel.offset_s == 0.0
+
+
+def test_classify_trimmed_copy_is_partial_with_offset() -> None:
+    pcm = music_like(90, 4)
+    trimmed = pcm[int(20 * SR) :]
+    rel = ds.classify(make_fp(pcm, 300.0), make_fp(trimmed, 280.0))
+    assert rel is not None
+    assert rel.kind == ds.KIND_PARTIAL
+    assert rel.offset_s == pytest.approx(20.0, abs=0.05)
+    assert rel.confidence > 0.5
+
+
+def test_classify_unrelated_is_none() -> None:
+    assert ds.classify(make_fp(music_like(60, 5), 200.0), make_fp(music_like(60, 6), 200.0)) is None
+
+
+# ── candidates + groups ───────────────────────────────────────────────────────
+
+
+def _library(
+    n_unrelated: int = 12,
+) -> tuple[list[ds.FileStat], list[afp.AudioFingerprint], dict[str, int]]:
+    base_a = music_like(60, 100)
+    base_b = music_like(90, 101)
+    items: list[tuple[str, np.ndarray, float]] = [
+        ("a.aiff", base_a, 300.0),
+        ("a copy.aiff", base_a.copy(), 300.0),
+        ("a 128.mp3", noisy(base_a, 200, 1), 300.02),
+        ("b.wav", base_b, 400.0),
+        ("b trimmed.aiff", base_b[int(20 * SR) :], 380.0),
+    ]
+    items += [(f"other {i}.mp3", music_like(60, 200 + i), 250.0) for i in range(n_unrelated)]
+    stats = [
+        ds.FileStat(f"/music/{name}", ds.path_key(f"/music/{name}"), 10_000_000 + i, 1)
+        for i, (name, _, _) in enumerate(items)
+    ]
+    fps = [make_fp(pcm, dur) for _, pcm, dur in items]
+    index = {name: i for i, (name, _, _) in enumerate(items)}
+    return stats, fps, index
+
+
+def test_find_candidates_keeps_related_pairs_only() -> None:
+    _, fps, idx = _library()
+    pairs = set(ds.find_candidates(fps))
+    expected = {
+        tuple(sorted((idx["a.aiff"], idx["a copy.aiff"]))),
+        tuple(sorted((idx["a.aiff"], idx["a 128.mp3"]))),
+        tuple(sorted((idx["a copy.aiff"], idx["a 128.mp3"]))),
+        tuple(sorted((idx["b.wav"], idx["b trimmed.aiff"]))),
+    }
+    assert expected <= pairs
+    assert not {p for p in pairs if max(p) >= 5}, "unrelated tracks must not become candidates"
+
+
+def test_build_groups_classes_reference_and_order() -> None:
+    stats, fps, _ = _library()
+    groups = ds.build_groups(stats, fps)
+    assert [g["match_class"] for g in groups] == [ds.KIND_ENCODE, ds.KIND_PARTIAL]
+    enc, part = groups
+    names = [Path(m["path"]).name for m in enc["members"]]
+    assert names[0] in {"a.aiff", "a copy.aiff"}
+    assert [m["match_class"] for m in enc["members"]] == [
+        ds.KIND_REFERENCE,
+        ds.KIND_EXACT,
+        ds.KIND_ENCODE,
+    ]
+    assert enc["confidence"] == enc["members"][-1]["confidence"] == enc["similarity"]
+    assert Path(part["master"]).name == "b.wav", "lossless + longer wins the reference"
+    trimmed = part["members"][1]
+    assert trimmed["match_class"] == ds.KIND_PARTIAL
+    assert trimmed["offset_s"] == pytest.approx(20.0, abs=0.05)
+    assert trimmed["duration_s"] == 380.0
+
+
+def test_build_groups_honours_cancel() -> None:
+    stats, fps, _ = _library()
+    with pytest.raises(ds.ScanCancelled):
+        ds.build_groups(stats, fps, cancelled=lambda: True)
+
+
+# ── cache ─────────────────────────────────────────────────────────────────────
+
+
+def test_cache_round_trip_and_invalidation(tmp_path: Path) -> None:
+    cache = ds.FingerprintCache(tmp_path / "fp.db")
+    fp = make_fp(music_like(20, 7), 20.0)
+    st = ds.FileStat("/m/x.mp3", ds.path_key("/m/x.mp3"), 100, 5)
+    bad = ds.FileStat("/m/bad.mp3", ds.path_key("/m/bad.mp3"), 7, 1)
+    cache.store([(st, fp, None), (bad, None, "ffmpeg exit 1: Invalid data")])
+    hits = cache.lookup([st, bad])
+    assert np.array_equal(hits[st.key].fingerprint.words, fp.words)
+    assert hits[bad.key].fingerprint is None and "Invalid data" in hits[bad.key].error
+    changed = ds.FileStat(st.path, st.key, 101, 5)
+    touched = ds.FileStat(st.path, st.key, 100, 6)
+    assert cache.lookup([changed]) == {} and cache.lookup([touched]) == {}
+    cache.close()
+
+
+def test_cache_ignores_other_fingerprint_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = ds.FingerprintCache(tmp_path / "fp.db")
+    st = ds.FileStat("/m/x.mp3", ds.path_key("/m/x.mp3"), 100, 5)
+    cache.store([(st, make_fp(music_like(10, 8)), None)])
+    monkeypatch.setattr(afp, "FP_VERSION", afp.FP_VERSION + 1)
+    assert cache.lookup([st]) == {}
+    cache.close()
+
+
+def test_stat_paths_skips_missing_and_duplicate_paths(tmp_path: Path) -> None:
+    f = tmp_path / "a.mp3"
+    f.write_bytes(b"x")
+    stats = ds.stat_paths([str(f), str(tmp_path / "gone.mp3"), str(f)])
+    assert [s.path for s in stats] == [str(f)]
+
+
+def test_fingerprint_db_lives_in_appdata(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    assert ds.fingerprint_db_path() == tmp_path / "MusicLibraryManager" / "fingerprints.db"
+
+
+# ── job runner ────────────────────────────────────────────────────────────────
+
+
+def _files(tmp_path: Path, n: int) -> list[str]:
+    out = []
+    for i in range(n):
+        p = tmp_path / f"t{i:03d}.mp3"
+        p.write_bytes(b"x" * (i + 1))
+        out.append(str(p))
+    return out
+
+
+def _fake_prints(paths: list[str]) -> dict[str, afp.AudioFingerprint]:
+    """t000/t001 the same audio, t002 an encode of it; everything else unrelated."""
+    base = music_like(40, 50)
+    prints = {p: make_fp(music_like(40, 60 + i), 200.0) for i, p in enumerate(paths)}
+    prints[paths[0]] = make_fp(base, 200.0)
+    prints[paths[1]] = make_fp(base.copy(), 200.0)
+    prints[paths[2]] = make_fp(noisy(base, 150, 2), 200.1)
+    return prints
+
+
+def test_run_scan_groups_caches_and_reuses(tmp_path: Path) -> None:
+    paths = _files(tmp_path, 8)
+    prints = _fake_prints(paths)
+    calls: list[str] = []
+    active = 0
+    peak = 0
+    lock = threading.Lock()
+
+    def fake(path: str, tracker: Any = None) -> afp.AudioFingerprint:
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+            calls.append(path)
+        time.sleep(0.01)
+        with lock:
+            active -= 1
+        if path.endswith("t007.mp3"):
+            raise afp.FingerprintError("ffmpeg exit 1: Invalid data")
+        return prints[path]
+
+    cache = tmp_path / "fp.db"
+    job: dict[str, Any] = {"status": "running"}
+    asyncio.run(ds.run_scan("j1", job, paths, workers=3, cache_path=cache, fingerprint_fn=fake))
+    assert job["status"] == "done", job.get("error")
+    assert (job["total"], job["done"], job["cached"], job["failed"]) == (8, 8, 0, 1)
+    assert 1 < peak <= 3
+    assert len(job["groups"]) == 1
+    group = job["groups"][0]
+    assert group["match_class"] == ds.KIND_ENCODE
+    assert sorted(Path(m["path"]).name for m in group["members"]) == [
+        "t000.mp3",
+        "t001.mp3",
+        "t002.mp3",
+    ]
+
+    calls.clear()
+    job2: dict[str, Any] = {"status": "running"}
+    asyncio.run(ds.run_scan("j2", job2, paths, workers=3, cache_path=cache, fingerprint_fn=fake))
+    assert calls == [], "warm scan must not fingerprint again (failures are cached too)"
+    assert (job2["cached"], job2["failed"]) == (8, 1)
+    assert job2["groups"] == job["groups"]
+
+    os.utime(paths[3], ns=(1, 1))
+    job3: dict[str, Any] = {"status": "running"}
+    asyncio.run(ds.run_scan("j3", job3, paths, workers=3, cache_path=cache, fingerprint_fn=fake))
+    assert calls == [paths[3]], "a touched file is fingerprinted again"
+
+
+def test_run_scan_transient_errors_are_not_cached(tmp_path: Path) -> None:
+    paths = _files(tmp_path, 2)
+    prints = _fake_prints(_files(tmp_path, 3))
+
+    def flaky(path: str, tracker: Any = None) -> afp.AudioFingerprint:
+        raise afp.FingerprintError("ffmpeg timed out after 60 s", transient=True)
+
+    cache = tmp_path / "fp.db"
+    job: dict[str, Any] = {}
+    asyncio.run(ds.run_scan("t1", job, paths, workers=2, cache_path=cache, fingerprint_fn=flaky))
+    assert job["status"] == "done" and job["failed"] == 2
+    job2: dict[str, Any] = {}
+    asyncio.run(
+        ds.run_scan(
+            "t2",
+            job2,
+            paths,
+            workers=2,
+            cache_path=cache,
+            fingerprint_fn=lambda p, tracker=None: prints[p],
+        )
+    )
+    assert job2["cached"] == 0 and job2["failed"] == 0
+
+
+def test_run_scan_missing_decoder_fails_the_scan(tmp_path: Path) -> None:
+    paths = _files(tmp_path, 5)
+
+    def missing(path: str, tracker: Any = None) -> afp.AudioFingerprint:
+        raise afp.DecoderUnavailable("ffmpeg not startable (ffmpeg): [WinError 2]")
+
+    cache = tmp_path / "fp.db"
+    job: dict[str, Any] = {}
+    asyncio.run(ds.run_scan("m1", job, paths, workers=2, cache_path=cache, fingerprint_fn=missing))
+    assert job["status"] == "error"
+    assert "ffmpeg not startable" in job["error"]
+    assert ds.FingerprintCache(cache).lookup(ds.stat_paths(paths)) == {}
+
+
+def test_cancel_mid_scan_stops_quickly_and_keeps_finished_prints(tmp_path: Path) -> None:
+    paths = _files(tmp_path, 40)
+    prints = _fake_prints(paths)
+    started = threading.Event()
+
+    def slow(path: str, tracker: Any = None) -> afp.AudioFingerprint:
+        started.set()
+        time.sleep(0.05)
+        return prints[path]
+
+    cache = tmp_path / "fp.db"
+    job: dict[str, Any] = {"status": "running"}
+
+    async def scenario() -> float:
+        task = asyncio.create_task(
+            ds.run_scan("c1", job, paths, workers=2, cache_path=cache, fingerprint_fn=slow)
+        )
+        while job.get("done", 0) < 6:
+            await asyncio.sleep(0.01)
+        assert ds.request_cancel("c1")
+        t0 = time.perf_counter()
+        await task
+        return time.perf_counter() - t0
+
+    elapsed = asyncio.run(scenario())
+    assert job["status"] == "cancelled"
+    assert 6 <= job["done"] < 40
+    assert elapsed < 1.0
+    assert "groups" not in job
+    assert not ds.request_cancel("c1"), "finished scans are no longer cancellable"
+    cached = ds.FingerprintCache(cache).lookup(ds.stat_paths(paths))
+    assert 6 <= len(cached) <= job["done"]
+
+
+def test_cancel_requested_while_queued_stops_before_any_decode(tmp_path: Path) -> None:
+    paths = _files(tmp_path, 5)
+    calls: list[str] = []
+
+    def fake(path: str, tracker: Any = None) -> afp.AudioFingerprint:
+        calls.append(path)
+        return make_fp(music_like(10, 1))
+
+    job: dict[str, Any] = {"status": "running", "cancel_requested": True}
+    asyncio.run(
+        ds.run_scan("q1", job, paths, workers=2, cache_path=tmp_path / "fp.db", fingerprint_fn=fake)
+    )
+    assert job["status"] == "cancelled"
+    assert calls == []
+
+
+def test_scan_control_kills_registered_processes() -> None:
+    class FakeProc:
+        pid = 1
+
+        def __init__(self) -> None:
+            self.killed = 0
+
+        def kill(self) -> None:
+            self.killed += 1
+
+    ctl = ds.ScanControl()
+    running = FakeProc()
+    ctl.add(running)  # type: ignore[arg-type]
+    ctl.cancel()
+    assert running.killed == 1 and ctl.is_cancelled()
+    late = FakeProc()
+    ctl.add(late)  # type: ignore[arg-type]
+    assert late.killed == 1, "a process started after cancel is killed at once"

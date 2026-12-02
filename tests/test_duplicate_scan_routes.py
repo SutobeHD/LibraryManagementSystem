@@ -1,0 +1,170 @@
+"""Duplicate scan routes: start returns at once, one scan at a time, cancel, latest, results."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+import app.main as main
+from app import audio_fingerprint as afp
+from app import duplicate_scan as ds
+from tests.test_audio_fingerprint import make_fp, music_like
+
+
+@pytest.fixture
+def clean_jobs(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
+    jobs: dict[str, dict[str, Any]] = {}
+    monkeypatch.setattr(main, "_dup_jobs", jobs)
+    monkeypatch.setattr(main, "_dup_scan_lock", None)
+    monkeypatch.setattr(main.db, "loaded", False, raising=False)
+    return jobs
+
+
+def _client(headers: dict[str, str]) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=main.app), base_url="http://test", headers=headers
+    )
+
+
+def _paths(tmp_path: Path, n: int) -> list[str]:
+    out = []
+    for i in range(n):
+        p = tmp_path / f"t{i:02d}.mp3"
+        p.write_bytes(b"x" * (i + 1))
+        out.append(str(p))
+    return out
+
+
+def test_scan_runs_in_background_409_while_running_then_cancel(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clean_jobs: dict[str, dict[str, Any]],
+    auth_token: dict[str, str],
+) -> None:
+    paths = _paths(tmp_path, 30)
+    release = threading.Event()
+    prints = {p: make_fp(music_like(20, i), 100.0) for i, p in enumerate(paths)}
+
+    def blocking(path: str, tracker: Any = None) -> afp.AudioFingerprint:
+        release.wait(5)
+        return prints[path]
+
+    real_run = ds.run_scan
+
+    async def run_with_fake(*args: Any, **kwargs: Any) -> None:
+        kwargs["fingerprint_fn"] = blocking
+        kwargs["cache_path"] = tmp_path / "fp.db"
+        await real_run(*args, **kwargs)
+
+    monkeypatch.setattr(ds, "run_scan", run_with_fake)
+
+    async def scenario() -> None:
+        async with _client(auth_token) as c:
+            r = await c.post(
+                "/api/duplicates/scan", json={"track_paths": [*paths, str(tmp_path / "gone.mp3")]}
+            )
+            assert r.status_code == 200, r.text
+            job_id = r.json()["data"]["job_id"]
+            assert r.json()["data"]["total"] == 30
+            assert clean_jobs[job_id]["status"] == "running"
+
+            again = await c.post("/api/duplicates/scan", json={"track_paths": paths})
+            assert again.status_code == 409
+
+            latest = (await c.get("/api/duplicates/latest")).json()["data"]
+            assert latest["job_id"] == job_id and latest["status"] == "running"
+
+            r = await c.post("/api/duplicates/cancel", json={"job_id": job_id})
+            assert r.json()["data"]["cancelled"] is True
+            release.set()
+            for _ in range(200):
+                status = (await c.get("/api/duplicates/results", params={"job_id": job_id})).json()[
+                    "data"
+                ]
+                if status["status"] != "running":
+                    break
+                await asyncio.sleep(0.02)
+            assert status["status"] == "cancelled"
+            assert status["done"] < 30
+
+            r = await c.post("/api/duplicates/cancel", json={"job_id": job_id})
+            assert r.json()["data"] == {"cancelled": False, "status": "cancelled"}
+            assert (
+                await c.post("/api/duplicates/cancel", json={"job_id": "nope"})
+            ).status_code == 404
+
+            # A new scan may start once the old one is finished.
+            r = await c.post("/api/duplicates/scan", json={"track_paths": paths[:3]})
+            assert r.status_code == 200
+
+    asyncio.run(scenario())
+
+
+def test_scan_done_groups_carry_classes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clean_jobs: dict[str, dict[str, Any]],
+    auth_token: dict[str, str],
+) -> None:
+    paths = _paths(tmp_path, 4)
+    base = music_like(30, 1)
+    prints = {
+        paths[0]: make_fp(base, 120.0),
+        paths[1]: make_fp(base.copy(), 120.0),
+        paths[2]: make_fp(music_like(30, 2), 120.0),
+        paths[3]: make_fp(music_like(30, 3), 120.0),
+    }
+    real_run = ds.run_scan
+
+    async def run_with_fake(*args: Any, **kwargs: Any) -> None:
+        kwargs["fingerprint_fn"] = lambda p, tracker=None: prints[p]
+        kwargs["cache_path"] = tmp_path / "fp.db"
+        await real_run(*args, **kwargs)
+
+    monkeypatch.setattr(ds, "run_scan", run_with_fake)
+
+    async def scenario() -> dict[str, Any]:
+        async with _client(auth_token) as c:
+            r = await c.post("/api/duplicates/scan", json={"track_paths": paths})
+            job_id = r.json()["data"]["job_id"]
+            for _ in range(200):
+                data = (await c.get("/api/duplicates/results", params={"job_id": job_id})).json()[
+                    "data"
+                ]
+                if data["status"] != "running":
+                    return data
+                await asyncio.sleep(0.02)
+            raise AssertionError("scan did not finish")
+
+    data = asyncio.run(scenario())
+    assert data["status"] == "done", data.get("error")
+    assert data["total"] == data["done"] == 4
+    (group,) = data["groups"]
+    assert group["match_class"] == "exact" and group["similarity"] == 1.0
+    assert {d["match_class"] for d in group["duplicates"]} == {"reference", "exact"}
+    assert {"title", "format", "bitrate", "size_mb"} <= set(group["duplicates"][0])
+
+
+def test_latest_without_scans_is_null(
+    clean_jobs: dict[str, dict[str, Any]], auth_token: dict[str, str]
+) -> None:
+    async def scenario() -> Any:
+        async with _client(auth_token) as c:
+            return (await c.get("/api/duplicates/latest")).json()
+
+    assert asyncio.run(scenario()) == {"status": "ok", "data": None}
+
+
+def test_old_finished_jobs_are_pruned(clean_jobs: dict[str, dict[str, Any]]) -> None:
+    for i in range(main._DUP_JOBS_KEPT + 3):
+        clean_jobs[f"j{i}"] = {"status": "done", "start_time": i}
+    clean_jobs["run"] = {"status": "running", "start_time": 99}
+    main._prune_dup_jobs()
+    assert "run" in clean_jobs
+    assert len(clean_jobs) == main._DUP_JOBS_KEPT + 1
+    assert "j0" not in clean_jobs

@@ -435,6 +435,29 @@ LibraryManagementSystem -- Audio Analyzer (Unified Wrapper)
 - `  AudioAnalyzer.analyze_sync()` — Synchronous analysis.
 - `  AudioAnalyzer.capabilities()` — Report which analysis backends are available.
 
+### `app/audio_fingerprint.py`
+
+Transcoding-robust audio fingerprint for the duplicate finder.
+
+- `FingerprintError` — The file could not be decoded into a fingerprint.
+- `DecoderUnavailable` — ffmpeg itself cannot be started: every file would fail the same way.
+- `ProcessTracker` — Receives each ffmpeg process while it runs, so a scan can kill it on cancel.
+- `  ProcessTracker.add()`
+- `  ProcessTracker.discard()`
+- `AudioFingerprint` — One file's fingerprint: ``words[i]`` belongs to frame i, ``active[i]`` says it counts.
+- `  AudioFingerprint.frames()`
+- `  AudioFingerprint.words_blob()`
+- `  AudioFingerprint.active_blob()`
+- `  AudioFingerprint.from_blobs()`
+- `decode_window()` — Mono int16 PCM at ``SAMPLE_RATE`` (first ``window_s`` s) + container duration.
+- `hash_pcm()` — ``(words uint32, active bool)`` for mono int16 PCM at ``SAMPLE_RATE``.
+- `compute()` — Fingerprint one file.
+- `Alignment` — Best alignment of b against a: frame ``i`` of a matches frame ``i - offset`` of b.
+- `  Alignment.offset_s()`
+- `  Alignment.overlap_s()`
+- `ber_at()` — Exact BER over frames active in both at ``offset``; ``(1.0, 0)`` without overlap.
+- `align()` — Lowest-BER offset over all offsets with >= ``min_overlap`` shared active frames.
+
 ### `app/audio_tags.py`
 
 audio_tags — write metadata back to the source audio file.
@@ -612,6 +635,33 @@ Merge duplicate library tracks into one master track (XML library).
 
 - `track_id()` — Library id of a track dict: live ``ID``, XML ``id``, raw XML ``TrackID``.
 - `merge_tracks()` — Fold ``remove_ids`` into ``keep_id``: playlist entries, play counts, then delete.
+
+### `app/duplicate_scan.py`
+
+Duplicate scan: fingerprint cache, candidate search, match classes, groups, job runner.
+
+- `FileStat`
+- `path_key()`
+- `stat_paths()` — ``FileStat`` for every readable file; duplicates (same key) collapse to the first.
+- `fingerprint_db_path()` — ``%APPDATA%/MusicLibraryManager/fingerprints.db`` (platformdirs dir without APPDATA).
+- `CacheEntry`
+- `FingerprintCache` — SQLite store keyed on the normalised path; valid while size, mtime and version match.
+- `  FingerprintCache.lookup()`
+- `  FingerprintCache.store()`
+- `  FingerprintCache.close()`
+- `find_candidates()` — Index pairs ``(i, j)``, i < j, that share >= ``min_votes`` words at one offset (+-1 frame).
+- `Relation` — How ``b`` relates to ``a``; ``offset_s`` > 0: b starts that far into a.
+- `classify()` — Relation of b to a, or None when they are not the same recording.
+- `ScanCancelled` — Raised inside the match phase when the scan was cancelled.
+- `build_groups()` — Duplicate groups over ``stats[i]`` / ``fps[i]`` (same length, same order).
+- `ScanControl` — Cancel flag + the ffmpeg processes of one scan (an ``afp.ProcessTracker``).
+- `  ScanControl.is_cancelled()`
+- `  ScanControl.add()`
+- `  ScanControl.discard()`
+- `  ScanControl.cancel()`
+- `request_cancel()` — Cancel a running scan; False when no scan with that id is running.
+- `decoder_binary()` — The configured ``ffmpeg_path`` when it exists, else the PATH ``ffmpeg``.
+- `run_scan()` — Run one scan, keeping ``job`` (the polled status dict) up to date.
 
 ### `app/external_track_match.py`
 
@@ -1094,8 +1144,11 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `phrase_batch_status()` — Poll a phrase batch's status.
 - `phrase_batch_cancel()` — Request cancellation of a running phrase batch.
 - `DuplicateScanRequest` — Start a background duplicate scan over provided track paths.
+- `DuplicateCancelRequest` — Cancel a running duplicate scan by job id.
 - `DuplicateMergeRequest` — Merge a set of duplicate tracks into one master.
 - `duplicates_scan()` — Start a background duplicate scan across the provided track paths.
+- `duplicates_cancel()` — Cancel a running duplicate scan.
+- `duplicates_latest()` — The newest duplicate scan (running or finished) so a view can re-attach.
 - `duplicates_results()` — Poll for duplicate scan results.
 - `duplicates_merge()` — Merge duplicate tracks: keep one master, remove duplicates from the library.
 
@@ -4018,6 +4071,27 @@ Tests for app/audio_analyzer.py — the pure _normalize_result mapping.
 - `test_analyze_track_default_depth_is_rekordbox()`
 - `test_duration_cap_is_an_explicit_argument_only()` — B9: no 120 s cap hides behind a mode string any more.
 
+### `tests/test_audio_fingerprint.py`
+
+Sub-band hash fingerprint: invariances, offset search, blobs, ffmpeg decode.
+
+- `music_like()` — int16 'music': a new random chord in 200-2500 Hz every 250 ms plus a little noise.
+- `make_fp()`
+- `test_hash_shape_and_determinism()`
+- `test_too_short_signal_gives_empty_print()`
+- `test_gain_change_keeps_the_words()`
+- `test_silence_is_inactive_and_never_counts()`
+- `test_align_finds_a_trim_offset()`
+- `test_align_off_grid_trim_still_matches()`
+- `test_align_unrelated_audio_stays_near_random()`
+- `test_noise_added_copy_has_low_ber()`
+- `test_align_respects_min_overlap()`
+- `test_blob_round_trip()`
+- `test_parse_duration_from_ffmpeg_banner()`
+- `test_missing_decoder_is_its_own_error()`
+- `test_compute_decodes_with_ffmpeg()`
+- `test_compute_rejects_a_non_audio_file()`
+
 ### `tests/test_audio_tags.py`
 
 Tests for app/audio_tags.py — native tag write-back (mutates user files → HIGH risk).
@@ -4359,14 +4433,13 @@ Tests for app/download_registry.py — SoundCloud download dedup/history DB.
 
 ### `tests/test_duplicate_grouping.py`
 
-Duplicate finder: O(n) digest grouping, parallel fingerprinting, location index.
+Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location index.
 
 - `test_grouping_equals_legacy_on_mixed_input()`
 - `test_grouping_equals_legacy_on_5k_digests()`
 - `test_digest_grouping_is_linear_on_5k_paths()`
-- `test_fingerprint_paths_preserves_input_order_and_bounds_inflight()`
 - `test_worker_count_bounds()`
-- `test_run_duplicate_scan_end_to_end_real_decode()` — Real librosa decode on the scan's thread pool, grouping + enrichment.
+- `test_run_duplicate_scan_end_to_end_real_decode()` — Real ffmpeg decode on the scan's thread pool, grouping + enrichment.
 - `test_location_index_first_match_wins_and_keeps_all()`
 - `test_location_index_matches_like_windows_path_equality()`
 - `test_member_info_survives_bad_numeric_metadata()`
@@ -4381,6 +4454,39 @@ Duplicate merges: refuse a live library, really merge an XML library.
 - `test_path_merge_unknown_master_is_404()`
 - `test_id_merge_counts_real_removals()`
 - `test_merge_all_keeps_playlists_and_skips_blank_or_none_titles()`
+
+### `tests/test_duplicate_scan.py`
+
+Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job runner.
+
+- `noisy()`
+- `test_classify_exact_needs_same_audio_and_length()`
+- `test_classify_other_encode()`
+- `test_classify_trimmed_copy_is_partial_with_offset()`
+- `test_classify_unrelated_is_none()`
+- `test_find_candidates_keeps_related_pairs_only()`
+- `test_build_groups_classes_reference_and_order()`
+- `test_build_groups_honours_cancel()`
+- `test_cache_round_trip_and_invalidation()`
+- `test_cache_ignores_other_fingerprint_versions()`
+- `test_stat_paths_skips_missing_and_duplicate_paths()`
+- `test_fingerprint_db_lives_in_appdata()`
+- `test_run_scan_groups_caches_and_reuses()`
+- `test_run_scan_transient_errors_are_not_cached()`
+- `test_run_scan_missing_decoder_fails_the_scan()`
+- `test_cancel_mid_scan_stops_quickly_and_keeps_finished_prints()`
+- `test_cancel_requested_while_queued_stops_before_any_decode()`
+- `test_scan_control_kills_registered_processes()`
+
+### `tests/test_duplicate_scan_routes.py`
+
+Duplicate scan routes: start returns at once, one scan at a time, cancel, latest, results.
+
+- `clean_jobs()`
+- `test_scan_runs_in_background_409_while_running_then_cancel()`
+- `test_scan_done_groups_carry_classes()`
+- `test_latest_without_scans_is_null()`
+- `test_old_finished_jobs_are_pruned()`
 
 ### `tests/test_export_waits_for_beatgrids.py`
 
