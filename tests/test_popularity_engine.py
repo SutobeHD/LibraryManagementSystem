@@ -416,6 +416,16 @@ def test_lookup_search_below_threshold_no_match():
     assert (result.status, result.match_method, result.calls) == ("no_match", "none", 1)
 
 
+def test_lookup_search_null_title_in_page_is_skipped_not_a_crash():
+    track = {"ID": "7", "Artist": "Aawadh", "Title": "Inner Shift", "TotalTime": 0}
+    page = [
+        {"kind": "track", "id": 8, "title": None, "user": {"username": "aawadh"}},
+        _sc_track(9, "Inner Shift", "aawadh", plays=123),
+    ]
+    result, _ = _lookup(track, lambda ep, p: page)
+    assert (result.status, result.raw_count) == ("matched", 123)
+
+
 def test_lookup_no_query_without_artist_or_url():
     result, fake = _lookup({"ID": "5", "Title": "Only Title"}, lambda ep, p: [])
     assert result == pe.Lookup("no_query")

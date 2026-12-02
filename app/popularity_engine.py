@@ -769,9 +769,11 @@ def lookup_soundcloud(track: Mapping[str, Any], token: str, *, get: Fetch) -> Lo
         if local_s > 0 and sc_s > 0 and abs(sc_s - local_s) > DURATION_VETO_SECONDS:
             continue
         sid = str(norm["id"])
+        # A payload ``"title": null`` survives _normalize_track when the uploader is set.
+        title = _clean(norm.get("title"))
         counts[sid] = _count(norm.get("playback_count"))
-        candidates[sid] = {"Title": norm["title"], "Artist": norm["artist"]}
-        split = _split_artist_title(norm["title"])
+        candidates[sid] = {"Title": title, "Artist": _clean(norm.get("artist"))}
+        split = _split_artist_title(title)
         if split is not None:
             candidates[f"{sid}#title"] = {"Title": split[1], "Artist": split[0]}
     best, score = etm.fuzzy_match_with_score(
@@ -1199,7 +1201,8 @@ class PopularityService:
         budget = CallBudget(limit=sum(len(due) for _tid, due in plan), label="popularity_scan")
         t0 = time.monotonic()
         token: str | None = None
-        state, error = "error", "internal"
+        state = "error"
+        error: str | None = "internal"
         try:
             if full:
                 self.audit(snapshot, max_age=0)  # re-audit on every full scan (Findings #5)
