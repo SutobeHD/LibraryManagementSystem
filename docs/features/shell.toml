@@ -146,10 +146,12 @@ id = "appearance-settings"
 group = "Theming"
 name = "Appearance (Farben/Sprache)"
 status = "partial"
+test = "testen"
 desc = "Waveform-Visualmodus, Bandfarben, Locale de/en."
 paths = ["frontend/src/components/settings/SettingsAppearance.jsx"]
 related = ["waveform-overhaul"]
-notes = "Nur waveform_visual_mode wirkt; waveform_color_* und locale liest niemand."
+todo = ["Bandfarben (waveform_color_*, Knopf 'Rekordbox-Waveform-Farben übernehmen') verdrahten oder Picker entfernen - der Hinweis 'Changes the palette across the DAW editor and overview' stimmt nicht (Nutzer)", "Sprache: locale wird gespeichert, aber kein i18n liest es - UI bleibt gemischt DE/EN; i18n bauen oder Auswahl ausblenden (Nutzer)"]
+notes = "PC-Test 2026-12-02 (Browser-Pane, Library-Kopie live): Theme 'Rekordbox-Stil' wirkt sofort (Hintergrund rgb(13,15,20) -> rgb(0,0,0), Schrift DM Sans -> Arial) und übersteht Reload (localStorage lms.ui_theme). Farbmodus blue/rgb/3band/custom, Bandfarben (Low #123456; Rekordbox-Knopf -> #0055E1/#FFA600/#FFFFFF) und Sprache en: Save -> GET /api/settings richtig, nach Reload wieder angezeigt. Wirkung haben nur Theme und Farbmodus (WaveformEditor, nur im Ranking-Modus; custom = ohne Filter und Bänder); Bandfarben und Sprache liest kein Code, DjEditDaw liest auch den Farbmodus nicht."
 
 [[feature]]
 id = "melodex-design-system"

@@ -397,6 +397,7 @@
 | `tests/test_sc_fuzzy_index.py` | SoundCloud sync matcher: the indexed matcher answers exactly like the old brute force. |
 | `tests/test_sc_lazy_numpy.py` | ``import app.soundcloud_api`` must not import numpy. |
 | `tests/test_sc_playlist_sync.py` | SoundCloud playlist sync: findings of the PC test on the real library (2026-11-29). |
+| `tests/test_security_audit_scripts.py` | The Schicht-A audit entry points must run every check and report all of them. |
 | `tests/test_security_compare.py` | Tests for ``app/security_compare.py::safe_compare``. |
 | `tests/test_security_hotfixes.py` | Regression tests for the 5 security hotfixes in commit e3a5ae8. |
 | `tests/test_services.py` | Tests for `app/services.py`. |
@@ -443,6 +444,7 @@
 | `tests/test_worker_processes.py` | Pool workers must not outlive the backend process. |
 | `tests/test_xml_clean_offloop.py` | POST /api/xml/clean: upload copy + full library reload run off the event loop. |
 | `tests/test_xml_generator.py` | Tests for app/xml_generator.py — Rekordbox collection XML export. |
+| `tests/test_xml_label_album_rollups.py` | XML mode: the Labels / Albums lists follow track edits and library reloads. |
 | `tests/test_xml_upload.py` | POST /api/xml/clean: refuse a live library, never lose the previous XML library. |
 
 ## scripts/ — Dev/Build Utilities

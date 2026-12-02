@@ -5459,6 +5459,16 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `  TestDownloadPlaylistRoute.test_registry_hits_are_counted_apart()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
 
+### `tests/test_security_audit_scripts.py`
+
+The Schicht-A audit entry points must run every check and report all of them.
+
+- `test_signature_check_bypasses_prefer_offline()`
+- `test_ps1_exits_only_after_the_summary()`
+- `test_npm_run_audit_runs_signatures_first_and_covers_frontend()`
+- `test_sh_runs_every_step_and_lists_every_failure()`
+- `test_sh_passes_when_every_check_is_clean()`
+
 ### `tests/test_security_compare.py`
 
 Tests for ``app/security_compare.py::safe_compare``.
@@ -6572,6 +6582,15 @@ Tests for app/xml_generator.py — Rekordbox collection XML export.
 - `test_route_track_ids_with_a_name_form_one_playlist()`
 - `test_route_track_ids_without_a_name_keep_root_alone()`
 - `test_route_refuses_without_writing()`
+
+### `tests/test_xml_label_album_rollups.py`
+
+XML mode: the Labels / Albums lists follow track edits and library reloads.
+
+- `db()`
+- `test_rollups_follow_a_metadata_edit()`
+- `test_rollups_follow_loading_another_library()`
+- `test_add_and_delete_still_update_the_rollups()`
 
 ### `tests/test_xml_upload.py`
 

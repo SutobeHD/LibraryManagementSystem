@@ -148,8 +148,8 @@ test = "testen"
 branch = "claude/continuous-improvement-docs-i65s3x"
 desc = "ruff/mypy/eslint auf 0, alle Gates blockierend, Frontend-Tests in CI, 8 tote Endpoints repariert."
 related = ["ci-pipeline", "ci-node-test-suites"]
-todo = ["rebasen, neu machen oder verwerfen (177 Dateien, starke Konflikte mit #58)", "prüfen, was #58 schon abdeckt"]
-notes = "main hat ~195 ESLint-Warnungen, check_untyped_defs=false."
+todo = ["nicht rebasen (177 Dateien, starke Konflikte): die Bugfixes sind auf main oder portiert; offen ist nur, die Gates nach einem Cleanup blockierend zu machen - auf frischem main neu machen oder verwerfen (Nutzer)"]
+notes = "PC-Abgleich 2026-12-02 (main 2c7bec1 + chore/platform-audit-pc-test): 17 Commits nur auf dem Branch. Auf main erledigt: 8 tote Endpoints + update_track_title (Facade-Methoden da, attr-defined-Gate blockierend, 0 Befunde), uuid-Import, Hooks über git rev-parse verankert, node:test-Suiten blockierend in CI. Portiert: XML-Labels/Alben-Cache (fb7b497). Nicht reproduzierbar: 'ruff prüft nur 2/3 des Baums' - ruff 0.15.12 prüft app/ tests/ = 239 = 80 + 159 Dateien. Gates heute: ruff 137 Befunde, ruff format 12 Dateien, mypy 124 Fehler in 16 Dateien (check_untyped_defs=false), ESLint 0 Fehler / 176 Warnungen (153 no-unused-vars), Prettier 59 Dateien - alle nur beratend. Rest ohne Wirkung: XMLProcessor None-TrackID (toter Code), threading.local statt Thread-Attribut (Refactor)."
 
 [[feature]]
 id = "slopcode-cleanup-handover"

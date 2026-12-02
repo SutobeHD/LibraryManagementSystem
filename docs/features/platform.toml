@@ -129,9 +129,12 @@ id = "dependency-hardening-audit"
 group = "Auth & Security"
 name = "Dependency-Hardening + Audit"
 status = "shipped"
+test = "testen"
 desc = "Pins (==), lockfile-lint, Audit-Skripte, Threat-Model."
-paths = ["scripts/security-audit.sh", "scripts/security-audit.ps1", ".npmrc", ".lockfile-lintrc.json", "docs/SECURITY.md", ".claude/commands/audit.md"]
+paths = ["scripts/security-audit.sh", "scripts/security-audit.ps1", ".npmrc", ".lockfile-lintrc.json", "docs/SECURITY.md", ".claude/commands/audit.md", "tests/test_security_audit_scripts.py"]
 related = ["dependency-security-bumps"]
+todo = ["frontend/package.json: 6 devDependencies mit Caret (eslint, eslint-config-prettier, eslint-plugin-react, -react-hooks, -react-refresh, prettier) trotz save-exact - auf Lockfile-Versionen pinnen (Nutzer)", "engine-strict=true ohne engines-Feld wirkt nicht; CI baut mit Node 20, lokal Node 24", "Transitive Python-Deps ungepinnt (starlette 0.35.1 über fastapi, urllib3, certifi), requirements-hashed.txt aus SECURITY.md fehlt", "pip-audit und cargo-audit nicht installiert - Skripte melden nur WARN; CI ruft kein Audit auf (nur Dependabot)"]
+notes = "PC-Test 2026-12-02 (main 2c7bec1): requirements.txt 26/26 ==, Root 3/3 exakt, Lockfiles (root, frontend, Cargo.lock) eingecheckt, lockfile-lint frontend + root + rc-Config ohne Befund. Gefixt: security-audit.sh/.ps1 brachen bei Schritt 1/5 ab (Frontend hat High-CVEs) - jetzt laufen alle 6 Schritte, Zusammenfassung am Ende; npm audit signatures scheiterte unter .npmrc prefer-offline=true mit ETARGET (veralteter Packument-Cache, z.B. axios@1.16.0) - jetzt --prefer-offline=false: 346 + 28 Pakete signiert, 27 + 4 Attestierungen (1 von 5 Läufen meldete einmalig @tauri-apps/api@2.11.0 als ungültig, Integrity = Registry, 4 Wiederholungen sauber); npm run audit prüft jetzt Signaturen zuerst und auch frontend/. Befund: Root 2 kritisch (shell-quote über concurrently 9.2.1, Fix 9.2.5), Frontend 17 (1 kritisch cross-spawn 7.0.6 -> 7.1.0, 12 hoch: axios 1.16.0 -> 1.21.0, vite 7.3.3 -> 7.3.7, postcss 8.5.14 -> 8.5.32 + transitiv). OSV: python-multipart 0.0.9 hoch (0.0.31), fastapi 0.109.0 (0.109.1), tqdm niedrig (4.66.3); .venv transitiv certifi kritisch (2026.10.18), starlette/urllib3/msgpack hoch; Rust openssl 0.10.75 hoch (0.10.80), rustls-webpki 0.103.9 hoch (0.103.16), rustls 0.23.36 (0.23.46), quick-xml (0.41.0), ringbuf (0.5.2), url (2.5.9), tokio (1.51.6). Bumps: dependency-security-bumps (Nutzer)."
 
 # ── Logging ───────────────────────────────────────────────────────────────
 
@@ -359,9 +362,12 @@ id = "ci-pipeline"
 group = "Release & CI"
 name = "CI-Pipeline"
 status = "shipped"
+test = "getestet"
+tested = "2026-12-02"
 desc = "Python ruff/mypy/pytest + MAP-Drift, Rust clippy/fmt/test, Frontend eslint/prettier/build."
 paths = [".github/workflows/ci.yml", "scripts/check_attr_defined.py", "tests/test_route_uniqueness.py"]
-notes = "Letzter main-Lauf rot (MAP-Drift). ruff/mypy nicht blockierend."
+todo = [".claude/rules/tooling.md weicht von ci.yml ab: 'CI enforces all four green' (ruff/black/mypy/pytest) - black läuft gar nicht, ruff/mypy nur beratend; Job-Liste ohne mypy, attr-defined, feature_map --check, cargo fmt, Prettier, Build, node:test (Nutzer, Regel-Datei)", "ruff, mypy, Prettier und ESLint-Warnungen erst nach einem Cleanup blockierend machen (quality-gate-sweep)"]
+notes = "PC-Test 2026-12-02 (main 2c7bec1): letzte 15 main-Läufe 12 grün, 3 abgebrochen (von neuerem Push abgelöst); Lauf 46690923474 auf 2c7bec1 in allen 3 Jobs grün. Blockierend: pytest, attr-defined (0 Befunde), MAP-Drift, feature_map --check, Rust clippy (dev + release) / fmt / test, ESLint-Fehler (0), Frontend-Build, node:test-Suiten. Nur beratend (|| true), lokal gemessen: ruff check 137 Befunde, ruff format 12 Dateien, mypy 124 Fehler in 16 Dateien, ESLint 176 Warnungen, Prettier 59 Dateien. PR #76 (CI für PRs gegen jede Basis) offen, andere Session."
 
 [[feature]]
 id = "ci-node-test-suites"
