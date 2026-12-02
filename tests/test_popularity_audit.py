@@ -6,7 +6,9 @@ ISRC histogram per source sizes the M2 match split. Pure — tracks are dicts.
 
 from __future__ import annotations
 
+import importlib.util
 import json
+from pathlib import Path
 
 import pytest
 
@@ -108,3 +110,47 @@ def test_validate_audit_rejects_malformed(tmp_path):
     broken.write_text("{not json", encoding="utf-8")
     assert pa.read_audit(broken) is None
     assert pa.read_audit(tmp_path / "missing.json") is None
+
+
+# ── T8: CLI (scripts/dev/popularity_audit_cli.py) ──────────────────────────────
+
+_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<DJ_PLAYLISTS Version="1.0.0">
+  <PRODUCT Name="rekordbox" Version="6.8.4" Company="AlphaTheta"/>
+  <COLLECTION Entries="3">
+    <TRACK TrackID="1" Name="A" Artist="X" Genre="Techno (Peak Time)" ISRC="USAB12345678"
+           Location="file://localhost/C:/Music/a.mp3"/>
+    <TRACK TrackID="2" Name="B" Artist="Y" Genre="techno"
+           Comments="https://soundcloud.com/u/b" Location="file://localhost/C:/Music/b.mp3"/>
+    <TRACK TrackID="3" Name="C" Artist="Z" Genre="" Location="file://localhost/C:/Music/c.mp3"/>
+  </COLLECTION>
+  <PLAYLISTS><NODE Type="0" Name="ROOT" Count="0"/></PLAYLISTS>
+</DJ_PLAYLISTS>
+"""
+
+
+def _cli():
+    path = Path(__file__).resolve().parents[1] / "scripts" / "dev" / "popularity_audit_cli.py"
+    spec = importlib.util.spec_from_file_location("popularity_audit_cli", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_cli_audits_xml_export_and_writes_json(tmp_path, capsys):
+    xml = tmp_path / "rekordbox.xml"
+    xml.write_text(_XML, encoding="utf-8")
+    out = tmp_path / "audit.json"
+    assert _cli().main(["--xml", str(xml), "--out", str(out)]) == 0
+    text = capsys.readouterr().out
+    assert "popularity audit: 3 tracks" in text
+    assert "genre coverage 0.667" in text and "-> hybrid" in text
+    audit = json.loads(out.read_text(encoding="utf-8"))
+    assert pa.validate_audit(audit) == []
+    assert audit["top_genres"] == {"techno": 2}
+    assert audit["isrc"]["by_source"]["local"] == {"tracks": 2, "isrc": 1, "pct": 50.0}
+    assert audit["isrc"]["by_source"]["soundcloud"]["tracks"] == 1
+
+
+def test_cli_exit_1_when_library_missing(tmp_path):
+    assert _cli().main(["--db", str(tmp_path / "missing.db")]) == 1

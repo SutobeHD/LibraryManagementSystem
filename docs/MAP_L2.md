@@ -5360,6 +5360,8 @@ Library audit tests (underground-mainstream-classifier T7, OQ2/OQ12).
 - `test_empty_library_audit()`
 - `test_clusters_ge_100_filter()`
 - `test_validate_audit_rejects_malformed()`
+- `test_cli_audits_xml_export_and_writes_json()`
+- `test_cli_exit_1_when_library_missing()`
 
 ### `tests/test_popularity_engine.py`
 
@@ -6729,6 +6731,15 @@ compare_rekordbox.py — A/B accuracy harness: our engine vs Rekordbox.
 
 phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write.
 
+- `main()`
+
+### `scripts/dev/popularity_audit_cli.py`
+
+Popularity library audit (underground-mainstream T8): genre + ISRC coverage.
+
+- `default_master_db()`
+- `load_tracks()` — Track dict of the library, or None when it cannot be loaded.
+- `render()`
 - `main()`
 
 ### `scripts/dev/rbox_artist_merge_probe.py`
