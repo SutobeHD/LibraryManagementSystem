@@ -73,3 +73,8 @@ def test_cli_sample_is_reproducible(tracks_json: Path, capsys) -> None:
 def test_cli_missing_master_db(tmp_path: Path, capsys) -> None:
     assert _cli().main(["--master-db", str(tmp_path / "nope.db"), "--dry-run"]) == 2
     assert "master.db not found" in capsys.readouterr().err
+
+
+def test_cli_missing_track_list(tmp_path: Path, capsys) -> None:
+    assert _cli().main(["--tracks-json", str(tmp_path / "nope.json"), "--dry-run"]) == 2
+    assert "track list not found" in capsys.readouterr().err

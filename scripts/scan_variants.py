@@ -91,6 +91,9 @@ def main(argv: list[str] | None = None) -> int:
 
     t0 = time.perf_counter()
     if args.tracks_json:
+        if not args.tracks_json.is_file():
+            print(f"track list not found: {args.tracks_json}", file=sys.stderr)
+            return 2
         tracks = load_tracks_json(args.tracks_json)
         source = str(args.tracks_json)
     else:
