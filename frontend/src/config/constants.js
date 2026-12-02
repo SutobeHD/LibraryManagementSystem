@@ -81,6 +81,15 @@ export const ARTIST_DOWNLOAD_POLL_INTERVAL_MS = 1500;
 // and says it lost the job. Same reasoning as the merge poll's threshold.
 export const ARTIST_DOWNLOAD_MAX_POLL_FAILURES = 5;
 
+// Poll cadence for a running duplicate scan (POST /api/duplicates/scan → job_id, then
+// GET /api/duplicates/results). A cold scan fingerprints ~25-60 files/s, so 1 s keeps
+// the counter live; the status read is an in-memory dict.
+export const DUPLICATE_SCAN_POLL_INTERVAL_MS = 1000;
+
+// Consecutive failed duplicate-scan polls tolerated before the view says it lost the
+// scan (backend restarted). Same reasoning as the merge poll's threshold.
+export const DUPLICATE_SCAN_MAX_POLL_FAILURES = 5;
+
 // Rows one catalogue bucket renders before the "show more" button. These lists are
 // plain DOM (no virtualisation), and a 500-track bucket would jank the panel.
 export const ARTIST_CATALOGUE_PAGE_SIZE = 50;

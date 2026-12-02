@@ -1,37 +1,36 @@
 /**
  * DuplicateView — Acoustic Duplicate Finder & Merge UI
  *
- * Left panel: list of duplicate groups with similarity badge.
- * Right panel: horizontal cards per track in the group.
+ * Left panel: list of duplicate groups with match class + confidence, filterable by class.
+ * Right panel: horizontal cards per track in the group, each with its own match class.
  * Master selection: radio button or "Auto" (highest bitrate).
  * Merge options: "Merge Play Counts" checkbox.
  * Confirm → POST /api/duplicates/merge.
  *
+ * Match classes (backend app/duplicate_scan.py):
+ *   exact   — identical decoded audio (copy, retag, WAV/FLAC/AIFF of the same PCM)
+ *   encode  — same recording, other encode (MP3/AAC/FLAC of one master)
+ *   partial — possible duplicate: a long stretch of shared audio (trimmed copy / edit)
+ *
  * Scan flow:
  *   1. Load all library track paths
- *   2. POST /api/duplicates/scan → {job_id}
- *   3. Poll GET /api/duplicates/results?job_id=... until done
- *   4. Show groups
+ *   2. POST /api/duplicates/scan → {job_id}   (409 while another scan runs → attach to it)
+ *   3. Poll GET /api/duplicates/results?job_id=... (phase, done/total, cached, failed)
+ *   4. Cancel → POST /api/duplicates/cancel; finished fingerprints stay cached
+ *   5. Show groups
+ * On mount GET /api/duplicates/latest re-attaches to a running scan or shows the last result.
  *
  * Design: Melodex tokens (mx-*, ink-*, amber2, bad/ok).
  */
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import {
-    Copy,
-    Check,
-    AlertTriangle,
-    Loader2,
-    Music,
-    ChevronRight,
-    Trash2,
-    Zap,
-    RefreshCw,
-    HardDrive,
-    Activity,
-} from 'lucide-react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Copy, Check, AlertTriangle, Loader2, Trash2, Zap, RefreshCw, X } from 'lucide-react';
 import api, { fetchLibraryTracks } from '../api/api';
 import toast from 'react-hot-toast';
+import {
+    DUPLICATE_SCAN_MAX_POLL_FAILURES,
+    DUPLICATE_SCAN_POLL_INTERVAL_MS,
+} from '../config/constants';
 
 const log = (level, msg, data) => console[level]?.(`[DuplicateView] ${msg}`, data ?? '');
 
@@ -44,13 +43,78 @@ const formatMb = (mb) => {
     return mb >= 100 ? `${Math.round(mb)} MB` : `${mb.toFixed(1)} MB`;
 };
 
-const similarityColor = (sim) => {
-    if (sim >= 0.95) return 'text-bad';
-    if (sim >= 0.9) return 'text-amber2';
-    return 'text-info';
+const formatDuration = (s) => {
+    if (s == null || !Number.isFinite(s)) return '—';
+    const total = Math.round(s);
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 };
 
-const similarityLabel = (sim) => `${Math.round(sim * 100)}% match`;
+const formatPercent = (v) => `${Math.round((v ?? 0) * 100)}%`;
+
+// Full class strings (not built at runtime) so Tailwind's content scan keeps them.
+const MATCH_CLASSES = {
+    exact: {
+        label: 'Exact copy',
+        short: 'Exact',
+        tone: 'text-bad bg-bad/10 border-bad/30',
+        hint: 'Identical audio: a copy, a retagged file, or the same PCM as WAV/FLAC/AIFF.',
+    },
+    encode: {
+        label: 'Same recording, other encode',
+        short: 'Other encode',
+        tone: 'text-amber2 bg-amber2/10 border-amber2/30',
+        hint: 'The same recording in another format or bitrate, e.g. an MP3 made from the AIFF.',
+    },
+    partial: {
+        label: 'Possible (trimmed / edit)',
+        short: 'Possible',
+        tone: 'text-info bg-info/10 border-info/30',
+        hint: 'Shares a long stretch of audio: a trimmed copy or an edit. Listen before merging.',
+    },
+    reference: {
+        label: 'Reference',
+        short: 'Reference',
+        tone: 'text-ink-secondary bg-mx-hover border-line-subtle',
+        hint: 'Best-quality copy of the group (lossless, then longer, then higher bitrate). The other tracks are compared to it.',
+    },
+};
+
+const CLASS_FILTERS = ['exact', 'encode', 'partial'];
+
+const classMeta = (kind) => MATCH_CLASSES[kind] || MATCH_CLASSES.exact;
+
+const PHASE_LABELS = {
+    library: 'Loading library track list…',
+    queued: 'Starting…',
+    index: 'Checking files and the fingerprint cache…',
+    fingerprint: 'Fingerprinting audio…',
+    match: 'Comparing fingerprints…',
+    enrich: 'Loading track details…',
+};
+
+/** Badge for a match class; confidence is shown unless the class is the reference. */
+const ClassBadge = ({ kind, confidence, title }) => {
+    const meta = classMeta(kind);
+    return (
+        <span
+            className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-mx-xs border ${meta.tone}`}
+            title={title || meta.hint}
+        >
+            {meta.short}
+            {kind !== 'reference' && confidence != null && (
+                <span className="font-mono font-semibold">{formatPercent(confidence)}</span>
+            )}
+        </span>
+    );
+};
+
+/** "+20.0 s" style offset text for a member whose audio is shifted against the reference. */
+const offsetText = (offsetS) => {
+    if (offsetS == null || Math.abs(offsetS) < 0.5) return null;
+    return offsetS > 0
+        ? `starts ${offsetS.toFixed(1)} s into the reference`
+        : `${Math.abs(offsetS).toFixed(1)} s more at the start`;
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  TrackCard — one card in the group detail panel
@@ -60,62 +124,79 @@ const similarityLabel = (sim) => `${Math.round(sim * 100)}% match`;
  * TrackCard — displays metadata for one track in a duplicate group.
  *
  * Props:
- *   track       — {path, title, artist, format, bitrate, size_mb, play_count}
+ *   track       — {path, title, artist, format, bitrate, size_mb, play_count,
+ *                  match_class, confidence, offset_s, duration_s}
  *   isMaster    — whether this track is the selected master (keep)
  *   onSelect    — called when the radio button is clicked
  */
-const TrackCard = ({ track, isMaster, onSelect }) => (
-    <div
-        className={`flex-shrink-0 w-56 p-3 rounded-mx-md border transition-all cursor-pointer ${
-            isMaster
-                ? 'bg-amber2/5 border-amber2/40'
-                : 'bg-mx-card border-line-subtle hover:border-line-default'
-        }`}
-        onClick={onSelect}
-    >
-        {/* Radio + Master badge */}
-        <div className="flex items-center gap-2 mb-2.5">
-            <div
-                className={`w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center ${
-                    isMaster ? 'border-amber2 bg-amber2' : 'border-line-default'
-                }`}
-            >
-                {isMaster && <div className="w-1.5 h-1.5 rounded-full bg-mx-deepest" />}
+const TrackCard = ({ track, isMaster, onSelect }) => {
+    const offset = offsetText(track.offset_s);
+    return (
+        <div
+            className={`flex-shrink-0 w-56 p-3 rounded-mx-md border transition-all cursor-pointer ${
+                isMaster
+                    ? 'bg-amber2/5 border-amber2/40'
+                    : 'bg-mx-card border-line-subtle hover:border-line-default'
+            }`}
+            onClick={onSelect}
+        >
+            {/* Radio + Master badge */}
+            <div className="flex items-center gap-2 mb-2.5">
+                <div
+                    className={`w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center ${
+                        isMaster ? 'border-amber2 bg-amber2' : 'border-line-default'
+                    }`}
+                >
+                    {isMaster && <div className="w-1.5 h-1.5 rounded-full bg-mx-deepest" />}
+                </div>
+                <span
+                    className={`text-[10px] font-semibold uppercase tracking-wider ${isMaster ? 'text-amber2' : 'text-ink-muted'}`}
+                >
+                    {isMaster ? 'Keep' : 'Remove'}
+                </span>
+                {track.match_class && (
+                    <span className="ml-auto">
+                        <ClassBadge kind={track.match_class} confidence={track.confidence} />
+                    </span>
+                )}
             </div>
-            <span
-                className={`text-[10px] font-semibold uppercase tracking-wider ${isMaster ? 'text-amber2' : 'text-ink-muted'}`}
-            >
-                {isMaster ? 'Keep' : 'Remove'}
-            </span>
-        </div>
 
-        {/* Track info */}
-        <p className="text-[12px] font-semibold text-ink-primary truncate mb-0.5">
-            {track.title || track.path?.split(/[\\/]/).pop() || '(untitled)'}
-        </p>
-        <p className="text-[10px] text-ink-muted truncate mb-2">{track.artist || '—'}</p>
+            {/* Track info */}
+            <p
+                className="text-[12px] font-semibold text-ink-primary truncate mb-0.5"
+                title={track.path}
+            >
+                {track.title || track.path?.split(/[\\/]/).pop() || '(untitled)'}
+            </p>
+            <p className="text-[10px] text-ink-muted truncate mb-2">{track.artist || '—'}</p>
 
-        {/* Meta grid */}
-        <div className="space-y-1 text-[10px] font-mono text-ink-secondary">
-            <div className="flex justify-between">
-                <span className="text-ink-muted">Format</span>
-                <span>{track.format || '—'}</span>
+            {/* Meta grid */}
+            <div className="space-y-1 text-[10px] font-mono text-ink-secondary">
+                <div className="flex justify-between">
+                    <span className="text-ink-muted">Format</span>
+                    <span>{track.format || '—'}</span>
+                </div>
+                <div className="flex justify-between">
+                    <span className="text-ink-muted">Bitrate</span>
+                    <span>{track.bitrate ? `${track.bitrate} kbps` : '—'}</span>
+                </div>
+                <div className="flex justify-between">
+                    <span className="text-ink-muted">Length</span>
+                    <span>{formatDuration(track.duration_s)}</span>
+                </div>
+                <div className="flex justify-between">
+                    <span className="text-ink-muted">Size</span>
+                    <span>{formatMb(track.size_mb)}</span>
+                </div>
+                <div className="flex justify-between">
+                    <span className="text-ink-muted">Plays</span>
+                    <span>{track.play_count ?? 0}</span>
+                </div>
             </div>
-            <div className="flex justify-between">
-                <span className="text-ink-muted">Bitrate</span>
-                <span>{track.bitrate ? `${track.bitrate} kbps` : '—'}</span>
-            </div>
-            <div className="flex justify-between">
-                <span className="text-ink-muted">Size</span>
-                <span>{formatMb(track.size_mb)}</span>
-            </div>
-            <div className="flex justify-between">
-                <span className="text-ink-muted">Plays</span>
-                <span>{track.play_count ?? 0}</span>
-            </div>
+            {offset && <p className="mt-2 text-[10px] text-info">Audio {offset}</p>}
         </div>
-    </div>
-);
+    );
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  GroupDetail — right panel
@@ -125,7 +206,7 @@ const TrackCard = ({ track, isMaster, onSelect }) => (
  * GroupDetail — right panel showing cards for all tracks in a duplicate group.
  *
  * Props:
- *   group           — {master, similarity, duplicates: [{path,...}]}
+ *   group           — {master, match_class, confidence, similarity, duplicates: [{path,...}]}
  *   onMergeSuccess  — called when merge completes successfully
  */
 const GroupDetail = ({ group, onMergeSuccess }) => {
@@ -200,21 +281,28 @@ const GroupDetail = ({ group, onMergeSuccess }) => {
         );
     }
 
+    const meta = classMeta(group.match_class);
+    const confidence = group.confidence ?? group.similarity;
+
     return (
         <div className="h-full flex flex-col gap-4">
             {/* Header */}
-            <div className="flex items-center justify-between">
-                <div>
-                    <p className="text-[13px] font-semibold text-ink-primary">
-                        {(group.duplicates || []).length} tracks
+            <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                    <div className="flex items-center gap-2 mb-1">
+                        <p className="text-[13px] font-semibold text-ink-primary">
+                            {(group.duplicates || []).length} tracks
+                        </p>
+                        <ClassBadge kind={group.match_class} confidence={confidence} />
+                    </div>
+                    <p className="text-[11px] text-ink-secondary">
+                        {meta.label} — confidence {formatPercent(confidence)}
                     </p>
-                    <p className={`text-[11px] font-semibold ${similarityColor(group.similarity)}`}>
-                        {similarityLabel(group.similarity)}
-                    </p>
+                    <p className="text-[10px] text-ink-muted mt-0.5">{meta.hint}</p>
                 </div>
                 <button
                     onClick={handleAutoSelect}
-                    className="text-[10px] text-amber2 hover:underline"
+                    className="text-[10px] text-amber2 hover:underline shrink-0"
                 >
                     Auto (best quality)
                 </button>
@@ -274,22 +362,192 @@ const GroupDetail = ({ group, onMergeSuccess }) => {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
+//  ScanProgress — phase, counter, bar
+// ─────────────────────────────────────────────────────────────────────────────
+
+const ScanProgress = ({ progress }) => {
+    const { phase, done = 0, total = 0, cached = 0, failed = 0 } = progress;
+    // Only the fingerprint phase has a countable unit; the others pulse a full bar.
+    const indeterminate = phase !== 'fingerprint' || !total;
+    const width = indeterminate ? 100 : (done / total) * 100;
+    return (
+        <div
+            className="px-6 py-2 border-b border-line-subtle bg-mx-shell shrink-0"
+            data-testid="duplicate-scan-progress"
+        >
+            <div className="flex items-center justify-between text-tiny mb-1">
+                <span className="text-ink-muted">{PHASE_LABELS[phase] || 'Scanning…'}</span>
+                <span className="font-mono text-amber2">
+                    {done} / {total || '?'}
+                </span>
+            </div>
+            <div className="w-full h-1 bg-line-subtle rounded-full overflow-hidden">
+                <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                        indeterminate ? 'bg-amber2/40 animate-pulse' : 'bg-amber2'
+                    }`}
+                    style={{ width: `${width}%` }}
+                />
+            </div>
+            {(cached > 0 || failed > 0) && (
+                <p className="text-[10px] text-ink-muted mt-1 font-mono">
+                    {cached} from cache · {failed} unreadable
+                </p>
+            )}
+        </div>
+    );
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
 //  Main view
 // ─────────────────────────────────────────────────────────────────────────────
 
 const DuplicateView = () => {
     const [scanning, setScanning] = useState(false);
-    const [scanProgress, setScanProgress] = useState(null); // {done, total}
+    const [cancelling, setCancelling] = useState(false);
+    const [jobId, setJobId] = useState(null);
+    const [scanProgress, setScanProgress] = useState(null); // {phase, done, total, cached, failed}
     const [groups, setGroups] = useState(null); // null = not scanned
+    const [finishedAt, setFinishedAt] = useState(null); // epoch s of the shown result
     const [scanError, setScanError] = useState(null);
+    const [scanNote, setScanNote] = useState(null);
+    const [classFilter, setClassFilter] = useState('all');
     const [selectedGroupIdx, setSelectedGroupIdx] = useState(0);
     const pollRef = useRef(null);
+    // Bumped to orphan an in-flight poll (new scan, unmount): its answer is dropped.
+    const pollGenRef = useRef(0);
+
+    const stopPolling = useCallback(() => {
+        pollGenRef.current += 1;
+        if (pollRef.current) {
+            clearTimeout(pollRef.current);
+            pollRef.current = null;
+        }
+    }, []);
+
+    /** Apply one job snapshot; returns true once the job reached a final state. */
+    const applyJob = useCallback((data, { quiet = false } = {}) => {
+        if (data.status === 'running') {
+            setScanning(true);
+            setScanProgress({
+                phase: data.phase,
+                done: data.done || 0,
+                total: data.total || 0,
+                cached: data.cached || 0,
+                failed: data.failed || 0,
+            });
+            return false;
+        }
+        setScanning(false);
+        setCancelling(false);
+        setScanProgress(null);
+        if (data.status === 'done') {
+            const g = data.groups || [];
+            setGroups(g);
+            setFinishedAt(data.finished_time || null);
+            setClassFilter('all');
+            setSelectedGroupIdx(0);
+            log('info', `scan done: ${g.length} groups`);
+            if (!quiet) {
+                if (g.length === 0) toast.success('No duplicates found');
+                else toast.success(`Found ${g.length} duplicate group(s)`);
+            }
+        } else if (data.status === 'cancelled') {
+            setScanNote(
+                `Scan cancelled after ${data.done ?? 0} of ${data.total ?? 0} files. ` +
+                    'Finished fingerprints are cached, so the next scan continues from there.'
+            );
+            if (!quiet) toast('Duplicate scan cancelled');
+        } else if (data.status === 'error') {
+            setScanError(data.error || 'Scan error');
+            log('error', 'scan job errored', data.error);
+        }
+        return true;
+    }, []);
+
+    const pollJob = useCallback(
+        (id) => {
+            stopPolling();
+            const gen = pollGenRef.current;
+            let failures = 0;
+            const tick = async () => {
+                pollRef.current = null;
+                let finished = false;
+                try {
+                    const res = await api.get('/api/duplicates/results', {
+                        params: { job_id: id },
+                    });
+                    if (gen !== pollGenRef.current) return;
+                    failures = 0;
+                    const data = res.data?.data;
+                    if (data) finished = applyJob(data);
+                } catch (e) {
+                    if (gen !== pollGenRef.current) return;
+                    failures += 1;
+                    log('error', 'poll failed', e);
+                    if (
+                        e?.response?.status === 404 ||
+                        failures >= DUPLICATE_SCAN_MAX_POLL_FAILURES
+                    ) {
+                        finished = true;
+                        setScanning(false);
+                        setCancelling(false);
+                        setScanProgress(null);
+                        setScanError(
+                            'Lost the scan (the backend stopped answering or restarted). Start it again.'
+                        );
+                    }
+                }
+                if (!finished && gen === pollGenRef.current) {
+                    pollRef.current = setTimeout(tick, DUPLICATE_SCAN_POLL_INTERVAL_MS);
+                }
+            };
+            pollRef.current = setTimeout(tick, DUPLICATE_SCAN_POLL_INTERVAL_MS);
+        },
+        [applyJob, stopPolling]
+    );
+
+    // Re-attach on mount: a scan keeps running when the view is left.
+    useEffect(() => {
+        let gone = false;
+        (async () => {
+            try {
+                const res = await api.get('/api/duplicates/latest');
+                const data = res.data?.data;
+                if (gone || !data) return;
+                if (data.status === 'running') {
+                    setJobId(data.job_id);
+                    applyJob(data);
+                    pollJob(data.job_id);
+                } else if (data.status === 'done') {
+                    setJobId(data.job_id);
+                    applyJob(data, { quiet: true });
+                }
+            } catch (e) {
+                log('warn', 'latest scan lookup failed', e);
+            }
+        })();
+        return () => {
+            gone = true;
+            stopPolling();
+        };
+    }, [applyJob, pollJob, stopPolling]);
 
     // ── Scan ─────────────────────────────────────────────────────────────────
     const startScan = useCallback(async () => {
         setScanError(null);
+        setScanNote(null);
         setGroups(null);
-        setScanProgress({ done: 0, total: 0 });
+        setFinishedAt(null);
+        setJobId(null);
+        setScanning(true);
+        setScanProgress({ phase: 'library', done: 0, total: 0, cached: 0, failed: 0 });
+
+        const fail = (msg) => {
+            setScanError(msg);
+            setScanning(false);
+            setScanProgress(null);
+        };
 
         // Load track paths from library
         log('info', 'loading library tracks for scan');
@@ -303,72 +561,61 @@ const DuplicateView = () => {
             log('info', `${trackPaths.length} track paths collected`);
         } catch (e) {
             log('error', 'failed to load tracks', e);
-            setScanError('Failed to load library tracks');
+            fail('Failed to load library tracks');
             return;
         }
 
         if (trackPaths.length === 0) {
-            setScanError('No tracks in library to scan');
+            fail('No tracks in library to scan');
             return;
         }
 
         // POST scan request
-        setScanning(true);
-        let jobId = null;
+        setScanProgress((p) => ({ ...p, phase: 'queued' }));
         try {
             const res = await api.post('/api/duplicates/scan', { track_paths: trackPaths });
             if (res.data?.status !== 'ok')
                 throw new Error(res.data?.message || 'Scan failed to start');
-            jobId = res.data.data?.job_id;
-            log('info', 'scan started', { jobId, total: res.data.data?.total });
+            const id = res.data.data?.job_id;
+            setJobId(id);
+            setScanProgress((p) => ({ ...p, total: res.data.data?.total || 0 }));
+            log('info', 'scan started', { jobId: id, total: res.data.data?.total });
+            pollJob(id);
         } catch (e) {
-            log('error', 'scan request failed', e);
-            setScanError(e?.response?.data?.detail || e.message || 'Scan failed');
-            setScanning(false);
-            return;
-        }
-
-        // Poll for results
-        pollRef.current = setInterval(async () => {
-            try {
-                const res = await api.get('/api/duplicates/results', { params: { job_id: jobId } });
-                const data = res.data?.data;
-                if (!data) return;
-
-                if (data.status === 'running') {
-                    setScanProgress({ done: data.done || 0, total: data.total || 0 });
-                    return;
+            if (e?.response?.status === 409) {
+                // Another window started one: show that scan instead.
+                try {
+                    const latest = (await api.get('/api/duplicates/latest')).data?.data;
+                    if (latest?.status === 'running') {
+                        setJobId(latest.job_id);
+                        applyJob(latest);
+                        pollJob(latest.job_id);
+                        toast('A duplicate scan is already running — showing its progress');
+                        return;
+                    }
+                } catch (attachErr) {
+                    log('error', 'attach to running scan failed', attachErr);
                 }
-
-                clearInterval(pollRef.current);
-                setScanning(false);
-
-                if (data.status === 'error') {
-                    setScanError(data.error || 'Scan error');
-                    log('error', 'scan job errored', data.error);
-                    return;
-                }
-
-                // Done
-                const g = data.groups || [];
-                setGroups(g);
-                setSelectedGroupIdx(0);
-                setScanProgress(null);
-                log('info', `scan done: ${g.length} groups`);
-                if (g.length === 0) toast.success('No duplicates found');
-                else toast.success(`Found ${g.length} duplicate group(s)`);
-            } catch (e) {
-                log('error', 'poll failed', e);
             }
-        }, 1500);
-    }, []);
+            log('error', 'scan request failed', e);
+            fail(e?.response?.data?.detail || e.message || 'Scan failed');
+        }
+    }, [applyJob, pollJob]);
 
-    // Cleanup poll on unmount
-    useEffect(() => {
-        return () => {
-            if (pollRef.current) clearInterval(pollRef.current);
-        };
-    }, []);
+    const cancelScan = useCallback(async () => {
+        if (!jobId) return;
+        setCancelling(true);
+        try {
+            const res = await api.post('/api/duplicates/cancel', { job_id: jobId });
+            if (!res.data?.data?.cancelled) {
+                log('warn', 'cancel: scan was no longer running', res.data?.data);
+            }
+        } catch (e) {
+            log('error', 'cancel failed', e);
+            toast.error(`Cancel failed: ${e?.response?.data?.detail || e.message}`);
+            setCancelling(false);
+        }
+    }, [jobId]);
 
     const handleMergeSuccess = useCallback(() => {
         // Refresh after merge — re-run scan or just update local state
@@ -378,6 +625,29 @@ const DuplicateView = () => {
             return [...prev];
         });
     }, []);
+
+    const classCounts = useMemo(() => {
+        const counts = { exact: 0, encode: 0, partial: 0 };
+        for (const g of groups || []) {
+            if (g.match_class in counts) counts[g.match_class] += 1;
+        }
+        return counts;
+    }, [groups]);
+
+    const visibleGroups = useMemo(
+        () =>
+            classFilter === 'all'
+                ? groups || []
+                : (groups || []).filter((g) => g.match_class === classFilter),
+        [groups, classFilter]
+    );
+
+    const chooseFilter = (f) => {
+        setClassFilter(f);
+        setSelectedGroupIdx(0);
+    };
+
+    const selectedGroup = visibleGroups[selectedGroupIdx];
 
     // ── Render ───────────────────────────────────────────────────────────────
     return (
@@ -393,54 +663,52 @@ const DuplicateView = () => {
                 <div>
                     <h1 className="text-[14px] font-semibold text-ink-primary">Duplicate Finder</h1>
                     <p className="text-ink-muted text-tiny">
-                        Acoustic & hash-based duplicate detection
+                        Exact copies, other encodes and trimmed edits, by audio fingerprint
                     </p>
                 </div>
 
-                <button
-                    onClick={startScan}
-                    disabled={scanning}
-                    className="ml-auto btn-primary flex items-center gap-2 py-2 px-4 disabled:opacity-40"
-                >
-                    {scanning ? (
-                        <>
-                            <Loader2 size={14} className="animate-spin" /> Scanning…
-                        </>
-                    ) : (
-                        <>
-                            <RefreshCw size={14} /> Scan Library
-                        </>
-                    )}
-                </button>
+                {scanning ? (
+                    <button
+                        onClick={cancelScan}
+                        disabled={!jobId || cancelling}
+                        className="ml-auto btn-secondary flex items-center gap-2 py-2 px-4 disabled:opacity-40"
+                    >
+                        {cancelling ? (
+                            <>
+                                <Loader2 size={14} className="animate-spin" /> Cancelling…
+                            </>
+                        ) : (
+                            <>
+                                <X size={14} /> Cancel scan
+                            </>
+                        )}
+                    </button>
+                ) : (
+                    <button
+                        onClick={startScan}
+                        className="ml-auto btn-primary flex items-center gap-2 py-2 px-4"
+                    >
+                        <RefreshCw size={14} /> Scan Library
+                    </button>
+                )}
             </div>
 
             {/* Progress bar */}
-            {scanning && scanProgress && (
-                <div className="px-6 py-2 border-b border-line-subtle bg-mx-shell shrink-0">
-                    <div className="flex items-center justify-between text-tiny mb-1">
-                        <span className="text-ink-muted">Analysing tracks…</span>
-                        <span className="font-mono text-amber2">
-                            {scanProgress.done} / {scanProgress.total || '?'}
-                        </span>
-                    </div>
-                    <div className="w-full h-1 bg-line-subtle rounded-full overflow-hidden">
-                        <div
-                            className="h-full bg-amber2 rounded-full transition-all duration-300"
-                            style={{
-                                width: scanProgress.total
-                                    ? `${(scanProgress.done / scanProgress.total) * 100}%`
-                                    : '0%',
-                            }}
-                        />
-                    </div>
-                </div>
-            )}
+            {scanning && scanProgress && <ScanProgress progress={scanProgress} />}
 
             {/* Error */}
             {scanError && (
                 <div className="mx-6 mt-4 flex items-start gap-2 text-bad text-[11px] bg-bad/5 border border-bad/20 rounded-mx-sm px-3 py-2">
                     <AlertTriangle size={13} className="mt-0.5 shrink-0" />
                     {scanError}
+                </div>
+            )}
+
+            {/* Cancelled note */}
+            {!scanning && scanNote && (
+                <div className="mx-6 mt-4 flex items-start gap-2 text-ink-secondary text-[11px] bg-mx-card border border-line-subtle rounded-mx-sm px-3 py-2">
+                    <AlertTriangle size={13} className="mt-0.5 shrink-0 text-amber2" />
+                    {scanNote}
                 </div>
             )}
 
@@ -454,9 +722,11 @@ const DuplicateView = () => {
                         <p className="text-[14px] font-semibold text-ink-primary mb-1">
                             Find Duplicates
                         </p>
-                        <p className="text-tiny text-ink-muted max-w-xs">
-                            Scans your entire library using acoustic fingerprinting (or fast hash
-                            comparison if librosa is unavailable).
+                        <p className="text-tiny text-ink-muted max-w-sm">
+                            Fingerprints the audio of every track and finds exact copies, the same
+                            recording in another format or bitrate, and possible trimmed copies or
+                            edits. Fingerprints are cached, so the next scan only reads new or
+                            changed files.
                         </p>
                     </div>
                     <button onClick={startScan} className="btn-primary flex items-center gap-2">
@@ -481,18 +751,48 @@ const DuplicateView = () => {
                 <div className="flex-1 flex min-h-0">
                     {/* Left: group list */}
                     <div className="w-72 shrink-0 border-r border-line-subtle overflow-y-auto">
-                        <div className="px-4 py-3 border-b border-line-subtle">
-                            <span className="text-[11px] font-semibold text-ink-primary">
-                                {groups.length} group{groups.length !== 1 ? 's' : ''}
-                            </span>
+                        <div className="px-4 py-3 border-b border-line-subtle space-y-2">
+                            <div className="flex items-baseline justify-between">
+                                <span className="text-[11px] font-semibold text-ink-primary">
+                                    {groups.length} group{groups.length !== 1 ? 's' : ''}
+                                </span>
+                                {finishedAt && (
+                                    <span className="text-[10px] text-ink-muted">
+                                        {new Date(finishedAt * 1000).toLocaleString()}
+                                    </span>
+                                )}
+                            </div>
+                            <div className="flex flex-wrap gap-1" data-testid="duplicate-filters">
+                                {['all', ...CLASS_FILTERS].map((f) => {
+                                    const active = classFilter === f;
+                                    const count = f === 'all' ? groups.length : classCounts[f];
+                                    return (
+                                        <button
+                                            key={f}
+                                            onClick={() => chooseFilter(f)}
+                                            title={
+                                                f === 'all' ? 'All groups' : MATCH_CLASSES[f].hint
+                                            }
+                                            className={`text-[10px] px-2 py-0.5 rounded-mx-xs border transition-colors ${
+                                                active
+                                                    ? 'border-amber2 text-amber2 bg-amber2/10'
+                                                    : 'border-line-subtle text-ink-secondary hover:border-line-default'
+                                            }`}
+                                        >
+                                            {f === 'all' ? 'All' : MATCH_CLASSES[f].short}{' '}
+                                            <span className="font-mono">{count}</span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
                         </div>
                         <div className="divide-y divide-line-subtle">
-                            {groups.map((g, i) => {
+                            {visibleGroups.map((g, i) => {
                                 const repTrack = g.duplicates?.[0];
                                 const isActive = i === selectedGroupIdx;
                                 return (
                                     <button
-                                        key={i}
+                                        key={g.master || i}
                                         onClick={() => setSelectedGroupIdx(i)}
                                         className={`w-full text-left px-4 py-3 transition-colors ${
                                             isActive
@@ -501,11 +801,10 @@ const DuplicateView = () => {
                                         }`}
                                     >
                                         <div className="flex items-center justify-between mb-1">
-                                            <span
-                                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-mx-xs ${similarityColor(g.similarity)} bg-current/10`}
-                                            >
-                                                {similarityLabel(g.similarity)}
-                                            </span>
+                                            <ClassBadge
+                                                kind={g.match_class}
+                                                confidence={g.confidence ?? g.similarity}
+                                            />
                                             <span className="text-[10px] text-ink-muted font-mono">
                                                 {(g.duplicates || []).length} tracks
                                             </span>
@@ -526,10 +825,10 @@ const DuplicateView = () => {
 
                     {/* Right: group detail */}
                     <div className="flex-1 overflow-y-auto p-6">
-                        {groups[selectedGroupIdx] && (
+                        {selectedGroup && (
                             <GroupDetail
-                                key={selectedGroupIdx}
-                                group={groups[selectedGroupIdx]}
+                                key={`${classFilter}-${selectedGroupIdx}`}
+                                group={selectedGroup}
                                 onMergeSuccess={handleMergeSuccess}
                             />
                         )}
