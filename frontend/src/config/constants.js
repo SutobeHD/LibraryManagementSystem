@@ -128,6 +128,14 @@ export const ARTIST_ASSIGN_PICKER_LIMIT = 20;
 // DEFAULT_SUGGESTION_LIMIT — the panel is a shortlist, not a directory.
 export const ARTIST_DISCOVER_LIMIT = 25;
 
+// Quality audit A-D (QualityAuditView): scan-status poll while a scan runs, report
+// refresh during the scan, rows per page, and the spectrogram request timeout - the
+// backend decodes the whole file for it (a 2-hour mix takes ~30 s).
+export const QUALITY_STATUS_POLL_MS = 1500;
+export const QUALITY_REPORT_REFRESH_MS = 10_000;
+export const QUALITY_PAGE_SIZE = 300;
+export const QUALITY_SPECTROGRAM_TIMEOUT_MS = 120_000;
+
 // Headroom over the backend's own SoundCloud call (SC_REFRESH_TIMEOUT_S = 15 s in
 // app/soundcloud_auth.py), not a guarantee: `requests` applies that 15 s per phase
 // (connect + read) and `_refresh_lock` serialises concurrent callers, so a slow

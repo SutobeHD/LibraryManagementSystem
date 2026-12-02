@@ -47,6 +47,7 @@ import {
     PlayCircle,
     ImageOff,
     Library,
+    BadgeCheck,
 } from 'lucide-react';
 import './index.css';
 import './themes/rekordbox.css';
@@ -81,6 +82,7 @@ const PhraseGeneratorView = lazy(() => import('./components/PhraseGeneratorView'
 const DuplicateView = lazy(() => import('./components/DuplicateView'));
 const UtilitiesView = lazy(() => import('./components/UtilitiesView'));
 const InsightsView = lazy(() => import('./components/InsightsView'));
+const QualityAuditView = lazy(() => import('./components/QualityAuditView'));
 
 import api from './api/api';
 import { connectTaskPolling } from './hooks/useTaskPolling';
@@ -189,6 +191,7 @@ const buildWorkspaces = (libraryStatus) => [
             { tab: 'util-low_quality', label: 'Low Quality', icon: TrendingDown },
             { tab: 'util-lost', label: 'Lost', icon: PlayCircle },
             { tab: 'util-no_artwork', label: 'No Cover', icon: ImageOff },
+            { tab: 'quality-audit', label: 'Quality A-D', icon: BadgeCheck },
             { tab: 'insights', label: 'Insights', icon: BarChart3 },
         ],
     },
@@ -216,6 +219,7 @@ const TAB_WORKSPACE = {
     'util-low_quality': 'utilities',
     'util-lost': 'utilities',
     'util-no_artwork': 'utilities',
+    'quality-audit': 'utilities',
     insights: 'utilities',
 };
 
@@ -1228,6 +1232,11 @@ const App = () => {
                     {activeTab === 'insights' && (
                         <ViewPane key="eb-insights">
                             <InsightsView libraryStatus={libraryStatus} />
+                        </ViewPane>
+                    )}
+                    {activeTab === 'quality-audit' && (
+                        <ViewPane key="eb-quality-audit">
+                            <QualityAuditView libraryStatus={libraryStatus} />
                         </ViewPane>
                     )}
                     {activeTab === 'soundcloud' && (
