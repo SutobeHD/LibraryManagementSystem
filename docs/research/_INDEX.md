@@ -31,7 +31,6 @@ _(none)_
 - [evaluated_library-format-converter.md](research/evaluated_library-format-converter.md) — Library-wide format converter; wave 2 closed all 3 blockers (proof script `fdb461c`, AAC priming empirical A/B sample-identical, path-write via direct rbox `update_content`), 6 adversarial concerns addressed/carried-forward, citation MIXED non-load-bearing, V-PASS round 2, 3 options (A/B/C) + Recommendation = Option A (full engine, sister-doc unblocks) with 4 commit-blockers for draftplan_. **Code shipped in `2fc2720`, `4dbe461`, `408452b` (on `main`; MP3 320k-CBR fix `2572f8a` on PR #58); awaiting owner sign-off -> archived/implemented_** (2026-10-11)
 - [evaluated_soundcloud-persistent-login.md](research/evaluated_soundcloud-persistent-login.md) — Persistent SoundCloud login; Recommendation = Option A (backend-owned silent refresh), built as artist-hub T-19 (`app/soundcloud_auth.py`). **Code shipped in `cb414fa`, `52771e9` (PR #58, not yet on `main`); awaiting owner sign-off -> archived/implemented_** (2026-10-11)
 - [evaluated_metadata-genre-normalization.md](research/evaluated_metadata-genre-normalization.md) — Unify genre spelling/case variants; today genre = free string, exact+case-sensitive dedup, no normalisation. Recommendation = Option B: canonical vocab + runtime fuzzy (`rapidfuzz`, needs Schicht-A approval) + growing alias map (no pre-stored variants). Phased M0 detect-only → M1 merge+undo → M2 write-back + opt-in Discogs-CC0 seed. Ported from `claude/genre-normalization-research-v8nsgu@7b463c3` (2026-10-11)
-- [evaluated_soundcloud-collection-sync.md](research/evaluated_soundcloud-collection-sync.md) — SoundCloud Collection Sync (likes + playlists mirrored into Rekordbox, delta download, SC genre/`tag_list` routed into the Genres smart lists). Explore verified: drift to `main` `2c7bec1` (PR #123 merged), `catalogue.diff` false-owned on same-title tracks (needs 10 s length veto), `genre_atlas` reusable as resolver; Adversarial 9, Citation FAIL→PASS, Verifier PASS. Recommendation = Option A (collection kinds in the artist-hub store, 3 milestones); 3 owner probes carried (2026-12-02)
 
 ### parked
 _(none)_
@@ -41,7 +40,7 @@ _(none)_
 ## implement/
 
 ### draftplan
-_(none)_
+- [draftplan_soundcloud-collection-sync.md](implement/draftplan_soundcloud-collection-sync.md) — SoundCloud Collection Sync, Option A: collection kinds (playlist / likes / liked playlist) in the artist-hub store, `SC_` mirrors adopted by id, delta download (`catalogue.diff` + 10 s veto), background refresh, genre routing (rules → library spelling → genre atlas → Review queue). Plan written: 16 steps, 11 threats, 30 test rows, 16 tasks in 3 milestones; review next (2026-12-02)
 
 ### review
 _(none)_
