@@ -8317,6 +8317,20 @@ def _valid_scan_paths(track_paths: list[str]) -> list[str]:
 _dup_tasks: set[asyncio.Task[None]] = set()
 
 
+def _dup_task_done(job_id: str, task: asyncio.Task[None]) -> None:
+    """A scan task that ended without a final status must not 409 every later scan."""
+    _dup_tasks.discard(task)
+    job = _dup_jobs.get(job_id)
+    if job is None or job.get("status") != "running":
+        return
+    if task.cancelled():
+        job.update(status="cancelled", phase="cancelled")
+    else:
+        job.update(status="error", phase="error", error="Scan stopped without a result")
+    job.setdefault("finished_time", time.time())
+    logger.warning("[DUP] scan job %s ended without a final status", job_id)
+
+
 @app.post("/api/duplicates/scan", dependencies=[Depends(require_session)])
 async def duplicates_scan(body: DuplicateScanRequest):
     """
@@ -8361,7 +8375,7 @@ async def duplicates_scan(body: DuplicateScanRequest):
     }
     task = asyncio.create_task(_run_duplicate_scan(job_id, valid_paths))
     _dup_tasks.add(task)
-    task.add_done_callback(_dup_tasks.discard)
+    task.add_done_callback(functools.partial(_dup_task_done, job_id))
     return {"status": "ok", "data": {"job_id": job_id, "total": len(valid_paths)}}
 
 

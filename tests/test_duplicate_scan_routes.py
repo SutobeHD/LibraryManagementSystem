@@ -168,3 +168,37 @@ def test_old_finished_jobs_are_pruned(clean_jobs: dict[str, dict[str, Any]]) -> 
     assert "run" in clean_jobs
     assert len(clean_jobs) == main._DUP_JOBS_KEPT + 1
     assert "j0" not in clean_jobs
+
+
+def test_scan_task_ending_without_status_does_not_block_next_scan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clean_jobs: dict[str, dict[str, Any]],
+    auth_token: dict[str, str],
+) -> None:
+    # A stand-in scan that never sets a final status left the job "running":
+    # every later POST answered 409 until a restart.
+    async def no_status(job_id: str, paths: list[str]) -> None:
+        return None
+
+    monkeypatch.setattr(main, "_run_duplicate_scan", no_status)
+    paths = _paths(tmp_path, 2)
+
+    async def scenario() -> tuple[str, int, int]:
+        async with _client(auth_token) as c:
+            first = await c.post("/api/duplicates/scan", json={"track_paths": paths})
+            job_id = first.json()["data"]["job_id"]
+            for _ in range(100):
+                if clean_jobs[job_id]["status"] != "running":
+                    break
+                await asyncio.sleep(0.01)
+            second = await c.post("/api/duplicates/scan", json={"track_paths": paths})
+            gone = await c.post(
+                "/api/duplicates/scan", json={"track_paths": [str(tmp_path / "gone.mp3")]}
+            )
+            return job_id, second.status_code, gone.status_code
+
+    job_id, second, gone = asyncio.run(scenario())
+    assert clean_jobs[job_id]["status"] == "error"
+    assert second == 200
+    assert gone == 400
