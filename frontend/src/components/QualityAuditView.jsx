@@ -817,7 +817,10 @@ const DetailPanel = ({ id, onClose, onChanged, onRescan }) => {
                                 k="measured"
                                 v={
                                     m?.measured_at
-                                        ? m.measured_at.replace('T', ' ').slice(0, 16)
+                                        ? new Date(m.measured_at).toLocaleString([], {
+                                              dateStyle: 'short',
+                                              timeStyle: 'short',
+                                          })
                                         : '—'
                                 }
                             />
