@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
+import React, { useState, useEffect, useMemo, useDeferredValue, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'react-hot-toast';
 import api from '../api/api';
@@ -6,6 +6,7 @@ import TrackTable from './TrackTable';
 import PlaylistBrowser from './PlaylistBrowser';
 import { promptModal } from './PromptModal';
 import MergeDialog from './artistHub/MergeDialog';
+import VariantClusterPanel from './VariantClusterPanel';
 import { Search, User, ArrowLeft, Tag, Disc, GitMerge, RotateCw } from 'lucide-react';
 
 /**
@@ -33,6 +34,15 @@ const MetadataView = ({
     // USB layout, so they go through the Artist-Hub dialog (preview + journal +
     // revert). Labels and albums keep the alias-only mapping merge below.
     const [mergeArtist, setMergeArtist] = useState(null);
+    // The clicked track feeds the Versions panel; the click still goes up to main.jsx.
+    const [variantTrack, setVariantTrack] = useState(null);
+    const handleSelectTrack = useCallback(
+        (track) => {
+            setVariantTrack(track);
+            onSelectTrack?.(track);
+        },
+        [onSelectTrack]
+    );
 
     const loadItems = () => {
         if (!libraryStatus?.loaded) return;
@@ -65,10 +75,12 @@ const MetadataView = ({
         setSelectedItem(null);
         setSearchTerm('');
         setTrackFilter('');
+        setVariantTrack(null);
     }, [activeTab, libraryStatus?.loaded]);
 
     const handleSelect = (item) => {
         setSelectedItem(item);
+        setVariantTrack(null);
         let type = activeTab.slice(0, -1); // artist, label, album
         api.get(`/api/${type}/${item.id}/tracks`).then((res) => setTracks(res.data));
     };
@@ -159,13 +171,16 @@ const MetadataView = ({
     // Playlists mode → PlaylistBrowser owns the whole area (its own search + tree).
     if (activeTab === 'playlists' && !selectedItem) {
         return (
-            <div className="h-full">
-                <PlaylistBrowser
-                    onSelectTrack={onSelectTrack}
-                    onEditTrack={onEditTrack}
-                    onPlayTrack={onPlayTrack}
-                    libraryStatus={libraryStatus}
-                />
+            <div className="h-full flex flex-col">
+                <div className="flex-1 min-h-0">
+                    <PlaylistBrowser
+                        onSelectTrack={handleSelectTrack}
+                        onEditTrack={onEditTrack}
+                        onPlayTrack={onPlayTrack}
+                        libraryStatus={libraryStatus}
+                    />
+                </div>
+                <VariantClusterPanel track={variantTrack} libraryLoaded={!!libraryStatus?.loaded} />
             </div>
         );
     }
@@ -216,7 +231,7 @@ const MetadataView = ({
                     <div className="absolute inset-0 overflow-y-auto pb-4 p-2">
                         <TrackTable
                             tracks={filteredTracks}
-                            onSelectTrack={onSelectTrack}
+                            onSelectTrack={handleSelectTrack}
                             onEditTrack={onEditTrack}
                             onPlay={onPlayTrack}
                             playlistId={`${activeTab.toUpperCase()}_${selectedItem.id}`}
@@ -269,6 +284,13 @@ const MetadataView = ({
                     </div>
                 )}
             </div>
+            {selectedItem && (
+                <VariantClusterPanel
+                    track={variantTrack}
+                    libraryLoaded={!!libraryStatus?.loaded}
+                    className="mt-2 rounded-mx-sm border border-white/5"
+                />
+            )}
 
             {mergeArtist !== null && (
                 <MergeDialog

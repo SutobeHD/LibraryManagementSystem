@@ -128,6 +128,15 @@ export const ARTIST_ASSIGN_PICKER_LIMIT = 20;
 // DEFAULT_SUGGESTION_LIMIT — the panel is a shortlist, not a directory.
 export const ARTIST_DISCOVER_LIMIT = 25;
 
+// Variant detector (app/variant_detector.py). Confidence tiers of a version link,
+// mirrored from the backend: >= auto = same title root + same artist, >= suggested =
+// same root, other artist; below suggested a link is not shown.
+export const VARIANT_CONFIDENCE_AUTO = 0.75;
+export const VARIANT_CONFIDENCE_SUGGESTED = 0.5;
+// A title-only scan of 5k tracks takes well under a second; poll it briskly.
+export const VARIANT_SCAN_POLL_INTERVAL_MS = 400;
+export const VARIANT_SCAN_MAX_POLL_FAILURES = 5;
+
 // Headroom over the backend's own SoundCloud call (SC_REFRESH_TIMEOUT_S = 15 s in
 // app/soundcloud_auth.py), not a guarantee: `requests` applies that 15 s per phase
 // (connect + read) and `_refresh_lock` serialises concurrent callers, so a slow
