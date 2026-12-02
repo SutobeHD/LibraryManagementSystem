@@ -362,9 +362,12 @@ id = "ci-pipeline"
 group = "Release & CI"
 name = "CI-Pipeline"
 status = "shipped"
+test = "getestet"
+tested = "2026-12-02"
 desc = "Python ruff/mypy/pytest + MAP-Drift, Rust clippy/fmt/test, Frontend eslint/prettier/build."
 paths = [".github/workflows/ci.yml", "scripts/check_attr_defined.py", "tests/test_route_uniqueness.py"]
-notes = "Letzter main-Lauf rot (MAP-Drift). ruff/mypy nicht blockierend."
+todo = [".claude/rules/tooling.md weicht von ci.yml ab: 'CI enforces all four green' (ruff/black/mypy/pytest) - black läuft gar nicht, ruff/mypy nur beratend; Job-Liste ohne mypy, attr-defined, feature_map --check, cargo fmt, Prettier, Build, node:test (Nutzer, Regel-Datei)", "ruff, mypy, Prettier und ESLint-Warnungen erst nach einem Cleanup blockierend machen (quality-gate-sweep)"]
+notes = "PC-Test 2026-12-02 (main 2c7bec1): letzte 15 main-Läufe 12 grün, 3 abgebrochen (von neuerem Push abgelöst); Lauf 46690923474 auf 2c7bec1 in allen 3 Jobs grün. Blockierend: pytest, attr-defined (0 Befunde), MAP-Drift, feature_map --check, Rust clippy (dev + release) / fmt / test, ESLint-Fehler (0), Frontend-Build, node:test-Suiten. Nur beratend (|| true), lokal gemessen: ruff check 137 Befunde, ruff format 12 Dateien, mypy 124 Fehler in 16 Dateien, ESLint 176 Warnungen, Prettier 59 Dateien. PR #76 (CI für PRs gegen jede Basis) offen, andere Session."
 
 [[feature]]
 id = "ci-node-test-suites"

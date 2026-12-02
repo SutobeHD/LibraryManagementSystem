@@ -86,9 +86,11 @@ id = "metadata-merge-consolidation"
 group = "Bereinigung & Normalisierung"
 name = "Halbe Merge-Pfade konsolidieren"
 status = "partial"
+test = "testen"
 desc = "Doppelte Merge-/Smart-Playlist-Pfade aufräumen."
 related = ["artist-merge", "name-normalisation"]
-todo = ["/api/metadata/merge + GitMerge-Button vs. Artist-Merge", "gestubbter POST /api/artist/soundcloud"]
+todo = ["Labels-/Alben-Merge (GitMerge in MetadataView -> POST /api/metadata/merge) ist ein No-op: das Mapping landet in metadata_mappings.json, gelesen wird nur 'artists' (_normalize_artist_name). Empfehlung: Knopf auf Labels/Alben ausblenden, bis es einen echten Merge gibt; sonst Label-/Album-Alias in get_all_labels/get_all_albums + get_tracks_by_label/album beider DBs anwenden (Nutzer)", "Zwei Artist-Alias-Speicher: metadata_mappings.json 'artists' (wirkt noch, auch auf Label-Namen, weil Labels über _normalize_artist_name laufen) und artists.db (MergeDialog im Artist Hub) - auf artists.db zusammenführen", "POST /api/artist/soundcloud ist kein Stub mehr (Legacy-Shim auf /api/artists/{id}/link), hat keinen Frontend-Aufrufer und legt die Collection auch bei fehlgeschlagenem Link an - entfernen oder Collection erst nach erfolgreichem Link anlegen"]
+notes = "PC-Test 2026-12-02 (Library-Kopie 5042 Tracks, live): UI Labels-Tab, Merge Amsys (1) -> Pure Echo (25): POST 200, Mapping gespeichert, Liste unverändert. API ebenso ohne Wirkung: Label techlab.bp (105) -> Mutual Rytm (258), Album (11 Tracks) -> Album (14 Tracks). Artist-Alias über dieselbe Route wirkt (Funk Tribu 38 -> 5, Ziel FREE DL 120 -> 153); der Artists-Tab nutzt aber den MergeDialog (artists.db). /api/artist/soundcloud: ohne SC-Login 400, mit (simuliertem) Login 200 + Link-Zeile in artists.db, leerer Name 400."
 
 [[feature]]
 id = "clean-titles"

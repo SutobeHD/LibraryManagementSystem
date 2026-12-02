@@ -169,10 +169,12 @@ id = "analysis-accuracy-harness"
 group = "Validierung"
 name = "Genauigkeits-Harness (A/B + Selbsttest)"
 status = "shipped"
+test = "getestet"
+tested = "2026-12-02"
 desc = "A/B gegen die echte Rekordbox-Library und synthetischer Selbsttest (MIREX Acc-1/Acc-2)."
 paths = ["scripts/compare_rekordbox.py", "scripts/selftest_analysis.py", "tests/test_compare_rekordbox.py"]
 depends_on = ["analysis-engine"]
-notes = "Windows-Konsolen-Fix d96309f liegt nur auf Backup / 485cbfe."
+notes = "PC-Test 2026-12-02 (main 2c7bec1, Library-Kopie, max. 12 Tracks): compare_rekordbox.py auf 12 Tracks (2 Prozesse x 6, 6 min) - alle 12 Zeilen identisch mit dem Lauf vom 2026-11-25 (BPM Acc-1 12/12, 9/12 gleich RB, Grid Median 4,4 ms / Mittel 18,3 ms, Key exakt 5/12); die 49er-Werte (BPM 46/49, Grid Median 4,9 ms) nicht neu gemessen, die Teilmenge ist bitgleich. Selbsttest 12 synthetische Tracks: BPM Acc-1 9/12 (3x doppelte BPM bei 77-80 BPM), Acc-2 12/12, Key exakt 12/12, Beat-F 0,902. Windows-Konsolen-Fix (stdout utf-8) ist auf main (compare_rekordbox.py:43, selftest_analysis.py:29)."
 
 [[feature]]
 id = "analysis-real-world-validation"
