@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- Duplicate finder:
+  - New: finds the same recording in another format or bitrate (an MP3 or AAC made
+    from the AIFF, a 128k re-encode) and trimmed copies or edits, not only identical
+    files. Each group says how it matched (exact copy, other encode, possible
+    trimmed/edit) with a confidence, and the list filters by that.
+  - Faster: fingerprints are kept per file, so a rescan only reads new or changed
+    files: the whole library in 7 s instead of 81 s (the first scan takes ~3.5 min).
+  - New: a running scan shows its phase and can be cancelled; fingerprints finished
+    so far are kept. Leaving the page no longer loses the scan: coming back shows its
+    progress or its result.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load
