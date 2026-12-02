@@ -46,7 +46,8 @@ def test_hash_shape_and_determinism() -> None:
     assert w1.dtype == np.uint32 and len(w1) == expected == len(a1)
     assert np.array_equal(w1, w2) and np.array_equal(a1, a2)
     assert a1.all(), "a continuous signal has no quiet frames"
-    assert len(np.unique(w1)) > 0.9 * len(w1), "words carry information"
+    # A chord lasts ~11 hops here, so neighbouring words repeat now and then.
+    assert len(np.unique(w1)) > 0.7 * len(w1), "words carry information"
 
 
 def test_too_short_signal_gives_empty_print() -> None:
@@ -66,7 +67,9 @@ def test_gain_change_keeps_the_words() -> None:
 def test_silence_is_inactive_and_never_counts() -> None:
     pcm = np.concatenate([np.zeros(SR * 5, np.int16), music_like(25, 3)])
     fp = make_fp(pcm)
-    quiet_frames = int(5 * afp.FRAMES_PER_S) - 10
+    # Word k reads analysis frames k and k+1; both must lie in the silence.
+    quiet_frames = (5 * SR - afp.N_FFT) // afp.HOP - 1
+    assert quiet_frames > 150
     assert not fp.active[:quiet_frames].any()
     assert fp.active[-100:].all()
 
@@ -105,6 +108,18 @@ def test_noise_added_copy_has_low_ber() -> None:
     al = afp.align(make_fp(pcm), make_fp(noisy), min_overlap=400)
     assert al is not None and al.offset == 0
     assert al.ber < 0.1
+
+
+def test_offset_scores_best_honours_max_offset() -> None:
+    pcm = music_like(60, 13)
+    a, b = make_fp(pcm), make_fp(pcm[int(20.0 * SR) :])
+    scores = afp.offset_scores(a, b, min_overlap=200)
+    assert scores is not None
+    assert abs(scores.best().offset_s - 20.0) < 0.05
+    near = scores.best(max_offset=int(2 * afp.FRAMES_PER_S))
+    assert near is not None
+    assert abs(near.offset) <= int(2 * afp.FRAMES_PER_S)
+    assert near.ber > 0.3, "no match within 2 s of zero"
 
 
 def test_align_respects_min_overlap() -> None:

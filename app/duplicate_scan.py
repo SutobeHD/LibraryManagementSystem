@@ -8,15 +8,16 @@ Flow of :func:`run_scan` (one library scan):
   3. ``match``       candidates from an inverted index over a value-sampled
                      quarter of all fingerprint words with offset votes, then
                      every candidate pair is aligned and classified.
-  4. groups          union-find over the classified pairs; each member is
-                     labelled against the group's reference track.
+  4. groups          union-find over the classified pairs, then each component
+                     is split: a group is the best-quality reference + the
+                     members that match it directly (no chains).
 
 Match classes (``kind``):
   * ``exact``   identical decoded audio and duration (copy, retag, WAV/FLAC/AIFF
                 of the same PCM). Confidence 1.0.
-  * ``encode``  same recording, other encode: aligned within
-                :data:`ENCODE_MAX_OFFSET_S`, same length within
-                :data:`ENCODE_MAX_DUR_DIFF_S`, BER <= :data:`ENCODE_MAX_BER`.
+  * ``encode``  same recording, other encode: same length within
+                :data:`ENCODE_MAX_DUR_DIFF_S`, BER <= :data:`ENCODE_MAX_BER` at
+                an offset within :data:`ENCODE_MAX_OFFSET_S`.
   * ``partial`` possible duplicate (trimmed / edited): BER <=
                 :data:`PARTIAL_MAX_BER` over >= :data:`MIN_OVERLAP_S` at any
                 offset.
@@ -67,6 +68,8 @@ SAMPLE_BITS = 2
 MAX_BUCKET = 64
 #: Offset votes (+-1 frame) a pair needs before it is aligned.
 MIN_VOTES = 6
+#: Components up to this size compare every member with a reference directly.
+MAX_DIRECT_COMPONENT = 64
 
 LOSSLESS_EXT = frozenset({".aiff", ".aif", ".wav", ".flac", ".alac"})
 _HASH_MULT = np.uint32(2654435761)
@@ -253,8 +256,8 @@ def find_candidates(
         keep = fp.active & (((fp.words * _HASH_MULT) >> shift) == 0)
         idx = np.flatnonzero(keep)
         words_l.append(fp.words[idx])
-        track_l.append(np.full(len(idx), t, dtype=np.int64))
-        pos_l.append(idx.astype(np.int64))
+        track_l.append(np.full(len(idx), t, dtype=np.int32))
+        pos_l.append(idx.astype(np.int32))
     if not words_l:
         return []
     words = np.concatenate(words_l)
@@ -325,6 +328,16 @@ def _length_s(fp: afp.AudioFingerprint) -> float:
     return fp.duration_s if fp.duration_s is not None else fp.decoded_s
 
 
+def _relation(kind: str, confidence: float, alignment: afp.Alignment) -> Relation:
+    return Relation(
+        kind,
+        round(confidence, 3),
+        round(alignment.ber, 4),
+        round(alignment.offset_s, 2),
+        round(alignment.overlap_s, 1),
+    )
+
+
 def classify(a: afp.AudioFingerprint, b: afp.AudioFingerprint) -> Relation | None:
     """Relation of b to a, or None when they are not the same recording."""
     dur_diff = abs(_length_s(a) - _length_s(b))
@@ -332,26 +345,21 @@ def classify(a: afp.AudioFingerprint, b: afp.AudioFingerprint) -> Relation | Non
         return Relation(KIND_EXACT, 1.0, 0.0, 0.0, round(min(a.decoded_s, b.decoded_s), 1))
     shorter = min(a.decoded_s, b.decoded_s)
     min_s = max(MIN_OVERLAP_FLOOR_S, min(MIN_OVERLAP_S, 0.8 * shorter))
-    alignment = afp.align(a, b, int(min_s * afp.FRAMES_PER_S))
+    scores = afp.offset_scores(a, b, int(min_s * afp.FRAMES_PER_S))
+    if scores is None:
+        return None
+    if dur_diff <= ENCODE_MAX_DUR_DIFF_S:
+        # Same length: copies line up near offset 0. A loop-based track can score
+        # lower whole bars away, so the near-zero alignment decides first.
+        local = scores.best(int(ENCODE_MAX_OFFSET_S * afp.FRAMES_PER_S))
+        if local is not None and local.ber <= ENCODE_MAX_BER:
+            return _relation(KIND_ENCODE, max(0.0, 1.0 - 2.0 * local.ber), local)
+    alignment = scores.best()
     if alignment is None or alignment.ber > PARTIAL_MAX_BER:
         return None
     score = max(0.0, 1.0 - 2.0 * alignment.ber)
-    offset_s = alignment.offset_s
-    if (
-        alignment.ber <= ENCODE_MAX_BER
-        and abs(offset_s) <= ENCODE_MAX_OFFSET_S
-        and dur_diff <= ENCODE_MAX_DUR_DIFF_S
-    ):
-        kind, confidence = KIND_ENCODE, score
-    else:
-        kind = KIND_PARTIAL
-        confidence = score * min(1.0, alignment.overlap_s / FULL_OVERLAP_S)
-    return Relation(
-        kind,
-        round(confidence, 3),
-        round(alignment.ber, 4),
-        round(offset_s, 2),
-        round(alignment.overlap_s, 1),
+    return _relation(
+        KIND_PARTIAL, score * min(1.0, alignment.overlap_s / FULL_OVERLAP_S), alignment
     )
 
 
@@ -430,70 +438,81 @@ def build_groups(
     uf = _UnionFind(n)
     for i, j in relations:
         uf.union(i, j)
-    components: dict[int, list[int]] = {}
+    components: dict[int, set[int]] = {}
     for i, j in relations:
-        root = uf.find(i)
-        members = components.setdefault(root, [])
-        for x in (i, j):
-            if x not in members:
-                members.append(x)
-
-    adjacency: dict[int, list[tuple[int, Relation]]] = {}
-    for (i, j), rel in relations.items():
-        adjacency.setdefault(i, []).append((j, rel))
-        adjacency.setdefault(j, []).append((i, _swap(rel)))
+        components.setdefault(uf.find(i), set()).update((i, j))
 
     groups: list[dict[str, Any]] = []
-    for members in components.values():
+    for component in components.values():
         if cancelled():
             raise ScanCancelled
-        ref = max(members, key=lambda x: (_quality_key(stats[x], fps[x]), -x))
-        rows = [_member_row(stats[ref], KIND_REFERENCE, 1.0, 0.0, 0.0, fps[ref])]
-        for m in members:
-            if m == ref:
-                continue
-            key = (ref, m) if ref < m else (m, ref)
-            rel = relations.get(key)
-            if rel is not None and key[0] != ref:
-                rel = _swap(rel)
-            if rel is None:
-                rel = classify(fps[ref], fps[m]) or _chained(ref, m, adjacency)
-            rows.append(
+        for ref, attached in _split_component(component, relations, stats, fps):
+            rows = [_member_row(stats[ref], KIND_REFERENCE, 1.0, 0.0, 0.0, fps[ref])]
+            rows += [
                 _member_row(stats[m], rel.kind, rel.confidence, rel.ber, rel.offset_s, fps[m])
+                for m, rel in attached
+            ]
+            rows[1:] = sorted(
+                rows[1:], key=lambda r: (_KIND_RANK[r["match_class"]], -r["confidence"], r["path"])
             )
-        rows[1:] = sorted(
-            rows[1:], key=lambda r: (_KIND_RANK[r["match_class"]], -r["confidence"], r["path"])
-        )
-        kind = max((r["match_class"] for r in rows[1:]), key=lambda k: _KIND_RANK[k])
-        confidence = min(r["confidence"] for r in rows[1:])
-        groups.append(
-            {
-                "master": stats[ref].path,
-                "match_class": kind,
-                "confidence": confidence,
-                "similarity": confidence,
-                "members": rows,
-            }
-        )
+            kind = max((r["match_class"] for r in rows[1:]), key=lambda k: _KIND_RANK[k])
+            confidence = min(r["confidence"] for r in rows[1:])
+            groups.append(
+                {
+                    "master": stats[ref].path,
+                    "match_class": kind,
+                    "confidence": confidence,
+                    "similarity": confidence,
+                    "members": rows,
+                }
+            )
     groups.sort(key=lambda g: (_KIND_RANK[g["match_class"]], -g["confidence"], g["master"]))
     return groups
 
 
-def _chained(ref: int, target: int, adjacency: dict[int, list[tuple[int, Relation]]]) -> Relation:
-    """Member linked to the reference only through others: weakest link on a BFS path."""
-    seen = {ref: 1.0}
-    frontier = [ref]
-    while frontier:
-        nxt = []
-        for node in frontier:
-            for other, rel in adjacency.get(node, []):
-                if other in seen:
-                    continue
-                seen[other] = min(seen[node], rel.confidence)
-                nxt.append(other)
-        frontier = nxt
-    conf = round(seen.get(target, 0.0) * 0.5, 3)
-    return Relation(KIND_PARTIAL, conf, 1.0, 0.0, 0.0)
+def _known_relation(
+    ref: int, other: int, relations: dict[tuple[int, int], Relation]
+) -> Relation | None:
+    """Relation of ``other`` to ``ref`` among the matched pairs (oriented from ref)."""
+    if ref < other:
+        return relations.get((ref, other))
+    rel = relations.get((other, ref))
+    return _swap(rel) if rel is not None else None
+
+
+def _split_component(
+    members: set[int],
+    relations: dict[tuple[int, int], Relation],
+    stats: Sequence[FileStat],
+    fps: Sequence[afp.AudioFingerprint],
+) -> list[tuple[int, list[tuple[int, Relation]]]]:
+    """Groups of one connected component: a reference + the members that match it.
+
+    Union-find also chains A-B-C where only A-B and B-C match (a DJ-set recording
+    that contains two different tracks). A group keeps only members that match
+    its reference; the rest form groups among themselves. Small components
+    compare each member with the reference directly, large ones use the matched
+    pairs only.
+    """
+    order = sorted(members, key=lambda x: (_quality_key(stats[x], fps[x]), -x), reverse=True)
+    direct = len(order) <= MAX_DIRECT_COMPONENT
+    out: list[tuple[int, list[tuple[int, Relation]]]] = []
+    while len(order) >= 2:
+        ref, rest = order[0], order[1:]
+        attached: list[tuple[int, Relation]] = []
+        left: list[int] = []
+        for m in rest:
+            rel = _known_relation(ref, m, relations)
+            if rel is None and (direct or fps[ref].digest == fps[m].digest):
+                rel = classify(fps[ref], fps[m])
+            if rel is None:
+                left.append(m)
+            else:
+                attached.append((m, rel))
+        if attached:
+            out.append((ref, attached))
+        order = left
+    return out
 
 
 def _member_row(

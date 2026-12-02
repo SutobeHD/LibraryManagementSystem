@@ -2,15 +2,14 @@
 
 Haitsma-Kalker style sub-band energy-difference hash on a fixed-rate mono
 decode, compared by bit error rate (BER) over every time offset so trimmed
-copies match too. Controlled set 2026-12-02 (29 files): identical audio
-BER 0, MP3 320/128, AAC 256, gain -3 dB, resample BER <= 0.033, a 20 s trim
-0.11 at the right offset, unrelated tracks >= 0.469.
+copies match too. Measured 2026-12-02 (controlled set of 29 files + library
+pairs): see docs/research/implement/inprogress_library-duplicate-fingerprint.md.
 
 Pipeline (:func:`compute`):
   1. ffmpeg (a decode-only PATH build is enough: s16le) -> mono 5512 Hz, the
      first ``WINDOW_S`` seconds. The container duration comes from ffmpeg's
      input banner.
-  2. Hann STFT, ``N_FFT`` 2048 (371 ms), ``HOP`` 256 (46.4 ms, 21.5 frames/s).
+  2. Hann STFT, ``N_FFT`` 2048 (371 ms), ``HOP`` 128 (23.2 ms, 43 frames/s).
   3. 33 log-spaced bands 300-2000 Hz -> one 32-bit word per frame:
      bit m = 1 if (E[n,m] - E[n,m+1]) - (E[n-1,m] - E[n-1,m+1]) > 0.
   4. MD5 over the decoded PCM: identical audio (``exact``) together with the
@@ -40,11 +39,15 @@ from app.config import FFMPEG_BIN
 logger = logging.getLogger(__name__)
 
 #: Bumped whenever decode or hash parameters change: cached prints go stale.
-FP_VERSION = 1
+FP_VERSION = 2
 SAMPLE_RATE = 5512
 WINDOW_S = 120.0
 N_FFT = 2048
-HOP = 256
+# Encoder delay shifts a lossy decode by ~13-25 ms (LAME: 1105 samples at
+# 44.1 kHz), about one hop here. With a 46.4 ms hop the shift fell mid-hop:
+# same-master MP3/AAC copies scored BER 0.10-0.17 and loop-based tracks aligned
+# whole bars off (library 2026-12-02); with 23.2 ms they score 0.005-0.10.
+HOP = 128
 FRAMES_PER_S = SAMPLE_RATE / HOP
 BAND_LO_HZ = 300.0
 BAND_HI_HZ = 2000.0
@@ -212,7 +215,7 @@ def hash_pcm(pcm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     y = pcm.astype(np.float32) / 32768.0
     frames = np.lib.stride_tricks.sliding_window_view(y, N_FFT)[::HOP]
     energies = np.empty((len(frames), N_BANDS), dtype=np.float32)
-    # Chunked: a whole 120 s window as one complex matrix is ~21 MB per thread.
+    # Chunked: a whole 120 s window as one complex matrix is ~42 MB per thread.
     for start in range(0, len(frames), _CHUNK_FRAMES):
         chunk = frames[start : start + _CHUNK_FRAMES] * window
         spec = sfft.rfft(chunk, axis=1)
@@ -298,11 +301,37 @@ def ber_at(a: AudioFingerprint, b: AudioFingerprint, offset: int) -> tuple[float
     return errors / (32.0 * n), n
 
 
-def align(a: AudioFingerprint, b: AudioFingerprint, min_overlap: int) -> Alignment | None:
-    """Lowest-BER offset over all offsets with >= ``min_overlap`` shared active frames.
+@dataclass(frozen=True)
+class OffsetScores:
+    """BER of b against a at every offset ``-(b.frames-1) .. a.frames-1`` (inf: too little overlap)."""
 
-    One FFT cross-correlation over the 32 bit planes (+-1, 0 when inactive)
-    scores every offset at once; the winner is re-scored exactly.
+    a: AudioFingerprint
+    b: AudioFingerprint
+    offsets: np.ndarray
+    ber: np.ndarray
+    min_overlap: int
+
+    def best(self, max_offset: int | None = None) -> Alignment | None:
+        """Lowest-BER offset (within +-``max_offset`` frames when given), re-scored exactly."""
+        ber = self.ber
+        if max_offset is not None:
+            ber = np.where(np.abs(self.offsets) <= max_offset, ber, np.inf)
+        k = int(np.argmin(ber))
+        if not np.isfinite(ber[k]):
+            return None
+        exact_ber, overlap = ber_at(self.a, self.b, int(self.offsets[k]))
+        if overlap < self.min_overlap:
+            return None
+        return Alignment(exact_ber, int(self.offsets[k]), overlap)
+
+
+def offset_scores(
+    a: AudioFingerprint, b: AudioFingerprint, min_overlap: int
+) -> OffsetScores | None:
+    """Score every offset with >= ``min_overlap`` shared active frames at once.
+
+    One FFT cross-correlation over the 32 bit planes (+-1, 0 when inactive);
+    None when no offset has enough overlap.
     """
     n, m = a.frames, b.frames
     if min(n, m) < max(1, min_overlap):
@@ -325,8 +354,12 @@ def align(a: AudioFingerprint, b: AudioFingerprint, min_overlap: int) -> Alignme
         return None
     ber = np.full(len(offsets), np.inf)
     ber[ok] = 0.5 - c[ok] / (64.0 * ov[ok])
-    k = int(np.argmin(ber))
-    exact_ber, overlap = ber_at(a, b, int(offsets[k]))
-    if overlap < min_overlap:
-        return None
-    return Alignment(exact_ber, int(offsets[k]), overlap)
+    return OffsetScores(a, b, offsets, ber, min_overlap)
+
+
+def align(
+    a: AudioFingerprint, b: AudioFingerprint, min_overlap: int, max_offset: int | None = None
+) -> Alignment | None:
+    """Lowest-BER offset over all offsets (or within +-``max_offset`` frames)."""
+    scores = offset_scores(a, b, min_overlap)
+    return scores.best(max_offset) if scores is not None else None

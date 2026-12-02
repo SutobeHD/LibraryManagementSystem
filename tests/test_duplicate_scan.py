@@ -53,6 +53,25 @@ def test_classify_trimmed_copy_is_partial_with_offset() -> None:
     assert rel.confidence > 0.5
 
 
+def test_classify_loop_track_with_encoder_delay_is_encode_near_zero() -> None:
+    """A copy delayed by half a hop (encoder delay) of a 4-s loop track.
+
+    A whole period away the frame grid lines up better than at offset 0, so the
+    global optimum sits 4 s off; the same-length copy must still be an encode.
+    """
+    period = 172 * afp.HOP + afp.HOP // 2
+    loop = music_like(period / SR + 0.01, 30)[:period]
+    pcm = np.tile(loop, 12)
+    delayed = np.concatenate([np.zeros(afp.HOP // 2, np.int16), pcm[: -(afp.HOP // 2)]])
+    a, b = make_fp(pcm, 300.0), make_fp(delayed, 300.0)
+    scores = afp.offset_scores(a, b, 200)
+    assert scores is not None
+    assert abs(scores.best().offset_s) > ds.ENCODE_MAX_OFFSET_S, "precondition"
+    rel = ds.classify(a, b)
+    assert rel is not None and rel.kind == ds.KIND_ENCODE
+    assert abs(rel.offset_s) <= 0.05
+
+
 def test_classify_unrelated_is_none() -> None:
     assert ds.classify(make_fp(music_like(60, 5), 200.0), make_fp(music_like(60, 6), 200.0)) is None
 
@@ -113,6 +132,29 @@ def test_build_groups_classes_reference_and_order() -> None:
     assert trimmed["match_class"] == ds.KIND_PARTIAL
     assert trimmed["offset_s"] == pytest.approx(20.0, abs=0.05)
     assert trimmed["duration_s"] == 380.0
+
+
+def test_groups_do_not_chain_through_a_recording() -> None:
+    """A DJ-set recording that contains two tracks must not glue those tracks together."""
+    x = music_like(60, 40)
+    y = music_like(60, 41)
+    rec = noisy(np.concatenate([x[: 40 * SR], y[: 40 * SR]]), 100, 42)
+    items: list[tuple[str, np.ndarray, float, int]] = [
+        ("x.aiff", x, 60.0, 30_000_000),
+        ("y.aiff", y, 60.0, 20_000_000),
+        ("set.mp3", rec, 80.0, 3_000_000),
+    ]
+    items += [(f"other {i}.mp3", music_like(60, 300 + i), 250.0, 9_000_000) for i in range(6)]
+    stats = [ds.FileStat(f"/m/{n}", ds.path_key(f"/m/{n}"), size, 1) for n, _, _, size in items]
+    fps = [make_fp(pcm, dur) for _, pcm, dur, _ in items]
+    assert {(0, 2), (1, 2)} <= set(ds.find_candidates(fps)), "precondition: the set matches both"
+
+    groups = ds.build_groups(stats, fps)
+    assert len(groups) == 1
+    assert [Path(m["path"]).name for m in groups[0]["members"]] == ["x.aiff", "set.mp3"]
+    assert groups[0]["members"][1]["match_class"] == ds.KIND_PARTIAL
+    # 40 s shared + 20 s where the set has moved on to y: BER over the whole overlap.
+    assert groups[0]["members"][1]["ber"] < 0.25
 
 
 def test_build_groups_honours_cancel() -> None:

@@ -456,7 +456,10 @@ Transcoding-robust audio fingerprint for the duplicate finder.
 - `  Alignment.offset_s()`
 - `  Alignment.overlap_s()`
 - `ber_at()` — Exact BER over frames active in both at ``offset``; ``(1.0, 0)`` without overlap.
-- `align()` — Lowest-BER offset over all offsets with >= ``min_overlap`` shared active frames.
+- `OffsetScores` — BER of b against a at every offset ``-(b.frames-1) ..
+- `  OffsetScores.best()` — Lowest-BER offset (within +-``max_offset`` frames when given), re-scored exactly.
+- `offset_scores()` — Score every offset with >= ``min_overlap`` shared active frames at once.
+- `align()` — Lowest-BER offset over all offsets (or within +-``max_offset`` frames).
 
 ### `app/audio_tags.py`
 
@@ -2138,6 +2141,8 @@ Frontend-wide constants.
 - `ARTIST_CATALOGUE_TIMEOUT_MS()` — Axios timeout for the artist catalogue read (GET /api/artists/{id}/catalogue).
 - `ARTIST_DOWNLOAD_POLL_INTERVAL_MS()` — Poll cadence for a running artist batch download (POST /api/artists/{id}/ download-missing → job_id…
 - `ARTIST_DOWNLOAD_MAX_POLL_FAILURES()` — Consecutive failed download-status polls tolerated before the view stops waiting and says it lost t…
+- `DUPLICATE_SCAN_POLL_INTERVAL_MS()` — Poll cadence for a running duplicate scan (POST /api/duplicates/scan → job_id, then GET /api/duplic…
+- `DUPLICATE_SCAN_MAX_POLL_FAILURES()` — Consecutive failed duplicate-scan polls tolerated before the view says it lost the scan (backend re…
 - `ARTIST_CATALOGUE_PAGE_SIZE()` — Rows one catalogue bucket renders before the "show more" button.
 - `SMART_PLAYLIST_LABEL_THRESHOLD()` — Minimum tracks a label needs before POST /api/library/smart-playlists writes a playlist for it.
 - `CLEAN_TITLES_PREVIEW_ROWS()` — Before/after pairs the "Clean" confirm dialog lists before it writes any title.
@@ -2318,7 +2323,7 @@ Stage pipeline (in execution order) — covers BOTH SC-DL and local-import
 
 ### `frontend/src/components/DuplicateView.jsx`
 
-DuplicateView — Acoustic Duplicate Finder & Merge UI Left panel: list of duplicate groups with similarity badge.
+DuplicateView — Acoustic Duplicate Finder & Merge UI Left panel: list of duplicate groups with match class + confidence, filterable by clas…
 
 ### `frontend/src/components/FormatConverterView.jsx`
 
@@ -4085,6 +4090,7 @@ Sub-band hash fingerprint: invariances, offset search, blobs, ffmpeg decode.
 - `test_align_off_grid_trim_still_matches()`
 - `test_align_unrelated_audio_stays_near_random()`
 - `test_noise_added_copy_has_low_ber()`
+- `test_offset_scores_best_honours_max_offset()`
 - `test_align_respects_min_overlap()`
 - `test_blob_round_trip()`
 - `test_parse_duration_from_ffmpeg_banner()`
@@ -4463,9 +4469,11 @@ Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job 
 - `test_classify_exact_needs_same_audio_and_length()`
 - `test_classify_other_encode()`
 - `test_classify_trimmed_copy_is_partial_with_offset()`
+- `test_classify_loop_track_with_encoder_delay_is_encode_near_zero()` — A copy delayed by half a hop (encoder delay) of a 4-s loop track.
 - `test_classify_unrelated_is_none()`
 - `test_find_candidates_keeps_related_pairs_only()`
 - `test_build_groups_classes_reference_and_order()`
+- `test_groups_do_not_chain_through_a_recording()` — A DJ-set recording that contains two tracks must not glue those tracks together.
 - `test_build_groups_honours_cancel()`
 - `test_cache_round_trip_and_invalidation()`
 - `test_cache_ignores_other_fingerprint_versions()`
