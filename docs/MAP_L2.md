@@ -1223,6 +1223,133 @@ Importing pyrekordbox without letting it reconfigure our logging.
 
 - `quiet_import()` — Restore the root logger's level and handlers after the import.
 
+### `app/quality_audit/__init__.py`
+
+quality_audit — honest A-D quality map of the library (feature ``quality-tiers-audit``).
+
+### `app/quality_audit/probe.py`
+
+File-side inputs of the quality audit: ffprobe facts, the lossy original, the PCM decode.
+
+- `is_lossless_codec()`
+- `ProbeInfo` — ffprobe facts of the first audio stream (None = unknown).
+- `  ProbeInfo.to_dict()`
+- `  ProbeInfo.from_dict()`
+- `ffprobe()` — Probe ``path``.
+- `mp3_encoder_settings()` — LAME preset string from the Xing/LAME header ("-V 0", "-b 320"), when present.
+- `DirListingCache` — ``os.listdir`` per directory, memoised for one scan / report pass.
+- `  DirListingCache.names()`
+- `find_lossy_original()` — Newest ``<stem><lossy-ext>.backup-<ts>`` sibling of a converted file, else None.
+- `DecodeResult` — One full decode of a file: profile + PCM statistics + what ffmpeg complained about.
+- `decode_profile()` — Decode ``path`` to s16le through ffmpeg and accumulate its spectrum.
+- `file_signature()` — (size, mtime_ns) or None when the file is gone / unreadable.
+
+### `app/quality_audit/routes.py`
+
+``/api/quality/*`` — report, background scan, per-track override, spectrogram, plan.
+
+- `quality_report()` — Tier counts for the whole library + one filtered page of rows.
+- `quality_plan()` — Re-format plan: every C/D track with its suggested action (list only).
+- `quality_status()`
+- `ScanReq`
+- `quality_scan()` — Start (or resume) the background scan.
+- `quality_stop()` — Stop the scan; finished measurements stay stored, the next start resumes.
+- `quality_track()`
+- `OverrideReq`
+- `quality_override()` — Set (or with ``tier: null`` clear) the user's tier for one track.
+- `quality_spectrogram()` — Spectrogram with the tier lines; decoded on demand (read-only on the file).
+
+### `app/quality_audit/scanner.py`
+
+Resumable background scan + report / re-format plan assembly.
+
+- `ScanBusyError` — A scan is already running.
+- `ScanJob`
+- `is_stream()`
+- `measure_file()` — Measure one file.
+- `scan_one()` — Measure + store one job.
+- `QualityScanner` — One background scan at a time; status() is cheap enough to poll.
+- `  QualityScanner.is_running()`
+- `  QualityScanner.start()`
+- `  QualityScanner.stop()`
+- `  QualityScanner.wait()` — Join the workers (tests / shutdown).
+- `  QualityScanner.status()`
+- `clear_caches()` — Forget file signatures + directory listings (tests, after file operations).
+- `evaluate_track()` — Report row for one library track (verdict + the facts behind it).
+- `build_report()` — Rows for every track + summary counts (tiers, paper/spectral matrix, flags).
+- `filter_rows()`
+- `scan_jobs()` — Jobs for the scan, lossless containers first (that is where fakes hide).
+- `failed_track_ids()` — Tracks whose stored measurement could not open or fully decode the file.
+- `track_detail()` — Report row + raw measurement for one track (detail drawer).
+
+### `app/quality_audit/spectrogram.py`
+
+On-demand spectrogram PNG of one track, with the tier lines drawn in.
+
+- `SpectrogramAccumulator` — Folds a stream of s16 PCM into ``columns`` time columns of mean power.
+- `  SpectrogramAccumulator.feed_bytes()`
+- `  SpectrogramAccumulator.matrix()` — (bins, columns) dB matrix, low frequencies first; None when nothing decoded.
+- `render_png()` — Draw the dB matrix with frequency / time axes and the tier lines.
+- `SpectrogramError` — The file cannot be decoded into a spectrogram.
+- `spectrogram_png()` — PNG bytes of ``path``'s spectrogram (cached per file version).
+
+### `app/quality_audit/spectrum.py`
+
+Spectral measurement on decoded 16-bit PCM: cutoff, lowpass step, clipping, stereo.
+
+- `fft_size_for()` — STFT size keeping bins near 10-12 Hz wide for every common rate.
+- `full_scale_db()` — Profile level of a full-scale sine for ``n_fft`` (Hann: peak = n_fft/4).
+- `PcmStats` — Everything one decode pass yields besides the profile.
+- `SpectrumAccumulator` — Streams interleaved s16 PCM and accumulates a loudness-gated mean-dB spectrum.
+- `  SpectrumAccumulator.feed_bytes()` — Feed raw interleaved s16le bytes (any length; partial samples are carried).
+- `  SpectrumAccumulator.feed()` — Feed an ``(n, channels)`` int16 block.
+- `  SpectrumAccumulator.profile()` — Gated mean-dB profile and the number of frames in it (None when all silent).
+- `  SpectrumAccumulator.stats()`
+- `ProfileAnalysis` — What the profile says about the bandwidth (all Hz values rounded to 1 Hz).
+- `  ProfileAnalysis.to_dict()`
+- `analyse_profile()` — Cutoff + lowpass step from a mean-dB profile (see module docstring).
+- `profile_to_bytes()` — Compact storage form: float16 little-endian (0.01-0.06 dB precision is plenty).
+- `profile_from_bytes()`
+
+### `app/quality_audit/store.py`
+
+Own SQLite cache of the quality audit: measurements + per-track overrides.
+
+- `db_path()`
+- `path_key()` — Store key of a file path: one spelling per file on this OS.
+- `close()` — Drop the shared connection (tests switch the DB path between cases).
+- `version()`
+- `put_measurement()`
+- `get_measurement()`
+- `all_measurements()` — Every row without its profile blob, keyed by path key.
+- `get_profile()`
+- `update_analysis()`
+- `count_measurements()`
+- `set_override()`
+- `clear_override()`
+- `all_overrides()`
+
+### `app/quality_audit/tiers.py`
+
+Paper tier, spectral tier, final tier, flags and the re-format plan action.
+
+- `worse()`
+- `a_threshold()`
+- `lossy_tier()` — Paper tier of a lossy stream from codec family + average bitrate.
+- `Rating`
+- `  Rating.defect()`
+- `paper_rating()` — Paper tier from what the file declares (+ its known lossy original).
+- `provisional_paper()` — Paper tier before a file is probed: Rekordbox fields + file size, no ffprobe.
+- `SpectralRating`
+- `spectral_rating()`
+- `Measurement` — What one decode pass measured.
+- `Verdict`
+- `  Verdict.add()`
+- `  Verdict.to_dict()`
+- `judge()` — Final tier + flags for one track (rules in the module docstring).
+- `plan_action()` — Re-format plan entry for a C/D track: (action, reason); None for A/B/no tier.
+- `file_ext()`
+
 ### `app/rate_limit.py`
 
 In-process token-bucket rate limiter for the FastAPI sidecar.
@@ -5305,6 +5432,37 @@ PopularityStore tests (underground-mainstream-classifier T1-T3).
 - `test_delete_one_platform_and_whole_track()`
 - `test_upsert_validates_empty_keys()`
 - `test_migrate_runs_from_old_version()`
+
+### `tests/test_quality_audit.py`
+
+Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable scan, routes.
+
+- `test_lowpass_at_16k_is_a_hard_edge_rated_d()`
+- `test_lowpass_lands_in_its_spectral_tier()`
+- `test_full_band_noise_has_no_step_and_rates_a()`
+- `test_silence_has_no_cutoff()`
+- `test_clipping_and_dual_mono_are_measured()`
+- `test_profile_round_trips_through_float16()`
+- `test_lossy_paper_tier()`
+- `test_paper_rating_rules()`
+- `test_provisional_paper_uses_size_for_m4a()`
+- `test_fake_lossless_is_converted_inflated_and_d()`
+- `test_known_lossy_original_is_converted_not_inflated()`
+- `test_upsampled_mp3_is_inflated()`
+- `test_cutoff_near_a_deciding_line_is_check()`
+- `test_natural_rolloff_on_lossless_is_check_and_keep()`
+- `test_truncated_file_is_a_defect()`
+- `test_override_wins_and_is_marked()`
+- `qstore()`
+- `test_store_round_trip_and_override()`
+- `library_files()`
+- `test_scan_stops_and_resumes_without_remeasuring()`
+- `test_changed_file_is_stale_and_rescanned()`
+- `quality_api()`
+- `test_routes_scan_report_override_plan()`
+- `test_mutations_need_a_session()`
+- `test_decode_profile_through_ffmpeg()`
+- `test_spectrogram_png()`
 
 ### `tests/test_rate_limit.py`
 

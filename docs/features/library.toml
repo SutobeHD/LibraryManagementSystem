@@ -282,12 +282,15 @@ notes = "PC-Test 2026-11-28 (fix/library-tools-pc-test, Library-Kopie live, 5042
 id = "quality-tiers-audit"
 group = "Qualität & Duplikate"
 name = "Qualitäts-Audit A-D"
-status = "partial"
+status = "in_progress"
+branch = "feat/quality-audit-spectral"
+research = "quality-tiers-audit"
 desc = "Ehrliche Qualitätskarte (Papier- + Spektral-Rating, schlechteres gewinnt) als Basis für das große Re-Format."
-paths = ["scripts/dev/scan_audio_quality.py", "scripts/dev/rescan_unreadable.py"]
+paths = ["app/quality_audit/", "tests/test_quality_audit.py", "scripts/dev/scan_audio_quality.py", "scripts/dev/rescan_unreadable.py"]
+routes = ["/api/quality"]
 related = ["quality-upgrade-finder", "format-converter", "quality-settings-lossless-tagging", "library-health-filters"]
 todo = ["Spektral-Messung für alle Tracks", "Flags konvertiert/aufgeblasen/prüfen + Spektrogramm + Override", "Re-Format-Plan"]
-notes = "Tiers bestätigt 2026-10-24 (A Verlustfrei / B Club / C Notspielbar / D Unspielbar). Papier: A 301, B 4240, C 35, D 126. Scanner nur auf feat/artist-hub."
+notes = "Tiers bestätigt 2026-10-24 (A Verlustfrei / B Club / C Notspielbar / D Unspielbar). Papier: A 301, B 4240, C 35, D 126. Scanner-Skripte liegen auf main (scripts/dev/), App-Messung in app/quality_audit/ (eigener Store quality_audit.db, nie master.db)."
 
 [[feature]]
 id = "quality-upgrade-finder"
@@ -298,6 +301,7 @@ research = "library-quality-upgrade-finder"
 desc = "Pro Track Qualität messen (ffprobe + Spektral-Cutoff, Transcode-Erkennung), bessere Quellen vorschlagen; Swap via Format-Converter."
 paths = ["app/quality_engine.py", "tests/test_quality_engine.py"]
 depends_on = ["external-track-match", "format-converter", "quality-tiers-audit"]
+notes = "Messung (ffprobe, Spektral-Cutoff, Transcode-Erkennung, Tiers A-D) liefert seit 2026-12-02 quality-tiers-audit (app/quality_audit/, /api/quality/*, Store quality_audit.db) - Phase-1a/1b nicht neu bauen, Store + Re-Format-Plan (/api/quality/plan) konsumieren."
 related = ["extended-remix-finder", "unified-downloader"]
 todo = ["Verdict-Heuristik auf die Tiers A-D umstellen", "librosa 0.10.1 -> 0.11.0 (CVE-Check)", "Phase-1a probe + Route", "Phase-3 Swap via format-swap trigger=quality_verdict"]
 

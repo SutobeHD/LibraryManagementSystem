@@ -70,6 +70,14 @@
 | `app/playcount_sync.py` | playcount_sync.py — USB Play-Count Sync Engine |
 | `app/popularity_engine.py` | Popularity sidecar engine — SoundCloud-only at M1 (underground-mainstream T1-T3). |
 | `app/pyrekordbox_compat.py` | Importing pyrekordbox without letting it reconfigure our logging. |
+| `app/quality_audit/__init__.py` | quality_audit — honest A-D quality map of the library (feature ``quality-tiers-audit``). |
+| `app/quality_audit/probe.py` | File-side inputs of the quality audit: ffprobe facts, the lossy original, the PCM decode. |
+| `app/quality_audit/routes.py` | ``/api/quality/*`` — report, background scan, per-track override, spectrogram, plan. |
+| `app/quality_audit/scanner.py` | Resumable background scan + report / re-format plan assembly. |
+| `app/quality_audit/spectrogram.py` | On-demand spectrogram PNG of one track, with the tier lines drawn in. |
+| `app/quality_audit/spectrum.py` | Spectral measurement on decoded 16-bit PCM: cutoff, lowpass step, clipping, stereo. |
+| `app/quality_audit/store.py` | Own SQLite cache of the quality audit: measurements + per-track overrides. |
+| `app/quality_audit/tiers.py` | Paper tier, spectral tier, final tier, flags and the re-format plan action. |
 | `app/rate_limit.py` | In-process token-bucket rate limiter for the FastAPI sidecar. |
 | `app/rbep_parser.py` | RBEP Parser — Parses Rekordbox Editor Project (.rbep) files. |
 | `app/rekordbox_bridge.py` | *(no module docstring)* |
@@ -387,6 +395,7 @@
 | `tests/test_playcount_sync.py` | Tests for app/playcount_sync.py — USB <-> PC play-count sync engine. |
 | `tests/test_playlist_tracks_light.py` | Track-list routes answer light rows by default (app/main.py ``_track_list_response``). |
 | `tests/test_popularity_engine.py` | PopularityStore tests (underground-mainstream-classifier T1-T3). |
+| `tests/test_quality_audit.py` | Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable scan, routes. |
 | `tests/test_rate_limit.py` | Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter. |
 | `tests/test_rbep_parser.py` | Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser. |
 | `tests/test_rekordbox_bridge.py` | Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library. |
