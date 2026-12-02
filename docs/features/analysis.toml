@@ -146,8 +146,8 @@ desc = "Popularität aus Playcounts: 2D-Display + 1D-Aggregat (SC 0.80 / Spotify
 paths = ["app/popularity_engine.py", "app/popularity_audit.py", "scripts/dev/popularity_audit_cli.py", "tests/test_popularity_engine.py", "tests/test_popularity_audit.py"]
 routes = ["/api/popularity"]
 depends_on = ["external-track-match", "sc-api-client"]
-todo = ["T4 ECDF + Spotify-Carve-out", "T5 Aggregator", "T6 playback_count im SC-Payload", "T9 Routen", "2D-Display-UI"]
-notes = "Nur Store/CRUD (T1-T3), kein Aufrufer."
+todo = ["T12 PC-Beweis: 30 echte SC-Tracks auf Library-Kopie", "M2 Spotify- + Last.fm-Adapter", "2D-Display-UI (M2)"]
+notes = "M1 T1-T11 auf feat/popularity-classifier-m1 (05e3e6e, fbb46a6): log10 + ECDF + Bänder, gewichtetes Aggregat (SC 0,80 / Spotify 0,20, settings.json), Genre-/ISRC-Audit + CLI, playback_count im SC-Payload, 4 Routen /api/popularity (GET, refresh, scan + Status), Telemetrie; 67 Tests. Ohne Spotify-Keys lauffähig. Kein UI (2D-Display = M2)."
 
 # ── Genre ─────────────────────────────────────────────────────────────────
 

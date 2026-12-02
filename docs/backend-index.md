@@ -153,6 +153,16 @@ Marker convention in the route tables below:
 | GET | `/api/insights/no_artwork` | Tracks missing embedded artwork |
 | GET | `/api/insights/lost` | Tracks whose file paths no longer exist on disk |
 
+### Popularity Endpoints
+Underground ↔ mainstream score per track (`app/popularity_engine.py`, M1 = SoundCloud only). All four answer 404 `popularity_disabled` when `settings.json` `popularity_enabled` is `false` — checked before the sidecar is created, a platform called or the library audited. Unknown track id → 404.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/popularity/{tid}` | Cached score, never calls a platform → `{track_id, aggregate_score (0..1 or null), aggregate_band (underground / niche / rising / mainstream / unknown), confidence (high / low / null), weights, platforms[], audit}`. `platforms[]` = the 2D display: per platform `raw_count`, `log_count`, `percentile`, `display_mode` (`ecdf`; Spotify `raw_pct`), `ecdf_basis` (`library_ecdf` / `genre_ecdf` / `raw_pct`), `ecdf_size`, `weight`, `match_method` (`permalink` / `fuzzy` / `none`), `match_confidence`, `fetched_at`, `stale`. `audit` = genre mode, coverage, total, generated_at. First call runs the library audit (cached 24 h) |
+| POST | `/api/popularity/{tid}/refresh` `[AUTH]` | Fetch the track's playcount unless fresh within the TTL (SoundCloud 24 h); `?force=true` bypasses, `?platforms=soundcloud` narrows (unknown name → 422). One SoundCloud call: Comment SC URL → `/resolve`, else one `/tracks?q=` page fuzzy-matched at 0.80 with a 10 s duration veto. Miss cached as `none` row. Answers the GET shape. 401 `auth_expired` (no SC login / SC rejected the token), 429 `sc_rate_limited`, 503 when the token cannot be renewed |
+| POST | `/api/popularity/scan` `[AUTH]` | Background scan of every library track due for a fetch (daemon thread, snapshot of the library). Body optional `{platforms?, limit? (1..1e6), force?}` → `{job_id, state, platforms, queued, ttl_skipped, unmatchable, done, matched, unmatched, errors, calls_used, error, started_at, finished_at, already_running}`. Single-flight: while one runs its job comes back with `already_running: true`. Call budget = queued lookups; 0.3 s between calls; a full scan re-runs the audit. 401 without SC login |
+| GET | `/api/popularity/scan/{job_id}` | Status of a scan (same shape, `state` `running` / `done` / `error`, `error` `auth_expired` / `rate_limited` / `sc_refresh_unavailable` / `storage` / `budget`). Last 20 jobs kept in memory; unknown id → 404 |
+
 ### Tools Endpoints
 | Method | Path | Description |
 |--------|------|-------------|
@@ -764,3 +774,21 @@ The one `/ws/2` JSON client — every feature asking MusicBrainz goes through it
 | `search_artists(name, limit=5)` | `list[dict]` | Lucene-escaped phrase over `artist:` OR `alias:`, ≤ `MAX_SEARCH_LIMIT` (25), score desc. Candidates only — nothing binds on a name. |
 | `is_mbid(value)` | `bool` | UUID-shape check. |
 | `MusicBrainzError` / `MusicBrainzUnavailable` | exception | 4xx / non-JSON vs network / 5xx / still-503-after-retry. A 404 is `None`, not an error. |
+
+---
+
+## Popularity (`app/popularity_engine.py`, `app/popularity_audit.py`)
+
+Underground ↔ mainstream classifier, M1 of `docs/research/implement/inprogress_analysis-underground-mainstream-classifier.md`. Sidecar SQLite `~/.cache/rb_editor_pro/popularity/popularity.sqlite` (WAL, one row per `(track_id, platform)`), never `master.db`; `rm` it = clean reset. Routes: see "Popularity Endpoints". Never logged: raw playcounts, titles, tokens. Tests: `tests/test_popularity_engine.py`, `tests/test_popularity_audit.py`.
+
+| Symbol | Description |
+|--------|-------------|
+| `PopularityStore` | Sidecar store: migrate-on-open (`popularity_meta.schema_version`), `upsert` / `get` / `get_all` / `get_stale(ttl)` / `rows_for_platform` / `update_percentiles` / `delete`. Writes under a `threading.Lock`; no `_db_write_lock` (not Rekordbox) |
+| `log_count`, `Ecdf`, `build_ecdf_index` | `log10(1 + count)` + empirical CDF per platform over the library's scored rows; a genre cluster gets its own ECDF only when the audit says `genre_aware` and it holds `min_genre_cluster` (default 100, floor 30) samples |
+| `normalize_for_aggregate(platform, raw, ecdf)` | 0..1 per platform. Spotify carve-out: `raw / 100`, no log / ECDF (its `popularity` is a rank, not a playcount) |
+| `aggregate(scores, weights)`, `score_to_band` | Weighted mean over platforms with a score and weight > 0 → `(score, confidence)`: high ≥ 2 platforms, low 1, None 0 (band `unknown`, never a pessimistic "underground"). Bands 0.25 / 0.55 / 0.75 |
+| `PopularityConfig.from_settings(settings)` | `popularity_enabled` (true), `popularity_weights` (SoundCloud 0.80 / Spotify 0.20 / Last.fm 0 / Beatport 0), `popularity_platforms`, `popularity_bands`, `popularity.min_genre_cluster`; a missing or invalid key = default (logged) |
+| `lookup_soundcloud(track, token, get=)` | One SC call per track: Comment SC track URL → `/resolve` (`permalink`, 1.0); else `/tracks?q=<artist> <title>` (10 results) → `external_track_match.fuzzy_match_with_score` at 0.80 + 10 s duration veto (`fuzzy`). → `Lookup(status, raw_count, match_method, match_confidence, calls)`; 404 / below threshold = `no_match`, network = `error` (not cached), auth / 429 raise |
+| `PopularityService` | What the routes call: `track_payload` (GET shape), `refresh` (TTL-aware), `start_scan` / `scan_status` (single-flight daemon thread over a library snapshot, `CallBudget`, 0.3 s spacing, token re-read every 100 tracks). Outbound host allowlist `ALLOWED_HOSTS = {"api.soundcloud.com"}` |
+| `PopularityTelemetry` | `op=popularity_telemetry` line every 1000 events or 300 s: fetch rate, cache-hit / match / no-match / TTL-skip ratios, rate-limit and host-denied counts |
+| `popularity_audit.run_audit(tracks)` | Genre coverage (normalised: lowercase, trailing parenthetical dropped) → `genre_mode` `library_only` < 0.50 ≤ `hybrid` < 0.80 ≤ `genre_default`; clusters ≥ 100 / ≥ 50; top 20 genres; ISRC per source (`soundcloud` / `local` / streaming). `validate_audit`, atomic `write_audit`, `load_or_run_audit` (re-used 24 h while the library size is unchanged). CLI: `scripts/dev/popularity_audit_cli.py` |

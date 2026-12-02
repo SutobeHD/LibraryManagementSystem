@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- Popularity (underground / mainstream), backend only so far:
+  - Added: a popularity score per track from its SoundCloud play count (0-1 plus a
+    band: underground, niche, rising, mainstream, or unknown without a match),
+    ranked against the rest of the library and kept in its own cache file, never in
+    the Rekordbox library. `GET/POST /api/popularity/...`; no screen shows it yet.
+    Needs a SoundCloud login, no Spotify keys. `scripts/dev/popularity_audit_cli.py`
+    reports the library's genre and ISRC coverage.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load

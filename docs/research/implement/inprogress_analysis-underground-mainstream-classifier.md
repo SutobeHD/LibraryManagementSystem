@@ -3,7 +3,7 @@ slug: analysis-underground-mainstream-classifier
 title: Underground vs Mainstream classifier / certifier for tracks
 owner: tb
 created: 2026-05-15
-last_updated: 2026-05-17
+last_updated: 2026-12-02
 tags: [analysis, popularity, sidecar-db, multi-source, fuzzy-match]
 related: [external-track-match-unified-module]
 ai_tasks: false  # set true to opt-in AI routines — see ## AI Tasks below
@@ -34,6 +34,7 @@ ai_tasks: false  # set true to opt-in AI routines — see ## AI Tasks below
 - 2026-05-29 — `implement/plangate_` — awaiting GATE C
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED by user; ready for `inprogress_` Task Queue execution
 - 2026-05-29 — `implement/inprogress_` — promoted to execute the store-layer tasks. T1+T2+T3 (`app/popularity_engine.py` — skeleton + schema-version/migrate framework + CRUD) shipped on `claude/research-continuation-7rm30` (10 tests green, ruff + mypy clean). T4+ (ECDF/aggregator/SC-payload/routes — pull `app.database`/`app.main`) remain `[ ]` for `research-implement` routine.
+- 2026-12-02 — `implement/inprogress_` — M1 T4-T11 shipped on `feat/popularity-classifier-m1` (`05e3e6e`, `fbb46a6`; 67 tests). T12 exit gate = PC proof on a library copy. Stays `inprogress_`: M2 (Spotify + Last.fm adapters, 2D display) open; `implemented_` is the user's sign-off.
 
 ## AI Tasks
 
@@ -630,8 +631,16 @@ def test_post_refresh_force_bypasses_ttl(client, seed_pop, monkeypatch): ...
 
 > Filled during `inprogress_`. What got built, what surprised us, what changed from the plan. Dated entries.
 
-### YYYY-MM-DD
-- …
+### 2026-12-02 — M1 T4-T11 (agent, `feat/popularity-classifier-m1`, `05e3e6e` + `fbb46a6`)
+- Built per Task Queue: math + aggregate + settings (`app/popularity_engine.py`), audit (`app/popularity_audit.py`), CLI (`scripts/dev/popularity_audit_cli.py`), `_normalize_track` 2 keys, 4 routes in `app/main.py`, telemetry + host allowlist. Tests: `tests/test_popularity_engine.py` 55, `tests/test_popularity_audit.py` 12.
+- SC lookup per track (no SC id in library rows): Comment carries SC track URL (downloads write it) → `/resolve`, `match_method=permalink`, conf 1.0. Else one `/tracks?q=<artist> <title>` page (10) → fuzzy 0.80 via `external_track_match.fuzzy_match_with_score` + 10 s duration veto; `Artist - Title` label uploads also tried split. No artist or no title → not queried.
+- Miss = `none` row (`raw_count` NULL) → TTL holds misses back too. Network error = not cached. 401 / 429 propagate (route 401 / 429; scan stops, misses not cached).
+- **Deviation:** transport reuses `soundcloud_api._sc_get` (sync, its 429/backoff envelope) in a worker thread (`asyncio.to_thread` / scan daemon thread) instead of a new `httpx.AsyncClient` adapter. Same retry envelope, no copy, event loop never blocks.
+- **Deviation:** 4th route `GET /api/popularity/scan/{job_id}` — scan runs on a daemon thread, status needs a read route. Scan single-flight; call budget = queued lookups; re-audit on full scan.
+- **Deviation:** no UI badge. Task Queue holds no UI task; track table owned by another workstream; 2D display = M2.
+- Genre-aware: audit `genre_aware` = coverage ≥ 0.50; cluster ECDF iff ≥ `min_genre_cluster` scored samples, else library-wide. Library copy (5042 tracks): coverage 0.488 → `library_only`; ISRC 74/5042 (1.5 %), SoundCloud-sourced 0/3405 — Findings #3 "SC ~0 %" confirmed; non-SC files 74/1632 (4.5 %), far below the 30-100 % hypothesis → M2 ISRC-first path covers few tracks, fuzzy carries M2.
+- Percentiles written back after refresh/scan (`update_percentiles`); GET re-ranks against the current ECDF (moves as the sample grows).
+- Nothing needs Spotify keys: Spotify/Last.fm have no adapter yet (M2) → not fetched; carve-out math live + tested.
 
 ---
 
@@ -744,14 +753,14 @@ Never log: raw_count values (library composition fingerprint), API keys, track t
 - [x] T1 Sidecar skeleton (`PopularityStore` + tables + WAL) 4h — **DONE 2026-05-29** `app/popularity_engine.py` (stdlib sqlite3, XDG path `~/.cache/rb_editor_pro/popularity/popularity.sqlite`, WAL, threadsafe writes; mirrors `analysis_cache.py`).
 - [x] T2 Schema migration framework + `SCHEMA_VERSION=1` 3h — **DONE 2026-05-29** `popularity_meta` version table + migrate-on-open (`_migrate_vN_to_vN+1` loop, idempotent; fresh DB stamped direct; newer-than-code warns not crashes).
 - [x] T3 Store CRUD (upsert/get/get_stale) 3h — **DONE 2026-05-29** `upsert` (INSERT OR REPLACE, key-validated), `get`/`get_all`/`get_stale(ttl)`/`delete`. `tests/test_popularity_engine.py` 10/10 (init+stamp, idempotent reopen, round-trip, replace-in-place, multi-platform, TTL filter, delete one/all, key validation, newer-schema guard), ruff + mypy clean.
-- [ ] T4 Normalisation math + **Spotify carve-out from day one** + ECDF + bands 5h
-- [ ] T5 Aggregator + weights from settings.json 4h
-- [ ] T6 SC payload edit `soundcloud_api.py:330` 1h
-- [ ] T7 Audit module + genre histogram + ISRC histogram + emitter 4h
-- [ ] T8 CLI wrapper 1h
-- [ ] T9 3 routes + `require_session` 3h, `route-architect`
-- [ ] T10 Telemetry structured logs 2h
-- [ ] T11 Doc-sync `backend-index.md` + regen MAP 1h, `doc-syncer`
+- [x] T4 Normalisation math + **Spotify carve-out from day one** + ECDF + bands 5h — **DONE 2026-12-02** `05e3e6e` (`feat/popularity-classifier-m1`): `log_count`, `Ecdf`, `build_ecdf_index` (library-wide; genre cluster only when audit `genre_aware` + ≥ `min_genre_cluster` scored samples), `normalize_for_aggregate` (Spotify `raw/100`, no log/ECDF), `score_to_band` 0.25/0.55/0.75.
+- [x] T5 Aggregator + weights from settings.json 4h — **DONE 2026-12-02** `05e3e6e`: weighted mean over platforms with score + weight > 0; confidence high ≥ 2 / low 1 / None 0 (band `unknown`); `PopularityConfig.from_settings` (`popularity_enabled/_weights/_platforms/_bands`, `popularity.min_genre_cluster` floor 30; invalid key → default + warning).
+- [x] T6 SC payload edit `soundcloud_api.py:330` 1h — **DONE 2026-12-02** `05e3e6e`: `_normalize_track` + `playback_count` + `favoritings_count` (`raw.get(k, 0)`; payload null stays None).
+- [x] T7 Audit module + genre histogram + ISRC histogram + emitter 4h — **DONE 2026-12-02** `05e3e6e`: `app/popularity_audit.py` (genre normalise + coverage → `library_only`/`hybrid`/`genre_default`, clusters ≥100/≥50, ISRC per source, `validate_audit`, atomic `popularity_audit.json` next to sidecar, reused 24 h while library size unchanged).
+- [x] T8 CLI wrapper 1h — **DONE 2026-12-02** `fbb46a6`: `scripts/dev/popularity_audit_cli.py` (`--db`/`--xml`/`--out`/`--json`; exit 1 unloadable, 2 invalid).
+- [x] T9 3 routes + `require_session` 3h, `route-architect` — **DONE 2026-12-02** `05e3e6e`: GET `/api/popularity/{tid}`, POST `/{tid}/refresh` + POST `/scan` `[AUTH]`, + GET `/scan/{job_id}` (background-job status). `popularity_enabled=false` → 404 before any side effect.
+- [x] T10 Telemetry structured logs 2h — **DONE 2026-12-02** `05e3e6e`: `op=popularity_telemetry` per 1000 events / 300 s (counts + ratios only); host allowlist `api.soundcloud.com` → `outbound_host_denied`.
+- [x] T11 Doc-sync `backend-index.md` + regen MAP 1h, `doc-syncer` — **DONE 2026-12-02**: `backend-index.md` Popularity section, `FILE_MAP.md` rows, CHANGELOG, `_INDEX.md`; MAP/MAP_L2 regenerated with the code commits.
 - [ ] T12 M1 exit gate: pytest green + audit JSON valid + GET endpoint valid 2h
 
 ## Decision / Outcome
