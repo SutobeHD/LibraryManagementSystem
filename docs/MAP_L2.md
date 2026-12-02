@@ -4495,6 +4495,7 @@ Duplicate scan routes: start returns at once, one scan at a time, cancel, latest
 - `test_scan_done_groups_carry_classes()`
 - `test_latest_without_scans_is_null()`
 - `test_old_finished_jobs_are_pruned()`
+- `test_scan_task_ending_without_status_does_not_block_next_scan()`
 
 ### `tests/test_export_waits_for_beatgrids.py`
 
