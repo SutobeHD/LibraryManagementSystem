@@ -8466,6 +8466,120 @@ def duplicates_merge(body: DuplicateMergeRequest):
         raise HTTPException(status_code=500, detail=safe_error_message(exc))
 
 
+# ── Variant detector (analysis-remix-detector M1, title-only) ──────────────────
+# Read-only on the library (db.get_all_tracks); every write goes to the variants.db
+# sidecar under its own lock, never master.db. Sync handlers: sqlite runs in the
+# threadpool. /stats, /scan/… and /cluster/… precede /{track_id}.
+
+from . import variant_detector  # noqa: E402  (kept with its route cluster)
+
+
+class VariantScanRequest(BaseModel):
+    full: bool = True
+    track_ids: list[str] | None = _Field(default=None, max_length=100_000)
+
+
+class VariantPinRequest(BaseModel):
+    is_canonical: bool = True
+
+
+def _variant_library() -> list[dict[str, Any]]:
+    if not db.loaded:
+        raise HTTPException(status_code=400, detail="Library not loaded")
+    return list(db.get_all_tracks() or [])
+
+
+def _variant_cluster_out(cluster: dict[str, Any]) -> dict[str, Any]:
+    """Cluster members plus the library fields the Versions panel shows."""
+    tracks = getattr(db, "tracks", None) or {}
+    members = []
+    for m in cluster["members"]:
+        t = tracks.get(m["track_id"]) or {}
+        members.append(
+            {
+                **m,
+                "title": t.get("Title") or "",
+                "artist": t.get("Artist") or "",
+                "bpm": t.get("BPM") or 0,
+                "key": t.get("Key") or "",
+                "length": t.get("TotalTime") or 0,
+                "in_library": bool(t),
+            }
+        )
+    return {**cluster, "members": members}
+
+
+@app.post("/api/variants/scan", dependencies=[Depends(require_session)])
+def variants_scan(body: VariantScanRequest, background_tasks: BackgroundTasks):
+    """Start a title-only variant scan: the whole library, or the clusters of ``track_ids``.
+
+    Request body: {full: bool = true, track_ids?: [str]} (track_ids required when full is false)
+    Returns: {status, data: {job_id, total}} — poll GET /api/variants/scan/{job_id}.
+    """
+    if not body.full and not body.track_ids:
+        raise HTTPException(status_code=400, detail="track_ids required when full is false")
+    tracks = _variant_library()
+    track_ids = None if body.full else body.track_ids
+    total = len(tracks) if track_ids is None else len(track_ids)
+    job_id = variant_detector.start_job(total)
+    logger.info("[VARIANTS] scan requested: job=%s full=%s total=%d", job_id, body.full, total)
+    background_tasks.add_task(variant_detector.run_scan_job, job_id, tracks, track_ids)
+    return {"status": "ok", "data": {"job_id": job_id, "total": total}}
+
+
+@app.get("/api/variants/scan/{job_id}", dependencies=[Depends(require_session)])
+def variants_scan_status(job_id: str):
+    """Scan job state: {job_id, status: queued|running|done|error, total, done, result?, error?}."""
+    job = variant_detector.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Scan job not found")
+    return {"status": "ok", "data": job}
+
+
+@app.get("/api/variants/stats", dependencies=[Depends(require_session)])
+def variants_stats():
+    """Sidecar counters: classified tracks, clusters, edge tiers, labels, last scan."""
+    return {"status": "ok", "data": variant_detector.stats()}
+
+
+@app.get("/api/variants/cluster/{root_key:path}", dependencies=[Depends(require_session)])
+def variants_cluster(root_key: str):
+    """All tracks sharing a title root: {normalised_root, canonical_track_id, members[]}."""
+    cluster = variant_detector.get_cluster(root_key)
+    if not cluster["members"]:
+        raise HTTPException(status_code=404, detail="No scanned track has this title root")
+    return {"status": "ok", "data": _variant_cluster_out(cluster)}
+
+
+@app.get("/api/variants/{track_id}", dependencies=[Depends(require_session)])
+def variants_for_track(track_id: str):
+    """A track's stored rows + its cluster (null until a scan has seen the track)."""
+    cluster = variant_detector.get_track_cluster(track_id)
+    return {
+        "status": "ok",
+        "data": {
+            "track_id": track_id,
+            "variants": variant_detector.get_variants(track_id),
+            "cluster": _variant_cluster_out(cluster) if cluster else None,
+        },
+    }
+
+
+@app.post("/api/variants/{track_id}/pin-canonical", dependencies=[Depends(require_session)])
+def variants_pin_canonical(track_id: str, body: VariantPinRequest):
+    """Pin (or unpin) a track as its cluster's canonical original; one pin per cluster.
+
+    Request body: {is_canonical: bool = true}
+    Returns: {status, data: {track_id, is_canonical, canonical_track_id}}
+    """
+    tracks = _variant_library()
+    try:
+        result = variant_detector.pin_canonical(track_id, tracks, is_canonical=body.is_canonical)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Track not in library") from None
+    return {"status": "ok", "data": result}
+
+
 if __name__ == "__main__":
     from .logging_utils import uvicorn_log_config
 
