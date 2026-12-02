@@ -136,6 +136,7 @@ from .playcount_sync import (
     resolve_playcounts,
     save_usb_sync_meta,
 )
+from .rbep_parser import DEFAULT_PRJ_DIR as RBEP_PRJ_DIR
 from .rbep_parser import list_projects as rbep_list_projects
 from .rbep_parser import parse_project as rbep_parse_project
 from .rekordbox_bridge import BeatgridsLoadingError, PlaylistNotFoundError, RekordboxBridge
@@ -1104,7 +1105,13 @@ async def file_write(r: FileWriteReq):
                 detail=f"File extension not allowed for write: {resolved.suffix}",
             )
 
-        if not any(resolved.is_relative_to(root) for root in ALLOWED_AUDIO_ROOTS):
+        # The DAW saves its .rbep projects into the folder /api/projects/rbep/list reads.
+        in_project_dir = resolved.suffix.lower() == ".rbep" and resolved.is_relative_to(
+            RBEP_PRJ_DIR.resolve()
+        )
+        if not in_project_dir and not any(
+            resolved.is_relative_to(root) for root in ALLOWED_AUDIO_ROOTS
+        ):
             logger.warning(
                 "SECURITY: Blocked /api/file/write outside allowed roots: %s",
                 resolved,
@@ -1115,7 +1122,9 @@ async def file_write(r: FileWriteReq):
             )
 
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        with open(resolved, "w", encoding="utf-8") as f:
+        # newline="": the content as sent. Text mode on Windows turned the CRLF of every
+        # saved .rbep into CR CR LF.
+        with open(resolved, "w", encoding="utf-8", newline="") as f:
             f.write(r.content)
 
         return {"status": "success", "path": str(resolved)}
@@ -6136,6 +6145,18 @@ def merge_all_duplicates():
 def rbep_list():
     """List available .rbep project files."""
     return rbep_list_projects()
+
+
+@app.get("/api/projects/rbep/{name}/raw")
+def rbep_raw(name: str) -> FileResponse:
+    """A listed project's .rbep as written, for the DAW to open like a picked file."""
+    prj_dir = RBEP_PRJ_DIR.resolve()
+    path = (prj_dir / f"{name}.rbep").resolve()
+    if path.parent != prj_dir or not path.is_file():
+        raise HTTPException(404, f"Project '{name}' not found")
+    # no-store: with only Last-Modified the browser reused its first copy, so a project
+    # reopened after a save came back without the edits just saved.
+    return FileResponse(path, media_type="application/xml", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/projects/rbep/{name}")

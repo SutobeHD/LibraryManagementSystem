@@ -1045,6 +1045,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `merge_duplicates()` — Merge duplicate tracks: keep one, transfer playlist memberships, delete others.
 - `merge_all_duplicates()` — Auto-merge all duplicate groups using best-metadata heuristic.
 - `rbep_list()` — List available .rbep project files.
+- `rbep_raw()` — A listed project's .rbep as written, for the DAW to open like a picked file.
 - `rbep_get()` — Parse and return a .rbep project by name.
 - `analyze_audio()` — Submit an audio file for background analysis at the requested or stored depth.
 - `get_analysis_status()` — Check the status/result of a background audio analysis job.
@@ -1648,13 +1649,20 @@ DawState — Central state management for the DJ Edit DAW.
 
 RbepSerializer — .rbep XML Parser/Serializer Handles the critical Beat ↔ Seconds conversion for Rekordbox Edit Project files.
 
-- `buildTempoMap()` — RbepSerializer — .rbep XML Parser/Serializer Handles the critical Beat ↔ Seconds conversion for Rek…
+- `buildTempoMap()` — ─── TEMPO MAP UTILITIES ─────────────────────────────────────────────────────── Build a tempo map f…
 - `beatsToSeconds()` — Convert a beat index to seconds using a tempo map.
 - `secondsToBeats()` — Convert seconds to a beat index using a tempo map.
 - `parseRbep()` — ─── .rbep XML PARSER ────────────────────────────────────────────────────────── Parse a .rbep XML s…
+- `stateFromRbepTrack()` — ─── DAW STATE ↔ PROJECT ─────────────────────────────────────────────────────── DAW timeline state …
+- `projectFromDawState()` — Serialisable project from DAW state.
 - `serializeRbep()` — ─── .rbep XML SERIALIZER ────────────────────────────────────────────────────── Serialize a runtime…
 - `loadRbepFile()` — ─── PROJECT FILE I/O ────────────────────────────────────────────────────────── Load a .rbep file f…
+- `fetchProjectXml()` — The .rbep text of a project in the DAW's project folder (the list the DAW browser shows).
 - `saveRbepFile()` — Save a project to a .rbep file.
+
+### `frontend/src/audio/RbepSerializer.test.js`
+
+.rbep round trip: parse -> DAW state -> edit with the real dawReducer -> save -> parse.
 
 ### `frontend/src/audio/TimelineState.js`
 
@@ -1712,6 +1720,7 @@ DawState helpers — pure utilities and the initial-state factory.
 - `createInitialState()` — DawState helpers — pure utilities and the initial-state factory.
 - `normalizeRegion()` — ─── REGION NORMALISATION ────────────────────────────────────────────────────── Coerce a region int…
 - `normalizeRegions()`
+- `timelineLength()` — Edit length in seconds: where the last region ends on the timeline (what an export renders).
 - `getSnapUnit()` — ─── GRID SNAP UTILITIES ─────────────────────────────────────────────────────── Calculate the snap …
 - `snapToGrid()` — Snap a time value to the nearest grid position.
 - `getPositionInfo()` — Get the beat number at a given time.
@@ -5330,6 +5339,19 @@ Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser.
 - `test_list_projects_empty_for_missing_dir()`
 - `test_list_and_parse_project_by_name()`
 
+### `tests/test_rbep_project_save.py`
+
+The DJ-Edit DAW's Save writes its .rbep through /api/file/write into the project folder.
+
+- `prj_dir()`
+- `test_daw_save_lands_in_the_project_folder_and_is_listed()`
+- `test_crlf_content_is_written_byte_for_byte()`
+- `test_project_folder_takes_only_rbep()`
+- `test_rbep_outside_the_project_folder_stays_blocked()`
+- `test_a_listed_project_opens_as_written()`
+- `test_a_reopened_project_is_never_served_from_the_browser_cache()`
+- `test_raw_open_stays_inside_the_project_folder()`
+
 ### `tests/test_rekordbox_bridge.py`
 
 Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library.
@@ -5387,6 +5409,13 @@ Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes.
 - `test_any_is_logical_operator_2()`
 - `test_rekordbox_property_names()`
 - `test_stock_date_in_the_last()`
+
+### `tests/test_render_library_row.py`
+
+The library row a DAW render adds must point at the rendered file and carry its name.
+
+- `library()`
+- `test_render_adds_the_edit_with_absolute_path_and_title()`
 
 ### `tests/test_require_session.py`
 

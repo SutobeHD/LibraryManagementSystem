@@ -115,6 +115,7 @@ Marker convention in the route tables below:
 | GET | `/api/projects/{name}` | Load and parse a specific `.rbep` project |
 | GET | `/api/projects/rbep/list` | List available `.rbep` files |
 | GET | `/api/projects/rbep/{name}` | Get parsed content of a `.rbep` project |
+| GET | `/api/projects/rbep/{name}/raw` | The `.rbep` file as written (DAW browser opens a listed project); 404 outside the project folder |
 
 ### Library Management Endpoints
 | Method | Path | Description |
