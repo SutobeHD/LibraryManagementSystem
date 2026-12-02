@@ -154,6 +154,21 @@ def anlz_cache_sandbox(
     return root
 
 
+@pytest.fixture(autouse=True)
+def variants_sidecar_sandbox(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    """Point the variants.db sidecar at the session's temp dir, never ``./music``.
+
+    Every import test runs the variant detector's at-import hook.
+    """
+    from app import variant_detector
+
+    path = tmp_path_factory.getbasetemp() / "variants.db"
+    monkeypatch.setattr(variant_detector, "_DB_PATH", path)
+    return path
+
+
 @pytest.fixture
 def empty_library(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Swap ``app.main.db`` for a library that knows no tracks.

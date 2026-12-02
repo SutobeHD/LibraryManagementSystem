@@ -1586,6 +1586,13 @@ class ImportManager:
             tid = db.add_track(track_data)
             logger.info(f"Import successful! Track ID: {tid}")
 
+            # 3.1 Variant detector: link the new title to its other versions. Off-thread,
+            # variants.db sidecar only; never fails or delays the import.
+            if tid:
+                from . import variant_detector
+
+                variant_detector.schedule_import_hook(tid, db, track=track_data)
+
             # 3.5 Mirror analysis into the audio file's native tags (best-effort).
             try:
                 from . import audio_tags
