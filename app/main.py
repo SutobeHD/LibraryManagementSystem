@@ -2681,9 +2681,12 @@ def artist_local_track_candidates(
     dependencies=[Depends(require_session)],
 )
 def artist_local_track_assign(
-    collection_id: str, track_id: str, r: ArtistTrackAssignReq
+    collection_id: str, track_id: str, r: ArtistTrackAssignReq, light: bool = True
 ) -> dict[str, Any]:
     """Correct the automatic attribution for one library track: assign, exclude or clear.
+
+    The answer's ``track`` row is light (``_light_track``) unless ``light=false``: with the
+    beat grids loaded a full row is ~30 kB, and the UI reads only its ``artist_role``.
 
     The automatic layers read names, and a DJ library is full of names that lie; the user
     knows. `exclude` beats every automatic match, `assign` adds any track under the role
@@ -2715,6 +2718,8 @@ def artist_local_track_assign(
         raise HTTPException(409, str(exc)) from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
+    if light and result.get("track") is not None:
+        result["track"] = _light_track(result["track"])
     return {"status": "ok", **result}
 
 
@@ -8337,6 +8342,19 @@ async def _run_duplicate_scan(job_id: str, track_paths: list[str]) -> None:
         _dup_jobs[job_id]["error"] = str(exc)
 
 
+def _valid_scan_paths(paths: list[str]) -> list[str]:
+    """Resolved paths of the entries that are existing files (blocking: a resolve + stat each)."""
+    valid: list[str] = []
+    for p in paths:
+        try:
+            resolved = Path(p).resolve()
+            if resolved.is_file():
+                valid.append(str(resolved))
+        except (OSError, ValueError):
+            pass
+    return valid
+
+
 @app.post("/api/duplicates/scan", dependencies=[Depends(require_session)])
 async def duplicates_scan(body: DuplicateScanRequest, background_tasks: BackgroundTasks):
     """
@@ -8353,15 +8371,8 @@ async def duplicates_scan(body: DuplicateScanRequest, background_tasks: Backgrou
     if not isinstance(body.track_paths, list) or len(body.track_paths) == 0:
         raise HTTPException(status_code=400, detail="track_paths must be a non-empty list")
 
-    # Validate paths (security: only process paths within allowed roots)
-    valid_paths = []
-    for p in body.track_paths:
-        try:
-            resolved = Path(p).resolve()
-            if resolved.exists() and resolved.is_file():
-                valid_paths.append(str(resolved))
-        except (OSError, ValueError):
-            pass
+    # The UI sends every library path: 5042 resolves held the event loop for 1.4 s.
+    valid_paths = await asyncio.to_thread(_valid_scan_paths, body.track_paths)
 
     if not valid_paths:
         raise HTTPException(status_code=400, detail="No valid, accessible paths in track_paths")
