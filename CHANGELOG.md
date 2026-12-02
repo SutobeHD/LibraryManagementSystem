@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- Versions of a track (variant detector, first stage):
+  - New: click a track in the Library and a "Versions" strip under the list shows
+    its other versions in the library (Extended, Radio, remixes, a second copy), the
+    original first. Same title and artist = "Auto-grouped", same title by another
+    artist = "Suggested". "Scan library" groups the whole library by title in under
+    a second (5042 tracks: 507 groups); a track can be pinned as the original.
+    Works on titles only for now and writes nothing to Rekordbox or the files; a
+    shared title such as "Passion" or "Unknown" by different artists still shows up
+    as a suggestion.
+  - New: every imported track is linked to its other versions right after the import.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load

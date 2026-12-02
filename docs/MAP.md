@@ -102,6 +102,7 @@
 | `frontend/src/api/api.js` | ─── EC2: Runtime detection of Tauri context ─────────────────────────────────── |
 | `frontend/src/api/scRefreshClassification.js` | scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means. |
 | `frontend/src/api/scRefreshClassification.test.js` | node --test frontend/src/api/scRefreshClassification.test.js Pure predicate — no DOM, no axios, no resolver n… |
+| `frontend/src/api/variants.js` | variants — HTTP surface of the variant detector (`app/main.py`, "Variant detector"). |
 | `frontend/src/audio/AudioRegion.js` | AudioRegion - Core data structure for non-destructive audio editing Each region represents a reference to a p… |
 | `frontend/src/audio/DawEngine.js` | DawEngine — Web Audio API Playback Engine Manages AudioContext lifecycle, audio loading, and region-based pla… |
 | `frontend/src/audio/DawState.js` | DawState — Central state management for the DJ Edit DAW. |
@@ -151,6 +152,8 @@
 | `frontend/src/components/editor/useEditorRegions.js` | useEditorRegions - Region/palette/marker/zoom/snap/grid handlers. |
 | `frontend/src/components/shared/seededWaveform.js` | seededWaveform — deterministic pseudo-waveform generator + painter. |
 | `frontend/src/components/usePhraseBatch.js` | usePhraseBatch — start + poll a phrase-cue batch job. |
+| `frontend/src/components/variantModel.js` | variantModel — what the Versions panel shows for one track's variant cluster. |
+| `frontend/src/components/variantModel.test.js` | node --test frontend/src/components/variantModel.test.js Pure helpers of the Versions panel — no DOM, no reso… |
 | `frontend/src/components/waveform/computeBeats.js` | Builds the beat array used for grid rendering + snap-to-grid. |
 | `frontend/src/components/waveform/persistence.js` | localStorage auto-save (cuts + cues, keyed by track.id) |
 | `frontend/src/components/waveform/previewBuffer.js` | --- Shared decode context (reused, not recreated per insert) --- |
@@ -212,6 +215,7 @@
 | `frontend/src/components/UsbSettingsView.jsx` | UsbSettingsView — edit MYSETTING.DAT / MYSETTING2.DAT / DJMMYSETTING.DAT Per-stick CDJ + DJM hardware setting… |
 | `frontend/src/components/UsbView.jsx` | UsbView — Melodex-styled USB device manager (container). |
 | `frontend/src/components/UtilitiesView.jsx` | UtilitiesView — router for the Utilities workspace. |
+| `frontend/src/components/VariantClusterPanel.jsx` | VariantClusterPanel — "Versions" strip under the Library track list. |
 | `frontend/src/components/WaveformEditor.jsx` | Waveform editor used by Ranking mode (simpleMode): master + overview WaveSurfer, 3-band layers. |
 | `frontend/src/components/XmlCleanView.jsx` | *(no module docstring)* |
 | `frontend/src/components/artistHub/ArtistDetail.jsx` | *(no module docstring)* |
@@ -397,6 +401,7 @@
 | `tests/test_sc_fuzzy_index.py` | SoundCloud sync matcher: the indexed matcher answers exactly like the old brute force. |
 | `tests/test_sc_lazy_numpy.py` | ``import app.soundcloud_api`` must not import numpy. |
 | `tests/test_sc_playlist_sync.py` | SoundCloud playlist sync: findings of the PC test on the real library (2026-11-29). |
+| `tests/test_scan_variants_cli.py` | scripts/scan_variants.py — the CLI half of analysis-remix-detector T-5. |
 | `tests/test_security_compare.py` | Tests for ``app/security_compare.py::safe_compare``. |
 | `tests/test_security_hotfixes.py` | Regression tests for the 5 security hotfixes in commit e3a5ae8. |
 | `tests/test_services.py` | Tests for `app/services.py`. |
@@ -437,7 +442,9 @@
 | `tests/test_usb_resync.py` | Re-syncing a stick that already holds an export (PC test 2026-11-22). |
 | `tests/test_usb_settings_seed.py` | Settings files on an initialized stick (PC test 2026-11-22). |
 | `tests/test_validate_real_world.py` | Unit tests for the pure helpers in scripts/validate_real_world.py. |
-| `tests/test_variant_detector.py` | variant_schema + variant_detector tests (analysis-remix-detector T-2, T-3). |
+| `tests/test_variant_detector.py` | variant_schema + variant_detector tests (analysis-remix-detector T-2, T-3, T-5, T-6). |
+| `tests/test_variant_import_hook.py` | At-import variant hook in ``ImportManager.process_import`` (analysis-remix-detector T-5). |
+| `tests/test_variant_routes.py` | /api/variants/* routes (analysis-remix-detector T-4, T-VD-08, T-VD-16). |
 | `tests/test_variant_schema.py` | Tests for app/variant_schema.py — variants.db DDL + migration runner. |
 | `tests/test_waveform_cache.py` | GET /api/audio/waveform: off-loop compute, disk cache, in-flight dedup. |
 | `tests/test_worker_processes.py` | Pool workers must not outlive the backend process. |
@@ -543,6 +550,7 @@
 | `scripts/pipeline_status.py` | Show the research pipeline state at a glance. |
 | `scripts/print_routine.py` | Extract the deploy-ready prompt from a routine .md file. |
 | `scripts/regen_maps.py` | Auto-generate tiered code maps from the actual source tree. |
+| `scripts/scan_variants.py` | scan_variants — title-only variant scan of a whole library from the command line. |
 | `scripts/screenshot.py` | *(no module docstring)* |
 | `scripts/selftest_analysis.py` | selftest_analysis.py — autonomous accuracy self-test (no Rekordbox needed). |
 | `scripts/sync_genre_atlas.py` | Vendor a slim snapshot of the genre-atlas repo into app/data/genre_atlas.json. |

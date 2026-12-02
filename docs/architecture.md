@@ -304,6 +304,34 @@ Rollback for the whole feature is ``rm artists.db``: no library data lives
 in the sidecar. What a merge wrote into ``master.db`` and the audio tags is
 undone by Revert, not by deleting the sidecar.
 
+### 10. Variant Detector (M1 title-only, `feat/variant-detector-m1`)
+```
+Whole-library scan (Library → Versions strip "Scan library", or the CLI)
+  → POST /api/variants/scan {full: true}   → job_id, poll GET /api/variants/scan/{job_id}
+  | scripts/scan_variants.py --master-db <copy>   (rbox read-only, same result)
+    → db.get_all_tracks()   (already-loaded rows; no rbox call in the module)
+    → variant_detector.cluster_by_root
+       label  = external_track_match.parse_version_tag(title)   (untagged = original)
+       root   = external_track_match.extract_title_stem(title)
+       group by root: same primary artist 0.75 (auto-group), other artist 0.55 (suggestion)
+       canonical = user pin > original/unsuffixed > earliest year > shortest title > lowest id
+    → variants.db  (SIDECAR, MUSIC_DIR — own _variants_db_write_lock, never master.db)
+       title-regex rows replaced in one transaction; user-pin rows survive
+
+Import of one track
+  → ImportManager.process_import → db.add_track → variant_detector.schedule_import_hook
+    → one-worker thread pool, off the import thread; never raises, never delays
+    → rescan_tracks([new id]) → only the clusters the new title touches
+
+Click a track in the Library
+  → MetadataView.handleSelectTrack → VariantClusterPanel
+  → GET /api/variants/{track_id} → cluster + library title/artist/BPM/key/length
+  → pin as original → POST /api/variants/{track_id}/pin-canonical → cluster rebuilt
+```
+
+Rollback = delete ``variants.db`` (next scan rebuilds it from the library). M2
+(Rust fingerprint clusters) and M3 (AcoustID / MusicBrainz) are not built yet.
+
 
 ---
 

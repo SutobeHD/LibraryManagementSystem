@@ -1098,6 +1098,14 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `duplicates_scan()` — Start a background duplicate scan across the provided track paths.
 - `duplicates_results()` — Poll for duplicate scan results.
 - `duplicates_merge()` — Merge duplicate tracks: keep one master, remove duplicates from the library.
+- `VariantScanRequest`
+- `VariantPinRequest`
+- `variants_scan()` — Start a title-only variant scan: the whole library, or the clusters of ``track_ids``.
+- `variants_scan_status()` — Scan job state: {job_id, status: queued|running|done|error, total, done, result?, error?}.
+- `variants_stats()` — Sidecar counters: classified tracks, clusters, edge tiers, labels, last scan.
+- `variants_cluster()` — All tracks sharing a title root: {normalised_root, canonical_track_id, members[]}.
+- `variants_for_track()` — A track's stored rows + its cluster (null until a scan has seen the track).
+- `variants_pin_canonical()` — Pin (or unpin) a track as its cluster's canonical original; one pin per cluster.
 
 ### `app/metadata_fixer/__init__.py`
 
@@ -1542,14 +1550,26 @@ USB export.pdb writer — legacy CDJ DeviceLibrary format.
 
 variant_detector — title-only variant classifier + clusterer (M1).
 
+- `sidecar_path()` — The sidecar file a call with ``db_path`` reads and writes.
 - `init()` — Create/migrate the sidecar schema.
 - `classify_track()` — Classify one track row → a ``track_variants``-shaped dict (not yet persisted).
-- `pick_canonical()` — Return the ``track_id`` of the cluster's canonical original (OQ2 order).
-- `cluster_by_root()` — Group tracks sharing a ``normalised_root`` → variant-edge rows.
-- `upsert_variant()` — Insert or replace one variant-edge row (PK ``track_id, source, parent_track_id``).
-- `get_variants()` — All variant-edge rows for a track.
-- `get_cluster()` — All rows in a normalised-root cluster.
-- `scan()` — Classify + cluster + persist a track batch.
+- `pick_canonical()` — Return the ``ID`` of the cluster's canonical original (OQ2 order).
+- `cluster_by_root()` — Group tracks sharing a ``normalised_root`` → ``track_variants`` rows.
+- `upsert_variant()` — Insert or replace one row (``track_id, source, parent_track_id``).
+- `summarize()` — Counts over ``cluster_by_root(..., include_unlinked=True)`` rows; ms since ``started``.
+- `scan()` — Full title-only scan: replace every ``title-regex`` row in one transaction.
+- `rescan_tracks()` — Re-cluster only the clusters ``track_ids`` belong to, before and after.
+- `pin_canonical()` — Pin (or unpin) ``track_id`` as its cluster's canonical original, then rebuild it.
+- `get_variants()` — All stored rows for a track (every source), highest confidence first.
+- `get_cluster()` — Every scanned track with this title root, canonical first.
+- `get_track_cluster()` — The cluster of one track (it alone when nothing shares its root); None = unscanned.
+- `stats()` — Aggregate counters for ``GET /api/variants/stats`` (research doc Telemetry).
+- `start_job()` — Register a queued scan job; the oldest beyond ``_MAX_JOBS`` are forgotten.
+- `get_job()`
+- `run_scan_job()` — Background body of a scan job: full scan, or only ``track_ids``' clusters.
+- `LibrarySource`
+- `  LibrarySource.get_all_tracks()`
+- `schedule_import_hook()` — Classify a just-imported track against the library, off the import thread.
 
 ### `app/variant_schema.py`
 
@@ -1606,6 +1626,12 @@ scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means.
 ### `frontend/src/api/scRefreshClassification.test.js`
 
 node --test frontend/src/api/scRefreshClassification.test.js Pure predicate — no DOM, no axios, no resolver needed (the import carries its …
+
+### `frontend/src/api/variants.js`
+
+variants — HTTP surface of the variant detector (`app/main.py`, "Variant detector").
+
+- `runVariantScan()` — export const fetchTrackVariants = async (trackId) => { const res = await api.get(`/api/variants/${e…
 
 ### `frontend/src/audio/AudioRegion.js`
 
@@ -2014,6 +2040,20 @@ usePhraseBatch — start + poll a phrase-cue batch job.
 
 - `usePhraseBatch()`
 
+### `frontend/src/components/variantModel.js`
+
+variantModel — what the Versions panel shows for one track's variant cluster.
+
+- `TIER_AUTO()`
+- `TIER_SUGGESTED()`
+- `TIER_HIDDEN()`
+- `variantLabelText()` — export const STATE_UNSCANNED = 'unscanned'; export const STATE_SINGLE = 'single'; export const STAT…
+- `clusterSummary()` — export const visibleMembers = (cluster) => { const members = Array.isArray(cluster?.members) ?
+
+### `frontend/src/components/variantModel.test.js`
+
+node --test frontend/src/components/variantModel.test.js Pure helpers of the Versions panel — no DOM, no resolver needed.
+
 ### `frontend/src/components/waveform/computeBeats.js`
 
 Builds the beat array used for grid rendering + snap-to-grid.
@@ -2096,6 +2136,10 @@ Frontend-wide constants.
 - `ARTIST_ASSIGN_SEARCH_LIMIT()` — Results the "Add tracks" search asks for.
 - `ARTIST_ASSIGN_PICKER_LIMIT()` — Artists the app-wide "Artist zuordnen…" picker lists per search.
 - `ARTIST_DISCOVER_LIMIT()` — Suggestions requested from GET /api/artists/discover.
+- `VARIANT_CONFIDENCE_AUTO()` — Variant detector (app/variant_detector.py).
+- `VARIANT_CONFIDENCE_SUGGESTED()`
+- `VARIANT_SCAN_POLL_INTERVAL_MS()` — A title-only scan of 5k tracks takes well under a second; poll it briskly.
+- `VARIANT_SCAN_MAX_POLL_FAILURES()`
 - `SC_REFRESH_TIMEOUT_MS()` — Headroom over the backend's own SoundCloud call (SC_REFRESH_TIMEOUT_S = 15 s in app/soundcloud_auth…
 - `ANALYSIS_DEPTHS()` — Analysis depth levels — settings key `analysis_depth`, request field `depth` on the analysis routes.
 - `ANALYSIS_DEPTH_DEFAULT()`
@@ -2390,6 +2434,10 @@ UsbView — Melodex-styled USB device manager (container).
 ### `frontend/src/components/UtilitiesView.jsx`
 
 UtilitiesView — router for the Utilities workspace.
+
+### `frontend/src/components/VariantClusterPanel.jsx`
+
+VariantClusterPanel — "Versions" strip under the Library track list.
 
 ### `frontend/src/components/WaveformEditor.jsx`
 
@@ -2774,6 +2822,7 @@ Pytest fixtures shared across the suite.
 
 - `auth_token()` — Pin ``app.auth.SESSION_TOKEN`` to ``TEST_SESSION_TOKEN`` for the test.
 - `anlz_cache_sandbox()` — Point the LMS ANLZ cache at the session's temp dir, never the user's cache.
+- `variants_sidecar_sandbox()` — Point the variants.db sidecar at the session's temp dir, never ``./music``.
 - `empty_library()` — Swap ``app.main.db`` for a library that knows no tracks.
 - `pytest_configure()` — Register the ``no_auth`` marker so ``--strict-markers`` is happy.
 
@@ -5459,6 +5508,17 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `  TestDownloadPlaylistRoute.test_registry_hits_are_counted_apart()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
 
+### `tests/test_scan_variants_cli.py`
+
+scripts/scan_variants.py — the CLI half of analysis-remix-detector T-5.
+
+- `tracks_json()`
+- `test_cli_scan_writes_the_sidecar()`
+- `test_cli_dry_run_writes_nothing()`
+- `test_cli_sample_is_reproducible()`
+- `test_cli_missing_master_db()`
+- `test_cli_missing_track_list()`
+
 ### `tests/test_security_compare.py`
 
 Tests for ``app/security_compare.py::safe_compare``.
@@ -6473,24 +6533,84 @@ Unit tests for the pure helpers in scripts/validate_real_world.py.
 
 ### `tests/test_variant_detector.py`
 
-variant_schema + variant_detector tests (analysis-remix-detector T-2, T-3).
+variant_schema + variant_detector tests (analysis-remix-detector T-2, T-3, T-5, T-6).
 
+- `db_path()`
 - `test_migrate_creates_tables_and_stamps_version()`
 - `test_migrate_idempotent()`
 - `test_migrate_leaves_newer_db_untouched()`
 - `test_classify_extended_mix()`
 - `test_classify_remix_captures_remixer()`
 - `test_classify_untagged_defaults_to_original()`
+- `test_classify_radio_edit_is_radio()`
 - `test_pick_canonical_prefers_original()`
 - `test_pick_canonical_user_pin_overrides()`
 - `test_pick_canonical_tiebreak_lowest_id()`
+- `test_pick_canonical_tiebreak_is_numeric_for_string_ids()`
 - `test_pick_canonical_earliest_release()`
+- `test_pick_canonical_reads_the_library_release_year()`
+- `test_pick_canonical_shortest_whole_title_breaks_a_tie()`
+- `test_pick_canonical_empty()`
 - `test_cluster_same_artist_high_confidence()`
 - `test_cluster_cross_artist_lower_confidence()`
 - `test_cluster_singleton_emits_no_edge()`
-- `db_path()`
-- `test_scan_persists_and_reads_back()`
+- `test_cluster_include_unlinked_adds_canonical_and_singletons()`
+- `test_cluster_pinned_member_becomes_canonical()`
+- `test_synthetic_corpus_is_stratified()`
+- `test_synthetic_corpus_labels_roots_and_parents()`
+- `test_labelled_corpus_precision_and_recall_gates()`
+- `test_scan_persists_every_track_and_reads_back()`
+- `test_full_rescan_replaces_old_rows()`
+- `test_scan_of_an_empty_library_clears_the_title_rows()`
 - `test_upsert_replaces_in_place()`
+- `test_upsert_with_null_parent_does_not_duplicate()`
+- `test_sidecar_recreated_after_delete()`
+- `test_rescan_tracks_adds_an_import_to_its_cluster()`
+- `test_rescan_tracks_moves_a_retitled_track()`
+- `test_rescan_tracks_drops_a_removed_track()`
+- `test_rescan_matches_a_full_scan()`
+- `test_pin_canonical_switches_and_survives_a_full_rescan()`
+- `test_one_pin_per_cluster()`
+- `test_unpin_restores_the_scored_pick()`
+- `test_pin_unknown_track_raises()`
+- `test_stats_counts()`
+- `test_stats_on_a_fresh_sidecar()`
+- `test_scan_job_runs_and_reports()`
+- `test_scan_job_records_a_failure()`
+- `test_job_registry_is_bounded()`
+- `test_import_hook_links_the_new_track()`
+- `test_import_hook_uses_the_track_when_the_snapshot_lacks_it()`
+- `test_import_hook_never_blocks_or_raises()` — T-VD-17: the import returns at once even when classification throws.
+- `test_import_hook_survives_a_library_without_tracks_api()`
+- `test_lock_reentrancy()` — T-VD-05: the sidecar RLock allows a nested write from the same thread.
+- `test_module_never_touches_master_db()` — T-VD-06: no master.db lock, no rbox/pyrekordbox/app.database import.
+- `test_sidecar_defaults_to_music_dir()` — T-VD-07: without an explicit path the sidecar is MUSIC_DIR/variants.db.
+- `test_scan_30k_wall_time()` — T-VD-09: a cold 30k-track title scan stays under 5 s on one thread.
+
+### `tests/test_variant_import_hook.py`
+
+At-import variant hook in ``ImportManager.process_import`` (analysis-remix-detector T-5).
+
+- `audio()`
+- `test_import_links_the_new_track_to_its_versions()`
+- `test_import_does_not_wait_for_or_fail_on_the_hook()`
+- `test_import_without_a_track_id_skips_the_hook()`
+
+### `tests/test_variant_routes.py`
+
+/api/variants/* routes (analysis-remix-detector T-4, T-VD-08, T-VD-16).
+
+- `sidecar()`
+- `library()`
+- `test_full_scan_job_then_track_cluster()`
+- `test_stats_after_scan()`
+- `test_cluster_route_takes_a_root_with_a_slash()`
+- `test_unscanned_track_has_no_cluster()`
+- `test_pin_canonical_route()`
+- `test_incremental_scan_by_track_ids()`
+- `test_scan_input_errors()`
+- `test_routes_never_write_the_library()` — T-VD-16: scan + pin leave the library rows exactly as they were.
+- `test_every_variant_route_needs_a_session()` — T-VD-08.
 
 ### `tests/test_variant_schema.py`
 
@@ -7567,6 +7687,15 @@ Auto-generate tiered code maps from the actual source tree.
 
 - `Symbol` — A class or function entry.
 - `FileEntry`
+- `main()`
+
+### `scripts/scan_variants.py`
+
+scan_variants — title-only variant scan of a whole library from the command line.
+
+- `default_master_db()`
+- `load_master_db()` — Track dicts as the live library builds them (``ID``/``Title``/``Artist``/``ReleaseYear``).
+- `load_tracks_json()`
 - `main()`
 
 ### `scripts/screenshot.py`

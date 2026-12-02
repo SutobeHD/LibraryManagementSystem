@@ -129,11 +129,12 @@ group = "Matching & Klassifikation"
 name = "Remix-/Varianten-Detektor"
 status = "partial"
 research = "analysis-remix-detector"
-desc = "Radio/Extended/Remix/VIP/Bootleg klassifizieren, Varianten pro Werk clustern, Kanon wählen (variants.db)."
-paths = ["app/variant_detector.py", "app/variant_schema.py", "tests/test_variant_*.py"]
+desc = "Radio/Extended/Remix/VIP/Bootleg klassifizieren, Varianten pro Werk clustern, Kanon wählen (variants.db); Versions-Leiste unter der Library-Tabelle."
+paths = ["app/variant_detector.py", "app/variant_schema.py", "scripts/scan_variants.py", "frontend/src/api/variants.js", "frontend/src/components/VariantClusterPanel.jsx", "frontend/src/components/variantModel*", "tests/test_variant_*.py", "tests/test_scan_variants_cli.py", "tests/fixtures/variant_detector/"]
+routes = ["/api/variants"]
 depends_on = ["external-track-match"]
-related = ["extended-remix-finder", "metadata-fixer", "duplicate-finder"]
-todo = ["T-1 200-Track-Korpus", "T-4 Routen", "T-5 Import-Hook + CLI", "T-7 Cluster-Panel", "M3 pyacoustid"]
+related = ["extended-remix-finder", "metadata-fixer", "duplicate-finder", "category-browser"]
+todo = ["T-1: 200-Track-Korpus labeln (Owner) - erst dann laufen die Genauigkeits-Gates T-VD-01..03 (>= 95 % Label-Präzision, >= 80 % Recall)", "external-track-match (PR #130): extract_title_stem nimmt bei 'Artist - Titel' im Titelfeld den Artist als Stamm (Sköne - ... = falscher Auto-Cluster 0,75), streicht 'with X' wie feat. (Time With U -> time), Platzhaltertitel (Unknown, FREE DL) clustern", "external-track-match: parse_version_tag('(Radio Edit)') -> edit mit Remixer Radio statt radio (9 Titel, xfail-Test)", "Entscheidung Owner: 0,55-Vorschläge (gleicher Titel, anderer Artist) standardmäßig zeigen? Stichprobe nur 5/11 richtig", "M2 Rust-Fingerprint-Cluster (T-9/T-10), M3 pyacoustid + MusicBrainz (T-11/T-12)"]
 
 [[feature]]
 id = "popularity-classifier"

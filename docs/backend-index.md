@@ -657,6 +657,23 @@ Per-track tag taxonomy (orthogonal to genres). Stored in `master.db.djmdMyTag` +
 
 ---
 
+## Variant Detector (`app/variant_detector.py`, routes in `app/main.py`)
+
+Title-only M1 of `analysis-remix-detector`: variant label per track (radio / extended / remix / …) + clusters of tracks sharing a title root. Reads the loaded library (`db.get_all_tracks`), writes only the `MUSIC_DIR/variants.db` sidecar (own `_variants_db_write_lock`, never `_db_write_lock` / `master.db`). Envelope `{status: "ok", data}`. All routes `[AUTH]`; `/stats`, `/scan/…`, `/cluster/…` are declared before `/{track_id}`.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/variants/scan` `[AUTH]` | Background scan: `{full: true}` whole library, or `{full: false, track_ids}` only their clusters → `{job_id, total}`; 400 without a loaded library |
+| GET | `/api/variants/scan/{job_id}` `[AUTH]` | Job `{status: queued\|running\|done\|error, total, done, result?, error?}`; 404 unknown id |
+| GET | `/api/variants/stats` `[AUTH]` | `total_classified`, `total_clusters`, `clustered_tracks`, `dedup_hit_rate`, `largest_cluster`, auto/suggested edge counts, `labels`, `sources_distribution`, `last_scan_*` |
+| GET | `/api/variants/cluster/{root_key:path}` `[AUTH]` | Every scanned track with that normalised title root, canonical first, + library title/artist/BPM/key/length; 404 unknown root |
+| GET | `/api/variants/{track_id}` `[AUTH]` | The track's stored rows (`variants[]`) + its `cluster` (null until a scan saw it) |
+| POST | `/api/variants/{track_id}/pin-canonical` `[AUTH]` | `{is_canonical}` — pin/unpin the cluster's original (one pin per cluster, survives rescans); 404 track not in library |
+
+Module: `classify_track` (label via `external_track_match.parse_version_tag`, untagged = `original`), `cluster_by_root` (same root + same primary artist 0.75 auto-group, other artist 0.55 suggestion), `pick_canonical` (pin > original/unsuffixed +0.3 > earliest year +0.2 > shortest title +0.1 > lowest id), `scan` (replaces every `title-regex` row in one transaction; `user-pin` rows survive), `rescan_tracks` (only the clusters of given ids, before + after a title change), `schedule_import_hook` (one-worker thread pool, called from `ImportManager.process_import` after `db.add_track`; never raises, never blocks the import). CLI: `scripts/scan_variants.py`.
+
+---
+
 ## Authentication (`app/auth.py`)
 
 Phase-1 Bearer-token gate for every mutation route. Token rotates only on sidecar process restart.

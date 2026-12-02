@@ -34,6 +34,7 @@ ai_tasks: false
 - 2026-05-29 — `implement/plangate_` — awaiting GATE C
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED by user; ready for `inprogress_` Task Queue execution
 - 2026-05-30 — `implement/inprogress_` — promoted; T-2 (`variant_schema.py`) + T-3 (`variant_detector.py`) shipped on `claude/research-continuation-7rm30` (15 tests green, ruff + mypy clean). Consumes the just-merged `external_track_match` API. Deferred: T-1 (owner ≥200-row corpus), T-4 (routes, route-architect), T-5 (at-import hook + CLI), T-6 frontend, M2/M3.
+- 2026-12-02 — `implement/inprogress_` — T-4..T-8 landed on `feat/variant-detector-m1` (M1 complete except T-1 corpus); stays `inprogress_` — promotion = owner sign-off; M2/M3 not started
 
 ---
 
@@ -379,8 +380,16 @@ Cluster keying is **string-equality on normalised tuple**, NOT fuzzy ratio. Fuzz
 
 > Filled during `inprogress_`. What got built, what surprised us, what changed from the plan. Dated entries.
 
-### YYYY-MM-DD
-- …
+### 2026-12-02 — M1 T-4..T-8 (`feat/variant-detector-m1`)
+- Routes: 6, not 4 — scan job split into start + poll (`_jobs` dict, max 20), `/stats` = Telemetry counters. `/cluster/{root_key:path}`: roots can hold `/`.
+- Stored rows: every scanned track gets one `title-regex` row (canonical: parent NULL, conf = best edge; singleton: conf 0.0) → "scanned, no versions" distinct from "never scanned" (`cluster: null`).
+- User pin = own `source='user-pin'` row → full rescan (replaces `title-regex` rows) keeps it. One pin per cluster.
+- Hook moved: `app/services.py:ImportManager.process_import`, not `analysis_engine.py` (PR #78 owned it). Off-thread pool, returns a Future, never raises.
+- Panel host = `MetadataView` (real Library body; `LibraryView.jsx` dead; `PlaylistBrowser`/`TrackTable` = other open PRs). Versions strip under the list, clicked track → cluster.
+- PC (library copy, 5042 tracks): CLI 0.69 s cold (load 0.45 + scan 0.24), ~1.0 s process wall; 507 clusters, 1176 clustered tracks, 669 edges (188 auto / 481 suggested), largest 7, sizes {2:396, 3:75, 4:23, 5:12, 7:1}. Copy master.db sha256 unchanged.
+- 20 random clusters by hand (seed 2026): 13 same work (8 exact dupes), 6 false, 1 unclear. Auto-only clusters 7/8, auto edges 8/9; suggested-only 5/11 → 0.55 tier is noise-heavy (common titles: Passion, Move, The One, Don't Stop).
+- False-cluster causes sit in `external_track_match.extract_title_stem` (sister module, PR #130): 'Artist - Title' in the title field → root = artist (`Sköne - …` auto 0.75); `with X` stripped as feat (`Time With U` → `time`); placeholder titles (`Unknown`, `FREE DL`) cluster. Todos filed on the feature registry; not fixed here (shared API).
+- Accuracy gates (≥95 % label precision, ≥80 % recall, ≥90 % cluster precision) **pending**: T-1 200-track owner corpus not checked in; synthetic stratified corpus only.
 
 ---
 
@@ -480,11 +489,11 @@ Never log: session token, AcoustID key, full fingerprint payloads at INFO (DEBUG
 - [ ] T-1 Fixtures + `labelled_corpus.json` (200 tracks, stratified) + `conftest.py` loader (~250 LoC mostly data) — blocked by sister-doc reaching `accepted_`
 - [x] T-2 `app/variant_schema.py` DDL + migration runner — **DONE 2026-05-30** track_variants (PK track_id,source,parent_track_id) + root/parent indices + variant_meta version; idempotent migrate(conn), newer-DB guard, additive v2/v3 hooks
 - [x] T-3 `app/variant_detector.py` — **DONE 2026-05-30** consumes etm.parse_version_tag/extract_title_stem (sister API now shipped); classify_track (untagged->original), pick_canonical (OQ2: original+0.3/earliest+0.2/shortest+0.1/pin-override/id-tiebreak), cluster_by_root (0.75 same-artist / 0.55 cross-artist), upsert/get_variants/get_cluster/scan; injectable db_path; _variants_db_write_lock RLock
-- [ ] T-4 FastAPI routes 4 endpoints in `app/main.py` after L4448 (~150 LoC) — `route-architect`
-- [ ] T-5 At-import hook in `analysis_engine.py` + CLI `scripts/scan_variants.py` (~80 LoC)
-- [ ] T-6 Tests T-VD-01 through T-VD-09 + T-VD-16/17 (~400 LoC)
+- [x] T-4 FastAPI routes 4 endpoints in `app/main.py` after L4448 (~150 LoC) — `route-architect` — **DONE 2026-12-02** (62a220d) 6 routes at end of `app/main.py`: scan (job) + scan/{job_id} + stats + cluster/{root_key:path} + {track_id} + {track_id}/pin-canonical; all `require_session`; sync handlers; library read-only
+- [x] T-5 At-import hook in `analysis_engine.py` + CLI `scripts/scan_variants.py` (~80 LoC) — **DONE 2026-12-02** hook in `app/services.py:ImportManager.process_import` after `db.add_track` (6930a5b; `analysis_engine.py` = PR #78 territory), one-worker pool, never raises/blocks; CLI 00e3abd + 51c30b2 (exit 2 on missing input)
+- [x] T-6 Tests T-VD-01 through T-VD-09 + T-VD-16/17 (~400 LoC) — **DONE 2026-12-02** 77 variant tests (detector/schema/routes/hook/CLI: 75 pass, T-VD-01..03 **skip until T-1 corpus** = accuracy gates pending, 1 xfail = `(Radio Edit)` parsed as edit by the sister parser, PR #130) + 6 node:test (`variantModel.test.js`); T-VD-16 = `test_module_never_touches_master_db` + `test_routes_never_write_the_library` + PC sha256 before == after
 - [ ] T-7 Frontend variant-cluster panel + axios wrapper (~250 LoC) — `e2e-tester`
-- [ ] T-8 Doc-sync: backend-index + FILE_MAP + architecture (~100 LoC, `doc-syncer`)
+- [x] T-8 Doc-sync: backend-index + FILE_MAP + architecture (~100 LoC, `doc-syncer`) — **DONE 2026-12-02** backend-index (Variant Detector section), frontend-index, FILE_MAP (module/schema/CLI/panel/tests rows), architecture flow 10, MAP/MAP_L2, feature registry, CHANGELOG
 - [ ] T-9 M2 frontend orchestrator + browser-mode degradation (~100 LoC)
 - [ ] T-10 M2 backend ingest route + cluster job + threshold calibration test (~200 LoC)
 - [ ] T-11 M3 pin pyacoustid + fingerprint_acoustid.py + musicbrainz_relations.py + acoustid_cache + settings (~350 LoC)
