@@ -26,6 +26,8 @@ superseded_by: []
 - 2026-12-02 — `research/exploring_` — explore phase 1 done (tiered codebase+web+synthesis × 12 OQs)
 - 2026-12-02 — `research/evaluated_` — research verified (adversarial 9 concerns + citation FAIL→re-research→PASS + research-verifier PASS), recommendation = Option A (own in-repo Python layer on `sqlcipher3`)
 - 2026-12-02 — `implement/draftplan_` — planning started (Planner → Threat + Migration + Perf → Test-Plan → Task Queue)
+- 2026-12-02 — `implement/review_` — Phase 1-4 applied (P + T + M + B + X + Q: 17 steps, TM1-TM15, R1-R75, 18 tasks); Plan-Reviewer round 1
+- 2026-12-02 — `implement/rework_` — Plan-Reviewer round 1 REWORK (9 reasons): goals + open questions (gaps 11-13), prior art (backup relation), threat model (cloud sync, restore input), API surface (settings replace + load repair), test plan (usb/history, validate_real_world, restore), task queue (T9 split, T17 deps), dependencies (Schicht-A entry), risks (unknown-schema fallback, POSIX parity-read)
 
 ## Original Idea (verbatim — never edit)
 
@@ -650,24 +652,37 @@ Perf row R75 grows with the tasks: T1 (PF1), T3 (PF2), T5 (PF4), T6 (PF5, PF6), 
 
 Stage 3 Reviewer-Agent (`review_`). Unchecked box or rework reason → `rework_`.
 
+### 2026-12-02 — round 1 (plan revision 1) — REWORK
+Plan-Reviewer pass by agent res-owndb (no sub-agents): checklist worked top to bottom against `## Original Idea`, Goals, all plan sections, `## Findings` OQ2 gap ledger, and the code (`app/main.py:5295-5302`, `app/services.py:953-967`, `frontend/src/components/SettingsView.jsx:134-168`, `app/analysis_db_writer.py:34-37`, PyPI JSON + GitHub licence + OSV for `sqlcipher3`).
+
 - [ ] Plan addresses all goals
-- [ ] Plan matches `## Original Idea` — no scope-creep
+- [x] Plan matches `## Original Idea` — no scope-creep
 - [ ] Open questions answered or deferred
 - [ ] Prior Art referenced — no duplicated past work
 - [ ] Threat Model present + each threat has a test (or N/A justified)
-- [ ] Migration Path present + rollback documented (or N/A justified)
-- [ ] Performance Budget set + worst-case scenario documented (or N/A justified)
+- [x] Migration Path present + rollback documented (or N/A justified)
+- [x] Performance Budget set + worst-case scenario documented (or N/A justified)
 - [ ] API / UX Surface enumerated for every layer touched
-- [ ] Telemetry defined for shipped behavior (or N/A justified)
+- [x] Telemetry defined for shipped behavior (or N/A justified)
 - [ ] Test Plan covers every Threat + every Step + every Perf row
 - [ ] Task Queue items are small + independently committable + reference Steps + Tests
 - [ ] Dependencies audited — new libs have Schicht-A entries
 - [ ] Risk mitigations defined
-- [ ] Rollback path clear
-- [ ] Affected docs identified (`architecture.md`, `FILE_MAP.md`, indexes, `CHANGELOG.md`)
+- [x] Rollback path clear
+- [x] Affected docs identified (`architecture.md`, `FILE_MAP.md`, indexes, `CHANGELOG.md`)
 
 **Rework reasons:**
-- …
+1. Gap ledger not fully traced (goals, open questions): OQ2 gaps 11 (no `djPlayCount` on the stick), 12 (`create_history` "Invalid parent ID: 0" on the stick) and 13 (`Analysed` as C long, worked around with 105 at `app/analysis_db_writer.py:34-37`) appear in no step, Out line or test; G3 names "play count" but only the `master.db` helper is planned.
+2. Settings semantics missing (API surface): `POST /api/settings` replaces the whole file with `model_dump()` + extras (`app/main.py:5295-5302`); the UI round-trips the GET payload (`SettingsView.jsx:134-168`), so a stored value that fails the strict `Literal` (hand-edited typo) would 422 **every** Settings save. Step 9 needs load-time repair of invalid values (pattern `app/services.py:964-967`) and the surface entry must say so.
+3. Threat missing: a Rekordbox instance that is online with Cloud Library Sync during sandbox / RB-diff runs can push test-copy changes (deletes, renames) into the cloud library and from there into the real one. No threat, mitigation or test.
+4. Test gaps: `POST /api/usb/history` changes internally (Step 16) with no route smoke test; the raw-table snapshot in `scripts/validate_real_world.py` (Step 16) has no test; `rbdb_tool.py restore <stamp>` takes a path-like argument with no validation or test (TM14).
+5. Task sizing / order: T9 bundles factory + settings + status fields + release key injection + 6 open sites + handle closing → too big for one review; T17 depends on T11 / T12 although removing rbox needs neither.
+6. Risk: during migration an unknown schema leaves `own` read-only with failing writes, while a missing key falls back to rbox → inconsistent; unknown schema should fall back to rbox too until T17.
+7. Schicht-A entry incomplete: PyPI metadata of `sqlcipher3` carries no licence (Zlib comes from the GitHub repo), no advisory check recorded, bundled SQLCipher / SQLite versions not recorded.
+8. Duplicated past work not addressed: Step 8 adds a third `master.db` backup path next to `_backup_master_db` (`app/library_format_swap.py:644-656`) and the artist-merge `.mergebak` sets (`docs/features/rekordbox.toml:65`) without saying how they relate.
+9. Risk: `parity-read` opens the same copy with rbox (read-write pool) and rbdb in one process — safe on Windows only (https://www.sqlite.org/howtocorrupt.html §2.3); the plan says "read-only" without naming the platform limit.
+
+Non-blocking notes for the revision: key prompt via `getpass` (never argv / shell history); `PRAGMA cipher_compatibility` right after `PRAGMA key`, before the first read; backup destination keyed with the same key + compatibility.
 
 ## Approval Summary
 

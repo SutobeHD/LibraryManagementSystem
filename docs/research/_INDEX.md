@@ -38,7 +38,7 @@ _(none)_
 ## implement/
 
 ### draftplan
-- [draftplan_own-rekordbox-db-layer.md](implement/draftplan_own-rekordbox-db-layer.md) — Own Rekordbox DB layer instead of rbox; plan rev 1 = Option A: in-repo `app/rbdb/` on `sqlcipher3`, 17 steps / 18 tasks, backend switch + parity + owner RB-diff, 15 threats, 75 test rows; awaiting Plan-Reviewer (2026-12-02)
+_(none)_
 
 ### review
 _(none)_
@@ -48,7 +48,7 @@ _(none)_
 - [approvalgate_recording-booth.md](implement/approvalgate_recording-booth.md) — ⛔ **AWAITING /approve** (re-planned) — DJ-set recorder; **lead model now DDJ-GRV6** (4-channel / STEMS-native / GROOVE CIRCUIT + Sound-Color/Beat-FX + 4 decks) after gate-reject 2026-06-02. Plan re-scoped: GRV6 outline + full control map (stem-ISO/drum/FX), spike 1c extended (EQ + stem-ISO/sound-color/GROOVE-CIRCUIT on-the-wire), 4-deck timeline, 4-channel meters; mockup rebuilt 4-channel GRV6; 16 tasks (3 spikes + 10 core + 3 video); capture unchanged (class-MIDI → `midir`); live track-id unmet (PDL=Export-only) → post-hoc reconcile (2026-06-02)
 
 ### rework
-_(none)_
+- [rework_own-rekordbox-db-layer.md](implement/rework_own-rekordbox-db-layer.md) — Own Rekordbox DB layer instead of rbox; plan rev 1 (Option A, 17 steps / 18 tasks) sent back by Plan-Reviewer round 1: 9 reasons (gaps 11-13, settings load-repair, cloud-sync threat, test gaps, T9 split, Schicht-A entry, backup relation, fallbacks) (2026-12-02)
 
 ### accepted
 - [accepted_downloader-unified-multi-source.md](implement/accepted_downloader-unified-multi-source.md) — Unified multi-source downloader: owner sign-off granted; integrated with parallel research (matching delegated to `external_track_match`, auth via `require_session`, `quality_engine` reuse). Ready for `inprogress_` (2026-05-21)
