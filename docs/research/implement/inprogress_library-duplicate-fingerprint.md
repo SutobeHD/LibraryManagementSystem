@@ -104,8 +104,14 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 - Sample: 6 exact random, 6 lowest + 6 random encode, 6 lowest + 6 random partial. Check: tags/length + second 120 s window from 150 s, aligned independently.
 - exact 6/6 right (BER 0 both windows). encode 12/12 right: lowest conf 0.774 (BER 0.113, POP THAT AIFF vs MP3), second window 0.02-0.18. No encode pair between BER 0.113 and the 0.20 limit.
 - partial 11/12 right: extended vs radio edit, 120-s preview, mashup containing the original, test clips cut from a track, DJ recordings containing a track.
-- 1 false positive: `Rill - Onyx` vs `Rill - Adou`, conf 0.204 (BER 0.287, 29 s overlap), second window 0.363 at another offset. Same artist, same kick: production lookalike. Shown as "possible", lowest confidence of all groups.
+- 1 not a duplicate: `Rill - Onyx` vs `Rill - Adou`, conf 0.204 (BER 0.287, 29 s overlap), second window 0.363 at another offset. Same producer, shared material (see null set below: far under any unrelated pair). Shown as "possible", lowest confidence of all groups.
 - **Confidence:** medium (no listening test; second window is a proxy)
+
+### 2026-12-02 — null set: unrelated same-genre pairs
+- 80 tracks from 5 hard-dance folders (hard techno 160, schranz, hardtrance bounce), every pair aligned over all offsets (>= 20 s overlap): 3160 pairs in 27 s.
+- 3146 unrelated pairs: best-offset BER min 0.415, p1 0.448, median 0.484. Short overlaps (20-30 s, n=2325) min 0.419. Partial limit 0.30 sits far below -> no tightening needed; Rill pair (0.287) shares real material.
+- Missed by design: `Massive Attack` vs its `REG 2024 HARDER RE-EDIT` (0.483): tempo-changed versions do not align (remix-detector scope).
+- **Confidence:** high
 
 ## Options Considered
 
