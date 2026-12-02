@@ -28,6 +28,7 @@ superseded_by: []
 - 2026-12-02 — `research/evaluated_` — research verified (adversarial + citation PASS), recommendation written (Option A, 3 milestones)
 - 2026-12-02 — `implement/draftplan_` — planning started; Implementation Plan + API / UX Surface + Telemetry (P), Threat Model (T), Migration Path (M), Performance Budget (B), Test Plan (X, 30 rows), Task Queue (16 tasks) written; refs pinned to `main` `2c7bec1`
 - 2026-12-02 — `implement/draftplan_` — planner pass 2 (plan revision 2): Likes card reads one page + ledger total (no full walk per view load), SC rename keeps the mirror name, fresh library gets `SC_Likes`, Update job in the artist job store, dry run allowed with Rekordbox open, Update all by mode
+- 2026-12-02 — `implement/review_` — plan complete (P + T + M + B + X + Q, revision 2), handed to the Plan-Reviewer
 
 ## Original Idea (verbatim — never edit)
 

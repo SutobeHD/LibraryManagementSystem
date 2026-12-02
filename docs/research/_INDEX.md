@@ -40,10 +40,10 @@ _(none)_
 ## implement/
 
 ### draftplan
-- [draftplan_soundcloud-collection-sync.md](implement/draftplan_soundcloud-collection-sync.md) — SoundCloud Collection Sync, Option A: collection kinds (playlist / likes / liked playlist) in the artist-hub store, `SC_` mirrors adopted by id, delta download (`catalogue.diff` + 10 s veto), background refresh, genre routing (rules → library spelling → genre atlas → Review queue). Plan written: 16 steps, 11 threats, 30 test rows, 16 tasks in 3 milestones; review next (2026-12-02)
+_(none)_
 
 ### review
-_(none)_
+- [review_soundcloud-collection-sync.md](implement/review_soundcloud-collection-sync.md) — SoundCloud Collection Sync, Option A: collection kinds (playlist / likes / liked playlist) in the artist-hub store, `SC_` mirrors adopted by id, delta download (`catalogue.diff` + 10 s veto), background refresh, genre routing (rules → library spelling → genre atlas → Review queue). Plan revision 2: 16 steps, 11 threats, 30 test rows, 16 tasks in 3 milestones; with the Plan-Reviewer (2026-12-02)
 
 ### approvalgate ⛔ THE GATE
 - [approvalgate_recording-booth.md](implement/approvalgate_recording-booth.md) — ⛔ **AWAITING /approve** (re-planned) — DJ-set recorder; **lead model now DDJ-GRV6** (4-channel / STEMS-native / GROOVE CIRCUIT + Sound-Color/Beat-FX + 4 decks) after gate-reject 2026-06-02. Plan re-scoped: GRV6 outline + full control map (stem-ISO/drum/FX), spike 1c extended (EQ + stem-ISO/sound-color/GROOVE-CIRCUIT on-the-wire), 4-deck timeline, 4-channel meters; mockup rebuilt 4-channel GRV6; 16 tasks (3 spikes + 10 core + 3 video); capture unchanged (class-MIDI → `midir`); live track-id unmet (PDL=Export-only) → post-hoc reconcile (2026-06-02)
