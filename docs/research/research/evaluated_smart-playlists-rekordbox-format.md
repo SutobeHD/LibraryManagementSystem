@@ -24,6 +24,7 @@ superseded_by: []
 - 2026-12-02 — `research/drafting_` — handed to Stage 1 (agent res-smartlists runs the research-draft routine interactively; remote routines dead)
 - 2026-12-02 — `research/exploring_` — drafted (scout 24 refs + prior-art 7 docs + risk-surface 10 constraints + worker + verifier; verifier FAIL r1 → fixed → PASS r2), ready for explore
 - 2026-12-02 — `research/exploring_` — explore phase 1 done (tiered codebase+web+synthesis × 11 OQs; PR #115 dump re-analysed, 3 probes on stubs)
+- 2026-12-02 — `research/evaluated_` — research verified (5 deepened Findings incl. Rekordbox binary + own XML exports; adversarial 8 concerns; citation FAIL 1/73 → superseded → PASS; verifier PASS), Options A–D, Recommendation = C
 
 ## Original Idea (verbatim — never edit)
 
@@ -205,24 +206,64 @@ Method: real-library facts come from the PR #115 rbox dump of the library copy (
 - **Synthesis:** every smart-list write: `db_lock` (have), Rekordbox closed (add on update + replace), `masterPlaylists6.xml` present (add), backup set before the first write of a session (reuse helper), XML-escaped values (ElementTree). Delete + recreate must sit in one lock hold.
 - **Confidence:** high.
 
+Phase 2 (deepen, 2026-12-02): targets the medium / low points above. Local evidence = read-only reads on the owner PC (installed Rekordbox binaries, Rekordbox-written `rekordbox.xml` exports outside the repo); scan scripts in scratch, not in repo; only structure + counts recorded.
+
+### 2026-12-02 — OQ1 + OQ6 deepened: property names from Rekordbox's own binary (supersedes OQ1 + OQ6 "medium (unused property names)")
+- **Codebase:** byte scan of installed `rekordbox.exe` 7.2.10 (library version; bytes 56534352–56534936) and 7.2.20 (bytes 60355360–60355944, XML tag names 60358952–60359120): one table, UI label → `PropertyName`, identical in both. Text: Track Title `name`, Artist `artist`, Album `album`, Genre `genre`, Album artist `albumArtist`, Comments `comments`, Composer `producer`, Mix name `mixName`, Remixer `remixedBy`, Label `label`, Key `key`, Original artist `originalArtist`, File name `fileName`. Number: BPM `bpm`, Time `duration`, Year `year`, DJ play count `counter`, Rating `rating`. Date: Release Date `dateReleased`, Date Added `stockDate`, Date Created `dateCreated`. Plus My Tag `myTag`, Color `grouping`; units `day` / `month`. Bitrate only in the browser column list, not in the smart table. Editor widgets named beside it: min + sec fields (Time), star picker, genre list, My Tag picker. Library folder `smartlist.xml` = Rekordbox-3-era file, empty `<PLAYLISTS/>` → rules not kept there. Live evaluator knows 18/23 (`app/live_database.py:952-973`): missing `albumArtist`, `originalArtist`, `mixName`, `dateReleased`, `dateCreated`; loader has `Subtitle` (= mix name) but no album artist / original artist / release date / created date (`app/live_database.py:277-310`).
+- **Web:** pyrekordbox's 23 names = the binary's — [smartlist.py#L48-L71](https://github.com/dylanljones/pyrekordbox/blob/50b4604d98dfd52740aa9e76d80c3a32dfa451ba/pyrekordbox/masterdb/smartlist.py#L48-L71); rbox serde names differ (OQ1).
+- **Synthesis:** all 23 names primary-sourced. Non-obvious pairs: Composer → `producer`, Color → `grouping`, Time → `duration`, DJ play count → `counter`, Date Added → `stockDate`. Editor shows Rekordbox's labels; evaluator + loader add the 5 missing properties.
+- **Confidence:** high.
+
+### 2026-12-02 — OQ3 + OQ9 deepened: Rekordbox's own rekordbox.xml exports (supersedes OQ3 "medium (Rekordbox's real export)" + OQ9 "owner numbers pending")
+- **Codebase:** 10 `DJ_PLAYLISTS` files on the owner PC; 8 carry Rekordbox's own header (double-quoted declaration, CRLF + blank line; Rekordbox 7.2.3 / 7.2.10, 2025-11 → 2026-02), 2 are tool-written (single quotes / LF without blank line) → excluded. All 10: NODE `Type` only `0` / `1`, no `SmartList`, no non-spec child. Lists named like today's intelligent lists (Mischluft, noo rating, ★ … ★★★★★, 2× "Untitled Intelligent List") = Type `1` + `Entries` + TRACK keys. Today's rules of the non-My-Tag lists, run on each export's COLLECTION, vs Rekordbox's snapshot (set-equal, not just count): Mischluft 13 = case-insensitive `is` (exact case: 1) in 3 native exports; noo rating 2090 = `rating ""` as 0 stars AND duration > 120 s strict (≥ → 2096); Service 81 = `grouping 8` = Purple `0x660099`; Bad Quality 133 / 138 = `grouping 4` = Yellow `0xFFFF00`; FunkTribu 9 equal either way.
+- **Web:** spec has Type 0 / 1 only (OQ3).
+- **Synthesis:** Rekordbox exports an intelligent list to rekordbox.xml as a static Type `1` playlist, snapshot at export. Rekordbox semantics: `is` case-insensitive, empty rating = unrated = 0, `>` strict, colour ids 1–8 = Pink … Purple. App evaluator = Rekordbox on every tested point (`app/live_database.py:1002-1004`, `:1037-1040`); pyrekordbox's 7/38 deltas are pyrekordbox bugs. Still open: `genre ""` NULL vs `""` (Kein Genre; XML shows both as `""`), month arithmetic (no list uses a date rule). Assumes rules unchanged since export — set equality on 6 lists makes chance implausible.
+- **Confidence:** high.
+
+### 2026-12-02 — OQ4 (supersedes 2026-12-02 OQ4 following citation failure)
+- **Codebase:** as OQ4 above (`app/usb_one_library.py:2012-2063`, `:1683-1704`; `docs/reference/rbxport/export.md:322`).
+- **Web:** export.pdb playlist row = parent_id, sort_order, id, raw_is_folder, name (+ unexplained `unknown` at bytes 04–07); tracks only via entry rows — [Deep Symmetry](https://djl-analysis.deepsymmetry.org/rekordbox-export-analysis/exports.html). OneLibrary `playlist` has no rule column — [models.py#L773-L791](https://github.com/dylanljones/pyrekordbox/blob/50b4604d98dfd52740aa9e76d80c3a32dfa451ba/pyrekordbox/onelibrary/models.py#L773-L791). Sync record `Attribute` 4 = intelligent, node `Id` = playlist ID in hex — [rbxport#L904-L940](https://github.com/chrisle/rbxport/blob/243aa6bd1b1ae8efc9666aeacc52662b6e2c5f13/docs/reference/usb-export-db.md#L904-L940). Manual p. 50: synced playlists go to the device "in the latest status". Forum snippet dropped (HTTP 403, unverifiable); no official Pioneer statement found (web search 2026-12-02).
+- **Synthesis:** unchanged — stick holds a plain playlist + explicit entries, frozen at export; origin only in the Sync Manager record (`Attribute="4"`, keyed by playlist ID), refreshed by the next sync. Same pattern as Rekordbox's XML export (OQ3 deepened).
+- **Confidence:** high (no rules on stick); medium (`exportLibrary.db` `playlist.attribute` value Rekordbox writes for such a list).
+
+### 2026-12-02 — OQ7 + OQ8 deepened: ID choice + own-layer state
+- **Codebase:** `NewDjmdPlaylist` = name, attribute, seq, parent_id, image_path, smart_list — no `id` (`.venv/Lib/site-packages/rbox/_rbox.pyi:1397-1411`) → the caller cannot pick the ID; every rbox create (also delete + recreate) writes the rule XML before its ID exists. `own-rekordbox-db-layer` moved on its branch to `implement/rework_` (Plan-Reviewer round 1 REWORK, 9 reasons — `rework_own-rekordbox-db-layer.md:30` on `origin/docs/research-own-rekordbox-db-layer`); its Step 12 = `update_smart_list(playlist_id, smart_list_xml)` (`:354`), task T12 after T10 = backend switch + owner acceptance (`:639-641`), new dependency `sqlcipher3` = user decision D1 (`:336`); Scope-Out names "smart-list editor" as follow-up (`:322`).
+- **Web:** rbox 0.1.7 ID = random unused draw inside insert (`generate_id`, [djmd_playlist.rs#L415-L427](https://github.com/dylanljones/rbox/blob/v0.1.7/rbox/src/masterdb/models/djmd_playlist.rs#L415-L427)).
+- **Synthesis:** `Id` ≠ ID is inherent to the rbox path → owner check gates it. In-place update (B) = after ≥ 10 PRs of the other doc + its gate decisions → interim path needed if editing is to ship soon.
+- **Confidence:** high.
+
+### 2026-12-02 — OQ5 + OQ10 deepened: XML-mode stick path
+- **Codebase:** XML-mode stick source reads `playlists_tracks` (`app/library_source.py:89-102`), which `get_playlist_tracks` returns as-is (`app/database.py:419-420`); a new smart list starts `[]` (`:765`), a loaded one = TRACK snapshot of the last save (`:401-402`), edits never refresh it (`:769-775`).
+- **Web:** —
+- **Synthesis:** divergence (9): XML-mode smart lists reach the stick empty (new) or stale (edited). G4 needs evaluation at export time in both modes.
+- **Confidence:** high.
+
 ## Adversarial Findings
 
-Stage 2 Adversarial-Agent (phase 2). Devil's-advocate — what could go wrong, what assumptions are weak, what dependencies betray us. ≤120 words. Append-only.
+### 2026-12-02
+Adversarial pass run explicitly (no sub-agents): every Finding + Constraint attacked.
+- **A1 — Weak assumption, `Id` ignored (OQ7 + "OQ7 + OQ8 deepened", 2026-12-02):** rbox can never write `Id` = ID. If Rekordbox reads `Id` (edit dialog, Cloud Library Sync, Sync Manager), every app-made list misbehaves there. pyrekordbox precedent = silence, not proof. Only an owner check on a sandbox copy settles it.
+- **A2 — Failure mode, delete + recreate (OQ8, 2026-12-02):** new ID + UUID per edit → Sync-Manager tick on Rekordbox-made sticks (keyed by ID, OQ4) drops, Cloud Library Sync sees delete + add, app USB profiles keep dead IDs (`app/usb_manager.py:1646`), open UI selection dangles. Crash between delete and create loses the list.
+- **A3 — Counter-example risk, semantics (OQ3 + OQ9 deepened):** proof assumes rules unchanged since the Feb 2026 exports; `genre ""` NULL vs `""` and month arithmetic untested; a later Rekordbox may change semantics.
+- **A4 — Missing constraint, guard timing (Constraints "Concurrency"):** Rekordbox-running check runs once per request; Rekordbox started mid-write, or `rekordboxAgent` writing while Rekordbox is closed (open observation in `own-rekordbox-db-layer` Step 10), is not covered.
+- **A5 — Failure mode, XML mode (OQ10 + "OQ5 + OQ10 deepened"):** stick gets empty / stale lists; Type `4` read back by Rekordbox's "rekordbox xml" tree = undefined; old `Field` rules with Bitrate / weeks have no Rekordbox twin → lossy conversion.
+- **A6 — Weak assumption, stick attribute (OQ4 superseding):** value Rekordbox writes to `exportLibrary.db` `playlist.attribute` for an intelligent list unknown; app writes 0. Player effect of 4 unknown; hardware tests deferred.
+- **A7 — Dependency betrayal, own layer (OQ8 deepened):** `rework_`, branch-only; T12 after T10 + owner sessions + `sqlcipher3` decision D1. D1 rejected → in-place update never lands → interim path permanent.
+- **A8 — Scope risk, editor (OQ6):** 23 properties × per-property operators × 5 encodings (BPM ×100, min:sec, stars, colour id, My Tag int32) = largest UI change; unknown My Tag ids (1 list) must round-trip untouched.
 
-### YYYY-MM-DD
-- **Weak assumption:** …
-- **Failure mode:** …
-- **Counter-example:** …
-
-If none survive scrutiny: **"No surviving objections — proceed with caution flags above."**
+No objection kills the idea; A1 + A7 shape the options, A2–A6 + A8 become plan mitigations or residual risks.
 
 ## Citation Quality
 
-Stage 2 Citation-Verifier (phase 2). Checks every `file:line` ref + URL in `## Findings` exists + says what the Finding claims. PASS / FAIL list. ≤80 words.
+### 2026-12-02 — FAIL (1 of 73)
+- PASS: OQ1–OQ3, OQ5–OQ11 — all 46 `file:line` refs re-read at `764e71b` (+ `.venv` rbox stub); 26 unique URLs re-fetched at the pinned tag / commit (pyrekordbox `50b4604`, rbox `v0.1.7` + `v0.3.2`, rbxport `243aa6b`) — every line anchor holds; manual pp. 50 / 58 / 59 / 82 / 253 + XML format list re-read; Deep Symmetry page; pyrekordbox #131 (body via `gh`, full XML) + #110.
+- FAIL: OQ4 — Pioneer forum comment, HTTP 403, claim unverifiable → OQ4 superseded, forum dropped.
+- Gap: OQ8 cited the own-layer doc without `file:line` → added in "OQ7 + OQ8 deepened".
 
-### YYYY-MM-DD — <PASS|FAIL>
-- PASS: Findings 1, 2, 4 — citations verified
-- FAIL: Finding 3 — `app/main.py:123` no such symbol, replace or remove
+### 2026-12-02 — PASS (re-check after supersede + phase-2 entries)
+- Superseding OQ4: 3 URLs + 3 refs re-verified.
+- Phase-2 entries: binary offsets re-scanned on both installed versions (same table); export claims re-run per file (set equality per list printed); `app/live_database.py:277-310`, `:952-973`, `:1002-1004`, `:1037-1040`; `app/database.py:401-402`, `:419-420`, `:765`, `:769-775`; `app/library_source.py:89-102`; `_rbox.pyi:1397-1411`; own-layer doc `:30`, `:322`, `:336`, `:354`, `:639-641`; smartlist.py#L48-L71; djmd_playlist.rs#L415-L427 — all PASS.
+- Local evidence (binary, exports) is outside the repo → method recorded, rerunnable.
 
 ---
 
@@ -230,37 +271,53 @@ Stage 2 Citation-Verifier (phase 2). Checks every `file:line` ref + URL in `## F
 
 ## Research Verification
 
-Stage 2 wave-2 verifier over whole research body. ≤120 words. PASS → `evaluated_`; gaps → more Findings.
-
-### YYYY-MM-DD — <PASS|GAPS>
-- Coverage of Open Questions: …
-- Internal consistency: …
-- Citation quality (cross-ref `## Citation Quality`): …
-- Adversarial concerns addressed: …
+### 2026-12-02 — PASS
+Research-Verifier pass run explicitly, checked against `## Original Idea` (store like Rekordbox; stick = static; how is it recorded).
+- Coverage of Open Questions: OQ1–OQ11 each ≥ 1 Finding; 5 deepened in phase 2 (names, semantics, OQ4 supersede, ID + own layer, XML-mode stick). Idea's 3 asks answered: storage (OQ1, OQ2), stick (OQ4), record of origin (OQ4: only Rekordbox's Sync-Manager file, `Attribute="4"`).
+- Internal consistency: OQ9 "owner numbers pending" superseded by Rekordbox's own exports; divergences now 9 (OQ5 + deepened); G1 ← OQ1/2/7, G2 ← OQ6 + names, G3 ← OQ8, G4 ← OQ4/5/9/10, G5 ← OQ1–4. No contradiction left.
+- Citation quality: FAIL 1/73 → superseded → PASS.
+- Adversarial concerns addressed: A1 → owner check gates default-on; A2 → remap + one lock hold + backup; A4 → re-check before commit; A5 → evaluate at export + Type `1` out + conversion report; A7 → shapes options; A8 → editor split into tasks; A3 + A6 → residual risks (owner-optional checks).
+- Owner-only unknowns: `Id` acceptance (A1), `genre ""` NULL count (A3), stick `attribute` (A6).
 
 ## Options Considered
 
-Stage 2 Synthesis-Agent (phase 2 PASS). Per option: sketch ≤5 bullets, pros, cons, S/M/L/XL, risk, prior-art match.
+### Option A — rbox now, full (edit = delete + recreate, permanent)
+- Sketch: one rule model = Rekordbox grammar (G2); live create via rbox `create_playlist_node(attribute=4, smart_list=xml)`; edit (app + Rekordbox lists) = delete + recreate same name / parent / seq in one `db_lock` hold after a backup; one evaluator for both modes; every export path evaluates at export time.
+- Pros: all goals now; no new dependency; facts already measured (OQ2, OQ7).
+- Cons: identity churn per edit (A2, 2026-12-02); `Id` ≠ ID on every app write (A1, 2026-12-02); no exit to in-place update.
+- Effort: L
+- Risk: med
+- Prior-art match: `inprogress_library-artist-hub` (rbox create / delete + XML facts)
 
-### Option A — <name>
-- Sketch:
-- Pros:
-- Cons:
-- Effort:
-- Risk:
-- Prior-art match: <slug or "novel">
+### Option B — wait for the own layer (all writes in place)
+- Sketch: keep 409 + RAM overlay; build rule model / editor / export fixes only after `own-rekordbox-db-layer` T6 (playlist writes) + T12 (`update_smart_list`); then create + update in place with correct `Id`.
+- Pros: rows identical to Rekordbox's (ID, `Id`, UUID, USN); no churn.
+- Cons: G1–G3 wait ≥ 12 PRs + owner sessions + D1 decision (A7, 2026-12-02); restart still empties app lists meanwhile; `Id` question irrelevant only because nothing ships.
+- Effort: M here + XL dependency
+- Risk: low technical, high schedule
+- Prior-art match: `own-rekordbox-db-layer`
 
-### Option B — <name>
-- Sketch:
-- Pros:
-- Cons:
-- Effort:
-- Risk:
-- Prior-art match: <slug or "novel">
+### Option C — staged: rbox now behind one store seam, in-place later (recommended)
+- Sketch: as A, but all `master.db` smart-list writes go through one seam (`create` / `replace`); `replace` = delete + recreate today, in-place `update_smart_list` once the own layer's T12 is live (setting `rekordbox_db_backend = own`); app references (USB profiles, open selection) remapped on replace; editing a Rekordbox-made list asks once ("gets a new internal ID; re-tick it in Rekordbox's Sync Manager if used there").
+- Pros: goals now; churn bounded + removable by a one-line switch later; seam = single test surface.
+- Cons: `Id` (A1, 2026-12-02) still gates default-on; churn until own layer (A2); two replace paths to test (A7).
+- Effort: L
+- Risk: med
+- Prior-art match: `own-rekordbox-db-layer` (seam consumer), PR #115 (evaluator)
+
+### Option D — pyrekordbox ≥ 0.4 for updates only
+- Sketch: bump pinned pyrekordbox 0.1.7, edit `SmartList` via its ORM.
+- Pros: in-place update without waiting.
+- Cons: second SQLCipher stack + Schicht-A bump, duplicates the own layer's rejected Option B (A7, 2026-12-02); writes `Id` = ID − 2³² for 28-bit IDs (OQ1) → wrong vs Rekordbox.
+- Effort: M
+- Risk: high
+- Prior-art match: `own-rekordbox-db-layer` (its Option B)
 
 ## Recommendation
 
-Stage 2 Synthesis-Agent (phase 2 PASS). ≤120 words. Which option + what blocks commit + which OQ each Finding answers.
+**Option C.** Rule model, editor, evaluator, export fixes and live create ship on rbox now; edit = replace behind one seam, switched to in-place when `own-rekordbox-db-layer` T12 lands.
+Blocks commit: (1) owner check on a sandbox copy — Rekordbox shows, evaluates and edits an rbox-made intelligent list with `Id` ≠ ID across 2 restarts (A1); FAIL → Option B for writes. (2) gate decision — edit = replace (new ID) until the own layer, or Rekordbox-made lists stay read-only until then (A2).
+OQ → part: OQ1/2/6 rule model + names; OQ7/8/11 write path + guards; OQ5/9 evaluator + divergences; OQ3/4/10 export + XML mode.
 
 ---
 
