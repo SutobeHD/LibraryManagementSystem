@@ -247,9 +247,20 @@ group = "Abhängigkeiten"
 name = "rbox 0.1.7 -> 0.3.1"
 status = "idea"
 desc = "rbox-Bump: OneLibrary-Zeilen per insert_content statt Halbzeilen-Trick, evtl. export.pdb über rbox DeviceLibrary."
-related = ["pyrekordbox-upgrade", "usb-onelibrary-track-limit", "usb-legacy-pdb"]
+related = ["pyrekordbox-upgrade", "usb-onelibrary-track-limit", "usb-legacy-pdb", "own-rekordbox-db-layer"]
 todo = ["OneLibrary(path) nimmt in 0.3.1 ein Verzeichnis -> OneLibrary.from_path()", "_new_slot auf NewContent + insert_content umstellen (Halbzeilen-Trick geht in 0.3.1 nicht mehr)", "rbox.one_library -> rbox.onelib", "Live-Modus gegen echte master.db testen", "Schicht-A-Check + PyInstaller-Bundle"]
 notes = "Probe 2026-11-22 (Wegwerf-venv): insert_content geht, create_content weiter kaputt; volle Suite mit 0.3.1 nur 3 OneLibrary-Pfad-Tests rot. User: erst nach dem 16-Track-Fix, eigener PR (gemeinsames .venv der Parallel-Sitzungen)."
+
+[[feature]]
+id = "own-rekordbox-db-layer"
+group = "Abhängigkeiten"
+name = "Eigene Rekordbox-DB-Schicht (rbox ersetzen)"
+status = "research"
+research = "own-rekordbox-db-layer"
+branch = "docs/research-own-rekordbox-db-layer"
+desc = "Eigener Code für master.db (Rekordbox 6/7, SQLCipher) und den Stick-Export exportLibrary.db statt rbox: alle Schreibwege selbst in der Hand, selbst weiterentwickelbar."
+related = ["rbox-upgrade", "pyrekordbox-upgrade", "live-master-db", "usb-onelibrary-track-limit", "phrase-db-writer", "db-write-lock-retrofit"]
+notes = "Idee User-Chat 2026-12-01 ('Airbox' = rbox). Lizenzen laut User erstmal kein Kriterium, nur notiert: rbox GPL-3.0-only, pyrekordbox MIT, App MIT."
 
 [[feature]]
 id = "track-lock-flag"
