@@ -5459,6 +5459,16 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `  TestDownloadPlaylistRoute.test_registry_hits_are_counted_apart()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
 
+### `tests/test_security_audit_scripts.py`
+
+The Schicht-A audit entry points must run every check and report all of them.
+
+- `test_signature_check_bypasses_prefer_offline()`
+- `test_ps1_exits_only_after_the_summary()`
+- `test_npm_run_audit_runs_signatures_first_and_covers_frontend()`
+- `test_sh_runs_every_step_and_lists_every_failure()`
+- `test_sh_passes_when_every_check_is_clean()`
+
 ### `tests/test_security_compare.py`
 
 Tests for ``app/security_compare.py::safe_compare``.
