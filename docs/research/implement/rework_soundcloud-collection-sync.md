@@ -29,6 +29,7 @@ superseded_by: []
 - 2026-12-02 — `implement/draftplan_` — planning started; Implementation Plan + API / UX Surface + Telemetry (P), Threat Model (T), Migration Path (M), Performance Budget (B), Test Plan (X, 30 rows), Task Queue (16 tasks) written; refs pinned to `main` `2c7bec1`
 - 2026-12-02 — `implement/draftplan_` — planner pass 2 (plan revision 2): Likes card reads one page + ledger total (no full walk per view load), SC rename keeps the mirror name, fresh library gets `SC_Likes`, Update job in the artist job store, dry run allowed with Rekordbox open, Update all by mode
 - 2026-12-02 — `implement/review_` — plan complete (P + T + M + B + X + Q, revision 2), handed to the Plan-Reviewer
+- 2026-12-02 — `implement/rework_` — Plan-Reviewer round 1 REWORK (11 reasons; unticked: goals, open questions, threat tests, migration + rollback, performance, API / UX, test plan, task sizing, risk mitigations): import finishes after `on_complete`, downloads hold the master.db job lock, no request pacing vs ~100 / min, cold-refresh + owned-map budgets unmeasured, `liked_at` released 2026-12-02, backfill not revertable from the UI, merge route + same-title mirrors = second writers
 
 ## Original Idea (verbatim — never edit)
 
@@ -634,24 +635,39 @@ Order: T-2 → T-3 / T-4 (parallel) → T-5 → T-6 → T-7 → T-8 → T-9 → 
 
 Stage 3 Reviewer-Agent (`review_`). Unchecked box or rework reason → `rework_`.
 
+### 2026-12-02 — round 1 (plan revision 2) — REWORK
 - [ ] Plan addresses all goals
-- [ ] Plan matches `## Original Idea` — no scope-creep
+- [x] Plan matches `## Original Idea` — no scope-creep
 - [ ] Open questions answered or deferred
-- [ ] Prior Art referenced — no duplicated past work
+- [x] Prior Art referenced — no duplicated past work
 - [ ] Threat Model present + each threat has a test (or N/A justified)
 - [ ] Migration Path present + rollback documented (or N/A justified)
 - [ ] Performance Budget set + worst-case scenario documented (or N/A justified)
 - [ ] API / UX Surface enumerated for every layer touched
-- [ ] Telemetry defined for shipped behavior (or N/A justified)
+- [x] Telemetry defined for shipped behavior (or N/A justified)
 - [ ] Test Plan covers every Threat + every Step + every Perf row
 - [ ] Task Queue items are small + independently committable + reference Steps + Tests
-- [ ] Dependencies audited — new libs have Schicht-A entries
+- [x] Dependencies audited — new libs have Schicht-A entries
 - [ ] Risk mitigations defined
 - [ ] Rollback path clear
-- [ ] Affected docs identified (`architecture.md`, `FILE_MAP.md`, indexes, `CHANGELOG.md`)
+- [x] Affected docs identified (`architecture.md`, `FILE_MAP.md`, indexes, `CHANGELOG.md`)
+
+Checked by execution, not by reading only: every plan line ref re-read in a `git archive` of `main` `2c7bec1` (45 refs; 1 nit: the newer-file guard is `app/artist_store/schema.py:303-310`, `:290` is `migrate()`'s first line); the tests the plan reruns pass there (`test_artist_projection`, `test_soundcloud_downloader_security`, `test_rekordbox_smart_list_rules`, `test_sc_playlist_sync`, `test_artist_catalogue`, `test_artist_store_schema`, `test_metadata_fixer_applier`, `test_genre_atlas`: 295 passed, 5.2 s); one perf probe run (`catalogue.diff` at 3,000 × 5,042); SC spec + release notes re-read.
 
 **Rework reasons:**
-- …
+1. **Goals — Goal 6 metric dropped silently.** "First-run seed covers every playlist under `Genres` with ≥ 1 rule" has no step or test since the rule table became library spellings + atlas (Findings 2026-12-02 OQ8). Need a reachability report per `Genres` node + a goal-coverage table.
+2. **Goals 1 + 2 — mirror add rests on a callback that fires too early.** `on_complete(…, True, path)` fires at "Downloaded" (`app/soundcloud_downloader.py:1509`); analysis + import run afterwards in a per-track thread (`:1513`, `:1575`, `_auto_import` `:1624`, `update_analysis(local_track_id)` `:1636`, "Completed" `:1658`). Step 7 maps `on_complete` → `local_track_id` → mirror add: the id does not exist yet, so the new track misses the mirror in the same run (TP-06 metric "mirror +1" unreachable) and sequential downloads still overlap analyses.
+3. **Goal 8 — two writers left.** `/api/soundcloud/merge` creates / fills `SC_<merged_name>` by name and can delete the originals (`app/main.py:7315-7360`) — may hit an id-mapped mirror. Two collections with the same title (own vs liked, or two own playlists) both claim `SC_<title>`; nothing stops two collections binding one Rekordbox playlist.
+4. **OQ6 stale.** SoundCloud added `liked_at` to likes list items on 2026-12-02, after the explore fetch (release note https://github.com/soundcloud/api/releases, spec commit https://github.com/soundcloud/api/commit/1432861930178d0578f6a8952bb4905f716278dc). Likes refresh can be incremental with a runtime order check instead of a full walk every 6 h; the T-1 order probe becomes partly redundant.
+5. **Threats.** T11's test is a rerun of `tests/test_soundcloud_downloader_security.py`, which has no file-name case (host allowlist, size cap, token routing only; `_sanitize_name` `app/soundcloud_downloader.py:168-186` untested for `..`, `CON`, `/`). Not modelled: user-typed rule / queue strings (no caps; T2 covers SoundCloud strings only); merge-route writes (reason 3); the shared ~100 requests / minute budget (T6 covers the daily likes bucket only).
+6. **Migration + rollback.** "Backfill runs → `revert_run`" has no route or UI; `apply_fixes` opens runs without a note (`app/metadata_fixer/applier.py:157`) while the shared undo log is told apart by a JSON `kind` note (`app/artist_store/merge.py:1287-1300`) → a backfill run cannot be found or reverted from any screen. The `DROP TABLE` recipe leaves `schema_version = 4` → re-installed v4 code would skip its migration and hit missing tables.
+7. **Performance.** (a) "Cold refresh ≤ 20 calls" assumes complete inline playlist tracks; today every playlist costs one call (`sync-all` ≈ 110, registry `sc-playlist-sync`), inline completeness unproven (`app/soundcloud_api.py:999` "not just the 20-track preview") → worst case 2 + 15 + 106 = 123. (b) Pacing: only pages of one walk sleep 0.3 s (`app/soundcloud_api.py:213`, `:719`); SoundCloud shares ~100 requests / minute per app → 123 unpaced calls trip a 429 for every SC feature. (c) Owned map "p95 ≤ 2 s" — the reviewer's probe measured 2.8-3.7 s for one full `catalogue.diff` over 3,000 SC rows × 5,042 synthetic local tracks (method + numbers → Findings in the rework). (d) Analysis overlap (reason 2) has no budget.
+8. **API / UX.** Missing: backfill run list + revert routes; Update-all confirm contract (which Review collections the user confirmed); merge-route change; legacy `/sync` + `/sync-all` now refuse without `masterPlaylists6.xml` (projection `_require_playlist_xml`, `app/artist_store/projection.py:117-138`) — a visible behaviour change in XML / no-Rekordbox setups; typed `SetReq` fields (`app/main.py:473-515`) + `SettingsView.jsx` defaults (`:101-107`) for the four new keys are absent from Files touched.
+9. **Test Plan.** Revision-2 behaviours have no row: dry run allowed with Rekordbox open (TP-13 tests only the 409s), `download-playlist` delegation, Likes card = one page + ledger total, Update all by mode, rename report, fresh-library `SC_Likes`. Plus the rows reasons 1-8 need.
+10. **Task Queue.** With reasons 2, 4 and 7 fixed, T-3 (client pacing + header stop + listing + likes head check) and T-7 (job runner + import wait + lock split + three routes) are no longer one-PR sized → split. T-15 gains the revert route.
+11. **Risk mitigations.** (a) Step 7 holds `_artist_job_lock` (master.db writers, `app/main.py:1552`) for up to 100 downloads × 900 s timeout (`:1896`) → artist merge / projection blocked for hours; the artist hub keeps downloads on `_artist_download_lock` on purpose (`:1897-1900`). (b) Step 3 changes `_sc_get` for every caller and raises on a valid 200 with `Remaining: 0` → artist hub + downloader regress; make it opt-in. (c) Background pass on an expired login: no stop rule stated (artist pass stops with `not_connected`, `app/artist_store/sync.py:112`). (d) Update trims to 100 and reports the rest while the artist batch refuses > 100 (`app/main.py:2967-2980`) — deviation not stated. (e) Playlist deleted on SoundCloud: mirror fate unstated. (f) Adopted legacy `SC_` rows never count as "added by the sync" → removals on SoundCloud never leave an adopted mirror.
+
+Non-blocking: label liked playlists + backfill as derived in the goal table; ledger keeps only what diff, routing and report need (no stream URLs).
 
 ## Approval Summary
 

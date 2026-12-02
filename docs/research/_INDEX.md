@@ -43,13 +43,13 @@ _(none)_
 _(none)_
 
 ### review
-- [review_soundcloud-collection-sync.md](implement/review_soundcloud-collection-sync.md) — SoundCloud Collection Sync, Option A: collection kinds (playlist / likes / liked playlist) in the artist-hub store, `SC_` mirrors adopted by id, delta download (`catalogue.diff` + 10 s veto), background refresh, genre routing (rules → library spelling → genre atlas → Review queue). Plan revision 2: 16 steps, 11 threats, 30 test rows, 16 tasks in 3 milestones; with the Plan-Reviewer (2026-12-02)
+_(none)_
 
 ### approvalgate ⛔ THE GATE
 - [approvalgate_recording-booth.md](implement/approvalgate_recording-booth.md) — ⛔ **AWAITING /approve** (re-planned) — DJ-set recorder; **lead model now DDJ-GRV6** (4-channel / STEMS-native / GROOVE CIRCUIT + Sound-Color/Beat-FX + 4 decks) after gate-reject 2026-06-02. Plan re-scoped: GRV6 outline + full control map (stem-ISO/drum/FX), spike 1c extended (EQ + stem-ISO/sound-color/GROOVE-CIRCUIT on-the-wire), 4-deck timeline, 4-channel meters; mockup rebuilt 4-channel GRV6; 16 tasks (3 spikes + 10 core + 3 video); capture unchanged (class-MIDI → `midir`); live track-id unmet (PDL=Export-only) → post-hoc reconcile (2026-06-02)
 
 ### rework
-_(none)_
+- [rework_soundcloud-collection-sync.md](implement/rework_soundcloud-collection-sync.md) — SoundCloud Collection Sync (Option A, plan revision 2): Plan-Reviewer round 1 REWORK, 11 reasons — import finishes after the download callback, downloads on the master.db job lock, no pacing vs SoundCloud's ~100 requests / minute, unmeasured cold-refresh + owned-map budgets, new `liked_at` field (2026-12-02), backfill not revertable from the UI, merge route + same-title mirrors as second writers (2026-12-02)
 
 ### accepted
 - [accepted_downloader-unified-multi-source.md](implement/accepted_downloader-unified-multi-source.md) — Unified multi-source downloader: owner sign-off granted; integrated with parallel research (matching delegated to `external_track_match`, auth via `require_session`, `quality_engine` reuse). Ready for `inprogress_` (2026-05-21)
