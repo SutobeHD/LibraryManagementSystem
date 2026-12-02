@@ -86,9 +86,11 @@ group = "Standalone & XML"
 parent = "standalone-library-mode"
 name = "Rest des alten XML-Branches"
 status = "unmerged"
+test = "testen"
 branch = "XMLStandaloneLibary"
 desc = "XML-Source-Picker, Spinner-Fix, Sidecar-Kill beim Schließen."
-notes = "95 Commits, 642 hinter main; 88 sind schon in main. Nur die Ideen portieren, nicht mergen."
+todo = ["Auto-Erkennung vorhandener rekordbox.xml (~/Documents/rekordbox(6)/, %APPDATA%/Pioneer/rekordbox/, settings.db_path) mit Größe/Alter/Gültigkeits-Check + Drag&Drop (895f931, 333 Zeilen, neue Routen in main.py)", "Speicherort Standalone-XML: main legt standalone.xml relativ zum Backend-Arbeitsverzeichnis an, der Branch nutzte ~/Documents/RB-Editor-Pro/library.xml (Nutzer)", "Lade-Watchdog (30e915f): POST /api/library/mode meldet success, auch wenn load_library scheitert - das Overlay bleibt bis 'Manual Bypass'; ein Recovery-Panel nach 15 s fehlt"]
+notes = "PC-Abgleich 2026-12-02 (main 2c7bec1): 6 Commits nur auf dem Branch (git cherry). Auf main schon da: XML-Untermodi (leer, standalone.xml, Import, vorhandene Datei per Dialog), kein Hängen bei fehlender rekordbox.xml (Untermodus-Wahl statt Auto-Load), Sidecar-Kill beim Schließen (stop_backend_on_exit), Manual Bypass. Überholt: 661a951 (Sidecar-Kill), a1a94b4 (Cargo.lock). Nichts portiert - der Rest ist Design-/UI-Arbeit (todo). 95 Commits, 642 hinter main; 88 sind schon in main. Nur die Ideen portieren, nicht mergen."
 
 [[feature]]
 id = "rekordbox-xml-bridge"
