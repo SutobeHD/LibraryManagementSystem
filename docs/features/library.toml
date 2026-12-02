@@ -55,11 +55,11 @@ status = "shipped"
 test = "getestet"
 tested = "2026-11-14"
 desc = "Library nach Artist, Label, Album gruppiert, Track-Liste pro Eintrag."
-paths = ["frontend/src/components/MetadataView.jsx"]
+paths = ["frontend/src/components/MetadataView.jsx", "tests/test_xml_label_album_rollups.py"]
 routes = ["/api/artists", "/api/artist/{aid}/tracks", "/api/labels", "/api/albums"]
 depends_on = ["track-table", "name-normalisation"]
 related = ["artist-hub"]
-notes = "Auf PR #58 übernimmt der Artist Hub den Artists-Tab. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+notes = "Fix 2026-12-02 (chore/platform-audit-pc-test, Port aus quality-gate-sweep f20f5e9): XML-Modus hielt Labels/Alben per lru_cache fest - nach Track-Edit und nach Laden einer anderen XML zeigten die Listen alte Namen. Jetzt pro Aufruf berechnet wie im Live-Modus. PC: Library-Kopie (5042 Tracks) als XML: 4 Labels = Live, 4315 Alben; Edit eines Tracks -> altes Label/Album weg, neues mit 1 Track; zweite XML -> nur deren Label/Album; Labels+Alben ~4 ms (50k Tracks synthetisch 175-194 ms). Auf PR #58 übernimmt der Artist Hub den Artists-Tab. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 # ── Playlists ─────────────────────────────────────────────────────────────
 
