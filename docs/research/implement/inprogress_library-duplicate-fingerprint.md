@@ -85,6 +85,28 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 - Fix: split each component into reference + direct matches; leftovers group among themselves.
 - **Confidence:** high
 
+### 2026-12-02 — controlled set through the app scan (FP_VERSION 2)
+- 30 copies under `tmp/dupset/` (set above + `A6` AAC 256 of the AIFF). `duplicate_scan.run_scan`, fresh cache: cold 1.63 s, warm 0.32 s, groups identical.
+- 22/22 named cases right. exact: same file twice, retag, AIFF/WAV, AIFF/FLAC (conf 1.0). encode: MP3 320 (BER 0.005), MP3 128 (0.029), 320->128 (0.029), AAC 256 (0.026 / 0.027), gain -3 dB (0.000), 48k->44.1k (0.000), m4a->MP3 (0.005). partial: 20 s trim start (+19.99 s, 0.036), trim end MP3 320 (0.005), trim start MP3 128 (+19.99 s, 0.048), 60-90 s cut (0.157, conf 0.686).
+- All pairs: related 42/42 in one group; unrelated 0/393 grouped (2 other-mix + 2 other-song same-title pairs apart).
+- **Confidence:** high
+
+### 2026-12-02 — whole library (copy, 5042 rows, 4910 readable files)
+- Cold 209.5 s server (fingerprints 203 s, 8 workers, ffmpeg max 8); warm 6.9 s (fingerprints 0.8 s, match 5.9 s). Old MD5 scan: 81 s every time, no cache.
+- 323 groups: 22 exact, 267 encode, 34 partial; 703 files. Warm == cold.
+- Candidate index recall vs brute force over same-length pairs: 380/380 encode-level pairs (35.5 s brute force vs 1.3 s index).
+- Old MD5 groups: 51/51 inside one new group.
+- Cancel at 801/4910: done in 0.064 s, 0 ffmpeg left, 801 prints cached and reused by the next scan.
+- Event-loop lag (50 ms probe) max 144 ms during fingerprinting (old: 2.4 s).
+- **Confidence:** high
+
+### 2026-12-02 — 30 hand-checked library groups
+- Sample: 6 exact random, 6 lowest + 6 random encode, 6 lowest + 6 random partial. Check: tags/length + second 120 s window from 150 s, aligned independently.
+- exact 6/6 right (BER 0 both windows). encode 12/12 right: lowest conf 0.774 (BER 0.113, POP THAT AIFF vs MP3), second window 0.02-0.18. No encode pair between BER 0.113 and the 0.20 limit.
+- partial 11/12 right: extended vs radio edit, 120-s preview, mashup containing the original, test clips cut from a track, DJ recordings containing a track.
+- 1 false positive: `Rill - Onyx` vs `Rill - Adou`, conf 0.204 (BER 0.287, 29 s overlap), second window 0.363 at another offset. Same artist, same kick: production lookalike. Shown as "possible", lowest confidence of all groups.
+- **Confidence:** medium (no listening test; second window is a proxy)
+
 ## Options Considered
 
 ### Option A — wire the Rust fingerprint
@@ -100,7 +122,7 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 
 ## Recommendation
 
-Option B — evaluation numbers in `## Findings` / `## Implementation Log`.
+Option B. HK hash + offset search finds 36/36 related controlled pairs incl. every trim (Rust port 25/36, all trims missed), runs in the sidecar (browser dev mode too), caches per file, cancels. Rust fingerprint stays unused.
 
 ## Implementation Plan
 
@@ -123,15 +145,20 @@ Option B — evaluation numbers in `## Findings` / `## Implementation Log`.
 
 ## Task Queue
 
-- [ ] T1 lab: HK hash vs Rust port on controlled set, pick parameters
-- [ ] T2 `app/audio_fingerprint.py` + tests
-- [ ] T3 `app/duplicate_scan.py` cache + candidates + classes + tests
-- [ ] T4 scan job: cancel, progress, off loop; routes in `app/main.py`
-- [ ] T5 DuplicateView classes / progress / Cancel
+- [x] T1 lab: HK hash vs Rust port on controlled set, pick parameters
+- [x] T2 `app/audio_fingerprint.py` + tests
+- [x] T3 `app/duplicate_scan.py` cache + candidates + classes + tests
+- [x] T4 scan job: cancel, progress, off loop; routes in `app/main.py`
+- [x] T5 DuplicateView classes / progress / Cancel
 - [ ] T6 PC proof: controlled set, whole library cold/warm, 30 groups, cancel, UI
 - [ ] T7 registry, CHANGELOG, maps, PR
 
 ## Implementation Log
+
+- 2026-12-02 — `fda3fb6` backend: `app/audio_fingerprint.py` (HK hash, BER, FFT offset search), `app/duplicate_scan.py` (cache, value-sampled inverted index, classes, groups, job runner); routes scan (409 while running) / cancel / latest. Merge untouched.
+- 2026-12-02 — `558f40d` frontend: DuplicateView class badges + filter chips, confidence, length/offset per card, phase progress, Cancel, re-attach via `/latest`.
+- 2026-12-02 — `bcbf600` hop 256 -> 128 (`FP_VERSION` 2) against encoder delay; same-length pairs decided within +-2 s first; components split, no chains.
+- 2026-12-02 — `1f3ab93` scan task ending without a final status (cancelled task, test fake) no longer leaves the job "running" -> 409 forever. PR #134's `test_duplicate_scan_offloop.py` green on this branch.
 
 ## Decision / Outcome
 
