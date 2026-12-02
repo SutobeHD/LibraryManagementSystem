@@ -1,0 +1,46 @@
+{
+  "_about": "Synthetic stand-in for the T-1 owner corpus (analysis-remix-detector). Made-up titles covering the Findings 2026-05-15 title catalogue, 6 per genre bucket. Shape = the planned labelled_corpus.json row; expected_parent null = canonical or no other version.",
+  "tracks": [
+    {"track_id": 101, "genre": "techno", "title": "Pulse Engine", "artist": "Kern Unit", "expected_label": "original", "expected_root": "pulse engine", "expected_remixer": null, "expected_parent": null},
+    {"track_id": 102, "genre": "techno", "title": "Pulse Engine (Extended Mix)", "artist": "Kern Unit", "expected_label": "extended", "expected_root": "pulse engine", "expected_remixer": null, "expected_parent": 101},
+    {"track_id": 103, "genre": "techno", "title": "Pulse Engine (Dana Vos Remix)", "artist": "Kern Unit, Dana Vos", "expected_label": "remix", "expected_root": "pulse engine", "expected_remixer": "Dana Vos", "expected_parent": 101},
+    {"track_id": 104, "genre": "techno", "title": "Hollow Ground [VIP Mix]", "artist": "Rasterfeld", "expected_label": "vip", "expected_root": "hollow ground", "expected_remixer": null, "expected_parent": 105},
+    {"track_id": 105, "genre": "techno", "title": "Hollow Ground", "artist": "Rasterfeld", "expected_label": "original", "expected_root": "hollow ground", "expected_remixer": null, "expected_parent": null},
+    {"track_id": 106, "genre": "techno", "title": "Static Bloom (2019 Remaster)", "artist": "Oyelaran", "expected_label": "edit", "expected_root": "static bloom", "expected_remixer": null, "expected_parent": null},
+
+    {"track_id": 201, "genre": "house", "title": "Golden Hour (Radio Mix)", "artist": "Mira Sol", "expected_label": "radio", "expected_root": "golden hour", "expected_remixer": null, "expected_parent": 203},
+    {"track_id": 202, "genre": "house", "title": "Golden Hour (Club Mix)", "artist": "Mira Sol", "expected_label": "club", "expected_root": "golden hour", "expected_remixer": null, "expected_parent": 203},
+    {"track_id": 203, "genre": "house", "title": "Golden Hour (Original Mix)", "artist": "Mira Sol", "expected_label": "original", "expected_root": "golden hour", "expected_remixer": null, "expected_parent": null},
+    {"track_id": 204, "genre": "house", "title": "Late Train - Extended Mix", "artist": "Paolo Ferre", "expected_label": "extended", "expected_root": "late train", "expected_remixer": null, "expected_parent": 205},
+    {"track_id": 205, "genre": "house", "title": "Late Train", "artist": "Paolo Ferre", "expected_label": "original", "expected_root": "late train", "expected_remixer": null, "expected_parent": null},
+    {"track_id": 206, "genre": "house", "title": "Window Seat feat. Ana Rui", "artist": "Brisa", "expected_label": "original", "expected_root": "window seat", "expected_remixer": null, "expected_parent": null},
+
+    {"track_id": 301, "genre": "dnb", "title": "Breakline (Kova Bootleg)", "artist": "Tessellate", "expected_label": "bootleg", "expected_root": "breakline", "expected_remixer": "Kova", "expected_parent": 302},
+    {"track_id": 302, "genre": "dnb", "title": "Breakline", "artist": "Tessellate", "expected_label": "original", "expected_root": "breakline", "expected_remixer": null, "expected_parent": null},
+    {"track_id": 303, "genre": "dnb", "title": "Breakline (Dub)", "artist": "Tessellate", "expected_label": "dub", "expected_root": "breakline", "expected_remixer": null, "expected_parent": 302},
+    {"track_id": 304, "genre": "dnb", "title": "Undertow (Instrumental)", "artist": "Halcyon Drift", "expected_label": "instrumental", "expected_root": "undertow", "expected_remixer": null, "expected_parent": 306},
+    {"track_id": 305, "genre": "dnb", "title": "Undertow (Acapella)", "artist": "Halcyon Drift", "expected_label": "acapella", "expected_root": "undertow", "expected_remixer": null, "expected_parent": 306},
+    {"track_id": 306, "genre": "dnb", "title": "Undertow", "artist": "Halcyon Drift", "expected_label": "original", "expected_root": "undertow", "expected_remixer": null, "expected_parent": null},
+
+    {"track_id": 401, "genre": "ambient", "title": "Low Tide (Nils Arn Rework)", "artist": "Veil Coast", "expected_label": "bootleg", "expected_root": "low tide", "expected_remixer": "Nils Arn", "expected_parent": 402},
+    {"track_id": 402, "genre": "ambient", "title": "Low Tide", "artist": "Veil Coast", "expected_label": "original", "expected_root": "low tide", "expected_remixer": null, "expected_parent": null},
+    {"track_id": 403, "genre": "ambient", "title": "Glass Garden (Odd Mashup)", "artist": "Veil Coast", "expected_label": "mashup", "expected_root": "glass garden", "expected_remixer": "Odd", "expected_parent": null},
+    {"track_id": 404, "genre": "ambient", "title": "Night Atlas (Pale Flip)", "artist": "Veil Coast", "expected_label": "bootleg", "expected_root": "night atlas", "expected_remixer": "Pale", "expected_parent": null},
+    {"track_id": 405, "genre": "ambient", "title": "Driftwood (Ondine Refix)", "artist": "Mareel", "expected_label": "bootleg", "expected_root": "driftwood", "expected_remixer": "Ondine", "expected_parent": null},
+    {"track_id": 406, "genre": "ambient", "title": "Ember Field", "artist": "Veil Coast", "expected_label": "original", "expected_root": "ember field", "expected_remixer": null, "expected_parent": null},
+
+    {"track_id": 501, "genre": "pop", "title": "Paper Hearts (Radio Version)", "artist": "Lia Monet", "expected_label": "radio", "expected_root": "paper hearts", "expected_remixer": null, "expected_parent": 503},
+    {"track_id": 502, "genre": "pop", "title": "Paper Hearts (Extended Version)", "artist": "Lia Monet", "expected_label": "extended", "expected_root": "paper hearts", "expected_remixer": null, "expected_parent": 503},
+    {"track_id": 503, "genre": "pop", "title": "Paper Hearts", "artist": "Lia Monet", "expected_label": "original", "expected_root": "paper hearts", "expected_remixer": null, "expected_parent": null},
+    {"track_id": 504, "genre": "pop", "title": "Paper Hearts (Kiro Remix)", "artist": "Kiro", "expected_label": "remix", "expected_root": "paper hearts", "expected_remixer": "Kiro", "expected_parent": 503},
+    {"track_id": 505, "genre": "pop", "title": "Mirrors (2008 Edit)", "artist": "Calla", "expected_label": "edit", "expected_root": "mirrors", "expected_remixer": null, "expected_parent": null},
+    {"track_id": 506, "genre": "pop", "title": "Sunday Static", "artist": "Calla", "expected_label": "original", "expected_root": "sunday static", "expected_remixer": null, "expected_parent": null},
+
+    {"track_id": 601, "genre": "rock", "title": "Iron Bay (Dub Mix)", "artist": "The Harrows", "expected_label": "dub", "expected_root": "iron bay", "expected_remixer": null, "expected_parent": 602},
+    {"track_id": 602, "genre": "rock", "title": "Iron Bay", "artist": "The Harrows", "expected_label": "original", "expected_root": "iron bay", "expected_remixer": null, "expected_parent": null},
+    {"track_id": 603, "genre": "rock", "title": "Coldwater (Erin Lake Extended Remix)", "artist": "Saltmarsh", "expected_label": "remix", "expected_root": "coldwater", "expected_remixer": "Erin Lake", "expected_parent": 604},
+    {"track_id": 604, "genre": "rock", "title": "Coldwater", "artist": "Saltmarsh", "expected_label": "original", "expected_root": "coldwater", "expected_remixer": null, "expected_parent": null},
+    {"track_id": 605, "genre": "rock", "title": "Coldwater (Instrumental Mix)", "artist": "Saltmarsh", "expected_label": "instrumental", "expected_root": "coldwater", "expected_remixer": null, "expected_parent": 604},
+    {"track_id": 606, "genre": "rock", "title": "Harbour Lights - Radio Edit", "artist": "The Harrows", "expected_label": "radio", "expected_root": "harbour lights", "expected_remixer": null, "expected_parent": null}
+  ]
+}
