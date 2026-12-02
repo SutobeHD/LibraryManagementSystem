@@ -24,6 +24,7 @@ superseded_by: []
 - 2026-12-02 — `research/drafting_` — handed to Stage 1 (agent res-owndb runs the research-draft routine interactively; remote routines dead)
 - 2026-12-02 — `research/exploring_` — drafted (scout+prior-art+risk-surface+worker+verifier; verifier FAIL r1 → fixed → PASS r2), ready for explore
 - 2026-12-02 — `research/exploring_` — explore phase 1 done (tiered codebase+web+synthesis × 12 OQs)
+- 2026-12-02 — `research/evaluated_` — research verified (adversarial 9 concerns + citation FAIL→re-research→PASS + research-verifier PASS), recommendation = Option A (own in-repo Python layer on `sqlcipher3`)
 
 ## Original Idea (verbatim — never edit)
 
@@ -207,24 +208,42 @@ Exactly one binding gets picked (OQ8). No cargo / npm dep.
 - **Synthesis:** facts from all; MIT code (pyrekordbox models / registry logic) adaptable with attribution; GPL code never. Adopting pyrekordbox 0.5 = cheaper (M vs XL) but keeps a one-maintainer dependency + ORM weight + shared state; misses "komplett selber" → Option B.
 - **Confidence:** high.
 
+### 2026-12-02 — OQ4 (supersedes 2026-12-02 OQ4 following citation failure)
+- **Codebase:** as before; harness range corrected: `BOOKKEEPING_COLUMNS = {updated_at, rb_local_usn}` → `USN_COUNTER = agentRegistry.localUpdateCount (int_1, updated_at)` = `scripts/validate_real_world.py:83-98` (old entry cited `:86-98`, missing `:83`).
+- **Web:** unchanged; rbox links now point at the default branch `main` (`master` redirects): https://github.com/dylanljones/rbox/blob/main/crates/rbox-masterdb/src/schema.sql.
+- **Synthesis:** unchanged — 8 rules. Plus one from OQ5 (below): deletes hard-delete the row **and** its rows in 13 `ContentID` tables, counter bumped.
+- **Confidence:** medium-high.
+
+### 2026-12-02 — OQ5 (supersedes 2026-12-02 OQ5 following citation failure; deepened)
+- **Codebase:** as before (XML guard, write guard, artist-hub check 5 never ran). `rb_local_deleted` semantics marked unknown in our own audit (`docs/research/implement/inprogress_library-artist-hub.md:277`).
+- **Web:** corrected: the Pioneer page loads (redirect to "How to create a cloud database for rekordbox (beta)"); its "creates a backup every time you launch … keeps 3 copies" sentence sits in a **rekordbox 5** guide (`datafile.edb`) → not evidence for RB 6/7 `master.db`; the same guide reports RB deleting the database folder after a location change — https://forums.pioneerdj.com/hc/en-us/articles/115005245643-How-to-create-a-cloud-database-for-rekordbox-beta. New: rekordbox-library-fixer writes `master.db` directly (dedupe, relocate, dead-entry removal), Rekordbox closed, verified backup, counter bumped "so it notices the change on next launch"; its writer notes **"marking `rb_local_deleted` left the tracks visible in rekordbox"** → hard delete of `djmdContent` + rows in 13 `ContentID` tables (`contentActiveCensor, contentCue, contentFile, djmdActiveCensor, djmdCue, djmdMixerParam, djmdSongHistory, djmdSongHotCueBanklist, djmdSongMyTag, djmdSongPlaylist, djmdSongRelatedTracks, djmdSongSampler, djmdSongTagList`) — https://github.com/koraysels/rekordbox-library-fixer/blob/main/src/main/rekordboxDbWriter.ts#L69-L129, README https://github.com/koraysels/rekordbox-library-fixer. Custom licence → facts only.
+- **Synthesis:** a third-party tool proves RB 6/7 accepts external hard deletes + relocations when RB is closed and the counter moves; tombstones don't hide tracks. Still unmeasured by us: RB's own delete footprint (does RB itself hard-delete? clean all 13 tables?), RB view of new MyTag links / cues → owner RB-diff rows stay.
+- **Confidence:** medium.
+
 ## Adversarial Findings
 
-Stage 2 Adversarial-Agent (phase 2). Devil's-advocate — what could go wrong, what assumptions are weak, what dependencies betray us. ≤120 words. Append-only.
-
-### YYYY-MM-DD
-- **Weak assumption:** …
-- **Failure mode:** …
-- **Counter-example:** …
-
-If none survive scrutiny: **"No surviving objections — proceed with caution flags above."**
+### 2026-12-02
+- **A1 — Weak assumption (OQ3):** key stays constant. AlphaTheta can rotate it in any update; rekord-ripper calls it possibly "stale", rekordbox-library-fixer asks users to paste a new one. Without rbox there is no fallback → layer dead until patched. Carry: config/env override + validation read + clear error.
+- **A2 — Weak assumption (OQ4):** "8 rules" complete. 0 FK / 0 triggers → RB's integrity rules live in its binary; unknown ones (`TrackNo` density, `contentCue`/`contentFile` mirrors, cloud flags) show only when RB misbehaves. Carry: RB-diff per write op before it is enabled.
+- **A3 — Failure mode (OQ5):** damage is silent (vanished playlists, sync conflicts), invisible to CI, noticed weeks later. pyrekordbox still shipped #169 / #209 / #225 after years. Carry: verified backup set (db + wal + XML) per write session, parity diff gate, op log.
+- **A4 — Failure mode (OQ6):** stick DB from schema with a wrong seed row / `property` breaks browsing on OneLibrary-only players; even RB 7.2.12 broke sticks. Hardware tests deferred. Carry: template path stays as fallback until a stick check passes.
+- **A5 — Counter-example (OQ5, OQ12):** fixer's tombstone delete failed (tracks stayed visible) → G3 delete must copy measured RB behaviour, not guesses.
+- **A6 — Weak assumption (OQ8):** `sqlcipher3` + a later pyrekordbox ≥ 0.4 (`sqlcipher3-wheels`) clash on import name → pins pyrekordbox ≤ 0.3 or forces one shared binding.
+- **A7 — Effort (OQ11):** the 11 touched modules hold 13,847 lines; `app/live_database.py` alone 60 rbox/db call lines; `app/usb_one_library.py` 2,063 lines. Two backends during migration double the test matrix. XL is a floor.
+- **A8 — Weak assumption (OQ9):** "owner tests a copy" — RB opens `%APPDATA%/Pioneer/rekordbox/master.db`; testing a copy means swapping the real folder, and an RB-5 guide reports RB wiping the folder after a location change. Carry: scripted, verified full-folder backup + swap + restore, or a second Windows account.
+- **A9 — Legal (record only):** shipping the key = circumvention risk in some jurisdictions. Fixer injects it at build time, never in the repo — pattern to copy.
 
 ## Citation Quality
 
-Stage 2 Citation-Verifier (phase 2). Checks every `file:line` ref + URL in `## Findings` exists + says what the Finding claims. PASS / FAIL list. ≤80 words.
+### 2026-12-02 — FAIL (2 of 122)
+- Method: script resolved every `file:line` (exists + range) and fetched every URL; load-bearing refs re-read for meaning; upstream lines re-checked on current branches via `gh api`.
+- PASS: OQ1, OQ2, OQ3, OQ6–OQ12 — all refs + URLs verified (3 GitHub 503s were transient, 200 on retry; rbox `blob/master` redirects to `main`).
+- FAIL: OQ4 — `scripts/validate_real_world.py:86-98` misses `BOOKKEEPING_COLUMNS` at `:83`.
+- FAIL: OQ5 — Pioneer page claimed "403, snippet only"; it loads, and the backup sentence describes rekordbox 5 (`datafile.edb`), not RB 6/7.
+- Action: OQ4 + OQ5 re-researched, superseding entries appended.
 
-### YYYY-MM-DD — <PASS|FAIL>
-- PASS: Findings 1, 2, 4 — citations verified
-- FAIL: Finding 3 — `app/main.py:123` no such symbol, replace or remove
+### 2026-12-02 — PASS (re-check after supersede)
+- OQ4 `:83-98` covers both constants. OQ5 Pioneer URL = final URL, claim re-scoped to RB 5; fixer writer `#L69-L129` holds `CONTENT_TABLES` (`:69`) + the "marking `rb_local_deleted` left the tracks visible" note (`:91`) on `main`.
 
 ---
 
@@ -232,37 +251,49 @@ Stage 2 Citation-Verifier (phase 2). Checks every `file:line` ref + URL in `## F
 
 ## Research Verification
 
-Stage 2 wave-2 verifier over whole research body. ≤120 words. PASS → `evaluated_`; gaps → more Findings.
-
-### YYYY-MM-DD — <PASS|GAPS>
-- Coverage of Open Questions: …
-- Internal consistency: …
-- Citation quality (cross-ref `## Citation Quality`): …
-- Adversarial concerns addressed: …
+### 2026-12-02 — PASS
+- Coverage: 12/12 OQs answered (OQ4 + OQ5 via superseding entries). Low/medium items (OQ5 RB footprint, OQ11 effort) carried as owner-measured test rows + phased plan, not open questions.
+- Consistency: OQ1 counts = Problem; OQ8 pick = Dependencies candidate A; OQ6 stick writer = absorbed usb-onelibrary Option B; OQ7 Python = stack rule.
+- Citation quality: FAIL → re-research → PASS (see above).
+- Adversarial: A1 key override, A2 RB-diff gate, A3 backups + diff gate, A4 template fallback, A5 measured delete, A6 binding coupling to `pyrekordbox-upgrade`, A7 phased + backend switch, A8 scripted swap/restore, A9 key not in repo → all carried into Options / Recommendation.
 
 ## Options Considered
 
-Stage 2 Synthesis-Agent (phase 2 PASS). Per option: sketch ≤5 bullets, pros, cons, S/M/L/XL, risk, prior-art match.
+### Option A — own in-repo Python layer `app/rbdb/` on `sqlcipher3`
+- Sketch: package with hard boundary: `connection` (key, open, validate, close, schema fingerprint), `bookkeeping` (USN, timestamps, IDs, UUID), `playlist_xml`, typed row dataclasses + per-table ops (content, playlists, MyTags, cues, history, artist/album/genre/key/label), `onelib` stick writer from a schema fixture; adapter behind `LiveRekordboxDB` with setting `rekordbox_db_backend = rbox | own` until rbox leaves.
+- Pros: full control, every gap closable (OQ2); no compiled black box; plain SQL under `db_lock`, explicit connection lifecycle (fixes rollback-over-open-handles); MIT, Python stack (OQ7); stick writer loses slot cap + WAL hack (OQ6).
+- Cons (Adversarial 2026-12-02): XL (A7); every RB rule ours to get right, silent damage possible (A2, A3); new native dep; key rotation (A1); RB-side proof needs the owner (A8).
+- Effort: XL (~14 PRs, each S–M). Risk: medium-high → medium with switch + parity diff + backups.
+- Prior-art match: `usb-onelibrary-track-limit` Option B (stick); `library-artist-hub` waves 4–5 (oracle).
 
-### Option A — <name>
-- Sketch:
-- Pros:
-- Cons:
-- Effort:
-- Risk:
-- Prior-art match: <slug or "novel">
+### Option B — adopt pyrekordbox 0.5 for master.db, own stick writer
+- Sketch: bump `pyrekordbox` 0.1.7 → 0.5.0 (+ `sqlcipher3-wheels`); route live reads/writes through its ORM; stick writer still own from schema (pyrekordbox cannot create one).
+- Pros: M–L; writes + USN + XML exist and are community-tested on RB 5/6/7 (OQ12); MIT → forkable later; also unblocks `phrase-db-writer`.
+- Cons (Adversarial 2026-12-02): still a one-maintainer dependency (same maintainer as rbox); class-level registry buffer not thread-safe, key logged at DEBUG, data-loss bug history (A3); dependency churn (`frida-tools` in 0.3.2–0.4.x); misses "komplett selber"; binding choice forced (A6).
+- Effort: M–L. Risk: medium.
+- Prior-art match: `pyrekordbox-upgrade` (registry), `phrase-db-writer` spike.
 
-### Option B — <name>
-- Sketch:
-- Pros:
-- Cons:
-- Effort:
-- Risk:
-- Prior-art match: <slug or "novel">
+### Option C — bump rbox 0.1.7 → 0.3.x (registry `rbox-upgrade`)
+- Sketch: as in the registry todo list; keep template writer.
+- Pros: S–M; `NewContent` + `insert_content`, close methods.
+- Cons (Adversarial 2026-12-02): delete / MyTag / cue / smart-list / history writes still absent upstream (OQ2); `unwrap()` aborts stay; key rotation breaks it too and the fix waits on an upstream release (A1); `set_*_id` already writes without USN — silent-damage class exists today (A3); GPL-3.0-only, compiled — the dependency the idea wants gone.
+- Effort: S–M. Risk: low-medium, gaps unsolved.
+- Prior-art match: `rbox-upgrade`.
+
+### Option D — fork rbox (Rust) and maintain the fork
+- Sketch: fork dylanljones/rbox, add missing writers, publish own wheels via maturin.
+- Pros: starts from 600+ commits of working Rust.
+- Cons (Adversarial 2026-12-02): Rust + PyO3 + maturin chain we don't run (OQ7); breaks "DB → Python"; GPL-3.0-only copyleft on an MIT app (record only); same opaque binary for the Python team; key + RB rules still ours (A1, A2); effort of owning 600+ commits (A7).
+- Effort: L–XL. Risk: high.
+- Prior-art match: novel.
 
 ## Recommendation
 
-Stage 2 Synthesis-Agent (phase 2 PASS). ≤120 words. Which option + what blocks commit + which OQ each Finding answers.
+Option A. Matches the idea (own code, own further development) at the cost of XL effort, made safe by a backend switch, a parity diff harness and owner RB-diff runs. Stick writer (P5) can start early — independent of master.db work.
+
+Commit blockers (user): (1) new dependency `sqlcipher3` 0.6.5 (Schicht-A audit); (2) in-repo package (default) vs own repo; (3) key policy — obfuscated constant in code vs build-time injection (A9); (4) owner time for RB-diff + "opens without repair" runs on a swapped library copy (A8).
+
+OQ → Finding: OQ1–OQ12 each answered by the same-numbered Finding (OQ4 + OQ5 by their superseding entries).
 
 ---
 
