@@ -6583,6 +6583,15 @@ Tests for app/xml_generator.py — Rekordbox collection XML export.
 - `test_route_track_ids_without_a_name_keep_root_alone()`
 - `test_route_refuses_without_writing()`
 
+### `tests/test_xml_label_album_rollups.py`
+
+XML mode: the Labels / Albums lists follow track edits and library reloads.
+
+- `db()`
+- `test_rollups_follow_a_metadata_edit()`
+- `test_rollups_follow_loading_another_library()`
+- `test_add_and_delete_still_update_the_rollups()`
+
 ### `tests/test_xml_upload.py`
 
 POST /api/xml/clean: refuse a live library, never lose the previous XML library.
