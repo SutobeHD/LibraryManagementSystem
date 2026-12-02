@@ -5403,6 +5403,7 @@ Popularity engine tests (underground-mainstream-classifier T1-T6, T9, T10).
 - `test_lookup_search_fuzzy_match_with_duration_veto()`
 - `test_lookup_search_label_upload_artist_in_title()`
 - `test_lookup_search_below_threshold_no_match()`
+- `test_lookup_search_null_title_in_page_is_skipped_not_a_crash()`
 - `test_lookup_no_query_without_artist_or_url()`
 - `test_lookup_network_error_is_error_and_rate_limit_propagates()`
 - `service()`
