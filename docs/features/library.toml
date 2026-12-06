@@ -282,15 +282,17 @@ notes = "PC-Test 2026-11-28 (fix/library-tools-pc-test, Library-Kopie live, 5042
 id = "quality-tiers-audit"
 group = "Qualität & Duplikate"
 name = "Qualitäts-Audit A-D"
-status = "in_progress"
+status = "unmerged"
+test = "getestet"
+tested = "2026-12-02"
 branch = "feat/quality-audit-spectral"
 research = "quality-tiers-audit"
 desc = "Ehrliche Qualitätskarte (Papier- + Spektral-Rating, schlechteres gewinnt) als Basis für das große Re-Format."
-paths = ["app/quality_audit/", "tests/test_quality_audit.py", "scripts/dev/scan_audio_quality.py", "scripts/dev/rescan_unreadable.py"]
+paths = ["app/quality_audit/", "tests/test_quality_audit.py", "frontend/src/components/QualityAuditView.jsx", "frontend/src/api/quality.js", "scripts/dev/scan_audio_quality.py", "scripts/dev/rescan_unreadable.py"]
 routes = ["/api/quality"]
 related = ["quality-upgrade-finder", "format-converter", "quality-settings-lossless-tagging", "library-health-filters"]
-todo = ["Spektral-Messung für alle Tracks", "Flags konvertiert/aufgeblasen/prüfen + Spektrogramm + Override", "Re-Format-Plan"]
-notes = "Tiers bestätigt 2026-10-24 (A Verlustfrei / B Club / C Notspielbar / D Unspielbar). Papier: A 301, B 4240, C 35, D 126. Scanner-Skripte liegen auf main (scripts/dev/), App-Messung in app/quality_audit/ (eigener Store quality_audit.db, nie master.db)."
+todo = ["Hintergrund-Scan automatisch starten + Ressourcen-Modus (wartet auf User-Entscheidung bg-sync-Modi)", "Leise Vollband-Höhen (natürliche Abroll-Kante) sicherer als A erkennen: Stationarität pro Lautheits-Bucket, MEASURE_VERSION-Bump", "AIFF/WAV aus AAC 256 ohne .backup-Datei erkennen (per Cutoff nicht möglich)", "Re-Format ausführen: quality-upgrade-finder / format-converter lesen den Store"]
+notes = "Tiers bestätigt 2026-10-24 (A Verlustfrei / B Club / C Notspielbar / D Unspielbar), Papier-Zählung damals A 301 / B 4240 / C 35 / D 126. App-Messung in app/quality_audit/ (eigener Store quality_audit.db, nie master.db), Tab Utilities -> Quality A-D. PC-Test 2026-12-02 (Kopie der Library, App-Pfad, Store in tmp): 300er-Stichprobe 285 gemessen + 15 Dateien fehlen, 0,78 s/Track/Worker (0,39 s Wandzeit bei 2 Workern), Report kalt 2,6 s; Stichprobe final A 31 / B 147 / C 23 / D 99 (Papier A 70 / B 130 / C 40 / D 60), von 70 Papier-A bleiben 31 A; Hochrechnung ganze Library A 163 / B 4072 / C 479 / D 231. 21 Flags von Hand geprüft (Spektrogramm + Herkunft): 19 stimmig, 2x leise Vollband-Höhen unterschätzt -> B statt A, beide mit Flag Prüfen. Fake FLAC aus MP3 128 -> D + konvertiert + aufgeblasen; AIFF aus AAC 256 nur mit .backup-Datei erkennbar. Stop/Resume ohne Doppelmessung, Override + 401 ohne Session ok, UI geprüft (kein Ton). Echte Dateien unverändert (Fingerprints vor/nach)."
 
 [[feature]]
 id = "quality-upgrade-finder"

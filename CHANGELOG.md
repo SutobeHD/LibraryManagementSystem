@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+- Quality A-D (new tab in Utilities):
+  - Every file track gets an honest tier - A lossless, B club-ready, C emergency
+    only, D unplayable: the worse of what its format claims (codec, bitrate, the
+    lossy original the format converter left beside it) and what the audio really
+    holds (measured spectrum cutoff). Defects (missing, undecodable, truncated, mono,
+    below 44.1 kHz) are D.
+  - A background scan measures the spectrum, about 0.4 s per track; stop it any
+    time, the next start resumes. Results live in the app's own `quality_audit.db`,
+    never in Rekordbox, and the scan only reads your files.
+  - Flags: Converted (a lossless file holding lossy audio), Inflated (the format
+    claims more than the spectrum carries), Check (borderline - look at the
+    spectrogram), plus Upsampled, Clipped and Defect. Each track shows its
+    spectrogram with the tier lines, and you can set its tier yourself.
+  - Re-format plan: every C/D track with "upgrade source" or "keep". It is a list
+    only; nothing is swapped.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load

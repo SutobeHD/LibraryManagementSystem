@@ -110,9 +110,9 @@ New DB `quality_audit.db` (schema v1, additive). No existing data touched. Rollb
 
 | Path | Budget | Measured | Source |
 |---|---|---|---|
-| scan per track (decode + profile) | ≤ 2 s / track / worker | see Implementation Log | PC proof |
-| `GET /api/quality/report` (5042 tracks) | ≤ 2 s cold, cached 30 s | see Implementation Log | PC proof |
-| spectrogram PNG | ≤ 3 s | ~0.7-1.6 s (90 s excerpts) | tmp/qt |
+| scan per track (decode + profile) | ≤ 2 s / track / worker | mean 0.78 s, median 0.72, p95 1.11, max 6.72 (2 workers: 0.39 s wall / track) | PC proof, 285 tracks |
+| `GET /api/quality/report` (5042 tracks) | ≤ 2 s cold, cached 30 s | 2.6 s cold (first build after boot), filtered page from cache < 0.01 s, summary build 266 ms | PC proof — cold over budget, once per 30 s |
+| spectrogram PNG | ≤ 3 s | 0.44-1.51 s full tracks (21 renders) | PC proof |
 
 ## API / UX Surface
 
@@ -145,8 +145,8 @@ New DB `quality_audit.db` (schema v1, additive). No existing data touched. Rollb
 
 - [x] T-1 spectrum + probe + tiers + store + scanner — Steps 1-5, tests T1-T4
 - [x] T-2 spectrogram + routes + main.py include — Steps 6-7, tests T5-T6
-- [ ] T-3 QualityAuditView + nav tab — Step 8
-- [ ] T-4 PC proof + registry + docs + PR — Step 9, T7
+- [x] T-3 QualityAuditView + nav tab — Step 8
+- [x] T-4 PC proof + registry + docs + PR — Step 9, T7
 
 ## Implementation Log
 

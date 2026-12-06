@@ -108,6 +108,7 @@
 | File | Purpose |
 |------|---------|
 | `frontend/src/api/api.js` | ─── EC2: Runtime detection of Tauri context ─────────────────────────────────── |
+| `frontend/src/api/quality.js` | Quality audit A-D — `/api/quality/*` (app/quality_audit/routes.py). |
 | `frontend/src/api/scRefreshClassification.js` | scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means. |
 | `frontend/src/api/scRefreshClassification.test.js` | node --test frontend/src/api/scRefreshClassification.test.js Pure predicate — no DOM, no axios, no resolver n… |
 | `frontend/src/audio/AudioRegion.js` | AudioRegion - Core data structure for non-destructive audio editing Each region represents a reference to a p… |
@@ -207,6 +208,7 @@
 | `frontend/src/components/Player.jsx` | Three staggered equalizer bars — shown next to the title while playing. |
 | `frontend/src/components/PlaylistBrowser.jsx` | *(no module docstring)* |
 | `frontend/src/components/PromptModal.jsx` | Module-level subscriber registry so a single mounted <PromptModalRoot /> |
+| `frontend/src/components/QualityAuditView.jsx` | QualityAuditView — Utilities → "Quality A-D" (feature quality-tiers-audit). |
 | `frontend/src/components/RankingView.jsx` | *(no module docstring)* |
 | `frontend/src/components/RenameModal.jsx` | *(no module docstring)* |
 | `frontend/src/components/SettingsView.jsx` | SettingsView — Tabbed preferences panel (container). |

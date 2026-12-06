@@ -1289,6 +1289,7 @@ On-demand spectrogram PNG of one track, with the tier lines drawn in.
 - `SpectrogramAccumulator` — Folds a stream of s16 PCM into ``columns`` time columns of mean power.
 - `  SpectrogramAccumulator.feed_bytes()`
 - `  SpectrogramAccumulator.matrix()` — (bins, columns) dB matrix, low frequencies first; None when nothing decoded.
+- `layout_labels()` — Push labels down until none overlaps the one above it; returns y per input label.
 - `render_png()` — Draw the dB matrix with frequency / time axes and the tier lines.
 - `SpectrogramError` — The file cannot be decoded into a spectrogram.
 - `spectrogram_png()` — PNG bytes of ``path``'s spectrogram (cached per file version).
@@ -1299,6 +1300,7 @@ Spectral measurement on decoded 16-bit PCM: cutoff, lowpass step, clipping, ster
 
 - `fft_size_for()` — STFT size keeping bins near 10-12 Hz wide for every common rate.
 - `full_scale_db()` — Profile level of a full-scale sine for ``n_fft`` (Hann: peak = n_fft/4).
+- `quantization_floor_db()` — Profile level of s16 rounding noise: (q^2 / 12) * sum(hann^2), q = 1/32768.
 - `PcmStats` — Everything one decode pass yields besides the profile.
 - `SpectrumAccumulator` — Streams interleaved s16 PCM and accumulates a loudness-gated mean-dB spectrum.
 - `  SpectrumAccumulator.feed_bytes()` — Feed raw interleaved s16le bytes (any length; partial samples are carried).
@@ -1722,6 +1724,19 @@ Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/clean``).
 - `fetchLibraryTracks()` — export function cancellablePost(url, data, config = {}) { const controller = new AbortController();…
 - `fetchTrackBeatGrid()` — Rekordbox beat grid of one track, `[{ time (s), bpm, beat }]` — a saved editor grid wins over the l…
 - `exportRekordboxXml()` — Write Rekordbox XML into the backend's `exports/` folder (`POST /api/rekordbox/export`).
+
+### `frontend/src/api/quality.js`
+
+Quality audit A-D — `/api/quality/*` (app/quality_audit/routes.py).
+
+- `fetchQualityReport()`
+- `fetchQualityPlan()`
+- `fetchQualityStatus()`
+- `startQualityScan()`
+- `stopQualityScan()`
+- `fetchQualityTrack()`
+- `setQualityOverride()`
+- `fetchSpectrogramBlob()`
 
 ### `frontend/src/api/scRefreshClassification.js`
 
@@ -2223,6 +2238,10 @@ Frontend-wide constants.
 - `ARTIST_ASSIGN_SEARCH_LIMIT()` — Results the "Add tracks" search asks for.
 - `ARTIST_ASSIGN_PICKER_LIMIT()` — Artists the app-wide "Artist zuordnen…" picker lists per search.
 - `ARTIST_DISCOVER_LIMIT()` — Suggestions requested from GET /api/artists/discover.
+- `QUALITY_STATUS_POLL_MS()` — Quality audit A-D (QualityAuditView): scan-status poll while a scan runs, report refresh during the…
+- `QUALITY_REPORT_REFRESH_MS()`
+- `QUALITY_PAGE_SIZE()`
+- `QUALITY_SPECTROGRAM_TIMEOUT_MS()`
 - `SC_REFRESH_TIMEOUT_MS()` — Headroom over the backend's own SoundCloud call (SC_REFRESH_TIMEOUT_S = 15 s in app/soundcloud_auth…
 - `ANALYSIS_DEPTHS()` — Analysis depth levels — settings key `analysis_depth`, request field `depth` on the analysis routes.
 - `ANALYSIS_DEPTH_DEFAULT()`
@@ -2458,6 +2477,10 @@ Module-level subscriber registry so a single mounted <PromptModalRoot />
 
 - `promptModal()` — Promise-based replacement for window.prompt().
 - `PromptModalRoot()` — Singleton portal host.
+
+### `frontend/src/components/QualityAuditView.jsx`
+
+QualityAuditView — Utilities → "Quality A-D" (feature quality-tiers-audit).
 
 ### `frontend/src/components/RankingView.jsx`
 
@@ -5440,6 +5463,7 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_lowpass_at_16k_is_a_hard_edge_rated_d()`
 - `test_lowpass_lands_in_its_spectral_tier()`
 - `test_full_band_noise_has_no_step_and_rates_a()`
+- `test_quiet_full_band_content_is_not_cut_off()` — HF 80 dB under a loud bass line, but far above the s16 floor (PC case 2026-12-02).
 - `test_silence_has_no_cutoff()`
 - `test_clipping_and_dual_mono_are_measured()`
 - `test_profile_round_trips_through_float16()`
@@ -5463,6 +5487,7 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_mutations_need_a_session()`
 - `test_decode_profile_through_ffmpeg()`
 - `test_spectrogram_png()`
+- `test_spectrogram_labels_do_not_overlap()` — Cutoff 21.1 kHz sits 12 px above the 20.5 kHz line (PC check 2026-12-02).
 
 ### `tests/test_rate_limit.py`
 
