@@ -3,7 +3,7 @@ slug: library-duplicate-fingerprint
 title: Duplicate finder - transcoding-robust audio fingerprint, cached + cancellable scan, match classes
 owner: claude (dupfp agent)
 created: 2026-12-02
-last_updated: 2026-12-02
+last_updated: 2026-12-09
 tags: [duplicates, fingerprint, library, performance]
 related: [analysis-remix-detector, external-track-match-unified-module]
 supersedes: []
@@ -18,6 +18,7 @@ superseded_by: []
 ## Lifecycle
 
 - 2026-12-02 — implement/inprogress_ — created; built autonomously on the user's instruction 2026-12-02: 'continue finish 0.1 ... dann geh zu 0.2 weiter und mach da weiter, was du selber machen kannst'
+- 2026-12-09 — implement/inprogress_ — PC proof complete incl. UI; registry `getestet`; stays inprogress_ until owner sign-off (live merge waits on decision 5)
 
 ## Original Idea (verbatim — never edit)
 
@@ -113,6 +114,15 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 - Missed by design: `Massive Attack` vs its `REG 2024 HARDER RE-EDIT` (0.483): tempo-changed versions do not align (remix-detector scope).
 - **Confidence:** high
 
+### 2026-12-09 — UI in the Browser pane (own library copy, live mode)
+- Warm scan: click -> group list 8.8 s (server 5.8 s). Chips All 323 / Exact 22 / Other encode 267 / Possible 34; cards show class, confidence, length, offset.
+- 400 cache rows dropped: progress "Fingerprinting audio… 4518/4910, 4510 from cache". Cancel at 4670: backend 0.04 s, UI note 1 s, 0 ffmpeg left, 161 new prints kept. Rescan reads 239 files, 16.6 s; groups identical to the 2026-12-02 run (323/323 signatures incl. class, confidence, offset).
+- Cancel in the match phase: 0.22 s (waits for the 1.6 s candidate index).
+- Leave + return: last result in 0.4 s, no toast; running scan re-attached in 0.1 s. Scan started via API + UI click -> 409 -> "already running" toast + progress.
+- Bug: "Auto (best quality)" sorted by the library bitrate. master.db holds the PCM rate (1536/1411) for all 861 AAC `.m4a` (real median 269 kbps) and 0 for all 165 FLAC -> 144/323 groups pre-selected another master than the reference, 23 kept the lossy copy. Fix `bb16ee8`: default master = reference member; UI 323/323 KEEP = reference.
+- Merge unchanged: 409 toast, copy master.db sha256 unchanged; real sources 14/14 unchanged. View has no audio element.
+- **Confidence:** high
+
 ## Options Considered
 
 ### Option A — wire the Rust fingerprint
@@ -156,8 +166,8 @@ Option B. HK hash + offset search finds 36/36 related controlled pairs incl. eve
 - [x] T3 `app/duplicate_scan.py` cache + candidates + classes + tests
 - [x] T4 scan job: cancel, progress, off loop; routes in `app/main.py`
 - [x] T5 DuplicateView classes / progress / Cancel
-- [ ] T6 PC proof: controlled set, whole library cold/warm, 30 groups, cancel, UI
-- [ ] T7 registry, CHANGELOG, maps, PR
+- [x] T6 PC proof: controlled set, whole library cold/warm, 30 groups, cancel, UI
+- [x] T7 registry, CHANGELOG, maps, PR
 
 ## Implementation Log
 
@@ -165,6 +175,8 @@ Option B. HK hash + offset search finds 36/36 related controlled pairs incl. eve
 - 2026-12-02 — `558f40d` frontend: DuplicateView class badges + filter chips, confidence, length/offset per card, phase progress, Cancel, re-attach via `/latest`.
 - 2026-12-02 — `bcbf600` hop 256 -> 128 (`FP_VERSION` 2) against encoder delay; same-length pairs decided within +-2 s first; components split, no chains.
 - 2026-12-02 — `1f3ab93` scan task ending without a final status (cancelled task, test fake) no longer leaves the job "running" -> 409 forever. PR #134's `test_duplicate_scan_offloop.py` green on this branch.
+- 2026-12-02 — `f72c43e` duplicate handlers import `app.duplicate_scan` lazily: sidecar boot no longer loads numpy (`test_librosa_lazy_import`).
+- 2026-12-09 — `bb16ee8` DuplicateView default master = scan reference (`frontend/src/utils/duplicateMaster.js` + node:test), not the library bitrate.
 
 ## Decision / Outcome
 
