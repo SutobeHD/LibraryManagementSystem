@@ -26,6 +26,12 @@
     "Completed" and was skipped as a duplicate from then on, so it never reached the
     library. It now says "Import Failed", and downloading it again imports the file
     that is already there.
+  - Fixed: a download cut off by closing the app or restarting the backend stayed
+    "in progress" in the download registry, so every later request skipped the track
+    and it never reached the library. The next start frees these entries: downloading
+    the track again imports the file already on disk, or downloads it anew when the
+    first download never finished. A download that never reached the library and
+    whose file was deleted is downloaded again instead of being skipped.
   - Fixed: a SoundCloud rate limit (HTTP 429) failed downloads as "private or
     paywall". The downloader now waits and retries, and says "rate limit" when
     SoundCloud keeps refusing.

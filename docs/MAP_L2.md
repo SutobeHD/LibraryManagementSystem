@@ -591,7 +591,8 @@ db_taste — sidecar store for per-user taste vectors (recommender-taste-llm M1,
 
 Download Registry — SQLite-based deduplication & analysis history log.
 
-- `init_registry()` — Create DB schema if it doesn't exist.
+- `init_registry()` — Create the schema if missing, then free what a dead run left in flight.
+- `recover_interrupted()` — Free the rows a dead run of this device left in flight.
 - `get_current_device_id()` — Expose device ID so the frontend can filter history to this device.
 - `get_record()` — Return full DB row for a SoundCloud track ID, or None if not present.
 - `local_track_ids()` — ``sc_track_id`` -> the library id this app imported it as, for the given ids.
@@ -4359,6 +4360,7 @@ Tests for app/download_registry.py — SoundCloud download dedup/history DB.
 - `test_downloaded_upsert_records_the_file_format()` — The downloader inserts `downloading` first, then upserts `downloaded` with the
 - `test_update_analysis_and_persistence()`
 - `test_find_by_hash_and_mark_failed()`
+- `test_a_restart_frees_the_rows_a_dead_run_left_in_flight()` — Download and analysis run in daemon threads.
 - `test_delete_entry_commits()`
 - `test_history_search_and_stats()`
 - `test_many_calls_persist_no_corruption()` — A burst of open/commit/close cycles must all land (proves _conn closes
@@ -5853,6 +5855,8 @@ A download whose library import failed: truthful status, and a retry imports it.
 - `test_a_crashed_analysis_frees_the_track_for_a_retry()`
 - `test_a_retry_of_a_file_already_in_the_library_links_it()` — An earlier attempt got the row in and failed after it: "already exists" is done.
 - `test_a_lock_failure_is_not_mistaken_for_a_library_track()`
+- `test_an_analysis_cut_off_by_a_restart_is_imported_by_the_next_request()` — App closed or backend restarted mid-analysis: the row stayed 'analyzing', and every
+- `test_what_a_new_request_does_with_the_registry_row()`
 - `test_which_rows_are_retried()`
 
 ### `tests/test_soundcloud_download_recognition.py`

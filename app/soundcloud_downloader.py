@@ -1286,20 +1286,47 @@ def _library_track_for(file_path: Path) -> str | None:
     return None
 
 
+def _never_imported(record: dict) -> bool:
+    """A finished download that never reached the library.
+
+    'import_failed' rows, and 'analyzed' rows without a library id: what a failed import
+    left behind before that status existed. In-flight rows are not: their own thread may
+    still import (a restart frees a dead run's rows, download_registry.recover_interrupted).
+    """
+    if record.get("status") not in ("import_failed", "analyzed"):
+        return False
+    return not _normalize_track_id(record.get("local_track_id"))
+
+
 def _import_retry_file(record: dict) -> Path | None:
     """The file of a download that never reached the library, for a retry; else None.
 
-    'import_failed' rows, and 'analyzed' rows without a library id: what a failed import
-    left behind before that status existed. In-flight rows are left alone (their own
-    thread may still import), and the file must still be where the download put it.
+    The file must still be where the download put it.
     """
-    if record.get("status") not in ("import_failed", "analyzed"):
-        return None
-    if _normalize_track_id(record.get("local_track_id")):
+    if not _never_imported(record):
         return None
     raw = record.get("file_path")
     path = Path(raw) if raw else None
     return path if path is not None and path.is_file() else None
+
+
+def _dedup_record(sc_track_id: str) -> dict | None:
+    """The registry row that stops a new download of the track, or None: download it.
+
+    A row stops it unless it failed, or unless the download never reached the library
+    and its file is gone: nothing is left to import, and a skip would keep the track out
+    of the library for good.
+    """
+    if not registry.is_already_downloaded(sc_track_id):
+        return None
+    record = registry.get_record(sc_track_id) or {}
+    if _never_imported(record) and _import_retry_file(record) is None:
+        logger.info(
+            "[SC-DL] sc_id=%s never reached the library and its file is gone: downloading again",
+            sc_track_id,
+        )
+        return None
+    return record
 
 
 # ── Downloader ─────────────────────────────────────────────────────────────────
@@ -1372,8 +1399,8 @@ class SoundCloudDownloader:
         # skipped there.
 
         # ── Gate: Deduplication — skip download but STILL link to playlist ────
-        if registry.is_already_downloaded(sc_track_id):
-            existing = registry.get_record(sc_track_id) or {}
+        existing = _dedup_record(sc_track_id)
+        if existing is not None:
             retry_file = _import_retry_file(existing)
             if retry_file is not None:
                 return self._retry_import(

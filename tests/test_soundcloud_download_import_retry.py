@@ -167,13 +167,80 @@ def test_a_lock_failure_is_not_mistaken_for_a_library_track(env, monkeypatch) ->
     assert task["status"] == "Import Failed"
 
 
+def test_an_analysis_cut_off_by_a_restart_is_imported_by_the_next_request(env, monkeypatch) -> None:
+    """App closed or backend restarted mid-analysis: the row stayed 'analyzing', and every
+    later request was skipped as a duplicate, so the file never reached the library."""
+    _old, audio, imports, state = env
+    state["fail"] = None
+    _downloaded(audio)
+    download_registry.register_download(sc_track_id=SC_ID, title="", artist="", status="analyzing")
+
+    download_registry.init_registry()  # the next start: nothing of the dead run is going
+    downloader = dl.SoundCloudDownloader()
+    monkeypatch.setattr(downloader, "_write_companion_anlz", lambda *_a: None)
+    task = _wait(
+        downloader,
+        _request(downloader),
+        {"Completed", "Import Failed", "Analysis Failed", "Skipped"},
+    )
+
+    assert (task["status"], task.get("import_retry")) == ("Completed", True)
+    assert imports == [audio]
+    row = download_registry.get_record(SC_ID)
+    assert (row["status"], row["local_track_id"]) == ("analyzed", "5099")
+
+
+@pytest.mark.parametrize(
+    ("status", "local_id", "file_there", "action"),
+    [
+        ("import_failed", None, True, "import"),
+        ("analyzed", None, True, "import"),  # what a failed import left before this fix
+        ("import_failed", None, False, "download"),  # file gone: nothing left to import
+        ("analyzed", None, False, "download"),
+        ("analyzed", "5000", True, "skip"),  # imported: a plain duplicate
+        ("analyzed", "5000", False, "skip"),
+        ("analyzing", None, True, "skip"),  # in flight here: its own thread imports it
+        ("downloading", None, False, "skip"),
+        ("failed", None, False, "download"),
+    ],
+)
+def test_what_a_new_request_does_with_the_registry_row(
+    env, monkeypatch, status, local_id, file_there, action
+) -> None:
+    downloader, audio, _imports, _state = env
+    if not file_there:
+        audio.unlink()
+    download_registry.register_download(
+        sc_track_id=SC_ID, title="Track", artist="Artist", file_path=audio, status=status
+    )
+    if local_id:
+        download_registry.update_analysis(sc_track_id=SC_ID, local_track_id=local_id)
+    # No network, no analysis thread: the gate's choice is all this test reads.
+    monkeypatch.setattr(downloader, "_do_download", lambda **_kw: None)
+    monkeypatch.setattr(downloader, "_trigger_analysis_async", lambda *_a, **_kw: None)
+
+    task = downloader.get_task_status(_request(downloader))
+
+    if task.get("duplicate"):
+        got = "skip"
+    elif task.get("import_retry"):
+        got = "import"
+    else:
+        got = "download"
+    assert got == action
+    expected_row = {"import": "analyzing", "download": "downloading", "skip": status}[action]
+    assert download_registry.get_record(SC_ID)["status"] == expected_row
+
+
 @pytest.mark.parametrize(
     ("status", "local_id", "file_there", "retried"),
     [
         ("import_failed", None, True, True),
         ("analyzed", None, True, True),  # what a failed import left before this fix
         ("analyzed", "5000", True, False),  # imported: a plain duplicate
-        ("analyzing", None, True, False),  # in flight: its own thread may still import
+        # In flight: its own thread may still import. A restart frees a dead run's row
+        # (download_registry.recover_interrupted).
+        ("analyzing", None, True, False),
         ("downloading", None, True, False),
         ("import_failed", None, False, False),  # file gone: nothing to import
     ],

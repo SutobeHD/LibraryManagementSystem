@@ -434,6 +434,11 @@ Stage 3 Reviewer-Agent (`review_`). Unchecked box or rework reason → `rework_`
 - Helper on a sandbox copy (AAC 160k, 115 s): wav s16 20.3 MB, mp3 160k CBR 2.35 MB (source rate, not 320), aiff 20.3 MB, flac 13.3 MB, alac 13.7 MB. All: 6 tags + cover 44577 B kept.
 - UI (network stubbed, budget used): FLAC saved → settings.json `flac`, still FLAC after reload; card "AAC → FLAC" Fertig; "AAC → WAV" + Import-Fehler → retry Fertig; file already in library → Fertig, linked, no second row. rbox read-back: FileType 5/11/12/4, BPM + ANLZ set.
 
+### 2026-12-10 — Review fix (PR #128)
+- Finding: a run cut off mid-download / mid-analysis (app closed, `/api/system/restart` = `os.execv`) left `downloading` / `downloaded` / `analyzing`; dedup gate skipped the track forever. Same for `import_failed` with the file deleted.
+- Fix: `download_registry.init_registry()` → `recover_interrupted()` (startup only, this `device_id`): `downloaded`/`analyzing` w/o library id → `import_failed`, `downloading` → `failed`. Gate `_dedup_record`: never-imported row whose file is gone → download again.
+- Tests: `tests/test_download_registry.py` (8 rows, other device untouched, idempotent); `tests/test_soundcloud_download_import_retry.py` (restart mid-analysis → next request imports; gate table, 9 rows). Red before the fix (`Skipped`).
+
 ---
 
 ## Decision / Outcome

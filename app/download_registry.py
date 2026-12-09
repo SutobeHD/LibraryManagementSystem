@@ -6,6 +6,7 @@ Architecture:
   - sha256_hash (TEXT, INDEXED): Content-based dedup catches re-uploads with new IDs.
   - device_id (TEXT): Stable UUID per machine — enables multi-device history aggregation.
   - status flow: downloading → downloaded → analyzing → analyzed | import_failed | failed
+  - startup (init_registry) frees rows a dead run of this device left in flight
 
 Legal note:
   This registry only records tracks that were explicitly marked 'downloadable: true'
@@ -66,7 +67,11 @@ def _conn() -> Iterator[sqlite3.Connection]:
 
 
 def init_registry() -> None:
-    """Create DB schema if it doesn't exist. Safe to call multiple times on startup."""
+    """Create the schema if missing, then free what a dead run left in flight.
+
+    Startup only: ``recover_interrupted`` would also free the rows of downloads that
+    are running. Safe to call more than once before the first download starts.
+    """
     try:
         with _conn() as db:
             db.executescript("""
@@ -114,6 +119,53 @@ def init_registry() -> None:
         logger.info("[Registry] Initialized at %s", _registry_path())
     except sqlite3.Error as exc:
         logger.error("[Registry] Schema init failed: %s", exc)
+        return
+    recover_interrupted()
+
+
+_CUT_OFF_IMPORT = (
+    "Analyse/Import durch Neustart unterbrochen — Datei liegt bereit, "
+    "erneuter Download importiert sie."
+)
+_CUT_OFF_DOWNLOAD = "Download durch Neustart unterbrochen — erneuter Download lädt ihn neu."
+
+
+def recover_interrupted() -> dict[str, int]:
+    """Free the rows a dead run of this device left in flight. Startup only.
+
+    Download and analysis/import run in daemon threads, so closing the app or a backend
+    restart mid-way leaves 'downloading', 'downloaded' or 'analyzing' behind, and the
+    dedup gate would skip the track for good. Before the first download of a process
+    no such row can be running:
+      - 'downloaded' / 'analyzing' without a library id -> 'import_failed': the next
+        request imports the file (or downloads the track again when the file is gone);
+      - 'downloading' -> 'failed': the next request downloads it again.
+    Rows of other devices sharing the registry are left alone: theirs may be running.
+    Returns how many rows went to each status.
+    """
+    device = _device_id()
+    try:
+        with _conn() as db:
+            to_import = db.execute(
+                """
+                UPDATE download_history SET status = 'import_failed', error_message = ?
+                WHERE device_id = ? AND status IN ('downloaded', 'analyzing')
+                  AND COALESCE(TRIM(local_track_id), '') = ''
+                """,
+                (_CUT_OFF_IMPORT, device),
+            ).rowcount
+            to_download = db.execute(
+                "UPDATE download_history SET status = 'failed', error_message = ? "
+                "WHERE device_id = ? AND status = 'downloading'",
+                (_CUT_OFF_DOWNLOAD, device),
+            ).rowcount
+    except sqlite3.Error as exc:
+        logger.error("[Registry] recover_interrupted failed: %s", exc)
+        return {"import_failed": 0, "failed": 0}
+    freed = {"import_failed": to_import, "failed": to_download}
+    if to_import or to_download:
+        logger.warning("[Registry] Freed rows a dead run left in flight: %s", freed)
+    return freed
 
 
 # ── Device ID ─────────────────────────────────────────────────────────────────
@@ -273,7 +325,7 @@ def register_download(
       'analyzed'     → full pipeline complete
       'import_failed'→ file on disk, library import failed; the next download request
                        for the track imports that file (soundcloud_downloader)
-      'failed'       → permanent failure (track can be retried by deleting this record)
+      'failed'       → download failed; the next request for the track downloads it again
     """
     now = datetime.now(timezone.utc).isoformat()
     try:
