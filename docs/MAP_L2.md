@@ -5482,6 +5482,7 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `library_files()`
 - `test_scan_stops_and_resumes_without_remeasuring()`
 - `test_changed_file_is_stale_and_rescanned()`
+- `test_stop_with_every_worker_mid_decode_ends_stopped()` — All workers leave together on stop; one of them must still close the scan.
 - `quality_api()`
 - `test_routes_scan_report_override_plan()`
 - `test_mutations_need_a_session()`

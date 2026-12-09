@@ -169,18 +169,22 @@ class QualityScanner:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
+        #: Workers that have not reached their exit block yet. The last one out
+        #: sets the final state; ``is_alive()`` of the others cannot decide that,
+        #: a worker that just left the lock is still alive for a moment.
+        self._active = 0
         self._status: dict[str, Any] = {"state": "idle", "total": 0, "done": 0}
         self._current: dict[str, str] = {}
         self._times: list[float] = []
 
     def is_running(self) -> bool:
         with self._lock:
-            return any(t.is_alive() for t in self._threads)
+            return self._active > 0
 
     def start(self, jobs: list[ScanJob], workers: int = DEFAULT_WORKERS, rescan: bool = False):
         workers = max(1, min(MAX_WORKERS, int(workers)))
         with self._lock:
-            if any(t.is_alive() for t in self._threads):
+            if self._active > 0:
                 raise ScanBusyError("a quality scan is already running")
             self._stop.clear()
             q: queue.Queue[ScanJob] = queue.Queue()
@@ -203,6 +207,7 @@ class QualityScanner:
                 "last_error": None,
             }
             listing = probe.DirListingCache()
+            self._active = workers
             self._threads = [
                 threading.Thread(
                     target=self._work,
@@ -219,7 +224,7 @@ class QualityScanner:
 
     def stop(self) -> dict[str, Any]:
         with self._lock:
-            if any(t.is_alive() for t in self._threads):
+            if self._active > 0:
                 self._stop.set()
                 self._status["state"] = "stopping"
         return self.status()
@@ -258,10 +263,8 @@ class QualityScanner:
                         self._times.append(time.monotonic() - t0)
         with self._lock:
             self._current.pop(name, None)
-            alive = [
-                t for t in self._threads if t.is_alive() and t is not threading.current_thread()
-            ]
-            if not alive:
+            self._active -= 1
+            if self._active == 0:
                 stopped = self._stop.is_set() and self._status["done"] < self._status["total"]
                 self._status["state"] = "stopped" if stopped else "finished"
                 self._status["finished_at"] = time.time()

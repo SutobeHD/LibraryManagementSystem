@@ -414,6 +414,37 @@ def test_changed_file_is_stale_and_rescanned(
     assert row["stale"] and not row["measured"]
 
 
+def test_stop_with_every_worker_mid_decode_ends_stopped(
+    qstore: Path, library_files: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All workers leave together on stop; one of them must still close the scan.
+
+    The last-out check used to ask ``is_alive()`` of the other workers, which a
+    worker that has just released the lock still passes: about half of these
+    stops stayed "stopping" for good (PC probe 2026-12-07: 99 of 200).
+    """
+
+    def blocked_measure(path, listing, should_stop=None):
+        while should_stop is None or not should_stop():
+            time.sleep(0.001)
+        return None  # killed mid-decode
+
+    monkeypatch.setattr(scanner, "measure_file", blocked_measure)
+    jobs = scanner.scan_jobs(library_files)
+    for _ in range(40):
+        sc = scanner.QualityScanner()
+        sc.start(jobs, workers=4)
+        deadline = time.monotonic() + 5
+        while len(sc.status()["current"]) < 4 and time.monotonic() < deadline:
+            time.sleep(0.001)
+        sc.stop()
+        assert sc.wait(5)
+        st = sc.status()
+        assert st["state"] == "stopped" and st["done"] == 0
+        assert not sc.is_running()
+    assert store.count_measurements() == 0
+
+
 # ── routes ───────────────────────────────────────────────────────────────────
 
 
