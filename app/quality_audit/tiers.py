@@ -19,11 +19,17 @@ Worse of paper and spectrum wins. Defects force D: sample rate < 44.1 kHz, mono,
 file missing, undecodable, truncated (decodes > 2 s shorter than Rekordbox's length).
 A lossless container whose lossy original is known is rated like that original.
 
+The spectrum rates a file only through a hard lowpass edge (user decision A1,
+2026-11-08, ``docs/LIBRARY_ANALYSIS_HANDOVER.md`` §5). Without one, a band that
+reaches the A line is A, and a band that ends below it rates nothing: that
+roll-off is flagged ``check`` and never lowers the tier.
+
 Flags: ``converted`` (konvertiert) = lossless container holding lossy audio (known
 original beside it, or a hard lowpass edge below the A line); ``inflated``
 (aufgeblasen) = the spectrum carries less than the paper claims, with lossy
 evidence; ``check`` (prüfen) = cutoff near a boundary that decides the tier,
-natural roll-off on a lossless file, or another doubt -> spectrogram + override.
+a roll-off without a hard edge below the paper tier, or another doubt ->
+spectrogram + override.
 
 The kbps boundaries carry the tolerance of the 2026-10-24 count (``tier_count.py``):
 VBR averages land a few kbps off the nominal rate (AAC 192 VBR ~ 186-190).
@@ -258,6 +264,9 @@ class SpectralRating:
     cutoff_hz: float | None
     alt_tier: str | None = None  # tier across the nearest boundary within BOUNDARY_CHECK_HZ
     boundary_hz: int | None = None
+    #: No hard edge and a cutoff under the A line: the tier that cutoff would give.
+    #: It rates nothing (decision A1); judge() flags it when it is below the paper tier.
+    rolloff_tier: str | None = None
 
 
 def spectral_rating(analysis: ProfileAnalysis | None, sample_rate: int | None) -> SpectralRating:
@@ -275,6 +284,13 @@ def spectral_rating(analysis: ProfileAnalysis | None, sample_rate: int | None) -
         if c < a_min or hard_blocks_a:
             return "B"
         return "A"
+
+    if not analysis.hard_edge:
+        # A and "no tier" both leave the paper tier in charge: without a hard edge
+        # the A line decides nothing, so there is no boundary to check either.
+        if cut >= a_min:
+            return SpectralRating("A", cut)
+        return SpectralRating(None, cut, rolloff_tier=tier_of(cut))
 
     tier = tier_of(cut)
     # D is "<= 17000"; B and A are ">= boundary". Probe one Hz across each line.
@@ -420,19 +436,25 @@ def judge(
                     f"hard edge at {cut / 1000:.2f} kHz just above the A line: "
                     "encoder lowpass or resampler",
                 )
+        # A spectral tier needs a hard edge. Below the paper tier it is lossy evidence,
+        # except for a lossless file whose edge sits just above the A line (R_EDGE_NEAR_A).
         if (
             spectral.tier is not None
             and paper.tier is not None
             and RANK[spectral.tier] > RANK[paper.tier]
+            and (not lossless or has_source or lossy_edge)
         ):
-            if not lossless or has_source or lossy_edge:
-                flags.add(FLAG_INFLATED)
-            elif R_EDGE_NEAR_A not in v.codes:
-                v.add(
-                    R_NATURAL,
-                    f"natural roll-off at {cut / 1000:.2f} kHz on a lossless file "
-                    "(band-limited master or smeared lossy source)",
-                )
+            flags.add(FLAG_INFLATED)
+        if (
+            spectral.rolloff_tier is not None
+            and paper.tier is not None
+            and RANK[spectral.rolloff_tier] > RANK[paper.tier]
+        ):
+            v.add(
+                R_NATURAL,
+                f"audio rolls off at {cut / 1000:.2f} kHz without a hard edge: not rated "
+                "(band-limited master or smeared lossy source)",
+            )
         if spectral.alt_tier is not None and spectral.boundary_hz is not None:
             alt_final = worse(paper.tier, spectral.alt_tier)
             if alt_final != v.tier:
@@ -471,11 +493,15 @@ def judge(
 
 
 ACTION_UPGRADE = "upgrade"
-ACTION_KEEP = "keep"
 
 
 def plan_action(v: Verdict) -> tuple[str, str] | None:
-    """Re-format plan entry for a C/D track: (action, reason); None for A/B/no tier."""
+    """Re-format plan entry for a C/D track: (action, reason); None for A/B/no tier.
+
+    Every C/D verdict now rests on the paper, a hard edge, a defect or the user's
+    override, so each one is an upgrade. The "keep" action (a band-limited master
+    rated C/D by its roll-off) went with decision A1: such a file is A + ``check``.
+    """
     if v.tier not in ("C", "D"):
         return None
     if v.override is not None:
@@ -488,16 +514,6 @@ def plan_action(v: Verdict) -> tuple[str, str] | None:
             (r for c, r in zip(v.codes, v.reasons, strict=False) if c in DEFECT_CODES), ""
         )
         return ACTION_UPGRADE, f"defect: {reason or 'unplayable'} - get a clean copy"
-    if (
-        R_NATURAL in v.codes
-        and FLAG_CONVERTED not in v.flags
-        and FLAG_INFLATED not in v.flags
-        and RANK.get(v.paper.tier or "D", 3) < RANK[v.tier]
-    ):
-        return (
-            ACTION_KEEP,
-            "band-limited master: a new copy is unlikely to sound better - verify by ear",
-        )
     if FLAG_INFLATED in v.flags or FLAG_CONVERTED in v.flags:
         cut = v.spectral.cutoff_hz
         cut_txt = f" (audio ends at {cut / 1000:.1f} kHz)" if cut else ""

@@ -256,14 +256,26 @@ def test_cutoff_near_a_deciding_line_is_check() -> None:
     assert v.tier == "D" and "check" not in v.flags
 
 
-def test_natural_rolloff_on_lossless_is_check_and_keep() -> None:
-    v = _judge(".wav", _probe("pcm_s16le"), _analysis(19800, False))
-    assert v.tier == "B"
-    assert "check" in v.flags and "inflated" not in v.flags and "converted" not in v.flags
-    assert tiers.plan_action(v) is None  # B is not in the plan
-    v = _judge(".wav", _probe("pcm_s16le"), _analysis(18000, False))
-    assert v.tier == "C"
-    assert tiers.plan_action(v)[0] == tiers.ACTION_KEEP
+@pytest.mark.parametrize("cut", [19800, 18000, 16000])
+def test_rolloff_without_hard_edge_is_check_not_a_lower_tier(cut: int) -> None:
+    """Decision A1 (2026-11-08): only a hard edge rates; a soft roll-off is "prüfen"."""
+    s = tiers.spectral_rating(_analysis(cut, False), SR)
+    assert s.tier is None and s.rolloff_tier in ("B", "C", "D")
+    v = _judge(".wav", _probe("pcm_s16le"), _analysis(cut, False))
+    assert v.tier == "A" and v.flags == ["check"] and tiers.R_NATURAL in v.codes
+    assert tiers.plan_action(v) is None
+    # lossy: the paper tier stands; a roll-off below it is a doubt, not "aufgeblasen"
+    v = _judge(".mp3", _probe("mp3", 320), _analysis(cut, False))
+    assert v.tier == "B" and v.flags == ([] if s.rolloff_tier == "B" else ["check"])
+
+
+def test_full_band_without_edge_is_a_and_needs_no_check() -> None:
+    assert tiers.spectral_rating(_analysis(20600, False), SR).tier == "A"
+    v = _judge(".flac", _probe("flac"), _analysis(20600, False))
+    assert v.tier == "A" and v.flags == []
+    # just under the A line: still A (the paper), the roll-off only adds "check"
+    v = _judge(".flac", _probe("flac"), _analysis(20400, False))
+    assert v.tier == "A" and v.flags == ["check"]
 
 
 def test_truncated_file_is_a_defect() -> None:

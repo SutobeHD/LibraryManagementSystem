@@ -618,8 +618,8 @@ const PlanList = ({ plan, onSelect, selected }) => {
             <div className="flex gap-4 px-2 pb-2 text-[11px] text-ink-muted font-mono">
                 {['D', 'C'].map((t) => (
                     <span key={t}>
-                        {t}: {plan.counts[t]?.upgrade || 0} upgrade · {plan.counts[t]?.keep || 0}{' '}
-                        keep
+                        {t}: {plan.counts[t]?.upgrade || 0} upgrade
+                        {plan.counts[t]?.keep ? ` · ${plan.counts[t].keep} keep` : ''}
                     </span>
                 ))}
                 <span className="ml-auto">list only - swapping is the upgrade finder's job</span>
