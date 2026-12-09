@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from app.auth import require_session
 from app.database import db
 
-from . import probe, scanner, spectrogram, store, tiers
+from . import probe, scanner, store, tiers
 
 logger = logging.getLogger("QUALITY_AUDIT")
 
@@ -207,6 +207,9 @@ def quality_override(tid: str, req: OverrideReq) -> dict[str, Any]:
 @router.get("/track/{tid}/spectrogram.png")
 def quality_spectrogram(tid: str) -> Response:
     """Spectrogram with the tier lines; decoded on demand (read-only on the file)."""
+    # numpy + scipy + Pillow load on the first render, not when app.main imports this router.
+    from . import spectrogram
+
     track = _track(tid)
     path = str(track.get("path") or "")
     if scanner.is_stream(path):

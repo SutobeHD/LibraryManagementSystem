@@ -33,10 +33,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .probe import ProbeInfo, is_lossless_codec
-from .spectrum import MIN_RELIABLE_FRAMES, ProfileAnalysis
+
+if TYPE_CHECKING:
+    from .spectrum import ProfileAnalysis
 
 TIERS = ("A", "B", "C", "D")
 RANK = {t: i for i, t in enumerate(TIERS)}
@@ -110,6 +112,8 @@ HARD_EDGE_A_BLOCK_HZ = 500
 BOUNDARY_CHECK_HZ = 300
 
 TRUNCATED_TOLERANCE_S = 2.0
+#: Below this many profile frames (~10 s at 44.1 kHz) the measurement is "short".
+MIN_RELIABLE_FRAMES = 100
 CLIP_FLAG_RATIO = 0.001
 #: side/mid energy below this (dB) = left and right carry the same signal.
 DUAL_MONO_DB = -60.0

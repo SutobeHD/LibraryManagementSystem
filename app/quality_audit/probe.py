@@ -17,11 +17,12 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app import ffmpeg_resolver
 
-from .spectrum import PcmStats, SpectrumAccumulator
+if TYPE_CHECKING:
+    from .spectrum import PcmStats
 
 logger = logging.getLogger("QUALITY_AUDIT")
 
@@ -249,6 +250,9 @@ def decode_profile(
     reads; a True answer kills ffmpeg and returns ``stopped=True``. ``on_pcm``
     receives every raw chunk (the spectrogram renderer taps the same decode).
     """
+    # numpy + scipy load with the first decode, not when app.main imports the router.
+    from .spectrum import SpectrumAccumulator
+
     started = time.monotonic()
     rate = _decode_rate(sample_rate)
     out_ch = 1 if channels == 1 else 2

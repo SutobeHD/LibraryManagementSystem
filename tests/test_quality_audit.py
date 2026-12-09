@@ -77,7 +77,7 @@ def test_full_band_noise_has_no_step_and_rates_a() -> None:
     assert a.method == "level" and not a.hard_edge
     assert a.cutoff_hz >= tiers.CUT_A_MIN_44K
     assert tiers.spectral_rating(a, SR).tier == "A"
-    assert stats.frames_profile >= spectrum.MIN_RELIABLE_FRAMES
+    assert stats.frames_profile >= tiers.MIN_RELIABLE_FRAMES
 
 
 def test_quiet_full_band_content_is_not_cut_off() -> None:

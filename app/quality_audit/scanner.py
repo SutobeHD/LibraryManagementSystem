@@ -22,9 +22,12 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from . import probe, spectrum, store, tiers
+from . import probe, store, tiers
+
+if TYPE_CHECKING:
+    from .spectrum import ProfileAnalysis
 
 logger = logging.getLogger("QUALITY_AUDIT")
 
@@ -66,6 +69,9 @@ def measure_file(
     should_stop: Callable[[], bool] | None = None,
 ) -> dict[str, Any] | None:
     """Measure one file. Returns the store record, or None when stopped mid-decode."""
+    # numpy loads with the first measurement, not when app.main imports the router.
+    from . import spectrum
+
     started = time.monotonic()
     info = probe.ffprobe(path)
     source: dict[str, Any] | None = None
@@ -346,8 +352,10 @@ def _signature(path: str) -> tuple[int, int] | None:
     return _sig_cache.get(path, lambda: probe.file_signature(path))
 
 
-def _current_analysis(key: str, row: dict[str, Any]) -> spectrum.ProfileAnalysis | None:
+def _current_analysis(key: str, row: dict[str, Any]) -> ProfileAnalysis | None:
     """The stored analysis, recomputed from the stored profile when its version is old."""
+    from . import spectrum
+
     if row.get("analysis_version") != ANALYSIS_VERSION:
         blob = store.get_profile(key)
         sr = (row.get("decode") or {}).get("sample_rate") or 0

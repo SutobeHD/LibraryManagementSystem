@@ -73,8 +73,6 @@ FLOOR_MARGIN_DB = 10.0
 ABOVE_QUANT_FLOOR_DB = 15.0
 #: A cutoff must hold over this bandwidth (a lone tone is not content).
 SUSTAIN_HZ = 200
-#: Below this many profile frames (~10 s at 44.1 kHz) the measurement is "short".
-MIN_RELIABLE_FRAMES = 100
 
 
 def fft_size_for(sample_rate: int) -> int:
