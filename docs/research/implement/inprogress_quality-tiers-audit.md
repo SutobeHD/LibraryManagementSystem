@@ -3,7 +3,7 @@ slug: quality-tiers-audit
 title: Quality audit A-D - spectral measurement, flags, override, spectrogram, re-format plan
 owner: agent qtiers
 created: 2026-12-02
-last_updated: 2026-12-02
+last_updated: 2026-12-09
 tags: [quality, spectral, tiers, library-health]
 related: [library-quality-upgrade-finder]
 supersedes: []
@@ -18,6 +18,7 @@ superseded_by: []
 ## Lifecycle
 
 - 2026-12-02 — `implement/inprogress_` — created; built autonomously on the user's instruction 2026-12-02: 'continue finish 0.1 ... dann geh zu 0.2 weiter und mach da weiter, was du selber machen kannst'
+- 2026-12-09 — `implement/inprogress_` — resumed: scan stop race + numpy-at-boot fixed, user decision A1 (2026-11-08) applied to the spectral tier
 
 ## Original Idea (verbatim — never edit)
 
@@ -66,7 +67,7 @@ None — uses existing stack only.
 ## Recommendation
 
 Own package `app/quality_audit/` (feature owner = quality-tiers-audit), APIRouter mounted with 2 lines in `app/main.py`.
-- Measurement: one full ffmpeg decode → loudness-gated mean-dB STFT profile (bounded memory) → highest lowpass step into a flat floor = encoder edge; cutoff = highest bin 10 dB above that floor (keeps LAME's attenuated sfb21 band as content). No step → highest bin within 60 dB of peak (user "-60 dB" rule) or 10 dB above top-band floor.
+- Measurement: one full ffmpeg decode → loudness-gated mean-dB STFT profile (bounded memory) → highest lowpass step into a flat floor = encoder edge; cutoff = highest bin 10 dB above that floor (keeps LAME's attenuated sfb21 band as content). No step → highest bin within 60 dB of peak (user "-60 dB" rule) or 10 dB above top-band floor. Tier only from a hard step (user decision A1, 2026-11-08): no hard edge → A at/above the A line, else not rated + `check`.
 - Calibrated on real-track encodes (LAME CBR 128-320, V0/V2, AAC 128-256, FLAC-from-MP3-128): every encode lands in its user tier (table in Implementation Log).
 - Store keyed by normalised path + (size, mtime_ns): resume = skip current rows; changed file = stale; profile blob kept → threshold changes re-analyse without re-decode (`ANALYSIS_VERSION`).
 
@@ -156,3 +157,22 @@ New DB `quality_audit.db` (schema v1, additive). No existing data touched. Rollb
 - FLAC from MP3 128 → cutoff 16.2-16.6, hard edge → D + `converted` + `inflated`.
 - AIFF from native-AAC 256 → full band, undetectable by spectrum (no lowpass) → caught only via the `.m4a.backup-*` sibling (paper B).
 - Deviation: first cutoff rule (-6 dB below pre-step plateau) put real 160k encodes at 16.2 kHz (D, false `inflated`) — LAME sfb21 partial band. Switched to floor + 10 dB.
+
+### 2026-12-02 — PC proof (library copy, app route in-process, store in `tmp/qt/proof2`)
+- Library copy 5042 tracks: 4930 files, 112 streams (no tier). Provisional paper (Rekordbox fields + size, no probe): A 369 / B 4433 / C 44 / D 84 — user count 2026-10-24: A 301 / B 4240 / C 35 / D 126.
+- Stratified sample 300 (provisional paper A 70 / B 130 / C 40 / D 60; .mp3 72, .m4a 69, .wav 40, .aiff 89, .flac 30) via `POST /api/quality/scan`: 285 measured, 15 files missing, 0 failed. Time per track 0.78 s mean / 0.72 median / 1.11 p95 / 6.72 max per worker; 2 workers → 0.39 s wall per track (111 s for 300).
+- Sample final A 31 / B 147 / C 23 / D 99. Of 70 paper-A: 31 stay A, 27 B, 6 C, 6 D. Of 130 paper-B: 115 B, 13 C, 2 D. Of 40 paper-C: 35 D.
+- Flags in sample: converted 109, inflated 74, check 28, clipped 2, defect 15 (all missing). Plan: 119 upgrade, 3 keep.
+- Fakes (`tmp/qt/proof2/fakes`): FLAC → MP3 128 → FLAC = D + `converted` + `inflated` (cutoff 16.6 kHz). AIFF from AAC 256 = A — undetectable by spectrum (AAC 256 keeps the source's 21.1 kHz band); with its `.m4a.backup-*` sibling = B + `converted`.
+- 21 flags by hand (spectrogram + origin hint: `.backup` sibling, "16.10 FLAC" copy folder, SoundCloud / YouTube comment, LAME tag): 19 match the rules. 2 lossless files with natural roll-off (#13 SpotiFLAC FLAC, #14 FL Studio WAV) show full-band highs in loud parts → B too strict, both carry `check` → override. Todo: stationarity per loudness bucket.
+- Stop at 10/40 → `stopped`, 10 stored; resume → 30 jobs, 0 re-measured. Override set + clear ok; mutations 401 without session.
+- 285 sample files (size + mtime) + 8 sha256 unchanged after the run.
+- Hand check found overlapping spectrogram labels (21.1 kHz cutoff vs 20.5 kHz A line) → `layout_labels` (011cac5).
+
+### 2026-12-09 — resume: stop race, boot import, decision A1
+- Stop race: last-out check asked `is_alive()` of the other workers; probe 99/200 stops stuck in `stopping`. → `_active` counter (1cabde9); test stops 4 workers mid-decode ×40.
+- `import app.main` loaded numpy/scipy through the router → `test_librosa_lazy_import` red (full suite 2026-12-07: 1 failed / 3587 passed). → spectrum + spectrogram import on first use (741c8fa).
+- Decision A1 (`docs/LIBRARY_ANALYSIS_HANDOVER.md` §5: tier only from a hard edge, no edge → no D, `prüfen`) was not applied: every cutoff rated. → no hard edge: A at/above the A line, else no spectral tier + `check` when the roll-off sits below the paper tier (2addcc9). `keep` has no case left.
+- Same store re-judged, no re-decode (`tmp/qt/recompute_a1.py`): sample A 31/B 147/C 23/D 99 → A 42/B 139/C 22/D 97 (B→A 8, C→A 1, D→A 2). Hand check 21/21 match now (#13 FLAC, #14 WAV → A + `check`). Library, 3374 of 4930 files measured (rest provisional paper): A 159/B 4428/C 115/D 228 → A 213/B 4396/C 100/D 221.
+- Gap: A1 digital-zero clause (floor < -100 dB rel without hard edge → tier) not mapped. s16 decode: ~11 no-step + a few soft-step rows sit on the rounding floor, all AIFF with a known AAC original; 3+ would drop to C/D. Todo.
+- Env: since 2026-12-09 23:48 PATH `ffmpeg`/`ffprobe` (WindowsApps aliases of the Lexicon 1.9.9.0 package) hang in CreateProcess for every agent. Whole-library scan stopped at 3374/4930; ffmpeg-backed tests + UI re-check not run in this resume.

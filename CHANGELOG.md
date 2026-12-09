@@ -13,10 +13,12 @@
     never in Rekordbox, and the scan only reads your files.
   - Flags: Converted (a lossless file holding lossy audio), Inflated (the format
     claims more than the spectrum carries), Check (borderline - look at the
-    spectrogram), plus Upsampled, Clipped and Defect. Each track shows its
-    spectrogram with the tier lines, and you can set its tier yourself.
-  - Re-format plan: every C/D track with "upgrade source" or "keep". It is a list
-    only; nothing is swapped.
+    spectrogram), plus Upsampled, Clipped and Defect. Only a hard encoder edge in
+    the spectrum lowers a tier; audio that just rolls off gently gets Check
+    instead (your rule of 2026-11-08). Each track shows its spectrogram with the
+    tier lines, and you can set its tier yourself.
+  - Re-format plan: every C/D track with the reason and "upgrade source". It is
+    a list only; nothing is swapped.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load

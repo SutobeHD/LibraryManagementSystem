@@ -5474,7 +5474,8 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_known_lossy_original_is_converted_not_inflated()`
 - `test_upsampled_mp3_is_inflated()`
 - `test_cutoff_near_a_deciding_line_is_check()`
-- `test_natural_rolloff_on_lossless_is_check_and_keep()`
+- `test_rolloff_without_hard_edge_is_check_not_a_lower_tier()` — Decision A1 (2026-11-08): only a hard edge rates; a soft roll-off is "prüfen".
+- `test_full_band_without_edge_is_a_and_needs_no_check()`
 - `test_truncated_file_is_a_defect()`
 - `test_override_wins_and_is_marked()`
 - `qstore()`
