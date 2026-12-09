@@ -3,7 +3,7 @@ slug: library-duplicate-fingerprint
 title: Duplicate finder - transcoding-robust audio fingerprint, cached + cancellable scan, match classes
 owner: claude (dupfp agent)
 created: 2026-12-02
-last_updated: 2026-12-09
+last_updated: 2026-12-10
 tags: [duplicates, fingerprint, library, performance]
 related: [analysis-remix-detector, external-track-match-unified-module]
 supersedes: []
@@ -123,6 +123,12 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 - Merge unchanged: 409 toast, copy master.db sha256 unchanged; real sources 14/14 unchanged. View has no audio element.
 - **Confidence:** high
 
+### 2026-12-10 — decode hung before ffmpeg started
+- PATH `ffmpeg` = MSIX app-execution alias (Lexicon, `WindowsApps`). Since 2026-12-09 23:51 `CreateProcess` on it blocks: `Popen` never returns, decode timeout never starts, Cancel finds no process to kill.
+- Before fix: job stayed "running" after Cancel (repro: still running 3 s after cancel) -> every later scan 409 until restart.
+- Fix `1a5feeb`, proven against the real hung alias: Cancel -> "cancelled" in 0.08 s; no Cancel -> scan error after 90.1 s ("the decoder did not finish within 90 s ... check the ffmpeg path in the settings"). Blocked thread stays until restart.
+- **Confidence:** high
+
 ## Options Considered
 
 ### Option A — wire the Rust fingerprint
@@ -177,6 +183,7 @@ Option B. HK hash + offset search finds 36/36 related controlled pairs incl. eve
 - 2026-12-02 — `1f3ab93` scan task ending without a final status (cancelled task, test fake) no longer leaves the job "running" -> 409 forever. PR #134's `test_duplicate_scan_offloop.py` green on this branch.
 - 2026-12-02 — `f72c43e` duplicate handlers import `app.duplicate_scan` lazily: sidecar boot no longer loads numpy (`test_librosa_lazy_import`).
 - 2026-12-09 — `bb16ee8` DuplicateView default master = scan reference (`frontend/src/utils/duplicateMaster.js` + node:test), not the library bitrate.
+- 2026-12-10 — `1a5feeb` workers wait on each decode in 0.25 s steps: Cancel ends the scan even when `Popen` never returns; a decode still open after 90 s fails the scan with a hint to the ffmpeg path setting. 2 regression tests.
 
 ## Decision / Outcome
 
