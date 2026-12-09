@@ -1124,6 +1124,31 @@ class TestPerTrackRollback:
         rollback_env.engine.rollback(manifest)
         assert held == [True]
 
+    def test_batch_writes_back_a_row_read_inside_the_lock(self, rollback_env):
+        # update_content writes the whole row: with the read outside db_lock, an edit
+        # landing between that read and the write was lost.
+        import app.database as db_mod
+
+        fake = rollback_env.fake
+        read, write = fake.get_content_by_id, fake.update_content
+        reads: list[tuple[object, bool]] = []
+        held: list[bool] = []
+
+        def _read(cid):
+            row = read(cid)
+            reads.append((row, db_mod._db_write_lock._is_owned()))
+            return row
+
+        def _write(item):
+            held.append(next(locked for row, locked in reads if row is item))
+            return write(item)
+
+        fake.get_content_by_id, fake.update_content = _read, _write
+        rollback_env.convert()
+
+        assert held == [True]
+        assert reads[0][1] is False  # build_plans reads unlocked; only the written row counts
+
     def test_row_moved_after_the_batch_is_left_alone(self, rollback_env):
         env = rollback_env
         manifest = env.convert()
@@ -1180,6 +1205,132 @@ class TestPerTrackRollback:
         assert again["skipped"] == []
         assert len(env.fake.writes) == writes
         assert env.src.exists()
+
+    def test_new_file_at_the_converted_name_survives_a_second_rollback(self, rollback_env):
+        # The backup is gone after the first rollback: a file that took the converted
+        # name since is not the batch's, and a repeat click must not delete it.
+        env = rollback_env
+        manifest = env.convert()
+        assert env.engine.rollback(manifest)["target_deleted"] == 1
+        env.dst.write_bytes(b"a different aiff")
+        writes = len(env.fake.writes)
+
+        res = env.engine.rollback(manifest)
+
+        assert (res["rows_restored"], res["audio_restored"], res["target_deleted"]) == (0, 0, 0)
+        assert res["skipped"][0]["reason"] == "a.aiff changed since the batch"
+        assert env.dst.read_bytes() == b"a different aiff"
+        assert env.fake.rows["7"]["folder_path"] == str(env.src)
+        assert len(env.fake.writes) == writes
+
+    def test_row_relocated_to_a_new_file_at_the_converted_name_is_left_alone(self, rollback_env):
+        # E.g. a purchased AIFF under the old converted name, the row relocated to it.
+        env = rollback_env
+        manifest = env.convert()
+        env.engine.rollback(manifest)
+        env.dst.write_bytes(b"purchased aiff" * 10)
+        env.fake.rows["7"]["folder_path"] = str(env.dst)
+        writes = len(env.fake.writes)
+
+        res = env.engine.rollback(manifest)
+
+        assert (res["rows_restored"], res["audio_restored"], res["target_deleted"]) == (0, 0, 0)
+        assert res["skipped"][0]["reason"] == "a.aiff changed since the batch"
+        assert env.dst.read_bytes() == b"purchased aiff" * 10
+        assert env.fake.rows["7"]["folder_path"] == str(env.dst)
+        assert len(env.fake.writes) == writes
+        assert env.src.exists()
+
+    def test_converted_file_a_failed_delete_left_goes_on_the_next_rollback(
+        self, rollback_env, monkeypatch
+    ):
+        env = rollback_env
+        manifest = env.convert()
+        real_unlink = Path.unlink
+
+        def in_use(self, *args, **kwargs):
+            if self == env.dst:
+                raise PermissionError("in use by a player")
+            return real_unlink(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", in_use)
+        res = env.engine.rollback(manifest)
+        assert (res["rows_restored"], res["audio_restored"], res["target_deleted"]) == (1, 1, 0)
+        monkeypatch.setattr(Path, "unlink", real_unlink)
+
+        res = env.engine.rollback(manifest)
+
+        assert (res["rows_restored"], res["audio_restored"], res["target_deleted"]) == (0, 0, 1)
+        assert res["skipped"] == []
+        assert not env.dst.exists() and env.src.exists()
+
+    @pytest.mark.parametrize(
+        ("new", "reason"),
+        [
+            (None, "cannot tell whether a.aiff is the batch's file"),
+            ({"file_size": 99}, "a.aiff changed since the batch"),
+            ({"file_size": 14}, None),
+        ],
+    )
+    def test_older_manifest_tells_the_converted_file_by_its_row_size(
+        self, tmp_path, monkeypatch, new, reason
+    ):
+        # Manifests without `target_size`: `new.file_size` is the converted file's
+        # size; a provisional entry (`new: None`) of that format records none.
+        music = tmp_path / "m"
+        music.mkdir()
+        (music / "a.m4a").write_bytes(b"orig")  # rolled back before: backup gone
+        (music / "a.aiff").write_bytes(b"someone's aiff")  # 14 bytes
+        if new is not None:
+            new = {"folder_path": str(music / "a.aiff"), **new}
+        entry = {
+            "id": "1",
+            "original": {
+                "folder_path": str(music / "a.m4a"),
+                "file_name_l": "a.m4a",
+                "audio_backup": str(music / "a.m4a.backup-ts"),
+            },
+            "new": new,
+        }
+        name = _write_manifest(tmp_path, [entry])
+        monkeypatch.setattr(lfs, "_backup_root", lambda: tmp_path / "backups")
+        monkeypatch.setattr(lfs, "_check_rekordbox_running", lambda: False)
+        fake = _FakeRbox({"1": {"folder_path": str(music / "a.m4a"), "file_name_l": "a.m4a"}})
+        live = MagicMock()
+        live.db = fake
+
+        res = FormatSwapEngine(live, "aiff").rollback(name)
+
+        assert fake.writes == []
+        if reason is None:  # the batch's leftover: the size it was written with
+            assert res["target_deleted"] == 1 and res["skipped"] == []
+            assert not (music / "a.aiff").exists()
+        else:
+            assert res["target_deleted"] == 0
+            assert res["skipped"][0]["reason"] == reason
+            assert (music / "a.aiff").read_bytes() == b"someone's aiff"
+
+    def test_provisional_entry_keeps_the_rows_own_strings_and_the_converted_size(
+        self, rollback_env, monkeypatch
+    ):
+        # The entry stays provisional when the row update fails. A rollback restores
+        # its FolderPath / FileNameL verbatim, so they are the row's, not str(Path).
+        env = rollback_env
+        stored = f"{env.src.parent}/./{env.src.name}"  # str(Path(stored)) drops "/./"
+        env.fake.rows["7"]["folder_path"] = stored
+        env.fake.rows["7"]["file_name_l"] = "A.m4a"
+        env.fake.fail = RuntimeError("database is locked")
+        monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _fake_encode)
+
+        res = env.engine.execute(env.scope)
+
+        assert (res.tracks_converted, res.tracks_failed) == (0, 1)
+        entry = json.loads(Path(res.manifest_path).read_text(encoding="utf-8"))["tracks"][0]
+        assert entry["new"] is None
+        assert entry["original"]["folder_path"] == stored
+        assert entry["original"]["file_name_l"] == "A.m4a"
+        assert entry["target_size"] == 4096
+        assert env.src.exists() and not env.dst.exists()  # the batch put the file back
 
     def test_failed_row_write_leaves_an_existing_file_and_a_retry_finishes(self, rollback_env):
         env = rollback_env
@@ -1245,6 +1396,7 @@ class TestPerTrackRollback:
 
         assert res["aborted"] is True
         assert [s["id"] for s in res["skipped"]] == ["1"]  # track 2 never touched
+        assert (res["tracks_done"], res["tracks_in_manifest"]) == (1, 2)  # UI: 1 untouched
         assert (music / "2.m4a.backup-ts").exists() and (music / "2.aiff").exists()
 
     def test_provisional_entry_restores_the_files_without_a_row_write(self, tmp_path, monkeypatch):
@@ -1408,6 +1560,8 @@ class TestFlacBitDepth:
             ("a.mp3", None, "s16"),
             ("a.m4a", 24, None),  # ALAC 24 in an .m4a keeps 24 bit
             ("a.m4a", 16, "s16"),
+            ("a.mp4", None, "s16"),  # AAC in .mp4 (a FileType 4 row): came out 24 bit
+            ("a.mp4", 24, None),
         ],
     )
     def test_lossy_source(self, monkeypatch, name, depth, fmt):
@@ -1494,8 +1648,70 @@ class TestSnapshotOnlyWhenSomethingConverts:
         assert names == {"README.txt", manifest_path.name, "master.db", "master.db-wal"}
         entry = json.loads(manifest_path.read_text(encoding="utf-8"))["tracks"][0]
         assert entry["target"] == str(swap_env.dst)
+        assert entry["target_size"] == 4096
         assert entry["original"]["audio_size"] == 1200
         assert entry["new"]["folder_path"] == str(swap_env.dst)
+
+    def test_failed_snapshot_stops_the_batch_before_any_rename(self, rollback_env, monkeypatch):
+        # The snapshot runs after the first encode. Disk full there let the error
+        # escape: the converted file stayed next to the untouched source (every later
+        # batch skipped the track: "target file already exists") with a half snapshot.
+        env = rollback_env
+        second = env.src.parent / "b.m4a"
+        second.write_bytes(b"m4a-second" * 100)
+        env.fake.rows["8"] = {
+            **env.fake.rows["7"],
+            "folder_path": str(second),
+            "file_name_l": second.name,
+        }
+        encoded: list[Path] = []
+
+        def _encode(src, dst, *_a, **_k):
+            encoded.append(src)
+            dst.write_bytes(b"A" * 4096)
+
+        real_copy2 = lfs.shutil.copy2
+
+        def _disk_full(src, dst, *a, **k):
+            if str(src).endswith("-wal"):  # master.db is copied, then the disk is full
+                raise OSError(28, "No space left on device")
+            return real_copy2(src, dst, *a, **k)
+
+        monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _encode)
+        monkeypatch.setattr(lfs.shutil, "copy2", _disk_full)
+
+        res = env.engine.execute({"kind": "track_ids", "ids": ["7", "8"]})
+
+        assert res.finished is True and res.aborted is True
+        assert "master.db snapshot failed" in (res.error or "")
+        assert (res.tracks_converted, res.tracks_failed) == (0, 1)
+        assert "master.db snapshot failed" in res.failures[0]["error"]
+        assert encoded == [env.src]  # stopped: b.m4a never encoded
+        assert env.src.read_bytes() == b"m4a-original" * 100 and second.exists()
+        assert not env.dst.exists() and not env.work.exists()
+        assert not list(env.src.parent.glob("*.backup-*"))
+        assert env.fake.writes == []
+        assert res.manifest_path == ""
+        # No half snapshot left behind (the empty backup root may stay).
+        assert not env.backups.exists() or not list(env.backups.rglob("*"))
+
+    def test_snapshot_readme_says_how_to_get_the_originals_back(self, tmp_path, monkeypatch):
+        # Copying master.db back alone left every converted track pointing at an
+        # original that is still named <name>.backup-<ts>.
+        rb = tmp_path / "rb"
+        rb.mkdir()
+        (rb / "master.db").write_bytes(b"db")
+        monkeypatch.setattr(lfs, "_rekordbox_dir", lambda: rb)
+        monkeypatch.setattr(lfs, "_backup_root", lambda: tmp_path / "backups")
+
+        lfs._backup_master_db("20260101-000000")
+
+        readme = (tmp_path / "backups" / "20260101-000000" / "README.txt").read_text(
+            encoding="utf-8"
+        )
+        assert "4. " in readme
+        assert "<name>.backup-20260101-000000" in readme
+        assert "run Rollback" in readme
 
 
 class TestExportPartialCleanup:

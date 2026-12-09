@@ -198,6 +198,10 @@ class TrackPlan:
     source_file_type: int
     source_file_size: int
     copy_only: bool = False
+    # The row's stored FolderPath / FileNameL ("C:/..." from Rekordbox), not
+    # str(Path): a provisional manifest entry restores them verbatim.
+    source_folder_path: str = ""
+    source_file_name_l: str = ""
 
 
 @dataclass
@@ -433,8 +437,9 @@ def _flac_sample_fmt_for(src: Path, target: str) -> str | None:
     file (s32) from a source that never had a bit depth. Lossy to AIFF/WAV is
     16 bit (pcm_s16le); lossy to FLAC now matches it. Lossless sources keep their
     depth (16 -> 16, 24 -> 24) — so does ALAC in an .m4a, which probes a depth.
+    Only the lossless extensions skip the probe: an AAC in an .mp4 is lossy too.
     """
-    if target != "flac" or src.suffix.lower() not in LOSSY_SOURCE_EXTS:
+    if target != "flac" or src.suffix.lower() in LOSSLESS_SOURCE_EXTS:
         return None
     depth = _probe_bit_depth(src)
     return "s16" if depth is None or depth <= 16 else None
@@ -773,6 +778,11 @@ Manual restore - drops EVERY library change made after {timestamp}:
   1. Close this app and Rekordbox.
   2. In {rb_dir} delete master.db-wal and master.db-shm.
   3. Copy the master.db* files from this folder into {rb_dir}.
+  4. The library now points at the original file names, but the originals are
+     still named <name>.backup-{timestamp}: start the app and run Rollback for
+     this batch in the Format Converter. It renames them back and deletes the
+     converted files. (By hand: rename each <name>.backup-{timestamp} next to
+     its track back to <name>, then delete the converted file.)
 """
 
 
@@ -801,6 +811,29 @@ def _backup_master_db(timestamp: str) -> dict[str, str]:
         except OSError as e:
             logger.warning("snapshot README not written in %s: %s", backup_dir, e)
     return out
+
+
+def _discard_snapshot(backup_dir: Path) -> None:
+    """Remove what a failed ``_backup_master_db`` left; the folder only when empty."""
+    for name in ("master.db", "master.db-wal", "master.db-shm", "README.txt"):
+        with contextlib.suppress(OSError):
+            (backup_dir / name).unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        backup_dir.rmdir()
+
+
+def _not_the_batch_file(converted: Path, target_size: Any) -> str | None:
+    """Skip reason when ``converted`` may not be the batch's output; None when it is.
+
+    Asked once the ``.backup-<ts>`` is gone (rolled back before): a file at the
+    converted name is then the leftover of a delete that failed, or a new file
+    (a re-download, a purchase the row was relocated to) that must stay.
+    """
+    if target_size is None:
+        return f"cannot tell whether {converted.name} is the batch's file"
+    if converted.stat().st_size != int(target_size):
+        return f"{converted.name} changed since the batch"
+    return None
 
 
 # ── Engine ─────────────────────────────────────────────────────────────────
@@ -1047,6 +1080,7 @@ class FormatSwapEngine:
             except (TypeError, ValueError, OSError):
                 continue
             dst = src.with_suffix(self.target_ext)
+            name_l = getattr(c, "file_name_l", None)
             try:
                 plans.append(
                     TrackPlan(
@@ -1055,6 +1089,8 @@ class FormatSwapEngine:
                         target_path=dst,
                         source_file_type=int(getattr(c, "file_type", 0) or 0),
                         source_file_size=int(getattr(c, "file_size", 0) or 0),
+                        source_folder_path=str(c.folder_path),
+                        source_file_name_l=name_l if isinstance(name_l, str) else "",
                     )
                 )
             except (TypeError, ValueError):
@@ -1433,6 +1469,9 @@ class FormatSwapEngine:
                         work.unlink()  # leftover of an interrupted run
                     _run_ffmpeg_convert(src, work, sample_rate, self.target)
                     _check_output(src, work)
+                    # Rollback deletes a file at the converted name only while it
+                    # still has this size once the backup is gone (_not_the_batch_file).
+                    target_size = work.stat().st_size
                     work.rename(dst)
                 except (RuntimeError, OSError) as e:
                     with contextlib.suppress(OSError):
@@ -1447,7 +1486,24 @@ class FormatSwapEngine:
                 import_tracker.update(task_id, status="Importing", progress=70)
                 backup_audio = src.with_name(src.name + f".backup-{timestamp}")
                 if manifest is None:
-                    manifest = start_manifest()
+                    try:
+                        manifest = start_manifest()
+                    except OSError as e:
+                        # Disk full / no permission on the backup drive. This is the
+                        # batch's first rename: nothing is renamed without a snapshot.
+                        logger.error("master.db snapshot failed, batch stopped: %s", e)
+                        with contextlib.suppress(OSError):
+                            dst.unlink()
+                        if not manifest_path.exists():
+                            _discard_snapshot(backup_dir)
+                        err = f"master.db snapshot failed: {e}"
+                        import_tracker.update(task_id, status="Failed", progress=100, error=err)
+                        result.tracks_failed += 1
+                        result.failures.append({"id": plan.content_id, "error": err})
+                        result.error = f"{err} - batch stopped, no file renamed"
+                        result.aborted = True
+                        _store_batch(bid, result)
+                        break
                 audio_size: int | None = None
                 with contextlib.suppress(OSError):  # stays None: rollback skips its size check
                     audio_size = src.stat().st_size
@@ -1462,9 +1518,10 @@ class FormatSwapEngine:
                     {
                         "id": plan.content_id,
                         "target": str(dst),
+                        "target_size": target_size,
                         "original": {
-                            "folder_path": str(src),
-                            "file_name_l": src.name,
+                            "folder_path": plan.source_folder_path or str(src),
+                            "file_name_l": plan.source_file_name_l or src.name,
                             "file_type": plan.source_file_type,
                             "file_size": plan.source_file_size,
                             "audio_backup": str(backup_audio),
@@ -1537,6 +1594,7 @@ class FormatSwapEngine:
                 manifest["tracks"][track_idx] = {
                     "id": plan.content_id,
                     "target": str(dst),
+                    "target_size": target_size,
                     "original": {
                         "folder_path": old_folder_path,
                         "file_name_l": old_file_name_l,
@@ -1757,7 +1815,11 @@ class FormatSwapEngine:
         A track whose row no longer points at the converted file (moved or
         converted again since), whose original name holds another file, or
         whose original audio is gone stays as it is and is listed in
-        ``skipped``. Running it twice changes nothing the second time.
+        ``skipped``. A second run only finishes what an earlier one left (a
+        failed row write, a converted file it could not delete); a file that
+        took the converted name since is not the batch's and stays (skipped).
+        ``tracks_done`` counts the entries handled: Rekordbox starting
+        mid-rollback stops it (``aborted``), the rest stay untouched.
         ``manifest_filename`` may be a basename (searched under all backup
         timestamp subdirs) or an absolute path.
         """
@@ -1789,6 +1851,7 @@ class FormatSwapEngine:
         summary: dict[str, Any] = {
             "manifest": str(mp),
             "tracks_in_manifest": len(tracks),
+            "tracks_done": 0,
             "rows_restored": 0,
             "audio_restored": 0,
             "target_deleted": 0,
@@ -1802,6 +1865,7 @@ class FormatSwapEngine:
             rbox_db = self.live_db.db
             for track in tracks:
                 done = self._rollback_track(rbox_db, track, target_ext)
+                summary["tracks_done"] += 1
                 for key in ("rows_restored", "audio_restored", "target_deleted"):
                     summary[key] += done[key]
                 if done["skip"]:
@@ -1855,6 +1919,11 @@ class FormatSwapEngine:
         elif target_ext:
             converted = original.with_suffix(target_ext)
         audio_size = orig.get("audio_size")
+        # Size of the converted file as the batch wrote it; `new.file_size` in
+        # manifests written before `target_size`.
+        target_size = track.get("target_size")
+        if target_size is None:
+            target_size = new.get("file_size")
 
         on_original = False
         try:
@@ -1872,16 +1941,24 @@ class FormatSwapEngine:
                         return done
                     backup.rename(original)
                     done["audio_restored"] = 1
-                elif (row is None or on_original) and not (
-                    converted is not None and converted.exists()
-                ):
-                    return done  # rolled back before: nothing of the batch is left
-                elif not original.exists():
-                    done["skip"] = f"original audio missing ({backup.name})"
-                    return done
-                elif audio_size is not None and original.stat().st_size != audio_size:
-                    done["skip"] = f"{original.name} is another file now"
-                    return done
+                else:
+                    # Rolled back before: only what that run left may still go.
+                    leftover = (
+                        converted is not None and converted != original and converted.exists()
+                    )
+                    if (row is None or on_original) and not leftover:
+                        return done  # nothing of the batch is left
+                    if not original.exists():
+                        done["skip"] = f"original audio missing ({backup.name})"
+                        return done
+                    if audio_size is not None and original.stat().st_size != audio_size:
+                        done["skip"] = f"{original.name} is another file now"
+                        return done
+                    if converted is not None and leftover:
+                        foreign = _not_the_batch_file(converted, target_size)
+                        if foreign:
+                            done["skip"] = foreign
+                            return done
                 if on_converted:
                     # Provisional entries of older manifests carry no type/size.
                     file_type = orig.get("file_type")
