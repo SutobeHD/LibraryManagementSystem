@@ -2223,6 +2223,17 @@ Ask `check` again until it gives a truthy result or `timeoutMs` has passed.
 
 pollUntil: the boot read of the remembered library mode waits with it until the backend answers (the desktop sidecar prints its token secon…
 
+### `frontend/src/utils/rememberedMode.js`
+
+Boot: open the library mode the user told the app to remember.
+
+- `rememberedModeToOpen()` — Boot: open the library mode the user told the app to remember.
+- `openRememberedMode()` — Wait for the backend, read the settings, then open the remembered mode unless the user picked one m…
+
+### `frontend/src/utils/rememberedMode.test.js`
+
+Boot auto-open of the remembered library mode.
+
 ### `frontend/src/utils/renamePattern.js`
 
 Smart-rename preview: mirror of `app/smart_rename.py:build_name`.

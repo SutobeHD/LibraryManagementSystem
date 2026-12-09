@@ -177,6 +177,8 @@
 | `frontend/src/utils/openExternal.test.js` | node:test — `node --test frontend/src/utils/openExternal.test.js` |
 | `frontend/src/utils/pollUntil.js` | Ask `check` again until it gives a truthy result or `timeoutMs` has passed. |
 | `frontend/src/utils/pollUntil.test.js` | pollUntil: the boot read of the remembered library mode waits with it until the backend answers (the desktop … |
+| `frontend/src/utils/rememberedMode.js` | Boot: open the library mode the user told the app to remember. |
+| `frontend/src/utils/rememberedMode.test.js` | Boot auto-open of the remembered library mode. |
 | `frontend/src/utils/renamePattern.js` | Smart-rename preview: mirror of `app/smart_rename.py:build_name`. |
 | `frontend/src/utils/renamePattern.test.js` | Same cases as tests/test_smart_rename.py: the preview must name files like the backend. |
 | `frontend/src/utils/theme.js` | theme — UI skin selection (per device, localStorage). |

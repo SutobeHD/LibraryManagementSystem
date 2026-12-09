@@ -12,7 +12,8 @@
     "Restart backend".
   - Fixed: the remembered library mode was sometimes ignored at start and the
     app stayed on "Select Mode": it asked for the setting before the backend
-    was listening. It now waits for the backend first.
+    was listening. It now waits for the backend first. A mode you pick on
+    "Select Mode" while it waits is kept.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load
