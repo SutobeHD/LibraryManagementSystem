@@ -2086,6 +2086,7 @@ Frontend-wide constants.
 - `LIBRARY_STATUS_INTERVAL_MS()` — Polling cadence for the library load-status check during boot.
 - `BACKEND_WAIT_POLL_MS()` — Waiting for the backend to answer (boot read of the remembered mode, restart without the desktop su…
 - `BACKEND_WAIT_TIMEOUT_MS()`
+- `BACKEND_HEALTH_TIMEOUT_MS()` — Axios timeout of one /api/system/health probe during that wait.
 - `RENDER_API_TIMEOUT_MS()` — Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
 - `BLOB_URL_REVOKE_DELAY_MS()` — Delay before we revoke a generated blob: URL after triggering a download.
 - `TOAST_DURATION_LONG_MS()` — Duration for long-form error toasts that the user needs time to read (full failure paths in DAW / e…

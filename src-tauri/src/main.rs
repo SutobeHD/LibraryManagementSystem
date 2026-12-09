@@ -781,8 +781,8 @@ fn spawn_dev_backend(app: &tauri::AppHandle, token: Arc<Mutex<String>>) {
     let mut vite: Option<std::process::Child> = None;
 
     // Backend (port 8000)
-    if is_port_busy(8000) {
-        log::info!("[backend] Port 8000 in use — skipping spawn.");
+    if is_port_busy(BACKEND_PORT) {
+        log::info!("[backend] Port {BACKEND_PORT} in use — skipping spawn.");
     } else {
         backend = start_dev_backend(&root, token);
     }

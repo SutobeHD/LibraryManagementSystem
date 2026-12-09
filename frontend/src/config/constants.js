@@ -18,6 +18,8 @@ export const LIBRARY_STATUS_INTERVAL_MS = 1000;
 // budget as the Rust side (BACKEND_START_TIMEOUT in src-tauri/src/main.rs).
 export const BACKEND_WAIT_POLL_MS = 500;
 export const BACKEND_WAIT_TIMEOUT_MS = 90_000;
+// Axios timeout of one /api/system/health probe during that wait.
+export const BACKEND_HEALTH_TIMEOUT_MS = 2000;
 
 // Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
 // Large stems / MP3 encodes take real time; 3 minutes is the upper bound

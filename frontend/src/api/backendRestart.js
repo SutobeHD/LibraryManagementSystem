@@ -14,6 +14,7 @@ import toast from 'react-hot-toast';
 import api from './api';
 import { getSessionToken, setBootstrapFailed, setSessionToken } from '../store/authStore';
 import {
+    BACKEND_HEALTH_TIMEOUT_MS,
     BACKEND_WAIT_POLL_MS,
     BACKEND_WAIT_TIMEOUT_MS,
     TOAST_DURATION_LONG_MS,
@@ -29,15 +30,18 @@ export const BACKEND_EXITED_TOAST_ID = 'backend-exited';
 
 const RESTART_TOAST_ID = 'backend-restart';
 const NOT_STARTED_BY_APP = 'backend-not-started-by-app';
+const WAIT_SECONDS = BACKEND_WAIT_TIMEOUT_MS / 1000;
 
-// Error codes of the Rust command, in words.
+// Error codes of the Rust command, in words. The Rust side checked that the port
+// was free before it started the new backend, so an exit during the start is a
+// crash, not a busy port.
 const SUPERVISOR_ERRORS = {
     'restart-in-progress': 'A restart is already running.',
     'backend-port-busy':
         'Port 8000 is still taken by another program, so no new backend was started.',
     'backend-exited-during-start':
-        'The new backend stopped while starting. Is port 8000 taken by another program?',
-    'backend-start-timeout': 'The new backend did not answer within 90 s.',
+        'The new backend stopped while starting. The backend log says why.',
+    'backend-start-timeout': `The new backend did not answer within ${WAIT_SECONDS} s.`,
 };
 
 export function isTauriWindow() {
@@ -63,7 +67,7 @@ async function readCurrentToken() {
 
 async function answersHealth() {
     try {
-        const res = await api.get('/api/system/health', { timeout: 2000 });
+        const res = await api.get('/api/system/health', { timeout: BACKEND_HEALTH_TIMEOUT_MS });
         return res.status === 200;
     } catch {
         // Not listening yet.
@@ -99,7 +103,7 @@ async function restartViaRoute() {
         const current = await readCurrentToken();
         return current && current !== before && (await answersHealth()) ? current : null;
     }, WAIT);
-    if (!token) throw new Error('The backend did not come back within 90 s.');
+    if (!token) throw new Error(`The backend did not come back within ${WAIT_SECONDS} s.`);
     return token;
 }
 
