@@ -4494,6 +4494,8 @@ Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job 
 - `test_run_scan_missing_decoder_fails_the_scan()`
 - `test_cancel_mid_scan_stops_quickly_and_keeps_finished_prints()`
 - `test_cancel_requested_while_queued_stops_before_any_decode()`
+- `test_cancel_ends_the_scan_while_a_decode_hangs()`
+- `test_a_decode_that_never_returns_fails_the_scan()`
 - `test_scan_control_kills_registered_processes()`
 
 ### `tests/test_duplicate_scan_routes.py`

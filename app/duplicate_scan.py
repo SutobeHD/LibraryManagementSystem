@@ -74,6 +74,11 @@ MAX_DIRECT_COMPONENT = 64
 LOSSLESS_EXT = frozenset({".aiff", ".aif", ".wav", ".flac", ".alac"})
 _HASH_MULT = np.uint32(2654435761)
 _CACHE_FLUSH_EVERY = 64
+#: How often a consumer waiting on one decode checks the cancel flag.
+CANCEL_POLL_S = 0.25
+#: A decode still running after this is hung outside ffmpeg's own timeout (e.g.
+#: CreateProcess on a stuck MSIX app-execution alias never returns): the scan stops.
+DECODE_STALL_S = afp.DECODE_TIMEOUT_S + 30.0
 _CACHE_DIRNAME = "MusicLibraryManager"
 _CACHE_FILENAME = "fingerprints.db"
 
@@ -682,8 +687,18 @@ async def run_scan(
                 fp: afp.AudioFingerprint | None = None
                 err: str | None = None
                 transient = False
+                fut = loop.run_in_executor(executor, _call_fingerprint, fn, st.path, ctl)
+                outcome = await _wait_decode(fut, lambda: ctl.is_cancelled() or bool(decoder_error))
+                if outcome == "stopped":
+                    return
+                if outcome == "stalled":
+                    decoder_error.append(
+                        f"the decoder did not finish within {DECODE_STALL_S:.0f} s ({st.path}); "
+                        "check the ffmpeg path in the settings"
+                    )
+                    return
                 try:
-                    fp = await loop.run_in_executor(executor, _call_fingerprint, fn, st.path, ctl)
+                    fp = fut.result()
                 except afp.DecoderUnavailable as exc:
                     decoder_error.append(str(exc))
                     return
@@ -766,3 +781,33 @@ def _call_fingerprint(fn: FingerprintFn, path: str, ctl: ScanControl) -> afp.Aud
     if ctl.is_cancelled():
         raise afp.FingerprintError("cancelled")
     return fn(path, tracker=ctl)
+
+
+async def _wait_decode(
+    fut: asyncio.Future[afp.AudioFingerprint], should_stop: Callable[[], bool]
+) -> str:
+    """``"done"``, ``"stopped"`` (cancel / scan failing) or ``"stalled"`` for one decode.
+
+    A decode thread can block where neither ffmpeg's timeout nor Cancel reaches it:
+    CreateProcess on a hung MSIX app-execution alias never returns, so there is no
+    process to kill. Awaiting the future alone kept such a job "running" for good,
+    and every later scan got 409. The thread itself stays blocked; the scan moves on.
+    """
+    start = time.monotonic()
+    while not fut.done():
+        await asyncio.wait({fut}, timeout=CANCEL_POLL_S)
+        if fut.done():
+            break
+        if should_stop():
+            fut.add_done_callback(_drop_outcome)
+            return "stopped"
+        if time.monotonic() - start >= DECODE_STALL_S:
+            fut.add_done_callback(_drop_outcome)
+            return "stalled"
+    return "done"
+
+
+def _drop_outcome(fut: asyncio.Future[afp.AudioFingerprint]) -> None:
+    """Mark a late result of an abandoned decode as retrieved (no asyncio warning)."""
+    if not fut.cancelled():
+        fut.exception()

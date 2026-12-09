@@ -16,6 +16,10 @@
     library, so a lossy AAC (listed as 1536 kbps) beat the FLAC it was made from.
     It now keeps the scan's best copy: lossless first, then longer, then the real
     bitrate of the file.
+  - Fixed: when ffmpeg hung before it even started (seen with an app-store ffmpeg),
+    the scan froze, Cancel did nothing and every new scan was refused until a
+    restart. Cancel now always ends the scan, and a file stuck for 90 s stops the
+    scan with a message that points to the ffmpeg path setting.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load

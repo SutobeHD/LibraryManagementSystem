@@ -364,6 +364,87 @@ def test_cancel_requested_while_queued_stops_before_any_decode(tmp_path: Path) -
     assert calls == []
 
 
+def _hung_decoder(release: threading.Event) -> ds.FingerprintFn:
+    """A decode stuck before ffmpeg runs: CreateProcess on a hung MSIX alias never returns,
+    so neither ffmpeg's timeout nor ScanControl.cancel() (no process to kill) reaches it."""
+
+    def hung(path: str, tracker: Any = None) -> afp.AudioFingerprint:
+        release.wait(10)
+        raise afp.FingerprintError("released", transient=True)
+
+    return hung
+
+
+def test_cancel_ends_the_scan_while_a_decode_hangs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ds, "CANCEL_POLL_S", 0.02)
+    paths = _files(tmp_path, 4)
+    release = threading.Event()
+    job: dict[str, Any] = {"status": "running"}
+
+    async def scenario() -> float:
+        task = asyncio.create_task(
+            ds.run_scan(
+                "h1",
+                job,
+                paths,
+                workers=2,
+                cache_path=tmp_path / "fp.db",
+                fingerprint_fn=_hung_decoder(release),
+            )
+        )
+        await asyncio.sleep(0.2)
+        assert job["status"] == "running" and job["phase"] == "fingerprint"
+        assert ds.request_cancel("h1")
+        t0 = time.perf_counter()
+        await asyncio.wait_for(task, timeout=3)
+        elapsed = time.perf_counter() - t0
+        release.set()  # late results land while the loop is still alive
+        await asyncio.sleep(0.1)
+        return elapsed
+
+    try:
+        elapsed = asyncio.run(scenario())
+    finally:
+        release.set()
+    assert job["status"] == "cancelled"
+    assert elapsed < 1.0
+
+
+def test_a_decode_that_never_returns_fails_the_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ds, "CANCEL_POLL_S", 0.02)
+    monkeypatch.setattr(ds, "DECODE_STALL_S", 0.3)
+    paths = _files(tmp_path, 4)
+    release = threading.Event()
+    job: dict[str, Any] = {"status": "running"}
+
+    async def scenario() -> None:
+        await asyncio.wait_for(
+            ds.run_scan(
+                "h2",
+                job,
+                paths,
+                workers=2,
+                cache_path=tmp_path / "fp.db",
+                fingerprint_fn=_hung_decoder(release),
+            ),
+            timeout=5,
+        )
+        release.set()
+        await asyncio.sleep(0.1)
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
+    assert job["status"] == "error"
+    assert "did not finish" in job["error"] and "ffmpeg path" in job["error"]
+    assert not ds.request_cancel("h2"), "the failed scan no longer counts as running"
+
+
 def test_scan_control_kills_registered_processes() -> None:
     class FakeProc:
         pid = 1
