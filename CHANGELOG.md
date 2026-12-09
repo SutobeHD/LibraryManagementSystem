@@ -10,9 +10,13 @@
     each converted track points at its original file again, the original is
     renamed back and the converted file is deleted. Changes made after the
     batch stay, and the app keeps running. The snapshot stays in the backup
-    folder as a manual emergency backup (see its README.txt).
-  - Fixed: an MP3 or AAC track converted to FLAC became a 24-bit file. It is
-    16-bit now, like lossy to AIFF/WAV; 24-bit sources stay 24-bit.
+    folder as a manual emergency backup (see its README.txt). Running the
+    rollback again only finishes what an earlier run left; a file that has
+    taken a converted file's name since is never deleted. If Rekordbox starts
+    during a rollback, it stops and says how many tracks it did not touch.
+  - Fixed: an MP3 or AAC track (.m4a or .mp4) converted to FLAC became a
+    24-bit file. It is 16-bit now, like lossy to AIFF/WAV; 24-bit sources stay
+    24-bit.
   - Fixed: a converted file that came out shorter than the source (cut off)
     replaced the original. Each new file is now decoded and compared with the
     source first; on a mismatch the track fails and the original stays.
