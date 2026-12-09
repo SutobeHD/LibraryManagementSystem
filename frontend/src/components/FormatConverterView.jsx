@@ -33,6 +33,7 @@ import { useTaskPolling } from '../hooks/useTaskPolling';
 import { useToast } from './ToastContext';
 import { confirmModal } from './ConfirmModal';
 import ScopeBucketPicker from './format-swap/ScopeBucketPicker';
+import { rollbackToast } from './format-swap/rollbackCopy';
 
 const TARGETS = [
     { value: 'aiff', label: 'AIFF (uncompressed PCM)' },
@@ -239,24 +240,11 @@ const FormatConverterView = () => {
             const res = await api.post('/api/library/format-swap/rollback', {
                 manifest_filename: rollbackTarget,
             });
-            const { rows_restored, audio_restored, target_deleted, skipped = [] } = res.data;
-            if (skipped.length === 0 || rows_restored + audio_restored + target_deleted > 0) {
-                toast.success(
-                    `Rolled back: ${rows_restored} tracks, ${audio_restored} originals restored, ${target_deleted} converted files removed.`
-                );
-            }
-            if (skipped.length > 0) {
-                // Left as they are (moved or converted again since, name taken, audio gone).
-                const reasons = skipped
-                    .slice(0, 3)
-                    .map((s) => s.reason)
-                    .join('; ');
-                const more = skipped.length > 3 ? ` (+${skipped.length - 3} more)` : '';
-                toast.addToast(
-                    `${skipped.length} track(s) not rolled back: ${reasons}${more}`,
-                    'error',
-                    TOAST_DURATION_LONG_MS
-                );
+            const { kind, message } = rollbackToast(res.data);
+            if (kind === 'success') {
+                toast.success(message);
+            } else {
+                toast.addToast(message, 'error', TOAST_DURATION_LONG_MS);
             }
             await fetchManifests();
             setRollbackTarget('');
