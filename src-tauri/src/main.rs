@@ -653,6 +653,26 @@ fn is_port_busy(port: u16) -> bool {
     }
 }
 
+/// Hand every line of `reader` to `on_line`, without its line break, until the
+/// stream ends.
+///
+/// Works on bytes: a Python child writes its pipes in the ANSI code page unless
+/// `PYTHONUTF8` is set (the backend's `—` arrives as `0x97`), and
+/// `BufRead::lines` stops at the first line that is not UTF-8. Stopping there
+/// closed the pipe, so every later write of the child failed, and the dev
+/// backend's "stdout closed" flag reported a running backend as exited.
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
+fn forward_lines(mut reader: impl std::io::BufRead, mut on_line: impl FnMut(&str)) {
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => on_line(String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n'])),
+        }
+    }
+}
+
 #[cfg(debug_assertions)]
 fn spawn_child(
     label: &'static str,
@@ -668,7 +688,7 @@ fn spawn_child(
     // Some(flag) => set once stdout closes, which is when the process ended.
     stdout_closed: Option<Arc<AtomicBool>>,
 ) -> Option<std::process::Child> {
-    use std::io::{BufRead, BufReader};
+    use std::io::BufReader;
     use std::process::{Command, Stdio};
 
     let mut cmd = Command::new(program);
@@ -690,17 +710,17 @@ fn spawn_child(
                 let lbl = label;
                 let capture = token_capture.clone();
                 std::thread::spawn(move || {
-                    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    forward_lines(BufReader::new(stdout), |line| {
                         // Token-capture path: if this is the LMS_TOKEN=
                         // banner line, swallow it (do NOT log::info!) so
                         // the token value can't reach the Tauri log file.
                         if let Some(ref tok) = capture {
-                            if try_capture_token(&line, tok) {
-                                continue;
+                            if try_capture_token(line, tok) {
+                                return;
                             }
                         }
                         log::info!("[{}] {}", lbl, line);
-                    }
+                    });
                     if let Some(flag) = stdout_closed {
                         flag.store(true, Ordering::SeqCst);
                     }
@@ -709,9 +729,9 @@ fn spawn_child(
             if let Some(stderr) = child.stderr.take() {
                 let lbl = label;
                 std::thread::spawn(move || {
-                    for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    forward_lines(BufReader::new(stderr), |line| {
                         log::warn!("[{}-err] {}", lbl, line);
-                    }
+                    });
                 });
             }
             Some(child)
@@ -759,7 +779,8 @@ fn start_dev_backend(root: &std::path::Path, token: Arc<Mutex<String>>) -> Optio
         &["-m", "app.main"],
         root,
         Some(token),
-        &[(SUPERVISED_ENV, "1")],
+        // PYTHONUTF8 as in scripts/run-backend.mjs: UTF-8 pipes, not cp1252.
+        &[(SUPERVISED_ENV, "1"), ("PYTHONUTF8", "1")],
         Some(Arc::clone(&exited)),
     )?;
     Some(DevBackend { child, exited })
@@ -869,8 +890,8 @@ struct RestartReport {
 /// `GET /api/system/health`.
 ///
 /// # Errors
-/// - `"backend-exited-during-start"` when the process ends first (port taken,
-///   crash at import)
+/// - `"backend-exited-during-start"` when the process ends first (a crash
+///   while it starts; the port was free just before the spawn)
 /// - `"backend-start-timeout"` after `BACKEND_START_TIMEOUT`
 /// - `"http-client: ..."` when the HTTP client cannot be built
 async fn wait_for_backend(token: &Arc<Mutex<String>>, exited: &AtomicBool) -> Result<(), String> {
@@ -1486,6 +1507,31 @@ mod restart_tests {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .is_empty());
+    }
+
+    /// An unconfigured Python pipe writes cp1252: the backend's startup line
+    /// `FolderWatcher initialised — ...` carries `0x97`. The reader used to stop
+    /// there, which closed the pipe and flagged the starting backend as exited.
+    #[test]
+    fn a_line_that_is_not_utf8_neither_ends_the_output_nor_hides_the_token() {
+        let tok = token();
+        let mut logged = Vec::new();
+        let stdout: &[u8] =
+            b"LMS_TOKEN=abc\r\nFolderWatcher initialised \x97 no folders.\nlater\r\nlast, no newline";
+        forward_lines(stdout, |line| {
+            if !try_capture_token(line, &tok) {
+                logged.push(line.to_string());
+            }
+        });
+        assert_eq!(*tok.lock().unwrap(), "abc");
+        assert_eq!(
+            logged,
+            [
+                "FolderWatcher initialised \u{FFFD} no folders.",
+                "later",
+                "last, no newline"
+            ]
+        );
     }
 
     #[test]
