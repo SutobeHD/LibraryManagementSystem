@@ -3,7 +3,7 @@
  *
  * Left panel: list of duplicate groups with match class + confidence, filterable by class.
  * Right panel: horizontal cards per track in the group, each with its own match class.
- * Master selection: radio button or "Auto" (highest bitrate).
+ * Master selection: radio button or "Auto" (the scan's reference = best-quality copy).
  * Merge options: "Merge Play Counts" checkbox.
  * Confirm → POST /api/duplicates/merge.
  *
@@ -27,6 +27,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Copy, Check, AlertTriangle, Loader2, Trash2, Zap, RefreshCw, X } from 'lucide-react';
 import api, { fetchLibraryTracks } from '../api/api';
 import toast from 'react-hot-toast';
+import { autoMasterPath } from '../utils/duplicateMaster';
 import {
     DUPLICATE_SCAN_MAX_POLL_FAILURES,
     DUPLICATE_SCAN_POLL_INTERVAL_MS,
@@ -210,31 +211,19 @@ const TrackCard = ({ track, isMaster, onSelect }) => {
  *   onMergeSuccess  — called when merge completes successfully
  */
 const GroupDetail = ({ group, onMergeSuccess }) => {
-    const [masterPath, setMasterPath] = useState(() => {
-        // Auto: pick highest bitrate
-        const sorted = [...(group.duplicates || [])].sort(
-            (a, b) => (b.bitrate || 0) - (a.bitrate || 0)
-        );
-        return sorted[0]?.path || group.master;
-    });
+    const [masterPath, setMasterPath] = useState(() => autoMasterPath(group));
     const [mergePlayCounts, setMergePlayCounts] = useState(true);
     const [merging, setMerging] = useState(false);
     const [merged, setMerged] = useState(false);
 
     // Reset when group changes
     useEffect(() => {
-        const sorted = [...(group.duplicates || [])].sort(
-            (a, b) => (b.bitrate || 0) - (a.bitrate || 0)
-        );
-        setMasterPath(sorted[0]?.path || group.master);
+        setMasterPath(autoMasterPath(group));
         setMerged(false);
     }, [group]);
 
     const handleAutoSelect = () => {
-        const sorted = [...(group.duplicates || [])].sort(
-            (a, b) => (b.bitrate || 0) - (a.bitrate || 0)
-        );
-        setMasterPath(sorted[0]?.path || group.master);
+        setMasterPath(autoMasterPath(group));
     };
 
     const handleMerge = async () => {

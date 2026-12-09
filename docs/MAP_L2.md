@@ -2225,6 +2225,16 @@ Tiny module-level auth state shared across the frontend.
 
 AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kick / Punch) - Mid: 400 Hz - 200…
 
+### `frontend/src/utils/duplicateMaster.js`
+
+Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
+
+- `autoMasterPath()` — Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
+
+### `frontend/src/utils/duplicateMaster.test.js`
+
+Default master of a duplicate group: the scan's reference beats the library bitrate.
+
 ### `frontend/src/utils/insightsStats.js`
 
 Insights dashboard numbers, derived from the library track list (`GET /api/library/tracks?light=true`).

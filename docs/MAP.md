@@ -170,6 +170,8 @@
 | `frontend/src/hooks/useVirtualRows.test.js` | Range math of the TrackTable row windowing (computeVirtualRange). |
 | `frontend/src/store/authStore.js` | Tiny module-level auth state shared across the frontend. |
 | `frontend/src/utils/AudioBandAnalyzer.js` | AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kic… |
+| `frontend/src/utils/duplicateMaster.js` | Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)"). |
+| `frontend/src/utils/duplicateMaster.test.js` | Default master of a duplicate group: the scan's reference beats the library bitrate. |
 | `frontend/src/utils/insightsStats.js` | Insights dashboard numbers, derived from the library track list (`GET /api/library/tracks?light=true`). |
 | `frontend/src/utils/insightsStats.test.js` | 30 rare keys first in track order, the common key last: the grid used to show |
 | `frontend/src/utils/log.js` | Dev-only logging utility. |

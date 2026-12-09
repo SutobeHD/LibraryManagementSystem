@@ -12,6 +12,10 @@
   - New: a running scan shows its phase and can be cancelled; fingerprints finished
     so far are kept. Leaving the page no longer loses the scan: coming back shows its
     progress or its result.
+  - Fixed: "Auto (best quality)" kept the copy with the highest bitrate in the
+    library, so a lossy AAC (listed as 1536 kbps) beat the FLAC it was made from.
+    It now keeps the scan's best copy: lossless first, then longer, then the real
+    bitrate of the file.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load
