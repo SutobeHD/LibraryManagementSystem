@@ -13,6 +13,14 @@ export const HEARTBEAT_INTERVAL_MS = 5000;
 // the heartbeat because we want the splash to clear the moment the DB lands.
 export const LIBRARY_STATUS_INTERVAL_MS = 1000;
 
+// Waiting for the backend to answer (boot read of the remembered mode, restart
+// without the desktop supervisor): how often we ask, and for how long. Same
+// budget as the Rust side (BACKEND_START_TIMEOUT in src-tauri/src/main.rs).
+export const BACKEND_WAIT_POLL_MS = 500;
+export const BACKEND_WAIT_TIMEOUT_MS = 90_000;
+// Axios timeout of one /api/system/health probe during that wait.
+export const BACKEND_HEALTH_TIMEOUT_MS = 2000;
+
 // Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
 // Large stems / MP3 encodes take real time; 3 minutes is the upper bound
 // before we declare the render hung.
@@ -136,6 +144,17 @@ export const ARTIST_DISCOVER_LIMIT = 25;
 // scRefreshClassification.js therefore keys
 // on the `auth_expired` marker, and a client abort (no response) reads as transient.
 export const SC_REFRESH_TIMEOUT_MS = 20_000;
+
+// Analysis depth levels — settings key `analysis_depth`, request field `depth` on the
+// analysis routes. `rekordbox` = what Rekordbox itself computes; `high` adds the
+// Stage-E measurements (docs/LIBRARY_ANALYSIS_HANDOVER.md §3.6, decision B5).
+export const ANALYSIS_DEPTHS = ['rekordbox', 'high'];
+export const ANALYSIS_DEPTH_DEFAULT = 'rekordbox';
+
+// Axios timeout for POST /api/track/{id}/analyze-full. One track takes 35-50 s
+// (handover §3.5.1), so the 10 s default aborts the request while the backend keeps
+// analysing and writing. `0` disables the client abort.
+export const ANALYZE_FULL_TIMEOUT_MS = 0;
 
 // TrackTable: width reserved for each %-width text column (Title/Artist/Album)
 // when computing the table's min width, so they never collapse to 0 px.
