@@ -307,6 +307,20 @@ def test_a_track_changed_since_the_scan_is_not_written(library) -> None:
     assert _log_rows() == (0, 0)
 
 
+def test_apply_start_and_result_carry_the_same_skip_list(library) -> None:
+    # The route's answer and the job result both repeat the plan's skips; the view's
+    # summary (fixerModel.applySummary) must count them once.
+    report = _scan()
+    library.tracks["1"]["Title"] = "01 - Intro (edited elsewhere)"
+    res = _request("POST", "/api/metadata-fixer/apply", json={"items": _items(report, "1", "2")})
+    assert res.status_code == 200, res.text
+    data = res.json()["data"]
+    assert data["skipped"] == [{"track_id": "1", "reason": "changed_since_scan"}]
+    job = _wait(data["job_id"])
+    assert job["result"]["skipped"] == data["skipped"]
+    assert job["result"]["applied"] == 1
+
+
 def test_catalogue_number_in_parens_is_stripped_not_taken_as_artist(monkeypatch) -> None:
     # PR #129 review: with an empty artist, rule 1 took "MAU5001" as the Artist and
     # kept rule 8 from stripping it.

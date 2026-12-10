@@ -26,6 +26,7 @@ export const RULE_LABELS = {
 export const NOTE_TEXT = {
     unicode_nfc_only:
         'Same letters, different bytes (Unicode NFC). Not ticked until the CDJ check is done.',
+    artist_guess: 'The text in brackets is taken as the artist. Not ticked: check that it is one.',
 };
 
 export const ruleLabel = (ruleId) => RULE_LABELS[ruleId]?.label ?? `Rule ${ruleId}`;
@@ -94,13 +95,16 @@ const SKIP_TEXT = {
     nothing_to_fix: 'nothing left to fix',
 };
 
-/** One sentence for the finished apply job. */
+/**
+ * One sentence for the finished apply job. The route's answer (`start`) and the job
+ * result both carry the plan's skip list, the same one: count it once.
+ */
 export const applySummary = (start, result) => {
     const stats = result?.stats ?? {};
     const parts = [
         `${plural(result?.applied ?? 0, 'change')} written to ${plural(result?.tracks_changed ?? 0, 'track')}`,
     ];
-    const skipped = [...(start?.skipped ?? []), ...(result?.skipped ?? [])];
+    const skipped = result?.skipped ?? start?.skipped ?? [];
     const reasons = {};
     for (const s of skipped) reasons[s.reason] = (reasons[s.reason] ?? 0) + 1;
     for (const [reason, n] of Object.entries(reasons)) {

@@ -113,15 +113,24 @@ test('field changes list only what changes', () => {
 });
 
 test('summaries name skips, conflicts and files honestly', () => {
-    const start = { skipped: [{ track_id: '9', reason: 'changed_since_scan' }] };
+    // The backend's shape: the route's answer (`start`) and the job result both carry
+    // the plan's skip list (app/main.py apply route, service.run_apply).
+    const skipped = [{ track_id: '9', reason: 'changed_since_scan' }];
+    const start = { job_id: 'j', total: 3, tracks: 2, skipped, write_tags: false };
     const result = {
         applied: 3,
         tracks_changed: 2,
+        skipped,
         write_tags: false,
         stats: { stale: 0, aborted: false },
     };
     assert.equal(
         applySummary(start, result),
+        '3 changes written to 2 tracks · 1 track skipped (changed since the scan).'
+    );
+    // a result without the list (job lost its payload) still names the route's skips
+    assert.equal(
+        applySummary(start, { ...result, skipped: undefined }),
         '3 changes written to 2 tracks · 1 track skipped (changed since the scan).'
     );
     assert.equal(
