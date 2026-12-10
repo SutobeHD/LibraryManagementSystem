@@ -144,6 +144,27 @@ def test_parse_duration_from_ffmpeg_banner() -> None:
     assert afp._parse_duration(b"Duration: N/A, bitrate: N/A") is None
 
 
+@pytest.mark.parametrize(
+    ("code", "stderr", "io"),
+    [
+        # Windows keeps ffmpeg's whole AVERROR(errno) exit code.
+        (4294967294, "Error opening input files: No such file or directory", True),
+        (4294967283, "Error opening input files: Permission denied", True),  # locked
+        (4294967291, "Error demuxing input file 0: Input/output error", True),
+        (4294967274, "Error opening input files: Invalid argument", False),  # not audio
+        # POSIX keeps 8 bits (254 = -2 & 0xFF), so the message decides.
+        (254, "x.wav: No such file or directory", True),
+        (243, "Error opening input files: Permission denied", True),
+        (183, "Error opening input files: Invalid data found when processing input", False),
+        (1, "Conversion failed!", False),
+    ],
+)
+def test_open_and_read_failures_are_told_apart_from_bad_audio(
+    code: int, stderr: str, io: bool
+) -> None:
+    assert afp._io_failure(code, stderr) is io
+
+
 def test_missing_decoder_is_its_own_error(tmp_path: Path) -> None:
     with pytest.raises(afp.DecoderUnavailable) as info:
         afp.decode_window(str(tmp_path / "x.wav"), ffmpeg=str(tmp_path / "no-ffmpeg-here"))
@@ -177,3 +198,11 @@ def test_compute_rejects_a_non_audio_file(tmp_path: Path) -> None:
     with pytest.raises(afp.FingerprintError) as info:
         afp.compute(str(path))
     assert not info.value.transient
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg on PATH")
+def test_compute_of_a_missing_file_is_transient(tmp_path: Path) -> None:
+    # ffmpeg exits 4294967294 (Windows) / 254 (POSIX) here, never negative.
+    with pytest.raises(afp.FingerprintError) as info:
+        afp.compute(str(tmp_path / "gone.wav"))
+    assert info.value.transient

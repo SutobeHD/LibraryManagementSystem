@@ -333,6 +333,43 @@ def test_run_scan_transient_errors_are_not_cached(tmp_path: Path) -> None:
     assert job2["cached"] == 0 and job2["failed"] == 0
 
 
+def test_failure_of_a_file_gone_since_the_index_is_not_cached(tmp_path: Path) -> None:
+    """Moved away between the index stat and its decode (drive unplugged, converter swap).
+
+    The error row used to stay for good: the file was 'unreadable' in every later
+    scan until its mtime changed. Whatever ffmpeg said, the re-stat decides.
+    """
+    paths = _files(tmp_path, 3)
+    prints = _fake_prints(paths)
+    away = tmp_path / "away.mp3"
+
+    def vanishing(path: str, tracker: Any = None) -> afp.AudioFingerprint:
+        if path == paths[1]:
+            os.replace(path, away)
+            raise afp.FingerprintError("ffmpeg exit 1: Invalid data found when processing input")
+        return prints[path]
+
+    cache = tmp_path / "fp.db"
+    job: dict[str, Any] = {}
+    asyncio.run(
+        ds.run_scan("v1", job, paths, workers=1, cache_path=cache, fingerprint_fn=vanishing)
+    )
+    assert job["status"] == "done" and job["failed"] == 1
+    os.replace(away, paths[1])  # back unchanged: same size and mtime
+
+    calls: list[str] = []
+
+    def fine(path: str, tracker: Any = None) -> afp.AudioFingerprint:
+        calls.append(path)
+        return prints[path]
+
+    job2: dict[str, Any] = {}
+    asyncio.run(ds.run_scan("v2", job2, paths, workers=1, cache_path=cache, fingerprint_fn=fine))
+    assert calls == [paths[1]], "decoded again, not served as a cached failure"
+    assert (job2["cached"], job2["failed"]) == (2, 0)
+    assert len(job2["groups"]) == 1
+
+
 def test_run_scan_missing_decoder_fails_the_scan(tmp_path: Path) -> None:
     paths = _files(tmp_path, 5)
 

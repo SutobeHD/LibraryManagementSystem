@@ -21,6 +21,7 @@ bits are noise and never count as agreement.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import logging
 import os
@@ -58,13 +59,37 @@ _CHUNK_FRAMES = 512
 
 _DURATION_RE = re.compile(rb"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
 _CREATE_NO_WINDOW = 0x08000000
+# ffmpeg could not open or read the file at that moment (gone, locked by another
+# process, drive unplugged): says nothing about its audio, so never cached.
+_IO_ERRNOS = frozenset(
+    {
+        errno.EPERM,
+        errno.ENOENT,
+        errno.EIO,
+        errno.ENXIO,
+        errno.EAGAIN,
+        errno.ENOMEM,
+        errno.EACCES,
+        errno.EBUSY,
+        errno.ENODEV,
+    }
+)
+_IO_MESSAGES = (
+    "No such file or directory",
+    "Permission denied",
+    "Input/output error",
+    "Device or resource busy",
+    "Resource temporarily unavailable",
+    "No such device",
+    "Cannot allocate memory",
+)
 
 
 class FingerprintError(Exception):
     """The file could not be decoded into a fingerprint.
 
-    ``transient`` errors (timeout, killed) say nothing about the file and must
-    not be cached as its result.
+    ``transient`` errors (timeout, killed, file gone or locked) say nothing about
+    the file's audio and must not be cached as its result.
     """
 
     def __init__(self, message: str, *, transient: bool = False) -> None:
@@ -128,6 +153,18 @@ def _parse_duration(stderr: bytes) -> float | None:
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
 
 
+def _io_failure(returncode: int, stderr: str) -> bool:
+    """True when ffmpeg failed to open or read the file itself, not to decode its audio.
+
+    ffmpeg exits with its AVERROR(errno), i.e. -errno: Windows keeps all 32 bits
+    (ENOENT arrives as 4294967294, EACCES as 4294967283), POSIX only the low 8
+    (254), which collide with other codes, so the message decides there.
+    """
+    if returncode >= 1 << 31 and (1 << 32) - returncode in _IO_ERRNOS:
+        return True
+    return any(msg in stderr for msg in _IO_MESSAGES)
+
+
 def decode_window(
     path: str,
     *,
@@ -187,11 +224,14 @@ def decode_window(
         if tracker is not None:
             tracker.discard(proc)
     if proc.returncode != 0:
-        tail = err.decode("utf-8", errors="replace").strip().splitlines()[-1:] or ["?"]
+        text = err.decode("utf-8", errors="replace")
+        tail = text.strip().splitlines()[-1:] or ["?"]
         # POSIX: negative = killed by a signal, not a property of the file. (Windows
         # reports a kill as exit 1; the scan drops results once it is cancelled.)
-        killed = proc.returncode < 0
-        raise FingerprintError(f"ffmpeg exit {proc.returncode}: {tail[0][:200]}", transient=killed)
+        transient = proc.returncode < 0 or _io_failure(proc.returncode, text)
+        raise FingerprintError(
+            f"ffmpeg exit {proc.returncode}: {tail[0][:200]}", transient=transient
+        )
     pcm = np.frombuffer(out[: len(out) - len(out) % 2], dtype="<i2")
     return pcm, _parse_duration(err)
 

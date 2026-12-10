@@ -4,7 +4,9 @@ Flow of :func:`run_scan` (one library scan):
   1. ``index``       stat every path; cached fingerprints (path + size + mtime
                      + :data:`~app.audio_fingerprint.FP_VERSION`) are reused.
   2. ``fingerprint`` the rest on a thread pool (ffmpeg subprocesses, numpy).
-                     Cancel kills the running ffmpeg processes at once.
+                     Cancel kills the running ffmpeg processes at once. A
+                     failure is cached too, unless it is transient (timeout,
+                     kill, file gone, locked or changed since step 1).
   3. ``match``       candidates from an inverted index over a value-sampled
                      quarter of all fingerprint words with offset votes, then
                      every candidate pair is aligned and classified.
@@ -691,7 +693,7 @@ async def run_scan(
                 fp: afp.AudioFingerprint | None = None
                 err: str | None = None
                 transient = False
-                fut = loop.run_in_executor(executor, _call_fingerprint, fn, st.path, ctl)
+                fut = loop.run_in_executor(executor, _call_fingerprint, fn, st, ctl)
                 outcome = await _wait_decode(fut, lambda: ctl.is_cancelled() or bool(decoder_error))
                 if outcome == "stopped":
                     return
@@ -781,10 +783,26 @@ async def run_scan(
         _controls.pop(job_id, None)
 
 
-def _call_fingerprint(fn: FingerprintFn, path: str, ctl: ScanControl) -> afp.AudioFingerprint:
+def _call_fingerprint(fn: FingerprintFn, st: FileStat, ctl: ScanControl) -> afp.AudioFingerprint:
     if ctl.is_cancelled():
-        raise afp.FingerprintError("cancelled")
-    return fn(path, tracker=ctl)
+        raise afp.FingerprintError("cancelled", transient=True)
+    try:
+        return fn(st.path, tracker=ctl)
+    except afp.FingerprintError as exc:
+        if exc.transient or _unchanged(st):
+            raise
+        # Moved, deleted or rewritten since the index stat (drive unplugged, the
+        # converter replaced it): the error belongs to that moment, not the file.
+        raise afp.FingerprintError(str(exc), transient=True) from exc
+
+
+def _unchanged(st: FileStat) -> bool:
+    """The file still has the size and mtime the index saw."""
+    try:
+        now = os.stat(st.path)
+    except OSError:
+        return False
+    return now.st_size == st.size and now.st_mtime_ns == st.mtime_ns
 
 
 async def _wait_decode(
