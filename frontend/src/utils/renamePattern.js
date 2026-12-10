@@ -38,6 +38,13 @@ export const buildRenameName = (track, pattern) => {
 // Streaming rows (`soundcloud:tracks:1`, ...) have no file on disk to rename.
 const STREAMING = /^(soundcloud|spotify|tidal|beatport):/i;
 
+// The backend's MAX_NAME_CHARS / MAX_PATH_CHARS: it refuses a longer new name or path.
+const MAX_NAME_CHARS = 255;
+const MAX_PATH_CHARS = 259;
+
+// Python's len() counts code points; String.length counts UTF-16 units.
+const charCount = (text) => [...text].length;
+
 // Python's Path.suffix: from the last dot, not for a leading or a trailing dot.
 const suffixOf = (name) => {
     const dot = name.lastIndexOf('.');
@@ -46,9 +53,12 @@ const suffixOf = (name) => {
 
 /**
  * Preview row for `track` under `pattern`. `status`: `rename` (the file becomes `to`),
- * `keep` (already named so), `empty` (the pattern leaves no name) or `stream` (no
- * local file). Only `rename` rows go to the backend: it skips unchanged names and
- * answers empty names and missing files with errors.
+ * `keep` (already named so), `empty` (the pattern leaves no name), `too_long` (the
+ * backend refuses the new name or path as too long) or `stream` (streaming row or no
+ * path: no file to rename). Only `rename` rows go to the backend: it skips unchanged
+ * names and answers the others with errors. The browser cannot see whether a file
+ * still exists, so a row whose file is missing counts as `rename` and comes back as
+ * "file not found"; a collision suffix (`_1`) is not counted in the length either.
  */
 export const renamePreviewRow = (track, pattern) => {
     const id = String(track.id ?? track.ID ?? '');
@@ -58,5 +68,8 @@ export const renamePreviewRow = (track, pattern) => {
     const stem = buildRenameName(track, pattern);
     if (!stem) return { id, from, to: '', status: 'empty' };
     const to = `${stem}${suffixOf(from)}`;
-    return { id, from, to, status: to === from ? 'keep' : 'rename' };
+    if (to === from) return { id, from, to, status: 'keep' };
+    const pathChars = charCount(path) - charCount(from) + charCount(to);
+    const tooLong = charCount(to) > MAX_NAME_CHARS || pathChars > MAX_PATH_CHARS;
+    return { id, from, to, status: tooLong ? 'too_long' : 'rename' };
 };

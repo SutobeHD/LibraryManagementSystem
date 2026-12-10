@@ -69,6 +69,21 @@ test('preview row: empty names and streaming rows are skipped, not renamed', () 
     }
 });
 
+test('preview row: a name or path the backend refuses as too long is skipped', () => {
+    const row = (title, path) => renamePreviewRow({ id: 5, Title: title, path }, '%Title%');
+    // Names: 255 characters pass, 256 are refused (smart_rename.MAX_NAME_CHARS).
+    assert.equal(row('n'.repeat(251), '/old.mp3').status, 'rename');
+    assert.equal(row('n'.repeat(252), '/old.mp3').status, 'too_long');
+    // Full paths: 259 characters pass, 260 are refused (MAX_PATH_CHARS).
+    const dir = `C:/${'d'.repeat(241)}/`; // 245 characters
+    assert.equal(row('p'.repeat(10), `${dir}old.mp3`).status, 'rename');
+    assert.equal(row('p'.repeat(11), `${dir}old.mp3`).status, 'too_long');
+    // Python's len() counts code points: an astral character is one, not two.
+    assert.equal(row('\u{1D11E}'.repeat(251), '/old.mp3').status, 'rename');
+    // The backend skips an unchanged name before it checks the length.
+    assert.equal(row('k'.repeat(20), `${dir}${'k'.repeat(20)}.mp3`).status, 'keep');
+});
+
 test('preview row: suffix rule follows Python Path.suffix', () => {
     const cases = [
         ['C:/m/noext', 'A - B'],

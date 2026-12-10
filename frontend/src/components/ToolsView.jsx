@@ -33,9 +33,14 @@ const PREVIEW_TONE = {
     rename: 'text-amber2',
     keep: 'text-ink-muted',
     empty: 'text-bad',
+    too_long: 'text-bad',
     stream: 'text-ink-muted',
 };
-const PREVIEW_NOTE = { empty: '(empty name, skipped)', stream: '(no local file, skipped)' };
+const PREVIEW_NOTE = {
+    empty: '(empty name, skipped)',
+    too_long: '(name too long, skipped)',
+    stream: '(streaming, no file, skipped)',
+};
 
 /** Regular playlists (Type 1) of the tree, depth-first, with their folder depth. */
 const flattenPlaylists = (nodes, depth = 0) =>
@@ -180,7 +185,7 @@ const SmartRename = () => {
         [tracks, pattern]
     );
     const byStatus = useMemo(() => {
-        const groups = { rename: [], empty: [], stream: [], keep: [] };
+        const groups = { rename: [], too_long: [], empty: [], stream: [], keep: [] };
         preview.forEach((row) => groups[row.status].push(row));
         return groups;
     }, [preview]);
@@ -188,19 +193,23 @@ const SmartRename = () => {
     const skipped =
         [
             byStatus.keep.length && `${byStatus.keep.length} keep their name`,
+            byStatus.too_long.length && `${byStatus.too_long.length} name too long`,
             byStatus.empty.length && `${byStatus.empty.length} empty name`,
-            byStatus.stream.length && `${byStatus.stream.length} without a local file`,
+            byStatus.stream.length && `${byStatus.stream.length} streaming (no file)`,
         ]
             .filter(Boolean)
             .join(' · ') || 'none';
-    const shown = [...changing, ...byStatus.empty, ...byStatus.stream, ...byStatus.keep].slice(
-        0,
-        RENAME_PREVIEW_ROWS
-    );
+    const shown = [
+        ...changing,
+        ...byStatus.too_long,
+        ...byStatus.empty,
+        ...byStatus.stream,
+        ...byStatus.keep,
+    ].slice(0, RENAME_PREVIEW_ROWS);
 
     const handleApply = async () => {
-        // Only rows whose name changes: the backend would refuse the empty and streaming
-        // ones as errors and skip the unchanged ones anyway.
+        // Only `rename` rows: the backend skips unchanged names and answers too-long and
+        // empty names and streaming rows with errors.
         const ids = changing.map((r) => r.id).filter(Boolean);
         if (!pattern.trim() || ids.length === 0) return;
         const ok = await confirmModal({
@@ -322,7 +331,7 @@ const SmartRename = () => {
                             <NameRow
                                 key={row.id || row.from}
                                 from={row.from}
-                                to={row.to || PREVIEW_NOTE[row.status]}
+                                to={PREVIEW_NOTE[row.status] ?? row.to}
                                 tone={PREVIEW_TONE[row.status]}
                             />
                         ))}

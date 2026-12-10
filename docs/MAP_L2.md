@@ -5759,6 +5759,7 @@ Smart-rename: the library row follows the file, names match the preview.
 - `test_row_follows_file_and_collisions_get_free_suffixes()`
 - `test_refused_library_update_restores_the_file_name()`
 - `test_unusable_names_are_errors_and_touch_nothing()`
+- `test_path_limit_boundary_matches_the_preview()` — A new path of exactly MAX_PATH_CHARS renames, one more is refused.
 - `test_unchanged_name_is_left_alone()`
 - `test_live_update_track_path_writes_folder_path_and_file_name()`
 - `test_live_update_track_path_write_failure_is_false()`
