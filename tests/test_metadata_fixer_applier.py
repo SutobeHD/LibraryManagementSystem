@@ -542,7 +542,8 @@ class RawDB:
 
     ``update_tracks_metadata({"Artist": name})`` finds-or-creates an artist row by
     name — also for ``""``, the way ``update_content_artist`` mints an empty-name row.
-    Every write bumps ``rb_local_usn``, as ``update_content`` does.
+    Every write bumps ``rb_local_usn``, as ``update_content`` does. ``update_content``
+    skips a None attribute, as rbox 0.1.7 does: it cannot write NULL.
     """
 
     def __init__(self, rows):
@@ -574,8 +575,11 @@ class RawDB:
         return None if row is None else _Row(**row.to_dict())
 
     def update_content(self, item):
-        item.rb_local_usn = self.rows[item.id].rb_local_usn + 1
-        self.rows[item.id] = _Row(**item.to_dict())
+        row = self.rows[item.id]
+        for col, value in item.to_dict().items():
+            if value is not None and col != "rb_local_usn":
+                setattr(row, col, value)
+        row.rb_local_usn += 1
         return True
 
     def update_tracks_metadata(self, ids, updates):
@@ -619,13 +623,17 @@ def test_raw_column_restore_puts_back_the_artist_link(fresh_db, lock_counter, no
 
     assert applier.revert_run(db, run_id) == 2
     after = db.rows["1"].to_dict()
-    assert after["artist_id"] is None  # the link is cleared, not pointed at a "" artist
+    # PR #129 review: the NULL pre-image was set as None, which rbox skips — the run's
+    # artist stayed linked while the run read "reverted". "" is "no artist" too.
+    assert after["artist_id"] == ""  # the link is cleared, not pointed at a "" artist
     assert "" not in db.minted_names
-    unchanged = {k: v for k, v in after.items() if k != "rb_local_usn"}
-    assert unchanged == {k: v for k, v in pre.items() if k != "rb_local_usn"}
+    same = ("rb_local_usn", "artist_id")
+    unchanged = {k: v for k, v in after.items() if k not in same}
+    assert unchanged == {k: v for k, v in pre.items() if k not in same}
     assert after["rb_local_usn"] > pre["rb_local_usn"]  # Rekordbox must see the revert
     assert db.cache["1"]["Artist"] == ""
     assert db.cache["1"]["Title"] == "Strobe (Deadmau5)"
+    assert fresh_db.get_run(run_id)["status"] == schema.RUN_REVERTED
     # the journalled raw pre-image is exactly the row before the apply
     first = fresh_db.get_mutations(run_id)[0]
     assert first["before_json"]["djmd_content"] == pre
@@ -642,10 +650,18 @@ def _rekordbox_edit(db: RawDB, tid: str, **cols) -> None:
     row.rb_local_usn += 1
 
 
-def _raw_track(title: str, artist_id: str | None = "A1") -> RawDB:
-    return RawDB(
+def _raw_track(title: str, artist_id: str | None = "A1", cls: type[RawDB] = RawDB) -> RawDB:
+    return cls(
         {"1": {"title": title, "artist_id": artist_id, "rb_local_usn": 10, "folder_path": None}}
     )
+
+
+def _rule1_pair(title: str, artist: str, scanned_title: str) -> list[applier.FixRequest]:
+    """A rule-1 finding as ``service.plan_fixes`` plans it: the artist, then the title."""
+    return [
+        applier.FixRequest("1", 1, "Artist", artist, expect_before=""),
+        applier.FixRequest("1", 1, "Title", title, expect_before=scanned_title),
+    ]
 
 
 def test_post_image_is_journalled_after_the_write(fresh_db, lock_counter, no_tag_write):
@@ -770,6 +786,33 @@ def test_apply_resolves_the_stored_artist_name_by_id(fresh_db, lock_counter, no_
     (mut,) = fresh_db.get_mutations(run_id)
     assert mut["before_value"] == "Somebody"
     assert mut["after_json"]["djmd_content"]["artist_id"] == db.artist_ids["Somebody Else"]
+
+
+class DeafArtistDB(RawDB):
+    """``update_content`` reports success but drops the ``artist_id`` change."""
+
+    def update_content(self, item):
+        item.artist_id = self.rows[item.id].artist_id
+        return super().update_content(item)
+
+
+def test_a_restore_that_did_not_land_stays_pending(fresh_db, lock_counter, no_tag_write):
+    db = _raw_track("Strobe (Deadmau5)", artist_id=None, cls=DeafArtistDB)
+    run_id, applied = applier.apply_fixes(
+        db, _rule1_pair("Strobe", "Deadmau5", "Strobe (Deadmau5)"), rule_ids=[1]
+    )
+    assert applied == 2
+    linked = db.rows["1"].artist_id
+
+    stats = applier.RunStats()
+    assert applier.revert_run(db, run_id, stats=stats) == 1  # the title only
+    assert stats.conflicts == 0
+    assert db.rows["1"].title == "Strobe (Deadmau5)"
+    assert db.rows["1"].artist_id == linked
+    assert db.cache["1"]["Artist"] == "Deadmau5"  # the cache is not told otherwise
+    assert fresh_db.get_run(run_id)["status"] == schema.RUN_REVERT_PARTIAL
+    (pending,) = [m for m in fresh_db.get_mutations(run_id) if not m["reverted"]]
+    assert pending["field"] == "Artist"
 
 
 def test_abort_stops_before_the_next_write(fresh_db, lock_counter, no_tag_write, monkeypatch):

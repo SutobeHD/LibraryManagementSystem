@@ -5172,6 +5172,9 @@ metadata-fixer apply/revert tests (T5 — app/metadata_fixer/applier.py).
 - `test_apply_skips_a_title_edited_in_rekordbox_since_the_scan()`
 - `test_apply_skips_an_artist_set_in_rekordbox_since_the_scan()`
 - `test_apply_resolves_the_stored_artist_name_by_id()`
+- `DeafArtistDB` — ``update_content`` reports success but drops the ``artist_id`` change.
+- `  DeafArtistDB.update_content()`
+- `test_a_restore_that_did_not_land_stays_pending()`
 - `test_abort_stops_before_the_next_write()`
 - `test_revert_without_tag_writes_counts_the_files_left()`
 

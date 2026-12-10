@@ -35,9 +35,13 @@ Rekordbox) is left alone and counted as a conflict — the revert never clobbers
 later edit. A content row whose raw pre-image carries the field's column is
 restored column-for-column through ``update_content`` (``RESTORE_COLUMNS``) — the
 field setter cannot do that for an artist: ``update_content_artist(tid, "")`` mints
-an empty-name ``DjmdArtist`` row instead of clearing ``artist_id``. The artist row
-an Artist fix found or created stays, unreferenced. Older rows fall back to the
-field setter.
+an empty-name ``DjmdArtist`` row instead of clearing ``artist_id``. rbox 0.1.7's
+``update_content`` cannot write NULL (a None attribute leaves the column as it is),
+so a NULL pre-image comes back as ``""``: the library and Rekordbox read both as
+"no artist". The row is read back after the write; a column that does not hold the
+restored value counts as a failed revert (the mutation stays pending, the run
+``revert_partial``). The artist row an Artist fix found or created stays,
+unreferenced. Older rows fall back to the field setter.
 
 Files the run re-tagged are then put back: byte-for-byte from the tag-write backup
 (``app/tag_backups.py``) when the file is still exactly what the run left and a
@@ -427,17 +431,25 @@ def _restore_column(
     """Write one raw ``DjmdContent`` column back. Caller holds ``db_lock()``.
 
     Re-reads the row inside the lock: ``update_content`` writes the WHOLE row, so a
-    stale object would clobber every other column.
+    stale object would clobber every other column. rbox 0.1.7 skips a None attribute
+    (measured 2026-12-10: the column kept the run's artist id, only ``rb_local_usn``
+    moved), so NULL goes back as "". The row is read back: False unless the column
+    now holds the restored value.
     """
+    want = "" if value is None else value
     try:
         item = db.get_content_by_id(content_id)  # type: ignore[attr-defined]
         if item is None:
             return False
-        setattr(item, column, value)
+        setattr(item, column, want)
         if not db.update_content(item):  # type: ignore[attr-defined]
             return False
+        landed = db.get_content_by_id(content_id)  # type: ignore[attr-defined]
     except Exception as exc:  # rbox raises its own error types
         logger.warning("metadata_fixer: column restore failed for %s: %s", content_id, exc)
+        return False
+    if landed is None or _text(getattr(landed, column, None)) != _text(want):
+        logger.warning("metadata_fixer: column restore of %s.%s did not land", content_id, column)
         return False
     cached = db.get_track_details(content_id)
     if cached is not None:

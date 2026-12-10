@@ -544,6 +544,9 @@ Followed by 8 `def _rule_{1..8}(track: dict) -> Match | None` functions register
 - UI check (Browser pane, dev backend + Vite from the fixer worktree, synthetic 6-track `standalone.xml`, undo log + APPDATA sandboxed, tag writes refused): rule 1 row unticked + note shown; `Strobe (MAU5001)` → rule 8 only; `Song (Lyrics)` no finding. One title edited behind the open scan → "3 changes written to 3 tracks · 1 track skipped (changed since the scan)."; Revert from History 3/3, 0 conflicts, edited title kept. No library copy (copy step permission-denied) → master.db paths (blocker, stale guard) unit-tested only.
 - Found: XML mode scans 0 tracks (XML rows carry `id`, `scan_report` reads `ID`); the check above ran with a harness shim adding `ID`. Registry todo.
 
+### 2026-12-10 — PR #129 review round 2 (fixer agent, `feat/metadata-fixer-m0-m1`)
+- **Blocker fixed:** revert of a rule-1 artist on a row with `ArtistID` NULL. rbox 0.1.7 `update_content` skips a None attribute (measured: column kept, only `rb_local_usn` moved) → run `reverted`, master.db still linked the new artist. Restore now writes `""` for NULL (library + Rekordbox read both as no artist; library copy: 255 rows NULL, 295 `""`) and reads the row back; not landed = failed, mutation stays pending, run `revert_partial`.
+
 ---
 
 ## Decision / Outcome

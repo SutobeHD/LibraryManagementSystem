@@ -15,10 +15,12 @@
     track changed since the scan, in the app or in Rekordbox, is skipped. File tags
     follow Settings ("write tags to files").
   - Every change is journalled. History reverts a run: the old title and artist go
-    back into the library. A re-tagged file comes back byte for byte if the app had
-    not written to it before the run; otherwise the old title and artist are
-    written back into its tags. A field changed since the run, in the app or in
-    Rekordbox, is kept. An artist the fix created stays in the library, unused.
+    back into the library (a track that had no artist has none again). A re-tagged
+    file comes back byte for byte if the app had not written to it before the run;
+    otherwise the old title and artist are written back into its tags. A field
+    changed since the run, in the app or in Rekordbox, is kept. A change the
+    library did not take back stays in History for another try. An artist the fix
+    created stays in the library, unused.
 - Format converter:
   - Fixed: rolling a batch back copied the whole library database snapshot over
     the open database. The copy failed on a locked file and every following read
