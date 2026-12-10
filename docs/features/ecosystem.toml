@@ -1,0 +1,149 @@
+[area]
+id = "ecosystem"
+name = "Ökosystem & Library-Format"
+order = 14
+desc = "Ein offenes Library-Format, das eine Familie von Apps teilt: Library-Manager (LMS), DJ-App, Player-App, Mobile-Streaming, Open-Source-Streaming-DJ-App. Noch kein Code - Planung."
+
+# ── Format & Kern ─────────────────────────────────────────────────────────
+
+[[feature]]
+id = "library-ecosystem"
+group = "Format & Kern"
+name = "LMS-Ökosystem (Dach)"
+status = "research"
+desc = "Eine Library, viele Apps: gemeinsames Format + SDK + Geräte-Sync (P2P), auf dem alle Ökosystem-Apps aufsetzen."
+research = "platform-library-ecosystem"
+related = ["standalone-library-mode", "rekordbox-free-workflow-toggles", "usb-onelibrary-export"]
+todo = ["8 User-Entscheidungen offen (OQ1-8 im Research-Doc, Recherche läuft auf Arbeits-Defaults): Rekordbox ablösen, Open-Source-Umfang, Handy-Bearbeitungsumfang, PWA-Companion, Zeitpunkt, Streaming-Bedeutung, DJ-Apps, Rust-Kern-Ausnahme"]
+notes = "Idee 2026-12-01 im Chat. Heute hat LMS kein eigenes Format: Wahrheit = Rekordbox master.db (Live) oder rekordbox.xml (Standalone) plus ~7 Sidecar-SQLite-Stores (artist_store, variants, popularity, taste, download_registry, auth, analysis_cache). Namenskollision: 'LMS' = auch 'Lightweight Music Server' (epoupon/lms, OpenSubsonic-Server)."
+
+[[feature]]
+id = "library-format-spec"
+group = "Format & Kern"
+name = "Offenes Library-Format (Spec)"
+status = "research"
+parent = "library-ecosystem"
+desc = "Versioniertes, dokumentiertes Format (SQLite + Inhalts-Ordner) für Tracks, Playlists, Cues, Beatgrids, Analyse, Tags, History - lesbar/schreibbar von jeder Ökosystem-App."
+research = "platform-library-ecosystem"
+todo = ["Track-Identität geräteunabhängig (UUID + Audio-Hash, Pfade pro Gerät)", "Erweiterungs-Namespaces pro App, unbekannte Daten bleiben beim Round-Trip erhalten", "Verhältnis zu OneLibrary klären (Export-Ziel, nicht Master)"]
+
+[[feature]]
+id = "library-core-sdk"
+group = "Format & Kern"
+name = "Library-Core-SDK"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-format-spec"]
+desc = "Referenz-Implementierung des Formats: lesen, schreiben, migrieren, synchronisieren - eine Codebasis für Desktop, Mobile und Server."
+todo = ["Sprache/Bindings entscheiden (Kandidat: Rust-Kern + PyO3 für die Sidecar, uniffi für Mobile, WASM für Web)"]
+
+[[feature]]
+id = "library-multi-device-sync"
+group = "Format & Kern"
+name = "Geräte-Sync (P2P, local-first)"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-core-sdk"]
+related = ["paired-device-tokens"]
+desc = "Jede installierte Ökosystem-App ist ein Peer mit eigener Kopie der Library: Änderungen offline machen, direkt zwischen Geräten abgleichen, ohne zentralen Server und ohne Cloud."
+notes = "User 2026-12-01: Mehrgeräte-Betrieb über mehrere installierte Apps (welche noch offen), auch ein einfacher Client soll reichen - Zweck Backups auf mehreren Geräten + Sync zwischen Geräten. User 2026-12-01: auch am Handy bearbeiten -> jeder Peer schreibt, Mehrschreiber-Konfliktregeln Pflicht (nicht 'nur PC editiert'). Nie die laufende SQLite-Datei per Dateisync (Syncthing/Dropbox) kopieren - Konflikte/Korruption."
+todo = ["Metadaten per Änderungs-Log (Feld-genau, Geräte-Uhr), Audio/Analyse/Artwork per Inhalts-Hash übertragen", "Audio-Hash nur über die Audiodaten, nicht über Tag-Bereiche - sonst ändert jede Tag-Änderung die Identität der Datei", "Überschriebene Werte bei Konflikt im Verlauf behalten (wiederherstellbar); Konfliktliste für Beatgrid/Cues statt still überschreiben", "Pro Gerät wählbar: komplette Kopie vs. Teilmenge (Handy)", "Transport: LAN-Discovery + Verbindung übers Internet ohne Port-Freigabe (Kandidat iroh 1.x: Hole-Punching + Relay, BLAKE3-Blobs)", "Pairing: Geräteschlüssel gegenseitig statt Bearer-Token vom Zentralserver - paired-device-tokens als Vorlage"]
+
+[[feature]]
+id = "library-sync-node"
+group = "Format & Kern"
+name = "Einfacher Sync-Client (Backup-Knoten)"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-multi-device-sync"]
+related = ["docker-deploy"]
+desc = "Schlanke App ohne Oberfläche (oder mit Status-Seite) für PC, NAS, Raspberry Pi oder Docker: hält eine komplette Kopie der Library samt Audio und antwortet anderen Geräten beim Abgleich."
+
+[[feature]]
+id = "library-remote-access"
+group = "Format & Kern"
+name = "Unterwegs erreichbar"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-multi-device-sync"]
+desc = "Geräte gleichen auch außerhalb des Heimnetzes ab (Handy unterwegs <-> PC/Sync-Knoten zu Hause), ohne Port-Freigabe im Router."
+todo = ["Relay-Wahl: öffentliche iroh-Relays (Ende-zu-Ende-verschlüsselt, Betreiber sieht IPs) vs. eigener Relay auf kleinem VPS vs. Tailscale"]
+notes = "User 2026-12-01: 'irgendwann auch unterwegs erreichbar' -> spätere Phase; zuerst nur Heimnetz. Protokoll von Anfang an so bauen, dass Unterwegs nur ein weiterer Verbindungsweg ist."
+
+[[feature]]
+id = "library-device-transcodes"
+group = "Format & Kern"
+name = "Offline-Kopien in wählbarer Qualität"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-multi-device-sync"]
+related = ["format-converter", "download-format-setting", "audio-stream-route"]
+desc = "Teil-Geräte (Handy) halten Audio offline wahlweise im Original oder als kleinere Kopie (z. B. AAC/Opus) - pro Gerät/Playlist einstellbar, Original im WLAN nachladbar."
+todo = ["Qualitätsstufen festlegen (Original / Hoch / Sparsam) + Speicher-Budget pro Gerät", "Umwandeln auf PC/Sync-Knoten (Auftrag), Ergebnis dort zwischenspeichern; Handy holt nur die fertige Kopie", "Kopie hat eigenen Hash, gehört aber zur Track-Identität des Originals - Bearbeitungen landen immer am Track, nie an der Kopie", "Encoder-Vorlauf (AAC-Priming ~48 ms, siehe evaluated_library-format-converter) beim Abspielen/Cue-Setzen auf der Kopie ausgleichen - sonst verschieben sich Cues/Beatgrid gegenüber dem Original"]
+notes = "User 2026-12-01: Audio auch offline aufs Handy, aber nicht immer in voller Originalqualität."
+
+[[feature]]
+id = "library-backup-history"
+group = "Format & Kern"
+name = "Backup-Verlauf & Wiederherstellen"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-multi-device-sync"]
+desc = "Sync ist kein Backup: Löschungen und Fehler wandern mit. Darum Verlauf (Änderungs-Log aufbewahren, Snapshots), Papierkorb für Audio auf Backup-Knoten und Wiederherstellen auf einen Zeitpunkt."
+
+# ── Server ────────────────────────────────────────────────────────────────
+
+[[feature]]
+id = "library-server"
+group = "Server"
+name = "Streaming-Schnittstelle (OpenSubsonic)"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-sync-node"]
+related = ["audio-stream-route", "paired-device-tokens", "mobile-companion", "docker-deploy"]
+desc = "Optionale Fähigkeit eines Peers (z. B. Sync-Knoten auf PC/NAS): Library per OpenSubsonic streamen - fremde Mobile-Apps funktionieren sofort, ohne eigene Kopie auf dem Handy."
+todo = ["OpenSubsonic-API: kompatibel mit bestehenden Mobile-Clients (Symfonium, Amperfy, Supersonic, Feishin ...)"]
+notes = "Seit User-Antwort 2026-12-01 kein zentraler Server mehr: Sync läuft P2P zwischen Peers, Streaming ist nur ein Zusatz für Geräte ohne eigene Kopie."
+
+# ── Apps ──────────────────────────────────────────────────────────────────
+
+[[feature]]
+id = "eco-player-app"
+group = "Apps"
+name = "Player-App (Hören)"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-core-sdk"]
+desc = "Normale Musik-Player-App auf derselben Library: hören, Playlists, Bewertungen, Play-History zurück in die Library."
+
+[[feature]]
+id = "eco-dj-app"
+group = "Apps"
+name = "DJ-App (Desktop)"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-core-sdk"]
+related = ["rust-native-playback", "recording-booth"]
+desc = "Performance-DJ-App, die direkt auf der Ökosystem-Library läuft (Cues, Grids, History ohne Export-Umweg)."
+todo = ["Selbst bauen (Rust-Audio-Engine existiert) vs. Mixxx-Adapter - mit dem User klären"]
+
+[[feature]]
+id = "eco-mobile-streaming"
+group = "Apps"
+name = "Mobile-App (bearbeiten + streamen)"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-multi-device-sync"]
+related = ["mobile-companion", "paired-device-tokens", "library-server"]
+desc = "Handy-App als vollwertiger Schreib-Peer: Library bearbeiten (auch offline), Metadaten komplett, Audio-Auswahl offline, Rest per Stream von einem anderen Peer."
+todo = ["Plattform: Kandidat Tauri 2 Mobile (Rust-Kern + iroh laufen nativ, React-UI wiederverwendbar) - eine PWA kann kein P2P/Hintergrund-Sync", "Schwere Arbeit (Analyse, Konvertierung, Download) als Auftrag an PC/Sync-Knoten statt auf dem Handy rechnen"]
+notes = "User 2026-12-01: Man soll auch am Handy bearbeiten können. Überschneidung mit mobile-companion (PWA, dünner Client, braucht laufende Haupt-App) - Verhältnis klären: frühe Zwischenlösung oder abgelöst."
+
+[[feature]]
+id = "eco-oss-streaming-dj"
+group = "Apps"
+name = "Open-Source-Streaming-DJ-App"
+status = "idea"
+parent = "library-ecosystem"
+depends_on = ["library-format-spec"]
+desc = "Quelloffene DJ-App, die Tracks gestreamt auflegt - Bedeutung von 'Streaming' (eigener Server vs. Streaming-Dienste) noch offen."
