@@ -19,6 +19,7 @@ superseded_by: []
 
 - 2026-12-02 — implement/inprogress_ — created; built autonomously on the user's instruction 2026-12-02: 'continue finish 0.1 ... dann geh zu 0.2 weiter und mach da weiter, was du selber machen kannst'
 - 2026-12-09 — implement/inprogress_ — PC proof complete incl. UI; registry `getestet`; stays inprogress_ until owner sign-off (live merge waits on decision 5)
+- 2026-12-10 — implement/inprogress_ — PR #138 open (`feat/duplicate-finder-fingerprint`); full suite at `1a5feeb` 3593 passed / 2 skipped; stays inprogress_ until owner sign-off
 
 ## Original Idea (verbatim — never edit)
 
