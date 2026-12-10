@@ -253,6 +253,8 @@ def spectrogram_png(path: str, *, title: str = "", subtitle: str = "") -> bytes:
     expected = int((info.duration_s or 600.0) * rate)
     acc = SpectrogramAccumulator(rate, out_ch, expected, PLOT_W)
     d = probe.decode_profile(path, info.sample_rate, info.channels, on_pcm=acc.feed_bytes)
+    if d.timed_out:  # a partial picture would be cached as the file's spectrogram
+        raise SpectrogramError("decode timeout")
     m = acc.matrix()
     if m is None:
         raise SpectrogramError("decodes to no audio")

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -32,6 +33,15 @@ FFPROBE_TIMEOUT_S = 30
 DECODE_TIMEOUT_S = 600
 #: Pipe read size (bytes). ~1.5 s of 48 kHz stereo s16.
 READ_CHUNK = 1 << 18
+#: Seconds between two looks at the stop flag and the decode deadline. The pipe
+#: is read in its own thread, so an ffmpeg that stalls without writing (hung
+#: network share, dying disk, cloud placeholder) cannot hold the worker.
+POLL_S = 0.25
+#: Chunks the pipe reader may run ahead of the spectrum (bounds the memory).
+QUEUE_CHUNKS = 4
+#: Wait for a killed ffmpeg to exit; one that cannot (stuck in kernel I/O) is
+#: left behind, the worker moves on.
+KILL_WAIT_S = 5.0
 #: Highest rate decoded natively; DSD and other exotic rates are resampled to it.
 MAX_DECODE_RATE = 192000
 #: Characters of ffmpeg's error output kept per track.
@@ -263,6 +273,29 @@ def _decode_rate(sample_rate: int) -> int:
     return min(sample_rate, MAX_DECODE_RATE)
 
 
+def _kill(proc: subprocess.Popen[bytes]) -> None:
+    try:
+        proc.kill()
+    except OSError as e:
+        logger.debug("quality: ffmpeg kill failed (%s)", type(e).__name__)
+
+
+def _reap(proc: subprocess.Popen[bytes], timeout: float) -> bool:
+    """Wait for ``proc``, kill it once ``timeout`` has passed. False: it would not exit."""
+    try:
+        proc.wait(timeout=timeout)
+        return True
+    except subprocess.TimeoutExpired:
+        pass
+    _kill(proc)
+    try:
+        proc.wait(timeout=KILL_WAIT_S)
+        return True
+    except subprocess.TimeoutExpired:
+        logger.warning("quality: ffmpeg pid %s did not exit after kill", proc.pid)
+        return False
+
+
 def decode_profile(
     path: str,
     sample_rate: int,
@@ -272,9 +305,11 @@ def decode_profile(
 ) -> DecodeResult:
     """Decode ``path`` to s16le through ffmpeg and accumulate its spectrum.
 
-    ``channels`` > 2 is downmixed to stereo. ``should_stop`` is polled between
-    reads; a True answer kills ffmpeg and returns ``stopped=True``. ``on_pcm``
-    receives every raw chunk (the spectrogram renderer taps the same decode).
+    ``channels`` > 2 is downmixed to stereo. ``should_stop`` and the
+    DECODE_TIMEOUT_S deadline are checked every POLL_S, also while ffmpeg writes
+    nothing; either one kills ffmpeg and returns ``stopped`` / ``timed_out``.
+    ``on_pcm`` receives every raw chunk (the spectrogram renderer taps the same
+    decode).
     """
     # numpy + scipy load with the first decode, not when app.main imports the router.
     from .spectrum import SpectrumAccumulator
@@ -322,37 +357,68 @@ def decode_profile(
             if sum(len(c) for c in err_chunks) < 64_000:
                 err_chunks.append(line)
 
-    t_err = threading.Thread(target=_drain_stderr, daemon=True)
+    t_err = threading.Thread(target=_drain_stderr, name="quality-decode-err", daemon=True)
     t_err.start()
 
-    stopped = False
-    timed_out = False
-    assert proc.stdout is not None
+    # A blocking pipe read would hide the stop flag and the deadline for as long as
+    # ffmpeg writes nothing: it runs in its own thread, b"" marks the end of output.
+    chunks: queue.Queue[bytes] = queue.Queue(maxsize=QUEUE_CHUNKS)
+    abandoned = threading.Event()
+
+    def _put(item: bytes) -> bool:
+        while not abandoned.is_set():
+            try:
+                chunks.put(item, timeout=POLL_S)
+                return True
+            except queue.Full:
+                continue
+        return False
+
+    def _read_stdout() -> None:
+        assert proc.stdout is not None
+        try:
+            while True:
+                data = proc.stdout.read(READ_CHUNK)
+                if not data or not _put(data):
+                    return
+        except (OSError, ValueError) as e:
+            logger.debug("quality: decode pipe read ended (%s)", type(e).__name__)
+        finally:
+            _put(b"")
+
+    t_out = threading.Thread(target=_read_stdout, name="quality-decode-out", daemon=True)
+    t_out.start()
+
+    finished = stopped = timed_out = False
+    deadline = started + DECODE_TIMEOUT_S
     try:
         while True:
+            try:
+                data = chunks.get(timeout=POLL_S)
+            except queue.Empty:
+                data = None
+            if data == b"":
+                finished = True
+                break
+            if data:
+                acc.feed_bytes(data)
+                if on_pcm is not None:
+                    on_pcm(data)
             if should_stop is not None and should_stop():
                 stopped = True
                 break
-            if time.monotonic() - started > DECODE_TIMEOUT_S:
+            if time.monotonic() > deadline:
                 timed_out = True
                 break
-            data = proc.stdout.read(READ_CHUNK)
-            if not data:
-                break
-            acc.feed_bytes(data)
-            if on_pcm is not None:
-                on_pcm(data)
     finally:
-        if stopped or timed_out:
-            proc.kill()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=10)
-        t_err.join(timeout=5)
+        abandoned.set()
+        if not finished:
+            _kill(proc)
+        exited = _reap(proc, 10.0 if finished else KILL_WAIT_S)
+        t_out.join(timeout=KILL_WAIT_S if exited else 0.0)
+        t_err.join(timeout=KILL_WAIT_S if exited else 0.0)
 
-    err = b"".join(err_chunks).decode("utf-8", errors="replace").strip()
+    err = b"".join(list(err_chunks)).decode("utf-8", errors="replace").strip()
     lines = [ln for ln in err.splitlines() if ln.strip()]
     profile, _ = acc.profile()
     return DecodeResult(

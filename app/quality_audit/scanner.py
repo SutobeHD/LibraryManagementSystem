@@ -50,7 +50,7 @@ class ScanBusyError(RuntimeError):
 
 
 class ToolFailure(RuntimeError):
-    """ffprobe / ffmpeg did not run or was ended from outside: nothing about the file.
+    """ffprobe / ffmpeg did not run, was ended from outside or stalled: nothing about the file.
 
     Not stored - a stored row would rate the file D (undecodable / truncated) and
     keep it cached; unstored, the next scan measures it again.
@@ -100,16 +100,15 @@ def measure_file(
         d = probe.decode_profile(path, info.sample_rate, info.channels, should_stop)
         if d.stopped:
             return None
-        if not d.timed_out and (
-            probe.tool_failed(d.returncode) or (d.error_text or "").startswith("ffmpeg-start:")
-        ):
+        if d.timed_out:  # stalled read or hung decoder; stored it would rate "truncated" (D)
+            raise ToolFailure(f"ffmpeg decode timeout ({probe.DECODE_TIMEOUT_S} s)")
+        if probe.tool_failed(d.returncode) or (d.error_text or "").startswith("ffmpeg-start:"):
             raise ToolFailure(f"ffmpeg rc={d.returncode} {d.error_text or ''}".strip())
         st = d.stats
         decode = {
             "decoded_s": round(d.decoded_s, 3),
-            "error_lines": d.error_lines + (1 if d.timed_out else 0),
-            "error_text": ("decode timeout; " if d.timed_out else "") + (d.error_text or "")
-            or None,
+            "error_lines": d.error_lines,
+            "error_text": d.error_text,
             "returncode": d.returncode,
             "sample_rate": d.sample_rate,
             "channels": d.channels,

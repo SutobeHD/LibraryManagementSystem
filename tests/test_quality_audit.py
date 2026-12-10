@@ -11,9 +11,11 @@ import asyncio
 import itertools
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -499,6 +501,72 @@ def test_measure_file_raises_tool_failure(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(probe, "decode_profile", lambda *a, **k: killed)
     with pytest.raises(scanner.ToolFailure):  # was stored as "truncated" (D)
         scanner.measure_file(str(f), listing)
+
+    stalled = probe.DecodeResult(None, 4096, SR, 2, None, 12.0, 0, None, 1, False, True, 600)
+    monkeypatch.setattr(probe, "decode_profile", lambda *a, **k: stalled)
+    with pytest.raises(scanner.ToolFailure):  # a decode timeout was stored as "truncated" (D)
+        scanner.measure_file(str(f), listing)
+
+
+def _child_decoder(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
+    """Every ffmpeg the decode starts is ``python -c <code>`` instead (no ffmpeg needed)."""
+    real_popen = subprocess.Popen
+    monkeypatch.setattr(
+        probe.ffmpeg_resolver, "resolve_for_encoder", lambda enc: SimpleNamespace(binary="ffmpeg")
+    )
+    monkeypatch.setattr(
+        probe.subprocess, "Popen", lambda cmd, **kw: real_popen([sys.executable, "-c", code], **kw)
+    )
+
+
+def test_decode_that_writes_nothing_times_out_and_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An ffmpeg that writes nothing is killed at the decode timeout and on stop.
+
+    Review PR #139: both were only checked between two pipe reads, so an ffmpeg
+    stalled without output (hung share, dying disk) held its worker until it exited:
+    a stop stayed in 'stopping', the 600 s timeout never fired.
+    """
+    _child_decoder(monkeypatch, "import time; time.sleep(30)")
+    monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 1.0)
+    t0 = time.monotonic()
+    d = probe.decode_profile("stalled.flac", SR, 2)
+    assert time.monotonic() - t0 < 1.0 + 3.0
+    assert d.timed_out and not d.stopped and d.decoded_s == 0.0
+
+    monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 600)
+    t0 = time.monotonic()
+    d = probe.decode_profile("stalled.flac", SR, 2, should_stop=lambda: time.monotonic() - t0 > 0.3)
+    assert time.monotonic() - t0 < 0.3 + 3.0
+    assert d.stopped and not d.timed_out
+
+
+def test_decode_reads_the_whole_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The pipe reader thread hands over every byte and ends with the process."""
+    _child_decoder(monkeypatch, f"import sys; sys.stdout.buffer.write(bytes({SR * 3 * 4}))")
+    t0 = time.monotonic()
+    d = probe.decode_profile("ok.wav", SR, 2)
+    assert d.decoded_s == pytest.approx(3.0) and d.returncode == 0
+    assert not d.stopped and not d.timed_out
+    assert time.monotonic() - t0 < 10
+
+
+def test_stop_ends_a_scan_whose_decoders_write_nothing(
+    qstore: Path, library_files: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _child_decoder(monkeypatch, "import time; time.sleep(30)")
+    monkeypatch.setattr(probe, "ffprobe", lambda p: _probe("aac", 256))
+    sc = scanner.QualityScanner()
+    sc.start(scanner.scan_jobs(library_files), workers=2)
+    deadline = time.monotonic() + 5
+    while len(sc.status()["current"]) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    time.sleep(0.5)  # both workers sit in a decode that writes nothing
+    t0 = time.monotonic()
+    sc.stop()
+    assert sc.wait(5) and time.monotonic() - t0 < 5
+    st = sc.status()
+    assert st["state"] == "stopped" and st["done"] == 0
+    assert store.count_measurements() == 0
 
 
 def test_tool_failure_stores_nothing_and_the_next_scan_retries(

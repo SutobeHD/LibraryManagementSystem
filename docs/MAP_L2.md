@@ -1268,7 +1268,7 @@ File-side inputs of the quality audit: ffprobe facts, the lossy original, the PC
 Resumable background scan + report / re-format plan assembly.
 
 - `ScanBusyError` — A scan is already running.
-- `ToolFailure` — ffprobe / ffmpeg did not run or was ended from outside: nothing about the file.
+- `ToolFailure` — ffprobe / ffmpeg did not run, was ended from outside or stalled: nothing about the file.
 - `ScanJob`
 - `is_stream()`
 - `measure_file()` — Measure one file.
@@ -5602,6 +5602,9 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_tool_failure_codes_are_not_file_problems()`
 - `test_ffprobe_that_cannot_start_reports_a_tool_error()`
 - `test_measure_file_raises_tool_failure()` — PC run 2026-12-07: ffprobe that never started -> 56 files stored as undecodable (D).
+- `test_decode_that_writes_nothing_times_out_and_stops()` — An ffmpeg that writes nothing is killed at the decode timeout and on stop.
+- `test_decode_reads_the_whole_pipe()` — The pipe reader thread hands over every byte and ends with the process.
+- `test_stop_ends_a_scan_whose_decoders_write_nothing()`
 - `test_tool_failure_stores_nothing_and_the_next_scan_retries()`
 - `quality_api()`
 - `test_routes_scan_report_override_plan()`
