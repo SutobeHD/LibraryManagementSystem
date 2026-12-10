@@ -121,6 +121,7 @@ from .duplicate_merge import track_id as merge_track_id
 from .genre_atlas import get_atlas, library_spelling
 from .library_artwork import COVERS_DIR, ArtworkPathError, resolve_artwork_path
 from .metadata_fixer import schema as fixer_log
+from .metadata_fixer import service as fixer_service
 from .phrase_generator import (
     BEATS_PER_BAR,
     PhraseNotAnalysedError,
@@ -1444,6 +1445,168 @@ def merge_metadata(r: MergeReq):
         return {"status": "success"}
     except Exception as e:
         raise HTTPException(500, str(e))
+
+
+# --- METADATA FIXER (docs/research/implement/inprogress_metadata-name-fixer.md) -------
+#
+# scan + CSV are pure reads: no master.db write, no undo-log row. apply / revert run as
+# background jobs on the fixer's own single-flight runner; the applier takes db_lock()
+# around every master.db write and journals each change in metadata_fixer_log.db (the
+# log the artist merge shares — runs are told apart by their note kind, both ways).
+
+
+class FixerItem(BaseModel):
+    track_id: str
+    rule_id: int
+    before: dict[str, str]  # the values the scan showed; a changed row is skipped
+
+
+class FixerApplyReq(BaseModel):
+    items: list[FixerItem]
+    reviewed: int | None = None  # "I reviewed N tracks" — required above the gate
+
+
+class FixerRevertReq(BaseModel):
+    run_id: str
+
+
+def _fixer_rule_ids(rules: str | None) -> list[int] | None:
+    if not rules:
+        return None
+    try:
+        return sorted({int(part) for part in rules.split(",") if part.strip()})
+    except ValueError:
+        raise HTTPException(400, "rules must be comma-separated rule ids") from None
+
+
+def _fixer_write_tags() -> bool:
+    """Tags follow Settings > "write tags to files", like every other metadata edit."""
+    return bool(SettingsManager.load().get("write_tags_to_files", True))
+
+
+def _fixer_report(rules: str | None) -> dict[str, Any]:
+    if not db.loaded:
+        raise HTTPException(400, "Library not loaded")
+    return fixer_service.scan_report(db.get_all_tracks(), rule_ids=_fixer_rule_ids(rules))
+
+
+def _fixer_abort() -> Callable[[], bool] | None:
+    return _is_rekordbox_running if getattr(db, "mode", None) == "live" else None
+
+
+@app.get("/api/metadata-fixer/scan", dependencies=[Depends(require_session)])
+def metadata_fixer_scan(rules: str | None = None):
+    """Every malformed artist/title finding of the loaded library. Writes nothing."""
+    return {**_fixer_report(rules), "write_tags": _fixer_write_tags()}
+
+
+@app.get("/api/metadata-fixer/scan.csv", dependencies=[Depends(require_session)])
+def metadata_fixer_scan_csv(rules: str | None = None) -> Response:
+    """The scan report as CSV, one line per changed field. Writes nothing."""
+    return Response(
+        content=fixer_service.report_csv(_fixer_report(rules)),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="metadata-fixer-scan.csv"'},
+    )
+
+
+@app.post("/api/metadata-fixer/apply", dependencies=[Depends(require_session)])
+def metadata_fixer_apply(r: FixerApplyReq):
+    """Write the reviewed findings. Returns a job id — poll `/api/metadata-fixer/jobs/{id}`.
+
+    Each item names one ticked finding with the `before` values the scan showed; a
+    track whose row changed since is skipped. More than `REVIEW_GATE_TRACKS` tracks
+    need `reviewed` == that track count (the "I reviewed N tracks" confirmation).
+    """
+    if not db.loaded:
+        raise HTTPException(400, "Library not loaded")
+    _reject_while_rekordbox_runs("fixing track names")
+    if not r.items:
+        raise HTTPException(400, "items must name at least one finding")
+    if len(r.items) > fixer_service.MAX_ITEMS:
+        raise HTTPException(400, f"At most {fixer_service.MAX_ITEMS} findings per apply")
+    tracks = len({item.track_id for item in r.items})
+    if tracks > fixer_service.REVIEW_GATE_TRACKS and r.reviewed != tracks:
+        raise HTTPException(400, f"Confirm the review of all {tracks} tracks (reviewed={tracks})")
+    if _artist_job_lock.locked():
+        raise HTTPException(409, "An artist-hub job is running; apply once it has finished")
+
+    plan = fixer_service.plan_fixes(db, [item.model_dump() for item in r.items])
+    if not plan.fixes:
+        reasons = sorted({s["reason"] for s in plan.skipped})
+        raise HTTPException(409, f"Nothing to apply ({', '.join(reasons)}) — scan again")
+    write_tags = _fixer_write_tags()
+    should_abort = _fixer_abort()
+
+    def _work(progress: Callable[[int, int], None]) -> dict[str, Any]:
+        return fixer_service.run_apply(
+            db, plan, write_tags=write_tags, should_abort=should_abort, progress=progress
+        )
+
+    job_id = fixer_service.JOBS.start("apply", len(plan.fixes), _work)
+    if job_id is None:
+        raise HTTPException(409, "A metadata-fixer job is already running")
+    return {
+        "status": "ok",
+        "data": {
+            "job_id": job_id,
+            "total": len(plan.fixes),
+            "tracks": plan.tracks_to_change,
+            "skipped": plan.skipped,
+            "write_tags": write_tags,
+        },
+    }
+
+
+@app.post("/api/metadata-fixer/revert", dependencies=[Depends(require_session)])
+def metadata_fixer_revert(r: FixerRevertReq):
+    """Replay one fixer run in reverse. Returns a job id.
+
+    Only fixer runs: replaying an artist-merge run here would restore the wrong field.
+    A field edited after the run is left as it is (counted as a conflict).
+    """
+    if not db.loaded:
+        raise HTTPException(400, "Library not loaded")
+    run = None
+    if fixer_log.db_exists():
+        fixer_log.init_db()
+        run = fixer_log.get_run(r.run_id)
+    if run is None:
+        raise HTTPException(404, f"Unknown metadata-fixer run: {r.run_id}")
+    if not fixer_service.is_fixer_run(run):
+        raise HTTPException(400, f"Run {r.run_id} is not a metadata-fixer run")
+    _reject_while_rekordbox_runs("reverting track names")
+    if _artist_job_lock.locked():
+        raise HTTPException(409, "An artist-hub job is running; revert once it has finished")
+    pending = fixer_service.pending_count(r.run_id)
+    write_tags = _fixer_write_tags()
+    should_abort = _fixer_abort()
+
+    def _work(progress: Callable[[int, int], None]) -> dict[str, Any]:
+        return fixer_service.run_revert(
+            db, r.run_id, write_tags=write_tags, should_abort=should_abort, progress=progress
+        )
+
+    job_id = fixer_service.JOBS.start("revert", pending, _work)
+    if job_id is None:
+        raise HTTPException(409, "A metadata-fixer job is already running")
+    return {"status": "ok", "data": {"job_id": job_id, "total": pending, "run_id": r.run_id}}
+
+
+@app.get("/api/metadata-fixer/runs", dependencies=[Depends(require_session)])
+def metadata_fixer_runs():
+    """Fixer runs, newest first, with change / pending counts. Artist merges left out."""
+    runs = fixer_service.list_runs()
+    return {"runs": runs, "total": len(runs)}
+
+
+@app.get("/api/metadata-fixer/jobs/{job_id}", dependencies=[Depends(require_session)])
+def metadata_fixer_job(job_id: str):
+    """Poll one apply / revert job."""
+    job = fixer_service.JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(404, f"Job not found: {job_id}")
+    return {"status": "ok", "data": job}
 
 
 @app.get("/api/artists")
