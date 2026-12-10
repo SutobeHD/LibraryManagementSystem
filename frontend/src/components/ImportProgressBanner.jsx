@@ -23,7 +23,7 @@ const ACTIVE_STATES = new Set([
     'ANLZ',
     'Sorting',
 ]);
-const FAIL_STATES = new Set(['Failed', 'Error', 'Analysis Failed']);
+const FAIL_STATES = new Set(['Failed', 'Error', 'Analysis Failed', 'Import Failed']);
 
 const ImportProgressBanner = ({ onOpenManager }) => {
     const { data: importTasks } = useTaskPolling(IMPORT_TASKS_ENDPOINT);

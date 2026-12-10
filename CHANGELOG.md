@@ -10,6 +10,26 @@
   - Fixed: starting a duplicate scan froze the whole app for about 1.4 s on a
     5000-track library while it checked every file path. The check now runs in
     the background.
+- Name Fixer (new, Utilities → Name Fixer):
+  - Finds broken artist/title names: a track number in front of the title
+    ("01 - Intro"), the artist repeated in the title, a catalogue number at the end
+    ("[TNT014]"), HTML entities ("&amp;"), curly quotes and long dashes, and an
+    artist in brackets when the artist field is empty (offered, never ticked by
+    default: check each one). "feat." in a title is only shown. A 5042-track
+    library is scanned in well under a second (97 findings); the report can be
+    saved as CSV.
+  - Nothing is written until you click Apply. Findings are ticked per track and
+    grouped by rule; more than 50 tracks need "I reviewed all N tracks" first. A
+    track changed since the scan, in the app or in Rekordbox, is skipped whole:
+    neither its title nor its artist is changed. File tags follow Settings
+    ("write tags to files").
+  - Every change is journalled. History reverts a run: the old title and artist go
+    back into the library (a track that had no artist has none again). A re-tagged
+    file comes back byte for byte if the app had not written to it before the run;
+    otherwise the old title and artist are written back into its tags. A field
+    changed since the run, in the app or in Rekordbox, is kept. A change the
+    library did not take back stays in History for another try. An artist the fix
+    created stays in the library, unused.
 - Format converter:
   - Fixed: rolling a batch back copied the whole library database snapshot over
     the open database. The copy failed on a locked file and every following read
@@ -50,6 +70,33 @@
   - Fixed: a track whose Rekordbox file name differed from its file (case, or a
     stale "(1)") was renamed back and forth on the stick by every sync, or put on
     it twice; both export passes now name it after the file itself.
+- SoundCloud download format:
+  - New: Settings → Export → Format Defaults picks the format every SoundCloud
+    download is saved in: AIFF (default for new installs), ALAC, FLAC, WAV, MP3 or
+    Original. A stored "auto" keeps working as Original, so nothing changes for an
+    existing setup. Lossy streams stay lossy inside a lossless file (the note under
+    the dropdown says so); MP3 is 320 kbps CBR from lossless sources and keeps a
+    lossy source's own bitrate; lossy sources become 16-bit FLAC/ALAC, not 24-bit.
+  - New: each download card in the Download Manager shows what happened to the
+    format ("AAC → AIFF"), red when the conversion failed and the file stayed as
+    served.
+  - Fixed: the old AIFF conversion dropped the source file's own tags and could
+    overwrite another download of the same name.
+  - Fixed: a download whose library import failed (e.g. Rekordbox running) said
+    "Completed" and was skipped as a duplicate from then on, so it never reached the
+    library. It now says "Import Failed", and downloading it again imports the file
+    that is already there.
+  - Fixed: a download cut off by closing the app or restarting the backend stayed
+    "in progress" in the download registry, so every later request skipped the track
+    and it never reached the library. The next start frees these entries: downloading
+    the track again imports the file already on disk, or downloads it anew when the
+    first download never finished. A download that never reached the library and
+    whose file was deleted is downloaded again instead of being skipped.
+  - Fixed: a SoundCloud rate limit (HTTP 429) failed downloads as "private or
+    paywall". The downloader now waits and retries, and says "rate limit" when
+    SoundCloud keeps refusing.
+  - Fixed: the hidden aggressive-download switch claimed to use "any signing path";
+    its text now says it only lets 30-second previews through.
 - SoundCloud playlist sync:
   - Fixed: a SoundCloud track could land in its `SC_` playlist as a different local
     track with the same or a similar name (e.g. another artist's "Hollow"), even when
