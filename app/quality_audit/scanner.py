@@ -49,6 +49,14 @@ class ScanBusyError(RuntimeError):
     """A scan is already running."""
 
 
+class ToolFailure(RuntimeError):
+    """ffprobe / ffmpeg did not run or was ended from outside: nothing about the file.
+
+    Not stored - a stored row would rate the file D (undecodable / truncated) and
+    keep it cached; unstored, the next scan measures it again.
+    """
+
+
 @dataclass(frozen=True)
 class ScanJob:
     track_id: str
@@ -74,11 +82,15 @@ def measure_file(
 
     started = time.monotonic()
     info = probe.ffprobe(path)
+    if probe.is_tool_error(info.error):
+        raise ToolFailure(info.error)
     source: dict[str, Any] | None = None
     if not info.error and probe.is_lossless_codec(info.codec):
         original = probe.find_lossy_original(path, listing)
         if original:
             src_info = probe.ffprobe(original)
+            if probe.is_tool_error(src_info.error):  # else the paper tier loses the original
+                raise ToolFailure(src_info.error)
             source = {"name": Path(original).name, "probe": src_info.to_dict()}
     encoder = probe.mp3_encoder_settings(path) if (info.codec or "") == "mp3" else None
     decode: dict[str, Any] | None = None
@@ -88,6 +100,10 @@ def measure_file(
         d = probe.decode_profile(path, info.sample_rate, info.channels, should_stop)
         if d.stopped:
             return None
+        if not d.timed_out and (
+            probe.tool_failed(d.returncode) or (d.error_text or "").startswith("ffmpeg-start:")
+        ):
+            raise ToolFailure(f"ffmpeg rc={d.returncode} {d.error_text or ''}".strip())
         st = d.stats
         decode = {
             "decoded_s": round(d.decoded_s, 3),

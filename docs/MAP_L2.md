@@ -1231,6 +1231,8 @@ quality_audit — honest A-D quality map of the library (feature ``quality-tiers
 
 File-side inputs of the quality audit: ffprobe facts, the lossy original, the PCM decode.
 
+- `tool_failed()` — True when ffprobe / ffmpeg did not run to its own end (see _TOOL_FAILURE_RC).
+- `is_tool_error()` — True for a probe error that says nothing about the file (tool missing / not started).
 - `is_lossless_codec()`
 - `ProbeInfo` — ffprobe facts of the first audio stream (None = unknown).
 - `  ProbeInfo.to_dict()`
@@ -1264,6 +1266,7 @@ File-side inputs of the quality audit: ffprobe facts, the lossy original, the PC
 Resumable background scan + report / re-format plan assembly.
 
 - `ScanBusyError` — A scan is already running.
+- `ToolFailure` — ffprobe / ffmpeg did not run or was ended from outside: nothing about the file.
 - `ScanJob`
 - `is_stream()`
 - `measure_file()` — Measure one file.
@@ -5484,6 +5487,10 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_scan_stops_and_resumes_without_remeasuring()`
 - `test_changed_file_is_stale_and_rescanned()`
 - `test_stop_with_every_worker_mid_decode_ends_stopped()` — All workers leave together on stop; one of them must still close the scan.
+- `test_tool_failure_codes_are_not_file_problems()`
+- `test_ffprobe_that_cannot_start_reports_a_tool_error()`
+- `test_measure_file_raises_tool_failure()` — PC run 2026-12-07: ffprobe that never started -> 56 files stored as undecodable (D).
+- `test_tool_failure_stores_nothing_and_the_next_scan_retries()`
 - `quality_api()`
 - `test_routes_scan_report_override_plan()`
 - `test_mutations_need_a_session()`

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import shutil
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -455,6 +456,70 @@ def test_stop_with_every_worker_mid_decode_ends_stopped(
         assert st["state"] == "stopped" and st["done"] == 0
         assert not sc.is_running()
     assert store.count_measurements() == 0
+
+
+def test_tool_failure_codes_are_not_file_problems() -> None:
+    assert probe.tool_failed(0xC0000142) and probe.tool_failed(0x40010004)
+    assert probe.tool_failed(-9)  # POSIX: killed by a signal
+    for rc in (None, 0, 1, 0xC0000005):  # 0xC0000005: crashed on this file = file defect
+        assert not probe.tool_failed(rc)
+    for err in ("ffprobe-failed(rc=3221225794)", "ffprobe-missing", "ffprobe-os:13"):
+        assert probe.is_tool_error(err)
+    for err in (None, "", "ffprobe-timeout", "t.aiff: Invalid data found when processing input"):
+        assert not probe.is_tool_error(err)
+
+
+def test_ffprobe_that_cannot_start_reports_a_tool_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def run(rc: int, err: bytes):
+        return lambda cmd, **kw: subprocess.CompletedProcess(cmd, rc, b"", err)
+
+    monkeypatch.setattr(probe.ffmpeg_resolver, "resolve_ffprobe", lambda: "ffprobe")
+    monkeypatch.setattr(probe.subprocess, "run", run(0xC0000142, b""))
+    assert probe.is_tool_error(probe.ffprobe("t.aiff").error)
+    monkeypatch.setattr(probe.subprocess, "run", run(1, b"t.aiff: Invalid data found"))
+    info = probe.ffprobe("t.aiff")
+    assert info.error and not probe.is_tool_error(info.error)  # the file's own problem
+
+
+def test_measure_file_raises_tool_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PC run 2026-12-07: ffprobe that never started -> 56 files stored as undecodable (D)."""
+    f = tmp_path / "t.aiff"
+    f.write_bytes(b"x" * 64)
+    listing = probe.DirListingCache()
+    no_start = probe.ProbeInfo(None, None, None, None, None, None, None, "ffprobe-failed(rc=1)")
+    monkeypatch.setattr(probe, "ffprobe", lambda p: no_start)
+    with pytest.raises(scanner.ToolFailure):
+        scanner.measure_file(str(f), listing)
+
+    monkeypatch.setattr(probe, "ffprobe", lambda p: _probe("pcm_s16le"))
+    monkeypatch.setattr(probe, "find_lossy_original", lambda p, listing: None)
+    killed = probe.DecodeResult(
+        None, 4096, SR, 2, None, 117.6, 0, None, 0x40010004, False, False, 1
+    )
+    monkeypatch.setattr(probe, "decode_profile", lambda *a, **k: killed)
+    with pytest.raises(scanner.ToolFailure):  # was stored as "truncated" (D)
+        scanner.measure_file(str(f), listing)
+
+
+def test_tool_failure_stores_nothing_and_the_next_scan_retries(
+    qstore: Path, library_files: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    flaky = library_files[0]["path"]
+
+    def measure(path, listing, should_stop=None):
+        if path == flaky:
+            raise scanner.ToolFailure("ffprobe-failed(rc=3221225794)")
+        return _fake_record(path)
+
+    monkeypatch.setattr(scanner, "measure_file", measure)
+    sc = scanner.QualityScanner()
+    sc.start(scanner.scan_jobs(library_files), workers=2)
+    assert sc.wait(5)
+    st = sc.status()
+    assert st["state"] == "finished" and st["failed"] == 1 and st["measured"] == 5
+    assert st["last_error"] == "ToolFailure"
+    assert store.count_measurements() == 5
+    assert [j.track_id for j in scanner.scan_jobs(library_files)] == ["0"]
 
 
 # ── routes ───────────────────────────────────────────────────────────────────

@@ -66,6 +66,28 @@ if sys.platform == "win32":
     _WIN_FLAGS = 0x08000000 | 0x00004000
 
 
+#: Exit codes of a tool that never ran or was ended from outside - a machine
+#: problem, not a property of the file. Windows: 0xC0000142 DLL init failed (the
+#: process could not start; PC run 2026-12-07: 56 files stored as undecodable),
+#: 0x40010004 terminated by a debugger / job object (2 decodes cut short ->
+#: "truncated"), 0xC000013A Ctrl+C. POSIX: negative = killed by a signal.
+_TOOL_FAILURE_RC = frozenset({0xC0000142, 0x40010004, 0xC000013A})
+#: ProbeInfo.error values that come from the tool, never from the file.
+_TOOL_ERRORS = ("ffprobe-missing", "ffprobe-os:", "ffprobe-failed(")
+
+
+def tool_failed(returncode: int | None) -> bool:
+    """True when ffprobe / ffmpeg did not run to its own end (see _TOOL_FAILURE_RC)."""
+    if returncode is None:
+        return False
+    return returncode < 0 or (returncode & 0xFFFFFFFF) in _TOOL_FAILURE_RC
+
+
+def is_tool_error(error: str | None) -> bool:
+    """True for a probe error that says nothing about the file (tool missing / not started)."""
+    return bool(error) and str(error).startswith(_TOOL_ERRORS)
+
+
 def is_lossless_codec(codec: str | None) -> bool:
     c = (codec or "").lower()
     return c in LOSSLESS_CODECS or c.startswith("pcm_") or c.startswith("dsd_")
@@ -133,6 +155,10 @@ def ffprobe(path: str) -> ProbeInfo:
         data = {}
     streams = data.get("streams") or []
     fmt = data.get("format") or {}
+    if not streams and tool_failed(r.returncode):
+        return ProbeInfo(
+            None, None, None, None, None, None, None, error=f"ffprobe-failed(rc={r.returncode})"
+        )
     if not streams:
         err = (r.stderr or b"").decode("utf-8", errors="replace").strip()[:MAX_ERROR_TEXT]
         return ProbeInfo(
