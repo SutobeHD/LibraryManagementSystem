@@ -541,6 +541,8 @@ Followed by 8 `def _rule_{1..8}(track: dict) -> Match | None` functions register
 - Rule 1: `preselect=False` + note `artist_guess` (0 real-data hits, no precision sample); deny-list + upload/release descriptors, feat./prod. credits, `Pt. N`; catalogue-number paren left to rule 8 (was: rule 1 took "MAU5001" as artist, blocked rule 8 in `compose`).
 - Frontend `applySummary` counted the plan's skips twice (route answer + job result carry the same list).
 - Docs: file revert byte-exact only when no earlier app write (tag-write backup = state before FIRST write); else values re-written (FLAC/OGG bytes differ, OGG probed 2026-12-10). Artist rows an Artist fix created stay.
+- UI check (Browser pane, dev backend + Vite from the fixer worktree, synthetic 6-track `standalone.xml`, undo log + APPDATA sandboxed, tag writes refused): rule 1 row unticked + note shown; `Strobe (MAU5001)` → rule 8 only; `Song (Lyrics)` no finding. One title edited behind the open scan → "3 changes written to 3 tracks · 1 track skipped (changed since the scan)."; Revert from History 3/3, 0 conflicts, edited title kept. No library copy (copy step permission-denied) → master.db paths (blocker, stale guard) unit-tested only.
+- Found: XML mode scans 0 tracks (XML rows carry `id`, `scan_report` reads `ID`); the check above ran with a harness shim adding `ID`. Registry todo.
 
 ---
 
