@@ -3,7 +3,7 @@ slug: tools-nav-and-label-button
 title: Smart Rename + Batch Comment as Utilities tabs; label-playlist button back
 owner: claude
 created: 2026-12-01
-last_updated: 2026-12-02
+last_updated: 2026-12-10
 tags: [frontend, utilities, playlists, labels, metadata]
 related: []
 supersedes: []
@@ -97,3 +97,9 @@ Context (not the user's words): point 3 = Tools view (Smart Rename, Batch Commen
 - Labels (main copy): run 1 33.3 s, button disabled meanwhile, toast "3 new, 0 updated (+0 tracks), 0 unchanged, 0 failed"; fresh read: `Auto Playlists` › `By Label` + 3 playlists = exact label tracks, 0 rows changed. Run 2 0.1 s, "0 new, 0 updated (+0 tracks), 3 unchanged, 0 failed", no playlist / row change, USN same.
 - Real files: 10/10 unchanged (size + mtime_ns + sha256). Real `master.db` mtime moved at 00:42:59 together with `automixPlaylist6.xml` / `master.backup.db` = the user's Rekordbox exit, before this backend started (00:49).
 - Open (registry todos): rename deletes `/` in artists (`Volker RosinNoiseflow`); rename scope starts on the whole library; no progress for long runs; label run holds `db_lock` 33-40 s.
+
+### 2026-12-10 — Review fixes (PR #135)
+- Library view stale: kept mounted (`KEEP_ALIVE_VIEWS`), `PlaylistBrowser` read the Collection only on load / Clean Titles / delete; sidebar Refresh = tree only → renamed rows kept the old path ("Cannot play", editor load fails) until restart; comments stale too. Fix: `utils/libraryEvents.js` (`lms:library-tracks-changed`); ToolsView announces after rename with successes / comment edit with changes; PlaylistBrowser re-reads Collection + open playlist (search kept, late answer for a left playlist dropped). `MetadataView` label/album lists + `DawBrowser` not wired (other branches) → registry todo.
+- Preview overstated: `stream` bucket read "without a local file"; too-long names counted as renames. Copy 5042 rows, default pattern: preview 4930 rename / 112 stream; backend sim (stat only) 4908 ok / 20 file not found / 2 too long. Fix: status `too_long` (name > 255 / path > 259, code points, after `keep`), label "streaming (no file)"; preview now 4928 / 2 too long / 112. Missing files stay invisible to the preview → registry todo.
+- Tests: `renamePattern.test.js` (boundaries, code points, keep-before-length), `libraryEvents.test.js`, pytest `test_path_limit_boundary_matches_the_preview`. Frontend node suite 219/219; full pytest 3608 passed, 3 skipped.
+- UI (Browser pane, own copy 5044 rows incl. 2 copies under `tmp/navtools_r8_audio`): library preview 4930 / 2 too long / 112 streaming; 260-char pattern → 2 rows "(name too long, skipped)", button disabled. Rename on `NAVTOOLS R8` → 2; reload requests fired without a click; playlist + Collection rows play (muted) from the new path. Comment append / remove → 2 each, reload answer carries the comment. Fresh rbox read: 2 rows → new existing files, 0 of 5042 other rows changed; real originals 2/2 unchanged.
