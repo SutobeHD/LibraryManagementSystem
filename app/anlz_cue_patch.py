@@ -143,12 +143,18 @@ def _patch_one_file(path: Path, memory_cues: list[dict[str, Any]], include_pco2:
 
 def read_beats_from_anlz(anlz_dir: str) -> list[float]:
     """
-    Read beat timestamps (in seconds) from a track's ANLZ PQTZ tag.
+    Beat timestamps (s) from a track's ANLZ PQTZ tag, from its first downbeat on.
 
     rbox's MasterDb exposes no beat-grid getter, so the grid is read straight
     from the on-disk ANLZ `.DAT` — the same beat grid Rekordbox persists and
     the same file the phrase cues are written into. Returns [] when there is
     no `.DAT` / PQTZ tag (track not analysed) or the file is malformed.
+
+    Beats before the first entry with beat_number 1 are dropped: the phrase
+    grid counts bars from the first beat it gets, and 42 of 400 real tracks
+    start their PQTZ on beat 2-4 of a bar, which put every phrase cue of those
+    tracks on the same off-bar beat. A grid without beat_number 1 keeps every
+    beat.
 
     PQTZ layout (big-endian): 24-byte header
         tag(4) hdr_len(4) total_len(4) reserved(4) reserved(4) entry_count(4)
@@ -166,16 +172,24 @@ def read_beats_from_anlz(anlz_dir: str) -> list[float]:
         if magic != b"PQTZ" or total_len < 24:
             continue
         entry_count = struct.unpack(">I", data[start + 20 : start + 24])[0]
-        beats: list[float] = []
+        entries: list[tuple[int, int]] = []
         off = start + 24
         for _ in range(entry_count):
             if off + 8 > len(data):
                 break
+            beat_number = struct.unpack(">H", data[off : off + 2])[0]
             time_ms = struct.unpack(">I", data[off + 4 : off + 8])[0]
-            beats.append(time_ms / 1000.0)
+            entries.append((time_ms, beat_number))
             off += 8
-        beats.sort()
-        logger.info("read_beats_from_anlz: %d beats from %s", len(beats), dats[0].name)
+        entries.sort()
+        first_downbeat = next((i for i, (_t, n) in enumerate(entries) if n == 1), 0)
+        beats = [t / 1000.0 for t, _n in entries[first_downbeat:]]
+        logger.info(
+            "read_beats_from_anlz: %d beats from %s (first downbeat at entry %d)",
+            len(beats),
+            dats[0].name,
+            first_downbeat,
+        )
         return beats
     return []
 

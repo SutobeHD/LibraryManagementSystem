@@ -48,6 +48,7 @@ import SettingsAnalysis from './settings/SettingsAnalysis';
 import SettingsAppearance from './settings/SettingsAppearance';
 import SettingsShortcuts from './settings/SettingsShortcuts';
 import SettingsNetwork from './settings/SettingsNetwork';
+import { announceSettingsSaved } from '../utils/settingsEvents';
 import { DOWNLOAD_FORMAT_DEFAULT } from '../utils/downloadFormat';
 
 // ── Default settings ──────────────────────────────────────────────────────────
@@ -170,6 +171,7 @@ const SettingsView = () => {
             await api.post('/api/settings', settings);
             setScAuthMode(settings.sc_auth_mode);
             setAnalysisDepth(settings.analysis_depth);
+            announceSettingsSaved(settings);
             toast.success('Settings saved');
         } catch {
             toast.error('Failed to save settings');

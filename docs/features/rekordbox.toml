@@ -155,9 +155,13 @@ id = "anlz-memory-cue-patch"
 group = "ANLZ"
 name = "Memory-Cue-Patch ins ANLZ"
 status = "shipped"
+test = "getestet"
+tested = "2026-11-30"
 desc = "Ersetzt nur die Memory-Cue-Tags, Rest byte-gleich, mit Backup."
 paths = ["app/anlz_cue_patch.py"]
 depends_on = ["anlz-writer"]
+todo = ["Backup-Prune keep=3: nach 4 Läufen ist das Original-ANLZ weg", "Backup-Stempel sekundengenau: 2 Läufe in 1 s überschreiben das Original-Backup", "write_bytes ohne tmp+rename: Abbruch mitten im Schreiben zerstört das ANLZ"]
+notes = "PC-Test 2026-11-30 (Kopie, 5 Tracks, 3 Läufe über den Phrase-Batch): nur Memory-PCOB/PCO2 ersetzt, DAT 6 + EXT 8 andere Tags byte-gleich zur Vorlage, 2EX/3EX unberührt, PMAI-Kopf gleich bis auf die Länge, pyrekordbox 0.4.4 parst DAT+EXT, App-Loader liest PQTZ weiter (905/809/761 Beats), Original-DAT liegt im Backup. Echte share-ANLZ haben leere Cue-Listen (Cues nur in djmdCue)."
 
 # ── Cues & Phrasen ────────────────────────────────────────────────────────
 
@@ -166,10 +170,12 @@ id = "cues-beatgrid-io"
 group = "Cues & Phrasen"
 name = "Cues & Beatgrid lesen/speichern"
 status = "partial"
+test = "testen"
 desc = "Hot/Memory-Cues aus djmdCue, Beatgrid aus ANLZ, Speichern aus dem Editor."
 routes = ["/api/track/{tid}/cues", "/api/track/{tid}/beatgrid", "/api/track/cues/save", "/api/track/grid/save"]
 depends_on = ["live-master-db", "anlz-safe-reader"]
-notes = "Save schreibt nur einen JSON-Sidecar - Rekordbox sieht die Änderungen nicht."
+todo = ["GET /api/track/{id}/beatgrid liefert [] - Fix liegt in PR #77, nach Merge prüfen", "Editor lädt gespeicherte Cue-/Grid-Overrides nicht (liest /api/track/{id}) - nach Reload weg; WaveformEditor/useTrackLoader = PR #77", "DAW lädt Rekordbox-Hot-Cues nicht (16 Pads leer, Scarlett hat djmdCue A) - useTrackLoader, PR #77", "Save nimmt unbekannte Track-ID an (999999999 -> success)", "Sidecar logs/ hängt am Backend-cwd, nicht an der Library"]
+notes = "PC-Test 2026-11-30 (Kopie, 4 Tracks): GET cues 6/2/8/2 = djmdCue = Mirror (8 Hot Cues Kind 1,2,3,5-9 -> A-H); GET beatgrid liefert 0 bei 905/809/228/761 Beats im Track (sucht BeatGrid statt beatGrid, Fix in PR #77); Save cues/grid -> Sidecar logs/*_overrides.json, GET liefert Override 1:1, master.db/-wal/xml + 33 ANLZ sha256-gleich; djmdCue 837 Zeilen, App lädt 814 aus dem Mirror (rbox Diesel-NULL), 23 fehlen, alle von Track 9918744. Save schreibt nur einen JSON-Sidecar - Rekordbox sieht die Änderungen nicht."
 
 [[feature]]
 id = "rekordbox-cue-beatgrid-write"
@@ -191,19 +197,22 @@ branch = "claude/investigate-track-data-F8dNm"
 pr = 22
 desc = "Hot-Cues 8 -> 16 (A..P), Memory-Cues 16 -> 40, BPM-Fold 60-200, phrase_bars respektieren."
 related = ["auto-cues-phrases", "phrase-cue-generator", "cdj-hardware-validation"]
-todo = ["auf aktuellem main neu portieren"]
-notes = "PR #22 veraltet (316 hinter main, Konflikte, CI rot) - schließen und neu bauen. main hat cue_max_hot=8."
+todo = ["auf aktuellem main neu portieren", "Vor dem Bau belegen: in Rekordbox auf einem Testtrack Hot Cues I..P setzen, dann djmdCue.Kind (Kopie, pyrekordbox), ANLZ PCOB/PCO2 hot_cue (.DAT/.EXT) und USB-Export (export.pdb + OneLibrary) auslesen; erst dann HOT_CUE_NUM_BY_KIND + cue_max_hot erweitern"]
+notes = "Prüfung 2026-11-30, nichts gebaut: Kopie 837 Cues, Kind nur 0-3 und 5-9, max 8 Hot Cues je Track - keine Daten zu I..P; Doku (pyrekordbox db6, rbox djmd_cue.rs) sagt 'Kind = Hot-Cue-Nummer', widerspricht schon D=5..H=9; Pioneer-Handbuch: bis 16 Hot Cues je Track in rekordbox, Controller 8 (A-H). DAW zeigt schon 16 Pads A-P (nur app-intern). PR #22 veraltet (316 hinter main, Konflikte, CI rot) - schließen und neu bauen. main hat cue_max_hot=8."
 
 [[feature]]
 id = "phrase-cue-generator"
 group = "Cues & Phrasen"
 name = "Phrase-Cue-Generator (Batch)"
 status = "shipped"
+test = "getestet"
+tested = "2026-11-30"
 desc = "Phrasen-/Bar-Marker als Memory-Cues; Scope Single/Playlist/Auswahl/Collection; Progress, Cancel."
-paths = ["app/phrase_generator.py", "frontend/src/components/PhraseGeneratorView.jsx", "frontend/src/components/PhraseScopePicker.jsx", "frontend/src/components/PhraseBatchProgress.jsx", "frontend/src/components/usePhraseBatch.js", "scripts/dev/phrase_spike.py"]
+paths = ["app/phrase_generator.py", "frontend/src/components/PhraseGeneratorView.jsx", "frontend/src/components/PhraseScopePicker.jsx", "frontend/src/components/PhraseBatchProgress.jsx", "frontend/src/components/usePhraseBatch.js", "scripts/dev/phrase_spike.py", "tests/test_phrase_bars.py"]
 routes = ["/api/phrase"]
 depends_on = ["anlz-memory-cue-patch", "anlz-safe-reader"]
-notes = "Schreibt nur ANLZ - die Library-Ansicht von Rekordbox liest djmdCue und zeigt die Cues nicht."
+todo = ["Idee: Phrase-Cues aus Rekordbox-PSSI statt festem Raster (trifft jede Phrase, Namen Intro/Up/Chorus)", "Align to downbeat (librosa, lautester der ersten 8 Beats) kann den Takt wieder verschieben - PQTZ-Taktposition ist genauer"]
+notes = "PC-Test 2026-11-30: '16 Bars' setzte alle 4 Takte einen Cue (zählte Beats) und begann bei 42/400 Tracks mitten im Takt - gefixt. Batch 5 Tracks: vorher 45-65 Cues, 16 Beats Abstand, 2 Tracks komplett auf Taktposition 4; nachher 11-17 Cues, 64 Beats, alle Taktposition 1. UI 8 Bars 'The Beauty': 29 Cues, 19/21 PSSI-Phrasen getroffen. 400 Tracks mit PSSI: 16 Bars Präzision 0,50 / Recall 0,35, 8 Bars 0,42/0,56 (Rekordbox-Phrasen 4-16 Takte variabel). Picker zeigte jeden Track als '(untitled)' - gefixt. Schreibt nur ANLZ - die Library-Ansicht von Rekordbox liest djmdCue und zeigt die Cues nicht."
 
 [[feature]]
 id = "phrase-db-writer"
@@ -215,8 +224,8 @@ test = "testen"
 desc = "Memory-Cues direkt in master.db djmdCue via pyrekordbox, mit Backup/Restore."
 paths = ["app/phrase_db_writer.py", "tests/test_phrase_db_writer.py"]
 depends_on = ["pyrekordbox-upgrade"]
-todo = ["R1-Check: Phrase-Cues in Rekordbox sichtbar?", "verdrahten (verschlüsselte DB ab RB 6.6.5)", "Forward-Compat getattr(generate_unused_id/add) bei Bump"]
-notes = "Spike ohne Aufrufer; läuft nur auf entschlüsselter Kopie."
+todo = ["R1-Check: Phrase-Cues in Rekordbox sichtbar?", "Forward-Compat getattr(generate_unused_id/add) bei Bump", "verdrahten: braucht pyrekordbox >= 0.4 + sqlcipher3-wheels in .venv/requirements (pyrekordbox-upgrade); dann aus commit_phrase_cues/Batch mit einem Handle + einem Snapshot pro Batch, used=-IDs durchreichen", "djmdContentCue-Mirror wird nicht nachgezogen: App (rbox-Fallback auf den Mirror) zeigt die Cues nicht"]
+notes = "PC-Test 2026-11-30 (Kopie): gepinntes pyrekordbox 0.1.7 öffnet die verschlüsselte DB nicht (KeyError 'version') und scheitert auch an der entschlüsselten Kopie am RB7-Datumsformat ('... +00:00') - nichts geschrieben. pyrekordbox 0.4.4 + sqlcipher3 (System-Python) auf der verschlüsselten Kopie: 3 P-Cues geschrieben, 2. Lauf ersetzt (837 -> 840 Zeilen), USN gestempelt, created_at im RB-Format, Restore aus dem Backup-Set -> sha256 wie vorher. djmdContentCue-Mirror bleibt unverändert. Spike ohne Aufrufer; läuft mit dem Pin auf keiner RB7-DB."
 
 # ── Format-Kopien ─────────────────────────────────────────────────────────
 

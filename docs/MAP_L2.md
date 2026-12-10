@@ -121,7 +121,7 @@ LibraryManagementSystem -- Analysis Settings
 
 anlz_cue_patch.py — non-destructive memory-cue injection into existing ANLZ files.
 
-- `read_beats_from_anlz()` — Read beat timestamps (in seconds) from a track's ANLZ PQTZ tag.
+- `read_beats_from_anlz()` — Beat timestamps (s) from a track's ANLZ PQTZ tag, from its first downbeat on.
 - `patch_memory_cues()` — Inject `memory_cues` into the existing ANLZ files in `anlz_dir`, preserving
 
 ### `app/anlz_safe.py`
@@ -1965,6 +1965,16 @@ node --import ./frontend/src/components/artistHub/useArtistCatalogue.test.resolv
 
 useArtistDetailActions — the click handlers of the artist detail view.
 
+### `frontend/src/components/daw/shortcutMatch.js`
+
+shortcutMatch — pure key-combo matching for the DJ Edit DAW shortcuts.
+
+- `matches()` — shortcutMatch — pure key-combo matching for the DJ Edit DAW shortcuts.
+
+### `frontend/src/components/daw/shortcutMatch.test.js`
+
+Tests for the DAW shortcut matcher (shortcutMatch.js).
+
 ### `frontend/src/components/daw/timeline/useTimelineEvents.js`
 
 useTimelineEvents — Event-handler layer for DawTimeline Owns: - Hit-testing for cue flags (hot + memory) - Mouse down/move/up handlers (cli…
@@ -2001,7 +2011,6 @@ useDawProject — Project persistence hook for the DJ Edit DAW Owns: • File in
 
 useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW.
 
-- `matches()` — Returns true if a KeyboardEvent matches a combo string.
 - `useDawShortcuts()`
 
 ### `frontend/src/components/daw/usePlayheadClock.js`
@@ -2362,6 +2371,10 @@ Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
 ### `frontend/src/utils/renamePattern.test.js`
 
 Same cases as tests/test_smart_rename.py: the preview must name files like the backend.
+
+### `frontend/src/utils/settingsEvents.js`
+
+settingsEvents — app-wide notice that /api/settings was saved.
 
 ### `frontend/src/utils/theme.js`
 
@@ -4671,6 +4684,16 @@ Route tests for the genre-atlas hints (app/main.py).
 - `test_track_route_fills_library_spelling()`
 - `test_track_route_library_genre_none_without_match()`
 
+### `tests/test_import_auto_export.py`
+
+Import -> auto-export XML (``ImportManager.process_import`` -> ``export_collection``).
+
+- `facade()`
+- `audio()`
+- `test_precomputed_analysis_reaches_the_library_in_the_grid_shape()`
+- `test_import_auto_export_writes_every_beat_as_tempo()`
+- `test_beat_analyzer_and_import_share_one_conversion()`
+
 ### `tests/test_import_dedup.py`
 
 Import dedup — ``/api/library/import-paths``, ``/api/library/scan-folder`` and
@@ -5423,6 +5446,15 @@ One master.db open per phrase batch via `resolve_anlz_dirs`.
 - `  TestPhraseBatchOpens.test_empty_map_after_failed_prefetch_falls_back()`
 - `  TestPhraseBatchOpens.test_stale_map_entry_is_rechecked()`
 - `  TestPhraseBatchOpens.test_not_analysed_in_map_raises_without_open()`
+
+### `tests/test_phrase_bars.py`
+
+Phrase length is in bars, and the phrase grid starts on a downbeat.
+
+- `test_generate_route_reads_phrase_length_as_bars()`
+- `test_batch_reads_phrase_length_as_bars()`
+- `test_beats_start_on_the_first_downbeat()`
+- `test_beats_of_a_grid_starting_on_a_downbeat_are_all_kept()`
 
 ### `tests/test_phrase_batch.py`
 
