@@ -105,6 +105,51 @@ def test_scan_runs_in_background_409_while_running_then_cancel(
     asyncio.run(scenario())
 
 
+def _scan_to_end(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_token: dict[str, str],
+    prints: dict[str, afp.AudioFingerprint],
+) -> dict[str, Any]:
+    real_run = ds.run_scan
+
+    async def run_with_fake(*args: Any, **kwargs: Any) -> None:
+        kwargs["fingerprint_fn"] = lambda p, tracker=None: prints[p]
+        kwargs["cache_path"] = tmp_path / "fp.db"
+        await real_run(*args, **kwargs)
+
+    monkeypatch.setattr(ds, "run_scan", run_with_fake)
+
+    async def scenario() -> dict[str, Any]:
+        async with _client(auth_token) as c:
+            r = await c.post("/api/duplicates/scan", json={"track_paths": list(prints)})
+            job_id = r.json()["data"]["job_id"]
+            for _ in range(200):
+                data = (await c.get("/api/duplicates/results", params={"job_id": job_id})).json()[
+                    "data"
+                ]
+                if data["status"] != "running":
+                    return data
+                await asyncio.sleep(0.02)
+            raise AssertionError("scan did not finish")
+
+    return asyncio.run(scenario())
+
+
+def test_scan_without_duplicates_is_done_with_no_groups(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clean_jobs: dict[str, dict[str, Any]],
+    auth_token: dict[str, str],
+) -> None:
+    # Used to end in status "error" with numpy's reduceat IndexError as the message.
+    paths = _paths(tmp_path, 3)
+    prints = {p: make_fp(music_like(30, 10 + i), 120.0) for i, p in enumerate(paths)}
+    data = _scan_to_end(tmp_path, monkeypatch, auth_token, prints)
+    assert data["status"] == "done", data.get("error")
+    assert data["groups"] == []
+
+
 def test_scan_done_groups_carry_classes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -119,29 +164,7 @@ def test_scan_done_groups_carry_classes(
         paths[2]: make_fp(music_like(30, 2), 120.0),
         paths[3]: make_fp(music_like(30, 3), 120.0),
     }
-    real_run = ds.run_scan
-
-    async def run_with_fake(*args: Any, **kwargs: Any) -> None:
-        kwargs["fingerprint_fn"] = lambda p, tracker=None: prints[p]
-        kwargs["cache_path"] = tmp_path / "fp.db"
-        await real_run(*args, **kwargs)
-
-    monkeypatch.setattr(ds, "run_scan", run_with_fake)
-
-    async def scenario() -> dict[str, Any]:
-        async with _client(auth_token) as c:
-            r = await c.post("/api/duplicates/scan", json={"track_paths": paths})
-            job_id = r.json()["data"]["job_id"]
-            for _ in range(200):
-                data = (await c.get("/api/duplicates/results", params={"job_id": job_id})).json()[
-                    "data"
-                ]
-                if data["status"] != "running":
-                    return data
-                await asyncio.sleep(0.02)
-            raise AssertionError("scan did not finish")
-
-    data = asyncio.run(scenario())
+    data = _scan_to_end(tmp_path, monkeypatch, auth_token, prints)
     assert data["status"] == "done", data.get("error")
     assert data["total"] == data["done"] == 4
     (group,) = data["groups"]

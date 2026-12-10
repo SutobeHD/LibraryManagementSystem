@@ -291,6 +291,9 @@ def find_candidates(
         j = i + k
         ti, tj = tracks[i], tracks[j]
         other = ti != tj
+        if not other.any():
+            # Repeats inside one track only (a loop, a held chord): nothing to vote.
+            continue
         i, j, ti, tj = i[other], j[other], ti[other], tj[other]
         swap = ti > tj
         lo = np.where(swap, tj, ti)
@@ -298,6 +301,7 @@ def find_candidates(
         d = np.where(swap, pos[j] - pos[i], pos[i] - pos[j])
         keys_l.append(np.stack([lo, hi, d]))
     if not keys_l:
+        # No bucket holds two different tracks: a library without duplicates.
         return []
     lo, hi, d = np.concatenate(keys_l, axis=1)
 

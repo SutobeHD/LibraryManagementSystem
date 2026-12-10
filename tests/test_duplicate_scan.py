@@ -114,6 +114,19 @@ def test_find_candidates_keeps_related_pairs_only() -> None:
     assert not {p for p in pairs if max(p) >= 5}, "unrelated tracks must not become candidates"
 
 
+@pytest.mark.parametrize("n", [1, 3, 10])
+def test_no_duplicates_gives_no_candidates_and_no_groups(n: int) -> None:
+    """Words repeat inside each track, but no bucket holds two tracks.
+
+    That crashed in maximum.reduceat (IndexError) and failed every scan of a
+    library without duplicates.
+    """
+    fps = [make_fp(music_like(60, 500 + i), 250.0) for i in range(n)]
+    stats = [ds.FileStat(f"/m/{i}.mp3", ds.path_key(f"/m/{i}.mp3"), 1000 + i, 1) for i in range(n)]
+    assert ds.find_candidates(fps) == []
+    assert ds.build_groups(stats, fps) == []
+
+
 def test_build_groups_classes_reference_and_order() -> None:
     stats, fps, _ = _library()
     groups = ds.build_groups(stats, fps)
@@ -273,6 +286,26 @@ def test_run_scan_groups_caches_and_reuses(tmp_path: Path) -> None:
     job3: dict[str, Any] = {"status": "running"}
     asyncio.run(ds.run_scan("j3", job3, paths, workers=3, cache_path=cache, fingerprint_fn=fake))
     assert calls == [paths[3]], "a touched file is fingerprinted again"
+
+
+@pytest.mark.parametrize("n", [1, 3])
+def test_run_scan_without_duplicates_is_done_with_no_groups(tmp_path: Path, n: int) -> None:
+    paths = _files(tmp_path, n)
+    prints = {p: make_fp(music_like(40, 70 + i), 200.0) for i, p in enumerate(paths)}
+    job: dict[str, Any] = {"status": "running"}
+    asyncio.run(
+        ds.run_scan(
+            "n1",
+            job,
+            paths,
+            workers=2,
+            cache_path=tmp_path / "fp.db",
+            fingerprint_fn=lambda p, tracker=None: prints[p],
+        )
+    )
+    assert job["status"] == "done", job.get("error")
+    assert job["groups"] == []
+    assert (job["done"], job["failed"]) == (n, 0)
 
 
 def test_run_scan_transient_errors_are_not_cached(tmp_path: Path) -> None:
