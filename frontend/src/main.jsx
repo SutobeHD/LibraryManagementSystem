@@ -83,7 +83,10 @@ const UtilitiesView = lazy(() => import('./components/UtilitiesView'));
 const InsightsView = lazy(() => import('./components/InsightsView'));
 
 import api from './api/api';
+import { waitForBackend } from './api/backendRestart';
 import { connectTaskPolling } from './hooks/useTaskPolling';
+import useBackendLifecycle from './hooks/useBackendLifecycle';
+import { openRememberedMode } from './utils/rememberedMode';
 
 // Error Boundary Configuration
 class ErrorBoundary extends Component {
@@ -811,6 +814,9 @@ const App = () => {
         }
     }, []);
 
+    // Reload the library after a backend restart; "backend died" hint.
+    useBackendLifecycle({ appMode, libraryStatus, setLibraryStatus, checkLibraryStatus });
+
     const handleModeSelect = useCallback(async (mode) => {
         if (mode === 'xml') {
             // XML branch shows a submode picker first — no API call yet.
@@ -1022,15 +1028,25 @@ const App = () => {
     // overlay's escape hatch was gated on the same flag. Result: a full-screen
     // overlay over everything, no way out, reproducing on every restart.
     const autoInitDone = useRef(false);
+    // The mode on screen once the auto-init has waited for the backend.
+    const appModeRef = useRef(appMode);
+    useEffect(() => {
+        appModeRef.current = appMode;
+    }, [appMode]);
     useEffect(() => {
         if (autoInitDone.current) return;
         autoInitDone.current = true;
         (async () => {
             try {
-                const res = await api.get('/api/settings');
-                if (res.data.remember_lib_mode && res.data.last_lib_mode) {
-                    handleModeSelect(res.data.last_lib_mode);
-                }
+                // Waits for the backend first (the desktop sidecar's token comes
+                // seconds before it listens). A mode the user picked meanwhile on
+                // the still clickable mode screen stands.
+                await openRememberedMode({
+                    waitForBackend,
+                    readSettings: async () => (await api.get('/api/settings')).data,
+                    currentMode: () => appModeRef.current,
+                    open: handleModeSelect,
+                });
             } catch (e) {
                 console.error('Auto-init failed', e);
             }

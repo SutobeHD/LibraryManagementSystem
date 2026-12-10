@@ -20,6 +20,38 @@
     the scan froze, Cancel did nothing and every new scan was refused until a
     restart. Cancel now always ends the scan, and a file stuck for 90 s stops the
     scan with a message that points to the ffmpeg path setting.
+- Format converter:
+  - Fixed: rolling a batch back copied the whole library database snapshot over
+    the open database. The copy failed on a locked file and every following read
+    failed until the app was restarted, and it threw away every library change
+    made after the batch. Rollback now undoes only the batch, track by track:
+    each converted track points at its original file again, the original is
+    renamed back and the converted file is deleted. Changes made after the
+    batch stay, and the app keeps running. The snapshot stays in the backup
+    folder as a manual emergency backup (see its README.txt). Running the
+    rollback again only finishes what an earlier run left; a file that has
+    taken a converted file's name since is never deleted. If Rekordbox starts
+    during a rollback, it stops and says how many tracks it did not touch.
+  - Fixed: an MP3 or AAC track (.m4a or .mp4) converted to FLAC became a
+    24-bit file. It is 16-bit now, like lossy to AIFF/WAV; 24-bit sources stay
+    24-bit.
+  - Fixed: a converted file that came out shorter than the source (cut off)
+    replaced the original. Each new file is now decoded and compared with the
+    source first; on a mismatch the track fails and the original stays.
+  - Fixed: a batch in which every track was skipped still wrote a database
+    snapshot and an empty rollback entry.
+- Backend restart (desktop app):
+  - Fixed: Settings > Network > "Restart Backend Service" broke the desktop app.
+    The backend restarted itself with a new session key the app never got, so
+    every later action failed, and it kept running after the app closed. The app
+    now stops the backend and starts a new one itself (about 10 s), takes over
+    the new key and reloads the library.
+  - New: when the backend stops unexpectedly, a message says so and offers
+    "Restart backend".
+  - Fixed: the remembered library mode was sometimes ignored at start and the
+    app stayed on "Select Mode": it asked for the setting before the backend
+    was listening. It now waits for the backend first. A mode you pick on
+    "Select Mode" while it waits is kept.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load
@@ -28,6 +60,33 @@
   - Fixed: a track whose Rekordbox file name differed from its file (case, or a
     stale "(1)") was renamed back and forth on the stick by every sync, or put on
     it twice; both export passes now name it after the file itself.
+- SoundCloud download format:
+  - New: Settings → Export → Format Defaults picks the format every SoundCloud
+    download is saved in: AIFF (default for new installs), ALAC, FLAC, WAV, MP3 or
+    Original. A stored "auto" keeps working as Original, so nothing changes for an
+    existing setup. Lossy streams stay lossy inside a lossless file (the note under
+    the dropdown says so); MP3 is 320 kbps CBR from lossless sources and keeps a
+    lossy source's own bitrate; lossy sources become 16-bit FLAC/ALAC, not 24-bit.
+  - New: each download card in the Download Manager shows what happened to the
+    format ("AAC → AIFF"), red when the conversion failed and the file stayed as
+    served.
+  - Fixed: the old AIFF conversion dropped the source file's own tags and could
+    overwrite another download of the same name.
+  - Fixed: a download whose library import failed (e.g. Rekordbox running) said
+    "Completed" and was skipped as a duplicate from then on, so it never reached the
+    library. It now says "Import Failed", and downloading it again imports the file
+    that is already there.
+  - Fixed: a download cut off by closing the app or restarting the backend stayed
+    "in progress" in the download registry, so every later request skipped the track
+    and it never reached the library. The next start frees these entries: downloading
+    the track again imports the file already on disk, or downloads it anew when the
+    first download never finished. A download that never reached the library and
+    whose file was deleted is downloaded again instead of being skipped.
+  - Fixed: a SoundCloud rate limit (HTTP 429) failed downloads as "private or
+    paywall". The downloader now waits and retries, and says "rate limit" when
+    SoundCloud keeps refusing.
+  - Fixed: the hidden aggressive-download switch claimed to use "any signing path";
+    its text now says it only lets 30-second previews through.
 - SoundCloud playlist sync:
   - Fixed: a SoundCloud track could land in its `SC_` playlist as a different local
     track with the same or a similar name (e.g. another artist's "Hollow"), even when
