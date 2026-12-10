@@ -1007,7 +1007,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `folder_watcher_add()`
 - `folder_watcher_remove()`
 - `shutdown()` — Trigger sidecar shutdown.
-- `restart()` — Trigger sidecar restart.
+- `restart()` — Re-exec a dev backend (``python -m app.main``).
 - `select_db_dialog()`
 - `NewLibReq`
 - `create_new_lib()`
@@ -1597,6 +1597,17 @@ Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/clean``).
 - `fetchTrackBeatGrid()` — Rekordbox beat grid of one track, `[{ time (s), bpm, beat }]` — a saved editor grid wins over the l…
 - `exportRekordboxXml()` — Write Rekordbox XML into the backend's `exports/` folder (`POST /api/rekordbox/export`).
 
+### `frontend/src/api/backendRestart.js`
+
+Restart the Python backend and move the UI over to the new process.
+
+- `BACKEND_RESTARTED_EVENT()` — DOM event on window after the UI switched to a restarted backend.
+- `BACKEND_EXITED_EVENT()` — Tauri event: the sidecar ended without being asked to (src-tauri/src/main.rs).
+- `BACKEND_EXITED_TOAST_ID()` — Toast id of the "backend stopped" hint; a successful restart closes it.
+- `isTauriWindow()`
+- `waitForBackend()` — Resolves to `true` once the backend answers `/api/system/health`, `false` after BACKEND_WAIT_TIMEOU…
+- `restartBackend()` — Restart the backend; resolves to `true` once the UI talks to the new process.
+
 ### `frontend/src/api/scRefreshClassification.js`
 
 scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means.
@@ -2084,6 +2095,9 @@ Frontend-wide constants.
 
 - `HEARTBEAT_INTERVAL_MS()` — Frontend-wide constants.
 - `LIBRARY_STATUS_INTERVAL_MS()` — Polling cadence for the library load-status check during boot.
+- `BACKEND_WAIT_POLL_MS()` — Waiting for the backend to answer (boot read of the remembered mode, restart without the desktop su…
+- `BACKEND_WAIT_TIMEOUT_MS()`
+- `BACKEND_HEALTH_TIMEOUT_MS()` — Axios timeout of one /api/system/health probe during that wait.
 - `RENDER_API_TIMEOUT_MS()` — Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
 - `BLOB_URL_REVOKE_DELAY_MS()` — Delay before we revoke a generated blob: URL after triggering a download.
 - `TOAST_DURATION_LONG_MS()` — Duration for long-form error toasts that the user needs time to read (full failure paths in DAW / e…
@@ -2169,10 +2183,15 @@ Tiny module-level auth state shared across the frontend.
 
 - `setSessionToken()`
 - `getSessionToken()`
+- `isStaleAuthHeader()` — True when an Authorization header value carries a token other than the current one.
 - `setBootstrapFailed()`
 - `isAuthBootstrapFailed()`
 - `setBootstrapPromise()` — Stash the bootstrap promise from ``api.js`` so anything that wants to await the initial token-fetch…
 - `getBootstrapPromise()`
+
+### `frontend/src/store/authStore.test.js`
+
+Stale-token check of the 401 handler in api/api.js: a request sent before a backend restart swapped the session token is resent, not latche…
 
 ### `frontend/src/utils/AudioBandAnalyzer.js`
 
@@ -2204,6 +2223,27 @@ Open a web link outside the app: the system browser in Tauri, a new tab in the b
 ### `frontend/src/utils/openExternal.test.js`
 
 node:test — `node --test frontend/src/utils/openExternal.test.js`
+
+### `frontend/src/utils/pollUntil.js`
+
+Ask `check` again until it gives a truthy result or `timeoutMs` has passed.
+
+- `pollUntil()` — Ask `check` again until it gives a truthy result or `timeoutMs` has passed.
+
+### `frontend/src/utils/pollUntil.test.js`
+
+pollUntil: the boot read of the remembered library mode waits with it until the backend answers (the desktop sidecar prints its token secon…
+
+### `frontend/src/utils/rememberedMode.js`
+
+Boot: open the library mode the user told the app to remember.
+
+- `rememberedModeToOpen()` — Boot: open the library mode the user told the app to remember.
+- `openRememberedMode()` — Wait for the backend, read the settings, then open the remembered mode unless the user picked one m…
+
+### `frontend/src/utils/rememberedMode.test.js`
+
+Boot auto-open of the remembered library mode.
 
 ### `frontend/src/utils/renamePattern.js`
 
@@ -2258,6 +2298,12 @@ Sort helpers for TrackTable.
 ### `frontend/src/components/ArtistHubView.jsx`
 
 *(no module docstring)*
+
+### `frontend/src/components/BackendExitedHint.jsx`
+
+Toast body for a backend that ended without being asked to (hooks/useBackendLifecycle).
+
+- `BackendExitedHint()` — Toast body for a backend that ended without being asked to (hooks/useBackendLifecycle).
 
 ### `frontend/src/components/BatchEditBar.jsx`
 
@@ -2648,6 +2694,12 @@ Stripped-down view used by RankingView (simpleMode=true) — only overview + mai
 Floating zoom controls overlay — sits absolutely positioned over the detail container.
 
 - `WaveformZoom()` — Floating zoom controls overlay — sits absolutely positioned over the detail container.
+
+### `frontend/src/hooks/useBackendLifecycle.jsx`
+
+Keeps the App in step with the backend process.
+
+- `useBackendLifecycle()` — Keeps the App in step with the backend process.
 
 ### `frontend/src/main.jsx`
 
@@ -6017,6 +6069,18 @@ Contract tests for ``GET /api/system/health`` -- unauth'd liveness probe.
 - `  TestHealthLeaksNothing.test_response_model_filters_undeclared_fields()` — ``response_model`` pins the schema so future edits can't leak.
 - `TestHealthHasNoSideEffects`
 - `  TestHealthHasNoSideEffects.test_does_not_lazily_build_live_db()` — ``db.active_db`` constructs ``LiveRekordboxDB`` on first touch.
+
+### `tests/test_system_restart.py`
+
+``POST /api/system/restart``: re-exec only a dev backend nobody supervises.
+
+- `reexec_calls()`
+- `test_refused_while_the_desktop_app_supervises()`
+- `test_refused_for_a_frozen_sidecar_without_supervisor()`
+- `test_dev_backend_reexecs_the_module_invocation()`
+- `test_windows_argv_is_quoted_per_argument()`
+- `test_posix_argv_is_left_alone()`
+- `test_restart_without_bearer_is_401()`
 
 ### `tests/test_tag_backups.py`
 

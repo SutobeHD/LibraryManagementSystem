@@ -22,6 +22,18 @@
     source first; on a mismatch the track fails and the original stays.
   - Fixed: a batch in which every track was skipped still wrote a database
     snapshot and an empty rollback entry.
+- Backend restart (desktop app):
+  - Fixed: Settings > Network > "Restart Backend Service" broke the desktop app.
+    The backend restarted itself with a new session key the app never got, so
+    every later action failed, and it kept running after the app closed. The app
+    now stops the backend and starts a new one itself (about 10 s), takes over
+    the new key and reloads the library.
+  - New: when the backend stops unexpectedly, a message says so and offers
+    "Restart backend".
+  - Fixed: the remembered library mode was sometimes ignored at start and the
+    app stayed on "Select Mode": it asked for the setting before the backend
+    was listening. It now waits for the backend first. A mode you pick on
+    "Select Mode" while it waits is kept.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load
