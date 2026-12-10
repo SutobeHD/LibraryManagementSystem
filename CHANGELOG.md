@@ -20,6 +20,26 @@
     the scan froze, Cancel did nothing and every new scan was refused until a
     restart. Cancel now always ends the scan, and a file stuck for 90 s stops the
     scan with a message that points to the ffmpeg path setting.
+- Name Fixer (new, Utilities → Name Fixer):
+  - Finds broken artist/title names: a track number in front of the title
+    ("01 - Intro"), the artist repeated in the title, a catalogue number at the end
+    ("[TNT014]"), HTML entities ("&amp;"), curly quotes and long dashes, and an
+    artist in brackets when the artist field is empty (offered, never ticked by
+    default: check each one). "feat." in a title is only shown. A 5042-track
+    library is scanned in well under a second (97 findings); the report can be
+    saved as CSV.
+  - Nothing is written until you click Apply. Findings are ticked per track and
+    grouped by rule; more than 50 tracks need "I reviewed all N tracks" first. A
+    track changed since the scan, in the app or in Rekordbox, is skipped whole:
+    neither its title nor its artist is changed. File tags follow Settings
+    ("write tags to files").
+  - Every change is journalled. History reverts a run: the old title and artist go
+    back into the library (a track that had no artist has none again). A re-tagged
+    file comes back byte for byte if the app had not written to it before the run;
+    otherwise the old title and artist are written back into its tags. A field
+    changed since the run, in the app or in Rekordbox, is kept. A change the
+    library did not take back stays in History for another try. An artist the fix
+    created stays in the library, unused.
 - Format converter:
   - Fixed: rolling a batch back copied the whole library database snapshot over
     the open database. The copy failed on a locked file and every following read

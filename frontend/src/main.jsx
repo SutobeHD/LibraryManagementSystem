@@ -47,6 +47,7 @@ import {
     PlayCircle,
     ImageOff,
     Library,
+    Wand2,
 } from 'lucide-react';
 import './index.css';
 import './themes/rekordbox.css';
@@ -189,6 +190,7 @@ const buildWorkspaces = (libraryStatus) => [
             { tab: 'util-duplicates', label: 'Duplicates', icon: Copy },
             { tab: 'util-xml', label: 'XML Cleaner', icon: FileCode },
             { tab: 'util-converter', label: 'Converter', icon: RefreshCw },
+            { tab: 'util-fixer', label: 'Name Fixer', icon: Wand2 },
             { tab: 'util-low_quality', label: 'Low Quality', icon: TrendingDown },
             { tab: 'util-lost', label: 'Lost', icon: PlayCircle },
             { tab: 'util-no_artwork', label: 'No Cover', icon: ImageOff },
@@ -216,6 +218,7 @@ const TAB_WORKSPACE = {
     'util-duplicates': 'utilities',
     'util-xml': 'utilities',
     'util-converter': 'utilities',
+    'util-fixer': 'utilities',
     'util-low_quality': 'utilities',
     'util-lost': 'utilities',
     'util-no_artwork': 'utilities',

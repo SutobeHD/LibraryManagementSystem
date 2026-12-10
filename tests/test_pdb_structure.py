@@ -79,6 +79,90 @@ def make_synthetic_input():
     return contents, artists, albums, keys, genres, labels, playlists, playlist_entries
 
 
+def pdb_invariants(data: bytes) -> tuple[list[tuple[str, bool]], list[dict[str, int]]]:
+    """The structural invariants of one export.pdb: ``([(name, ok)], table descriptors)``.
+
+    Shared with ``test_metadata_fixer_pdb.py``, which checks a PDB written after a
+    mass metadata fix against the same rules.
+    """
+    page_size = 4096
+    num_pages = len(data) // page_size
+    print(f"Generated PDB: {len(data)} B = {num_pages} pages")
+
+    # Header
+    magic, ps, n_tab, next_unused, u10, seq, _, _ = struct.unpack("<IIIIIIII", data[:32])
+    print(
+        f"  magic={magic} page_size={ps} num_tables={n_tab} next_unused={next_unused} u10={u10} seq={seq}"
+    )
+
+    results = []
+    results.append(("magic == 0", magic == 0))
+    results.append(("page_size == 4096", ps == 4096))
+    results.append(("num_tables == 20", n_tab == 20))
+    results.append(("next_unused points past EOF", next_unused == num_pages))
+
+    # Parse table descriptors @ offset 0x1C
+    descriptors = []
+    for i in range(n_tab):
+        off = 0x1C + i * 16
+        t, e, f, l = struct.unpack("<IIII", data[off : off + 16])
+        descriptors.append({"type": t, "empty": e, "first": f, "last": l})
+
+    # 1. empty_candidate uniqueness (the fix)
+    empties = [d["empty"] for d in descriptors]
+    results.append(("all 20 empty_candidate values UNIQUE", len(set(empties)) == 20))
+
+    # 2. each empty_candidate page is all-zero
+    all_blanks_zero = True
+    for d in descriptors:
+        page_off = d["empty"] * page_size
+        page_bytes = data[page_off : page_off + page_size]
+        if not all(b == 0 for b in page_bytes):
+            all_blanks_zero = False
+            print(f"  NON-ZERO empty page at index {d['empty']}")
+            break
+    results.append(("all empty_candidate pages all-zero", all_blanks_zero))
+
+    # 3. chain terminator next_page points at own blank
+    # Walk each table's chain, find the terminator, check its next_page
+    terminators_correct = True
+    for d in descriptors:
+        cur = d["first"]
+        visited = set()
+        while cur and cur not in visited:
+            visited.add(cur)
+            page = data[cur * page_size : (cur + 1) * page_size]
+            if len(page) < 16:
+                break
+            next_page = struct.unpack("<I", page[12:16])[0]
+            # Terminator: next_page == own empty (the fix)
+            # OR cur == d["last"] and we're done
+            if next_page == d["empty"]:
+                break
+            if cur == d["last"]:
+                # Last page should point at empty
+                if next_page != d["empty"]:
+                    print(
+                        f"  Table type={d['type']}: last page {d['last']} next={next_page}, expected own empty {d['empty']}"
+                    )
+                    terminators_correct = False
+                break
+            cur = next_page
+    results.append(("chain terminators point at own blank", terminators_correct))
+
+    # 4. seq >= max page seqpage
+    max_seqpage = 0
+    for pg in range(1, num_pages):
+        page = data[pg * page_size : (pg + 1) * page_size]
+        if len(page) < 20:
+            continue
+        page_idx, _ptype, _pnext, pseq = struct.unpack("<IIII", page[4:20])
+        if page_idx == pg and pseq > max_seqpage:
+            max_seqpage = pseq
+    results.append((f"header seq ({seq}) >= max page seq ({max_seqpage})", seq >= max_seqpage))
+    return results, descriptors
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="pdbtest_") as tmp:
         usb_root = Path(tmp)
@@ -106,81 +190,7 @@ def main():
             return 1
 
         data = pdb_path.read_bytes()
-        page_size = 4096
-        num_pages = len(data) // page_size
-        print(f"Generated PDB: {len(data)} B = {num_pages} pages")
-
-        # Header
-        magic, ps, n_tab, next_unused, u10, seq, _, _ = struct.unpack("<IIIIIIII", data[:32])
-        print(
-            f"  magic={magic} page_size={ps} num_tables={n_tab} next_unused={next_unused} u10={u10} seq={seq}"
-        )
-
-        results = []
-        results.append(("magic == 0", magic == 0))
-        results.append(("page_size == 4096", ps == 4096))
-        results.append(("num_tables == 20", n_tab == 20))
-        results.append(("next_unused points past EOF", next_unused == num_pages))
-
-        # Parse table descriptors @ offset 0x1C
-        descriptors = []
-        for i in range(n_tab):
-            off = 0x1C + i * 16
-            t, e, f, l = struct.unpack("<IIII", data[off : off + 16])
-            descriptors.append({"type": t, "empty": e, "first": f, "last": l})
-
-        # 1. empty_candidate uniqueness (the fix)
-        empties = [d["empty"] for d in descriptors]
-        results.append(("all 20 empty_candidate values UNIQUE", len(set(empties)) == 20))
-
-        # 2. each empty_candidate page is all-zero
-        all_blanks_zero = True
-        for d in descriptors:
-            page_off = d["empty"] * page_size
-            page_bytes = data[page_off : page_off + page_size]
-            if not all(b == 0 for b in page_bytes):
-                all_blanks_zero = False
-                print(f"  NON-ZERO empty page at index {d['empty']}")
-                break
-        results.append(("all empty_candidate pages all-zero", all_blanks_zero))
-
-        # 3. chain terminator next_page points at own blank
-        # Walk each table's chain, find the terminator, check its next_page
-        terminators_correct = True
-        for d in descriptors:
-            cur = d["first"]
-            visited = set()
-            while cur and cur not in visited:
-                visited.add(cur)
-                page = data[cur * page_size : (cur + 1) * page_size]
-                if len(page) < 16:
-                    break
-                next_page = struct.unpack("<I", page[12:16])[0]
-                # Terminator: next_page == own empty (the fix)
-                # OR cur == d["last"] and we're done
-                if next_page == d["empty"]:
-                    break
-                if cur == d["last"]:
-                    # Last page should point at empty
-                    if next_page != d["empty"]:
-                        print(
-                            f"  Table type={d['type']}: last page {d['last']} next={next_page}, expected own empty {d['empty']}"
-                        )
-                        terminators_correct = False
-                    break
-                cur = next_page
-        results.append(("chain terminators point at own blank", terminators_correct))
-
-        # 4. seq >= max page seqpage
-        max_seqpage = 0
-        for pg in range(1, num_pages):
-            page = data[pg * page_size : (pg + 1) * page_size]
-            if len(page) < 20:
-                continue
-            page_idx, ptype, pnext, pseq = struct.unpack("<IIII", page[4:20])
-            if page_idx == pg and pseq > max_seqpage:
-                max_seqpage = pseq
-        results.append((f"header seq ({seq}) >= max page seq ({max_seqpage})", seq >= max_seqpage))
+        results, descriptors = pdb_invariants(data)
 
         # Print results
         print()
