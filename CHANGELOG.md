@@ -14,6 +14,26 @@
     tags follow Settings ("write tags to files").
   - Every change is journalled. History reverts a run: the library rows come back
     as they were, re-tagged files byte for byte. A field you edited since is kept.
+- Format converter:
+  - Fixed: rolling a batch back copied the whole library database snapshot over
+    the open database. The copy failed on a locked file and every following read
+    failed until the app was restarted, and it threw away every library change
+    made after the batch. Rollback now undoes only the batch, track by track:
+    each converted track points at its original file again, the original is
+    renamed back and the converted file is deleted. Changes made after the
+    batch stay, and the app keeps running. The snapshot stays in the backup
+    folder as a manual emergency backup (see its README.txt). Running the
+    rollback again only finishes what an earlier run left; a file that has
+    taken a converted file's name since is never deleted. If Rekordbox starts
+    during a rollback, it stops and says how many tracks it did not touch.
+  - Fixed: an MP3 or AAC track (.m4a or .mp4) converted to FLAC became a
+    24-bit file. It is 16-bit now, like lossy to AIFF/WAV; 24-bit sources stay
+    24-bit.
+  - Fixed: a converted file that came out shorter than the source (cut off)
+    replaced the original. Each new file is now decoded and compared with the
+    source first; on a mismatch the track fails and the original stays.
+  - Fixed: a batch in which every track was skipped still wrote a database
+    snapshot and an empty rollback entry.
 - Backend restart (desktop app):
   - Fixed: Settings > Network > "Restart Backend Service" broke the desktop app.
     The backend restarted itself with a new session key the app never got, so
