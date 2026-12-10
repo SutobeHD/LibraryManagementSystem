@@ -15,8 +15,9 @@ Each rule maps to a class in the malformation catalogue
   8 — label/catalog marker in title     ("Strobe [MAU5001]" -> "Strobe")
 
 Class 3 (reversed Title/Artist) needs an external canonical source (MusicBrainz)
-and is deliberately absent until M2. Classes {1,4,5,6,7,8} are the high-precision
-M1 subset; class {2} is surfaced as a low-confidence suggestion only.
+and is deliberately absent until M2. Classes {1,4,5,6,7,8} may batch-apply in M1;
+class 1 is offered but never ticked by default (no real-data precision sample yet).
+Class {2} is surfaced as a low-confidence suggestion only.
 """
 
 from __future__ import annotations
@@ -46,7 +47,9 @@ _SMART_QUOTES = {
 _TRACK_NUM_PREFIX_RE = re.compile(r"^(?:0\d|\d)\s*[-.\s]\s+")
 
 # --- Class 8: label/catalog-number bracket at end of title. ---
-_CATALOG_BRACKET_RE = re.compile(r"\s*[\[(][A-Z]{2,5}\d{2,5}[\])]\s*$")
+_CATALOG_NO = r"[A-Z]{2,5}\d{2,5}"
+_CATALOG_NO_RE = re.compile(_CATALOG_NO)
+_CATALOG_BRACKET_RE = re.compile(rf"\s*[\[(]{_CATALOG_NO}[\])]\s*$")
 # Mix-name brackets must never be stripped by rule 8.
 _MIX_NAME_WHITELIST = {
     "original mix",
@@ -64,14 +67,18 @@ _TRAILING_PAREN_RE = re.compile(r"^(?P<stem>.+?)\s*\((?P<inner>[^()]+)\)\s*$")
 # --- Class 2: featuring marker inside a field. ---
 _FEAT_RE = re.compile(r"\b(?:feat\.?|ft\.?|featuring)\b", re.IGNORECASE)
 
-# A paren payload that looks like a mix/version descriptor, a year, or a
-# remaster note is NOT an artist (guards rule 1 false-positives). PC test
-# 2026-11-30 on the real library: both rule-1 hits were "(X Mashup)" credits.
+# A paren payload that looks like a mix/version descriptor, a year, a remaster
+# note, an upload/release descriptor ("Lyrics", "Sped Up", "Clean", "Pt. 2") or a
+# featuring / producer credit is NOT an artist (guards rule 1 false-positives).
+# PC test 2026-11-30 on the real library: both rule-1 hits were "(X Mashup)" credits.
 _PAREN_NOT_ARTIST_RE = re.compile(
     r"(?i)\b(?:mix|remix|edit|version|remaster(?:ed)?|bootleg|vip|dub|"
     r"instrumental|acapella|live|demo|mashup|mash-up|rework|refix|flip|cover|"
     r"blend|medley|intro|outro|extended|radio|original|premiere|official|"
-    r"free\s*(?:dl|download)|\d{4})\b"
+    r"free\s*(?:dl|download)|\d{4}|"
+    r"lyrics?|audio|video|visuali[sz]er|hq|hd|sped\s*up|slowed|reverb|nightcore|"
+    r"acoustic|unplugged|explicit|clean|dirty|karaoke|bonus|reprise|interlude|deluxe|"
+    r"(?:part|pt\.?)\s*\d+|(?:part|pt\.?)\s+[ivx]+|prod|feat|ft|featuring)\b"
 )
 
 # Rule 7 false positives on the real library (PC test 2026-11-30): SoundCloud rows
@@ -91,8 +98,9 @@ _BARE_CREDIT_TAIL_RE = re.compile(
 class Match:
     """One detected malformation. ``before``/``suggested`` carry only changed fields.
 
-    ``preselect`` False = a rewrite the UI offers but leaves unticked (rule 6 when
-    only the NFC normalisation changes the bytes — CDJ check pending, OQ9).
+    ``preselect`` False = a rewrite the UI offers but leaves unticked: rule 1 (no
+    real-data precision sample yet) and rule 6 when only the NFC normalisation
+    changes the bytes (CDJ check pending, OQ9).
     """
 
     rule_id: int
@@ -136,15 +144,23 @@ def _rule_1_artist_in_title_parens(track: Mapping[str, str]) -> Match | None:
     stem = m.group("stem").strip()
     if not inner or not stem or _PAREN_NOT_ARTIST_RE.search(inner):
         return None
+    if _CATALOG_NO_RE.fullmatch(inner):
+        # "Strobe (MAU5001)": rule 8's catalogue number. compose() runs rule 1 first,
+        # so taking it as the artist would also keep rule 8 from stripping it.
+        return None
     if " - " in stem:
         # "Artist - Title (X)": the artist sits in the stem, the paren is a credit.
         return None
+    # No measured true positive on a real library yet (0 hits after the deny-list):
+    # offered, never ticked by default, until a precision sample backs it.
     return Match(
         rule_id=1,
         rule_name="artist_in_title_parens",
         confidence=0.90,
         before={"artist": "", "title": title},
         suggested={"artist": inner, "title": stem},
+        preselect=False,
+        note="artist_guess",
     )
 
 

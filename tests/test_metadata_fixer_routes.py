@@ -307,6 +307,29 @@ def test_a_track_changed_since_the_scan_is_not_written(library) -> None:
     assert _log_rows() == (0, 0)
 
 
+def test_catalogue_number_in_parens_is_stripped_not_taken_as_artist(monkeypatch) -> None:
+    # PR #129 review: with an empty artist, rule 1 took "MAU5001" as the Artist and
+    # kept rule 8 from stripping it.
+    lib = _Library({"7": ("Strobe (MAU5001)", "")})
+    monkeypatch.setattr(main, "db", lib)
+    report = _scan()
+    assert {m["rule_id"] for m in report["matches"]} == {8}
+    # an item list naming rule 1 too (an old scan) still plans rule 8 only
+    plan = service.plan_fixes(
+        lib,
+        [
+            {"track_id": "7", "rule_id": 1, "before": {"artist": "", "title": "Strobe (MAU5001)"}},
+            {"track_id": "7", "rule_id": 8, "before": {"title": "Strobe (MAU5001)"}},
+        ],
+    )
+    assert [(f.rule_id, f.field, f.after_value) for f in plan.fixes] == [(8, "Title", "Strobe")]
+
+    res = _request("POST", "/api/metadata-fixer/apply", json={"items": _items(report, "7")})
+    assert _wait(res.json()["data"]["job_id"])["result"]["applied"] == 1
+    assert lib.tracks["7"]["Title"] == "Strobe"
+    assert lib.tracks["7"]["Artist"] == ""
+
+
 def test_flag_only_finding_is_not_applicable(library) -> None:
     report = _scan()
     (flag,) = [m for m in report["matches"] if m["key"] == "4:2"]

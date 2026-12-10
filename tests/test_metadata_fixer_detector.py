@@ -177,6 +177,60 @@ def test_class1_credit_parens_are_not_an_artist(title: str) -> None:
     assert _matches_for({"artist": "", "title": title}, 1) == []
 
 
+@pytest.mark.parametrize(
+    "inner",
+    [
+        "Lyrics",
+        "Lyric Video",
+        "Audio",
+        "Music Video",
+        "HQ",
+        "HD",
+        "Visualizer",
+        "Visualiser",
+        "Sped Up",
+        "Slowed + Reverb",
+        "Nightcore",
+        "Acoustic",
+        "Unplugged",
+        "Explicit",
+        "Clean",
+        "Bonus Track",
+        "Part 2",
+        "Pt. 1",
+        "Part II",
+        "Reprise",
+        "Interlude",
+        "Prod. by Metro Boomin",
+        "Deluxe",
+        "feat. Ne-Yo",
+        "ft. Ne-Yo",
+    ],
+)
+def test_class1_upload_and_release_descriptors_are_not_an_artist(inner: str) -> None:
+    # PR #129 review: with an empty artist each of these became the Artist.
+    assert _matches_for({"artist": "", "title": f"Song ({inner})"}, 1) == []
+
+
+def test_class1_is_offered_but_never_preselected() -> None:
+    # No measured true positive on a real library yet: the user ticks each one.
+    (m,) = _matches_for({"artist": "", "title": "Strobe (Deadmau5)"}, 1)
+    assert m.preselect is False
+    assert m.note == "artist_guess"
+    assert 1 in ACTIVE_RULE_IDS  # still applicable once ticked
+
+
+@pytest.mark.parametrize("title", ["Strobe (MAU5001)", "Song (ABC123)"])
+def test_class1_leaves_a_catalogue_number_to_rule_8(title: str) -> None:
+    # PR #129 review: rule 1 ran first in compose(), took "MAU5001" as the artist and
+    # kept rule 8 from stripping it.
+    track = {"artist": "", "title": title}
+    assert _matches_for(track, 1) == []
+    steps = detector.compose(track, [1, 8])
+    assert [s.rule_id for s in steps] == [8]
+    assert steps[-1].suggested == {"title": title.split(" (")[0]}
+
+
 def test_class1_stem_carrying_artist_dash_title_is_left_alone() -> None:
     # "Artist - Title (X)": the artist already sits in the stem, the paren is a credit.
     assert _matches_for({"artist": "", "title": "Strobe - Live Edit (Deadmau5)"}, 1) == []
