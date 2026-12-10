@@ -90,6 +90,37 @@ def test_apply_then_revert_tag_sha1_equal_per_format(tmp_path, undo_log, suffix)
     assert lib.tracks["1"]["Title"] == "01 - Intro"
 
 
+@pytest.mark.parametrize("suffix", [".flac", ".mp3"])
+def test_file_the_app_wrote_before_gets_its_old_values_written_back(
+    tmp_path, undo_log, suffix
+) -> None:
+    """The fallback path: no backup copy carries the run's pre-image hash.
+
+    The backup store keeps a file as it was before the app's FIRST write. After an
+    earlier edit in the app that copy predates the run; restoring it would undo the
+    earlier edit too, so the revert writes the old title back instead (byte-stable for
+    MP3, not for FLAC).
+    """
+    path = _tagged(tmp_path, suffix)
+    assert audio_tags.write_tags(path, {"Comment": "edited in the app"})  # backup taken here
+    pre_run = _sha1(path)
+    lib = _Library(path)
+    run_id, applied = applier.apply_fixes(
+        lib,
+        [applier.FixRequest("1", 4, "Title", "Intro", expect_before="01 - Intro")],
+        rule_ids=[4],
+    )
+    assert applied == 1
+
+    stats = applier.RunStats()
+    assert applier.revert_run(lib, run_id, stats=stats) == 1
+    assert (stats.files_exact, stats.files_rewritten, stats.files_failed) == (0, 1, 0)
+    tags = audio_tags.read_tags(path)
+    assert tags["title"] == "01 - Intro"
+    assert tags["comment"] == "edited in the app"  # the earlier edit is not undone
+    assert (_sha1(path) == pre_run) is (suffix in REWRITE_STABLE)
+
+
 @pytest.mark.parametrize("suffix", SUFFIXES)
 def test_rewriting_the_old_title_round_trips_per_format(tmp_path, suffix) -> None:
     """The revert's fallback path (no backup copy): is re-writing the value enough?"""
