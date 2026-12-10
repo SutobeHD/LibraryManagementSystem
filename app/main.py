@@ -7204,6 +7204,10 @@ async def get_soundcloud_me(request: Request):
         logger.warning(f"[SC] Auth expired on /me fetch: {e}")
         raise HTTPException(401, detail="auth_expired")
 
+    except RateLimitError as e:
+        logger.warning(f"[SC] Rate limited on /me fetch: {e}")
+        raise HTTPException(429, detail="SoundCloud rate limit hit. Please wait and try again.")
+
     except Exception as e:
         logger.error(f"[SC] Failed to fetch user profile: {e}", exc_info=True)
         raise HTTPException(500, safe_error_message(e))

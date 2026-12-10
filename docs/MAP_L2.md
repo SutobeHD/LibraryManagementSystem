@@ -641,6 +641,11 @@ external_track_match — shared title/version parsing + fuzzy-match + fingerprin
 - `extract_title_stem()` — Strip tail variant groups + optional feat.
 - `parse_version_tag()` — Parse the tail version descriptor of ``title`` → :class:`VersionTag` or ``None``.
 - `fuzzy_match_with_score()` — Best fuzzy match over ``candidates`` → ``(best_id_or_None, rounded_score)``.
+- `LocalTrackIndex` — Snapshot of a local library, built once per sync / preview, for track matching.
+- `  LocalTrackIndex.n_rows()`
+- `  LocalTrackIndex.covers()` — True while ``local_tracks`` is the same, unresized mapping this index was built from.
+- `  LocalTrackIndex.lcs_upper_bounds()` — Per local track (dict order): an upper bound on ``LCS(query, combined)``.
+- `  LocalTrackIndex.best_match()` — ``(local_track_id, score)`` for one query; ``(None, 0.0)`` below threshold.
 - `is_fingerprinting_available()` — True iff ``fpcalc`` is resolvable on PATH (cached).
 - `fingerprint()` — Compute a Chromaprint fingerprint via ``fpcalc``.
 
@@ -4476,7 +4481,7 @@ The Rekordbox XML export must never write a live library's tracks without beat g
 
 ### `tests/test_external_track_match.py`
 
-external_track_match unit tests (external-track-match-unified-module T-3..T-9).
+external_track_match unit tests (external-track-match-unified-module T-1, T-3..T-10).
 
 - `test_normalize_title_lowercases_and_strips_punct()`
 - `test_normalize_title_handles_accents()`
@@ -4497,6 +4502,14 @@ external_track_match unit tests (external-track-match-unified-module T-3..T-9).
 - `test_fuzzy_match_exact_normalised_title_short_circuits()`
 - `test_fuzzy_match_below_threshold_returns_none()`
 - `test_fuzzy_match_picks_best_above_threshold()`
+- `test_fuzzy_match_duration_vetoes_exact_title_of_other_length()`
+- `test_fuzzy_match_unknown_length_never_vetoes()`
+- `test_fuzzy_match_with_score_equivalence_to_sc_baseline()` — T13: 50 queries recorded from the SC sync engine BEFORE T-10 moved its matcher here.
+- `test_local_track_index_equals_brute_force_with_lengths()` — Small vocabulary: many same-title tracks, equal ratios and veto hits at once.
+- `test_soundcloud_engine_uses_the_module_index()` — T-10: the SC engine keeps no matcher of its own.
+- `test_titles_corpus_header_matches_module()`
+- `test_titles_corpus_rows_are_well_formed()`
+- `test_parse_version_tag_label_recall()` — T8: label recall >= recall_target over the labelled corpus (Goals metric).
 - `test_register_get_list_adapter()`
 - `test_register_adapter_idempotent_replace()`
 - `test_get_adapter_unknown_raises()`
@@ -5569,6 +5582,8 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `TestSyncPlaylist`
 - `  TestSyncPlaylist.test_two_sc_entries_of_one_local_track_add_it_once()`
 - `  TestSyncPlaylist.test_preview_and_sync_take_the_right_length()`
+- `  TestSyncPlaylist.test_no_match_creates_no_playlist()`
+- `  TestSyncPlaylist.test_first_match_still_creates_the_playlist()`
 - `  TestSyncPlaylist.test_failed_add_is_an_error_not_an_add()`
 - `TestDownloadAutoSort`
 - `  TestDownloadAutoSort.test_relinking_a_downloaded_track_does_not_stack_it()`
@@ -5802,6 +5817,8 @@ Tests for `app/soundcloud_api.py`.
 - `  TestFuzzyMatch.test_empty_local_returns_none()`
 - `  TestFuzzyMatch.test_picks_highest_score_among_candidates()` — When several candidates pass the threshold, the best wins.
 - `  TestFuzzyMatch.test_match_with_score_returns_tuple()` — The underlying API used by the preview endpoint returns (id, score).
+- `TestMeRoute`
+- `  TestMeRoute.test_rate_limit_is_429_not_500()` — SoundCloud keeps answering 429: the route says so instead of a 500 'server error'.
 
 ### `tests/test_soundcloud_artist_api.py`
 
