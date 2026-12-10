@@ -286,6 +286,7 @@ status = "unmerged"
 test = "getestet"
 tested = "2026-12-10"
 branch = "feat/quality-audit-spectral"
+pr = 139
 research = "quality-tiers-audit"
 desc = "Ehrliche Qualitätskarte (Papier- + Spektral-Rating, schlechteres gewinnt) als Basis für das große Re-Format."
 paths = ["app/quality_audit/", "tests/test_quality_audit.py", "frontend/src/components/QualityAuditView.jsx", "frontend/src/api/quality.js", "scripts/dev/scan_audio_quality.py", "scripts/dev/rescan_unreadable.py"]
