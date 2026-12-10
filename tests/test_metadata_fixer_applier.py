@@ -562,6 +562,10 @@ class RawDB:
     def _name(self, artist_id):
         return next((n for n, i in self.artist_ids.items() if i == artist_id), "")
 
+    def get_artist_by_id(self, artist_id):
+        name = self._name(artist_id)
+        return _Row(id=artist_id, name=name) if name else None
+
     def get_track_details(self, tid):
         return self.cache.get(tid)
 
@@ -625,6 +629,147 @@ def test_raw_column_restore_puts_back_the_artist_link(fresh_db, lock_counter, no
     # the journalled raw pre-image is exactly the row before the apply
     first = fresh_db.get_mutations(run_id)[0]
     assert first["before_json"]["djmd_content"] == pre
+
+
+# --- master.db, not the cache: edits made in Rekordbox while the app stays open ----
+
+
+def _rekordbox_edit(db: RawDB, tid: str, **cols) -> None:
+    """Rekordbox writes master.db while the app runs: the raw row changes, the cache not."""
+    row = db.rows[tid]
+    for col, value in cols.items():
+        setattr(row, col, value)
+    row.rb_local_usn += 1
+
+
+def _raw_track(title: str, artist_id: str | None = "A1") -> RawDB:
+    return RawDB(
+        {"1": {"title": title, "artist_id": artist_id, "rb_local_usn": 10, "folder_path": None}}
+    )
+
+
+def test_post_image_is_journalled_after_the_write(fresh_db, lock_counter, no_tag_write):
+    db = _raw_track("01 - Intro")
+    run_id, _ = applier.apply_fixes(
+        db, [applier.FixRequest("1", 4, "Title", "Intro", expect_before="01 - Intro")], rule_ids=[4]
+    )
+    (mut,) = fresh_db.get_mutations(run_id)
+    assert mut["before_json"]["djmd_content"]["title"] == "01 - Intro"
+    assert mut["after_json"]["djmd_content"]["title"] == "Intro"
+    assert mut["after_json"]["djmd_content"]["rb_local_usn"] == 11
+
+
+def test_revert_keeps_a_title_edited_in_rekordbox(fresh_db, lock_counter, no_tag_write):
+    # PR #129 review, reproduced on a library copy: the conflict check read the cache,
+    # which an edit made in Rekordbox never reaches, and wrote the old title over it.
+    db = _raw_track("2. New Thang")
+    run_id, applied = applier.apply_fixes(
+        db,
+        [applier.FixRequest("1", 4, "Title", "New Thang", expect_before="2. New Thang")],
+        rule_ids=[4],
+    )
+    assert applied == 1
+    _rekordbox_edit(db, "1", title="My own title (edited in Rekordbox)")
+    assert db.cache["1"]["Title"] == "New Thang"  # the cache never saw the edit
+
+    stats = applier.RunStats()
+    assert applier.revert_run(db, run_id, stats=stats) == 0
+    assert stats.conflicts == 1
+    assert db.rows["1"].title == "My own title (edited in Rekordbox)"
+    assert fresh_db.get_run(run_id)["status"] == schema.RUN_REVERT_PARTIAL
+
+
+def test_revert_keeps_an_artist_repointed_in_rekordbox(fresh_db, lock_counter, no_tag_write):
+    db = _raw_track("Strobe (Deadmau5)", artist_id=None)
+    run_id, applied = applier.apply_fixes(
+        db,
+        [
+            applier.FixRequest("1", 1, "Artist", "Deadmau5", expect_before=""),
+            applier.FixRequest("1", 1, "Title", "Strobe", expect_before="Strobe (Deadmau5)"),
+        ],
+        rule_ids=[1],
+    )
+    assert applied == 2
+    _rekordbox_edit(db, "1", artist_id="A1")  # "Somebody", set in Rekordbox
+
+    stats = applier.RunStats()
+    assert applier.revert_run(db, run_id, stats=stats) == 1
+    assert stats.conflicts == 1
+    assert db.rows["1"].artist_id == "A1"  # the later edit stays
+    assert db.rows["1"].title == "Strobe (Deadmau5)"  # the untouched field comes back
+
+
+def test_row_journalled_without_post_image_checks_master_db(fresh_db, lock_counter, no_tag_write):
+    db = _raw_track("Intro")  # what the run wrote
+    pre = {**db.rows["1"].to_dict(), "title": "01 - Intro"}
+    run_id = fresh_db.create_run([4])
+    fresh_db.record_mutation(
+        run_id,
+        "1",
+        4,
+        "Title",
+        before_value="01 - Intro",
+        after_value="Intro",
+        before_json={"ID": "1", "Title": "01 - Intro", "djmd_content": pre},
+    )
+    _rekordbox_edit(db, "1", title="Edited in Rekordbox")
+
+    stats = applier.RunStats()
+    assert applier.revert_run(db, run_id, stats=stats) == 0
+    assert stats.conflicts == 1
+    assert db.rows["1"].title == "Edited in Rekordbox"
+
+
+def test_apply_skips_a_title_edited_in_rekordbox_since_the_scan(
+    fresh_db, lock_counter, no_tag_write
+):
+    # PR #129 review: the stale guard compared the reviewed value with the cache, so a
+    # Rekordbox edit made since the scan was overwritten by a fix nobody checked against it.
+    db = _raw_track("3. Burnin")
+    _rekordbox_edit(db, "1", title="My own title (edited in Rekordbox)")
+    stats = applier.RunStats()
+    run_id, applied = applier.apply_fixes(
+        db,
+        [applier.FixRequest("1", 4, "Title", "Burnin", expect_before="3. Burnin")],
+        rule_ids=[4],
+        stats=stats,
+    )
+    assert (applied, stats.stale) == (0, 1)
+    assert db.rows["1"].title == "My own title (edited in Rekordbox)"
+    assert fresh_db.get_run(run_id)["mutation_count"] == 0
+
+
+def test_apply_skips_an_artist_set_in_rekordbox_since_the_scan(
+    fresh_db, lock_counter, no_tag_write
+):
+    db = _raw_track("Strobe (Deadmau5)", artist_id=None)
+    _rekordbox_edit(db, "1", artist_id="A1")  # the cache still shows no artist
+    assert db.cache["1"]["Artist"] == ""
+    stats = applier.RunStats()
+    run_id, applied = applier.apply_fixes(
+        db,
+        [applier.FixRequest("1", 1, "Artist", "Deadmau5", expect_before="")],
+        rule_ids=[1],
+        stats=stats,
+    )
+    assert (applied, stats.stale) == (0, 1)
+    assert db.rows["1"].artist_id == "A1"
+    assert db.minted_names == []
+    assert fresh_db.get_run(run_id)["mutation_count"] == 0
+
+
+def test_apply_resolves_the_stored_artist_name_by_id(fresh_db, lock_counter, no_tag_write):
+    # An unchanged row is no false "stale": artist_id A1 reads back as "Somebody".
+    db = _raw_track("Song", artist_id="A1")
+    run_id, applied = applier.apply_fixes(
+        db,
+        [applier.FixRequest("1", 5, "Artist", "Somebody Else", expect_before="Somebody")],
+        rule_ids=[5],
+    )
+    assert applied == 1
+    (mut,) = fresh_db.get_mutations(run_id)
+    assert mut["before_value"] == "Somebody"
+    assert mut["after_json"]["djmd_content"]["artist_id"] == db.artist_ids["Somebody Else"]
 
 
 def test_abort_stops_before_the_next_write(fresh_db, lock_counter, no_tag_write, monkeypatch):

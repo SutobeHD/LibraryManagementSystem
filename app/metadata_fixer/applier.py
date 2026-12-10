@@ -3,7 +3,8 @@
 M1 mutation engine. For each requested fix it runs the plan's 6-step order:
 
   1. snapshot the current ``DjmdContent`` row (pre-image) — inside ``db_lock()``,
-  2. under the same ``db_lock()`` hold: write ``master.db`` (``update_tracks_metadata``),
+  2. under the same ``db_lock()`` hold: write ``master.db`` (``update_tracks_metadata``)
+     and snapshot the row as written (post-image),
   3. ``before_sha1`` = SHA-1 of the audio file bytes (file's tag-write lock held),
   4. best-effort mirror the change into the audio file's tags,
   5. ``after_sha1`` = SHA-1 of the file after the tag write,
@@ -21,19 +22,30 @@ live cache dict itself, which the write updates in place — the "pre-image" was
 journalled after the write.)
 
 A :class:`FixRequest` may carry ``expect_before``: the value the user reviewed. It
-is compared inside the lock, right before the write; a row that changed since the
-scan is skipped (``RunStats.stale``), never overwritten.
+is compared inside the lock, right before the write, with what ``master.db`` holds
+(the raw column; an artist resolved from ``artist_id``) — not with the library
+cache, which is rebuilt only on a library load and so misses an edit made in
+Rekordbox while the app stays open. The cache is used only where no raw row exists
+(XML mode). A row that changed since the scan is skipped (``RunStats.stale``), never
+overwritten. The row as written is journalled as the post-image (``after_json``).
 
-:func:`revert_run` replays a run's mutations in reverse. A field that no longer
-holds the value the run wrote (the user edited it since) is left alone and counted
-as a conflict — the revert never clobbers a later edit. A content row whose raw
-pre-image carries the field's column is restored column-for-column through
-``update_content`` (``RESTORE_COLUMNS``) — the field setter cannot do that for an
-artist: ``update_content_artist(tid, "")`` mints an empty-name ``DjmdArtist`` row
-instead of clearing ``artist_id``. Older rows fall back to the field setter. Files
-the run re-tagged are then put back: byte-for-byte from the tag-write backup
+:func:`revert_run` replays a run's mutations in reverse. A field whose ``master.db``
+column no longer holds the run's post-image (edited since, in the app or in
+Rekordbox) is left alone and counted as a conflict — the revert never clobbers a
+later edit. A content row whose raw pre-image carries the field's column is
+restored column-for-column through ``update_content`` (``RESTORE_COLUMNS``) — the
+field setter cannot do that for an artist: ``update_content_artist(tid, "")`` mints
+an empty-name ``DjmdArtist`` row instead of clearing ``artist_id``. The artist row
+an Artist fix found or created stays, unreferenced. Older rows fall back to the
+field setter.
+
+Files the run re-tagged are then put back: byte-for-byte from the tag-write backup
 (``app/tag_backups.py``) when the file is still exactly what the run left and a
 backup copy has the run's ``before_sha1``, else by re-writing the old tag values.
+The backup store keeps a file as it was before the app's FIRST write to it, so a
+file the app had written before the run takes the second path (FLAC and OGG then
+differ from the pre-run bytes: their comment block is rebuilt).
+
 A mutation journalled against a whole entity (``entity_kind != 'content'``, e.g. a
 ``DjmdArtist`` row an artist merge deleted) is instead re-INSERTed through the
 injected DB's ``restore_entity``.
@@ -170,7 +182,8 @@ class _DB(Protocol):
     """Minimal slice of ``RekordboxDB`` the applier needs (injected).
 
     Optional, probed with ``getattr``: ``get_content_by_id`` / ``update_content``
-    (raw ``DjmdContent`` pre-image + column restore — the live facade has both) and
+    (raw ``DjmdContent`` pre-/post-image + column restore — the live facade has both),
+    ``get_artist_by_id`` (an artist field read from ``master.db``, not the cache) and
     ``restore_entity(entity_kind, entity_id, row) -> bool`` (only a DB that journals
     whole-entity mutations, the artist merge, provides it).
     """
@@ -240,6 +253,43 @@ def _pre_image(db: _DB, content_id: str, field: str) -> dict[str, Any]:
     return image
 
 
+def _text(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+def _artist_name(db: _DB, artist_id: Any) -> str | None:
+    """Name of ``DjmdArtist`` ``artist_id``, or None when the DB cannot look it up.
+
+    Same mapping as the library cache (``artist_map.get(artist_id, "")``): no id and
+    an id without a row both read as "".
+    """
+    if not _text(artist_id).strip():
+        return ""
+    getter = getattr(db, "get_artist_by_id", None)
+    if getter is None:
+        return None
+    try:
+        row = getter(str(artist_id))
+    except Exception as exc:  # rbox is a compiled extension: raised type not contractual
+        logger.warning("metadata_fixer: artist lookup failed for %s: %s", artist_id, exc)
+        return None
+    return "" if row is None else _text(getattr(row, "name", None))
+
+
+def _stored_value(db: _DB, raw: Any, field: str) -> str | None:
+    """``field`` as the raw ``DjmdContent`` snapshot ``raw`` holds it; None = unknown.
+
+    The library cache is rebuilt only on a library load: it misses an edit made in
+    Rekordbox while the app stays open. The raw row does not.
+    """
+    column = RESTORE_COLUMNS.get(field)
+    if not isinstance(raw, dict) or column is None or column not in raw:
+        return None
+    if field == "Artist":
+        return _artist_name(db, raw[column])
+    return _text(raw[column])
+
+
 def _update(db: _DB, content_id: str, updates: dict[str, Any]) -> bool:
     """One ``master.db`` write. Caller holds ``db_lock()``. False = row refused."""
     try:
@@ -258,13 +308,15 @@ def _apply_one(db: _DB, run_id: str, fix: FixRequest, *, write_tags: bool, stats
     with ExitStack() as held:
         with _db_lock():
             before_json = _pre_image(db, fix.content_id, fix.field)
-            before_value = before_json.get(fix.field)
+            stored = _stored_value(db, before_json.get("djmd_content"), fix.field)
+            before_value = stored if stored is not None else before_json.get(fix.field)
             if fix.expect_before is not None and _norm(before_value) != fix.expect_before:
-                stats.stale += 1  # edited since the scan: the reviewed fix no longer fits
+                stats.stale += 1  # edited since the scan (here or in Rekordbox): no longer fits
                 return False
             if not _update(db, fix.content_id, updates):
                 stats.skipped += 1
                 return False
+            after_raw = _content_snapshot(db, fix.content_id)
             src = before_json.get("path")
             target = _tag_target(src) if write_tags else None
             if target is not None:
@@ -286,6 +338,7 @@ def _apply_one(db: _DB, run_id: str, fix: FixRequest, *, write_tags: bool, stats
         before_value=before_value,
         after_value=fix.after_value,
         before_json=before_json,
+        after_json=None if after_raw is None else {"djmd_content": after_raw},
         before_sha1=before_sha1,
         after_sha1=after_sha1,
         file_path=src if isinstance(src, str) else None,
@@ -400,6 +453,29 @@ _CONFLICT = "conflict"
 _HELD = "held"
 
 
+def _edited_since_run(db: _DB, mutation: dict[str, Any], column: str | None) -> bool:
+    """True when the field no longer holds what the run wrote: a later edit to keep.
+
+    Read from ``master.db`` whenever the backend serves raw rows: the column against
+    the run's journalled post-image (``after_json``), or, for a row journalled
+    without one, the field's stored value against ``after_value``. The library cache
+    follows only this app's own edits, so it is the last resort (XML mode, fakes).
+    Caller holds ``db_lock()``.
+    """
+    content_id = str(mutation["content_id"])
+    field = str(mutation["field"])
+    now = _content_snapshot(db, content_id) if column is not None else None
+    if now is not None and column in now:
+        after = (mutation.get("after_json") or {}).get("djmd_content")
+        if isinstance(after, dict) and column in after:
+            return _text(now[column]) != _text(after[column])
+        stored = _stored_value(db, now, field)
+        if stored is not None:
+            return _norm(stored) != _norm(mutation.get("after_value"))
+    cached = db.get_track_details(content_id)
+    return cached is not None and _norm(cached.get(field)) != _norm(mutation.get("after_value"))
+
+
 def _revert_content(db: _DB, mutation: dict[str, Any]) -> str:
     content_id = str(mutation["content_id"])
     field = str(mutation["field"])
@@ -408,9 +484,8 @@ def _revert_content(db: _DB, mutation: dict[str, Any]) -> str:
     column = RESTORE_COLUMNS.get(field)
     raw_backend = hasattr(db, "get_content_by_id") and hasattr(db, "update_content")
     with _db_lock():
-        cached = db.get_track_details(content_id)
-        if cached is not None and _norm(cached.get(field)) != _norm(mutation.get("after_value")):
-            return _CONFLICT  # edited after the run: the user's later value stays
+        if _edited_since_run(db, mutation, column):
+            return _CONFLICT  # edited after the run (here or in Rekordbox): that value stays
         if raw_backend and isinstance(pre, dict) and column is not None and column in pre:
             ok = _restore_column(db, content_id, field, column, pre[column], before_value)
         else:
