@@ -570,6 +570,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 - `  RekordboxDB.get_content_by_id()` — Raw ``DjmdContent`` row, or None in XML mode / when rbox cannot serve it.
 - `  RekordboxDB.update_content()` — Write a whole ``DjmdContent`` row back.
 - `  RekordboxDB.get_artist_by_name()` — ``DjmdArtist`` row for an EXACT (case-sensitive) name, or None.
+- `  RekordboxDB.get_artist_by_id()` — ``DjmdArtist`` row for ``artist_id``, or None (XML mode / no such row).
 - `  RekordboxDB.create_artist()` — Insert a ``DjmdArtist`` row and return it (rbox mints the id + USN).
 - `  RekordboxDB.delete_artist()` — Hard-delete a ``DjmdArtist`` row.
 - `  RekordboxDB.save_track_cues()`
@@ -5143,11 +5144,19 @@ metadata-fixer apply/revert tests (T5 — app/metadata_fixer/applier.py).
 - `test_refused_revert_of_a_stacked_field_is_no_conflict()`
 - `test_user_edit_of_a_stacked_field_counts_once()`
 - `RawDB` — Live-like facade: raw rows + a live cache; artist writes mint ids like rbox.
+- `  RawDB.get_artist_by_id()`
 - `  RawDB.get_track_details()`
 - `  RawDB.get_content_by_id()`
 - `  RawDB.update_content()`
 - `  RawDB.update_tracks_metadata()`
 - `test_raw_column_restore_puts_back_the_artist_link()`
+- `test_post_image_is_journalled_after_the_write()`
+- `test_revert_keeps_a_title_edited_in_rekordbox()`
+- `test_revert_keeps_an_artist_repointed_in_rekordbox()`
+- `test_row_journalled_without_post_image_checks_master_db()`
+- `test_apply_skips_a_title_edited_in_rekordbox_since_the_scan()`
+- `test_apply_skips_an_artist_set_in_rekordbox_since_the_scan()`
+- `test_apply_resolves_the_stored_artist_name_by_id()`
 - `test_abort_stops_before_the_next_write()`
 - `test_revert_without_tag_writes_counts_the_files_left()`
 
@@ -5166,6 +5175,9 @@ M0 detector tests — read-only malformation detection.
 - `test_class2_feat_is_suggestion_only_not_active()`
 - `test_scan_tolerates_missing_or_none_fields()`
 - `test_class1_credit_parens_are_not_an_artist()`
+- `test_class1_upload_and_release_descriptors_are_not_an_artist()`
+- `test_class1_is_offered_but_never_preselected()`
+- `test_class1_leaves_a_catalogue_number_to_rule_8()`
 - `test_class1_stem_carrying_artist_dash_title_is_left_alone()`
 - `test_class7_title_fragment_artist_or_bare_credit_is_left_alone()`
 - `test_class7_real_double_encoded_titles_still_fire()`
@@ -5181,6 +5193,7 @@ T3 (M0 gate, PC part): per-format tag round trip of a metadata-fixer apply + rev
 
 - `undo_log()`
 - `test_apply_then_revert_tag_sha1_equal_per_format()`
+- `test_file_the_app_wrote_before_gets_its_old_values_written_back()` — The fallback path: no backup copy carries the run's pre-image hash.
 - `test_rewriting_the_old_title_round_trips_per_format()` — The revert's fallback path (no backup copy): is re-writing the value enough?
 
 ### `tests/test_metadata_fixer_pdb.py`
@@ -5204,6 +5217,8 @@ Metadata-fixer routes (T2 scan + CSV, T6 apply / revert / runs / jobs — app/ma
 - `test_apply_then_revert_round_trip()`
 - `test_two_fixes_of_one_title_are_composed()`
 - `test_a_track_changed_since_the_scan_is_not_written()`
+- `test_apply_start_and_result_carry_the_same_skip_list()`
+- `test_catalogue_number_in_parens_is_stripped_not_taken_as_artist()`
 - `test_flag_only_finding_is_not_applicable()`
 - `test_more_than_50_tracks_need_the_reviewed_count()`
 - `test_apply_409_while_rekordbox_runs()`

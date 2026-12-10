@@ -535,6 +535,13 @@ Followed by 8 `def _rule_{1..8}(track: dict) -> Match | None` functions register
 - UI check 2026-12-02 (Browser pane, dev backend + Vite on the copy, tags off): open = 109 findings, 96 ticked / 92 tracks. ≤ 50 tracks → "Apply fixes?" confirm, Cancel. 92 tracks → review gate, Apply disabled until "I reviewed all 92 tracks" ticked; disabled click / Enter / Escape send nothing. Copy `master.db` SHA unchanged, no log file until Apply. Apply via gate: 98 fixes / 92 tracks, 8.8 s, read-back 94/94 fields. Revert from History: 98/98, 0 conflicts, rows == before 92/92 (except `rb_local_usn`/`updated_at`). Console 0 errors. Stands in for `test_no_mutation_without_explicit_apply_click`.
 - **Remaining:** T3 OQ10 sample + OQ9 CDJ check (Rekordbox/hardware), T9/T10 (dep-gated; reuse `app/musicbrainz_client.py`, on main since PR #58), T7 LLM-suggest.
 
+### 2026-12-10 — PR #129 review fixes (fixer agent, `feat/metadata-fixer-m0-m1`)
+- **Blocker fixed:** revert conflict check read the library cache (rebuilt only on load) → a Rekordbox edit made while the app ran was overwritten. Apply now journals the post-image (`after_json.djmd_content`); revert compares the `master.db` column with it (rows without one: stored value vs `after_value`; cache only without raw rows).
+- Apply stale guard reads `master.db` too (raw `title`; artist via new facade passthrough `RekordboxDB.get_artist_by_id`). Journalled `before_value` = stored value.
+- Rule 1: `preselect=False` + note `artist_guess` (0 real-data hits, no precision sample); deny-list + upload/release descriptors, feat./prod. credits, `Pt. N`; catalogue-number paren left to rule 8 (was: rule 1 took "MAU5001" as artist, blocked rule 8 in `compose`).
+- Frontend `applySummary` counted the plan's skips twice (route answer + job result carry the same list).
+- Docs: file revert byte-exact only when no earlier app write (tag-write backup = state before FIRST write); else values re-written (FLAC/OGG bytes differ, OGG probed 2026-12-10). Artist rows an Artist fix created stay.
+
 ---
 
 ## Decision / Outcome
