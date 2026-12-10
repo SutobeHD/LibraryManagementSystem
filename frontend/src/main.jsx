@@ -48,6 +48,8 @@ import {
     ImageOff,
     Library,
     BadgeCheck,
+    Wand2,
+    MessageSquare,
 } from 'lucide-react';
 import './index.css';
 import './themes/rekordbox.css';
@@ -65,7 +67,6 @@ import { HEARTBEAT_INTERVAL_MS, LIBRARY_STATUS_INTERVAL_MS } from './config/cons
 // SPEED: Lazy-load heavy views — only the active view is loaded into the bundle
 // const WaveformEditor = lazy(() => import('./components/WaveformEditor')); // Replaced by DjEditDaw
 const DjEditDaw = lazy(() => import('./components/daw/DjEditDaw'));
-const ToolsView = lazy(() => import('./components/ToolsView'));
 const SettingsView = lazy(() => import('./components/SettingsView'));
 const RankingView = lazy(() => import('./components/RankingView'));
 const XmlCleanView = lazy(() => import('./components/XmlCleanView'));
@@ -191,6 +192,9 @@ const buildWorkspaces = (libraryStatus) => [
             { tab: 'util-duplicates', label: 'Duplicates', icon: Copy },
             { tab: 'util-xml', label: 'XML Cleaner', icon: FileCode },
             { tab: 'util-converter', label: 'Converter', icon: RefreshCw },
+            { tab: 'util-rename', label: 'Smart Rename', icon: Wand2 },
+            { tab: 'util-comments', label: 'Batch Comment', icon: MessageSquare },
+            { tab: 'util-fixer', label: 'Name Fixer', icon: Wand2 },
             { tab: 'util-low_quality', label: 'Low Quality', icon: TrendingDown },
             { tab: 'util-lost', label: 'Lost', icon: PlayCircle },
             { tab: 'util-no_artwork', label: 'No Cover', icon: ImageOff },
@@ -219,6 +223,9 @@ const TAB_WORKSPACE = {
     'util-duplicates': 'utilities',
     'util-xml': 'utilities',
     'util-converter': 'utilities',
+    'util-rename': 'utilities',
+    'util-comments': 'utilities',
+    'util-fixer': 'utilities',
     'util-low_quality': 'utilities',
     'util-lost': 'utilities',
     'util-no_artwork': 'utilities',
