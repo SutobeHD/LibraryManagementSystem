@@ -503,7 +503,10 @@ class SetReq(BaseModel):
     waveform_color_high: _HexColor | None = None
     locale: _Literal["de", "en"] | None = None
     sc_sync_folder_id: _PathStr | None = None
-    sc_download_format: _Literal["auto", "aiff"] | None = None
+    # SoundCloud download target; "auto" is the old name of "original", still accepted.
+    sc_download_format: (
+        _Literal["aiff", "alac", "flac", "wav", "mp3", "original", "auto"] | None
+    ) = None
     analysis_depth: _Literal["rekordbox", "high"] | None = None
     # Consent surface for the SC OAuth flow: in-app webview window (default)
     # or the OS browser. Consumed by the Tauri command, not the backend.
@@ -5547,20 +5550,58 @@ async def shutdown(request: Request):
     return {"message": "Shutting down..."}
 
 
+# Set by the desktop app on every backend it starts (src-tauri/src/main.rs SUPERVISED_ENV).
+SUPERVISED_ENV = "LMS_SUPERVISED"
+
+
+def _restart_refusal() -> str | None:
+    """Why this process must not re-exec itself; None when ``/api/system/restart`` may.
+
+    A re-exec'd sidecar printed a token the Tauri supervisor never read (401 on every
+    call), outlived the app on port 8000 and, frozen, re-entered the PyInstaller temp
+    dir its bootloader was deleting (no rbox). The supervisor restarts it instead.
+    """
+    if os.environ.get(SUPERVISED_ENV):
+        return (
+            "The desktop app runs this backend. Restart it from the app: "
+            "Settings > Network > Restart Backend Service."
+        )
+    if getattr(sys, "frozen", False):
+        return "A standalone sidecar cannot restart itself. Start it again."
+    return None
+
+
+def _reexec_argv(windows: bool = os.name == "nt") -> list[str]:
+    """argv that starts this interpreter again the way it was started.
+
+    ``sys.argv[0]`` of ``python -m app.main`` is the file path, and running that file
+    loses the package (its relative imports fail). Windows ``os.execv`` joins the
+    arguments unquoted, so a path with a space would split.
+    """
+    import subprocess
+
+    argv = [sys.executable, *sys.orig_argv[1:]]
+    return [subprocess.list2cmdline([a]) for a in argv] if windows else argv
+
+
 @app.post("/api/system/restart", dependencies=[Depends(require_session)])
 @rate_limit(steady=5.0, burst=10, key_mode="both")
 async def restart(request: Request):
-    """Trigger sidecar restart. Gated by ``require_session`` Bearer."""
+    """Re-exec a dev backend (``python -m app.main``). Gated by ``require_session`` Bearer.
+
+    409 under the desktop app, whose supervisor restarts the sidecar (Tauri command
+    ``restart_backend``), and for a frozen sidecar running without one.
+    """
+    refusal = _restart_refusal()
+    if refusal:
+        raise HTTPException(status_code=409, detail=refusal)
 
     def restart_proc():
         logger.info("Restarting backend...")
         time.sleep(0.5)
         _flush_pending_db_saves()
         terminate_worker_processes()
-        if getattr(sys, "frozen", False):
-            os.execv(sys.executable, sys.argv)
-        else:
-            os.execv(sys.executable, [sys.executable, *sys.argv])
+        os.execv(sys.executable, _reexec_argv())
 
     threading.Thread(target=restart_proc, daemon=True).start()
     return {"message": "Restarting backend..."}
@@ -6638,6 +6679,9 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
     forced_reset = 0
     # Registry hits still get a task (it links the file into SC_<title>) but download
     # nothing; counted apart so the UI stops announcing them as started downloads.
+    # Read off the gate's task, not the registry row: the gate retries the import of a
+    # row that never reached the library, or downloads it anew when its file is gone.
+    # Counted as hits, these made the UI offer a force run beside the work started.
     already = 0
     for t in sc_tracks:
         sc_id = t.get("id")
@@ -6654,7 +6698,6 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
                     forced_reset += 1
             except Exception as e:
                 logger.debug(f"[SC-DL-PL] registry delete failed for {sc_id}: {e}")
-        in_registry = not r.force and download_registry.is_already_downloaded(str(sc_id))
 
         try:
             tid = sc_downloader.download_track(
@@ -6668,7 +6711,7 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
                 sc_playlist_title=r.playlist_title,
             )
             task_ids.append(tid)
-            already += in_registry
+            already += bool((sc_downloader.get_task_status(tid) or {}).get("duplicate"))
         except Exception as e:
             logger.warning(f"[SC-DL-PL] Skipped '{title}': {e}")
             skipped += 1

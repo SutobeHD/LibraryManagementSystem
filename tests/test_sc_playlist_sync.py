@@ -12,6 +12,9 @@
   every other request for 2.4 s).
 - ``/download-playlist`` counts registry hits apart: the UI announced a re-run of a fully
   downloaded playlist as "2 Downloads gestartet" and its re-download prompt never fired.
+  A hit is what the gate skipped, not any registry row: an import retry or a new download
+  of a row that never reached the library counted as "already downloaded", the prompt
+  fired, and its force run downloaded the track a second time beside that work.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ from typing import Any
 import httpx
 import pytest
 
-from app import database, main, services
+from app import database, download_registry, main, services
 from app.soundcloud_api import SoundCloudSyncEngine
 from app.soundcloud_downloader import SoundCloudDownloader
 
@@ -232,26 +235,51 @@ class TestSyncRoutes:
         assert on_loop_thread == [False]
 
 
+class _GateStub:
+    """The downloader as the route sees it: one task per track, a skip for each hit."""
+
+    def __init__(self, hits: set[str]) -> None:
+        self.hits = hits
+        self.calls: list[str] = []
+        self.tasks: dict[str, dict[str, Any]] = {}
+
+    def download_track(self, **kw: Any) -> str:
+        sc_id = kw["sc_track_id"]
+        self.calls.append(sc_id)
+        skip = sc_id in self.hits
+        self.tasks[f"task_{sc_id}"] = (
+            {"status": "Skipped", "duplicate": True} if skip else {"status": "Starting"}
+        )
+        return f"task_{sc_id}"
+
+    def get_task_status(self, task_id: str) -> dict[str, Any] | None:
+        return self.tasks.get(task_id)
+
+    def delete_entry(self, sc_id: str) -> bool:
+        self.hits.discard(sc_id)
+        return True
+
+
 class TestDownloadPlaylistRoute:
-    @pytest.fixture
-    def queued(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> list[str]:
-        calls: list[str] = []
+    @pytest.fixture(autouse=True)
+    def playlist(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
         tracks = [{"id": 1, "title": "A"}, {"id": 2, "title": "B"}]
         monkeypatch.setattr(main, "_sc_access_token", lambda: "tok")
         monkeypatch.setattr(main, "MUSIC_DIR", tmp_path)
+        monkeypatch.setattr(download_registry, "_REGISTRY_DB", tmp_path / "download_registry.db")
+        download_registry.init_registry()
         monkeypatch.setattr(
             main.SoundCloudPlaylistAPI,
             "get_full_playlist_tracks",
             staticmethod(lambda _pid, _tok: [dict(t) for t in tracks]),
         )
-        monkeypatch.setattr(main.download_registry, "is_already_downloaded", lambda i: i == "1")
-        monkeypatch.setattr(main.download_registry, "delete_entry", lambda _i: True)
-        monkeypatch.setattr(
-            main.sc_downloader,
-            "download_track",
-            lambda **kw: calls.append(kw["sc_track_id"]) or f"task_{kw['sc_track_id']}",
-        )
-        return calls
+
+    @pytest.fixture
+    def gate(self, monkeypatch: pytest.MonkeyPatch) -> _GateStub:
+        stub = _GateStub(hits={"1"})
+        monkeypatch.setattr(main, "sc_downloader", stub)
+        monkeypatch.setattr(main.download_registry, "delete_entry", stub.delete_entry)
+        return stub
 
     @staticmethod
     def _post(body: dict, headers: dict[str, str]) -> dict:
@@ -266,12 +294,46 @@ class TestDownloadPlaylistRoute:
         assert r.status_code == 200, r.text
         return r.json()
 
-    def test_registry_hits_are_counted_apart(self, queued, auth_token) -> None:
+    def test_registry_hits_are_counted_apart(self, gate, auth_token) -> None:
         d = self._post({"playlist_id": 5}, auth_token)
         assert (d["queued"], d["already_downloaded"], d["skipped"]) == (2, 1, 0)
-        assert queued == ["1", "2"]  # the hit still gets its task: it links into SC_<title>
+        assert gate.calls == ["1", "2"]  # the hit still gets its task: it links into SC_<title>
         assert d["message"].startswith("Queued 1 downloads (1 already downloaded")
 
-    def test_force_has_no_registry_hits(self, queued, auth_token) -> None:
+    def test_force_has_no_registry_hits(self, gate, auth_token) -> None:
         d = self._post({"playlist_id": 5, "force": True}, auth_token)
         assert (d["queued"], d["already_downloaded"], d["force_reset"]) == (2, 0, 2)
+
+    def test_rows_the_gate_works_on_are_no_registry_hits(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path, auth_token
+    ) -> None:
+        """Never imported: the gate retries the import (file there) or downloads anew
+        (file gone). Counted as hits, the UI offered to download all again, and its force
+        run started a second download of the track beside that work."""
+        downloader = SoundCloudDownloader()
+        # No network, no analysis thread: the gate's choice is all this test reads.
+        monkeypatch.setattr(downloader, "_do_download", lambda **_kw: None)
+        monkeypatch.setattr(downloader, "_trigger_analysis_async", lambda *_a, **_kw: None)
+        monkeypatch.setattr(main, "sc_downloader", downloader)
+        kept = tmp_path / "A.aiff"
+        kept.write_bytes(b"FORM")
+        for sc_id, path in (("1", kept), ("2", tmp_path / "B.aiff")):
+            download_registry.register_download(
+                sc_track_id=sc_id, title="", artist="", file_path=path, status="import_failed"
+            )
+
+        d = self._post({"playlist_id": 5}, auth_token)
+
+        assert (d["queued"], d["already_downloaded"]) == (2, 0)
+        retry, fresh = (downloader.get_task_status(t) for t in d["task_ids"])
+        assert (retry["import_retry"], retry["file_path"]) == (True, str(kept))
+        assert fresh["status"] == "Starting" and not fresh.get("import_retry")
+        assert not retry.get("duplicate") and not fresh.get("duplicate")
+        rows = [download_registry.get_record(i)["status"] for i in ("1", "2")]
+        assert rows == ["analyzing", "downloading"]
+
+        # Imported meanwhile: the next run is a plain skip again, so the prompt may ask.
+        download_registry.update_analysis(sc_track_id="1", local_track_id="5001")
+        download_registry.update_analysis(sc_track_id="2", local_track_id="5002")
+        d = self._post({"playlist_id": 5}, auth_token)
+        assert (d["queued"], d["already_downloaded"]) == (2, 2)

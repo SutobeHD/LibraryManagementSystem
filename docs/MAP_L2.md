@@ -591,7 +591,8 @@ db_taste — sidecar store for per-user taste vectors (recommender-taste-llm M1,
 
 Download Registry — SQLite-based deduplication & analysis history log.
 
-- `init_registry()` — Create DB schema if it doesn't exist.
+- `init_registry()` — Create the schema if missing, then free what a dead run left in flight.
+- `recover_interrupted()` — Free the rows a dead run of this device left in flight.
 - `get_current_device_id()` — Expose device ID so the frontend can filter history to this device.
 - `get_record()` — Return full DB row for a SoundCloud track ID, or None if not present.
 - `local_track_ids()` — ``sc_track_id`` -> the library id this app imported it as, for the given ids.
@@ -722,6 +723,7 @@ Library-wide audio format conversion engine.
 - `DryRunResult`
 - `ExecuteResult`
 - `get_batch()`
+- `DecodedLength`
 - `FormatSwapEngine` — Resolve a scope to a list of ``TrackPlan``s, dry-run or execute the
 - `  FormatSwapEngine.enumerate_scope()` — Resolve a scope dict to rbox Content rows.
 - `  FormatSwapEngine.build_plans()`
@@ -729,7 +731,7 @@ Library-wide audio format conversion engine.
 - `  FormatSwapEngine.export_dry_run()` — Preview an export-copies run.
 - `  FormatSwapEngine.execute()` — Run the batch.
 - `  FormatSwapEngine.export_copies()` — Copy/convert scope tracks into ``dest_dir`` — read-only wrt the
-- `  FormatSwapEngine.rollback()` — Restore from a manifest.
+- `  FormatSwapEngine.rollback()` — Undo one batch, track by track, from its manifest.
 - `  FormatSwapEngine.list_manifests()`
 
 ### `app/library_source.py`
@@ -1011,7 +1013,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `folder_watcher_add()`
 - `folder_watcher_remove()`
 - `shutdown()` — Trigger sidecar shutdown.
-- `restart()` — Trigger sidecar restart.
+- `restart()` — Re-exec a dev backend (``python -m app.main``).
 - `select_db_dialog()`
 - `NewLibReq`
 - `create_new_lib()`
@@ -1403,6 +1405,7 @@ SoundCloud OAuth token store + silent refresh (persistent login, Option A).
 
 SoundCloud Downloader — Dedup-aware download pipeline with two acquisition paths.
 
+- `SoundCloudRateLimited` — SoundCloud still answered 429 after every backoff.
 - `SoundCloudDownloader` — Queue-based manager for SoundCloud downloads.
 - `  SoundCloudDownloader.download_track()` — Queue a track for download.
 - `  SoundCloudDownloader.get_task_status()`
@@ -1600,6 +1603,17 @@ Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/clean``).
 - `fetchLibraryTracks()` — export function cancellablePost(url, data, config = {}) { const controller = new AbortController();…
 - `fetchTrackBeatGrid()` — Rekordbox beat grid of one track, `[{ time (s), bpm, beat }]` — a saved editor grid wins over the l…
 - `exportRekordboxXml()` — Write Rekordbox XML into the backend's `exports/` folder (`POST /api/rekordbox/export`).
+
+### `frontend/src/api/backendRestart.js`
+
+Restart the Python backend and move the UI over to the new process.
+
+- `BACKEND_RESTARTED_EVENT()` — DOM event on window after the UI switched to a restarted backend.
+- `BACKEND_EXITED_EVENT()` — Tauri event: the sidecar ended without being asked to (src-tauri/src/main.rs).
+- `BACKEND_EXITED_TOAST_ID()` — Toast id of the "backend stopped" hint; a successful restart closes it.
+- `isTauriWindow()`
+- `waitForBackend()` — Resolves to `true` once the backend answers `/api/system/health`, `false` after BACKEND_WAIT_TIMEOU…
+- `restartBackend()` — Restart the backend; resolves to `true` once the UI talks to the new process.
 
 ### `frontend/src/api/scRefreshClassification.js`
 
@@ -2006,6 +2020,16 @@ useEditorRegions - Region/palette/marker/zoom/snap/grid handlers.
 
 - `useEditorRegions()`
 
+### `frontend/src/components/format-swap/rollbackCopy.js`
+
+The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback).
+
+- `rollbackToast()` — @param {object} data rollback summary from the backend @returns {{ kind: 'success' | 'error', messa…
+
+### `frontend/src/components/format-swap/rollbackCopy.test.js`
+
+node:test — `node --test frontend/src/components/format-swap/rollbackCopy.test.js`
+
 ### `frontend/src/components/shared/seededWaveform.js`
 
 seededWaveform — deterministic pseudo-waveform generator + painter.
@@ -2078,6 +2102,9 @@ Frontend-wide constants.
 
 - `HEARTBEAT_INTERVAL_MS()` — Frontend-wide constants.
 - `LIBRARY_STATUS_INTERVAL_MS()` — Polling cadence for the library load-status check during boot.
+- `BACKEND_WAIT_POLL_MS()` — Waiting for the backend to answer (boot read of the remembered mode, restart without the desktop su…
+- `BACKEND_WAIT_TIMEOUT_MS()`
+- `BACKEND_HEALTH_TIMEOUT_MS()` — Axios timeout of one /api/system/health probe during that wait.
 - `RENDER_API_TIMEOUT_MS()` — Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
 - `BLOB_URL_REVOKE_DELAY_MS()` — Delay before we revoke a generated blob: URL after triggering a download.
 - `TOAST_DURATION_LONG_MS()` — Duration for long-form error toasts that the user needs time to read (full failure paths in DAW / e…
@@ -2163,14 +2190,31 @@ Tiny module-level auth state shared across the frontend.
 
 - `setSessionToken()`
 - `getSessionToken()`
+- `isStaleAuthHeader()` — True when an Authorization header value carries a token other than the current one.
 - `setBootstrapFailed()`
 - `isAuthBootstrapFailed()`
 - `setBootstrapPromise()` — Stash the bootstrap promise from ``api.js`` so anything that wants to await the initial token-fetch…
 - `getBootstrapPromise()`
 
+### `frontend/src/store/authStore.test.js`
+
+Stale-token check of the 401 handler in api/api.js: a request sent before a backend restart swapped the session token is resent, not latche…
+
 ### `frontend/src/utils/AudioBandAnalyzer.js`
 
 AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kick / Punch) - Mid: 400 Hz - 200…
+
+### `frontend/src/utils/downloadFormat.js`
+
+SoundCloud download format (setting `sc_download_format`, Settings > Export).
+
+- `DOWNLOAD_FORMAT_DEFAULT()` — SoundCloud download format (setting `sc_download_format`, Settings > Export).
+- `DOWNLOAD_FORMATS()`
+- `formatBadge()` — export const normalizeDownloadFormat = (value) => (VALUES.has(value) ?
+
+### `frontend/src/utils/downloadFormat.test.js`
+
+node:test — `node --test frontend/src/utils/downloadFormat.test.js`
 
 ### `frontend/src/utils/insightsStats.js`
 
@@ -2198,6 +2242,27 @@ Open a web link outside the app: the system browser in Tauri, a new tab in the b
 ### `frontend/src/utils/openExternal.test.js`
 
 node:test — `node --test frontend/src/utils/openExternal.test.js`
+
+### `frontend/src/utils/pollUntil.js`
+
+Ask `check` again until it gives a truthy result or `timeoutMs` has passed.
+
+- `pollUntil()` — Ask `check` again until it gives a truthy result or `timeoutMs` has passed.
+
+### `frontend/src/utils/pollUntil.test.js`
+
+pollUntil: the boot read of the remembered library mode waits with it until the backend answers (the desktop sidecar prints its token secon…
+
+### `frontend/src/utils/rememberedMode.js`
+
+Boot: open the library mode the user told the app to remember.
+
+- `rememberedModeToOpen()` — Boot: open the library mode the user told the app to remember.
+- `openRememberedMode()` — Wait for the backend, read the settings, then open the remembered mode unless the user picked one m…
+
+### `frontend/src/utils/rememberedMode.test.js`
+
+Boot auto-open of the remembered library mode.
 
 ### `frontend/src/utils/renamePattern.js`
 
@@ -2252,6 +2317,12 @@ Sort helpers for TrackTable.
 ### `frontend/src/components/ArtistHubView.jsx`
 
 *(no module docstring)*
+
+### `frontend/src/components/BackendExitedHint.jsx`
+
+Toast body for a backend that ended without being asked to (hooks/useBackendLifecycle).
+
+- `BackendExitedHint()` — Toast body for a backend that ended without being asked to (hooks/useBackendLifecycle).
 
 ### `frontend/src/components/BatchEditBar.jsx`
 
@@ -2642,6 +2713,12 @@ Stripped-down view used by RankingView (simpleMode=true) — only overview + mai
 Floating zoom controls overlay — sits absolutely positioned over the detail container.
 
 - `WaveformZoom()` — Floating zoom controls overlay — sits absolutely positioned over the detail container.
+
+### `frontend/src/hooks/useBackendLifecycle.jsx`
+
+Keeps the App in step with the backend process.
+
+- `useBackendLifecycle()` — Keeps the App in step with the backend process.
 
 ### `frontend/src/main.jsx`
 
@@ -4351,6 +4428,7 @@ Tests for app/download_registry.py — SoundCloud download dedup/history DB.
 - `test_downloaded_upsert_records_the_file_format()` — The downloader inserts `downloading` first, then upserts `downloaded` with the
 - `test_update_analysis_and_persistence()`
 - `test_find_by_hash_and_mark_failed()`
+- `test_a_restart_frees_the_rows_a_dead_run_left_in_flight()` — Download and analysis run in daemon threads.
 - `test_delete_entry_commits()`
 - `test_history_search_and_stats()`
 - `test_many_calls_persist_no_corruption()` — A burst of open/commit/close cycles must all land (proves _conn closes
@@ -4653,7 +4731,7 @@ Tests for app.library_format_swap.
 - `TestMasterDbWriteLock` — `master.db` writers must hold `_db_write_lock` from app.database.
 - `  TestMasterDbWriteLock.test_db_lock_is_the_global_write_lock()` — Not a second private RLock that only serialises this module.
 - `  TestMasterDbWriteLock.test_every_master_db_mutation_holds_the_lock()`
-- `  TestMasterDbWriteLock.test_rollback_db_restore_holds_the_lock()` — rollback() overwrites master.db wholesale via shutil.copy2.
+- `  TestMasterDbWriteLock.test_rollback_never_copies_a_database_file()` — PC 2026-11-28: copy2 of the snapshot over the open master.db failed on the
 - `swap_env()` — One m4a library row on disk + an engine wired to tmp dirs; ffmpeg faked.
 - `TestRekordboxRunningBatch`
 - `  TestRekordboxRunningBatch.test_refused_batch_is_stored_finished_with_the_error()`
@@ -4675,9 +4753,43 @@ Tests for app.library_format_swap.
 - `  TestCoverCopy.test_cover_lands_in_an_mp3()`
 - `  TestCoverCopy.test_source_without_cover_leaves_the_file_alone()`
 - `  TestCoverCopy.test_in_place_convert_copies_the_cover()`
-- `TestRollbackReloadsTheLibrary`
-- `  TestRollbackReloadsTheLibrary.test_rollback_reloads_after_the_snapshot_restore()`
-- `  TestRollbackReloadsTheLibrary.test_partial_db_restore_asks_for_a_restart_instead_of_reloading()`
+- `rollback_env()` — swap_env on a fake master.db with one m4a row; ``convert()`` runs one aiff batch.
+- `TestPerTrackRollback` — Rollback undoes the batch row by row and never copies the master.db snapshot back.
+- `  TestPerTrackRollback.test_restores_the_batch_columns_and_keeps_later_edits()`
+- `  TestPerTrackRollback.test_row_write_holds_the_global_db_lock()`
+- `  TestPerTrackRollback.test_batch_writes_back_a_row_read_inside_the_lock()`
+- `  TestPerTrackRollback.test_row_moved_after_the_batch_is_left_alone()`
+- `  TestPerTrackRollback.test_file_at_the_original_name_is_never_overwritten()`
+- `  TestPerTrackRollback.test_missing_original_audio_keeps_the_converted_file()`
+- `  TestPerTrackRollback.test_second_rollback_changes_nothing()`
+- `  TestPerTrackRollback.test_new_file_at_the_converted_name_survives_a_second_rollback()`
+- `  TestPerTrackRollback.test_row_relocated_to_a_new_file_at_the_converted_name_is_left_alone()`
+- `  TestPerTrackRollback.test_converted_file_a_failed_delete_left_goes_on_the_next_rollback()`
+- `  TestPerTrackRollback.test_older_manifest_tells_the_converted_file_by_its_row_size()`
+- `  TestPerTrackRollback.test_provisional_entry_keeps_the_rows_own_strings_and_the_converted_size()`
+- `  TestPerTrackRollback.test_failed_row_write_leaves_an_existing_file_and_a_retry_finishes()`
+- `  TestPerTrackRollback.test_original_name_holding_another_file_is_left_alone()`
+- `  TestPerTrackRollback.test_rekordbox_starting_mid_rollback_stops_it()`
+- `  TestPerTrackRollback.test_provisional_entry_restores_the_files_without_a_row_write()`
+- `  TestPerTrackRollback.test_old_provisional_entry_on_the_converted_row_is_reset()`
+- `  TestPerTrackRollback.test_deleted_row_still_gets_its_audio_back()`
+- `TestOutputPreflight`
+- `  TestOutputPreflight.test_probe_sums_every_decoded_frame()`
+- `  TestOutputPreflight.test_probe_of_an_undecodable_file_raises()`
+- `  TestOutputPreflight.test_check_output()`
+- `  TestOutputPreflight.test_truncated_output_fails_the_track_and_keeps_the_original()`
+- `TestFlacBitDepth`
+- `  TestFlacBitDepth.test_lossy_source()`
+- `  TestFlacBitDepth.test_lossless_source_keeps_its_depth()`
+- `  TestFlacBitDepth.test_other_targets_are_unchanged()`
+- `  TestFlacBitDepth.test_cmd_pins_the_sample_format()`
+- `  TestFlacBitDepth.test_convert_paths_encode_a_lossy_flac_at_16_bit()`
+- `TestSnapshotOnlyWhenSomethingConverts`
+- `  TestSnapshotOnlyWhenSomethingConverts.test_all_skipped_batch_writes_no_snapshot()`
+- `  TestSnapshotOnlyWhenSomethingConverts.test_all_failed_batch_writes_no_snapshot()`
+- `  TestSnapshotOnlyWhenSomethingConverts.test_converting_batch_snapshots_before_the_first_rename()`
+- `  TestSnapshotOnlyWhenSomethingConverts.test_failed_snapshot_stops_the_batch_before_any_rename()`
+- `  TestSnapshotOnlyWhenSomethingConverts.test_snapshot_readme_says_how_to_get_the_originals_back()`
 - `TestExportPartialCleanup`
 - `  TestExportPartialCleanup.test_failed_export_removes_its_partial_file()`
 
@@ -5421,6 +5533,15 @@ Routing-table invariant: no duplicate (method, path) registrations.
 - `test_no_duplicate_method_path()`
 - `test_deduplicated_path_has_single_handler()`
 
+### `tests/test_sc_download_format_e2e.py`
+
+T7: a SoundCloud download end to end under each download-format setting.
+
+- `pipeline()`
+- `test_the_default_aiff_download_carries_tags_cover_and_badge()`
+- `test_original_keeps_the_served_file()`
+- `test_a_failed_convert_keeps_the_download_and_shows_it()`
+
 ### `tests/test_sc_fuzzy_index.py`
 
 SoundCloud sync matcher: the indexed matcher answers exactly like the old brute force.
@@ -5470,9 +5591,11 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `TestSyncRoutes`
 - `  TestSyncRoutes.test_engine_runs_off_the_event_loop()`
 - `TestDownloadPlaylistRoute`
-- `  TestDownloadPlaylistRoute.queued()`
+- `  TestDownloadPlaylistRoute.playlist()`
+- `  TestDownloadPlaylistRoute.gate()`
 - `  TestDownloadPlaylistRoute.test_registry_hits_are_counted_apart()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
+- `  TestDownloadPlaylistRoute.test_rows_the_gate_works_on_are_no_registry_hits()` — Never imported: the gate retries the import (file there) or downloads anew
 
 ### `tests/test_security_compare.py`
 
@@ -5839,6 +5962,19 @@ Tests for GET /api/soundcloud/auth-status.
 - `test_route_survives_a_raising_token_status()` — Belt-and-braces: even if the store itself throws, the route answers 200.
 - `test_response_never_contains_token_material()` — Belt-and-suspenders: the payload must never leak a stored secret.
 
+### `tests/test_soundcloud_download_import_retry.py`
+
+A download whose library import failed: truthful status, and a retry imports it.
+
+- `env()`
+- `test_a_failed_import_is_not_completed_and_a_new_request_imports_the_file()`
+- `test_a_crashed_analysis_frees_the_track_for_a_retry()`
+- `test_a_retry_of_a_file_already_in_the_library_links_it()` — An earlier attempt got the row in and failed after it: "already exists" is done.
+- `test_a_lock_failure_is_not_mistaken_for_a_library_track()`
+- `test_an_analysis_cut_off_by_a_restart_is_imported_by_the_next_request()` — App closed or backend restarted mid-analysis: the row stayed 'analyzing', and every
+- `test_what_a_new_request_does_with_the_registry_row()`
+- `test_which_rows_are_retried()`
+
 ### `tests/test_soundcloud_download_recognition.py`
 
 Downloader hook for the artist recognizer (artist hub T-29, plan row T41).
@@ -5857,6 +5993,42 @@ Downloader hook for the artist recognizer (artist hub T-29, plan row T41).
 - `test_the_library_is_consulted_only_when_loaded()`
 - `test_note_names_moves_every_task_of_the_track_and_marks_what_was_applied()` — Apply / undo from the Download Manager (artist hub T-31).
 - `test_note_names_for_a_track_without_tasks_touches_nothing()`
+
+### `tests/test_soundcloud_downloader.py`
+
+Download format (``sc_download_format``): the setting and the per-target encode.
+
+- `test_the_setting_picks_the_target()`
+- `test_a_settings_error_keeps_the_source_format()`
+- `test_a_fresh_install_downloads_aiff()`
+- `test_an_existing_auto_setting_keeps_its_behaviour()` — No silent switch on upgrade: a stored "auto" still means the source format.
+- `test_the_settings_post_accepts_every_target()`
+- `test_the_settings_post_rejects_other_values()`
+- `fake_ffmpeg()` — ffmpeg that writes a 2 KB output; probes, resolver and tag carry-over stubbed.
+- `test_each_target_gets_its_codec_and_depth()`
+- `test_mp3_is_cbr_and_never_inflates_a_lossy_source()`
+- `test_an_unprobeable_lossy_source_is_not_guessed_to_320k()`
+- `test_nothing_is_encoded_twice()`
+- `test_an_alac_file_stays_for_the_alac_target()`
+- `test_alac_from_aac_replaces_the_m4a_in_place()` — Same extension: encoded into a work file first, then swapped in.
+- `test_a_failed_encode_keeps_the_source()`
+- `test_no_ffmpeg_keeps_the_source()`
+- `test_a_convert_never_overwrites_another_file()` — The old AIFF step ran ``-y`` onto ``<title>.aiff``: another download of that name died.
+- `test_the_task_card_names_the_codec()`
+- `sources()` — Three tagged sources with a cover: MP3 128k, AAC 160k (.m4a), 24-bit WAV.
+- `test_real_encode_keeps_audio_tags_and_cover()`
+
+### `tests/test_soundcloud_downloader_ratelimit.py`
+
+HTTP 429 on the downloader's own SoundCloud API calls: wait, retry, then say so.
+
+- `sleeps()`
+- `test_a_429_waits_as_told_and_retries()`
+- `test_a_limit_that_outlasts_the_retries_raises()`
+- `test_other_statuses_pass_straight_through()`
+- `test_the_stream_resolve_survives_a_short_limit()`
+- `test_tag_metadata_gives_up_quietly()`
+- `test_a_rate_limited_download_fails_with_the_reason()`
 
 ### `tests/test_soundcloud_downloader_security.py`
 
@@ -5989,6 +6161,18 @@ Contract tests for ``GET /api/system/health`` -- unauth'd liveness probe.
 - `  TestHealthLeaksNothing.test_response_model_filters_undeclared_fields()` — ``response_model`` pins the schema so future edits can't leak.
 - `TestHealthHasNoSideEffects`
 - `  TestHealthHasNoSideEffects.test_does_not_lazily_build_live_db()` — ``db.active_db`` constructs ``LiveRekordboxDB`` on first touch.
+
+### `tests/test_system_restart.py`
+
+``POST /api/system/restart``: re-exec only a dev backend nobody supervises.
+
+- `reexec_calls()`
+- `test_refused_while_the_desktop_app_supervises()`
+- `test_refused_for_a_frozen_sidecar_without_supervisor()`
+- `test_dev_backend_reexecs_the_module_invocation()`
+- `test_windows_argv_is_quoted_per_argument()`
+- `test_posix_argv_is_left_alone()`
+- `test_restart_without_bearer_is_401()`
 
 ### `tests/test_tag_backups.py`
 
