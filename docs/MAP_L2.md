@@ -717,6 +717,7 @@ Library-wide audio format conversion engine.
 - `DryRunResult`
 - `ExecuteResult`
 - `get_batch()`
+- `DecodedLength`
 - `FormatSwapEngine` — Resolve a scope to a list of ``TrackPlan``s, dry-run or execute the
 - `  FormatSwapEngine.enumerate_scope()` — Resolve a scope dict to rbox Content rows.
 - `  FormatSwapEngine.build_plans()`
@@ -724,7 +725,7 @@ Library-wide audio format conversion engine.
 - `  FormatSwapEngine.export_dry_run()` — Preview an export-copies run.
 - `  FormatSwapEngine.execute()` — Run the batch.
 - `  FormatSwapEngine.export_copies()` — Copy/convert scope tracks into ``dest_dir`` — read-only wrt the
-- `  FormatSwapEngine.rollback()` — Restore from a manifest.
+- `  FormatSwapEngine.rollback()` — Undo one batch, track by track, from its manifest.
 - `  FormatSwapEngine.list_manifests()`
 
 ### `app/library_source.py`
@@ -2011,6 +2012,16 @@ useEditorPlayback - Audio loading + playback engine + render/export Owns: - audi
 useEditorRegions - Region/palette/marker/zoom/snap/grid handlers.
 
 - `useEditorRegions()`
+
+### `frontend/src/components/format-swap/rollbackCopy.js`
+
+The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback).
+
+- `rollbackToast()` — @param {object} data rollback summary from the backend @returns {{ kind: 'success' | 'error', messa…
+
+### `frontend/src/components/format-swap/rollbackCopy.test.js`
+
+node:test — `node --test frontend/src/components/format-swap/rollbackCopy.test.js`
 
 ### `frontend/src/components/shared/seededWaveform.js`
 
@@ -4692,7 +4703,7 @@ Tests for app.library_format_swap.
 - `TestMasterDbWriteLock` — `master.db` writers must hold `_db_write_lock` from app.database.
 - `  TestMasterDbWriteLock.test_db_lock_is_the_global_write_lock()` — Not a second private RLock that only serialises this module.
 - `  TestMasterDbWriteLock.test_every_master_db_mutation_holds_the_lock()`
-- `  TestMasterDbWriteLock.test_rollback_db_restore_holds_the_lock()` — rollback() overwrites master.db wholesale via shutil.copy2.
+- `  TestMasterDbWriteLock.test_rollback_never_copies_a_database_file()` — PC 2026-11-28: copy2 of the snapshot over the open master.db failed on the
 - `swap_env()` — One m4a library row on disk + an engine wired to tmp dirs; ffmpeg faked.
 - `TestRekordboxRunningBatch`
 - `  TestRekordboxRunningBatch.test_refused_batch_is_stored_finished_with_the_error()`
@@ -4714,9 +4725,43 @@ Tests for app.library_format_swap.
 - `  TestCoverCopy.test_cover_lands_in_an_mp3()`
 - `  TestCoverCopy.test_source_without_cover_leaves_the_file_alone()`
 - `  TestCoverCopy.test_in_place_convert_copies_the_cover()`
-- `TestRollbackReloadsTheLibrary`
-- `  TestRollbackReloadsTheLibrary.test_rollback_reloads_after_the_snapshot_restore()`
-- `  TestRollbackReloadsTheLibrary.test_partial_db_restore_asks_for_a_restart_instead_of_reloading()`
+- `rollback_env()` — swap_env on a fake master.db with one m4a row; ``convert()`` runs one aiff batch.
+- `TestPerTrackRollback` — Rollback undoes the batch row by row and never copies the master.db snapshot back.
+- `  TestPerTrackRollback.test_restores_the_batch_columns_and_keeps_later_edits()`
+- `  TestPerTrackRollback.test_row_write_holds_the_global_db_lock()`
+- `  TestPerTrackRollback.test_batch_writes_back_a_row_read_inside_the_lock()`
+- `  TestPerTrackRollback.test_row_moved_after_the_batch_is_left_alone()`
+- `  TestPerTrackRollback.test_file_at_the_original_name_is_never_overwritten()`
+- `  TestPerTrackRollback.test_missing_original_audio_keeps_the_converted_file()`
+- `  TestPerTrackRollback.test_second_rollback_changes_nothing()`
+- `  TestPerTrackRollback.test_new_file_at_the_converted_name_survives_a_second_rollback()`
+- `  TestPerTrackRollback.test_row_relocated_to_a_new_file_at_the_converted_name_is_left_alone()`
+- `  TestPerTrackRollback.test_converted_file_a_failed_delete_left_goes_on_the_next_rollback()`
+- `  TestPerTrackRollback.test_older_manifest_tells_the_converted_file_by_its_row_size()`
+- `  TestPerTrackRollback.test_provisional_entry_keeps_the_rows_own_strings_and_the_converted_size()`
+- `  TestPerTrackRollback.test_failed_row_write_leaves_an_existing_file_and_a_retry_finishes()`
+- `  TestPerTrackRollback.test_original_name_holding_another_file_is_left_alone()`
+- `  TestPerTrackRollback.test_rekordbox_starting_mid_rollback_stops_it()`
+- `  TestPerTrackRollback.test_provisional_entry_restores_the_files_without_a_row_write()`
+- `  TestPerTrackRollback.test_old_provisional_entry_on_the_converted_row_is_reset()`
+- `  TestPerTrackRollback.test_deleted_row_still_gets_its_audio_back()`
+- `TestOutputPreflight`
+- `  TestOutputPreflight.test_probe_sums_every_decoded_frame()`
+- `  TestOutputPreflight.test_probe_of_an_undecodable_file_raises()`
+- `  TestOutputPreflight.test_check_output()`
+- `  TestOutputPreflight.test_truncated_output_fails_the_track_and_keeps_the_original()`
+- `TestFlacBitDepth`
+- `  TestFlacBitDepth.test_lossy_source()`
+- `  TestFlacBitDepth.test_lossless_source_keeps_its_depth()`
+- `  TestFlacBitDepth.test_other_targets_are_unchanged()`
+- `  TestFlacBitDepth.test_cmd_pins_the_sample_format()`
+- `  TestFlacBitDepth.test_convert_paths_encode_a_lossy_flac_at_16_bit()`
+- `TestSnapshotOnlyWhenSomethingConverts`
+- `  TestSnapshotOnlyWhenSomethingConverts.test_all_skipped_batch_writes_no_snapshot()`
+- `  TestSnapshotOnlyWhenSomethingConverts.test_all_failed_batch_writes_no_snapshot()`
+- `  TestSnapshotOnlyWhenSomethingConverts.test_converting_batch_snapshots_before_the_first_rename()`
+- `  TestSnapshotOnlyWhenSomethingConverts.test_failed_snapshot_stops_the_batch_before_any_rename()`
+- `  TestSnapshotOnlyWhenSomethingConverts.test_snapshot_readme_says_how_to_get_the_originals_back()`
 - `TestExportPartialCleanup`
 - `  TestExportPartialCleanup.test_failed_export_removes_its_partial_file()`
 
