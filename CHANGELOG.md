@@ -10,6 +10,38 @@
   - Fixed: starting a duplicate scan froze the whole app for about 1.4 s on a
     5000-track library while it checked every file path. The check now runs in
     the background.
+- Format converter:
+  - Fixed: rolling a batch back copied the whole library database snapshot over
+    the open database. The copy failed on a locked file and every following read
+    failed until the app was restarted, and it threw away every library change
+    made after the batch. Rollback now undoes only the batch, track by track:
+    each converted track points at its original file again, the original is
+    renamed back and the converted file is deleted. Changes made after the
+    batch stay, and the app keeps running. The snapshot stays in the backup
+    folder as a manual emergency backup (see its README.txt). Running the
+    rollback again only finishes what an earlier run left; a file that has
+    taken a converted file's name since is never deleted. If Rekordbox starts
+    during a rollback, it stops and says how many tracks it did not touch.
+  - Fixed: an MP3 or AAC track (.m4a or .mp4) converted to FLAC became a
+    24-bit file. It is 16-bit now, like lossy to AIFF/WAV; 24-bit sources stay
+    24-bit.
+  - Fixed: a converted file that came out shorter than the source (cut off)
+    replaced the original. Each new file is now decoded and compared with the
+    source first; on a mismatch the track fails and the original stays.
+  - Fixed: a batch in which every track was skipped still wrote a database
+    snapshot and an empty rollback entry.
+- Backend restart (desktop app):
+  - Fixed: Settings > Network > "Restart Backend Service" broke the desktop app.
+    The backend restarted itself with a new session key the app never got, so
+    every later action failed, and it kept running after the app closed. The app
+    now stops the backend and starts a new one itself (about 10 s), takes over
+    the new key and reloads the library.
+  - New: when the backend stops unexpectedly, a message says so and offers
+    "Restart backend".
+  - Fixed: the remembered library mode was sometimes ignored at start and the
+    app stayed on "Select Mode": it asked for the setting before the backend
+    was listening. It now waits for the backend first. A mode you pick on
+    "Select Mode" while it waits is kept.
 - Playlists and the USB stick:
   - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
     artist, label and album track lists leave out the beat grids (the editors load
