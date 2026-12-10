@@ -109,6 +109,7 @@
 | `frontend/src/audio/DawEngine.js` | DawEngine — Web Audio API Playback Engine Manages AudioContext lifecycle, audio loading, and region-based pla… |
 | `frontend/src/audio/DawState.js` | DawState — Central state management for the DJ Edit DAW. |
 | `frontend/src/audio/RbepSerializer.js` | RbepSerializer — .rbep XML Parser/Serializer Handles the critical Beat ↔ Seconds conversion for Rekordbox Edi… |
+| `frontend/src/audio/RbepSerializer.test.js` | .rbep round trip: parse -> DAW state -> edit with the real dawReducer -> save -> parse. |
 | `frontend/src/audio/TimelineState.js` | TimelineState - State management for the non-destructive audio editor Manages all timeline state including re… |
 | `frontend/src/audio/beatGrid.js` | Rekordbox beat-grid helpers shared by the DAW and the waveform editor. |
 | `frontend/src/audio/beatGrid.test.js` | Beat-grid helpers + the waveform editor's computeBeats. |
@@ -413,9 +414,11 @@
 | `tests/test_popularity_engine.py` | PopularityStore tests (underground-mainstream-classifier T1-T3). |
 | `tests/test_rate_limit.py` | Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter. |
 | `tests/test_rbep_parser.py` | Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser. |
+| `tests/test_rbep_project_save.py` | The DJ-Edit DAW's Save writes its .rbep through /api/file/write into the project folder. |
 | `tests/test_rekordbox_bridge.py` | Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library. |
 | `tests/test_rekordbox_running_guard.py` | Live master.db writers refuse while Rekordbox runs (B13); playlist create + XML export. |
 | `tests/test_rekordbox_smart_list_rules.py` | Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes. |
+| `tests/test_render_library_row.py` | The library row a DAW render adds must point at the rendered file and carry its name. |
 | `tests/test_require_session.py` | Phase-2 require_session dual-acceptance tests (T3 — app/auth.py). |
 | `tests/test_route_uniqueness.py` | Routing-table invariant: no duplicate (method, path) registrations. |
 | `tests/test_sc_download_format_e2e.py` | T7: a SoundCloud download end to end under each download-format setting. |

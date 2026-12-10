@@ -54,7 +54,8 @@ const DawBrowser = React.memo(({ onLoadTrack, onOpenProject, isCollapsed, onTogg
     useEffect(() => {
         const fetchProjects = async () => {
             try {
-                // /api/projects/rbep/list returns array of { name, filepath, modified }
+                // /api/projects/rbep/list returns [{ name, filename, size, modified }] - no path;
+                // a click opens the file via /api/projects/rbep/{name}/raw
                 const res = await api.get('/api/projects/rbep/list');
                 const raw = Array.isArray(res.data) ? res.data : res.data?.projects || [];
                 setProjects(raw);
@@ -203,7 +204,7 @@ const DawBrowser = React.memo(({ onLoadTrack, onOpenProject, isCollapsed, onTogg
                                 projects.map((prj, idx) => (
                                     <button
                                         key={idx}
-                                        onClick={() => onOpenProject?.(prj.filepath)}
+                                        onClick={() => onOpenProject?.(prj)}
                                         className="flex items-center gap-2 px-3 py-2 rounded bg-mx-card/40 hover:bg-white/10 border border-white/5 text-left transition-all"
                                     >
                                         <FileAudio size={16} className="text-amber2/70 shrink-0" />
@@ -212,7 +213,7 @@ const DawBrowser = React.memo(({ onLoadTrack, onOpenProject, isCollapsed, onTogg
                                                 {prj.name || 'Untitled'}
                                             </div>
                                             <div className="text-[10px] text-ink-muted truncate">
-                                                {prj.filepath}
+                                                {prj.filename}
                                             </div>
                                         </div>
                                     </button>
