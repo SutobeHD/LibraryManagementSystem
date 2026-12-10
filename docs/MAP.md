@@ -178,8 +178,8 @@
 | `frontend/src/utils/insightsStats.test.js` | 30 rare keys first in track order, the common key last: the grid used to show |
 | `frontend/src/utils/labelPlaylists.js` | Toast for a `POST /api/library/smart-playlists` answer (`app/services.py` `_generate_label_playlists`): one l… |
 | `frontend/src/utils/labelPlaylists.test.js` | Answer shapes of POST /api/library/smart-playlists (app/services.py). |
-| `frontend/src/utils/libraryEvents.js` | Window event for library rows a Utilities tool changed behind the Library view. |
-| `frontend/src/utils/libraryEvents.test.js` | The Library view re-reads its lists after Smart Rename / Batch Comment (PR #135 review: renamed rows kept the… |
+| `frontend/src/utils/libraryEvents.js` | Window event for library rows a Utilities tool changed behind other views. |
+| `frontend/src/utils/libraryEvents.test.js` | The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: r… |
 | `frontend/src/utils/log.js` | Dev-only logging utility. |
 | `frontend/src/utils/openExternal.js` | Open a web link outside the app: the system browser in Tauri, a new tab in the browser. |
 | `frontend/src/utils/openExternal.test.js` | node:test — `node --test frontend/src/utils/openExternal.test.js` |

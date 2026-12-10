@@ -2237,15 +2237,16 @@ Answer shapes of POST /api/library/smart-playlists (app/services.py).
 
 ### `frontend/src/utils/libraryEvents.js`
 
-Window event for library rows a Utilities tool changed behind the Library view.
+Window event for library rows a Utilities tool changed behind other views.
 
-- `LIBRARY_TRACKS_CHANGED_EVENT()` — Window event for library rows a Utilities tool changed behind the Library view.
+- `LIBRARY_TRACKS_CHANGED_EVENT()` — Window event for library rows a Utilities tool changed behind other views.
 - `announceLibraryTracksChanged()` — Tells every listener that library rows changed (file path, comment).
 - `onLibraryTracksChanged()` — Calls `handler` on every announcement; returns the function that stops it.
+- `reloadOnLibraryTracksChanged()` — Re-reads the one item a view has open (the Artist Hub's artist page) on every announcement, and not…
 
 ### `frontend/src/utils/libraryEvents.test.js`
 
-The Library view re-reads its lists after Smart Rename / Batch Comment (PR #135 review: renamed rows kept the old path, Play said "Cannot p…
+The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: renamed rows kept the old path,…
 
 ### `frontend/src/utils/log.js`
 

@@ -1,8 +1,9 @@
 /**
- * Window event for library rows a Utilities tool changed behind the Library view.
- * The Library view stays mounted but hidden (main.jsx KEEP_ALIVE_VIEWS) and keeps the
- * lists it loaded: after Smart Rename (new file path) or Batch Comment it re-reads
- * them, or Play and the editor would ask for the old file.
+ * Window event for library rows a Utilities tool changed behind other views.
+ * The Library view and the Artist Hub stay mounted but hidden (main.jsx
+ * KEEP_ALIVE_VIEWS) and keep the lists they loaded: after Smart Rename (new file
+ * path) or Batch Comment they re-read them, or Play and the editor would ask for
+ * the old file.
  */
 
 // Same `lms:` prefix as BACKEND_RESTARTED_EVENT (api/backendRestart.js).
@@ -22,3 +23,12 @@ export const onLibraryTracksChanged = (handler) => {
     window.addEventListener(LIBRARY_TRACKS_CHANGED_EVENT, handler);
     return () => window.removeEventListener(LIBRARY_TRACKS_CHANGED_EVENT, handler);
 };
+
+/**
+ * Re-reads the one item a view has open (the Artist Hub's artist page) on every
+ * announcement, and nothing while `item` is empty. Returns the function that stops it.
+ */
+export const reloadOnLibraryTracksChanged = (item, reload) =>
+    onLibraryTracksChanged(() => {
+        if (item) reload(item);
+    });
