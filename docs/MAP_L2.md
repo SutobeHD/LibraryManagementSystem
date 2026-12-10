@@ -5608,6 +5608,7 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_tool_failure_stores_nothing_and_the_next_scan_retries()`
 - `quality_api()`
 - `test_routes_scan_report_override_plan()`
+- `test_override_outlives_a_tag_write()` — An override still applies after a tag write changed the file (user rule 2026-10-24).
 - `test_mutations_need_a_session()`
 - `test_decode_profile_through_ffmpeg()`
 - `test_spectrogram_png()`

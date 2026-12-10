@@ -463,11 +463,15 @@ def evaluate_track(
             source_ext=source_ext,
             source_kbps=source_kbps,
         )
+    # The user's tier persists (user rule 2026-10-24), also after a tag write changed
+    # the file's (size, mtime_ns); set on another version of the file, it is ``stale``.
     ov = overrides.get(key)
-    ov_tier = None
-    ov_note = ""
-    if ov and (ov.get("size") is None or (sig is not None and (ov["size"], ov["mtime_ns"]) == sig)):
-        ov_tier, ov_note = ov["tier"], ov.get("note") or ""
+    ov_stale = bool(
+        ov is not None
+        and ov.get("size") is not None
+        and sig is not None
+        and (ov["size"], ov["mtime_ns"]) != sig
+    )
     verdict = tiers.judge(
         ext=base["ext"],
         paper=paper,
@@ -476,9 +480,11 @@ def evaluate_track(
         measurement=measurement,
         has_source=source_info is not None,
         rb_length_s=rb_length or None,
-        override_tier=ov_tier,
-        override_note=ov_note,
+        override_tier=ov["tier"] if ov else None,
+        override_note=(ov.get("note") or "") if ov else "",
     )
+    if verdict.override is not None:
+        verdict.override["stale"] = ov_stale
     out = {
         **base,
         **verdict.to_dict(),

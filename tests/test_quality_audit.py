@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import os
 import shutil
 import subprocess
 import sys
@@ -649,6 +650,37 @@ def test_routes_scan_report_override_plan(quality_api: FastAPI) -> None:
             assert r.status_code == 422  # a stream has no tier
             r = await c.get("/api/quality/report", params={"flag": "nope"})
             assert r.status_code == 422
+
+    asyncio.run(run())
+
+
+def test_override_outlives_a_tag_write(
+    quality_api: FastAPI, library_files: list[dict[str, Any]]
+) -> None:
+    """An override still applies after a tag write changed the file (user rule 2026-10-24).
+
+    Tag writes are on by default and change the file's (size, mtime_ns); the override
+    used to stop applying, silently. Now it applies and is marked stale.
+    """
+
+    async def run() -> None:
+        async with _client(quality_api) as c:
+            r = await c.post("/api/quality/track/1/override", json={"tier": "D", "note": "ear"})
+            assert r.json()["override"]["stale"] is False
+            f = Path(library_files[1]["path"])
+            st = f.stat()
+            os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+            scanner.clear_caches()
+            routes._invalidate_report()
+
+            body = (await c.get("/api/quality/track/1")).json()
+            assert body["tier"] == "D" and "override" in body["flags"]
+            assert body["override"] == {"tier": "D", "note": "ear", "auto_tier": "B", "stale": True}
+            r = await c.get("/api/quality/report", params={"flag": "override"})
+            assert [x["id"] for x in r.json()["rows"]] == ["1"]
+
+            r = await c.post("/api/quality/track/1/override", json={"tier": "D", "note": "ear"})
+            assert r.json()["override"]["stale"] is False  # set again: this version
 
     asyncio.run(run())
 

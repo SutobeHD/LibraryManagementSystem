@@ -849,6 +849,12 @@ const DetailPanel = ({ id, onClose, onChanged, onRescan }) => {
                             Your tier{' '}
                             {detail.override ? `(auto: ${detail.override.auto_tier || '—'})` : ''}
                         </div>
+                        {detail.override?.stale && (
+                            <p className="text-[11px] text-amber2 leading-relaxed">
+                                Set on an older version of this file (its tags or audio changed
+                                since). Click the tier again to keep it, or clear it.
+                            </p>
+                        )}
                         <div className="flex items-center gap-2">
                             {TIERS.map((t) => (
                                 <button

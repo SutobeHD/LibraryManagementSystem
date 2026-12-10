@@ -6,8 +6,9 @@ here ever needs the Rekordbox-running guard or ``db_lock()``.
 ``LMS_QUALITY_DB=<file>`` pins the location (tests, PC runs on a library copy).
 
 Rows are keyed by the normalised file path and carry the file's (size,
-mtime_ns) at measurement time: a changed file is stale and gets re-measured,
-an override set on an older version of the file stops applying.
+mtime_ns) at measurement time: a changed file is stale and gets re-measured.
+An override keeps applying after the file changed (a tag write changes it too);
+the report marks it ``stale`` until the user sets it again or clears it.
 
 One shared connection behind one lock: the scan writes ~2 rows/s, the report
 reads all rows once per refresh - contention is irrelevant at that rate.
