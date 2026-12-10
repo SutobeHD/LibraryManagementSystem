@@ -176,3 +176,12 @@ New DB `quality_audit.db` (schema v1, additive). No existing data touched. Rollb
 - Same store re-judged, no re-decode (`tmp/qt/recompute_a1.py`): sample A 31/B 147/C 23/D 99 → A 42/B 139/C 22/D 97 (B→A 8, C→A 1, D→A 2). Hand check 21/21 match now (#13 FLAC, #14 WAV → A + `check`). Library, 3374 of 4930 files measured (rest provisional paper): A 159/B 4428/C 115/D 228 → A 213/B 4396/C 100/D 221.
 - Gap: A1 digital-zero clause (floor < -100 dB rel without hard edge → tier) not mapped. s16 decode: ~11 no-step + a few soft-step rows sit on the rounding floor, all AIFF with a known AAC original; 3+ would drop to C/D. Todo.
 - Env: since 2026-12-09 23:48 PATH `ffmpeg`/`ffprobe` (WindowsApps aliases of the Lexicon 1.9.9.0 package) hang in CreateProcess for every agent. Whole-library scan stopped at 3374/4930; ffmpeg-backed tests + UI re-check not run in this resume.
+
+### 2026-12-10 — resume: whole library, tool failures, UI re-check
+- PATH ffmpeg starts again. `tests/test_quality_audit.py` 40/40 incl. both ffmpeg tests; full suite 2026-12-09: 3590 passed / 5 skipped.
+- Whole library, new process, same store (`tmp/qt/proof_full.py`): 1556 jobs = 4930 − 3374, 0 earlier rows re-measured. 1536 measured, 20 missing, 0 failed; 635 s → 0.41 s wall/track (2 workers). All 4916 rows: 0.89 mean / 0.80 median / 1.56 p95 / 15.5 max s per track per worker. Report cold 0.9 s.
+- Result A 213 / B 4011 / C 447 / D 259 (paper A 366 / B 4381 / C 45 / D 138; user count 2026-10-24 A 301 / B 4240 / C 35 / D 126).
+- 58 of the D rows = environment, not files: 56 ffprobe rc 0xC0000142 (process never started) → "undecodable", 2 decodes rc 0x40010004 (ended from outside) → "truncated"; all from the killed 2026-12-07 run. → `ToolFailure`: tool failures are not stored, the job counts `failed`, the next scan measures again (c6eb824, 4 tests). Copy proof: ffprobe pointed at a missing binary → 6/6 failed, 0 stored; tool back → 6/6 measured.
+- UI re-check (store copy `tmp/qt/proof3_ui`, port lock): cards + matrix = API, D + Converted filter 43 = API, spectrogram PNG 1088×480, override set/clear, plan header `D: 259 upgrade · C: 447 upgrade` (no keep), Retry unreadable stopped at 6/76 → resumed 70 → finished, 0 failed. After the retry: A 213 / B 4069 / C 447 / D 201, defect 22 (20 missing, 2 mono), plan 648 upgrade. No console errors, no audio element.
+- 60 real files (size + mtime) + 6 sha256 unchanged.
+- Open: a CreateProcess that hangs (2026-12-09) blocks its worker before any timeout applies; stop then waits for it.

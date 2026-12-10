@@ -10,7 +10,9 @@
     below 44.1 kHz) are D.
   - A background scan measures the spectrum, about 0.4 s per track; stop it any
     time, the next start resumes. Results live in the app's own `quality_audit.db`,
-    never in Rekordbox, and the scan only reads your files.
+    never in Rekordbox, and the scan only reads your files. When ffmpeg/ffprobe
+    itself cannot run, the file is not marked defective; the next scan measures it
+    again.
   - Flags: Converted (a lossless file holding lossy audio), Inflated (the format
     claims more than the spectrum carries), Check (borderline - look at the
     spectrogram), plus Upsampled, Clipped and Defect. Only a hard encoder edge in
