@@ -17,6 +17,7 @@ import api, {
 import { log } from '../utils/log';
 import { SEARCH_SYNTAX_HINT, filterTracks } from '../utils/trackSearch';
 import { labelPlaylistsSummary } from '../utils/labelPlaylists';
+import { onLibraryTracksChanged } from '../utils/libraryEvents';
 import { useToast } from './ToastContext';
 import {
     Folder,
@@ -285,20 +286,40 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
             .finally(() => setLoading(false));
     };
 
-    const loadAllTracks = () => {
+    const loadAllTracks = useCallback(() => {
         fetchLibraryTracks()
             .then((res) => {
                 if (Array.isArray(res.data)) setAllTracks(res.data);
             })
             .catch((err) => console.error('Failed to load all tracks', err));
-    };
+    }, []);
 
     useEffect(() => {
         if (libraryStatus?.loaded) {
             loadTree();
             loadAllTracks();
         }
-    }, [libraryStatus?.loaded]);
+    }, [libraryStatus?.loaded, loadAllTracks]);
+
+    // Smart Rename / Batch Comment change rows while this view stays mounted but hidden:
+    // re-read the Collection and the open playlist, or Play and the editor get the old
+    // file path. Keeps the playlist search; a late answer for a left playlist is dropped.
+    useEffect(() => {
+        let current = true;
+        const stop = onLibraryTracksChanged(() => {
+            loadAllTracks();
+            if (!selectedPlaylist) return;
+            api.get(`/api/playlist/${selectedPlaylist.ID}/tracks?_=${Date.now()}`)
+                .then((res) => {
+                    if (current) setTracks(res.data);
+                })
+                .catch((err) => console.error('[PlaylistBrowser] playlist reload failed', err));
+        });
+        return () => {
+            current = false;
+            stop();
+        };
+    }, [selectedPlaylist, loadAllTracks]);
 
     const handleSelectCollection = () => {
         setSelectedPlaylist(null);
