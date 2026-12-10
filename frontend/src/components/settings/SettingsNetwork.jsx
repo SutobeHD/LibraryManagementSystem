@@ -80,25 +80,8 @@ const SettingsNetwork = ({ settings, setSettings }) => {
                     />
                 </Field>
                 <p className="text-xs text-ink-muted">
-                    Leave empty to create SC_ playlists at the root level.
-                </p>
-
-                <Field label="Download Format">
-                    <select
-                        value={settings.sc_download_format || 'auto'}
-                        onChange={(e) => set('sc_download_format', e.target.value)}
-                        className="input-glass w-full"
-                    >
-                        <option value="auto">Auto — keep source codec (mp3/m4a/wav/flac)</option>
-                        <option value="aiff">
-                            AIFF — uncompressed PCM (lossless re-container)
-                        </option>
-                    </select>
-                </Field>
-                <p className="text-xs text-ink-muted">
-                    AIFF re-wraps the source as PCM. No further quality loss vs. the served stream,
-                    but lossy sources (SC's MP3/AAC) stay lossy — files just become bigger and
-                    DJ-app friendly.
+                    Leave empty to create SC_ playlists at the root level. The download format (AIFF
+                    by default) is set under Export → Format Defaults.
                 </p>
 
                 {/* Hidden expert toggle — reveal via 5x logo click on the section title */}
@@ -110,14 +93,15 @@ const SettingsNetwork = ({ settings, setSettings }) => {
                             label="Aggressive Download Mode"
                         />
                         <p className="text-[10px] text-red-300/70 mt-1.5 leading-relaxed">
-                            Bypasses streaming-rights gate. Accepts snipped/preview transcodings and
-                            any signing path SC exposes — same approach as the soundcloud-dl
-                            extension.{' '}
+                            Does one thing: also accepts snipped transcodings, the 30-second
+                            previews SoundCloud serves when this account has no full access. The
+                            result is then a 30-second preview, not the track. Everything else
+                            stays: a 401/403 still stops the download, DRM-encrypted streams stay
+                            untouched, artist batch downloads never use it. Many preview-only tracks
+                            come as DRM streams only — then this switch changes nothing.{' '}
                             <strong>
                                 Use only for tracks you have a personal right to download.
-                            </strong>{' '}
-                            Output may sometimes be a 30s preview when SC doesn't expose more —
-                            registry surfaces file size for transparency.
+                            </strong>
                         </p>
                     </div>
                 )}
