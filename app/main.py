@@ -5550,20 +5550,58 @@ async def shutdown(request: Request):
     return {"message": "Shutting down..."}
 
 
+# Set by the desktop app on every backend it starts (src-tauri/src/main.rs SUPERVISED_ENV).
+SUPERVISED_ENV = "LMS_SUPERVISED"
+
+
+def _restart_refusal() -> str | None:
+    """Why this process must not re-exec itself; None when ``/api/system/restart`` may.
+
+    A re-exec'd sidecar printed a token the Tauri supervisor never read (401 on every
+    call), outlived the app on port 8000 and, frozen, re-entered the PyInstaller temp
+    dir its bootloader was deleting (no rbox). The supervisor restarts it instead.
+    """
+    if os.environ.get(SUPERVISED_ENV):
+        return (
+            "The desktop app runs this backend. Restart it from the app: "
+            "Settings > Network > Restart Backend Service."
+        )
+    if getattr(sys, "frozen", False):
+        return "A standalone sidecar cannot restart itself. Start it again."
+    return None
+
+
+def _reexec_argv(windows: bool = os.name == "nt") -> list[str]:
+    """argv that starts this interpreter again the way it was started.
+
+    ``sys.argv[0]`` of ``python -m app.main`` is the file path, and running that file
+    loses the package (its relative imports fail). Windows ``os.execv`` joins the
+    arguments unquoted, so a path with a space would split.
+    """
+    import subprocess
+
+    argv = [sys.executable, *sys.orig_argv[1:]]
+    return [subprocess.list2cmdline([a]) for a in argv] if windows else argv
+
+
 @app.post("/api/system/restart", dependencies=[Depends(require_session)])
 @rate_limit(steady=5.0, burst=10, key_mode="both")
 async def restart(request: Request):
-    """Trigger sidecar restart. Gated by ``require_session`` Bearer."""
+    """Re-exec a dev backend (``python -m app.main``). Gated by ``require_session`` Bearer.
+
+    409 under the desktop app, whose supervisor restarts the sidecar (Tauri command
+    ``restart_backend``), and for a frozen sidecar running without one.
+    """
+    refusal = _restart_refusal()
+    if refusal:
+        raise HTTPException(status_code=409, detail=refusal)
 
     def restart_proc():
         logger.info("Restarting backend...")
         time.sleep(0.5)
         _flush_pending_db_saves()
         terminate_worker_processes()
-        if getattr(sys, "frozen", False):
-            os.execv(sys.executable, sys.argv)
-        else:
-            os.execv(sys.executable, [sys.executable, *sys.argv])
+        os.execv(sys.executable, _reexec_argv())
 
     threading.Thread(target=restart_proc, daemon=True).start()
     return {"message": "Restarting backend..."}

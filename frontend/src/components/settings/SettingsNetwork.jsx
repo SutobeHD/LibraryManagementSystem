@@ -5,9 +5,8 @@
  * the aggressive-download switch — same as before).
  */
 
-import React, { useCallback } from 'react';
-import api from '../../api/api';
-import toast from 'react-hot-toast';
+import { useCallback, useState } from 'react';
+import { restartBackend } from '../../api/backendRestart';
 import { Wifi, Globe, RefreshCw, Power, LogIn } from 'lucide-react';
 import { Toggle, Section, Field } from './SettingsControls';
 
@@ -18,6 +17,16 @@ const SettingsNetwork = ({ settings, setSettings }) => {
         },
         [setSettings]
     );
+    const [restarting, setRestarting] = useState(false);
+    const handleRestart = useCallback(async () => {
+        setRestarting(true);
+        try {
+            // Shows its own progress / result toasts.
+            await restartBackend();
+        } finally {
+            setRestarting(false);
+        }
+    }, []);
 
     return (
         <div className="space-y-6">
@@ -128,18 +137,17 @@ const SettingsNetwork = ({ settings, setSettings }) => {
 
             <Section title="System" icon={Power}>
                 <button
-                    onClick={async () => {
-                        try {
-                            await api.post('/api/system/restart');
-                            toast.success('Backend restarting…');
-                        } catch {
-                            toast.error('Restart failed');
-                        }
-                    }}
-                    className="text-xs border border-amber-500/20 hover:border-amber-500/40 bg-amber-500/5 hover:bg-amber-500/10 text-amber-400 rounded-xl px-4 py-2.5 flex items-center gap-2 transition-all"
+                    onClick={handleRestart}
+                    disabled={restarting}
+                    className="text-xs border border-amber-500/20 hover:border-amber-500/40 bg-amber-500/5 hover:bg-amber-500/10 text-amber-400 rounded-xl px-4 py-2.5 flex items-center gap-2 transition-all disabled:opacity-50 disabled:cursor-wait"
                 >
-                    <RefreshCw size={14} /> Restart Backend Service
+                    <RefreshCw size={14} className={restarting ? 'animate-spin' : ''} />
+                    {restarting ? 'Restarting Backend…' : 'Restart Backend Service'}
                 </button>
+                <p className="text-xs text-ink-muted">
+                    Stops the backend and starts a new one. The library reloads once it answers
+                    (about 10 s in the desktop app).
+                </p>
             </Section>
         </div>
     );
