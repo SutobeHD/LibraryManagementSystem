@@ -58,10 +58,11 @@
 | `app/live_database.py` | *(no module docstring)* |
 | `app/logging_utils.py` | Log redaction helpers — scrub absolute paths from log lines + tracebacks. |
 | `app/main.py` | *(no module docstring)* |
-| `app/metadata_fixer/__init__.py` | metadata_fixer — detect + (later) fix malformed artist/title metadata. |
+| `app/metadata_fixer/__init__.py` | metadata_fixer — detect + fix malformed artist/title metadata. |
 | `app/metadata_fixer/applier.py` | metadata_fixer.applier — atomic apply + revert for the metadata fixer (T5). |
 | `app/metadata_fixer/detector.py` | Read-only detection of malformed artist/title metadata. |
 | `app/metadata_fixer/schema.py` | metadata_fixer.schema — sidecar undo-log DB for the metadata fixer (T4). |
+| `app/metadata_fixer/service.py` | metadata_fixer.service — the route-facing half of the metadata fixer (T2 + T6). |
 | `app/musicbrainz_client.py` | musicbrainz_client — the one MusicBrainz web-service client (``/ws/2``, JSON). |
 | `app/pairing_store.py` | pairing_store — in-memory one-shot pairing codes (Phase-2 auth, T2). |
 | `app/phrase_db_writer.py` | phrase_db_writer.py — write phrase memory cues into Rekordbox master.db (djmdCue). |
@@ -101,6 +102,7 @@
 |------|---------|
 | `frontend/src/api/api.js` | ─── EC2: Runtime detection of Tauri context ─────────────────────────────────── |
 | `frontend/src/api/backendRestart.js` | Restart the Python backend and move the UI over to the new process. |
+| `frontend/src/api/metadataFixer.js` | metadataFixer — HTTP surface of the metadata (artist/title) fixer. |
 | `frontend/src/api/scRefreshClassification.js` | scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means. |
 | `frontend/src/api/scRefreshClassification.test.js` | node --test frontend/src/api/scRefreshClassification.test.js Pure predicate — no DOM, no axios, no resolver n… |
 | `frontend/src/audio/AudioRegion.js` | AudioRegion - Core data structure for non-destructive audio editing Each region represents a reference to a p… |
@@ -152,6 +154,8 @@
 | `frontend/src/components/editor/useEditorRegions.js` | useEditorRegions - Region/palette/marker/zoom/snap/grid handlers. |
 | `frontend/src/components/format-swap/rollbackCopy.js` | The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback). |
 | `frontend/src/components/format-swap/rollbackCopy.test.js` | node:test — `node --test frontend/src/components/format-swap/rollbackCopy.test.js` |
+| `frontend/src/components/metadataFixer/fixerModel.js` | fixerModel — the pure half of the metadata-fixer view (no React, no axios), so the selection rules are testab… |
+| `frontend/src/components/metadataFixer/fixerModel.test.js` | node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixe… |
 | `frontend/src/components/shared/seededWaveform.js` | seededWaveform — deterministic pseudo-waveform generator + painter. |
 | `frontend/src/components/usePhraseBatch.js` | usePhraseBatch — start + poll a phrase-cue batch job. |
 | `frontend/src/components/waveform/computeBeats.js` | Builds the beat array used for grid rendering + snap-to-grid. |
@@ -203,6 +207,7 @@
 | `frontend/src/components/InsightsView.jsx` | InsightsView — DJ-Style Analytics Dashboard Datenbasierte Einblicke in den eigenen DJ-Stil und die Library: •… |
 | `frontend/src/components/LibraryView.jsx` | *(no module docstring)* |
 | `frontend/src/components/MatchInspectorModal.jsx` | *(no module docstring)* |
+| `frontend/src/components/MetadataFixerReport.jsx` | MetadataFixerReport — Utilities → Name Fixer. |
 | `frontend/src/components/MetadataView.jsx` | MetadataView — library browser. |
 | `frontend/src/components/PhraseBatchProgress.jsx` | PhraseBatchProgress — live progress panel for a phrase-cue batch. |
 | `frontend/src/components/PhraseGeneratorView.jsx` | PhraseGeneratorView — Phrase & Auto-Cue Generator (batch) Writes phrase markers as Rekordbox MEMORY cues acro… |
@@ -383,6 +388,9 @@
 | `tests/test_main_security.py` | Regression tests for ``POST /api/file/reveal`` sandbox. |
 | `tests/test_metadata_fixer_applier.py` | metadata-fixer apply/revert tests (T5 — app/metadata_fixer/applier.py). |
 | `tests/test_metadata_fixer_detector.py` | M0 detector tests — read-only malformation detection. |
+| `tests/test_metadata_fixer_formats.py` | T3 (M0 gate, PC part): per-format tag round trip of a metadata-fixer apply + revert. |
+| `tests/test_metadata_fixer_pdb.py` | T8 (M1 gate): export.pdb stays structurally valid after a metadata-fixer mass fix. |
+| `tests/test_metadata_fixer_routes.py` | Metadata-fixer routes (T2 scan + CSV, T6 apply / revert / runs / jobs — app/main.py). |
 | `tests/test_metadata_fixer_schema.py` | metadata-fixer undo-log schema tests (T4 — app/metadata_fixer/schema.py). |
 | `tests/test_musicbrainz_client.py` | MusicBrainz client tests (T-22, Threat T14 — app/musicbrainz_client.py). |
 | `tests/test_onelibrary_template_refs.py` | Template reference rows do not survive a stick export (PC test 2026-11-22). |
