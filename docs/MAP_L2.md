@@ -2234,7 +2234,11 @@ Frontend-wide constants.
 - `DUPLICATE_SCAN_MAX_POLL_FAILURES()` — Consecutive failed duplicate-scan polls tolerated before the view says it lost the scan (backend re…
 - `ARTIST_CATALOGUE_PAGE_SIZE()` — Rows one catalogue bucket renders before the "show more" button.
 - `SMART_PLAYLIST_LABEL_THRESHOLD()` — Minimum tracks a label needs before POST /api/library/smart-playlists writes a playlist for it.
+- `LABEL_PLAYLISTS_TOAST_MS()` — The label-playlist toast carries four counts; the 3 s default is too short to read them.
+- `LABEL_PLAYLISTS_TIMEOUT_MS()` — Axios timeout for POST /api/library/smart-playlists.
 - `CLEAN_TITLES_PREVIEW_ROWS()` — Before/after pairs the "Clean" confirm dialog lists before it writes any title.
+- `RENAME_PREVIEW_ROWS()` — Rows the Smart Rename preview and its result list show before "… and N more".
+- `LIBRARY_TOOL_TIMEOUT_MS()` — Axios timeout for POST /api/tools/rename and /api/tools/batch-comment.
 - `ARTIST_DISCOVER_TIMEOUT_MS()` — Axios timeout for GET /api/artists/discover.
 - `ARTIST_SYNC_RUN_TIMEOUT_MS()` — Axios timeout for POST /api/artists/sync/run.
 - `ARTIST_SYNC_STATUS_POLL_MS()` — Poll cadence for GET /api/artists/sync/status while the Artists tab is open.
@@ -2354,6 +2358,29 @@ Insights dashboard numbers, derived from the library track list (`GET /api/libra
 
 30 rare keys first in track order, the common key last: the grid used to show
 
+### `frontend/src/utils/labelPlaylists.js`
+
+Toast for a `POST /api/library/smart-playlists` answer (`app/services.py` `_generate_label_playlists`): one line with the new / updated / u…
+
+- `labelPlaylistsSummary()` — Toast for a `POST /api/library/smart-playlists` answer (`app/services.py` `_generate_label_playlist…
+
+### `frontend/src/utils/labelPlaylists.test.js`
+
+Answer shapes of POST /api/library/smart-playlists (app/services.py).
+
+### `frontend/src/utils/libraryEvents.js`
+
+Window event for library rows a Utilities tool changed behind other views.
+
+- `LIBRARY_TRACKS_CHANGED_EVENT()` — Window event for library rows a Utilities tool changed behind other views.
+- `announceLibraryTracksChanged()` — Tells every listener that library rows changed (file path, comment).
+- `onLibraryTracksChanged()` — Calls `handler` on every announcement; returns the function that stops it.
+- `reloadOnLibraryTracksChanged()` — Re-reads the one item a view has open (the Artist Hub's artist page) on every announcement, and not…
+
+### `frontend/src/utils/libraryEvents.test.js`
+
+The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: renamed rows kept the old path,…
+
 ### `frontend/src/utils/log.js`
 
 Dev-only logging utility.
@@ -2397,6 +2424,8 @@ Boot auto-open of the remembered library mode.
 Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
 
 - `RENAME_TOKENS()` — Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
+- `buildRenameName()` — File stem for `track` under `pattern`; '' when nothing usable is left.
+- `renamePreviewRow()` — Preview row for `track` under `pattern`.
 
 ### `frontend/src/utils/renamePattern.test.js`
 
@@ -2579,7 +2608,7 @@ PRIVACY: do not hold the actual OAuth token in React state — the real
 
 ### `frontend/src/components/ToolsView.jsx`
 
-*(no module docstring)*
+ToolsView — Smart Rename and Batch Comment, one tool per Utilities tab (`util-rename` / `util-comments`; UtilitiesView passes `tool`).
 
 ### `frontend/src/components/TrackTable.jsx`
 
@@ -4250,9 +4279,11 @@ Sub-band hash fingerprint: invariances, offset search, blobs, ffmpeg decode.
 - `test_align_respects_min_overlap()`
 - `test_blob_round_trip()`
 - `test_parse_duration_from_ffmpeg_banner()`
+- `test_open_and_read_failures_are_told_apart_from_bad_audio()`
 - `test_missing_decoder_is_its_own_error()`
 - `test_compute_decodes_with_ffmpeg()`
 - `test_compute_rejects_a_non_audio_file()`
+- `test_compute_of_a_missing_file_is_transient()`
 
 ### `tests/test_audio_tags.py`
 
@@ -4629,6 +4660,7 @@ Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job 
 - `test_classify_loop_track_with_encoder_delay_is_encode_near_zero()` — A copy delayed by half a hop (encoder delay) of a 4-s loop track.
 - `test_classify_unrelated_is_none()`
 - `test_find_candidates_keeps_related_pairs_only()`
+- `test_no_duplicates_gives_no_candidates_and_no_groups()` — Words repeat inside each track, but no bucket holds two tracks.
 - `test_build_groups_classes_reference_and_order()`
 - `test_groups_do_not_chain_through_a_recording()` — A DJ-set recording that contains two tracks must not glue those tracks together.
 - `test_build_groups_honours_cancel()`
@@ -4637,7 +4669,9 @@ Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job 
 - `test_stat_paths_skips_missing_and_duplicate_paths()`
 - `test_fingerprint_db_lives_in_appdata()`
 - `test_run_scan_groups_caches_and_reuses()`
+- `test_run_scan_without_duplicates_is_done_with_no_groups()`
 - `test_run_scan_transient_errors_are_not_cached()`
+- `test_failure_of_a_file_gone_since_the_index_is_not_cached()` — Moved away between the index stat and its decode (drive unplugged, converter swap).
 - `test_run_scan_missing_decoder_fails_the_scan()`
 - `test_cancel_mid_scan_stops_quickly_and_keeps_finished_prints()`
 - `test_cancel_requested_while_queued_stops_before_any_decode()`
@@ -4651,6 +4685,7 @@ Duplicate scan routes: start returns at once, one scan at a time, cancel, latest
 
 - `clean_jobs()`
 - `test_scan_runs_in_background_409_while_running_then_cancel()`
+- `test_scan_without_duplicates_is_done_with_no_groups()`
 - `test_scan_done_groups_carry_classes()`
 - `test_latest_without_scans_is_null()`
 - `test_old_finished_jobs_are_pruned()`
@@ -6051,6 +6086,7 @@ Smart-rename: the library row follows the file, names match the preview.
 - `test_row_follows_file_and_collisions_get_free_suffixes()`
 - `test_refused_library_update_restores_the_file_name()`
 - `test_unusable_names_are_errors_and_touch_nothing()`
+- `test_path_limit_boundary_matches_the_preview()` — A new path of exactly MAX_PATH_CHARS renames, one more is refused.
 - `test_unchanged_name_is_left_alone()`
 - `test_live_update_track_path_writes_folder_path_and_file_name()`
 - `test_live_update_track_path_write_failure_is_false()`

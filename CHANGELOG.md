@@ -20,6 +20,16 @@
     the scan froze, Cancel did nothing and every new scan was refused until a
     restart. Cancel now always ends the scan, and a file stuck for 90 s stops the
     scan with a message that points to the ffmpeg path setting.
+- Utilities and playlists:
+  - New: Smart Rename and Batch Comment have their own Utilities tabs (both were
+    built but could not be opened). Rename works on the whole library or one
+    playlist, shows every new name first and skips streaming tracks and names
+    that would be empty or too long. After a run the Library list and an open
+    artist page show the new file names and comments right away, so renamed
+    tracks still play.
+  - New: the Tag button in the playlist sidebar header builds the label playlists
+    (Auto Playlists › By Label) again and reports new / updated / unchanged /
+    failed in one message. A second run changes nothing.
 - Name Fixer (new, Utilities → Name Fixer):
   - Finds broken artist/title names: a track number in front of the title
     ("01 - Intro"), the artist repeated in the title, a catalogue number at the end
