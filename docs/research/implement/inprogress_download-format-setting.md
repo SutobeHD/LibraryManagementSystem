@@ -438,6 +438,8 @@ Stage 3 Reviewer-Agent (`review_`). Unchecked box or rework reason → `rework_`
 - Finding: a run cut off mid-download / mid-analysis (app closed, `/api/system/restart` = `os.execv`) left `downloading` / `downloaded` / `analyzing`; dedup gate skipped the track forever. Same for `import_failed` with the file deleted.
 - Fix: `download_registry.init_registry()` → `recover_interrupted()` (startup only, this `device_id`): `downloaded`/`analyzing` w/o library id → `import_failed`, `downloading` → `failed`. Gate `_dedup_record`: never-imported row whose file is gone → download again.
 - Tests: `tests/test_download_registry.py` (8 rows, other device untouched, idempotent); `tests/test_soundcloud_download_import_retry.py` (restart mid-analysis → next request imports; gate table, 9 rows). Red before the fix (`Skipped`).
+- Finding 2: `/download-playlist` counted `already_downloaded` via `is_already_downloaded()` before the gate. Import retry (file there) + new download (file gone) of never-imported rows counted as hits → `queued == already` → UI "Erneut downloaden?" → `force` deleted the rows, second download beside the running work.
+- Fix 2: count = gate's task carries `duplicate: true` (plain Skipped/Linked). Test: `tests/test_sc_playlist_sync.py` real gate + tmp registry, `import_failed` with/without file → `already_downloaded` 0 (was 2).
 
 ---
 

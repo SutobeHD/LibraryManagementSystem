@@ -6641,6 +6641,9 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
     forced_reset = 0
     # Registry hits still get a task (it links the file into SC_<title>) but download
     # nothing; counted apart so the UI stops announcing them as started downloads.
+    # Read off the gate's task, not the registry row: the gate retries the import of a
+    # row that never reached the library, or downloads it anew when its file is gone.
+    # Counted as hits, these made the UI offer a force run beside the work started.
     already = 0
     for t in sc_tracks:
         sc_id = t.get("id")
@@ -6657,7 +6660,6 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
                     forced_reset += 1
             except Exception as e:
                 logger.debug(f"[SC-DL-PL] registry delete failed for {sc_id}: {e}")
-        in_registry = not r.force and download_registry.is_already_downloaded(str(sc_id))
 
         try:
             tid = sc_downloader.download_track(
@@ -6671,7 +6673,7 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
                 sc_playlist_title=r.playlist_title,
             )
             task_ids.append(tid)
-            already += in_registry
+            already += bool((sc_downloader.get_task_status(tid) or {}).get("duplicate"))
         except Exception as e:
             logger.warning(f"[SC-DL-PL] Skipped '{title}': {e}")
             skipped += 1

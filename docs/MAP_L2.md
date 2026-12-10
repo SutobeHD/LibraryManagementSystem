@@ -5479,9 +5479,11 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `TestSyncRoutes`
 - `  TestSyncRoutes.test_engine_runs_off_the_event_loop()`
 - `TestDownloadPlaylistRoute`
-- `  TestDownloadPlaylistRoute.queued()`
+- `  TestDownloadPlaylistRoute.playlist()`
+- `  TestDownloadPlaylistRoute.gate()`
 - `  TestDownloadPlaylistRoute.test_registry_hits_are_counted_apart()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
+- `  TestDownloadPlaylistRoute.test_rows_the_gate_works_on_are_no_registry_hits()` — Never imported: the gate retries the import (file there) or downloads anew
 
 ### `tests/test_security_compare.py`
 
