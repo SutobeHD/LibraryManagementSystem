@@ -58,10 +58,11 @@
 | `app/live_database.py` | *(no module docstring)* |
 | `app/logging_utils.py` | Log redaction helpers — scrub absolute paths from log lines + tracebacks. |
 | `app/main.py` | *(no module docstring)* |
-| `app/metadata_fixer/__init__.py` | metadata_fixer — detect + (later) fix malformed artist/title metadata. |
+| `app/metadata_fixer/__init__.py` | metadata_fixer — detect + fix malformed artist/title metadata. |
 | `app/metadata_fixer/applier.py` | metadata_fixer.applier — atomic apply + revert for the metadata fixer (T5). |
 | `app/metadata_fixer/detector.py` | Read-only detection of malformed artist/title metadata. |
 | `app/metadata_fixer/schema.py` | metadata_fixer.schema — sidecar undo-log DB for the metadata fixer (T4). |
+| `app/metadata_fixer/service.py` | metadata_fixer.service — the route-facing half of the metadata fixer (T2 + T6). |
 | `app/musicbrainz_client.py` | musicbrainz_client — the one MusicBrainz web-service client (``/ws/2``, JSON). |
 | `app/pairing_store.py` | pairing_store — in-memory one-shot pairing codes (Phase-2 auth, T2). |
 | `app/phrase_db_writer.py` | phrase_db_writer.py — write phrase memory cues into Rekordbox master.db (djmdCue). |
@@ -101,6 +102,7 @@
 |------|---------|
 | `frontend/src/api/api.js` | ─── EC2: Runtime detection of Tauri context ─────────────────────────────────── |
 | `frontend/src/api/backendRestart.js` | Restart the Python backend and move the UI over to the new process. |
+| `frontend/src/api/metadataFixer.js` | metadataFixer — HTTP surface of the metadata (artist/title) fixer. |
 | `frontend/src/api/scRefreshClassification.js` | scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means. |
 | `frontend/src/api/scRefreshClassification.test.js` | node --test frontend/src/api/scRefreshClassification.test.js Pure predicate — no DOM, no axios, no resolver n… |
 | `frontend/src/audio/AudioRegion.js` | AudioRegion - Core data structure for non-destructive audio editing Each region represents a reference to a p… |
@@ -153,6 +155,8 @@
 | `frontend/src/components/editor/useEditorRegions.js` | useEditorRegions - Region/palette/marker/zoom/snap/grid handlers. |
 | `frontend/src/components/format-swap/rollbackCopy.js` | The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback). |
 | `frontend/src/components/format-swap/rollbackCopy.test.js` | node:test — `node --test frontend/src/components/format-swap/rollbackCopy.test.js` |
+| `frontend/src/components/metadataFixer/fixerModel.js` | fixerModel — the pure half of the metadata-fixer view (no React, no axios), so the selection rules are testab… |
+| `frontend/src/components/metadataFixer/fixerModel.test.js` | node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixe… |
 | `frontend/src/components/shared/seededWaveform.js` | seededWaveform — deterministic pseudo-waveform generator + painter. |
 | `frontend/src/components/usePhraseBatch.js` | usePhraseBatch — start + poll a phrase-cue batch job. |
 | `frontend/src/components/waveform/computeBeats.js` | Builds the beat array used for grid rendering + snap-to-grid. |
@@ -173,6 +177,8 @@
 | `frontend/src/store/authStore.js` | Tiny module-level auth state shared across the frontend. |
 | `frontend/src/store/authStore.test.js` | Stale-token check of the 401 handler in api/api.js: a request sent before a backend restart swapped the sessi… |
 | `frontend/src/utils/AudioBandAnalyzer.js` | AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kic… |
+| `frontend/src/utils/downloadFormat.js` | SoundCloud download format (setting `sc_download_format`, Settings > Export). |
+| `frontend/src/utils/downloadFormat.test.js` | node:test — `node --test frontend/src/utils/downloadFormat.test.js` |
 | `frontend/src/utils/insightsStats.js` | Insights dashboard numbers, derived from the library track list (`GET /api/library/tracks?light=true`). |
 | `frontend/src/utils/insightsStats.test.js` | 30 rare keys first in track order, the common key last: the grid used to show |
 | `frontend/src/utils/log.js` | Dev-only logging utility. |
@@ -202,6 +208,7 @@
 | `frontend/src/components/InsightsView.jsx` | InsightsView — DJ-Style Analytics Dashboard Datenbasierte Einblicke in den eigenen DJ-Stil und die Library: •… |
 | `frontend/src/components/LibraryView.jsx` | *(no module docstring)* |
 | `frontend/src/components/MatchInspectorModal.jsx` | *(no module docstring)* |
+| `frontend/src/components/MetadataFixerReport.jsx` | MetadataFixerReport — Utilities → Name Fixer. |
 | `frontend/src/components/MetadataView.jsx` | MetadataView — library browser. |
 | `frontend/src/components/PhraseBatchProgress.jsx` | PhraseBatchProgress — live progress panel for a phrase-cue batch. |
 | `frontend/src/components/PhraseGeneratorView.jsx` | PhraseGeneratorView — Phrase & Auto-Cue Generator (batch) Writes phrase markers as Rekordbox MEMORY cues acro… |
@@ -382,6 +389,9 @@
 | `tests/test_main_security.py` | Regression tests for ``POST /api/file/reveal`` sandbox. |
 | `tests/test_metadata_fixer_applier.py` | metadata-fixer apply/revert tests (T5 — app/metadata_fixer/applier.py). |
 | `tests/test_metadata_fixer_detector.py` | M0 detector tests — read-only malformation detection. |
+| `tests/test_metadata_fixer_formats.py` | T3 (M0 gate, PC part): per-format tag round trip of a metadata-fixer apply + revert. |
+| `tests/test_metadata_fixer_pdb.py` | T8 (M1 gate): export.pdb stays structurally valid after a metadata-fixer mass fix. |
+| `tests/test_metadata_fixer_routes.py` | Metadata-fixer routes (T2 scan + CSV, T6 apply / revert / runs / jobs — app/main.py). |
 | `tests/test_metadata_fixer_schema.py` | metadata-fixer undo-log schema tests (T4 — app/metadata_fixer/schema.py). |
 | `tests/test_musicbrainz_client.py` | MusicBrainz client tests (T-22, Threat T14 — app/musicbrainz_client.py). |
 | `tests/test_onelibrary_template_refs.py` | Template reference rows do not survive a stick export (PC test 2026-11-22). |
@@ -407,6 +417,7 @@
 | `tests/test_render_library_row.py` | The library row a DAW render adds must point at the rendered file and carry its name. |
 | `tests/test_require_session.py` | Phase-2 require_session dual-acceptance tests (T3 — app/auth.py). |
 | `tests/test_route_uniqueness.py` | Routing-table invariant: no duplicate (method, path) registrations. |
+| `tests/test_sc_download_format_e2e.py` | T7: a SoundCloud download end to end under each download-format setting. |
 | `tests/test_sc_fuzzy_index.py` | SoundCloud sync matcher: the indexed matcher answers exactly like the old brute force. |
 | `tests/test_sc_lazy_numpy.py` | ``import app.soundcloud_api`` must not import numpy. |
 | `tests/test_sc_playlist_sync.py` | SoundCloud playlist sync: findings of the PC test on the real library (2026-11-29). |
@@ -421,7 +432,10 @@
 | `tests/test_soundcloud_artist_api.py` | Artist-Hub SoundCloud client tests (T-12 + T-13 — app/soundcloud_api.py). |
 | `tests/test_soundcloud_auth.py` | Tests for `app/soundcloud_auth.py` — token store + silent refresh. |
 | `tests/test_soundcloud_auth_status.py` | Tests for GET /api/soundcloud/auth-status. |
+| `tests/test_soundcloud_download_import_retry.py` | A download whose library import failed: truthful status, and a retry imports it. |
 | `tests/test_soundcloud_download_recognition.py` | Downloader hook for the artist recognizer (artist hub T-29, plan row T41). |
+| `tests/test_soundcloud_downloader.py` | Download format (``sc_download_format``): the setting and the per-target encode. |
+| `tests/test_soundcloud_downloader_ratelimit.py` | HTTP 429 on the downloader's own SoundCloud API calls: wait, retry, then say so. |
 | `tests/test_soundcloud_downloader_security.py` | Security regression tests for app/soundcloud_downloader. |
 | `tests/test_soundcloud_log_redaction.py` | Regression guard: no SoundCloud log record may carry a `client_id`. |
 | `tests/test_soundcloud_refresh_route.py` | Route tests for the persistent SoundCloud login (T-19). |
