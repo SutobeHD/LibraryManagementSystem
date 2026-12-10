@@ -289,7 +289,7 @@ branch = "feat/quality-audit-spectral"
 pr = 139
 research = "quality-tiers-audit"
 desc = "Ehrliche Qualitätskarte (Papier- + Spektral-Rating, schlechteres gewinnt) als Basis für das große Re-Format."
-paths = ["app/quality_audit/", "tests/test_quality_audit.py", "frontend/src/components/QualityAuditView.jsx", "frontend/src/api/quality.js", "scripts/dev/scan_audio_quality.py", "scripts/dev/rescan_unreadable.py"]
+paths = ["app/quality_audit/", "tests/test_quality_audit.py", "frontend/src/components/QualityAuditView.jsx", "frontend/src/api/quality.js", "frontend/src/api/qualityPages.js", "frontend/src/api/qualityPages.test.js", "scripts/dev/scan_audio_quality.py", "scripts/dev/rescan_unreadable.py"]
 routes = ["/api/quality"]
 related = ["quality-upgrade-finder", "format-converter", "quality-settings-lossless-tagging", "library-health-filters"]
 todo = ["Hintergrund-Scan automatisch starten + Ressourcen-Modus (wartet auf User-Entscheidung bg-sync-Modi)", "Regel A1 Digital-Null-Klausel (Boden < -100 dB rel ohne harte Kante -> Tier) fehlt: im s16-Decode ~11 + wenige Soft-Step-Zeilen auf dem Rundungsboden, alle AIFF mit AAC-Original, 3+ würden C/D", "Zwei Messungen des Spektral-Tiers: analysis_extras.py E1 (analysis-depth) und app/quality_audit - vereinheitlichen (User-Entscheidung)", "AIFF/WAV aus AAC 256 ohne .backup-Datei erkennen (per Cutoff nicht möglich)", "Re-Format ausführen: quality-upgrade-finder / format-converter lesen den Store", "Hängendes CreateProcess (PATH-ffmpeg = WindowsApps-Alias, 2026-12-09) blockiert einen Worker vor jedem Timeout, Stop wartet darauf"]

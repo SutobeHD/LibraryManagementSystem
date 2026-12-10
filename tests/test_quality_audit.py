@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -683,6 +684,43 @@ def test_override_outlives_a_tag_write(
             assert r.json()["override"]["stale"] is False  # set again: this version
 
     asyncio.run(run())
+
+
+def test_report_pages_past_page_max(qstore: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The whole report pages through by offset; one page is capped at PAGE_MAX.
+
+    Review PR #139: 'Show more' grew `limit` past PAGE_MAX (422 from 2100 rows on).
+    The view pages by offset with QUALITY_PAGE_MAX, which must stay PAGE_MAX.
+    """
+    n = routes.PAGE_MAX + 500
+    tracks = [
+        {"ID": str(i), "Title": f"T{i}", "path": f"/nowhere/t{i}.mp3", "Bitrate": 320}
+        for i in range(n)
+    ]
+    monkeypatch.setattr(routes, "db", _FakeDb(tracks))
+    monkeypatch.setattr(routes, "_rekordbox_running", lambda: False)
+    routes._invalidate_report()
+    api = FastAPI()
+    api.include_router(routes.router)
+
+    async def run() -> list[str]:
+        async with _client(api) as c:
+            r = await c.get("/api/quality/report", params={"limit": routes.PAGE_MAX + 1})
+            assert r.status_code == 422
+            ids: list[str] = []
+            while True:
+                params = {"offset": len(ids), "limit": routes.PAGE_MAX}
+                body = (await c.get("/api/quality/report", params=params)).json()
+                ids += [x["id"] for x in body["rows"]]
+                if not body["rows"] or len(ids) >= body["total"]:
+                    return ids
+
+    ids = asyncio.run(run())
+    assert len(ids) == len(set(ids)) == n
+
+    constants = Path(__file__).parents[1] / "frontend" / "src" / "config" / "constants.js"
+    m = re.search(r"QUALITY_PAGE_MAX = ([\d_]+);", constants.read_text(encoding="utf-8"))
+    assert m and int(m.group(1).replace("_", "")) == routes.PAGE_MAX
 
 
 def test_mutations_need_a_session(quality_api: FastAPI) -> None:

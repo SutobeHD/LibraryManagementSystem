@@ -143,6 +143,9 @@ export const QUALITY_STATUS_POLL_MS = 1500;
 export const QUALITY_REPORT_REFRESH_MS = 10_000;
 export const QUALITY_PAGE_SIZE = 300;
 export const QUALITY_SPECTROGRAM_TIMEOUT_MS = 120_000;
+// Most rows GET /api/quality/report serves per request (PAGE_MAX in
+// app/quality_audit/routes.py, 422 above it): longer lists load page by page.
+export const QUALITY_PAGE_MAX = 2000;
 
 // Headroom over the backend's own SoundCloud call (SC_REFRESH_TIMEOUT_S = 15 s in
 // app/soundcloud_auth.py), not a guarantee: `requests` applies that 15 s per phase

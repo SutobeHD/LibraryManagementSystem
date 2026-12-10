@@ -1747,6 +1747,7 @@ Restart the Python backend and move the UI over to the new process.
 Quality audit A-D — `/api/quality/*` (app/quality_audit/routes.py).
 
 - `fetchQualityReport()`
+- `fetchQualityRows()` — The first `count` rows of the filtered report, in pages of at most QUALITY_PAGE_MAX.
 - `fetchQualityPlan()`
 - `fetchQualityStatus()`
 - `startQualityScan()`
@@ -1754,6 +1755,16 @@ Quality audit A-D — `/api/quality/*` (app/quality_audit/routes.py).
 - `fetchQualityTrack()`
 - `setQualityOverride()`
 - `fetchSpectrogramBlob()`
+
+### `frontend/src/api/qualityPages.js`
+
+Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX rows per request and answers 422 above that, so a longer list …
+
+- `fetchRowPages()` — Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX rows per request and a…
+
+### `frontend/src/api/qualityPages.test.js`
+
+fetchRowPages: the quality view's "Show more" grew one request's `limit` past the route's PAGE_MAX = 2000 and got 422 from 2100 rows on (re…
 
 ### `frontend/src/api/scRefreshClassification.js`
 
@@ -2272,6 +2283,7 @@ Frontend-wide constants.
 - `QUALITY_REPORT_REFRESH_MS()`
 - `QUALITY_PAGE_SIZE()`
 - `QUALITY_SPECTROGRAM_TIMEOUT_MS()`
+- `QUALITY_PAGE_MAX()` — Most rows GET /api/quality/report serves per request (PAGE_MAX in app/quality_audit/routes.py, 422 …
 - `SC_REFRESH_TIMEOUT_MS()` — Headroom over the backend's own SoundCloud call (SC_REFRESH_TIMEOUT_S = 15 s in app/soundcloud_auth…
 - `ANALYSIS_DEPTHS()` — Analysis depth levels — settings key `analysis_depth`, request field `depth` on the analysis routes.
 - `ANALYSIS_DEPTH_DEFAULT()`
@@ -5609,6 +5621,7 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `quality_api()`
 - `test_routes_scan_report_override_plan()`
 - `test_override_outlives_a_tag_write()` — An override still applies after a tag write changed the file (user rule 2026-10-24).
+- `test_report_pages_past_page_max()` — The whole report pages through by offset; one page is capped at PAGE_MAX.
 - `test_mutations_need_a_session()`
 - `test_decode_profile_through_ffmpeg()`
 - `test_spectrogram_png()`

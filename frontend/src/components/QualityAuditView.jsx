@@ -28,7 +28,7 @@ import {
 import { useToast } from './ToastContext';
 import {
     fetchQualityPlan,
-    fetchQualityReport,
+    fetchQualityRows,
     fetchQualityStatus,
     fetchQualityTrack,
     fetchSpectrogramBlob,
@@ -145,22 +145,29 @@ const QualityAuditView = ({ libraryStatus }) => {
     const loaded = !!libraryStatus?.loaded;
     const running = status?.state === 'running' || status?.state === 'stopping';
     const prevRunning = useRef(false);
+    const loadSeq = useRef(0);
 
+    // `limit` rows of the filtered list, fetched page by page (one request is capped at
+    // QUALITY_PAGE_MAX). Only the newest load may set the view: a long list takes
+    // several requests, and a filter change or the scan refresh can overtake one.
     const load = useCallback(async () => {
+        const seq = ++loadSeq.current;
         setLoading(true);
         try {
-            const params = { limit };
+            const params = {};
             if (tier) params.tier = tier;
             if (flag) params.flag = flag;
             if (deferredSearch) params.q = deferredSearch;
-            const data = await fetchQualityReport(params);
+            const data = await fetchQualityRows(params, limit);
+            if (seq !== loadSeq.current) return;
             setReport(data);
             setStatus(data.scan);
         } catch (err) {
+            if (seq !== loadSeq.current) return;
             console.error('[QualityAudit] report failed', err);
             toast.error('Could not load the quality report');
         } finally {
-            setLoading(false);
+            if (seq === loadSeq.current) setLoading(false);
         }
     }, [tier, flag, deferredSearch, limit, toast]);
 
@@ -366,7 +373,7 @@ const QualityAuditView = ({ libraryStatus }) => {
                             {report.total > rows.length && (
                                 <button
                                     type="button"
-                                    onClick={() => setLimit(limit + QUALITY_PAGE_SIZE)}
+                                    onClick={() => setLimit((n) => n + QUALITY_PAGE_SIZE)}
                                     className="w-full py-2 text-[11px] text-ink-secondary hover:text-amber2"
                                 >
                                     Show more ({rows.length} of {report.total})
