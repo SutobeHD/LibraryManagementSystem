@@ -3336,6 +3336,17 @@ Tests for app/anlz_writer.py logic-safety guards + waveform tag headers.
 - `test_pwv5_header_and_bit_layout()`
 - `test_pwv3_out_of_range_clamped_preserves_count()`
 
+### `tests/test_artist_assign_light.py`
+
+POST /api/artists/{id}/local-tracks/{track} answers with a light track row (app/main.py).
+
+- `library()`
+- `test_assign_answers_a_light_row()`
+- `test_clear_answers_a_light_row()`
+- `test_light_false_keeps_the_full_row()`
+- `test_the_cached_track_keeps_its_grid()`
+- `test_exclude_answers_no_row()`
+
 ### `tests/test_artist_attribution.py`
 
 Local attribution tests (T-24 — app/artist_store/attribution.py).
@@ -4557,6 +4568,14 @@ Duplicate merges: refuse a live library, really merge an XML library.
 - `test_path_merge_unknown_master_is_404()`
 - `test_id_merge_counts_real_removals()`
 - `test_merge_all_keeps_playlists_and_skips_blank_or_none_titles()`
+
+### `tests/test_duplicate_scan_offloop.py`
+
+POST /api/duplicates/scan: the path check runs off the event loop.
+
+- `started()`
+- `test_scan_checks_paths_in_a_worker_thread()`
+- `test_scan_without_an_existing_file_is_400()`
 
 ### `tests/test_export_waits_for_beatgrids.py`
 
