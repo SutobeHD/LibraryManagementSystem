@@ -84,6 +84,22 @@ desc = "Studio-Tab: Web-Audio-Playback, Regionen split/ripple-delete, Track-Brow
 notes = "PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie, Audio stumm): 7 Tracks (mp3, m4a, flac, 2x wav, 2x aiff inkl. Umlaut-Namen) laden in 0,9-2,0 s mit Rekordbox-Grid (899/957/648/416/608/421/320 Beats) und 16k Band-Peaks; Play, Seek mit Beat-Snap, Zoom; Split bei 60,059 + 89,865 s und Ripple-Delete: 347,82 s -> 318,014 s; Browser-Suche 'Haymaker' findet 2 Tracks (das Todo 'DawBrowser-Suche findet nie etwas' ist seit d6fdd56 erledigt). Behoben: Klick auf ein Projekt im Projects-Tab öffnete den Datei-Dialog statt des Projekts (UI 2026-12-02: 4 Projekte gelistet mit Dateiname, Klick öffnet, 0 Datei-Dialoge)."
 paths = ["frontend/src/components/daw/DjEditDaw.jsx", "frontend/src/components/daw/DawLayout.jsx", "frontend/src/components/daw/DawToolbar.jsx", "frontend/src/components/daw/DawBrowser.jsx", "frontend/src/components/daw/useTrackLoader.js", "frontend/src/audio/DawEngine.js", "frontend/src/audio/AudioRegion.js"]
 depends_on = ["daw-state-reducer", "daw-timeline-canvas", "multiband-waveform-data"]
+todo = ["DawBrowser-Suche findet nie etwas: filtert t.title/t.artist, Library-Tracks haben Title/Artist", "DawEngine.loadAudio holt Audio absolut von localhost:8000 statt über den Vite-Proxy - Dev-Server auf anderem Port als 5173 scheitert an CORS"]
+
+[[feature]]
+id = "editor-rekordbox-beatgrid"
+group = "DAW-Editor"
+parent = "cues-beatgrid-io"
+name = "Editoren nutzen Rekordbox-Beatgrid"
+status = "unmerged"
+branch = "feat/editor-rekordbox-beatgrid"
+pr = 77
+desc = "DAW und Waveform-Editor laden das Grid des geladenen Tracks (GET /api/track/{id}/beatgrid): erster Beat, Taktphase, Tempo-Map."
+paths = ["frontend/src/audio/beatGrid.js", "frontend/src/audio/beatGrid.test.js"]
+depends_on = ["cues-beatgrid-io", "dj-edit-daw", "wavesurfer-waveform-editor"]
+related = ["daw-timeline-canvas", "daw-cue-loop-grid-edit", "rbep-projects"]
+todo = ["Ranking: Wellenform + Grid zusammen an einem Nicht-AIFF-Track sichtbar prüfen (AIFF bleibt leer, WebAudio dekodiert kein AIFF)"]
+notes = "PR #77 gegen main; braucht die leichte Track-Liste aus #75 (mit #60 in main). 2026-11-08 nach Merge mit #64/#72 in der App geprüft: Editor lädt Grid per /api/track/{id}/beatgrid (155 BPM, Grid-Linien), Ranking holt das Grid pro Track (200). Backend-Fix im selben Branch: get_track_beatgrid las 'BeatGrid' statt 'beatGrid', Route lieferte immer []. DAW zeichnet konstante BPM ab dem ersten Downbeat; Tempowechsel stehen nur in Tempo-Map/.rbep. Ranking-simpleMode zeichnet keine Beat-Linien, Grid wirkt dort nur auf Snap."
 
 [[feature]]
 id = "daw-state-reducer"
@@ -107,6 +123,7 @@ desc = "Canvas-Timeline (Path2D), Beatgrid, Playhead, Scrollbar, Overview."
 notes = "PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie): Timeline zeichnet Wellenform + Rekordbox-Grid für 7 Formate, Playhead folgt Seek, Zoom 100 -> 300 -> 100, 250 und 20; Klick in die Overview springt (Playhead 02:54), Scrollbar-Ziehen verschiebt die Ansicht. Keine Canvas-Unit-Tests vorhanden (nur UI-Prüfung)."
 paths = ["frontend/src/components/daw/DawTimeline.jsx", "frontend/src/components/daw/timeline/", "frontend/src/components/daw/DawScrollbar.jsx", "frontend/src/components/daw/WaveformOverview.jsx", "frontend/src/components/shared/WaveformMiniCanvas.jsx"]
 depends_on = ["daw-state-reducer"]
+todo = ["drawGrid färbt ab Zoom >60 px/Beat die Viertel-Linien 0,5/0,25 Beat vor und 0,25 nach jedem Taktstrich rot (Math.round(-0.25) = -0 -> % 4 === 0)"]
 
 [[feature]]
 id = "daw-cue-loop-grid-edit"

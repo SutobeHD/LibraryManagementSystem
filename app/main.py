@@ -505,6 +505,7 @@ class SetReq(BaseModel):
     locale: _Literal["de", "en"] | None = None
     sc_sync_folder_id: _PathStr | None = None
     sc_download_format: _Literal["auto", "aiff"] | None = None
+    analysis_depth: _Literal["rekordbox", "high"] | None = None
     # Consent surface for the SC OAuth flow: in-app webview window (default)
     # or the OS browser. Consumed by the Tauri command, not the backend.
     sc_auth_mode: _Literal["gui", "browser"] | None = None
@@ -633,20 +634,26 @@ class TrackPlReq(BaseModel):
 
 class AudioImportReq(BaseModel):
     file_path: str
-    mode: str = "speed"  # "speed" or "accuracy"
+    depth: _Literal["rekordbox", "high"] | None = None
 
 
 class AudioStatusReq(BaseModel):
     task_id: str
 
 
+class AnalyzeTrackReq(BaseModel):
+    depth: _Literal["rekordbox", "high"] | None = None
+
+
 class AnalyzeFullReq(BaseModel):
     force: bool = False  # Re-analyze even if already analyzed
+    depth: _Literal["rekordbox", "high"] | None = None
 
 
 class AnalyzeBatchReq(BaseModel):
     track_ids: list[str] | None = None  # None = auto-detect unanalyzed
     force: bool = False
+    depth: _Literal["rekordbox", "high"] | None = None
 
 
 class MergeReq(BaseModel):
@@ -3231,7 +3238,7 @@ def get_beatgrid(tid: str):
 
 
 @app.post("/api/track/{tid}/analyze", dependencies=[Depends(require_session)])
-async def analyze_track(tid: str):
+async def analyze_track(tid: str, req: AnalyzeTrackReq = AnalyzeTrackReq()):
     """Analyzes a track to detect BPM and beat grid if missing from XML"""
     track = db.get_track_details(tid)
     if not track:
@@ -3241,11 +3248,12 @@ async def analyze_track(tid: str):
     if not path or not os.path.exists(path):
         raise HTTPException(404, "Audio file not found")
 
+    depth = SettingsManager.analysis_depth(req.depth)
     try:
         # Perform analysis in a separate process pool to avoid blocking the event loop
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(
-            AudioAnalyzer.get_executor(), BeatAnalyzer.analyze, path
+            AudioAnalyzer.get_executor(), BeatAnalyzer.analyze, path, depth
         )
 
         # PERSIST TO DATABASE IN-MEMORY
@@ -5548,20 +5556,58 @@ async def shutdown(request: Request):
     return {"message": "Shutting down..."}
 
 
+# Set by the desktop app on every backend it starts (src-tauri/src/main.rs SUPERVISED_ENV).
+SUPERVISED_ENV = "LMS_SUPERVISED"
+
+
+def _restart_refusal() -> str | None:
+    """Why this process must not re-exec itself; None when ``/api/system/restart`` may.
+
+    A re-exec'd sidecar printed a token the Tauri supervisor never read (401 on every
+    call), outlived the app on port 8000 and, frozen, re-entered the PyInstaller temp
+    dir its bootloader was deleting (no rbox). The supervisor restarts it instead.
+    """
+    if os.environ.get(SUPERVISED_ENV):
+        return (
+            "The desktop app runs this backend. Restart it from the app: "
+            "Settings > Network > Restart Backend Service."
+        )
+    if getattr(sys, "frozen", False):
+        return "A standalone sidecar cannot restart itself. Start it again."
+    return None
+
+
+def _reexec_argv(windows: bool = os.name == "nt") -> list[str]:
+    """argv that starts this interpreter again the way it was started.
+
+    ``sys.argv[0]`` of ``python -m app.main`` is the file path, and running that file
+    loses the package (its relative imports fail). Windows ``os.execv`` joins the
+    arguments unquoted, so a path with a space would split.
+    """
+    import subprocess
+
+    argv = [sys.executable, *sys.orig_argv[1:]]
+    return [subprocess.list2cmdline([a]) for a in argv] if windows else argv
+
+
 @app.post("/api/system/restart", dependencies=[Depends(require_session)])
 @rate_limit(steady=5.0, burst=10, key_mode="both")
 async def restart(request: Request):
-    """Trigger sidecar restart. Gated by ``require_session`` Bearer."""
+    """Re-exec a dev backend (``python -m app.main``). Gated by ``require_session`` Bearer.
+
+    409 under the desktop app, whose supervisor restarts the sidecar (Tauri command
+    ``restart_backend``), and for a frozen sidecar running without one.
+    """
+    refusal = _restart_refusal()
+    if refusal:
+        raise HTTPException(status_code=409, detail=refusal)
 
     def restart_proc():
         logger.info("Restarting backend...")
         time.sleep(0.5)
         _flush_pending_db_saves()
         terminate_worker_processes()
-        if getattr(sys, "frozen", False):
-            os.execv(sys.executable, sys.argv)
-        else:
-            os.execv(sys.executable, [sys.executable, *sys.argv])
+        os.execv(sys.executable, _reexec_argv())
 
     threading.Thread(target=restart_proc, daemon=True).start()
     return {"message": "Restarting backend..."}
@@ -6165,15 +6211,16 @@ def rbep_get(name: str):
 
 @app.post("/api/audio/analyze", dependencies=[Depends(require_session)])
 def analyze_audio(req: AudioImportReq):
-    """Submit an audio file for high-accuracy background analysis."""
+    """Submit an audio file for background analysis at the requested or stored depth."""
     if not LIBROSA_AVAILABLE:
         logger.warning("Librosa not installed. Audio analysis will be mocked.")
 
     # Same sandbox as the stream routes: 400 bad path/extension, 404 missing, 403 outside roots.
     file_path = validate_audio_path(req.file_path)
 
+    depth = SettingsManager.analysis_depth(req.depth)
     task_id = f"analysis_{secrets.token_hex(8)}"
-    return AudioAnalyzer.analyze_track(task_id, str(file_path), req.mode)
+    return AudioAnalyzer.analyze_track(task_id, str(file_path), depth)
 
 
 @app.get("/api/audio/analyze/{task_id}")
@@ -6311,10 +6358,11 @@ async def analyze_track_full(tid: str, req: AnalyzeFullReq = AnalyzeFullReq()):
     if _is_rekordbox_running():
         raise HTTPException(409, "Rekordbox is running. Close it before writing analysis data.")
 
+    depth = SettingsManager.analysis_depth(req.depth)
     release = _claim_analysis_db_run()
     try:
         loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(None, writer.analyze_and_save, tid, req.force)
+        result = await loop.run_in_executor(None, writer.analyze_and_save, tid, req.force, depth)
 
         if result.get("status") == "error":
             logger.warning("analyze-full %s refused: %s", tid, result.get("error"))
@@ -6373,6 +6421,7 @@ async def analyze_batch(req: AnalyzeBatchReq = AnalyzeBatchReq()):
     if not track_ids:
         return {"status": "ok", "data": {"message": "No tracks to analyze", "total": 0}}
 
+    depth = SettingsManager.analysis_depth(req.depth)
     release = _claim_analysis_db_run()
 
     def stream_progress() -> Iterator[str]:
@@ -6386,7 +6435,7 @@ async def analyze_batch(req: AnalyzeBatchReq = AnalyzeBatchReq()):
         with _analyze_batch_count_lock:
             _analyze_batch_active += 1
         try:
-            for progress in writer.analyze_batch(track_ids, force=req.force):
+            for progress in writer.analyze_batch(track_ids, force=req.force, depth=depth):
                 yield json.dumps(_public_analysis_result(progress)) + "\n"
         finally:
             with _analyze_batch_count_lock:
