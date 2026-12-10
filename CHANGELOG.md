@@ -12,8 +12,9 @@
     saved as CSV.
   - Nothing is written until you click Apply. Findings are ticked per track and
     grouped by rule; more than 50 tracks need "I reviewed all N tracks" first. A
-    track changed since the scan, in the app or in Rekordbox, is skipped. File tags
-    follow Settings ("write tags to files").
+    track changed since the scan, in the app or in Rekordbox, is skipped whole:
+    neither its title nor its artist is changed. File tags follow Settings
+    ("write tags to files").
   - Every change is journalled. History reverts a run: the old title and artist go
     back into the library (a track that had no artist has none again). A re-tagged
     file comes back byte for byte if the app had not written to it before the run;

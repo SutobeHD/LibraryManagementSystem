@@ -5172,6 +5172,11 @@ metadata-fixer apply/revert tests (T5 — app/metadata_fixer/applier.py).
 - `test_apply_skips_a_title_edited_in_rekordbox_since_the_scan()`
 - `test_apply_skips_an_artist_set_in_rekordbox_since_the_scan()`
 - `test_apply_resolves_the_stored_artist_name_by_id()`
+- `test_rule1_pair_is_skipped_whole_when_one_field_changed()`
+- `test_stacked_fixes_check_the_scanned_value_once()`
+- `ArtistRefusingDB` — The library refuses every artist write (``update_tracks_metadata`` -> False).
+- `  ArtistRefusingDB.update_tracks_metadata()`
+- `test_a_refused_fix_ends_its_track()`
 - `DeafArtistDB` — ``update_content`` reports success but drops the ``artist_id`` change.
 - `  DeafArtistDB.update_content()`
 - `test_a_restore_that_did_not_land_stays_pending()`

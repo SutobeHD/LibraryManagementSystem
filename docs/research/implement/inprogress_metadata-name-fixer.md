@@ -545,7 +545,9 @@ Followed by 8 `def _rule_{1..8}(track: dict) -> Match | None` functions register
 - Found: XML mode scans 0 tracks (XML rows carry `id`, `scan_report` reads `ID`); the check above ran with a harness shim adding `ID`. Registry todo.
 
 ### 2026-12-10 — PR #129 review round 2 (fixer agent, `feat/metadata-fixer-m0-m1`)
-- **Blocker fixed:** revert of a rule-1 artist on a row with `ArtistID` NULL. rbox 0.1.7 `update_content` skips a None attribute (measured: column kept, only `rb_local_usn` moved) → run `reverted`, master.db still linked the new artist. Restore now writes `""` for NULL (library + Rekordbox read both as no artist; library copy: 255 rows NULL, 295 `""`) and reads the row back; not landed = failed, mutation stays pending, run `revert_partial`.
+- **Blocker fixed:** revert of a rule-1 artist on a row with `ArtistID` NULL. rbox 0.1.7 `update_content` skips a None attribute (measured: column kept, only `rb_local_usn` moved) → run `reverted`, master.db still linked the new artist. Restore now writes `""` for NULL (library + Rekordbox read both as no artist; review count on the library copy: 255 rows NULL, 295 `""`) and reads the row back; not landed = failed, mutation stays pending, run `revert_partial`.
+- Stale guard per track: rule 1 = 2 fixes (Artist, then Title); an edit of one field in Rekordbox let the other through. Now the whole track is checked in the `db_lock()` hold of its first write (first `expect_before` per field); one mismatch → none of its fixes written, `stale` counts each. A stale or refused fix ends its track.
+- Proof, real rbox on a synthetic DB (real schema DDL, invented rows): rule-1 apply + revert → `ArtistID` `""`, fresh library load Artist `""`, status `reverted`; artist set / title edited in Rekordbox → applied 0, stale 2, no artist row minted (before: 1 half written). Tests `test_metadata_fixer_applier.py` +5 (fail on the old applier).
 
 ---
 

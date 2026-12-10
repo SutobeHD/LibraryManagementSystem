@@ -26,8 +26,15 @@ is compared inside the lock, right before the write, with what ``master.db`` hol
 (the raw column; an artist resolved from ``artist_id``) — not with the library
 cache, which is rebuilt only on a library load and so misses an edit made in
 Rekordbox while the app stays open. The cache is used only where no raw row exists
-(XML mode). A row that changed since the scan is skipped (``RunStats.stale``), never
-overwritten. The row as written is journalled as the post-image (``after_json``).
+(XML mode). A track is checked whole, in the same lock hold as its first write:
+every field its fixes change must still hold the reviewed value. A rule-1 finding
+is two fixes (artist, then title); writing one half next to a field edited since
+the scan would be a change nobody reviewed. So a track that changed since the scan
+is skipped with all its fixes (``RunStats.stale`` counts each), never overwritten.
+A later fix of the track checks its own field again (two rules stacked on one
+title expect the earlier one's result); one that finds it changed, or that the
+library refuses, ends the track: its remaining fixes are not written either. The
+row as written is journalled as the post-image (``after_json``).
 
 :func:`revert_run` replays a run's mutations in reverse. A field whose ``master.db``
 column no longer holds the run's post-image (edited since, in the app or in
@@ -74,7 +81,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -167,8 +174,8 @@ class FixRequest:
 class RunStats:
     """Counters one apply / revert fills in (optional out-parameter)."""
 
-    skipped: int = 0  # apply: the library refused the row (unknown id, bad value)
-    stale: int = 0  # apply: the row no longer holds the reviewed value
+    skipped: int = 0  # apply: refused by the library (unknown id, bad value) + the track's rest
+    stale: int = 0  # apply: fixes of a track edited since the scan, left unwritten
     tags_written: int = 0
     tags_failed: int = 0
     conflicts: int = 0  # revert: the field was edited after the run, left alone
@@ -246,10 +253,10 @@ def _content_snapshot(db: _DB, content_id: str) -> dict[str, Any] | None:
     return {str(k): _json_safe(v) for k, v in raw.items()}
 
 
-def _pre_image(db: _DB, content_id: str, field: str) -> dict[str, Any]:
-    """Copy of the row before the write (``field`` included). Caller holds ``db_lock()``."""
+def _pre_image(db: _DB, content_id: str, fields: Iterable[str]) -> dict[str, Any]:
+    """Copy of the row before the write (``fields`` included). Caller holds ``db_lock()``."""
     cached = db.get_track_details(content_id) or {}
-    keys = (*_TRACK_KEYS, field)
+    keys = dict.fromkeys((*_TRACK_KEYS, *fields))
     image: dict[str, Any] = {k: _json_safe(cached.get(k)) for k in keys if k in cached}
     raw = _content_snapshot(db, content_id)
     if raw is not None:
@@ -307,19 +314,61 @@ def _norm(value: Any) -> str:
     return "" if value is None else str(value).strip()
 
 
-def _apply_one(db: _DB, run_id: str, fix: FixRequest, *, write_tags: bool, stats: RunStats) -> bool:
+def _value_now(db: _DB, image: Mapping[str, Any], field: str) -> Any:
+    """``field`` as ``master.db`` holds it in the pre-image; the cache only without a raw row."""
+    stored = _stored_value(db, image.get("djmd_content"), field)
+    return stored if stored is not None else image.get(field)
+
+
+def _reviewed_values(fixes: Iterable[FixRequest]) -> dict[str, dict[str, str]]:
+    """Per track, the value the user reviewed of every field its fixes change.
+
+    That is the first fix's ``expect_before`` per field: a later fix of the same field
+    (two rules stacked on one title) expects the earlier one's result, not the scan's.
+    A field whose first fix carries no ``expect_before`` is not checked.
+    """
+    first: dict[str, dict[str, str | None]] = defaultdict(dict)
+    for fix in fixes:
+        first[fix.content_id].setdefault(fix.field, fix.expect_before)
+    return {
+        tid: {f: v for f, v in fields.items() if v is not None} for tid, fields in first.items()
+    }
+
+
+#: ``_apply_one`` outcomes. Anything but ``_APPLIED`` ends the track's run of fixes.
+_APPLIED = "applied"
+_STALE = "stale"
+_REFUSED = "refused"
+
+
+def _apply_one(
+    db: _DB,
+    run_id: str,
+    fix: FixRequest,
+    *,
+    write_tags: bool,
+    stats: RunStats,
+    reviewed: Mapping[str, str] | None = None,
+) -> str:
+    """Write one fix. ``reviewed``: the track's first fix only — every field to check.
+
+    The check and the write share one ``db_lock()`` hold: no in-app writer lands
+    between them (Rekordbox, another process, can still).
+    """
     updates = {fix.field: fix.after_value}
+    expected = dict(reviewed or {})
+    if fix.expect_before is not None:
+        expected.setdefault(fix.field, fix.expect_before)
+    fields = list(dict.fromkeys((fix.field, *expected)))
     with ExitStack() as held:
         with _db_lock():
-            before_json = _pre_image(db, fix.content_id, fix.field)
-            stored = _stored_value(db, before_json.get("djmd_content"), fix.field)
-            before_value = stored if stored is not None else before_json.get(fix.field)
-            if fix.expect_before is not None and _norm(before_value) != fix.expect_before:
-                stats.stale += 1  # edited since the scan (here or in Rekordbox): no longer fits
-                return False
+            before_json = _pre_image(db, fix.content_id, fields)
+            now = {f: _value_now(db, before_json, f) for f in fields}
+            if any(_norm(now[f]) != want for f, want in expected.items()):
+                return _STALE  # edited since the scan (here or in Rekordbox): no longer fits
             if not _update(db, fix.content_id, updates):
-                stats.skipped += 1
-                return False
+                return _REFUSED
+            before_value = now[fix.field]
             after_raw = _content_snapshot(db, fix.content_id)
             src = before_json.get("path")
             target = _tag_target(src) if write_tags else None
@@ -347,7 +396,7 @@ def _apply_one(db: _DB, run_id: str, fix: FixRequest, *, write_tags: bool, stats
         after_sha1=after_sha1,
         file_path=src if isinstance(src, str) else None,
     )
-    return True
+    return _APPLIED
 
 
 def _abort_now(should_abort: AbortFn | None, index: int, stats: RunStats) -> bool:
@@ -372,14 +421,18 @@ def apply_fixes(
 ) -> tuple[str, int]:
     """Apply ``fixes`` in one journalled run. Returns ``(run_id, applied_count)``.
 
-    A row the library refuses is skipped (``stats.skipped``), one that changed since
-    the scan too (``stats.stale``). ``should_abort`` returning True stops the run
+    A track whose reviewed fields changed since the scan is skipped with all its
+    fixes (``stats.stale`` counts each). A fix the library refuses is skipped
+    (``stats.skipped``); a refused or stale fix ends its track, so the track's later
+    fixes count the same way unwritten. ``should_abort`` returning True stops the run
     before its next write (``stats.aborted``, run ``failed``). Anything that raises
     marks the run ``failed`` and propagates. Either way what was written so far
     stays journalled, so the run can still be reverted.
     """
     stats = stats if stats is not None else RunStats()
     todo = list(fixes)
+    unchecked = _reviewed_values(todo)  # popped at each track's first fix
+    ended: dict[str, str] = {}  # track -> the outcome that stopped its fixes
     run_id = schema.create_run(list(rule_ids), note)
     applied = 0
     try:
@@ -387,8 +440,24 @@ def apply_fixes(
             if _abort_now(should_abort, index, stats):
                 logger.warning("metadata_fixer: run %s aborted after %d writes", run_id, applied)
                 break
-            if _apply_one(db, run_id, fix, write_tags=write_tags, stats=stats):
+            outcome = ended.get(fix.content_id)
+            if outcome is None:
+                outcome = _apply_one(
+                    db,
+                    run_id,
+                    fix,
+                    write_tags=write_tags,
+                    stats=stats,
+                    reviewed=unchecked.pop(fix.content_id, None),
+                )
+            if outcome == _APPLIED:
                 applied += 1
+            else:
+                ended[fix.content_id] = outcome
+                if outcome == _STALE:
+                    stats.stale += 1
+                else:
+                    stats.skipped += 1
             if on_progress is not None:
                 on_progress(index + 1, len(todo))
     except Exception:

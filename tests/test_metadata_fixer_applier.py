@@ -788,6 +788,66 @@ def test_apply_resolves_the_stored_artist_name_by_id(fresh_db, lock_counter, no_
     assert mut["after_json"]["djmd_content"]["artist_id"] == db.artist_ids["Somebody Else"]
 
 
+@pytest.mark.parametrize(
+    "edit",
+    [{"artist_id": "A1"}, {"title": "Song (Someone) [edited in Rekordbox]"}],
+    ids=["artist-set", "title-edited"],
+)
+def test_rule1_pair_is_skipped_whole_when_one_field_changed(
+    edit, fresh_db, lock_counter, no_tag_write
+):
+    # PR #129 review, reproduced with rbox on a synthetic library: only the fix of the
+    # edited field counted as stale, its partner was written — a stripped title next to
+    # the artist set in Rekordbox, or a new artist next to the title edited there.
+    db = _raw_track("Song (Someone)", artist_id=None)
+    _rekordbox_edit(db, "1", **edit)
+    before = db.rows["1"].to_dict()
+    stats = applier.RunStats()
+    run_id, applied = applier.apply_fixes(
+        db, _rule1_pair("Song", "Someone", "Song (Someone)"), rule_ids=[1], stats=stats
+    )
+    assert (applied, stats.stale, stats.skipped) == (0, 2, 0)
+    assert db.rows["1"].to_dict() == before  # neither half written
+    assert db.minted_names == []
+    assert fresh_db.get_run(run_id)["mutation_count"] == 0
+
+
+def test_stacked_fixes_check_the_scanned_value_once(fresh_db, lock_counter, no_tag_write):
+    # As plan_fixes stacks them: the second fix expects the first one's result.
+    db = _raw_track(_STACKED_BEFORE)
+    curly = _STACKED_BEFORE.removeprefix("02 - ")  # rule 4's result, rule 6's input
+    stats = applier.RunStats()
+    _run_id, applied = applier.apply_fixes(
+        db,
+        [
+            applier.FixRequest("1", 4, "Title", curly, expect_before=_STACKED_BEFORE),
+            applier.FixRequest("1", 6, "Title", "Don't Stop", expect_before=curly),
+        ],
+        rule_ids=[4, 6],
+        stats=stats,
+    )
+    assert (applied, stats.stale) == (2, 0)
+    assert db.rows["1"].title == "Don't Stop"
+
+
+class ArtistRefusingDB(RawDB):
+    """The library refuses every artist write (``update_tracks_metadata`` -> False)."""
+
+    def update_tracks_metadata(self, ids, updates):
+        return False if "Artist" in updates else super().update_tracks_metadata(ids, updates)
+
+
+def test_a_refused_fix_ends_its_track(fresh_db, lock_counter, no_tag_write):
+    db = _raw_track("Song (Someone)", artist_id=None, cls=ArtistRefusingDB)
+    stats = applier.RunStats()
+    run_id, applied = applier.apply_fixes(
+        db, _rule1_pair("Song", "Someone", "Song (Someone)"), rule_ids=[1], stats=stats
+    )
+    assert (applied, stats.skipped, stats.stale) == (0, 2, 0)
+    assert db.rows["1"].title == "Song (Someone)"  # the artist's name is not stripped away
+    assert fresh_db.get_run(run_id)["mutation_count"] == 0
+
+
 class DeafArtistDB(RawDB):
     """``update_content`` reports success but drops the ``artist_id`` change."""
 
