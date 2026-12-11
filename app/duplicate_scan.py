@@ -11,8 +11,10 @@ Flow of :func:`run_scan` (one library scan):
                      quarter of all fingerprint words with offset votes, then
                      every candidate pair is aligned and classified.
   4. groups          union-find over the classified pairs, then each component
-                     is split: a group is the best-quality reference + the
-                     members that match it directly (no chains).
+                     is split: a group is a reference + the members that match
+                     it directly (no chains). The reference is the best copy
+                     among the full-length files (lossless, then real kbps);
+                     next to a ``partial`` member it is not "the better copy".
 
 Match classes (``kind``):
   * ``exact``   identical decoded audio and duration (copy, retag, WAV/FLAC/AIFF
@@ -397,11 +399,24 @@ class _UnionFind:
             self.parent[max(ra, rb)] = min(ra, rb)
 
 
-def _quality_key(stat: FileStat, fp: afp.AudioFingerprint) -> tuple[int, int, float]:
-    length = _length_s(fp)
-    kbps = stat.size * 8 / 1000 / length if length > 0 else 0.0
-    lossless = Path(stat.path).suffix.lower() in LOSSLESS_EXT
-    return (int(lossless), round(length), kbps)
+def _pick_reference(
+    members: Sequence[int], stats: Sequence[FileStat], fps: Sequence[afp.AudioFingerprint]
+) -> int:
+    """Best copy among ``members``: full length first, then lossless, then the real kbps.
+
+    Only files within :data:`ENCODE_MAX_DUR_DIFF_S` of the longest count as full
+    length, so a short lossless clip of a song never outranks the whole song, and
+    an MP3 128 with a second more lead-in never outranks the MP3 320.
+    """
+    longest = max(_length_s(fps[x]) for x in members)
+
+    def key(x: int) -> tuple[bool, bool, float, int]:
+        length = _length_s(fps[x])
+        kbps = stats[x].size * 8 / 1000 / length if length > 0 else 0.0
+        lossless = Path(stats[x].path).suffix.lower() in LOSSLESS_EXT
+        return (length >= longest - ENCODE_MAX_DUR_DIFF_S, lossless, kbps, -x)
+
+    return max(members, key=key)
 
 
 class ScanCancelled(Exception):
@@ -501,17 +516,18 @@ def _split_component(
 
     Union-find also chains A-B-C where only A-B and B-C match (a DJ-set recording
     that contains two different tracks). A group keeps only members that match
-    its reference; the rest form groups among themselves. Small components
-    compare each member with the reference directly, large ones use the matched
-    pairs only.
+    its reference; the rest form groups among themselves, each with its own
+    reference (:func:`_pick_reference`). Small components compare each member
+    with the reference directly, large ones use the matched pairs only.
     """
-    order = sorted(members, key=lambda x: (_quality_key(stats[x], fps[x]), -x), reverse=True)
-    direct = len(order) <= MAX_DIRECT_COMPONENT
+    left = sorted(members)
+    direct = len(left) <= MAX_DIRECT_COMPONENT
     out: list[tuple[int, list[tuple[int, Relation]]]] = []
-    while len(order) >= 2:
-        ref, rest = order[0], order[1:]
+    while len(left) >= 2:
+        ref = _pick_reference(left, stats, fps)
+        rest = [m for m in left if m != ref]
         attached: list[tuple[int, Relation]] = []
-        left: list[int] = []
+        left = []
         for m in rest:
             rel = _known_relation(ref, m, relations)
             if rel is None and (direct or fps[ref].digest == fps[m].digest):
@@ -522,7 +538,6 @@ def _split_component(
                 attached.append((m, rel))
         if attached:
             out.append((ref, attached))
-        order = left
     return out
 
 

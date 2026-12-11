@@ -4662,6 +4662,8 @@ Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job 
 - `test_find_candidates_keeps_related_pairs_only()`
 - `test_no_duplicates_gives_no_candidates_and_no_groups()` — Words repeat inside each track, but no bucket holds two tracks.
 - `test_build_groups_classes_reference_and_order()`
+- `test_reference_is_the_whole_song_not_a_short_lossless_clip_of_it()` — A 56-s WAV recording holding 40 s of a 184-s MP3 song (library group #317).
+- `test_reference_among_full_length_copies_is_lossless_then_bitrate()` — Copies within 2 s of the longest count as full length; there quality decides.
 - `test_groups_do_not_chain_through_a_recording()` — A DJ-set recording that contains two tracks must not glue those tracks together.
 - `test_build_groups_honours_cancel()`
 - `test_cache_round_trip_and_invalidation()`

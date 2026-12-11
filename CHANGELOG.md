@@ -14,8 +14,9 @@
     progress or its result.
   - Fixed: "Auto (best quality)" kept the copy with the highest bitrate in the
     library, so a lossy AAC (listed as 1536 kbps) beat the FLAC it was made from.
-    It now keeps the scan's best copy: lossless first, then longer, then the real
-    bitrate of the file.
+    It now keeps the scan's best copy: of the files at full length (within 2 s of
+    the longest) the lossless one, then the one with the higher real bitrate. A
+    short lossless clip of a song no longer beats the whole song.
   - Fixed: when ffmpeg hung before it even started (seen with an app-store ffmpeg),
     the scan froze, Cancel did nothing and every new scan was refused until a
     restart. Cancel now always ends the scan, and a file stuck for 90 s stops the

@@ -140,21 +140,78 @@ def test_build_groups_classes_reference_and_order() -> None:
         ds.KIND_ENCODE,
     ]
     assert enc["confidence"] == enc["members"][-1]["confidence"] == enc["similarity"]
-    assert Path(part["master"]).name == "b.wav", "lossless + longer wins the reference"
+    assert Path(part["master"]).name == "b.wav", "the full-length file wins the reference"
     trimmed = part["members"][1]
     assert trimmed["match_class"] == ds.KIND_PARTIAL
     assert trimmed["offset_s"] == pytest.approx(20.0, abs=0.05)
     assert trimmed["duration_s"] == 380.0
 
 
+def _groups_of(items: list[tuple[str, np.ndarray, float, int]]) -> list[dict[str, Any]]:
+    """build_groups over (name, pcm, length s, size bytes) plus 6 unrelated tracks."""
+    items = items + [(f"x {i}.mp3", music_like(60, 400 + i), 250.0, 9_000_000) for i in range(6)]
+    stats = [ds.FileStat(f"/m/{n}", ds.path_key(f"/m/{n}"), size, 1) for n, _, _, size in items]
+    return ds.build_groups(stats, [make_fp(pcm, dur) for _, pcm, dur, _ in items])
+
+
+def _members(group: dict[str, Any]) -> list[tuple[str, str]]:
+    return [(Path(m["path"]).name, m["match_class"]) for m in group["members"]]
+
+
+def test_reference_is_the_whole_song_not_a_short_lossless_clip_of_it() -> None:
+    """A 56-s WAV recording holding 40 s of a 184-s MP3 song (library group #317).
+
+    Lossless ranked first, so the clip became the reference, the UI's default
+    KEEP, and the whole song was the copy to remove.
+    """
+    song = music_like(120, 7)
+    clip = np.concatenate([music_like(10, 8), song[20 * SR : 60 * SR], music_like(6, 9)])
+    (group,) = _groups_of(
+        [
+            ("Paralyzed.mp3", song, 184.5, 7_400_000),
+            ("REC-2026-02-25.wav", clip, 56.3, 9_900_000),
+        ]
+    )
+    assert Path(group["master"]).name == "Paralyzed.mp3"
+    assert _members(group) == [
+        ("Paralyzed.mp3", ds.KIND_REFERENCE),
+        ("REC-2026-02-25.wav", ds.KIND_PARTIAL),
+    ]
+
+
+def test_reference_among_full_length_copies_is_lossless_then_bitrate() -> None:
+    """Copies within 2 s of the longest count as full length; there quality decides.
+
+    The old key put the rounded length before the bitrate: an MP3 128 with 0.6 s
+    more lead-in (301 s) beat the MP3 320 (300 s).
+    """
+    base = music_like(120, 11)
+    lead = np.concatenate([np.zeros(int(0.6 * SR), np.int16), base])[: len(base)]
+    mp3s: list[tuple[str, np.ndarray, float, int]] = [
+        ("song 320.mp3", noisy(base, 60, 3), 300.3, int(320_000 / 8 * 300.3)),
+        ("song 128.mp3", noisy(lead, 200, 4), 300.9, int(128_000 / 8 * 300.9)),
+    ]
+    (group,) = _groups_of(mp3s)
+    assert group["match_class"] == ds.KIND_ENCODE
+    assert Path(group["master"]).name == "song 320.mp3"
+
+    # 1.9 s shorter than the longest copy is still full length: lossless wins.
+    (group,) = _groups_of([("song.flac", base, 299.0, 30_000_000), *mp3s])
+    assert _members(group)[0] == ("song.flac", ds.KIND_REFERENCE)
+    assert {kind for _, kind in _members(group)[1:]} == {ds.KIND_ENCODE}
+
+
 def test_groups_do_not_chain_through_a_recording() -> None:
-    """A DJ-set recording that contains two tracks must not glue those tracks together."""
+    """A DJ-set recording that contains two tracks must not glue those tracks together.
+
+    The tracks are full length (300 s); the 80-s recording holds 40 s of each.
+    """
     x = music_like(60, 40)
     y = music_like(60, 41)
     rec = noisy(np.concatenate([x[: 40 * SR], y[: 40 * SR]]), 100, 42)
     items: list[tuple[str, np.ndarray, float, int]] = [
-        ("x.aiff", x, 60.0, 30_000_000),
-        ("y.aiff", y, 60.0, 20_000_000),
+        ("x.aiff", x, 300.0, 30_000_000),
+        ("y.aiff", y, 300.0, 20_000_000),
         ("set.mp3", rec, 80.0, 3_000_000),
     ]
     items += [(f"other {i}.mp3", music_like(60, 300 + i), 250.0, 9_000_000) for i in range(6)]
