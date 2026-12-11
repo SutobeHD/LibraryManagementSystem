@@ -415,8 +415,13 @@ def decode_profile(
         if not finished:
             _kill(proc)
         exited = _reap(proc, 10.0 if finished else KILL_WAIT_S)
-        t_out.join(timeout=KILL_WAIT_S if exited else 0.0)
-        t_err.join(timeout=KILL_WAIT_S if exited else 0.0)
+        # A killed decode's output is thrown away, and its pipes can outlive the kill:
+        # behind a shim or a .cmd wrapper the real decoder can be a child process that
+        # still holds them. Waiting KILL_WAIT_S per reader then held Stop and the
+        # timeout 10 s longer (review PR #139 repro with a .cmd decoder).
+        join_s = (KILL_WAIT_S if finished else POLL_S) if exited else 0.0
+        t_out.join(timeout=join_s)
+        t_err.join(timeout=join_s)
 
     err = b"".join(list(err_chunks)).decode("utf-8", errors="replace").strip()
     lines = [ln for ln in err.splitlines() if ln.strip()]

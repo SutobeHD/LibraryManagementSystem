@@ -542,6 +542,43 @@ def test_decode_that_writes_nothing_times_out_and_stops(monkeypatch: pytest.Monk
     assert d.stopped and not d.timed_out
 
 
+def test_decode_returns_when_a_child_of_the_decoder_keeps_its_pipes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stop and timeout return at once although a child of the killed decoder holds the pipes.
+
+    Behind a shim or a .cmd wrapper the real decoder is a child of the process the
+    decode kills. Review PR #139 repro (.cmd decoder that waits, writes nothing): after
+    the kill the decode still waited 5 s per pipe reader, stop at 1 s returned at 11 s.
+    """
+    marker = tmp_path / "spawned"
+    grandchild = "import time; time.sleep(6)"
+    _child_decoder(
+        monkeypatch,
+        "import pathlib, subprocess, sys, time; "
+        f"subprocess.Popen([sys.executable, '-c', {grandchild!r}], "
+        "stdout=sys.stdout, stderr=sys.stderr); "
+        f"pathlib.Path({str(marker)!r}).touch(); time.sleep(30)",
+    )
+    monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 15)
+    stop_at: list[float] = []
+
+    def stop() -> bool:  # once the pipe-holding child exists
+        if not stop_at and marker.exists():
+            stop_at.append(time.monotonic())
+        return bool(stop_at)
+
+    d = probe.decode_profile("wrapped.flac", SR, 2, should_stop=stop)
+    assert d.stopped and not d.timed_out
+    assert time.monotonic() - stop_at[0] < 2.5
+
+    monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 1.0)
+    t0 = time.monotonic()
+    d = probe.decode_profile("wrapped.flac", SR, 2)
+    assert d.timed_out and not d.stopped
+    assert time.monotonic() - t0 < 1.0 + 2.5
+
+
 def test_decode_reads_the_whole_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
     """The pipe reader thread hands over every byte and ends with the process."""
     _child_decoder(monkeypatch, f"import sys; sys.stdout.buffer.write(bytes({SR * 3 * 4}))")

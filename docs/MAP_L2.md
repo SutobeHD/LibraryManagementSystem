@@ -5799,6 +5799,7 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_ffprobe_that_cannot_start_reports_a_tool_error()`
 - `test_measure_file_raises_tool_failure()` — PC run 2026-12-07: ffprobe that never started -> 56 files stored as undecodable (D).
 - `test_decode_that_writes_nothing_times_out_and_stops()` — An ffmpeg that writes nothing is killed at the decode timeout and on stop.
+- `test_decode_returns_when_a_child_of_the_decoder_keeps_its_pipes()` — Stop and timeout return at once although a child of the killed decoder holds the pipes.
 - `test_decode_reads_the_whole_pipe()` — The pipe reader thread hands over every byte and ends with the process.
 - `test_stop_ends_a_scan_whose_decoders_write_nothing()`
 - `test_tool_failure_stores_nothing_and_the_next_scan_retries()`
