@@ -25,6 +25,7 @@ superseded_by: []
 - 2026-12-02 — `research/exploring_` — drafted (scout 24 refs + prior-art 7 docs + risk-surface 10 constraints + worker + verifier; verifier FAIL r1 → fixed → PASS r2), ready for explore
 - 2026-12-02 — `research/exploring_` — explore phase 1 done (tiered codebase+web+synthesis × 11 OQs; PR #115 dump re-analysed, 3 probes on stubs)
 - 2026-12-02 — `research/evaluated_` — research verified (5 deepened Findings incl. Rekordbox binary + own XML exports; adversarial 8 concerns; citation FAIL 1/73 → superseded → PASS; verifier PASS), Options A–D, Recommendation = C
+- 2026-12-02 — `implement/draftplan_` — planning started (Option C; relative links fixed for the new folder)
 
 ## Original Idea (verbatim — never edit)
 
@@ -43,9 +44,9 @@ ich möchte sie genauso wie Recordbox sie speichert auch speichern. Da musst du 
 ## Prior Art
 
 - **Shipped (no archived doc):** PR #115 (`1b0b608`, `74a7c23`) — live evaluator reads Rekordbox rule codes (38/38 lists = independent count), app lists kept in RAM overlay, editing a Rekordbox list → 409. Gaps listed as registry todos (`docs/features/library.toml:104-108`) = this idea's ground.
-- **Active research:** [exploring_soundcloud-collection-sync](exploring_soundcloud-collection-sync.md) reads RB smart lists for genre routing, writing rules = its non-goal (`:74`) → neighbour, no conflict. `own-rekordbox-db-layer` (`evaluated_`, branch `docs/research-own-rekordbox-db-layer` only) lists "no smart-list update" as rbox gap (6) + goal G3 → **dependency for the update path, not redundant** (it builds the layer, this doc the feature). [inprogress_library-artist-hub](../implement/inprogress_library-artist-hub.md) waves 4–5: rbox playlist create = USN +2, `masterPlaylists6.xml` ids hex, XML update skipped when file missing (`:271`, `:274`, `:294`) → reuse as facts. [inprogress_usb-onelibrary-track-limit](../implement/inprogress_usb-onelibrary-track-limit.md) → same USB writer, neighbour.
+- **Active research:** [exploring_soundcloud-collection-sync](../research/exploring_soundcloud-collection-sync.md) reads RB smart lists for genre routing, writing rules = its non-goal (`:74`) → neighbour, no conflict. `own-rekordbox-db-layer` (`evaluated_`, branch `docs/research-own-rekordbox-db-layer` only) lists "no smart-list update" as rbox gap (6) + goal G3 → **dependency for the update path, not redundant** (it builds the layer, this doc the feature). [inprogress_library-artist-hub](inprogress_library-artist-hub.md) waves 4–5: rbox playlist create = USN +2, `masterPlaylists6.xml` ids hex, XML update skipped when file missing (`:271`, `:274`, `:294`) → reuse as facts. [inprogress_usb-onelibrary-track-limit](inprogress_usb-onelibrary-track-limit.md) → same USB writer, neighbour.
 - **Registry:** `rbox-upgrade` (idea) → touches the same read path (see OQ8).
-- **Neighbour:** [evaluated_metadata-genre-normalization](evaluated_metadata-genre-normalization.md) — genre rewrites change which tracks genre rules match; same case-sensitivity question (`:68`) as OQ9 → no conflict, cross-link.
+- **Neighbour:** [evaluated_metadata-genre-normalization](../research/evaluated_metadata-genre-normalization.md) — genre rewrites change which tracks genre rules match; same case-sensitivity question (`:68`) as OQ9 → no conflict, cross-link.
 - **Superseded / abandoned:** none.
 - **External precedent:** Lexicon → Syndicate import flattens smartlists to static playlists, rules lost (`docs/reference/syndicate/library-export.md:45-46`); rbxport notes on Rekordbox's stick sync record (`docs/reference/rbxport/export.md:322`). Rekordbox / pyrekordbox / rbox / Deep Symmetry sources → Stage 2.
 
