@@ -2232,6 +2232,7 @@ Frontend-wide constants.
 - `ARTIST_DOWNLOAD_MAX_POLL_FAILURES()` — Consecutive failed download-status polls tolerated before the view stops waiting and says it lost t…
 - `DUPLICATE_SCAN_POLL_INTERVAL_MS()` — Poll cadence for a running duplicate scan (POST /api/duplicates/scan → job_id, then GET /api/duplic…
 - `DUPLICATE_SCAN_MAX_POLL_FAILURES()` — Consecutive failed duplicate-scan polls tolerated before the view says it lost the scan (backend re…
+- `DUPLICATE_MERGE_CONFIRM_MAX_ROWS()` — Tracks the duplicate-merge confirm dialog lists by name before "…and N more".
 - `ARTIST_CATALOGUE_PAGE_SIZE()` — Rows one catalogue bucket renders before the "show more" button.
 - `SMART_PLAYLIST_LABEL_THRESHOLD()` — Minimum tracks a label needs before POST /api/library/smart-playlists writes a playlist for it.
 - `LABEL_PLAYLISTS_TOAST_MS()` — The label-playlist toast carries four counts; the 3 s default is too short to read them.
@@ -2343,6 +2344,10 @@ node:test — `node --test frontend/src/utils/downloadFormat.test.js`
 Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
 
 - `autoMasterPath()` — Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
+- `isCopyMember()`
+- `defaultRemovePaths()` — Paths a merge removes by default when `keepPath` is kept: copies only.
+- `formatDuration()`
+- `mergeConfirmText()` — Title + message for the merge confirmation: every track that leaves the library with its class, con…
 
 ### `frontend/src/utils/duplicateMaster.test.js`
 

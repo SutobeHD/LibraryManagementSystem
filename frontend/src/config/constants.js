@@ -98,6 +98,10 @@ export const DUPLICATE_SCAN_POLL_INTERVAL_MS = 1000;
 // scan (backend restarted). Same reasoning as the merge poll's threshold.
 export const DUPLICATE_SCAN_MAX_POLL_FAILURES = 5;
 
+// Tracks the duplicate-merge confirm dialog lists by name before "…and N more".
+// A DJ-recording group can hold 20+ tracks; the dialog has no scroll area.
+export const DUPLICATE_MERGE_CONFIRM_MAX_ROWS = 12;
+
 // Rows one catalogue bucket renders before the "show more" button. These lists are
 // plain DOM (no virtualisation), and a 500-track bucket would jank the panel.
 export const ARTIST_CATALOGUE_PAGE_SIZE = 50;

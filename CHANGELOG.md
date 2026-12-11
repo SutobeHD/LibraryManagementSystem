@@ -7,6 +7,10 @@
     from the AIFF, a 128k re-encode) and trimmed copies or edits, not only identical
     files. Each group says how it matched (exact copy, other encode, possible
     trimmed/edit) with a confidence, and the list filters by that.
+  - Safer merge: a possible match (an edit, an extended mix, a mashup, a DJ
+    recording that contains the track) is never ticked for removal by default:
+    each track has its own "Remove" tick. Every merge first lists the tracks it
+    removes, with match class, length and offset, and asks.
   - Faster: fingerprints are kept per file, so a rescan only reads new or changed
     files: the whole library in 7 s instead of 81 s (the first scan takes ~3.5 min).
   - New: a running scan shows its phase and can be cancelled; fingerprints finished
