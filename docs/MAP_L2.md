@@ -1262,6 +1262,138 @@ Importing pyrekordbox without letting it reconfigure our logging.
 
 - `quiet_import()` — Restore the root logger's level and handlers after the import.
 
+### `app/quality_audit/__init__.py`
+
+quality_audit — honest A-D quality map of the library (feature ``quality-tiers-audit``).
+
+### `app/quality_audit/probe.py`
+
+File-side inputs of the quality audit: ffprobe facts, the lossy original, the PCM decode.
+
+- `tool_failed()` — True when ffprobe / ffmpeg did not run to its own end (see _TOOL_FAILURE_RC).
+- `is_tool_error()` — True for a probe error that says nothing about the file (tool missing / not started).
+- `is_lossless_codec()`
+- `ProbeInfo` — ffprobe facts of the first audio stream (None = unknown).
+- `  ProbeInfo.to_dict()`
+- `  ProbeInfo.from_dict()`
+- `ffprobe()` — Probe ``path``.
+- `mp3_encoder_settings()` — LAME preset string from the Xing/LAME header ("-V 0", "-b 320"), when present.
+- `DirListingCache` — ``os.listdir`` per directory, memoised for one scan / report pass.
+- `  DirListingCache.names()`
+- `find_lossy_original()` — Newest ``<stem><lossy-ext>.backup-<ts>`` sibling of a converted file, else None.
+- `DecodeResult` — One full decode of a file: profile + PCM statistics + what ffmpeg complained about.
+- `decode_profile()` — Decode ``path`` to s16le through ffmpeg and accumulate its spectrum.
+- `file_signature()` — (size, mtime_ns) or None when the file is gone / unreadable.
+
+### `app/quality_audit/routes.py`
+
+``/api/quality/*`` — report, background scan, per-track override, spectrogram, plan.
+
+- `quality_report()` — Tier counts for the whole library + one filtered page of rows.
+- `quality_plan()` — Re-format plan: every C/D track with its suggested action (list only).
+- `quality_status()`
+- `ScanReq`
+- `quality_scan()` — Start (or resume) the background scan.
+- `quality_stop()` — Stop the scan; finished measurements stay stored, the next start resumes.
+- `quality_track()`
+- `OverrideReq`
+- `quality_override()` — Set (or with ``tier: null`` clear) the user's tier for one track.
+- `quality_spectrogram()` — Spectrogram with the tier lines; decoded on demand (read-only on the file).
+
+### `app/quality_audit/scanner.py`
+
+Resumable background scan + report / re-format plan assembly.
+
+- `ScanBusyError` — A scan is already running.
+- `ToolFailure` — ffprobe / ffmpeg did not run, was ended from outside or stalled: nothing about the file.
+- `ScanJob`
+- `is_stream()`
+- `measure_file()` — Measure one file.
+- `scan_one()` — Measure + store one job.
+- `QualityScanner` — One background scan at a time; status() is cheap enough to poll.
+- `  QualityScanner.is_running()`
+- `  QualityScanner.start()`
+- `  QualityScanner.stop()`
+- `  QualityScanner.wait()` — Join the workers (tests / shutdown).
+- `  QualityScanner.status()`
+- `clear_caches()` — Forget file signatures + directory listings (tests, after file operations).
+- `evaluate_track()` — Report row for one library track (verdict + the facts behind it).
+- `build_report()` — Rows for every track + summary counts (tiers, paper/spectral matrix, flags).
+- `filter_rows()`
+- `scan_jobs()` — Jobs for the scan, lossless containers first (that is where fakes hide).
+- `failed_track_ids()` — Tracks whose stored measurement could not open or fully decode the file.
+- `track_detail()` — Report row + raw measurement for one track (detail drawer).
+
+### `app/quality_audit/spectrogram.py`
+
+On-demand spectrogram PNG of one track, with the tier lines drawn in.
+
+- `SpectrogramAccumulator` — Folds a stream of s16 PCM into ``columns`` time columns of mean power.
+- `  SpectrogramAccumulator.feed_bytes()`
+- `  SpectrogramAccumulator.matrix()` — (bins, columns) dB matrix, low frequencies first; None when nothing decoded.
+- `layout_labels()` — Push labels down until none overlaps the one above it; returns y per input label.
+- `render_png()` — Draw the dB matrix with frequency / time axes and the tier lines.
+- `SpectrogramError` — The file cannot be decoded into a spectrogram.
+- `spectrogram_png()` — PNG bytes of ``path``'s spectrogram (cached per file version).
+
+### `app/quality_audit/spectrum.py`
+
+Spectral measurement on decoded 16-bit PCM: cutoff, lowpass step, clipping, stereo.
+
+- `fft_size_for()` — STFT size keeping bins near 10-12 Hz wide for every common rate.
+- `full_scale_db()` — Profile level of a full-scale sine for ``n_fft`` (Hann: peak = n_fft/4).
+- `quantization_floor_db()` — Profile level of s16 rounding noise: (q^2 / 12) * sum(hann^2), q = 1/32768.
+- `PcmStats` — Everything one decode pass yields besides the profile.
+- `SpectrumAccumulator` — Streams interleaved s16 PCM and accumulates a loudness-gated mean-dB spectrum.
+- `  SpectrumAccumulator.feed_bytes()` — Feed raw interleaved s16le bytes (any length; partial samples are carried).
+- `  SpectrumAccumulator.feed()` — Feed an ``(n, channels)`` int16 block.
+- `  SpectrumAccumulator.profile()` — Gated mean-dB profile and the number of frames in it (None when all silent).
+- `  SpectrumAccumulator.stats()`
+- `ProfileAnalysis` — What the profile says about the bandwidth (all Hz values rounded to 1 Hz).
+- `  ProfileAnalysis.to_dict()`
+- `analyse_profile()` — Cutoff + lowpass step from a mean-dB profile (see module docstring).
+- `profile_to_bytes()` — Compact storage form: float16 little-endian (0.01-0.06 dB precision is plenty).
+- `profile_from_bytes()`
+
+### `app/quality_audit/store.py`
+
+Own SQLite cache of the quality audit: measurements + per-track overrides.
+
+- `db_path()`
+- `path_key()` — Store key of a file path: one spelling per file on this OS.
+- `close()` — Drop the shared connection (tests switch the DB path between cases).
+- `version()`
+- `put_measurement()`
+- `get_measurement()`
+- `all_measurements()` — Every row without its profile blob, keyed by path key.
+- `get_profile()`
+- `update_analysis()`
+- `count_measurements()`
+- `set_override()`
+- `clear_override()`
+- `all_overrides()`
+
+### `app/quality_audit/tiers.py`
+
+Paper tier, spectral tier, final tier, flags and the re-format plan action.
+
+- `worse()`
+- `a_threshold()`
+- `lossy_tier()` — Paper tier of a lossy stream from codec family + average bitrate.
+- `Rating`
+- `  Rating.defect()`
+- `paper_rating()` — Paper tier from what the file declares (+ its known lossy original).
+- `provisional_paper()` — Paper tier before a file is probed: Rekordbox fields + file size, no ffprobe.
+- `SpectralRating`
+- `spectral_rating()`
+- `Measurement` — What one decode pass measured.
+- `Verdict`
+- `  Verdict.add()`
+- `  Verdict.to_dict()`
+- `judge()` — Final tier + flags for one track (rules in the module docstring).
+- `plan_action()` — Re-format plan entry for a C/D track: (action, reason); None for A/B/no tier.
+- `file_ext()`
+
 ### `app/rate_limit.py`
 
 In-process token-bucket rate limiter for the FastAPI sidecar.
@@ -1654,6 +1786,30 @@ metadataFixer — HTTP surface of the metadata (artist/title) fixer.
 - `fetchScanCsv()` — export const errorMessage = (error, fallback) => { const detail = detailOf(error); if (error?.respo…
 - `applyFixes()` — Write the ticked findings.
 - `revertRun()`
+
+### `frontend/src/api/quality.js`
+
+Quality audit A-D — `/api/quality/*` (app/quality_audit/routes.py).
+
+- `fetchQualityReport()`
+- `fetchQualityRows()` — The first `count` rows of the filtered report, in pages of at most QUALITY_PAGE_MAX.
+- `fetchQualityPlan()`
+- `fetchQualityStatus()`
+- `startQualityScan()`
+- `stopQualityScan()`
+- `fetchQualityTrack()`
+- `setQualityOverride()`
+- `fetchSpectrogramBlob()`
+
+### `frontend/src/api/qualityPages.js`
+
+Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX rows per request and answers 422 above that, so a longer list …
+
+- `fetchRowPages()` — Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX rows per request and a…
+
+### `frontend/src/api/qualityPages.test.js`
+
+fetchRowPages: the quality view's "Show more" grew one request's `limit` past the route's PAGE_MAX = 2000 and got 422 from 2100 rows on (re…
 
 ### `frontend/src/api/scRefreshClassification.js`
 
@@ -2189,6 +2345,11 @@ Frontend-wide constants.
 - `ARTIST_ASSIGN_SEARCH_LIMIT()` — Results the "Add tracks" search asks for.
 - `ARTIST_ASSIGN_PICKER_LIMIT()` — Artists the app-wide "Artist zuordnen…" picker lists per search.
 - `ARTIST_DISCOVER_LIMIT()` — Suggestions requested from GET /api/artists/discover.
+- `QUALITY_STATUS_POLL_MS()` — Quality audit A-D (QualityAuditView): scan-status poll while a scan runs, report refresh during the…
+- `QUALITY_REPORT_REFRESH_MS()`
+- `QUALITY_PAGE_SIZE()`
+- `QUALITY_SPECTROGRAM_TIMEOUT_MS()`
+- `QUALITY_PAGE_MAX()` — Most rows GET /api/quality/report serves per request (PAGE_MAX in app/quality_audit/routes.py, 422 …
 - `SC_REFRESH_TIMEOUT_MS()` — Headroom over the backend's own SoundCloud call (SC_REFRESH_TIMEOUT_S = 15 s in app/soundcloud_auth…
 - `ANALYSIS_DEPTHS()` — Analysis depth levels — settings key `analysis_depth`, request field `depth` on the analysis routes.
 - `ANALYSIS_DEPTH_DEFAULT()`
@@ -2500,6 +2661,10 @@ Module-level subscriber registry so a single mounted <PromptModalRoot />
 
 - `promptModal()` — Promise-based replacement for window.prompt().
 - `PromptModalRoot()` — Singleton portal host.
+
+### `frontend/src/components/QualityAuditView.jsx`
+
+QualityAuditView — Utilities → "Quality A-D" (feature quality-tiers-audit).
 
 ### `frontend/src/components/RankingView.jsx`
 
@@ -5601,6 +5766,51 @@ PopularityStore tests (underground-mainstream-classifier T1-T3).
 - `test_delete_one_platform_and_whole_track()`
 - `test_upsert_validates_empty_keys()`
 - `test_migrate_runs_from_old_version()`
+
+### `tests/test_quality_audit.py`
+
+Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable scan, routes.
+
+- `test_lowpass_at_16k_is_a_hard_edge_rated_d()`
+- `test_lowpass_lands_in_its_spectral_tier()`
+- `test_full_band_noise_has_no_step_and_rates_a()`
+- `test_quiet_full_band_content_is_not_cut_off()` — HF 80 dB under a loud bass line, but far above the s16 floor (PC case 2026-12-02).
+- `test_silence_has_no_cutoff()`
+- `test_clipping_and_dual_mono_are_measured()`
+- `test_profile_round_trips_through_float16()`
+- `test_lossy_paper_tier()`
+- `test_paper_rating_rules()`
+- `test_provisional_paper_uses_size_for_m4a()`
+- `test_fake_lossless_is_converted_inflated_and_d()`
+- `test_known_lossy_original_is_converted_not_inflated()`
+- `test_upsampled_mp3_is_inflated()`
+- `test_cutoff_near_a_deciding_line_is_check()`
+- `test_rolloff_without_hard_edge_is_check_not_a_lower_tier()` — Decision A1 (2026-11-08): only a hard edge rates; a soft roll-off is "prüfen".
+- `test_full_band_without_edge_is_a_and_needs_no_check()`
+- `test_truncated_file_is_a_defect()`
+- `test_override_wins_and_is_marked()`
+- `qstore()`
+- `test_store_round_trip_and_override()`
+- `library_files()`
+- `test_scan_stops_and_resumes_without_remeasuring()`
+- `test_changed_file_is_stale_and_rescanned()`
+- `test_stop_with_every_worker_mid_decode_ends_stopped()` — All workers leave together on stop; one of them must still close the scan.
+- `test_tool_failure_codes_are_not_file_problems()`
+- `test_ffprobe_that_cannot_start_reports_a_tool_error()`
+- `test_measure_file_raises_tool_failure()` — PC run 2026-12-07: ffprobe that never started -> 56 files stored as undecodable (D).
+- `test_decode_that_writes_nothing_times_out_and_stops()` — An ffmpeg that writes nothing is killed at the decode timeout and on stop.
+- `test_decode_returns_when_a_child_of_the_decoder_keeps_its_pipes()` — Stop and timeout return at once although a child of the killed decoder holds the pipes.
+- `test_decode_reads_the_whole_pipe()` — The pipe reader thread hands over every byte and ends with the process.
+- `test_stop_ends_a_scan_whose_decoders_write_nothing()`
+- `test_tool_failure_stores_nothing_and_the_next_scan_retries()`
+- `quality_api()`
+- `test_routes_scan_report_override_plan()`
+- `test_override_outlives_a_tag_write()` — An override still applies after a tag write changed the file (user rule 2026-10-24).
+- `test_report_pages_past_page_max()` — The whole report pages through by offset; one page is capped at PAGE_MAX.
+- `test_mutations_need_a_session()`
+- `test_decode_profile_through_ffmpeg()`
+- `test_spectrogram_png()`
+- `test_spectrogram_labels_do_not_overlap()` — Cutoff 21.1 kHz sits 12 px above the 20.5 kHz line (PC check 2026-12-02).
 
 ### `tests/test_rate_limit.py`
 

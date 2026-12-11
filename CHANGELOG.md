@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+- Quality A-D (new tab in Utilities):
+  - Every file track gets an honest tier - A lossless, B club-ready, C emergency
+    only, D unplayable: the worse of what its format claims (codec, bitrate, the
+    lossy original the format converter left beside it) and what the audio really
+    holds (measured spectrum cutoff). Defects (missing, undecodable, truncated, mono,
+    below 44.1 kHz) are D.
+  - A background scan measures the spectrum, about 0.4 s per track; stop it any
+    time, the next start resumes. Results live in the app's own `quality_audit.db`,
+    never in Rekordbox, and the scan only reads your files. When ffmpeg/ffprobe
+    itself cannot run, or a decode hangs on a stalled disk or network share, the
+    file is not marked defective; the next scan measures it again. Stop works
+    even while a decode hangs.
+  - Flags: Converted (a lossless file holding lossy audio), Inflated (the format
+    claims more than the spectrum carries), Check (borderline - look at the
+    spectrogram), plus Upsampled, Clipped and Defect. Only a hard encoder edge in
+    the spectrum lowers a tier; audio that just rolls off gently gets Check
+    instead (your rule of 2026-11-08). Each track shows its spectrogram with the
+    tier lines, and you can set its tier yourself. Your tier stays when the app
+    writes tags into the file; the track then says the file changed since.
+  - Re-format plan: every C/D track with the reason and "upgrade source". It is
+    a list only; nothing is swapped.
 - Utilities and playlists:
   - New: Smart Rename and Batch Comment have their own Utilities tabs (both were
     built but could not be opened). Rename works on the whole library or one

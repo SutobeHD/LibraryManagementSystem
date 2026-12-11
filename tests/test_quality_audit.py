@@ -1,0 +1,818 @@
+"""Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable scan, routes.
+
+Tier thresholds are the user's (2026-10-24, memory "Quality Tiers"); the spectral
+cases use synthetic noise with a known lowpass, so they need no audio fixtures.
+Only the last two tests need ffmpeg and skip without it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import itertools
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import numpy as np
+import pytest
+from fastapi import FastAPI
+from scipy import signal
+
+from app.auth import require_session
+from app.quality_audit import probe, routes, scanner, spectrum, store, tiers
+
+SR = 44100
+
+
+def _noise(seconds: float = 12.0, seed: int = 1) -> np.ndarray:
+    """Music-like stereo noise (1/f-ish tilt), float in [-0.8, 0.8]."""
+    rng = np.random.default_rng(seed)
+    white = rng.standard_normal((int(SR * seconds), 2))
+    b, a = signal.butter(1, 2000 / (SR / 2))
+    x = signal.lfilter(b, a, white, axis=0) * 0.6 + white * 0.05
+    return x / (np.abs(x).max() * 1.25)
+
+
+def _lowpass(x: np.ndarray, hz: float) -> np.ndarray:
+    """Encoder-style lowpass: brick wall with a 150 Hz ramp (a Butterworth is far softer)."""
+    spec = np.fft.rfft(x, axis=0)
+    f = np.fft.rfftfreq(x.shape[0], 1 / SR)
+    gain = np.clip((hz + 75 - f) / 150, 0.0, 1.0)
+    return np.fft.irfft(spec * gain[:, None], n=x.shape[0], axis=0)
+
+
+def _analyse(x: np.ndarray, channels: int = 2) -> tuple[spectrum.ProfileAnalysis, Any]:
+    acc = spectrum.SpectrumAccumulator(SR, channels)
+    pcm = np.clip(np.round(x * 32767), -32768, 32767).astype(np.int16)
+    raw = pcm.reshape(-1, channels).tobytes()
+    for i in range(0, len(raw), 100_003):  # odd chunking: partial samples carried
+        acc.feed_bytes(raw[i : i + 100_003])
+    profile, _ = acc.profile()
+    return spectrum.analyse_profile(profile, SR), acc.stats()
+
+
+# ── spectrum ─────────────────────────────────────────────────────────────────
+
+
+def test_lowpass_at_16k_is_a_hard_edge_rated_d() -> None:
+    a, _ = _analyse(_lowpass(_noise(), 16000))
+    assert a.method == "step" and a.hard_edge
+    assert 15700 <= a.cutoff_hz <= 16400
+    assert tiers.spectral_rating(a, SR).tier == "D"
+
+
+@pytest.mark.parametrize(("hz", "tier"), [(18000, "C"), (19600, "B")])
+def test_lowpass_lands_in_its_spectral_tier(hz: int, tier: str) -> None:
+    a, _ = _analyse(_lowpass(_noise(), hz))
+    assert a.hard_edge
+    assert abs(a.cutoff_hz - hz) < 300
+    assert tiers.spectral_rating(a, SR).tier == tier
+
+
+def test_full_band_noise_has_no_step_and_rates_a() -> None:
+    a, stats = _analyse(_noise())
+    assert a.method == "level" and not a.hard_edge
+    assert a.cutoff_hz >= tiers.CUT_A_MIN_44K
+    assert tiers.spectral_rating(a, SR).tier == "A"
+    assert stats.frames_profile >= tiers.MIN_RELIABLE_FRAMES
+
+
+def test_quiet_full_band_content_is_not_cut_off() -> None:
+    """HF 80 dB under a loud bass line, but far above the s16 floor (PC case 2026-12-02)."""
+    rng = np.random.default_rng(3)
+    t = np.arange(SR * 12) / SR
+    bass = 0.8 * np.sin(2 * np.pi * 55 * t)
+    x = np.stack([bass, bass], axis=1) + rng.standard_normal((t.size, 2)) * 0.002
+    a, _ = _analyse(x)
+    assert a.method == "level"
+    assert a.cutoff_hz >= tiers.CUT_A_MIN_44K
+    assert tiers.spectral_rating(a, SR).tier == "A"
+
+
+def test_silence_has_no_cutoff() -> None:
+    a, stats = _analyse(np.zeros((SR * 2, 2)))
+    assert a.cutoff_hz is None and a.method == "silent"
+    assert stats.frames_profile == 0
+
+
+def test_clipping_and_dual_mono_are_measured() -> None:
+    x = _noise(4.0)
+    x[: SR // 2] = np.sign(x[: SR // 2]) * 1.2  # hard-clipped half second
+    x[:, 1] = x[:, 0]
+    _, stats = _analyse(x)
+    assert stats.clip_samples > 0
+    assert stats.side_ratio_db is not None and stats.side_ratio_db < tiers.DUAL_MONO_DB
+
+
+def test_profile_round_trips_through_float16() -> None:
+    p = np.linspace(-70.0, 60.0, 2049)
+    back = spectrum.profile_from_bytes(spectrum.profile_to_bytes(p))
+    assert np.max(np.abs(back - p)) < 0.1
+
+
+# ── paper tier ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("codec", "kbps", "enc", "tier"),
+    [
+        ("mp3", 128, None, "D"),
+        ("mp3", 160, None, "C"),
+        ("mp3", 224, None, "C"),
+        ("mp3", 256, None, "B"),
+        ("mp3", 320, None, "B"),
+        ("mp3", 228, "-V 0", "B"),
+        ("aac", 96, None, "D"),
+        ("aac", 128, None, "C"),
+        ("aac", 188, None, "B"),
+        ("opus", 128, None, "B"),
+        ("opus", 64, None, "D"),
+    ],
+)
+def test_lossy_paper_tier(codec: str, kbps: int, enc: str | None, tier: str) -> None:
+    assert tiers.lossy_tier(codec, kbps, enc) == tier
+
+
+def _probe(codec: str, kbps: int | None = None, **kw: Any) -> probe.ProbeInfo:
+    base = dict(
+        codec=codec,
+        container=None,
+        sample_rate=44100,
+        channels=2,
+        bits=16,
+        bitrate_kbps=kbps,
+        duration_s=300.0,
+    )
+    base.update(kw)
+    return probe.ProbeInfo(**base)
+
+
+def test_paper_rating_rules() -> None:
+    assert tiers.paper_rating(exists=False, probe=None).tier == "D"
+    assert tiers.paper_rating(exists=True, probe=_probe("flac")).tier == "A"
+    bad = probe.ProbeInfo(None, None, None, None, None, None, None, error="Invalid data")
+    assert tiers.paper_rating(exists=True, probe=bad).defect
+    assert tiers.paper_rating(exists=True, probe=_probe("mp3", 320, channels=1)).tier == "D"
+    assert tiers.paper_rating(exists=True, probe=_probe("flac", sample_rate=22050)).tier == "D"
+    # lossless container + known lossy original = the original's tier (memory "konvertiert")
+    src = _probe("aac", 256)
+    assert tiers.paper_rating(exists=True, probe=_probe("pcm_s16be"), source=src).tier == "B"
+
+
+def test_provisional_paper_uses_size_for_m4a() -> None:
+    # Rekordbox stores the PCM rate for AAC; size / length is the real one.
+    r = tiers.provisional_paper(
+        ext=".m4a",
+        exists=True,
+        rb_bitrate=1411,
+        rb_sample_rate=44100,
+        size_kbps=258,
+        source_ext=None,
+        source_kbps=None,
+    )
+    assert r.tier == "B"
+    r = tiers.provisional_paper(
+        ext=".aiff",
+        exists=True,
+        rb_bitrate=1411,
+        rb_sample_rate=44100,
+        size_kbps=1411,
+        source_ext=".m4a",
+        source_kbps=130,
+    )
+    assert r.tier == "C"
+
+
+# ── verdict + flags ──────────────────────────────────────────────────────────
+
+
+def _analysis(cut: float, hard: bool, step: float | None = None) -> spectrum.ProfileAnalysis:
+    return spectrum.ProfileAnalysis(
+        cutoff_hz=cut,
+        step_hz=step if step is not None else (cut + 200 if hard else None),
+        step_db=30.0 if hard else None,
+        hard_edge=hard,
+        floor_db=-68.0,
+        peak_db=30.0,
+        method="step" if hard else "level",
+    )
+
+
+def _judge(
+    ext: str, pr: probe.ProbeInfo, a: spectrum.ProfileAnalysis | None, **kw: Any
+) -> tiers.Verdict:
+    paper = tiers.paper_rating(exists=True, probe=pr, source=kw.pop("source", None))
+    m = tiers.Measurement(
+        decoded_s=kw.pop("decoded_s", 300.0),
+        frames_profile=kw.pop("frames", 2000),
+        sample_rate=pr.sample_rate,
+    )
+    return tiers.judge(
+        ext=ext,
+        paper=paper,
+        probe=pr,
+        analysis=a,
+        measurement=m,
+        has_source=kw.pop("has_source", False),
+        rb_length_s=kw.pop("rb_length_s", 300.0),
+        **kw,
+    )
+
+
+def test_fake_lossless_is_converted_inflated_and_d() -> None:
+    v = _judge(".flac", _probe("flac"), _analysis(16630, True))
+    assert v.tier == "D"
+    assert "converted" in v.flags and "inflated" in v.flags
+    assert tiers.plan_action(v)[0] == tiers.ACTION_UPGRADE
+
+
+def test_known_lossy_original_is_converted_not_inflated() -> None:
+    v = _judge(
+        ".aiff",
+        _probe("pcm_s16be"),
+        _analysis(19800, True),
+        source=_probe("aac", 256),
+        has_source=True,
+    )
+    assert v.tier == "B"
+    assert v.flags == ["converted"]
+
+
+def test_upsampled_mp3_is_inflated() -> None:
+    v = _judge(".mp3", _probe("mp3", 320), _analysis(16200, True))
+    assert v.paper.tier == "B" and v.tier == "D"
+    assert "inflated" in v.flags and "converted" not in v.flags
+
+
+def test_cutoff_near_a_deciding_line_is_check() -> None:
+    v = _judge(".mp3", _probe("mp3", 160), _analysis(17100, True))
+    assert v.tier == "C"
+    assert "check" in v.flags and tiers.R_BOUNDARY in v.codes
+    # the same distance to a line that changes nothing is no doubt
+    v = _judge(".mp3", _probe("mp3", 128), _analysis(16900, True))
+    assert v.tier == "D" and "check" not in v.flags
+
+
+@pytest.mark.parametrize("cut", [19800, 18000, 16000])
+def test_rolloff_without_hard_edge_is_check_not_a_lower_tier(cut: int) -> None:
+    """Decision A1 (2026-11-08): only a hard edge rates; a soft roll-off is "prüfen"."""
+    s = tiers.spectral_rating(_analysis(cut, False), SR)
+    assert s.tier is None and s.rolloff_tier in ("B", "C", "D")
+    v = _judge(".wav", _probe("pcm_s16le"), _analysis(cut, False))
+    assert v.tier == "A" and v.flags == ["check"] and tiers.R_NATURAL in v.codes
+    assert tiers.plan_action(v) is None
+    # lossy: the paper tier stands; a roll-off below it is a doubt, not "aufgeblasen"
+    v = _judge(".mp3", _probe("mp3", 320), _analysis(cut, False))
+    assert v.tier == "B" and v.flags == ([] if s.rolloff_tier == "B" else ["check"])
+
+
+def test_full_band_without_edge_is_a_and_needs_no_check() -> None:
+    assert tiers.spectral_rating(_analysis(20600, False), SR).tier == "A"
+    v = _judge(".flac", _probe("flac"), _analysis(20600, False))
+    assert v.tier == "A" and v.flags == []
+    # just under the A line: still A (the paper), the roll-off only adds "check"
+    v = _judge(".flac", _probe("flac"), _analysis(20400, False))
+    assert v.tier == "A" and v.flags == ["check"]
+
+
+def test_truncated_file_is_a_defect() -> None:
+    v = _judge(".mp3", _probe("mp3", 320), _analysis(20100, True), decoded_s=120.0)
+    assert v.tier == "D" and "defect" in v.flags
+    assert tiers.plan_action(v)[0] == tiers.ACTION_UPGRADE
+
+
+def test_override_wins_and_is_marked() -> None:
+    v = _judge(".mp3", _probe("mp3", 320), _analysis(16200, True), override_tier="B")
+    assert v.tier == "B" and "override" in v.flags
+    assert v.override == {"tier": "B", "note": "", "auto_tier": "D"}
+
+
+# ── store + resumable scan ───────────────────────────────────────────────────
+
+
+@pytest.fixture
+def qstore(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    db_file = tmp_path / "quality_audit.db"
+    monkeypatch.setenv(store.ENV_DB_PATH, str(db_file))
+    store.close()
+    scanner.clear_caches()
+    yield db_file
+    store.close()
+
+
+def test_store_round_trip_and_override(qstore: Path) -> None:
+    v0 = store.version()
+    store.put_measurement(
+        "k1",
+        size=10,
+        mtime_ns=20,
+        measure_version=scanner.MEASURE_VERSION,
+        elapsed_ms=5,
+        probe={"codec": "mp3"},
+        source=None,
+        encoder=None,
+        decode={"decoded_s": 1.0},
+        profile=b"\x00\x00",
+        analysis_version=scanner.ANALYSIS_VERSION,
+        analysis={"cutoff_hz": 16000},
+    )
+    row = store.get_measurement("k1")
+    assert row["probe"] == {"codec": "mp3"} and row["size"] == 10
+    assert store.get_profile("k1") == b"\x00\x00"
+    store.set_override("k1", "C", "by ear", 10, 20)
+    assert store.all_overrides()["k1"]["tier"] == "C"
+    assert store.clear_override("k1") and store.all_overrides() == {}
+    assert store.version() > v0
+    assert qstore.exists()
+
+
+def _fake_record(path: str) -> dict[str, Any]:
+    return {
+        "probe": _probe("mp3", 320).to_dict(),
+        "source": None,
+        "encoder": None,
+        "decode": {
+            "decoded_s": 300.0,
+            "error_lines": 0,
+            "returncode": 0,
+            "sample_rate": 44100,
+            "channels": 2,
+            "frames_profile": 2000,
+            "samples": 300 * 44100,
+            "clip_samples": 0,
+            "side_ratio_db": -12.0,
+        },
+        "profile": None,
+        "analysis": _analysis(20100, True).to_dict(),
+        "elapsed_ms": 1,
+    }
+
+
+@pytest.fixture
+def library_files(tmp_path: Path) -> list[dict[str, Any]]:
+    music = tmp_path / "music"
+    music.mkdir()
+    tracks = []
+    for i in range(6):
+        p = music / f"t{i}.mp3"
+        p.write_bytes(b"x" * (100 + i))
+        tracks.append(
+            {"ID": str(i), "Title": f"T{i}", "path": str(p), "TotalTime": 300, "Bitrate": 320}
+        )
+    tracks.append({"ID": "99", "Title": "stream", "path": "soundcloud:tracks:1"})
+    return tracks
+
+
+def test_scan_stops_and_resumes_without_remeasuring(
+    qstore: Path, library_files: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = threading.Semaphore(0)
+    measured: list[str] = []
+
+    def fake_measure(path, listing, should_stop=None):
+        while not gate.acquire(timeout=0.01):
+            if should_stop is not None and should_stop():
+                return None  # killed mid-decode
+        measured.append(path)
+        return _fake_record(path)
+
+    monkeypatch.setattr(scanner, "measure_file", fake_measure)
+    jobs = scanner.scan_jobs(library_files)
+    assert len(jobs) == 6  # the stream is skipped
+    sc = scanner.QualityScanner()
+    sc.start(jobs, workers=1)
+    gate.release()
+    gate.release()
+    deadline = time.monotonic() + 5
+    while sc.status()["done"] < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    sc.stop()
+    assert sc.wait(5)
+    st = sc.status()
+    assert st["state"] == "stopped" and st["done"] == 2 and st["measured"] == 2
+    assert store.count_measurements() == 2
+
+    jobs = scanner.scan_jobs(library_files)  # resume: only the 4 unmeasured
+    assert len(jobs) == 4
+    for _ in range(4):
+        gate.release()
+    sc.start(jobs, workers=2)
+    assert sc.wait(5)
+    st = sc.status()
+    assert st["state"] == "finished" and st["measured"] == 4
+    assert store.count_measurements() == 6
+    assert len(measured) == len(set(measured)) == 6
+
+    report = scanner.build_report(library_files)
+    s = report["summary"]
+    assert s["measured"] == 6 and s["streams"] == 1 and s["tiers"]["B"] == 6
+
+
+def test_changed_file_is_stale_and_rescanned(
+    qstore: Path, library_files: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scanner, "measure_file", lambda p, listing, s=None: _fake_record(p))
+    sc = scanner.QualityScanner()
+    sc.start(scanner.scan_jobs(library_files), workers=2)
+    assert sc.wait(5)
+    Path(library_files[0]["path"]).write_bytes(b"changed and longer")
+    scanner.clear_caches()
+    jobs = scanner.scan_jobs(library_files)
+    assert [j.track_id for j in jobs] == ["0"]
+    row = scanner.build_report(library_files)["rows"][0]
+    assert row["stale"] and not row["measured"]
+
+
+def test_stop_with_every_worker_mid_decode_ends_stopped(
+    qstore: Path, library_files: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All workers leave together on stop; one of them must still close the scan.
+
+    The last-out check used to ask ``is_alive()`` of the other workers, which a
+    worker that has just released the lock still passes: about half of these
+    stops stayed "stopping" for good (PC probe 2026-12-07: 99 of 200).
+    """
+
+    def blocked_measure(path, listing, should_stop=None):
+        while should_stop is None or not should_stop():
+            time.sleep(0.001)
+        return None  # killed mid-decode
+
+    monkeypatch.setattr(scanner, "measure_file", blocked_measure)
+    jobs = scanner.scan_jobs(library_files)
+    for _ in range(40):
+        sc = scanner.QualityScanner()
+        sc.start(jobs, workers=4)
+        deadline = time.monotonic() + 5
+        while len(sc.status()["current"]) < 4 and time.monotonic() < deadline:
+            time.sleep(0.001)
+        sc.stop()
+        assert sc.wait(5)
+        st = sc.status()
+        assert st["state"] == "stopped" and st["done"] == 0
+        assert not sc.is_running()
+    assert store.count_measurements() == 0
+
+
+def test_tool_failure_codes_are_not_file_problems() -> None:
+    assert probe.tool_failed(0xC0000142) and probe.tool_failed(0x40010004)
+    assert probe.tool_failed(-9)  # POSIX: killed by a signal
+    for rc in (None, 0, 1, 0xC0000005):  # 0xC0000005: crashed on this file = file defect
+        assert not probe.tool_failed(rc)
+    for err in ("ffprobe-failed(rc=3221225794)", "ffprobe-missing", "ffprobe-os:13"):
+        assert probe.is_tool_error(err)
+    for err in (None, "", "ffprobe-timeout", "t.aiff: Invalid data found when processing input"):
+        assert not probe.is_tool_error(err)
+
+
+def test_ffprobe_that_cannot_start_reports_a_tool_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def run(rc: int, err: bytes):
+        return lambda cmd, **kw: subprocess.CompletedProcess(cmd, rc, b"", err)
+
+    monkeypatch.setattr(probe.ffmpeg_resolver, "resolve_ffprobe", lambda: "ffprobe")
+    monkeypatch.setattr(probe.subprocess, "run", run(0xC0000142, b""))
+    assert probe.is_tool_error(probe.ffprobe("t.aiff").error)
+    monkeypatch.setattr(probe.subprocess, "run", run(1, b"t.aiff: Invalid data found"))
+    info = probe.ffprobe("t.aiff")
+    assert info.error and not probe.is_tool_error(info.error)  # the file's own problem
+
+
+def test_measure_file_raises_tool_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PC run 2026-12-07: ffprobe that never started -> 56 files stored as undecodable (D)."""
+    f = tmp_path / "t.aiff"
+    f.write_bytes(b"x" * 64)
+    listing = probe.DirListingCache()
+    no_start = probe.ProbeInfo(None, None, None, None, None, None, None, "ffprobe-failed(rc=1)")
+    monkeypatch.setattr(probe, "ffprobe", lambda p: no_start)
+    with pytest.raises(scanner.ToolFailure):
+        scanner.measure_file(str(f), listing)
+
+    monkeypatch.setattr(probe, "ffprobe", lambda p: _probe("pcm_s16le"))
+    monkeypatch.setattr(probe, "find_lossy_original", lambda p, listing: None)
+    killed = probe.DecodeResult(
+        None, 4096, SR, 2, None, 117.6, 0, None, 0x40010004, False, False, 1
+    )
+    monkeypatch.setattr(probe, "decode_profile", lambda *a, **k: killed)
+    with pytest.raises(scanner.ToolFailure):  # was stored as "truncated" (D)
+        scanner.measure_file(str(f), listing)
+
+    stalled = probe.DecodeResult(None, 4096, SR, 2, None, 12.0, 0, None, 1, False, True, 600)
+    monkeypatch.setattr(probe, "decode_profile", lambda *a, **k: stalled)
+    with pytest.raises(scanner.ToolFailure):  # a decode timeout was stored as "truncated" (D)
+        scanner.measure_file(str(f), listing)
+
+
+def _child_decoder(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
+    """Every ffmpeg the decode starts is ``python -c <code>`` instead (no ffmpeg needed)."""
+    real_popen = subprocess.Popen
+    monkeypatch.setattr(
+        probe.ffmpeg_resolver, "resolve_for_encoder", lambda enc: SimpleNamespace(binary="ffmpeg")
+    )
+    monkeypatch.setattr(
+        probe.subprocess, "Popen", lambda cmd, **kw: real_popen([sys.executable, "-c", code], **kw)
+    )
+
+
+def test_decode_that_writes_nothing_times_out_and_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An ffmpeg that writes nothing is killed at the decode timeout and on stop.
+
+    Review PR #139: both were only checked between two pipe reads, so an ffmpeg
+    stalled without output (hung share, dying disk) held its worker until it exited:
+    a stop stayed in 'stopping', the 600 s timeout never fired.
+    """
+    _child_decoder(monkeypatch, "import time; time.sleep(30)")
+    monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 1.0)
+    t0 = time.monotonic()
+    d = probe.decode_profile("stalled.flac", SR, 2)
+    assert time.monotonic() - t0 < 1.0 + 3.0
+    assert d.timed_out and not d.stopped and d.decoded_s == 0.0
+
+    monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 600)
+    t0 = time.monotonic()
+    d = probe.decode_profile("stalled.flac", SR, 2, should_stop=lambda: time.monotonic() - t0 > 0.3)
+    assert time.monotonic() - t0 < 0.3 + 3.0
+    assert d.stopped and not d.timed_out
+
+
+def test_decode_returns_when_a_child_of_the_decoder_keeps_its_pipes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stop and timeout return at once although a child of the killed decoder holds the pipes.
+
+    Behind a shim or a .cmd wrapper the real decoder is a child of the process the
+    decode kills. Review PR #139 repro (.cmd decoder that waits, writes nothing): after
+    the kill the decode still waited 5 s per pipe reader, stop at 1 s returned at 11 s.
+    """
+    marker = tmp_path / "spawned"
+    grandchild = "import time; time.sleep(6)"
+    _child_decoder(
+        monkeypatch,
+        "import pathlib, subprocess, sys, time; "
+        f"subprocess.Popen([sys.executable, '-c', {grandchild!r}], "
+        "stdout=sys.stdout, stderr=sys.stderr); "
+        f"pathlib.Path({str(marker)!r}).touch(); time.sleep(30)",
+    )
+    monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 15)
+    stop_at: list[float] = []
+
+    def stop() -> bool:  # once the pipe-holding child exists
+        if not stop_at and marker.exists():
+            stop_at.append(time.monotonic())
+        return bool(stop_at)
+
+    d = probe.decode_profile("wrapped.flac", SR, 2, should_stop=stop)
+    assert d.stopped and not d.timed_out
+    assert time.monotonic() - stop_at[0] < 2.5
+
+    monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 1.0)
+    t0 = time.monotonic()
+    d = probe.decode_profile("wrapped.flac", SR, 2)
+    assert d.timed_out and not d.stopped
+    assert time.monotonic() - t0 < 1.0 + 2.5
+
+
+def test_decode_reads_the_whole_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The pipe reader thread hands over every byte and ends with the process."""
+    _child_decoder(monkeypatch, f"import sys; sys.stdout.buffer.write(bytes({SR * 3 * 4}))")
+    t0 = time.monotonic()
+    d = probe.decode_profile("ok.wav", SR, 2)
+    assert d.decoded_s == pytest.approx(3.0) and d.returncode == 0
+    assert not d.stopped and not d.timed_out
+    assert time.monotonic() - t0 < 10
+
+
+def test_stop_ends_a_scan_whose_decoders_write_nothing(
+    qstore: Path, library_files: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _child_decoder(monkeypatch, "import time; time.sleep(30)")
+    monkeypatch.setattr(probe, "ffprobe", lambda p: _probe("aac", 256))
+    sc = scanner.QualityScanner()
+    sc.start(scanner.scan_jobs(library_files), workers=2)
+    deadline = time.monotonic() + 5
+    while len(sc.status()["current"]) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    time.sleep(0.5)  # both workers sit in a decode that writes nothing
+    t0 = time.monotonic()
+    sc.stop()
+    assert sc.wait(5) and time.monotonic() - t0 < 5
+    st = sc.status()
+    assert st["state"] == "stopped" and st["done"] == 0
+    assert store.count_measurements() == 0
+
+
+def test_tool_failure_stores_nothing_and_the_next_scan_retries(
+    qstore: Path, library_files: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    flaky = library_files[0]["path"]
+
+    def measure(path, listing, should_stop=None):
+        if path == flaky:
+            raise scanner.ToolFailure("ffprobe-failed(rc=3221225794)")
+        return _fake_record(path)
+
+    monkeypatch.setattr(scanner, "measure_file", measure)
+    sc = scanner.QualityScanner()
+    sc.start(scanner.scan_jobs(library_files), workers=2)
+    assert sc.wait(5)
+    st = sc.status()
+    assert st["state"] == "finished" and st["failed"] == 1 and st["measured"] == 5
+    assert st["last_error"] == "ToolFailure"
+    assert store.count_measurements() == 5
+    assert [j.track_id for j in scanner.scan_jobs(library_files)] == ["0"]
+
+
+# ── routes ───────────────────────────────────────────────────────────────────
+
+
+class _FakeDb:
+    def __init__(self, tracks: list[dict[str, Any]]) -> None:
+        self.tracks = {t["ID"]: t for t in tracks}
+
+
+@pytest.fixture
+def quality_api(
+    qstore: Path, library_files: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> FastAPI:
+    monkeypatch.setattr(routes, "db", _FakeDb(library_files))
+    monkeypatch.setattr(routes, "_rekordbox_running", lambda: False)
+    monkeypatch.setattr(scanner, "measure_file", lambda p, listing, s=None: _fake_record(p))
+    monkeypatch.setattr(scanner, "scanner", scanner.QualityScanner())
+    routes._invalidate_report()
+    api = FastAPI()
+    api.include_router(routes.router)
+    api.dependency_overrides[require_session] = lambda: None
+    return api
+
+
+def _client(api: FastAPI) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://t")
+
+
+def test_routes_scan_report_override_plan(quality_api: FastAPI) -> None:
+    async def run() -> None:
+        async with _client(quality_api) as c:
+            r = await c.get("/api/quality/report")
+            assert r.status_code == 200
+            body = r.json()
+            assert body["summary"]["files"] == 6 and body["summary"]["measured"] == 0
+
+            r = await c.post("/api/quality/scan", json={"track_ids": ["0", "1", "2"]})
+            assert r.status_code == 200, r.text
+            assert scanner.scanner.wait(5)
+            r = await c.get("/api/quality/status")
+            assert r.json()["state"] == "finished" and r.json()["measured"] == 3
+
+            r = await c.get("/api/quality/report", params={"measured": True})
+            assert r.json()["total"] == 3
+
+            r = await c.post("/api/quality/track/1/override", json={"tier": "D", "note": "ear"})
+            assert r.status_code == 200
+            assert r.json()["tier"] == "D" and "override" in r.json()["flags"]
+            r = await c.get("/api/quality/report", params={"flag": "override"})
+            assert [x["id"] for x in r.json()["rows"]] == ["1"]
+            r = await c.get("/api/quality/plan")
+            assert [x["id"] for x in r.json()["rows"]] == ["1"]
+            assert r.json()["rows"][0]["action"] == tiers.ACTION_UPGRADE
+
+            r = await c.post("/api/quality/track/1/override", json={"tier": None})
+            assert "override" not in r.json()["flags"]
+            r = await c.post("/api/quality/track/99/override", json={"tier": "A"})
+            assert r.status_code == 422  # a stream has no tier
+            r = await c.get("/api/quality/report", params={"flag": "nope"})
+            assert r.status_code == 422
+
+    asyncio.run(run())
+
+
+def test_override_outlives_a_tag_write(
+    quality_api: FastAPI, library_files: list[dict[str, Any]]
+) -> None:
+    """An override still applies after a tag write changed the file (user rule 2026-10-24).
+
+    Tag writes are on by default and change the file's (size, mtime_ns); the override
+    used to stop applying, silently. Now it applies and is marked stale.
+    """
+
+    async def run() -> None:
+        async with _client(quality_api) as c:
+            r = await c.post("/api/quality/track/1/override", json={"tier": "D", "note": "ear"})
+            assert r.json()["override"]["stale"] is False
+            f = Path(library_files[1]["path"])
+            st = f.stat()
+            os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+            scanner.clear_caches()
+            routes._invalidate_report()
+
+            body = (await c.get("/api/quality/track/1")).json()
+            assert body["tier"] == "D" and "override" in body["flags"]
+            assert body["override"] == {"tier": "D", "note": "ear", "auto_tier": "B", "stale": True}
+            r = await c.get("/api/quality/report", params={"flag": "override"})
+            assert [x["id"] for x in r.json()["rows"]] == ["1"]
+
+            r = await c.post("/api/quality/track/1/override", json={"tier": "D", "note": "ear"})
+            assert r.json()["override"]["stale"] is False  # set again: this version
+
+    asyncio.run(run())
+
+
+def test_report_pages_past_page_max(qstore: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The whole report pages through by offset; one page is capped at PAGE_MAX.
+
+    Review PR #139: 'Show more' grew `limit` past PAGE_MAX (422 from 2100 rows on).
+    The view pages by offset with QUALITY_PAGE_MAX, which must stay PAGE_MAX.
+    """
+    n = routes.PAGE_MAX + 500
+    tracks = [
+        {"ID": str(i), "Title": f"T{i}", "path": f"/nowhere/t{i}.mp3", "Bitrate": 320}
+        for i in range(n)
+    ]
+    monkeypatch.setattr(routes, "db", _FakeDb(tracks))
+    monkeypatch.setattr(routes, "_rekordbox_running", lambda: False)
+    routes._invalidate_report()
+    api = FastAPI()
+    api.include_router(routes.router)
+
+    async def run() -> list[str]:
+        async with _client(api) as c:
+            r = await c.get("/api/quality/report", params={"limit": routes.PAGE_MAX + 1})
+            assert r.status_code == 422
+            ids: list[str] = []
+            while True:
+                params = {"offset": len(ids), "limit": routes.PAGE_MAX}
+                body = (await c.get("/api/quality/report", params=params)).json()
+                ids += [x["id"] for x in body["rows"]]
+                if not body["rows"] or len(ids) >= body["total"]:
+                    return ids
+
+    ids = asyncio.run(run())
+    assert len(ids) == len(set(ids)) == n
+
+    constants = Path(__file__).parents[1] / "frontend" / "src" / "config" / "constants.js"
+    m = re.search(r"QUALITY_PAGE_MAX = ([\d_]+);", constants.read_text(encoding="utf-8"))
+    assert m and int(m.group(1).replace("_", "")) == routes.PAGE_MAX
+
+
+def test_mutations_need_a_session(quality_api: FastAPI) -> None:
+    quality_api.dependency_overrides.clear()
+
+    async def run() -> None:
+        async with _client(quality_api) as c:
+            assert (await c.post("/api/quality/scan", json={})).status_code == 401
+            assert (await c.post("/api/quality/stop")).status_code == 401
+            r = await c.post("/api/quality/track/1/override", json={"tier": "A"})
+            assert r.status_code == 401
+
+    asyncio.run(run())
+
+
+# ── ffmpeg-backed (skipped without ffmpeg) ───────────────────────────────────
+
+needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not on PATH")
+
+
+@needs_ffmpeg
+def test_decode_profile_through_ffmpeg(tmp_path: Path) -> None:
+    sf = pytest.importorskip("soundfile")
+    wav = tmp_path / "lp.wav"
+    sf.write(str(wav), _lowpass(_noise(8.0), 16000).astype(np.float32), SR, subtype="PCM_16")
+    info = probe.ffprobe(str(wav))
+    assert info.codec == "pcm_s16le" and info.sample_rate == SR
+    d = probe.decode_profile(str(wav), info.sample_rate, info.channels or 2)
+    assert abs(d.decoded_s - 8.0) < 0.1 and not d.stopped
+    a = spectrum.analyse_profile(d.profile, d.sample_rate)
+    assert a.hard_edge and tiers.spectral_rating(a, SR).tier == "D"
+
+
+@needs_ffmpeg
+def test_spectrogram_png(tmp_path: Path) -> None:
+    sf = pytest.importorskip("soundfile")
+    from app.quality_audit import spectrogram
+
+    wav = tmp_path / "s.wav"
+    sf.write(str(wav), _noise(5.0).astype(np.float32), SR, subtype="PCM_16")
+    png = spectrogram.spectrogram_png(str(wav), title="t")
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    with pytest.raises(spectrogram.SpectrogramError):
+        spectrogram.spectrogram_png(str(tmp_path / "missing.wav"))
+
+
+def test_spectrogram_labels_do_not_overlap() -> None:
+    """Cutoff 21.1 kHz sits 12 px above the 20.5 kHz line (PC check 2026-12-02)."""
+    from app.quality_audit import spectrogram
+
+    h = spectrogram.LABEL_H
+    a_label, cutoff_label, far = 100 - 6, 88 + 4, 300
+    ys = spectrogram.layout_labels([a_label, cutoff_label, far])
+    assert ys[2] == far  # untouched when free
+    assert abs(ys[0] - ys[1]) >= h
+    assert min(ys[0], ys[1]) == cutoff_label  # the upper label keeps its place
+    squeezed = spectrogram.layout_labels([50, 52, 54, 56])  # hi-res: tier lines 2 px apart
+    assert all(b - a >= h for a, b in itertools.pairwise(squeezed))
