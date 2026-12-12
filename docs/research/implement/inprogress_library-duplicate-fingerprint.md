@@ -3,7 +3,7 @@ slug: library-duplicate-fingerprint
 title: Duplicate finder - transcoding-robust audio fingerprint, cached + cancellable scan, match classes
 owner: claude (dupfp agent)
 created: 2026-12-02
-last_updated: 2026-12-10
+last_updated: 2026-12-12
 tags: [duplicates, fingerprint, library, performance]
 related: [analysis-remix-detector, external-track-match-unified-module]
 supersedes: []
@@ -20,6 +20,7 @@ superseded_by: []
 - 2026-12-02 — implement/inprogress_ — created; built autonomously on the user's instruction 2026-12-02: 'continue finish 0.1 ... dann geh zu 0.2 weiter und mach da weiter, was du selber machen kannst'
 - 2026-12-09 — implement/inprogress_ — PC proof complete incl. UI; registry `getestet`; stays inprogress_ until owner sign-off (live merge waits on decision 5)
 - 2026-12-10 — implement/inprogress_ — PR #138 open (`feat/duplicate-finder-fingerprint`); full suite at `1a5feeb` 3593 passed / 2 skipped; stays inprogress_ until owner sign-off
+- 2026-12-12 — implement/inprogress_ — PR #138 review fixes (no-duplicate scan, cached I/O failures, reference ranking, merge of "possible" groups) + UI proof; stays inprogress_ until owner sign-off
 
 ## Original Idea (verbatim — never edit)
 
@@ -105,8 +106,8 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 ### 2026-12-02 — 30 hand-checked library groups
 - Sample: 6 exact random, 6 lowest + 6 random encode, 6 lowest + 6 random partial. Check: tags/length + second 120 s window from 150 s, aligned independently.
 - exact 6/6 right (BER 0 both windows). encode 12/12 right: lowest conf 0.774 (BER 0.113, POP THAT AIFF vs MP3), second window 0.02-0.18. No encode pair between BER 0.113 and the 0.20 limit.
-- partial 11/12 right: extended vs radio edit, 120-s preview, mashup containing the original, test clips cut from a track, DJ recordings containing a track.
-- 1 not a duplicate: `Rill - Onyx` vs `Rill - Adou`, conf 0.204 (BER 0.287, 29 s overlap), second window 0.363 at another offset. Same producer, shared material (see null set below: far under any unrelated pair). Shown as "possible", lowest confidence of all groups.
+- partial 11/12 share real audio, mostly not copies to merge: 5 extended vs original edit, 2 DJ-recording groups (recordings of other days + `Applause.mp3`; 56-s recording vs the full song), 1 mashup containing the original, 1 test clip cut from a track, 1 120-s preview, 1 other edit. Copies: only preview + test clip.
+- 1 false positive: `Rill - Onyx` vs `Rill - Adou`, conf 0.204 (BER 0.287, 29 s overlap), second window 0.363 at another offset. Same producer, shared material (see null set below: far under any unrelated pair). Shown as "possible", lowest confidence of all groups.
 - **Confidence:** medium (no listening test; second window is a proxy)
 
 ### 2026-12-02 — null set: unrelated same-genre pairs
@@ -128,6 +129,22 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 - PATH `ffmpeg` = MSIX app-execution alias (Lexicon, `WindowsApps`). Since 2026-12-09 23:51 `CreateProcess` on it blocks: `Popen` never returns, decode timeout never starts, Cancel finds no process to kill.
 - Before fix: job stayed "running" after Cancel (repro: still running 3 s after cancel) -> every later scan 409 until restart.
 - Fix `1a5feeb`, proven against the real hung alias: Cancel -> "cancelled" in 0.08 s; no Cancel -> scan error after 90.1 s ("the decoder did not finish within 90 s ... check the ffmpeg path in the settings"). Blocked thread stays until restart.
+- **Confidence:** high
+
+### 2026-12-11 — PR #138 review: reference + merge of "possible" groups
+- Reference key was (lossless, rounded length, kbps): 56-s WAV recording holding 40 s of a 184-s MP3 song = reference (#317), 162-s AIFF edit over the 331-s original MP3 (#310); MP3 128 with 0.6 s more lead-in over MP3 320.
+- Now per split step: full length = within 2 s (`ENCODE_MAX_DUR_DIFF_S`) of the longest remaining member; then lossless, then real kbps. Real prints (4910): 323 groups, classes 22/267/34 unchanged, 322/323 member sets identical, 5 references changed, #311 reference = 291-s m4a (178-s remix drops out: matched only the old reference).
+- Long recordings stay references of the tracks they contain (WAV recordings already were: lossless + longest).
+- Merge: partial groups got the one-click merge of exact copies (every member but the KEEP removed, no confirm). Now per-card "Remove" tick: copies pre-ticked only when the KEEP is the reference or a copy of it, partial members never; merge always confirms with the list.
+- **Confidence:** high
+
+### 2026-12-12 — UI proof of the review fixes (Browser pane, own library copy, live)
+- Warm scan 4910 cached: 323 groups, chips 22 / 267 / 34 (unchanged).
+- #317: KEEP = reference = 184-s song (was the 56-s recording); recording "Stays", Merge disabled. Tick -> confirm "Remove 1 track from the library?" lists `POSSIBLE MATCH 46%, 0:56, offset +9.9 s` + possible-match warning. Cancel -> no request.
+- #319 (7 tracks): KEEP 343-s recording, all 6 possible members stay, Merge disabled (old: one click removed 6 incl. `Applause.mp3`).
+- Mixed group (FLAC ref, MP3 encode, 75-s test clip): MP3 pre-ticked, clip stays. KEEP = MP3 -> FLAC pre-ticked; KEEP = clip -> nothing ticked, Merge disabled. Confirm -> exactly 1 XHR, 1 path -> live 409 toast.
+- No-duplicate scan over 3 unrelated real files: status done, 0 groups; view shows "No duplicates found".
+- Copy master.db + 5 real files: size / mtime / sha256 unchanged.
 - **Confidence:** high
 
 ## Options Considered
@@ -185,6 +202,10 @@ Option B. HK hash + offset search finds 36/36 related controlled pairs incl. eve
 - 2026-12-02 — `f72c43e` duplicate handlers import `app.duplicate_scan` lazily: sidecar boot no longer loads numpy (`test_librosa_lazy_import`).
 - 2026-12-09 — `bb16ee8` DuplicateView default master = scan reference (`frontend/src/utils/duplicateMaster.js` + node:test), not the library bitrate.
 - 2026-12-10 — `1a5feeb` workers wait on each decode in 0.25 s steps: Cancel ends the scan even when `Popen` never returns; a decode still open after 90 s fails the scan with a hint to the ffmpeg path setting. 2 regression tests.
+- 2026-12-10 — `e0f7945` scan of a library without duplicates ended in status "error" (`maximum.reduceat` IndexError on empty key arrays): now "done", 0 groups. Regression: no-duplicate prints, run_scan, route.
+- 2026-12-10 — `8b5608d` ffmpeg open/read failures (file gone, locked: exit 4294967294 / 254, never negative) and failures of files changed since the index stat are transient: no permanent "unreadable" cache row.
+- 2026-12-11 — `502b5c6` reference = best copy among the full-length members (2-s band), then lossless, then kbps; 2 regression tests.
+- 2026-12-11 — `89f2b9f` DuplicateView: per-card "Remove" tick, possible matches never pre-ticked, merge confirm lists class / length / offset; node:test for the remove list.
 
 ## Decision / Outcome
 
