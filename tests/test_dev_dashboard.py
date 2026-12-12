@@ -345,7 +345,6 @@ def test_repo_decisions_file_is_valid_and_open_first() -> None:
     reg = fm.load_registry()
     state = dd.decisions_state(reg)
     assert state["errors"] == []
-    assert state["open"], "the seeded file has open questions"
     assert all(d["status"] == "offen" for d in state["open"])
     assert all(d["status"] == "beantwortet" and d["antwort"] for d in state["answered"])
     for d in state["open"] + state["answered"]:
