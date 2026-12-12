@@ -38,6 +38,7 @@
 | `app/artist_store/schema.py` | artist_store.schema — sidecar DB + migration runner for the Artist Hub (T-3). |
 | `app/artist_store/sync.py` | artist_store.sync — the idle signal + the background catalogue refresh (T-17). |
 | `app/audio_analyzer.py` | LibraryManagementSystem -- Audio Analyzer (Unified Wrapper) |
+| `app/audio_fingerprint.py` | Transcoding-robust audio fingerprint for the duplicate finder. |
 | `app/audio_tags.py` | audio_tags — write metadata back to the source audio file. |
 | `app/auth.py` | Bearer-token authentication for the FastAPI sidecar. |
 | `app/auth_db.py` | auth_db — sidecar-local store for per-device paired tokens (Phase-2 auth). |
@@ -47,6 +48,7 @@
 | `app/db_taste.py` | db_taste — sidecar store for per-user taste vectors (recommender-taste-llm M1, T1). |
 | `app/download_registry.py` | Download Registry — SQLite-based deduplication & analysis history log. |
 | `app/duplicate_merge.py` | Merge duplicate library tracks into one master track (XML library). |
+| `app/duplicate_scan.py` | Duplicate scan: fingerprint cache, candidate search, match classes, groups, job runner. |
 | `app/external_track_match.py` | external_track_match — shared title/version parsing + fuzzy-match + fingerprint. |
 | `app/ffmpeg_resolver.py` | Per-encoder FFmpeg binary resolution with cached ``-encoders`` probing. |
 | `app/folder_watcher.py` | FolderWatcher — auto-import audio files from user-configured folders. |
@@ -178,6 +180,8 @@
 | `frontend/src/utils/AudioBandAnalyzer.js` | AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kic… |
 | `frontend/src/utils/downloadFormat.js` | SoundCloud download format (setting `sc_download_format`, Settings > Export). |
 | `frontend/src/utils/downloadFormat.test.js` | node:test — `node --test frontend/src/utils/downloadFormat.test.js` |
+| `frontend/src/utils/duplicateMaster.js` | Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)"). |
+| `frontend/src/utils/duplicateMaster.test.js` | Default master of a duplicate group: the scan's reference beats the library bitrate. |
 | `frontend/src/utils/insightsStats.js` | Insights dashboard numbers, derived from the library track list (`GET /api/library/tracks?light=true`). |
 | `frontend/src/utils/insightsStats.test.js` | 30 rare keys first in track order, the common key last: the grid used to show |
 | `frontend/src/utils/labelPlaylists.js` | Toast for a `POST /api/library/smart-playlists` answer (`app/services.py` `_generate_label_playlists`): one l… |
@@ -203,7 +207,7 @@
 | `frontend/src/components/BatchEditBar.jsx` | *(no module docstring)* |
 | `frontend/src/components/ConfirmModal.jsx` | Module-level subscriber registry so a single mounted <ConfirmModalRoot /> |
 | `frontend/src/components/DownloadManagerView.jsx` | Stage pipeline (in execution order) — covers BOTH SC-DL and local-import |
-| `frontend/src/components/DuplicateView.jsx` | DuplicateView — Acoustic Duplicate Finder & Merge UI Left panel: list of duplicate groups with similarity bad… |
+| `frontend/src/components/DuplicateView.jsx` | DuplicateView — Acoustic Duplicate Finder & Merge UI Left panel: list of duplicate groups with match class + … |
 | `frontend/src/components/FormatConverterView.jsx` | FormatConverterView — Library-wide audio format converter UI. |
 | `frontend/src/components/GenreSuggestions.jsx` | Genre suggestions from the genre atlas for one library track. |
 | `frontend/src/components/ImportProgressBanner.jsx` | Sticky progress banner — visible on every screen while local-file or SoundCloud imports are running. |
@@ -348,6 +352,7 @@
 | `tests/test_artist_store_schema.py` | Artist-Hub sidecar schema tests (T-3 — app/artist_store/schema.py). |
 | `tests/test_artist_sync.py` | Artist-Hub background sync + idle signal (T-17 — app/artist_store/sync.py). |
 | `tests/test_audio_analyzer.py` | Tests for app/audio_analyzer.py — the pure _normalize_result mapping. |
+| `tests/test_audio_fingerprint.py` | Sub-band hash fingerprint: invariances, offset search, blobs, ffmpeg decode. |
 | `tests/test_audio_tags.py` | Tests for app/audio_tags.py — native tag write-back (mutates user files → HIGH risk). |
 | `tests/test_auth.py` | Tests for ``app/auth.py`` -- Bearer-token session authentication. |
 | `tests/test_batch_comment_route.py` | POST /api/tools/batch-comment. |
@@ -361,8 +366,10 @@
 | `tests/test_db_taste.py` | taste-vector store tests (recommender-taste-llm-audio T1 — app/db_taste.py). |
 | `tests/test_download_names_route.py` | ``POST /api/soundcloud/downloads/{sc_track_id}/names`` (artist hub T-31, Threat T18). |
 | `tests/test_download_registry.py` | Tests for app/download_registry.py — SoundCloud download dedup/history DB. |
-| `tests/test_duplicate_grouping.py` | Duplicate finder: O(n) digest grouping, parallel fingerprinting, location index. |
+| `tests/test_duplicate_grouping.py` | Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location index. |
 | `tests/test_duplicate_merge.py` | Duplicate merges: refuse a live library, really merge an XML library. |
+| `tests/test_duplicate_scan.py` | Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job runner. |
+| `tests/test_duplicate_scan_routes.py` | Duplicate scan routes: start returns at once, one scan at a time, cancel, latest, results. |
 | `tests/test_export_waits_for_beatgrids.py` | The Rekordbox XML export must never write a live library's tracks without beat grids. |
 | `tests/test_external_track_match.py` | external_track_match unit tests (external-track-match-unified-module T-3..T-9). |
 | `tests/test_ffmpeg_protocols.py` | Protocol-aware ffmpeg resolution and its use in the SoundCloud downloader (B18). |

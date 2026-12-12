@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+- Duplicate finder:
+  - New: finds the same recording in another format or bitrate (an MP3 or AAC made
+    from the AIFF, a 128k re-encode) and trimmed copies or edits, not only identical
+    files. Each group says how it matched (exact copy, other encode, possible
+    trimmed/edit) with a confidence, and the list filters by that.
+  - Safer merge: a possible match (an edit, an extended mix, a mashup, a DJ
+    recording that contains the track) is never ticked for removal by default:
+    each track has its own "Remove" tick. Every merge first lists the tracks it
+    removes, with match class, length and offset, and asks.
+  - Faster: fingerprints are kept per file, so a rescan only reads new or changed
+    files: the whole library in 7 s instead of 81 s (the first scan takes ~3.5 min).
+  - New: a running scan shows its phase and can be cancelled; fingerprints finished
+    so far are kept. Leaving the page no longer loses the scan: coming back shows its
+    progress or its result.
+  - Fixed: "Auto (best quality)" kept the copy with the highest bitrate in the
+    library, so a lossy AAC (listed as 1536 kbps) beat the FLAC it was made from.
+    It now keeps the scan's best copy: of the files at full length (within 2 s of
+    the longest) the lossless one, then the one with the higher real bitrate. A
+    short lossless clip of a song no longer beats the whole song.
+  - Fixed: when ffmpeg hung before it even started (seen with an app-store ffmpeg),
+    the scan froze, Cancel did nothing and every new scan was refused until a
+    restart. Cancel now always ends the scan, and a file stuck for 90 s stops the
+    scan with a message that points to the ffmpeg path setting.
 - Utilities and playlists:
   - New: Smart Rename and Batch Comment have their own Utilities tabs (both were
     built but could not be opened). Rename works on the whole library or one
