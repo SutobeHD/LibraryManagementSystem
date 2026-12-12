@@ -43,6 +43,7 @@ import contextlib
 import difflib
 import os
 import re
+import shutil
 import sys
 import tempfile
 from dataclasses import dataclass, field
@@ -300,6 +301,10 @@ def write_atomic(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
+        # mkstemp creates the file 0600; without this a fold would leave
+        # CHANGELOG.md readable by its owner only (git does not track that bit).
+        with contextlib.suppress(OSError):
+            shutil.copymode(path, tmp)
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):

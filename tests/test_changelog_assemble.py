@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import stat
 import sys
 from pathlib import Path
 
@@ -281,6 +283,20 @@ def test_failed_write_keeps_changelog_and_fragments(tmp_path, monkeypatch, capsy
     assert (root / "CHANGELOG.md").read_bytes() == before
     assert left(root) == ["README.md", "player.md"]
     assert sorted(p.name for p in root.iterdir()) == ["CHANGELOG.md", "changelog.d"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_fold_keeps_the_changelog_file_mode(tmp_path):
+    """The temp file behind the atomic write is created 0600; the fold must not
+    leave CHANGELOG.md readable by its owner only."""
+    root = make_repo(tmp_path, fragments={"player.md": PLAYER})
+    path = root / "CHANGELOG.md"
+    path.chmod(0o664)
+
+    assert run(root) == 0
+
+    assert "seek jumped back" in read_changelog(root)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o664
 
 
 # --- validation --------------------------------------------------------------

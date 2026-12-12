@@ -3995,6 +3995,7 @@ Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md.
 - `test_identical_fragments_in_one_batch_fold_once()`
 - `test_dry_run_prints_the_diff_and_writes_nothing()`
 - `test_failed_write_keeps_changelog_and_fragments()`
+- `test_fold_keeps_the_changelog_file_mode()` — The temp file behind the atomic write is created 0600; the fold must not
 - `test_check_accepts_valid_fragments()`
 - `test_check_rejects_bad_fragments_and_fold_writes_nothing()`
 - `test_check_rejects_non_utf8_and_subfolders()`
