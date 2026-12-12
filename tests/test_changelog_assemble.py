@@ -331,6 +331,41 @@ def test_fragment_left_behind_by_a_fold_is_caught_after_a_release_cut(tmp_path, 
     assert left(root) == ["README.md"]
 
 
+def test_failed_delete_is_reported_and_a_rerun_skips_the_folded_fragment(
+    tmp_path, monkeypatch, capsys
+):
+    usb = "- USB stick extras:\n  - Fixed: colours never reached the stick.\n"
+    root = make_repo(tmp_path, fragments={"player.md": PLAYER, "usb.md": usb})
+    real_unlink = Path.unlink
+
+    def locked(self, *args, **kwargs):
+        if self.name == "player.md":
+            raise PermissionError("open in an editor")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+
+    assert run(root) == 1
+
+    out = capsys.readouterr().out
+    assert "Could not delete" in out
+    assert "changelog.d/player.md (open in an editor)" in out
+    folded = read_changelog(root)
+    assert folded == BASE.replace("## [Unreleased]\n\n", "## [Unreleased]\n\n" + PLAYER).replace(
+        "- USB stick extras:\n", usb
+    )
+    assert left(root) == ["README.md", "player.md"]
+
+    monkeypatch.undo()
+    assert run(root) == 0
+
+    assert "skipped changelog.d/player.md - already in CHANGELOG.md [Unreleased] (line 6)" in (
+        capsys.readouterr().out
+    )
+    assert read_changelog(root) == folded
+    assert left(root) == ["README.md"]
+
+
 def test_dry_run_prints_the_diff_and_writes_nothing(tmp_path, capsys):
     root = make_repo(tmp_path, fragments={"player.md": PLAYER})
     before = (root / "CHANGELOG.md").read_bytes()
