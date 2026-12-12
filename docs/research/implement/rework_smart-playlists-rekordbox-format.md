@@ -27,6 +27,7 @@ superseded_by: []
 - 2026-12-02 — `research/evaluated_` — research verified (5 deepened Findings incl. Rekordbox binary + own XML exports; adversarial 8 concerns; citation FAIL 1/73 → superseded → PASS; verifier PASS), Options A–D, Recommendation = C
 - 2026-12-02 — `implement/draftplan_` — planning started (Option C; relative links fixed for the new folder)
 - 2026-12-12 — `implement/review_` — plan written (P: 9 steps + goal coverage + 5 gate decisions; T: 13 threats; M; B: evaluator measured on 5 042 / 50 000 synthetic tracks; X: T1–T56; Q: 11 tasks), Plan-Reviewer pass next
+- 2026-12-12 — `implement/rework_` — Plan-Reviewer round 1 REWORK: open questions (gate decisions 1 + 2), migration rollback, task queue, risk mitigations, rollback path — 8 reasons in `## Review`
 
 ## Original Idea (verbatim — never edit)
 
@@ -638,24 +639,32 @@ Order: 1 → 2 → 3 → 4 → 5; 6 after 2; 7 after 6; 8 after 2; 9 after 1; 10
 
 Stage 3 Reviewer-Agent (`review_`). Unchecked box or rework reason → `rework_`.
 
-- [ ] Plan addresses all goals
-- [ ] Plan matches `## Original Idea` — no scope-creep
-- [ ] Open questions answered or deferred
-- [ ] Prior Art referenced — no duplicated past work
-- [ ] Threat Model present + each threat has a test (or N/A justified)
-- [ ] Migration Path present + rollback documented (or N/A justified)
-- [ ] Performance Budget set + worst-case scenario documented (or N/A justified)
-- [ ] API / UX Surface enumerated for every layer touched
-- [ ] Telemetry defined for shipped behavior (or N/A justified)
-- [ ] Test Plan covers every Threat + every Step + every Perf row
-- [ ] Task Queue items are small + independently committable + reference Steps + Tests
-- [ ] Dependencies audited — new libs have Schicht-A entries
-- [ ] Risk mitigations defined
-- [ ] Rollback path clear
-- [ ] Affected docs identified (`architecture.md`, `FILE_MAP.md`, indexes, `CHANGELOG.md`)
+### 2026-12-12 — round 1 — REWORK (Plan-Reviewer, run explicitly)
+- [x] Plan addresses all goals — goal-coverage table maps G1–G5 to steps + tests.
+- [x] Plan matches `## Original Idea` — no scope-creep — store like Rekordbox, static on the stick, documented answer; live count before save justified by replace churn.
+- [ ] Open questions answered or deferred — gate decisions 1 + 2 not decidable as written (reasons 2, 3).
+- [x] Prior Art referenced — no duplicated past work — reuses PR #115 evaluator, `backup_master_db`, `_reject_while_rekordbox_runs`, light rows.
+- [x] Threat Model present + each threat has a test (or N/A justified) — TM1–TM13 → T5–T37.
+- [ ] Migration Path present + rollback documented (or N/A justified) — restore helper has no route / UI; user cannot run the rollback as written (reason 1).
+- [x] Performance Budget set + worst-case scenario documented (or N/A justified) — measured evaluator rows, concrete 50 000-track worst case.
+- [x] API / UX Surface enumerated for every layer touched — editor already calls `api` from `frontend/src/api/api.js` (no hub edit needed).
+- [x] Telemetry defined for shipped behavior (or N/A justified)
+- [x] Test Plan covers every Threat + every Step + every Perf row — plus OQ1–OQ11 line.
+- [ ] Task Queue items are small + independently committable + reference Steps + Tests — interim UI between Task 4 and Task 10 undocumented; Task 1 needs the PC sandbox without a fallback; T14 fixture file missing from Files touched (reasons 4, 5, 6).
+- [x] Dependencies audited — new libs have Schicht-A entries — none new (stdlib XML).
+- [ ] Risk mitigations defined — A3 month arithmetic not covered by any owner count; edit-during-sync race unlisted (reasons 7, 8).
+- [ ] Rollback path clear — see reason 1.
+- [x] Affected docs identified (`architecture.md`, `FILE_MAP.md`, indexes, `CHANGELOG.md`)
 
 **Rework reasons:**
-- …
+1. Rollback: `restore_master_db` has no route or UI (registry `metadata.toml` note) → give a paste-ready command + the XML copy-back step + "close app and Rekordbox first".
+2. Gate decision 1 alternative ("Rekordbox-made lists read-only") has no way to tell Rekordbox-made from app-made rows after a restart → name the discriminator (SmartList `Id` = the row's signed ID ⇔ last saved by Rekordbox; rbox-written rows carry `Id="0"`).
+3. Gate decision 2 offers no alternative → turn into a confirm item ("no alternative keeps the Rekordbox format").
+4. Between the Task 4 and Task 10 merges app-made lists show the Smart badge and an edit error toast → state it in Migration "user-visible" + Task Queue order (merge 4 → 5 → 9 → 10 back-to-back).
+5. Files touched misses `tests/fixtures/smart_list_parity_counts.json` (T14).
+6. Task 1 fixture needs the PC-test sandbox → fallback: the strings already in `tests/test_rekordbox_smart_list_rules.py` + the #131 sample; the 38 join when the sandbox is reachable (T1 runs on what is there, never skips silently).
+7. A3 names month arithmetic as untested; owner check 8b counts only text / rating lists → add a date probe ("Date Added is in the last 2 months" + "is not in the last 2 months") to 8b.
+8. Residual: editing a smart list while a USB sync runs can leave that list empty on the stick until the next sync → list it (Threat Model residual) or block replace during a sync.
 
 ## Approval Summary
 
