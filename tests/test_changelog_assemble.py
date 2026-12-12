@@ -213,10 +213,16 @@ def test_crlf_changelog_keeps_crlf(tmp_path):
             "# Changelog\n\n## [Unreleased]\n\n" + PLAYER + "\n## v1.0.0 — 2026-05-07\n",
         ),
         ("# Changelog\n\n## [Unreleased]\n", "# Changelog\n\n## [Unreleased]\n\n" + PLAYER),
+        (
+            "# Changelog\n\n## [Unreleased]\n\n\n## v1.0.0 — 2026-05-07\n\nx\n",
+            "# Changelog\n\n## [Unreleased]\n\n" + PLAYER + "\n## v1.0.0 — 2026-05-07\n\nx\n",
+        ),
+        ("# Changelog\n\n## [Unreleased]\n\n\n", "# Changelog\n\n## [Unreleased]\n\n" + PLAYER),
     ],
-    ids=["blank-line", "no-blank-line", "end-of-file"],
+    ids=["blank-line", "no-blank-line", "end-of-file", "two-blank-lines", "blank-lines-at-eof"],
 )
 def test_empty_unreleased_section(tmp_path, changelog, expected):
+    """An empty [Unreleased] gets exactly one blank line above and below the new groups."""
     root = make_repo(tmp_path, changelog=changelog, fragments={"player.md": PLAYER})
 
     assert run(root) == 0
@@ -505,60 +511,97 @@ def _already_folded(cl: ca.Changelog, cut: tuple[int, int], fragment: list[str])
     return ca.find_folded(reduced, frag) is not None
 
 
-def test_real_changelog_round_trips_through_fragments(tmp_path):
-    """Today's [Unreleased] entries, cut back out into fragments, fold back byte for byte.
+def _round_trip(text: str, tmp_path: Path) -> int:
+    """Cut [Unreleased] groups and entries of `text` out into fragments, fold each back
+    in, require the original bytes. Returns the number of cases checked.
 
-    Only cases whose answer does not depend on the file's history are folded: a
-    heading that exists twice or an entry that exists twice would be merged on
-    purpose, so those are left out instead of failing an unrelated PR.
+    Left out, because the answer depends on the file's history and not on the fold:
+    a heading or entry that exists twice (merged on purpose), a blank line after the
+    top group (a new group lands right above the first content line), trailing
+    whitespace (markdown hard break) and tabs (fragments drop / refuse them).
     """
-    real = (ROOT / "CHANGELOG.md").read_bytes().decode("utf-8")
-    cl, problems = ca.parse_changelog(real)
+    cl, problems = ca.parse_changelog(text)
     assert cl is not None, problems
-    groups = _standard_groups(cl)
-    if not groups:
-        pytest.skip("[Unreleased] holds no '- X:' group right now")
     lines = cl.lines
+    groups = _standard_groups(cl)
     keys = [ca.group_key(lines[h]) for h, _, _ in groups]
-    checked = 0
+    cases: list[tuple[str, tuple[int, int], list[str]]] = []
 
-    # The top group, folded back in as a new group.
-    first_content = next(i for i in range(cl.start + 1, cl.end) if lines[i].strip())
-    heading, entries, end = groups[0]
-    if (
-        heading == first_content
-        and keys.count(keys[0]) == 1
-        and not _already_folded(cl, (heading, end), lines[heading:end])
-    ):
-        root = make_repo(
-            tmp_path / "top",
-            changelog=cl.render(lines[:heading] + lines[end:]),
-            fragments={"top.md": "\n".join(lines[heading:end]) + "\n"},
+    if groups:
+        # The top group, folded back in as a new group: right above the next content
+        # line, or alone in [Unreleased] with one blank line on each side.
+        heading, _, end = groups[0]
+        first_content = next(i for i in range(cl.start + 1, cl.end) if lines[i].strip())
+        followed = end < cl.end and bool(lines[end].strip())
+        alone = lines[cl.start + 1 : heading] == [""] and lines[end : cl.end] == (
+            [""] if cl.end < len(lines) else []
         )
-        assert run(root) == 0
-        assert read_changelog(root) == real
-        checked += 1
+        if heading == first_content and (followed or alone) and keys.count(keys[0]) == 1:
+            cases.append(("top", (heading, end), lines[heading:end]))
 
     # The first entry of every multi-entry group whose heading is unique, merged back in.
     for n, (heading, entries, _) in enumerate(groups):
         start, stop = entries[0]
-        fragment = [lines[heading], *lines[start:stop]]
-        if (
-            len(entries) < 2
-            or keys.count(keys[n]) > 1
-            or _already_folded(cl, (start, stop), fragment)
-        ):
+        if len(entries) >= 2 and keys.count(keys[n]) == 1:
+            cases.append((f"entry{n}", (start, stop), [lines[heading], *lines[start:stop]]))
+
+    checked = 0
+    for name, (cut_start, cut_stop), fragment in cases:
+        if any(ln != ln.rstrip() or "\t" in ln for ln in fragment):
+            continue
+        if _already_folded(cl, (cut_start, cut_stop), fragment):
             continue
         root = make_repo(
-            tmp_path / f"entry{n}",
-            changelog=cl.render(lines[:start] + lines[stop:]),
-            fragments={"entry.md": "\n".join(fragment) + "\n"},
+            tmp_path / name,
+            changelog=cl.render(lines[:cut_start] + lines[cut_stop:]),
+            fragments={f"{name}.md": "\n".join(fragment) + "\n"},
         )
-        assert run(root) == 0
-        assert read_changelog(root) == real, lines[heading]
+        assert run(root) == 0, (name, fragment[0])
+        assert read_changelog(root) == text, (name, fragment[0])
         checked += 1
-    if not checked:
+    return checked
+
+
+def test_real_changelog_round_trips_through_fragments(tmp_path):
+    """Today's [Unreleased] entries, cut back out into fragments, fold back byte for byte."""
+    real = (ROOT / "CHANGELOG.md").read_bytes().decode("utf-8")
+    if not _round_trip(real, tmp_path):
         pytest.skip("no [Unreleased] group fits a byte-exact round trip right now")
+
+
+POST_RELEASE = "# Changelog\n\n## [Unreleased]\n\n## v1.2.0 — 2026-12-01\n\n- Old:\n  - Fixed: o.\n"
+
+
+def test_round_trip_after_a_release_cut_and_one_fold(tmp_path):
+    """A release cut empties [Unreleased]; after the next fold of one fragment the top
+    group must round-trip (it used to come back with one blank line too many)."""
+    root = make_repo(tmp_path / "repo", changelog=POST_RELEASE, fragments={"player.md": PLAYER})
+    assert run(root) == 0
+    folded = read_changelog(root)
+    assert folded == POST_RELEASE.replace(
+        "## [Unreleased]\n\n", "## [Unreleased]\n\n" + PLAYER + "\n"
+    )
+
+    assert _round_trip(folded, tmp_path / "round-trip") == 1
+
+
+@pytest.mark.parametrize(
+    ("unreleased", "checked"),
+    [
+        ("- A:\n  - a1.\n- B:\n  - b1.\n  - b2.\n", 2),
+        ("- A:\n  - a1.\n  - a2.\n\n- B:\n  - b1.\n  - b2.\n", 2),
+        (
+            "- A:\n  - a1.  \n  - a2.\n- B:\n  - b1.\n    tab\there\n  - b2.\n"
+            "- C:\n  - c1.\n  - c2.\n",
+            1,
+        ),
+    ],
+    ids=["next-group-follows", "blank-line-after-the-top-group", "hard-break-and-tab"],
+)
+def test_round_trip_leaves_out_what_a_fold_cannot_reproduce(tmp_path, unreleased, checked):
+    text = "# Changelog\n\n## [Unreleased]\n\n" + unreleased + "\n## v1.0.0 — 2026-05-07\n\nx\n"
+
+    assert _round_trip(text, tmp_path) == checked
 
 
 def test_repo_fragments_pass_check(capsys):

@@ -23,7 +23,8 @@ Fold order (deterministic, independent of file dates):
 - a heading that already exists in [Unreleased] (case and spacing ignored; the
   topmost one if it exists twice) gets the new entries at the top of its group;
 - every other heading becomes a new group at the top of [Unreleased], in
-  fragment order; fragments sharing a heading are merged into one group;
+  fragment order; fragments sharing a heading are merged into one group; an
+  empty [Unreleased] gets exactly one blank line above and below them;
 - folded fragments are deleted. A fragment that was folded before (an earlier
   fold whose deletions were not committed, maybe followed by a release cut) is
   deleted without being folded twice; --check reports it as a problem. "Folded
@@ -306,7 +307,7 @@ def fold(cl: Changelog, fragments: list[Fragment]) -> FoldResult:
         groups.setdefault(frag.key, []).append(frag)
 
     lines = list(cl.lines)
-    top = next((i for i in range(cl.start + 1, cl.end) if lines[i].strip()), cl.end)
+    top = next((i for i in range(cl.start + 1, cl.end) if lines[i].strip()), None)
     new_block: list[str] = []
     into_existing: list[tuple[int, list[str]]] = []
     for key, frags in groups.items():
@@ -326,12 +327,11 @@ def fold(cl: Changelog, fragments: list[Fragment]) -> FoldResult:
     for at, entries in sorted(into_existing, key=lambda item: item[0], reverse=True):
         lines[at + 1 : at + 1] = entries
     if new_block:
-        if top == cl.end:  # empty [Unreleased]: keep one blank line on each side
-            if top == cl.start + 1:
-                new_block.insert(0, "")
-            if cl.end < len(cl.lines):
-                new_block.append("")
-        lines[top:top] = new_block
+        if top is None:  # empty [Unreleased]: exactly one blank line on each side
+            below = [""] if cl.end < len(cl.lines) else []
+            lines[cl.start + 1 : cl.end] = ["", *new_block, *below]
+        else:
+            lines[top:top] = new_block
     result.text = cl.render(lines)
     return result
 

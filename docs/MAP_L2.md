@@ -3990,7 +3990,7 @@ Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md.
 - `test_continuation_and_nested_lines_are_kept_trailing_spaces_dropped()`
 - `test_bom_and_crlf_in_a_fragment_are_normalised()`
 - `test_crlf_changelog_keeps_crlf()`
-- `test_empty_unreleased_section()`
+- `test_empty_unreleased_section()` — An empty [Unreleased] gets exactly one blank line above and below the new groups.
 - `test_fragment_already_in_changelog_is_deleted_not_folded_twice()`
 - `test_identical_fragments_in_one_batch_fold_once()`
 - `test_only_whole_entries_under_the_same_heading_count_as_folded()` — Text that matches only under another heading, or only the start of a longer
@@ -4005,6 +4005,8 @@ Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md.
 - `test_check_needs_exactly_one_unreleased_heading()`
 - `test_missing_fragment_folder_means_no_fragments()`
 - `test_real_changelog_round_trips_through_fragments()` — Today's [Unreleased] entries, cut back out into fragments, fold back byte for byte.
+- `test_round_trip_after_a_release_cut_and_one_fold()` — A release cut empties [Unreleased]; after the next fold of one fragment the top
+- `test_round_trip_leaves_out_what_a_fold_cannot_reproduce()`
 - `test_repo_fragments_pass_check()` — Same as the CI step: every fragment committed in changelog.d/ is well-formed.
 
 ### `tests/test_clean_titles.py`
