@@ -1,0 +1,84 @@
+---
+slug: usb-metadata-sync-modes
+title: USB metadata sync modes - smart / manual, USB is Main, category choice
+owner: claude
+created: 2026-12-11
+last_updated: 2026-12-11
+tags: [usb, metadata, sync, master.db, onelibrary, anlz]
+related: []
+supersedes: []
+superseded_by: []
+---
+
+# USB metadata sync modes - smart / manual, USB is Main, category choice
+
+> Caveman+. Light research-first: one product decision, approved in chat, no plan stages. Only sections that carry facts.
+
+## Lifecycle
+
+- 2026-12-11 — `implement/inprogress_` — created directly in inprogress_; approved in chat by the user 2026-12-01 (decision list point 7); built on `feat/metadata-sync-modes`
+
+## Original Idea (verbatim — never edit)
+
+User in chat, 2026-12-01, answering the open-decision list:
+
+"Siebtens. Ja. Siebtens bitte machen."
+
+Context (not the user's words): point 7 = metadata sync modes of the USB view (smart / manual, "USB is Main" = stick -> PC, category choice). The panel shows them disabled since PR #119.
+
+## Prior Art
+
+- Registry `usb-metadata-sync`: PR #119 (`fix/usb-extras-pc-test`) made PC -> stick correct (both writers, `copy_new_audio=False`, 15/15 fields, 0 audio copied). Todo: modes + categories not built.
+- Registry `usb-playcount-sync`: own panel, own three-way diff of play counts (`app/playcount_sync.py`). Play counts stay there.
+- Registry `rekordbox-cue-beatgrid-write` (Idee): no cue / grid write into `master.db` + local ANLZ yet.
+- Registry `usb-onelibrary-export`: every sync rebuilds `exportLibrary.db` from the template; `export.pdb` mirrors it.
+
+## Problem
+
+- Panel promises smart / manual, "USB is Main", category choice; all disabled. Button always = PC -> stick, every field.
+- Stick-side edits (CDJ, Rekordbox on another PC) are overwritten by the next sync, never reach the library.
+
+## Findings
+
+### 2026-12-11 — codebase
+- Stick truth = `exportLibrary.db` via `rbox.OneLibrary` (`usb_manager._usb_library`). `Content` has `rating` 0..5, `color_id` 0..8, `dj_comment`, `path`, `file_name`, `analysis_data_file_path`; no per-row change time, no play count.
+- `master.db` side: cache `Rating` 0..5, `ColorID` 0..8, `Comment` (`live_database._load_tracks`); writes via `db.update_tracks_metadata` (allowlist `Rating`/`ColorID`/`Comment`, `track_fields.py`). `DjmdContent.updated_at` tz-aware UTC, `rb_local_usn` bumped per write.
+- rbox 0.1.7 `MasterDb` has no cue writer (`_rbox.pyi`: no `create_cue`/`update_cue`) -> hot cues / memory cues / beat grid cannot go stick -> PC.
+- Stick ANLZ: PQTZ/PQT2 (grid), PCOB/PCO2 type 1 (hot), type 0 (memory) ride byte-for-byte from the PC file (`anlz_usb_export` docstring) -> section digests comparable PC vs stick.
+- `export.pdb` built from the freshly written OneLibrary rows (`_write_pdb_from_db`) -> overlay on the writer's track dicts reaches both DBs. Legacy `rekordbox.xml` reads `master.db` itself (`_sync_library_legacy`) -> needs its own overlay (Rating, Comments; no Colour written there today).
+- Stick paths deterministic: `_raw_dest_path(artist, title, file name)`; rows also carry the PC file name (`file_name`).
+- Precedent for LMS files on the stick: `PIONEER/Artwork/.lms-artwork.json`. Precedent for `master.db` snapshot sets: `phrase_db_writer.backup_master_db(marker=...)` (artist merge uses `.mergebak-`, keep 5).
+- XML mode: XML Rating raw 0..255 vs stick 0..5 -> stick -> PC and smart need live mode.
+
+## Recommendation
+
+- Plan first, write second: `app/usb_metadata_sync.py` builds a per-track, per-category plan from PC values, stick values (`exportLibrary.db` + stick ANLZ) and a baseline (last agreed values, `PIONEER/.lms-metadata-sync.json`).
+- Modes:
+  - Manual, PC is Main: ticked categories PC -> stick; unticked keep the stick's value (row overlay, ANLZ section kept).
+  - Manual, USB is Main: ticked row categories stick -> `master.db`; stick untouched. ANLZ categories not offered (no cue writer).
+  - Smart: per category, side that changed since the baseline wins; both changed = conflict, newer wins (`updated_at` of the row vs `exportLibrary.db` mtime; ANLZ file mtimes). No baseline + values differ = conflict, same rule. Stick-side ANLZ change never pulled: kept on the stick, reported.
+- Categories: ratings, colour, comment (`tags`), hot cues, memory cues, beat grids. Play counts stay in the Play Count panel.
+- No change anywhere -> no write at all (stick files + `master.db` untouched). Dry run = preview.
+- Stick -> PC write: live mode only, 409 / error while Rekordbox runs, `master.db` snapshot set `.mdsyncbak-` (keep 5) before the first write, all writes in one `db_lock()`, failed write -> rows written so far set back.
+
+## Implementation Plan
+
+### Files touched
+- `app/usb_metadata_sync.py` — new — options, stick / PC readers, baseline, plan, apply
+- `app/usb_manager.py` — edit — `sync_metadata(options)` delegates; overlay for both writers; ANLZ keep handed to the OneLibrary writer
+- `app/usb_one_library.py` — edit — writer keeps listed ANLZ sections from the old stick file; exposes `last_content_ids`
+- `app/main.py` — edit (hub, minimal) — `UsbSyncReq` metadata options + `dry_run`; Rekordbox guard for modes that write `master.db`
+- `frontend/src/components/usb/MetadataSyncPanel.jsx` — rewrite of the controls — modes, main source, categories, Preview + Sync, plan result + conflicts
+- `tests/test_usb_metadata_sync_modes.py` — new — decisions, ANLZ section merge, end-to-end on a template stick with a fake library facade
+
+### Testing
+- pytest: decision table (all modes x changed sides x baseline), ANLZ keep merge, end-to-end: each mode, each category alone, conflict, second run writes nothing, no audio copied.
+- PC test on own library copy (APPDATA sandbox), 40-track folder stick (`White girl Remix FLAC`): each mode, each category alone, conflict, fresh-process read-back of `master.db` + `exportLibrary.db` + `export.pdb` + `rekordbox.xml`, second run no-op, audio sha256 + mtime unchanged.
+- UI in the Browser pane on the copy: Preview + Sync per mode.
+
+## Task Queue
+
+- [ ] T1 `app/usb_metadata_sync.py`: options, readers, baseline, plan + decisions — tests: decision table
+- [ ] T2 Apply: `master.db` write (guard, snapshot, lock, set-back), stick rewrite with overlays + ANLZ keep, baseline save, no-op skip — tests: end-to-end template stick
+- [ ] T3 Route options + `dry_run` (`app/main.py`), panel controls + result view
+- [ ] T4 PC test on the library copy (API + read-back + UI) + registry + CHANGELOG + maps
