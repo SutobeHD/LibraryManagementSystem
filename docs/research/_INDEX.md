@@ -41,10 +41,10 @@ _(none)_
 ## implement/
 
 ### draftplan
-- [draftplan_smart-playlists-rekordbox-format.md](implement/draftplan_smart-playlists-rekordbox-format.md) — Smart playlists stored exactly like Rekordbox; planning Option C (one rule model in Rekordbox grammar, rbox create + replace behind one store seam, every export path evaluates at export time, editor with all 23 Rekordbox properties) (2026-12-02)
+_(none)_
 
 ### review
-_(none)_
+- [review_smart-playlists-rekordbox-format.md](implement/review_smart-playlists-rekordbox-format.md) — Smart playlists stored exactly like Rekordbox; plan Option C under Plan-Reviewer (rule model in Rekordbox grammar, real intelligent-list rows via rbox, edit = replace until the own db layer, every export evaluates at export time, editor with all 23 Rekordbox properties; 11 tasks, owner checks gate the write PRs) (2026-12-12)
 
 ### approvalgate ⛔ THE GATE
 - [approvalgate_sound-component-sorting.md](implement/approvalgate_sound-component-sorting.md) — ⛔ **AWAITING /approve** (revision 5.1) — Sort by sound components; user judged plan 4.1 good and asked for more features from the collected data → rework D + E: ≈ 16 more values (kick pitch, off-beat / rolling bass, one-note bass, big drop, longest stretch without the main part, bars after the last drop, …), 3 more kinds (Kick, Groove, Klang gesamt), 4 filters incl. mix partner, ≤ 33 ms extra per track, no new dependency; 8 gate decisions confirmed at defaults 2026-11-22; Plan-Reviewer PASS round 7 (2026-11-22)

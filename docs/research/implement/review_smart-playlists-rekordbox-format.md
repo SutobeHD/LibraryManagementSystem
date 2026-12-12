@@ -26,6 +26,7 @@ superseded_by: []
 - 2026-12-02 — `research/exploring_` — explore phase 1 done (tiered codebase+web+synthesis × 11 OQs; PR #115 dump re-analysed, 3 probes on stubs)
 - 2026-12-02 — `research/evaluated_` — research verified (5 deepened Findings incl. Rekordbox binary + own XML exports; adversarial 8 concerns; citation FAIL 1/73 → superseded → PASS; verifier PASS), Options A–D, Recommendation = C
 - 2026-12-02 — `implement/draftplan_` — planning started (Option C; relative links fixed for the new folder)
+- 2026-12-12 — `implement/review_` — plan written (P: 9 steps + goal coverage + 5 gate decisions; T: 13 threats; M; B: evaluator measured on 5 042 / 50 000 synthetic tracks; X: T1–T56; Q: 11 tasks), Plan-Reviewer pass next
 
 ## Original Idea (verbatim — never edit)
 
