@@ -748,6 +748,39 @@ def test_source_cold_start_computes_once_for_concurrent_callers() -> None:
     assert len(calls) == 1
 
 
+# ── feature_map cache (rewritten on every sites refresh) ───────────────────
+
+
+def test_save_cache_replaces_the_file_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache_file = tmp_path / "feature-map-cache.json"
+    monkeypatch.setattr(fm, "_cache_path", lambda: cache_file)
+    fm._save_cache({"commits": {"a..b": [], "old..x": []}, "_used": {"a..b"}, "prs": {}})
+    assert json.loads(cache_file.read_text(encoding="utf-8")) == {
+        "commits": {"a..b": []},
+        "prs": {},
+    }
+    assert [p.name for p in tmp_path.iterdir()] == [cache_file.name]  # no temp file left
+
+
+def test_failed_save_cache_keeps_the_old_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The cache used to be rewritten in place: a reader mid-write got a truncated file.
+    cache_file = tmp_path / "feature-map-cache.json"
+    cache_file.write_text('{"prs": {"data": {"feat/x": 1}}}', encoding="utf-8")
+    monkeypatch.setattr(fm, "_cache_path", lambda: cache_file)
+
+    def refuse(src: object, dst: object) -> None:
+        raise PermissionError("target held open by a reader")
+
+    monkeypatch.setattr(fm.os, "replace", refuse)
+    fm._save_cache({"commits": {}, "_used": set(), "prs": {"data": {}}})
+    assert cache_file.read_text(encoding="utf-8") == '{"prs": {"data": {"feat/x": 1}}}'
+    assert [p.name for p in tmp_path.iterdir()] == [cache_file.name]
+
+
 # ── HTTP server + page ─────────────────────────────────────────────────────
 
 

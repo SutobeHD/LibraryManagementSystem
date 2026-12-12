@@ -4320,6 +4320,8 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `test_main_ref_prefers_local_main_when_it_contains_origin()`
 - `test_source_cache_ttl_stale_while_refresh_and_errors()`
 - `test_source_cold_start_computes_once_for_concurrent_callers()`
+- `test_save_cache_replaces_the_file_whole()`
+- `test_failed_save_cache_keeps_the_old_file()`
 - `test_server_serves_page_and_state_and_rejects_foreign_hosts()`
 - `test_second_server_on_a_listening_port_fails()`
 - `test_page_polls_once_per_interval_even_when_the_tab_flickers()`

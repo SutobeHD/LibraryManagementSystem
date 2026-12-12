@@ -4,7 +4,7 @@ argument-hint: "[--port N]   default: 8765"
 allowed-tools: Bash
 ---
 
-Start the local dev dashboard: one live page with the roadmap per version, open PRs with CI per job, branches + worktrees, running agent workflows, merged PRs + commits per day + tested-features growth, the open decisions (`docs/features/_decisions.toml`) and the research pipeline. It polls every 15 s and is read-only.
+Start the local dev dashboard: one live page with the roadmap per version, open PRs with CI per job, branches + worktrees, running agent workflows, merged PRs + commits per day + tested-features growth, the open decisions (`docs/features/_decisions.toml`) and the research pipeline. It polls every 15 s and only reads (the one file it rewrites is feature_map's cache in the git dir).
 
 ## Process
 

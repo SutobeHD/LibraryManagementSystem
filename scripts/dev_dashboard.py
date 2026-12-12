@@ -1647,7 +1647,7 @@ _BODY = r"""
     <div id="pipeline-body"><p class="loading">lädt …</p></div>
   </section>
 
-  <footer>Lokal: <code>python scripts/dev_dashboard.py</code> · nur 127.0.0.1 · liest Registry, git, gh und Workflow-Journale, schreibt nichts.</footer>
+  <footer>Lokal: <code>python scripts/dev_dashboard.py</code> · nur 127.0.0.1 · liest Registry, git, gh und Workflow-Journale, schreibt nur den feature_map-Cache im git-Verzeichnis.</footer>
 </main>
 <div class="tip" id="tip" role="tooltip" hidden></div>
 """

@@ -45,9 +45,11 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import webbrowser
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -756,9 +758,21 @@ def _save_cache(cache: dict) -> None:
     used = cache.pop("_used", set())
     cache["commits"] = {k: v for k, v in cache.get("commits", {}).items() if k in used}
     p = _cache_path()
-    if p:
-        with contextlib.suppress(OSError):
-            p.write_text(json.dumps(cache), encoding="utf-8")
+    if not p:
+        return
+    # Temp file + rename: the SessionStart --brief of another session or the dev dashboard
+    # (rewrites it on every sites refresh) never reads a half-written file.
+    tmp: Path | None = None
+    try:
+        fd, name = tempfile.mkstemp(prefix=f"{p.name}.", suffix=".tmp", dir=p.parent)
+        tmp = Path(name)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(cache))
+        os.replace(tmp, p)
+    except OSError:
+        if tmp is not None:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
 
 
 def _commits(base: str, tip: str, cache: dict) -> list[tuple[str, list[str]]]:
