@@ -383,22 +383,24 @@ Planner pass 2026-12-12 (agent res-smartlists, run explicitly — no sub-agents)
 Path + role (read / edit / new):
 - `app/smart_list_rules.py` — new — model, codec, converter, evaluator (Steps 1, 2).
 - `app/smart_list_store.py` — new — write seam, guards, backup, replace, remap (Step 3).
-- `app/live_database.py` — edit — loader fields, evaluator delegation, smart create / update, `SmartRules` on nodes (Steps 2, 4).
-- `app/database.py` — edit — facade overlay removed; XML-mode load / save / create / update / evaluate (Steps 4, 5).
-- `app/main.py` — edit — smart routes, preview route, status field (Step 4). Hub file → check `feature_map.py --active` first.
-- `app/library_source.py` — edit — XML source evaluates at export, `type "1"` + `smart` out (Step 6).
-- `app/usb_manager.py` — edit — legacy XML members, XML-source Type 1, diff members, `remap_playlist_id` (Steps 3, 6).
+- `app/live_database.py` — edit — loader fields, evaluator delegation, smart create / update, `SmartRules` on nodes (Steps 2, 4a).
+- `app/database.py` — edit — facade overlay removed (Step 4a); XML-mode load / save / create / update / evaluate (Step 5).
+- `app/main.py` — edit — smart routes, preview route, status field (Steps 4a, 4b). Hub file → check `feature_map.py --active` first.
+- `app/library_source.py` — edit — members through `get_playlist_tracks` + per-sync memo (Step 6a).
+- `app/usb_manager.py` — edit — `remap_playlist_id` (Step 3); XML-source legacy Type 1 (Step 6a); live legacy members + diff members (Step 6b).
+- `app/usb_one_library.py` — edit — `op=smart_list_export` log line; attribute constant only if 8c measures ≠ 0 (Step 6a).
 - `app/phrase_db_writer.py` — read — reuse `backup_master_db` / `prune_backup_sets` / `restore_master_db` (Step 3).
-- `app/usb_one_library.py`, `app/rekordbox_bridge.py` — read (+ one log line in the writer) — already plain playlists / Type 1 (Step 6).
+- `app/rekordbox_bridge.py` — read — already Type 1 + evaluated tracks (Step 6a, test only).
 - `app/smart_playlist_engine.py` — delete (Step 9).
-- `frontend/src/utils/smartListModel.js` (+ `.test.js`) — new (Step 7).
+- `frontend/src/utils/smartListModel.js` (+ `smartListModel.test.js`) — new (Step 7).
 - `frontend/src/components/SmartPlaylistEditor.jsx` — rewrite (Step 7).
-- `frontend/src/components/PlaylistBrowser.jsx` — edit — edit / duplicate / re-select (Step 7). Hub-adjacent, shared with label playlists.
+- `frontend/src/components/PlaylistBrowser.jsx` — edit — edit / duplicate / re-select (Step 7). Shared with label playlists.
 - `frontend/src/components/usb/UsbControls.jsx` — edit — tooltip (Step 7).
-- `tests/fixtures/rekordbox_smart_lists.json` — new — 38 real rule strings (Step 1).
-- `tests/test_smart_list_rules.py`, `tests/test_smart_list_store.py`, `tests/test_smart_list_routes.py`, `tests/test_smart_list_xml_mode.py`, `tests/test_smart_list_export.py` — new (Steps 1–6).
-- `tests/test_rekordbox_smart_list_rules.py` — keep (runs through the delegate); `tests/test_smart_playlist_engine.py` — route / facade cases move to `test_smart_list_routes.py`, file deleted (Step 9).
-- `docs/features/library.toml`, `docs/FILE_MAP.md`, `docs/MAP.md`, `docs/MAP_L2.md`, `docs/backend-index.md`, `docs/frontend-index.md`, `docs/architecture.md`, `CHANGELOG.md` — edit (Step 9).
+- `tests/fixtures/rekordbox_smart_lists.json` — new (new folder) — 38 rule strings, text values anonymised (Step 1).
+- `tests/test_smart_list_rules.py`, `tests/test_smart_list_eval.py`, `tests/test_smart_list_store.py`, `tests/test_smart_list_routes.py`, `tests/test_smart_list_xml_mode.py`, `tests/test_smart_list_export.py`, `tests/test_smart_list_perf.py` (`slow`) — new (Steps 1–6).
+- `tests/test_rekordbox_bridge.py` — edit — smart list as Type 1 (Step 6a).
+- `tests/test_rekordbox_smart_list_rules.py` — keep, unchanged (runs through the delegate); `tests/test_smart_playlist_engine.py` — route / facade cases move to `test_smart_list_routes.py`, file deleted (Step 9).
+- `docs/features/library.toml`, `docs/FILE_MAP.md`, `docs/MAP.md`, `docs/MAP_L2.md`, `docs/backend-index.md`, `docs/frontend-index.md`, `docs/architecture.md`, `CHANGELOG.md` — edit (per task + Step 9).
 
 ### Testing
 High-level (see `## Test Plan` for concrete pytest/cargo cases):
@@ -409,15 +411,15 @@ High-level (see `## Test Plan` for concrete pytest/cargo cases):
 - XML mode: old `Field` file converts + backs up once; saved file = Type 1 + snapshot + `<SmartList>`; reload round-trip.
 - Export: every path (OneLibrary, export.pdb rows, live legacy XML, XML-source legacy XML, diff, bridge) carries the evaluated tracks of smart lists, Type 1.
 - Frontend: node:test for model codecs + validation; e2e-tester screenshots of the editor (all widget kinds) + console clean.
-- Owner acceptance (Step 8) gates the write PR.
+- Owner checks gate three PRs: 8a (Task 4), 8b (Task 5), XML check (Task 6); 8c optional (Task 7).
 
 ### Risks & rollback
-- A1 `Id` ≠ ID on rbox writes → Step 8 gate (FAIL → no merge, Option B).
+- A1 `Id` ≠ ID on rbox writes → owner check 8a gates Task 4 (FAIL → no merge, Option B).
 - A2 replace churn (new ID + UUID, Sync-Manager tick lost on Rekordbox-made sticks, Cloud Sync sees delete + add) → create-before-delete, backup set, USB-profile remap, editor note; disappears with the own path (one setting).
-- A3 semantics drift → Step 8 three-count check; regression tests pin every verified point.
+- A3 semantics drift → owner check 8b three-count check; T10 + T14 pin every verified point.
 - A4 Rekordbox started mid-request → re-check inside the lock + rbox's own refusal.
-- A5 XML mode → Type 1 out, conversion report, `.smartbak-` copy before the first rewrite.
-- A6 stick `playlist.attribute` stays 0 → residual (hardware phase).
+- A5 XML mode → Type 1 out, conversion report, `.smartbak-` copy before the first rewrite, owner XML check (fallback: sidecar rules file).
+- A6 stick `playlist.attribute` → owner check 8c copies Rekordbox's value; not run → 0 stays (residual; player effect = hardware phase).
 - A7 own layer may never land → replace path stays valid on its own; switch = one setting.
 - A8 editor scope → model util + tests first (own task), UI second; raw rows keep what the editor cannot show.
 - Rollback: `git revert` of the task PR. Lists already written stay valid Rekordbox intelligent lists (Rekordbox evaluates them; a reverted app shows them read-only, 409 on edit, as today). `master.db`: `restore_master_db(path, marker=".smartbak-")` with app + Rekordbox closed. XML library: copy `<file>.smartbak-<stamp>` back.
@@ -544,15 +546,68 @@ Planner pass 2026-12-12. Rule values never logged (counts + ids only).
 
 ## Test Plan
 
-Stage 3 Test-Plan-Agent. Concrete test cases, one row per. Must cover Threat Model + Migration + Perf budgets.
+Test-Plan pass 2026-12-12 (run explicitly). Threat Model "Test covers" filled with these IDs. Fake rbox handle = in-memory recorder of `create_playlist_node` / `delete_playlist` / `move_playlist` / `update_smart_list` calls (no `master.db` in CI). Synthetic library = seeded generator (as the perf probe).
 
 | ID | Layer | Test file | Case | Covers (Threat / OQ / Step) |
 |---|---|---|---|---|
-| T1 | py | `tests/test_<area>.py::test_<case>` | … | Threat T1 |
-| T2 | rust | `src-tauri/src/audio/.../tests` | … | Step 3 |
-| T3 | js | `frontend/src/**/*.test.js` | … | OQ 2 |
-| T4 | integration | `tests/test_<integration>.py` | end-to-end happy path | full flow |
-| T5 | perf | `tests/perf/<file>.py` (new) | p95 budget vs target | Perf table row N |
+| T1 | py | `tests/test_smart_list_rules.py` (new) `::test_fixture_round_trip_byte_identical` | every fixture string → `parse` → `serialize` (same Id) = input bytes | Step 1 · OQ1 · G1 · G2 |
+| T2 | py | same `::test_property_table_matches_rekordbox` | 23 names, kinds, valid ops = pyrekordbox `VALID_OPS` + binary list; op outside the set → `SmartListError` | Step 1 · OQ1 · OQ6 |
+| T3 | py | same `::test_value_codecs` | BPM 128.5 ↔ `12850`; 2:00 ↔ `120`; 0 stars + op 1 → `""`, 3 → `3`; colour 4 ↔ Yellow; My Tag 3979022742 ↔ `-315944554`; dates; `12` + `month` | Step 1 · OQ6 · OQ9 |
+| T4 | py | same `::test_serialize_layout_and_defaults` | no declaration, attribute order, `/>`, bpm unit `0` + right `0`, rating right `0`, text `""` | Step 1 · OQ1 |
+| T5 | py | same `::test_values_escaped_and_control_chars_rejected` | `" < > &` escaped + round-trip; U+0000–U+001F and > 1024 chars refused | TM2 |
+| T6 | py | same `::test_parse_refuses_hostile_xml` | DOCTYPE, ENTITY, > 64 KiB, > 100 conditions, wrong root, nested NODE → `SmartListError`, nothing expanded | TM3 |
+| T7 | py | same `::test_unknown_rows_kept_raw` | unknown property / op invalid for it → raw; serialised verbatim after editing another row | Step 1 · A8 |
+| T8 | py | same `::test_id_signed_int32` | id 4122128125 → `Id="-172839171"` (the #131 sample); small id unchanged; unknown → `0` | Step 1 · OQ7 |
+| T9 | py | same `::test_from_app_criteria` | Field 1–15 + ops + units mapped; weeks → days × 7; Bitrate + relative range dropped, one report line each; XML rating 0–255 → stars | Step 1 · OQ6 · Migration (XML file, API `criteria`) |
+| T10 | py | `tests/test_rekordbox_smart_list_rules.py` (existing, unchanged) | casefold `is`, empty rating = 0, `>` strict, My Tag signed / unsigned, bpm × 100, date ops — green through the delegate | Step 2 · OQ3 · OQ9 |
+| T11 | py | `tests/test_smart_list_eval.py` (new) `::test_new_properties` | fake rbox rows → loader fills AlbumArtist / OriginalArtist / MixName / ReleaseDate / DateCreated; each property matches | Step 2 · OQ6 |
+| T12 | py | same `::test_calendar_months` | month offsets by calendar with month-end clamp (2026-03-31 − 1 month = 2026-02-28); `week` / `year` still read | Step 2 · OQ9 |
+| T13 | py | same `::test_xml_view` | XML rating 0–255 → stars, `ColorID` int, XML My Tag ids | Step 2 · Step 5 · OQ10 |
+| T14 | py | same `::test_parity_frozen_counts` | 38 fixture rules × synthetic 5 042 tracks → counts = frozen JSON captured from the pre-move evaluator in the same PR | Step 2 · OQ9 |
+| T15 | py | `tests/test_smart_list_store.py` (new) `::test_create_writes_attribute_4` | one `create_playlist_node(name, 4, parent, None, None, xml)`; no song rows; node returned | Step 3 · OQ7 · G1 |
+| T16 | py | same `::test_replace_order` | call log = create (same name / parent / image) → delete old → move new to old seq; `new_id`, `old_id`, `replaced` | Step 3 · OQ8 · TM5 |
+| T17 | py | same `::test_replace_rollback` | delete or move raises → new row deleted, old row untouched, error names the backup set | TM5 |
+| T18 | py | same `::test_rekordbox_started_mid_request` | running check flips to true after the route check → refused, zero rbox calls | TM6 · OQ11 |
+| T19 | py | same `::test_missing_playlist_xml_refused` | `playlist_xml_path()` None → refused, zero rbox calls | TM7 · OQ2 · OQ11 |
+| T20 | py | same `::test_backup_once_per_session` | tmp db: first write → one `.smartbak-` set + prune keep 5; second write → none; backup error → no write; `restore_master_db(marker=".smartbak-")` puts the tmp files back byte-identical | TM5 · Step 3 · Migration rollback |
+| T21 | py | same `::test_replace_refuses_non_smart_and_unknown` | attribute 0 / 1 target and unknown pid refused, nothing written | TM8 |
+| T22 | py | same `::test_replace_remaps_usb_profiles` | tmp `usb_profiles.json`: old id → new id in every profile, order kept, other ids untouched, count returned | TM11 · Step 3 · Migration (profiles) |
+| T23 | py | same `::test_own_backend_updates_in_place` | handle with `update_smart_list` + setting `own` → one in-place call, `Id` = pid, `replaced` false; `edit_mode` = `in_place` / `replace` | Step 3 · OQ8 · A7 |
+| T24 | py | same `::test_logs_ids_and_counts_only` | caplog over create / replace / refuse: no rule value, no track title | TM10 · Telemetry |
+| T25 | py | `tests/test_smart_list_routes.py` (new) `::test_create_persists_attribute_4` | facade create (fake live) → seam create, no `_smart_overlay`; `get_playlist_tracks` evaluates the stored rule | Step 4a · OQ5 · G1 |
+| T26 | py | same `::test_tree_smart_rules` | Type-4 nodes carry `SmartRules`; unparsable SmartList → `null` + WARNING, 200 | Step 4a · TM3 · API tree |
+| T27 | py | same `::test_criteria_never_overwrites_stored_rule` | update with old `criteria` on a stored list: 4a → 409, 4b → 422; stored rule unchanged | TM13 · Steps 4a, 4b |
+| T28 | py | same `::test_session_required` | create / update / preview without or with a wrong bearer → 401 | TM1 |
+| T29 | py | same `::test_create_rules_and_criteria` | `rules` → 200 `{id}`; `criteria` → converted, `report` names drops; both / neither → 422 | Step 4b · API create |
+| T30 | py | same `::test_update_contract` | replace answer `id ≠ old_id`, `replaced` true; Rekordbox-made list accepted; unknown pid 404; guard 409 + reason; Rekordbox running 409 | Step 4b · API update · OQ8 · OQ11 · G3 |
+| T31 | py | same `::test_rule_caps_422` | op invalid for property, 0 / 101 conditions, 1025-char string, control char, 256-char name → 422 | TM9 · TM2 |
+| T32 | py | same `::test_raw_rows_only_as_stored` | update with a raw row not in the stored rule → 422; identical raw row → kept verbatim; raw on create → 422 | TM4 |
+| T33 | py | same `::test_preview_writes_nothing` | count + ≤ 50 rows; zero rbox write calls, zero backups | Step 4b · API preview |
+| T34 | py | same `::test_status_smart_list_edit` | `GET /api/library/status` → `smart_list_edit` = `replace` (rbox) / `in_place` (own) | Step 4b · API status |
+| T35 | py | `tests/test_smart_list_xml_mode.py` (new, tmp XML) `::test_old_app_file_converted` | Type 4 + `Field` conditions → node Type 4 + `SmartRules`; one report line | Step 5 · Migration (XML before) · OQ10 |
+| T36 | py | same `::test_save_type1_snapshot_rules` | save → `NODE Type="1"` + `Entries` + TRACK = matches at save + `<SmartList>` in Rekordbox grammar; reload → same rules; old parser path (Type 1 → TRACK only) = plain list | Step 5 · Migration (XML after, old client) · OQ3 |
+| T37 | py | same `::test_first_converting_save_backs_up_once` | first save of an old file → one `<file>.smartbak-<stamp>`, second save none, keep 3 | TM12 · Migration rollback |
+| T38 | py | same `::test_xml_mode_evaluates_and_updates_in_memory` | `get_playlist_tracks` evaluates current tracks; create / update in memory, `replaced` false | Step 5 |
+| T39 | py | `tests/test_smart_list_export.py` (new) `::test_xml_source_members_evaluated` | list edited after load → source members = new matches, not the snapshot | Step 6a · G4 · OQ5 (div. 9) |
+| T40 | py | same `::test_live_source_members_memoised` | app-made + Rekordbox-made lists → evaluator members; evaluator runs once per list per source instance | Step 6a · G4 · Perf row 2 |
+| T41 | py | same `::test_xml_source_legacy_writes_type1` | stick rekordbox.xml from XML mode: smart list NODE `Type="1"` + entries | Step 6a · OQ3 |
+| T42 | py | same `::test_onelibrary_smart_list_plain_playlist` | template copy in tmp: smart list → playlist attribute 0 (or the 8c value) + links = evaluated members; export.pdb rows mirror them | Step 6a · OQ4 · A6 · Migration (stick) |
+| T43 | py | `tests/test_rekordbox_bridge.py` (existing, extend) `::test_smart_list_exported_as_type1` | "Export as Rekordbox" writes Type 1 + today's matches | Step 6a · OQ3 |
+| T44 | py | `tests/test_smart_list_export.py` `::test_live_legacy_xml_smart_only_pick` | live legacy pass with only a smart list ticked → tracks copied, NODE Type 1 with entries, no "No tracks found" | Step 6b · OQ4 · OQ5 (div. 6) |
+| T45 | py | same `::test_diff_members_via_evaluator` | `_playlist_member_ids` of a smart list = its matches | Step 6b · OQ5 (div. 7) |
+| T46 | py | same `::test_rule_change_refreshes_next_sync` | sync, change rule, sync again → stick list = new matches (OneLibrary + legacy XML) | G4 · OQ4 |
+| T47 | js | `frontend/src/utils/smartListModel.test.js` (new, node:test) | 23 properties + ops per kind = T2 table; codecs as T3; `validateRule` errors; unknown My Tag id kept | Step 7 · OQ6 · G2 |
+| T48 | e2e | browser preview via `e2e-tester`, PC-test sandbox (screenshots + console in the PR) | Rekordbox list opens with its rules; every widget kind (text, number, BPM, Time, stars, colour, My Tag, absolute + relative date, range); live count ≤ 600 ms; save → replace note, list re-selected; USB smart-icon tooltip; console clean | Step 7 · G3 · Perf row 8 · API (editor, browser, tooltip) |
+| T49 | e2e | same | duplicate a Rekordbox list → copy shows the same rules + same count (not the whole library) | Step 7 · OQ5 |
+| T50 | owner | Step 8a checklist (PC, Rekordbox offline) | probe visible, count = app, Edit dialog shows both rules, 2 restarts; `ms=` of create + backup noted | Step 8a · A1 · G1 · Perf rows 5, 7 |
+| T51 | owner | Step 8b checklist | replace keeps name / folder / position; Rekordbox-side edit read back; 3 counts = app; `ms=` noted | Step 8b · A2 · A3 · G3 · Perf row 6 |
+| T52 | owner | Step 5 XML check + Step 8c | Rekordbox "rekordbox xml" tree shows a saved list with its tracks; 8c stick attribute value recorded in the doc | Step 5 · Step 8c · OQ10 · A5 · A6 |
+| T53 | perf | `tests/test_smart_list_perf.py` (new, `@pytest.mark.slow`) `::test_eval_budget` | p95 per list ≤ 50 ms @ 5 042 synthetic tracks for every fixture rule; all 38 ≤ 2 s @ 50 000 | Perf rows 1, 2 |
+| T54 | perf | same `::test_preview_budget` | preview route p95 ≤ 300 ms @ 5 042 (fake live db) | Perf row 3 · TM9 |
+| T55 | perf | same `::test_tree_rules_overhead` | 38 `SmartRules` parses ≤ 20 ms | Perf row 4 |
+| T56 | ci | `python scripts/feature_map.py --check`, `python scripts/regen_maps.py --check`, `git grep smart_playlist_engine -- app frontend tests` | registry + maps green; no import of the removed engine left | Step 9 |
+
+Coverage: OQ1 T1 T2 T4 · OQ2 T19 · OQ3 T10 T36 T41 T43 · OQ4 T42 T44 T46 · OQ5 T25 T39 T44 T45 T49 · OQ6 T2 T3 T9 T11 T47 · OQ7 T8 T15 · OQ8 T16 T23 T30 · OQ9 T3 T10 T12 T14 · OQ10 T13 T35 T52 · OQ11 T18 T19 T30.
 
 ## Task Queue
 
@@ -564,7 +619,19 @@ Keep tasks small — a task too big to review in one PR must be split.
 Each task should map back to a Step in ## Implementation Plan and have ≥1 row in ## Test Plan.
 -->
 
-- [ ] <task — small, single-purpose, independently testable> — covers Step N, tests T<m>, T<n>
+Order: 1 → 2 → 3 → 4 → 5; 6 after 2; 7 after 6; 8 after 2; 9 after 1; 10 after 5 + 9; 11 last. Every task updates the docs it touches (FILE_MAP / indexes / registry paths) in its own PR.
+
+- [ ] **Task 1 — Rule model + codec + converter** — new `app/smart_list_rules.py` (model, `parse`, `serialize`, codecs, JSON, `from_app_criteria`), anonymised fixture, `tests/test_smart_list_rules.py`; registry `smart-playlists-rekordbox-format` → `in_progress`. No behavior change. — covers Step 1, tests T1–T9
+- [ ] **Task 2 — One evaluator** — evaluator + XML track view in the module; live loader gains 5 fields; `_get_smart_playlist_tracks` delegates, old helpers removed; parity JSON frozen first. — covers Step 2, tests T10–T14, T53, T55
+- [ ] **Task 3 — Store seam + guards + backup + profile remap** — new `app/smart_list_store.py`, `UsbProfileManager.remap_playlist_id`; not wired to routes. — covers Step 3, tests T15–T24
+- [ ] **Task 4 — Live create persists Attribute-4 rows** — live create / evaluate via seam, `SmartRules` on tree nodes, RAM overlay removed, create route converts `criteria`, update stays 409. DoD: owner check 8a PASS before merge (FAIL → doc `rework_`). — covers Steps 4a, 8a, tests T25–T27, T50
+- [ ] **Task 5 — Smart-list routes on the Rekordbox model** — `rules` on create / update (replace or in place), `criteria` refused on update, preview route, status field, update guard, 404, caps, raw-row rule. DoD: owner check 8b PASS before merge. — covers Steps 4b, 8b, tests T27–T34, T51, T54
+- [ ] **Task 6 — XML mode in Rekordbox grammar** — load old + new shapes, save Type 1 + snapshot + rules child, `.smartbak-` copy, evaluate on read. DoD: owner XML check (T52, first half). — covers Step 5, tests T35–T38, T52
+- [ ] **Task 7 — Exports evaluate at export time (sources + XML writers)** — LibrarySource members via `get_playlist_tracks` + per-sync memo, XML-source legacy Type 1, export log, bridge regression; stick attribute constant from 8c if measured. — covers Steps 6a, 8c, tests T39–T43, T52
+- [ ] **Task 8 — Live legacy XML + sync diff via evaluator** — `_sync_library_legacy` members through LibrarySource, `_playlist_member_ids` via evaluator. — covers Step 6b, tests T44–T46
+- [ ] **Task 9 — Frontend rule model** — `frontend/src/utils/smartListModel.js` + node:test; no UI change. — covers Step 7 (model), test T47
+- [ ] **Task 10 — Smart-list editor on the Rekordbox model** — editor rewrite, PlaylistBrowser edit / duplicate / re-select, USB tooltip; e2e evidence in the PR. — covers Step 7 (UI), tests T48, T49
+- [ ] **Task 11 — Cleanup + docs** — remove `app/smart_playlist_engine.py` + `tests/test_smart_playlist_engine.py` (cases moved), registry (`smart-playlists` todos closed, this feature → `shipped` / `partial`), `docs/architecture.md`, maps, indexes, `CHANGELOG.md`. — covers Step 9, test T56
 
 ## Review
 
