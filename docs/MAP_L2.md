@@ -4327,6 +4327,7 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `test_second_server_on_a_listening_port_fails()`
 - `test_page_polls_once_per_interval_even_when_the_tab_flickers()`
 - `test_render_page_embeds_state_without_breaking_the_script_block()`
+- `test_page_escapes_hostile_text_in_every_section()`
 
 ### `tests/test_download_names_route.py`
 

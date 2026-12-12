@@ -983,3 +983,163 @@ def test_render_page_embeds_state_without_breaking_the_script_block() -> None:
     assert "__POLL_MS__" not in page and "15000" in page
     shell = dd.render_page(None)
     assert '<script id="initial-state" type="application/json">null</script>' in shell
+
+
+# Renders a snapshot (static mode: no fetch, no timers) and prints every element's innerHTML.
+_RENDER_HARNESS = r"""
+const fs = require("fs");
+const vm = require("vm");
+const [, , jsFile, stateFile] = process.argv;
+const els = {};
+const el = (id) => els[id] || (els[id] = {
+  id, innerHTML: "", textContent: "", hidden: false, disabled: false, style: {}, dataset: {},
+  clientWidth: 600, classList: { add() {}, remove() {}, toggle() {} },
+  querySelectorAll: () => [], querySelector: () => null, addEventListener() {},
+  getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 20 }),
+  setAttribute() {}, getAttribute: () => null, replaceChildren() {},
+});
+el("initial-state").textContent = fs.readFileSync(stateFile, "utf8");
+const document = {
+  hidden: false, getElementById: el, addEventListener() {}, createElement: () => el("_new"),
+  body: { classList: { add() {}, remove() {} } },
+};
+const ctx = {
+  document, console,
+  window: { innerWidth: 1280, innerHeight: 900, addEventListener() {} },
+  setTimeout: () => 0, setInterval: () => 0, clearTimeout() {}, clearInterval() {},
+  fetch: () => { throw new Error("a snapshot must not fetch"); },
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(jsFile, "utf8"), ctx);
+const html = {};
+for (const [id, e] of Object.entries(els)) if (e.innerHTML) html[id] = e.innerHTML;
+console.log(JSON.stringify(html));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_page_escapes_hostile_text_in_every_section(tmp_path: Path, projects: Path) -> None:
+    # PR titles, branch names, agent results and TOML text land in innerHTML; the CSP allows
+    # inline handlers, so esc() is the only guard. Each slot gets its own numbered payload.
+    import pipeline_status as ps
+
+    used: list[int] = []
+
+    def bad(n: int) -> str:
+        used.append(n)
+        return f'<img src=x onerror=alert({n})>"'
+
+    prs = dd.open_prs(FakeRunner({"gh pr list --state open": (0, json.dumps(OPEN_PRS), "")}))
+    pr = next(p for p in prs if p["number"] == 128)
+    pr.update(number=130, title=bad(1), branch=bad(2))  # 130 = the PR the fixture run built
+    pr["checks"][0].update(name=bad(3), full=bad(4))
+
+    runs = dd.scan_runs(projects, now=NOW, days=3)
+    run = runs[0]
+    run.update(name=bad(5), description=bad(6), session_title=bad(7), issues={bad(8): 2})
+    run["phases"][0]["title"] = bad(9)
+    review = next(t for t in run["tasks"] if t["label"] == "review-code:dash")
+    review["result"]["verdict"] = bad(10)
+    review["result"]["issues"]["by_severity"] = {bad(11): 1}
+    review.update(label=bad(12), phase=bad(13))
+    next(t for t in run["tasks"] if t["label"] == "build:dash")["result"]["text"] = bad(14)
+
+    merged_raw = [
+        {
+            "number": 2,
+            "title": bad(15),
+            "headRefName": bad(16),
+            "mergedAt": "2026-11-30T16:40:48Z",
+            "url": "https://github.com/o/r/pull/2",
+        }
+    ]
+    merged = dd.merged_prs(
+        FakeRunner({"gh pr list --state merged": (0, json.dumps(merged_raw), "")})
+    )
+
+    reg = _registry()
+    reg.features["m1"].name = bad(17)
+    reg.features["m1"].todo = [bad(18)]
+    reg.errors = [bad(19)]
+    registry = dd.registry_state(reg)
+    decisions = tmp_path / "_decisions.toml"
+    decisions.write_text(
+        f"""
+[[decision]]
+id = "open-one"
+frage = '{bad(20)}'
+erklaerung = '{bad(21)}'
+optionen = ['{bad(22)}']
+empfehlung = '{bad(23)}'
+status = "offen"
+datum = "2026-12-01"
+feature = "m1"
+
+[[decision]]
+id = "done-one"
+frage = '{bad(24)}'
+antwort = '{bad(25)}'
+status = "beantwortet"
+datum = "2026-12-01"
+
+[[decision]]
+id = '{bad(26)}'
+frage = "x"
+status = "offen"
+datum = "2026-12-01"
+""",
+        encoding="utf-8",
+    )
+    registry["decisions"] = dd.decisions_state(reg, decisions)
+
+    site = fm.Site(name=bad(27), tip="abc", kind="branch", worktree=bad(28), last="2026-12-01")
+    site.features = {"m1": ["scripts/x.py"]}
+    sites = {
+        "base": "abc",
+        "stale_days": 30,
+        "sites": [dd.site_row(site, reg)],
+        "overlaps": [{"feature": "m1", "name": bad(29), "sites": [bad(30)]}],
+    }
+    docs = [
+        ps.Doc("implement", "approvalgate", bad(31), tmp_path / "gate.md", date(2026, 6, 1)),
+        ps.Doc("research", bad(32), "odd-one", tmp_path / "odd.md", None),
+    ]
+    source_error = bad(33)
+
+    def broken() -> None:
+        raise dd.SourceError(source_error)
+
+    board = _stub_board()
+    canned = {
+        "prs": prs,
+        "merged": merged,
+        "registry": registry,
+        "sites": sites,
+        "runs": runs,
+        "pipeline": dd.pipeline_state(docs, {}),
+    }
+    board.sources = {name: dd.Source(name, 10, lambda v=v: v) for name, v in canned.items()}
+    board.sources["commits"] = dd.Source("commits", 10, broken)
+    state = board.state()
+    assert any(p.get("agent_reviews") for p in state["prs"]), "the review must reach its PR"
+
+    js = tmp_path / "page.js"
+    js.write_text(dd._JS.replace("__POLL_MS__", str(dd.POLL_SECONDS * 1000)), encoding="utf-8")
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    harness = tmp_path / "render.js"
+    harness.write_text(_RENDER_HARNESS, encoding="utf-8")
+    res = subprocess.run(
+        ["node", str(harness), str(js), str(state_file)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    html = "\n".join(json.loads(res.stdout.strip().splitlines()[-1]).values())
+    assert "<img" not in html
+    raw = [n for n in used if f"alert({n})>" in html]
+    unseen = [n for n in used if f"alert({n})&gt;&quot;" not in html]
+    assert raw == [] and unseen == []  # every payload rendered, every one escaped
