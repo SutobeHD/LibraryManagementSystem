@@ -106,7 +106,7 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 ### 2026-12-02 — 30 hand-checked library groups
 - Sample: 6 exact random, 6 lowest + 6 random encode, 6 lowest + 6 random partial. Check: tags/length + second 120 s window from 150 s, aligned independently.
 - exact 6/6 right (BER 0 both windows). encode 12/12 right: lowest conf 0.774 (BER 0.113, POP THAT AIFF vs MP3), second window 0.02-0.18. No encode pair between BER 0.113 and the 0.20 limit.
-- partial 11/12 share real audio, mostly not copies to merge: 5 extended vs original edit, 2 DJ-recording groups (recordings of other days + `Applause.mp3`; 56-s recording vs the full song), 1 mashup containing the original, 1 test clip cut from a track, 1 120-s preview, 1 other edit. Copies: only preview + test clip.
+- partial 11/12 share real audio, mostly not copies to merge: 5 extended vs original edit, 2 DJ-recording groups (a recording with 5 other recordings + `Applause.mp3`; 56-s recording vs the full song), 1 mashup containing the original, 1 test clip cut from a track, 1 120-s preview, 1 other edit. Copies: only preview + test clip.
 - 1 false positive: `Rill - Onyx` vs `Rill - Adou`, conf 0.204 (BER 0.287, 29 s overlap), second window 0.363 at another offset. Same producer, shared material (see null set below: far under any unrelated pair). Shown as "possible", lowest confidence of all groups.
 - **Confidence:** medium (no listening test; second window is a proxy)
 
