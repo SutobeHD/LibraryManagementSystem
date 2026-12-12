@@ -39,5 +39,5 @@ git add CHANGELOG.md changelog.d                 # one commit: changelog + delet
 
 Order: fragments by file name. Existing heading → new entries at the top of
 that group. New heading → new group at the top of `[Unreleased]`. A fragment
-already in `[Unreleased]` is deleted, not folded twice. `/changelog-bump` wraps
-this.
+folded before (same heading, same whole entries in `[Unreleased]` or the newest
+release) is deleted, not folded twice. `/changelog-bump` wraps this.

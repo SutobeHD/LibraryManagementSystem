@@ -139,7 +139,8 @@ repos:
   # ── Changelog fragments ──────────────────────────────────────────────────
   # Same check as the "Validate changelog fragments" CI step, so a malformed
   # changelog.d/ fragment fails here instead of costing a CI round. Also runs
-  # on CHANGELOG.md: a fold committed without its fragment deletions is caught.
+  # on CHANGELOG.md: a fold committed without its fragment deletions is caught
+  # (--check also looks in the newest release, so a release cut cannot hide it).
   - repo: local
     hooks:
       - id: changelog-fragments

@@ -16,18 +16,18 @@ New entries never go straight into CHANGELOG.md: each change adds one fragment `
 
 3. **Preview.** `python scripts/changelog_assemble.py --dry-run` — unified diff + where each fragment lands. Order is deterministic: fragments by file name; a heading already in `[Unreleased]` gets the entries at the top of its group, a new heading becomes a group at the top.
 
-4. **Fold.** `python scripts/changelog_assemble.py` — writes CHANGELOG.md, deletes the folded fragments. A fragment whose entries are already in `[Unreleased]` is deleted without folding it twice.
+4. **Fold.** `python scripts/changelog_assemble.py` — writes CHANGELOG.md, deletes the folded fragments. A fragment that was folded before (same heading, same whole entries in `[Unreleased]` or the newest release) is deleted without folding it twice.
 
-5. **If `<version>` was given:** rename `## [Unreleased]` → `## v<version> — YYYY-MM-DD` (style of the existing `## v1.0.0-beta — 2026-05-07`), then put a fresh `## [Unreleased]` + blank line above it.
-
-6. **Commit changelog and deletions together:**
+5. **Commit changelog and deletions together** — before any release cut:
    ```bash
    git add CHANGELOG.md changelog.d
    git commit -m "docs(docs): fold <N> changelog fragments"
    ```
    The pre-commit hook re-runs `--check` and fails if the fragment deletions were left out.
 
-7. **Report (3 lines max):** fragments folded, groups touched, commit SHA (or "not committed").
+6. **If `<version>` was given — release cut as its own commit:** rename `## [Unreleased]` → `## v<version> — YYYY-MM-DD` (style of the existing `## v1.0.0-beta — 2026-05-07`), put a fresh `## [Unreleased]` + blank line above it, then `git add CHANGELOG.md && git commit -m "docs(docs): cut release v<version>"`. A fragment left behind by step 5 still fails `--check` here: it also looks in the newest release.
+
+7. **Report (3 lines max):** fragments folded, groups touched, commit SHA(s) (or "not committed").
 
 ## Gap check (optional)
 

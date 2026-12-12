@@ -301,6 +301,30 @@ def test_same_entries_under_different_headings_in_one_batch_both_fold(tmp_path):
     )
 
 
+def test_fragment_left_behind_by_a_fold_is_caught_after_a_release_cut(tmp_path, capsys):
+    """Fold, release cut, fragment deletion not committed: the entries now sit in the
+    newest release, not in [Unreleased] - --check must still flag the fragment, and a
+    second fold must not add the released entries to [Unreleased] again."""
+    root = make_repo(tmp_path, fragments={"player.md": PLAYER})
+    assert run(root) == 0
+    cut = read_changelog(root).replace(
+        "## [Unreleased]\n", "## [Unreleased]\n\n## v1.1.0 — 2026-12-11\n", 1
+    )
+    (root / "CHANGELOG.md").write_bytes(cut.encode("utf-8"))
+    (root / "changelog.d" / "player.md").write_bytes(PLAYER.encode("utf-8"))
+
+    assert run(root, "--check") == 1
+    assert (
+        "changelog.d/player.md: already in CHANGELOG.md '## v1.1.0 — 2026-12-11' (line 8)"
+        in capsys.readouterr().out
+    )
+
+    assert run(root) == 0
+
+    assert read_changelog(root) == cut
+    assert left(root) == ["README.md"]
+
+
 def test_dry_run_prints_the_diff_and_writes_nothing(tmp_path, capsys):
     root = make_repo(tmp_path, fragments={"player.md": PLAYER})
     before = (root / "CHANGELOG.md").read_bytes()

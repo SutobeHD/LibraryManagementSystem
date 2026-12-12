@@ -3995,6 +3995,7 @@ Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md.
 - `test_identical_fragments_in_one_batch_fold_once()`
 - `test_only_whole_entries_under_the_same_heading_count_as_folded()` — Text that matches only under another heading, or only the start of a longer
 - `test_same_entries_under_different_headings_in_one_batch_both_fold()`
+- `test_fragment_left_behind_by_a_fold_is_caught_after_a_release_cut()` — Fold, release cut, fragment deletion not committed: the entries now sit in the
 - `test_dry_run_prints_the_diff_and_writes_nothing()`
 - `test_failed_write_keeps_changelog_and_fragments()`
 - `test_fold_keeps_the_changelog_file_mode()` — The temp file behind the atomic write is created 0600; the fold must not
@@ -6356,6 +6357,7 @@ Fold changelog fragments from changelog.d/ into the [Unreleased] section of CHAN
 - `  Fragment.key()`
 - `Changelog`
 - `  Changelog.render()`
+- `  Changelog.searched_sections()` — (label, first, stop) of [Unreleased] and of the newest release below it.
 - `FoldResult`
 - `group_key()` — '- USB Export:' -> 'usb export'; None if the line is no group heading.
 - `heading_text()`

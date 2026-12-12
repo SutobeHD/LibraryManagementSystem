@@ -25,10 +25,11 @@ Fold order (deterministic, independent of file dates):
 - every other heading becomes a new group at the top of [Unreleased], in
   fragment order; fragments sharing a heading are merged into one group;
 - folded fragments are deleted. A fragment that was folded before (an earlier
-  fold whose deletions were not committed) is deleted without being folded
-  twice; --check reports it as a problem. "Folded before" = its entries sit as
-  whole entries under the same heading in [Unreleased]. The same text under
-  another heading, or only the first lines of a longer entry, is new.
+  fold whose deletions were not committed, maybe followed by a release cut) is
+  deleted without being folded twice; --check reports it as a problem. "Folded
+  before" = its entries sit as whole entries under the same heading, in
+  [Unreleased] or in the newest release below it. The same text under another
+  heading, or only the first lines of a longer entry, is new.
 
 Usage:
     python scripts/changelog_assemble.py            # fold, then delete the fragments
@@ -99,6 +100,19 @@ class Changelog:
 
     def render(self, lines: list[str]) -> str:
         return self.newline.join(lines) + (self.newline if self.final_newline else "")
+
+    def searched_sections(self) -> list[tuple[str, int, int]]:
+        """(label, first, stop) of [Unreleased] and of the newest release below it.
+
+        A release cut right after a fold moves the folded entries out of
+        [Unreleased]; a fragment left behind must still count as folded.
+        """
+        lines, end = self.lines, self.end
+        sections = [("[Unreleased]", self.start + 1, end)]
+        if end < len(lines):
+            heads = (i for i in range(end + 1, len(lines)) if lines[i].startswith("## "))
+            sections.append((f"'{lines[end].rstrip()}'", end + 1, next(heads, len(lines))))
+        return sections
 
 
 @dataclass
@@ -257,21 +271,21 @@ def find_folded(cl: Changelog, frag: Fragment) -> tuple[str, int] | None:
     """(section label, line index) where `frag` was already folded, else None.
 
     Folded = its entries sit as whole entries (the next line starts no
-    continuation) in a group with the same heading in [Unreleased]. Anything
-    looser would drop a real fragment silently.
+    continuation) in a group with the same heading, in [Unreleased] or the
+    newest release. Anything looser would drop a real fragment silently.
     """
     n = len(frag.entries)
-    lo, hi = cl.start + 1, cl.end
-    for i in range(lo, hi - n + 1):
-        if cl.lines[i].rstrip() != frag.entries[0]:
-            continue
-        if tuple(ln.rstrip() for ln in cl.lines[i : i + n]) != frag.entries:
-            continue
-        if i + n < hi and CONTINUATION_RE.match(cl.lines[i + n]):
-            continue
-        heading = heading_above(cl.lines, i, lo)
-        if heading is not None and group_key(cl.lines[heading]) == frag.key:
-            return "[Unreleased]", i
+    for label, lo, hi in cl.searched_sections():
+        for i in range(lo, hi - n + 1):
+            if cl.lines[i].rstrip() != frag.entries[0]:
+                continue
+            if tuple(ln.rstrip() for ln in cl.lines[i : i + n]) != frag.entries:
+                continue
+            if i + n < hi and CONTINUATION_RE.match(cl.lines[i + n]):
+                continue
+            heading = heading_above(cl.lines, i, lo)
+            if heading is not None and group_key(cl.lines[heading]) == frag.key:
+                return label, i
     return None
 
 
