@@ -20,7 +20,7 @@ Start the local dev dashboard: one live page with the roadmap per version, open 
 
 ## Notes
 
-- First load takes about 5-10 s (gh + `git status` in every worktree); after that each poll is served from the cache (gh at most once per 60 s, git / registry / journals at most once per 10 s).
+- The cost grows with the number of worktrees: the branches/worktrees part runs `git status` in every worktree, about 9 s and ~180 git calls at 100 worktrees. First load at 100 worktrees: 12-15 s (`--html`: up to ~30 s). A poll always gets the cached state at once; a source whose cache ran out refreshes in the background: gh and branches/worktrees at most once per 60 s, registry / commits / journals / research docs at most once per 10 s. So while the page is open the worktree scan repeats about every 75 s - also as a background tab in the Browser pane, which flashes hidden tabs visible.
 - No user at the screen (agent runs): leave out `--open` so no browser window pops up, and show the page in the Browser pane instead: `preview_start {url: "http://127.0.0.1:8765"}`.
 - Hidden on Windows: `Start-Process -WindowStyle Hidden python -ArgumentList 'scripts/dev_dashboard.py'`. Use `python.exe`, not `pythonw.exe` - the git/gh child processes need the hidden console, or console windows flash up.
 - Static snapshot to keep or share: `python scripts/dev_dashboard.py --html tmp/dev-dashboard.html`.

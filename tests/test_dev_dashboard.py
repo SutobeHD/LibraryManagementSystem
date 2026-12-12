@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 from datetime import date
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -746,6 +747,29 @@ def test_source_cold_start_computes_once_for_concurrent_callers() -> None:
         t.join(5)
     assert results == [42, 42, 42, 42]
     assert len(calls) == 1
+
+
+def test_sites_rescan_waits_a_minute_under_the_page_poll() -> None:
+    # One sites refresh = `git status` in every worktree (~9 s at 100 worktrees). Under the
+    # 10 s local TTL every 2nd 15-s poll started a new scan: busy 30 % of the time.
+    clock = [0.0]
+    starts: list[float] = []
+
+    def scan() -> dict:
+        starts.append(clock[0])
+        clock[0] += 9.0
+        return {}
+
+    board = dd.Dashboard(projects_dir=None, runner=FakeRunner({}), clock=lambda: clock[0])
+    sites = board.sources["sites"]
+    sites.fn = scan
+    for poll in range(20):  # five minutes of page polls
+        clock[0] = max(clock[0], poll * dd.POLL_SECONDS)
+        sites.get()
+        if sites.thread:
+            sites.thread.join(5)
+    assert len(starts) <= 5
+    assert all(b - a >= 60 for a, b in pairwise(starts))
 
 
 # ── feature_map cache (rewritten on every sites refresh) ───────────────────

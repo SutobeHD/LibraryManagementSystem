@@ -23,8 +23,9 @@ Design:
 - Stdlib only. Imports scripts/feature_map.py and scripts/pipeline_status.py, never the app.
   Read-only: writes nothing but the --html file (and feature_map's own cache in the git dir).
 - Binds 127.0.0.1 only; a request with a foreign Host header gets 403 (DNS rebinding).
-- Cached sources: gh at most once per 60 s; git, registry, journals and research docs at most
-  once per 10 s. A stale value is served at once while one background refresh runs.
+- Cached sources: gh and branches/worktrees (`git status` in every worktree, the slowest part)
+  at most once per 60 s; registry, commits, journals and research docs at most once per 10 s.
+  A stale value is served at once while one background refresh runs.
 - Every subprocess has a timeout. gh missing, offline or logged out only empties the GitHub
   parts and shows a note; the rest of the page keeps working.
 - CI per job comes from statusCheckRollup of the single `gh pr list` call: the data
@@ -70,6 +71,9 @@ DEFAULT_PORT = 8765
 POLL_SECONDS = 15
 GH_TTL = 60.0
 LOCAL_TTL = 10.0
+# One sites refresh runs `git status` in every worktree: ~9 s and ~180 git calls at 100
+# worktrees, growing with their number. With LOCAL_TTL every 2nd poll started a new scan.
+SITES_TTL = 60.0
 RUN_DAYS = 3.0
 AGENT_IDLE_MINUTES = 15.0
 MERGED_LIMIT = 60
@@ -1146,7 +1150,7 @@ class Dashboard:
             "registry": Source(
                 "registry", LOCAL_TTL, lambda: registry_state(fm.load_registry()), clock
             ),
-            "sites": Source("sites", LOCAL_TTL, self._sites, clock),
+            "sites": Source("sites", SITES_TTL, self._sites, clock),
             "commits": Source("commits", LOCAL_TTL, lambda: commits_per_day(self.runner), clock),
             "runs": Source(
                 "runs", LOCAL_TTL, lambda: scan_runs(self.projects_dir, days=self.run_days), clock
