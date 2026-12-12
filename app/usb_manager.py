@@ -1293,6 +1293,10 @@ class UsbSyncEngine:
         # track whose file is not on the stick yet is left out (counted here).
         self.copy_new_audio = True
         self.not_on_stick = 0
+        # Metadata sync modes (usb_metadata_sync): row values per track id the writers
+        # take from the stick instead of the library, and ANLZ tags the stick keeps.
+        self.metadata_overlay: dict[str, dict] = {}
+        self.anlz_keep: dict[str, dict] = {}
 
         # Filesystem-aware path limit:
         # FAT32  → 260 chars total (Windows MAX_PATH), 240 conservative limit
@@ -1535,6 +1539,8 @@ class UsbSyncEngine:
             did_sync = False
 
             with locked_sync(Path(profile["drive"])):
+                if self.copy_new_audio:
+                    self._drop_metadata_baseline()
                 if "library_one" in library_types:
                     yield {
                         "stage": "info",
@@ -1596,11 +1602,16 @@ class UsbSyncEngine:
             from .usb_one_library import OneLibraryUsbWriter
 
             source = from_db(global_db)
+            if self.metadata_overlay:
+                from .usb_metadata_sync import OverlaySource
+
+                source = OverlaySource(source, self.metadata_overlay)
             writer = OneLibraryUsbWriter(
                 profile["drive"],
                 dest_resolver=self._raw_dest_path,
                 folder_names=self.folder_names,
             )
+            writer.anlz_keep = self.anlz_keep
             # `usb_write_legacy_pdb` (default True) controls whether the
             # legacy export.pdb / exportExt.pdb files are written alongside
             # the modern OneLibrary DB. The PDB writer was previously
@@ -1649,6 +1660,8 @@ class UsbSyncEngine:
             did_sync = False
 
             with locked_sync(Path(profile["drive"])):
+                if self.copy_new_audio:
+                    self._drop_metadata_baseline()
                 if "library_one" in library_types:
                     yield {
                         "stage": "info",
@@ -2144,6 +2157,7 @@ class UsbSyncEngine:
                 # _xml_safe strips ASCII control characters (e.g. \x13 DC3) that
                 # some Rekordbox track names contain — they make ElementTree write
                 # invalid XML that nothing (including Rekordbox) can re-parse.
+                over = self.metadata_overlay.get(str(t.id), {})
                 ET.SubElement(
                     collection,
                     "TRACK",
@@ -2154,8 +2168,8 @@ class UsbSyncEngine:
                     TotalTime=str(int(getattr(t, "length", 0) or 0)),
                     AverageBpm=f"{float(getattr(t, 'bpm', 0) or 0):.2f}",
                     Tonality=self._xml_safe(getattr(t, "key_id", "") or ""),
-                    Rating=str(getattr(t, "rating", 0) or 0),
-                    Comments=self._xml_safe(getattr(t, "commnt", "") or ""),
+                    Rating=str(over.get("rating", getattr(t, "rating", 0) or 0)),
+                    Comments=self._xml_safe(over.get("comment", getattr(t, "commnt", "") or "")),
                     Location=loc_val,
                 )
                 if i % 10 == 0:
@@ -2422,54 +2436,32 @@ class UsbSyncEngine:
         }
 
     def sync_metadata(
-        self, profile: dict, library_types: list[str] | None = None
+        self,
+        profile: dict,
+        library_types: list[str] | None = None,
+        options: Any = None,
     ) -> Generator[dict, None, None]:
-        """PC -> stick: rewrite exportLibrary.db, export.pdb and rekordbox.xml, copy no audio.
+        """Metadata-only sync, no audio copied: modes, direction and categories.
 
-        Covers the tracks of the stick's last sync (`sync_playlists`, else the whole
-        collection) whose files are on the stick already; the rest are counted and
-        left out. Only the PC side is read: nothing comes back from the stick.
+        `options` is a `usb_metadata_sync.SyncOptions`; None = PC is Main with every
+        category (rewrite exportLibrary.db, export.pdb and rekordbox.xml from the
+        library). Covers the tracks of the stick's last sync (`sync_playlists`, else the
+        whole collection) whose files are on the stick; the rest are counted, left out.
         """
+        from .usb_metadata_sync import MetadataSync, SyncOptions
+
         types = library_types or ["library_one", "library_legacy"]
-        playlist_ids = list(profile.get("sync_playlists") or [])
-        if not (self.usb_db_path.exists() or (self.usb_pioneer / "rekordbox.xml").exists()):
-            yield {
-                "stage": "error",
-                "message": "No export on this stick yet. Run a normal sync first.",
-                "progress": -1,
-            }
-            return
-        self.copy_new_audio = False
-        self.not_on_stick = 0
-        last: dict = {}
+        yield from MetadataSync(self, profile, options or SyncOptions()).run(types)
+
+    def _drop_metadata_baseline(self) -> None:
+        """A normal sync rewrites every row from the library: the metadata-sync baseline
+        no longer says what both sides agreed on, so the next smart sync starts over."""
+        from .usb_metadata_sync import BASELINE_NAME
+
         try:
-            run = (
-                self.sync_playlists(profile, playlist_ids, types)
-                if playlist_ids
-                else self.sync_collection(profile, types)
-            )
-            for event in run:
-                last = event
-                if event.get("stage") != "complete":
-                    yield event
-        finally:
-            self.copy_new_audio = True
-        if last.get("stage") != "complete":
-            yield last
-            return
-        skipped = (
-            f" {self.not_on_stick} track(s) not on the stick left out (no audio copied)."
-            if self.not_on_stick
-            else ""
-        )
-        yield {
-            "stage": "complete",
-            "message": (
-                f"Metadata written to exportLibrary.db, export.pdb and rekordbox.xml.{skipped}"
-            ),
-            "progress": 100,
-            "not_on_stick": self.not_on_stick,
-        }
+            (self.usb_pioneer / BASELINE_NAME).unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning("usb_manager: metadata baseline not removed (%s)", e)
 
     def _remap_paths(self, profile: dict):
         """Update FolderPath in USB DB to use the USB drive letter."""

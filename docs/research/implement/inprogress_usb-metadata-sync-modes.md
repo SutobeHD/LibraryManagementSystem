@@ -78,7 +78,7 @@ Context (not the user's words): point 7 = metadata sync modes of the USB view (s
 
 ## Task Queue
 
-- [ ] T1 `app/usb_metadata_sync.py`: options, readers, baseline, plan + decisions — tests: decision table
-- [ ] T2 Apply: `master.db` write (guard, snapshot, lock, set-back), stick rewrite with overlays + ANLZ keep, baseline save, no-op skip — tests: end-to-end template stick
+- [x] T1 `app/usb_metadata_sync.py`: options, readers, baseline, plan + decisions — tests: decision table
+- [x] T2 Apply: `master.db` write (guard, snapshot, lock, set-back), stick rewrite with overlays + ANLZ keep, baseline save, no-op skip — tests: end-to-end template stick
 - [ ] T3 Route options + `dry_run` (`app/main.py`), panel controls + result view
 - [ ] T4 PC test on the library copy (API + read-back + UI) + registry + CHANGELOG + maps

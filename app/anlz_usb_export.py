@@ -23,7 +23,7 @@ import os
 import struct
 from pathlib import Path
 
-from .anlz_cue_patch import _walk_tags
+from .anlz_cue_patch import _tag_cue_type, _walk_tags
 from .anlz_writer import PMAI_HEADER_LEN, PMAI_MAGIC, _build_ppth
 
 logger = logging.getLogger(__name__)
@@ -103,6 +103,37 @@ def to_usb_bytes(data: bytes, usb_audio_path: str) -> bytes:
     return bytes(header) + bytes(body)
 
 
+CUE_LIST_TAGS = (b"PCOB", b"PCO2")
+
+#: `(magic, cue list type)` naming one tag of a file; the type is None outside PCOB/PCO2.
+TagKey = tuple[bytes, int | None]
+
+
+def tag_key(data: bytes, magic: bytes, start: int, total_len: int) -> TagKey:
+    """`(magic, cue list type)` of one tag: PCOB/PCO2 type 1 = hot cues, 0 = memory cues."""
+    if magic in CUE_LIST_TAGS:
+        return magic, _tag_cue_type(data, start, total_len)
+    return magic, None
+
+
+def replace_tags(data: bytes, kept: dict[TagKey, bytes]) -> bytes:
+    """`data` with every tag whose key is in `kept` swapped for those bytes, `len_file` fixed.
+
+    The metadata sync keeps the stick's own hot cues / memory cues / beat grid this way
+    when a category is not synced. A key `data` does not carry is not added: tag order
+    is fixed per file type.
+    """
+    tags, end = _walk_tags(data)
+    body = bytearray()
+    for magic, start, total_len in tags:
+        raw = kept.get(tag_key(data, magic, start, total_len))
+        body += raw if raw is not None else data[start : start + total_len]
+    body += data[end:]
+    header = bytearray(data[:PMAI_HEADER_LEN])
+    struct.pack_into(">I", header, 8, PMAI_HEADER_LEN + len(body))
+    return bytes(header) + bytes(body)
+
+
 def _read_source(src_dat: Path) -> dict[str, bytes]:
     """The `.DAT` and its `.EXT`/`.2EX` siblings, or {} if any present file is bad.
 
@@ -140,12 +171,21 @@ def _remove_stale(dst_dir: Path, keep: set[str]) -> None:
             entry.unlink()
 
 
-def export_trio(src_dat: Path, dst_dir: Path, usb_audio_path: str) -> list[str]:
+def export_trio(
+    src_dat: Path,
+    dst_dir: Path,
+    usb_audio_path: str,
+    keep_tags: dict[str, dict[TagKey, bytes]] | None = None,
+) -> list[str]:
     """Write `src_dat` and its `.EXT`/`.2EX` siblings into `dst_dir`, transformed for USB.
 
     Returns the written file names (`.DAT` first), or [] when the source is
     missing or invalid — the caller then tries its next source. Raises
     UsbWriteError when the stick cannot be written.
+
+    `keep_tags` (suffix -> tags, see `replace_tags`): tags the stick keeps from its
+    previous file instead of taking the source's. Applied while staging, so the old
+    trio is never replaced by one without them.
 
     Every file is staged as `<name>.part` before any is renamed into place, so a
     full stick fails before the old trio is touched. ANLZ* files in `dst_dir`
@@ -156,9 +196,13 @@ def export_trio(src_dat: Path, dst_dir: Path, usb_audio_path: str) -> list[str]:
     sources = _read_source(src_dat)
     if not sources:
         return []
-    staged = {
-        f"{src_dat.stem}{sfx}": to_usb_bytes(data, usb_audio_path) for sfx, data in sources.items()
-    }
+    keep = keep_tags or {}
+    staged = {}
+    for sfx, data in sources.items():
+        out = to_usb_bytes(data, usb_audio_path)
+        if keep.get(sfx):
+            out = replace_tags(out, keep[sfx])
+        staged[f"{src_dat.stem}{sfx}"] = out
 
     parts: list[Path] = []
     try:
