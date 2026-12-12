@@ -24,9 +24,11 @@ Fold order (deterministic, independent of file dates):
   topmost one if it exists twice) gets the new entries at the top of its group;
 - every other heading becomes a new group at the top of [Unreleased], in
   fragment order; fragments sharing a heading are merged into one group;
-- folded fragments are deleted. A fragment whose entries are already in
-  [Unreleased] (an earlier fold whose deletions were not committed) is deleted
-  without being folded twice; --check reports it as a problem.
+- folded fragments are deleted. A fragment that was folded before (an earlier
+  fold whose deletions were not committed) is deleted without being folded
+  twice; --check reports it as a problem. "Folded before" = its entries sit as
+  whole entries under the same heading in [Unreleased]. The same text under
+  another heading, or only the first lines of a longer entry, is new.
 
 Usage:
     python scripts/changelog_assemble.py            # fold, then delete the fragments
@@ -103,7 +105,7 @@ class Changelog:
 class FoldResult:
     text: str
     placed: list[tuple[Fragment, str]] = field(default_factory=list)
-    duplicates: list[tuple[Fragment, int]] = field(default_factory=list)
+    duplicates: list[tuple[Fragment, str]] = field(default_factory=list)  # (fragment, where)
 
 
 def group_key(line: str) -> str | None:
@@ -243,26 +245,50 @@ def find_group(cl: Changelog, key: str) -> int | None:
     return None
 
 
-def find_block(cl: Changelog, block: tuple[str, ...]) -> int | None:
-    """Index where `block` already sits as consecutive lines in [Unreleased]."""
-    hay = [ln.rstrip() for ln in cl.lines[cl.start + 1 : cl.end]]
-    n = len(block)
-    for i in range(len(hay) - n + 1):
-        if tuple(hay[i : i + n]) == block:
-            return cl.start + 1 + i
+def heading_above(lines: list[str], i: int, lo: int) -> int | None:
+    """Index of the '- <heading>:' line whose group holds line i, or None."""
+    j = i - 1
+    while j >= lo and (ENTRY_RE.match(lines[j]) or CONTINUATION_RE.match(lines[j])):
+        j -= 1
+    return j if j >= lo and group_key(lines[j]) is not None else None
+
+
+def find_folded(cl: Changelog, frag: Fragment) -> tuple[str, int] | None:
+    """(section label, line index) where `frag` was already folded, else None.
+
+    Folded = its entries sit as whole entries (the next line starts no
+    continuation) in a group with the same heading in [Unreleased]. Anything
+    looser would drop a real fragment silently.
+    """
+    n = len(frag.entries)
+    lo, hi = cl.start + 1, cl.end
+    for i in range(lo, hi - n + 1):
+        if cl.lines[i].rstrip() != frag.entries[0]:
+            continue
+        if tuple(ln.rstrip() for ln in cl.lines[i : i + n]) != frag.entries:
+            continue
+        if i + n < hi and CONTINUATION_RE.match(cl.lines[i + n]):
+            continue
+        heading = heading_above(cl.lines, i, lo)
+        if heading is not None and group_key(cl.lines[heading]) == frag.key:
+            return "[Unreleased]", i
     return None
 
 
 def fold(cl: Changelog, fragments: list[Fragment]) -> FoldResult:
     result = FoldResult(text="")
     groups: dict[str, list[Fragment]] = {}
-    seen: set[tuple[str, ...]] = set()
+    first: dict[tuple[str, tuple[str, ...]], Fragment] = {}
     for frag in fragments:
-        at = find_block(cl, frag.entries)
-        if at is not None or frag.entries in seen:
-            result.duplicates.append((frag, (at + 1) if at is not None else 0))
+        found = find_folded(cl, frag)
+        if found is not None:
+            label, index = found
+            result.duplicates.append((frag, f"{CHANGELOG} {label} (line {index + 1})"))
             continue
-        seen.add(frag.entries)
+        twin = first.setdefault((frag.key, frag.entries), frag)
+        if twin is not frag:
+            result.duplicates.append((frag, twin.where))
+            continue
         groups.setdefault(frag.key, []).append(frag)
 
     lines = list(cl.lines)
@@ -333,11 +359,8 @@ def run(root: Path, mode: str) -> int:
         problems.extend(errors)
     result = fold(cl, fragments) if cl is not None and fragments else None
     if mode == "check" and result is not None:
-        for frag, line in result.duplicates:
-            at = f"line {line}" if line else "another fragment"
-            problems.append(
-                Problem(frag.where, 0, f"already in CHANGELOG.md [Unreleased] ({at}) - delete it")
-            )
+        for frag, where in result.duplicates:
+            problems.append(Problem(frag.where, 0, f"already in {where} - delete it"))
 
     if problems:
         for problem in problems:
@@ -367,8 +390,8 @@ def run(root: Path, mode: str) -> int:
             print(row)
         for frag, where in result.placed:
             print(f"would fold {frag.where} -> {where}")
-        for frag, _ in result.duplicates:
-            print(f"would delete {frag.where} (already in CHANGELOG.md)")
+        for frag, where in result.duplicates:
+            print(f"would delete {frag.where} (already in {where})")
         return 0
 
     if result.text != original:
@@ -379,8 +402,8 @@ def run(root: Path, mode: str) -> int:
             return 1
     for frag, where in result.placed:
         print(f"folded {frag.where} -> {where}")
-    for frag, line in result.duplicates:
-        print(f"skipped {frag.where} - already in CHANGELOG.md (line {line or '?'})")
+    for frag, where in result.duplicates:
+        print(f"skipped {frag.where} - already in {where}")
     failed: list[str] = []
     for frag in gone:
         try:

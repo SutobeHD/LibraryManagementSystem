@@ -3993,6 +3993,8 @@ Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md.
 - `test_empty_unreleased_section()`
 - `test_fragment_already_in_changelog_is_deleted_not_folded_twice()`
 - `test_identical_fragments_in_one_batch_fold_once()`
+- `test_only_whole_entries_under_the_same_heading_count_as_folded()` — Text that matches only under another heading, or only the start of a longer
+- `test_same_entries_under_different_headings_in_one_batch_both_fold()`
 - `test_dry_run_prints_the_diff_and_writes_nothing()`
 - `test_failed_write_keeps_changelog_and_fragments()`
 - `test_fold_keeps_the_changelog_file_mode()` — The temp file behind the atomic write is created 0600; the fold must not
@@ -6361,7 +6363,8 @@ Fold changelog fragments from changelog.d/ into the [Unreleased] section of CHAN
 - `load_fragments()`
 - `parse_changelog()`
 - `find_group()` — Index of the topmost '- <heading>:' line in [Unreleased] that heads entries.
-- `find_block()` — Index where `block` already sits as consecutive lines in [Unreleased].
+- `heading_above()` — Index of the '- <heading>:' line whose group holds line i, or None.
+- `find_folded()` — (section label, line index) where `frag` was already folded, else None.
 - `fold()`
 - `write_atomic()`
 - `run()` — mode: 'check', 'dry-run' or 'fold'.

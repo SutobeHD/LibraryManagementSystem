@@ -244,14 +244,61 @@ def test_identical_fragments_in_one_batch_fold_once(tmp_path, capsys):
     root = make_repo(tmp_path, fragments={"a.md": PLAYER, "b.md": PLAYER})
 
     assert run(root, "--check") == 1
-    assert "changelog.d/b.md: already in CHANGELOG.md [Unreleased] (another fragment)" in (
-        capsys.readouterr().out
-    )
+    assert "changelog.d/b.md: already in changelog.d/a.md - delete it" in capsys.readouterr().out
 
     assert run(root) == 0
 
     assert read_changelog(root).count("seek jumped back") == 1
     assert left(root) == ["README.md"]
+
+
+@pytest.mark.parametrize(
+    ("fragment", "expected"),
+    [
+        (
+            "- Player:\n  - Fixed: settings were never saved.\n",
+            BASE.replace(
+                "## [Unreleased]\n\n",
+                "## [Unreleased]\n\n- Player:\n  - Fixed: settings were never saved.\n",
+            ),
+        ),
+        (
+            "- Library:\n  - Added: every column sorts.\n",
+            BASE.replace("- Library:\n", "- Library:\n  - Added: every column sorts.\n"),
+        ),
+    ],
+    ids=["same-text-under-another-heading", "first-line-of-a-longer-entry"],
+)
+def test_only_whole_entries_under_the_same_heading_count_as_folded(
+    tmp_path, capsys, fragment, expected
+):
+    """Text that matches only under another heading, or only the start of a longer
+    entry, is new: --check passes and the fold adds it instead of deleting it."""
+    root = make_repo(tmp_path, fragments={"new.md": fragment})
+
+    assert run(root, "--check") == 0
+    assert "1 fragment OK" in capsys.readouterr().out
+
+    assert run(root) == 0
+
+    assert read_changelog(root) == expected
+    assert left(root) == ["README.md"]
+
+
+def test_same_entries_under_different_headings_in_one_batch_both_fold(tmp_path):
+    fragments = {
+        "a-player.md": "- Player:\n  - Fixed: typo.\n",
+        "b-waveforms.md": "- Waveforms:\n  - Fixed: typo.\n",
+    }
+    root = make_repo(tmp_path, fragments=fragments)
+
+    assert run(root, "--check") == 0
+    assert run(root) == 0
+
+    assert read_changelog(root) == BASE.replace(
+        "## [Unreleased]\n\n",
+        "## [Unreleased]\n\n- Player:\n  - Fixed: typo.\n- Waveforms:\n  - Fixed: typo.\n",
+    )
 
 
 def test_dry_run_prints_the_diff_and_writes_nothing(tmp_path, capsys):
@@ -426,12 +473,12 @@ def _standard_groups(cl: ca.Changelog) -> list[tuple[int, list[tuple[int, int]],
     return out
 
 
-def _appears_elsewhere(cl: ca.Changelog, start: int, stop: int) -> bool:
-    """True if lines[start:stop] also sit somewhere else in [Unreleased]."""
-    reduced = ca.Changelog(
-        cl.lines[:start] + cl.lines[stop:], "\n", True, cl.start, cl.end - (stop - start)
-    )
-    return ca.find_block(reduced, tuple(ln.rstrip() for ln in cl.lines[start:stop])) is not None
+def _already_folded(cl: ca.Changelog, cut: tuple[int, int], fragment: list[str]) -> bool:
+    """True if `fragment` still counts as folded once lines[cut] are cut out."""
+    reduced, problems = ca.parse_changelog(cl.render(cl.lines[: cut[0]] + cl.lines[cut[1] :]))
+    assert reduced is not None, problems
+    frag = ca.Fragment(Path("probe.md"), fragment[0], tuple(fragment[1:]))
+    return ca.find_folded(reduced, frag) is not None
 
 
 def test_real_changelog_round_trips_through_fragments(tmp_path):
@@ -457,7 +504,7 @@ def test_real_changelog_round_trips_through_fragments(tmp_path):
     if (
         heading == first_content
         and keys.count(keys[0]) == 1
-        and not _appears_elsewhere(cl, entries[0][0], end)
+        and not _already_folded(cl, (heading, end), lines[heading:end])
     ):
         root = make_repo(
             tmp_path / "top",
@@ -471,12 +518,17 @@ def test_real_changelog_round_trips_through_fragments(tmp_path):
     # The first entry of every multi-entry group whose heading is unique, merged back in.
     for n, (heading, entries, _) in enumerate(groups):
         start, stop = entries[0]
-        if len(entries) < 2 or keys.count(keys[n]) > 1 or _appears_elsewhere(cl, start, stop):
+        fragment = [lines[heading], *lines[start:stop]]
+        if (
+            len(entries) < 2
+            or keys.count(keys[n]) > 1
+            or _already_folded(cl, (start, stop), fragment)
+        ):
             continue
         root = make_repo(
             tmp_path / f"entry{n}",
             changelog=cl.render(lines[:start] + lines[stop:]),
-            fragments={"entry.md": "\n".join([lines[heading], *lines[start:stop]]) + "\n"},
+            fragments={"entry.md": "\n".join(fragment) + "\n"},
         )
         assert run(root) == 0
         assert read_changelog(root) == real, lines[heading]
