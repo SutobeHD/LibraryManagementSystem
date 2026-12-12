@@ -47,6 +47,7 @@ cargo test   --manifest-path src-tauri/Cargo.toml
 - **`ci.yml`** — lint+test on push+PR. Jobs: `python-lint-test` (ruff+pytest+map-drift), `rust-lint-test` (clippy+test), `frontend-lint` (eslint).
 - **`release.yml`** — release builds.
 - `regen_maps.py --check` runs in `python-lint-test` — MAP.md/MAP_L2.md drift fails CI. After structural changes, regen via `python scripts/regen_maps.py` (or `/regen-maps`) and commit the maps with the code.
+- `changelog_assemble.py --check` runs in `python-lint-test` — a malformed `changelog.d/` fragment (or one already folded into `CHANGELOG.md`) fails CI. Format: `changelog.d/README.md`.
 
 ## Auto-format hook (`PostToolUse` on `Edit|Write`)
 
@@ -72,6 +73,7 @@ Every `git commit` runs:
 - `cargo fmt --check` on `src-tauri/`
 - `prettier` + `eslint` on `frontend/src/`
 - `validate-research-docs` + `routine-divider-check` — research-pipeline doc hygiene
+- `changelog-fragments` — `changelog_assemble.py --check` when `changelog.d/` or `CHANGELOG.md` is staged
 - `forbid-env-files` / `forbid-master-db` — fail if staged
 
 **`--no-verify` denied by `.claude/settings.json`.** Hook failure → fix + recommit.
