@@ -30,6 +30,9 @@ Design:
   and their feature ids. One file, so planning never conflicts with the area
   TOMLs other branches edit. A version is "testbar" once all its features are
   on main and "erreicht" once all are tested.
+- Decisions: docs/features/_decisions.toml lists questions waiting on the user
+  (offen / beantwortet); --check validates it, the dev dashboard
+  (scripts/dev_dashboard.py) shows it.
 - Stacked branches: a commit is attributed to the most established branch that
   contains it (open PR first, then fewest commits ahead), so a branch forked
   from PR #58 shows only its own work, not all of #58.
@@ -42,9 +45,11 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import webbrowser
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -58,6 +63,7 @@ REPO = Path(__file__).resolve().parent.parent
 FEATURE_DIR = REPO / "docs" / "features"
 META_FILE = FEATURE_DIR / "_meta.toml"
 ROADMAP_FILE = FEATURE_DIR / "_roadmap.toml"
+DECISIONS_FILE = FEATURE_DIR / "_decisions.toml"
 TEMPLATE = REPO / "scripts" / "feature_map_template.html"
 DEFAULT_HTML = REPO / "tmp" / "feature-map.html"
 RESEARCH_DIR = REPO / "docs" / "research"
@@ -165,6 +171,20 @@ ROADMAP_PHASE_ORDER = ("getestet", "testen", "fertig", "angefangen", "geplant", 
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 RESEARCH_FILE_RE = re.compile(r"^([a-z]+)_(.+?)(?:_\d{4}-\d{2}-\d{2})?\.md$")
 
+# Questions waiting on the user: docs/features/_decisions.toml, `[[decision]]` records.
+DECISION_KEYS = {
+    "id",
+    "frage",
+    "optionen",
+    "empfehlung",
+    "status",
+    "antwort",
+    "datum",
+    "feature",
+    "erklaerung",
+}
+DECISION_STATUSES: dict[str, str] = {"offen": "Offen", "beantwortet": "Beantwortet"}
+
 
 # ───────────────────────────────────────────────────────────────────────────
 # Model
@@ -236,6 +256,7 @@ class Registry:
     warnings: list[str]
     releases: list[Release] = field(default_factory=list)
     unversioned_areas: list[str] = field(default_factory=list)
+    decisions: list[dict] = field(default_factory=list)
 
     def release(self, rid: str) -> Release | None:
         return next((r for r in self.releases if r.id == rid), None)
@@ -354,7 +375,76 @@ def load_registry() -> Registry:
     reg = Registry(meta=meta, areas=areas, features=features, errors=errors, warnings=warnings)
     _link(reg)
     _load_roadmap(reg)
+    reg.decisions, decision_errors = load_decisions(feature_ids=set(features))
+    reg.errors.extend(decision_errors)
     return reg
+
+
+def load_decisions(
+    path: Path | None = None, feature_ids: set[str] | None = None
+) -> tuple[list[dict], list[str]]:
+    """User decisions, open ones first (file order kept inside each group) + validation errors."""
+    path = path or DECISIONS_FILE
+    if not path.exists():
+        return [], []
+    try:
+        rel = path.relative_to(REPO).as_posix()
+    except ValueError:
+        rel = path.name
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as e:
+        return [], [f"{rel}: TOML parse error: {e}"]
+    errors: list[str] = []
+    items: list[dict] = []
+    seen: set[str] = set()
+    for i, raw in enumerate(data.get("decision", [])):
+        where = f"{rel} decision #{i + 1}"
+        unknown = set(raw) - DECISION_KEYS
+        if unknown:
+            errors.append(f"{where}: unknown keys {sorted(unknown)}")
+        did = raw.get("id", "")
+        if not isinstance(did, str) or not ID_RE.match(did):
+            errors.append(f"{where}: id {did!r} must be kebab-case")
+            continue
+        if did in seen:
+            errors.append(f"{where}: duplicate id {did!r}")
+            continue
+        seen.add(did)
+        status = raw.get("status", "")
+        if status not in DECISION_STATUSES:
+            errors.append(f"{rel} {did}: status {status!r} not in {list(DECISION_STATUSES)}")
+        frage = str(raw.get("frage", "")).strip()
+        if not frage:
+            errors.append(f"{rel} {did}: missing 'frage'")
+        antwort = str(raw.get("antwort", "")).strip()
+        if status == "beantwortet" and not antwort:
+            errors.append(f"{rel} {did}: status 'beantwortet' needs 'antwort'")
+        datum = str(raw.get("datum", ""))
+        if not DATE_RE.match(datum):
+            errors.append(f"{rel} {did}: datum {datum!r} must be YYYY-MM-DD or YYYY-MM")
+        optionen = raw.get("optionen", [])
+        if not isinstance(optionen, list) or not all(isinstance(o, str) for o in optionen):
+            errors.append(f"{rel} {did}: optionen must be a list of strings")
+            optionen = []
+        feature = str(raw.get("feature", ""))
+        if feature and feature_ids is not None and feature not in feature_ids:
+            errors.append(f"{rel} {did}: feature -> unknown id {feature!r}")
+        items.append(
+            {
+                "id": did,
+                "frage": frage,
+                "erklaerung": str(raw.get("erklaerung", "")).strip(),
+                "optionen": optionen,
+                "empfehlung": str(raw.get("empfehlung", "")).strip(),
+                "status": status,
+                "antwort": antwort,
+                "datum": datum,
+                "feature": feature,
+            }
+        )
+    items.sort(key=lambda d: d["status"] != "offen")
+    return items, errors
 
 
 def _load_roadmap(reg: Registry) -> None:
@@ -668,9 +758,21 @@ def _save_cache(cache: dict) -> None:
     used = cache.pop("_used", set())
     cache["commits"] = {k: v for k, v in cache.get("commits", {}).items() if k in used}
     p = _cache_path()
-    if p:
-        with contextlib.suppress(OSError):
-            p.write_text(json.dumps(cache), encoding="utf-8")
+    if not p:
+        return
+    # Temp file + rename: the SessionStart --brief of another session or the dev dashboard
+    # (rewrites it on every sites refresh) never reads a half-written file.
+    tmp: Path | None = None
+    try:
+        fd, name = tempfile.mkstemp(prefix=f"{p.name}.", suffix=".tmp", dir=p.parent)
+        tmp = Path(name)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(cache))
+        os.replace(tmp, p)
+    except OSError:
+        if tmp is not None:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
 
 
 def _commits(base: str, tip: str, cache: dict) -> list[tuple[str, list[str]]]:
@@ -789,7 +891,10 @@ def _dirty_files(path: Path) -> set[str]:
     return files
 
 
-def collect_sites(reg: Registry, mapper: Mapper, pr_max_age: float) -> tuple[list[Site], str]:
+def collect_sites(
+    reg: Registry, mapper: Mapper, pr_max_age: float, prs: dict[str, int] | None = None
+) -> tuple[list[Site], str]:
+    """`prs` (headRefName -> PR number) skips the gh lookup - for callers that already have it."""
     base_name = reg.meta.get("base", "main")
     try:
         base = _git("rev-parse", "--verify", f"{base_name}^{{commit}}").strip()
@@ -804,7 +909,8 @@ def collect_sites(reg: Registry, mapper: Mapper, pr_max_age: float) -> tuple[lis
     parked = _as_list(reg.meta.get("parked_branches"))
     stale_days = int(reg.meta.get("stale_days", 30))
     cache = _load_cache()
-    prs = _open_prs(cache, pr_max_age)
+    if prs is None:
+        prs = _open_prs(cache, pr_max_age)
 
     refs = _git(
         "for-each-ref",
@@ -1341,7 +1447,8 @@ def cmd_check(reg: Registry, tracked: list[str]) -> int:
         print(f"ERROR: {e}")
     print(
         f"{len(reg.features)} features, {len(reg.areas)} areas, {len(reg.releases)} releases, "
-        f"{len(reg.unplanned())} unplanned, {len(errors)} errors, {len(warnings)} warnings"
+        f"{len(reg.unplanned())} unplanned, {len(reg.decisions)} decisions, "
+        f"{len(errors)} errors, {len(warnings)} warnings"
     )
     return 1 if errors else 0
 
@@ -1497,6 +1604,7 @@ def build_model(
         ],
         "current_release": (cur.id if (cur := current_release(reg)) else ""),
         "unversioned_areas": reg.unversioned_areas,
+        "decisions": reg.decisions,
         "errors": reg.errors,
         "warnings": reg.warnings,
     }
