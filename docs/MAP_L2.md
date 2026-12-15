@@ -2253,6 +2253,8 @@ Frontend-wide constants.
 - `METADATA_FIXER_POLL_INTERVAL_MS()` — Metadata fixer (Utilities → Name Fixer): apply / revert job polling.
 - `METADATA_FIXER_MAX_POLL_FAILURES()`
 - `METADATA_FIXER_REVIEW_GATE_TRACKS()` — "I reviewed N tracks" confirmation above this many tracks.
+- `USB_METADATA_SYNC_TIMEOUT_MS()` — Axios timeout for the USB metadata sync (POST /api/usb/sync sync_type=metadata).
+- `METADATA_SYNC_CONFLICT_ROWS()` — Conflict rows the metadata sync result lists before "+ N more".
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -6724,6 +6726,7 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_pc_main_writes_once_then_nothing_and_a_normal_sync_drops_the_baseline()`
 - `test_manual_pc_main_category_choice_keeps_unticked_values_on_the_stick()`
 - `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`
+- `test_usb_main_pull_makes_the_next_stick_sync_rebuild_export_pdb()` — A CDJ edit lands in exportLibrary.db only; USB is Main writes no stick file.
 - `test_failed_library_write_sets_the_rows_written_so_far_back()`
 - `test_smart_newer_side_wins_and_stick_cue_edits_stay_on_the_stick()`
 - `route()` — `/api/usb/sync` with the profile, the library and the engine's run stubbed.
