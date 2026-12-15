@@ -3,7 +3,7 @@ slug: smart-playlists-rekordbox-format
 title: Smart playlists stored exactly like Rekordbox — SmartList in master.db, static on the USB stick
 owner: tb
 created: 2026-12-02
-last_updated: 2026-12-12
+last_updated: 2026-12-15
 tags: []
 related: []
 supersedes: []
@@ -29,6 +29,7 @@ superseded_by: []
 - 2026-12-12 — `implement/review_` — plan written (P: 9 steps + goal coverage + 5 gate decisions; T: 13 threats; M; B: evaluator measured on 5 042 / 50 000 synthetic tracks; X: T1–T56; Q: 11 tasks), Plan-Reviewer pass next
 - 2026-12-12 — `implement/rework_` — Plan-Reviewer round 1 REWORK: open questions (gate decisions 1 + 2), migration rollback, task queue, risk mitigations, rollback path — 8 reasons in `## Review`
 - 2026-12-12 — `implement/review_` — rework round 1 applied (8 reasons + 2 consistency fixes: stick attribute in Scope, perf-row citation), Plan-Reviewer round 2 next
+- 2026-12-15 — `implement/approvalgate_` — plan reviewed (P+T+M+B+X+V; Plan-Reviewer round 2 PASS 2026-12-12) + mockup/summary ready (K run explicitly: UI wireframe, 5 screens, rendered headless + fact-checked vs Findings, 1 fix — Sync-Manager file sits on the stick), awaiting approval
 
 ## Original Idea (verbatim — never edit)
 
@@ -695,28 +696,22 @@ Nits fixed in this pass (no box affected): Migration API bullet window = Task 4 
 
 ## Approval Summary
 
-Stage 3 Mockup+Summary-Agent (after Plan-Reviewer PASS). **Plain user-facing English — NOT Caveman.** This block is what the user reads to decide yes/no. ≤200 words. No `file:line` jargon — describe effects, not internals.
-
-- **What it does:** 1–2 sentences, plain language. What the feature gives the user.
-- **What you'll notice:** bullet list of user-visible effects (new button, faster scan, new export option, …).
-- **Scope:** N files touched · N tasks · effort S/M/L · risk low/med/high.
-- **Rollback:** one line — how it's undone if you dislike it after merge.
-- **Mockup:** see `## Mockup` below.
+- **What it does:** App smart playlists are saved exactly like Rekordbox's intelligent playlists, so the app and Rekordbox share them both ways. On a USB stick they become normal playlists with the tracks matching at sync time — as in Rekordbox; sticks never hold rules.
+- **What you'll notice:**
+  - App smart playlists keep their rules after restarts and appear in Rekordbox.
+  - Rekordbox's intelligent playlists open in the editor, rules included.
+  - Editor with Rekordbox's fields and operators (My Tag, Color, Composer …), star, colour and My Tag pickers and a live match count; Bitrate, "weeks" and relative date ranges go (Rekordbox has none).
+  - Duplicating copies the rules, not the whole library.
+  - Smart playlists reach the stick with tracks; every sync refreshes them.
+- **Defaults you accept with `/approve`:** until the planned own database writer exists, saving re-creates a list (new internal ID, same name and place) — re-tick it in Rekordbox's Sync Manager if used there; about 20 minutes of checks with Rekordbox before merges; rest: Implementation Plan → Gate decisions.
+- **Scope:** 25 code / test files + 8 docs · 11 tasks · effort L · risk medium.
+- **Rollback:** revert the task PR; saved lists stay valid Rekordbox lists; one command restores the automatic library backup.
+- **Mockup:** see `## Mockup`.
 
 ## Mockup
 
-Stage 3 Mockup+Summary-Agent. Adaptive to feature type — decide from `## API / UX Surface`:
-
-- **UI feature** (has frontend components): write a self-contained static wireframe to `docs/research/mockups/<slug>.html` (inline CSS, no build step, no external assets — open in a browser locally). Fill the **UI** block below. Leave the **Backend** block empty/removed.
-- **Backend / DSP / USB / DB feature** (no visible UI): fill the **Backend** block with a concrete example — sample API request/response, CLI/log output, or before→after data (metadata tags, USB tree, DB rows). Show the shape the user will actually see. Leave the **UI** block empty/removed.
-
 ### UI — mockup file
-- `docs/research/mockups/<slug>.html` — <one-line layout + key-interaction description>
-
-### Backend — concrete example
-```text
-<sample response / CLI output / before→after — the user-visible shape>
-```
+- [`docs/research/mockups/smart-playlists-rekordbox-format.html`](../mockups/smart-playlists-rekordbox-format.html) — five screens: tree menu; editor opening a Rekordbox list with its rules, replace note, live count, read-only variant (decision 1); every value widget; save results; USB tooltip + stick snapshot. Top: research answer, 5 gate decisions.
 
 ---
 
