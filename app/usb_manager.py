@@ -907,6 +907,7 @@ class UsbProfileManager:
         # was actually written (mirrors the legacy XML view).
         legacy_one_playlists: list = []
         if l1_path.exists():
+            onedb = None
             try:
                 import rbox as _rbox
 
@@ -991,6 +992,13 @@ class UsbProfileManager:
                     )
                 except Exception:
                     pass
+            finally:
+                # `_walk_one` closes over the handle and itself, a reference cycle: left
+                # alone, the handle lives until the cyclic GC runs on some other thread,
+                # pyo3 refuses to drop an unsendable handle there, and exportLibrary.db
+                # stays open: the next sync cannot replace it (WinError 32, PC test
+                # 2026-12-16). Emptying the cell frees it here, on the opening thread.
+                del onedb
 
         # --- Library Legacy: Try XML first, then PDB ---
         legacy_playlists = []  # [{name, type, parent, track_keys: [...]}]

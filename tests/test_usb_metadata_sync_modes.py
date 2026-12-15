@@ -11,6 +11,8 @@ import asyncio
 import gc
 import hashlib
 import json
+import sys
+import weakref
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +21,7 @@ import httpx
 import pytest
 
 from app import anlz_usb_export as ux
+from app import usb_manager
 from app import usb_metadata_sync as mds
 from app.anlz_writer import build_2ex, build_dat, build_ext
 from app.usb_manager import UsbSyncEngine
@@ -418,6 +421,72 @@ def test_usb_main_pull_makes_the_next_stick_sync_rebuild_export_pdb(rig) -> None
     assert _pdb_rows(rig.stick)["Track 0000"]["rating"] == (old + 2) % 6
     assert _baseline(rig.stick)["legacy_stale"] is False
     assert rig.run()["message"].startswith("Nothing to write")
+
+
+def test_stick_contents_view_lets_go_of_export_library_db(tmp_path, monkeypatch) -> None:
+    """The USB view lists the stick (GET /api/usb/{id}/contents) before any sync.
+
+    PC test 2026-12-16: the playlist walk closed over the rbox handle in a reference
+    cycle, so it outlived the call until the cyclic GC ran on another thread. pyo3 does
+    not drop an unsendable handle there, exportLibrary.db stayed open, and the metadata
+    sync clicked next failed: "exportLibrary.db on the stick is in use" (WinError 32).
+    """
+    db = tmp_path / "PIONEER" / "rekordbox" / "exportLibrary.db"
+    db.parent.mkdir(parents=True)
+    db.write_bytes(b"")
+    opened: list[weakref.ref] = []
+
+    class OneLibrary:  # rbox.OneLibrary stand-in: only refcounting may free it
+        def __init__(self, path: str) -> None:
+            opened.append(weakref.ref(self))
+
+        def get_artists(self) -> list:
+            return [SimpleNamespace(id=3, name="Artist")]
+
+        def get_albums(self) -> list:
+            return []
+
+        def get_contents(self) -> list:
+            return [
+                SimpleNamespace(
+                    id=1,
+                    title="Track",
+                    artist_id=3,
+                    album_id=None,
+                    bpmx100=12800,
+                    length=200,
+                    path="/Contents/Artist/Track.mp3",
+                )
+            ]
+
+        def get_playlists(self) -> list:
+            return [
+                SimpleNamespace(id=7, name="Crate", parent_id=0, seq=1, attribute=1),
+                SimpleNamespace(id=8, name="Set", parent_id=7, seq=1, attribute=0),
+            ]
+
+        def get_playlist_contents(self, playlist_id: int) -> list:
+            return [SimpleNamespace(content_id=1)]
+
+    monkeypatch.setitem(sys.modules, "rbox", SimpleNamespace(OneLibrary=OneLibrary))
+    monkeypatch.setattr(
+        usb_manager.UsbDetector,
+        "scan",
+        lambda *a, **k: [{"device_id": "d1", "drive": str(tmp_path)}],
+    )
+    gc.disable()
+    try:
+        out = usb_manager.UsbProfileManager.get_usb_contents("d1")
+        handle_alive = opened[0]() is not None
+    finally:
+        gc.enable()
+    assert out["library_one_status"] == "loaded"
+    assert [t["Title"] for t in out["library_one_flat"]] == ["Track"]
+    assert [(p["name"], p["parent"], p["track_keys"]) for p in out["library_one_playlists"]] == [
+        ("Crate", "ROOT", []),
+        ("Set", "Crate", ["1"]),
+    ]
+    assert not handle_alive, "exportLibrary.db handle outlived the contents call"
 
 
 def test_failed_library_write_sets_the_rows_written_so_far_back(rig) -> None:
