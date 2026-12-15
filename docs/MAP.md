@@ -365,12 +365,14 @@
 | `tests/test_batch_comment_route.py` | POST /api/tools/batch-comment. |
 | `tests/test_batch_worker.py` | Tests for app/batch_worker.py — the comment transform and the batch loop. |
 | `tests/test_bpm_regression_grid.py` | BPM from a regression line through all beats, uniform grid for steady tracks (B5). |
+| `tests/test_changelog_assemble.py` | Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md. |
 | `tests/test_clean_titles.py` | Clean titles: drop the artist from titles that repeat it, preview first. |
 | `tests/test_compare_rekordbox.py` | Unit tests for the pure comparison helpers in scripts/compare_rekordbox.py. |
 | `tests/test_cue_beatgrid_persistence.py` | Round-trip tests for the cue / beatgrid sidecar persistence. |
 | `tests/test_database.py` | Tests for `app/database.py`. |
 | `tests/test_database_save_cache.py` | Perf contracts of `app/database.py`: cached settings read + coalesced XML saves. |
 | `tests/test_db_taste.py` | taste-vector store tests (recommender-taste-llm-audio T1 — app/db_taste.py). |
+| `tests/test_dev_dashboard.py` | Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadmap summary, |
 | `tests/test_download_names_route.py` | ``POST /api/soundcloud/downloads/{sc_track_id}/names`` (artist hub T-31, Threat T18). |
 | `tests/test_download_registry.py` | Tests for app/download_registry.py — SoundCloud download dedup/history DB. |
 | `tests/test_duplicate_grouping.py` | Duplicate finder: O(n) digest grouping, parallel fingerprinting, location index. |
@@ -491,6 +493,7 @@
 
 | File | Purpose |
 |------|---------|
+| `scripts/changelog_assemble.py` | Fold changelog fragments from changelog.d/ into the [Unreleased] section of CHANGELOG.md. |
 | `scripts/check_attr_defined.py` | Fail if mypy reports any `attr-defined` error in app/. |
 | `scripts/compare_rekordbox.py` | compare_rekordbox.py — A/B accuracy harness: our engine vs Rekordbox. |
 | `scripts/dev/phrase_spike.py` | phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write. |
@@ -577,6 +580,7 @@
 | `scripts/dev/sound_component_research/structure/t7_cluster.py` | Task 7: k-medoids / agglomerative on metric (iii) and (ii)/(i-b); do nameable families emerge? |
 | `scripts/dev/sound_component_research/structure/t8_rules.py` | Rule-based families + alternative drop definition + final column table. |
 | `scripts/dev/sound_component_research/structure/t9_hybrid.py` | Task 9: hybrid structure distance = 0.5 RLE-NW (t3_metrics) + 0.5 binned 8-bar edit distance |
+| `scripts/dev_dashboard.py` | Live development dashboard: roadmap, running work, history, open decisions, research pipeline. |
 | `scripts/feature_map.py` | Feature registry plus a live overlay of which branch or worktree touches which feature. |
 | `scripts/library_analysis.py` | Whole-library analysis: which track fields are filled, how the Genre field is used, and how |
 | `scripts/library_measure_anlz.py` | Stage D of docs/LIBRARY_ANALYSIS_HANDOVER.md: read Rekordbox's own ANLZ analysis files. |

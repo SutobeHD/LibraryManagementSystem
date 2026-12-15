@@ -4479,6 +4479,43 @@ BPM from a regression line through all beats, uniform grid for steady tracks (B5
 - `test_steady_128_bpm_track_gets_exact_tempo_and_uniform_grid()`
 - `test_tempo_change_keeps_the_tracked_beats()`
 
+### `tests/test_changelog_assemble.py`
+
+Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md.
+
+- `make_repo()`
+- `read_changelog()`
+- `left()`
+- `run()`
+- `test_no_fragments_leaves_changelog_untouched()`
+- `test_new_group_goes_to_the_top_and_the_fragment_is_deleted()`
+- `test_existing_heading_gets_the_entries_at_the_top_of_its_group()`
+- `test_new_groups_and_existing_groups_in_one_fold()` — New groups go above everything; entries for the top group and a lower group
+- `test_topmost_group_wins_when_a_heading_exists_twice()`
+- `test_order_follows_file_names_not_creation_order()`
+- `test_continuation_and_nested_lines_are_kept_trailing_spaces_dropped()`
+- `test_bom_and_crlf_in_a_fragment_are_normalised()`
+- `test_crlf_changelog_keeps_crlf()`
+- `test_empty_unreleased_section()` — An empty [Unreleased] gets exactly one blank line above and below the new groups.
+- `test_fragment_already_in_changelog_is_deleted_not_folded_twice()`
+- `test_identical_fragments_in_one_batch_fold_once()`
+- `test_only_whole_entries_under_the_same_heading_count_as_folded()` — Text that matches only under another heading, or only the start of a longer
+- `test_same_entries_under_different_headings_in_one_batch_both_fold()`
+- `test_fragment_left_behind_by_a_fold_is_caught_after_a_release_cut()` — Fold, release cut, fragment deletion not committed: the entries now sit in the
+- `test_failed_delete_is_reported_and_a_rerun_skips_the_folded_fragment()`
+- `test_dry_run_prints_the_diff_and_writes_nothing()`
+- `test_failed_write_keeps_changelog_and_fragments()`
+- `test_fold_keeps_the_changelog_file_mode()` — The temp file behind the atomic write is created 0600; the fold must not
+- `test_check_accepts_valid_fragments()`
+- `test_check_rejects_bad_fragments_and_fold_writes_nothing()`
+- `test_check_rejects_non_utf8_and_subfolders()`
+- `test_check_needs_exactly_one_unreleased_heading()`
+- `test_missing_fragment_folder_means_no_fragments()`
+- `test_real_changelog_round_trips_through_fragments()` — Today's [Unreleased] entries, cut back out into fragments, fold back byte for byte.
+- `test_round_trip_after_a_release_cut_and_one_fold()` — A release cut empties [Unreleased]; after the next fold of one fragment the top
+- `test_round_trip_leaves_out_what_a_fold_cannot_reproduce()`
+- `test_repo_fragments_pass_check()` — Same as the CI step: every fragment committed in changelog.d/ is well-formed.
+
 ### `tests/test_clean_titles.py`
 
 Clean titles: drop the artist from titles that repeat it, preview first.
@@ -4628,6 +4665,46 @@ taste-vector store tests (recommender-taste-llm-audio T1 — app/db_taste.py).
 - `test_invalid_kind_rejected()`
 - `test_empty_profile_id_rejected()`
 - `test_list_and_delete_profile()`
+
+### `tests/test_dev_dashboard.py`
+
+Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadmap summary,
+
+- `projects()` — One live run (retry, results, a running and a stalled agent) + one run older than 3 days.
+- `test_parse_journal_groups_retries_and_skips_bad_lines()`
+- `test_scan_runs_reads_name_phases_states_and_issue_counts()`
+- `test_snapshot_newer_than_journal_ends_the_run()`
+- `test_quiet_run_without_snapshot_becomes_stale()`
+- `test_running_runs_keep_their_order_when_activity_alternates()`
+- `test_scan_runs_without_projects_dir_is_empty()`
+- `test_summarize_result_shapes()`
+- `test_link_reviews_attaches_verdicts_to_the_built_pr()`
+- `test_decisions_toml_validation_and_order()`
+- `test_decisions_toml_parse_error_and_missing_file()`
+- `test_repo_decisions_file_is_valid_and_open_first()`
+- `test_roadmap_state_fixture_bar_phases_and_order()`
+- `test_roadmap_state_matches_feature_map_on_the_real_registry()`
+- `test_tested_growth_cumulates_and_counts_month_dates()`
+- `test_pipeline_state_groups_docs_gates_and_unknown_states()`
+- `test_run_meta_reads_escaped_description_and_session_title()`
+- `test_default_projects_dir_is_the_main_checkout_slug()`
+- `FakeRunner`
+- `test_open_prs_parses_ci_per_job_and_drops_bad_urls()`
+- `test_merged_prs_sorted_newest_first()`
+- `test_gh_missing_or_offline_raises_a_readable_source_error()`
+- `test_dashboard_state_survives_missing_gh()`
+- `test_commits_per_day_zero_fills_and_picks_the_newer_main()`
+- `test_main_ref_prefers_local_main_when_it_contains_origin()`
+- `test_source_cache_ttl_stale_while_refresh_and_errors()`
+- `test_source_cold_start_computes_once_for_concurrent_callers()`
+- `test_sites_rescan_waits_a_minute_under_the_page_poll()`
+- `test_save_cache_replaces_the_file_whole()`
+- `test_failed_save_cache_keeps_the_old_file()`
+- `test_server_serves_page_and_state_and_rejects_foreign_hosts()`
+- `test_second_server_on_a_listening_port_fails()`
+- `test_page_polls_once_per_interval_even_when_the_tab_flickers()`
+- `test_render_page_embeds_state_without_breaking_the_script_block()`
+- `test_page_escapes_hostile_text_in_every_section()`
 
 ### `tests/test_download_names_route.py`
 
@@ -7168,6 +7245,31 @@ POST /api/xml/clean: refuse a live library, never lose the previous XML library.
 
 ## scripts/ — Dev/Build Utilities
 
+### `scripts/changelog_assemble.py`
+
+Fold changelog fragments from changelog.d/ into the [Unreleased] section of CHANGELOG.md.
+
+- `Problem`
+- `Fragment`
+- `  Fragment.where()`
+- `  Fragment.key()`
+- `Changelog`
+- `  Changelog.render()`
+- `  Changelog.searched_sections()` — (label, first, stop) of [Unreleased] and of the newest release below it.
+- `FoldResult`
+- `group_key()` — '- USB Export:' -> 'usb export'; None if the line is no group heading.
+- `heading_text()`
+- `parse_fragment()`
+- `load_fragments()`
+- `parse_changelog()`
+- `find_group()` — Index of the topmost '- <heading>:' line in [Unreleased] that heads entries.
+- `heading_above()` — Index of the '- <heading>:' line whose group holds line i, or None.
+- `find_folded()` — (section label, line index) where `frag` was already folded, else None.
+- `fold()`
+- `write_atomic()`
+- `run()` — mode: 'check', 'dry-run' or 'fold'.
+- `main()`
+
 ### `scripts/check_attr_defined.py`
 
 Fail if mypy reports any `attr-defined` error in app/.
@@ -7989,6 +8091,50 @@ Task 9: hybrid structure distance = 0.5 RLE-NW (t3_metrics) + 0.5 binned 8-bar e
 - `ed_all()`
 - `score()`
 
+### `scripts/dev_dashboard.py`
+
+Live development dashboard: roadmap, running work, history, open decisions, research pipeline.
+
+- `SourceError` — Expected failure of a data source; the message is shown on the page.
+- `run_cmd()` — (returncode, stdout, stderr).
+- `default_projects_dir()` — Claude Code's project dir of the main checkout (where workflow journals land).
+- `Source` — One data source, computed at most once per `ttl` seconds.
+- `  Source.get()`
+- `  Source.status()`
+- `gh_json()`
+- `check_state()` — One statusCheckRollup entry -> pass | fail | pending | skip | unknown.
+- `short_check_name()` — 'Python — ruff + mypy + pytest' -> 'Python'.
+- `normalize_pr()`
+- `open_prs()`
+- `merged_prs()`
+- `main_ref()` — origin/<base> unless the local <base> contains it (or is the only one).
+- `commits_per_day()`
+- `feature_row()`
+- `roadmap_state()` — Per release the numbers of `feature_map.py --roadmap` plus the feature lists.
+- `decisions_state()`
+- `tested_growth()` — Cumulative count of tested features by their `tested` date (YYYY-MM counts on the 1st).
+- `registry_state()`
+- `site_row()`
+- `sites_state()`
+- `summarize_result()` — The parts of an agent's structured output worth a glance: PR, verdict, issue counts.
+- `parse_journal()` — Events of one run -> tasks keyed by journal key; a retry reuses its key.
+- `run_meta()` — Run name, description and phase titles from <session>/workflows/scripts/<name>-<run>.js.
+- `run_snapshot()` — <session>/workflows/<run>.json, written when a run ends - None if missing or older
+- `read_run()`
+- `scan_runs()` — Every workflow run whose journal changed within `days`, running ones first.
+- `link_reviews()` — Copies of the PR rows with the verdicts of the agents that built or reviewed them.
+- `pipeline_state()`
+- `kpis()`
+- `Dashboard` — The cached data sources and the /api/state assembly.
+- `  Dashboard.state()`
+- `render_page()` — The page; with `state` a static snapshot (embedded data, no polling).
+- `DashboardServer`
+- `  DashboardServer.server_bind()`
+- `Handler`
+- `  Handler.do_GET()`
+- `  Handler.log_message()`
+- `main()`
+
 ### `scripts/feature_map.py`
 
 Feature registry plus a live overlay of which branch or worktree touches which feature.
@@ -8002,6 +8148,7 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `  Registry.release()`
 - `  Registry.unplanned()`
 - `load_registry()`
+- `load_decisions()` — User decisions, open ones first (file order kept inside each group) + validation errors.
 - `release_summary()` — Progress of one release: phase counts, merge blockers, unbuilt features, state.
 - `current_release()` — First non-'later' release that is not reached yet.
 - `path_matches()`
@@ -8011,7 +8158,7 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `  Mapper.features_for()`
 - `Site` — One construction site: an unmerged branch and/or a worktree.
 - `  Site.label()`
-- `collect_sites()`
+- `collect_sites()` — `prs` (headRefName -> PR number) skips the gh lookup - for callers that already have it.
 - `attach_activity()` — Fill Feature.activity; return feature id -> live site names when >= 2 (overlaps).
 - `compute_shares()` — Features whose paths resolve to the same tracked file share code.
 - `tracked_files()`

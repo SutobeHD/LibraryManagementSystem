@@ -28,7 +28,7 @@ Task: `Grep -n "TODO|FIXME|HACK|XXX|@todo" --type py --type js --type rs` recurs
 
 #### Agent C — CHANGELOG-Mining-Scout
 
-Brief: `CHANGELOG.md`, last ~50 commits via `git log --oneline -50`.
+Brief: `CHANGELOG.md` + the not yet folded fragments `changelog.d/*.md` (newest changes live there until `/changelog-bump`), last ~50 commits via `git log --oneline -50`.
 Task: scan for phrases hinting at incompleteness ("partial", "phase 1 of N", "follow-up", "deferred", "next step", "TODO above"), or commits referencing PRs the next-step of which hasn't shipped. Cross-check: is there already an active doc covering it? Output: ≤200 words, one bullet per candidate — commit hash / phrase / suggested follow-up.
 
 #### Agent G — GitHub-Issue-Scout
