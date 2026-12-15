@@ -71,8 +71,8 @@ DEFAULT_PORT = 8765
 POLL_SECONDS = 15
 GH_TTL = 60.0
 LOCAL_TTL = 10.0
-# One sites refresh runs `git status` in every worktree: ~9 s and ~180 git calls at 100
-# worktrees, growing with their number. With LOCAL_TTL every 2nd poll started a new scan.
+# One sites refresh runs `git status` in every worktree: 9-17 s and ~180-190 git calls at
+# 100-104 worktrees, growing with their number. With LOCAL_TTL every 2nd poll started a scan.
 SITES_TTL = 60.0
 RUN_DAYS = 3.0
 AGENT_IDLE_MINUTES = 15.0
