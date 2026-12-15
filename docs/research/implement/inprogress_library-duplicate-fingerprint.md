@@ -3,7 +3,7 @@ slug: library-duplicate-fingerprint
 title: Duplicate finder - transcoding-robust audio fingerprint, cached + cancellable scan, match classes
 owner: claude (dupfp agent)
 created: 2026-12-02
-last_updated: 2026-12-12
+last_updated: 2026-12-16
 tags: [duplicates, fingerprint, library, performance]
 related: [analysis-remix-detector, external-track-match-unified-module]
 supersedes: []
@@ -21,6 +21,7 @@ superseded_by: []
 - 2026-12-09 — implement/inprogress_ — PC proof complete incl. UI; registry `getestet`; stays inprogress_ until owner sign-off (live merge waits on decision 5)
 - 2026-12-10 — implement/inprogress_ — PR #138 open (`feat/duplicate-finder-fingerprint`); full suite at `1a5feeb` 3593 passed / 2 skipped; stays inprogress_ until owner sign-off
 - 2026-12-12 — implement/inprogress_ — PR #138 review fixes (no-duplicate scan, cached I/O failures, reference ranking, merge of "possible" groups) + UI proof; stays inprogress_ until owner sign-off
+- 2026-12-16 — implement/inprogress_ — PR #138 review: reference pool needs a copy (2-s band let another edit win, 'bass go'); stays inprogress_ until owner sign-off
 
 ## Original Idea (verbatim — never edit)
 
@@ -133,7 +134,7 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 
 ### 2026-12-11 — PR #138 review: reference + merge of "possible" groups
 - Reference key was (lossless, rounded length, kbps): 56-s WAV recording holding 40 s of a 184-s MP3 song = reference (#317), 162-s AIFF edit over the 331-s original MP3 (#310); MP3 128 with 0.6 s more lead-in over MP3 320.
-- Now per split step: full length = within 2 s (`ENCODE_MAX_DUR_DIFF_S`) of the longest remaining member; then lossless, then real kbps. Real prints (4910): 323 groups, classes 22/267/34 unchanged, 322/323 member sets identical, 5 references changed, #311 reference = 291-s m4a (178-s remix drops out: matched only the old reference).
+- Now per split step: full length = within 2 s (`ENCODE_MAX_DUR_DIFF_S`) of the longest remaining member; then lossless, then real kbps (2026-12-16: only full-length files with a copy + their copies). Real prints (4910): 323 groups, classes 22/267/34 unchanged, 322/323 member sets identical, #311 reference = 291-s m4a (178-s remix drops out: matched only the old reference). References: 4 changed as meant (#317, #310, 2 by kbps inside the 2-s band). First count said 5: the fifth ('bass go') was a regression, one member went encode -> partial (see 2026-12-16).
 - Long recordings stay references of the tracks they contain (WAV recordings already were: lossless + longest).
 - Merge: partial groups got the one-click merge of exact copies (every member but the KEEP removed, no confirm). Now per-card "Remove" tick: copies pre-ticked only when the KEEP is the reference or a copy of it, partial members never; merge always confirms with the list.
 - **Confidence:** high
@@ -145,6 +146,13 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 - Mixed group (FLAC ref, MP3 encode, 75-s test clip): MP3 pre-ticked, clip stays. KEEP = MP3 -> FLAC pre-ticked; KEEP = clip -> nothing ticked, Merge disabled. Confirm -> exactly 1 XHR, 1 path -> live 409 toast.
 - No-duplicate scan over 3 unrelated real files: status done, 0 groups; view shows "No duplicates found".
 - Copy master.db + 5 real files: size / mtime / sha256 unchanged.
+- **Confidence:** high
+
+### 2026-12-16 — PR #138 review: 2-s band let another edit be the reference
+- Group 'bass go': original AIFF 305.07 s (1535.997 kbps), its MP3 320 305.08 s (encode 0.945, BER 0.028), Luzius Schranz edit AIFF 303.55 s (1536.027 kbps, partial 0.548). Length band = all 3 full length; edit won on tag bytes -> reference. Original + MP3 only partial (0.548 / 0.542): auto KEEP = other artist's edit, MP3 copy not pre-ticked when the original is kept.
+- Fix `9353b90`: pool = full-length files with an exact/encode copy + those copies; all full-length files only when none has a copy. Then lossless, then kbps.
+- Real prints (4910): vs `e1afe0d` only 'bass go' changes (original = reference, MP3 encode 0.945, edit partial 0.548 = pre-`502b5c6` state). Dump byte-identical to the reviewer's variant (band = longest + its copies). Vs pre-`502b5c6`: 4 references changed + #311 member set.
+- Synthetic (edit = first half of the song + other music): MP3 longest / edit longest / original > 2 s below the edit. New rule 3/3; reviewer's variant 1/3 (edit longest -> edit stays reference); has-a-copy filter without the copies 2/3 (original outside the band -> MP3 reference, lossless original pre-ticked); `e1afe0d` 0/3.
 - **Confidence:** high
 
 ## Options Considered
@@ -206,6 +214,7 @@ Option B. HK hash + offset search finds 36/36 related controlled pairs incl. eve
 - 2026-12-10 — `8b5608d` ffmpeg open/read failures (file gone, locked: exit 4294967294 / 254, never negative) and failures of files changed since the index stat are transient: no permanent "unreadable" cache row.
 - 2026-12-11 — `502b5c6` reference = best copy among the full-length members (2-s band), then lossless, then kbps; 2 regression tests.
 - 2026-12-11 — `89f2b9f` DuplicateView: per-card "Remove" tick, possible matches never pre-ticked, merge confirm lists class / length / offset; node:test for the remove list.
+- 2026-12-16 — `9353b90` reference pool = full-length files with an exact/encode copy + those copies: another edit within 2 s no longer the reference ('bass go'); 3 regression cases.
 
 ## Decision / Outcome
 
