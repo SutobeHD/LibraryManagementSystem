@@ -153,6 +153,7 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 - Fix `9353b90`: pool = full-length files with an exact/encode copy + those copies; all full-length files only when none has a copy. Then lossless, then kbps.
 - Real prints (4910): vs `e1afe0d` only 'bass go' changes (original = reference, MP3 encode 0.945, edit partial 0.548 = pre-`502b5c6` state). Dump byte-identical to the reviewer's variant (band = longest + its copies). Vs pre-`502b5c6`: 4 references changed + #311 member set.
 - Synthetic (edit = first half of the song + other music): MP3 longest / edit longest / original > 2 s below the edit. New rule 3/3; reviewer's variant 1/3 (edit longest -> edit stays reference); has-a-copy filter without the copies 2/3 (original outside the band -> MP3 reference, lossless original pre-ticked); `e1afe0d` 0/3.
+- UI (Browser pane, own library copy, live): warm scan 4909/4910 from cache, 323 groups in 6.2 s. 'Bass Go': KEEP = reference = original AIFF 5:05; MP3 320 "Other encode 95%" pre-ticked; Schranz edit 5:04 "Possible 55%" stays. Merge not clicked. Copy master.db + 3 real files: size / mtime / sha256 unchanged.
 - **Confidence:** high
 
 ## Options Considered
