@@ -29,6 +29,7 @@ superseded_by: []
 - 2026-12-02 — `implement/review_` — Phase 1-4 applied (P + T + M + B + X + Q: 17 steps, TM1-TM15, R1-R75, 18 tasks); Plan-Reviewer round 1
 - 2026-12-02 — `implement/rework_` — Plan-Reviewer round 1 REWORK (9 reasons): goals + open questions (gaps 11-13), prior art (backup relation), threat model (cloud sync, restore input), API surface (settings replace + load repair), test plan (usb/history, validate_real_world, restore), task queue (T9 split, T17 deps), dependencies (Schicht-A entry), risks (unknown-schema fallback, POSIX parity-read)
 - 2026-12-02 — `implement/review_` — plan revision 2 (P + T + M + B + X + Q re-run on the 9 round-1 reasons + 3 notes + 3 own finds: 17 steps with Step 9 → 9a / 9b / 9c, TM1-TM17, R1-R92, 20 tasks); Plan-Reviewer round 2
+- 2026-12-16 — `implement/rework_` — Plan-Reviewer round 2 REWORK (5 reasons, checked against `main` `3a3d804`, 127 commits past the plan's base `2c7bec1`): goals + test plan (parity census missed 4 string-dispatched reads + new facade `get_artist_by_id`), task queue (format-converter rollback reworked on `main` → Step 9b restore claims obsolete; 21 of 91 plan refs moved / changed), task queue (test census 24 gated files), open questions + affected docs (open user decision `eigene-db-schicht-umfang` in `docs/features/_decisions.toml` not mapped), prior art (smart-list write contract of `smart-playlists-rekordbox-format`, PR #140)
 
 ## Original Idea (verbatim — never edit)
 
@@ -773,6 +774,34 @@ Plan-Reviewer pass by agent res-owndb (no sub-agents): checklist worked top to b
 9. Risk: `parity-read` opens the same copy with rbox (read-write pool) and rbdb in one process — safe on Windows only (https://www.sqlite.org/howtocorrupt.html §2.3); the plan says "read-only" without naming the platform limit.
 
 Non-blocking notes for the revision: key prompt via `getpass` (never argv / shell history); `PRAGMA cipher_compatibility` right after `PRAGMA key`, before the first read; backup destination keyed with the same key + compatibility.
+
+### 2026-12-16 — round 2 (plan revision 2) — REWORK
+Plan-Reviewer pass by agent res-owndb (no sub-agents). Revision 2 checked against `## Original Idea`, Goals, every plan section **and** today's `main` (`3a3d804`, 127 commits past the plan's code base `2c7bec1`; branch merges into `main` without conflict, `git merge-tree`). Method (scripts in the agent scratchpad, outputs summarised here): rbox census on both trees (handle calls + string-literal method names over `app/` + `scripts/`, `.venv/Lib/site-packages/rbox/_rbox.pyi` method lists); test census (`importorskip("rbox")`, `rbox.OneLibrary(` oracles, fakes, guard patches); drift check of all 91 `file:line` refs in Implementation Plan → Task Queue (cited block re-found in `main`); coverage script (TM → tests, Step / PF / OQ → Test-Plan rows, task → test refs); PyPI JSON + OSV + `gh api` freshness of `sqlcipher3`, `rbox`, `pyrekordbox`; `docs/features/_decisions.toml` + open research PRs on `main`.
+
+- [ ] Plan addresses all goals
+- [x] Plan matches `## Original Idea` — no scope-creep
+- [ ] Open questions answered or deferred
+- [ ] Prior Art referenced — no duplicated past work
+- [x] Threat Model present + each threat has a test (or N/A justified) — TM1-TM17 → existing R rows (script)
+- [x] Migration Path present + rollback documented (or N/A justified)
+- [x] Performance Budget set + worst-case scenario documented (or N/A justified)
+- [x] API / UX Surface enumerated for every layer touched — `SetReq` (`extra=allow`, `strict`) + whole-file `POST /api/settings` + `GET /api/library/status` unchanged on `main` (lines moved, reason 2)
+- [x] Telemetry defined for shipped behavior (or N/A justified)
+- [ ] Test Plan covers every Threat + every Step + every Perf row
+- [ ] Task Queue items are small + independently committable + reference Steps + Tests
+- [x] Dependencies audited — new libs have Schicht-A entries — re-check 2026-12-16: `sqlcipher3` 0.6.5, `sqlcipher3-wheels` 0.5.7, `rbox` 0.3.2, `pyrekordbox` 0.5.0 still latest (PyPI JSON); OSV 0 for `sqlcipher3` / `sqlcipher3-wheels` / `pysqlcipher3`; rbox `main` no functional commit since 2026-11-28 (`gh api`, only a pre-commit bump 2026-12-14)
+- [x] Risk mitigations defined
+- [x] Rollback path clear
+- [ ] Affected docs identified (`architecture.md`, `FILE_MAP.md`, indexes, `CHANGELOG.md`)
+
+**Rework reasons:**
+1. Parity surface incomplete (goals G1, test plan): `_NameLookup` (`app/usb_manager.py:1159-1193`) dispatches by string — `get_artists` + `get_artist_by_id` (`:1422`, `:1991`), `get_albums` + `get_album_by_id` (`:1992`) — present already at `2c7bec1`, missed by the OQ1 handle regex → parity surface 36 MasterDb methods (16 writes + 20 reads), not 32. rbdb without them → USB sync + XML export artist / album names silently `""` (`_NameLookup` swallows the error, `:1178-1180`). `main` adds facade passthrough `get_artist_by_id` (`app/database.py:1593-1599`) for a new facade caller, `app/metadata_fixer/applier.py` (`get_content_by_id`, `update_content`, `get_artist_by_id`; revert rewrites one column from a raw-row snapshot, `:497`, `:560-575`). Step 3, R21, Problem count, census rule.
+2. Plan pinned to `2c7bec1`; 21 of 91 plan refs moved (17) or changed (4) on `main`. Load-bearing change: the format-converter rollback no longer copies the snapshot back — per-track `update_content`, snapshot = manual emergency backup (`app/library_format_swap.py:789-813`, `:1802-1825`; registry format-converter notes, PR #127) — and the artist-merge revert replays its journal (`app/artist_store/merge.py:1512-1540`). No in-app file-level restore exists on `main` → Step 9b's `close_all()` "before rollback copies" sites, gap 10's "restore over open handles", the Prior-Art backup paragraph, the Out item "format-swap rollback todo" and two Files-touched rows are stale.
+3. Test census stale (task queue T15): `main` has 24 `importorskip("rbox")` files (new: `tests/test_soundcloud_downloader.py`, 2 tests gated "app.main needs rbox"), 8 of them `rbox.OneLibrary(` oracles; 37 more test files mention rbox (fake module 6, rbox-shaped fake handles incl. `tests/test_library_format_swap.py` + `tests/test_metadata_fixer_applier.py`, guard patches, docstrings). Step 15 / T15 / Files touched name rev-2 counts that no longer hold.
+4. Open user decision not mapped (open questions, gate decisions, affected docs): `docs/features/_decisions.toml` on `main` holds `eigene-db-schicht-umfang` (open since 2026-12-01): A = only the missing writes (MyTags, track delete, smart-list update), reads stay on rbox · B = full replacement · C = own repo as a library; recorded recommendation "A zuerst". The plan is B (+ C as a later split) without naming the entry, without saying why it departs from "A zuerst", and without an answer path (the file wants the answer in the first implementation commit). Prior Art also misses `live-duplikat-merge` (open; real merge with delete waits for this layer) and the answered `eigener-rbox-ersatz` (the user's own words: "damit wir nicht abhängig sind").
+5. Cross-doc contract missing (prior art, Step 12, test plan): `smart-playlists-rekordbox-format` (`approvalgate_`, PR #140) consumes T6 + T12 — its Option C switches to an in-place `update_smart_list` "when T12 lands". Its OQ1 / OQ7 facts: SmartList root `Id` = playlist ID as **signed int32** (38 / 38 real lists, 18 = ID − 2³²); rbox writes the rule XML before the ID exists (`Id` ≠ ID). Step 12 has no `Id` rule, no create-with-rule path (`create_playlist_node`), no in-place guarantee (ID, UUID, parent, seq kept), no test → two docs would define the smart-list write differently.
+
+Non-blocking notes for the revision: R40 / R17 / R67 "Covers" lack their TM3 / TM8 / TM9 back-reference; state which tree each ref section is pinned to (Findings stay historical at `2c7bec1`); the census must be re-run at each task start because `main` keeps adding rbox callers (`metadata_fixer` did since 2026-12-02).
 
 ## Approval Summary
 
