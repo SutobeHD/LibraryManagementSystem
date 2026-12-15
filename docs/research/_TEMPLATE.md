@@ -315,7 +315,7 @@ Stage 3 Reviewer-Agent (`review_`). Unchecked box or rework reason → `rework_`
 - [ ] Dependencies audited — new libs have Schicht-A entries
 - [ ] Risk mitigations defined
 - [ ] Rollback path clear
-- [ ] Affected docs identified (`architecture.md`, `FILE_MAP.md`, indexes, `CHANGELOG.md`)
+- [ ] Affected docs identified (`architecture.md`, `FILE_MAP.md`, indexes, changelog fragment `changelog.d/<slug>.md`)
 
 **Rework reasons:**
 - …
@@ -397,7 +397,7 @@ Required by `archived/*`. Stage 4 Doc-Sync-Agent populates the checklist; user s
 - [ ] `docs/backend-index.md` (if backend changed)
 - [ ] `docs/frontend-index.md` (if frontend changed)
 - [ ] `docs/rust-index.md` (if Rust/Tauri changed)
-- [ ] `CHANGELOG.md` (if user-visible)
+- [ ] Changelog fragment `changelog.d/<slug>.md` (if user-visible; `/changelog-bump` folds it into `CHANGELOG.md`)
 
 ## Links
 
