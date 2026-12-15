@@ -762,6 +762,7 @@ class MetadataSync:
         self._source = source
         self.baseline_path = Path(engine.usb_pioneer) / BASELINE_NAME
         self.library_id = library_key(engine.local_path)
+        self.writer_error = ""
 
     @property
     def library(self) -> Any:
@@ -1041,7 +1042,10 @@ class MetadataSync:
             return plan, rows, backups
 
     def _rewrite(self, library_types: list[str], plan: Plan | None) -> Generator[dict, None, bool]:
-        """Both stick writers, no audio copied, with the plan's overlay + ANLZ keep."""
+        """Both stick writers, no audio copied, with the plan's overlay + ANLZ keep.
+
+        A failing writer's error is the last event yielded; `self.writer_error` keeps it.
+        """
         eng = self.engine
         playlist_ids = list(self.profile.get("sync_playlists") or [])
         eng.copy_new_audio = False
@@ -1064,7 +1068,11 @@ class MetadataSync:
             eng.metadata_overlay = {}
             eng.anlz_keep = {}
         if not last:
-            yield _error("The stick writers reported nothing.")
+            last = _error("The stick writers reported nothing.")
+            yield last
+        self.writer_error = (
+            "" if last.get("stage") == "complete" else str(last.get("message") or "")
+        )
         return last.get("stage") == "complete"
 
     def _new_baseline(self, plan: Plan, rewritten: bool) -> tuple[dict[str, Any], list[str], int]:
@@ -1258,6 +1266,11 @@ class MetadataSync:
         if opts.writes_stick and plan.rewrite_reasons:
             ok = yield from self._rewrite(library_types, plan)
             if not ok:
+                if pc_rows:  # the caller shows the last event only: say what did land
+                    yield _error(
+                        f"{pc_rows} track(s) updated in the library (snapshot taken), but the "
+                        f"stick was not rewritten: {self.writer_error or 'stick writers failed'}"
+                    )
                 return
             rewritten = True
 

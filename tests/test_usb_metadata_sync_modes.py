@@ -423,6 +423,32 @@ def test_usb_main_pull_makes_the_next_stick_sync_rebuild_export_pdb(rig) -> None
     assert rig.run()["message"].startswith("Nothing to write")
 
 
+def test_stick_write_failure_after_a_library_write_says_what_landed(rig, monkeypatch) -> None:
+    """Smart writes the library first, then the stick. PC test 2026-12-16: the stick write
+    failed (file in use) and the panel showed only that, not the 3 values the library had
+    already taken (snapshot taken). The last event, the one the route returns, says both.
+    """
+    from app import usb_one_library
+
+    assert rig.run()["stage"] == "complete"
+    old = _pdb_rows(rig.stick)["Track 0000"]["rating"]
+    _edit_stick(rig.stick, "Track 0000", rating=(old + 1) % 6)
+    remove = usb_one_library._remove_stick_file
+    monkeypatch.setattr(usb_one_library, "_remove_stick_file", lambda _p: False)
+
+    failed = rig.run("smart")
+    assert failed["stage"] == "error"
+    assert failed["message"].startswith("1 track(s) updated in the library (snapshot taken)")
+    assert "in use by another program" in failed["message"]
+    monkeypatch.setattr(usb_one_library, "_remove_stick_file", remove)
+
+    healed = rig.run("smart")  # library == stick now; the stick files catch up
+    assert healed["stage"] == "complete" and healed["written"]["stick_files"], healed
+    assert healed["written"]["library_rows"] == 0
+    assert _pdb_rows(rig.stick)["Track 0000"]["rating"] == (old + 1) % 6
+    assert rig.run("smart")["message"].startswith("Nothing to write")
+
+
 def test_stick_contents_view_lets_go_of_export_library_db(tmp_path, monkeypatch) -> None:
     """The USB view lists the stick (GET /api/usb/{id}/contents) before any sync.
 
