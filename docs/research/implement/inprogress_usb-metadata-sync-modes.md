@@ -3,7 +3,7 @@ slug: usb-metadata-sync-modes
 title: USB metadata sync modes - smart / manual, USB is Main, category choice
 owner: claude
 created: 2026-12-11
-last_updated: 2026-12-11
+last_updated: 2026-12-16
 tags: [usb, metadata, sync, master.db, onelibrary, anlz]
 related: []
 supersedes: []
@@ -17,6 +17,7 @@ superseded_by: []
 ## Lifecycle
 
 - 2026-12-11 — `implement/inprogress_` — created directly in inprogress_; approved in chat by the user 2026-12-01 (decision list point 7); built on `feat/metadata-sync-modes`
+- 2026-12-16 — `implement/inprogress_` — T3 + T4 done: route options, panel, PC test on the library copy (171/171), UI check; stays inprogress_ until the user signs off graduation
 
 ## Original Idea (verbatim — never edit)
 
@@ -50,6 +51,13 @@ Context (not the user's words): point 7 = metadata sync modes of the USB view (s
 - Precedent for LMS files on the stick: `PIONEER/Artwork/.lms-artwork.json`. Precedent for `master.db` snapshot sets: `phrase_db_writer.backup_master_db(marker=...)` (artist merge uses `.mergebak-`, keep 5).
 - XML mode: XML Rating raw 0..255 vs stick 0..5 -> stick -> PC and smart need live mode.
 
+### 2026-12-16 — PC test (library copy, 40-track folder stick)
+- rbox 0.1.7 refuses every `master.db` write while Rekordbox.exe runs (`MasterDbError: Rekordbox is running`), even on a copy -> app guard (409) matches rbox; test process enabled `set_unsafe_writes` on the copy handle only.
+- USB is Main writes no stick file -> `export.pdb` / `rekordbox.xml` lagged `exportLibrary.db` for good (next PC is Main saw library == stick). Fix: baseline `legacy_stale`, next stick-writing run rebuilds.
+- `GET /api/usb/{id}/contents` leaked the OneLibrary handle (closure cycle, freed by GC on another thread, pyo3 refuses) -> next sync WinError 32. Fix: release in `finally`.
+- Stick write failing after a library write showed only the writer error -> last event now names the library rows written.
+- Stick `rekordbox.xml` Rating = 0..5, Rekordbox XML scale 0/51/../255 -> pre-existing, registry todo.
+
 ## Recommendation
 
 - Plan first, write second: `app/usb_metadata_sync.py` builds a per-track, per-category plan from PC values, stick values (`exportLibrary.db` + stick ANLZ) and a baseline (last agreed values, `PIONEER/.lms-metadata-sync.json`).
@@ -80,5 +88,5 @@ Context (not the user's words): point 7 = metadata sync modes of the USB view (s
 
 - [x] T1 `app/usb_metadata_sync.py`: options, readers, baseline, plan + decisions — tests: decision table
 - [x] T2 Apply: `master.db` write (guard, snapshot, lock, set-back), stick rewrite with overlays + ANLZ keep, baseline save, no-op skip — tests: end-to-end template stick
-- [ ] T3 Route options + `dry_run` (`app/main.py`), panel controls + result view
-- [ ] T4 PC test on the library copy (API + read-back + UI) + registry + CHANGELOG + maps
+- [x] T3 Route options + `dry_run` (`app/main.py`), panel controls + result view
+- [x] T4 PC test on the library copy (API + read-back + UI) + registry + CHANGELOG + maps

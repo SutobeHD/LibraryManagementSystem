@@ -6727,6 +6727,8 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_manual_pc_main_category_choice_keeps_unticked_values_on_the_stick()`
 - `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`
 - `test_usb_main_pull_makes_the_next_stick_sync_rebuild_export_pdb()` — A CDJ edit lands in exportLibrary.db only; USB is Main writes no stick file.
+- `test_stick_write_failure_after_a_library_write_says_what_landed()` — Smart writes the library first, then the stick.
+- `test_stick_contents_view_lets_go_of_export_library_db()` — The USB view lists the stick (GET /api/usb/{id}/contents) before any sync.
 - `test_failed_library_write_sets_the_rows_written_so_far_back()`
 - `test_smart_newer_side_wins_and_stick_cue_edits_stay_on_the_stick()`
 - `route()` — `/api/usb/sync` with the profile, the library and the engine's run stubbed.
