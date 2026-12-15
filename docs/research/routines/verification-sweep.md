@@ -35,7 +35,7 @@ Find tests that run green but prove little: functions with **zero** `assert`, te
 
 #### Agent D — Drift-Scout
 
-Compare docs vs reality: `docs/architecture.md` data flows vs current code paths; `docs/backend-index.md` route list vs actual `@app` routes in `app/main.py`; `docs/FILE_MAP.md` / `docs/MAP_L2.md` entries pointing at moved/deleted files; `CHANGELOG.md` claims vs shipped behaviour. Also run `python scripts/regen_maps.py --check` and report drift.
+Compare docs vs reality: `docs/architecture.md` data flows vs current code paths; `docs/backend-index.md` route list vs actual `@app` routes in `app/main.py`; `docs/FILE_MAP.md` / `docs/MAP_L2.md` entries pointing at moved/deleted files; `CHANGELOG.md` + not yet folded `changelog.d/*.md` fragment claims vs shipped behaviour. Also run `python scripts/regen_maps.py --check` and report drift.
 
 #### Agent Q — Quality-Debt-Trend-Scout
 
