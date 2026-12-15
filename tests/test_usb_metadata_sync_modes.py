@@ -7,6 +7,7 @@ library stand-in (rows with usn / updated_at, metadata writes) under `tmp_path`.
 
 from __future__ import annotations
 
+import asyncio
 import gc
 import hashlib
 import json
@@ -14,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from app import anlz_usb_export as ux
@@ -447,3 +449,70 @@ def test_smart_newer_side_wins_and_stick_cue_edits_stay_on_the_stick(rig) -> Non
     assert again["plan"]["kept_on_stick"] == {"hot_cues": 1}
     assert _files(rig.stick) == before
     assert len(rig.lib.writes) == writes
+
+
+# ── route ────────────────────────────────────────────────────────────────
+
+
+def _post_sync(body: dict, headers: dict) -> httpx.Response:
+    from app.main import app
+
+    async def _go() -> httpx.Response:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+            return await ac.post("/api/usb/sync", json=body, headers=headers)
+
+    return asyncio.run(_go())
+
+
+@pytest.fixture
+def route(tmp_path: Path, monkeypatch):
+    """`/api/usb/sync` with the profile, the library and the engine's run stubbed."""
+    from app import main
+
+    seen: list = []
+    events: list[dict] = [{"stage": "complete", "message": "ok", "progress": 100}]
+
+    def sync_metadata(_engine, _profile, _libs, options=None):
+        seen.append(options)
+        yield from events
+
+    monkeypatch.setattr(
+        main, "_get_or_create_profile", lambda _id: {"device_id": "dev", "drive": str(tmp_path)}
+    )
+    monkeypatch.setattr(main, "db", SimpleNamespace(active_db=SimpleNamespace(db_path="m.db")))
+    monkeypatch.setattr(main.UsbSyncEngine, "sync_metadata", sync_metadata)
+    return SimpleNamespace(seen=seen, events=events)
+
+
+def test_route_passes_the_panel_options_and_keeps_the_old_default(route, auth_token) -> None:
+    old = _post_sync({"device_id": "dev", "sync_type": "metadata"}, auth_token)
+    assert old.status_code == 200 and old.json()["status"] == "success"
+    assert route.seen[-1].is_default and not route.seen[-1].dry_run
+
+    body = {
+        "device_id": "dev",
+        "sync_type": "metadata",
+        "metadata_mode": "smart",
+        "metadata_categories": ["ratings", "play_counts"],
+        "dry_run": True,
+    }
+    assert _post_sync(body, auth_token).status_code == 200
+    assert route.seen[-1] == SyncOptions("smart", "pc", frozenset({"ratings"}), True)
+
+
+def test_route_refuses_unknown_options_before_any_run(route, auth_token) -> None:
+    for bad in ({"metadata_mode": "auto"}, {"metadata_categories": ["bpm"]}):
+        r = _post_sync({"device_id": "dev", "sync_type": "metadata", **bad}, auth_token)
+        assert r.status_code == 400, r.text
+    assert route.seen == []
+
+
+def test_route_answers_409_while_rekordbox_blocks_a_library_write(route, auth_token) -> None:
+    msg = "Rekordbox is running. Close it before syncing stick metadata into the library."
+    route.events[:] = [
+        {"stage": "error", "message": msg, "progress": -1, "code": "rekordbox_running"}
+    ]
+    body = {"device_id": "dev", "sync_type": "metadata", "metadata_main": "usb"}
+    r = _post_sync(body, auth_token)
+    assert (r.status_code, r.json()["detail"]) == (409, msg)

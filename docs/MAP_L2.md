@@ -154,6 +154,8 @@ Ready one track's ANLZ trio for a USB stick: the transform Rekordbox applies on 
 - `is_complete_anlz()` — PMAI root, 28-byte header, `len_file == size`, tag chain ending exactly at EOF.
 - `mask_pssi()` — XOR-mask a plain PSSI tag the way Rekordbox 6+ writes it to a stick.
 - `to_usb_bytes()` — `data` with PPTH := `usb_audio_path` (kept when that is empty) and PSSI masked.
+- `tag_key()` — `(magic, cue list type)` of one tag: PCOB/PCO2 type 1 = hot cues, 0 = memory cues.
+- `replace_tags()` — `data` with every tag whose key is in `kept` swapped for those bytes, `len_file` fixed.
 - `export_trio()` — Write `src_dat` and its `.EXT`/`.2EX` siblings into `dst_dir`, transformed for USB.
 
 ### `app/anlz_writer.py`
@@ -1511,13 +1513,67 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbSyncEngine.calculate_diff()` — What a sync would change on the stick.
 - `  UsbSyncEngine.sync_collection()`
 - `  UsbSyncEngine.sync_playlists()`
-- `  UsbSyncEngine.sync_metadata()` — PC -> stick: rewrite exportLibrary.db, export.pdb and rekordbox.xml, copy no audio.
+- `  UsbSyncEngine.sync_metadata()` — Metadata-only sync, no audio copied: modes, direction and categories.
 - `UsbActions` — High-level USB operations.
 - `  UsbActions.eject()` — Safely eject a USB drive on Windows with timeout/verification (Req 23).
 - `  UsbActions.set_label()` — Sets the volume label for a drive.
 - `  UsbActions.format_drive()` — Wipe and re-format a USB drive, then re-create the Pioneer skeleton.
 - `  UsbActions.reset()` — Wipe PIONEER folder on USB and rebuild structure.
 - `  UsbActions.update_all()` — Sync all connected USB devices according to their profiles.
+
+### `app/usb_metadata_sync.py`
+
+USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice.
+
+- `OptionsError` — Unknown mode, main source or category.
+- `RekordboxRunningError` — Rekordbox holds master.db open; nothing was written.
+- `SyncOptions` — What one metadata sync does.
+- `  SyncOptions.parse()` — Validated options; None = default.
+- `  SyncOptions.usb_main()`
+- `  SyncOptions.may_write_pc()`
+- `  SyncOptions.writes_stick()`
+- `  SyncOptions.is_default()`
+- `  SyncOptions.active_categories()` — Ticked categories in panel order, minus what this direction cannot carry.
+- `  SyncOptions.to_dict()`
+- `row_values()` — Row categories as the stick stores them — the OneLibrary writer's own rules.
+- `category_tags()` — `{suffix: {tag key: tag bytes}}` of one ANLZ category, first tag per key.
+- `category_digest()` — Short digest of one ANLZ category's tags (equal bytes -> equal digest).
+- `AnlzSide` — One side's ANLZ state for one track.
+- `  AnlzSide.cache()`
+- `  AnlzSide.kept_tags()` — The tags of `categories` read fresh from this side's files, per suffix.
+- `load_anlz()` — First candidate `.DAT` whose trio validates (the writer's own pick), digested.
+- `pc_anlz_candidates()` — The `.DAT` files the OneLibrary writer would try, minus its analysis fallback.
+- `StickRow`
+- `read_stick_rows()` — Track rows of a stick's `exportLibrary.db` (rbox; the file is SQLCipher).
+- `match_rows()` — PC track id -> its stick row.
+- `library_key()` — Stable, non-identifying id of the library a baseline belongs to.
+- `load_baseline()` — `(baseline, state)`; state none | ok | other_library | unreadable.
+- `save_baseline()` — Write `data` atomically; False (no write) when the file already says the same.
+- `Decision`
+- `decide()` — Where one value goes.
+- `TrackPlan`
+- `  TrackPlan.base_values()`
+- `  TrackPlan.final_value()` — The value both sides agree on after the sync (the new baseline value).
+- `  TrackPlan.stick_target()` — What the stick holds after a rewrite.
+- `  TrackPlan.kept_anlz()` — ANLZ categories whose stick tags a rewrite keeps (not synced, or stick-side change).
+- `Plan`
+- `  Plan.count()`
+- `  Plan.conflicts()`
+- `  Plan.pc_updates()` — `({track id: master.db updates}, {track id: the values before})` for TO_PC.
+- `  Plan.overlay()` — Row values a rewrite takes from the stick instead of the library.
+- `  Plan.anlz_keep()` — Per track: the stick's own ANLZ tags a rewrite puts back (read fresh).
+- `  Plan.summary()`
+- `playlists_signature()` — Digest of the playlist tree the stick gets: what `_write_playlists` writes, in order.
+- `OverlaySource` — A LibrarySource whose track dicts carry per-track overrides.
+- `  OverlaySource.iter_tracks()`
+- `  OverlaySource.get_track()`
+- `PlanError` — The stick or the library could not be read.
+- `LibraryWriteError` — A master.db write failed; the message says what was set back.
+- `MetadataSync` — One metadata sync of one stick: plan, then the writes the plan needs.
+- `  MetadataSync.library()`
+- `  MetadataSync.source()`
+- `  MetadataSync.build_plan()`
+- `  MetadataSync.run()`
 
 ### `app/usb_mysettings.py`
 
@@ -6656,6 +6712,24 @@ Metadata sync rewrites the stick databases and copies no audio (PC test 2026-11-
 - `test_metadata_only_rewrites_rows_and_copies_no_audio()`
 - `test_engine_metadata_sync_needs_an_export()`
 - `test_engine_metadata_sync_runs_both_writers_without_copying()`
+
+### `tests/test_usb_metadata_sync_modes.py`
+
+USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice.
+
+- `test_options_parse_validates_and_drops_play_counts()`
+- `test_decision_table()`
+- `test_replace_tags_swaps_one_category_and_keeps_the_file_valid()`
+- `rig()`
+- `test_pc_main_writes_once_then_nothing_and_a_normal_sync_drops_the_baseline()`
+- `test_manual_pc_main_category_choice_keeps_unticked_values_on_the_stick()`
+- `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`
+- `test_failed_library_write_sets_the_rows_written_so_far_back()`
+- `test_smart_newer_side_wins_and_stick_cue_edits_stay_on_the_stick()`
+- `route()` — `/api/usb/sync` with the profile, the library and the engine's run stubbed.
+- `test_route_passes_the_panel_options_and_keeps_the_old_default()`
+- `test_route_refuses_unknown_options_before_any_run()`
+- `test_route_answers_409_while_rekordbox_blocks_a_library_write()`
 
 ### `tests/test_usb_mysettings.py`
 
