@@ -1609,7 +1609,8 @@ class UsbSyncEngine:
             from .library_source import from_db
             from .usb_one_library import OneLibraryUsbWriter
 
-            source = from_db(global_db)
+            # Any: OverlaySource is a duck-typed LibrarySource (delegates via __getattr__).
+            source: Any = from_db(global_db)
             if self.metadata_overlay:
                 from .usb_metadata_sync import OverlaySource
 
