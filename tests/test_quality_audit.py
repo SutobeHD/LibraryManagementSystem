@@ -473,16 +473,46 @@ def test_tool_failure_codes_are_not_file_problems() -> None:
         assert not probe.is_tool_error(err)
 
 
-def test_ffprobe_that_cannot_start_reports_a_tool_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    def run(rc: int, err: bytes):
-        return lambda cmd, **kw: subprocess.CompletedProcess(cmd, rc, b"", err)
+def test_ffprobe_that_cannot_start_reports_a_tool_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing = str(tmp_path / "no-ffprobe")
+    monkeypatch.setattr(probe.ffmpeg_resolver, "resolve_ffprobe", lambda: missing)
+    assert probe.ffprobe("t.aiff").error == "ffprobe-missing"
 
-    monkeypatch.setattr(probe.ffmpeg_resolver, "resolve_ffprobe", lambda: "ffprobe")
-    monkeypatch.setattr(probe.subprocess, "run", run(0xC0000142, b""))
+    def run(rc: int, err: bytes):
+        return lambda cmd: subprocess.CompletedProcess(cmd, rc, b"", err)
+
+    monkeypatch.setattr(probe, "_run_ffprobe", run(0xC0000142, b""))
     assert probe.is_tool_error(probe.ffprobe("t.aiff").error)
-    monkeypatch.setattr(probe.subprocess, "run", run(1, b"t.aiff: Invalid data found"))
+    monkeypatch.setattr(probe, "_run_ffprobe", run(1, b"t.aiff: Invalid data found"))
     info = probe.ffprobe("t.aiff")
     assert info.error and not probe.is_tool_error(info.error)  # the file's own problem
+
+
+def test_ffprobe_timeout_returns_when_a_child_of_ffprobe_keeps_its_pipes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ffprobe timeout holds although a child of the killed ffprobe keeps the pipes.
+
+    Review PR #139 repro (.cmd ffprobe whose child waits 20 s, writes nothing, timeout
+    2 s): subprocess.run killed only the .cmd, then waited (Windows: without a limit)
+    for the pipes to close - 20.25 s. ffprobe runs before every decode and inside a
+    spectrogram render slot, so a stop stayed in 'stopping' that long.
+    """
+    marker = tmp_path / "spawned"
+    code = _wrapper("import time; time.sleep(12)", marker)
+    real_popen = subprocess.Popen
+    monkeypatch.setattr(probe.ffmpeg_resolver, "resolve_ffprobe", lambda: "ffprobe")
+    monkeypatch.setattr(
+        probe.subprocess, "Popen", lambda cmd, **kw: real_popen([sys.executable, "-c", code], **kw)
+    )
+    monkeypatch.setattr(probe, "FFPROBE_TIMEOUT_S", 2.0)
+    t0 = time.monotonic()
+    info = probe.ffprobe("wrapped.flac")
+    assert info.error == "ffprobe-timeout"
+    assert marker.exists()  # the pipe-holding child was running when the timeout hit
+    assert time.monotonic() - t0 < 2.0 + 2.5
 
 
 def test_measure_file_raises_tool_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -521,6 +551,19 @@ def _child_decoder(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
     )
 
 
+def _wrapper(child: str, marker: Path) -> str:
+    """Code of a shim / .cmd wrapper: starts ``child`` on its own pipes, touches ``marker``, waits.
+
+    Killing the wrapper leaves ``child`` running with the pipes.
+    """
+    return (
+        "import pathlib, subprocess, sys, time; "
+        f"subprocess.Popen([sys.executable, '-c', {child!r}], stdout=sys.stdout, "
+        "stderr=sys.stderr, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)); "
+        f"pathlib.Path({str(marker)!r}).touch(); time.sleep(30)"
+    )
+
+
 def test_decode_that_writes_nothing_times_out_and_stops(monkeypatch: pytest.MonkeyPatch) -> None:
     """An ffmpeg that writes nothing is killed at the decode timeout and on stop.
 
@@ -552,14 +595,7 @@ def test_decode_returns_when_a_child_of_the_decoder_keeps_its_pipes(
     the kill the decode still waited 5 s per pipe reader, stop at 1 s returned at 11 s.
     """
     marker = tmp_path / "spawned"
-    grandchild = "import time; time.sleep(6)"
-    _child_decoder(
-        monkeypatch,
-        "import pathlib, subprocess, sys, time; "
-        f"subprocess.Popen([sys.executable, '-c', {grandchild!r}], "
-        "stdout=sys.stdout, stderr=sys.stderr); "
-        f"pathlib.Path({str(marker)!r}).touch(); time.sleep(30)",
-    )
+    _child_decoder(monkeypatch, _wrapper("import time; time.sleep(6)", marker))
     monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 15)
     stop_at: list[float] = []
 

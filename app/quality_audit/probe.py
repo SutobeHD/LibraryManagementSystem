@@ -134,6 +134,38 @@ def _int_or_none(v: Any) -> int | None:
     return i if i > 0 else None
 
 
+def _run_ffprobe(cmd: list[str]) -> subprocess.CompletedProcess[bytes] | None:
+    """Run ffprobe; None when it ran past FFPROBE_TIMEOUT_S and was killed.
+
+    Not ``subprocess.run``: on a timeout it kills ffprobe and then waits, on Windows
+    without a limit, until the pipes close. Behind a shim or a .cmd wrapper the real
+    ffprobe is a child of the killed process and keeps them open until it ends: a 2 s
+    timeout returned after 20 s (review PR #139) and held a scan stop or a spectrogram
+    render slot that long. Here the pipes get POLL_S after the kill; readers still
+    blocked on a child's pipe are left behind.
+    """
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        creationflags=_WIN_FLAGS,
+    )
+    try:
+        out, err = proc.communicate(timeout=FFPROBE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        _kill(proc)
+        try:
+            proc.communicate(timeout=POLL_S)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.wait(timeout=KILL_WAIT_S)
+            except subprocess.TimeoutExpired:
+                logger.warning("quality: ffprobe pid %s did not exit after kill", proc.pid)
+        return None
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
 def ffprobe(path: str) -> ProbeInfo:
     """Probe ``path``. Never raises; failures come back in ``error``."""
     binary = ffmpeg_resolver.resolve_ffprobe()
@@ -150,15 +182,13 @@ def ffprobe(path: str) -> ProbeInfo:
         path,
     ]
     try:
-        r = subprocess.run(
-            cmd, capture_output=True, timeout=FFPROBE_TIMEOUT_S, creationflags=_WIN_FLAGS
-        )
+        r = _run_ffprobe(cmd)
     except FileNotFoundError:
         return ProbeInfo(None, None, None, None, None, None, None, error="ffprobe-missing")
-    except subprocess.TimeoutExpired:
-        return ProbeInfo(None, None, None, None, None, None, None, error="ffprobe-timeout")
     except OSError as e:
         return ProbeInfo(None, None, None, None, None, None, None, error=f"ffprobe-os:{e.errno}")
+    if r is None:
+        return ProbeInfo(None, None, None, None, None, None, None, error="ffprobe-timeout")
     try:
         data = json.loads((r.stdout or b"").decode("utf-8", errors="replace") or "{}")
     except json.JSONDecodeError:
