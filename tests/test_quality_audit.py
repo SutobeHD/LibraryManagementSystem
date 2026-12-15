@@ -615,6 +615,40 @@ def test_decode_returns_when_a_child_of_the_decoder_keeps_its_pipes(
     assert time.monotonic() - t0 < 1.0 + 2.5
 
 
+def test_a_decoder_left_running_by_a_stop_gets_a_closed_pipe_and_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real decoder behind a killed wrapper fails its next write after a stop and exits.
+
+    Review PR #139 repro (real ffmpeg behind a .cmd wrapper, 300 s WAV, stop after the
+    first chunk): the decode's stdout stayed open, so the orphaned ffmpeg blocked on the
+    full pipe for good and kept the audio file open - rename failed with WinError 32 at
+    15/30/45/60 s, until the sidecar restarted.
+    """
+    marker, ended = tmp_path / "spawned", tmp_path / "ended"
+    writer = (
+        "import os, pathlib, sys, threading\n"
+        "threading.Timer(60, os._exit, (1,)).start()\n"  # bounds a red run
+        "try:\n"
+        "    while True:\n"
+        "        sys.stdout.buffer.write(bytes(1 << 16))\n"
+        "        sys.stdout.buffer.flush()\n"
+        "except OSError:\n"
+        f"    pathlib.Path({str(ended)!r}).touch()\n"
+        "os._exit(0)\n"
+    )
+    _child_decoder(monkeypatch, _wrapper(writer, marker))
+    got: list[int] = []
+    d = probe.decode_profile(
+        "wrapped.flac", SR, 2, should_stop=lambda: bool(got), on_pcm=lambda b: got.append(len(b))
+    )
+    assert d.stopped and got  # the PCM came from the writer: the wrapper writes nothing
+    deadline = time.monotonic() + 5
+    while not ended.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert ended.exists()
+
+
 def test_decode_reads_the_whole_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
     """The pipe reader thread hands over every byte and ends with the process."""
     _child_decoder(monkeypatch, f"import sys; sys.stdout.buffer.write(bytes({SR * 3 * 4}))")

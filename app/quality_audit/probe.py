@@ -414,6 +414,14 @@ def decode_profile(
         except (OSError, ValueError) as e:
             logger.debug("quality: decode pipe read ended (%s)", type(e).__name__)
         finally:
+            # This reader is the pipe's only user. Closed, a decoder that outlived the kill
+            # (the real ffmpeg behind a shim / .cmd wrapper) fails its next write and exits.
+            # Left open, it blocked on the full pipe for good and kept the audio file open:
+            # rename -> WinError 32 a minute after a stop (review PR #139).
+            try:
+                proc.stdout.close()
+            except OSError as e:
+                logger.debug("quality: decode pipe close failed (%s)", type(e).__name__)
             _put(b"")
 
     t_out = threading.Thread(target=_read_stdout, name="quality-decode-out", daemon=True)
