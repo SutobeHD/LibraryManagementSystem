@@ -267,7 +267,7 @@ def downloads(monkeypatch) -> list[dict[str, Any]]:
         task_id = f"task-{len(calls)}"
         callback = kwargs.get("on_complete")
         if callback is not None:
-            callback(task_id, True, None)
+            callback(task_id, True, f"C:/music/SoundCloud/{task_id}.wav")
         return task_id
 
     monkeypatch.setattr(main.sc_downloader, "download_track", _stub)
@@ -538,9 +538,9 @@ class TestForcedRefreshCooldown:
         """Nothing was spendable, so the first refresh that CAN fetch must still fetch."""
         url = f"/api/artists/{linked}/catalogue?refresh=true"
         assert _request("GET", url, headers=auth_token).json()["status"] == "not_connected"
-        assert linked not in main._artist_forced_refresh_at, (
-            "a read that could not fetch stamped the window"
-        )
+        assert (
+            linked not in main._artist_forced_refresh_at
+        ), "a read that could not fetch stamped the window"
 
         urns = self._live_sources(monkeypatch)
         monkeypatch.setattr(main.sc_auth, "get_access_token", lambda **_kw: FAKE_TOKEN)
@@ -687,6 +687,30 @@ def test_download_status_404s_on_an_unknown_job() -> None:
     assert _request("GET", "/api/artists/download/status?job_id=nope").status_code == 404
 
 
+def test_a_registry_skip_is_reported_as_skipped_not_downloaded(
+    fetched: str, auth_token, monkeypatch
+) -> None:
+    """PC test 2026-11-29: a second run of the same track hit the registry gate (no
+    file, ``on_complete(id, True, None)``) and the job still said "1 downloaded"."""
+
+    def _already(**kwargs: Any) -> str:
+        kwargs["on_complete"]("task-dup", True, None)
+        return "task-dup"
+
+    monkeypatch.setattr(main.sc_downloader, "download_track", _already)
+    res = _request(
+        "POST",
+        f"/api/artists/{fetched}/download-missing",
+        json={"auto_queue": True},
+        headers=auth_token,
+    )
+    job = _request("GET", f"/api/artists/download/status?job_id={res.json()['data']['job_id']}")
+    data = job.json()["data"]
+
+    assert (data["succeeded"], data["skipped"], data["failed"]) == (0, len(AUTO_QUEUE_IDS), 0)
+    assert {e["error"] for e in data["errors"]} == {"already downloaded"}
+
+
 def test_batch_never_inherits_aggressive_mode(fetched: str, downloads, auth_token) -> None:
     _request(
         "POST",
@@ -825,7 +849,7 @@ def test_second_concurrent_run_is_409(monkeypatch, fetched: str, auth_token) -> 
 
         def _finish() -> None:
             gate.wait(10)
-            kwargs["on_complete"](f"task-{len(calls)}", True, None)
+            kwargs["on_complete"](f"task-{len(calls)}", True, "C:/music/SoundCloud/t.wav")
 
         threading.Thread(target=_finish, daemon=True).start()
         return f"task-{len(calls)}"

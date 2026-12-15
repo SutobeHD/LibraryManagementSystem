@@ -8,11 +8,11 @@ use audio::commands::{
 };
 use audio::engine::AudioController;
 use audio::fingerprint::{fingerprint_batch, fingerprint_track};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use soundcloud_client::{ScTokenSet, Track};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager, State};
 #[cfg(not(debug_assertions))]
@@ -33,6 +33,9 @@ const SIDECAR_NAME: &str = "RB_Backend";
 /// Loopback origin the Python sidecar binds (`app/main.py`, fixed port).
 const BACKEND_ORIGIN: &str = "http://127.0.0.1:8000";
 
+/// Port of `BACKEND_ORIGIN`.
+const BACKEND_PORT: u16 = 8000;
+
 /// How long the exiting app keeps offering the shutdown request to a sidecar
 /// that does not take it yet. A one-file sidecar unpacks and imports for about
 /// 8 s before it listens; killing it in that phase leaves its whole unpacked
@@ -46,6 +49,28 @@ const BACKEND_EXIT_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Per-attempt budget of the shutdown request sent while exiting.
 const SHUTDOWN_REQUEST_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// Set on every backend the app starts. `POST /api/system/restart` answers 409
+/// while it is set (`app/main.py`): a backend that re-execs itself prints a
+/// token nobody captures and is no longer the child this supervisor stops.
+const SUPERVISED_ENV: &str = "LMS_SUPERVISED";
+
+/// Webview event for a sidecar that ended without being asked to, payload
+/// `{ pid, code }`. The frontend offers a restart (`restart_backend`).
+#[cfg_attr(debug_assertions, allow(dead_code))]
+const BACKEND_EXITED_EVENT: &str = "backend-exited";
+
+/// How long `restart_backend` waits for the new backend to answer. The
+/// one-file sidecar unpacks and imports for about 8 s and loads the library
+/// (30 s timeout) before it listens.
+const BACKEND_START_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// How long a killed backend gets to be reported gone before a new one starts.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+const BACKEND_KILL_SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a restart waits for the backend port to come free before it gives up.
+const BACKEND_PORT_FREE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Shared boot-time session token captured from the Python sidecar's stdout.
 ///
@@ -179,6 +204,16 @@ fn try_capture_token(line: &str, token: &Arc<Mutex<String>>) -> bool {
     true
 }
 
+/// Forget the captured token before a new backend starts, so its banner is
+/// the one `try_capture_token` keeps.
+fn clear_session_token(token: &Arc<Mutex<String>>) {
+    token.lock().unwrap_or_else(PoisonError::into_inner).clear();
+}
+
+fn token_captured(token: &Arc<Mutex<String>>) -> bool {
+    token.lock().map(|guard| !guard.is_empty()).unwrap_or(false)
+}
+
 /// Ask the sidecar to shut itself down (`POST /api/system/shutdown`).
 ///
 /// Returns `true` only for a 2xx answer. `false` covers a backend that is not
@@ -279,7 +314,89 @@ fn kill_process_tree(label: &str, pid: u32) {
     }
 }
 
-/// The release sidecar, kept so the app can stop it when it exits.
+fn elapsed_ms(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Poll `done` every 50 ms for up to `timeout`; `true` once it holds.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let started = Instant::now();
+    while !done() {
+        if started.elapsed() >= timeout {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    true
+}
+
+/// A sidecar end worth telling the user about: nobody asked it to stop and it
+/// did not exit cleanly. Exit code 0 means it took a shutdown request (the
+/// in-app Close button sends one before the window closes).
+#[cfg_attr(debug_assertions, allow(dead_code))]
+fn is_unexpected_exit(stopping: bool, code: Option<i32>) -> bool {
+    !stopping && code != Some(0)
+}
+
+/// Wait until nothing accepts connections on `port`; `on_busy` runs after
+/// every check that found it taken. `false` once `timeout` is over.
+fn wait_port_free(port: u16, timeout: Duration, mut on_busy: impl FnMut()) -> bool {
+    let started = Instant::now();
+    while is_port_busy(port) {
+        if started.elapsed() >= timeout {
+            return false;
+        }
+        on_busy();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    true
+}
+
+/// Make sure nothing serves on the backend port before a new backend starts.
+///
+/// The stopped process is gone, but part of it can outlive it: the Python
+/// child of a PyInstaller bootloader that was killed on its own keeps serving
+/// with the old token. It gets a shutdown request, which still carries that
+/// token at this point. A port that stays taken fails the restart up front:
+/// the new backend could not bind it, and the old one's `/api/system/health`
+/// would pass for the new one.
+///
+/// # Errors
+/// `"backend-port-busy"` when the port is still taken after
+/// `BACKEND_PORT_FREE_TIMEOUT`.
+fn free_backend_port(app: &tauri::AppHandle) -> Result<(), String> {
+    let mut accepted = false;
+    let free = wait_port_free(BACKEND_PORT, BACKEND_PORT_FREE_TIMEOUT, || {
+        if !accepted {
+            accepted = request_backend_shutdown(app);
+        }
+    });
+    if free {
+        Ok(())
+    } else {
+        log::error!("[backend] Port {BACKEND_PORT} still taken; not starting a new backend.");
+        Err("backend-port-busy".to_string())
+    }
+}
+
+/// Shared between one release sidecar's stdout loop and the code that stops it.
+#[cfg(not(debug_assertions))]
+#[derive(Clone, Default)]
+struct RunFlags {
+    /// Set by the stdout loop on `CommandEvent::Terminated`.
+    exited: Arc<AtomicBool>,
+    /// Set before the app stops it on purpose (restart, app exit).
+    stopping: Arc<AtomicBool>,
+}
+
+#[cfg(not(debug_assertions))]
+struct SidecarRun {
+    child: CommandChild,
+    flags: RunFlags,
+}
+
+/// The release sidecar, kept so the app can stop or restart it.
 ///
 /// `tauri-plugin-shell` only tracks (and kills on exit) children spawned over
 /// IPC from the webview; a child spawned from Rust is the app's own job.
@@ -287,10 +404,92 @@ fn kill_process_tree(label: &str, pid: u32) {
 /// through the in-app Close button, kept port 8000, and the next start talked
 /// to it with a token it did not know (401 on every mutation).
 #[cfg(not(debug_assertions))]
-struct SidecarProcess {
-    child: Mutex<Option<CommandChild>>,
-    /// Set by the stdout loop on `CommandEvent::Terminated`.
-    exited: Arc<AtomicBool>,
+struct SidecarProcess(Mutex<Option<SidecarRun>>);
+
+/// Start the release sidecar and the loop that reads its output.
+///
+/// The loop captures (and drops from the log) the `LMS_TOKEN=` banner and
+/// reports the process end through `sidecar_ended`.
+#[cfg(not(debug_assertions))]
+fn spawn_sidecar(app: &tauri::AppHandle) -> Result<SidecarRun, String> {
+    let (mut rx, child) = app
+        .shell()
+        .sidecar(SIDECAR_NAME)
+        .map_err(|e| format!("failed to create sidecar command: {}", e))?
+        .env(SUPERVISED_ENV, "1")
+        .spawn()
+        .map_err(|e| format!("failed to spawn sidecar: {}", e))?;
+    let pid = child.pid();
+    let flags = RunFlags::default();
+    let loop_flags = flags.clone();
+    let token = app.state::<SessionToken>().0.clone();
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            match event {
+                CommandEvent::Stdout(line) => {
+                    let text = String::from_utf8_lossy(&line);
+                    let trimmed = text.trim();
+                    // Detect-and-drop the LMS_TOKEN= banner BEFORE forwarding
+                    // the line to log::info!, so the token value can't reach
+                    // Tauri's log file.
+                    if try_capture_token(trimmed, &token) {
+                        continue;
+                    }
+                    log::info!("backend: {}", trimmed);
+                }
+                CommandEvent::Stderr(line) => {
+                    log::warn!("backend-error: {}", String::from_utf8_lossy(&line).trim());
+                }
+                CommandEvent::Error(err) => {
+                    log::error!("backend-critical: {}", err);
+                }
+                CommandEvent::Terminated(payload) => {
+                    sidecar_ended(&handle, &loop_flags, pid, payload.code);
+                }
+                _ => {}
+            }
+        }
+    });
+    log::info!("[backend] Sidecar started (pid {pid}).");
+    Ok(SidecarRun { child, flags })
+}
+
+/// Record that a sidecar ended; an unexpected end goes to the webview, which
+/// offers a restart.
+#[cfg(not(debug_assertions))]
+fn sidecar_ended(app: &tauri::AppHandle, flags: &RunFlags, pid: u32, code: Option<i32>) {
+    flags.exited.store(true, Ordering::SeqCst);
+    if !is_unexpected_exit(flags.stopping.load(Ordering::SeqCst), code) {
+        log::info!("[backend] Sidecar {pid} exited (code {code:?}).");
+        return;
+    }
+    log::error!("[backend] Sidecar {pid} exited unexpectedly (code {code:?}).");
+    let _ = app.emit(
+        BACKEND_EXITED_EVENT,
+        serde_json::json!({ "pid": pid, "code": code }),
+    );
+}
+
+/// Stop one sidecar: shutdown request first, process-tree kill after the
+/// timeouts. Returns once the process is gone (or the kill settled).
+#[cfg(not(debug_assertions))]
+fn stop_sidecar(app: &tauri::AppHandle, run: SidecarRun) {
+    run.flags.stopping.store(true, Ordering::SeqCst);
+    let exited = Arc::clone(&run.flags.exited);
+    if stop_backend_gracefully(app, || exited.load(Ordering::SeqCst)) {
+        log::info!("[backend] Sidecar stopped.");
+        return;
+    }
+    log::warn!("[backend] Sidecar did not stop on request — killing its process tree.");
+    #[cfg(target_os = "windows")]
+    kill_process_tree("backend", run.child.pid());
+    let _ = run.child.kill();
+    if !wait_until(BACKEND_KILL_SETTLE_TIMEOUT, || {
+        exited.load(Ordering::SeqCst)
+    }) {
+        log::warn!("[backend] Killed sidecar not reported gone yet.");
+    }
 }
 
 #[cfg(not(debug_assertions))]
@@ -298,18 +497,44 @@ fn stop_backend_on_exit(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<SidecarProcess>() else {
         return;
     };
-    let Some(child) = state.child.lock().ok().and_then(|mut guard| guard.take()) else {
-        return;
-    };
-    let exited = Arc::clone(&state.exited);
-    if stop_backend_gracefully(app, || exited.load(Ordering::SeqCst)) {
-        log::info!("[backend] Sidecar stopped.");
-        return;
+    // Waits for a restart in flight: it holds the slot from stopping the old
+    // sidecar until the new one is stored, which this then stops.
+    let run = state
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some(run) = run {
+        stop_sidecar(app, run);
     }
-    log::warn!("[backend] Sidecar did not stop on request — killing its process tree.");
-    #[cfg(target_os = "windows")]
-    kill_process_tree("backend", child.pid());
-    let _ = child.kill();
+}
+
+/// Stop the running sidecar and start a new one in its place.
+///
+/// The slot stays locked from the stop until the new sidecar is stored, so an
+/// app exit in between waits and then stops the new one instead of finding
+/// no child and leaving it running.
+#[cfg(not(debug_assertions))]
+fn respawn_backend(app: &tauri::AppHandle) -> Result<Respawned, String> {
+    let state = app
+        .try_state::<SidecarProcess>()
+        .ok_or_else(|| "sidecar-state-missing".to_string())?;
+    let mut slot = state.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let stopping = Instant::now();
+    if let Some(run) = slot.take() {
+        stop_sidecar(app, run);
+    }
+    free_backend_port(app)?;
+    let stop_ms = elapsed_ms(stopping);
+    clear_session_token(&app.state::<SessionToken>().0);
+    let run = spawn_sidecar(app)?;
+    let respawned = Respawned {
+        pid: run.child.pid(),
+        exited: Arc::clone(&run.flags.exited),
+        stop_ms,
+    };
+    *slot = Some(run);
+    Ok(respawned)
 }
 
 #[cfg(debug_assertions)]
@@ -317,15 +542,9 @@ fn stop_backend_on_exit(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<DevBackendChild>() else {
         return;
     };
-    let Ok(mut guard) = state.0.lock() else {
-        return;
-    };
-    if let Some(mut child) = guard.backend.take() {
-        if stop_backend_gracefully(app, || matches!(child.try_wait(), Ok(Some(_)))) {
-            log::info!("[backend] Stopped on app exit.");
-        } else {
-            kill_dev_child("backend", &mut child);
-        }
+    let mut guard = state.0.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(backend) = guard.backend.take() {
+        stop_dev_backend(app, backend);
     }
     if let Some(mut child) = guard.vite.take() {
         kill_dev_child("vite", &mut child);
@@ -333,16 +552,67 @@ fn stop_backend_on_exit(app: &tauri::AppHandle) {
 }
 
 #[cfg(debug_assertions)]
+fn stop_dev_backend(app: &tauri::AppHandle, mut backend: DevBackend) {
+    if stop_backend_gracefully(app, || matches!(backend.child.try_wait(), Ok(Some(_)))) {
+        log::info!("[backend] Stopped.");
+        return;
+    }
+    kill_dev_child("backend", &mut backend.child);
+    let _ = backend.child.wait();
+}
+
+/// Debug twin of the release `respawn_backend`, for a backend this app
+/// started itself (`spawn_dev_backend`). Same slot locking.
+#[cfg(debug_assertions)]
+fn respawn_backend(app: &tauri::AppHandle) -> Result<Respawned, String> {
+    let not_ours = || "backend-not-started-by-app".to_string();
+    let state = app.try_state::<DevBackendChild>().ok_or_else(not_ours)?;
+    let root = find_repo_root().ok_or_else(|| "repo-root-not-found".to_string())?;
+    let mut guard = state.0.lock().unwrap_or_else(PoisonError::into_inner);
+    if !guard.owns_backend {
+        return Err(not_ours());
+    }
+    let stopping = Instant::now();
+    // Empty after a restart that failed to start its backend.
+    if let Some(backend) = guard.backend.take() {
+        stop_dev_backend(app, backend);
+    }
+    free_backend_port(app)?;
+    let stop_ms = elapsed_ms(stopping);
+    let token = app.state::<SessionToken>().0.clone();
+    clear_session_token(&token);
+    let backend =
+        start_dev_backend(&root, token).ok_or_else(|| "failed to spawn backend".to_string())?;
+    let respawned = Respawned {
+        pid: backend.child.id(),
+        exited: Arc::clone(&backend.exited),
+        stop_ms,
+    };
+    guard.backend = Some(backend);
+    Ok(respawned)
+}
+
+#[cfg(debug_assertions)]
 fn kill_dev_child(label: &str, child: &mut std::process::Child) {
     #[cfg(target_os = "windows")]
     kill_process_tree(label, child.id());
     let _ = child.kill();
-    log::info!("[{label}] Killed on app exit.");
+    log::info!("[{label}] Killed.");
+}
+
+#[cfg(debug_assertions)]
+struct DevBackend {
+    child: std::process::Child,
+    /// Set by its stdout reader when the pipe closes: the process ended.
+    exited: Arc<AtomicBool>,
 }
 
 #[cfg(debug_assertions)]
 struct DevChildren {
-    backend: Option<std::process::Child>,
+    backend: Option<DevBackend>,
+    /// The app started the backend (port 8000 was free at launch), so
+    /// `restart_backend` may stop and start it. False under `npm run dev:full`.
+    owns_backend: bool,
     vite: Option<std::process::Child>,
 }
 
@@ -373,15 +643,33 @@ fn find_repo_root() -> Option<std::path::PathBuf> {
     None
 }
 
-#[cfg(debug_assertions)]
 fn is_port_busy(port: u16) -> bool {
     use std::net::TcpStream;
-    use std::time::Duration;
     let addr = format!("127.0.0.1:{}", port);
     if let Ok(sock) = addr.parse() {
         TcpStream::connect_timeout(&sock, Duration::from_millis(200)).is_ok()
     } else {
         false
+    }
+}
+
+/// Hand every line of `reader` to `on_line`, without its line break, until the
+/// stream ends.
+///
+/// Works on bytes: a Python child writes its pipes in the ANSI code page unless
+/// `PYTHONUTF8` is set (the backend's `—` arrives as `0x97`), and
+/// `BufRead::lines` stops at the first line that is not UTF-8. Stopping there
+/// closed the pipe, so every later write of the child failed, and the dev
+/// backend's "stdout closed" flag reported a running backend as exited.
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
+fn forward_lines(mut reader: impl std::io::BufRead, mut on_line: impl FnMut(&str)) {
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => on_line(String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n'])),
+        }
     }
 }
 
@@ -396,12 +684,16 @@ fn spawn_child(
     // capture the value into the shared state, dropping that one line
     // from log::info! forwarding so the token never lands in Tauri's log.
     token_capture: Option<Arc<Mutex<String>>>,
+    env: &[(&str, &str)],
+    // Some(flag) => set once stdout closes, which is when the process ended.
+    stdout_closed: Option<Arc<AtomicBool>>,
 ) -> Option<std::process::Child> {
-    use std::io::{BufRead, BufReader};
+    use std::io::BufReader;
     use std::process::{Command, Stdio};
 
     let mut cmd = Command::new(program);
     cmd.args(args)
+        .envs(env.iter().copied())
         .current_dir(cwd)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -418,25 +710,28 @@ fn spawn_child(
                 let lbl = label;
                 let capture = token_capture.clone();
                 std::thread::spawn(move || {
-                    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    forward_lines(BufReader::new(stdout), |line| {
                         // Token-capture path: if this is the LMS_TOKEN=
                         // banner line, swallow it (do NOT log::info!) so
                         // the token value can't reach the Tauri log file.
                         if let Some(ref tok) = capture {
-                            if try_capture_token(&line, tok) {
-                                continue;
+                            if try_capture_token(line, tok) {
+                                return;
                             }
                         }
                         log::info!("[{}] {}", lbl, line);
+                    });
+                    if let Some(flag) = stdout_closed {
+                        flag.store(true, Ordering::SeqCst);
                     }
                 });
             }
             if let Some(stderr) = child.stderr.take() {
                 let lbl = label;
                 std::thread::spawn(move || {
-                    for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    forward_lines(BufReader::new(stderr), |line| {
                         log::warn!("[{}-err] {}", lbl, line);
-                    }
+                    });
                 });
             }
             Some(child)
@@ -470,6 +765,28 @@ fn dev_python(root: &std::path::Path) -> String {
 }
 
 #[cfg(debug_assertions)]
+fn start_dev_backend(root: &std::path::Path, token: Arc<Mutex<String>>) -> Option<DevBackend> {
+    let python = dev_python(root);
+    log::info!(
+        "[backend] Spawning {} -m app.main from {}",
+        python,
+        root.display()
+    );
+    let exited = Arc::new(AtomicBool::new(false));
+    let child = spawn_child(
+        "backend",
+        &python,
+        &["-m", "app.main"],
+        root,
+        Some(token),
+        // PYTHONUTF8 as in scripts/run-backend.mjs: UTF-8 pipes, not cp1252.
+        &[(SUPERVISED_ENV, "1"), ("PYTHONUTF8", "1")],
+        Some(Arc::clone(&exited)),
+    )?;
+    Some(DevBackend { child, exited })
+}
+
+#[cfg(debug_assertions)]
 fn spawn_dev_backend(app: &tauri::AppHandle, token: Arc<Mutex<String>>) {
     use tauri::Manager;
 
@@ -481,26 +798,14 @@ fn spawn_dev_backend(app: &tauri::AppHandle, token: Arc<Mutex<String>>) {
         }
     };
 
-    let mut backend: Option<std::process::Child> = None;
+    let mut backend: Option<DevBackend> = None;
     let mut vite: Option<std::process::Child> = None;
 
     // Backend (port 8000)
-    if is_port_busy(8000) {
-        log::info!("[backend] Port 8000 in use — skipping spawn.");
+    if is_port_busy(BACKEND_PORT) {
+        log::info!("[backend] Port {BACKEND_PORT} in use — skipping spawn.");
     } else {
-        let python = dev_python(&root);
-        log::info!(
-            "[backend] Spawning {} -m app.main from {}",
-            python,
-            root.display()
-        );
-        backend = spawn_child(
-            "backend",
-            &python,
-            &["-m", "app.main"],
-            &root,
-            Some(token.clone()),
-        );
+        backend = start_dev_backend(&root, token);
     }
 
     // Vite dev server (port 5173) -- never emits LMS_TOKEN=, no capture needed.
@@ -519,18 +824,153 @@ fn spawn_dev_backend(app: &tauri::AppHandle, token: Arc<Mutex<String>>) {
                     &["/c", "npm", "run", "dev"],
                     &frontend,
                     None,
+                    &[],
+                    None,
                 );
             }
             #[cfg(not(target_os = "windows"))]
             {
-                vite = spawn_child("vite", "npm", &["run", "dev"], &frontend, None);
+                vite = spawn_child("vite", "npm", &["run", "dev"], &frontend, None, &[], None);
             }
         } else {
             log::warn!("[vite] frontend/package.json missing — skipping.");
         }
     }
 
-    app.manage(DevBackendChild(Mutex::new(DevChildren { backend, vite })));
+    let owns_backend = backend.is_some();
+    app.manage(DevBackendChild(Mutex::new(DevChildren {
+        backend,
+        owns_backend,
+        vite,
+    })));
+}
+
+/// What `restart_backend` needs from a freshly started backend.
+struct Respawned {
+    pid: u32,
+    /// Set once the new process has ended.
+    exited: Arc<AtomicBool>,
+    stop_ms: u64,
+}
+
+/// Set while `restart_backend` runs. A second call is refused rather than
+/// queued: it would stop the backend the first call just started.
+struct RestartInFlight(Arc<AtomicBool>);
+
+/// Clears `RestartInFlight` when the restart ends, on every return path.
+struct RestartGuard(Arc<AtomicBool>);
+
+impl RestartGuard {
+    fn acquire(flag: &Arc<AtomicBool>) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| Self(Arc::clone(flag)))
+    }
+}
+
+impl Drop for RestartGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Result of `restart_backend`. Carries no token: the frontend asks
+/// `get_session_token` for it.
+#[derive(Serialize)]
+struct RestartReport {
+    /// Process id of the new backend (release: the PyInstaller bootloader).
+    pid: u32,
+    /// Milliseconds until the old backend was gone.
+    stop_ms: u64,
+    /// Milliseconds from the new spawn until it answered `/api/system/health`.
+    start_ms: u64,
+}
+
+/// Wait until the backend just started printed its token banner and answers
+/// `GET /api/system/health`.
+///
+/// # Errors
+/// - `"backend-exited-during-start"` when the process ends first (a crash
+///   while it starts; the port was free just before the spawn)
+/// - `"backend-start-timeout"` after `BACKEND_START_TIMEOUT`
+/// - `"http-client: ..."` when the HTTP client cannot be built
+async fn wait_for_backend(token: &Arc<Mutex<String>>, exited: &AtomicBool) -> Result<(), String> {
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(Duration::from_millis(300))
+        .timeout(SHUTDOWN_REQUEST_TIMEOUT)
+        .build()
+        .map_err(|e| format!("http-client: {e}"))?;
+    let started = Instant::now();
+    loop {
+        if exited.load(Ordering::SeqCst) {
+            return Err("backend-exited-during-start".to_string());
+        }
+        if token_captured(token) {
+            let healthy = client
+                .get(format!("{BACKEND_ORIGIN}/api/system/health"))
+                .send()
+                .await
+                .map(|resp| resp.status().is_success())
+                .unwrap_or(false);
+            if healthy {
+                return Ok(());
+            }
+        }
+        if started.elapsed() >= BACKEND_START_TIMEOUT {
+            return Err("backend-start-timeout".to_string());
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// Restart the Python backend and wait until the new one serves.
+///
+/// Stops the running backend the way an app exit does (shutdown request,
+/// process-tree kill after the timeouts), forgets the captured session token,
+/// starts a new backend and waits until its `LMS_TOKEN=` banner is captured
+/// and `GET /api/system/health` answers. The frontend then fetches the new
+/// token with `get_session_token` and reloads its library state.
+///
+/// # Errors
+/// - `"restart-in-progress"` while another restart runs
+/// - `"backend-not-started-by-app"` (debug builds) when the backend runs
+///   outside the app, e.g. from `npm run dev:full`; the frontend falls back
+///   to `POST /api/system/restart` then
+/// - `"backend-port-busy"` when port 8000 stays taken after the old backend
+///   stopped (no new backend is started)
+/// - `"failed to create sidecar command: ..."` / `"failed to spawn sidecar: ..."`
+///   (release) or `"failed to spawn backend"` (debug) when the start fails
+/// - `"backend-exited-during-start"` / `"backend-start-timeout"` /
+///   `"http-client: ..."` from waiting for the new backend
+/// - `"restart-task-failed: ..."` when the worker thread fails,
+///   `"sidecar-state-missing"` when the app never set up its sidecar slot
+#[tauri::command]
+async fn restart_backend(app: tauri::AppHandle) -> Result<RestartReport, String> {
+    let flag = Arc::clone(&app.state::<RestartInFlight>().0);
+    let _guard = RestartGuard::acquire(&flag).ok_or_else(|| "restart-in-progress".to_string())?;
+    let token = Arc::clone(&app.state::<SessionToken>().0);
+    log::info!("[backend] Restart requested.");
+    let worker = app.clone();
+    // Blocking: the stop polls and sleeps, and sends its shutdown request
+    // through block_on, which must not run on an async worker thread.
+    let respawned = tauri::async_runtime::spawn_blocking(move || respawn_backend(&worker))
+        .await
+        .map_err(|e| format!("restart-task-failed: {e}"))??;
+    let started = Instant::now();
+    wait_for_backend(&token, &respawned.exited).await?;
+    let report = RestartReport {
+        pid: respawned.pid,
+        stop_ms: respawned.stop_ms,
+        start_ms: elapsed_ms(started),
+    };
+    log::info!(
+        "[backend] Restarted: pid {}, old one gone after {} ms, new one serving after {} ms.",
+        report.pid,
+        report.stop_ms,
+        report.start_ms
+    );
+    Ok(report)
 }
 
 /// Close the splashscreen and reveal the main window.
@@ -906,6 +1346,7 @@ fn main() {
         .plugin(tauri_plugin_fs::init())
         .manage(AudioCommandState(Mutex::new(AudioController::default())))
         .manage(SessionToken(Arc::new(Mutex::new(String::new()))))
+        .manage(RestartInFlight(Arc::new(AtomicBool::new(false))))
         .invoke_handler(tauri::generate_handler![
             close_splashscreen,
             login_to_soundcloud,
@@ -916,77 +1357,26 @@ fn main() {
             start_project_export,
             fingerprint_track,
             fingerprint_batch,
-            get_session_token
+            get_session_token,
+            restart_backend
         ])
         .setup(|app| {
-            // Both spawn paths feed into the same shared SessionToken state
-            // registered above. We pull a clone of the Arc out of the
-            // managed state so the per-spawn-thread closures own their own
-            // handle for the lifetime of the sidecar process.
-            let token_state: State<SessionToken> = app.state::<SessionToken>();
-            let token_handle: Arc<Mutex<String>> = token_state.0.clone();
-
             #[cfg(not(debug_assertions))]
             {
-                let shell = app.shell();
-                let sidecar_command = shell
-                    .sidecar(SIDECAR_NAME)
-                    .map_err(|e| format!("failed to create sidecar command: {}", e))?;
-
-                let (mut rx, child) = sidecar_command
-                    .spawn()
-                    .map_err(|e| format!("failed to spawn sidecar: {}", e))?;
-
-                let exited = Arc::new(AtomicBool::new(false));
-                app.manage(SidecarProcess {
-                    child: Mutex::new(Some(child)),
-                    exited: Arc::clone(&exited),
-                });
-
-                let token_for_loop = token_handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    while let Some(event) = rx.recv().await {
-                        match event {
-                            CommandEvent::Stdout(line) => {
-                                let text = String::from_utf8_lossy(&line);
-                                let trimmed = text.trim();
-                                // Detect-and-drop the LMS_TOKEN= banner BEFORE
-                                // forwarding the line to log::info!, so the
-                                // token value can't reach Tauri's log file.
-                                if try_capture_token(trimmed, &token_for_loop) {
-                                    continue;
-                                }
-                                log::info!("backend: {}", trimmed);
-                            }
-                            CommandEvent::Stderr(line) => {
-                                log::warn!(
-                                    "backend-error: {}",
-                                    String::from_utf8_lossy(&line).trim()
-                                );
-                            }
-                            CommandEvent::Error(err) => {
-                                log::error!("backend-critical: {}", err);
-                            }
-                            CommandEvent::Terminated(payload) => {
-                                exited.store(true, Ordering::SeqCst);
-                                match payload.code {
-                                    Some(0) => log::info!("[backend] Sidecar exited."),
-                                    code => log::error!(
-                                        "[backend] Sidecar exited unexpectedly (code {:?}); \
-                                         the backend stays down until the app is restarted.",
-                                        code
-                                    ),
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                });
+                app.manage(SidecarProcess(Mutex::new(None)));
+                let run = spawn_sidecar(app.handle())?;
+                *app.state::<SidecarProcess>()
+                    .0
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(run);
             }
 
             #[cfg(debug_assertions)]
             {
-                spawn_dev_backend(app.handle(), token_handle);
+                // The dev backend's stdout reader feeds the shared
+                // SessionToken state registered above.
+                let token_state: State<SessionToken> = app.state::<SessionToken>();
+                spawn_dev_backend(app.handle(), token_state.0.clone());
             }
 
             #[cfg(desktop)]
@@ -1072,5 +1462,131 @@ mod sidecar_name_tests {
             BACKEND_SPEC.contains(&needle),
             "backend.spec must build {needle} so the binary matches externalBin"
         );
+    }
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::*;
+
+    fn token() -> Arc<Mutex<String>> {
+        Arc::new(Mutex::new(String::new()))
+    }
+
+    #[test]
+    fn a_restart_takes_the_new_sidecars_banner() {
+        let tok = token();
+        assert!(try_capture_token("LMS_TOKEN=first", &tok));
+        assert!(try_capture_token("LMS_TOKEN=second", &tok));
+        assert_eq!(
+            *tok.lock().unwrap(),
+            "first",
+            "one run keeps its first banner"
+        );
+
+        clear_session_token(&tok);
+        assert!(!token_captured(&tok));
+        assert!(try_capture_token("LMS_TOKEN=second", &tok));
+        assert!(token_captured(&tok));
+        assert_eq!(*tok.lock().unwrap(), "second");
+    }
+
+    #[test]
+    fn clearing_survives_a_poisoned_lock() {
+        let tok = token();
+        assert!(try_capture_token("LMS_TOKEN=old", &tok));
+        let poisoner = Arc::clone(&tok);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoner.lock().unwrap();
+            panic!("poison the token lock");
+        })
+        .join();
+        assert!(tok.is_poisoned());
+        clear_session_token(&tok);
+        assert!(tok
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty());
+    }
+
+    /// An unconfigured Python pipe writes cp1252: the backend's startup line
+    /// `FolderWatcher initialised — ...` carries `0x97`. The reader used to stop
+    /// there, which closed the pipe and flagged the starting backend as exited.
+    #[test]
+    fn a_line_that_is_not_utf8_neither_ends_the_output_nor_hides_the_token() {
+        let tok = token();
+        let mut logged = Vec::new();
+        let stdout: &[u8] =
+            b"LMS_TOKEN=abc\r\nFolderWatcher initialised \x97 no folders.\nlater\r\nlast, no newline";
+        forward_lines(stdout, |line| {
+            if !try_capture_token(line, &tok) {
+                logged.push(line.to_string());
+            }
+        });
+        assert_eq!(*tok.lock().unwrap(), "abc");
+        assert_eq!(
+            logged,
+            [
+                "FolderWatcher initialised \u{FFFD} no folders.",
+                "later",
+                "last, no newline"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_second_restart_is_refused_until_the_first_ends() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let first = RestartGuard::acquire(&flag);
+        assert!(first.is_some());
+        assert!(RestartGuard::acquire(&flag).is_none());
+        drop(first);
+        assert!(RestartGuard::acquire(&flag).is_some());
+    }
+
+    #[test]
+    fn only_an_unrequested_unclean_exit_is_reported() {
+        assert!(is_unexpected_exit(false, Some(1)));
+        assert!(is_unexpected_exit(false, None));
+        assert!(
+            !is_unexpected_exit(false, Some(0)),
+            "took a shutdown request"
+        );
+        assert!(
+            !is_unexpected_exit(true, Some(1)),
+            "restart or app exit killed it"
+        );
+    }
+
+    #[test]
+    fn a_port_counts_as_free_only_once_its_listener_is_gone() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("local addr").port();
+        let mut busy_checks = 0;
+        assert!(
+            !wait_port_free(port, Duration::from_millis(300), || busy_checks += 1),
+            "a listener that stays keeps the port taken"
+        );
+        assert!(busy_checks > 0);
+
+        let mut held = Some(listener);
+        assert!(
+            wait_port_free(port, Duration::from_secs(5), || {
+                held.take();
+            }),
+            "the listener closed on the first busy check"
+        );
+        assert!(held.is_none());
+    }
+
+    #[test]
+    fn wait_until_reports_whether_the_condition_came_true() {
+        assert!(wait_until(Duration::from_millis(10), || true));
+        assert!(!wait_until(Duration::from_millis(60), || false));
+        let mut polls = 0;
+        assert!(wait_until(Duration::from_secs(2), || {
+            polls += 1;
+            polls == 3
+        }));
     }
 }

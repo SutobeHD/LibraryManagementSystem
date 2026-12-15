@@ -647,6 +647,35 @@ def test_apply_refuses_a_group_with_nothing_to_absorb(lock) -> None:
         merge.apply(db, [CANONICAL], CANONICAL)
 
 
+def test_apply_leaves_a_shared_credit_alone(lock, _no_real_files) -> None:
+    """PC test 2026-11-29 on a library copy: the FREE DL group repointed 30 of 30
+    tracks like 'Bad Bunny, Pietro GAIN, Free DL' onto 'FREE DL' — credit flattened."""
+    db = _facade(lock, [("t1", "boys noize"), ("t2", "BOYS NOIZE"), ("tc", CANONICAL)])
+    shared_row = db.contents["t2"].artist_id
+    db.tracks_by_ui_id["art_1"][0]["Artist"] = "Objekt, BOYS NOIZE"
+
+    result = merge.apply(db, [*VARIANTS, CANONICAL], CANONICAL)
+
+    canonical_id = db.get_artist_by_name(CANONICAL).id
+    assert db.contents["t1"].artist_id == canonical_id
+    assert db.contents["t2"].artist_id == shared_row
+    assert db.update_content_calls == ["t1"]
+    assert (result.tracks_rewritten, result.tracks_compound_skipped) == (1, 1)
+    assert result.as_dict()["tracks_compound_skipped"] == 1
+    assert _no_real_files["written"] == [("C:/music/t1.aiff", CANONICAL)]
+
+
+def test_apply_refuses_when_every_track_shares_its_credit(lock) -> None:
+    db = _facade(lock, [("t1", "Free DL"), ("tc", "FREE DL")])
+    db.tracks_by_ui_id["art_0"][0]["Artist"] = "Bad Bunny, Pietro GAIN, Free DL"
+
+    with pytest.raises(ValueError, match="credits more than this artist"):
+        merge.apply(db, ["Free DL", "FREE DL"], "FREE DL")
+    assert db.update_content_calls == []
+    assert db.created_artists == []
+    assert fixer_log.list_runs() == []
+
+
 def test_apply_refuses_a_bare_artist_name_where_a_group_id_belongs(lock) -> None:
     db = _facade(lock, _rows(2))
 

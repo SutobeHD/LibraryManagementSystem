@@ -2,7 +2,7 @@
 id = "artists"
 name = "Artist Hub"
 order = 3
-desc = "Lieblingskünstler, Schreibvarianten mergen, SoundCloud-Kataloge, Discovery. Alles auf PR #58 (claude/loving-goodall-90uf7w) - nichts davon auf main."
+desc = "Lieblingskünstler, Schreibvarianten mergen, SoundCloud-Kataloge, Discovery. Code seit 9809a7d auf main; PR #58 trägt nur noch 3 Idee-Einträge."
 
 # ── Hub & Store ───────────────────────────────────────────────────────────
 
@@ -11,13 +11,14 @@ id = "artist-hub"
 group = "Hub & Store"
 name = "Artist Hub (Gesamt, M1-M5)"
 status = "partial"
-test = "testen"
+test = "getestet"
+tested = "2026-11-30"
 research = "library-artist-hub"
 desc = "Artist-Übersicht mit Favoriten, Merge, Rekordbox-Artists-Ordner, SC-Katalog, Discovery, Background-Sync, USB-Relocation."
 paths = ["frontend/src/components/ArtistHubView.jsx", "app/artist_store/__init__.py", "frontend/src/components/artistHub/artistHubApi.js", "frontend/src/components/artistHub/LocalTracksPanel.jsx", "frontend/src/components/artistHub/AssignArtistModal.jsx"]
 depends_on = ["external-track-match", "sc-api-client", "live-master-db"]
-todo = ["PR #58 mergen (CI grün; ersetzt feat/artist-hub)", "Entscheiden: Tageslimit statt Per-Pass-Budget für Background-Sync", "Owner-Sign-off -> implemented_", "SC-Kette Rest: Download-missing + Download-Recognizer testen (Download importiert in die aktive Library, live = echte master.db)", "Zurück-Button im Artist-Detail hat weder Label noch Title - gleiche Icon-Optik wie 'Link ausblenden', führte im Test zu einem Fehlklick","Sprachmix: Hub-UI englisch, Kontextmenü deutsch"]
-notes = "Vier Branches sind auf #58 gestapelt (track-write-safety, usb-anlz-export-fixes, perf-backend-quickwins, research-doc-ports) - #58 zuerst landen."
+todo = ["PR #58: Code seit 9809a7d auf main, der Branch trägt nur noch 3 Idee-Einträge (release-hub, release-hub-providers, artist-hub-ui-polish) - übernehmen und PR schließen", "Entscheiden: Tageslimit statt Per-Pass-Budget für Background-Sync", "Owner-Sign-off -> implemented_", "Artist-Detail bei 800 px Breite: Permalink-Box überlappt den Zurück-Button, Summary bricht wortweise um"]
+notes = "PC-Test 2026-11-29 (Kopie, Browser-Dev 1440 px): M1 Hub 19 Favoriten + Backlog (0 Calls), M2 Local Tracks mischluft 52 + Rollen-Kontextmenü, M3 Ordner-Status 9/19 (Sync nicht ausgelöst), M4 Katalog live 12/25 Calls, M5 Sync-Panel; Merge-Dialog Apply + Revert im UI. Behoben: Zurück-Button mit Label 'Artists' + title, Kontextmenüs (Hub, Local Tracks) und Recognition-Panel englisch. Vier Branches sind auf #58 gestapelt (track-write-safety, usb-anlz-export-fixes, perf-backend-quickwins, research-doc-ports) - #58 zuerst landen."
 
 [[feature]]
 id = "artist-store-sidecar"
@@ -50,14 +51,15 @@ id = "artist-merge"
 group = "Merge & Rekordbox"
 name = "Artist-Merge (Schreibweisen)"
 status = "partial"
-test = "testen"
+test = "getestet"
+tested = "2026-11-30"
 desc = "Doppelte Schreibweisen per deterministischem Fold finden, Preview, Apply in master.db + Datei-Tags, Revert per Journal."
 paths = ["app/artist_store/merge.py", "frontend/src/components/artistHub/MergeDialog.jsx", "frontend/src/components/artistHub/mergeCopy.js", "frontend/src/components/artistHub/mergeCopy.test.js", "tests/test_artist_merge_*.py"]
 routes = ["/api/artists/merge", "/api/artists/jobs"]
 depends_on = ["artist-store-sidecar", "live-master-db", "file-tag-writeback", "metadata-fixer", "rekordbox-running-guard"]
 related = ["usb-folder-relocation", "name-normalisation"]
-todo = ["Mehrfach-Credits nicht plattmachen: Gruppe FREE DL = 26 von 26 umzuschreibenden Tracks Compound ('Bad Bunny, Pietro GAIN, Free DL' wird 'FREE DL') - Compound-Tracks ausschließen oder Credit in place ersetzen", "Apply + Revert real testen (auf Kopie der master.db)"]
-notes = "Nie fuzzy. Waisen löschen nur Opt-in (nullt Remixer/Composer, Revert stellt das nicht her). Preview 2026-11-07 gegen Live-DB geprüft: 6 Gruppen, Dry-Run-Zahlen plausibel, nichts angewendet. Seit 2026-11-25 (fix/backup-before-tag-writes): apply + revert sichern vorher master.db + -wal + masterPlaylists6.xml (.mergebak-, 5 Sätze, Dateinamen in Run-Note + library_backup), Tag-Writes gehen über tag_backups (Kopie vor dem ersten Write). PC: apply(write_tags=False) auf Library-Kopie, 1 Track, Snapshot + Restore byte-gleich; Revert nicht PC-getestet."
+todo = ["Gruppen, deren Variante nur noch in Mehrfach-Credits steckt (FREE DL: 0 von 30 umschreibbar), bleiben in 'Duplicates' (141) mit 'Merge 0 tracks' - ausblenden oder als 'nur Mehrfach-Credits' markieren", "Revert-Confirm verspricht 'file tags are restored' auch bei write_tags_to_files=false", "Waisen-Löschen (Opt-in) nicht PC-getestet"]
+notes = "PC-Test 2026-11-29 (Kopie): 141 Gruppen. Vor dem Fix FREE DL apply: 30/30 Tracks Mehrfach-Credit plattgemacht ('Bad Bunny, Pietro GAIN, Free DL' -> 'FREE DL') + neue DjmdArtist-Zeile; Revert artist_id 30/30 byte-gleich, rb_local_usn/updated_at bleiben hochgezählt, die angelegte Artist-Zeile bleibt; .mergebak-Satz per restore_master_db: 0 Abweichungen über 5042 Rows / 3622 Artists. Fix: Mehrfach-Credits bleiben unangetastet (credit_names_only), Gruppe ohne Rest -> 400; Merge folgt write_tags_to_files (Hub schickte nie write_tags -> schrieb Tags trotz Aus), Dialog sagt es. Nach dem Fix WOLTERS (2 + 1 Mehrfach-Credit): Tags aus -> 0 Dateien; Tags an (Kopien): 2 retagged, Revert: Tag-Inhalt 7/7 Keys gleich, Audio-Payload byte-gleich, Datei-sha anders (Tag-Layout). Rekordbox-Guard mit Attrappe: apply/revert 409, 0 Runs. UI: Apply + Revert WOLTERS im Dialog, 2 Rows, 0 Dateien. Nie fuzzy. Waisen löschen nur Opt-in (nullt Remixer/Composer, Revert stellt das nicht her). Seit 2026-11-25: apply + revert sichern vorher master.db + -wal + masterPlaylists6.xml (.mergebak-, 5 Sätze)."
 
 [[feature]]
 id = "artist-projection-rekordbox"
@@ -122,12 +124,14 @@ id = "artist-download-missing"
 group = "SoundCloud-Katalog"
 name = "Fehlende Tracks laden"
 status = "partial"
-test = "testen"
+test = "getestet"
+tested = "2026-11-30"
 desc = "Fehlende Tracks über den SC-Downloader einreihen, Auto-Queue nur primary/remixer mit hoher Confidence."
 paths = ["frontend/src/components/artistHub/useArtistDetailActions.js"]
 routes = ["/api/artists/{collection_id}/download-missing", "/api/artists/download/status"]
 depends_on = ["artist-catalogue-diff", "sc-downloader"]
-todo = ["Echter Test offen: Download importiert per _auto_import in die aktive Library (live = echte master.db) - nur nach Freigabe oder auf master.db-Kopie"]
+todo = ["'Download all missing' (auto_queue) nicht real gelaufen - mischluft hätte 12 geladen; nur Unit-Tests", "Ordner folgt dem Uploader (SoundCloud/GABU/...), Tags dem Recognizer (mischluft)"]
+notes = "PC-Test 2026-11-29 (Kopie, Download-Ordner im Sandbox): mischluft (verknüpft) Katalog live 12/25 Calls; 3 Tracks per Zeilen-Download (sc_ids): 2 WAV über den offiziellen Download (74,8 + 48,1 MB), 1 m4a per HLS (4,4 MB); Import in die Kopie: 3 neue Rows, 0 bestehende geändert, ANLZ im Cache; danach in_library (title/title/downloaded), Auto-Queue 15 -> 12. Zweiter Lauf gleicher Track: Registry-Skip ohne Netz, der Job meldete aber 'succeeded 1' -> Fix: zählt als skipped ('already downloaded')."
 
 # ── Discovery & Sync ──────────────────────────────────────────────────────
 
@@ -196,7 +200,8 @@ paths = ["app/artist_store/recognizer.py", "frontend/src/components/downloads/",
 routes = ["/api/soundcloud/downloads/{id}/names"]
 depends_on = ["artist-identity-roles", "sc-downloader"]
 related = ["download-manager-view"]
-todo = ["Braucht einen echten SC-Download (siehe artist-download-missing)"]
+todo = ["Recognition-Panel im Download-Manager mit echtem Download im UI ansehen (Übersetzung 2026-11-29 nur per Copy-Test geprüft)", "Editor im Titel nicht erkannt: '(GABU REVERSE BASS HARD EDIT)' gibt keinen Remixer-Credit, der Track bleibt primary/medium und auto-queue-fähig"]
+notes = "PC-Test 2026-11-29 (3 echte Downloads, gegen SC-v2-Metadaten geprüft): 'mischluft - vegan cardio' -> mischluft / vegan cardio (title_repeats_artist); GABU-Upload 'Mischluft - ENTERTAIN ME (...) FREE DL' -> mischluft (known_artist_prefix + known_spelling); publisher artist 'mischluft' + Titel 'Mischluft & David Löhlein (feat. Irgu) - Que Tipazo' behielt den ganzen Titel und verlor David Löhlein -> Fix: das Präfix ist der Credit, wenn ein Name darin der Label-Artist ist; danach 'Mischluft & David Löhlein (feat. Irgu)' / 'Que Tipazo', Credits mischluft (bekannt), David Löhlein, Irgu (feat.)."
 
 # ── Folgeideen ────────────────────────────────────────────────────────────
 

@@ -265,16 +265,19 @@ pub async fn exchange_code_for_token(
 
 /// Searches for a single track on SoundCloud by artist and title.
 ///
+/// `base` is the API root: [`API_BASE`], or a fake server in the tests.
+///
 /// # Returns
 /// `Some(track_id)` if a match is found, `None` otherwise.
 pub async fn search_track(
+    base: &str,
     token: &str,
     query: &str,
     target_duration_ms: u64,
 ) -> Result<Option<u64>, ScError> {
     let client = Client::new();
 
-    let url = format!("{}/tracks", API_BASE);
+    let url = format!("{}/tracks", base);
     let resp = client
         .get(&url)
         .query(&[("q", query), ("limit", "10")])
@@ -326,6 +329,17 @@ pub async fn search_and_create_playlist(
     tracks: Vec<Track>,
     app_handle: Option<tauri::AppHandle>,
 ) -> Result<ExportResult, ScError> {
+    search_and_create_playlist_at(API_BASE, token, playlist_name, tracks, app_handle).await
+}
+
+/// [`search_and_create_playlist`] against the API root `base`.
+async fn search_and_create_playlist_at(
+    base: &str,
+    token: &str,
+    playlist_name: &str,
+    tracks: Vec<Track>,
+    app_handle: Option<tauri::AppHandle>,
+) -> Result<ExportResult, ScError> {
     let mut found_ids: Vec<u64> = Vec::new();
     let mut failed_tracks: Vec<String> = Vec::new();
 
@@ -349,7 +363,7 @@ pub async fn search_and_create_playlist(
             );
         }
 
-        match search_track(token, &query, track.duration_ms).await {
+        match search_track(base, token, &query, track.duration_ms).await {
             Ok(Some(id)) => {
                 log::info!("[SoundCloud]   ✓ Found track ID {}", id);
                 found_ids.push(id);
@@ -407,7 +421,7 @@ pub async fn search_and_create_playlist(
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
         .build()?;
 
-    let url = format!("{}/playlists", API_BASE);
+    let url = format!("{}/playlists", base);
     let resp = client
         .post(&url)
         .header("Authorization", format!("OAuth {}", token))
@@ -520,4 +534,162 @@ pub fn accept_callback(listener: TcpListener) -> Result<String, ScError> {
 
     log::info!("[SoundCloud] ✓ Received authorization code.");
     Ok(code)
+}
+
+#[cfg(test)]
+mod tests {
+    //! The playlist export against a fake SoundCloud API on 127.0.0.1: the real
+    //! one must not be called from a test (it creates a playlist on the account).
+    use super::*;
+    use std::io::Read;
+    use std::sync::{Arc, Mutex};
+    use std::thread::JoinHandle;
+
+    /// One request the fake API received.
+    struct Seen {
+        line: String,
+        auth: Option<String>,
+        body: String,
+    }
+
+    type FakeSc = (String, Arc<Mutex<Vec<Seen>>>, JoinHandle<()>);
+
+    /// `GET /tracks` answers the first canned result whose key occurs in the
+    /// request line (else `[]`), `POST /playlists` answers 201. One request per
+    /// connection; the thread ends after `requests` of them.
+    fn fake_sc(search: Vec<(&'static str, &'static str)>, requests: usize) -> FakeSc {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake SoundCloud");
+        let base = format!("http://{}", listener.local_addr().expect("fake address"));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        let handle = std::thread::spawn(move || {
+            for _ in 0..requests {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("request line");
+                let (mut auth, mut len) = (None, 0usize);
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).expect("header");
+                    let header = header.trim_end();
+                    if header.is_empty() {
+                        break;
+                    }
+                    let (name, value) = header.split_once(':').unwrap_or((header, ""));
+                    match name.to_ascii_lowercase().as_str() {
+                        "authorization" => auth = Some(value.trim().to_string()),
+                        "content-length" => len = value.trim().parse().unwrap_or(0),
+                        _ => {}
+                    }
+                }
+                let mut body = vec![0u8; len];
+                reader.read_exact(&mut body).expect("body");
+                let (status, payload) = if line.starts_with("GET /tracks") {
+                    let hit = search.iter().find(|(key, _)| line.contains(key));
+                    ("200 OK", hit.map_or("[]", |(_, json)| *json))
+                } else if line.starts_with("POST /playlists") {
+                    ("201 Created", r#"{"id": 999}"#)
+                } else {
+                    ("404 Not Found", "{}")
+                };
+                log.lock().expect("request log").push(Seen {
+                    line: line.trim_end().to_string(),
+                    auth,
+                    body: String::from_utf8_lossy(&body).into_owned(),
+                });
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                stream.write_all(reply.as_bytes()).expect("reply");
+            }
+        });
+        (base, seen, handle)
+    }
+
+    fn track(artist: &str, title: &str, duration_ms: u64) -> Track {
+        Track {
+            artist: artist.into(),
+            title: title.into(),
+            duration_ms,
+        }
+    }
+
+    #[tokio::test]
+    async fn export_searches_each_track_and_creates_a_private_playlist() {
+        let (base, seen, server) = fake_sc(
+            vec![(
+                "Elirith",
+                r#"[{"id": 11, "duration": 304509, "title": "Elirith"}]"#,
+            )],
+            3,
+        );
+        let tracks = vec![
+            track("Viruks", "Elirith", 304_000),
+            track("Nobody", "Nothing Here", 200_000),
+        ];
+        let result = search_and_create_playlist_at(&base, "tok", "acid setlist", tracks, None)
+            .await
+            .expect("export");
+        server.join().expect("fake SoundCloud");
+
+        assert_eq!(result.success_count, 1);
+        assert_eq!(
+            result.failed_tracks,
+            vec!["Nobody - Nothing Here".to_string()]
+        );
+        let seen = seen.lock().expect("request log");
+        assert!(
+            seen[0]
+                .line
+                .starts_with("GET /tracks?q=Viruks+Elirith&limit=10 "),
+            "{}",
+            seen[0].line
+        );
+        assert!(seen.iter().all(|s| s.auth.as_deref() == Some("OAuth tok")));
+        assert!(
+            seen[2].line.starts_with("POST /playlists "),
+            "{}",
+            seen[2].line
+        );
+        let body: serde_json::Value = serde_json::from_str(&seen[2].body).expect("json body");
+        assert_eq!(body["playlist"]["title"], "acid setlist");
+        assert_eq!(body["playlist"]["sharing"], "private");
+        assert_eq!(
+            body["playlist"]["tracks"],
+            serde_json::json!([{"id": "11"}])
+        );
+    }
+
+    /// What a real run picks: the search result closest in length within 10 s,
+    /// whatever its title. Here another title 0.1 s off beats the right one 9 s off.
+    #[tokio::test]
+    async fn the_pick_goes_by_length_alone() {
+        let (base, _seen, server) = fake_sc(
+            vec![(
+                "Hollow",
+                r#"[{"id": 1, "duration": 268000, "title": "Hollow"},
+                    {"id": 2, "duration": 277100, "title": "Completely Different"}]"#,
+            )],
+            1,
+        );
+        let picked = search_track(&base, "tok", "bsquared Hollow", 277_000)
+            .await
+            .expect("search");
+        server.join().expect("fake SoundCloud");
+        assert_eq!(picked, Some(2));
+    }
+
+    #[tokio::test]
+    async fn no_hit_at_all_creates_no_playlist() {
+        let (base, seen, server) = fake_sc(vec![], 1);
+        let err =
+            search_and_create_playlist_at(&base, "tok", "x", vec![track("A", "B", 1000)], None)
+                .await
+                .expect_err("nothing found");
+        server.join().expect("fake SoundCloud");
+        assert_eq!(err.to_string(), "No tracks were found on SoundCloud.");
+        assert_eq!(seen.lock().expect("request log").len(), 1);
+    }
 }

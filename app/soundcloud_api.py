@@ -34,6 +34,7 @@ import functools
 import logging
 import os
 import re
+import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -1698,10 +1699,22 @@ _DENSE_COLUMN_MIN_SHARE = 0.25
 #: ``bound >= ratio`` holds exactly in float (same ``2.0 * n / total`` rounding, ``n`` larger).
 #: The slack only buys extra ``ratio()`` calls, never a missed or different match.
 _BOUND_SLACK = 1e-9
+#: A local track whose length differs from the SC track's by more than this is another
+#: recording. PC test 2026-11-29 (71 SC tracks, 3 playlists): all 45 correct matches were
+#: within 3 s; both wrong ones were 55 s and 83 s off, and the right file was in the library.
+_LENGTH_TOLERANCE_S = 10.0
 
 
 def _normalize_match_title(title: str) -> str:
     return re.sub(r"[^\w\s]", "", title.lower().strip())
+
+
+def _track_seconds(track: Mapping[str, Any]) -> float:
+    """Local track length in seconds (``TotalTime``), 0.0 when unknown."""
+    try:
+        return max(float(track.get("TotalTime") or 0), 0.0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 class _LocalTrackIndex:
@@ -1718,6 +1731,10 @@ class _LocalTrackIndex:
     local string. Summed chunk LCS >= whole-string LCS, so long strings stay a valid bound.
     Tracks are then scored best-bound-first and the scan stops once no bound can beat the
     best ratio found.
+
+    With the SC track's length given, a local track more than ``_LENGTH_TOLERANCE_S``
+    off is no candidate (unknown lengths never veto): the next exact-title hit or the
+    next-best fuzzy candidate wins instead.
     """
 
     _dense: dict[str, npt.NDArray[np.uint64]]
@@ -1728,7 +1745,8 @@ class _LocalTrackIndex:
         self._size = len(local_tracks)
         self._tids: list[str] = []
         self._combined: list[str] = []
-        self._exact: dict[str, int] = {}
+        self._exact: dict[str, list[int]] = {}
+        seconds: list[float] = []
         first_row: list[int] = []
         row_lengths: list[int] = []
         char_rows: dict[str, tuple[list[int], list[int]]] = {}
@@ -1739,9 +1757,10 @@ class _LocalTrackIndex:
             combined = f"{local_artist} - {local_title}"
             norm_title = _normalize_match_title(local_title)
             if norm_title:
-                self._exact.setdefault(norm_title, len(self._tids))
+                self._exact.setdefault(norm_title, []).append(len(self._tids))
             self._tids.append(tid)
             self._combined.append(combined)
+            seconds.append(_track_seconds(track))
             first_row.append(len(row_lengths))
             for start in range(0, len(combined), _LCS_WORD_BITS):
                 chunk = combined[start : start + _LCS_WORD_BITS]
@@ -1763,6 +1782,7 @@ class _LocalTrackIndex:
         self._n_rows = len(row_lengths)
         np = _numpy()
         self._lengths = np.array([len(c) for c in self._combined], dtype=np.int64)
+        self._seconds = np.array(seconds, dtype=np.float64)
         self._first_row = np.array(first_row, dtype=np.intp)
         self._row_lengths = np.array(row_lengths, dtype=np.int64)
         self._row_low_bits = np.array([(1 << n) - 1 for n in row_lengths], dtype=np.uint64)
@@ -1825,20 +1845,33 @@ class _LocalTrackIndex:
         ones = byte_popcount[v.view(np.uint8)].reshape(-1, 8).sum(axis=1)
         return np.add.reduceat(self._row_lengths - ones, self._first_row)
 
-    def best_match(self, sc_title: str, sc_artist: str) -> tuple[str | None, float]:
-        """``(local_track_id, score)`` for one SC track; ``(None, 0.0)`` below threshold."""
+    def _length_agrees(self, idx: int, sc_seconds: float) -> bool:
+        local = float(self._seconds[idx])
+        return not sc_seconds or not local or abs(local - sc_seconds) <= _LENGTH_TOLERANCE_S
+
+    def best_match(
+        self, sc_title: str, sc_artist: str, sc_seconds: float | None = None
+    ) -> tuple[str | None, float]:
+        """``(local_track_id, score)`` for one SC track; ``(None, 0.0)`` below threshold.
+
+        ``sc_seconds``: the SC track's length; None or 0 matches on names alone.
+        """
+        sc_s = float(sc_seconds) if sc_seconds and sc_seconds > 0 else 0.0
         sc_combined = f"{sc_artist} - {sc_title}".lower()
         sc_norm_title = _normalize_match_title(sc_title)
         if sc_norm_title:
-            hit = self._exact.get(sc_norm_title)
-            if hit is not None:
-                return self._tids[hit], 1.0
+            for hit in self._exact.get(sc_norm_title, ()):
+                if self._length_agrees(hit, sc_s):
+                    return self._tids[hit], 1.0
         if not self._tids:
             return None, 0.0
 
         np = _numpy()
         bounds = 2.0 * self.lcs_upper_bounds(sc_combined) / (self._lengths + len(sc_combined))
         candidates = np.flatnonzero(bounds >= _FUZZY_MATCH_THRESHOLD - _BOUND_SLACK)
+        if sc_s:
+            local = self._seconds[candidates]
+            candidates = candidates[(local <= 0) | (np.abs(local - sc_s) <= _LENGTH_TOLERANCE_S)]
         # Highest bound first; equal bounds in dict order so ties resolve like the old loop.
         order = candidates[np.lexsort((candidates, -bounds[candidates]))]
 
@@ -1862,6 +1895,9 @@ class _LocalTrackIndex:
 # ──────────────────────────────────────────────────────────────────────────────
 # SoundCloud Sync Engine
 # ──────────────────────────────────────────────────────────────────────────────
+
+
+_FIND_OR_CREATE_LOCK = threading.Lock()
 
 
 class SoundCloudSyncEngine:
@@ -1896,27 +1932,43 @@ class SoundCloudSyncEngine:
         return index
 
     def _fuzzy_match_track(
-        self, sc_title: str, sc_artist: str, local_tracks: Mapping[str, Mapping[str, Any]]
+        self,
+        sc_title: str,
+        sc_artist: str,
+        local_tracks: Mapping[str, Mapping[str, Any]],
+        sc_duration_ms: int | None = None,
     ) -> str | None:
         """Find the best matching local track. Returns the local track ID or None."""
-        tid, _ = self._fuzzy_match_with_score(sc_title, sc_artist, local_tracks)
+        tid, _ = self._fuzzy_match_with_score(sc_title, sc_artist, local_tracks, sc_duration_ms)
         return tid
 
     def _fuzzy_match_with_score(
-        self, sc_title: str, sc_artist: str, local_tracks: Mapping[str, Mapping[str, Any]]
+        self,
+        sc_title: str,
+        sc_artist: str,
+        local_tracks: Mapping[str, Mapping[str, Any]],
+        sc_duration_ms: int | None = None,
     ) -> tuple[str | None, float]:
         """Find the best match and return (local_track_id, score). Score 0..1.
 
         Exact normalised-title hit wins with 1.0 (first in dict order); otherwise the
         highest combined ``artist - title`` ratio >= 0.65, ties to the earlier track.
+        ``sc_duration_ms`` (SC's ``duration``) rules out local tracks of another length.
         """
-        return self._match_index_for(local_tracks).best_match(sc_title, sc_artist)
+        seconds = sc_duration_ms / 1000 if isinstance(sc_duration_ms, (int, float)) else None
+        return self._match_index_for(local_tracks).best_match(sc_title, sc_artist, seconds)
 
     def find_or_create_playlist(self, sc_playlist_title: str) -> str | None:
         """Find existing synced playlist or create a new one. Returns playlist ID string.
         Respects the 'sc_sync_folder_id' setting: if set, creates the playlist inside
         that local Rekordbox folder instead of ROOT.
         """
+        # Download threads finish in parallel: look-up + create must be one step, or two
+        # tracks of a new playlist each create their own "SC_<title>".
+        with _FIND_OR_CREATE_LOCK:
+            return self._find_or_create_playlist(sc_playlist_title)
+
+    def _find_or_create_playlist(self, sc_playlist_title: str) -> str | None:
         from .services import SettingsManager
 
         sync_name = f"{self.SYNC_PREFIX}{sc_playlist_title}"
@@ -1998,19 +2050,26 @@ class SoundCloudSyncEngine:
                 result["dead_tracks"] += 1
                 continue
 
-            matched_tid = self._fuzzy_match_track(sc_title, sc_artist, local_tracks)
+            matched_tid = self._fuzzy_match_track(
+                sc_title, sc_artist, local_tracks, sc_track.get("duration")
+            )
             if matched_tid:
                 result["matched"] += 1
                 if matched_tid in existing_track_ids:
                     result["already_synced"] += 1
                 else:
                     try:
-                        if hasattr(self.db, "add_track_to_playlist"):
-                            self.db.add_track_to_playlist(pid, matched_tid)
+                        add = getattr(self.db, "add_track_to_playlist", None) or getattr(
+                            self.db.active_db, "add_track_to_playlist", None
+                        )
+                        if add is None:
+                            pass
+                        elif add(pid, matched_tid) is False:
+                            result["errors"].append(f"Failed to add '{sc_title}'")
+                        else:
                             result["added"] += 1
-                        elif hasattr(self.db.active_db, "add_track_to_playlist"):
-                            self.db.active_db.add_track_to_playlist(pid, matched_tid)
-                            result["added"] += 1
+                            # Two SC entries of one local track: the second is no re-add.
+                            existing_track_ids.add(matched_tid)
                     except Exception as exc:
                         result["errors"].append(f"Failed to add '{sc_title}': {exc}")
             else:
@@ -2064,7 +2123,9 @@ class SoundCloudSyncEngine:
                 )
                 continue
 
-            tid, score = self._fuzzy_match_with_score(sc_title, sc_artist, local_tracks)
+            tid, score = self._fuzzy_match_with_score(
+                sc_title, sc_artist, local_tracks, sc_track.get("duration")
+            )
             if tid:
                 local = local_tracks[tid]
                 preview.append(

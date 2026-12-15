@@ -17,15 +17,15 @@ export const CREDIT_ROLE_LABEL = {
 };
 
 export const CORRECTION_TEXT = {
-    title_repeats_artist: 'Der Titel wiederholte den Artist-Namen.',
-    known_artist_prefix: 'Der Titel nennt vor dem Bindestrich einen Artist aus deiner Library.',
-    bound_account: 'Hochgeladen vom verknüpften SoundCloud-Konto des Artists.',
-    known_spelling: 'Geschrieben wie in deiner Library.',
+    title_repeats_artist: 'The title repeated the artist name.',
+    known_artist_prefix: 'The title names an artist from your library before the dash.',
+    bound_account: "Uploaded by the artist's linked SoundCloud account.",
+    known_spelling: 'Spelled as in your library.',
 };
 
 export const SUGGESTION_TEXT = {
     unknown_artist_prefix:
-        'Der Titel nennt vor dem Bindestrich einen Artist, den deine Library noch nicht kennt — deshalb nur ein Vorschlag.',
+        'The title names an artist before the dash that your library does not know yet, so this is only a suggestion.',
 };
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -51,14 +51,14 @@ export function creditChips(recognition) {
             const shown = c.known && c.canonical ? c.canonical : c.name;
             const label = role ? `${shown} · ${role}` : shown;
             let tone = 'new';
-            let title = 'Neu — noch nicht in deiner Library.';
+            let title = 'New, not in your library yet.';
             if (c.known) {
                 const count = Number(c.library_tracks) || 0;
                 const tracks = count
-                    ? `${plural(count, 'Track', 'Tracks')} in deiner Library`
-                    : 'Im Artist-Hub gespeichert';
+                    ? `${plural(count, 'track', 'tracks')} in your library`
+                    : 'Saved in the Artist Hub';
                 tone = c.favourite ? 'favourite' : 'known';
-                title = c.favourite ? `Favorit · ${tracks}` : tracks;
+                title = c.favourite ? `Favourite · ${tracks}` : tracks;
             }
             return { key: c.collection_id || `${c.name}-${i}`, label, title, tone };
         });
@@ -69,9 +69,9 @@ export function recognitionHeadline(recognition) {
     const chips = creditChips(recognition);
     if (!chips.length) return null;
     const known = chips.filter((c) => c.tone !== 'new').length;
-    if (known === 0) return chips.length === 1 ? 'Neuer Artist' : 'Neue Artists';
-    if (known === chips.length) return 'Artist erkannt';
-    return 'Teilweise erkannt';
+    if (known === 0) return chips.length === 1 ? 'New artist' : 'New artists';
+    if (known === chips.length) return 'Artist recognised';
+    return 'Partly recognised';
 }
 
 /**
@@ -91,7 +91,7 @@ export function correctionLine(recognition) {
 }
 
 export const FILE_TAGS_STALE_TEXT =
-    'Library aktualisiert, Datei-Tags aber nicht geschrieben (Datei gesperrt?)';
+    'Library updated, but the file tags were not written (file locked?)';
 
 /**
  * The toast for a `POST …/names` answer: `{ tone, message }`, tone `success` or

@@ -1590,6 +1590,14 @@ class RekordboxDB:
             return None
         return getter(str(name))
 
+    def get_artist_by_id(self, artist_id: str) -> Any | None:
+        """``DjmdArtist`` row for ``artist_id``, or None (XML mode / no such row)."""
+        handle = self._rbox_handle()
+        getter = getattr(handle, "get_artist_by_id", None)
+        if getter is None:
+            return None
+        return getter(str(artist_id))
+
     def create_artist(self, name: str) -> Any | None:
         """Insert a ``DjmdArtist`` row and return it (rbox mints the id + USN)."""
         handle = self._rbox_handle()
@@ -1693,8 +1701,8 @@ class RekordboxDB:
         if override is not None:
             return override
         track = self.get_track_details(tid)
-        if track and "BeatGrid" in track:
-            return track["BeatGrid"]
+        if track and track.get("beatGrid"):
+            return track["beatGrid"]
         return []
 
 

@@ -1,0 +1,65 @@
+/**
+ * The Library view and the Artist Hub re-read their lists after Smart Rename / Batch
+ * Comment (PR #135 review: renamed rows kept the old path, Play said "Cannot play").
+ * node --test frontend/src/utils/libraryEvents.test.js
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+    LIBRARY_TRACKS_CHANGED_EVENT,
+    announceLibraryTracksChanged,
+    onLibraryTracksChanged,
+    reloadOnLibraryTracksChanged,
+} from './libraryEvents.js';
+
+globalThis.window ??= new EventTarget();
+
+test('every subscriber hears an announcement until it stops listening', () => {
+    const heard = [];
+    const stopA = onLibraryTracksChanged(() => heard.push('a'));
+    const stopB = onLibraryTracksChanged(() => heard.push('b'));
+
+    announceLibraryTracksChanged();
+    stopA();
+    announceLibraryTracksChanged();
+    stopB();
+    announceLibraryTracksChanged();
+
+    assert.deepEqual(heard, ['a', 'b', 'b']);
+});
+
+test('the announcement is the window event the name says', () => {
+    const types = [];
+    const record = (e) => types.push(e.type);
+    window.addEventListener(LIBRARY_TRACKS_CHANGED_EVENT, record);
+    announceLibraryTracksChanged();
+    window.removeEventListener(LIBRARY_TRACKS_CHANGED_EVENT, record);
+
+    assert.deepEqual(types, ['lms:library-tracks-changed']);
+});
+
+test('the open item is re-read on every announcement until it stops listening', () => {
+    const artist = { collection_id: 'art_1', name: 'Fixer' };
+    const reloaded = [];
+    const stop = reloadOnLibraryTracksChanged(artist, (row) => reloaded.push(row));
+
+    announceLibraryTracksChanged();
+    announceLibraryTracksChanged();
+    stop();
+    announceLibraryTracksChanged();
+
+    assert.deepEqual(reloaded, [artist, artist]);
+});
+
+test('nothing is re-read while no item is open', () => {
+    const reloaded = [];
+    const stopNull = reloadOnLibraryTracksChanged(null, (row) => reloaded.push(row));
+    const stopUndefined = reloadOnLibraryTracksChanged(undefined, (row) => reloaded.push(row));
+
+    announceLibraryTracksChanged();
+    stopNull();
+    stopUndefined();
+
+    assert.deepEqual(reloaded, []);
+});

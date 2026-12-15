@@ -121,6 +121,7 @@ from .duplicate_merge import track_id as merge_track_id
 from .genre_atlas import get_atlas, library_spelling
 from .library_artwork import COVERS_DIR, ArtworkPathError, resolve_artwork_path
 from .metadata_fixer import schema as fixer_log
+from .metadata_fixer import service as fixer_service
 from .phrase_generator import (
     PhraseNotAnalysedError,
     commit_phrase_cues,
@@ -503,7 +504,11 @@ class SetReq(BaseModel):
     waveform_color_high: _HexColor | None = None
     locale: _Literal["de", "en"] | None = None
     sc_sync_folder_id: _PathStr | None = None
-    sc_download_format: _Literal["auto", "aiff"] | None = None
+    # SoundCloud download target; "auto" is the old name of "original", still accepted.
+    sc_download_format: (
+        _Literal["aiff", "alac", "flac", "wav", "mp3", "original", "auto"] | None
+    ) = None
+    analysis_depth: _Literal["rekordbox", "high"] | None = None
     # Consent surface for the SC OAuth flow: in-app webview window (default)
     # or the OS browser. Consumed by the Tauri command, not the backend.
     sc_auth_mode: _Literal["gui", "browser"] | None = None
@@ -632,20 +637,26 @@ class TrackPlReq(BaseModel):
 
 class AudioImportReq(BaseModel):
     file_path: str
-    mode: str = "speed"  # "speed" or "accuracy"
+    depth: _Literal["rekordbox", "high"] | None = None
 
 
 class AudioStatusReq(BaseModel):
     task_id: str
 
 
+class AnalyzeTrackReq(BaseModel):
+    depth: _Literal["rekordbox", "high"] | None = None
+
+
 class AnalyzeFullReq(BaseModel):
     force: bool = False  # Re-analyze even if already analyzed
+    depth: _Literal["rekordbox", "high"] | None = None
 
 
 class AnalyzeBatchReq(BaseModel):
     track_ids: list[str] | None = None  # None = auto-detect unanalyzed
     force: bool = False
+    depth: _Literal["rekordbox", "high"] | None = None
 
 
 class MergeReq(BaseModel):
@@ -1313,6 +1324,16 @@ def _encode_track_list(tracks: list[dict[str, Any]]) -> bytes:
     return ("[" + ",".join(parts) + "]").encode("utf-8")
 
 
+def _track_list_response(tracks: list[dict[str, Any]], light: bool) -> Response:
+    """A track list route's answer: light rows unless asked for the full ones.
+
+    Encoded here, in the threadpool: a returned list is serialised on the event loop.
+    The 2579-track smart list "Kein Genre" was 78 MB and blocked the backend for 8.8 s.
+    """
+    rows = [_light_track(t) for t in tracks] if light else tracks
+    return Response(content=_encode_track_list(rows), media_type="application/json")
+
+
 @app.get("/api/library/tracks")
 def get_library_tracks(light: bool = False) -> Response:
     """Every track of the loaded library (hide_streaming applied).
@@ -1425,6 +1446,168 @@ def merge_metadata(r: MergeReq):
         raise HTTPException(500, str(e))
 
 
+# --- METADATA FIXER (docs/research/implement/inprogress_metadata-name-fixer.md) -------
+#
+# scan + CSV are pure reads: no master.db write, no undo-log row. apply / revert run as
+# background jobs on the fixer's own single-flight runner; the applier takes db_lock()
+# around every master.db write and journals each change in metadata_fixer_log.db (the
+# log the artist merge shares — runs are told apart by their note kind, both ways).
+
+
+class FixerItem(BaseModel):
+    track_id: str
+    rule_id: int
+    before: dict[str, str]  # the values the scan showed; a changed row is skipped
+
+
+class FixerApplyReq(BaseModel):
+    items: list[FixerItem]
+    reviewed: int | None = None  # "I reviewed N tracks" — required above the gate
+
+
+class FixerRevertReq(BaseModel):
+    run_id: str
+
+
+def _fixer_rule_ids(rules: str | None) -> list[int] | None:
+    if not rules:
+        return None
+    try:
+        return sorted({int(part) for part in rules.split(",") if part.strip()})
+    except ValueError:
+        raise HTTPException(400, "rules must be comma-separated rule ids") from None
+
+
+def _fixer_write_tags() -> bool:
+    """Tags follow Settings > "write tags to files", like every other metadata edit."""
+    return bool(SettingsManager.load().get("write_tags_to_files", True))
+
+
+def _fixer_report(rules: str | None) -> dict[str, Any]:
+    if not db.loaded:
+        raise HTTPException(400, "Library not loaded")
+    return fixer_service.scan_report(db.get_all_tracks(), rule_ids=_fixer_rule_ids(rules))
+
+
+def _fixer_abort() -> Callable[[], bool] | None:
+    return _is_rekordbox_running if getattr(db, "mode", None) == "live" else None
+
+
+@app.get("/api/metadata-fixer/scan", dependencies=[Depends(require_session)])
+def metadata_fixer_scan(rules: str | None = None):
+    """Every malformed artist/title finding of the loaded library. Writes nothing."""
+    return {**_fixer_report(rules), "write_tags": _fixer_write_tags()}
+
+
+@app.get("/api/metadata-fixer/scan.csv", dependencies=[Depends(require_session)])
+def metadata_fixer_scan_csv(rules: str | None = None) -> Response:
+    """The scan report as CSV, one line per changed field. Writes nothing."""
+    return Response(
+        content=fixer_service.report_csv(_fixer_report(rules)),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="metadata-fixer-scan.csv"'},
+    )
+
+
+@app.post("/api/metadata-fixer/apply", dependencies=[Depends(require_session)])
+def metadata_fixer_apply(r: FixerApplyReq):
+    """Write the reviewed findings. Returns a job id — poll `/api/metadata-fixer/jobs/{id}`.
+
+    Each item names one ticked finding with the `before` values the scan showed; a
+    track whose row changed since is skipped. More than `REVIEW_GATE_TRACKS` tracks
+    need `reviewed` == that track count (the "I reviewed N tracks" confirmation).
+    """
+    if not db.loaded:
+        raise HTTPException(400, "Library not loaded")
+    _reject_while_rekordbox_runs("fixing track names")
+    if not r.items:
+        raise HTTPException(400, "items must name at least one finding")
+    if len(r.items) > fixer_service.MAX_ITEMS:
+        raise HTTPException(400, f"At most {fixer_service.MAX_ITEMS} findings per apply")
+    tracks = len({item.track_id for item in r.items})
+    if tracks > fixer_service.REVIEW_GATE_TRACKS and r.reviewed != tracks:
+        raise HTTPException(400, f"Confirm the review of all {tracks} tracks (reviewed={tracks})")
+    if _artist_job_lock.locked():
+        raise HTTPException(409, "An artist-hub job is running; apply once it has finished")
+
+    plan = fixer_service.plan_fixes(db, [item.model_dump() for item in r.items])
+    if not plan.fixes:
+        reasons = sorted({s["reason"] for s in plan.skipped})
+        raise HTTPException(409, f"Nothing to apply ({', '.join(reasons)}) — scan again")
+    write_tags = _fixer_write_tags()
+    should_abort = _fixer_abort()
+
+    def _work(progress: Callable[[int, int], None]) -> dict[str, Any]:
+        return fixer_service.run_apply(
+            db, plan, write_tags=write_tags, should_abort=should_abort, progress=progress
+        )
+
+    job_id = fixer_service.JOBS.start("apply", len(plan.fixes), _work)
+    if job_id is None:
+        raise HTTPException(409, "A metadata-fixer job is already running")
+    return {
+        "status": "ok",
+        "data": {
+            "job_id": job_id,
+            "total": len(plan.fixes),
+            "tracks": plan.tracks_to_change,
+            "skipped": plan.skipped,
+            "write_tags": write_tags,
+        },
+    }
+
+
+@app.post("/api/metadata-fixer/revert", dependencies=[Depends(require_session)])
+def metadata_fixer_revert(r: FixerRevertReq):
+    """Replay one fixer run in reverse. Returns a job id.
+
+    Only fixer runs: replaying an artist-merge run here would restore the wrong field.
+    A field edited after the run is left as it is (counted as a conflict).
+    """
+    if not db.loaded:
+        raise HTTPException(400, "Library not loaded")
+    run = None
+    if fixer_log.db_exists():
+        fixer_log.init_db()
+        run = fixer_log.get_run(r.run_id)
+    if run is None:
+        raise HTTPException(404, f"Unknown metadata-fixer run: {r.run_id}")
+    if not fixer_service.is_fixer_run(run):
+        raise HTTPException(400, f"Run {r.run_id} is not a metadata-fixer run")
+    _reject_while_rekordbox_runs("reverting track names")
+    if _artist_job_lock.locked():
+        raise HTTPException(409, "An artist-hub job is running; revert once it has finished")
+    pending = fixer_service.pending_count(r.run_id)
+    write_tags = _fixer_write_tags()
+    should_abort = _fixer_abort()
+
+    def _work(progress: Callable[[int, int], None]) -> dict[str, Any]:
+        return fixer_service.run_revert(
+            db, r.run_id, write_tags=write_tags, should_abort=should_abort, progress=progress
+        )
+
+    job_id = fixer_service.JOBS.start("revert", pending, _work)
+    if job_id is None:
+        raise HTTPException(409, "A metadata-fixer job is already running")
+    return {"status": "ok", "data": {"job_id": job_id, "total": pending, "run_id": r.run_id}}
+
+
+@app.get("/api/metadata-fixer/runs", dependencies=[Depends(require_session)])
+def metadata_fixer_runs():
+    """Fixer runs, newest first, with change / pending counts. Artist merges left out."""
+    runs = fixer_service.list_runs()
+    return {"runs": runs, "total": len(runs)}
+
+
+@app.get("/api/metadata-fixer/jobs/{job_id}", dependencies=[Depends(require_session)])
+def metadata_fixer_job(job_id: str):
+    """Poll one apply / revert job."""
+    job = fixer_service.JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(404, f"Job not found: {job_id}")
+    return {"status": "ok", "data": job}
+
+
 @app.get("/api/artists")
 def get_artists():
     # artists = db.get_all_artists()
@@ -1433,8 +1616,9 @@ def get_artists():
 
 
 @app.get("/api/artist/{aid}/tracks")
-def get_artist_tracks(aid: str):
-    return db.get_tracks_by_artist(aid)
+def get_artist_tracks(aid: str, light: bool = True) -> Response:
+    """``light=false`` adds beatGrid, Cues, positionMarks and phrases."""
+    return _track_list_response(db.get_tracks_by_artist(aid) or [], light)
 
 
 # --- ARTIST HUB (artists.db sidecar) -------------------------------------------------
@@ -1660,9 +1844,22 @@ def artist_merge_preview(r: ArtistMergePreviewReq):
         raise HTTPException(400, "Library not loaded")
     names = _artist_merge_names(r.names)
     try:
-        return artist_merge.preview(db, names, r.canonical).as_dict()
+        # write_tags: what an apply from the hub (no write_tags sent) would do to files.
+        return {
+            **artist_merge.preview(db, names, r.canonical).as_dict(),
+            "write_tags": _merge_writes_tags(True),
+        }
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
+
+
+def _merge_writes_tags(requested: bool) -> bool:
+    """A merge touches file tags only when the request asks AND the global switch allows.
+
+    The hub never sends `write_tags`, so the request default (True) used to re-tag the
+    audio files even with Settings > "write tags to files" off.
+    """
+    return bool(requested) and bool(SettingsManager.load().get("write_tags_to_files", True))
 
 
 @app.post("/api/artists/merge/apply", dependencies=[Depends(require_session)])
@@ -1688,6 +1885,13 @@ async def artist_merge_apply(r: ArtistMergeApplyReq, background_tasks: Backgroun
         raise HTTPException(
             400, f"Nothing to merge into {plan.canonical!r} — the group has one spelling"
         )
+    if plan.counts_exact and not plan.tracks_to_rewrite:
+        raise HTTPException(
+            400,
+            f"Nothing to merge into {plan.canonical!r} — every track of the other spelling(s) "
+            "credits more than this artist and is left unchanged",
+        )
+    write_tags = _merge_writes_tags(r.write_tags)
 
     if _artist_job_lock.locked():
         raise HTTPException(409, "An artist-hub job is already running")
@@ -1698,7 +1902,7 @@ async def artist_merge_apply(r: ArtistMergeApplyReq, background_tasks: Backgroun
             db,
             names,
             r.canonical,
-            write_tags=r.write_tags,
+            write_tags=write_tags,
             verify_bytes=r.verify_bytes,
             delete_orphans=r.delete_orphans,
         ).as_dict()
@@ -1740,13 +1944,14 @@ async def artist_merge_revert(
         raise HTTPException(409, _RB_RUNNING_MERGE)
 
     pending = sum(1 for m in fixer_log.get_mutations(run_id) if not m["reverted"])
+    write_tags = _merge_writes_tags(r.write_tags)
 
     if _artist_job_lock.locked():
         raise HTTPException(409, "An artist-hub job is already running")
     await _artist_job_lock.acquire()
 
     def _work() -> dict[str, Any]:
-        return artist_merge.revert(db, run_id, write_tags=r.write_tags).as_dict()
+        return artist_merge.revert(db, run_id, write_tags=write_tags).as_dict()
 
     job_id = _start_artist_job(background_tasks, ARTIST_JOB_MERGE_REVERT, pending, _work)
     return {"status": "ok", "data": {"job_id": job_id, "total": pending, "run_id": run_id}}
@@ -2592,8 +2797,10 @@ def artist_soundcloud_candidates(collection_id: str) -> dict[str, Any]:
 
 
 @app.get("/api/artists/{collection_id}/local-tracks")
-def artist_local_tracks(collection_id: str) -> dict[str, Any]:
+def artist_local_tracks(collection_id: str, light: bool = True) -> dict[str, Any]:
     """The artist page's local half: every library track credited to them, with its role.
+
+    Light rows by default (``_light_track``); ``light=false`` keeps the grids.
 
     More than the Artist field — the Remixer field and title credits (`(X Remix)`,
     `feat. X`, `X - Title`) count too, and the user's own assign / exclude rows win over
@@ -2607,6 +2814,8 @@ def artist_local_tracks(collection_id: str) -> dict[str, Any]:
     payload = artist_attribution.local_tracks(db if db.loaded else None, collection_id)
     if payload is None:
         raise HTTPException(404, f"Unknown artist collection: {collection_id}")
+    if light:
+        payload["tracks"] = [_light_track(t) for t in payload["tracks"]]
     return {"status": "ok", **payload}
 
 
@@ -2815,11 +3024,13 @@ async def _run_artist_download(
                 def _on_complete(
                     _task_id: str,
                     success: bool,
-                    _path: Any,
+                    path: Any,
                     _outcome: dict[str, Any] = outcome,
                     _done: threading.Event = finished,
                 ) -> None:
                     _outcome["success"] = bool(success)
+                    # The registry gate answers success with no file: nothing was fetched.
+                    _outcome["already"] = bool(success) and path is None
                     _done.set()
 
                 sc_downloader.download_track(
@@ -2839,6 +3050,11 @@ async def _run_artist_download(
                 if not signalled:
                     job["failed"] += 1
                     job["errors"].append({"sc_id": sc_id, "title": title, "error": "timed out"})
+                elif outcome.get("already"):
+                    job["skipped"] += 1
+                    job["errors"].append(
+                        {"sc_id": sc_id, "title": title, "error": "already downloaded"}
+                    )
                 elif outcome["success"]:
                     job["succeeded"] += 1
                 else:
@@ -3146,13 +3362,15 @@ async def _artist_sync_scheduler() -> None:
 
 
 @app.get("/api/label/{aid}/tracks")
-def get_label_tracks(aid: str):
-    return db.get_tracks_by_label(aid)
+def get_label_tracks(aid: str, light: bool = True) -> Response:
+    """``light=false`` adds beatGrid, Cues, positionMarks and phrases."""
+    return _track_list_response(db.get_tracks_by_label(aid) or [], light)
 
 
 @app.get("/api/album/{aid}/tracks")
-def get_album_tracks(aid: str):
-    return db.get_tracks_by_album(aid)
+def get_album_tracks(aid: str, light: bool = True) -> Response:
+    """``light=false`` adds beatGrid, Cues, positionMarks and phrases."""
+    return _track_list_response(db.get_tracks_by_album(aid) or [], light)
 
 
 @app.get("/api/track/{tid}")
@@ -3177,7 +3395,7 @@ def get_beatgrid(tid: str):
 
 
 @app.post("/api/track/{tid}/analyze", dependencies=[Depends(require_session)])
-async def analyze_track(tid: str):
+async def analyze_track(tid: str, req: AnalyzeTrackReq = AnalyzeTrackReq()):
     """Analyzes a track to detect BPM and beat grid if missing from XML"""
     track = db.get_track_details(tid)
     if not track:
@@ -3187,11 +3405,12 @@ async def analyze_track(tid: str):
     if not path or not os.path.exists(path):
         raise HTTPException(404, "Audio file not found")
 
+    depth = SettingsManager.analysis_depth(req.depth)
     try:
         # Perform analysis in a separate process pool to avoid blocking the event loop
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(
-            AudioAnalyzer.get_executor(), BeatAnalyzer.analyze, path
+            AudioAnalyzer.get_executor(), BeatAnalyzer.analyze, path, depth
         )
 
         # PERSIST TO DATABASE IN-MEMORY
@@ -3653,10 +3872,10 @@ def update_smart_pl(r: SmartPlaylistUpdateReq):
 
 
 @app.get("/api/playlists/smart/{pid}/evaluate")
-def evaluate_smart_pl(pid: str):
-    """Run smart-playlist criteria → list of matching track dicts."""
+def evaluate_smart_pl(pid: str, light: bool = True) -> Response:
+    """Run smart-playlist criteria → matching tracks, light unless ``light=false``."""
     try:
-        return db.evaluate_smart_playlist(pid)
+        return _track_list_response(db.evaluate_smart_playlist(pid) or [], light)
     except Exception as e:
         logger.error(f"Smart eval failed: {e}")
         raise HTTPException(500, safe_error_message(e))
@@ -4968,13 +5187,14 @@ async def get_artwork(path: str):
 
 
 @app.get("/api/playlist/{pid}/tracks")
-def get_ptracks(pid: str):
+def get_ptracks(pid: str, light: bool = True) -> Response:
+    """Playlist rows, light unless ``light=false``, encoded off the event loop."""
     try:
         tracks = []
         raw_tracks = db.get_playlist_tracks(pid)
         logger.info(f"Fetching tracks for playlist {pid}. Found: {len(raw_tracks)}")
         for t in raw_tracks:
-            d = dict(t)
+            d = _light_track(t) if light else dict(t)
             # Ensure lowercase 'id' exists for frontend compatibility
             if "id" not in d and "ID" in d:
                 d["id"] = d["ID"]
@@ -4983,10 +5203,10 @@ def get_ptracks(pid: str):
             p = Path(d.get("path", ""))
             d["filename"] = urllib.parse.quote(p.name)
             tracks.append(d)
-        return tracks
+        return Response(content=_encode_track_list(tracks), media_type="application/json")
     except Exception as e:
         logger.error(f"Failed to fetch tracks for playlist {pid}: {e}")
-        return []
+        return Response(content=b"[]", media_type="application/json")
 
 
 @app.get("/api/projects")
@@ -5493,20 +5713,58 @@ async def shutdown(request: Request):
     return {"message": "Shutting down..."}
 
 
+# Set by the desktop app on every backend it starts (src-tauri/src/main.rs SUPERVISED_ENV).
+SUPERVISED_ENV = "LMS_SUPERVISED"
+
+
+def _restart_refusal() -> str | None:
+    """Why this process must not re-exec itself; None when ``/api/system/restart`` may.
+
+    A re-exec'd sidecar printed a token the Tauri supervisor never read (401 on every
+    call), outlived the app on port 8000 and, frozen, re-entered the PyInstaller temp
+    dir its bootloader was deleting (no rbox). The supervisor restarts it instead.
+    """
+    if os.environ.get(SUPERVISED_ENV):
+        return (
+            "The desktop app runs this backend. Restart it from the app: "
+            "Settings > Network > Restart Backend Service."
+        )
+    if getattr(sys, "frozen", False):
+        return "A standalone sidecar cannot restart itself. Start it again."
+    return None
+
+
+def _reexec_argv(windows: bool = os.name == "nt") -> list[str]:
+    """argv that starts this interpreter again the way it was started.
+
+    ``sys.argv[0]`` of ``python -m app.main`` is the file path, and running that file
+    loses the package (its relative imports fail). Windows ``os.execv`` joins the
+    arguments unquoted, so a path with a space would split.
+    """
+    import subprocess
+
+    argv = [sys.executable, *sys.orig_argv[1:]]
+    return [subprocess.list2cmdline([a]) for a in argv] if windows else argv
+
+
 @app.post("/api/system/restart", dependencies=[Depends(require_session)])
 @rate_limit(steady=5.0, burst=10, key_mode="both")
 async def restart(request: Request):
-    """Trigger sidecar restart. Gated by ``require_session`` Bearer."""
+    """Re-exec a dev backend (``python -m app.main``). Gated by ``require_session`` Bearer.
+
+    409 under the desktop app, whose supervisor restarts the sidecar (Tauri command
+    ``restart_backend``), and for a frozen sidecar running without one.
+    """
+    refusal = _restart_refusal()
+    if refusal:
+        raise HTTPException(status_code=409, detail=refusal)
 
     def restart_proc():
         logger.info("Restarting backend...")
         time.sleep(0.5)
         _flush_pending_db_saves()
         terminate_worker_processes()
-        if getattr(sys, "frozen", False):
-            os.execv(sys.executable, sys.argv)
-        else:
-            os.execv(sys.executable, [sys.executable, *sys.argv])
+        os.execv(sys.executable, _reexec_argv())
 
     threading.Thread(target=restart_proc, daemon=True).start()
     return {"message": "Restarting backend..."}
@@ -6098,15 +6356,16 @@ def rbep_get(name: str):
 
 @app.post("/api/audio/analyze", dependencies=[Depends(require_session)])
 def analyze_audio(req: AudioImportReq):
-    """Submit an audio file for high-accuracy background analysis."""
+    """Submit an audio file for background analysis at the requested or stored depth."""
     if not LIBROSA_AVAILABLE:
         logger.warning("Librosa not installed. Audio analysis will be mocked.")
 
     # Same sandbox as the stream routes: 400 bad path/extension, 404 missing, 403 outside roots.
     file_path = validate_audio_path(req.file_path)
 
+    depth = SettingsManager.analysis_depth(req.depth)
     task_id = f"analysis_{secrets.token_hex(8)}"
-    return AudioAnalyzer.analyze_track(task_id, str(file_path), req.mode)
+    return AudioAnalyzer.analyze_track(task_id, str(file_path), depth)
 
 
 @app.get("/api/audio/analyze/{task_id}")
@@ -6244,10 +6503,11 @@ async def analyze_track_full(tid: str, req: AnalyzeFullReq = AnalyzeFullReq()):
     if _is_rekordbox_running():
         raise HTTPException(409, "Rekordbox is running. Close it before writing analysis data.")
 
+    depth = SettingsManager.analysis_depth(req.depth)
     release = _claim_analysis_db_run()
     try:
         loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(None, writer.analyze_and_save, tid, req.force)
+        result = await loop.run_in_executor(None, writer.analyze_and_save, tid, req.force, depth)
 
         if result.get("status") == "error":
             logger.warning("analyze-full %s refused: %s", tid, result.get("error"))
@@ -6306,6 +6566,7 @@ async def analyze_batch(req: AnalyzeBatchReq = AnalyzeBatchReq()):
     if not track_ids:
         return {"status": "ok", "data": {"message": "No tracks to analyze", "total": 0}}
 
+    depth = SettingsManager.analysis_depth(req.depth)
     release = _claim_analysis_db_run()
 
     def stream_progress() -> Iterator[str]:
@@ -6319,7 +6580,7 @@ async def analyze_batch(req: AnalyzeBatchReq = AnalyzeBatchReq()):
         with _analyze_batch_count_lock:
             _analyze_batch_active += 1
         try:
-            for progress in writer.analyze_batch(track_ids, force=req.force):
+            for progress in writer.analyze_batch(track_ids, force=req.force, depth=depth):
                 yield json.dumps(_public_analysis_result(progress)) + "\n"
         finally:
             with _analyze_batch_count_lock:
@@ -6579,6 +6840,12 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
     task_ids = []
     skipped = 0
     forced_reset = 0
+    # Registry hits still get a task (it links the file into SC_<title>) but download
+    # nothing; counted apart so the UI stops announcing them as started downloads.
+    # Read off the gate's task, not the registry row: the gate retries the import of a
+    # row that never reached the library, or downloads it anew when its file is gone.
+    # Counted as hits, these made the UI offer a force run beside the work started.
+    already = 0
     for t in sc_tracks:
         sc_id = t.get("id")
         title = t.get("title", "")
@@ -6607,6 +6874,7 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
                 sc_playlist_title=r.playlist_title,
             )
             task_ids.append(tid)
+            already += bool((sc_downloader.get_task_status(tid) or {}).get("duplicate"))
         except Exception as e:
             logger.warning(f"[SC-DL-PL] Skipped '{title}': {e}")
             skipped += 1
@@ -6614,10 +6882,14 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
     return {
         "status": "success",
         "queued": len(task_ids),
+        "already_downloaded": already,
         "skipped": skipped,
         "force_reset": forced_reset,
         "task_ids": task_ids,
-        "message": f"Queued {len(task_ids)} downloads ({skipped} skipped, {forced_reset} reset).",
+        "message": (
+            f"Queued {len(task_ids) - already} downloads ({already} already downloaded, "
+            f"{skipped} skipped, {forced_reset} reset)."
+        ),
     }
 
 
@@ -7131,7 +7403,9 @@ async def sync_soundcloud_playlists(r: ScSyncReq, request: Request):
                 likes = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
                 to_sync.append(likes)
 
-            results = engine.sync_all(to_sync, auth_token)
+            # Off the event loop: one SC fetch per playlist stalled every other request
+            # (2.4 s for two playlists in the PC test, minutes for sync-all).
+            results = await asyncio.to_thread(engine.sync_all, to_sync, auth_token)
 
             total_added = sum(res.get("added", 0) for res in results)
             total_matched = sum(res.get("matched", 0) for res in results)
@@ -7223,7 +7497,7 @@ async def sync_all_soundcloud(request: Request):
             likes = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
             all_playlists.append(likes)
 
-            results = engine.sync_all(all_playlists, auth_token)
+            results = await asyncio.to_thread(engine.sync_all, all_playlists, auth_token)
             total_added = sum(res.get("added", 0) for res in results)
             return {
                 "status": "success",
@@ -7314,7 +7588,10 @@ async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
             matched_for_pl: set = set()
             for sc_track in sc_tracks:
                 matched = engine._fuzzy_match_track(
-                    sc_track.get("title", ""), sc_track.get("artist", ""), local_tracks
+                    sc_track.get("title", ""),
+                    sc_track.get("artist", ""),
+                    local_tracks,
+                    sc_track.get("duration"),
                 )
                 if matched:
                     matched_for_pl.add(matched)

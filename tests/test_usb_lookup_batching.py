@@ -447,7 +447,9 @@ def _golden_db(audio: Path) -> FakeMasterDb:
         if kind == "stream":
             folder = f"soundcloud:tracks:{tid}"
         else:
-            folder = str(audio / f"src{tid}.mp3")
+            # The file carries the FileNameL name, as in Rekordbox: the stick name comes
+            # from the path (`_stick_file_name`), and this keeps the pinned output.
+            folder = str(audio / (fname if kind == "file" and fname else f"src{tid}.mp3"))
             if kind == "file":
                 Path(folder).write_bytes(f"audio-{tid}".encode())
         contents.append(

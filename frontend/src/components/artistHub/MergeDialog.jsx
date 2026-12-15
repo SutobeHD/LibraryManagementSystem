@@ -572,7 +572,7 @@ const MergeDialog = ({ seedName, onClose, onApplied }) => {
                                     <Callout
                                         icon={AlertTriangle}
                                         tone="warn"
-                                        title="Shared credits are flattened"
+                                        title="Shared credits stay as they are"
                                     >
                                         {compoundWarning(preview)}
                                     </Callout>

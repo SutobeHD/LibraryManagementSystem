@@ -2,6 +2,136 @@
 
 ## [Unreleased]
 
+- Utilities and playlists:
+  - New: Smart Rename and Batch Comment have their own Utilities tabs (both were
+    built but could not be opened). Rename works on the whole library or one
+    playlist, shows every new name first and skips streaming tracks and names
+    that would be empty or too long. After a run the Library list and an open
+    artist page show the new file names and comments right away, so renamed
+    tracks still play.
+  - New: the Tag button in the playlist sidebar header builds the label playlists
+    (Auto Playlists › By Label) again and reports new / updated / unchanged /
+    failed in one message. A second run changes nothing.
+- Name Fixer (new, Utilities → Name Fixer):
+  - Finds broken artist/title names: a track number in front of the title
+    ("01 - Intro"), the artist repeated in the title, a catalogue number at the end
+    ("[TNT014]"), HTML entities ("&amp;"), curly quotes and long dashes, and an
+    artist in brackets when the artist field is empty (offered, never ticked by
+    default: check each one). "feat." in a title is only shown. A 5042-track
+    library is scanned in well under a second (97 findings); the report can be
+    saved as CSV.
+  - Nothing is written until you click Apply. Findings are ticked per track and
+    grouped by rule; more than 50 tracks need "I reviewed all N tracks" first. A
+    track changed since the scan, in the app or in Rekordbox, is skipped whole:
+    neither its title nor its artist is changed. File tags follow Settings
+    ("write tags to files").
+  - Every change is journalled. History reverts a run: the old title and artist go
+    back into the library (a track that had no artist has none again). A re-tagged
+    file comes back byte for byte if the app had not written to it before the run;
+    otherwise the old title and artist are written back into its tags. A field
+    changed since the run, in the app or in Rekordbox, is kept. A change the
+    library did not take back stays in History for another try. An artist the fix
+    created stays in the library, unused.
+- Format converter:
+  - Fixed: rolling a batch back copied the whole library database snapshot over
+    the open database. The copy failed on a locked file and every following read
+    failed until the app was restarted, and it threw away every library change
+    made after the batch. Rollback now undoes only the batch, track by track:
+    each converted track points at its original file again, the original is
+    renamed back and the converted file is deleted. Changes made after the
+    batch stay, and the app keeps running. The snapshot stays in the backup
+    folder as a manual emergency backup (see its README.txt). Running the
+    rollback again only finishes what an earlier run left; a file that has
+    taken a converted file's name since is never deleted. If Rekordbox starts
+    during a rollback, it stops and says how many tracks it did not touch.
+  - Fixed: an MP3 or AAC track (.m4a or .mp4) converted to FLAC became a
+    24-bit file. It is 16-bit now, like lossy to AIFF/WAV; 24-bit sources stay
+    24-bit.
+  - Fixed: a converted file that came out shorter than the source (cut off)
+    replaced the original. Each new file is now decoded and compared with the
+    source first; on a mismatch the track fails and the original stays.
+  - Fixed: a batch in which every track was skipped still wrote a database
+    snapshot and an empty rollback entry.
+- Backend restart (desktop app):
+  - Fixed: Settings > Network > "Restart Backend Service" broke the desktop app.
+    The backend restarted itself with a new session key the app never got, so
+    every later action failed, and it kept running after the app closed. The app
+    now stops the backend and starts a new one itself (about 10 s), takes over
+    the new key and reloads the library.
+  - New: when the backend stops unexpectedly, a message says so and offers
+    "Restart backend".
+  - Fixed: the remembered library mode was sometimes ignored at start and the
+    app stayed on "Select Mode": it asked for the setting before the backend
+    was listening. It now waits for the backend first. A mode you pick on
+    "Select Mode" while it waits is kept.
+- Playlists and the USB stick:
+  - Faster: opening a playlist no longer stalls the app. Playlist, smart-playlist,
+    artist, label and album track lists leave out the beat grids (the editors load
+    those per track): the 2579-track list "Kein Genre" went from 78 MB in 8.8 s,
+    with every other request waiting, to 2 MB in 40 ms.
+  - Fixed: a track whose Rekordbox file name differed from its file (case, or a
+    stale "(1)") was renamed back and forth on the stick by every sync, or put on
+    it twice; both export passes now name it after the file itself.
+- SoundCloud download format:
+  - New: Settings → Export → Format Defaults picks the format every SoundCloud
+    download is saved in: AIFF (default for new installs), ALAC, FLAC, WAV, MP3 or
+    Original. A stored "auto" keeps working as Original, so nothing changes for an
+    existing setup. Lossy streams stay lossy inside a lossless file (the note under
+    the dropdown says so); MP3 is 320 kbps CBR from lossless sources and keeps a
+    lossy source's own bitrate; lossy sources become 16-bit FLAC/ALAC, not 24-bit.
+  - New: each download card in the Download Manager shows what happened to the
+    format ("AAC → AIFF"), red when the conversion failed and the file stayed as
+    served.
+  - Fixed: the old AIFF conversion dropped the source file's own tags and could
+    overwrite another download of the same name.
+  - Fixed: a download whose library import failed (e.g. Rekordbox running) said
+    "Completed" and was skipped as a duplicate from then on, so it never reached the
+    library. It now says "Import Failed", and downloading it again imports the file
+    that is already there.
+  - Fixed: a download cut off by closing the app or restarting the backend stayed
+    "in progress" in the download registry, so every later request skipped the track
+    and it never reached the library. The next start frees these entries: downloading
+    the track again imports the file already on disk, or downloads it anew when the
+    first download never finished. A download that never reached the library and
+    whose file was deleted is downloaded again instead of being skipped.
+  - Fixed: a SoundCloud rate limit (HTTP 429) failed downloads as "private or
+    paywall". The downloader now waits and retries, and says "rate limit" when
+    SoundCloud keeps refusing.
+  - Fixed: the hidden aggressive-download switch claimed to use "any signing path";
+    its text now says it only lets 30-second previews through.
+- SoundCloud playlist sync:
+  - Fixed: a SoundCloud track could land in its `SC_` playlist as a different local
+    track with the same or a similar name (e.g. another artist's "Hollow"), even when
+    the right file was in the library. The match now ignores local tracks whose length
+    is more than 10 s off.
+  - Fixed: one local track matched by two SoundCloud entries was added to the `SC_`
+    playlist twice, and re-running a playlist download stacked already-downloaded
+    tracks in it again.
+  - Fixed: while a sync ran, the whole app stopped answering (seconds per playlist,
+    minutes for "Sync all").
+  - Fixed: with Rekordbox open, Sync, Sync all and Merge said "Sync läuft bereits"
+    instead of asking to close Rekordbox.
+  - Fixed: downloading a playlist whose tracks were all downloaded already said
+    "2 Downloads gestartet" and never offered to download them again. It now says
+    how many were already there and asks.
+- Artist Hub merge:
+  - Fixed: merging spellings rewrote shared credits too. A track credited to
+    "Bad Bunny, Pietro GAIN, Free DL" ended up as "FREE DL" (30 of 30 tracks of
+    that group on a library copy). Such tracks now stay as they are; the dialog
+    counts them, and a group with nothing else to merge cannot be applied.
+  - Fixed: a merge and its revert re-tagged the audio files even with
+    "write tags to files" switched off in the settings. The merge dialog now
+    says when no file is re-tagged.
+- Artist Hub downloads:
+  - Fixed: "Download missing" reported a track the download registry already held
+    as "1 downloaded"; it now counts as skipped ("already downloaded").
+  - Fixed: a download whose label metadata names one artist and whose title names
+    the full credit ("Mischluft & David Löhlein (feat. Irgu) - Que Tipazo") kept
+    the credit in the title and dropped the partner; the file now gets
+    "Mischluft & David Löhlein (feat. Irgu)" / "Que Tipazo".
+  - The Artist Hub context menus and the download recognition panel are in
+    English now, like the rest of the app; the back button in an artist page has
+    a label.
 - Library tools (Utilities):
   - Fixed: the Lost / Low Quality / No Cover lists sent every track with its
     full beat grid. On a 5000-track library "Lost" was 130 MB and froze the

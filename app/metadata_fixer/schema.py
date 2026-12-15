@@ -72,6 +72,11 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def db_exists() -> bool:
+    """True once the log file exists — lets a read answer "no runs" without creating it."""
+    return _db_path().is_file()
+
+
 def _connect() -> sqlite3.Connection:
     """Per-thread connection. WAL + NORMAL so reads don't block on the writer."""
     conn: sqlite3.Connection | None = getattr(_local, "conn", None)

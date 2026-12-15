@@ -58,23 +58,23 @@ test('chips say favourite / known / new exactly as the credit does', () => {
             ['Charli XCX · Original', 'new'],
         ]
     );
-    assert.equal(chips[0].title, 'Favorit · 8 Tracks in deiner Library');
-    assert.equal(chips[1].title, 'Neu — noch nicht in deiner Library.');
+    assert.equal(chips[0].title, 'Favourite · 8 tracks in your library');
+    assert.equal(chips[1].title, 'New, not in your library yet.');
 });
 
-test('a known artist with no library tracks is stored, not "0 Tracks"', () => {
+test('a known artist with no library tracks is stored, not "0 tracks"', () => {
     const [chip] = creditChips({
         credits: [{ ...BOYS, favourite: false, library_tracks: 0 }],
     });
 
     assert.equal(chip.tone, 'known');
-    assert.equal(chip.title, 'Im Artist-Hub gespeichert');
+    assert.equal(chip.title, 'Saved in the Artist Hub');
 });
 
 test('the headline follows the chips', () => {
-    assert.equal(recognitionHeadline({ credits: [BOYS] }), 'Artist erkannt');
-    assert.equal(recognitionHeadline({ credits: [BOYS, CHARLI] }), 'Teilweise erkannt');
-    assert.equal(recognitionHeadline({ credits: [CHARLI] }), 'Neuer Artist');
+    assert.equal(recognitionHeadline({ credits: [BOYS] }), 'Artist recognised');
+    assert.equal(recognitionHeadline({ credits: [BOYS, CHARLI] }), 'Partly recognised');
+    assert.equal(recognitionHeadline({ credits: [CHARLI] }), 'New artist');
     assert.equal(recognitionHeadline({ credits: [] }), null);
     assert.equal(recognitionHeadline(undefined), null);
 });
@@ -149,7 +149,7 @@ test('no suggestion, no suggestion line', () => {
 });
 
 test('a names write whose file kept its old tags is a warning, never "done"', () => {
-    const done = 'Namen übernommen';
+    const done = 'Names applied';
 
     assert.deepEqual(namesWriteOutcome({ status: 'ok', file_tags: 'written' }, done), {
         tone: 'success',

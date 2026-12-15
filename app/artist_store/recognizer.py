@@ -283,6 +283,14 @@ def recognize(
                 corrections.append(CORRECTION_KNOWN_ARTIST_PREFIX)
             else:
                 suggestion = Suggestion(prefix, body, SUGGESTION_UNKNOWN_ARTIST_PREFIX)
+        elif any(_same_name(name, raw_artist) for name in _names_in(prefix)):
+            # Label metadata names one artist, the title the whole credit (PC test
+            # 2026-11-29: "Mischluft & David Löhlein (feat. Irgu) - Que Tipazo" under
+            # publisher artist "mischluft"). The title's credit holds the label's
+            # artist, so it is the fuller credit; left in the title, it dropped the
+            # partner from the credits.
+            artist, title = prefix, body
+            corrections.append(CORRECTION_TITLE_REPEATS_ARTIST)
 
     if from_uploader and artist == uploader:
         bound = lookup.by_id(
