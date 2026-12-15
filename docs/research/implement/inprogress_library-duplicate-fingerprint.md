@@ -154,6 +154,7 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 - Real prints (4910): vs `e1afe0d` only 'bass go' changes (original = reference, MP3 encode 0.945, edit partial 0.548 = pre-`502b5c6` state). Dump byte-identical to the reviewer's variant (band = longest + its copies). Vs pre-`502b5c6`: 4 references changed + #311 member set.
 - Synthetic (edit = first half of the song + other music): MP3 longest / edit longest / original > 2 s below the edit. New rule 3/3; reviewer's variant 1/3 (edit longest -> edit stays reference); has-a-copy filter without the copies 2/3 (original outside the band -> MP3 reference, lossless original pre-ticked); `e1afe0d` 0/3.
 - UI (Browser pane, own library copy, live): warm scan 4909/4910 from cache, 323 groups in 6.2 s. 'Bass Go': KEEP = reference = original AIFF 5:05; MP3 320 "Other encode 95%" pre-ticked; Schranz edit 5:04 "Possible 55%" stays. Merge not clicked. Copy master.db + 3 real files: size / mtime / sha256 unchanged.
+- Cost: `9353b90` searched the copies of every full-length file on every pick -> cubic in a big component of one length (1000-file chain 15 s vs 0.34 s before; 3.2 M relation lookups at 300 files). `f240972` caches each file's copies once per component (members only leave). Real prints: groups byte-identical, classify calls 514 = 514; 12 synthetic big components identical; 1000-file chain 0.37 s. Real library: largest component 9.
 - **Confidence:** high
 
 ## Options Considered
@@ -216,6 +217,7 @@ Option B. HK hash + offset search finds 36/36 related controlled pairs incl. eve
 - 2026-12-11 — `502b5c6` reference = best copy among the full-length members (2-s band), then lossless, then kbps; 2 regression tests.
 - 2026-12-11 — `89f2b9f` DuplicateView: per-card "Remove" tick, possible matches never pre-ticked, merge confirm lists class / length / offset; node:test for the remove list.
 - 2026-12-16 — `9353b90` reference pool = full-length files with an exact/encode copy + those copies: another edit within 2 s no longer the reference ('bass go'); 3 regression cases.
+- 2026-12-16 — `f240972` copies of a file found once per component, not per pick (cubic -> quadratic in a big component); test caps relation lookups of a 300-file chain at 2 n².
 
 ## Decision / Outcome
 
