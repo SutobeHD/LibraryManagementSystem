@@ -201,6 +201,39 @@ def test_reference_among_full_length_copies_is_lossless_then_bitrate() -> None:
     assert {kind for _, kind in _members(group)[1:]} == {ds.KIND_ENCODE}
 
 
+@pytest.mark.parametrize(
+    ("orig_s", "mp3_s", "edit_s"),
+    [(305.07, 305.08, 303.55), (303.6, 303.61, 305.08), (301.5, 303.2, 305.08)],
+    ids=["mp3-longest", "edit-longest", "original-2s-below-edit"],
+)
+def test_reference_is_the_original_with_copies_not_another_edit_of_its_length(
+    orig_s: float, mp3_s: float, edit_s: float
+) -> None:
+    """Another artist's edit within 2 s of the original (library group 'bass go').
+
+    Length alone made all three full length, and the edit AIFF (a few tag bytes
+    more, so a hair more 'kbps') became the reference: the original and its
+    MP3 320 copy were only possible matches, the copy no longer pre-ticked. The
+    edit keeps half the song and has no copy. Last case: the original is more
+    than 2 s shorter than the edit, but its MP3 copy is full length.
+    """
+    song = music_like(120, 21)
+    half = len(song) // 2
+    edit = np.concatenate([song[:half], music_like(120, 22)[half:]])
+    (group,) = _groups_of(
+        [
+            ("bass go.aiff", song, orig_s, int(192_000 * orig_s) + 400),
+            ("bass go.mp3", noisy(song, 60, 23), mp3_s, int(40_000 * mp3_s)),
+            ("bass go (edit).aiff", edit, edit_s, int(192_000 * edit_s) + 1_200),
+        ]
+    )
+    assert _members(group) == [
+        ("bass go.aiff", ds.KIND_REFERENCE),
+        ("bass go.mp3", ds.KIND_ENCODE),
+        ("bass go (edit).aiff", ds.KIND_PARTIAL),
+    ]
+
+
 def test_groups_do_not_chain_through_a_recording() -> None:
     """A DJ-set recording that contains two tracks must not glue those tracks together.
 

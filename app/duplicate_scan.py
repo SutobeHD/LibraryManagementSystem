@@ -13,7 +13,8 @@ Flow of :func:`run_scan` (one library scan):
   4. groups          union-find over the classified pairs, then each component
                      is split: a group is a reference + the members that match
                      it directly (no chains). The reference is the best copy
-                     among the full-length files (lossless, then real kbps);
+                     (lossless, then real kbps) among the full-length files
+                     that have an ``exact``/``encode`` copy and those copies;
                      next to a ``partial`` member it is not "the better copy".
 
 Match classes (``kind``):
@@ -400,23 +401,38 @@ class _UnionFind:
 
 
 def _pick_reference(
-    members: Sequence[int], stats: Sequence[FileStat], fps: Sequence[afp.AudioFingerprint]
+    members: Sequence[int],
+    relation: Callable[[int, int], Relation | None],
+    stats: Sequence[FileStat],
+    fps: Sequence[afp.AudioFingerprint],
 ) -> int:
-    """Best copy among ``members``: full length first, then lossless, then the real kbps.
+    """Best copy among ``members``: a full-length copy, then lossless, then the real kbps.
 
     Only files within :data:`ENCODE_MAX_DUR_DIFF_S` of the longest count as full
     length, so a short lossless clip of a song never outranks the whole song, and
-    an MP3 128 with a second more lead-in never outranks the MP3 320.
+    an MP3 128 with a second more lead-in never outranks the MP3 320. Length alone
+    is no copy: another edit of nearly the same length (``partial`` to the rest)
+    would turn the original and its copies into possible matches of the edit. So
+    the pool is the full-length files with an ``exact``/``encode`` copy plus those
+    copies; all full-length files only when none of them has a copy.
     """
-    longest = max(_length_s(fps[x]) for x in members)
+    length = {x: _length_s(fps[x]) for x in members}
+    longest = max(length.values())
+    full = [x for x in members if length[x] >= longest - ENCODE_MAX_DUR_DIFF_S]
+    pool: set[int] = set()
+    for x in full:
+        for y in members:
+            if y == x or abs(length[y] - length[x]) > ENCODE_MAX_DUR_DIFF_S:
+                continue
+            rel = relation(x, y)
+            if rel is not None and rel.kind in (KIND_EXACT, KIND_ENCODE):
+                pool.update((x, y))
 
-    def key(x: int) -> tuple[bool, bool, float, int]:
-        length = _length_s(fps[x])
-        kbps = stats[x].size * 8 / 1000 / length if length > 0 else 0.0
-        lossless = Path(stats[x].path).suffix.lower() in LOSSLESS_EXT
-        return (length >= longest - ENCODE_MAX_DUR_DIFF_S, lossless, kbps, -x)
+    def quality(x: int) -> tuple[bool, float, int]:
+        kbps = stats[x].size * 8 / 1000 / length[x] if length[x] > 0 else 0.0
+        return (Path(stats[x].path).suffix.lower() in LOSSLESS_EXT, kbps, -x)
 
-    return max(members, key=key)
+    return max(pool or full, key=quality)
 
 
 class ScanCancelled(Exception):
@@ -517,21 +533,29 @@ def _split_component(
     Union-find also chains A-B-C where only A-B and B-C match (a DJ-set recording
     that contains two different tracks). A group keeps only members that match
     its reference; the rest form groups among themselves, each with its own
-    reference (:func:`_pick_reference`). Small components compare each member
-    with the reference directly, large ones use the matched pairs only.
+    reference (:func:`_pick_reference`). Small components classify a pair
+    without a matched relation directly, large ones use the matched pairs only.
     """
     left = sorted(members)
     direct = len(left) <= MAX_DIRECT_COMPONENT
+    classified: dict[tuple[int, int], Relation | None] = {}
+
+    def relation(ref: int, other: int) -> Relation | None:
+        rel = _known_relation(ref, other, relations)
+        if rel is None and (direct or fps[ref].digest == fps[other].digest):
+            if (ref, other) not in classified:
+                classified[(ref, other)] = classify(fps[ref], fps[other])
+            rel = classified[(ref, other)]
+        return rel
+
     out: list[tuple[int, list[tuple[int, Relation]]]] = []
     while len(left) >= 2:
-        ref = _pick_reference(left, stats, fps)
+        ref = _pick_reference(left, relation, stats, fps)
         rest = [m for m in left if m != ref]
         attached: list[tuple[int, Relation]] = []
         left = []
         for m in rest:
-            rel = _known_relation(ref, m, relations)
-            if rel is None and (direct or fps[ref].digest == fps[m].digest):
-                rel = classify(fps[ref], fps[m])
+            rel = relation(ref, m)
             if rel is None:
                 left.append(m)
             else:
