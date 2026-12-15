@@ -170,9 +170,15 @@ const MetadataSyncPanel = ({ device }) => {
     const { mode, main, categories } = choice;
 
     useEffect(() => {
-        setChoice(savedChoice(device));
         setResult(null);
-    }, [device?.device_id]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [device?.device_id]);
+
+    // UsbView hands over the bare scanned drive first and the stored profile (with the
+    // remembered choice) when /api/usb/profiles answers: re-apply when it arrives.
+    const savedKey = JSON.stringify(device?.metadata_sync ?? null);
+    useEffect(() => {
+        setChoice(savedChoice(device));
+    }, [device?.device_id, savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const usbMain = mode === 'manual' && main === 'usb';
     const writesLibrary = mode === 'smart' || usbMain;
