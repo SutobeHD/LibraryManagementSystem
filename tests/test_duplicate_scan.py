@@ -234,6 +234,50 @@ def test_reference_is_the_original_with_copies_not_another_edit_of_its_length(
     ]
 
 
+def test_split_of_a_big_component_looks_up_each_pair_about_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """300 files of one length chained by matches: the pick must not rescan all pairs.
+
+    Looking for the copies of every full-length file on every pick made a big
+    component cubic (3.2 M relation lookups here, 15 s at 1000 files).
+    """
+    n = 300
+    fps = [
+        afp.AudioFingerprint(
+            words=np.zeros(4, np.uint32),
+            active=np.ones(4, bool),
+            digest=i.to_bytes(2, "little"),
+            duration_s=200.0 + (i % 5) * 0.1,
+            decoded_s=200.0,
+        )
+        for i in range(n)
+    ]
+    stats = [ds.FileStat(f"/m/{i}.mp3", f"/m/{i}.mp3", 8_000_000 + i, 1) for i in range(n)]
+    relations = {
+        (i, i + 1): ds.Relation(
+            ds.KIND_ENCODE if i % 10 == 0 else ds.KIND_PARTIAL, 0.5, 0.25, 0.0, 200.0
+        )
+        for i in range(n - 1)
+    }
+    lookups = 0
+    known = ds._known_relation
+
+    def counting(
+        ref: int, other: int, rel: dict[tuple[int, int], ds.Relation]
+    ) -> ds.Relation | None:
+        nonlocal lookups
+        lookups += 1
+        return known(ref, other, rel)
+
+    monkeypatch.setattr(ds, "_known_relation", counting)
+    groups = ds._split_component(set(range(n)), relations, stats, fps)
+    assert n > ds.MAX_DIRECT_COMPONENT
+    grouped = [x for ref, attached in groups for x in (ref, *(m for m, _rel in attached))]
+    assert groups and len(grouped) == len(set(grouped))
+    assert lookups <= 2 * n * n
+
+
 def test_groups_do_not_chain_through_a_recording() -> None:
     """A DJ-set recording that contains two tracks must not glue those tracks together.
 

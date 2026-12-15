@@ -402,7 +402,7 @@ class _UnionFind:
 
 def _pick_reference(
     members: Sequence[int],
-    relation: Callable[[int, int], Relation | None],
+    copies: Callable[[int, Sequence[int]], set[int]],
     stats: Sequence[FileStat],
     fps: Sequence[afp.AudioFingerprint],
 ) -> int:
@@ -415,18 +415,18 @@ def _pick_reference(
     would turn the original and its copies into possible matches of the edit. So
     the pool is the full-length files with an ``exact``/``encode`` copy plus those
     copies; all full-length files only when none of them has a copy.
+    ``copies(x, members)`` gives those copies of ``x``; it may also hold members
+    grouped since, so only the ones still in ``members`` count.
     """
     length = {x: _length_s(fps[x]) for x in members}
     longest = max(length.values())
     full = [x for x in members if length[x] >= longest - ENCODE_MAX_DUR_DIFF_S]
     pool: set[int] = set()
     for x in full:
-        for y in members:
-            if y == x or abs(length[y] - length[x]) > ENCODE_MAX_DUR_DIFF_S:
-                continue
-            rel = relation(x, y)
-            if rel is not None and rel.kind in (KIND_EXACT, KIND_ENCODE):
-                pool.update((x, y))
+        found = [y for y in copies(x, members) if y in length]
+        if found:
+            pool.add(x)
+            pool.update(found)
 
     def quality(x: int) -> tuple[bool, float, int]:
         kbps = stats[x].size * 8 / 1000 / length[x] if length[x] > 0 else 0.0
@@ -548,9 +548,27 @@ def _split_component(
             rel = classified[(ref, other)]
         return rel
 
+    copy_of: dict[int, set[int]] = {}
+
+    def copies(x: int, among: Sequence[int]) -> set[int]:
+        # Once per file, not per pick (that was cubic in a big component): members
+        # only leave ``left``, so the set found at the first ask stays exact once
+        # the pick drops the members grouped since.
+        if x not in copy_of:
+            lx = _length_s(fps[x])
+            found: set[int] = set()
+            for y in among:
+                if y == x or abs(_length_s(fps[y]) - lx) > ENCODE_MAX_DUR_DIFF_S:
+                    continue
+                rel = relation(x, y)
+                if rel is not None and rel.kind in (KIND_EXACT, KIND_ENCODE):
+                    found.add(y)
+            copy_of[x] = found
+        return copy_of[x]
+
     out: list[tuple[int, list[tuple[int, Relation]]]] = []
     while len(left) >= 2:
-        ref = _pick_reference(left, relation, stats, fps)
+        ref = _pick_reference(left, copies, stats, fps)
         rest = [m for m in left if m != ref]
         attached: list[tuple[int, Relation]] = []
         left = []
