@@ -393,6 +393,33 @@ def test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick(rig) -
     assert len(rig.lib.writes) == 2
 
 
+def test_usb_main_pull_makes_the_next_stick_sync_rebuild_export_pdb(rig) -> None:
+    """A CDJ edit lands in exportLibrary.db only; USB is Main writes no stick file.
+
+    PC test 2026-12-16: export.pdb / rekordbox.xml kept the old rating, and the next
+    PC is Main sync saw library == exportLibrary.db and wrote nothing, so they stayed
+    behind for good.
+    """
+    assert rig.run()["stage"] == "complete"
+    old = _pdb_rows(rig.stick)["Track 0000"]["rating"]
+    _edit_stick(rig.stick, "Track 0000", rating=(old + 2) % 6)
+
+    pulled = rig.run("manual", "usb", ["ratings"])
+    assert pulled["written"]["library_rows"] == 1 and pulled["written"]["stick_files"] is False
+    assert "follow with the next PC is Main" in pulled["message"]
+    assert _pdb_rows(rig.stick)["Track 0000"]["rating"] == old  # stick files not written
+    assert _baseline(rig.stick)["legacy_stale"] is True
+    again = rig.run("manual", "usb", ["ratings"])
+    assert again["message"].startswith("Nothing to write") and not again["written"]["baseline"]
+
+    synced = rig.run()
+    assert synced["written"]["stick_files"], synced
+    assert any("export.pdb" in r for r in synced["plan"]["rewrite_reasons"])
+    assert _pdb_rows(rig.stick)["Track 0000"]["rating"] == (old + 2) % 6
+    assert _baseline(rig.stick)["legacy_stale"] is False
+    assert rig.run()["message"].startswith("Nothing to write")
+
+
 def test_failed_library_write_sets_the_rows_written_so_far_back(rig) -> None:
     assert rig.run()["stage"] == "complete"
     t = rig.source.tracks

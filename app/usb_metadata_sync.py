@@ -21,7 +21,9 @@ master.db snapshot set first (`.mdsyncbak-`, newest 5 kept) and run inside one
 `db_lock()`; a write that fails sets the rows written so far back.
 
 Stick truth is `exportLibrary.db`. `export.pdb` is rebuilt from it and
-`rekordbox.xml` from master.db plus the overlay; neither is read. A normal sync
+`rekordbox.xml` from master.db plus the overlay; neither is read. USB is Main writes
+no stick file, so after a pull those two lag behind exportLibrary.db until the next
+run that writes the stick (baseline `legacy_stale` makes that run rewrite). A normal sync
 (audio copy) deletes the baseline: its rows come from the PC, so the next smart
 run starts over with newest-wins.
 """
@@ -551,6 +553,9 @@ class Plan:
     playlists_sig: str
     skipped: dict[str, str] = field(default_factory=dict)
     rewrite_reasons: list[str] = field(default_factory=list)
+    # export.pdb / rekordbox.xml still hold values the last USB-is-Main run took from
+    # exportLibrary.db into the library (that run does not write the stick).
+    legacy_stale: bool = False
 
     def count(self, direction: str) -> dict[str, int]:
         out: dict[str, int] = {}
@@ -914,6 +919,7 @@ class MetadataSync:
                 self.source, list(self.profile.get("sync_playlists") or [])
             ),
             skipped=skipped,
+            legacy_stale=bool(baseline.get("legacy_stale")),
         )
         plan.rewrite_reasons = self._rewrite_reasons(plan, baseline, base_tracks)
         return plan
@@ -944,6 +950,8 @@ class MetadataSync:
             reasons.append(f"{plan.would_add} track(s) on the stick but not in its database")
         if baseline.get("playlists") != plan.playlists_sig:
             reasons.append("playlists changed")
+        if plan.legacy_stale:
+            reasons.append("export.pdb / rekordbox.xml behind the values USB is Main took over")
         return reasons
 
     # ── writing ──────────────────────────────────────────────────────────
@@ -1125,6 +1133,9 @@ class MetadataSync:
             "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "playlists": plan.playlists_sig,
             "tracks": tracks_out,
+            # A rewrite rebuilds export.pdb / rekordbox.xml too; a pull without one leaves
+            # them behind exportLibrary.db until the next run that writes the stick.
+            "legacy_stale": not rewritten and (bool(plan.count(TO_PC)) or plan.legacy_stale),
         }
         return data, missed, kept_drift
 
@@ -1273,7 +1284,9 @@ class MetadataSync:
         self._remember_options()
         yield {
             "stage": "complete",
-            "message": self._message(plan, summary, rewritten=rewritten, pc_rows=pc_rows),
+            "message": self._message(
+                plan, summary, rewritten=rewritten, pc_rows=pc_rows, stale=baseline["legacy_stale"]
+            ),
             "progress": 100,
             "plan": summary,
             "written": {
@@ -1292,6 +1305,7 @@ class MetadataSync:
         preview: bool = False,
         rewritten: bool = False,
         pc_rows: int = 0,
+        stale: bool = False,
     ) -> str:
         to_stick = _total(summary["to_stick"])
         to_pc = _total(summary["to_pc"])
@@ -1318,6 +1332,11 @@ class MetadataSync:
             written.append(f"master.db ({pc_rows} track(s))")
         if rewritten:
             written.append("exportLibrary.db, export.pdb and rekordbox.xml")
+        if stale and pc_rows:
+            tail += (
+                " export.pdb and rekordbox.xml on the stick follow with the next PC is Main"
+                " or Smart sync."
+            )
         if not written:
             return f"Nothing to write ({n} tracks): {changes}.{tail}"
         return f"Metadata synced ({n} tracks): {changes}. Written: {', '.join(written)}.{tail}"
