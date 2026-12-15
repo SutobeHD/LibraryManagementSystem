@@ -61,6 +61,7 @@ npm run lint:lockfile     # lockfile-lint
 ruff check app/ tests/    # Python
 cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings  # Rust
 cd frontend && npx eslint src --ext .js,.jsx   # Frontend (root has no eslint)
+python scripts/changelog_assemble.py --check   # changelog.d/ fragments (CI runs it)
 
 # Cleanup
 npm run cleanup           # kill anything on :8000 / :5173
@@ -106,7 +107,7 @@ Regenerate L1/L2: `python scripts/regen_maps.py` or `/regen-maps`.
 - **`docs/NAMING_MAP.md`** — v0.0.2 rename refactor audit trail.
 - **`docs/reference/rbxport/`** — facts learned from rbxport (GPL, no code copied): USB export correctness + incremental sync, ANLZ waveform encoding/rendering, Rekordbox UI tokens/layout. Read before touching `usb_*`, ANLZ waveform tags, waveform renderers, or theming.
 - **`docs/reference/syndicate/`** — facts learned from the Syndicate (Untitled Audio) user guide: library maintenance/import/tag UX, design tokens + deck/edit-mode UX, mixer/clock/mapping/OSC. Its USB format is not Pioneer — use rbxport for CDJ export.
-- **`CHANGELOG.md`** — what shipped when.
+- **`CHANGELOG.md`** — what shipped when. New entries: one fragment per change in `changelog.d/` (format in its `README.md`), never `[Unreleased]` edits on a branch; `/changelog-bump` folds them.
 
 ### Tooling config
 
@@ -145,7 +146,7 @@ Defined in `.claude/commands/`:
 | `/print-routine` | Print a routine prompt below `---` (paste-ready for claude.ai/code) |
 | `/commit` | Stage + atomic commit with Conventional-Commits message |
 | `/pr-new` | Create branch + push + open PR |
-| `/changelog-bump` | Append unreleased commits to CHANGELOG.md |
+| `/changelog-bump` | Fold `changelog.d/` fragments into CHANGELOG.md `[Unreleased]` (+ optional release cut) |
 | `/help` | List all slash commands + subagents |
 
 ---

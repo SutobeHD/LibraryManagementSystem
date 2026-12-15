@@ -85,6 +85,6 @@ Archive as `implemented_` = rename + doc-syncer hits. **Before** the move:
 1. `docs/architecture.md` — data flows reflect shipped behavior
 2. `docs/FILE_MAP.md` (or `/regen-maps`) — new files
 3. `docs/{backend,frontend,rust}-index.md` — new endpoints / symbols
-4. `CHANGELOG.md` if user-visible (`/changelog-bump`)
+4. Changelog fragment `changelog.d/<slug>.md` if user-visible (`/changelog-bump` folds it into `CHANGELOG.md`)
 
 `## Decision / Outcome` checkbox list in the doc enforces the audit trail.
