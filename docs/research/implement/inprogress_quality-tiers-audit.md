@@ -3,7 +3,7 @@ slug: quality-tiers-audit
 title: Quality audit A-D - spectral measurement, flags, override, spectrogram, re-format plan
 owner: agent qtiers
 created: 2026-12-02
-last_updated: 2026-12-11
+last_updated: 2026-12-16
 tags: [quality, spectral, tiers, library-health]
 related: [library-quality-upgrade-finder]
 supersedes: []
@@ -21,6 +21,7 @@ superseded_by: []
 - 2026-12-09 — `implement/inprogress_` — resumed: scan stop race + numpy-at-boot fixed, user decision A1 (2026-11-08) applied to the spectral tier
 - 2026-12-10 — `implement/inprogress_` — PR #139 review fixes: stalled decode vs stop/timeout, override after tag write, report paging past 2000 rows
 - 2026-12-11 — `implement/inprogress_` — PR #139 review re-check: 3 fixes confirmed, stop/timeout no longer wait for a wrapper child holding the pipes
+- 2026-12-16 — `implement/inprogress_` — PR #139 review round 3: ffprobe timeout no longer held by a wrapper child; a decoder left running by a stop gets a closed pipe and ends
 
 ## Original Idea (verbatim — never edit)
 
@@ -102,7 +103,7 @@ Own package `app/quality_audit/` (feature owner = quality-tiers-audit), APIRoute
 
 - **Assets:** user audio (must stay untouched), own store.
 - **Boundary:** routes accept track IDs from the loaded library only; mutations (`scan`, `stop`, `override`) behind `require_session`; GET report / spectrogram unauthenticated like other library GETs.
-- **T1 path injection:** no path parameter anywhere → N/A. **T2 resource exhaustion:** one scan at a time (409), workers ≤ 4, spectrogram renders ≤ 2 concurrent, decode timeout 600 s and Stop both enforced while ffmpeg writes nothing (pipe read in its own thread, checked every 0.25 s, kill + ≤ 5 s reap, pipe readers not awaited after a kill (a shim's / wrapper's child may still hold the pipes); a timed-out decode is a tool failure, not stored), stderr capped 64 kB, report page ≤ 2000 rows (UI pages by offset). Not covered: a `CreateProcess` that itself hangs (before the decode starts). **T3 audio write:** ffmpeg writes only to `pipe:1`; tests + PC fingerprints.
+- **T1 path injection:** no path parameter anywhere → N/A. **T2 resource exhaustion:** one scan at a time (409), workers ≤ 4, spectrogram renders ≤ 2 concurrent, decode timeout 600 s and Stop both enforced while ffmpeg writes nothing (pipe read in its own thread, checked every 0.25 s, kill + ≤ 5 s reap, pipe readers not awaited after a kill (a shim's / wrapper's child may still hold the pipes); a timed-out decode is a tool failure, not stored); ffprobe 30 s timeout holds with a wrapper child too (Popen + `communicate`, pipes get 0.25 s after the kill); the decode's pipe reader closes stdout when it ends, so a decoder child that outlived the kill fails its next write and exits; stderr capped 64 kB, report page ≤ 2000 rows (UI pages by offset). Not covered: a `CreateProcess` that itself hangs (before the decode starts); a child of a killed ffmpeg / ffprobe (shim / .cmd wrapper) that stalls without writing (hung share) keeps running and keeps its file open until it writes or ends — no process-tree kill / Job object (app-wide). **T3 audio write:** ffmpeg writes only to `pipe:1`; tests + PC fingerprints.
 - **Residual:** a GET spectrogram decodes a whole file (CPU) — bounded by the 2-slot semaphore + LRU cache.
 
 ## Migration Path
@@ -144,6 +145,7 @@ New DB `quality_audit.db` (schema v1, additive). No existing data touched. Rollb
 | T6 | py | same | ffmpeg decode + spectrogram PNG (skip without ffmpeg) |
 | T7 | PC | library copy | 300-track stratified sample, 20 hand-checked flags, stop/resume, UI |
 | T8 | py + node | `tests/test_quality_audit.py`, `frontend/src/api/qualityPages.test.js` | decoder that writes nothing → timeout + stop return at once, scan stops; same while a child of the killed decoder holds the pipes; override after tag write (stale); report paged past PAGE_MAX |
+| T9 | py | `tests/test_quality_audit.py` | ffprobe timeout returns while a child of the killed ffprobe holds the pipes; decoder child that keeps writing after a stop gets a closed pipe and exits; missing ffprobe binary → `ffprobe-missing` |
 
 ## Task Queue
 
@@ -201,3 +203,11 @@ New DB `quality_audit.db` (schema v1, additive). No existing data touched. Rollb
 - Review items re-checked on head 25ad852 (fixes be7ac0d / 5dd1ea4 / 21ca7c3). Pre-fix probe + scanner (ca53ed7): 4 review tests fail (decode timeout + stop, timeout stored as D, scan stop, override after tag write); head: 49/49 green, node paging test 6/6.
 - Gap left: reviewer repro with a `.cmd` decoder (waits, writes nothing). Its child (`ping`) inherits the pipes and outlives the kill → decode waited `KILL_WAIT_S` per pipe reader: stop at 1 s → 11.05 s, timeout 2 s → 12.11 s. Same expected for a shim whose real ffmpeg runs as its child (not measured). → readers awaited only `POLL_S` after a kill (output is discarded anyway): 2.05 s / 2.56 s; Python child 1.20 s / 2.17 s. Test: decoder child spawns a pipe-holding grandchild; stop returns < 2.5 s (6.2 s before).
 - Not changed: `ffprobe-timeout` stays a stored file error (deliberate, `Retry unreadable` re-measures; review said optional). The killed decoder's own child (shim / wrapper) is not killed: process-tree kill is app-wide, not quality-only.
+
+### 2026-12-16 — PR #139 review round 3: ffprobe wrapper child, decoder left running
+- ffprobe: `subprocess.run(timeout=30)` kills only the direct process, then (Windows) calls `communicate()` without a limit → waits until every pipe handle closes. Behind a shim / `.cmd` wrapper the real ffprobe is the killed process's child and holds them. Repro (9027c65): `.cmd` ffprobe, child lives 20 s, timeout 2 s → 20.12 s. ffprobe runs before every decode + inside a spectrogram slot → stop stays `stopping` (new scans 409), slot stays taken. → `_run_ffprobe`: Popen + `communicate(timeout)`; on timeout kill, pipes get `POLL_S`, readers on a child's pipe left behind, reap ≤ `KILL_WAIT_S` (7fc6b2b): 2.28 s. Test: grandchild holds the pipes, timeout 2 s → < 4.5 s (12.3 s before).
+- Correction: round-2 rejection reason "ffprobe has its own 30 s timeout, cannot hold Stop long" did not hold on Windows (above). Stored `ffprobe-timeout` stays a file error, unchanged: `test_tool_failure_codes_are_not_file_problems`, `Retry unreadable` re-measures, reason `undecodable (ffprobe-timeout)`.
+- Decoder left running: stop / timeout killed the wrapper; the real ffmpeg (its child) kept writing. Reader stopped reading, stdout stayed open (stderr drain thread keeps `proc` alive while the orphan holds stderr) → orphan blocked on the full pipe for good, audio file open. Repro (9027c65): real PATH ffmpeg behind `.cmd` (`ffmpeg %*`), 300 s WAV in scratch, stop after the first chunk → decode 0.81 s, orphan alive at 2/5/10/15 s, `os.rename` WinError 32 each time (format converter / Smart Rename fail on that file until sidecar restart). → reader closes stdout in its `finally` (only user) → orphan's next write fails, it exits (463a68b): no orphan at 2 s, rename OK at 2/5/10/15 s. Test: writer grandchild after a stop → write error + exit < 5 s (never before).
+- Gap left (registry todo): a child that stalls without writing (hung share) keeps running + its file open until it writes or ends. Needs process-tree kill / Job object — app-wide, every ffmpeg call.
+- Real files, read-only: A/B old vs new probe on 14 files (3 each AIFF / FLAC / M4A / MP3, 2 WAV): ffprobe facts + decode profile / duration / rc / stats identical, 5.35 vs 4.91 s total. `measure_file` ×3 + spectrogram PNG (1 file) OK. 17 files size + mtime + sha256 unchanged.
+- Tests: `tests/test_quality_audit.py` 52 passed (2 new, both red before the fix), 5 repeat runs of the subprocess tests green; full suite on Windows (head 463a68b): 3842 passed / 15 skipped / 1 xfailed.
