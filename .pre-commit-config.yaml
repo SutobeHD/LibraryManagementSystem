@@ -136,6 +136,20 @@ repos:
         files: '^docs/research/routines/.*\.md$'
         pass_filenames: false
 
+  # ── Changelog fragments ──────────────────────────────────────────────────
+  # Same check as the "Validate changelog fragments" CI step, so a malformed
+  # changelog.d/ fragment fails here instead of costing a CI round. Also runs
+  # on CHANGELOG.md: a fold committed without its fragment deletions is caught
+  # (--check also looks in the newest release, so a release cut cannot hide it).
+  - repo: local
+    hooks:
+      - id: changelog-fragments
+        name: changelog.d fragments are well-formed
+        entry: bash scripts/hook-python.sh scripts/changelog_assemble.py --check
+        language: system
+        files: '^(changelog\.d/.*|CHANGELOG\.md)$'
+        pass_filenames: false
+
   # ── Forbid secrets / large user data ─────────────────────────────────────
   - repo: local
     hooks:
