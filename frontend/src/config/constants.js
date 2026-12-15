@@ -13,6 +13,14 @@ export const HEARTBEAT_INTERVAL_MS = 5000;
 // the heartbeat because we want the splash to clear the moment the DB lands.
 export const LIBRARY_STATUS_INTERVAL_MS = 1000;
 
+// Waiting for the backend to answer (boot read of the remembered mode, restart
+// without the desktop supervisor): how often we ask, and for how long. Same
+// budget as the Rust side (BACKEND_START_TIMEOUT in src-tauri/src/main.rs).
+export const BACKEND_WAIT_POLL_MS = 500;
+export const BACKEND_WAIT_TIMEOUT_MS = 90_000;
+// Axios timeout of one /api/system/health probe during that wait.
+export const BACKEND_HEALTH_TIMEOUT_MS = 2000;
+
 // Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
 // Large stems / MP3 encodes take real time; 3 minutes is the upper bound
 // before we declare the render hung.
@@ -90,8 +98,25 @@ export const ARTIST_CATALOGUE_PAGE_SIZE = 50;
 // the Artist Hub projection owns the "Artists" folder.
 export const SMART_PLAYLIST_LABEL_THRESHOLD = 3;
 
+// The label-playlist toast carries four counts; the 3 s default is too short to read them.
+export const LABEL_PLAYLISTS_TOAST_MS = 6000;
+
+// Axios timeout for POST /api/library/smart-playlists. The first run on a 5045-track
+// library (3 labels, 388 tracks) took 39.5 s (PC test 2026-12-01), so the 10 s default
+// reported "failed" while the backend went on creating them. `0` disables the client abort.
+export const LABEL_PLAYLISTS_TIMEOUT_MS = 0;
+
 // Before/after pairs the "Clean" confirm dialog lists before it writes any title.
 export const CLEAN_TITLES_PREVIEW_ROWS = 8;
+
+// Rows the Smart Rename preview and its result list show before "… and N more".
+export const RENAME_PREVIEW_ROWS = 50;
+
+// Axios timeout for POST /api/tools/rename and /api/tools/batch-comment. Both work the
+// whole scope in one request: a library-wide comment edit took ~6 min for 5072 rows
+// (PC test 2026-11-28), so the 10 s default said "failed" while the backend went on
+// writing. `0` disables the client abort.
+export const LIBRARY_TOOL_TIMEOUT_MS = 0;
 
 // Axios timeout for GET /api/artists/discover. One `/related` call per linked
 // favourite, spaced by the client's own sleep, so the 10 s default would abort a
@@ -151,3 +176,12 @@ export const ANALYZE_FULL_TIMEOUT_MS = 0;
 // TrackTable: width reserved for each %-width text column (Title/Artist/Album)
 // when computing the table's min width, so they never collapse to 0 px.
 export const TRACK_TABLE_TEXT_COL_MIN_PX = 160;
+
+// Metadata fixer (Utilities → Name Fixer): apply / revert job polling. A run of a few
+// hundred title writes finishes in seconds, so the poll is tighter than the merge's.
+export const METADATA_FIXER_POLL_INTERVAL_MS = 750;
+export const METADATA_FIXER_MAX_POLL_FAILURES = 5;
+
+// "I reviewed N tracks" confirmation above this many tracks. The scan report carries
+// the backend's own value (`review_gate_tracks`); this is the fallback only.
+export const METADATA_FIXER_REVIEW_GATE_TRACKS = 50;

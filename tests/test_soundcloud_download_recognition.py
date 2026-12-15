@@ -199,7 +199,7 @@ def _download_end_to_end(
     )
     monkeypatch.setattr(sdl, "_stream_file_to_temp", lambda url, token: audio)
     monkeypatch.setattr(sdl, "_build_save_path", lambda artist, title, ext: tmp_path / f"f{ext}")
-    monkeypatch.setattr(sdl, "_aiff_requested", lambda: False)
+    monkeypatch.setattr(sdl, "_download_target", lambda: "original")
     monkeypatch.setattr(dl, "_tag_download", lambda *_a, **_kw: recognition)
     monkeypatch.setattr(dl, "_trigger_analysis_async", lambda *_a, **_kw: None)
 

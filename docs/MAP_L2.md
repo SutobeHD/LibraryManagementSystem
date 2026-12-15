@@ -570,6 +570,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 - `  RekordboxDB.get_content_by_id()` — Raw ``DjmdContent`` row, or None in XML mode / when rbox cannot serve it.
 - `  RekordboxDB.update_content()` — Write a whole ``DjmdContent`` row back.
 - `  RekordboxDB.get_artist_by_name()` — ``DjmdArtist`` row for an EXACT (case-sensitive) name, or None.
+- `  RekordboxDB.get_artist_by_id()` — ``DjmdArtist`` row for ``artist_id``, or None (XML mode / no such row).
 - `  RekordboxDB.create_artist()` — Insert a ``DjmdArtist`` row and return it (rbox mints the id + USN).
 - `  RekordboxDB.delete_artist()` — Hard-delete a ``DjmdArtist`` row.
 - `  RekordboxDB.save_track_cues()`
@@ -591,7 +592,8 @@ db_taste — sidecar store for per-user taste vectors (recommender-taste-llm M1,
 
 Download Registry — SQLite-based deduplication & analysis history log.
 
-- `init_registry()` — Create DB schema if it doesn't exist.
+- `init_registry()` — Create the schema if missing, then free what a dead run left in flight.
+- `recover_interrupted()` — Free the rows a dead run of this device left in flight.
 - `get_current_device_id()` — Expose device ID so the frontend can filter history to this device.
 - `get_record()` — Return full DB row for a SoundCloud track ID, or None if not present.
 - `local_track_ids()` — ``sc_track_id`` -> the library id this app imported it as, for the given ids.
@@ -717,6 +719,7 @@ Library-wide audio format conversion engine.
 - `DryRunResult`
 - `ExecuteResult`
 - `get_batch()`
+- `DecodedLength`
 - `FormatSwapEngine` — Resolve a scope to a list of ``TrackPlan``s, dry-run or execute the
 - `  FormatSwapEngine.enumerate_scope()` — Resolve a scope dict to rbox Content rows.
 - `  FormatSwapEngine.build_plans()`
@@ -724,7 +727,7 @@ Library-wide audio format conversion engine.
 - `  FormatSwapEngine.export_dry_run()` — Preview an export-copies run.
 - `  FormatSwapEngine.execute()` — Run the batch.
 - `  FormatSwapEngine.export_copies()` — Copy/convert scope tracks into ``dest_dir`` — read-only wrt the
-- `  FormatSwapEngine.rollback()` — Restore from a manifest.
+- `  FormatSwapEngine.rollback()` — Undo one batch, track by track, from its manifest.
 - `  FormatSwapEngine.list_manifests()`
 
 ### `app/library_source.py`
@@ -877,6 +880,15 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `get_labels()`
 - `get_albums()`
 - `merge_metadata()`
+- `FixerItem`
+- `FixerApplyReq`
+- `FixerRevertReq`
+- `metadata_fixer_scan()` — Every malformed artist/title finding of the loaded library.
+- `metadata_fixer_scan_csv()` — The scan report as CSV, one line per changed field.
+- `metadata_fixer_apply()` — Write the reviewed findings.
+- `metadata_fixer_revert()` — Replay one fixer run in reverse.
+- `metadata_fixer_runs()` — Fixer runs, newest first, with change / pending counts.
+- `metadata_fixer_job()` — Poll one apply / revert job.
 - `get_artists()`
 - `get_artist_tracks()` — ``light=false`` adds beatGrid, Cues, positionMarks and phrases.
 - `get_artist_hub()` — Favourite artists + Tier-1 backlog.
@@ -1006,7 +1018,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `folder_watcher_add()`
 - `folder_watcher_remove()`
 - `shutdown()` — Trigger sidecar shutdown.
-- `restart()` — Trigger sidecar restart.
+- `restart()` — Re-exec a dev backend (``python -m app.main``).
 - `select_db_dialog()`
 - `NewLibReq`
 - `create_new_lib()`
@@ -1101,13 +1113,15 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 
 ### `app/metadata_fixer/__init__.py`
 
-metadata_fixer — detect + (later) fix malformed artist/title metadata.
+metadata_fixer — detect + fix malformed artist/title metadata.
 
 ### `app/metadata_fixer/applier.py`
 
 metadata_fixer.applier — atomic apply + revert for the metadata fixer (T5).
 
 - `FixRequest` — One requested change: set ``content_id``'s ``field`` to ``after_value``.
+- `RunStats` — Counters one apply / revert fills in (optional out-parameter).
+- `  RunStats.as_dict()`
 - `apply_fixes()` — Apply ``fixes`` in one journalled run.
 - `revert_run()` — Undo a run in reverse order.
 
@@ -1116,13 +1130,17 @@ metadata_fixer.applier — atomic apply + revert for the metadata fixer (T5).
 Read-only detection of malformed artist/title metadata.
 
 - `Match` — One detected malformation.
+- `  Match.rewrites()` — True when applying it changes a field (rule 2 only flags, never rewrites).
 - `Rule`
 - `scan()` — Run the catalogue over ``tracks``.
+- `rules()` — The catalogue in apply order (the report's legend + the route's rule filter).
+- `compose()` — Rewrite steps for ``track`` when ``rule_ids`` are applied together.
 
 ### `app/metadata_fixer/schema.py`
 
 metadata_fixer.schema — sidecar undo-log DB for the metadata fixer (T4).
 
+- `db_exists()` — True once the log file exists — lets a read answer "no runs" without creating it.
 - `migrate()` — Bring ``conn`` to ``SCHEMA_VERSION``.
 - `init_db()` — Idempotent schema create + migrate.
 - `create_run()` — Open a new fix run; returns its ``run_id``.
@@ -1132,6 +1150,27 @@ metadata_fixer.schema — sidecar undo-log DB for the metadata fixer (T4).
 - `get_run()` — Fetch one run, or ``None``.
 - `list_runs()` — All runs, newest first (the ``GET /runs`` surface).
 - `get_mutations()` — Mutations of a run; ``reverse=True`` orders newest-first for undo replay.
+
+### `app/metadata_fixer/service.py`
+
+metadata_fixer.service — the route-facing half of the metadata fixer (T2 + T6).
+
+- `match_key()`
+- `scan_report()` — Every finding of the catalogue over ``tracks`` (cached library rows).
+- `report_csv()` — One line per changed field of every finding; flag-only findings get one line.
+- `Plan` — What an apply will write, and what it left out (with a reason per track).
+- `  Plan.tracks_to_change()`
+- `plan_fixes()` — Fix requests for the selected findings, re-validated against the live rows.
+- `run_note()` — The run's parsed note, or None when it is not JSON.
+- `is_fixer_run()` — A fixer run: kind ``metadata_fixer``, or an empty note (runs journalled before kinds).
+- `list_runs()` — The fixer's runs, newest first, with per-run change counts.
+- `run_apply()` — Apply ``plan`` as one journalled run.
+- `pending_count()`
+- `run_revert()` — Revert one fixer run.
+- `JobRunner` — Single-flight background runner for apply / revert, polled by job id.
+- `  JobRunner.busy()`
+- `  JobRunner.get()`
+- `  JobRunner.start()` — Run ``work(progress)`` on a thread.
 
 ### `app/musicbrainz_client.py`
 
@@ -1398,6 +1437,7 @@ SoundCloud OAuth token store + silent refresh (persistent login, Option A).
 
 SoundCloud Downloader — Dedup-aware download pipeline with two acquisition paths.
 
+- `SoundCloudRateLimited` — SoundCloud still answered 429 after every backoff.
 - `SoundCloudDownloader` — Queue-based manager for SoundCloud downloads.
 - `  SoundCloudDownloader.download_track()` — Queue a track for download.
 - `  SoundCloudDownloader.get_task_status()`
@@ -1595,6 +1635,25 @@ Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/clean``).
 - `fetchLibraryTracks()` — export function cancellablePost(url, data, config = {}) { const controller = new AbortController();…
 - `fetchTrackBeatGrid()` — Rekordbox beat grid of one track, `[{ time (s), bpm, beat }]` — a saved editor grid wins over the l…
 - `exportRekordboxXml()` — Write Rekordbox XML into the backend's `exports/` folder (`POST /api/rekordbox/export`).
+
+### `frontend/src/api/backendRestart.js`
+
+Restart the Python backend and move the UI over to the new process.
+
+- `BACKEND_RESTARTED_EVENT()` — DOM event on window after the UI switched to a restarted backend.
+- `BACKEND_EXITED_EVENT()` — Tauri event: the sidecar ended without being asked to (src-tauri/src/main.rs).
+- `BACKEND_EXITED_TOAST_ID()` — Toast id of the "backend stopped" hint; a successful restart closes it.
+- `isTauriWindow()`
+- `waitForBackend()` — Resolves to `true` once the backend answers `/api/system/health`, `false` after BACKEND_WAIT_TIMEOU…
+- `restartBackend()` — Restart the backend; resolves to `true` once the UI talks to the new process.
+
+### `frontend/src/api/metadataFixer.js`
+
+metadataFixer — HTTP surface of the metadata (artist/title) fixer.
+
+- `fetchScanCsv()` — export const errorMessage = (error, fallback) => { const detail = detailOf(error); if (error?.respo…
+- `applyFixes()` — Write the ticked findings.
+- `revertRun()`
 
 ### `frontend/src/api/scRefreshClassification.js`
 
@@ -2001,6 +2060,33 @@ useEditorRegions - Region/palette/marker/zoom/snap/grid handlers.
 
 - `useEditorRegions()`
 
+### `frontend/src/components/format-swap/rollbackCopy.js`
+
+The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback).
+
+- `rollbackToast()` — @param {object} data rollback summary from the backend @returns {{ kind: 'success' | 'error', messa…
+
+### `frontend/src/components/format-swap/rollbackCopy.test.js`
+
+node:test — `node --test frontend/src/components/format-swap/rollbackCopy.test.js`
+
+### `frontend/src/components/metadataFixer/fixerModel.js`
+
+fixerModel — the pure half of the metadata-fixer view (no React, no axios), so the selection rules are testable with `node --test`.
+
+- `RULE_LABELS()` — fixerModel — the pure half of the metadata-fixer view (no React, no axios), so the selection rules …
+- `NOTE_TEXT()`
+- `ruleLabel()`
+- `groupByRule()` — export const defaultSelection = (matches) => new Set(matches.filter((m) => m.applicable && m.presel…
+- `needsReviewGate()` — export const selectedItems = (matches, selected) => matches .filter((m) => m.applicable && selected…
+- `setKeys()` — export const fieldChanges = (match) => { const before = match?.before ??
+- `applySummary()` — export const groupState = (matches, selected) => { const pickable = matches.filter((m) => m.applica…
+- `csvFileName()` — export const revertSummary = (result) => { const stats = result?.stats ??
+
+### `frontend/src/components/metadataFixer/fixerModel.test.js`
+
+node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixer view.
+
 ### `frontend/src/components/shared/seededWaveform.js`
 
 seededWaveform — deterministic pseudo-waveform generator + painter.
@@ -2073,6 +2159,9 @@ Frontend-wide constants.
 
 - `HEARTBEAT_INTERVAL_MS()` — Frontend-wide constants.
 - `LIBRARY_STATUS_INTERVAL_MS()` — Polling cadence for the library load-status check during boot.
+- `BACKEND_WAIT_POLL_MS()` — Waiting for the backend to answer (boot read of the remembered mode, restart without the desktop su…
+- `BACKEND_WAIT_TIMEOUT_MS()`
+- `BACKEND_HEALTH_TIMEOUT_MS()` — Axios timeout of one /api/system/health probe during that wait.
 - `RENDER_API_TIMEOUT_MS()` — Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
 - `BLOB_URL_REVOKE_DELAY_MS()` — Delay before we revoke a generated blob: URL after triggering a download.
 - `TOAST_DURATION_LONG_MS()` — Duration for long-form error toasts that the user needs time to read (full failure paths in DAW / e…
@@ -2087,7 +2176,11 @@ Frontend-wide constants.
 - `ARTIST_DOWNLOAD_MAX_POLL_FAILURES()` — Consecutive failed download-status polls tolerated before the view stops waiting and says it lost t…
 - `ARTIST_CATALOGUE_PAGE_SIZE()` — Rows one catalogue bucket renders before the "show more" button.
 - `SMART_PLAYLIST_LABEL_THRESHOLD()` — Minimum tracks a label needs before POST /api/library/smart-playlists writes a playlist for it.
+- `LABEL_PLAYLISTS_TOAST_MS()` — The label-playlist toast carries four counts; the 3 s default is too short to read them.
+- `LABEL_PLAYLISTS_TIMEOUT_MS()` — Axios timeout for POST /api/library/smart-playlists.
 - `CLEAN_TITLES_PREVIEW_ROWS()` — Before/after pairs the "Clean" confirm dialog lists before it writes any title.
+- `RENAME_PREVIEW_ROWS()` — Rows the Smart Rename preview and its result list show before "… and N more".
+- `LIBRARY_TOOL_TIMEOUT_MS()` — Axios timeout for POST /api/tools/rename and /api/tools/batch-comment.
 - `ARTIST_DISCOVER_TIMEOUT_MS()` — Axios timeout for GET /api/artists/discover.
 - `ARTIST_SYNC_RUN_TIMEOUT_MS()` — Axios timeout for POST /api/artists/sync/run.
 - `ARTIST_SYNC_STATUS_POLL_MS()` — Poll cadence for GET /api/artists/sync/status while the Artists tab is open.
@@ -2101,6 +2194,9 @@ Frontend-wide constants.
 - `ANALYSIS_DEPTH_DEFAULT()`
 - `ANALYZE_FULL_TIMEOUT_MS()` — Axios timeout for POST /api/track/{id}/analyze-full.
 - `TRACK_TABLE_TEXT_COL_MIN_PX()` — TrackTable: width reserved for each %-width text column (Title/Artist/Album) when computing the tab…
+- `METADATA_FIXER_POLL_INTERVAL_MS()` — Metadata fixer (Utilities → Name Fixer): apply / revert job polling.
+- `METADATA_FIXER_MAX_POLL_FAILURES()`
+- `METADATA_FIXER_REVIEW_GATE_TRACKS()` — "I reviewed N tracks" confirmation above this many tracks.
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -2158,14 +2254,31 @@ Tiny module-level auth state shared across the frontend.
 
 - `setSessionToken()`
 - `getSessionToken()`
+- `isStaleAuthHeader()` — True when an Authorization header value carries a token other than the current one.
 - `setBootstrapFailed()`
 - `isAuthBootstrapFailed()`
 - `setBootstrapPromise()` — Stash the bootstrap promise from ``api.js`` so anything that wants to await the initial token-fetch…
 - `getBootstrapPromise()`
 
+### `frontend/src/store/authStore.test.js`
+
+Stale-token check of the 401 handler in api/api.js: a request sent before a backend restart swapped the session token is resent, not latche…
+
 ### `frontend/src/utils/AudioBandAnalyzer.js`
 
 AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kick / Punch) - Mid: 400 Hz - 200…
+
+### `frontend/src/utils/downloadFormat.js`
+
+SoundCloud download format (setting `sc_download_format`, Settings > Export).
+
+- `DOWNLOAD_FORMAT_DEFAULT()` — SoundCloud download format (setting `sc_download_format`, Settings > Export).
+- `DOWNLOAD_FORMATS()`
+- `formatBadge()` — export const normalizeDownloadFormat = (value) => (VALUES.has(value) ?
+
+### `frontend/src/utils/downloadFormat.test.js`
+
+node:test — `node --test frontend/src/utils/downloadFormat.test.js`
 
 ### `frontend/src/utils/insightsStats.js`
 
@@ -2176,6 +2289,29 @@ Insights dashboard numbers, derived from the library track list (`GET /api/libra
 ### `frontend/src/utils/insightsStats.test.js`
 
 30 rare keys first in track order, the common key last: the grid used to show
+
+### `frontend/src/utils/labelPlaylists.js`
+
+Toast for a `POST /api/library/smart-playlists` answer (`app/services.py` `_generate_label_playlists`): one line with the new / updated / u…
+
+- `labelPlaylistsSummary()` — Toast for a `POST /api/library/smart-playlists` answer (`app/services.py` `_generate_label_playlist…
+
+### `frontend/src/utils/labelPlaylists.test.js`
+
+Answer shapes of POST /api/library/smart-playlists (app/services.py).
+
+### `frontend/src/utils/libraryEvents.js`
+
+Window event for library rows a Utilities tool changed behind other views.
+
+- `LIBRARY_TRACKS_CHANGED_EVENT()` — Window event for library rows a Utilities tool changed behind other views.
+- `announceLibraryTracksChanged()` — Tells every listener that library rows changed (file path, comment).
+- `onLibraryTracksChanged()` — Calls `handler` on every announcement; returns the function that stops it.
+- `reloadOnLibraryTracksChanged()` — Re-reads the one item a view has open (the Artist Hub's artist page) on every announcement, and not…
+
+### `frontend/src/utils/libraryEvents.test.js`
+
+The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: renamed rows kept the old path,…
 
 ### `frontend/src/utils/log.js`
 
@@ -2194,11 +2330,34 @@ Open a web link outside the app: the system browser in Tauri, a new tab in the b
 
 node:test — `node --test frontend/src/utils/openExternal.test.js`
 
+### `frontend/src/utils/pollUntil.js`
+
+Ask `check` again until it gives a truthy result or `timeoutMs` has passed.
+
+- `pollUntil()` — Ask `check` again until it gives a truthy result or `timeoutMs` has passed.
+
+### `frontend/src/utils/pollUntil.test.js`
+
+pollUntil: the boot read of the remembered library mode waits with it until the backend answers (the desktop sidecar prints its token secon…
+
+### `frontend/src/utils/rememberedMode.js`
+
+Boot: open the library mode the user told the app to remember.
+
+- `rememberedModeToOpen()` — Boot: open the library mode the user told the app to remember.
+- `openRememberedMode()` — Wait for the backend, read the settings, then open the remembered mode unless the user picked one m…
+
+### `frontend/src/utils/rememberedMode.test.js`
+
+Boot auto-open of the remembered library mode.
+
 ### `frontend/src/utils/renamePattern.js`
 
 Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
 
 - `RENAME_TOKENS()` — Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
+- `buildRenameName()` — File stem for `track` under `pattern`; '' when nothing usable is left.
+- `renamePreviewRow()` — Preview row for `track` under `pattern`.
 
 ### `frontend/src/utils/renamePattern.test.js`
 
@@ -2248,6 +2407,12 @@ Sort helpers for TrackTable.
 
 *(no module docstring)*
 
+### `frontend/src/components/BackendExitedHint.jsx`
+
+Toast body for a backend that ended without being asked to (hooks/useBackendLifecycle).
+
+- `BackendExitedHint()` — Toast body for a backend that ended without being asked to (hooks/useBackendLifecycle).
+
 ### `frontend/src/components/BatchEditBar.jsx`
 
 *(no module docstring)*
@@ -2296,6 +2461,10 @@ InsightsView — DJ-Style Analytics Dashboard Datenbasierte Einblicke in den eig
 ### `frontend/src/components/MatchInspectorModal.jsx`
 
 *(no module docstring)*
+
+### `frontend/src/components/MetadataFixerReport.jsx`
+
+MetadataFixerReport — Utilities → Name Fixer.
 
 ### `frontend/src/components/MetadataView.jsx`
 
@@ -2371,7 +2540,7 @@ PRIVACY: do not hold the actual OAuth token in React state — the real
 
 ### `frontend/src/components/ToolsView.jsx`
 
-*(no module docstring)*
+ToolsView — Smart Rename and Batch Comment, one tool per Utilities tab (`util-rename` / `util-comments`; UtilitiesView passes `tool`).
 
 ### `frontend/src/components/TrackTable.jsx`
 
@@ -2637,6 +2806,12 @@ Stripped-down view used by RankingView (simpleMode=true) — only overview + mai
 Floating zoom controls overlay — sits absolutely positioned over the detail container.
 
 - `WaveformZoom()` — Floating zoom controls overlay — sits absolutely positioned over the detail container.
+
+### `frontend/src/hooks/useBackendLifecycle.jsx`
+
+Keeps the App in step with the backend process.
+
+- `useBackendLifecycle()` — Keeps the App in step with the backend process.
 
 ### `frontend/src/main.jsx`
 
@@ -4139,6 +4314,43 @@ BPM from a regression line through all beats, uniform grid for steady tracks (B5
 - `test_steady_128_bpm_track_gets_exact_tempo_and_uniform_grid()`
 - `test_tempo_change_keeps_the_tracked_beats()`
 
+### `tests/test_changelog_assemble.py`
+
+Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md.
+
+- `make_repo()`
+- `read_changelog()`
+- `left()`
+- `run()`
+- `test_no_fragments_leaves_changelog_untouched()`
+- `test_new_group_goes_to_the_top_and_the_fragment_is_deleted()`
+- `test_existing_heading_gets_the_entries_at_the_top_of_its_group()`
+- `test_new_groups_and_existing_groups_in_one_fold()` — New groups go above everything; entries for the top group and a lower group
+- `test_topmost_group_wins_when_a_heading_exists_twice()`
+- `test_order_follows_file_names_not_creation_order()`
+- `test_continuation_and_nested_lines_are_kept_trailing_spaces_dropped()`
+- `test_bom_and_crlf_in_a_fragment_are_normalised()`
+- `test_crlf_changelog_keeps_crlf()`
+- `test_empty_unreleased_section()` — An empty [Unreleased] gets exactly one blank line above and below the new groups.
+- `test_fragment_already_in_changelog_is_deleted_not_folded_twice()`
+- `test_identical_fragments_in_one_batch_fold_once()`
+- `test_only_whole_entries_under_the_same_heading_count_as_folded()` — Text that matches only under another heading, or only the start of a longer
+- `test_same_entries_under_different_headings_in_one_batch_both_fold()`
+- `test_fragment_left_behind_by_a_fold_is_caught_after_a_release_cut()` — Fold, release cut, fragment deletion not committed: the entries now sit in the
+- `test_failed_delete_is_reported_and_a_rerun_skips_the_folded_fragment()`
+- `test_dry_run_prints_the_diff_and_writes_nothing()`
+- `test_failed_write_keeps_changelog_and_fragments()`
+- `test_fold_keeps_the_changelog_file_mode()` — The temp file behind the atomic write is created 0600; the fold must not
+- `test_check_accepts_valid_fragments()`
+- `test_check_rejects_bad_fragments_and_fold_writes_nothing()`
+- `test_check_rejects_non_utf8_and_subfolders()`
+- `test_check_needs_exactly_one_unreleased_heading()`
+- `test_missing_fragment_folder_means_no_fragments()`
+- `test_real_changelog_round_trips_through_fragments()` — Today's [Unreleased] entries, cut back out into fragments, fold back byte for byte.
+- `test_round_trip_after_a_release_cut_and_one_fold()` — A release cut empties [Unreleased]; after the next fold of one fragment the top
+- `test_round_trip_leaves_out_what_a_fold_cannot_reproduce()`
+- `test_repo_fragments_pass_check()` — Same as the CI step: every fragment committed in changelog.d/ is well-formed.
+
 ### `tests/test_clean_titles.py`
 
 Clean titles: drop the artist from titles that repeat it, preview first.
@@ -4386,6 +4598,7 @@ Tests for app/download_registry.py — SoundCloud download dedup/history DB.
 - `test_downloaded_upsert_records_the_file_format()` — The downloader inserts `downloading` first, then upserts `downloaded` with the
 - `test_update_analysis_and_persistence()`
 - `test_find_by_hash_and_mark_failed()`
+- `test_a_restart_frees_the_rows_a_dead_run_left_in_flight()` — Download and analysis run in daemon threads.
 - `test_delete_entry_commits()`
 - `test_history_search_and_stats()`
 - `test_many_calls_persist_no_corruption()` — A burst of open/commit/close cycles must all land (proves _conn closes
@@ -4680,7 +4893,7 @@ Tests for app.library_format_swap.
 - `TestMasterDbWriteLock` — `master.db` writers must hold `_db_write_lock` from app.database.
 - `  TestMasterDbWriteLock.test_db_lock_is_the_global_write_lock()` — Not a second private RLock that only serialises this module.
 - `  TestMasterDbWriteLock.test_every_master_db_mutation_holds_the_lock()`
-- `  TestMasterDbWriteLock.test_rollback_db_restore_holds_the_lock()` — rollback() overwrites master.db wholesale via shutil.copy2.
+- `  TestMasterDbWriteLock.test_rollback_never_copies_a_database_file()` — PC 2026-11-28: copy2 of the snapshot over the open master.db failed on the
 - `swap_env()` — One m4a library row on disk + an engine wired to tmp dirs; ffmpeg faked.
 - `TestRekordboxRunningBatch`
 - `  TestRekordboxRunningBatch.test_refused_batch_is_stored_finished_with_the_error()`
@@ -4702,9 +4915,43 @@ Tests for app.library_format_swap.
 - `  TestCoverCopy.test_cover_lands_in_an_mp3()`
 - `  TestCoverCopy.test_source_without_cover_leaves_the_file_alone()`
 - `  TestCoverCopy.test_in_place_convert_copies_the_cover()`
-- `TestRollbackReloadsTheLibrary`
-- `  TestRollbackReloadsTheLibrary.test_rollback_reloads_after_the_snapshot_restore()`
-- `  TestRollbackReloadsTheLibrary.test_partial_db_restore_asks_for_a_restart_instead_of_reloading()`
+- `rollback_env()` — swap_env on a fake master.db with one m4a row; ``convert()`` runs one aiff batch.
+- `TestPerTrackRollback` — Rollback undoes the batch row by row and never copies the master.db snapshot back.
+- `  TestPerTrackRollback.test_restores_the_batch_columns_and_keeps_later_edits()`
+- `  TestPerTrackRollback.test_row_write_holds_the_global_db_lock()`
+- `  TestPerTrackRollback.test_batch_writes_back_a_row_read_inside_the_lock()`
+- `  TestPerTrackRollback.test_row_moved_after_the_batch_is_left_alone()`
+- `  TestPerTrackRollback.test_file_at_the_original_name_is_never_overwritten()`
+- `  TestPerTrackRollback.test_missing_original_audio_keeps_the_converted_file()`
+- `  TestPerTrackRollback.test_second_rollback_changes_nothing()`
+- `  TestPerTrackRollback.test_new_file_at_the_converted_name_survives_a_second_rollback()`
+- `  TestPerTrackRollback.test_row_relocated_to_a_new_file_at_the_converted_name_is_left_alone()`
+- `  TestPerTrackRollback.test_converted_file_a_failed_delete_left_goes_on_the_next_rollback()`
+- `  TestPerTrackRollback.test_older_manifest_tells_the_converted_file_by_its_row_size()`
+- `  TestPerTrackRollback.test_provisional_entry_keeps_the_rows_own_strings_and_the_converted_size()`
+- `  TestPerTrackRollback.test_failed_row_write_leaves_an_existing_file_and_a_retry_finishes()`
+- `  TestPerTrackRollback.test_original_name_holding_another_file_is_left_alone()`
+- `  TestPerTrackRollback.test_rekordbox_starting_mid_rollback_stops_it()`
+- `  TestPerTrackRollback.test_provisional_entry_restores_the_files_without_a_row_write()`
+- `  TestPerTrackRollback.test_old_provisional_entry_on_the_converted_row_is_reset()`
+- `  TestPerTrackRollback.test_deleted_row_still_gets_its_audio_back()`
+- `TestOutputPreflight`
+- `  TestOutputPreflight.test_probe_sums_every_decoded_frame()`
+- `  TestOutputPreflight.test_probe_of_an_undecodable_file_raises()`
+- `  TestOutputPreflight.test_check_output()`
+- `  TestOutputPreflight.test_truncated_output_fails_the_track_and_keeps_the_original()`
+- `TestFlacBitDepth`
+- `  TestFlacBitDepth.test_lossy_source()`
+- `  TestFlacBitDepth.test_lossless_source_keeps_its_depth()`
+- `  TestFlacBitDepth.test_other_targets_are_unchanged()`
+- `  TestFlacBitDepth.test_cmd_pins_the_sample_format()`
+- `  TestFlacBitDepth.test_convert_paths_encode_a_lossy_flac_at_16_bit()`
+- `TestSnapshotOnlyWhenSomethingConverts`
+- `  TestSnapshotOnlyWhenSomethingConverts.test_all_skipped_batch_writes_no_snapshot()`
+- `  TestSnapshotOnlyWhenSomethingConverts.test_all_failed_batch_writes_no_snapshot()`
+- `  TestSnapshotOnlyWhenSomethingConverts.test_converting_batch_snapshots_before_the_first_rename()`
+- `  TestSnapshotOnlyWhenSomethingConverts.test_failed_snapshot_stops_the_batch_before_any_rename()`
+- `  TestSnapshotOnlyWhenSomethingConverts.test_snapshot_readme_says_how_to_get_the_originals_back()`
 - `TestExportPartialCleanup`
 - `  TestExportPartialCleanup.test_failed_export_removes_its_partial_file()`
 
@@ -5007,6 +5254,40 @@ metadata-fixer apply/revert tests (T5 — app/metadata_fixer/applier.py).
 - `test_entity_revert_without_support_is_not_complete()`
 - `test_partial_revert_is_not_reported_complete()`
 - `test_pre_v2_row_still_reverts()` — A run journalled by the shipped v1 name-fixer reverts after the migration.
+- `LiveCacheDB` — ``get_track_details`` hands out the LIVE cache dict, as ``LiveRekordboxDB`` does.
+- `  LiveCacheDB.get_track_details()`
+- `test_pre_image_is_journalled_before_the_write()`
+- `test_row_changed_since_the_scan_is_skipped_not_overwritten()`
+- `test_expect_before_ignores_surrounding_whitespace()`
+- `test_revert_leaves_a_field_edited_after_the_run()`
+- `RefusingDB` — Rows stay readable, writes are refused (rbox while Rekordbox runs).
+- `  RefusingDB.update_tracks_metadata()`
+- `test_refused_revert_of_a_stacked_field_is_no_conflict()`
+- `test_user_edit_of_a_stacked_field_counts_once()`
+- `RawDB` — Live-like facade: raw rows + a live cache; artist writes mint ids like rbox.
+- `  RawDB.get_artist_by_id()`
+- `  RawDB.get_track_details()`
+- `  RawDB.get_content_by_id()`
+- `  RawDB.update_content()`
+- `  RawDB.update_tracks_metadata()`
+- `test_raw_column_restore_puts_back_the_artist_link()`
+- `test_post_image_is_journalled_after_the_write()`
+- `test_revert_keeps_a_title_edited_in_rekordbox()`
+- `test_revert_keeps_an_artist_repointed_in_rekordbox()`
+- `test_row_journalled_without_post_image_checks_master_db()`
+- `test_apply_skips_a_title_edited_in_rekordbox_since_the_scan()`
+- `test_apply_skips_an_artist_set_in_rekordbox_since_the_scan()`
+- `test_apply_resolves_the_stored_artist_name_by_id()`
+- `test_rule1_pair_is_skipped_whole_when_one_field_changed()`
+- `test_stacked_fixes_check_the_scanned_value_once()`
+- `ArtistRefusingDB` — The library refuses every artist write (``update_tracks_metadata`` -> False).
+- `  ArtistRefusingDB.update_tracks_metadata()`
+- `test_a_refused_fix_ends_its_track()`
+- `DeafArtistDB` — ``update_content`` reports success but drops the ``artist_id`` change.
+- `  DeafArtistDB.update_content()`
+- `test_a_restore_that_did_not_land_stays_pending()`
+- `test_abort_stops_before_the_next_write()`
+- `test_revert_without_tag_writes_counts_the_files_left()`
 
 ### `tests/test_metadata_fixer_detector.py`
 
@@ -5022,6 +5303,57 @@ M0 detector tests — read-only malformation detection.
 - `test_detector_zero_writes_smoke()` — scan() must never mutate the input track dicts.
 - `test_class2_feat_is_suggestion_only_not_active()`
 - `test_scan_tolerates_missing_or_none_fields()`
+- `test_class1_credit_parens_are_not_an_artist()`
+- `test_class1_upload_and_release_descriptors_are_not_an_artist()`
+- `test_class1_is_offered_but_never_preselected()`
+- `test_class1_leaves_a_catalogue_number_to_rule_8()`
+- `test_class1_stem_carrying_artist_dash_title_is_left_alone()`
+- `test_class7_title_fragment_artist_or_bare_credit_is_left_alone()`
+- `test_class7_real_double_encoded_titles_still_fire()`
+- `test_class6_nfc_only_change_is_offered_but_not_preselected()`
+- `test_match_rewrites_is_false_for_the_flag_only_rule()`
+- `test_rules_lists_the_catalogue_in_apply_order()`
+- `test_compose_stacks_two_fixes_of_one_field()`
+- `test_compose_drops_flag_only_and_no_longer_firing_rules()`
+
+### `tests/test_metadata_fixer_formats.py`
+
+T3 (M0 gate, PC part): per-format tag round trip of a metadata-fixer apply + revert.
+
+- `undo_log()`
+- `test_apply_then_revert_tag_sha1_equal_per_format()`
+- `test_file_the_app_wrote_before_gets_its_old_values_written_back()` — The fallback path: no backup copy carries the run's pre-image hash.
+- `test_rewriting_the_old_title_round_trips_per_format()` — The revert's fallback path (no backup copy): is re-writing the value enough?
+
+### `tests/test_metadata_fixer_pdb.py`
+
+T8 (M1 gate): export.pdb stays structurally valid after a metadata-fixer mass fix.
+
+- `undo_log()`
+- `test_pdb_structure_green_after_mass_fix()`
+
+### `tests/test_metadata_fixer_routes.py`
+
+Metadata-fixer routes (T2 scan + CSV, T6 apply / revert / runs / jobs — app/main.py).
+
+- `library()`
+- `lock_calls()`
+- `test_every_route_requires_session()`
+- `test_scan_reports_findings_and_writes_nothing()`
+- `test_scan_rule_filter_and_bad_filter()`
+- `test_scan_csv_lists_changed_fields_and_defuses_formulas()`
+- `test_scan_400_before_the_library_is_loaded()`
+- `test_apply_then_revert_round_trip()`
+- `test_two_fixes_of_one_title_are_composed()`
+- `test_a_track_changed_since_the_scan_is_not_written()`
+- `test_apply_start_and_result_carry_the_same_skip_list()`
+- `test_catalogue_number_in_parens_is_stripped_not_taken_as_artist()`
+- `test_flag_only_finding_is_not_applicable()`
+- `test_more_than_50_tracks_need_the_reviewed_count()`
+- `test_apply_409_while_rekordbox_runs()`
+- `test_second_job_while_one_runs_is_409()`
+- `test_artist_merge_runs_are_neither_listed_nor_reverted()`
+- `test_unknown_job_is_404()`
 
 ### `tests/test_metadata_fixer_schema.py`
 
@@ -5142,6 +5474,7 @@ The USB PDB writers must never leave a truncated file behind.
 PDB writer structural test against F: drive Pioneer reference.
 
 - `make_synthetic_input()` — Mimic the data shape that OneLibraryUsbWriter._write_pdb_from_db
+- `pdb_invariants()` — The structural invariants of one export.pdb: ``([(name, ok)], table descriptors)``.
 - `main()`
 - `test_export_pdb_invariants()` — pytest entry point — all export.pdb byte invariants must hold.
 - `test_playlist_entry_pages_hold_at_most_255_rows()` — 12-byte entries would fit ~284 per page; the >255-row header shape is
@@ -5448,6 +5781,15 @@ Routing-table invariant: no duplicate (method, path) registrations.
 - `test_no_duplicate_method_path()`
 - `test_deduplicated_path_has_single_handler()`
 
+### `tests/test_sc_download_format_e2e.py`
+
+T7: a SoundCloud download end to end under each download-format setting.
+
+- `pipeline()`
+- `test_the_default_aiff_download_carries_tags_cover_and_badge()`
+- `test_original_keeps_the_served_file()`
+- `test_a_failed_convert_keeps_the_download_and_shows_it()`
+
 ### `tests/test_sc_fuzzy_index.py`
 
 SoundCloud sync matcher: the indexed matcher answers exactly like the old brute force.
@@ -5495,9 +5837,11 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `TestSyncRoutes`
 - `  TestSyncRoutes.test_engine_runs_off_the_event_loop()`
 - `TestDownloadPlaylistRoute`
-- `  TestDownloadPlaylistRoute.queued()`
+- `  TestDownloadPlaylistRoute.playlist()`
+- `  TestDownloadPlaylistRoute.gate()`
 - `  TestDownloadPlaylistRoute.test_registry_hits_are_counted_apart()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
+- `  TestDownloadPlaylistRoute.test_rows_the_gate_works_on_are_no_registry_hits()` — Never imported: the gate retries the import (file there) or downloads anew
 
 ### `tests/test_security_compare.py`
 
@@ -5686,6 +6030,7 @@ Smart-rename: the library row follows the file, names match the preview.
 - `test_row_follows_file_and_collisions_get_free_suffixes()`
 - `test_refused_library_update_restores_the_file_name()`
 - `test_unusable_names_are_errors_and_touch_nothing()`
+- `test_path_limit_boundary_matches_the_preview()` — A new path of exactly MAX_PATH_CHARS renames, one more is refused.
 - `test_unchanged_name_is_left_alone()`
 - `test_live_update_track_path_writes_folder_path_and_file_name()`
 - `test_live_update_track_path_write_failure_is_false()`
@@ -5862,6 +6207,19 @@ Tests for GET /api/soundcloud/auth-status.
 - `test_route_survives_a_raising_token_status()` — Belt-and-braces: even if the store itself throws, the route answers 200.
 - `test_response_never_contains_token_material()` — Belt-and-suspenders: the payload must never leak a stored secret.
 
+### `tests/test_soundcloud_download_import_retry.py`
+
+A download whose library import failed: truthful status, and a retry imports it.
+
+- `env()`
+- `test_a_failed_import_is_not_completed_and_a_new_request_imports_the_file()`
+- `test_a_crashed_analysis_frees_the_track_for_a_retry()`
+- `test_a_retry_of_a_file_already_in_the_library_links_it()` — An earlier attempt got the row in and failed after it: "already exists" is done.
+- `test_a_lock_failure_is_not_mistaken_for_a_library_track()`
+- `test_an_analysis_cut_off_by_a_restart_is_imported_by_the_next_request()` — App closed or backend restarted mid-analysis: the row stayed 'analyzing', and every
+- `test_what_a_new_request_does_with_the_registry_row()`
+- `test_which_rows_are_retried()`
+
 ### `tests/test_soundcloud_download_recognition.py`
 
 Downloader hook for the artist recognizer (artist hub T-29, plan row T41).
@@ -5880,6 +6238,42 @@ Downloader hook for the artist recognizer (artist hub T-29, plan row T41).
 - `test_the_library_is_consulted_only_when_loaded()`
 - `test_note_names_moves_every_task_of_the_track_and_marks_what_was_applied()` — Apply / undo from the Download Manager (artist hub T-31).
 - `test_note_names_for_a_track_without_tasks_touches_nothing()`
+
+### `tests/test_soundcloud_downloader.py`
+
+Download format (``sc_download_format``): the setting and the per-target encode.
+
+- `test_the_setting_picks_the_target()`
+- `test_a_settings_error_keeps_the_source_format()`
+- `test_a_fresh_install_downloads_aiff()`
+- `test_an_existing_auto_setting_keeps_its_behaviour()` — No silent switch on upgrade: a stored "auto" still means the source format.
+- `test_the_settings_post_accepts_every_target()`
+- `test_the_settings_post_rejects_other_values()`
+- `fake_ffmpeg()` — ffmpeg that writes a 2 KB output; probes, resolver and tag carry-over stubbed.
+- `test_each_target_gets_its_codec_and_depth()`
+- `test_mp3_is_cbr_and_never_inflates_a_lossy_source()`
+- `test_an_unprobeable_lossy_source_is_not_guessed_to_320k()`
+- `test_nothing_is_encoded_twice()`
+- `test_an_alac_file_stays_for_the_alac_target()`
+- `test_alac_from_aac_replaces_the_m4a_in_place()` — Same extension: encoded into a work file first, then swapped in.
+- `test_a_failed_encode_keeps_the_source()`
+- `test_no_ffmpeg_keeps_the_source()`
+- `test_a_convert_never_overwrites_another_file()` — The old AIFF step ran ``-y`` onto ``<title>.aiff``: another download of that name died.
+- `test_the_task_card_names_the_codec()`
+- `sources()` — Three tagged sources with a cover: MP3 128k, AAC 160k (.m4a), 24-bit WAV.
+- `test_real_encode_keeps_audio_tags_and_cover()`
+
+### `tests/test_soundcloud_downloader_ratelimit.py`
+
+HTTP 429 on the downloader's own SoundCloud API calls: wait, retry, then say so.
+
+- `sleeps()`
+- `test_a_429_waits_as_told_and_retries()`
+- `test_a_limit_that_outlasts_the_retries_raises()`
+- `test_other_statuses_pass_straight_through()`
+- `test_the_stream_resolve_survives_a_short_limit()`
+- `test_tag_metadata_gives_up_quietly()`
+- `test_a_rate_limited_download_fails_with_the_reason()`
 
 ### `tests/test_soundcloud_downloader_security.py`
 
@@ -6012,6 +6406,18 @@ Contract tests for ``GET /api/system/health`` -- unauth'd liveness probe.
 - `  TestHealthLeaksNothing.test_response_model_filters_undeclared_fields()` — ``response_model`` pins the schema so future edits can't leak.
 - `TestHealthHasNoSideEffects`
 - `  TestHealthHasNoSideEffects.test_does_not_lazily_build_live_db()` — ``db.active_db`` constructs ``LiveRekordboxDB`` on first touch.
+
+### `tests/test_system_restart.py`
+
+``POST /api/system/restart``: re-exec only a dev backend nobody supervises.
+
+- `reexec_calls()`
+- `test_refused_while_the_desktop_app_supervises()`
+- `test_refused_for_a_frozen_sidecar_without_supervisor()`
+- `test_dev_backend_reexecs_the_module_invocation()`
+- `test_windows_argv_is_quoted_per_argument()`
+- `test_posix_argv_is_left_alone()`
+- `test_restart_without_bearer_is_401()`
 
 ### `tests/test_tag_backups.py`
 
@@ -6626,6 +7032,31 @@ POST /api/xml/clean: refuse a live library, never lose the previous XML library.
 
 
 ## scripts/ — Dev/Build Utilities
+
+### `scripts/changelog_assemble.py`
+
+Fold changelog fragments from changelog.d/ into the [Unreleased] section of CHANGELOG.md.
+
+- `Problem`
+- `Fragment`
+- `  Fragment.where()`
+- `  Fragment.key()`
+- `Changelog`
+- `  Changelog.render()`
+- `  Changelog.searched_sections()` — (label, first, stop) of [Unreleased] and of the newest release below it.
+- `FoldResult`
+- `group_key()` — '- USB Export:' -> 'usb export'; None if the line is no group heading.
+- `heading_text()`
+- `parse_fragment()`
+- `load_fragments()`
+- `parse_changelog()`
+- `find_group()` — Index of the topmost '- <heading>:' line in [Unreleased] that heads entries.
+- `heading_above()` — Index of the '- <heading>:' line whose group holds line i, or None.
+- `find_folded()` — (section label, line index) where `frag` was already folded, else None.
+- `fold()`
+- `write_atomic()`
+- `run()` — mode: 'check', 'dry-run' or 'fold'.
+- `main()`
 
 ### `scripts/check_attr_defined.py`
 

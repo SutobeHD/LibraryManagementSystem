@@ -135,8 +135,8 @@ def test_aiff_conversion_uses_the_resolved_binary(monkeypatch, tmp_path: Path):
         return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="stop here")
 
     monkeypatch.setattr(dl.subprocess, "run", fake_run)
-    assert dl._convert_to_aiff(src) is None
-    assert seen[0][0] == "enc-ffmpeg"
+    assert dl._convert_to_target_format(src, "aiff") is None
+    assert seen[-1][0] == "enc-ffmpeg"  # after the bit-depth probe
     assert src.exists()
 
 
@@ -146,5 +146,5 @@ def test_aiff_conversion_keeps_the_source_without_ffmpeg(monkeypatch, tmp_path: 
     monkeypatch.setattr(
         dl, "resolve_for_encoder", lambda enc: ResolvedFfmpeg(available=False, reason="none")
     )
-    assert dl._convert_to_aiff(src) is None
+    assert dl._convert_to_target_format(src, "aiff") is None
     assert src.exists()

@@ -52,6 +52,7 @@ import {
     syncStateNote,
 } from './artistHub/discoveryCopy';
 import { ARTIST_SYNC_STATUS_POLL_MS } from '../config/constants';
+import { reloadOnLibraryTracksChanged } from '../utils/libraryEvents';
 import useArtistCatalogue from './artistHub/useArtistCatalogue';
 import useArtistDetailActions from './artistHub/useArtistDetailActions';
 
@@ -594,6 +595,13 @@ const ArtistHubView = ({ active, onSelectTrack, onEditTrack, onPlayTrack, librar
             loadLocal(row);
         },
         [loadLocal]
+    );
+
+    // Smart Rename / Batch Comment change rows while the hub stays mounted but hidden:
+    // re-read the open artist's tracks, or Play and Edit get the old file path.
+    useEffect(
+        () => reloadOnLibraryTracksChanged(selected, (row) => loadLocal(row, { quiet: true })),
+        [selected, loadLocal]
     );
 
     // The three panes show the same artists from different angles, so a favourite
