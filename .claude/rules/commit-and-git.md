@@ -46,6 +46,7 @@ Use `git revert <bad-author-sha>` + new commit with correct author. NOT a histor
 - Before starting unrelated change — flush current first.
 - After successful build/lint/type-check gating the change.
 - Doc update with code change → same commit, docs follow code.
+- User-visible change → its `changelog.d/<slug>.md` fragment rides in the same commit. Branches never edit `CHANGELOG.md` itself (each merge would conflict every other open PR); `/changelog-bump` folds the fragments.
 - After subagent deliverable that compiles/tests cleanly.
 - Before risky/exploratory change — checkpoint known-good state.
 

@@ -385,6 +385,10 @@ app.mount("/exports", StaticFiles(directory=EXPORT_DIR), name="exports")
 COVERS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/api/artwork", StaticFiles(directory=COVERS_DIR), name="artwork")
 
+from .quality_audit.routes import router as quality_router  # noqa: E402
+
+app.include_router(quality_router)
+
 
 # --- DATA MODELS ---
 class FileWriteReq(BaseModel):
