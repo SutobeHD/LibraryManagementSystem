@@ -1264,6 +1264,142 @@ Importing pyrekordbox without letting it reconfigure our logging.
 
 - `quiet_import()` — Restore the root logger's level and handlers after the import.
 
+### `app/quality_audit/__init__.py`
+
+quality_audit — honest A-D quality map of the library (feature ``quality-tiers-audit``).
+
+### `app/quality_audit/probe.py`
+
+File-side inputs of the quality audit: ffprobe facts, the lossy original, the PCM decode.
+
+- `tool_failed()` — True when ffprobe / ffmpeg did not run to its own end (see _TOOL_FAILURE_RC).
+- `is_tool_error()` — True for a probe error that says nothing about the file (tool missing / not started).
+- `is_lossless_codec()`
+- `ProbeInfo` — ffprobe facts of the first audio stream (None = unknown).
+- `  ProbeInfo.to_dict()`
+- `  ProbeInfo.from_dict()`
+- `ffprobe()` — Probe ``path``.
+- `mp3_encoder_settings()` — LAME preset string from the Xing/LAME header ("-V 0", "-b 320"), when present.
+- `DirListingCache` — ``os.listdir`` per directory, memoised for one scan / report pass.
+- `  DirListingCache.names()`
+- `find_lossy_original()` — Newest ``<stem><lossy-ext>.backup-<ts>`` sibling of a converted file, else None.
+- `DecodeResult` — One full decode of a file: profile + PCM statistics + what ffmpeg complained about.
+- `decode_profile()` — Decode ``path`` to s16le through ffmpeg and accumulate its spectrum.
+- `file_signature()` — (size, mtime_ns) or None when the file is gone / unreadable.
+
+### `app/quality_audit/routes.py`
+
+``/api/quality/*`` — report, background scan, per-track override, spectrogram, plan.
+
+- `quality_report()` — Tier counts for the whole library + one filtered page of rows.
+- `quality_plan()` — Re-format plan: every C/D track with its suggested action (list only).
+- `quality_status()`
+- `ScanReq`
+- `quality_scan()` — Start (or resume) the background scan.
+- `quality_stop()` — Stop the scan; finished measurements stay stored, the next start resumes.
+- `quality_track()`
+- `OverrideReq`
+- `quality_override()` — Set (or with ``tier: null`` clear) the user's tier for one track.
+- `quality_spectrogram()` — Spectrogram with the tier lines; decoded on demand (read-only on the file).
+
+### `app/quality_audit/scanner.py`
+
+Resumable background scan + report / re-format plan assembly.
+
+- `ScanBusyError` — A scan is already running.
+- `ToolFailure` — ffprobe / ffmpeg did not run, was ended from outside or stalled: nothing about the file.
+- `ScanJob`
+- `is_stream()`
+- `measure_file()` — Measure one file.
+- `scan_one()` — Measure + store one job.
+- `QualityScanner` — One background scan at a time; status() is cheap enough to poll.
+- `  QualityScanner.is_running()`
+- `  QualityScanner.start()`
+- `  QualityScanner.stop()`
+- `  QualityScanner.wait()` — Join the workers (tests / shutdown).
+- `  QualityScanner.status()`
+- `clear_caches()` — Forget file signatures + directory listings (tests, after file operations).
+- `adopt_moved()` — Move the store rows of renamed or relinked files to the track's new path.
+- `evaluate_track()` — Report row for one library track (verdict + the facts behind it).
+- `build_report()` — Rows for every track + summary counts (tiers, paper/spectral matrix, flags).
+- `filter_rows()`
+- `scan_jobs()` — Jobs for the scan, lossless containers first (that is where fakes hide).
+- `failed_track_ids()` — Tracks whose stored measurement could not open or fully decode the file.
+- `track_detail()` — Report row + raw measurement for one track (detail drawer).
+
+### `app/quality_audit/spectrogram.py`
+
+On-demand spectrogram PNG of one track, with the tier lines drawn in.
+
+- `SpectrogramAccumulator` — Folds a stream of s16 PCM into ``columns`` time columns of mean power.
+- `  SpectrogramAccumulator.feed_bytes()`
+- `  SpectrogramAccumulator.matrix()` — (bins, columns) dB matrix, low frequencies first; None when nothing decoded.
+- `layout_labels()` — Push labels down until none overlaps the one above it; returns y per input label.
+- `render_png()` — Draw the dB matrix with frequency / time axes and the tier lines.
+- `SpectrogramError` — The file cannot be decoded into a spectrogram.
+- `spectrogram_png()` — PNG bytes of ``path``'s spectrogram (cached per file version).
+
+### `app/quality_audit/spectrum.py`
+
+Spectral measurement on decoded 16-bit PCM: cutoff, lowpass step, clipping, stereo.
+
+- `fft_size_for()` — STFT size keeping bins near 10-12 Hz wide for every common rate.
+- `full_scale_db()` — Profile level of a full-scale sine for ``n_fft`` (Hann: peak = n_fft/4).
+- `quantization_floor_db()` — Profile level of s16 rounding noise: (q^2 / 12) * sum(hann^2), q = 1/32768.
+- `PcmStats` — Everything one decode pass yields besides the profile.
+- `SpectrumAccumulator` — Streams interleaved s16 PCM and accumulates a loudness-gated mean-dB spectrum.
+- `  SpectrumAccumulator.feed_bytes()` — Feed raw interleaved s16le bytes (any length; partial samples are carried).
+- `  SpectrumAccumulator.feed()` — Feed an ``(n, channels)`` int16 block.
+- `  SpectrumAccumulator.profile()` — Gated mean-dB profile and the number of frames in it (None when all silent).
+- `  SpectrumAccumulator.stats()`
+- `ProfileAnalysis` — What the profile says about the bandwidth (all Hz values rounded to 1 Hz).
+- `  ProfileAnalysis.to_dict()`
+- `analyse_profile()` — Cutoff + lowpass step from a mean-dB profile (see module docstring).
+- `profile_to_bytes()` — Compact storage form: float16 little-endian (0.01-0.06 dB precision is plenty).
+- `profile_from_bytes()`
+
+### `app/quality_audit/store.py`
+
+Own SQLite cache of the quality audit: measurements + per-track overrides.
+
+- `db_path()`
+- `path_key()` — Store key of a file path: one spelling per file on this OS.
+- `close()` — Drop the shared connection (tests switch the DB path between cases).
+- `version()`
+- `put_measurement()`
+- `get_measurement()`
+- `all_measurements()` — Every row without its profile blob, keyed by path key.
+- `get_profile()`
+- `update_analysis()`
+- `count_measurements()`
+- `set_override()`
+- `clear_override()`
+- `all_overrides()`
+- `identities()` — ``{path key: (track_id, size, mtime_ns)}`` of every row of ``table`` (one of TABLES).
+- `stamp_track_ids()` — Give rows written before rows carried a track ID theirs: ``(key, track_id)`` pairs.
+- `move_rows()` — Re-key rows: ``(old key, new key, track_id)``.
+
+### `app/quality_audit/tiers.py`
+
+Paper tier, spectral tier, final tier, flags and the re-format plan action.
+
+- `worse()`
+- `a_threshold()`
+- `lossy_tier()` — Paper tier of a lossy stream from codec family + average bitrate.
+- `Rating`
+- `  Rating.defect()`
+- `paper_rating()` — Paper tier from what the file declares (+ its known lossy original).
+- `provisional_paper()` — Paper tier before a file is probed: Rekordbox fields + file size, no ffprobe.
+- `SpectralRating`
+- `spectral_rating()`
+- `Measurement` — What one decode pass measured.
+- `Verdict`
+- `  Verdict.add()`
+- `  Verdict.to_dict()`
+- `judge()` — Final tier + flags for one track (rules in the module docstring).
+- `plan_action()` — Re-format plan entry for a C/D track: (action, reason); None for A/B/no tier.
+- `file_ext()`
+
 ### `app/rate_limit.py`
 
 In-process token-bucket rate limiter for the FastAPI sidecar.
@@ -1719,6 +1855,30 @@ metadataFixer — HTTP surface of the metadata (artist/title) fixer.
 - `fetchScanCsv()` — export const errorMessage = (error, fallback) => { const detail = detailOf(error); if (error?.respo…
 - `applyFixes()` — Write the ticked findings.
 - `revertRun()`
+
+### `frontend/src/api/quality.js`
+
+Quality audit A-D — `/api/quality/*` (app/quality_audit/routes.py).
+
+- `fetchQualityReport()`
+- `fetchQualityRows()` — The first `count` rows of the filtered report, in pages of at most QUALITY_PAGE_MAX.
+- `fetchQualityPlan()`
+- `fetchQualityStatus()`
+- `startQualityScan()`
+- `stopQualityScan()`
+- `fetchQualityTrack()`
+- `setQualityOverride()`
+- `fetchSpectrogramBlob()`
+
+### `frontend/src/api/qualityPages.js`
+
+Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX rows per request and answers 422 above that, so a longer list …
+
+- `fetchRowPages()` — Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX rows per request and a…
+
+### `frontend/src/api/qualityPages.test.js`
+
+fetchRowPages: the quality view's "Show more" grew one request's `limit` past the route's PAGE_MAX = 2000 and got 422 from 2100 rows on (re…
 
 ### `frontend/src/api/scRefreshClassification.js`
 
@@ -2254,6 +2414,11 @@ Frontend-wide constants.
 - `ARTIST_ASSIGN_SEARCH_LIMIT()` — Results the "Add tracks" search asks for.
 - `ARTIST_ASSIGN_PICKER_LIMIT()` — Artists the app-wide "Artist zuordnen…" picker lists per search.
 - `ARTIST_DISCOVER_LIMIT()` — Suggestions requested from GET /api/artists/discover.
+- `QUALITY_STATUS_POLL_MS()` — Quality audit A-D (QualityAuditView): scan-status poll while a scan runs, report refresh during the…
+- `QUALITY_REPORT_REFRESH_MS()`
+- `QUALITY_PAGE_SIZE()`
+- `QUALITY_SPECTROGRAM_TIMEOUT_MS()`
+- `QUALITY_PAGE_MAX()` — Most rows GET /api/quality/report serves per request (PAGE_MAX in app/quality_audit/routes.py, 422 …
 - `SC_REFRESH_TIMEOUT_MS()` — Headroom over the backend's own SoundCloud call (SC_REFRESH_TIMEOUT_S = 15 s in app/soundcloud_auth…
 - `ANALYSIS_DEPTHS()` — Analysis depth levels — settings key `analysis_depth`, request field `depth` on the analysis routes.
 - `ANALYSIS_DEPTH_DEFAULT()`
@@ -2567,6 +2732,10 @@ Module-level subscriber registry so a single mounted <PromptModalRoot />
 
 - `promptModal()` — Promise-based replacement for window.prompt().
 - `PromptModalRoot()` — Singleton portal host.
+
+### `frontend/src/components/QualityAuditView.jsx`
+
+QualityAuditView — Utilities → "Quality A-D" (feature quality-tiers-audit).
 
 ### `frontend/src/components/RankingView.jsx`
 
@@ -4381,6 +4550,43 @@ BPM from a regression line through all beats, uniform grid for steady tracks (B5
 - `test_steady_128_bpm_track_gets_exact_tempo_and_uniform_grid()`
 - `test_tempo_change_keeps_the_tracked_beats()`
 
+### `tests/test_changelog_assemble.py`
+
+Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md.
+
+- `make_repo()`
+- `read_changelog()`
+- `left()`
+- `run()`
+- `test_no_fragments_leaves_changelog_untouched()`
+- `test_new_group_goes_to_the_top_and_the_fragment_is_deleted()`
+- `test_existing_heading_gets_the_entries_at_the_top_of_its_group()`
+- `test_new_groups_and_existing_groups_in_one_fold()` — New groups go above everything; entries for the top group and a lower group
+- `test_topmost_group_wins_when_a_heading_exists_twice()`
+- `test_order_follows_file_names_not_creation_order()`
+- `test_continuation_and_nested_lines_are_kept_trailing_spaces_dropped()`
+- `test_bom_and_crlf_in_a_fragment_are_normalised()`
+- `test_crlf_changelog_keeps_crlf()`
+- `test_empty_unreleased_section()` — An empty [Unreleased] gets exactly one blank line above and below the new groups.
+- `test_fragment_already_in_changelog_is_deleted_not_folded_twice()`
+- `test_identical_fragments_in_one_batch_fold_once()`
+- `test_only_whole_entries_under_the_same_heading_count_as_folded()` — Text that matches only under another heading, or only the start of a longer
+- `test_same_entries_under_different_headings_in_one_batch_both_fold()`
+- `test_fragment_left_behind_by_a_fold_is_caught_after_a_release_cut()` — Fold, release cut, fragment deletion not committed: the entries now sit in the
+- `test_failed_delete_is_reported_and_a_rerun_skips_the_folded_fragment()`
+- `test_dry_run_prints_the_diff_and_writes_nothing()`
+- `test_failed_write_keeps_changelog_and_fragments()`
+- `test_fold_keeps_the_changelog_file_mode()` — The temp file behind the atomic write is created 0600; the fold must not
+- `test_check_accepts_valid_fragments()`
+- `test_check_rejects_bad_fragments_and_fold_writes_nothing()`
+- `test_check_rejects_non_utf8_and_subfolders()`
+- `test_check_needs_exactly_one_unreleased_heading()`
+- `test_missing_fragment_folder_means_no_fragments()`
+- `test_real_changelog_round_trips_through_fragments()` — Today's [Unreleased] entries, cut back out into fragments, fold back byte for byte.
+- `test_round_trip_after_a_release_cut_and_one_fold()` — A release cut empties [Unreleased]; after the next fold of one fragment the top
+- `test_round_trip_leaves_out_what_a_fold_cannot_reproduce()`
+- `test_repo_fragments_pass_check()` — Same as the CI step: every fragment committed in changelog.d/ is well-formed.
+
 ### `tests/test_clean_titles.py`
 
 Clean titles: drop the artist from titles that repeat it, preview first.
@@ -4530,6 +4736,46 @@ taste-vector store tests (recommender-taste-llm-audio T1 — app/db_taste.py).
 - `test_invalid_kind_rejected()`
 - `test_empty_profile_id_rejected()`
 - `test_list_and_delete_profile()`
+
+### `tests/test_dev_dashboard.py`
+
+Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadmap summary,
+
+- `projects()` — One live run (retry, results, a running and a stalled agent) + one run older than 3 days.
+- `test_parse_journal_groups_retries_and_skips_bad_lines()`
+- `test_scan_runs_reads_name_phases_states_and_issue_counts()`
+- `test_snapshot_newer_than_journal_ends_the_run()`
+- `test_quiet_run_without_snapshot_becomes_stale()`
+- `test_running_runs_keep_their_order_when_activity_alternates()`
+- `test_scan_runs_without_projects_dir_is_empty()`
+- `test_summarize_result_shapes()`
+- `test_link_reviews_attaches_verdicts_to_the_built_pr()`
+- `test_decisions_toml_validation_and_order()`
+- `test_decisions_toml_parse_error_and_missing_file()`
+- `test_repo_decisions_file_is_valid_and_open_first()`
+- `test_roadmap_state_fixture_bar_phases_and_order()`
+- `test_roadmap_state_matches_feature_map_on_the_real_registry()`
+- `test_tested_growth_cumulates_and_counts_month_dates()`
+- `test_pipeline_state_groups_docs_gates_and_unknown_states()`
+- `test_run_meta_reads_escaped_description_and_session_title()`
+- `test_default_projects_dir_is_the_main_checkout_slug()`
+- `FakeRunner`
+- `test_open_prs_parses_ci_per_job_and_drops_bad_urls()`
+- `test_merged_prs_sorted_newest_first()`
+- `test_gh_missing_or_offline_raises_a_readable_source_error()`
+- `test_dashboard_state_survives_missing_gh()`
+- `test_commits_per_day_zero_fills_and_picks_the_newer_main()`
+- `test_main_ref_prefers_local_main_when_it_contains_origin()`
+- `test_source_cache_ttl_stale_while_refresh_and_errors()`
+- `test_source_cold_start_computes_once_for_concurrent_callers()`
+- `test_sites_rescan_waits_a_minute_under_the_page_poll()`
+- `test_save_cache_replaces_the_file_whole()`
+- `test_failed_save_cache_keeps_the_old_file()`
+- `test_server_serves_page_and_state_and_rejects_foreign_hosts()`
+- `test_second_server_on_a_listening_port_fails()`
+- `test_page_polls_once_per_interval_even_when_the_tab_flickers()`
+- `test_render_page_embeds_state_without_breaking_the_script_block()`
+- `test_page_escapes_hostile_text_in_every_section()`
 
 ### `tests/test_download_names_route.py`
 
@@ -5668,6 +5914,57 @@ PopularityStore tests (underground-mainstream-classifier T1-T3).
 - `test_delete_one_platform_and_whole_track()`
 - `test_upsert_validates_empty_keys()`
 - `test_migrate_runs_from_old_version()`
+
+### `tests/test_quality_audit.py`
+
+Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable scan, routes.
+
+- `test_lowpass_at_16k_is_a_hard_edge_rated_d()`
+- `test_lowpass_lands_in_its_spectral_tier()`
+- `test_full_band_noise_has_no_step_and_rates_a()`
+- `test_quiet_full_band_content_is_not_cut_off()` — HF 80 dB under a loud bass line, but far above the s16 floor (PC case 2026-12-02).
+- `test_silence_has_no_cutoff()`
+- `test_clipping_and_dual_mono_are_measured()`
+- `test_profile_round_trips_through_float16()`
+- `test_lossy_paper_tier()`
+- `test_paper_rating_rules()`
+- `test_provisional_paper_uses_size_for_m4a()`
+- `test_fake_lossless_is_converted_inflated_and_d()`
+- `test_known_lossy_original_is_converted_not_inflated()`
+- `test_upsampled_mp3_is_inflated()`
+- `test_cutoff_near_a_deciding_line_is_check()`
+- `test_rolloff_without_hard_edge_is_check_not_a_lower_tier()` — Decision A1 (2026-11-08): only a hard edge rates; a soft roll-off is "prüfen".
+- `test_full_band_without_edge_is_a_and_needs_no_check()`
+- `test_truncated_file_is_a_defect()`
+- `test_override_wins_and_is_marked()`
+- `qstore()`
+- `test_store_round_trip_and_override()`
+- `library_files()`
+- `test_scan_stops_and_resumes_without_remeasuring()`
+- `test_changed_file_is_stale_and_rescanned()`
+- `test_a_schema_1_store_is_migrated_and_its_rows_follow_a_rename()` — Rows written before they carried a track ID follow a rename by (size, mtime_ns).
+- `test_a_row_moves_only_to_a_track_it_clearly_belongs_to()` — Track ID first, a signature only when unambiguous, never away from a file still there.
+- `test_stop_with_every_worker_mid_decode_ends_stopped()` — All workers leave together on stop; one of them must still close the scan.
+- `test_tool_failure_codes_are_not_file_problems()`
+- `test_ffprobe_that_cannot_start_reports_a_tool_error()`
+- `test_ffprobe_timeout_returns_when_a_child_of_ffprobe_keeps_its_pipes()` — The ffprobe timeout holds although a child of the killed ffprobe keeps the pipes.
+- `test_measure_file_raises_tool_failure()` — PC run 2026-12-07: ffprobe that never started -> 56 files stored as undecodable (D).
+- `test_decode_that_writes_nothing_times_out_and_stops()` — An ffmpeg that writes nothing is killed at the decode timeout and on stop.
+- `test_decode_returns_when_a_child_of_the_decoder_keeps_its_pipes()` — Stop and timeout return at once although a child of the killed decoder holds the pipes.
+- `test_a_decoder_left_running_by_a_stop_gets_a_closed_pipe_and_ends()` — The real decoder behind a killed wrapper fails its next write after a stop and exits.
+- `test_decode_reads_the_whole_pipe()` — The pipe reader thread hands over every byte and ends with the process.
+- `test_stop_ends_a_scan_whose_decoders_write_nothing()`
+- `test_tool_failure_stores_nothing_and_the_next_scan_retries()`
+- `test_an_id3_tag_mutagen_rejects_does_not_cost_the_measurement()` — An MP3 whose ID3 tag mutagen cannot read is measured and stored (review PR #139).
+- `quality_api()`
+- `test_routes_scan_report_override_plan()`
+- `test_override_outlives_a_tag_write()` — An override still applies after a tag write changed the file (user rule 2026-10-24).
+- `test_a_renamed_file_keeps_its_measurement_and_override()` — Smart Rename changes a track's path, not its file (review PR #139).
+- `test_report_pages_past_page_max()` — The whole report pages through by offset; one page is capped at PAGE_MAX.
+- `test_mutations_need_a_session()`
+- `test_decode_profile_through_ffmpeg()`
+- `test_spectrogram_png()`
+- `test_spectrogram_labels_do_not_overlap()` — Cutoff 21.1 kHz sits 12 px above the 20.5 kHz line (PC check 2026-12-02).
 
 ### `tests/test_rate_limit.py`
 
@@ -7050,6 +7347,31 @@ POST /api/xml/clean: refuse a live library, never lose the previous XML library.
 
 ## scripts/ — Dev/Build Utilities
 
+### `scripts/changelog_assemble.py`
+
+Fold changelog fragments from changelog.d/ into the [Unreleased] section of CHANGELOG.md.
+
+- `Problem`
+- `Fragment`
+- `  Fragment.where()`
+- `  Fragment.key()`
+- `Changelog`
+- `  Changelog.render()`
+- `  Changelog.searched_sections()` — (label, first, stop) of [Unreleased] and of the newest release below it.
+- `FoldResult`
+- `group_key()` — '- USB Export:' -> 'usb export'; None if the line is no group heading.
+- `heading_text()`
+- `parse_fragment()`
+- `load_fragments()`
+- `parse_changelog()`
+- `find_group()` — Index of the topmost '- <heading>:' line in [Unreleased] that heads entries.
+- `heading_above()` — Index of the '- <heading>:' line whose group holds line i, or None.
+- `find_folded()` — (section label, line index) where `frag` was already folded, else None.
+- `fold()`
+- `write_atomic()`
+- `run()` — mode: 'check', 'dry-run' or 'fold'.
+- `main()`
+
 ### `scripts/check_attr_defined.py`
 
 Fail if mypy reports any `attr-defined` error in app/.
@@ -7871,6 +8193,50 @@ Task 9: hybrid structure distance = 0.5 RLE-NW (t3_metrics) + 0.5 binned 8-bar e
 - `ed_all()`
 - `score()`
 
+### `scripts/dev_dashboard.py`
+
+Live development dashboard: roadmap, running work, history, open decisions, research pipeline.
+
+- `SourceError` — Expected failure of a data source; the message is shown on the page.
+- `run_cmd()` — (returncode, stdout, stderr).
+- `default_projects_dir()` — Claude Code's project dir of the main checkout (where workflow journals land).
+- `Source` — One data source, computed at most once per `ttl` seconds.
+- `  Source.get()`
+- `  Source.status()`
+- `gh_json()`
+- `check_state()` — One statusCheckRollup entry -> pass | fail | pending | skip | unknown.
+- `short_check_name()` — 'Python — ruff + mypy + pytest' -> 'Python'.
+- `normalize_pr()`
+- `open_prs()`
+- `merged_prs()`
+- `main_ref()` — origin/<base> unless the local <base> contains it (or is the only one).
+- `commits_per_day()`
+- `feature_row()`
+- `roadmap_state()` — Per release the numbers of `feature_map.py --roadmap` plus the feature lists.
+- `decisions_state()`
+- `tested_growth()` — Cumulative count of tested features by their `tested` date (YYYY-MM counts on the 1st).
+- `registry_state()`
+- `site_row()`
+- `sites_state()`
+- `summarize_result()` — The parts of an agent's structured output worth a glance: PR, verdict, issue counts.
+- `parse_journal()` — Events of one run -> tasks keyed by journal key; a retry reuses its key.
+- `run_meta()` — Run name, description and phase titles from <session>/workflows/scripts/<name>-<run>.js.
+- `run_snapshot()` — <session>/workflows/<run>.json, written when a run ends - None if missing or older
+- `read_run()`
+- `scan_runs()` — Every workflow run whose journal changed within `days`, running ones first.
+- `link_reviews()` — Copies of the PR rows with the verdicts of the agents that built or reviewed them.
+- `pipeline_state()`
+- `kpis()`
+- `Dashboard` — The cached data sources and the /api/state assembly.
+- `  Dashboard.state()`
+- `render_page()` — The page; with `state` a static snapshot (embedded data, no polling).
+- `DashboardServer`
+- `  DashboardServer.server_bind()`
+- `Handler`
+- `  Handler.do_GET()`
+- `  Handler.log_message()`
+- `main()`
+
 ### `scripts/feature_map.py`
 
 Feature registry plus a live overlay of which branch or worktree touches which feature.
@@ -7884,6 +8250,7 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `  Registry.release()`
 - `  Registry.unplanned()`
 - `load_registry()`
+- `load_decisions()` — User decisions, open ones first (file order kept inside each group) + validation errors.
 - `release_summary()` — Progress of one release: phase counts, merge blockers, unbuilt features, state.
 - `current_release()` — First non-'later' release that is not reached yet.
 - `path_matches()`
@@ -7893,7 +8260,7 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `  Mapper.features_for()`
 - `Site` — One construction site: an unmerged branch and/or a worktree.
 - `  Site.label()`
-- `collect_sites()`
+- `collect_sites()` — `prs` (headRefName -> PR number) skips the gh lookup - for callers that already have it.
 - `attach_activity()` — Fill Feature.activity; return feature id -> live site names when >= 2 (overlaps).
 - `compute_shares()` — Features whose paths resolve to the same tracked file share code.
 - `tracked_files()`
