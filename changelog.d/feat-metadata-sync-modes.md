@@ -14,9 +14,10 @@
     the stick keeps the stick's BPM. Preview shows the plan and writes
     nothing, and a sync with nothing to change writes nothing; PC is Main
     still rewrites the stick when any field it shows changed in the library
-    (title, artist, genre, key, ...) or export.pdb / rekordbox.xml are missing
-    or were changed. Writing into the library is refused while Rekordbox runs
-    and makes a backup of the library database first.
+    (title, artist, genre, key, ...; also an edit made while a sync ran) or
+    export.pdb / rekordbox.xml are missing or were changed. Writing into the
+    library is refused while Rekordbox runs and makes a backup of the library
+    database first.
   - Fixed: a sync started after the USB view had listed the stick could fail
     with "exportLibrary.db on the stick is in use by another program": the view
     kept the stick's database open. When the stick part of a metadata sync

@@ -739,6 +739,51 @@ def test_bpm_travels_with_the_beat_grid(rig) -> None:
     assert rig.run("smart")["message"].startswith("Nothing to write")
 
 
+def test_a_library_edit_while_the_writers_run_is_no_stick_value(rig, monkeypatch) -> None:
+    """Review of PR #141, second round. The seed after a normal sync (and after the full
+    rewrite) took each track's writer digest from the library as it was when the seed
+    ran. The writers take their track list when they start, and a sync that copies audio
+    runs for minutes: an edit made meanwhile counted as written, the next PC is Main run
+    said 'Nothing to write' and exportLibrary.db / export.pdb kept the old value.
+    """
+    t = rig.source.tracks
+    pending: list[tuple[str, str]] = []
+    write_one = UsbSyncEngine._sync_library_one
+
+    def edit_after_the_writer(self, *args, **kwargs):
+        yield from write_one(self, *args, **kwargs)
+        while pending:  # the UI, an artist merge or the metadata fixer, mid-sync
+            tid, genre = pending.pop()
+            rig.source.get_track(tid).update(genre=genre)  # a genre edit bumps no usn
+
+    monkeypatch.setattr(UsbSyncEngine, "_sync_library_one", edit_after_the_writer)
+    pending.append((t[0]["id"], "Edited During Sync"))
+    events = list(rig.engine.sync_playlists(rig.profile, ["all"], ["library_one"]))
+    assert events[-1]["stage"] == "complete", events[-1]
+    assert _rows(rig.stick)["Track 0000"]["genre"] == "Techno"  # written before the edit
+
+    done = rig.run()
+
+    assert done["written"]["stick_files"], done
+    assert done["plan"]["rewrite_reasons"] == [
+        "1 track(s) changed in the library since the last stick write"
+    ]
+    assert _rows(rig.stick)["Track 0000"]["genre"] == "Edited During Sync"
+    assert rig.run()["message"].startswith("Nothing to write")
+
+    # The full rewrite (no exportLibrary.db, rekordbox.xml left) seeds the same way.
+    _db(rig.stick).unlink()
+    (rig.stick / "PIONEER" / "rekordbox.xml").write_text("<DJ_PLAYLISTS/>", encoding="utf-8")
+    pending.append((t[1]["id"], "Also Mid-Sync"))
+    rebuilt = rig.run()
+    assert rebuilt["stage"] == "complete", rebuilt
+    assert _rows(rig.stick)["Track 0001"]["genre"] == "Techno"
+    done = rig.run()
+    assert done["written"]["stick_files"], done
+    assert _rows(rig.stick)["Track 0001"]["genre"] == "Also Mid-Sync"
+    assert rig.run()["message"].startswith("Nothing to write")
+
+
 def test_live_rekordbox_xml_takes_the_kept_bpm_in_its_own_unit(tmp_path, monkeypatch) -> None:
     """Live rekordbox.xml reads master.db itself: the kept BPM comes from the overlay and
     must print in the writer's unit for every other track (rbox `bpm` = BPM x100)."""

@@ -22,7 +22,10 @@ from contextlib import contextmanager, suppress
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .usb_metadata_sync import WriteStart
 
 if sys.platform == "win32":
     _windll = ctypes.windll
@@ -2467,20 +2470,23 @@ class UsbSyncEngine:
         types = library_types or ["library_one", "library_legacy"]
         yield from MetadataSync(self, profile, options or SyncOptions()).run(types)
 
-    def _reset_metadata_baseline(self) -> dict[str, str | None]:
+    def _reset_metadata_baseline(self) -> "WriteStart":
         """A normal sync rewrites every row from the library: the old metadata-sync
-        baseline goes before the writers run. Returns the stick files' state, so the
-        seed after them knows which files this sync wrote."""
-        from .usb_metadata_sync import BASELINE_NAME, stick_file_sigs
+        baseline goes before the writers run. Returns the stick files' state and the
+        library as the writers start, so the seed after them knows which files this
+        sync wrote and does not take an edit made meanwhile as written."""
+        from .database import db
+        from .library_source import from_db
+        from .usb_metadata_sync import BASELINE_NAME, WriteStart
 
         try:
             (self.usb_pioneer / BASELINE_NAME).unlink(missing_ok=True)
         except OSError as e:
             logger.warning("usb_manager: metadata baseline not removed (%s)", e)
-        return stick_file_sigs(self.usb_pioneer)
+        return WriteStart.take(self.usb_pioneer, lambda: from_db(db).iter_tracks())
 
     def _seed_metadata_baseline(
-        self, profile: dict, library_types: list[str], before: dict[str, str | None]
+        self, profile: dict, library_types: list[str], before: "WriteStart"
     ) -> None:
         """Both sides hold the library's values now: record them as the metadata-sync
         baseline, so the next smart sync tells a later change on either side from an

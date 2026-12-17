@@ -1537,8 +1537,11 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `  SyncOptions.to_dict()`
 - `row_values()` — Row categories as the stick stores them — the OneLibrary writer's own rules.
 - `bpm_x100()` — Row BPM as the stick stores it — the OneLibrary writer's own rule (round, x100).
-- `writer_digest()` — Digest of what the stick writers take from a library track outside the six
+- `writer_fields()` — What the stick writers take from a library track outside the six categories.
+- `writer_digest()` — Digest of `writer_fields` plus the state of the track's PC analysis files.
 - `stick_file_sigs()` — `size:mtime_ns` of the stick files a rewrite rebuilds, None = missing.
+- `WriteStart` — Stick file states and library writer inputs, taken just before the writers run.
+- `  WriteStart.take()` — `tracks` yields the library tracks the writers read (`LibrarySource.iter_tracks`).
 - `category_tags()` — `{suffix: {tag key: tag bytes}}` of one ANLZ category, first tag per key.
 - `category_digest()` — Short digest of one ANLZ category's tags (equal bytes -> equal digest).
 - `anlz_values()` — ANLZ category values of one side.
@@ -6741,6 +6744,7 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_smart_after_a_normal_or_subset_sync_never_pulls_an_old_stick_value()` — Review of PR #141.
 - `test_smart_without_a_baseline_never_pulls_into_the_library()` — A stick with no baseline (synced before this version): the stick database's time
 - `test_bpm_travels_with_the_beat_grid()` — Panel: Beat Grids = 'Beat grid and BPM data', unticked ones keep the stick's values.
+- `test_a_library_edit_while_the_writers_run_is_no_stick_value()` — Review of PR #141, second round.
 - `test_live_rekordbox_xml_takes_the_kept_bpm_in_its_own_unit()` — Live rekordbox.xml reads master.db itself: the kept BPM comes from the overlay and
 - `route()` — `/api/usb/sync` with the profile, the library and the engine's run stubbed.
 - `test_route_passes_the_panel_options_and_keeps_the_old_default()`

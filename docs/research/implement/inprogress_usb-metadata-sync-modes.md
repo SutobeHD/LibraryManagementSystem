@@ -19,6 +19,7 @@ superseded_by: []
 - 2026-12-11 — `implement/inprogress_` — created directly in inprogress_; approved in chat by the user 2026-12-01 (decision list point 7); built on `feat/metadata-sync-modes`
 - 2026-12-16 — `implement/inprogress_` — T3 + T4 done: route options, panel, PC test on the library copy (171/171), UI check; stays inprogress_ until the user signs off graduation
 - 2026-12-17 — `implement/inprogress_` — PR #141 review: 4 findings confirmed + fixed (T5); PC re-proof of the failing sequences open (T6), registry back to `testen`
+- 2026-12-17 — `implement/inprogress_` — PR #141 review round 2: seed race confirmed + fixed (T7); T6 still open
 
 ## Original Idea (verbatim — never edit)
 
@@ -65,6 +66,11 @@ Context (not the user's words): point 7 = metadata sync modes of the USB view (s
 - Beat grid category ignored BPM: overlay carried rating / colour / comment only -> stick BPM always replaced. Fix: grid value = PQTZ digest + row `bpmx100`; kept / unticked grid keeps stick BPM in all three files.
 - Registry `getestet` overstated: PC proof never ran these sequences -> `testen` until T6.
 
+### 2026-12-17 — PR #141 review round 2 (1 finding, reproduced)
+- Seed after a normal sync / full rewrite took `writer_digest` from the library at seed time. Writers take their track list at start (`OneLibraryUsbWriter.sync`: `list(source.iter_tracks())`); an audio-copying sync runs minutes. Edit meanwhile (UI, artist merge, metadata fixer) recorded as on the stick -> next default run "Nothing to write", stick stale until the track changes again. Repro: genre edit after the OneLibrary writer -> "Nothing to write (6 tracks)", stick row still `Techno`.
+- Fix: `WriteStart` = stick file sigs + `writer_fields` per track, taken before the writers (`_reset_metadata_baseline`, `_full_rewrite`); seed digests those fields. Track missing from the snapshot -> no `writer` -> next stick-writing run rewrites. Worst case one rewrite too many.
+- PC ANLZ sig stays seed-time: the writers' analysis fallback (`_anlz_sources` -> `write_companion_anlz`) creates sidecars mid-sync; a pre-sync sig would force a rewrite after every sync that analysed tracks. Cue / grid edits mid-sync still caught: category values compare both sides.
+
 ## Recommendation
 
 - Plan first, write second: `app/usb_metadata_sync.py` builds a per-track, per-category plan from PC values, stick values (`exportLibrary.db` + stick ANLZ) and a baseline (last agreed values, `PIONEER/.lms-metadata-sync.json`).
@@ -72,7 +78,7 @@ Context (not the user's words): point 7 = metadata sync modes of the USB view (s
   - Manual, PC is Main: ticked categories PC -> stick; unticked keep the stick's value (row overlay, ANLZ section kept).
   - Manual, USB is Main: ticked row categories stick -> `master.db`; stick untouched. ANLZ categories not offered (no cue writer).
   - Smart: per category, side that changed since the baseline wins; both changed = conflict, newer wins (`updated_at` of the row vs last stick write by something other than LMS; ANLZ file mtimes). No baseline + values differ = conflict: library newer -> to the stick, else both keep their value (never pulled). Stick-side ANLZ change never pulled: kept on the stick, reported. BPM belongs to the beat grid.
-  - Normal sync (and the full rewrite) seed the baseline from the freshly written stick.
+  - Normal sync (and the full rewrite) seed the baseline from the freshly written stick; writer digest from the library as the writers started (`WriteStart`).
 - Categories: ratings, colour, comment (`tags`), hot cues, memory cues, beat grids. Play counts stay in the Play Count panel.
 - No change anywhere -> no write at all (stick files + `master.db` untouched). Dry run = preview.
 - Stick -> PC write: live mode only, 409 / error while Rekordbox runs, `master.db` snapshot set `.mdsyncbak-` (keep 5) before the first write, all writes in one `db_lock()`, failed write -> rows written so far set back.
@@ -100,3 +106,4 @@ Context (not the user's words): point 7 = metadata sync modes of the USB view (s
 - [x] T4 PC test on the library copy (API + read-back + UI) + registry + CHANGELOG + maps
 - [x] T5 PR #141 review fixes: writer digest + legacy file state, baseline seeded by normal sync, stick-edit time, no pull without baseline, BPM with the grid — tests: 4 regression tests in `tests/test_usb_metadata_sync_modes.py`
 - [ ] T6 PC re-proof on the library copy: the four review sequences (registry todo), then registry `getestet`
+- [x] T7 PR #141 review round 2: seed digests the library as the writers started (`WriteStart`) — test: `test_a_library_edit_while_the_writers_run_is_no_stick_value` (normal sync + full rewrite)

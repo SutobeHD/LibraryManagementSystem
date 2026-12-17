@@ -5,7 +5,7 @@ the library's (PC), the stick's (`exportLibrary.db` rows, stick ANLZ files) and 
 baseline — the agreed value after the last sync, kept on the stick in
 `PIONEER/.lms-metadata-sync.json` (precedent: `PIONEER/Artwork/.lms-artwork.json`).
 A normal sync (audio copy) writes every row from the library, so it records a fresh
-baseline at its end (`seed`).
+baseline at its end (`seed`), from the library as its writers started (`WriteStart`).
 
 * manual + PC is Main  — ticked categories go PC -> stick; the stick keeps its own
   value of every unticked category (row overlay, ANLZ tags kept from its old file);
@@ -43,7 +43,7 @@ import hashlib
 import json
 import logging
 import os
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -226,10 +226,17 @@ def bpm_x100(bpm: Any) -> int:
         return 0
 
 
-def writer_digest(track: dict, anlz_sig: str = "") -> str:
-    """Digest of what the stick writers take from a library track outside the six
-    categories, plus the state of its PC analysis files (waveforms ride along)."""
-    raw = json.dumps([[track.get(k) for k in _WRITER_FIELDS], anlz_sig], default=str)
+def writer_fields(track: dict) -> list[Any]:
+    """What the stick writers take from a library track outside the six categories."""
+    return [track.get(k) for k in _WRITER_FIELDS]
+
+
+def writer_digest(track: dict, anlz_sig: str = "", fields: list[Any] | None = None) -> str:
+    """Digest of `writer_fields` plus the state of the track's PC analysis files.
+
+    Waveforms ride along with those files. `fields`: the values as a `WriteStart`
+    took them (default: the track's own)."""
+    raw = json.dumps([writer_fields(track) if fields is None else fields, anlz_sig], default=str)
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
 
 
@@ -252,6 +259,30 @@ def stick_file_sigs(pioneer: Path) -> dict[str, str | None]:
     if out[STICK_DB] and wal:
         out[STICK_DB] = f"{out[STICK_DB]}|wal:{wal}"
     return out
+
+
+@dataclass(frozen=True)
+class WriteStart:
+    """Stick file states and library writer inputs, taken just before the writers run.
+
+    For a sync that writes every row from the library (normal sync, full rewrite).
+    `fields`: each track's `writer_fields` (None: unread). The writers take their
+    track list when they start and run for minutes; `seed` digests these fields, so
+    an edit made meanwhile still counts as a change on the next run."""
+
+    files: dict[str, str | None]
+    fields: dict[str, list[Any]] | None
+
+    @classmethod
+    def take(cls, pioneer: Path, tracks: Callable[[], Iterable[dict]]) -> WriteStart:
+        """`tracks` yields the library tracks the writers read (`LibrarySource.iter_tracks`)."""
+        fields: dict[str, list[Any]] | None
+        try:
+            fields = {str(t.get("id")): writer_fields(t) for t in tracks()}
+        except Exception as exc:  # rbox / a library not loaded: no common base type
+            logger.warning("usb_metadata_sync: library not read before the writers (%s)", exc)
+            fields = None
+        return cls(stick_file_sigs(pioneer), fields)
 
 
 def _key_text(key: TagKey) -> str:
@@ -1311,7 +1342,8 @@ class MetadataSync:
                 ]
             entry: dict[str, Any] = {"path": row.path, "values": values}
             if wrote:
-                entry["writer"] = tp.writer
+                if tp.writer:  # "" = unknown (`seed`): the next stick-writing run rewrites
+                    entry["writer"] = tp.writer
                 usn = None if seeded else self._pc_row(tp.pc_id)[0]
                 if usn is not None:
                     entry["usn"] = usn
@@ -1374,19 +1406,32 @@ class MetadataSync:
         }
         return data, missed, kept_drift
 
-    def seed(self, before: dict[str, str | None]) -> bool:
+    def seed(self, before: WriteStart) -> bool:
         """Baseline after a sync that wrote every row from the library (a normal sync,
         the full rewrite): the values both sides hold now. A value that still differs
-        (a track a writer skipped) gets none. `before` = `stick_file_sigs` before that
-        sync; nothing is recorded when it did not write exportLibrary.db.
+        (a track a writer skipped, an edit made while the writers ran) gets none.
+        `before` = that sync's start; nothing is recorded when it did not write
+        exportLibrary.db.
+
+        The writer digest takes the library's fields as the writers started: an edit
+        made since counts as a change on the next run (worst case one rewrite too many);
+        a track the snapshot lacks gets none. The PC analysis files count as they are
+        now — the writers' analysis fallback creates some during the sync.
 
         Raises what the plan raises (rbox, file system). Returns whether it wrote.
         """
         after = stick_file_sigs(Path(self.engine.usb_pioneer))
-        if after[STICK_DB] is None or after[STICK_DB] == before.get(STICK_DB):
+        if after[STICK_DB] is None or after[STICK_DB] == before.files.get(STICK_DB):
             return False
         plan = self.build_plan(SyncOptions(categories=frozenset()), read_pc_rows=False)
-        baseline, _missed, _drift = self._new_baseline(plan, False, seeded=True, before=before)
+        started = before.fields or {}
+        for tp in plan.tracks:
+            fields = started.get(tp.pc_id)
+            sig = tp.pc_anlz.sig if tp.pc_anlz else ""
+            tp.writer = "" if fields is None else writer_digest(tp.track, sig, fields)
+        baseline, _missed, _drift = self._new_baseline(
+            plan, False, seeded=True, before=before.files
+        )
         written = save_baseline(self.baseline_path, baseline)
         logger.info("usb_metadata_sync: baseline recorded for %d track(s)", len(plan.tracks))
         return written
@@ -1419,7 +1464,7 @@ class MetadataSync:
             self.baseline_path.unlink(missing_ok=True)
         except OSError as exc:
             logger.warning("usb_metadata_sync: baseline not removed (%s)", exc)
-        before = stick_file_sigs(Path(self.engine.usb_pioneer))
+        before = WriteStart.take(Path(self.engine.usb_pioneer), lambda: self.source.iter_tracks())
         ok = yield from self._rewrite(library_types, None)
         if not ok:
             return
