@@ -1547,8 +1547,7 @@ class UsbSyncEngine:
             did_sync = False
 
             with locked_sync(Path(profile["drive"])):
-                if self.copy_new_audio:
-                    self._drop_metadata_baseline()
+                before = self._reset_metadata_baseline() if self.copy_new_audio else None
                 if "library_one" in library_types:
                     yield {
                         "stage": "info",
@@ -1574,6 +1573,8 @@ class UsbSyncEngine:
                             "progress": 60 + int(event.get("progress", 0) * 0.4),
                         }
                     did_sync = True
+                if before is not None and not errors:
+                    self._seed_metadata_baseline(profile, library_types, before)
 
             if errors:
                 yield _incomplete_sync_event(errors)
@@ -1669,8 +1670,7 @@ class UsbSyncEngine:
             did_sync = False
 
             with locked_sync(Path(profile["drive"])):
-                if self.copy_new_audio:
-                    self._drop_metadata_baseline()
+                before = self._reset_metadata_baseline() if self.copy_new_audio else None
                 if "library_one" in library_types:
                     yield {
                         "stage": "info",
@@ -1695,6 +1695,8 @@ class UsbSyncEngine:
                             "progress": 20 + int(event.get("progress", 0) * 0.8),
                         }
                     did_sync = True
+                if before is not None and not errors:
+                    self._seed_metadata_baseline(profile, library_types, before)
 
             if errors:
                 yield _incomplete_sync_event(errors)
@@ -2167,6 +2169,9 @@ class UsbSyncEngine:
                 # some Rekordbox track names contain — they make ElementTree write
                 # invalid XML that nothing (including Rekordbox) can re-parse.
                 over = self.metadata_overlay.get(str(t.id), {})
+                # rbox `bpm` is BPM x100 and goes out as is (registry todo); the overlay
+                # (a beat grid kept on the stick) carries plain BPM.
+                bpm = round(over["bpm"] * 100) if "bpm" in over else getattr(t, "bpm", 0)
                 ET.SubElement(
                     collection,
                     "TRACK",
@@ -2175,7 +2180,7 @@ class UsbSyncEngine:
                     Artist=self._xml_safe(artist_name),
                     Album=self._xml_safe(album_name),
                     TotalTime=str(int(getattr(t, "length", 0) or 0)),
-                    AverageBpm=f"{float(getattr(t, 'bpm', 0) or 0):.2f}",
+                    AverageBpm=f"{float(bpm or 0):.2f}",
                     Tonality=self._xml_safe(getattr(t, "key_id", "") or ""),
                     Rating=str(over.get("rating", getattr(t, "rating", 0) or 0)),
                     Comments=self._xml_safe(over.get("comment", getattr(t, "commnt", "") or "")),
@@ -2462,15 +2467,32 @@ class UsbSyncEngine:
         types = library_types or ["library_one", "library_legacy"]
         yield from MetadataSync(self, profile, options or SyncOptions()).run(types)
 
-    def _drop_metadata_baseline(self) -> None:
-        """A normal sync rewrites every row from the library: the metadata-sync baseline
-        no longer says what both sides agreed on, so the next smart sync starts over."""
-        from .usb_metadata_sync import BASELINE_NAME
+    def _reset_metadata_baseline(self) -> dict[str, str | None]:
+        """A normal sync rewrites every row from the library: the old metadata-sync
+        baseline goes before the writers run. Returns the stick files' state, so the
+        seed after them knows which files this sync wrote."""
+        from .usb_metadata_sync import BASELINE_NAME, stick_file_sigs
 
         try:
             (self.usb_pioneer / BASELINE_NAME).unlink(missing_ok=True)
         except OSError as e:
             logger.warning("usb_manager: metadata baseline not removed (%s)", e)
+        return stick_file_sigs(self.usb_pioneer)
+
+    def _seed_metadata_baseline(
+        self, profile: dict, library_types: list[str], before: dict[str, str | None]
+    ) -> None:
+        """Both sides hold the library's values now: record them as the metadata-sync
+        baseline, so the next smart sync tells a later change on either side from an
+        old value (without one it could not, PR #141 review)."""
+        from .usb_metadata_sync import MetadataSync, SyncOptions
+
+        try:
+            sync = MetadataSync(self, profile, SyncOptions())
+            sync.library_types = list(library_types)
+            sync.seed(before)
+        except Exception as e:  # rbox / file system: no common base type
+            logger.warning("usb_manager: metadata baseline not recorded (%s)", e)
 
     def _remap_paths(self, profile: dict):
         """Update FolderPath in USB DB to use the USB drive letter."""

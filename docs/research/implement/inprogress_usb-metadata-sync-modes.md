@@ -3,7 +3,7 @@ slug: usb-metadata-sync-modes
 title: USB metadata sync modes - smart / manual, USB is Main, category choice
 owner: claude
 created: 2026-12-11
-last_updated: 2026-12-16
+last_updated: 2026-12-17
 tags: [usb, metadata, sync, master.db, onelibrary, anlz]
 related: []
 supersedes: []
@@ -18,6 +18,7 @@ superseded_by: []
 
 - 2026-12-11 — `implement/inprogress_` — created directly in inprogress_; approved in chat by the user 2026-12-01 (decision list point 7); built on `feat/metadata-sync-modes`
 - 2026-12-16 — `implement/inprogress_` — T3 + T4 done: route options, panel, PC test on the library copy (171/171), UI check; stays inprogress_ until the user signs off graduation
+- 2026-12-17 — `implement/inprogress_` — PR #141 review: 4 findings confirmed + fixed (T5); PC re-proof of the failing sequences open (T6), registry back to `testen`
 
 ## Original Idea (verbatim — never edit)
 
@@ -58,13 +59,20 @@ Context (not the user's words): point 7 = metadata sync modes of the USB view (s
 - Stick write failing after a library write showed only the writer error -> last event now names the library rows written.
 - Stick `rekordbox.xml` Rating = 0..5, Rekordbox XML scale 0/51/../255 -> pre-existing, registry todo.
 
+### 2026-12-17 — PR #141 review (4 findings, all reproduced on the PR head)
+- Default run (PC is Main, all categories) skipped the stick rewrite unless a category value or `rb_local_usn` moved. Artist / genre / album edits bump no usn (`update_content_artist`); XML mode has none; missing `export.pdb` / `rekordbox.xml` not a reason. Fix: per-track `writer_digest` (every field the writers emit + PC ANLZ sig) + legacy file sigs in the baseline.
+- Smart pulled old stick values: no-baseline "newer" = `updated_at` vs `exportLibrary.db` mtime, and the app rewrites that file itself (normal sync, PC is Main subset); normal sync deleted the baseline. Repro: colour edit -> PC is Main ratings only -> smart wrote the stick's old colour into `master.db`. Fix: normal sync / full rewrite seed the baseline; baseline keeps `stick_db` sig + `edited_at` -> unchanged file = no stick-side edit; no baseline -> never pull (KEEP_STICK conflict).
+- Beat grid category ignored BPM: overlay carried rating / colour / comment only -> stick BPM always replaced. Fix: grid value = PQTZ digest + row `bpmx100`; kept / unticked grid keeps stick BPM in all three files.
+- Registry `getestet` overstated: PC proof never ran these sequences -> `testen` until T6.
+
 ## Recommendation
 
 - Plan first, write second: `app/usb_metadata_sync.py` builds a per-track, per-category plan from PC values, stick values (`exportLibrary.db` + stick ANLZ) and a baseline (last agreed values, `PIONEER/.lms-metadata-sync.json`).
 - Modes:
   - Manual, PC is Main: ticked categories PC -> stick; unticked keep the stick's value (row overlay, ANLZ section kept).
   - Manual, USB is Main: ticked row categories stick -> `master.db`; stick untouched. ANLZ categories not offered (no cue writer).
-  - Smart: per category, side that changed since the baseline wins; both changed = conflict, newer wins (`updated_at` of the row vs `exportLibrary.db` mtime; ANLZ file mtimes). No baseline + values differ = conflict, same rule. Stick-side ANLZ change never pulled: kept on the stick, reported.
+  - Smart: per category, side that changed since the baseline wins; both changed = conflict, newer wins (`updated_at` of the row vs last stick write by something other than LMS; ANLZ file mtimes). No baseline + values differ = conflict: library newer -> to the stick, else both keep their value (never pulled). Stick-side ANLZ change never pulled: kept on the stick, reported. BPM belongs to the beat grid.
+  - Normal sync (and the full rewrite) seed the baseline from the freshly written stick.
 - Categories: ratings, colour, comment (`tags`), hot cues, memory cues, beat grids. Play counts stay in the Play Count panel.
 - No change anywhere -> no write at all (stick files + `master.db` untouched). Dry run = preview.
 - Stick -> PC write: live mode only, 409 / error while Rekordbox runs, `master.db` snapshot set `.mdsyncbak-` (keep 5) before the first write, all writes in one `db_lock()`, failed write -> rows written so far set back.
@@ -90,3 +98,5 @@ Context (not the user's words): point 7 = metadata sync modes of the USB view (s
 - [x] T2 Apply: `master.db` write (guard, snapshot, lock, set-back), stick rewrite with overlays + ANLZ keep, baseline save, no-op skip — tests: end-to-end template stick
 - [x] T3 Route options + `dry_run` (`app/main.py`), panel controls + result view
 - [x] T4 PC test on the library copy (API + read-back + UI) + registry + CHANGELOG + maps
+- [x] T5 PR #141 review fixes: writer digest + legacy file state, baseline seeded by normal sync, stick-edit time, no pull without baseline, BPM with the grid — tests: 4 regression tests in `tests/test_usb_metadata_sync_modes.py`
+- [ ] T6 PC re-proof on the library copy: the four review sequences (registry todo), then registry `getestet`

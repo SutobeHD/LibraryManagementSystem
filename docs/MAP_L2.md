@@ -1536,8 +1536,12 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `  SyncOptions.active_categories()` — Ticked categories in panel order, minus what this direction cannot carry.
 - `  SyncOptions.to_dict()`
 - `row_values()` — Row categories as the stick stores them — the OneLibrary writer's own rules.
+- `bpm_x100()` — Row BPM as the stick stores it — the OneLibrary writer's own rule (round, x100).
+- `writer_digest()` — Digest of what the stick writers take from a library track outside the six
+- `stick_file_sigs()` — `size:mtime_ns` of the stick files a rewrite rebuilds, None = missing.
 - `category_tags()` — `{suffix: {tag key: tag bytes}}` of one ANLZ category, first tag per key.
 - `category_digest()` — Short digest of one ANLZ category's tags (equal bytes -> equal digest).
+- `anlz_values()` — ANLZ category values of one side.
 - `AnlzSide` — One side's ANLZ state for one track.
 - `  AnlzSide.cache()`
 - `  AnlzSide.kept_tags()` — The tags of `categories` read fresh from this side's files, per suffix.
@@ -1553,12 +1557,13 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `decide()` — Where one value goes.
 - `TrackPlan`
 - `  TrackPlan.base_values()`
-- `  TrackPlan.final_value()` — The value both sides agree on after the sync (the new baseline value).
+- `  TrackPlan.final_value()` — The value both sides hold after a decided sync.
 - `  TrackPlan.stick_target()` — What the stick holds after a rewrite.
 - `  TrackPlan.kept_anlz()` — ANLZ categories whose stick tags a rewrite keeps (not synced, or stick-side change).
 - `Plan`
 - `  Plan.count()`
 - `  Plan.conflicts()`
+- `  Plan.alike()` — Values both sides now hold that differ from the baseline.
 - `  Plan.pc_updates()` — `({track id: master.db updates}, {track id: the values before})` for TO_PC.
 - `  Plan.overlay()` — Row values a rewrite takes from the stick instead of the library.
 - `  Plan.anlz_keep()` — Per track: the stick's own ANLZ tags a rewrite puts back (read fresh).
@@ -1572,7 +1577,8 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `MetadataSync` — One metadata sync of one stick: plan, then the writes the plan needs.
 - `  MetadataSync.library()`
 - `  MetadataSync.source()`
-- `  MetadataSync.build_plan()`
+- `  MetadataSync.build_plan()` — The plan for `options` (default: this sync's).
+- `  MetadataSync.seed()` — Baseline after a sync that wrote every row from the library (a normal sync,
 - `  MetadataSync.run()`
 
 ### `app/usb_mysettings.py`
@@ -6723,7 +6729,7 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_decision_table()`
 - `test_replace_tags_swaps_one_category_and_keeps_the_file_valid()`
 - `rig()`
-- `test_pc_main_writes_once_then_nothing_and_a_normal_sync_drops_the_baseline()`
+- `test_a_normal_sync_seeds_the_baseline_and_an_unchanged_stick_is_not_written()`
 - `test_manual_pc_main_category_choice_keeps_unticked_values_on_the_stick()`
 - `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`
 - `test_usb_main_pull_makes_the_next_stick_sync_rebuild_export_pdb()` — A CDJ edit lands in exportLibrary.db only; USB is Main writes no stick file.
@@ -6731,6 +6737,11 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_stick_contents_view_lets_go_of_export_library_db()` — The USB view lists the stick (GET /api/usb/{id}/contents) before any sync.
 - `test_failed_library_write_sets_the_rows_written_so_far_back()`
 - `test_smart_newer_side_wins_and_stick_cue_edits_stay_on_the_stick()`
+- `test_default_sync_follows_every_field_the_writers_emit()` — PR #119 rebuilt the stick files on every default sync; the no-op skip only looked at
+- `test_smart_after_a_normal_or_subset_sync_never_pulls_an_old_stick_value()` — Review of PR #141.
+- `test_smart_without_a_baseline_never_pulls_into_the_library()` — A stick with no baseline (synced before this version): the stick database's time
+- `test_bpm_travels_with_the_beat_grid()` — Panel: Beat Grids = 'Beat grid and BPM data', unticked ones keep the stick's values.
+- `test_live_rekordbox_xml_takes_the_kept_bpm_in_its_own_unit()` — Live rekordbox.xml reads master.db itself: the kept BPM comes from the overlay and
 - `route()` — `/api/usb/sync` with the profile, the library and the engine's run stubbed.
 - `test_route_passes_the_panel_options_and_keeps_the_old_default()`
 - `test_route_refuses_unknown_options_before_any_run()`

@@ -2,30 +2,38 @@
 
 Plan first, write second. Per track and category the plan compares three values:
 the library's (PC), the stick's (`exportLibrary.db` rows, stick ANLZ files) and the
-baseline — the agreed value after the last metadata sync, kept on the stick in
+baseline — the agreed value after the last sync, kept on the stick in
 `PIONEER/.lms-metadata-sync.json` (precedent: `PIONEER/Artwork/.lms-artwork.json`).
+A normal sync (audio copy) writes every row from the library, so it records a fresh
+baseline at its end (`seed`).
 
 * manual + PC is Main  — ticked categories go PC -> stick; the stick keeps its own
   value of every unticked category (row overlay, ANLZ tags kept from its old file);
 * manual + USB is Main — ticked row categories go stick -> master.db, the stick is
   not written. Hot cues, memory cues and the beat grid cannot: rbox 0.1.7 MasterDb
   has no cue writer (registry `rekordbox-cue-beatgrid-write`);
-* smart — the side that changed since the baseline wins. Both changed, or no
-  baseline yet: conflict, the newer side wins — the master.db row's `updated_at`
-  against the stick database's mtime (ANLZ categories: file mtimes). A stick-side
-  ANLZ change is kept on the stick and reported, never pulled.
+* smart — the side that changed since the baseline wins. Both changed: conflict,
+  the newer side wins — the master.db row's `updated_at` against the last time
+  something other than this app wrote the stick database (ANLZ categories: file
+  mtimes). No baseline value: conflict, the library wins only when its row is the
+  newer one; else both sides keep their value (the stick's time covers every row,
+  so it proves nothing about one value). A stick-side ANLZ change is kept on the
+  stick and reported, never pulled.
+
+The row BPM belongs to the beat grid: it goes and stays with it.
 
 Nothing differs -> nothing is written: not master.db, not the stick, not the
-baseline. Stick -> PC writes need live mode and a closed Rekordbox, take a
-master.db snapshot set first (`.mdsyncbak-`, newest 5 kept) and run inside one
-`db_lock()`; a write that fails sets the rows written so far back.
+baseline. Whether the stick files are behind is judged by everything the writers
+emit, not only by the six categories: a digest of each track's other fields and its
+PC analysis files, and export.pdb / rekordbox.xml as the last write left them. Stick
+-> PC writes need live mode and a closed Rekordbox, take a master.db snapshot set
+first (`.mdsyncbak-`, newest 5 kept) and run inside one `db_lock()`; a write that
+fails sets the rows written so far back.
 
 Stick truth is `exportLibrary.db`. `export.pdb` is rebuilt from it and
 `rekordbox.xml` from master.db plus the overlay; neither is read. USB is Main writes
 no stick file, so after a pull those two lag behind exportLibrary.db until the next
-run that writes the stick (baseline `legacy_stale` makes that run rewrite). A normal sync
-(audio copy) deletes the baseline: its rows come from the PC, so the next smart
-run starts over with newest-wins.
+run that writes the stick (baseline `legacy_stale` makes that run rewrite).
 """
 
 from __future__ import annotations
@@ -85,7 +93,8 @@ _ANLZ_READ = (".DAT", ".EXT")
 _ANLZ_STAT = (".DAT", ".EXT", ".2EX")
 
 BASELINE_NAME = ".lms-metadata-sync.json"
-BASELINE_VERSION = 1
+# 2: beat-grid value carries the row BPM; writer digests and stick file states.
+BASELINE_VERSION = 2
 BACKUP_MARKER = ".mdsyncbak-"
 BACKUP_KEEP = 5
 CONFLICT_DETAIL_CAP = 200
@@ -93,6 +102,28 @@ CONFLICT_DETAIL_CAP = 200
 TO_STICK = "to_stick"
 TO_PC = "to_pc"
 KEEP_STICK = "keep_stick"
+
+# Stick files a rewrite rebuilds, relative to PIONEER/.
+STICK_DB = "rekordbox/exportLibrary.db"
+LEGACY_PDB = "rekordbox/export.pdb"
+LEGACY_XML = "rekordbox.xml"
+
+# What the OneLibrary writer takes from a library track besides the six categories
+# (`OneLibraryUsbWriter.sync`); rekordbox.xml takes a subset. Any change needs a rewrite.
+_WRITER_FIELDS = (
+    "title",
+    "artist",
+    "album",
+    "genre",
+    "key",
+    "label",
+    "bpm",
+    "duration_ms",
+    "release_year",
+    "bitrate",
+    "path",
+    "artwork",
+)
 
 CODE_REKORDBOX_RUNNING = "rekordbox_running"
 CODE_NEEDS_LIVE = "needs_live"
@@ -187,6 +218,42 @@ def _track_row_values(track: dict) -> dict[str, Any]:
     return row_values(track.get("rating"), track.get("color_id"), track.get("comment"))
 
 
+def bpm_x100(bpm: Any) -> int:
+    """Row BPM as the stick stores it — the OneLibrary writer's own rule (round, x100)."""
+    try:
+        return round(float(bpm or 0) * 100)
+    except (TypeError, ValueError):
+        return 0
+
+
+def writer_digest(track: dict, anlz_sig: str = "") -> str:
+    """Digest of what the stick writers take from a library track outside the six
+    categories, plus the state of its PC analysis files (waveforms ride along)."""
+    raw = json.dumps([[track.get(k) for k in _WRITER_FIELDS], anlz_sig], default=str)
+    return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+
+def _file_sig(path: Path) -> str | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return f"{st.st_size}:{st.st_mtime_ns}"
+
+
+def stick_file_sigs(pioneer: Path) -> dict[str, str | None]:
+    """`size:mtime_ns` of the stick files a rewrite rebuilds, None = missing.
+
+    The database's WAL counts: a CDJ or Rekordbox write may sit there.
+    """
+    out = {name: _file_sig(pioneer / name) for name in (STICK_DB, LEGACY_PDB, LEGACY_XML)}
+    db = pioneer / STICK_DB
+    wal = _file_sig(db.with_name(db.name + "-wal"))
+    if out[STICK_DB] and wal:
+        out[STICK_DB] = f"{out[STICK_DB]}|wal:{wal}"
+    return out
+
+
 def _key_text(key: TagKey) -> str:
     magic, cue_type = key
     return f"{magic.decode('ascii', 'replace')}/{'' if cue_type is None else cue_type}"
@@ -219,6 +286,14 @@ def category_digest(files: dict[str, bytes], category: str) -> str:
 
 
 EMPTY_DIGESTS = {c: category_digest({}, c) for c in ANLZ_CATEGORIES}
+
+
+def anlz_values(digests: dict[str, str], bpm: int) -> dict[str, str]:
+    """ANLZ category values of one side. The row BPM (x100) rides with the beat grid:
+    a grid kept on the stick keeps its BPM, a grid sent to it takes the PC's along."""
+    out = {c: digests[c] for c in ANLZ_CATEGORIES}
+    out[CAT_BEAT_GRIDS] = f"{digests[CAT_BEAT_GRIDS]}@{bpm}"
+    return out
 
 
 def _stat_sig(dat: Path) -> tuple[str, float]:
@@ -319,6 +394,7 @@ class StickRow:
     title: str
     values: dict[str, Any]
     anlz_dat: str
+    bpm: int = 0  # bpmx100
 
 
 def read_stick_rows(db_path: Path) -> list[StickRow]:
@@ -341,6 +417,7 @@ def read_stick_rows(db_path: Path) -> list[StickRow]:
                     title=c.title or "",
                     values=row_values(c.rating, c.color_id, c.dj_comment),
                     anlz_dat=c.analysis_data_file_path or "",
+                    bpm=int(c.bpmx100 or 0),
                 )
             )
         return rows
@@ -469,7 +546,12 @@ def decide(
     has_base: bool,
     pc_newer: bool | None,
 ) -> Decision:
-    """Where one value goes. `pc_newer` None (unknown) lets the PC win a conflict."""
+    """Where one value goes. `pc_newer` None (unknown) lets the PC win a conflict.
+
+    Without a baseline value nothing says the stick changed this value: the stick's
+    time covers the whole database. A stick that looks newer then keeps its value and
+    the library keeps its own (KEEP_STICK): smart never pulls on that alone.
+    """
     if pc == stick:
         return Decision(None)
     if options.mode == MODE_MANUAL:
@@ -485,6 +567,7 @@ def decide(
         reason = "both_changed"
     else:
         reason = "no_baseline"
+        pull = KEEP_STICK
     if pc_newer is False:
         return Decision(pull, conflict=True, reason=reason, winner="stick")
     return Decision(TO_STICK, conflict=True, reason=reason, winner="pc")
@@ -504,6 +587,7 @@ class TrackPlan:
     pc_time: float | None
     pc_anlz: AnlzSide | None
     stick_anlz: AnlzSide | None
+    writer: str = ""  # writer_digest of the library track
     decisions: dict[str, Decision] = field(default_factory=dict)
 
     @property
@@ -511,15 +595,12 @@ class TrackPlan:
         return self.base_entry.get("values", {})
 
     def final_value(self, category: str) -> Any:
-        """The value both sides agree on after the sync (the new baseline value)."""
+        """The value both sides hold after a decided sync. KEEP_STICK has none: the
+        sides differ, the baseline keeps its old value (`_new_baseline`)."""
         d = self.decisions.get(category)
-        pc = self.pc_values.get(category)
-        if d is None or d.direction is None or d.direction == TO_STICK:
-            return pc
-        if d.direction == TO_PC:
+        if d is not None and d.direction == TO_PC:
             return self.stick_values.get(category)
-        # KEEP_STICK: the old value stays, so the stick's own change keeps counting as one.
-        return self.base_values.get(category, pc)
+        return self.pc_values.get(category)
 
     def stick_target(self, category: str) -> Any:
         """What the stick holds after a rewrite."""
@@ -556,6 +637,15 @@ class Plan:
     # export.pdb / rekordbox.xml still hold values the last USB-is-Main run took from
     # exportLibrary.db into the library (that run does not write the stick).
     legacy_stale: bool = False
+    # stick_file_sigs() when the plan was made; the legacy files a rewrite with this
+    # run's library types rebuilds, and what the baseline says the last write left.
+    stick_files: dict[str, str | None] = field(default_factory=dict)
+    legacy_expected: tuple[str, ...] = ()
+    legacy_dropped: tuple[str, ...] = ()  # deleted by that rewrite (setting off)
+    base_legacy: dict[str, str] = field(default_factory=dict)
+    # Last time something other than this app wrote the stick database (0 = never
+    # since it was rebuilt from the library).
+    stick_time: float = 0.0
 
     def count(self, direction: str) -> dict[str, int]:
         out: dict[str, int] = {}
@@ -567,6 +657,17 @@ class Plan:
 
     def conflicts(self) -> list[tuple[TrackPlan, str, Decision]]:
         return [(tp, cat, d) for tp in self.tracks for cat, d in tp.decisions.items() if d.conflict]
+
+    def alike(self) -> int:
+        """Values both sides now hold that differ from the baseline. The last stick write
+        put the baseline value into export.pdb / rekordbox.xml, so those lag (a pull whose
+        stick rewrite failed, or the same edit made on both sides)."""
+        return sum(
+            1
+            for tp in self.tracks
+            for cat, base in tp.base_values.items()
+            if cat in tp.pc_values and tp.pc_values[cat] == tp.stick_values.get(cat) != base
+        )
 
     def pc_updates(self) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
         """`({track id: master.db updates}, {track id: the values before})` for TO_PC."""
@@ -581,15 +682,27 @@ class Plan:
         return new, old
 
     def overlay(self) -> dict[str, dict[str, Any]]:
-        """Row values a rewrite takes from the stick instead of the library."""
+        """Row values a rewrite takes from the stick instead of the library.
+
+        Unticked categories and values the stick keeps (KEEP_STICK). The row BPM stays
+        whenever the stick keeps its beat grid.
+        """
+        grids_synced = CAT_BEAT_GRIDS in self.options.active_categories()
         out: dict[str, dict[str, Any]] = {}
         for tp in self.tracks:
+            extra: dict[str, Any] = {}
             for cat in ROW_CATEGORIES:
                 d = tp.decisions.get(cat)
-                if d is not None:
+                if d is not None and d.direction != KEEP_STICK:
                     continue  # pushed, agreed, or already written into the library
                 if tp.stick_values[cat] != tp.pc_values[cat]:
-                    out.setdefault(tp.pc_id, {})[_ROW_FIELDS[cat][0]] = tp.stick_values[cat]
+                    extra[_ROW_FIELDS[cat][0]] = tp.stick_values[cat]
+            grid = tp.decisions.get(CAT_BEAT_GRIDS)
+            keep_bpm = not grids_synced or (grid is not None and grid.direction == KEEP_STICK)
+            if keep_bpm and tp.row.bpm != bpm_x100(tp.track.get("bpm")):
+                extra["bpm"] = tp.row.bpm / 100
+            if extra:
+                out[tp.pc_id] = extra
         return out
 
     def anlz_keep(self) -> dict[str, dict[str, dict[TagKey, bytes]]]:
@@ -741,6 +854,19 @@ def _total(counts: dict[str, int]) -> int:
     return sum(counts.values())
 
 
+def _library_moved(tp: TrackPlan, entry: dict[str, Any]) -> bool:
+    """The library side of a track changed since the stick was last written from it.
+
+    The digest sees every field the writers emit (an artist / genre / album edit bumps
+    no `rb_local_usn`; an XML library has none). The usn adds master.db edits the
+    in-memory cache has not seen yet (rekordbox.xml reads master.db itself).
+    """
+    if entry.get("writer") != tp.writer:
+        return True
+    old = entry.get("usn")
+    return old is not None and tp.usn is not None and old != tp.usn
+
+
 NO_CUE_WRITER = "stick -> PC not possible: writing cues / beat grids into Rekordbox is not built"
 
 
@@ -763,6 +889,8 @@ class MetadataSync:
         self.baseline_path = Path(engine.usb_pioneer) / BASELINE_NAME
         self.library_id = library_key(engine.local_path)
         self.writer_error = ""
+        # The writers a rewrite runs (`run` / the caller of `seed` set them).
+        self.library_types: list[str] = ["library_one", "library_legacy"]
 
     @property
     def library(self) -> Any:
@@ -824,13 +952,41 @@ class MetadataSync:
         usn = getattr(row, "rb_local_usn", None)
         return (int(usn) if usn is not None else None), _timestamp(getattr(row, "updated_at", None))
 
-    def build_plan(self) -> Plan:
-        opts = self.options
+    def _legacy_files(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """`(rebuilt, deleted)`: the files besides exportLibrary.db a rewrite with
+        `library_types` writes, and the ones it removes (export.pdb while the
+        `usb_write_legacy_pdb` setting is off) — `sync_playlists` / `sync_collection`."""
+        types = set(self.library_types)
+        mirrored = bool(self.profile.get("sync_mirrored"))
+        if mirrored and self.profile.get("sync_playlists"):
+            types |= {"library_one", "library_legacy"}
+        rebuilt: list[str] = []
+        deleted: list[str] = []
+        if "library_one" in types:
+            from .usb_manager import UsbProfileManager
+
+            settings = UsbProfileManager.get_settings() or {}
+            (rebuilt if settings.get("usb_write_legacy_pdb", True) else deleted).append(LEGACY_PDB)
+        if "library_legacy" in types or mirrored:
+            rebuilt.append(LEGACY_XML)
+        return tuple(rebuilt), tuple(deleted)
+
+    def build_plan(self, options: SyncOptions | None = None, read_pc_rows: bool = True) -> Plan:
+        """The plan for `options` (default: this sync's). `read_pc_rows=False` skips the
+        master.db row reads (usn, updated_at): the seed after a normal sync needs neither."""
+        opts = options or self.options
         baseline, base_state = load_baseline(self.baseline_path, self.library_id)
         base_tracks: dict[str, dict] = baseline.get("tracks", {}) if baseline else {}
         stick_db = Path(self.engine.usb_db_path)
-        stick_mtime = _db_mtime(stick_db)
+        files = stick_file_sigs(Path(self.engine.usb_pioneer))
+        recorded = baseline.get("stick_db") or {}
+        if files[STICK_DB] and recorded.get("sig") == files[STICK_DB]:
+            # Only this app wrote the database since: its own rewrites date no value.
+            stick_time = float(recorded.get("edited_at") or 0.0)
+        else:
+            stick_time = _db_mtime(stick_db)
         rows = read_stick_rows(stick_db)
+        legacy_expected, legacy_dropped = self._legacy_files()
         tracks = self._sync_set()
         planned = {str(t["id"]): self._planned_path(t) for t in tracks}
         remembered = {tid: e.get("path", "") for tid, e in base_tracks.items()}
@@ -857,7 +1013,7 @@ class MetadataSync:
                     would_add += 1
                 continue
             entry = base_tracks.get(tid, {})
-            usn, pc_time = self._pc_row(tid)
+            usn, pc_time = self._pc_row(tid) if read_pc_rows else (None, None)
             pc_anlz = stick_anlz = None
             if need_anlz:
                 pc_anlz = load_anlz(pc_anlz_candidates(t, self.source), entry.get("pc_anlz"))
@@ -868,8 +1024,10 @@ class MetadataSync:
             pc_values = _track_row_values(t)
             stick_values = dict(row.values)
             if pc_anlz is not None:
-                pc_values.update(pc_anlz.digests)
-                stick_values.update(stick_anlz.digests if stick_anlz else EMPTY_DIGESTS)
+                pc_values.update(anlz_values(pc_anlz.digests, bpm_x100(t.get("bpm"))))
+                stick_values.update(
+                    anlz_values(stick_anlz.digests if stick_anlz else EMPTY_DIGESTS, row.bpm)
+                )
             tp = TrackPlan(
                 pc_id=tid,
                 title=t.get("title") or row.title,
@@ -883,6 +1041,7 @@ class MetadataSync:
                 pc_time=pc_time,
                 pc_anlz=pc_anlz,
                 stick_anlz=stick_anlz,
+                writer=writer_digest(t, pc_anlz.sig if pc_anlz else ""),
             )
             for cat in active:
                 if cat in ANLZ_CATEGORIES:
@@ -894,7 +1053,7 @@ class MetadataSync:
                         continue
                     pc_newer: bool | None = pc_anlz.mtime > stick_anlz.mtime
                 else:
-                    pc_newer = None if pc_time is None else pc_time > stick_mtime
+                    pc_newer = None if pc_time is None else pc_time > stick_time
                 tp.decisions[cat] = decide(
                     opts,
                     cat,
@@ -921,13 +1080,25 @@ class MetadataSync:
             ),
             skipped=skipped,
             legacy_stale=bool(baseline.get("legacy_stale")),
+            stick_files=files,
+            legacy_expected=legacy_expected,
+            legacy_dropped=legacy_dropped,
+            base_legacy=dict(baseline.get("legacy") or {}),
+            stick_time=stick_time,
         )
         plan.rewrite_reasons = self._rewrite_reasons(plan, baseline, base_tracks)
         return plan
 
     @staticmethod
     def _rewrite_reasons(plan: Plan, baseline: dict, base_tracks: dict) -> list[str]:
-        """Why the stick files need a rebuild; [] = they already hold the right values."""
+        """Why the stick files need a rebuild; [] = they already hold the right values.
+
+        Judged by everything the writers emit: the six categories (decisions), each
+        track's other fields + PC analysis files (`writer_digest`, `rb_local_usn`),
+        the playlists, and the legacy files as the last write left them.
+        """
+        if not plan.options.writes_stick:
+            return []
         reasons: list[str] = []
         if plan.count(TO_STICK):
             reasons.append("values for the stick")
@@ -939,10 +1110,13 @@ class MetadataSync:
         changed = sum(
             1
             for tp in plan.tracks
-            if tp.usn is not None and base_tracks.get(tp.pc_id, {}).get("usn") != tp.usn
+            if tp.pc_id in base_tracks and _library_moved(tp, base_tracks[tp.pc_id])
         )
         if changed:
-            reasons.append(f"{changed} track(s) changed in the library since the last sync")
+            reasons.append(f"{changed} track(s) changed in the library since the last stick write")
+        alike = plan.alike()
+        if alike:
+            reasons.append(f"{alike} value(s) changed alike on both sides since the last sync")
         if any(tp.pc_id not in base_tracks for tp in plan.tracks):
             reasons.append("tracks without a baseline entry")
         if plan.stick_rows_left_out:
@@ -953,6 +1127,15 @@ class MetadataSync:
             reasons.append("playlists changed")
         if plan.legacy_stale:
             reasons.append("export.pdb / rekordbox.xml behind the values USB is Main took over")
+        for name in plan.legacy_expected:
+            sig = plan.stick_files.get(name)
+            if sig is None:
+                reasons.append(f"{Path(name).name} missing on the stick")
+            elif plan.base_legacy.get(name) != sig:
+                reasons.append(f"{Path(name).name} not as the last stick write left it")
+        for name in plan.legacy_dropped:
+            if plan.stick_files.get(name) is not None:
+                reasons.append(f"{Path(name).name} on the stick, but switched off in the settings")
         return reasons
 
     # ── writing ──────────────────────────────────────────────────────────
@@ -1075,8 +1258,22 @@ class MetadataSync:
         )
         return last.get("stage") == "complete"
 
-    def _new_baseline(self, plan: Plan, rewritten: bool) -> tuple[dict[str, Any], list[str], int]:
-        """`(baseline, values that missed their target, kept tags that differ)` after the writes."""
+    def _new_baseline(
+        self,
+        plan: Plan,
+        rewritten: bool,
+        seeded: bool = False,
+        before: dict[str, str | None] | None = None,
+    ) -> tuple[dict[str, Any], list[str], int]:
+        """`(baseline, values that missed their target, kept tags that differ)` after the writes.
+
+        `rewritten`: this run rebuilt the stick files (rows are read back and checked).
+        `seeded`: a normal sync / full rewrite just wrote every row from the library
+        and the plan was made afterwards. Either way the stick now holds the library's
+        other fields (writer digest, usn); a run that wrote no stick file carries the
+        old ones, so a later stick write still sees what changed meanwhile.
+        """
+        wrote = rewritten or seeded
         stick_root = Path(self.engine.usb_root)
         rows_by_id: dict[str, StickRow] = {tp.pc_id: tp.row for tp in plan.tracks}
         if rewritten:
@@ -1094,15 +1291,17 @@ class MetadataSync:
             if row is None:
                 missed.append(f"{tp.pc_id}:row")
                 continue
-            usn, _updated = self._pc_row(tp.pc_id)
             values: dict[str, Any] = {}
             for cat in CATEGORIES:
                 pc, stick = tp.pc_values.get(cat), tp.stick_values.get(cat)
-                if cat in tp.decisions:
+                d = tp.decisions.get(cat)
+                if d is not None and d.direction != KEEP_STICK:
                     values[cat] = tp.final_value(cat)
                 elif pc is not None and pc == stick:
                     values[cat] = pc
                 elif cat in tp.base_values:
+                    # Not synced, or kept on the stick: the old agreed value stays, so a
+                    # change on either side keeps counting as one. None yet: none.
                     values[cat] = tp.base_values[cat]
             if rewritten:
                 missed += [
@@ -1110,7 +1309,14 @@ class MetadataSync:
                     for cat in ROW_CATEGORIES
                     if row.values[cat] != tp.stick_target(cat)
                 ]
-            entry: dict[str, Any] = {"path": row.path, "usn": usn, "values": values}
+            entry: dict[str, Any] = {"path": row.path, "values": values}
+            if wrote:
+                entry["writer"] = tp.writer
+                usn = None if seeded else self._pc_row(tp.pc_id)[0]
+                if usn is not None:
+                    entry["usn"] = usn
+            else:
+                entry.update({k: tp.base_entry[k] for k in ("writer", "usn") if k in tp.base_entry})
             if tp.pc_anlz is not None:
                 entry["pc_anlz"] = tp.pc_anlz.cache()
             elif "pc_anlz" in tp.base_entry:
@@ -1122,9 +1328,9 @@ class MetadataSync:
                 )
                 if tp.pc_anlz is not None:
                     kept = set(tp.kept_anlz())
+                    got = anlz_values(stick_side.digests, row.bpm) if stick_side else {}
                     for cat in ANLZ_CATEGORIES:
-                        got = stick_side.digests[cat] if stick_side else None
-                        if got == tp.stick_target(cat):
+                        if got.get(cat) == tp.stick_target(cat):
                             continue
                         if cat in kept:
                             kept_drift += 1  # tag set of the new file differs; logged only
@@ -1135,17 +1341,55 @@ class MetadataSync:
             elif not rewritten and "stick_anlz" in tp.base_entry:
                 entry["stick_anlz"] = tp.base_entry["stick_anlz"]
             tracks_out[tp.pc_id] = entry
+        after = stick_file_sigs(Path(self.engine.usb_pioneer))
+        if wrote:
+            # Only the legacy files this run really rewrote: one left as it was (a PDB
+            # write that failed, types without the legacy XML) makes the next run rewrite.
+            old = plan.stick_files if before is None else before
+            legacy = {
+                name: sig
+                for name in plan.legacy_expected
+                if (sig := after.get(name)) is not None and sig != old.get(name)
+            }
+        else:
+            legacy = dict(plan.base_legacy)
         data = {
             "version": BASELINE_VERSION,
             "library": self.library_id,
             "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "playlists": plan.playlists_sig,
             "tracks": tracks_out,
-            # A rewrite rebuilds export.pdb / rekordbox.xml too; a pull without one leaves
-            # them behind exportLibrary.db until the next run that writes the stick.
-            "legacy_stale": not rewritten and (bool(plan.count(TO_PC)) or plan.legacy_stale),
+            # A rewrite rebuilds export.pdb / rekordbox.xml too; a pull without one (or a
+            # value both sides changed alike) leaves them behind exportLibrary.db until
+            # the next run that writes the stick.
+            "legacy_stale": not wrote
+            and (bool(plan.count(TO_PC)) or plan.legacy_stale or bool(plan.alike())),
+            "legacy": legacy,
+            # The database as this run left it, and when something else last wrote it:
+            # while the file stays like this, the stick side has no newer edit.
+            "stick_db": {
+                "sig": after.get(STICK_DB),
+                "edited_at": 0.0 if seeded else plan.stick_time,
+            },
         }
         return data, missed, kept_drift
+
+    def seed(self, before: dict[str, str | None]) -> bool:
+        """Baseline after a sync that wrote every row from the library (a normal sync,
+        the full rewrite): the values both sides hold now. A value that still differs
+        (a track a writer skipped) gets none. `before` = `stick_file_sigs` before that
+        sync; nothing is recorded when it did not write exportLibrary.db.
+
+        Raises what the plan raises (rbox, file system). Returns whether it wrote.
+        """
+        after = stick_file_sigs(Path(self.engine.usb_pioneer))
+        if after[STICK_DB] is None or after[STICK_DB] == before.get(STICK_DB):
+            return False
+        plan = self.build_plan(SyncOptions(categories=frozenset()), read_pc_rows=False)
+        baseline, _missed, _drift = self._new_baseline(plan, False, seeded=True, before=before)
+        written = save_baseline(self.baseline_path, baseline)
+        logger.info("usb_metadata_sync: baseline recorded for %d track(s)", len(plan.tracks))
+        return written
 
     def _remember_options(self) -> None:
         """The panel's choice, kept in the stick's profile (`metadata_sync`)."""
@@ -1165,16 +1409,25 @@ class MetadataSync:
         """PC is Main with every category, no plan: all rows from the library, no audio copied.
 
         For a stick whose exportLibrary.db is missing or unreadable — the writers
-        rebuild it from the template anyway. The baseline goes: it no longer holds.
+        rebuild it from the template anyway. The old baseline goes: it no longer holds;
+        a fresh one is recorded from the rebuilt stick (`seed`).
         """
+        from .usb_manager import locked_sync
+
         logger.warning("usb_metadata_sync: full rewrite without a plan (%s)", why)
         try:
             self.baseline_path.unlink(missing_ok=True)
         except OSError as exc:
             logger.warning("usb_metadata_sync: baseline not removed (%s)", exc)
+        before = stick_file_sigs(Path(self.engine.usb_pioneer))
         ok = yield from self._rewrite(library_types, None)
         if not ok:
             return
+        try:
+            with locked_sync(Path(self.engine.usb_root)):
+                self.seed(before)
+        except Exception as exc:  # sync lock / rbox / file system: no common base type
+            logger.warning("usb_metadata_sync: no baseline after the full rewrite (%s)", exc)
         self._remember_options()
         left_out = self.engine.not_on_stick
         tail = (
@@ -1192,6 +1445,7 @@ class MetadataSync:
     def run(self, library_types: list[str]) -> Generator[dict, None, None]:
         opts = self.options
         eng = self.engine
+        self.library_types = list(library_types)
         if not Path(eng.usb_db_path).exists():
             if not (Path(eng.usb_pioneer) / "rekordbox.xml").exists():
                 yield _error("No export on this stick yet. Run a normal sync first.")
@@ -1322,16 +1576,24 @@ class MetadataSync:
     ) -> str:
         to_stick = _total(summary["to_stick"])
         to_pc = _total(summary["to_pc"])
-        kept = _total(summary["kept_on_stick"])
+        kept = summary["kept_on_stick"]
+        kept_cues = sum(n for cat, n in kept.items() if cat in ANLZ_CATEGORIES)
+        # A row value is only kept on the stick when no baseline says who changed it.
+        left = sum(n for cat, n in kept.items() if cat in ROW_CATEGORIES)
         parts: list[str] = []
         if to_stick:
             parts.append(f"{to_stick} value(s) to the stick")
         if to_pc:
             parts.append(f"{to_pc} into the library")
-        if kept:
-            parts.append(f"{kept} cue/grid change(s) on the stick kept there (not pulled)")
-        if summary["conflicts"]:
-            parts.append(f"{summary['conflicts']} conflict(s), newer side won")
+        if kept_cues:
+            parts.append(f"{kept_cues} cue/grid change(s) on the stick kept there (not pulled)")
+        if summary["conflicts"] - left:
+            parts.append(f"{summary['conflicts'] - left} conflict(s), newer side won")
+        if left:
+            parts.append(
+                f"{left} value(s) differ with no earlier sync to tell which side changed them:"
+                " left as they are on both sides (PC is Main / USB is Main settles them)"
+            )
         changes = "; ".join(parts) if parts else "library and stick agree"
         tail = ""
         if plan.not_on_stick:

@@ -86,7 +86,18 @@ USB_MAIN = SyncOptions.parse("manual", "usb")
         (SMART, "tags", "p", "s", "b", True, True, Decision(TO_STICK, True, "both_changed", "pc")),
         (SMART, "tags", "p", "s", "b", True, False, Decision(TO_PC, True, "both_changed", "stick")),
         (SMART, "tags", "p", "s", "b", True, None, Decision(TO_STICK, True, "both_changed", "pc")),
-        (SMART, "ratings", 1, 5, None, False, False, Decision(TO_PC, True, "no_baseline", "stick")),
+        # No baseline: a newer-looking stick is no proof, never pulled (PR #141 review).
+        (
+            SMART,
+            "ratings",
+            1,
+            5,
+            None,
+            False,
+            False,
+            Decision(KEEP_STICK, True, "no_baseline", "stick"),
+        ),
+        (SMART, "ratings", 1, 5, None, False, True, Decision(TO_STICK, True, "no_baseline", "pc")),
         (
             SMART,
             "beat_grids",
@@ -209,12 +220,15 @@ def _db(stick: Path) -> Path:
 def _rows(stick: Path) -> dict[str, dict]:
     db = rbox.OneLibrary(str(_db(stick)))
     try:
+        genres = {int(g.id): g.name or "" for g in db.get_genres()}
         return {
             c.title: {
                 "rating": c.rating,
                 "color": c.color_id,
                 "comment": c.dj_comment or "",
                 "anlz": c.analysis_data_file_path,
+                "bpm": c.bpmx100,
+                "genre": genres.get(int(c.genre_id or 0), ""),
             }
             for c in db.get_contents()
         }
@@ -302,18 +316,17 @@ def _baseline(stick: Path) -> dict:
     return json.loads((stick / "PIONEER" / mds.BASELINE_NAME).read_text(encoding="utf-8"))
 
 
-def test_pc_main_writes_once_then_nothing_and_a_normal_sync_drops_the_baseline(rig) -> None:
-    first = rig.run()
-    assert first["stage"] == "complete", first
-    assert first["written"]["stick_files"] and first["written"]["baseline"]
-    assert first["plan"]["rewrite_reasons"] == ["no baseline (none)"]
-    assert set(_baseline(rig.stick)["tracks"]) == {t["id"] for t in rig.source.tracks}
+def test_a_normal_sync_seeds_the_baseline_and_an_unchanged_stick_is_not_written(rig) -> None:
+    seeded = _baseline(rig.stick)  # the rig's normal sync wrote every row from the library
+    assert set(seeded["tracks"]) == {t["id"] for t in rig.source.tracks}
+    assert seeded["stick_db"]["edited_at"] == 0.0 and not seeded["legacy_stale"]
+    assert all(len(e["values"]) == len(mds.CATEGORIES) for e in seeded["tracks"].values())
     before = _files(rig.stick)
 
-    second = rig.run()
-    assert second["stage"] == "complete", second
-    assert second["message"].startswith("Nothing to write (6 tracks)")
-    assert second["written"] == {
+    first = rig.run()
+    assert first["stage"] == "complete", first
+    assert first["message"].startswith("Nothing to write (6 tracks)")
+    assert first["written"] == {
         "library_rows": 0,
         "stick_files": False,
         "baseline": False,
@@ -326,8 +339,18 @@ def test_pc_main_writes_once_then_nothing_and_a_normal_sync_drops_the_baseline(r
     assert preview["plan"]["dry_run"] and preview["message"].startswith("Preview (6 tracks)")
     assert _files(rig.stick) == before
 
+    (rig.stick / "PIONEER" / mds.BASELINE_NAME).unlink()  # a stick synced before this version
+    again = rig.run()
+    assert again["written"]["stick_files"] and again["written"]["baseline"], again
+    assert again["plan"]["rewrite_reasons"] == ["no baseline (none)"]
+    assert rig.run()["message"].startswith("Nothing to write")
+
     list(rig.engine.sync_playlists(rig.profile, ["all"], ["library_one"]))
-    assert not (rig.stick / "PIONEER" / mds.BASELINE_NAME).exists()
+    reseeded = _baseline(rig.stick)
+    assert reseeded["stick_db"]["edited_at"] == 0.0
+    assert {k: v["values"] for k, v in reseeded["tracks"].items()} == {
+        k: v["values"] for k, v in seeded["tracks"].items()
+    }
 
 
 def test_manual_pc_main_category_choice_keeps_unticked_values_on_the_stick(rig) -> None:
@@ -447,6 +470,18 @@ def test_stick_write_failure_after_a_library_write_says_what_landed(rig, monkeyp
     assert healed["written"]["library_rows"] == 0
     assert _pdb_rows(rig.stick)["Track 0000"]["rating"] == (old + 1) % 6
     assert rig.run("smart")["message"].startswith("Nothing to write")
+
+    # Same failure, then USB is Main (writes no stick file): the baseline it saves must
+    # still say export.pdb lags, so the next stick write rebuilds it.
+    _edit_stick(rig.stick, "Track 0001", rating=5)
+    monkeypatch.setattr(usb_one_library, "_remove_stick_file", lambda _p: False)
+    assert rig.run("smart")["stage"] == "error"
+    monkeypatch.setattr(usb_one_library, "_remove_stick_file", remove)
+    usb = rig.run("manual", "usb", ["ratings"])
+    assert usb["message"].startswith("Nothing to write") and _baseline(rig.stick)["legacy_stale"]
+    synced = rig.run()
+    assert synced["written"]["stick_files"], synced
+    assert _pdb_rows(rig.stick)["Track 0001"]["rating"] == 5
 
 
 def test_stick_contents_view_lets_go_of_export_library_db(tmp_path, monkeypatch) -> None:
@@ -571,6 +606,181 @@ def test_smart_newer_side_wins_and_stick_cue_edits_stay_on_the_stick(rig) -> Non
     assert again["plan"]["kept_on_stick"] == {"hot_cues": 1}
     assert _files(rig.stick) == before
     assert len(rig.lib.writes) == writes
+
+
+# ── review of PR #141 ────────────────────────────────────────────────────
+
+
+def test_default_sync_follows_every_field_the_writers_emit(rig, monkeypatch) -> None:
+    """PR #119 rebuilt the stick files on every default sync; the no-op skip only looked at
+    the six categories and rb_local_usn. Genre / artist / album edits bump no usn
+    (update_content_genre & co.), an XML library has none, and nothing looked at export.pdb.
+    """
+    t = rig.source.tracks
+    assert rig.run()["stage"] == "complete"
+    rig.source.get_track(t[0]["id"]).update(genre="House")  # no usn bump
+
+    done = rig.run()
+
+    assert done["written"]["stick_files"], done
+    assert _rows(rig.stick)["Track 0000"]["genre"] == "House"
+    assert rig.run()["message"].startswith("Nothing to write")
+
+    rig.lib.mode = "xml"  # an XML library: no master.db row, no usn
+    rig.lib.get_content_by_id = lambda _tid: None
+    rig.lib.edit(t[1]["id"], bpm=150.0, genre="Electro")
+    done = rig.run()
+    assert done["written"]["stick_files"], done
+    row = _rows(rig.stick)["Track 0001"]
+    assert (row["bpm"], row["genre"]) == (15000, "Electro")
+
+    pdb = rig.stick / "PIONEER" / "rekordbox" / "export.pdb"
+    pdb.unlink()
+    done = rig.run()
+    assert done["written"]["stick_files"] and pdb.is_file(), done
+    assert any("export.pdb" in r for r in done["plan"]["rewrite_reasons"])
+    assert rig.run()["message"].startswith("Nothing to write")
+
+    off = {"usb_write_legacy_pdb": False}  # the writer deletes a stale export.pdb then
+    monkeypatch.setattr("app.usb_manager.UsbProfileManager.get_settings", lambda: off)
+    done = rig.run()
+    assert done["written"]["stick_files"] and not pdb.exists(), done
+    assert rig.run()["message"].startswith("Nothing to write")
+
+
+def test_smart_after_a_normal_or_subset_sync_never_pulls_an_old_stick_value(rig) -> None:
+    """Review of PR #141. A normal sync deleted the baseline and a PC is Main subset run
+    stored nothing for an unticked value that differed. Smart then had no baseline, took
+    the whole exportLibrary.db mtime (the app's own rewrite, or a stick edit of another
+    track) as the stick's time, and wrote the stick's old value into master.db.
+    """
+    t = rig.source.tracks
+    rig.lib.edit(t[0]["id"], color_id="3")
+    assert rig.run("manual", "pc", ["ratings"])["stage"] == "complete"
+
+    done = rig.run("smart")
+
+    assert done["stage"] == "complete", done
+    assert rig.lib.writes == [] and t[0]["color_id"] == "3"
+    assert done["plan"]["to_stick"] == {"color": 1} and done["plan"]["conflicts"] == 0
+    assert _rows(rig.stick)["Track 0000"]["color"] == 3
+
+    list(rig.engine.sync_playlists(rig.profile, ["all"], ["library_one"]))  # normal sync
+    rig.lib.edit(t[1]["id"], rating=3)
+    _edit_stick(rig.stick, "Track 0002", rating=2)  # later, another track, on the stick
+    done = rig.run("smart")
+    assert (done["plan"]["to_stick"], done["plan"]["to_pc"]) == ({"ratings": 1}, {"ratings": 1})
+    assert done["plan"]["conflicts"] == 0
+    assert (t[1]["rating"], t[2]["rating"]) == (3, 2)
+    assert _rows(rig.stick)["Track 0001"]["rating"] == 3
+
+
+def test_smart_without_a_baseline_never_pulls_into_the_library(rig) -> None:
+    """A stick with no baseline (synced before this version): the stick database's time
+    covers every row, so a stick written after the library row proves nothing about one
+    value. Smart leaves both sides as they are and lists the conflict; a library edit made
+    after the stick's last write still wins, and the app's own rewrite does not count as one.
+    """
+    t = rig.source.tracks
+    (rig.stick / "PIONEER" / mds.BASELINE_NAME).unlink()
+    rig.lib.edit(t[0]["id"], when=OLD, rating=1)
+    _edit_stick(rig.stick, "Track 0000", rating=3)
+    rig.lib.edit(t[1]["id"], when=FUTURE, rating=4)
+    _edit_stick(rig.stick, "Track 0001", rating=2)
+
+    done = rig.run("smart")
+
+    assert done["stage"] == "complete", done
+    assert rig.lib.writes == []
+    plan = done["plan"]
+    assert (plan["to_stick"], plan["to_pc"]) == ({"ratings": 1}, {})
+    assert plan["kept_on_stick"] == {"ratings": 1}
+    got = {(c["title"], c["winner"], c["reason"]) for c in plan["conflict_details"]}
+    assert got == {("Track 0000", "stick", "no_baseline"), ("Track 0001", "pc", "no_baseline")}
+    rows = _rows(rig.stick)
+    assert (rows["Track 0000"]["rating"], rows["Track 0001"]["rating"]) == (3, 4)
+
+    # The app's own rewrite is no stick edit: a library edit made after the stick's last
+    # outside write wins, also after a subset run kept the stick's value.
+    (rig.stick / "PIONEER" / mds.BASELINE_NAME).unlink()
+    _edit_stick(rig.stick, "Track 0003", rating=2)
+    rig.lib.edit(t[3]["id"], rating=4)
+    assert rig.run("manual", "pc", ["color"])["written"]["stick_files"]
+    assert _rows(rig.stick)["Track 0003"]["rating"] == 2  # unticked: the stick keeps it
+    again = rig.run("smart")
+    got = {(c["title"], c["winner"]) for c in again["plan"]["conflict_details"]}
+    assert got == {("Track 0000", "stick"), ("Track 0003", "pc")}, again["plan"]
+    rows = _rows(rig.stick)
+    assert (rows["Track 0000"]["rating"], rows["Track 0003"]["rating"]) == (3, 4)
+    assert rig.lib.writes == []
+
+
+def test_bpm_travels_with_the_beat_grid(rig) -> None:
+    """Panel: Beat Grids = 'Beat grid and BPM data', unticked ones keep the stick's values.
+    The row BPM came from the PC every time, so a kept grid lost its BPM."""
+    t = rig.source.tracks
+    rig.lib.edit(t[0]["id"], bpm=140.0, rating=4)
+
+    done = rig.run("manual", "pc", ["ratings"])
+
+    assert done["plan"]["to_stick"] == {"ratings": 1}, done["plan"]
+    row = _rows(rig.stick)["Track 0000"]
+    assert (row["rating"], row["bpm"]) == (4, 12000)
+    done = rig.run()
+    assert done["plan"]["to_stick"] == {"beat_grids": 1}, done["plan"]
+    assert _rows(rig.stick)["Track 0000"]["bpm"] == 14000
+
+    _edit_stick(rig.stick, "Track 0004", bpmx100=13000)  # tempo edited on the stick
+    rig.lib.edit(t[1]["id"], rating=5)
+    done = rig.run("smart")
+    assert done["plan"]["kept_on_stick"] == {"beat_grids": 1}, done["plan"]
+    assert done["written"]["stick_files"] and rig.lib.writes == []
+    assert _rows(rig.stick)["Track 0004"]["bpm"] == 13000
+    assert rig.run("smart")["message"].startswith("Nothing to write")
+
+
+def test_live_rekordbox_xml_takes_the_kept_bpm_in_its_own_unit(tmp_path, monkeypatch) -> None:
+    """Live rekordbox.xml reads master.db itself: the kept BPM comes from the overlay and
+    must print in the writer's unit for every other track (rbox `bpm` = BPM x100)."""
+    import types
+    import xml.etree.ElementTree as ET
+
+    from tests.test_usb_lookup_batching import FakeMasterDb
+
+    contents = [
+        SimpleNamespace(
+            id=str(i),
+            title=f"T{i}",
+            artist_id=None,
+            album_id=None,
+            length=300,
+            bpm=12800,
+            key_id="",
+            rating=1,
+            commnt="",
+            folder_path=str(tmp_path / f"t{i}.mp3"),
+            file_name_l=f"t{i}.mp3",
+        )
+        for i in (1, 2)
+    ]
+    fake = types.ModuleType("rbox")
+    fake.MasterDb = lambda _path: FakeMasterDb(contents, [], [])  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "rbox", fake)
+    monkeypatch.setattr(usb_manager.time, "sleep", lambda _s: None)
+    usb = tmp_path / "usb"
+    (usb / "PIONEER").mkdir(parents=True)
+    engine = UsbSyncEngine(str(tmp_path / "master.db"), str(usb))
+    engine.copy_new_audio = False
+    engine.metadata_overlay = {"1": {"bpm": 130.5, "rating": 4}}
+
+    events = list(engine._sync_library_legacy({"drive": str(usb)}, None))
+
+    assert events[-1]["stage"] == "complete", events[-1]
+    got = {
+        t.get("TrackID"): (t.get("AverageBpm"), t.get("Rating"))
+        for t in ET.parse(usb / "PIONEER" / "rekordbox.xml").iter("TRACK")
+    }
+    assert got == {"1": ("13050.00", "4"), "2": ("12800.00", "1")}
 
 
 # ── route ────────────────────────────────────────────────────────────────
