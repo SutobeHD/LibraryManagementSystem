@@ -463,7 +463,10 @@ export function duplicateGroupMenuItems(group, a) {
     ]);
 }
 
-/** state: { isMaster }. a: { keep, copy, reveal } */
+/**
+ * state: { isMaster, willRemove }. a: { keep, toggleRemove?, copy, reveal }.
+ * "Remove on merge" mirrors the card's Remove tick; the master has none.
+ */
 export function duplicateTrackMenuItems(track, state, a) {
     const path = track.path || '';
     return normalizeItems([
@@ -474,6 +477,13 @@ export function duplicateTrackMenuItems(track, state, a) {
             disabled: state.isMaster,
             onSelect: a.keep,
         },
+        !state.isMaster &&
+            a.toggleRemove && {
+                id: 'remove-on-merge',
+                label: 'Remove on merge',
+                checked: Boolean(state.willRemove),
+                onSelect: a.toggleRemove,
+            },
         sep,
         path && {
             id: 'reveal',
@@ -485,8 +495,19 @@ export function duplicateTrackMenuItems(track, state, a) {
     ]);
 }
 
-/** a: { scan } */
-export function duplicateViewMenuItems({ scanning }, a) {
+/** state: { scanning, cancelling, canCancel }. a: { scan, cancel? } */
+export function duplicateViewMenuItems({ scanning, cancelling, canCancel }, a) {
+    if (scanning && a.cancel) {
+        return [
+            {
+                id: 'cancel',
+                label: 'Cancel scan',
+                icon: X,
+                disabled: !canCancel || cancelling,
+                onSelect: a.cancel,
+            },
+        ];
+    }
     return [
         {
             id: 'scan',

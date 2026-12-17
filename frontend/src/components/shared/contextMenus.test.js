@@ -373,7 +373,43 @@ test('duplicate finder groups, cards and empty state', () => {
     assert.deepEqual(ids(card), ['keep', '|', 'reveal', 'copy-path']);
     assert.equal(byId(card, 'keep').disabled, true);
     assert.deepEqual(calls, [['copy', 'C:/a.mp3\nC:/a.flac']]);
-    assert.equal(duplicateViewMenuItems({ scanning: true }, handlers)[0].disabled, true);
+
+    // A non-master card mirrors its Remove tick; without a toggle handler there is none.
+    const other = duplicateTrackMenuItems(
+        { path: 'C:/a.mp3' },
+        { isMaster: false, willRemove: true },
+        handlers
+    );
+    assert.deepEqual(ids(other), ['keep', 'remove-on-merge', '|', 'reveal', 'copy-path']);
+    assert.equal(byId(other, 'keep').disabled, false);
+    assert.equal(byId(other, 'remove-on-merge').checked, true);
+    byId(other, 'remove-on-merge').onSelect();
+    assert.deepEqual(calls.at(-1), ['toggleRemove']);
+    const noToggle = duplicateTrackMenuItems(
+        { path: 'C:/a.mp3' },
+        { isMaster: false, willRemove: false },
+        { keep() {}, copy() {}, reveal() {} }
+    );
+    assert.deepEqual(ids(noToggle), ['keep', '|', 'reveal', 'copy-path']);
+
+    // Page menu: Scan when idle, Cancel while a scan runs (off until the job id is known).
+    assert.deepEqual(ids(duplicateViewMenuItems({ scanning: false }, handlers)), ['scan']);
+    const running = duplicateViewMenuItems({ scanning: true, canCancel: false }, handlers);
+    assert.deepEqual(ids(running), ['cancel']);
+    assert.equal(running[0].disabled, true);
+    const cancellable = duplicateViewMenuItems(
+        { scanning: true, canCancel: true, cancelling: false },
+        handlers
+    );
+    assert.equal(cancellable[0].disabled, false);
+    cancellable[0].onSelect();
+    assert.deepEqual(calls.at(-1), ['cancel']);
+    assert.equal(
+        duplicateViewMenuItems({ scanning: true, canCancel: true, cancelling: true }, handlers)[0]
+            .disabled,
+        true
+    );
+    assert.equal(duplicateViewMenuItems({ scanning: true }, { scan() {} })[0].disabled, true);
 });
 
 test('format converter page and dry-run files', () => {

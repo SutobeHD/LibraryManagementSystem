@@ -379,8 +379,12 @@ const GroupDetail = ({ group, onMergeSuccess }) => {
                                     e,
                                     duplicateTrackMenuItems(
                                         track,
-                                        { isMaster },
-                                        { ...MENU_ACTIONS, keep: () => chooseMaster(track.path) }
+                                        { isMaster, willRemove },
+                                        {
+                                            ...MENU_ACTIONS,
+                                            keep: () => chooseMaster(track.path),
+                                            toggleRemove: () => toggleRemove(track.path),
+                                        }
                                     ),
                                     track.title || track.path?.split(/[\\/]/).pop()
                                 )
@@ -740,7 +744,13 @@ const DuplicateView = () => {
         <div
             className="h-full flex flex-col bg-mx-deepest"
             onContextMenu={(e) =>
-                menu.open(e, duplicateViewMenuItems({ scanning }, { scan: startScan }))
+                menu.open(
+                    e,
+                    duplicateViewMenuItems(
+                        { scanning, cancelling, canCancel: Boolean(jobId) },
+                        { scan: startScan, cancel: cancelScan }
+                    )
+                )
             }
         >
             {menu.node}
