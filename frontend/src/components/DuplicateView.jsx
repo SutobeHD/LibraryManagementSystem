@@ -31,6 +31,13 @@ import {
     Activity,
 } from 'lucide-react';
 import api, { fetchLibraryTracks } from '../api/api';
+import { useContextMenu } from './shared/ContextMenu';
+import { MENU_ACTIONS } from './shared/menuActions';
+import {
+    duplicateGroupMenuItems,
+    duplicateTrackMenuItems,
+    duplicateViewMenuItems,
+} from './shared/viewMenus';
 import toast from 'react-hot-toast';
 
 const log = (level, msg, data) => console[level]?.(`[DuplicateView] ${msg}`, data ?? '');
@@ -64,7 +71,7 @@ const similarityLabel = (sim) => `${Math.round(sim * 100)}% match`;
  *   isMaster    — whether this track is the selected master (keep)
  *   onSelect    — called when the radio button is clicked
  */
-const TrackCard = ({ track, isMaster, onSelect }) => (
+const TrackCard = ({ track, isMaster, onSelect, onContextMenu }) => (
     <div
         className={`flex-shrink-0 w-56 p-3 rounded-mx-md border transition-all cursor-pointer ${
             isMaster
@@ -72,6 +79,7 @@ const TrackCard = ({ track, isMaster, onSelect }) => (
                 : 'bg-mx-card border-line-subtle hover:border-line-default'
         }`}
         onClick={onSelect}
+        onContextMenu={onContextMenu}
     >
         {/* Radio + Master badge */}
         <div className="flex items-center gap-2 mb-2.5">
@@ -139,6 +147,7 @@ const GroupDetail = ({ group, onMergeSuccess }) => {
     const [mergePlayCounts, setMergePlayCounts] = useState(true);
     const [merging, setMerging] = useState(false);
     const [merged, setMerged] = useState(false);
+    const cardMenu = useContextMenu();
 
     // Reset when group changes
     useEffect(() => {
@@ -202,6 +211,7 @@ const GroupDetail = ({ group, onMergeSuccess }) => {
 
     return (
         <div className="h-full flex flex-col gap-4">
+            {cardMenu.node}
             {/* Header */}
             <div className="flex items-center justify-between">
                 <div>
@@ -228,6 +238,17 @@ const GroupDetail = ({ group, onMergeSuccess }) => {
                         track={track}
                         isMaster={track.path === masterPath}
                         onSelect={() => setMasterPath(track.path)}
+                        onContextMenu={(e) =>
+                            cardMenu.open(
+                                e,
+                                duplicateTrackMenuItems(
+                                    track,
+                                    { isMaster: track.path === masterPath },
+                                    { ...MENU_ACTIONS, keep: () => setMasterPath(track.path) }
+                                ),
+                                track.title || track.path?.split(/[\\/]/).pop()
+                            )
+                        }
                     />
                 ))}
             </div>
@@ -283,6 +304,7 @@ const DuplicateView = () => {
     const [groups, setGroups] = useState(null); // null = not scanned
     const [scanError, setScanError] = useState(null);
     const [selectedGroupIdx, setSelectedGroupIdx] = useState(0);
+    const menu = useContextMenu();
     const pollRef = useRef(null);
 
     // ── Scan ─────────────────────────────────────────────────────────────────
@@ -381,7 +403,13 @@ const DuplicateView = () => {
 
     // ── Render ───────────────────────────────────────────────────────────────
     return (
-        <div className="h-full flex flex-col bg-mx-deepest">
+        <div
+            className="h-full flex flex-col bg-mx-deepest"
+            onContextMenu={(e) =>
+                menu.open(e, duplicateViewMenuItems({ scanning }, { scan: startScan }))
+            }
+        >
+            {menu.node}
             {/* Toolbar */}
             <div className="flex items-center gap-3 px-6 py-4 border-b border-line-subtle shrink-0">
                 <div
@@ -494,6 +522,16 @@ const DuplicateView = () => {
                                     <button
                                         key={i}
                                         onClick={() => setSelectedGroupIdx(i)}
+                                        onContextMenu={(e) =>
+                                            menu.open(
+                                                e,
+                                                duplicateGroupMenuItems(g, {
+                                                    ...MENU_ACTIONS,
+                                                    open: () => setSelectedGroupIdx(i),
+                                                }),
+                                                repTrack?.title
+                                            )
+                                        }
                                         className={`w-full text-left px-4 py-3 transition-colors ${
                                             isActive
                                                 ? 'bg-amber2/5 border-l-2 border-amber2'
