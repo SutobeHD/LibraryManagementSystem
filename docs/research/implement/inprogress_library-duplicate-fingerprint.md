@@ -3,7 +3,7 @@ slug: library-duplicate-fingerprint
 title: Duplicate finder - transcoding-robust audio fingerprint, cached + cancellable scan, match classes
 owner: claude (dupfp agent)
 created: 2026-12-02
-last_updated: 2026-12-16
+last_updated: 2026-12-17
 tags: [duplicates, fingerprint, library, performance]
 related: [analysis-remix-detector, external-track-match-unified-module]
 supersedes: []
@@ -22,6 +22,7 @@ superseded_by: []
 - 2026-12-10 — implement/inprogress_ — PR #138 open (`feat/duplicate-finder-fingerprint`); full suite at `1a5feeb` 3593 passed / 2 skipped; stays inprogress_ until owner sign-off
 - 2026-12-12 — implement/inprogress_ — PR #138 review fixes (no-duplicate scan, cached I/O failures, reference ranking, merge of "possible" groups) + UI proof; stays inprogress_ until owner sign-off
 - 2026-12-16 — implement/inprogress_ — PR #138 review: reference pool needs a copy (2-s band let another edit win, 'bass go'); stays inprogress_ until owner sign-off
+- 2026-12-17 — implement/inprogress_ — PR #138 review: an edit with its own copy won the reference again; pool split into copy families; stays inprogress_ until owner sign-off
 
 ## Original Idea (verbatim — never edit)
 
@@ -134,7 +135,7 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 
 ### 2026-12-11 — PR #138 review: reference + merge of "possible" groups
 - Reference key was (lossless, rounded length, kbps): 56-s WAV recording holding 40 s of a 184-s MP3 song = reference (#317), 162-s AIFF edit over the 331-s original MP3 (#310); MP3 128 with 0.6 s more lead-in over MP3 320.
-- Now per split step: full length = within 2 s (`ENCODE_MAX_DUR_DIFF_S`) of the longest remaining member; then lossless, then real kbps (2026-12-16: only full-length files with a copy + their copies). Real prints (4910): 323 groups, classes 22/267/34 unchanged, 322/323 member sets identical, #311 reference = 291-s m4a (178-s remix drops out: matched only the old reference). References: 4 changed as meant (#317, #310, 2 by kbps inside the 2-s band). First count said 5: the fifth ('bass go') was a regression, one member went encode -> partial (see 2026-12-16).
+- Now per split step: full length = within 2 s (`ENCODE_MAX_DUR_DIFF_S`) of the longest remaining member; then lossless, then real kbps (2026-12-16: only full-length files with a copy + their copies; 2026-12-17: only the copy family of the longest of them). Real prints (4910): 323 groups, classes 22/267/34 unchanged, 322/323 member sets identical, #311 reference = 291-s m4a (178-s remix drops out: matched only the old reference). References: 4 changed as meant (#317, #310, 2 by kbps inside the 2-s band). First count said 5: the fifth ('bass go') was a regression, one member went encode -> partial (see 2026-12-16).
 - Long recordings stay references of the tracks they contain (WAV recordings already were: lossless + longest).
 - Merge: partial groups got the one-click merge of exact copies (every member but the KEEP removed, no confirm). Now per-card "Remove" tick: copies pre-ticked only when the KEEP is the reference or a copy of it, partial members never; merge always confirms with the list.
 - **Confidence:** high
@@ -155,6 +156,15 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 - Synthetic (edit = first half of the song + other music): MP3 longest / edit longest / original > 2 s below the edit. New rule 3/3; reviewer's variant 1/3 (edit longest -> edit stays reference); has-a-copy filter without the copies 2/3 (original outside the band -> MP3 reference, lossless original pre-ticked); `e1afe0d` 0/3.
 - UI (Browser pane, own library copy, live): warm scan 4909/4910 from cache, 323 groups in 6.2 s. 'Bass Go': KEEP = reference = original AIFF 5:05; MP3 320 "Other encode 95%" pre-ticked; Schranz edit 5:04 "Possible 55%" stays. Merge not clicked. Copy master.db + 3 real files: size / mtime / sha256 unchanged.
 - Cost: `9353b90` searched the copies of every full-length file on every pick -> cubic in a big component of one length (1000-file chain 15 s vs 0.34 s before; 3.2 M relation lookups at 300 files). `f240972` caches each file's copies once per component (members only leave). Real prints: groups byte-identical, classify calls 514 = 514; 12 synthetic big components identical; 1000-file chain 0.37 s. Real library: largest component 9.
+- **Confidence:** high
+
+### 2026-12-17 — PR #138 review: an edit with its own copy
+- Gap in `9353b90`: pool = every full-length file with a copy + those copies. Edit with a copy of its own -> both copy families in the pool -> lossless / kbps (tag bytes) decide again.
+- Probe ('bass go' shape + `bass go (edit).mp3`, noisy copy of the edit, 303.56 s) at `2d868b8`: reference = edit AIFF, edit MP3 encode 0.921, original AIFF partial 0.505, original MP3 partial 0.463 = the reported failure. Exact retag copy of the edit instead of the MP3: same.
+- Fix `b25596d`: union-find over the found x -> copies edges = copy families; only the family holding the longest pool file counts (tie: lowest index), then lossless, then kbps. = reviewer's variant G.
+- Real prints (4910): groups byte-identical to `2d868b8` (323, 22/267/34, dump sha256 equal); shape absent from the library.
+- Synthetic: 5 cases (3 old + edit with its MP3 + edit with an exact copy) pass; the 2 new ones fail on `2d868b8`. 1000-file chain 0.64 s, 1179499 relation lookups (`2d868b8` 0.69 s, 1179400).
+- Open: edit family holds the longest file (edit or its copy longest) -> edit stays reference, original + its copy partial, copy not pre-ticked (same on `2d868b8`). Length cannot tell original from edit -> registry todo.
 - **Confidence:** high
 
 ## Options Considered
@@ -216,8 +226,9 @@ Option B. HK hash + offset search finds 36/36 related controlled pairs incl. eve
 - 2026-12-10 — `8b5608d` ffmpeg open/read failures (file gone, locked: exit 4294967294 / 254, never negative) and failures of files changed since the index stat are transient: no permanent "unreadable" cache row.
 - 2026-12-11 — `502b5c6` reference = best copy among the full-length members (2-s band), then lossless, then kbps; 2 regression tests.
 - 2026-12-11 — `89f2b9f` DuplicateView: per-card "Remove" tick, possible matches never pre-ticked, merge confirm lists class / length / offset; node:test for the remove list.
-- 2026-12-16 — `9353b90` reference pool = full-length files with an exact/encode copy + those copies: another edit within 2 s no longer the reference ('bass go'); 3 regression cases.
+- 2026-12-16 — `9353b90` reference pool = full-length files with an exact/encode copy + those copies: another edit within 2 s without a copy of its own no longer the reference ('bass go'); 3 regression cases.
 - 2026-12-16 — `f240972` copies of a file found once per component, not per pick (cubic -> quadratic in a big component); test caps relation lookups of a 300-file chain at 2 n².
+- 2026-12-17 — `b25596d` pool split into copy families, only the family of the longest pool file counts: an edit with its own copy (MP3 / exact) no longer the reference; 2 regression cases. Edit family holding the longest file: still the edit (registry todo).
 
 ## Decision / Outcome
 
