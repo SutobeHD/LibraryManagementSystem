@@ -96,12 +96,13 @@ group = "Kontextmenüs"
 name = "App-weites Kontextmenü-System"
 status = "unmerged"
 branch = "feat/context-menu-all-views"
+pr = 145
 test = "getestet"
 tested = "2026-12-17"
 desc = "Unterdrückt das WebView-Menü überall, Cut/Copy/Paste in Inputs, ein Menü (Untermenüs, Häkchen, Suche) für jeden Rechtsklick; Items pro View in viewMenus.js."
 paths = ["frontend/src/components/shared/ContextMenu.jsx", "frontend/src/components/shared/GlobalContextMenu.jsx", "frontend/src/components/shared/contextMenuModel.js", "frontend/src/components/shared/menuActions.js", "frontend/src/components/shared/viewMenus.js", "frontend/src/components/shared/contextMenus.test.js"]
 todo = ["Task-Zeilen in SoundCloud-Downloader und Import Manager im Browser prüfen (Library-Kopie hat keine Tasks, nur node-Test)", "USB Umbenennen/Auswerfen per Menü am verbundenen Stick prüfen (Hardware-Phase)"]
-notes = "2026-11-07: Artist Hub angebunden, geprüft (natives Menü unterdrückt, Input-Menü, Esc). feat/context-menu-all-views 2026-12-17: Track-, Spalten- und Playlist-Menü umgestellt; neu in Library (Labels/Albums), Ranking, Audio Import, Import Manager, SoundCloud, USB, Duplicates, Converter, XML Cleaner. Browser-Test Library-Kopie 2026-12-17: 32 Rechtsklicks, alle ohne natives Menü; Esc und Klick daneben schließen; Inputs behalten das Input-Menü; markierter Text -> 'Auswahl kopieren'. Duplicates/Converter-Ergebnisse per In-Page-Mock (kein Scan, kein Dry-run am Backend). DuplicateView kollidiert mit PR #138 (2 Hunks: TrackCard, Karten-Map)."
+notes = "2026-11-07: Artist Hub angebunden, geprüft (natives Menü unterdrückt, Input-Menü, Esc). feat/context-menu-all-views 2026-12-17: Track-, Spalten- und Playlist-Menü umgestellt; neu in Library (Labels/Albums), Ranking, Audio Import, Import Manager, SoundCloud, USB, Duplicates, Converter, XML Cleaner. Browser-Test Library-Kopie 2026-12-17: 64 Rechtsklick-Einträge im Recorder (teils doppelt gezählt), alle ohne natives Menü; Esc und Klick daneben schließen; Inputs behalten das Input-Menü; markierter Text -> 'Auswahl kopieren'. Duplicates/Converter-Ergebnisse per In-Page-Mock (kein Scan, kein Dry-run am Backend). main mit #138 (Duplicate-Finder neu) eingemergt: DuplicateView-Menüs neu verdrahtet, Karte + 'Remove on merge' (wie das Remove-Häkchen), Seite + 'Cancel scan' während eines Scans."
 
 # ── Settings ──────────────────────────────────────────────────────────────
 
