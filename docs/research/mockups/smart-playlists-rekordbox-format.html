@@ -147,6 +147,12 @@
   .banner.info { background:rgba(74,158,232,.08); border:1px solid rgba(74,158,232,.35); color:#BFDBFE; }
   .banner.lock { background:var(--amber-bg); border:1px solid var(--amber-dim); color:#F5D9A0; }
   .banner .i { font-weight:700; font-family:var(--font-mono); }
+  .chkrow { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12.5px; color:var(--ink-primary); }
+  .chkrow .cbx { width:14px; height:14px; border-radius:3px; border:1px solid var(--line-interactive); background:var(--mx-shell); display:inline-flex;
+    align-items:center; justify-content:center; font-size:10px; color:#fff; flex:none; }
+  .chkrow .cbx.on { background:var(--purple-500); border-color:var(--purple-500); }
+  .chkrow .en { color:var(--ink-muted); }
+  .chkrow .hint { flex-basis:100%; font-size:11px; color:var(--ink-muted); padding-left:22px; }
   .count { display:flex; align-items:center; gap:12px; background:var(--mx-card); border:1px solid rgba(255,255,255,.05); border-radius:8px; padding:10px 12px; }
   .count .n { font-family:var(--font-mono); font-size:20px; font-weight:700; color:var(--purple-300); }
   .count .t { font-size:12px; color:var(--ink-secondary); }
@@ -225,11 +231,12 @@
     <div class="card">
       <h4>In the Rekordbox library</h4>
       A playlist row marked as intelligent (<code>Attribute 4</code>) plus its rules as a short XML text. No track list is stored — Rekordbox works the tracks out whenever the list is shown. The tree file <code>masterPlaylists6.xml</code> only mirrors the node (<code>Attribute="4"</code>), no rules.
-      <div class="xml">&lt;NODE Id="…" LogicalOperator="1" AutomaticUpdate="0"&gt;
+      <div class="xml">&lt;NODE Id="0" LogicalOperator="1" AutomaticUpdate="0"&gt;
 &lt;CONDITION PropertyName="genre" Operator="1" ValueUnit="" ValueLeft="Hard Techno" ValueRight=""/&gt;
 &lt;CONDITION PropertyName="bpm" Operator="3" ValueUnit="0" ValueLeft="14500" ValueRight="0"/&gt;
 &lt;/NODE&gt;</div>
-      <span class="verdict">The app will write exactly this</span>
+      <div style="margin-top:6px">One difference until the own database writer lands: Rekordbox stores the list's own ID in <code>Id</code>, the app stores <code>0</code> — your first check with Rekordbox decides whether Rekordbox accepts that. <code>AutomaticUpdate</code> = Rekordbox's "Update automatically" box, kept as stored (off on all 38 of your lists).</div>
+      <span class="verdict">The app writes this — Rekordbox's rules and layout, Id 0</span>
     </div>
     <div class="card">
       <h4>In a rekordbox.xml export</h4>
@@ -246,10 +253,10 @@
   <h3 class="sect" style="margin-top:22px">Decisions you accept with /approve (defaults) — where they show up below</h3>
   <table class="dec">
     <tr><th>#</th><th>Decision</th><th>Default</th><th>Alternative</th><th>Screen</th></tr>
-    <tr><td class="k"><span class="num">1</span></td><td class="k">Editing until the own database writer lands</td><td>Saving re-creates the list: same name, folder and position, new internal ID; re-tick it in Rekordbox's Sync Manager if you use it there. App USB profiles follow automatically.</td><td>Lists last saved by Rekordbox stay read-only until then; app-made lists stay editable.</td><td class="k">2</td></tr>
+    <tr><td class="k"><span class="num">1</span></td><td class="k">Editing until the own database writer lands</td><td>Saving re-creates the list: same name, folder and position, new internal ID; re-tick it in Rekordbox's Sync Manager if you use it there; Rekordbox's Cloud Library Sync sees the edit as delete + add. App USB profiles follow automatically.</td><td>Lists last saved by Rekordbox stay read-only until then; app-made lists stay editable.</td><td class="k">2</td></tr>
     <tr><td class="k"><span class="num">2</span></td><td class="k">Options Rekordbox does not have</td><td>Bitrate, the unit "weeks" and the relative range "N to M ago" leave the editor; old lists are converted (weeks → days × 7), dropped parts named in a report.</td><td>None keeps the Rekordbox format (confirm only).</td><td class="k">3</td></tr>
     <tr><td class="k"><span class="num">3</span></td><td class="k">Standalone XML library file</td><td>Smart list saved as a normal playlist with its tracks plus the rules as an extra child element (Rekordbox's import sees a normal playlist).</td><td>Keep today's own type "4".</td><td class="k">— (file only)</td></tr>
-    <tr><td class="k"><span class="num">4</span></td><td class="k">Your checks with Rekordbox</td><td>About 20 minutes with Rekordbox on the PC test copy before the two write PRs and the XML-mode PR merge (no CDJ).</td><td>—</td><td class="k">—</td></tr>
+    <tr><td class="k"><span class="num">4</span></td><td class="k">Your checks with Rekordbox</td><td>Three checks with Rekordbox before the two write PRs and the XML-mode PR merge (no CDJ): 30–60 min each + a one-time 30-min sandbox probe ≈ 2–3 h in all. PC offline the whole session; Rekordbox runs on a copy if it allows that, otherwise a script backs up your Rekordbox folder first and restores + re-verifies it afterwards.</td><td>A second Windows account that holds only the copy.</td><td class="k">—</td></tr>
     <tr><td class="k"><span class="num">5</span></td><td class="k">Marker of the playlist on the stick</td><td>0 = normal playlist (today's value) until a spare-stick check reads what Rekordbox writes for an exported intelligent list; then the app copies that value.</td><td>—</td><td class="k">5</td></tr>
   </table>
 
@@ -322,6 +329,7 @@
                 <div class="lbl">Verknüpfung</div>
                 <div class="seg"><span class="o on">Alle Bedingungen <span class="en">(Match all)</span></span><span class="o">Mindestens eine <span class="en">(Match any)</span></span></div>
               </div>
+              <div class="chkrow"><span class="cbx"></span><span>Automatisch aktualisieren <span class="en">(Update automatically)</span></span> <span class="pin">7</span><span class="hint">Rekordbox-Einstellung, gespeichert wie Rekordbox sie speichert — die App zeigt immer die aktuellen Treffer.</span></div>
               <div>
                 <div class="lbl">Bedingungen <span class="pin">1</span></div>
                 <div class="conds">
@@ -351,6 +359,7 @@
         <li><span class="pin">4</span><span><b>Live match count</b> from the same evaluator that fills the stick. Rules checked against your own Rekordbox exports: "is" ignores upper/lower case, no rating = unrated, "is greater than" is strict.</span></li>
         <li><span class="pin">5</span><span><b>Nothing is written while Rekordbox runs.</b> Save waits for the guards (screen 4).</span></li>
         <li><span class="pin">6</span><span><b>Replace note (decision 1, default)</b> — shown while saving still re-creates the list. Once the own database writer is live, the list is changed in place and the note disappears.</span></li>
+        <li><span class="pin">7</span><span><b>Update automatically</b> — the box from Rekordbox's own intelligent-playlist dialog, shown as Rekordbox stored it (off on all 38 of your lists) and saved back unchanged. What it changes inside Rekordbox is not documented; your second check with Rekordbox records it. The app always shows the current matches.</span></li>
       </ul>
     </div>
     <div class="variant">
@@ -367,6 +376,7 @@
                   <div class="cond ro"><span class="sel prop">BPM</span><span class="sel op">is greater than</span><span class="inp n">145</span><span class="u">BPM</span></div>
                   <div class="cond ro"><span class="sel prop">My Tag</span><span class="sel op">does not contain</span><span class="sel">Warm Up</span></div>
                 </div>
+                <div class="chkrow" style="opacity:.55"><span class="cbx"></span><span>Automatisch aktualisieren <span class="en">(Update automatically)</span></span></div>
                 <div class="count"><span class="n">312</span><span class="t">Treffer</span></div>
               </div>
               <div class="mfoot"><span class="spacer"></span><span class="btn btn-sec">Schließen</span><span class="btn btn-pur btn-dis">Speichern</span></div>
@@ -399,6 +409,7 @@
                 <div class="lbl">Verknüpfung</div>
                 <div class="seg"><span class="o">Alle Bedingungen <span class="en">(Match all)</span></span><span class="o on">Mindestens eine <span class="en">(Match any)</span></span></div>
               </div>
+              <div class="chkrow"><span class="cbx"></span><span>Automatisch aktualisieren <span class="en">(Update automatically)</span></span> <span class="pin">7</span></div>
               <div>
                 <div class="lbl">Bedingungen</div>
                 <div class="conds">
@@ -472,6 +483,7 @@
           <li><span class="pin">4</span><span><b>Rows from a newer Rekordbox</b> the editor does not know: read-only, saved back unchanged.</span></li>
           <li><span class="pin">5</span><span><b>Gone (decision 2):</b> Bitrate, "weeks", relative range "N to M ago" — Rekordbox has none of them.</span></li>
           <li><span class="pin">6</span><span><b>Invalid values</b> are marked in the row; saving is blocked until fixed. Live count works for new lists too (today only after saving).</span></li>
+          <li><span class="pin">7</span><span><b>Update automatically</b> starts off for a new list — as on all 38 of your Rekordbox lists.</span></li>
         </ul>
       </div>
     </div>
@@ -564,7 +576,7 @@
         <h4>Changes without a screen</h4>
         <ul class="plain">
           <li>Rekordbox library: an app smart list is written as an intelligent-playlist row with its rules plus the node in <code>masterPlaylists6.xml</code>; no track rows (screen-top example).</li>
-          <li>Automatic library backup before the first smart-list save of a session; one command restores it.</li>
+          <li>Automatic library backup before the first smart-list save of a session; one command restores it (and with it undoes every later library change).</li>
           <li>Standalone XML library (decision 3): normal playlist + tracks + rules child; the file is copied once before the first save that converts old rules.</li>
           <li>Library status reports the edit mode: "replace" now, "in place" once the own writer is live.</li>
           <li>Log lines carry ids and counts only, never rule text or track names.</li>
@@ -579,6 +591,16 @@
           <li>The own database writer itself — separate research doc <code>own-rekordbox-db-layer</code>; this plan switches to it with one setting.</li>
         </ul>
       </div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h4>Known differences and risks (same list as the Approval Summary)</h4>
+      <ul class="plain">
+        <li>Until the own database writer lands, lists the app saves differ from Rekordbox's in two ways: <code>Id="0"</code> in the rule text (Rekordbox: the list's own ID), and every edit re-creates the list (new internal ID, same name and place) — Cloud Library Sync sees delete + add, Sync Manager needs a re-tick.</li>
+        <li>Your first check with Rekordbox decides whether Rekordbox accepts <code>Id="0"</code>. If not, app smart lists stay as today (rules lost at restart) and Rekordbox's lists stay read-only until the own writer lands — a separate plan that needs its own approval, so possibly never.</li>
+        <li>Between two merges of this plan (Task 4 → Task 10) today's editor cannot save an existing smart list: error message, nothing changes. Those PRs merge back-to-back.</li>
+        <li>The restore command also undoes every other library change made after the backup.</li>
+        <li>"Update automatically": what it does inside Rekordbox is not documented; the app keeps its value, the second check records the effect.</li>
+      </ul>
     </div>
   </div>
 
