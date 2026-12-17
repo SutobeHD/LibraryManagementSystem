@@ -632,12 +632,14 @@ Batch internals (module-level in `main.py`): `_phrase_jobs` (in-memory job store
 
 ## Acoustic Duplicate Finder (in `app/main.py`)
 
-Background job system with Python fallback fingerprinting (librosa PCM / MD5).
+Background scan job (`app/duplicate_scan.py`): cached fingerprints (`app/audio_fingerprint.py`, ffmpeg decode on a thread pool), match classes, cancellable.
 
 **API endpoints added to `app/main.py`**:
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/duplicates/scan` `[AUTH]` | Start background fingerprint scan, returns `job_id`. Path check (resolve + is_file per path, `_valid_scan_paths`) runs in a worker thread: the UI sends every library path |
+| POST | `/api/duplicates/scan` `[AUTH]` | Start a background scan (asyncio task → `duplicate_scan.run_scan`), returns `{job_id, total}` at once. One scan at a time: 409 while another runs, checked before the path check (no path is stat'ed) and again after it. Path check (resolve + is_file per path, `_valid_scan_paths`) runs in a worker thread: the UI sends every library path. 400 empty list / no existing file |
+| POST | `/api/duplicates/cancel` `[AUTH]` | Cancel a running scan by `job_id`: running ffmpeg decodes are killed, fingerprints finished so far stay cached (the next scan resumes). → `{cancelled, status}`; 404 unknown job |
+| GET | `/api/duplicates/latest` | Newest scan, running or finished, so the view re-attaches after a page change → `{job_id, ...job}` or `null` |
 | GET | `/api/duplicates/results` | Poll scan status/results |
 | POST | `/api/duplicates/merge` `[AUTH]` `[RB]` | Merge duplicate tracks in library |
 
