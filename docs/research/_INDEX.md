@@ -41,7 +41,7 @@ _(none)_
 _(none)_
 
 ### review
-- [review_own-rekordbox-db-layer.md](implement/review_own-rekordbox-db-layer.md) — Own Rekordbox DB layer instead of rbox; plan revision 3 after round-2 rework against `main` 3a3d804 (36-method parity census incl. string dispatch, refs re-pinned, no in-app file restore left → `close_all` sites narrowed, 24 gated test files, scope decision D0 = `eigene-db-schicht-umfang`, smart-list `Id` contract for PR #140); 17 steps, TM1-TM17, R1-R96, 20 tasks; Plan-Reviewer round 3 (2026-12-16)
+- [review_own-rekordbox-db-layer.md](implement/review_own-rekordbox-db-layer.md) — Own Rekordbox DB layer instead of rbox; plan revision 3 after round-2 rework against `main` 3a3d804 (36-method parity census incl. string dispatch, refs re-pinned, no in-app file restore left → `close_all` sites narrowed, 24 gated test files, scope decision D0 = `eigene-db-schicht-umfang`, smart-list `Id` contract for PR #140); 17 steps, TM1-TM17, R1-R96, 20 tasks; Plan-Reviewer round 3 PASS vs `main` 605c9ac + open PRs (10 non-blocking task notes); approval summary + mockup next (2026-12-17)
 
 ### approvalgate ⛔ THE GATE
 - [approvalgate_sound-component-sorting.md](implement/approvalgate_sound-component-sorting.md) — ⛔ **AWAITING /approve** (revision 5.1) — Sort by sound components; user judged plan 4.1 good and asked for more features from the collected data → rework D + E: ≈ 16 more values (kick pitch, off-beat / rolling bass, one-note bass, big drop, longest stretch without the main part, bars after the last drop, …), 3 more kinds (Kick, Groove, Klang gesamt), 4 filters incl. mix partner, ≤ 33 ms extra per track, no new dependency; 8 gate decisions confirmed at defaults 2026-11-22; Plan-Reviewer PASS round 7 (2026-11-22)

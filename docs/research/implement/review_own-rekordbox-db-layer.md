@@ -3,7 +3,7 @@ slug: own-rekordbox-db-layer
 title: Own Rekordbox DB layer — replace rbox with in-house master.db + OneLibrary code
 owner: tb
 created: 2026-12-02
-last_updated: 2026-12-16
+last_updated: 2026-12-17
 tags: [rekordbox, master-db, onelibrary, sqlcipher, dependencies, rbox]
 related: [usb-onelibrary-track-limit, library-artist-hub, db-write-lock-retrofit, soundcloud-collection-sync, library-format-converter, smart-playlists-rekordbox-format, metadata-name-fixer]
 supersedes: []
@@ -838,6 +838,46 @@ Plan-Reviewer pass by agent res-owndb (no sub-agents). Revision 2 checked agains
 5. Cross-doc contract missing (prior art, Step 12, test plan): `smart-playlists-rekordbox-format` (`approvalgate_`, PR #140) consumes T6 + T12 — its Option C switches to an in-place `update_smart_list` "when T12 lands". Its OQ1 / OQ7 facts: SmartList root `Id` = playlist ID as **signed int32** (38 / 38 real lists, 18 = ID − 2³²); rbox writes the rule XML before the ID exists (`Id` ≠ ID). Step 12 has no `Id` rule, no create-with-rule path (`create_playlist_node`), no in-place guarantee (ID, UUID, parent, seq kept), no test → two docs would define the smart-list write differently.
 
 Non-blocking notes for the revision: R40 / R17 / R67 "Covers" lack their TM3 / TM8 / TM9 back-reference; state which tree each ref section is pinned to (Findings stay historical at `2c7bec1`); the census must be re-run at each task start because `main` keeps adding rbox callers (`metadata_fixer` did since 2026-12-02).
+
+### 2026-12-17 — round 3 (plan revision 3) — PASS
+Plan-Reviewer pass by agent res-owndb (no sub-agents; same agent wrote rev 3 → independence = scripted checks + re-derivation from the trees, not from the plan text). Checked against `## Original Idea`, Goals, every plan section, the pin `main` `3a3d804` **and** today's `main` `605c9ac` (25 commits later, all PR #139 quality audit) + open PRs. Method (scripts in the agent scratchpad, outputs summarised):
+- Range check: every `file:line` from `## Prior Art` to `## Task Queue` (Findings … Recommendation excluded, historical) at `3a3d804` → 345 refs, 0 missing / out of range; cited text of all 120 unique refs printed + read.
+- Drift `3a3d804` → `605c9ac`: 95 plan refs → 80 same, 13 moved (all `app/main.py` ≥ `:474`, +4 lines: quality router include at `:389`), 0 changed; only cited file touched = `app/main.py`.
+- rbox census on `605c9ac` (handle calls + string literals vs `_rbox.pyi`): MasterDb / OneLibrary method set unchanged vs pin (36 / 42); `import rbox` 19 lines in 14 `app/` files (+1 vs pin: `app/quality_audit/routes.py:87`).
+- Test census on both trees: 24 gated files (13 "pyrekordbox" reason, 1 "app.main needs rbox" with 2 gates, 10 without), 8 oracle files, 37 non-gated files mention rbox → unchanged.
+- Coverage script: 96 R rows, no numbering gap; TM1-TM17 each ≥ 1 test that names the TM back; Steps 1-17 (incl. 9a-9c), PF1-PF9, OQ1-OQ12 covered; every task cites existing rows; every row cited by a task.
+- External (2026-12-17): PyPI JSON — `sqlcipher3` 0.6.5 still latest, both cp311 wheel sizes + sha256 = Dependencies digests; `rbox` 0.3.2, `pyrekordbox` 0.5.0, `sqlcipher3-wheels` 0.5.7 unchanged; OSV 0 for `sqlcipher3` / `sqlcipher3-wheels` / `pysqlcipher3`; `gh api`: no rbox / pyrekordbox / sqlcipher3 commit after 2026-11-28 / 2026-11-20 / 2026-11-23.
+- `docs/features/_decisions.toml` on `605c9ac`; diffs of open PRs #125, #130, #133, #134, #137, #138, #140, #141 grepped for rbox use.
+
+- [x] Plan addresses all goals — G1-G6 → Goal coverage; 36-method parity set verified on pin + `605c9ac`
+- [x] Plan matches `## Original Idea` — no scope-creep — D0 B = "gar nicht von Airbox abhängig"; D2 keeps "neues Git … musst du nicht" optional; new writes = the entry's own option-A list
+- [x] Open questions answered or deferred — OQ1-OQ12 answered; D0-D5 explicit; `eigene-db-schicht-umfang` text on `605c9ac` = D0 (options A / B / C, "A zuerst", `offen`, 2026-12-01, `rbox-upgrade`); answer path = file rule "im selben Commit wie die Umsetzung" → T1
+- [x] Prior Art referenced — no duplicated past work — backup family reused, format-swap snapshot + merge revert facts re-read at pin (`app/library_format_swap.py:789-813`, `:1802-1825`, `app/artist_store/merge.py:1512-1540`); PR #140 still open (`approvalgate_`, updated 2026-12-15), contract carried; PR #141 = consumer, no conflict (N4)
+- [x] Threat Model present + each threat has a test (or N/A justified) — script
+- [x] Migration Path present + rollback documented (or N/A justified)
+- [x] Performance Budget set + worst-case scenario documented (or N/A justified)
+- [x] API / UX Surface enumerated for every layer touched — `SetReq`, whole-file `POST /api/settings`, open `GET /api/library/status`, `POST /api/usb/history`, `HealthResponse` read at pin (+4 lines on `605c9ac`)
+- [x] Telemetry defined for shipped behavior (or N/A justified)
+- [x] Test Plan covers every Threat + every Step + every Perf row — script; R96 value checked (3 000 000 000 − 2³² = −1 294 967 296)
+- [x] Task Queue items are small + independently committable + reference Steps + Tests — 20 tasks S / M; one missing dep arrow (N5)
+- [x] Dependencies audited — new libs have Schicht-A entries — re-verified 2026-12-17 (above)
+- [x] Risk mitigations defined — two notes for T9a / T10 (N6, N7)
+- [x] Rollback path clear
+- [x] Affected docs identified (`architecture.md`, `FILE_MAP.md`, indexes, `CHANGELOG.md`)
+
+**Round-2 reasons — resolution verified:** (1) `_NameLookup` + facade `get_artist_by_id` + applier refs read at pin (`app/usb_manager.py:1159-1193`, `:1422`, `:1991-1992`, `app/database.py:1593-1599`, `app/metadata_fixer/applier.py:242`, `:279`, `:497`, `:560`); Step 3, R21, R93, R94, T3, T9b carry them. (2) re-pin holds (345 / 345 in range); no in-app file restore on pin or `605c9ac`; one stale ref left (N1). (3) 24 / 8 / 37 on both trees. (4) D0 mapped, text matches. (5) `create_playlist_node` signature = stub `_rbox.pyi:2361-2371`; R95 / R96 encode the signed-int32 rule.
+
+**Non-blocking notes — binding for the named task (no plan change needed for the gate):**
+- N1 (T8): Step 8 cites `_backup_master_db` at `app/library_format_swap.py:644-656` = `2c7bec1` lines; at the pin it is `:789-813` (as Prior Art says). Claim "unchanged" holds.
+- N2 (T5, T17): two bare refs resolve to the wrong file by the doc's own rule — Step 5 "`playcount_sync` holds it `:327-329`" = `app/playcount_sync.py:327-329`; own finds "(`app/data/genre_atlas.json`, `:158`)" = `backend.spec:158`.
+- N3 (T9a, T16): on `605c9ac` the 13 `app/main.py` refs ≥ `:474` sit 4 lines lower (`SetReq` `:478`, `/api/usb/history` `:3892`, `/api/library/status` `:4692`, `POST /api/settings` `:5465`, guard `:6632-6642`); new guard caller `app/quality_audit/routes.py:81-94` (lazy `import rbox`, cached `rekordbox_running` status field; its tests patch `routes._rekordbox_running`) = 5th guard site for Step 16 — census + R70 catch it.
+- N4 (T8, T13, T15, T16): open PR #141 (metadata sync modes, mergeable) adds `read_stick_rows` in `app/usb_metadata_sync.py` (`rbox.OneLibrary` → `get_contents`; fields `id`, `path`, `file_name`, `title`, `rating`, `color_id`, `dj_comment`, `analysis_data_file_path`) → reader must serve them; a 6th guard site; a backup family `.mdsyncbak-` via `phrase_db_writer.backup_master_db(marker=…)` / `prune_backup_sets(marker=…)` → T8 wrappers keep `marker=`, and the `restore` family allowlist = every marker on `main` at T8 start; one more gated test file with oracle reads + fake module (PR #137 adds one more gated file). Its registry todos (stick → PC cues, play counts to the stick) are consumers of T12 / T14 — no contract conflict (unlike #140).
+- N5 (T8, T10): rbdb refuses writes on an unknown schema (R14). If the owner's `master.db` digest ≠ the seeded 6000 DDL digest, T8's R40 and T10's acceptance need T4's fingerprint PR first → T8 `dep: T4` (T10 inherits). Fail-safe meanwhile.
+- N6 (T9a): resolve `rekordbox_db_backend` once per process (first open / library load); a change takes effect after restart, as the rollback line says. A hand-edited settings.json mid-run must never open rbdb on a file rbox handles still hold (one engine per file). Add that case to R44.
+- N7 (T10): Hyper-V / WSL `vEthernet` and VPN adapters report "up" while offline → judge adapters that carry a default gateway, or an owner-confirmed ignore list; stays fail-closed (R81).
+- N8 (T15): DoD "`census --tests` = 0" collides with R16 + R61, which use rbox as an oracle while it is installed (gone in T17) → exempt them like the boundary asserts.
+- N9 (T17): retire the two `SetReq` fields with the keys (`app/main.py` row in Files touched lacks Step 17); R74 stays the test.
+- N10 (Dependencies): rejected `apsw-sqlite3mc` now 3.54.1.1 (2026-12-11) — no effect.
 
 ## Approval Summary
 
