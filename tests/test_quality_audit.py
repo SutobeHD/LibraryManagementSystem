@@ -699,6 +699,32 @@ def test_tool_failure_stores_nothing_and_the_next_scan_retries(
     assert [j.track_id for j in scanner.scan_jobs(library_files)] == ["0"]
 
 
+def test_an_id3_tag_mutagen_rejects_does_not_cost_the_measurement(
+    qstore: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An MP3 whose ID3 tag mutagen cannot read is measured and stored (review PR #139).
+
+    Mutagen's own errors (ID3v2.5 -> ID3UnsupportedVersionError, an open error wrapped
+    in MutagenError) are neither OSError nor ValueError: the optional LAME-preset read
+    ended the measurement, the track counted as failed, nothing was stored, 'Retry
+    unreadable' never listed it and every resume scheduled it again.
+    """
+    f = tmp_path / "v25.mp3"
+    f.write_bytes(b"ID3\x05\x00\x00\x00\x00\x00\x00" + b"\xff\xfb\x90\x64" + bytes(4000))
+    assert probe.mp3_encoder_settings(str(f)) is None
+    assert probe.mp3_encoder_settings(str(tmp_path / "gone.mp3")) is None
+    _child_decoder(monkeypatch, f"import sys; sys.stdout.buffer.write(bytes({SR * 2 * 4}))")
+    monkeypatch.setattr(probe, "ffprobe", lambda p: _probe("mp3", 320, duration_s=2.0))
+    tracks = [{"ID": "1", "Title": "v25", "path": str(f), "TotalTime": 2, "Bitrate": 320}]
+    sc = scanner.QualityScanner()
+    sc.start(scanner.scan_jobs(tracks), workers=1)
+    assert sc.wait(10)
+    st = sc.status()
+    assert st["measured"] == 1 and st["failed"] == 0 and st["last_error"] is None
+    assert store.count_measurements() == 1
+    assert scanner.failed_track_ids(tracks) == set() and scanner.scan_jobs(tracks) == []
+
+
 # ── routes ───────────────────────────────────────────────────────────────────
 
 
