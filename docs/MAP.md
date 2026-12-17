@@ -98,6 +98,7 @@
 | `app/track_fields.py` | Track-metadata field policy: which keys a library backend stores, and their value rules. |
 | `app/usb_artwork.py` | USB artwork extraction + bucketed write to PIONEER/Artwork/. |
 | `app/usb_manager.py` | USB Device Manager for Rekordbox Editor Pro. |
+| `app/usb_metadata_sync.py` | USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice. |
 | `app/usb_mysettings.py` | USB MYSETTING / DJMMYSETTING file read/write + schema for frontend. |
 | `app/usb_one_library.py` | USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/exportLibrary.db |
 | `app/usb_pdb.py` | USB export.pdb writer — legacy CDJ DeviceLibrary format. |
@@ -481,6 +482,7 @@
 | `tests/test_usb_lookup_batching.py` | Batched master.db lookups in the USB scan / diff / legacy-export paths. |
 | `tests/test_usb_manager.py` | Tests for `app/usb_manager.py`. |
 | `tests/test_usb_metadata_sync.py` | Metadata sync rewrites the stick databases and copies no audio (PC test 2026-11-28). |
+| `tests/test_usb_metadata_sync_modes.py` | USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice. |
 | `tests/test_usb_mysettings.py` | Tests for app/usb_mysettings.py — Pioneer MYSETTING file schema + I/O. |
 | `tests/test_usb_mysettings_roundtrip.py` | MYSETTING saves round-trip every option and keep what they do not change (PC test 2026-11-28). |
 | `tests/test_usb_profile_route.py` | POST /api/usb/profiles merges a partial body into the stored profile (PC test 2026-11-22). |

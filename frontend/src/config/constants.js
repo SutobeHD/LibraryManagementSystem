@@ -209,3 +209,11 @@ export const METADATA_FIXER_MAX_POLL_FAILURES = 5;
 // "I reviewed N tracks" confirmation above this many tracks. The scan report carries
 // the backend's own value (`review_gate_tracks`); this is the fallback only.
 export const METADATA_FIXER_REVIEW_GATE_TRACKS = 50;
+
+// Axios timeout for the USB metadata sync (POST /api/usb/sync sync_type=metadata). It
+// plans over every track of the stick, then rewrites both stick databases; a large
+// stick takes minutes. `0` disables the client abort.
+export const USB_METADATA_SYNC_TIMEOUT_MS = 0;
+
+// Conflict rows the metadata sync result lists before "+ N more".
+export const METADATA_SYNC_CONFLICT_ROWS = 20;

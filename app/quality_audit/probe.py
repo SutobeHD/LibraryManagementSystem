@@ -229,15 +229,21 @@ def ffprobe(path: str) -> ProbeInfo:
 
 
 def mp3_encoder_settings(path: str) -> str | None:
-    """LAME preset string from the Xing/LAME header ("-V 0", "-b 320"), when present."""
-    try:
-        from mutagen.mp3 import MP3, HeaderNotFoundError
+    """LAME preset string from the Xing/LAME header ("-V 0", "-b 320"), when present.
 
-        info = MP3(path).info
-    except (ImportError, OSError, ValueError) as e:
-        logger.debug("quality: mutagen read failed (%s)", type(e).__name__)
+    Optional: a file mutagen cannot read gives None, never an error. Its open errors
+    and ID3 errors (ID3v2.5 -> ID3UnsupportedVersionError) are neither OSError nor
+    ValueError; they used to end the whole measurement (review PR #139).
+    """
+    try:
+        import mutagen
+        from mutagen.mp3 import MP3
+    except ImportError:
         return None
-    except HeaderNotFoundError:
+    try:
+        info = MP3(path).info
+    except (mutagen.MutagenError, OSError, ValueError) as e:
+        logger.debug("quality: mutagen read failed (%s)", type(e).__name__)
         return None
     settings = getattr(info, "encoder_settings", "") or ""
     return settings.strip() or None
