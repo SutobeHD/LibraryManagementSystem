@@ -1,3 +1,6 @@
+// TrackTable — the virtualized track list of the Library and every view that lists tracks:
+// sortable, resizable and hideable columns, drag-reorder inside playlists. Its track and
+// column right-click menus run on shared/ContextMenu (items: shared/viewMenus.js).
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Star, X, ChevronDown, ChevronUp, Image as ImageIcon, Play } from 'lucide-react';
 import api from '../api/api';

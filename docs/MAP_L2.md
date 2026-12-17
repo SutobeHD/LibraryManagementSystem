@@ -2749,7 +2749,7 @@ ToolsView — Smart Rename and Batch Comment, one tool per Utilities tab (`util-
 
 ### `frontend/src/components/TrackTable.jsx`
 
-*(no module docstring)*
+TrackTable — the virtualized track list of the Library and every view that lists tracks:
 
 ### `frontend/src/components/UsbSettingsView.jsx`
 
