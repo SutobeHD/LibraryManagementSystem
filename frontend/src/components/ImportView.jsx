@@ -15,7 +15,12 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/api';
-import { AUDIO_IMPORT_TIMEOUT_MS, IMPORT_TASK_POLL_INTERVAL_MS } from '../config/constants';
+import {
+    AUDIO_IMPORT_TIMEOUT_MS,
+    IMPORT_CONVERT_DEFAULT_KBPS,
+    IMPORT_CONVERT_DEFAULT_TARGET,
+    IMPORT_TASK_POLL_INTERVAL_MS,
+} from '../config/constants';
 
 const AUDIO_EXTENSIONS = [
     '.wav',
@@ -30,6 +35,28 @@ const AUDIO_EXTENSIONS = [
     '.wma',
     '.opus',
 ];
+
+// Labels of the convert-on-import targets; the list itself (order, encoder
+// availability, sample rates) comes from GET /api/import/options.
+const TARGET_LABELS = {
+    aiff: 'AIFF (lossless)',
+    flac: 'FLAC (lossless)',
+    wav: 'WAV (lossless)',
+    mp3: 'MP3 (lossy)',
+    alac: 'ALAC (lossless, .m4a)',
+    aac: 'AAC (lossy, .m4a)',
+    ogg: 'OGG Vorbis (lossy)',
+    opus: 'Opus (lossy)',
+    wma: 'WMA (lossy)',
+};
+
+const targetOptionLabel = (t) =>
+    `${TARGET_LABELS[t.id] || t.id.toUpperCase()}${t.rekordbox ? '' : ' - not in Rekordbox'}${
+        t.available ? '' : ' - no encoder'
+    }`;
+
+const formatKhz = (rate) =>
+    `${(rate / 1000).toLocaleString('en', { maximumFractionDigits: 1 })} kHz`;
 
 const isAudioFile = (file) => {
     const name = file.name.toLowerCase();
@@ -107,11 +134,21 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
     const [isDragging, setIsDragging] = useState(false);
     const [importing, setImporting] = useState(false);
     const [conversionEnabled, setConversionEnabled] = useState(false);
-    const [targetFormat, setTargetFormat] = useState('FLAC');
-    const [bitrate, setBitrate] = useState('320');
+    const [targetFormat, setTargetFormat] = useState(IMPORT_CONVERT_DEFAULT_TARGET);
+    const [bitrate, setBitrate] = useState(String(IMPORT_CONVERT_DEFAULT_KBPS));
     const [sampleRate, setSampleRate] = useState('original');
     const [backupOriginals, setBackupOriginals] = useState(true);
-    const [qualityStats, setQualityStats] = useState({ lossless: 0, lossy: 0, total: 0 });
+    // GET /api/import/options: targets + backup folder. null = not loaded (or failed).
+    const [convertOptions, setConvertOptions] = useState(null);
+    // Backup-folder editor: null = closed, string = the path being typed.
+    const [backupDirDraft, setBackupDirDraft] = useState(null);
+    const [savingBackupDir, setSavingBackupDir] = useState(false);
+    const [qualityStats, setQualityStats] = useState({
+        lossless: 0,
+        lossy: 0,
+        total: 0,
+        missing: 0,
+    });
 
     // Holds the setInterval id for the /api/import/tasks poll loop so we can
     // tear it down on unmount and when every active row reaches a terminal
@@ -142,7 +179,67 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                 console.error('[ImportView] quality-stats failed', err);
                 toast.error('Library-Qualität konnte nicht geladen werden.');
             });
+        api.get('/api/import/options')
+            .then((res) => setConvertOptions(res.data || null))
+            .catch((err) => {
+                console.error('[ImportView] import options failed', err);
+                toast.error('Convert-on-import options could not be loaded.');
+            });
     }, []);
+
+    const targets = convertOptions?.targets || [];
+    const target = targets.find((t) => t.id === targetFormat) || null;
+    const isLossyTarget = !!target?.lossy;
+
+    // The "Convert on import" block both import routes take; null = import as is.
+    const buildConvertPayload = useCallback(() => {
+        if (!conversionEnabled || !target) return null;
+        return {
+            target: target.id,
+            bitrate_kbps: target.lossy ? Number(bitrate) : null,
+            sample_rate: sampleRate === 'original' ? null : Number(sampleRate),
+            backup_originals: backupOriginals,
+        };
+    }, [conversionEnabled, target, bitrate, sampleRate, backupOriginals]);
+
+    const chooseTarget = (id) => {
+        setTargetFormat(id);
+        const next = targets.find((t) => t.id === id);
+        if (next && sampleRate !== 'original' && !next.sample_rates.includes(Number(sampleRate))) {
+            setSampleRate('original');
+        }
+    };
+
+    const saveBackupDir = async (path) => {
+        setSavingBackupDir(true);
+        try {
+            const res = await api.post('/api/import/backup-dir', { path });
+            setConvertOptions(res.data);
+            setBackupDirDraft(null);
+            toast.success(path ? 'Backup folder saved' : 'Backup folder reset to the default');
+        } catch (err) {
+            console.error('[ImportView] backup folder save failed', err);
+            toast.error(err?.response?.data?.detail || 'Backup folder could not be saved');
+        } finally {
+            setSavingBackupDir(false);
+        }
+    };
+
+    const browseBackupDir = async () => {
+        try {
+            const { open } = await import('@tauri-apps/plugin-dialog');
+            const picked = await open({
+                directory: true,
+                multiple: false,
+                title: 'Choose the folder for original files',
+                defaultPath: convertOptions?.backup_dir || undefined,
+            });
+            if (typeof picked === 'string' && picked.length) setBackupDirDraft(picked);
+        } catch (err) {
+            console.error('[ImportView] backup folder picker failed', err);
+            toast.error('Folder picker unavailable in browser mode — type the path.');
+        }
+    };
 
     const onDragOver = useCallback((e) => {
         e.preventDefault();
@@ -169,6 +266,7 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                     paths,
                     group_into_playlist: groupIntoPlaylist,
                     playlist_name: opts.playlistName || undefined,
+                    convert: buildConvertPayload() || undefined,
                 });
                 const {
                     queued_dirs = 0,
@@ -194,7 +292,7 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                 toast.error(err?.response?.data?.detail || 'Import failed');
             }
         },
-        [onImportComplete]
+        [onImportComplete, buildConvertPayload]
     );
 
     const onDrop = useCallback(async (e) => {
@@ -347,6 +445,8 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                     return {
                         ...row,
                         status: trackerToRowStatus(taskStatus),
+                        stage: taskStatus,
+                        convertedPath: task.converted_path || row.convertedPath,
                         progress: typeof task.progress === 'number' ? task.progress : row.progress,
                         trackId: task.local_track_id || row.trackId,
                         bpm: typeof task.bpm === 'number' ? task.bpm : row.bpm,
@@ -382,11 +482,13 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
             return;
         }
 
+        const convert = buildConvertPayload();
         for (const current of pending) {
             updateFileStatus(current.id, { status: 'uploading', progress: 0 });
 
             const formData = new FormData();
             formData.append('files', current.file);
+            if (convert) formData.append('convert', JSON.stringify(convert));
 
             try {
                 const res = await api.post('/api/audio/import', formData, {
@@ -417,7 +519,10 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                     });
                 }
             } catch (err) {
-                updateFileStatus(current.id, { status: 'error', error: err.message });
+                updateFileStatus(current.id, {
+                    status: 'error',
+                    error: err?.response?.data?.detail || err.message,
+                });
             }
         }
 
@@ -444,7 +549,6 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
 
     const losslessPct =
         qualityStats.total > 0 ? Math.round((qualityStats.lossless / qualityStats.total) * 100) : 0;
-    const isLossyTarget = ['MP3', 'AAC', 'OGG', 'WMA'].includes(targetFormat);
 
     return (
         <div className="flex h-full bg-mx-deepest animate-fade-in">
@@ -563,7 +667,9 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                                                             size={9}
                                                             className="animate-spin"
                                                         />{' '}
-                                                        Analyzing
+                                                        {f.stage === 'Converting'
+                                                            ? 'Converting'
+                                                            : 'Analyzing'}
                                                     </span>
                                                 </div>
                                             )}
@@ -573,6 +679,18 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                                                         <span className="text-[9px] font-semibold text-ok uppercase">
                                                             Done
                                                         </span>
+                                                        {f.convertedPath && (
+                                                            <span
+                                                                className="text-[10px] font-mono text-ink-muted ml-2"
+                                                                title={f.convertedPath}
+                                                            >
+                                                                →{' '}
+                                                                {f.convertedPath
+                                                                    .split('.')
+                                                                    .pop()
+                                                                    .toUpperCase()}
+                                                            </span>
+                                                        )}
                                                         {f.bpm && (
                                                             <span className="text-[10px] font-mono text-amber2 ml-2">
                                                                 {f.bpm.toFixed(1)} BPM
@@ -654,6 +772,11 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                     <p className="text-[9px] text-ink-muted mt-2">
                         WAV, FLAC, AIFF = Lossless · MP3, AAC, M4A, OGG = Lossy
                     </p>
+                    {qualityStats.missing > 0 && (
+                        <p className="text-[9px] text-ink-muted mt-1">
+                            {qualityStats.missing} track(s) without a file on disk not counted
+                        </p>
+                    )}
                 </div>
 
                 {/* Format Conversion */}
@@ -664,17 +787,24 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                         </span>
                         <RefreshCw size={12} className="text-ink-muted" />
                     </div>
-                    <label className="flex items-center justify-between p-2 rounded-mx-sm hover:bg-mx-hover cursor-pointer transition-all mb-2">
+                    <label
+                        className={`flex items-center justify-between p-2 rounded-mx-sm transition-all mb-2 ${
+                            convertOptions
+                                ? 'hover:bg-mx-hover cursor-pointer'
+                                : 'opacity-50 cursor-not-allowed'
+                        }`}
+                    >
                         <span className="text-[11px] text-ink-primary">Convert on import</span>
                         <input
                             type="checkbox"
                             checked={conversionEnabled}
+                            disabled={!convertOptions}
                             onChange={(e) => setConversionEnabled(e.target.checked)}
                             className="accent-amber2 w-3.5 h-3.5"
                         />
                     </label>
 
-                    {conversionEnabled && (
+                    {conversionEnabled && convertOptions && (
                         <div className="space-y-2.5 pt-1 border-t border-line-subtle">
                             <div>
                                 <label className="text-[10px] text-ink-muted uppercase tracking-wider font-semibold block mb-1">
@@ -682,20 +812,44 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                                 </label>
                                 <select
                                     value={targetFormat}
-                                    onChange={(e) => setTargetFormat(e.target.value)}
+                                    onChange={(e) => chooseTarget(e.target.value)}
                                     className="input-glass w-full text-[11px] py-1.5 px-2 rounded-mx-xs"
                                 >
-                                    <option value="WAV">WAV (Lossless)</option>
-                                    <option value="FLAC">FLAC (Lossless)</option>
-                                    <option value="AIFF">AIFF (Lossless)</option>
-                                    <option value="ALAC">ALAC (Lossless)</option>
-                                    <option value="MP3">MP3 (Lossy)</option>
-                                    <option value="AAC">AAC (Lossy)</option>
-                                    <option value="OGG">OGG Vorbis (Lossy)</option>
-                                    <option value="WMA">WMA (Lossy)</option>
-                                    <option value="M4A">M4A (Lossy)</option>
-                                    <option value="OPUS">Opus (Lossy)</option>
+                                    <optgroup label="Standard">
+                                        {targets
+                                            .filter((t) => t.standard)
+                                            .map((t) => (
+                                                <option
+                                                    key={t.id}
+                                                    value={t.id}
+                                                    disabled={!t.available}
+                                                    title={t.reason || undefined}
+                                                >
+                                                    {targetOptionLabel(t)}
+                                                </option>
+                                            ))}
+                                    </optgroup>
+                                    <optgroup label="More formats">
+                                        {targets
+                                            .filter((t) => !t.standard)
+                                            .map((t) => (
+                                                <option
+                                                    key={t.id}
+                                                    value={t.id}
+                                                    disabled={!t.available}
+                                                    title={t.reason || undefined}
+                                                >
+                                                    {targetOptionLabel(t)}
+                                                </option>
+                                            ))}
+                                    </optgroup>
                                 </select>
+                                {target && !target.available && (
+                                    <p className="text-[9px] text-bad mt-1">
+                                        No ffmpeg with this encoder ({target.reason}) - set a full
+                                        FFmpeg build in Settings &gt; Export.
+                                    </p>
+                                )}
                             </div>
 
                             {isLossyTarget && (
@@ -708,11 +862,16 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                                         onChange={(e) => setBitrate(e.target.value)}
                                         className="input-glass w-full text-[11px] py-1.5 px-2 rounded-mx-xs"
                                     >
-                                        <option value="128">128 kbps</option>
-                                        <option value="192">192 kbps</option>
-                                        <option value="256">256 kbps</option>
-                                        <option value="320">320 kbps</option>
+                                        {convertOptions.bitrates.map((kbps) => (
+                                            <option key={kbps} value={String(kbps)}>
+                                                {kbps} kbps
+                                            </option>
+                                        ))}
                                     </select>
+                                    <p className="text-[9px] text-ink-muted mt-1">
+                                        Lossy files keep their own bitrate when it is lower - never
+                                        raised.
+                                    </p>
                                 </div>
                             )}
 
@@ -726,11 +885,16 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                                     className="input-glass w-full text-[11px] py-1.5 px-2 rounded-mx-xs"
                                 >
                                     <option value="original">Original</option>
-                                    <option value="44100">44.1 kHz</option>
-                                    <option value="48000">48 kHz</option>
-                                    <option value="96000">96 kHz</option>
+                                    {(target?.sample_rates || []).map((rate) => (
+                                        <option key={rate} value={String(rate)}>
+                                            {formatKhz(rate)}
+                                        </option>
+                                    ))}
                                 </select>
                             </div>
+                            <p className="text-[9px] text-ink-muted">
+                                Files already in this format are imported as they are.
+                            </p>
                         </div>
                     )}
                 </div>
@@ -746,8 +910,12 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                             <span className="text-[11px] text-ink-primary">
                                 Backup originals before conversion
                             </span>
-                            <span className="text-[9px] text-ink-muted">
-                                Files are validated before originals are removed
+                            <span
+                                className={`text-[9px] ${backupOriginals ? 'text-ink-muted' : 'text-warn'}`}
+                            >
+                                {backupOriginals
+                                    ? 'Originals move to this folder after the converted file is checked and imported'
+                                    : 'Off: originals are deleted after the converted file is checked and imported'}
                             </span>
                         </div>
                         <input
@@ -757,12 +925,74 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                             className="accent-amber2 w-3.5 h-3.5"
                         />
                     </label>
-                    <div className="mt-2 p-2 bg-mx-input rounded-mx-xs border border-line-subtle flex items-center gap-2">
-                        <FolderOpen size={11} className="text-ink-muted shrink-0" />
-                        <span className="text-[9px] text-ink-muted font-mono truncate">
-                            ~/Music/RB_Backups/originals/
-                        </span>
-                    </div>
+                    {backupDirDraft === null ? (
+                        <div className="mt-2 p-2 bg-mx-input rounded-mx-xs border border-line-subtle flex items-center gap-2">
+                            <FolderOpen size={11} className="text-ink-muted shrink-0" />
+                            <span
+                                className="text-[9px] text-ink-muted font-mono truncate flex-1"
+                                title={convertOptions?.backup_dir || ''}
+                            >
+                                {convertOptions?.backup_dir || 'Backup folder unknown'}
+                            </span>
+                            <button
+                                type="button"
+                                disabled={!convertOptions}
+                                onClick={() => setBackupDirDraft(convertOptions?.backup_dir || '')}
+                                className="text-[9px] text-amber2 hover:underline shrink-0 disabled:opacity-50"
+                            >
+                                Change
+                            </button>
+                        </div>
+                    ) : (
+                        <div className="mt-2 space-y-1.5">
+                            <div className="flex items-center gap-1.5">
+                                <input
+                                    type="text"
+                                    value={backupDirDraft}
+                                    onChange={(e) => setBackupDirDraft(e.target.value)}
+                                    placeholder="Absolute folder path"
+                                    className="input-glass flex-1 min-w-0 text-[10px] py-1 px-2 rounded-mx-xs font-mono"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={browseBackupDir}
+                                    className="btn-secondary px-2 py-1 text-[10px] flex items-center gap-1"
+                                    title="Browse…"
+                                >
+                                    <FolderOpen size={10} />
+                                </button>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    disabled={savingBackupDir || !backupDirDraft.trim()}
+                                    onClick={() => saveBackupDir(backupDirDraft.trim())}
+                                    className="btn-primary px-2.5 py-1 text-[10px] disabled:opacity-50"
+                                >
+                                    Save
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={savingBackupDir}
+                                    onClick={() => setBackupDirDraft(null)}
+                                    className="btn-secondary px-2.5 py-1 text-[10px]"
+                                >
+                                    Cancel
+                                </button>
+                                {convertOptions?.backup_dir_custom && (
+                                    <button
+                                        type="button"
+                                        disabled={savingBackupDir}
+                                        onClick={() => saveBackupDir('')}
+                                        className="btn-secondary px-2.5 py-1 text-[10px] ml-auto"
+                                        title={convertOptions.backup_dir_default}
+                                    >
+                                        Default
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    )}
                 </div>
             </div>
         </div>

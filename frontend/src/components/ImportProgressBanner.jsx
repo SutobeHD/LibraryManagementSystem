@@ -18,6 +18,7 @@ const ACTIVE_STATES = new Set([
     'Resolving',
     'Downloading',
     'Downloaded',
+    'Converting',
     'Analyzing',
     'Importing',
     'ANLZ',

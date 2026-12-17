@@ -78,9 +78,12 @@ Answer: "Anbinden (Empfohlen): An die Import-Route anbinden, die Konvertierung l
 
 ## Task Queue
 
-- [ ] T1 Converter extensions (extra targets, kbps cap, resample-aware preflight) + `app/import_convert.py` + tests
-- [ ] T2 Routes: `convert` on both import routes, import options + backup-dir routes, settings default, quality stats only existing files + tests
-- [ ] T3 Import panel: options to the backend, targets from `/api/import/options`, backup folder row
+- [x] T1 Converter extensions (extra targets, kbps cap, resample-aware preflight) + `app/import_convert.py` + tests
+- [x] T2 Routes: `convert` on both import routes, import options + backup-dir routes, settings default, quality stats only existing files + tests
+- [x] T3 Import panel: options to the backend, targets from `/api/import/options`, backup folder row
 - [ ] T4 PC proof on the library copy (API + UI) + registry + changelog fragment
 
 ## Implementation Log
+
+- 2026-12-17 T1+T2 `7658e34` quality-stats only existing files (+ `missing`); `2136b80` convert on import (`app/import_convert.py`, converter extras ALAC/AAC/OGG/Opus/WMA encode-only, `_lossy_kbps_for`, resample-aware `_check_output`, both routes + `GET /api/import/options` + `POST /api/import/backup-dir`). 79 tests green (8 real-ffmpeg need `LMS_FFMPEG_FULL` - test sandbox hides `%LOCALAPPDATA%`).
+- 2026-12-17 T3 panel: targets + availability from `/api/import/options` (standard first, "More formats" optgroup, not-in-Rekordbox marked), bitrate only for lossy, rates per target, `convert` sent on upload (form field) + import-paths (body) only when on; backup folder row (Change / Browse / Default); row stage `Converting`; banner `Converting` active; quality card shows `missing`.
