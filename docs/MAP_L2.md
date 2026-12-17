@@ -4912,6 +4912,7 @@ Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job 
 - `test_reference_is_the_whole_song_not_a_short_lossless_clip_of_it()` — A 56-s WAV recording holding 40 s of a 184-s MP3 song (library group #317).
 - `test_reference_among_full_length_copies_is_lossless_then_bitrate()` — Copies within 2 s of the longest count as full length; there quality decides.
 - `test_reference_is_the_original_with_copies_not_another_edit_of_its_length()` — Another artist's edit within 2 s of the original (library group 'bass go').
+- `test_reference_family_with_a_lossless_file_beats_a_longer_lossy_only_edit()` — Original AIFF + its MP3 vs a 1.5 s longer edit that exists only as MP3s.
 - `test_split_of_a_big_component_looks_up_each_pair_about_once()` — 300 files of one length chained by matches: the pick must not rescan all pairs.
 - `test_groups_do_not_chain_through_a_recording()` — A DJ-set recording that contains two tracks must not glue those tracks together.
 - `test_build_groups_honours_cancel()`

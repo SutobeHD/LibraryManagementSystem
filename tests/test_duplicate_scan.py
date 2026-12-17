@@ -251,6 +251,43 @@ def test_reference_is_the_original_with_copies_not_another_edit_of_its_length(
     assert sorted(members[2:]) == sorted((name, ds.KIND_PARTIAL) for name, *_ in items[2:])
 
 
+@pytest.mark.parametrize(
+    "exact_copy", [True, False], ids=["edit-mp3-with-an-exact-copy", "edit-mp3-320-and-mp3-128"]
+)
+def test_reference_family_with_a_lossless_file_beats_a_longer_lossy_only_edit(
+    exact_copy: bool,
+) -> None:
+    """Original AIFF + its MP3 vs a 1.5 s longer edit that exists only as MP3s.
+
+    Picking the copy family by its longest file alone made the edit's lossy MP3
+    the reference (auto KEEP), the lossless original and its copy only possible
+    matches, the original's copy not pre-ticked. A family with a lossless file
+    comes first; length decides between two families only after that.
+    """
+    song = music_like(120, 21)
+    half = len(song) // 2
+    edit = np.concatenate([song[:half], music_like(120, 22)[half:]])
+    edit_mp3 = noisy(edit, 60, 24)
+    if exact_copy:
+        copy = ("bass go (edit) copy.mp3", edit_mp3.copy(), 305.08, int(40_000 * 305.08) + 300)
+    else:
+        copy = ("bass go (edit) 128.mp3", noisy(edit, 200, 25), 305.09, int(16_000 * 305.09))
+    (group,) = _groups_of(
+        [
+            ("bass go.aiff", song, 303.6, int(192_000 * 303.6) + 400),
+            ("bass go.mp3", noisy(song, 60, 23), 303.61, int(40_000 * 303.61)),
+            ("bass go (edit).mp3", edit_mp3, 305.08, int(40_000 * 305.08)),
+            copy,
+        ]
+    )
+    members = _members(group)
+    assert members[:2] == [("bass go.aiff", ds.KIND_REFERENCE), ("bass go.mp3", ds.KIND_ENCODE)]
+    assert ("bass go (edit).mp3", ds.KIND_PARTIAL) in members[2:]
+    assert all(
+        kind == ds.KIND_PARTIAL and name.startswith("bass go (edit)") for name, kind in members[2:]
+    )
+
+
 def test_split_of_a_big_component_looks_up_each_pair_about_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

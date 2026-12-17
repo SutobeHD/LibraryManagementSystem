@@ -15,8 +15,9 @@ Flow of :func:`run_scan` (one library scan):
                      it directly (no chains). The reference is the best copy
                      (lossless, then real kbps) among the full-length files
                      that have an ``exact``/``encode`` copy and those copies,
-                     of the copy family that holds the longest of them; next
-                     to a ``partial`` member it is not "the better copy".
+                     of one copy family (one with a lossless file first, then
+                     the one that holds the longest file); next to a
+                     ``partial`` member it is not "the better copy".
 
 Match classes (``kind``):
   * ``exact``   identical decoded audio and duration (copy, retag, WAV/FLAC/AIFF
@@ -421,9 +422,11 @@ def _pick_reference(
     the pool is the full-length files with an ``exact``/``encode`` copy plus those
     copies; all full-length files only when none of them has a copy. When the
     edit has a copy too, the pool holds two copy families and a few tag bytes
-    (a hair more kbps) would pick between the recordings again: only the family
-    of the longest pool file counts. If that is the edit's family, the edit
-    stays the reference; length cannot tell it from the original.
+    (a hair more kbps) would pick between the recordings again, so one family
+    is picked first: one with a lossless file (the reference stays the best
+    copy, a lossy-only edit never beats a lossless original), then the one
+    that holds the longest file. If that is the edit's family, the edit stays
+    the reference; length cannot tell it from the original.
     ``copies(x, members)`` gives those copies of ``x``; it may also hold members
     grouped since, so only the ones still in ``members`` count.
     """
@@ -436,15 +439,23 @@ def _pick_reference(
             if y in length:
                 families.union(x, y)
 
+    def lossless(x: int) -> bool:
+        return Path(stats[x].path).suffix.lower() in LOSSLESS_EXT
+
     def quality(x: int) -> tuple[bool, float, int]:
         kbps = stats[x].size * 8 / 1000 / length[x] if length[x] > 0 else 0.0
-        return (Path(stats[x].path).suffix.lower() in LOSSLESS_EXT, kbps, -x)
+        return (lossless(x), kbps, -x)
 
-    pool = list(families.parent)
-    if not pool:
+    if not families.parent:
         return max(full, key=quality)
-    top = families.find(max(pool, key=lambda x: (length[x], -x)))
-    return max((x for x in pool if families.find(x) == top), key=quality)
+    by_root: dict[int, list[int]] = {}
+    for x in families.parent:
+        by_root.setdefault(families.find(x), []).append(x)
+    top = max(
+        by_root.values(),
+        key=lambda fam: (any(map(lossless, fam)), max((length[x], -x) for x in fam)),
+    )
+    return max(top, key=quality)
 
 
 class ScanCancelled(Exception):
