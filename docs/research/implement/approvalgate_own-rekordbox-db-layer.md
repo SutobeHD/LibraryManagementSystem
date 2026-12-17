@@ -31,6 +31,7 @@ superseded_by: []
 - 2026-12-02 — `implement/review_` — plan revision 2 (P + T + M + B + X + Q re-run on the 9 round-1 reasons + 3 notes + 3 own finds: 17 steps with Step 9 → 9a / 9b / 9c, TM1-TM17, R1-R92, 20 tasks); Plan-Reviewer round 2
 - 2026-12-16 — `implement/rework_` — Plan-Reviewer round 2 REWORK (5 reasons, checked against `main` `3a3d804`, 127 commits past the plan's base `2c7bec1`): goals + test plan (parity census missed 4 string-dispatched reads + new facade `get_artist_by_id`), task queue (format-converter rollback reworked on `main` → Step 9b restore claims obsolete; 21 of 91 plan refs moved / changed), task queue (test census 24 gated files), open questions + affected docs (open user decision `eigene-db-schicht-umfang` in `docs/features/_decisions.toml` not mapped), prior art (smart-list write contract of `smart-playlists-rekordbox-format`, PR #140)
 - 2026-12-16 — `implement/review_` — plan revision 3 (P + T + M + B + X + Q re-run on the 5 round-2 reasons + 3 notes; refs re-pinned to `main` `3a3d804`; D0 scope decision mapped to `eigene-db-schicht-umfang`; 36-method parity census; smart-list contract for PR #140; 17 steps, TM1-TM17, R1-R96, 20 tasks); Plan-Reviewer round 3
+- 2026-12-17 — `implement/approvalgate_` — plan reviewed (P+T+M+B+X+V) + mockup/summary ready, awaiting approval: Plan-Reviewer round 3 PASS against `main` `605c9ac` + open PRs (15 / 15 boxes, 10 non-blocking task notes N1-N10); Approval Summary + backend example (key setup, read-parity run, status fields, one write's master.db footprint, restore, stick)
 
 ## Original Idea (verbatim — never edit)
 
@@ -881,27 +882,67 @@ Plan-Reviewer pass by agent res-owndb (no sub-agents; same agent wrote rev 3 →
 
 ## Approval Summary
 
-Stage 3 Mockup+Summary-Agent (after Plan-Reviewer PASS). **Plain user-facing English — NOT Caveman.** This block is what the user reads to decide yes/no. ≤200 words. No `file:line` jargon — describe effects, not internals.
-
-- **What it does:** 1–2 sentences, plain language. What the feature gives the user.
-- **What you'll notice:** bullet list of user-visible effects (new button, faster scan, new export option, …).
-- **Scope:** N files touched · N tasks · effort S/M/L · risk low/med/high.
-- **Rollback:** one line — how it's undone if you dislike it after merge.
-- **Mockup:** see `## Mockup` below.
+- **What it does:** Replaces `rbox` — the outside library behind every read and write of your Rekordbox collection and USB stick database — with our own code in this repo, so we can fix and extend it ourselves, including what rbox cannot do (delete tracks, My Tags, cues, smart-list edits, history, play counts).
+- **What you'll notice:**
+  - Nothing at first. The app switches to the new code only after it matched rbox on a copy of your library and Rekordbox opened that copy without complaint.
+  - Before the first change of each session the app keeps a checked copy of your Rekordbox library (last 5, a pause of a few seconds).
+  - USB: the stick database is built fresh instead of patched from a template, and play counts reach the stick.
+- **Defaults you accept with `/approve`:** full replacement (not "only the missing writes first"); new dependency `sqlcipher3`; code in this repo (own repo later possible); the public Rekordbox key stays out of the repo — you paste it once; about 5 test sessions of 30–60 minutes on a library copy (Rekordbox ones offline); `rbox-upgrade` dropped. Details: Implementation Plan → Gate decisions.
+- **Scope:** about 130 files (46 new, about 80 changed — mostly tests and docs —, 5 removed) · 20 tasks · effort XL · risk medium.
+- **Rollback:** until the last task, one setting back to rbox plus a restart; the library comes back from the automatic copy with one command.
+- **Mockup:** see `## Mockup` (backend example).
 
 ## Mockup
 
-Stage 3 Mockup+Summary-Agent. Adaptive to feature type — decide from `## API / UX Surface`:
-
-- **UI feature** (has frontend components): write a self-contained static wireframe to `docs/research/mockups/<slug>.html` (inline CSS, no build step, no external assets — open in a browser locally). Fill the **UI** block below. Leave the **Backend** block empty/removed.
-- **Backend / DSP / USB / DB feature** (no visible UI): fill the **Backend** block with a concrete example — sample API request/response, CLI/log output, or before→after data (metadata tags, USB tree, DB rows). Show the shape the user will actually see. Leave the **UI** block empty/removed.
-
-### UI — mockup file
-- `docs/research/mockups/<slug>.html` — <one-line layout + key-interaction description>
-
 ### Backend — concrete example
+What you see during the switch-over (numbers illustrative except the 4719 tracks; reports never contain titles or paths of your tracks).
+
 ```text
-<sample response / CLI output / before→after — the user-visible shape>
+# 1) One-time key setup (default D3): the key is typed or piped, never a command-line argument
+> python scripts/rbdb_tool.py key set master --db "D:\rb-copy\master.db"
+Rekordbox master.db key (input hidden):
+key ok (opens the copy, 46 tables) -> saved to %APPDATA%\MusicLibraryManager\rbdb-keys.json     exit 0
+
+# 2) Test session 1 (T4): read parity on two copies of a library copy
+> python scripts/rbdb_tool.py parity-read --db "D:\rb-copy\master.db"
+real master.db fingerprint unchanged; Rekordbox not running
+copies: A (rbox) + B (rbdb) under tmp\rbdb\parity-20261218-101500\
+schema: DBVersion 6000, digest 3f1c…a9, known = yes
+read                          rows   diffs  rbox ms  rbdb ms
+get_contents                  4719       0      910      820
+get_cues                     11873       0      240      205
+get_playlist_tree              612       0       35       30
+get_artists / get_albums  1874/2311      0       60       48
+... 36 census reads, then all 46 tables row by row
+RESULT  PASS  (0 diffs)   report: tmp\rbdb\parity-read-20261218-101500.json   exit 0
+
+# 3) GET /api/library/status — two new fields, everything else unchanged
+before: {"loaded": true, "mode": "live", "path": "C:\\Users\\<you>\\AppData\\Roaming\\Pioneer\\rekordbox\\master.db",
+         "tracks": 4719, "playlists": 612, "loading_current_item": "Idle"}
+after:  {...same..., "db_backend": "own",  "db_backend_state": "ok"}
+no key: {...same..., "db_backend": "rbox", "db_backend_state": "fallback_key_missing"}   # until the last task
+
+# 4) One playlist create on the new layer — what lands in master.db
+sidecar log
+  INFO op=rbdb_backup family=rbdbbak bytes=187432960 kept=5 copy_ms=1410 verify_ms=2630 ok=True
+  INFO op=rbdb_write kind=create_playlist rows=1 usn=48211-48212 elapsed_ms=38
+djmdPlaylist      + ID=184486657 UUID=6f1d…  Name="Warm-up"  ParentID="root"  Attribute=0  Seq=14
+                    rb_local_usn=48212  created_at = updated_at = "2026-12-18 10:21:07.412 +00:00"
+agentRegistry     localUpdateCount int_1  48210 -> 48212
+masterPlaylists6.xml
+                  + <NODE Id="AFF0B01" ParentId="0" Attribute="0" Timestamp="1797589267412" Lib_Type="0" CheckType="0"/>
+beside master.db  + master.db.rbdbbak-20261218-102105-113402 (+ -wal, masterPlaylists6.xml)   newest 5 kept
+
+# 5) Undo a session (app + Rekordbox closed)
+> python scripts/rbdb_tool.py restore rbdbbak 20261218-102105-113402
+checks: Rekordbox not running, app not answering on :8000, set complete, quick_check ok
+current files saved as master.db.prerestore-20261218-110233-501877
+restored 3 files     exit 0
+
+# 6) USB stick after a sync with the schema writer (T14b)
+PIONEER/rekordbox/exportLibrary.db   built fresh from the schema — no 16-slot template, no -wal / -shm left
+  content rows 412, djPlayCount = library play count (today: 0), journal_mode DELETE
+PIONEER/rekordbox/export.pdb         byte layout unchanged; play_count column now = library play count
 ```
 
 ---
