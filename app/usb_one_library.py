@@ -1068,6 +1068,7 @@ class OneLibraryUsbWriter:
 
         # Stage 2 — populate slots via update_content (the working path)
         not_on_stick = 0
+        failed: list[tuple[int, dict]] = []
         for i, t in enumerate(all_tracks):
             # None: a kept stick DB could not add the new row this track needed.
             if i >= slot_count or placeholders[i] is None:
@@ -1201,9 +1202,16 @@ class OneLibraryUsbWriter:
                     f"[OneLibrary] Slot {i} update failed for track {t.get('id')}: {e}",
                     exc_info=False,
                 )
+                failed.append((i, t))
 
-        # Kept stick DB: plays of tracks that leave go before their rows do.
+        # Kept stick DB: plays of tracks that leave go before their rows do. A
+        # track whose write failed has not left: its row stays as it was.
+        unchanged: set[int] = set()
         if plan is not None and history is not None:
+            unchanged = self._keep_failed_rows(
+                db, failed, placeholders, plan, used_refs, art_live, content_id_map
+            )
+            populated |= unchanged
             history_counts = usb_history.drop_entries(
                 db, history, {int(placeholders[i].id) for i in populated}
             )
@@ -1221,7 +1229,7 @@ class OneLibraryUsbWriter:
                 logger.debug(f"[OneLibrary] couldn't delete unused slot {unused.id}: {exc}")
 
         # The template's property row says 16 whatever the stick holds.
-        self._set_number_of_contents(db, used_slots)
+        self._set_number_of_contents(db, used_slots + len(unchanged))
 
         self._drop_template_refs(db, template_refs, used_refs)
 
@@ -1315,6 +1323,11 @@ class OneLibraryUsbWriter:
             )
             if history_counts["lost"]:
                 history_note += f", {history_counts['lost']} not kept (see log)"
+        if unchanged:
+            history_note = (
+                f", {len(unchanged)} more left as the last sync wrote them "
+                f"(write failed, see log)" + history_note
+            )
         if skipped_overflow > 0:
             yield {
                 "stage": "warning",
@@ -1366,6 +1379,52 @@ class OneLibraryUsbWriter:
             )
             return None, {"lists": 0, "kept": 0, "dropped": 0, "lost": plays}
         return plan, None
+
+    def _keep_failed_rows(
+        self,
+        db,
+        failed: list[tuple[int, dict]],
+        slots: list,
+        plan: usb_history.SlotPlan,
+        used_refs: dict[str, set[int]],
+        art_live: set[int],
+        content_id_map: dict[str, str],
+    ) -> set[int]:
+        """Slot indices whose stick row stays as the last sync wrote it.
+
+        Stage 2 failed for these tracks (an rbox error, a full stick when a
+        changed file is copied again). Stage 3 would delete their rows and with
+        them the plays and player data of tracks that never left the stick. A
+        row stays when its file is still on the stick; its refs and cover stay
+        in use and it stays in its playlists. A new row (not in `plan.kept`)
+        goes as before.
+        """
+        unchanged: set[int] = set()
+        for i, t in failed:
+            slot = slots[i]
+            if slot is None or int(slot.id) not in plan.kept:
+                continue
+            try:
+                row = db.get_content_by_id(int(slot.id))
+            except Exception as exc:  # rbox OneLibraryError: the row goes as before
+                logger.warning("[OneLibrary] stick row %s not read back: %s", slot.id, exc)
+                continue
+            if row is None or not _exists_safe(self.usb_root / (row.path or "").lstrip("/")):
+                continue
+            for table in _REF_TABLES:
+                ref = getattr(row, f"{table}_id", None)
+                if ref is not None:
+                    used_refs[table].add(int(ref))
+            if row.image_id:
+                art_live.add(int(row.image_id))
+            content_id_map[t["id"]] = str(row.id)
+            unchanged.add(i)
+        if unchanged:
+            logger.warning(
+                "[OneLibrary] %d track(s) not written keep their stick row from the last sync",
+                len(unchanged),
+            )
+        return unchanged
 
     def _wanted_files(self, tracks: list[dict], audio_copy: bool) -> list[tuple[str, int] | None]:
         """`(USB path, source size)` per track, None for a track without a file to copy.

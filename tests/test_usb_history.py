@@ -262,6 +262,41 @@ def test_track_that_left_drops_its_plays_new_track_gets_own_row(
     assert set(onelib._pdb_tracks(tables)) == set(after["rows"])
 
 
+def test_failed_write_keeps_the_row_and_its_plays(onelib, tmp_path, no_analysis, monkeypatch):
+    """A played track whose new file cannot be copied (full stick) has not left the stick."""
+    from app import usb_one_library
+
+    source = onelib._library(tmp_path, 6)
+    stick = tmp_path / "stick"
+    _final(onelib._sync(stick, source))
+    before = _state(stick)
+
+    changed = next(t for t in source.tracks if t["title"] == "Track 0001")
+    Path(changed["path"]).write_bytes(b"\xff\xfb" + b"\x02" * 200)  # re-tagged: size differs
+    real_copy = usb_one_library._copy_file_atomic
+
+    def full_stick(src: Path, dst: Path) -> None:
+        if Path(src) == Path(changed["path"]):
+            raise OSError(28, "No space left on device")
+        real_copy(src, dst)
+
+    monkeypatch.setattr(usb_one_library, "_copy_file_atomic", full_stick)
+    _stand_in_plays(monkeypatch, {"Track 0001": 2, "Track 0003": 1})
+    final = _final(onelib._sync(stick, source))
+    after = _state(stick)
+
+    assert final["history"] == {"lists": 1, "kept": 3, "dropped": 0, "lost": 0}
+    assert final["message"].startswith(
+        "OneLibrary export written: 5 tracks, 1 more left as the last sync wrote them"
+    )
+    assert after["ids"] == before["ids"]
+    assert after["rows"] == before["rows"]
+    assert after["playlists"] == before["playlists"]
+    assert after["number"] == 6
+    tables = onelib._read_pdb(stick / "PIONEER" / "rekordbox" / "export.pdb")
+    assert set(onelib._pdb_tracks(tables)) == set(after["rows"])
+
+
 def test_plays_only_of_tracks_that_left_rebuild_from_template(
     onelib, tmp_path, no_analysis, monkeypatch
 ):

@@ -7094,6 +7094,7 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `test_fresh_stick_writes_no_history()`
 - `test_resync_keeps_rows_of_played_tracks()`
 - `test_track_that_left_drops_its_plays_new_track_gets_own_row()`
+- `test_failed_write_keeps_the_row_and_its_plays()` — A played track whose new file cannot be copied (full stick) has not left the stick.
 - `test_plays_only_of_tracks_that_left_rebuild_from_template()`
 - `test_playlists_not_cleared_rebuilds_and_warns()`
 - `test_real_history_rows_survive_resync()`
