@@ -5844,6 +5844,11 @@ class UsbSyncReq(BaseModel):
     # Default to BOTH formats so Rekordbox auto-detects (exportLibrary.db) AND
     # older Rekordbox / manual XML import (rekordbox.xml) both work out of the box.
     library_types: list[str] | None = ["library_one", "library_legacy"]
+    # sync_type=metadata only (app/usb_metadata_sync.py); None = PC is Main, every category.
+    metadata_mode: str | None = None  # smart | manual
+    metadata_main: str | None = None  # pc | usb (manual mode)
+    metadata_categories: list[str] | None = None
+    dry_run: bool | None = False  # metadata: plan only, nothing written
 
 
 class UsbEjectReq(BaseModel):
@@ -5955,7 +5960,21 @@ def _get_or_create_profile(device_id: str) -> dict:
 
 @app.post("/api/usb/sync", dependencies=[Depends(require_session)])
 def usb_sync(r: UsbSyncReq):
-    """Sync a specific USB device — works in both Live and XML modes."""
+    """Sync a specific USB device — works in both Live and XML modes.
+
+    sync_type=metadata: 400 for an unknown mode / main / category, 409 while Rekordbox
+    runs and the plan would write stick values into master.db (nothing written then).
+    """
+    metadata_options = None
+    if r.sync_type == "metadata":
+        from .usb_metadata_sync import OptionsError, SyncOptions
+
+        try:
+            metadata_options = SyncOptions.parse(
+                r.metadata_mode, r.metadata_main, r.metadata_categories, r.dry_run
+            )
+        except OptionsError as e:
+            raise HTTPException(400, str(e)) from None
     profile = _get_or_create_profile(r.device_id)
     if not db.active_db:
         raise HTTPException(400, "No library loaded")
@@ -5979,10 +5998,12 @@ def usb_sync(r: UsbSyncReq):
         for event in engine.sync_playlists(profile, r.playlist_ids, libs):
             results.append(event)
     elif r.sync_type == "metadata":
-        for event in engine.sync_metadata(profile, libs):
+        for event in engine.sync_metadata(profile, libs, metadata_options):
             results.append(event)
 
     last = results[-1] if results else {"stage": "error", "message": "No events"}
+    if last.get("code") == "rekordbox_running":
+        raise HTTPException(409, last.get("message") or "Rekordbox is running.")
     return {"status": "success" if last.get("stage") == "complete" else "error", "result": last}
 
 

@@ -757,6 +757,9 @@ class OneLibraryUsbWriter:
         self._dest_resolver = dest_resolver
         self._shared_names = folder_names
         self._names = folder_names or FolderNames(self.music_dir)
+        # Metadata sync: source track id -> {suffix: {tag key: bytes}} the stick keeps
+        # from its previous ANLZ files (categories not synced, see usb_metadata_sync).
+        self.anlz_keep: dict[str, dict[str, dict[Any, bytes]]] = {}
 
     def ensure_structure(self):
         for d in (self.rb_dir, self.anlz_root, self.artwork_dir, self.music_dir):
@@ -1904,8 +1907,11 @@ class OneLibraryUsbWriter:
 
         bucket, inner = self._anlz_bucket(int(content_id))
         target_dir = self.anlz_root / bucket / inner
+        keep = self.anlz_keep.get(str(track.get("id")))
         for src_dat in self._anlz_sources(track, source):
-            written = anlz_usb_export.export_trio(src_dat, target_dir, usb_audio_path)
+            written = anlz_usb_export.export_trio(
+                src_dat, target_dir, usb_audio_path, keep_tags=keep
+            )
             if written:
                 return f"/PIONEER/USBANLZ/{bucket}/{inner}/{written[0]}"
         return None
