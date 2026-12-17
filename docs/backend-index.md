@@ -113,9 +113,10 @@ Marker convention in the route tables below:
 | GET | `/api/projects` | List `.rbep` project files |
 | POST | `/api/projects/save` `[AUTH]` | Save non-destructive edit project to `.rbep` |
 | GET | `/api/projects/{name}` | Load and parse a specific `.rbep` project |
-| GET | `/api/projects/rbep/list` | List available `.rbep` files |
+| GET | `/api/projects/rbep/list` | List available `.rbep` files (`%APPDATA%/MusicLibraryManager/edit-projects` + legacy `archive/data/prj`, read-only) |
 | GET | `/api/projects/rbep/{name}` | Get parsed content of a `.rbep` project |
 | GET | `/api/projects/rbep/{name}/raw` | The `.rbep` file as written (DAW browser opens a listed project); 404 outside the project folder |
+| POST | `/api/projects/rbep/{name}` `[AUTH]` | DAW Save: `{content, overwrite}` -> `<name>.rbep` in the project folder, text as sent; 409 when `overwrite` is false and the name is listed, 400 for a name no file may have |
 
 ### Library Management Endpoints
 | Method | Path | Description |

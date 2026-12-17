@@ -923,7 +923,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `get_multiband_waveform()` — Returns 3-band waveform data for professional visualization.
 - `FileRevealReq`
 - `file_reveal()` — Open the OS file explorer pointing at the given audio file path.
-- `file_write()` — Writes text content to a file (used for .rbep project saving).
+- `file_write()` — Writes text content to a file.
 - `clean_xml()` — Load an uploaded Rekordbox XML as the XML library.
 - `get_genres()`
 - `genre_atlas_suggest()` — Ranked genre candidates (with reasons) for free-form track metadata.
@@ -1114,6 +1114,8 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `rbep_list()` — List available .rbep project files.
 - `rbep_raw()` — A listed project's .rbep as written, for the DAW to open like a picked file.
 - `rbep_get()` — Parse and return a .rbep project by name.
+- `RbepSaveReq`
+- `rbep_save()` — Save a DAW project as <name>.rbep in the project folder /api/projects/rbep/list reads.
 - `analyze_audio()` — Submit an audio file for background analysis at the requested or stored depth.
 - `get_analysis_status()` — Check the status/result of a background audio analysis job.
 - `analyze_track_full()` — Analyze a track with our engine and write BPM, key, waveforms, beatgrid
@@ -1472,10 +1474,14 @@ In-process token-bucket rate limiter for the FastAPI sidecar.
 
 RBEP Parser — Parses Rekordbox Editor Project (.rbep) files.
 
+- `projects_dir()` — %APPDATA%/MusicLibraryManager/edit-projects: where the DAW saves and lists projects.
+- `project_path()` — ``<directory>/<name>.rbep``; ValueError unless that file lies directly in ``directory``.
+- `find_project()` — The .rbep file of a listed project: project folder first, then the legacy folder.
+- `save_project()` — Write ``<name>.rbep`` into the project folder, the text exactly as sent.
 - `RbepProject` — Represents a parsed .rbep project file.
 - `  RbepProject.to_dict()` — Convert the project to a JSON-serializable dict.
-- `list_projects()` — List all available .rbep project files.
-- `parse_project()` — Parse a specific .rbep project file by name.
+- `list_projects()` — All .rbep projects; a name in the project folder hides the same name in the legacy one.
+- `parse_project()` — Parse a listed .rbep project by name (with or without the .rbep extension).
 
 ### `app/rekordbox_bridge.py`
 
@@ -1998,7 +2004,8 @@ RbepSerializer — .rbep XML Parser/Serializer Handles the critical Beat ↔ Sec
 - `serializeRbep()` — ─── .rbep XML SERIALIZER ────────────────────────────────────────────────────── Serialize a runtime…
 - `loadRbepFile()` — ─── PROJECT FILE I/O ────────────────────────────────────────────────────────── Load a .rbep file f…
 - `fetchProjectXml()` — The .rbep text of a project in the DAW's project folder (the list the DAW browser shows).
-- `saveRbepFile()` — Save a project to a .rbep file.
+- `fetchProjectNames()` — Names of the projects in the project folder (what the DAW browser lists).
+- `saveRbepProject()` — Save a project into the project folder as `<name>.rbep`.
 
 ### `frontend/src/audio/RbepSerializer.test.js`
 
@@ -2255,6 +2262,17 @@ node --import ./frontend/src/components/artistHub/useArtistCatalogue.test.resolv
 
 useArtistDetailActions — the click handlers of the artist detail view.
 
+### `frontend/src/components/daw/projectSave.js`
+
+DAW Save: which file in the project folder a project goes to.
+
+- `ownFileName()` — export function projectFileName(name) { let stem = String(name ??
+- `saveProject()` — export function freeProjectName(name, takenNames) { const taken = new Set(takenNames.map((n) => n.t…
+
+### `frontend/src/components/daw/projectSave.test.js`
+
+DAW Save never replaces another project on a first save.
+
 ### `frontend/src/components/daw/timeline/useTimelineEvents.js`
 
 useTimelineEvents — Event-handler layer for DawTimeline Owns: - Hit-testing for cue flags (hot + memory) - Mouse down/move/up handlers (cli…
@@ -2285,7 +2303,7 @@ useDawKeyhandlers — Pure key-event handlers for the DJ Edit DAW.
 
 useDawProject — Project persistence hook for the DJ Edit DAW Owns: • File input ref used by the hidden <input type="file" /> • `skipNextAut…
 
-- `useDawProject()`
+- `useDawProject()` — state.project.filepath: the project's own file in the project folder ('<name>.rbep'), '' until its …
 
 ### `frontend/src/components/daw/useDawShortcuts.js`
 
@@ -6144,13 +6162,20 @@ Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser.
 
 ### `tests/test_rbep_project_save.py`
 
-The DJ-Edit DAW's Save writes its .rbep through /api/file/write into the project folder.
+The DJ-Edit DAW saves its .rbep projects through POST /api/projects/rbep/{name}.
 
 - `prj_dir()`
 - `test_daw_save_lands_in_the_project_folder_and_is_listed()`
+- `test_projects_live_in_app_data_not_in_the_code_tree()`
+- `test_a_second_edit_of_the_same_track_never_overwrites_the_first()`
+- `test_a_project_saves_over_its_own_file()`
 - `test_crlf_content_is_written_byte_for_byte()`
-- `test_project_folder_takes_only_rbep()`
-- `test_rbep_outside_the_project_folder_stays_blocked()`
+- `test_file_write_keeps_crlf_too()`
+- `test_file_write_no_longer_writes_into_the_project_folder()`
+- `test_a_name_that_is_no_plain_file_name_is_refused()`
+- `test_a_listed_file_with_an_odd_name_opens_and_saves_back()`
+- `test_save_needs_a_session()`
+- `test_projects_in_the_old_code_tree_folder_stay_listed_and_open()`
 - `test_a_listed_project_opens_as_written()`
 - `test_a_reopened_project_is_never_served_from_the_browser_cache()`
 - `test_raw_open_stays_inside_the_project_folder()`

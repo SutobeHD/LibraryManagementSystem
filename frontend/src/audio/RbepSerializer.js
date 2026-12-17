@@ -696,33 +696,37 @@ export async function fetchProjectXml(name) {
 }
 
 /**
- * Save a project to a .rbep file.
+ * Names of the projects in the project folder (what the DAW browser lists).
+ *
+ * @returns {Promise<string[]>}
+ */
+export async function fetchProjectNames() {
+    const { default: api } = await import('../api/api.js');
+    const res = await api.get('/api/projects/rbep/list');
+    return (Array.isArray(res.data) ? res.data : []).map((p) => p.name);
+}
+
+/**
+ * Save a project into the project folder as `<name>.rbep`. The backend owns the folder
+ * (it must outlive the desktop sidecar's temp code dir), so only the name is sent.
  *
  * @param {Object} project - Runtime project object
- * @param {string} filepath - Target file path
- * @returns {Promise<void>}
+ * @param {string} name - File name without `.rbep`
+ * @param {{ overwrite?: boolean }} [opts] - Without overwrite the backend answers 409 when
+ *   a project has that name: a first save never replaces another project
+ * @returns {Promise<string>} Where the backend saved the file
  */
-export async function saveRbepFile(project, filepath) {
+export async function saveRbepProject(project, name, { overwrite = false } = {}) {
     const xmlString = serializeRbep(project);
-
-    // Try Tauri native file write first (desktop context)
-    if (window.__TAURI__) {
-        try {
-            const { invoke } = await import('@tauri-apps/api/core');
-            await invoke('plugin:fs|write_text_file', { path: filepath, contents: xmlString });
-            return;
-        } catch (e) {
-            console.warn('[RbepSerializer] Tauri fs write failed, falling back to backend:', e);
-        }
-    }
-
-    // Fallback: POST to backend via api instance (includes session token + proper headers)
-    // Lazy-import api to avoid circular deps at module level
     const { default: api } = await import('../api/api.js');
-    const res = await api.post('/api/file/write', { path: filepath, content: xmlString });
+    const res = await api.post(`/api/projects/rbep/${encodeURIComponent(name)}`, {
+        content: xmlString,
+        overwrite,
+    });
     if (res.data?.status !== 'success') {
-        throw new Error(res.data?.message || 'Backend file write returned no success status');
+        throw new Error(res.data?.detail || 'Backend project save returned no success status');
     }
+    return res.data.path;
 }
 
 export default {
@@ -735,5 +739,6 @@ export default {
     projectFromDawState,
     loadRbepFile,
     fetchProjectXml,
-    saveRbepFile,
+    fetchProjectNames,
+    saveRbepProject,
 };

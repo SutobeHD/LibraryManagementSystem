@@ -136,9 +136,10 @@ from .playcount_sync import (
     resolve_playcounts,
     save_usb_sync_meta,
 )
-from .rbep_parser import DEFAULT_PRJ_DIR as RBEP_PRJ_DIR
+from .rbep_parser import find_project as rbep_find_project
 from .rbep_parser import list_projects as rbep_list_projects
 from .rbep_parser import parse_project as rbep_parse_project
+from .rbep_parser import save_project as rbep_save_project
 from .rekordbox_bridge import BeatgridsLoadingError, PlaylistNotFoundError, RekordboxBridge
 from .services import (
     AudioEngine,
@@ -1087,7 +1088,7 @@ _FILE_WRITE_EXTENSIONS = {".rbep", ".json", ".txt", ".cue", ".m3u", ".m3u8"}
 
 @app.post("/api/file/write", dependencies=[Depends(require_session)])
 async def file_write(r: FileWriteReq):
-    """Writes text content to a file (used for .rbep project saving).
+    """Writes text content to a file. The DAW saves projects via POST /api/projects/rbep/{name}.
 
     SECURITY: previously wrote to *any* path on disk ("we trust the path")
     which made every unauthenticated caller a remote-file-write primitive.
@@ -1112,13 +1113,7 @@ async def file_write(r: FileWriteReq):
                 detail=f"File extension not allowed for write: {resolved.suffix}",
             )
 
-        # The DAW saves its .rbep projects into the folder /api/projects/rbep/list reads.
-        in_project_dir = resolved.suffix.lower() == ".rbep" and resolved.is_relative_to(
-            RBEP_PRJ_DIR.resolve()
-        )
-        if not in_project_dir and not any(
-            resolved.is_relative_to(root) for root in ALLOWED_AUDIO_ROOTS
-        ):
+        if not any(resolved.is_relative_to(root) for root in ALLOWED_AUDIO_ROOTS):
             logger.warning(
                 "SECURITY: Blocked /api/file/write outside allowed roots: %s",
                 resolved,
@@ -1129,8 +1124,7 @@ async def file_write(r: FileWriteReq):
             )
 
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        # newline="": the content as sent. Text mode on Windows turned the CRLF of every
-        # saved .rbep into CR CR LF.
+        # newline="": the content as sent. Text mode on Windows turned every CRLF into CR CR LF.
         with open(resolved, "w", encoding="utf-8", newline="") as f:
             f.write(r.content)
 
@@ -6378,9 +6372,8 @@ def rbep_list():
 @app.get("/api/projects/rbep/{name}/raw")
 def rbep_raw(name: str) -> FileResponse:
     """A listed project's .rbep as written, for the DAW to open like a picked file."""
-    prj_dir = RBEP_PRJ_DIR.resolve()
-    path = (prj_dir / f"{name}.rbep").resolve()
-    if path.parent != prj_dir or not path.is_file():
+    path = rbep_find_project(name)
+    if path is None:
         raise HTTPException(404, f"Project '{name}' not found")
     # no-store: with only Last-Modified the browser reused its first copy, so a project
     # reopened after a save came back without the edits just saved.
@@ -6394,6 +6387,30 @@ def rbep_get(name: str):
     if not project:
         raise HTTPException(404, f"Project '{name}' not found")
     return project
+
+
+class RbepSaveReq(BaseModel):
+    content: str
+    overwrite: bool = False
+
+
+@app.post("/api/projects/rbep/{name}", dependencies=[Depends(require_session)])
+def rbep_save(name: str, r: RbepSaveReq) -> dict[str, str]:
+    """Save a DAW project as <name>.rbep in the project folder /api/projects/rbep/list reads.
+
+    409 when ``overwrite`` is false and a listed project has that name: a project's first
+    save never replaces another one. The DAW sends overwrite=true only for its own file.
+    """
+    try:
+        path = rbep_save_project(name, r.content, overwrite=r.overwrite)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except FileExistsError as e:
+        raise HTTPException(409, f"Project '{name}' already exists") from e
+    except OSError as e:
+        logger.error("rbep save failed name=%s err=%s", name, e)
+        raise HTTPException(500, safe_error_message(e)) from e
+    return {"status": "success", "name": path.stem, "path": str(path)}
 
 
 # ─── Audio Analysis API ──────────────────────────────────────────────────────────

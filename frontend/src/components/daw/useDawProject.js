@@ -19,20 +19,20 @@ import toast from 'react-hot-toast';
 import * as DawEngine from '../../audio/DawEngine';
 import { createInitialState } from '../../audio/DawState';
 import {
+    fetchProjectNames,
     fetchProjectXml,
     parseRbep,
     projectFromDawState,
-    saveRbepFile,
+    saveRbepProject,
     stateFromRbepTrack,
 } from '../../audio/RbepSerializer';
 import AudioBandAnalyzer from '../../utils/AudioBandAnalyzer';
 import { promptModal } from '../PromptModal';
 import { TOAST_DURATION_LONG_MS } from '../../config/constants';
+import { ownFileName, saveProject } from './projectSave';
 
-// app/rbep_parser.py DEFAULT_PRJ_DIR, relative to the app root /api/file/write resolves
-// against: the folder /api/projects/rbep/list shows in the DAW browser.
-const RBEP_PROJECT_DIR = 'archive/data/prj';
-
+// state.project.filepath: the project's own file in the project folder ('<name>.rbep'),
+// '' until its first save. Save writes over that file only; see projectSave.js.
 export default function useDawProject({ state, dispatch, setActiveTrack }) {
     const fileInputRef = useRef(null);
 
@@ -49,6 +49,9 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
     // activeTrack loadTrack useEffect to skip re-initializing the regions/audio,
     // so it doesn't overwrite the 9 parsed regions with a single default region.
     const skipNextAutoLoad = useRef(false);
+    // A second Ctrl+S while the first save runs would find the first one's file and ask
+    // for another name.
+    const savingRef = useRef(false);
 
     const handleOpen = useCallback(() => {
         if (fileInputRef.current) {
@@ -57,8 +60,10 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
     }, []);
 
     // Hydrates the DAW from .rbep text: a picked file or a project from the DAW browser.
+    // `ownFile`: the file's name in the project folder (a listed project saves back over it);
+    // '' for a picked file, which is saved as a new project.
     const openProjectXml = useCallback(
-        async (xmlString, fileName) => {
+        async (xmlString, fileName, ownFile = '') => {
             let audioPath = '';
             try {
                 toast.loading('Opening project...', { id: 'daw-open' });
@@ -91,7 +96,7 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
                     project.info?.name || fileName.replace('.rbep', '') || 'Untitled Project';
                 newState.project = {
                     name: projectName,
-                    filepath: null, // We don't know the full path from browser input
+                    filepath: ownFile,
                     dirty: false,
                     bpm: timeline.bpm,
                     quantize: project.info?.quantize === 'ON',
@@ -168,42 +173,31 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
     );
 
     const handleSave = useCallback(async () => {
+        if (savingRef.current) return;
+        savingRef.current = true;
         const state = stateRef.current;
         try {
-            // Prompt for name if missing or untitiled
-            let projectName = state.project.name || 'Untitled Project';
-            if (!state.project.name || state.project.name === 'Untitled Project') {
-                const name = await promptModal({
-                    title: 'Save project',
-                    message: 'Enter project name:',
-                    defaultValue: projectName,
-                });
-                if (!name) return; // User cancelled
-                projectName = name;
-                dispatch({
-                    type: 'SET_PROJECT',
-                    payload: { name: projectName, dirty: true },
-                });
-            }
-
             const project = projectFromDawState(state);
-            // An opened file is saved as a copy in the project folder, never over the original.
-            const fileName = projectName.replace(/[<>:"/\\|?*]/g, '_').trim() || 'Untitled Project';
-            const filepath = state.project.filepath || `${RBEP_PROJECT_DIR}/${fileName}.rbep`;
-
-            // Update project object with new name/path before saving
-            project.header = { ...project.header, name: projectName };
-
-            await saveRbepFile(project, filepath);
-            dispatch({ type: 'MARK_CLEAN' });
+            // A picked file is saved as a copy in the project folder, never over the original.
+            const saved = await saveProject({
+                own: ownFileName(state.project.filepath),
+                name: state.project.name,
+                listNames: fetchProjectNames,
+                askName: promptModal,
+                write: ({ fileName, overwrite }) =>
+                    saveRbepProject(project, fileName, { overwrite }),
+            });
+            if (!saved) return; // cancelled
             dispatch({
                 type: 'SET_PROJECT',
-                payload: { name: projectName, filepath, dirty: false },
+                payload: { name: saved.name, filepath: `${saved.fileName}.rbep`, dirty: false },
             });
-            toast.success('Project saved');
+            toast.success(`Project saved: ${saved.fileName}`);
         } catch (err) {
-            console.error(err);
-            toast.error(`Save failed: ${err.message}`);
+            console.error('[useDawProject] save failed', err);
+            toast.error(`Save failed: ${err.response?.data?.detail || err.message}`);
+        } finally {
+            savingRef.current = false;
         }
     }, [dispatch]);
 
@@ -213,7 +207,8 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
         async (prj) => {
             try {
                 const xmlString = await fetchProjectXml(prj.name);
-                await openProjectXml(xmlString, prj.filename || `${prj.name}.rbep`);
+                const fileName = prj.filename || `${prj.name}.rbep`;
+                await openProjectXml(xmlString, fileName, fileName);
             } catch (err) {
                 console.error('[useDawProject] open from project list failed', err);
                 toast.error(`Failed to open project: ${err.message}`, {
