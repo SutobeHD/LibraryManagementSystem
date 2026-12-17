@@ -54,10 +54,11 @@ name = "WaveSurfer-Waveform-Editor"
 status = "partial"
 test = "getestet"
 tested = "2026-12-01"
-desc = "WaveSurfer + Overview, blue/rgb/3band-Layer, Cuts, Hot-Cues, Loop, Zoom."
+desc = "Ranking-Player (simpleMode): WaveSurfer + Overview, blue/rgb/3band-Layer, Klick-Seek mit Beat-Snap. Der volle Editor-Modus (Cuts, Hot-Cues, Loop, Zoom) ist im Code, aber nirgends gemountet."
 paths = ["frontend/src/components/WaveformEditor.jsx", "frontend/src/components/waveform/"]
 depends_on = ["multiband-waveform-data", "audio-stream-route"]
-notes = "PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie, Audio stumm): Ranking-simpleMode mit 7 Tracks (mp3, m4a, flac, 2x wav inkl. 'Wavegroß', 2x aiff inkl. 'ÖTAK - Haymaker') dekodiert und spielt, Klick-Seek rastet auf Beats; simpleMode hat keinen Zoom; Haymaker startete beim ersten Play erst nach >20 s. Voller Modus nicht mehr gemountet (ersetzt durch DjEditDaw); nur simpleMode im Ranking."
+todo = ["Erster Play von 'ÖTAK - Haymaker' (aiff) im Ranking startete erst nach >20 s - nicht untersucht", "Voller Editor-Modus (Cuts, Hot-Cues, Loop, Zoom) nirgends gemountet und ungetestet - wieder einhängen oder entfernen (Entscheidung, hängt an track-editor-panels)"]
+notes = "getestet gilt nur für den Ranking-simpleMode. PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie, Audio stumm): Ranking-simpleMode mit 7 Tracks (mp3, m4a, flac, 2x wav inkl. 'Wavegroß', 2x aiff inkl. 'ÖTAK - Haymaker') dekodiert und spielt, Klick-Seek rastet auf Beats; simpleMode hat keinen Zoom; Haymaker startete beim ersten Play erst nach >20 s. Voller Modus nicht mehr gemountet (ersetzt durch DjEditDaw); nur simpleMode im Ranking."
 
 [[feature]]
 id = "waveform-overhaul"
