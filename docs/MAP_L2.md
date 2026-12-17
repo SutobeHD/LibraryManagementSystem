@@ -5020,6 +5020,7 @@ POST /api/duplicates/scan: the path check runs off the event loop.
 - `started()`
 - `test_scan_checks_paths_in_a_worker_thread()`
 - `test_scan_without_an_existing_file_is_400()`
+- `test_scan_while_one_runs_is_409_before_any_path_check()`
 
 ### `tests/test_duplicate_scan_routes.py`
 

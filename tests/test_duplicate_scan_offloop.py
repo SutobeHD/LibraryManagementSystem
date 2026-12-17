@@ -3,7 +3,8 @@
 The UI sends every library path. The handler resolved and stat'ed each one inside its
 ``async def``: on a 5042-track library copy that held the event loop for 1.36 s (a health
 ping every 50 ms waited 1364 ms). Now one worker-thread job; the answer is unchanged:
-existing files only, resolved, in request order, 400 when none is left.
+existing files only, resolved, in request order, 400 when none is left. While a scan
+runs, a new one is refused (409) before a single path is checked.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ def _post(paths: list[str], auth_token: dict[str, str]) -> tuple[httpx.Response,
             r = await ac.post(
                 "/api/duplicates/scan", json={"track_paths": paths}, headers=auth_token
             )
+            # The route starts the scan as a task: let it run before the loop closes.
+            await asyncio.sleep(0)
             return r, threading.get_ident()
 
     return asyncio.run(_go())
@@ -39,6 +42,8 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         runs.append(paths)
 
     monkeypatch.setattr(main, "_run_duplicate_scan", fake_scan)
+    # Own job table: one scan at a time, so a job another test left running would 409 here.
+    monkeypatch.setattr(main, "_dup_jobs", {})
     return runs
 
 
@@ -75,4 +80,24 @@ def test_scan_without_an_existing_file_is_400(
     r, _ = _post([str(tmp_path / "gone.mp3"), str(tmp_path)], auth_token)
 
     assert r.status_code == 400
+    assert started == []
+
+
+def test_scan_while_one_runs_is_409_before_any_path_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_token: dict[str, str],
+    started: list[list[str]],
+) -> None:
+    track = tmp_path / "t.mp3"
+    track.write_bytes(b"x")
+    main._dup_jobs["busy"] = {"status": "running", "start_time": 1.0}
+    checked: list[list[str]] = []
+    monkeypatch.setattr(main, "_valid_scan_paths", lambda paths: checked.append(paths) or [])
+
+    r, _ = _post([str(track)], auth_token)
+
+    assert r.status_code == 409
+    assert "busy" in r.json()["detail"]
+    assert checked == []
     assert started == []
