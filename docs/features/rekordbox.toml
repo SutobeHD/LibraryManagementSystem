@@ -28,7 +28,7 @@ test = "getestet"
 tested = "2026-12-17"
 desc = "db_lock() / _serialised serialisieren alle rbox-Schreiber (in app/database.py)."
 paths = ["tests/test_db_lock_concurrency.py"]
-notes = "PC-Test 2026-12-17 (Kopie master.db, 5042 Tracks, echtes rbox): Analyse-Schreiber (analyze_and_save, DSP gestubbt, echte ANLZ) und Kommentar-Edit über die Fassade gleichzeitig auf einer Zeile -> Edit wartet auf den Lock, BPM/Key und Kommentar landen beide. Lock gehalten: Analyse 318 ms (2 Commits), Edit 413 ms (davon ~0,3 s erstes Öffnen der Thread-Verbindung). Gegenprobe db_lock als No-op: Analyse schreibt ihre alte Zeile zurück, Kommentar weg -> der Lock trägt. Audit app/ 2026-12-17: jeder master.db-Schreiber läuft unter db_lock (Fassade _serialised, AnalysisDBWriter._update_db seit b018005 2026-10-10, Live-MyTags, Import-Spalten/ANLZ, Batch-Kommentar, Format-Swap + Rollback, Metadata-Fixer, Artist-Merge, Playcount, Phrasen-Cues, Stick->PC-Sync). Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+notes = "PC-Test 2026-12-17 (Kopie master.db, 5042 Tracks, echtes rbox): Analyse-Schreiber (analyze_and_save, DSP gestubbt, echte ANLZ) und Kommentar-Edit über die Fassade gleichzeitig auf einer Zeile -> Edit wartet auf den Lock, BPM/Key und Kommentar landen beide. Lock gehalten: Analyse 318 ms (2 Commits), Edit 413 ms (davon ~0,3 s erstes Öffnen der Thread-Verbindung). Gegenprobe db_lock als No-op: Analyse schreibt ihre alte Zeile zurück, Kommentar weg -> der Lock trägt. Mit echter DSP (180-s-Track, 37,5 s Analyse): Analyse hält den Lock einmal 299 ms, 180 Kommentar-Edits laufen nebenher (Median 103 ms, max 183 ms während der DSP, einer traf das Lock-Fenster: 293 ms), 182 Writes alle im Lock, Endzeile BPM 140 / analysed 105 / Key 2A / letzter Kommentar, Audio-Datei sha256 unverändert. Audit app/ 2026-12-17: jeder master.db-Schreiber läuft unter db_lock (Fassade _serialised, AnalysisDBWriter._update_db seit b018005 2026-10-10, Live-MyTags, Import-Spalten/ANLZ, Batch-Kommentar, Format-Swap + Rollback, Metadata-Fixer, Artist-Merge, Playcount, Phrasen-Cues, Stick->PC-Sync). Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
 id = "db-write-lock-retrofit"
@@ -41,7 +41,7 @@ branch = "claude/research-continuation-U6R4p"
 desc = "Präfix-Decorator @serialise_mutators + AST-Drift-Guard statt handgepflegter setattr-Liste."
 related = ["track-write-safety", "analysis-api-manual"]
 todo = ["4eecafb auf aktuellen main portieren", "Doc-State vereinheitlichen"]
-notes = "Drei Fassungen des Docs: main exploring_, vigilant-goldwasser rework_, U6R4p inprogress_ (5/5). 485cbfe hat einen frischen Gap-Re-Audit."
+notes = "Stand 2026-12-17 (Re-Audit im Doc): die Lücken sind auf main per Callsite-Lock zu - Analyse b018005, MyTags d15ff75, Format-Swap-Read 5748839, Playcount 734c329. Offen bleibt nur der Kern dieses Eintrags: Handliste driftet, Live-Playlist-Schreiber hängen allein am Fassaden-Lock, kein AST-Drift-Guard. Race-Harness (Recording-Lock) in tests/test_db_lock_concurrency.py wiederverwendbar. Drei Fassungen des Docs: main exploring_, vigilant-goldwasser rework_, U6R4p inprogress_ (5/5). 485cbfe hat einen frischen Gap-Re-Audit."
 
 [[feature]]
 id = "rekordbox-running-guard"
