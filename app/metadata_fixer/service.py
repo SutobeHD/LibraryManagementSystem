@@ -1,0 +1,490 @@
+"""metadata_fixer.service — the route-facing half of the metadata fixer (T2 + T6).
+
+* :func:`scan_report` — read-only report over the library's cached rows (T2).
+* :func:`report_csv` — the same report as CSV (one line per changed field).
+* :func:`plan_fixes` — turn a reviewed selection into :class:`applier.FixRequest` s.
+  Every selected match carries the ``before`` values the user saw; a track whose
+  row no longer holds them is skipped, never re-detected into a fix nobody saw.
+  Several fixes of one track are composed (``detector.compose``), so two fixes of
+  one field stack instead of the second overwriting the first.
+* :func:`run_apply` / :func:`run_revert` — one journalled run each, run by
+  :data:`JOBS` off the request thread (T6).
+* :func:`list_runs` — the fixer's own runs; the undo log is shared with the artist
+  merge, so runs are told apart by their ``note`` kind.
+
+Route-free and db-injected like the applier: tests drive it with a fake library.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import logging
+import threading
+import time
+import uuid
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any
+
+from app.logging_utils import safe_error_message_str
+from app.metadata_fixer import applier, detector, schema
+
+logger = logging.getLogger("METADATA_FIXER")
+
+#: ``runs.note`` kind of a fixer run (the artist merge writes ``artist_merge``).
+RUN_KIND = "metadata_fixer"
+
+#: Detector field -> ``update_tracks_metadata`` key.
+FIELD_KEYS: dict[str, str] = {"title": "Title", "artist": "Artist"}
+
+#: An apply over more tracks than this must carry ``reviewed`` == its track count —
+#: the "I reviewed N tracks" gate. The UI asks; the route refuses without it.
+REVIEW_GATE_TRACKS = 50
+
+#: Most selected findings one apply takes.
+MAX_ITEMS = 20_000
+
+#: Skip reasons :func:`plan_fixes` reports per track.
+SKIP_UNKNOWN_TRACK = "unknown_track"
+SKIP_CHANGED = "changed_since_scan"
+SKIP_NOT_APPLICABLE = "not_applicable"
+SKIP_NOTHING_TO_FIX = "nothing_to_fix"
+
+# OWASP CSV-injection lead characters: a spreadsheet runs such a cell as a formula.
+_CSV_FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r")
+
+ProgressFn = Callable[[int, int], None]
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _fields(track: Mapping[str, Any]) -> dict[str, str]:
+    """The detector's view of a cached library row: stripped title + artist."""
+    return {
+        "title": str(track.get("Title") or "").strip(),
+        "artist": str(track.get("Artist") or "").strip(),
+    }
+
+
+def match_key(track_id: str, rule_id: int) -> str:
+    return f"{track_id}:{rule_id}"
+
+
+# --------------------------------------------------------------------------- scan
+
+
+def scan_report(
+    tracks: Iterable[Mapping[str, Any]], *, rule_ids: Iterable[int] | None = None
+) -> dict[str, Any]:
+    """Every finding of the catalogue over ``tracks`` (cached library rows). Pure.
+
+    ``applicable`` = the rule may batch-apply and the match rewrites something;
+    ``preselect`` = applicable and the detector suggests ticking it by default.
+    """
+    started = time.perf_counter()
+    wanted = None if rule_ids is None else frozenset(rule_ids)
+    rules = [r for r in detector.rules() if wanted is None or r.rule_id in wanted]
+    active = {r.rule_id: r.active for r in rules}
+
+    rows: list[dict[str, str]] = []
+    for track in tracks:
+        tid = str(track.get("ID") or "")
+        if tid:
+            rows.append({"id": tid, **_fields(track)})
+
+    matches: list[dict[str, Any]] = []
+    for row, m in detector.scan(rows, rule_ids=[r.rule_id for r in rules]):
+        applicable = bool(active.get(m.rule_id)) and m.rewrites
+        matches.append(
+            {
+                "key": match_key(row["id"], m.rule_id),
+                "track_id": row["id"],
+                "rule_id": m.rule_id,
+                "rule_name": m.rule_name,
+                "confidence": m.confidence,
+                "applicable": applicable,
+                "preselect": applicable and m.preselect,
+                "note": m.note,
+                "title": row["title"],
+                "artist": row["artist"],
+                "before": dict(m.before),
+                "suggested": dict(m.suggested),
+            }
+        )
+
+    counts = Counter(m["rule_id"] for m in matches)
+    return {
+        "scan_id": uuid.uuid4().hex,
+        "scanned_at": _now_iso(),
+        "tracks_scanned": len(rows),
+        "tracks_with_matches": len({m["track_id"] for m in matches}),
+        "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
+        "review_gate_tracks": REVIEW_GATE_TRACKS,
+        "rules": [
+            {
+                "rule_id": r.rule_id,
+                "name": r.name,
+                "active": r.active,
+                "count": counts.get(r.rule_id, 0),
+            }
+            for r in rules
+        ],
+        "matches": matches,
+    }
+
+
+def _csv_cell(value: Any) -> str:
+    text = "" if value is None else str(value)
+    return f"'{text}" if text.startswith(_CSV_FORMULA_LEADS) else text
+
+
+def report_csv(report: Mapping[str, Any]) -> str:
+    """One line per changed field of every finding; flag-only findings get one line.
+
+    UTF-8 with a BOM so a spreadsheet reads the umlauts; cells a spreadsheet would
+    run as a formula are quoted with a leading apostrophe.
+    """
+    out = io.StringIO()
+    out.write("﻿")
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow(
+        [
+            "track_id",
+            "rule_id",
+            "rule",
+            "applicable",
+            "field",
+            "before",
+            "suggested",
+            "artist",
+            "title",
+        ]
+    )
+    for m in report.get("matches", []):
+        before = m.get("before") or {}
+        suggested = m.get("suggested") or {}
+        changed = [f for f, v in suggested.items() if before.get(f) != v] or list(suggested)
+        for fieldname in changed:
+            writer.writerow(
+                [
+                    _csv_cell(m.get("track_id")),
+                    m.get("rule_id"),
+                    m.get("rule_name"),
+                    "yes" if m.get("applicable") else "no",
+                    fieldname,
+                    _csv_cell(before.get(fieldname, "")),
+                    _csv_cell(suggested.get(fieldname, "")),
+                    _csv_cell(m.get("artist")),
+                    _csv_cell(m.get("title")),
+                ]
+            )
+    return out.getvalue()
+
+
+# --------------------------------------------------------------------------- planning
+
+
+@dataclass
+class Plan:
+    """What an apply will write, and what it left out (with a reason per track)."""
+
+    fixes: list[applier.FixRequest] = field(default_factory=list)
+    tracks: int = 0  # distinct tracks the selection named
+    rule_ids: list[int] = field(default_factory=list)
+    skipped: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def tracks_to_change(self) -> int:
+        return len({f.content_id for f in self.fixes})
+
+
+def plan_fixes(db: Any, items: Sequence[Mapping[str, Any]]) -> Plan:
+    """Fix requests for the selected findings, re-validated against the live rows.
+
+    ``items``: one per ticked finding, ``{track_id, rule_id, before}`` with the
+    ``before`` values the scan showed. A track is skipped when it is gone, when its
+    row no longer holds those values, or when none of its selected rules applies.
+    """
+    selected: dict[str, dict[str, Any]] = {}
+    for item in items:
+        tid = str(item.get("track_id") or "")
+        if not tid:
+            continue
+        entry = selected.setdefault(tid, {"rules": set(), "before": {}, "clash": False})
+        entry["rules"].add(int(item["rule_id"]))
+        for fieldname, value in (item.get("before") or {}).items():
+            if fieldname not in FIELD_KEYS:
+                continue
+            seen = entry["before"].setdefault(fieldname, str(value).strip())
+            if seen != str(value).strip():
+                entry["clash"] = True
+
+    plan = Plan(tracks=len(selected))
+    used_rules: set[int] = set()
+    for tid, entry in selected.items():
+        track = db.get_track_details(tid)
+        if track is None:
+            plan.skipped.append({"track_id": tid, "reason": SKIP_UNKNOWN_TRACK})
+            continue
+        current = _fields(track)
+        if entry["clash"] or any(current[f] != v for f, v in entry["before"].items()):
+            plan.skipped.append({"track_id": tid, "reason": SKIP_CHANGED})
+            continue
+        rules = {r for r in entry["rules"] if r in detector.ACTIVE_RULE_IDS}
+        if not rules:
+            plan.skipped.append({"track_id": tid, "reason": SKIP_NOT_APPLICABLE})
+            continue
+        steps = detector.compose(current, rules)
+        if not steps:
+            plan.skipped.append({"track_id": tid, "reason": SKIP_NOTHING_TO_FIX})
+            continue
+        for step in steps:
+            used_rules.add(step.rule_id)
+            for fieldname, after in step.suggested.items():
+                before = step.before.get(fieldname, current[fieldname])
+                if before == after:
+                    continue
+                plan.fixes.append(
+                    applier.FixRequest(
+                        content_id=tid,
+                        rule_id=step.rule_id,
+                        field=FIELD_KEYS[fieldname],
+                        after_value=after,
+                        expect_before=before,
+                    )
+                )
+    plan.rule_ids = sorted(used_rules)
+    return plan
+
+
+# --------------------------------------------------------------------------- runs
+
+
+def run_note(run: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The run's parsed note, or None when it is not JSON."""
+    try:
+        payload = json.loads(run.get("note") or "")
+    except (TypeError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def is_fixer_run(run: Mapping[str, Any]) -> bool:
+    """A fixer run: kind ``metadata_fixer``, or an empty note (runs journalled before kinds)."""
+    note = run_note(run)
+    if note is None:
+        return not str(run.get("note") or "").strip()
+    return note.get("kind") == RUN_KIND
+
+
+def list_runs() -> list[dict[str, Any]]:
+    """The fixer's runs, newest first, with per-run change counts. Never creates the log."""
+    if not schema.db_exists():
+        return []
+    schema.init_db()
+    out: list[dict[str, Any]] = []
+    for run in schema.list_runs():
+        if not is_fixer_run(run):
+            continue
+        mutations = schema.get_mutations(str(run["run_id"]))
+        note = run_note(run) or {}
+        out.append(
+            {
+                "run_id": run["run_id"],
+                "created_at": run["created_at"],
+                "status": run["status"],
+                "rule_ids": run["rule_ids"],
+                "changes": len(mutations),
+                "pending": sum(1 for m in mutations if not m["reverted"]),
+                "tracks": len({m["content_id"] for m in mutations}),
+                "write_tags": bool(note.get("write_tags", False)),
+            }
+        )
+    return out
+
+
+def run_apply(
+    db: Any,
+    plan: Plan,
+    *,
+    write_tags: bool,
+    should_abort: applier.AbortFn | None = None,
+    progress: ProgressFn | None = None,
+) -> dict[str, Any]:
+    """Apply ``plan`` as one journalled run. Returns the job result."""
+    schema.init_db()
+    stats = applier.RunStats()
+    note = json.dumps(
+        {
+            "kind": RUN_KIND,
+            "tracks": plan.tracks_to_change,
+            "fixes": len(plan.fixes),
+            "write_tags": bool(write_tags),
+        }
+    )
+    started = time.monotonic()
+    run_id, applied = applier.apply_fixes(
+        db,
+        plan.fixes,
+        rule_ids=plan.rule_ids,
+        write_tags=write_tags,
+        note=note,
+        on_progress=progress,
+        stats=stats,
+        should_abort=should_abort,
+    )
+    elapsed = time.monotonic() - started
+    changed = {str(m["content_id"]) for m in schema.get_mutations(run_id)}
+    logger.info(
+        "op=metadata_fixer_apply run=%s fixes=%d applied=%d tracks=%d stale=%d skipped=%d "
+        "tags=%d/%d aborted=%s elapsed=%.2f",
+        run_id,
+        len(plan.fixes),
+        applied,
+        len(changed),
+        stats.stale,
+        stats.skipped,
+        stats.tags_written,
+        stats.tags_written + stats.tags_failed,
+        stats.aborted,
+        elapsed,
+    )
+    return {
+        "run_id": run_id,
+        "planned": len(plan.fixes),
+        "applied": applied,
+        "tracks_changed": len(changed),
+        "skipped": plan.skipped,
+        "write_tags": bool(write_tags),
+        "stats": stats.as_dict(),
+        "elapsed_s": round(elapsed, 3),
+    }
+
+
+def pending_count(run_id: str) -> int:
+    return sum(1 for m in schema.get_mutations(run_id) if not m["reverted"])
+
+
+def run_revert(
+    db: Any,
+    run_id: str,
+    *,
+    write_tags: bool,
+    should_abort: applier.AbortFn | None = None,
+    progress: ProgressFn | None = None,
+) -> dict[str, Any]:
+    """Revert one fixer run. Returns the job result."""
+    schema.init_db()
+    stats = applier.RunStats()
+    started = time.monotonic()
+    reverted = applier.revert_run(
+        db,
+        run_id,
+        write_tags=write_tags,
+        on_progress=progress,
+        stats=stats,
+        should_abort=should_abort,
+    )
+    elapsed = time.monotonic() - started
+    run = schema.get_run(run_id) or {}
+    left = pending_count(run_id)
+    logger.info(
+        "op=metadata_fixer_revert run=%s reverted=%d left=%d conflicts=%d files_exact=%d "
+        "files_rewritten=%d files_failed=%d elapsed=%.2f",
+        run_id,
+        reverted,
+        left,
+        stats.conflicts,
+        stats.files_exact,
+        stats.files_rewritten,
+        stats.files_failed,
+        elapsed,
+    )
+    return {
+        "run_id": run_id,
+        "reverted": reverted,
+        "left": left,
+        "status": run.get("status"),
+        "write_tags": bool(write_tags),
+        "stats": stats.as_dict(),
+        "elapsed_s": round(elapsed, 3),
+    }
+
+
+# --------------------------------------------------------------------------- jobs
+
+
+class JobRunner:
+    """Single-flight background runner for apply / revert, polled by job id.
+
+    One job at a time: two writers interleaving would journal one track's changes
+    across two runs. Records live in memory — a sidecar restart forgets them, the
+    undo log does not.
+    """
+
+    def __init__(self) -> None:
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._guard = threading.Lock()
+        self._busy = threading.Lock()
+
+    def busy(self) -> bool:
+        return self._busy.locked()
+
+    def get(self, job_id: str) -> dict[str, Any] | None:
+        with self._guard:
+            job = self._jobs.get(job_id)
+            return dict(job) if job is not None else None
+
+    def _set(self, job_id: str, **values: Any) -> None:
+        with self._guard:
+            self._jobs[job_id].update(values)
+
+    def start(
+        self, kind: str, total: int, work: Callable[[ProgressFn], dict[str, Any]]
+    ) -> str | None:
+        """Run ``work(progress)`` on a thread. None while another job runs."""
+        if not self._busy.acquire(blocking=False):
+            return None
+        job_id = uuid.uuid4().hex
+        with self._guard:
+            self._jobs[job_id] = {
+                "job_id": job_id,
+                "kind": kind,
+                "status": "running",
+                "total": total,
+                "done": 0,
+                "percent": 0.0,
+                "result": None,
+                "error": None,
+                "started_at": _now_iso(),
+                "finished_at": None,
+            }
+
+        def progress(done: int, of: int) -> None:
+            self._set(job_id, done=done, percent=round(100.0 * done / of, 1) if of else 100.0)
+
+        def runner() -> None:
+            try:
+                result = work(progress)
+                self._set(job_id, status="done", result=result, percent=100.0)
+            except Exception as exc:  # the job must report, never die silently
+                logger.error(
+                    "metadata_fixer job %s (%s) failed: %s", job_id, kind, exc, exc_info=True
+                )
+                self._set(job_id, status="error", error=safe_error_message_str(str(exc)))
+            finally:
+                self._set(job_id, finished_at=_now_iso())
+                self._busy.release()
+
+        logger.info("metadata_fixer job start: job_id=%s kind=%s total=%d", job_id, kind, total)
+        threading.Thread(target=runner, name=f"metadata-fixer-{kind}", daemon=True).start()
+        return job_id
+
+
+JOBS = JobRunner()

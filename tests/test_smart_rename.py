@@ -126,6 +126,26 @@ def test_unusable_names_are_errors_and_touch_nothing(tmp_path: Path) -> None:
     assert sorted(p.name for p in tmp_path.iterdir()) == ["a.mp3", "b.mp3", "c.mp3"]
 
 
+def test_path_limit_boundary_matches_the_preview(tmp_path: Path) -> None:
+    """A new path of exactly MAX_PATH_CHARS renames, one more is refused.
+
+    renamePattern.test.js pins the same boundary for the preview's ``too_long`` rows.
+    """
+    room = smart_rename.MAX_PATH_CHARS - len(str(tmp_path / "x.mp3")) + 1  # stem chars
+    lib = _Library(
+        {
+            "1": _song(tmp_path, "a.mp3", Title="F" * room),
+            "2": _song(tmp_path, "b.mp3", Title="G" * (room + 1)),
+        }
+    )
+
+    res = smart_rename.rename_tracks(lib, ["1", "2"], "%Title%")
+
+    assert [s["id"] for s in res["success"]] == ["1"]
+    assert len(str(tmp_path / res["success"][0]["to"])) == smart_rename.MAX_PATH_CHARS
+    assert len(res["errors"]) == 1 and res["errors"][0].startswith("2: new name too long")
+
+
 def test_unchanged_name_is_left_alone(tmp_path: Path) -> None:
     lib = _Library({"1": _song(tmp_path, "Same.mp3", Title="Same")})
 

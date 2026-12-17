@@ -9,6 +9,7 @@ import {
 import {
     getSessionToken,
     isAuthBootstrapFailed,
+    isStaleAuthHeader,
     setBootstrapFailed,
     setBootstrapPromise,
     setSessionToken,
@@ -350,12 +351,19 @@ api.interceptors.response.use(
         // _skipAuthRetry marks the refresh/login calls themselves: retrying those
         // here would recurse.
         if (status === 401 && !originalRequest._retried && !originalRequest._skipAuthRetry) {
+            // Sent before a backend restart swapped the session token
+            // (api/backendRestart.js): resend it with the new one.
+            if (isStaleAuthHeader(originalRequest.headers?.Authorization)) {
+                originalRequest._retried = true;
+                return api(originalRequest);
+            }
+
             // A dead SESSION_TOKEN is terminal for this page: the token is fetched
-            // once at module load and there is no path that fetches another one, so
+            // once at module load and only a backend restart fetches another one, so
             // every later 401 would buy the same failed refresh POST plus a log line.
             // MAX_REFRESH_FAILS does not cover this — it only counts failed
             // re-consents — so the flag set below is the latch. Escape is the app
-            // restart the toast asks for.
+            // restart the toast asks for, or a backend restart (it resets the latch).
             if (isAuthBootstrapFailed()) {
                 return Promise.reject(error);
             }

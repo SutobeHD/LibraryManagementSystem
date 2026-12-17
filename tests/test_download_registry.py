@@ -79,6 +79,47 @@ def test_find_by_hash_and_mark_failed(registry):
     assert registry.is_already_downloaded("sc1") is False
 
 
+def test_a_restart_frees_the_rows_a_dead_run_left_in_flight(registry):
+    """Download and analysis run in daemon threads. Closing the app or restarting the
+    backend mid-way left 'downloading' / 'downloaded' / 'analyzing' behind, and the dedup
+    gate skipped those tracks for good. The next start frees this device's rows."""
+    for sc_id, status in (
+        ("dl", "downloading"),
+        ("done", "downloaded"),
+        ("ana", "analyzing"),
+        ("linked", "analyzing"),
+        ("imp", "analyzed"),
+        ("if", "import_failed"),
+        ("fail", "failed"),
+        ("other", "analyzing"),
+    ):
+        registry.register_download(sc_track_id=sc_id, title="t", artist="a", status=status)
+    registry.update_analysis(sc_track_id="imp", local_track_id="501")
+    with registry._conn() as db:
+        db.execute(
+            "UPDATE download_history SET local_track_id = '502' WHERE sc_track_id = 'linked'"
+        )
+        # A device sharing the registry: its run may still be going.
+        db.execute("UPDATE download_history SET device_id = 'pc-2' WHERE sc_track_id = 'other'")
+
+    registry.init_registry()  # the next start
+
+    status = {r["sc_track_id"]: r["status"] for r in registry.get_history(limit=10)}
+    assert status == {
+        "dl": "failed",  # no file yet: the next request downloads it again
+        "done": "import_failed",  # file on disk: the next request imports it
+        "ana": "import_failed",
+        "linked": "analyzing",  # has its library id
+        "imp": "analyzed",
+        "if": "import_failed",
+        "fail": "failed",
+        "other": "analyzing",
+    }
+    assert registry.is_already_downloaded("dl") is False
+    assert "Neustart" in registry.get_record("ana")["error_message"]
+    assert registry.recover_interrupted() == {"import_failed": 0, "failed": 0}
+
+
 def test_delete_entry_commits(registry):
     registry.register_download(sc_track_id="sc1", title="S", artist="A")
     assert registry.delete_entry("sc1") is True

@@ -8,6 +8,11 @@ import toast from 'react-hot-toast';
 import { promptModal } from '../PromptModal';
 import { FileOutput, FolderOpen, RefreshCw } from 'lucide-react';
 import { Section, Field } from './SettingsControls';
+import {
+    DOWNLOAD_FORMATS,
+    isLossyDownloadFormat,
+    normalizeDownloadFormat,
+} from '../../utils/downloadFormat';
 
 /** Playlist tree -> picker rows in tree order; `depth` drives the indent. */
 const flattenTree = (nodes, depth = 0, out = []) => {
@@ -137,6 +142,33 @@ const SettingsExport = ({ settings, setSettings }) => {
                         </select>
                     </Field>
                 </div>
+                <Field label="SoundCloud download format">
+                    <select
+                        value={normalizeDownloadFormat(settings.sc_download_format)}
+                        onChange={(e) => {
+                            set('sc_download_format', e.target.value);
+                            if (isLossyDownloadFormat(e.target.value)) {
+                                toast(
+                                    'MP3 is lossy: a lossless download loses quality on the way to MP3.'
+                                );
+                            }
+                        }}
+                        className="input-glass w-full"
+                        data-testid="sc-download-format"
+                    >
+                        {DOWNLOAD_FORMATS.map((f) => (
+                            <option key={f.value} value={f.value}>
+                                {f.label}
+                            </option>
+                        ))}
+                    </select>
+                </Field>
+                <p className="text-xs text-ink-muted">
+                    Applies to new SoundCloud downloads. Most SoundCloud streams are lossy
+                    (MP3/AAC): a lossless format stores them without further loss but adds no
+                    quality, and the files grow several times over (AIFF/WAV about 5–10× a stream,
+                    FLAC/ALAC about half that).
+                </p>
             </Section>
 
             <Section title="Rekordbox Bridge" icon={RefreshCw}>

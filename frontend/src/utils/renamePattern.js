@@ -17,7 +17,9 @@ const bpmText = (value) => {
     return String(Number.isFinite(bpm) ? Math.floor(bpm + 0.5) : 0);
 };
 
-/** File stem for `track` under `pattern`; '' when nothing usable is left. */
+/**
+ * File stem for `track` under `pattern`; '' when nothing usable is left.
+ */
 export const buildRenameName = (track, pattern) => {
     let name = pattern
         .replaceAll('%Artist%', String(track.Artist || ''))
@@ -31,4 +33,43 @@ export const buildRenameName = (track, pattern) => {
         .replace(/[. ]+$/, '');
     if (RESERVED.test(name)) name = `_${name}`;
     return name;
+};
+
+// Streaming rows (`soundcloud:tracks:1`, ...) have no file on disk to rename.
+const STREAMING = /^(soundcloud|spotify|tidal|beatport):/i;
+
+// The backend's MAX_NAME_CHARS / MAX_PATH_CHARS: it refuses a longer new name or path.
+const MAX_NAME_CHARS = 255;
+const MAX_PATH_CHARS = 259;
+
+// Python's len() counts code points; String.length counts UTF-16 units.
+const charCount = (text) => [...text].length;
+
+// Python's Path.suffix: from the last dot, not for a leading or a trailing dot.
+const suffixOf = (name) => {
+    const dot = name.lastIndexOf('.');
+    return dot > 0 && dot < name.length - 1 ? name.slice(dot) : '';
+};
+
+/**
+ * Preview row for `track` under `pattern`. `status`: `rename` (the file becomes `to`),
+ * `keep` (already named so), `empty` (the pattern leaves no name), `too_long` (the
+ * backend refuses the new name or path as too long) or `stream` (streaming row or no
+ * path: no file to rename). Only `rename` rows go to the backend: it skips unchanged
+ * names and answers the others with errors. The browser cannot see whether a file
+ * still exists, so a row whose file is missing counts as `rename` and comes back as
+ * "file not found"; a collision suffix (`_1`) is not counted in the length either.
+ */
+export const renamePreviewRow = (track, pattern) => {
+    const id = String(track.id ?? track.ID ?? '');
+    const path = String(track.path || track.FolderPath || '');
+    const from = path.split(/[\\/]/).pop() || `(track ${id})`;
+    if (!path || STREAMING.test(path)) return { id, from, to: '', status: 'stream' };
+    const stem = buildRenameName(track, pattern);
+    if (!stem) return { id, from, to: '', status: 'empty' };
+    const to = `${stem}${suffixOf(from)}`;
+    if (to === from) return { id, from, to, status: 'keep' };
+    const pathChars = charCount(path) - charCount(from) + charCount(to);
+    const tooLong = charCount(to) > MAX_NAME_CHARS || pathChars > MAX_PATH_CHARS;
+    return { id, from, to, status: tooLong ? 'too_long' : 'rename' };
 };
