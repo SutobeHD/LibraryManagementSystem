@@ -97,6 +97,7 @@ from . import (
     audio_tags,
     download_registry,
     folder_watcher,
+    import_convert,
     playable_audio,
     terminate_worker_processes,
 )
@@ -4924,6 +4925,8 @@ class ImportPathsReq(BaseModel):
     paths: list[str]
     group_into_playlist: bool = False
     playlist_name: str | None = None
+    # Import panel "Convert on import" (None = import the files as they are).
+    convert: import_convert.ImportConvertOptions | None = None
 
 
 @app.post("/api/library/scan-folder", dependencies=[Depends(require_session)])
@@ -4994,6 +4997,13 @@ async def import_paths(r: ImportPathsReq):
     raw = r.paths
     if not raw:
         raise HTTPException(status_code=400, detail="'paths' must be a non-empty list")
+    job = (
+        await asyncio.to_thread(
+            import_convert.prepare, r.convert, SettingsManager.load(), _validate_export_dir
+        )
+        if r.convert
+        else None
+    )
 
     group_into_playlist = r.group_into_playlist
     explicit_pl_name = (r.playlist_name or "").strip()
@@ -5074,8 +5084,7 @@ async def import_paths(r: ImportPathsReq):
             return
         threading.current_thread()._lms_import_tid = tid  # type: ignore[attr-defined]  # deliberate per-thread tag; threading.Thread has no slot for it
         try:
-            import_tracker.update(tid, status="Analyzing", progress=20)
-            result = ImportManager.process_import(f)
+            result = _import_one(f, tid, job, progress=20)
             import_tracker.update(tid, status="Importing", progress=60)
             local_id_raw, analysis = result if isinstance(result, tuple) else (result, {})
             local_id = str(local_id_raw) if local_id_raw else None
@@ -5175,6 +5184,26 @@ def clear_import_tasks():
     from . import import_tracker
 
     return {"removed": import_tracker.clear_finished()}
+
+
+@app.get("/api/import/options", dependencies=[Depends(require_session)])
+def get_import_options() -> dict[str, Any]:
+    """Convert-on-import targets (encoder availability, sample rates) + backup folder."""
+    return import_convert.options_payload(SettingsManager.load())
+
+
+class ImportBackupDirReq(BaseModel):
+    path: str = ""  # "" = default folder
+
+
+@app.post("/api/import/backup-dir", dependencies=[Depends(require_session)])
+def set_import_backup_dir(r: ImportBackupDirReq) -> dict[str, Any]:
+    """Store the 'Backup originals' folder; refused like a bad export folder."""
+    value = import_convert.validate_backup_dir(r.path, _validate_export_dir)
+    s = SettingsManager.load()
+    s[import_convert.SETTINGS_KEY] = value
+    SettingsManager.save(s)
+    return import_convert.options_payload(s)
 
 
 @app.get("/api/artwork")
@@ -5322,7 +5351,34 @@ async def render(r: ExportRequest):
         raise HTTPException(500, safe_error_message(e))
 
 
-def _run_import_analysis(dest: Path, track_task_id: str) -> None:
+def _import_one(
+    path: Path, task_id: str, job: import_convert.ImportConvertJob | None, progress: int
+) -> Any:
+    """``ImportManager.process_import(path)``; converted first when the import panel
+    asked for it (``job``). Tracker stages: Converting -> Analyzing."""
+    from . import import_tracker
+
+    def _analyse(p: Path) -> Any:
+        import_tracker.update(task_id, status="Analyzing", progress=progress)
+        return ImportManager.process_import(p)
+
+    if job is None:
+        return _analyse(path)
+    import_tracker.update(task_id, status="Converting", progress=max(progress - 10, 5))
+    conv = import_convert.convert_and_import(path, job, _analyse, _is_known_audio_path)
+    import_tracker.update(
+        task_id,
+        converted_path=str(conv.path) if conv.converted else None,
+        backup_path=str(conv.backup) if conv.backup else None,
+        original_deleted=conv.original_deleted,
+        note=conv.note or None,
+    )
+    return conv.imported
+
+
+def _run_import_analysis(
+    dest: Path, track_task_id: str, job: import_convert.ImportConvertJob | None = None
+) -> None:
     """Worker: heavy analysis pipeline for one uploaded file. Runs in a daemon
     thread; reports progress + final status into the import_tracker so the
     frontend can pick it up via /api/import/tasks."""
@@ -5330,8 +5386,7 @@ def _run_import_analysis(dest: Path, track_task_id: str) -> None:
 
     threading.current_thread()._lms_import_tid = track_task_id  # type: ignore[attr-defined]  # deliberate per-thread tag; threading.Thread has no slot for it
     try:
-        import_tracker.update(track_task_id, status="Analyzing", progress=30)
-        tid, analysis = ImportManager.process_import(dest)
+        tid, analysis = _import_one(dest, track_task_id, job, progress=30)
         import_tracker.update(
             track_task_id,
             status="Completed",
@@ -5350,7 +5405,11 @@ def _run_import_analysis(dest: Path, track_task_id: str) -> None:
 
 
 @app.post("/api/audio/import", dependencies=[Depends(require_session)])
-def import_audio(files: list[UploadFile] = File(...), wait: bool = False):
+def import_audio(
+    files: list[UploadFile] = File(...),
+    wait: bool = False,
+    convert: str | None = Form(None),
+):
     """Batch audio upload + analysis + library insertion.
 
     Default (wait=False, async):
@@ -5361,9 +5420,20 @@ def import_audio(files: list[UploadFile] = File(...), wait: bool = False):
 
     Synchronous (wait=true): kept for CLI / test usage — blocks until every
         file has been analysed and returns the full result objects.
+
+    ``convert``: JSON of the import panel's "Convert on import" block
+    (``import_convert.ImportConvertOptions``); the uploaded copy is converted first.
     """
     _reject_while_rekordbox_runs("importing tracks")
     from . import import_tracker
+
+    job = None
+    if convert:
+        try:
+            options = import_convert.ImportConvertOptions.model_validate_json(convert)
+        except ValueError as e:
+            raise HTTPException(422, f"convert: {e}") from e
+        job = import_convert.prepare(options, SettingsManager.load(), _validate_export_dir)
 
     results = []
     for file in files:
@@ -5404,8 +5474,7 @@ def import_audio(files: list[UploadFile] = File(...), wait: bool = False):
                 # CLI / test that still expects {id, bpm, totalTime} keeps working.
                 threading.current_thread()._lms_import_tid = track_task_id  # type: ignore[attr-defined]  # deliberate per-thread tag; threading.Thread has no slot for it
                 try:
-                    import_tracker.update(track_task_id, status="Analyzing", progress=30)
-                    tid, analysis = ImportManager.process_import(dest)
+                    tid, analysis = _import_one(dest, track_task_id, job, progress=30)
                 finally:
                     with contextlib.suppress(AttributeError):
                         del threading.current_thread()._lms_import_tid  # type: ignore[attr-defined]  # deliberate per-thread tag; threading.Thread has no slot for it
@@ -5433,7 +5502,7 @@ def import_audio(files: list[UploadFile] = File(...), wait: bool = False):
                 # return the task_id so the frontend can poll /api/import/tasks.
                 threading.Thread(
                     target=_run_import_analysis,
-                    args=(dest, track_task_id),
+                    args=(dest, track_task_id, job),
                     daemon=True,
                     name=f"import-{track_task_id}",
                 ).start()

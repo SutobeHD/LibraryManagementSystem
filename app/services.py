@@ -878,6 +878,7 @@ class SettingsManager:
         "analysis_depth": DEFAULT_DEPTH,  # "rekordbox" | "high" — how much run_full_analysis computes
         "legacy_pdb_stub": False,  # opt-in: write header-only export.pdb for CDJ-2000nxs2 (experimental — see app/usb_pdb.py)
         "scan_folders": [],  # absolute paths watched for new audio files (FolderWatcher)
+        "import_backup_dir": "",  # 'Backup originals' folder; "" = ~/Music/LMS Import Originals
         # opt-in: refresh favourite catalogues while the app is idle (artist_store.sync)
         "artist_background_sync": False,
     }

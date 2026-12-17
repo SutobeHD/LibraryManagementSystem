@@ -8,6 +8,7 @@ unified UI can show both pipelines side-by-side.
 
 Stages:
   Queued      — registered, not started yet
+  Converting  — convert on import: encoding + checking the converted file
   Analyzing   — running run_full_analysis (BPM/Key/Beats/Phrases/Cues)
   Importing   — inserting into library + cover art
   ANLZ        — writing DAT/EXT/2EX sidecars

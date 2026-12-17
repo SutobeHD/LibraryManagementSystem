@@ -745,6 +745,25 @@ Genre suggestions from the genre-atlas snapshot (read-only, explainable).
 - `get_atlas()` — Process-wide atlas instance (the snapshot is read-only at runtime).
 - `library_spelling()` — The user's own spelling of a candidate genre if the library already uses it.
 
+### `app/import_convert.py`
+
+Convert on import: one file through the Format-Converter's encode path, then the import.
+
+- `allowed_sample_rates()` — Explicit sample rates the panel may ask for with ``target``.
+- `output_sample_rate()` — The rate the encode runs at: the request, else the source's within the encoder's limits.
+- `ImportConvertOptions` — The import panel's "Convert on import" block.
+- `default_backup_dir()` — Default backup folder: inside the user's music folder, where the mock pointed.
+- `backup_dir_from()`
+- `options_payload()` — What the import panel offers: targets with encoder availability, rates, backup folder.
+- `ImportConvertJob` — One import request's conversion: options + backup batch folder (made on first use).
+- `  ImportConvertJob.batch_dir()`
+- `prepare()` — Checks before anything is queued; ``HTTPException`` for a request that cannot run.
+- `validate_backup_dir()` — Normalised setting value for ``raw`` ("" = default); ``HTTPException`` if refused.
+- `ConvertResult`
+- `target_path()`
+- `needs_conversion()` — False when ``src`` already is the target: same format and rate, bitrate not lowered.
+- `convert_and_import()` — Convert ``src`` (when needed), import the result, then back up / delete ``src``.
+
 ### `app/import_tracker.py`
 
 Per-file import-progress tracker — gives the frontend a live transparent
@@ -1057,6 +1076,9 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `import_paths()` — Import a mixed list of absolute filesystem paths (files OR directories).
 - `get_import_tasks()` — Live status of every local-file import (drag-drop / folder browse).
 - `clear_import_tasks()` — Drop all completed/failed/skipped tasks from the tracker.
+- `get_import_options()` — Convert-on-import targets (encoder availability, sample rates) + backup folder.
+- `ImportBackupDirReq`
+- `set_import_backup_dir()` — Store the 'Backup originals' folder; refused like a bad export folder.
 - `get_artwork()` — Serves artwork image from absolute path or Rekordbox relative path.
 - `get_ptracks()` — Playlist rows, light unless ``light=false``, encoded off the event loop.
 - `list_projects()`
@@ -5126,6 +5148,58 @@ Route tests for the genre-atlas hints (app/main.py).
 - `test_track_route_404_for_unknown_track()`
 - `test_track_route_fills_library_spelling()`
 - `test_track_route_library_genre_none_without_match()`
+
+### `tests/test_import_convert.py`
+
+Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
+
+- `TestOptions`
+- `  TestOptions.test_rate_the_target_cannot_take_is_refused()`
+- `  TestOptions.test_bitrate_outside_32_to_320_is_refused()`
+- `  TestOptions.test_unknown_target_is_refused()`
+- `  TestOptions.test_output_rate()`
+- `  TestOptions.test_panel_rates_per_target()`
+- `TestLossyKbps`
+- `  TestLossyKbps.test_lossless_source_gets_the_request_snapped_to_mp3_steps()`
+- `  TestLossyKbps.test_lossy_source_is_never_inflated()`
+- `  TestLossyKbps.test_wma_source_counts_as_lossy()`
+- `  TestLossyKbps.test_unprobeable_lossy_source_fails()`
+- `  TestLossyKbps.test_lossless_target_has_no_rate()`
+- `  TestLossyKbps.test_engine_targets_keep_the_old_rule()`
+- `TestCheckOutputResample`
+- `  TestCheckOutputResample.test_resampled_output_is_compared_in_seconds()`
+- `TestNeedsConversion`
+- `  TestNeedsConversion.test_same_format_is_imported_as_is()`
+- `  TestNeedsConversion.test_m4a_tells_alac_from_aac_by_bit_depth()`
+- `  TestNeedsConversion.test_target_path()`
+- `fake_encode()` — Encode = write ``ENCODED`` bytes; probes answer 44.1 kHz / 900 kbps / 16 bit.
+- `original()`
+- `TestConvertAndImport`
+- `  TestConvertAndImport.test_backup_on_moves_the_original_byte_identical()`
+- `  TestConvertAndImport.test_backup_name_clash_gets_a_number()`
+- `  TestConvertAndImport.test_backup_off_deletes_the_original_after_the_import()`
+- `  TestConvertAndImport.test_encode_or_check_failure_keeps_the_original()`
+- `  TestConvertAndImport.test_import_failure_removes_the_converted_file()`
+- `  TestConvertAndImport.test_import_failure_after_the_row_keeps_the_converted_file()`
+- `  TestConvertAndImport.test_existing_target_is_never_overwritten()`
+- `  TestConvertAndImport.test_same_format_is_imported_unchanged()`
+- `  TestConvertAndImport.test_request_reaches_the_encoder()`
+- `  TestConvertAndImport.test_cross_drive_backup_copies_and_verifies()`
+- `  TestConvertAndImport.test_backup_copy_mismatch_keeps_the_original()`
+- `TestPrepare`
+- `  TestPrepare.test_missing_encoder_is_409()`
+- `  TestPrepare.test_refused_backup_folder_names_the_folder()`
+- `  TestPrepare.test_default_folder_is_in_the_music_folder()`
+- `route_env()` — Stub library + settings; ``convert_and_import`` records its job and imports as is.
+- `TestRoutes`
+- `  TestRoutes.test_import_paths_passes_the_options()`
+- `  TestRoutes.test_import_paths_without_convert_never_converts()`
+- `  TestRoutes.test_backup_folder_inside_a_scan_folder_is_refused()`
+- `  TestRoutes.test_bad_convert_options_are_422()`
+- `  TestRoutes.test_upload_passes_the_options()`
+- `  TestRoutes.test_upload_with_bad_convert_json_is_422()`
+- `  TestRoutes.test_options_and_backup_dir_setting()`
+- `test_real_encode_passes_the_preflight()`
 
 ### `tests/test_import_dedup.py`
 

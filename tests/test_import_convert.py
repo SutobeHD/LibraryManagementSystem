@@ -1,0 +1,619 @@
+"""Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
+
+Unit tests fake ffmpeg / ffprobe; the ``real_ffmpeg`` tests encode short sine files
+with the resolved encoder binary and skip when this machine has none.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from app import ffmpeg_resolver, import_tracker, main
+from app import import_convert as ic
+from app import library_format_swap as lfs
+from app.main import app
+
+_REAL_CHECK_OUTPUT = lfs._check_output
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _options(**kw: Any) -> ic.ImportConvertOptions:
+    return ic.ImportConvertOptions(**{"target": "aiff", **kw})
+
+
+# ── options + rate / bitrate rules ───────────────────────────────────────────
+
+
+class TestOptions:
+    @pytest.mark.parametrize(
+        ("target", "rate"),
+        [("mp3", 96000), ("wma", 96000), ("opus", 44100), ("aiff", 22050)],
+    )
+    def test_rate_the_target_cannot_take_is_refused(self, target: str, rate: int) -> None:
+        with pytest.raises(ValidationError):
+            _options(target=target, sample_rate=rate)
+
+    @pytest.mark.parametrize("kbps", [16, 400])
+    def test_bitrate_outside_32_to_320_is_refused(self, kbps: int) -> None:
+        with pytest.raises(ValidationError):
+            _options(target="mp3", bitrate_kbps=kbps)
+
+    def test_unknown_target_is_refused(self) -> None:
+        with pytest.raises(ValidationError):
+            _options(target="mp2")
+
+    @pytest.mark.parametrize(
+        ("target", "source", "requested", "expected"),
+        [
+            ("aiff", 96000, None, 96000),
+            ("flac", 44100, 48000, 48000),
+            ("mp3", 96000, None, 48000),  # Layer III stops at 48 kHz
+            ("mp3", 88200, None, 44100),
+            ("mp3", 44100, None, 44100),
+            ("wma", 176400, None, 44100),
+            ("opus", 44100, None, 48000),  # libopus encodes 48 kHz only
+            ("aac", 96000, None, 96000),
+        ],
+    )
+    def test_output_rate(self, target: str, source: int, requested: Any, expected: int) -> None:
+        assert ic.output_sample_rate(target, source, requested) == expected
+
+    def test_panel_rates_per_target(self) -> None:
+        assert ic.allowed_sample_rates("aiff") == (44100, 48000, 96000)
+        assert ic.allowed_sample_rates("mp3") == (44100, 48000)
+        assert ic.allowed_sample_rates("opus") == (48000,)
+
+
+class TestLossyKbps:
+    @pytest.mark.parametrize(
+        ("requested", "expected"), [(None, 320), (320, 320), (200, 192), (128, 128)]
+    )
+    def test_lossless_source_gets_the_request_snapped_to_mp3_steps(
+        self, monkeypatch: pytest.MonkeyPatch, requested: Any, expected: int
+    ) -> None:
+        def _no_probe(_p: Path) -> int:
+            raise AssertionError("lossless sources are not probed")
+
+        monkeypatch.setattr(lfs, "_probe_bitrate_bps", _no_probe)
+        assert lfs._lossy_kbps_for(Path("/m/a.flac"), "mp3", requested) == expected
+
+    @pytest.mark.parametrize(
+        ("target", "source_bps", "expected"),
+        [("mp3", 128_000, 128), ("mp3", 256_000, 256), ("aac", 128_000, 130), ("ogg", 96_000, 97)],
+    )
+    def test_lossy_source_is_never_inflated(
+        self, monkeypatch: pytest.MonkeyPatch, target: str, source_bps: int, expected: int
+    ) -> None:
+        monkeypatch.setattr(lfs, "_probe_bitrate_bps", lambda _p: source_bps)
+        assert lfs._lossy_kbps_for(Path("/m/a.m4a"), target, 320) == expected
+
+    def test_wma_source_counts_as_lossy(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(lfs, "_probe_bitrate_bps", lambda _p: 128_000)
+        assert lfs._lossy_kbps_for(Path("/m/a.WMA"), "mp3", 320) == 128
+
+    def test_unprobeable_lossy_source_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(lfs, "_probe_bitrate_bps", lambda _p: None)
+        with pytest.raises(RuntimeError, match="bitrate"):
+            lfs._lossy_kbps_for(Path("/m/a.mp3"), "aac", 256)
+
+    def test_lossless_target_has_no_rate(self) -> None:
+        assert lfs._lossy_kbps_for(Path("/m/a.mp3"), "alac", 320) is None
+
+    def test_engine_targets_keep_the_old_rule(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        cmds: list[list[str]] = []
+        monkeypatch.setattr(lfs, "_probe_bitrate_bps", lambda _p: 256_000)
+        monkeypatch.setattr(lfs, "_exec_ffmpeg", lambda cmd, dst: cmds.append(cmd))
+        lfs._run_ffmpeg_convert(Path("/m/a.m4a"), Path("/m/a.mp3"), 44100, "mp3", "ff")
+        lfs._run_ffmpeg_convert(Path("/m/a.flac"), Path("/m/b.mp3"), 44100, "mp3", "ff", 192)
+        lfs._run_ffmpeg_convert(Path("/m/a.flac"), Path("/m/c.ogg"), 44100, "ogg", "ff", 256)
+        assert [c[c.index("-b:a") + 1] for c in cmds] == ["256k", "192k", "256k"]
+        assert cmds[2][cmds[2].index("-c:a") + 1] == "libvorbis"
+
+
+class TestCheckOutputResample:
+    @pytest.mark.parametrize(
+        ("got", "error"),
+        [
+            ((480000, 48000, 10.0), None),
+            ((479000, 48000, 9.98), None),  # within 0.1 s
+            ((240000, 48000, 10.0), "decodes to 5.000 s"),
+            ((441000, 44100, 10.0), "44100 Hz, requested 48000 Hz"),
+            ((480000, 48000, 5.0), "header says 5.000 s"),
+        ],
+    )
+    def test_resampled_output_is_compared_in_seconds(
+        self, monkeypatch: pytest.MonkeyPatch, got: tuple[int, int, float], error: Any
+    ) -> None:
+        lengths = {"src": lfs.DecodedLength(441000, 44100, 10.0), "out": lfs.DecodedLength(*got)}
+        monkeypatch.setattr(lfs, "_probe_decoded_length", lambda p: lengths[p.stem])
+        if error is None:
+            _REAL_CHECK_OUTPUT(Path("/m/src.flac"), Path("/m/out.aiff"), 48000)
+        else:
+            with pytest.raises(RuntimeError, match=error):
+                _REAL_CHECK_OUTPUT(Path("/m/src.flac"), Path("/m/out.aiff"), 48000)
+
+
+class TestNeedsConversion:
+    @pytest.mark.parametrize(
+        ("name", "target", "rate", "kbps", "source_bps", "expected"),
+        [
+            ("a.aiff", "aiff", 44100, None, None, False),
+            ("a.aif", "aiff", 44100, None, None, False),
+            ("a.flac", "aiff", 44100, None, None, True),
+            ("a.aiff", "aiff", 48000, None, None, True),  # resample asked
+            ("a.mp3", "mp3", 44100, 320, 320_000, False),
+            ("a.mp3", "mp3", 44100, 128, 320_000, True),  # clearly lower
+            ("a.mp3", "mp3", 44100, 256, 262_144, False),  # a 256k file probing high
+            ("a.mp3", "mp3", 44100, None, 320_000, False),
+            ("a.wav", "mp3", 44100, 320, None, True),
+        ],
+    )
+    def test_same_format_is_imported_as_is(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        name: str,
+        target: str,
+        rate: int,
+        kbps: Any,
+        source_bps: Any,
+        expected: bool,
+    ) -> None:
+        monkeypatch.setattr(lfs, "_probe_bitrate_bps", lambda _p: source_bps)
+        opts = _options(target=target, bitrate_kbps=kbps)
+        assert ic.needs_conversion(Path(f"/m/{name}"), opts, rate, 44100) is expected
+
+    @pytest.mark.parametrize(
+        ("depth", "target", "expected"),
+        [(16, "alac", False), (None, "alac", True), (None, "aac", False), (24, "aac", True)],
+    )
+    def test_m4a_tells_alac_from_aac_by_bit_depth(
+        self, monkeypatch: pytest.MonkeyPatch, depth: Any, target: str, expected: bool
+    ) -> None:
+        monkeypatch.setattr(lfs, "_probe_bit_depth", lambda _p: depth)
+        monkeypatch.setattr(lfs, "_probe_bitrate_bps", lambda _p: 256_000)
+        opts = _options(target=target)
+        assert ic.needs_conversion(Path("/m/a.m4a"), opts, 44100, 44100) is expected
+
+    def test_target_path(self) -> None:
+        assert ic.target_path(Path("/m/x.flac"), "aiff") == Path("/m/x.aiff")
+        assert ic.target_path(Path("/m/x.wav"), "alac") == Path("/m/x.m4a")
+        assert ic.target_path(Path("/m/x.MP3"), "mp3") == Path("/m/x (converted).mp3")
+
+
+# ── convert_and_import with a fake encoder ───────────────────────────────────
+
+
+@pytest.fixture
+def fake_encode(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Encode = write ``ENCODED`` bytes; probes answer 44.1 kHz / 900 kbps / 16 bit."""
+    state: dict[str, Any] = {"calls": [], "fail_encode": None, "fail_check": None}
+
+    def _encode(src: Path, dst: Path, rate: int, target: str, ffmpeg_bin=None, max_kbps=None):
+        state["calls"].append((src, dst, rate, target, max_kbps))
+        dst.write_bytes(b"ENCODED" * 300)
+        if state["fail_encode"]:
+            raise RuntimeError(state["fail_encode"])
+
+    def _check(src: Path, out: Path, sample_rate: int | None = None) -> None:
+        if state["fail_check"]:
+            raise RuntimeError(state["fail_check"])
+
+    monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _encode)
+    monkeypatch.setattr(lfs, "_check_output", _check)
+    monkeypatch.setattr(lfs, "_probe_sample_rate", lambda _p: 44100)
+    monkeypatch.setattr(lfs, "_probe_bitrate_bps", lambda _p: 900_000)
+    monkeypatch.setattr(lfs, "_probe_bit_depth", lambda _p: 16)
+    return state
+
+
+@pytest.fixture
+def original(tmp_path: Path) -> Path:
+    src = tmp_path / "drop" / "Song.flac"
+    src.parent.mkdir()
+    src.write_bytes(bytes(range(256)) * 400)
+    return src
+
+
+def _job(tmp_path: Path, backup: bool = True, **kw: Any) -> ic.ImportConvertJob:
+    opts = _options(backup_originals=backup, **kw)
+    return ic.ImportConvertJob(opts, tmp_path / "backups" if backup else None, stamp="S1")
+
+
+class TestConvertAndImport:
+    def test_backup_on_moves_the_original_byte_identical(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
+    ) -> None:
+        sha = _sha(original)
+        imported: list[Path] = []
+        res = ic.convert_and_import(original, _job(tmp_path), lambda p: imported.append(p) or "7")
+
+        dst = original.with_suffix(".aiff")
+        assert imported == [dst] and res.imported == "7" and res.path == dst and res.converted
+        assert not original.exists() and dst.exists()
+        backup = tmp_path / "backups" / "S1" / "Song.flac"
+        assert res.backup == backup and _sha(backup) == sha
+        manifest = json.loads((backup.parent / ic.MANIFEST_NAME).read_text(encoding="utf-8"))
+        (entry,) = manifest["files"]
+        assert entry["original"]["path"] == str(original)
+        assert entry["original"]["sha256"] == sha and entry["original"]["format"] == "flac"
+        assert entry["backup"] == str(backup)
+        assert entry["converted"]["path"] == str(dst) and entry["converted"]["target"] == "aiff"
+        assert not list(original.parent.glob("*.lms-convert*"))
+
+    def test_backup_name_clash_gets_a_number(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
+    ) -> None:
+        clash = tmp_path / "backups" / "S1" / "Song.flac"
+        clash.parent.mkdir(parents=True)
+        clash.write_bytes(b"older backup")
+        res = ic.convert_and_import(original, _job(tmp_path), lambda p: "1")
+        assert res.backup == clash.parent / "Song (2).flac"
+        assert clash.read_bytes() == b"older backup"
+
+    def test_backup_off_deletes_the_original_after_the_import(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
+    ) -> None:
+        seen: list[bool] = []
+        res = ic.convert_and_import(
+            original, _job(tmp_path, backup=False), lambda p: seen.append(original.exists())
+        )
+        assert seen == [True]  # still there while the import runs
+        assert res.original_deleted and not original.exists()
+        assert not (tmp_path / "backups").exists()
+
+    @pytest.mark.parametrize("failure", ["fail_encode", "fail_check"])
+    def test_encode_or_check_failure_keeps_the_original(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path, failure: str
+    ) -> None:
+        sha = _sha(original)
+        fake_encode[failure] = "boom"
+        with pytest.raises(RuntimeError, match="boom"):
+            ic.convert_and_import(original, _job(tmp_path), lambda p: pytest.fail("imported"))
+        assert _sha(original) == sha
+        assert sorted(p.name for p in original.parent.iterdir()) == ["Song.flac"]
+        assert not (tmp_path / "backups").exists()
+
+    def test_import_failure_removes_the_converted_file(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
+    ) -> None:
+        def _fail(p: Path) -> None:
+            raise ValueError("Track already exists")
+
+        with pytest.raises(ValueError):
+            ic.convert_and_import(original, _job(tmp_path), _fail, lambda p: False)
+        assert sorted(p.name for p in original.parent.iterdir()) == ["Song.flac"]
+
+    def test_import_failure_after_the_row_keeps_the_converted_file(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
+    ) -> None:
+        def _fail(p: Path) -> None:
+            raise RuntimeError("playlist write failed")
+
+        with pytest.raises(RuntimeError):
+            ic.convert_and_import(original, _job(tmp_path), _fail, lambda p: True)
+        assert sorted(p.name for p in original.parent.iterdir()) == ["Song.aiff", "Song.flac"]
+
+    def test_existing_target_is_never_overwritten(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
+    ) -> None:
+        other = original.with_suffix(".aiff")
+        other.write_bytes(b"someone else's file")
+        with pytest.raises(RuntimeError, match="already exists"):
+            ic.convert_and_import(original, _job(tmp_path), lambda p: pytest.fail("imported"))
+        assert other.read_bytes() == b"someone else's file" and original.exists()
+        assert fake_encode["calls"] == []
+
+    def test_same_format_is_imported_unchanged(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
+    ) -> None:
+        res = ic.convert_and_import(original, _job(tmp_path, target="flac"), lambda p: p)
+        assert res.imported == original and not res.converted and original.exists()
+        assert fake_encode["calls"] == [] and not (tmp_path / "backups").exists()
+
+    def test_request_reaches_the_encoder(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
+    ) -> None:
+        job = _job(tmp_path, target="mp3", bitrate_kbps=192, sample_rate=48000)
+        ic.convert_and_import(original, job, lambda p: "1")
+        ((_src, dst, rate, target, kbps),) = fake_encode["calls"]
+        assert (dst.name, rate, target, kbps) == ("Song.lms-convert.mp3", 48000, "mp3", 192)
+
+    def test_cross_drive_backup_copies_and_verifies(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(ic, "_same_drive", lambda a, b: False)
+        sha = _sha(original)
+        res = ic.convert_and_import(original, _job(tmp_path), lambda p: "1")
+        assert res.backup is not None and _sha(res.backup) == sha and not original.exists()
+
+    def test_backup_copy_mismatch_keeps_the_original(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(ic, "_same_drive", lambda a, b: False)
+        monkeypatch.setattr(ic, "_sha256", lambda p: "x" if "backups" in str(p) else "y")
+        res = ic.convert_and_import(original, _job(tmp_path), lambda p: "1")
+        assert res.backup is None and original.exists() and "original kept" in res.note
+        assert not list((tmp_path / "backups" / "S1").glob("Song*.flac"))
+
+
+class TestPrepare:
+    def test_missing_encoder_is_409(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(
+            ffmpeg_resolver,
+            "resolve_for_encoder",
+            lambda enc: SimpleNamespace(available=False, reason="no build"),
+        )
+        with pytest.raises(HTTPException) as e:
+            ic.prepare(_options(target="opus"), {}, lambda raw: Path(raw))
+        assert e.value.status_code == 409 and "libopus" in str(e.value.detail)
+
+    def test_refused_backup_folder_names_the_folder(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setattr(
+            ffmpeg_resolver, "resolve_for_encoder", lambda enc: SimpleNamespace(available=True)
+        )
+
+        def _refuse(raw: str) -> Path:
+            raise HTTPException(409, "dest_dir is inside a watched scan folder")
+
+        settings = {ic.SETTINGS_KEY: str(tmp_path / "bk")}
+        with pytest.raises(HTTPException) as e:
+            ic.prepare(_options(), settings, _refuse)
+        assert e.value.status_code == 409
+        assert str(tmp_path / "bk") in str(e.value.detail)
+        assert "the folder is inside a watched scan folder" in str(e.value.detail)
+        job = ic.prepare(_options(backup_originals=False), settings, _refuse)
+        assert job.backup_root is None and job.batch_dir is None
+
+    def test_default_folder_is_in_the_music_folder(self) -> None:
+        assert ic.backup_dir_from({}) == Path.home() / "Music" / "LMS Import Originals"
+        assert ic.backup_dir_from({ic.SETTINGS_KEY: "  "}) == ic.default_backup_dir()
+
+
+# ── routes ────────────────────────────────────────────────────────────────────
+
+
+def _request(method: str, url: str, headers: dict[str, str], **kw: Any) -> httpx.Response:
+    async def _go() -> httpx.Response:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+            return await ac.request(method, url, headers=headers, **kw)
+
+    return asyncio.run(_go())
+
+
+def _join(name_prefix: str) -> None:
+    for t in threading.enumerate():
+        if t.name.startswith(name_prefix) and t is not threading.current_thread():
+            t.join(timeout=60)
+
+
+@pytest.fixture
+def route_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """Stub library + settings; ``convert_and_import`` records its job and imports as is."""
+    library = SimpleNamespace(tracks={})
+    settings: dict[str, Any] = {"scan_folders": [], ic.SETTINGS_KEY: str(tmp_path / "bk")}
+    seen: list[tuple[Path, ic.ImportConvertJob]] = []
+
+    def _convert(src: Path, job: ic.ImportConvertJob, do_import: Any, is_known: Any = None):
+        seen.append((src, job))
+        return ic.ConvertResult(do_import(src), src, converted=False)
+
+    def _process_import(fp: Path) -> tuple[str, dict[str, Any]]:
+        library.tracks[f"t{len(library.tracks)}"] = {"path": str(Path(fp).absolute())}
+        return f"t{len(library.tracks) - 1}", {}
+
+    monkeypatch.setattr(main, "db", library)
+    monkeypatch.setattr(main, "_reject_while_rekordbox_runs", lambda *_a: None)
+    monkeypatch.setattr(main.SettingsManager, "load", staticmethod(lambda: dict(settings)))
+    monkeypatch.setattr(main.SettingsManager, "save", staticmethod(settings.update))
+    monkeypatch.setattr(main.ImportManager, "process_import", staticmethod(_process_import))
+    monkeypatch.setattr(ic, "convert_and_import", _convert)
+    monkeypatch.setattr(
+        ffmpeg_resolver, "resolve_for_encoder", lambda enc: SimpleNamespace(available=True)
+    )
+    monkeypatch.setattr(import_tracker, "_TASKS", {})
+    return SimpleNamespace(settings=settings, seen=seen, library=library)
+
+
+class TestRoutes:
+    def test_import_paths_passes_the_options(
+        self, tmp_path: Path, route_env: SimpleNamespace, auth_token: dict[str, str]
+    ) -> None:
+        f = tmp_path / "drop" / "a.flac"
+        f.parent.mkdir()
+        f.write_bytes(b"x" * 64)
+        body = {
+            "paths": [str(f)],
+            "convert": {"target": "mp3", "bitrate_kbps": 320, "backup_originals": True},
+        }
+        r = _request("POST", "/api/library/import-paths", auth_token, json=body)
+        assert r.status_code == 200, r.text
+        _join("drop-import")
+        ((src, job),) = route_env.seen
+        assert src == f and job.options.target == "mp3" and job.options.bitrate_kbps == 320
+        assert job.backup_root == (tmp_path / "bk").resolve()
+        (task,) = import_tracker.get_all().values()
+        assert task["status"] == "Completed"
+        assert [s["stage"] for s in task["stage_history"]][:3] == [
+            "Queued",
+            "Converting",
+            "Analyzing",
+        ]
+
+    def test_import_paths_without_convert_never_converts(
+        self, tmp_path: Path, route_env: SimpleNamespace, auth_token: dict[str, str]
+    ) -> None:
+        f = tmp_path / "drop" / "a.flac"
+        f.parent.mkdir()
+        f.write_bytes(b"x" * 64)
+        r = _request("POST", "/api/library/import-paths", auth_token, json={"paths": [str(f)]})
+        assert r.status_code == 200, r.text
+        _join("drop-import")
+        assert route_env.seen == [] and len(route_env.library.tracks) == 1
+
+    def test_backup_folder_inside_a_scan_folder_is_refused(
+        self, tmp_path: Path, route_env: SimpleNamespace, auth_token: dict[str, str]
+    ) -> None:
+        route_env.settings["scan_folders"] = [str(tmp_path)]
+        f = tmp_path / "a.flac"
+        f.write_bytes(b"x")
+        body = {"paths": [str(f)], "convert": {"target": "aiff"}}
+        r = _request("POST", "/api/library/import-paths", auth_token, json=body)
+        assert r.status_code == 409 and "Backup folder" in r.json()["detail"]
+        assert import_tracker.get_all() == {}
+
+    def test_bad_convert_options_are_422(
+        self, tmp_path: Path, route_env: SimpleNamespace, auth_token: dict[str, str]
+    ) -> None:
+        body = {"paths": [str(tmp_path)], "convert": {"target": "mp3", "sample_rate": 96000}}
+        r = _request("POST", "/api/library/import-paths", auth_token, json=body)
+        assert r.status_code == 422
+
+    def test_upload_passes_the_options(
+        self, tmp_path: Path, route_env: SimpleNamespace, auth_token: dict[str, str], monkeypatch
+    ) -> None:
+        monkeypatch.setattr(main, "MUSIC_DIR", tmp_path / "music")
+        (tmp_path / "music").mkdir()
+        convert = json.dumps({"target": "aiff", "backup_originals": False})
+        r = _request(
+            "POST",
+            "/api/audio/import?wait=true",
+            auth_token,
+            files={"files": ("Up.flac", b"y" * 64, "audio/flac")},
+            data={"convert": convert},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()[0]["status"] == "success"
+        ((src, job),) = route_env.seen
+        assert src == tmp_path / "music" / "Up.flac"
+        assert job.options.target == "aiff" and job.batch_dir is None
+
+    def test_upload_with_bad_convert_json_is_422(
+        self, route_env: SimpleNamespace, auth_token: dict[str, str]
+    ) -> None:
+        r = _request(
+            "POST",
+            "/api/audio/import",
+            auth_token,
+            files={"files": ("Up.flac", b"y", "audio/flac")},
+            data={"convert": '{"target": "mp2"}'},
+        )
+        assert r.status_code == 422
+
+    def test_options_and_backup_dir_setting(
+        self, tmp_path: Path, route_env: SimpleNamespace, auth_token: dict[str, str]
+    ) -> None:
+        r = _request("GET", "/api/import/options", auth_token)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert [t["id"] for t in body["targets"]][:4] == ["aiff", "flac", "wav", "mp3"]
+        assert body["backup_dir"] == str(tmp_path / "bk") and body["backup_dir_custom"]
+
+        new = tmp_path / "originals"
+        r = _request("POST", "/api/import/backup-dir", auth_token, json={"path": str(new)})
+        assert r.status_code == 200, r.text
+        assert route_env.settings[ic.SETTINGS_KEY] == str(new.resolve())
+
+        r = _request("POST", "/api/import/backup-dir", auth_token, json={"path": "relative/x"})
+        assert r.status_code == 422
+        assert route_env.settings[ic.SETTINGS_KEY] == str(new.resolve())
+
+        r = _request("POST", "/api/import/backup-dir", auth_token, json={"path": ""})
+        assert r.status_code == 200 and route_env.settings[ic.SETTINGS_KEY] == ""
+        assert r.json()["backup_dir"] == str(ic.default_backup_dir())
+
+
+# ── real ffmpeg ───────────────────────────────────────────────────────────────
+
+
+def _encoder_or_skip(codec: str) -> str:
+    resolved = ffmpeg_resolver.resolve_for_encoder(codec)
+    if not resolved.available or not resolved.binary:
+        pytest.skip(f"no ffmpeg with {codec}")
+    if not shutil.which(ffmpeg_resolver.resolve_ffprobe()):
+        pytest.skip("no ffprobe")
+    return resolved.binary
+
+
+def _sine(tmp: Path, name: str, codec_args: list[str], rate: int = 44100) -> Path:
+    ff = _encoder_or_skip("flac")
+    out = tmp / name
+    lavfi = f"sine=frequency=440:duration=3:sample_rate={rate}"
+    head = [ff, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", lavfi, "-ac", "2"]
+    subprocess.run(
+        [*head, *codec_args, "-y", str(out)],
+        check=True,
+        timeout=60,
+    )
+    return out
+
+
+def _stream(path: Path) -> dict[str, Any]:
+    entries = "stream=codec_name,sample_rate,bit_rate"
+    probe = [ffmpeg_resolver.resolve_ffprobe(), "-v", "error", "-select_streams", "a:0"]
+    r = subprocess.run(
+        [*probe, "-show_entries", entries, "-of", "json", str(path)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return json.loads(r.stdout)["streams"][0]
+
+
+@pytest.mark.parametrize(
+    ("src_name", "src_args", "target", "kbps", "rate", "codec", "out_rate"),
+    [
+        ("a.flac", ["-c:a", "flac"], "aiff", None, None, "pcm_s16le", 44100),
+        ("b.aiff", ["-c:a", "pcm_s16le"], "mp3", 320, None, "mp3", 44100),
+        ("c.flac", ["-c:a", "flac"], "flac", None, 48000, "flac", 48000),
+        ("d.wav", ["-c:a", "pcm_s16le"], "alac", None, None, "alac", 44100),
+        ("e.wav", ["-c:a", "pcm_s16le"], "aac", 256, None, "aac", 44100),
+        ("f.wav", ["-c:a", "pcm_s16le"], "ogg", 192, None, "vorbis", 44100),
+        ("g.wav", ["-c:a", "pcm_s16le"], "opus", 128, None, "opus", 48000),
+        ("h.wav", ["-c:a", "pcm_s16le"], "wma", 192, None, "wmav2", 44100),
+    ],
+)
+def test_real_encode_passes_the_preflight(
+    tmp_path: Path,
+    src_name: str,
+    src_args: list[str],
+    target: str,
+    kbps: Any,
+    rate: Any,
+    codec: str,
+    out_rate: int,
+) -> None:
+    _encoder_or_skip(str(lfs.ENCODE_TARGETS[target]["required_encoder"]))
+    src = _sine(tmp_path, src_name, src_args)
+    sha = _sha(src)
+    job = ic.ImportConvertJob(
+        _options(target=target, bitrate_kbps=kbps, sample_rate=rate),
+        tmp_path / "bk",
+        stamp="S",
+    )
+    imported: list[Path] = []
+    res = ic.convert_and_import(src, job, lambda p: imported.append(p))
+    assert res.converted and imported == [res.path] and res.path.exists()
+    info = _stream(res.path)
+    assert info["codec_name"] == codec and int(info["sample_rate"]) == out_rate
+    if target == "mp3":
+        assert int(info["bit_rate"]) == kbps * 1000
+    assert res.backup is not None and _sha(res.backup) == sha and not src.exists()
