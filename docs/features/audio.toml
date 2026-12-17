@@ -222,7 +222,7 @@ status = "partial"
 desc = "Chromaprint-artig: 11 kHz Mel -> u32-Hashes, Hamming-Ähnlichkeit."
 paths = ["src-tauri/src/audio/fingerprint.rs"]
 related = ["duplicate-finder", "external-track-match"]
-notes = "fingerprint_track/batch nie aufgerufen."
+notes = "Bewertet 2026-12-02 für den Duplikat-Finder (Research library-duplicate-fingerprint): getreuer numpy-Port auf 29 Kontroll-Kopien 25/36 verwandte Paare, 0 falsch-positiv, aber alle 20-s-Kürzungen verpasst (Ähnlichkeit 0,487 = Zufall, keine Offsetsuche) und 60-90-s-Schnitt 0,66; braucht tauri::Window, aus dem Sidecar nicht aufrufbar. Duplikat-Finder nimmt deshalb den Python-HK-Hash (app/audio_fingerprint.py, 36/36). fingerprint_track/batch nie aufgerufen."
 
 [[feature]]
 id = "rust-audio-wip-stash"
