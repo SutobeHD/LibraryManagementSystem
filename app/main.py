@@ -4706,23 +4706,28 @@ def get_lib_status():
 def get_library_quality_stats() -> dict[str, int]:
     """Lossless/lossy track counts of the loaded library, by file extension.
 
-    Extension only, no file I/O: ``.m4a`` counts as lossy even when it holds ALAC.
+    Only rows whose file exists count; ``missing`` = rows with a known extension
+    whose file is gone. ``.m4a`` counts as lossy even when it holds ALAC.
     Streaming entries and unknown extensions count as neither.
     """
     from app.library_format_swap import LOSSLESS_SOURCE_EXTS, LOSSY_SOURCE_EXTS
 
-    lossless = lossy = 0
+    lossless = lossy = missing = 0
     if db.loaded:
         for t in db.get_all_tracks():
             p = str(t.get("path") or t.get("Location") or "")
             if not p or p.startswith(_STREAMING_PREFIXES):
                 continue
             ext = Path(p).suffix.lower()
-            if ext in LOSSLESS_SOURCE_EXTS:
+            if ext not in LOSSLESS_SOURCE_EXTS and ext not in LOSSY_SOURCE_EXTS:
+                continue
+            if not os.path.isfile(p):
+                missing += 1
+            elif ext in LOSSLESS_SOURCE_EXTS:
                 lossless += 1
-            elif ext in LOSSY_SOURCE_EXTS:
+            else:
                 lossy += 1
-    return {"lossless": lossless, "lossy": lossy, "total": lossless + lossy}
+    return {"lossless": lossless, "lossy": lossy, "total": lossless + lossy, "missing": missing}
 
 
 @app.post("/api/library/mode", dependencies=[Depends(require_session)])

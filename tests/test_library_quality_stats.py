@@ -1,4 +1,7 @@
-"""GET /api/library/quality-stats — lossless/lossy counts by file extension (B16)."""
+"""GET /api/library/quality-stats — lossless/lossy counts by file extension (B16).
+
+Only rows whose file exists count; rows with a known extension and no file are ``missing``.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +17,7 @@ from app.main import app
 
 LOSSLESS = ["a.flac", "b.AIFF", "c.aif", "d.wav"]
 LOSSY = ["e.mp3", "f.m4a", "g.ogg"]
+GONE = ["x.flac", "y.mp3", "z.aiff"]  # rows whose file was deleted / moved away
 
 
 def _get() -> httpx.Response:
@@ -30,9 +34,11 @@ def facade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RekordboxDB:
     lib = RekordboxDB()
     lib.mode = "xml"
     lib.xml_db.xml_path = tmp_path / "rekordbox.xml"
+    for name in LOSSLESS + LOSSY + ["h.wma"]:
+        (tmp_path / name).write_bytes(b"audio")
     tracks = {
         str(i): {"id": str(i), "path": str(tmp_path / name)}
-        for i, name in enumerate(LOSSLESS + LOSSY)
+        for i, name in enumerate(LOSSLESS + LOSSY + GONE)
     }
     tracks["sc"] = {"id": "sc", "path": "soundcloud:tracks:123"}
     tracks["wma"] = {"id": "wma", "path": str(tmp_path / "h.wma")}
@@ -50,11 +56,11 @@ def facade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RekordboxDB:
 def test_counts_by_extension_without_auth(facade: RekordboxDB) -> None:
     r = _get()
     assert r.status_code == 200, r.text
-    assert r.json() == {"lossless": 4, "lossy": 3, "total": 7}
+    assert r.json() == {"lossless": 4, "lossy": 3, "total": 7, "missing": 3}
 
 
 def test_no_library_loaded_returns_zeros(facade: RekordboxDB) -> None:
     facade.loaded = False
     r = _get()
     assert r.status_code == 200, r.text
-    assert r.json() == {"lossless": 0, "lossy": 0, "total": 0}
+    assert r.json() == {"lossless": 0, "lossy": 0, "total": 0, "missing": 0}
