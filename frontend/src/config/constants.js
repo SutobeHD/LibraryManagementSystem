@@ -89,6 +89,19 @@ export const ARTIST_DOWNLOAD_POLL_INTERVAL_MS = 1500;
 // and says it lost the job. Same reasoning as the merge poll's threshold.
 export const ARTIST_DOWNLOAD_MAX_POLL_FAILURES = 5;
 
+// Poll cadence for a running duplicate scan (POST /api/duplicates/scan → job_id, then
+// GET /api/duplicates/results). A cold scan fingerprints ~25-60 files/s, so 1 s keeps
+// the counter live; the status read is an in-memory dict.
+export const DUPLICATE_SCAN_POLL_INTERVAL_MS = 1000;
+
+// Consecutive failed duplicate-scan polls tolerated before the view says it lost the
+// scan (backend restarted). Same reasoning as the merge poll's threshold.
+export const DUPLICATE_SCAN_MAX_POLL_FAILURES = 5;
+
+// Tracks the duplicate-merge confirm dialog lists by name before "…and N more".
+// A DJ-recording group can hold 20+ tracks; the dialog has no scroll area.
+export const DUPLICATE_MERGE_CONFIRM_MAX_ROWS = 12;
+
 // Rows one catalogue bucket renders before the "show more" button. These lists are
 // plain DOM (no virtualisation), and a 500-track bucket would jank the panel.
 export const ARTIST_CATALOGUE_PAGE_SIZE = 50;
@@ -196,3 +209,11 @@ export const METADATA_FIXER_MAX_POLL_FAILURES = 5;
 // "I reviewed N tracks" confirmation above this many tracks. The scan report carries
 // the backend's own value (`review_gate_tracks`); this is the fallback only.
 export const METADATA_FIXER_REVIEW_GATE_TRACKS = 50;
+
+// Axios timeout for the USB metadata sync (POST /api/usb/sync sync_type=metadata). It
+// plans over every track of the stick, then rewrites both stick databases; a large
+// stick takes minutes. `0` disables the client abort.
+export const USB_METADATA_SYNC_TIMEOUT_MS = 0;
+
+// Conflict rows the metadata sync result lists before "+ N more".
+export const METADATA_SYNC_CONFLICT_ROWS = 20;

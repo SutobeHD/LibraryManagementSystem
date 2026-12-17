@@ -1,4 +1,4 @@
-"""Duplicate finder: O(n) digest grouping, parallel fingerprinting, location index.
+"""Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location index.
 
 ``_legacy_group_duplicates`` is the pre-2026-11-08 implementation verbatim
 (nested i/j loop). The new ``_group_duplicates`` must return the same groups,
@@ -11,10 +11,9 @@ import asyncio
 import hashlib
 import os
 import random
-import threading
+import shutil
 import time
 import wave
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -145,37 +144,7 @@ def test_digest_grouping_is_linear_on_5k_paths() -> None:
     assert groups
 
 
-# --- parallel fingerprinting ---
-
-
-def test_fingerprint_paths_preserves_input_order_and_bounds_inflight() -> None:
-    paths = [f"p{i:03d}" for i in range(60)]
-    active = 0
-    peak = 0
-    lock = threading.Lock()
-    progress: list[int] = []
-
-    def fake_fp(path: str) -> bytes | None:
-        nonlocal active, peak
-        with lock:
-            active += 1
-            peak = max(peak, active)
-        time.sleep(random.random() * 0.01)
-        with lock:
-            active -= 1
-        return None if path.endswith("7") else path.encode()
-
-    async def _go() -> dict[str, Any]:
-        with ThreadPoolExecutor(max_workers=16) as ex:
-            return await main._fingerprint_paths(
-                paths, ex, 4, lambda: progress.append(1), fingerprint_fn=fake_fp
-            )
-
-    out = asyncio.run(_go())
-    assert list(out) == [p for p in paths if not p.endswith("7")]
-    assert all(out[p] == p.encode() for p in out)
-    assert len(progress) == len(paths)
-    assert 1 < peak <= 4
+# --- scan worker count + end-to-end scan ---
 
 
 def test_worker_count_bounds() -> None:
@@ -195,10 +164,11 @@ def _write_wav(path: Path, seed: int) -> None:
 
 
 @pytest.mark.slow
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="the scan decodes with ffmpeg")
 def test_run_duplicate_scan_end_to_end_real_decode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Real librosa decode on the scan's thread pool, grouping + enrichment."""
+    """Real ffmpeg decode on the scan's thread pool, grouping + enrichment."""
     a, b, c = tmp_path / "a.wav", tmp_path / "b.wav", tmp_path / "c.wav"
     _write_wav(a, 1)
     _write_wav(c, 2)
@@ -212,8 +182,11 @@ def test_run_duplicate_scan_end_to_end_real_decode(
         assert job["status"] == "done", job.get("error")
         assert job["done"] == 3
         assert [g["master"] for g in job["groups"]] == [str(a)]
-        assert [d["path"] for d in job["groups"][0]["duplicates"]] == [str(a), str(b)]
-        assert job["groups"][0]["duplicates"][0]["format"] == "WAV"
+        group = job["groups"][0]
+        assert [d["path"] for d in group["duplicates"]] == [str(a), str(b)]
+        assert group["duplicates"][0]["format"] == "WAV"
+        assert group["match_class"] == "exact" and group["confidence"] == 1.0
+        assert [d["match_class"] for d in group["duplicates"]] == ["reference", "exact"]
     finally:
         main._dup_jobs.pop(job_id, None)
 
