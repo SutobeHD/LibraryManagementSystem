@@ -28,10 +28,12 @@ import {
     FileText,
 } from 'lucide-react';
 import api from '../api/api';
+import { TOAST_DURATION_LONG_MS } from '../config/constants';
 import { useTaskPolling } from '../hooks/useTaskPolling';
 import { useToast } from './ToastContext';
 import { confirmModal } from './ConfirmModal';
 import ScopeBucketPicker from './format-swap/ScopeBucketPicker';
+import { rollbackToast } from './format-swap/rollbackCopy';
 
 const TARGETS = [
     { value: 'aiff', label: 'AIFF (uncompressed PCM)' },
@@ -224,9 +226,8 @@ const FormatConverterView = () => {
                 `Manifest: ${rollbackTarget}`,
                 `Tracks: ${m?.tracks ?? '?'}`,
                 '',
-                'This restores master.db + WAL + SHM from snapshot and renames',
-                '.backup-<ts> files back to their originals. Converted target',
-                'files (.aiff / .flac / etc.) will be deleted.',
+                'Each converted track goes back to its original file (path, name, type and size in the library) and its .backup-<ts> file is renamed back. The converted files (.aiff / .flac / etc.) are deleted.',
+                'Changes made after the batch (comments, ratings, cues, other tracks) stay.',
                 '',
                 'Rekordbox MUST be closed.',
             ].join('\n'),
@@ -239,15 +240,11 @@ const FormatConverterView = () => {
             const res = await api.post('/api/library/format-swap/rollback', {
                 manifest_filename: rollbackTarget,
             });
-            if (res.data.restart_required) {
-                // The files on disk are back, but this session can no longer read master.db.
-                toast.error(
-                    `Rolled back ${res.data.audio_restored} files, but ${(res.data.db_restore_failed || []).join(', ')} was locked. Restart the app now, before any other change.`
-                );
+            const { kind, message } = rollbackToast(res.data);
+            if (kind === 'success') {
+                toast.success(message);
             } else {
-                toast.success(
-                    `Rolled back: ${res.data.audio_restored} files, ${res.data.target_deleted} targets removed.`
-                );
+                toast.addToast(message, 'error', TOAST_DURATION_LONG_MS);
             }
             await fetchManifests();
             setRollbackTarget('');
@@ -281,8 +278,7 @@ const FormatConverterView = () => {
                             Mass Format Converter
                         </h1>
                         <span className="font-mono text-tiny text-amber2">
-                            content_id row-mutate · cues/beatgrid preserved · master.db snapshot +
-                            rollback
+                            content_id row-mutate · cues/beatgrid preserved · per-track rollback
                         </span>
                     </div>
                 </div>

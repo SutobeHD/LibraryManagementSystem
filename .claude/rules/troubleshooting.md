@@ -1,7 +1,7 @@
 # When you hit something weird
 
 1. **`docs/MAP.md` / `docs/FILE_MAP.md`** row for the file — non-obvious invariant likely documented.
-2. **`CHANGELOG.md`** for recent rework in that area.
+2. **`CHANGELOG.md`** (+ not yet folded `changelog.d/` fragments) for recent rework in that area.
 3. **`git log -- <file>`** for recent `fix(` / `refactor(` commits.
 4. **`docs/research/_INDEX.md`** — in-flight research/implementation doc may capture active design.
 5. **Parser/writer/exporter odd** → rbox version quirks. Check `app/anlz_safe.py` + `app/usb_one_library.py`. USB byte-layout invariants in `app/usb_pdb.py` comments (verified vs F: drive snapshot).

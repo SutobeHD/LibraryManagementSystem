@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Smart playlists stored like Rekordbox — wireframe</title>
+<style>
+  /* Palette copied from docs/research/mockups/library-artist-hub.html (Melodex, dark) + the purple accents today's smart-list UI uses */
+  :root {
+    --mx-deepest:#0D0F14; --mx-shell:#13161D; --mx-panel:#1A1E27; --mx-surface:#1E2230; --mx-card:#222736;
+    --mx-hover:#272C3A; --mx-selected:#2A3045; --mx-input:#181B24;
+    --line-subtle:#2A2F3E; --line-default:#353C50; --line-interactive:#404760;
+    --ink-primary:#F0F2F7; --ink-secondary:#9BA3B8; --ink-muted:#5C6478; --ink-placeholder:#3E4558; --ink-inverse:#0D0F14;
+    --amber:#E8A42A; --amber-dim:#7A5215; --amber-bg:rgba(232,164,42,.08);
+    --ok:#3DD68C; --bad:#E85C4A; --info:#4A9EE8;
+    --purple-300:#D8B4FE; --purple-400:#C084FC; --purple-500:#A855F7; --purple-600:#9333EA;
+    --font-ui:'DM Sans',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+    --font-mono:'JetBrains Mono','Fira Mono',ui-monospace,Consolas,monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--mx-deepest); color:var(--ink-primary); font-family:var(--font-ui); font-size:14px; line-height:1.45; }
+  .frame { max-width:1280px; margin:0 auto; padding:26px 22px 56px; }
+  .pagehead { border-bottom:1px solid var(--line-subtle); padding-bottom:16px; margin-bottom:22px; }
+  .pagehead h1 { margin:0; font-size:22px; font-weight:700; }
+  .pagehead .sub { margin-top:5px; font-size:12.5px; color:var(--ink-muted); max-width:115ch; }
+  .pagehead .sub b { color:var(--amber); font-weight:600; }
+  code, .mono { font-family:var(--font-mono); font-size:11.5px; }
+  h3.sect { font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:var(--ink-muted); margin:0 0 10px; font-weight:600; }
+
+  /* answer + decisions blocks */
+  .grid3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+  .grid2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+  .card { background:var(--mx-panel); border:1px solid var(--line-subtle); border-radius:8px; padding:12px 14px; font-size:12.5px; color:var(--ink-secondary); }
+  .card h4 { margin:0 0 6px; font-size:13px; color:var(--ink-primary); }
+  .card .verdict { display:inline-block; margin-top:8px; font-size:11px; color:var(--amber); background:var(--amber-bg); border:1px solid var(--amber-dim); border-radius:3px; padding:1px 7px; }
+  .xml { font-family:var(--font-mono); font-size:10.5px; color:var(--purple-300); background:var(--mx-deepest); border:1px solid var(--line-subtle);
+    border-radius:4px; padding:6px 8px; margin-top:8px; white-space:pre-wrap; word-break:break-all; }
+  table.dec { width:100%; border-collapse:collapse; font-size:12px; }
+  table.dec th { text-align:left; font-size:10px; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-muted); font-weight:600;
+    padding:6px 8px; border-bottom:1px solid var(--line-default); background:var(--mx-panel); }
+  table.dec td { padding:6px 8px; border-bottom:1px solid var(--line-subtle); color:var(--ink-secondary); vertical-align:top; }
+  table.dec td.k { color:var(--ink-primary); white-space:nowrap; }
+  table.dec td .num { font-family:var(--font-mono); color:var(--amber); }
+
+  /* screens */
+  .screen { margin:38px 0 0; }
+  .screenhead { display:flex; align-items:baseline; gap:10px; margin-bottom:4px; }
+  .screenhead .num { font-family:var(--font-mono); font-size:11px; font-weight:600; color:var(--amber); border:1px solid var(--amber-dim);
+    background:var(--amber-bg); border-radius:2px; padding:1px 6px; position:relative; top:-2px; }
+  .screenhead h2 { margin:0; font-size:16px; font-weight:600; }
+  .caption { font-size:12.5px; color:var(--ink-muted); margin:0 0 12px; max-width:110ch; }
+  .split { display:grid; grid-template-columns:minmax(0,1fr) 330px; gap:18px; align-items:start; }
+
+  /* app chrome */
+  .app { background:var(--mx-deepest); border:1px solid var(--line-subtle); border-radius:10px; overflow:hidden; box-shadow:0 8px 32px rgba(0,0,0,.55); }
+  .titlebar { height:32px; display:flex; align-items:center; gap:10px; padding:0 12px; background:var(--mx-shell); border-bottom:1px solid var(--line-subtle); }
+  .titlebar .name { font-size:11.5px; color:var(--ink-secondary); font-weight:600; }
+  .titlebar .dots { margin-left:auto; color:var(--ink-muted); font-size:11px; letter-spacing:6px; }
+  .body { display:flex; min-height:330px; position:relative; }
+  .sidebar { width:270px; flex:none; background:var(--mx-shell); border-right:1px solid var(--line-subtle); padding:8px 0; }
+  .sidebar .head { font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-muted); padding:4px 12px 8px; font-weight:600; }
+  .node { display:flex; align-items:center; gap:7px; padding:4px 10px; font-size:13px; color:var(--ink-primary); white-space:nowrap; }
+  .node.l1 { padding-left:26px; }
+  .node .chev { color:var(--amber); font-size:11px; width:10px; }
+  .node .fold { width:13px; height:10px; border:1.5px solid var(--amber); border-radius:2px; flex:none; }
+  .node .ico-smart { color:var(--purple-400); font-size:12px; width:13px; text-align:center; flex:none; }
+  .node .ico-pl { color:rgba(232,164,42,.6); font-size:12px; width:13px; text-align:center; flex:none; }
+  .node.smart .nm { color:var(--purple-300); }
+  .node .nm { overflow:hidden; text-overflow:ellipsis; flex:1; }
+  .node .badge { font-size:9px; color:rgba(168,85,247,.6); font-weight:700; letter-spacing:.08em; text-transform:uppercase; }
+  .node.cur { background:var(--mx-selected); }
+  .node.cur .nm { font-weight:600; }
+  .node.ctxon { outline:1px solid var(--line-interactive); outline-offset:-1px; background:var(--mx-hover); }
+  .main { flex:1; padding:12px 14px; min-width:0; }
+  .tlhead { display:flex; align-items:center; gap:10px; font-size:13px; margin-bottom:8px; }
+  .tlhead .t { font-weight:600; color:var(--purple-300); }
+  .tlhead .c { font-family:var(--font-mono); font-size:11px; color:var(--ink-muted); }
+  .chip { display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--ink-secondary); background:var(--mx-card);
+    border:1px solid var(--line-subtle); border-radius:3px; padding:2px 8px; white-space:nowrap; }
+  .chip.purple { color:var(--purple-300); background:rgba(168,85,247,.12); border-color:rgba(168,85,247,.35); }
+  table.tt { width:100%; border-collapse:collapse; font-size:12px; }
+  table.tt th { text-align:left; font-size:10px; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-muted); font-weight:600;
+    padding:6px 8px; border-bottom:1px solid var(--line-default); background:var(--mx-panel); white-space:nowrap; }
+  table.tt td { padding:6px 8px; border-bottom:1px solid var(--line-subtle); white-space:nowrap; color:var(--ink-secondary); }
+  table.tt td.t { color:var(--ink-primary); }
+  table.tt td.num { font-family:var(--font-mono); font-size:11.5px; text-align:right; }
+  .ph { display:inline-block; height:8px; border-radius:2px; background:var(--line-default); vertical-align:middle; }
+
+  /* context menu */
+  .ctx { position:absolute; left:262px; top:50px; width:250px; background:rgba(26,30,39,.98); border:1px solid var(--line-default); border-radius:8px;
+    box-shadow:0 8px 32px rgba(0,0,0,.7); padding:0 0 4px; z-index:3; }
+  .ctx .cap { font-size:10px; color:var(--ink-muted); padding:6px 12px; border-bottom:1px solid rgba(255,255,255,.05); }
+  .ctx .it { display:flex; align-items:center; gap:10px; padding:6px 14px; font-size:13px; color:var(--ink-primary); }
+  .ctx .it .g { width:14px; text-align:center; font-size:12px; }
+  .ctx .it.p { color:var(--purple-300); }
+  .ctx .it.c { color:#67E8F9; }
+  .ctx .it.r { color:#F87171; }
+  .ctx .it.a { color:var(--amber); }
+  .ctx .it.hl { background:rgba(255,255,255,.05); }
+  .ctx .sep { height:1px; background:rgba(255,255,255,.05); margin:4px 0; }
+
+  /* modal (today's SmartPlaylistEditor look) */
+  .scrim { background:rgba(0,0,0,.7); padding:22px; display:flex; justify-content:center; }
+  .modal { background:var(--mx-shell); border:1px solid rgba(255,255,255,.1); border-radius:16px; width:100%; max-width:700px; box-shadow:0 25px 50px rgba(0,0,0,.5); }
+  .mhead { display:flex; align-items:center; gap:10px; padding:16px 20px; border-bottom:1px solid rgba(255,255,255,.05); }
+  .mhead .spark { color:var(--purple-400); font-size:17px; }
+  .mhead h3 { margin:0; font-size:17px; font-weight:700; }
+  .mhead .sub { font-size:12px; color:var(--ink-secondary); }
+  .mhead .x { margin-left:auto; color:var(--ink-muted); font-size:14px; }
+  .mbody { padding:16px 20px; display:flex; flex-direction:column; gap:16px; }
+  .mfoot { display:flex; align-items:center; gap:8px; padding:14px 20px; border-top:1px solid rgba(255,255,255,.05); }
+  .lbl { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--ink-muted); margin-bottom:5px; display:flex; align-items:center; gap:8px; }
+  .seg { display:flex; gap:8px; }
+  .seg .o { padding:5px 11px; border-radius:8px; font-size:12px; font-weight:700; border:1px solid rgba(255,255,255,.1); background:var(--mx-card); color:var(--ink-secondary); }
+  .seg .o.on { background:rgba(168,85,247,.2); color:var(--purple-300); border-color:rgba(168,85,247,.4); }
+  .seg .o .en { font-weight:400; color:var(--ink-muted); }
+  .conds { display:flex; flex-direction:column; gap:7px; }
+  .cond { display:flex; align-items:center; gap:7px; background:var(--mx-card); border:1px solid rgba(255,255,255,.05); border-radius:8px; padding:7px 8px; flex-wrap:wrap; }
+  .cond.err { border-color:rgba(232,92,74,.55); }
+  .cond.raw { border:1px dashed var(--line-interactive); background:transparent; color:var(--ink-muted); }
+  .cond.ro { opacity:.55; }
+  .sel { display:inline-flex; align-items:center; justify-content:space-between; gap:10px; background:var(--mx-shell); border:1px solid rgba(255,255,255,.1);
+    border-radius:5px; padding:4px 8px; font-size:12px; min-width:112px; color:var(--ink-primary); white-space:nowrap; }
+  .sel::after { content:"\25BE"; color:var(--ink-muted); font-size:10px; }
+  .sel.prop { min-width:132px; }
+  .sel.op { min-width:150px; }
+  .sel.open { border-color:rgba(168,85,247,.55); }
+  .sel.unknown { color:var(--ink-muted); font-style:italic; }
+  .inp { display:inline-block; background:var(--mx-shell); border:1px solid rgba(255,255,255,.1); border-radius:5px; padding:4px 8px; font-size:12px;
+    min-width:64px; color:var(--ink-primary); white-space:nowrap; }
+  .inp.wide { min-width:180px; }
+  .inp.n { font-family:var(--font-mono); font-size:11.5px; min-width:54px; text-align:right; }
+  .inp.d { font-family:var(--font-mono); font-size:11.5px; min-width:96px; }
+  .inp.bad { border-color:var(--bad); }
+  .u { font-size:11px; color:var(--ink-muted); }
+  .rm { margin-left:auto; color:#F87171; font-size:11px; padding:2px 6px; border-radius:4px; }
+  .kind { font-size:10px; color:var(--ink-muted); border:1px dashed var(--line-default); border-radius:3px; padding:1px 6px; }
+  .errmsg { flex-basis:100%; font-size:11px; color:var(--bad); padding-left:2px; }
+  .stars { color:var(--amber); font-size:14px; letter-spacing:2px; }
+  .stars .off { color:var(--ink-placeholder); }
+  .sw { width:16px; height:16px; border-radius:3px; display:inline-block; border:1px solid rgba(0,0,0,.45); }
+  .sw.on { outline:2px solid var(--ink-primary); outline-offset:1px; }
+  .swrow { display:inline-flex; gap:5px; align-items:center; }
+  .add { align-self:flex-start; display:inline-flex; align-items:center; gap:7px; padding:5px 11px; font-size:12px; background:rgba(168,85,247,.1);
+    border:1px solid rgba(168,85,247,.3); color:var(--purple-300); border-radius:8px; }
+  .banner { border-radius:8px; padding:9px 12px; font-size:12.5px; display:flex; gap:9px; align-items:flex-start; }
+  .banner.info { background:rgba(74,158,232,.08); border:1px solid rgba(74,158,232,.35); color:#BFDBFE; }
+  .banner.lock { background:var(--amber-bg); border:1px solid var(--amber-dim); color:#F5D9A0; }
+  .banner .i { font-weight:700; font-family:var(--font-mono); }
+  .chkrow { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12.5px; color:var(--ink-primary); }
+  .chkrow .cbx { width:14px; height:14px; border-radius:3px; border:1px solid var(--line-interactive); background:var(--mx-shell); display:inline-flex;
+    align-items:center; justify-content:center; font-size:10px; color:#fff; flex:none; }
+  .chkrow .cbx.on { background:var(--purple-500); border-color:var(--purple-500); }
+  .chkrow .en { color:var(--ink-muted); }
+  .chkrow .hint { flex-basis:100%; font-size:11px; color:var(--ink-muted); padding-left:22px; }
+  .count { display:flex; align-items:center; gap:12px; background:var(--mx-card); border:1px solid rgba(255,255,255,.05); border-radius:8px; padding:10px 12px; }
+  .count .n { font-family:var(--font-mono); font-size:20px; font-weight:700; color:var(--purple-300); }
+  .count .t { font-size:12px; color:var(--ink-secondary); }
+  .count .live { margin-left:auto; font-size:11px; color:var(--ink-muted); }
+  .count .dot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--ok); margin-right:5px; }
+  .prev { font-size:12px; color:var(--ink-secondary); display:flex; flex-direction:column; gap:3px; margin-top:6px; }
+  .prev .r { display:flex; gap:10px; }
+  .prev .r .b { margin-left:auto; font-family:var(--font-mono); font-size:11px; color:var(--ink-muted); }
+  .btn { font-size:12px; border-radius:8px; padding:6px 12px; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; border:1px solid transparent; }
+  .btn-sec { background:var(--mx-card); color:var(--ink-primary); border-color:rgba(255,255,255,.1); }
+  .btn-pur { background:linear-gradient(90deg,var(--purple-500),var(--purple-600)); color:#fff; font-weight:700; }
+  .btn-dis { opacity:.45; }
+  .spacer { flex:1; }
+
+  /* dropdown open (grouped property menu) */
+  .menuwrap { display:flex; gap:14px; align-items:flex-start; flex-wrap:wrap; }
+  .menu { background:var(--mx-panel); border:1px solid var(--line-default); border-radius:6px; box-shadow:0 8px 24px rgba(0,0,0,.6); width:200px; padding:4px 0; font-size:12px; }
+  .menu .gh { font-size:9.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-muted); padding:6px 10px 3px; font-weight:700; }
+  .menu .mi { padding:3px 10px 3px 16px; color:var(--ink-primary); }
+  .menu .mi.on { background:rgba(168,85,247,.2); color:var(--purple-300); }
+  .menu .mi .rb { color:var(--ink-muted); font-family:var(--font-mono); font-size:10px; float:right; }
+
+  /* toasts + tooltip */
+  .toasts { display:flex; flex-direction:column; gap:8px; width:400px; }
+  .toast { background:var(--mx-panel); border:1px solid var(--line-default); border-left:3px solid var(--ok); border-radius:6px; padding:9px 12px; font-size:12.5px;
+    color:var(--ink-primary); box-shadow:0 4px 12px rgba(0,0,0,.55); }
+  .toast.e { border-left-color:var(--bad); }
+  .toast .s { display:block; font-size:11.5px; color:var(--ink-secondary); margin-top:2px; }
+  .tip { position:absolute; background:var(--mx-panel); border:1px solid var(--line-default); border-radius:6px; padding:8px 10px; font-size:12px; color:var(--ink-primary);
+    width:270px; box-shadow:0 8px 24px rgba(0,0,0,.6); z-index:3; }
+  .tip::before { content:""; position:absolute; left:-6px; top:12px; width:10px; height:10px; background:var(--mx-panel); border-left:1px solid var(--line-default);
+    border-bottom:1px solid var(--line-default); transform:rotate(45deg); }
+
+  /* usb picker (UsbControls look) */
+  .usb { width:300px; flex:none; background:var(--mx-shell); border-right:1px solid var(--line-subtle); padding:8px 0; position:relative; }
+  .pick { display:flex; align-items:center; gap:8px; padding:4px 12px; font-size:12px; color:var(--ink-secondary); border:1px solid transparent; }
+  .pick.on { background:rgba(232,164,42,.1); color:var(--amber); border-color:rgba(232,164,42,.3); }
+  .pick .cb { width:13px; height:13px; border-radius:2px; border:1px solid var(--line-default); display:inline-flex; align-items:center; justify-content:center;
+    font-size:9px; color:var(--mx-deepest); flex:none; }
+  .pick.on .cb { background:var(--amber); border-color:var(--amber); }
+  .pick .cb.part { background:rgba(232,164,42,.5); border-color:var(--amber); }
+  .pick .z { color:var(--amber); font-weight:700; width:10px; text-align:center; }
+  .pick .m { width:10px; text-align:center; }
+  .pick.l1 { padding-left:30px; }
+  .flow { display:grid; grid-template-columns:1fr 24px 1fr 24px 1fr; gap:6px; align-items:center; }
+  .flow .arrow { text-align:center; color:var(--amber); font-size:16px; }
+  .box { background:var(--mx-panel); border:1px solid var(--line-subtle); border-radius:8px; padding:10px 12px; font-size:12px; color:var(--ink-secondary); min-height:132px; }
+  .box h5 { margin:0 0 6px; font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--ink-muted); }
+  .box .big { font-size:14px; color:var(--ink-primary); font-weight:600; }
+  .box .big.s { color:var(--purple-300); }
+
+  /* annotations */
+  .pin { display:inline-flex; width:18px; height:18px; border-radius:50%; background:var(--amber); color:var(--ink-inverse); font-size:10.5px; font-weight:700;
+    align-items:center; justify-content:center; font-family:var(--font-mono); flex:none; }
+  .notes { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:10px; }
+  .notes li { display:flex; gap:9px; font-size:12.5px; color:var(--ink-secondary); }
+  .notes li b { color:var(--ink-primary); font-weight:600; }
+  .variant { border:1px dashed var(--amber-dim); border-radius:10px; padding:12px; margin-top:14px; }
+  .variant .vh { font-size:12px; color:var(--amber); font-weight:600; margin-bottom:8px; }
+  .muted { color:var(--ink-muted); }
+  ul.plain { margin:6px 0 0; padding-left:18px; font-size:12.5px; color:var(--ink-secondary); }
+  ul.plain li { margin:3px 0; }
+</style>
+</head>
+<body>
+<div class="frame">
+
+  <div class="pagehead">
+    <h1>Smart playlists stored like Rekordbox — wireframe</h1>
+    <div class="sub">Static wireframe of the planned UI for the research doc <b>smart-playlists-rekordbox-format</b> (approval gate). It shows the planned screens, not a capture of the running app. Wording: German like today's editor; property and operator names are Rekordbox's own English labels, as your Rekordbox shows them (your Rekordbox exports hold two lists with its English default name "Untitled Intelligent List"). Track rows are placeholders.</div>
+  </div>
+
+  <!-- ─────────────── The answer to the idea's question ─────────────── -->
+  <h3 class="sect">How Rekordbox records intelligent playlists (the research answer)</h3>
+  <div class="grid3">
+    <div class="card">
+      <h4>In the Rekordbox library</h4>
+      A playlist row marked as intelligent (<code>Attribute 4</code>) plus its rules as a short XML text. No track list is stored — Rekordbox works the tracks out whenever the list is shown. The tree file <code>masterPlaylists6.xml</code> only mirrors the node (<code>Attribute="4"</code>), no rules.
+      <div class="xml">&lt;NODE Id="0" LogicalOperator="1" AutomaticUpdate="0"&gt;
+&lt;CONDITION PropertyName="genre" Operator="1" ValueUnit="" ValueLeft="Hard Techno" ValueRight=""/&gt;
+&lt;CONDITION PropertyName="bpm" Operator="3" ValueUnit="0" ValueLeft="14500" ValueRight="0"/&gt;
+&lt;/NODE&gt;</div>
+      <div style="margin-top:6px">One difference until the own database writer lands: Rekordbox stores the list's own ID in <code>Id</code>, the app stores <code>0</code> — your first check with Rekordbox decides whether Rekordbox accepts that. <code>AutomaticUpdate</code> = Rekordbox's "Update automatically" box, kept as stored (off on all 38 of your lists).</div>
+      <span class="verdict">The app writes this — Rekordbox's rules and layout, Id 0</span>
+    </div>
+    <div class="card">
+      <h4>In a rekordbox.xml export</h4>
+      A normal playlist (<code>Type="1"</code>) holding the tracks that matched at export time. The XML format has no intelligent playlists at all — checked on 8 rekordbox.xml files your own Rekordbox wrote.
+      <span class="verdict">The app does the same</span>
+    </div>
+    <div class="card">
+      <h4>On a USB stick</h4>
+      No rules at all. The stick's databases (<code>export.pdb</code>, <code>exportLibrary.db</code>) get a normal playlist with the tracks that matched at export. The only trace of "intelligent" is Rekordbox's Sync Manager file on the stick (<code>playlists3.sync</code>, <code>Attribute="4"</code>, keyed by the playlist's ID) — read by Rekordbox, not by the players; Rekordbox uses it to re-export the current matches at the next sync. Your guess was right: the stick holds a static snapshot.
+      <span class="verdict">The app writes the same snapshot; every sync refreshes it</span>
+    </div>
+  </div>
+
+  <h3 class="sect" style="margin-top:22px">Decisions you accept with /approve (defaults) — where they show up below</h3>
+  <table class="dec">
+    <tr><th>#</th><th>Decision</th><th>Default</th><th>Alternative</th><th>Screen</th></tr>
+    <tr><td class="k"><span class="num">1</span></td><td class="k">Editing until the own database writer lands</td><td>Saving re-creates the list: same name, folder and position, new internal ID; re-tick it in Rekordbox's Sync Manager if you use it there; Rekordbox's Cloud Library Sync sees the edit as delete + add. App USB profiles follow automatically.</td><td>Lists last saved by Rekordbox stay read-only until then; app-made lists stay editable.</td><td class="k">2</td></tr>
+    <tr><td class="k"><span class="num">2</span></td><td class="k">Options Rekordbox does not have</td><td>Bitrate, the unit "weeks" and the relative range "N to M ago" leave the editor; old lists are converted (weeks → days × 7), dropped parts named in a report.</td><td>None keeps the Rekordbox format (confirm only).</td><td class="k">3</td></tr>
+    <tr><td class="k"><span class="num">3</span></td><td class="k">Standalone XML library file</td><td>Smart list saved as a normal playlist with its tracks plus the rules as an extra child element (Rekordbox's import sees a normal playlist).</td><td>Keep today's own type "4".</td><td class="k">— (file only)</td></tr>
+    <tr><td class="k"><span class="num">4</span></td><td class="k">Your checks with Rekordbox</td><td>Three checks with Rekordbox before the two write PRs and the XML-mode PR merge (no CDJ): 30–60 min each + a one-time 30-min sandbox probe ≈ 2–3 h in all. PC offline the whole session; Rekordbox runs on a copy if it allows that, otherwise a script backs up your Rekordbox folder first and restores + re-verifies it afterwards.</td><td>A second Windows account that holds only the copy.</td><td class="k">—</td></tr>
+    <tr><td class="k"><span class="num">5</span></td><td class="k">Marker of the playlist on the stick</td><td>0 = normal playlist (today's value) until a spare-stick check reads what Rekordbox writes for an exported intelligent list; then the app copies that value.</td><td>—</td><td class="k">5</td></tr>
+  </table>
+
+  <!-- ─────────────── Screen 1 ─────────────── -->
+  <div class="screen">
+    <div class="screenhead"><span class="num">1</span><h2>Playlist tree — right-click a smart list</h2></div>
+    <p class="caption">Same tree and menu as today. Rekordbox's intelligent lists and app-made smart lists now look and behave the same, because both are the same kind of Rekordbox row.</p>
+    <div class="split">
+      <div class="app">
+        <div class="titlebar"><span class="name">Music Library Manager — Library</span><span class="dots">&#9679; &#9679; &#9679;</span></div>
+        <div class="body" style="min-height:440px">
+          <div class="sidebar">
+            <div class="head">Playlists</div>
+            <div class="node"><span class="chev">&#9662;</span><span class="fold"></span><span class="nm">Genres</span></div>
+            <div class="node l1 smart ctxon"><span class="ico-smart">&#10022;</span><span class="nm">Hard Techno</span><span class="badge">Smart</span> <span class="pin">1</span></div>
+            <div class="node l1 smart"><span class="ico-smart">&#10022;</span><span class="nm">Trance</span><span class="badge">Smart</span></div>
+            <div class="node l1"><span class="ico-pl">&#9835;</span><span class="nm">Warm-up Set</span></div>
+            <div class="node"><span class="chev">&#9662;</span><span class="fold"></span><span class="nm">Pflege</span></div>
+            <div class="node l1 smart"><span class="ico-smart">&#10022;</span><span class="nm">noo rating</span><span class="badge">Smart</span></div>
+            <div class="node l1 smart"><span class="ico-smart">&#10022;</span><span class="nm">Kein Genre</span><span class="badge">Smart</span></div>
+            <div class="node smart"><span class="ico-smart">&#10022;</span><span class="nm">Peak 150+</span><span class="badge">Smart</span> <span class="pin">2</span></div>
+            <div class="node"><span class="ico-pl">&#9835;</span><span class="nm">Gig 2026-12-20</span></div>
+          </div>
+          <div class="ctx">
+            <div class="cap">Hard Techno</div>
+            <div class="it a"><span class="g">&#9835;</span>Tracks anzeigen</div>
+            <div class="it p hl"><span class="g">&#10022;</span>Bedingungen bearbeiten <span class="spacer"></span><span class="pin">3</span></div>
+            <div class="it"><span class="g">&#9998;</span>Umbenennen</div>
+            <div class="it c"><span class="g">+</span>Duplizieren <span class="spacer"></span><span class="pin">4</span></div>
+            <div class="it"><span class="g">&#8599;</span>Export as Rekordbox XML <span class="spacer"></span><span class="pin">5</span></div>
+            <div class="it r"><span class="g">&#10005;</span>Löschen</div>
+            <div class="sep"></div>
+            <div class="it a"><span class="g">+</span>Neuer Ordner</div>
+            <div class="it a"><span class="g">+</span>Neue Playlist</div>
+            <div class="it p"><span class="g">&#10022;</span>Neue Smart-Playlist</div>
+          </div>
+          <div class="main">
+            <div class="tlhead"><span class="t">Hard Techno</span><span class="chip purple">Smart</span><span class="c">312 Tracks</span></div>
+            <table class="tt">
+              <tr><th>Title</th><th>Artist</th><th>Genre</th><th style="text-align:right">BPM</th></tr>
+              <tr><td class="t"><span class="ph" style="width:120px"></span></td><td><span class="ph" style="width:80px"></span></td><td>Hard Techno</td><td class="num">150.00</td></tr>
+              <tr><td class="t"><span class="ph" style="width:96px"></span></td><td><span class="ph" style="width:70px"></span></td><td>Hard Techno</td><td class="num">148.00</td></tr>
+              <tr><td class="t"><span class="ph" style="width:132px"></span></td><td><span class="ph" style="width:64px"></span></td><td>hard techno</td><td class="num">155.00</td></tr>
+            </table>
+          </div>
+        </div>
+      </div>
+      <ul class="notes">
+        <li><span class="pin">1</span><span><b>Rekordbox-made list.</b> Looks as today (purple icon, SMART badge).</span></li>
+        <li><span class="pin">2</span><span><b>App-made list</b> = now a real Rekordbox intelligent playlist: it stays smart after a restart and shows up in Rekordbox. Today it turns into an empty normal playlist after a restart.</span></li>
+        <li><span class="pin">3</span><span><b>Bedingungen bearbeiten</b> opens Rekordbox-made lists with their rules (screen 2). Today the editor cannot read them and saving answers with an error.</span></li>
+        <li><span class="pin">4</span><span><b>Duplizieren</b> copies the rules. Today a copy of a Rekordbox list has no rules and matches the whole library.</span></li>
+        <li><span class="pin">5</span><span><b>Export as Rekordbox XML</b> stays as is: a normal playlist with today's matches — what Rekordbox's own export does.</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ─────────────── Screen 2 ─────────────── -->
+  <div class="screen">
+    <div class="screenhead"><span class="num">2</span><h2>Editor — a Rekordbox intelligent list opens with its rules</h2></div>
+    <p class="caption">Same modal as today, rebuilt on Rekordbox's rule model. Default for decision 1: the list is editable, with a note while saving still re-creates it. Below: the alternative for decision 1.</p>
+    <div class="split">
+      <div class="app">
+        <div class="scrim">
+          <div class="modal">
+            <div class="mhead"><span class="spark">&#10022;</span><h3>Smart Playlist bearbeiten</h3><span class="sub">Hard Techno</span><span class="x">&#10005;</span></div>
+            <div class="mbody">
+              <div class="banner info"><span class="i">i</span><span>Speichern legt die Liste neu an: gleicher Name, Ordner und Platz, neue interne ID. Hast du sie in Rekordbox' Sync Manager angehakt, hake sie dort neu an. <span class="pin">6</span></span></div>
+              <div>
+                <div class="lbl">Verknüpfung</div>
+                <div class="seg"><span class="o on">Alle Bedingungen <span class="en">(Match all)</span></span><span class="o">Mindestens eine <span class="en">(Match any)</span></span></div>
+              </div>
+              <div class="chkrow"><span class="cbx"></span><span>Automatisch aktualisieren <span class="en">(Update automatically)</span></span> <span class="pin">7</span><span class="hint">Rekordbox-Einstellung, gespeichert wie Rekordbox sie speichert — die App zeigt immer die aktuellen Treffer.</span></div>
+              <div>
+                <div class="lbl">Bedingungen <span class="pin">1</span></div>
+                <div class="conds">
+                  <div class="cond"><span class="sel prop">Genre</span><span class="sel op">is</span><span class="inp wide">Hard Techno</span><span class="rm">&#10005;</span></div>
+                  <div class="cond"><span class="sel prop">BPM</span><span class="sel op">is greater than</span><span class="inp n">145</span><span class="u">BPM</span> <span class="pin">2</span><span class="rm">&#10005;</span></div>
+                  <div class="cond"><span class="sel prop">My Tag</span><span class="sel op">does not contain</span><span class="sel">Warm Up</span> <span class="pin">3</span><span class="rm">&#10005;</span></div>
+                </div>
+              </div>
+              <span class="add">+ Bedingung hinzufügen</span>
+              <div>
+                <div class="count"><span class="n">312</span><span class="t">Treffer</span><span class="pin">4</span><span class="live"><span class="dot"></span>live — 300 ms nach der letzten Änderung</span></div>
+                <div class="prev">
+                  <div class="r"><span class="ph" style="width:150px"></span><span class="ph" style="width:80px"></span><span class="b">150.00</span></div>
+                  <div class="r"><span class="ph" style="width:120px"></span><span class="ph" style="width:90px"></span><span class="b">148.00</span></div>
+                  <div class="r"><span class="ph" style="width:170px"></span><span class="ph" style="width:60px"></span><span class="b">155.00</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="mfoot"><span class="spacer"></span><span class="btn btn-sec">Abbrechen</span><span class="btn btn-pur">Speichern</span> <span class="pin">5</span></div>
+          </div>
+        </div>
+      </div>
+      <ul class="notes">
+        <li><span class="pin">1</span><span><b>Rules come from Rekordbox's own rule text.</b> All 38 intelligent lists of your library open like this. A row the editor cannot show is kept untouched (screen 3, last row).</span></li>
+        <li><span class="pin">2</span><span><b>BPM typed as a normal number</b>, saved ×100 like Rekordbox (145 → <code>14500</code>).</span></li>
+        <li><span class="pin">3</span><span><b>My Tag picker</b> lists your Rekordbox My Tags.</span></li>
+        <li><span class="pin">4</span><span><b>Live match count</b> from the same evaluator that fills the stick. Rules checked against your own Rekordbox exports: "is" ignores upper/lower case, no rating = unrated, "is greater than" is strict.</span></li>
+        <li><span class="pin">5</span><span><b>Nothing is written while Rekordbox runs.</b> Save waits for the guards (screen 4).</span></li>
+        <li><span class="pin">6</span><span><b>Replace note (decision 1, default)</b> — shown while saving still re-creates the list. Once the own database writer is live, the list is changed in place and the note disappears.</span></li>
+        <li><span class="pin">7</span><span><b>Update automatically</b> — the box from Rekordbox's own intelligent-playlist dialog, shown as Rekordbox stored it (off on all 38 of your lists) and saved back unchanged. What it changes inside Rekordbox is not documented; your second check with Rekordbox records it. The app always shows the current matches.</span></li>
+      </ul>
+    </div>
+    <div class="variant">
+      <div class="vh">Alternative for decision 1 — lists last saved by Rekordbox stay read-only until the own writer lands</div>
+      <div class="split">
+        <div class="app">
+          <div class="scrim">
+            <div class="modal">
+              <div class="mhead"><span class="spark">&#10022;</span><h3>Smart Playlist bearbeiten</h3><span class="sub">Hard Techno</span><span class="x">&#10005;</span></div>
+              <div class="mbody">
+                <div class="banner lock"><span class="i">!</span><span>Nur lesen: Diese Liste wurde zuletzt in Rekordbox gespeichert. Ändere sie vorerst in Rekordbox — in der App geht das, sobald der eigene Datenbank-Schreibweg da ist.</span></div>
+                <div class="conds">
+                  <div class="cond ro"><span class="sel prop">Genre</span><span class="sel op">is</span><span class="inp wide">Hard Techno</span></div>
+                  <div class="cond ro"><span class="sel prop">BPM</span><span class="sel op">is greater than</span><span class="inp n">145</span><span class="u">BPM</span></div>
+                  <div class="cond ro"><span class="sel prop">My Tag</span><span class="sel op">does not contain</span><span class="sel">Warm Up</span></div>
+                </div>
+                <div class="chkrow" style="opacity:.55"><span class="cbx"></span><span>Automatisch aktualisieren <span class="en">(Update automatically)</span></span></div>
+                <div class="count"><span class="n">312</span><span class="t">Treffer</span></div>
+              </div>
+              <div class="mfoot"><span class="spacer"></span><span class="btn btn-sec">Schließen</span><span class="btn btn-pur btn-dis">Speichern</span></div>
+            </div>
+          </div>
+        </div>
+        <ul class="notes">
+          <li><span class="pin">A</span><span><b>How the app tells them apart:</b> Rekordbox writes the list's own id into its rule text; lists the app saved carry <code>Id="0"</code> there. No extra storage.</span></li>
+          <li><span class="pin">B</span><span><b>Trade-off:</b> no "re-tick in Sync Manager" surprise, but Rekordbox's 38 lists stay editable only in Rekordbox until the own writer is live. App-made lists are editable either way.</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- ─────────────── Screen 3 ─────────────── -->
+  <div class="screen">
+    <div class="screenhead"><span class="num">3</span><h2>New smart playlist — every field type, one row each</h2></div>
+    <p class="caption">A real list would hold fewer rows; this one shows each value widget once. The property menu (opened on the first row) and the operator lists follow Rekordbox's own table.</p>
+    <div class="split">
+      <div class="app">
+        <div class="scrim">
+          <div class="modal">
+            <div class="mhead"><span class="spark">&#10022;</span><h3>Neue Smart Playlist</h3><span class="x">&#10005;</span></div>
+            <div class="mbody">
+              <div>
+                <div class="lbl">Name</div>
+                <span class="inp" style="display:block">Peak 150+</span>
+              </div>
+              <div>
+                <div class="lbl">Verknüpfung</div>
+                <div class="seg"><span class="o">Alle Bedingungen <span class="en">(Match all)</span></span><span class="o on">Mindestens eine <span class="en">(Match any)</span></span></div>
+              </div>
+              <div class="chkrow"><span class="cbx"></span><span>Automatisch aktualisieren <span class="en">(Update automatically)</span></span> <span class="pin">7</span></div>
+              <div>
+                <div class="lbl">Bedingungen</div>
+                <div class="conds">
+                  <div class="cond"><span class="sel prop open">Track Title</span><span class="sel op">contains</span><span class="inp wide">Remix</span><span class="kind">Text</span><span class="rm">&#10005;</span></div>
+                  <div class="cond"><span class="sel prop">Year</span><span class="sel op">is in the range</span><span class="inp n">2015</span><span class="u">bis</span><span class="inp n">2020</span><span class="kind">Zahl · Bereich</span><span class="rm">&#10005;</span></div>
+                  <div class="cond"><span class="sel prop">BPM</span><span class="sel op">is in the range</span><span class="inp n">140</span><span class="u">bis</span><span class="inp n">150</span><span class="u">BPM</span><span class="kind">BPM</span><span class="rm">&#10005;</span></div>
+                  <div class="cond"><span class="sel prop">Time</span><span class="sel op">is greater than</span><span class="inp n">2</span><span class="u">min</span><span class="inp n">00</span><span class="u">s</span><span class="kind">Dauer</span><span class="rm">&#10005;</span></div>
+                  <div class="cond"><span class="sel prop">Rating</span><span class="sel op">is</span><span class="stars">&#9733;&#9733;&#9733;<span class="off">&#9733;&#9733;</span></span><span class="u">0 Sterne = unbewertet</span><span class="kind">Sterne</span><span class="rm">&#10005;</span></div>
+                  <div class="cond"><span class="sel prop">Color</span><span class="sel op">is not</span><span class="swrow"><span class="sw" style="background:#ff007f" title="Pink"></span><span class="sw" style="background:#ff0000" title="Red"></span><span class="sw" style="background:#ff7f00" title="Orange"></span><span class="sw on" style="background:#ffd700" title="Yellow"></span><span class="sw" style="background:#00d000" title="Green"></span><span class="sw" style="background:#00c8ff" title="Aqua"></span><span class="sw" style="background:#0070ff" title="Blue"></span><span class="sw" style="background:#a000ff" title="Purple"></span></span><span class="u">Yellow</span><span class="kind">Farbe</span><span class="rm">&#10005;</span></div>
+                  <div class="cond"><span class="sel prop">My Tag</span><span class="sel op">contains</span><span class="sel">Peak Time</span><span class="kind">My Tag</span><span class="rm">&#10005;</span></div>
+                  <div class="cond"><span class="sel prop">My Tag</span><span class="sel op">does not contain</span><span class="sel unknown">Unknown My Tag #945515545</span><span class="u">bleibt erhalten</span><span class="rm">&#10005;</span></div>
+                  <div class="cond"><span class="sel prop">Date Added</span><span class="sel op">is in the range</span><span class="inp d">2025-01-01</span><span class="u">bis</span><span class="inp d">2025-12-31</span><span class="kind">Datum</span><span class="rm">&#10005;</span></div>
+                  <div class="cond"><span class="sel prop">Release Date</span><span class="sel op">is in the last</span><span class="inp n">2</span><span class="sel" style="min-width:90px">months</span><span class="kind">Datum relativ</span><span class="rm">&#10005;</span></div>
+                  <div class="cond err"><span class="sel prop">DJ play count</span><span class="sel op">is less than</span><span class="inp n bad">zwei</span><span class="kind">Zahl</span><span class="rm">&#10005;</span><span class="errmsg">DJ play count: bitte eine ganze Zahl eingeben</span></div>
+                  <div class="cond raw"><span class="chip">nur lesen</span><span>Bedingung aus einer neueren Rekordbox-Version — bleibt unverändert</span><span class="mono" style="margin-left:auto">PropertyName="…" Operator="…"</span></div>
+                </div>
+              </div>
+              <span class="add">+ Bedingung hinzufügen</span>
+              <div class="count"><span class="n">1.284</span><span class="t">Treffer (Beispielzahl)</span><span class="live"><span class="dot"></span>live — auch vor dem ersten Speichern</span></div>
+            </div>
+            <div class="mfoot"><span class="spacer"></span><span class="btn btn-sec">Abbrechen</span><span class="btn btn-pur btn-dis">Speichern</span></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="menuwrap">
+          <div class="menu">
+            <div class="gh">Text</div>
+            <div class="mi on">Track Title <span class="rb">name</span></div>
+            <div class="mi">Artist <span class="rb">artist</span></div>
+            <div class="mi">Album <span class="rb">album</span></div>
+            <div class="mi">Genre <span class="rb">genre</span></div>
+            <div class="mi">Album artist <span class="rb">albumArtist</span></div>
+            <div class="mi">Comments <span class="rb">comments</span></div>
+            <div class="mi">Composer <span class="rb">producer</span></div>
+            <div class="mi">Mix name <span class="rb">mixName</span></div>
+            <div class="mi">Remixer <span class="rb">remixedBy</span></div>
+            <div class="mi">Label <span class="rb">label</span></div>
+            <div class="mi">Key <span class="rb">key</span></div>
+            <div class="mi">Original artist <span class="rb">originalArtist</span></div>
+            <div class="mi">File name <span class="rb">fileName</span></div>
+            <div class="gh">Zahlen</div>
+            <div class="mi">BPM <span class="rb">bpm</span></div>
+            <div class="mi">Time <span class="rb">duration</span></div>
+            <div class="mi">Year <span class="rb">year</span></div>
+            <div class="mi">DJ play count <span class="rb">counter</span></div>
+            <div class="mi">Rating <span class="rb">rating</span></div>
+            <div class="gh">Datum</div>
+            <div class="mi">Release Date <span class="rb">dateReleased</span></div>
+            <div class="mi">Date Added <span class="rb">stockDate</span></div>
+            <div class="mi">Date Created <span class="rb">dateCreated</span></div>
+            <div class="gh">My Tag &amp; Color</div>
+            <div class="mi">My Tag <span class="rb">myTag</span></div>
+            <div class="mi">Color <span class="rb">grouping</span></div>
+          </div>
+          <ul class="notes" style="flex:1;min-width:120px">
+            <li><span class="pin">1</span><span><b>All 23 fields Rekordbox offers</b>, grouped. Grey = the name Rekordbox stores (not shown in the app).</span></li>
+          </ul>
+        </div>
+        <table class="dec" style="margin-top:14px">
+          <tr><th>Field type</th><th>Operators</th></tr>
+          <tr><td class="k">Text</td><td>is · is not · contains · does not contain · starts with · ends with</td></tr>
+          <tr><td class="k">Numbers</td><td>is · is not · is greater than · is less than · is in the range</td></tr>
+          <tr><td class="k">Dates</td><td>the five above + is in the last · is not in the last (days / months)</td></tr>
+          <tr><td class="k">My Tag</td><td>contains · does not contain</td></tr>
+          <tr><td class="k">Color</td><td>is · is not</td></tr>
+        </table>
+        <ul class="notes" style="margin-top:14px">
+          <li><span class="pin">2</span><span><b>Value widgets:</b> text · number · BPM · Time (min + s) · stars · 8 colours · My Tag · date · "in the last N days / months" · second field for "is in the range".</span></li>
+          <li><span class="pin">3</span><span><b>Unknown My Tag</b> (a tag deleted in Rekordbox) is shown and kept — one of your lists has one.</span></li>
+          <li><span class="pin">4</span><span><b>Rows from a newer Rekordbox</b> the editor does not know: read-only, saved back unchanged.</span></li>
+          <li><span class="pin">5</span><span><b>Gone (decision 2):</b> Bitrate, "weeks", relative range "N to M ago" — Rekordbox has none of them.</span></li>
+          <li><span class="pin">6</span><span><b>Invalid values</b> are marked in the row; saving is blocked until fixed. Live count works for new lists too (today only after saving).</span></li>
+          <li><span class="pin">7</span><span><b>Update automatically</b> starts off for a new list — as on all 38 of your Rekordbox lists.</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- ─────────────── Screen 4 ─────────────── -->
+  <div class="screen">
+    <div class="screenhead"><span class="num">4</span><h2>Saving — result and refusals</h2></div>
+    <p class="caption">After saving, the tree selects the list again under its (possibly new) id — same folder, same position. Every refusal names its reason; nothing is half-written.</p>
+    <div class="split">
+      <div class="app">
+        <div class="titlebar"><span class="name">Music Library Manager — Library</span><span class="dots">&#9679; &#9679; &#9679;</span></div>
+        <div class="body" style="min-height:300px">
+          <div class="sidebar">
+            <div class="head">Playlists</div>
+            <div class="node"><span class="chev">&#9662;</span><span class="fold"></span><span class="nm">Genres</span></div>
+            <div class="node l1 smart cur"><span class="ico-smart">&#10022;</span><span class="nm">Hard Techno</span><span class="badge">Smart</span> <span class="pin">1</span></div>
+            <div class="node l1 smart"><span class="ico-smart">&#10022;</span><span class="nm">Trance</span><span class="badge">Smart</span></div>
+            <div class="node l1"><span class="ico-pl">&#9835;</span><span class="nm">Warm-up Set</span></div>
+            <div class="node"><span class="chev">&#9656;</span><span class="fold"></span><span class="nm">Pflege</span></div>
+          </div>
+          <div class="main">
+            <div class="toasts">
+              <div class="toast">Smart-Playlist gespeichert <span class="pin">2</span><span class="s">„Hard Techno" neu angelegt — gleicher Ordner und Platz, neue interne ID.</span></div>
+              <div class="toast e">Nicht gespeichert: Rekordbox läuft <span class="pin">3</span><span class="s">Schließe Rekordbox und speichere erneut. Es wurde nichts geändert.</span></div>
+              <div class="toast e">Nicht gespeichert: masterPlaylists6.xml fehlt <span class="pin">4</span><span class="s">Rekordbox würde die Liste beim nächsten Start verwerfen.</span></div>
+              <div class="toast e">Regel ungültig <span class="pin">5</span><span class="s">„is in the range" braucht zwei Werte.</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <ul class="notes">
+        <li><span class="pin">1</span><span><b>Re-selected after save</b> by the id the server returns.</span></li>
+        <li><span class="pin">2</span><span><b>Success.</b> The first save of a session first backs up the Rekordbox library (newest 5 backups kept); budget for that save: 3 s. With the own writer later: "gespeichert" without "neu angelegt".</span></li>
+        <li><span class="pin">3</span><span><b>Rekordbox running</b> — checked again right before writing.</span></li>
+        <li><span class="pin">4</span><span><b>Playlist tree file missing</b> — refused, because Rekordbox would drop the new list on its next start.</span></li>
+        <li><span class="pin">5</span><span><b>Invalid rule</b> — refused with the reason (normally already caught in the editor).</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ─────────────── Screen 5 ─────────────── -->
+  <div class="screen">
+    <div class="screenhead"><span class="num">5</span><h2>USB sync — smart lists arrive with their tracks</h2></div>
+    <p class="caption">The playlist picker stays as it is; the smart icon gets a tooltip. Every export path works out a smart list's tracks at export time and writes a normal playlist — the pattern Rekordbox uses.</p>
+    <div class="split">
+      <div class="app">
+        <div class="titlebar"><span class="name">Music Library Manager — USB</span><span class="dots">&#9679; &#9679; &#9679;</span></div>
+        <div class="body" style="min-height:240px">
+          <div class="usb">
+            <div class="sidebar" style="width:auto;border:0;padding:0;background:transparent"><div class="head">Playlists für den Stick</div></div>
+            <div class="pick"><span class="cb part">&#8211;</span><span>Genres</span></div>
+            <div class="pick l1 on"><span class="cb">&#10003;</span><span class="z">&#991;</span><span>Hard Techno</span> <span class="pin">1</span></div>
+            <div class="pick l1 on"><span class="cb">&#10003;</span><span class="z">&#991;</span><span>Trance</span></div>
+            <div class="pick l1"><span class="cb"></span><span class="m">&#9835;</span><span>Warm-up Set</span></div>
+            <div class="pick on"><span class="cb">&#10003;</span><span class="z">&#991;</span><span>Peak 150+</span></div>
+            <div class="pick"><span class="cb"></span><span class="m">&#9835;</span><span>Gig 2026-12-20</span></div>
+            <div class="tip" style="left:206px;top:44px">Wird als normale Playlist exportiert — mit den Tracks, die beim Export passen. Jeder Sync frischt sie auf, wie in Rekordbox.</div>
+          </div>
+          <div class="main" style="padding-left:200px"><span class="muted" style="font-size:12px">(rest of the USB view unchanged)</span></div>
+        </div>
+      </div>
+      <ul class="notes">
+        <li><span class="pin">1</span><span><b>Tooltip</b> on the smart icon in the USB picker.</span></li>
+        <li><span class="pin">2</span><span><b>Stick marker (decision 5):</b> 0 = normal playlist, as today, unless the spare-stick check shows Rekordbox writes another value for an exported intelligent list — then the app copies it.</span></li>
+        <li><span class="pin">3</span><span><b>Each list is worked out once per sync</b> — all 38 lists ≈ 0.2 s on your library size (measured on a synthetic library of the same size).</span></li>
+      </ul>
+    </div>
+    <div class="flow" style="margin-top:14px">
+      <div class="box"><h5>In der App / in Rekordbox</h5><div class="big s">&#10022; Hard Techno</div>intelligente Liste, Regeln:<br/>Genre is Hard Techno<br/>BPM is greater than 145<br/>My Tag does not contain Warm Up</div>
+      <div class="arrow">&#8594;</div>
+      <div class="box"><h5>Auf dem Stick — Sync 15.12.</h5><div class="big">Hard Techno</div>normale Playlist<br/><b class="mono" style="color:var(--ink-primary)">312</b> Tracks, feste Liste<br/>keine Regeln <span class="pin">2</span></div>
+      <div class="arrow">&#8594;</div>
+      <div class="box"><h5>Neue Tracks, nächster Sync</h5><div class="big">Hard Techno</div>neu ausgewertet<br/><b class="mono" style="color:var(--ink-primary)">318</b> Tracks <span class="pin">3</span></div>
+    </div>
+    <table class="dec" style="margin-top:14px">
+      <tr><th>Export path</th><th>Smart lists today</th><th>Planned</th></tr>
+      <tr><td class="k">Stick database (export.pdb + exportLibrary.db)</td><td>App-made lists arrive empty; Rekordbox-made lists carry their matches</td><td>All smart lists carry today's matches</td></tr>
+      <tr><td class="k">rekordbox.xml on the stick (live library)</td><td>Empty; picking only smart lists aborts with "No tracks found"</td><td>Normal playlist with today's matches</td></tr>
+      <tr><td class="k">Standalone XML library → stick</td><td>New lists empty, edited lists stale</td><td>Worked out at export</td></tr>
+      <tr><td class="k">Sync preview (what changes on the stick)</td><td>Counts 0 tracks for smart lists</td><td>Real track counts</td></tr>
+      <tr><td class="k">Export as Rekordbox XML (tree menu)</td><td>Normal playlist with today's matches</td><td>Unchanged</td></tr>
+    </table>
+  </div>
+
+  <!-- ─────────────── Not visible / not part ─────────────── -->
+  <div class="screen">
+    <div class="grid2">
+      <div class="card">
+        <h4>Changes without a screen</h4>
+        <ul class="plain">
+          <li>Rekordbox library: an app smart list is written as an intelligent-playlist row with its rules plus the node in <code>masterPlaylists6.xml</code>; no track rows (screen-top example).</li>
+          <li>Automatic library backup before the first smart-list save of a session; one command restores it (and with it undoes every later library change).</li>
+          <li>Standalone XML library (decision 3): normal playlist + tracks + rules child; the file is copied once before the first save that converts old rules.</li>
+          <li>Library status reports the edit mode: "replace" now, "in place" once the own writer is live.</li>
+          <li>Log lines carry ids and counts only, never rule text or track names.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>Not part of this plan</h4>
+        <ul class="plain">
+          <li>Nested AND/OR groups (Rekordbox has none).</li>
+          <li>Rebuilding Rekordbox's Sync Manager on the stick — answered as a fact above, not built.</li>
+          <li>Player (CDJ) tests — later hardware phase.</li>
+          <li>The own database writer itself — separate research doc <code>own-rekordbox-db-layer</code>; this plan switches to it with one setting.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h4>Known differences and risks (same list as the Approval Summary)</h4>
+      <ul class="plain">
+        <li>Until the own database writer lands, lists the app saves differ from Rekordbox's in two ways: <code>Id="0"</code> in the rule text (Rekordbox: the list's own ID), and every edit re-creates the list (new internal ID, same name and place) — Cloud Library Sync sees delete + add, Sync Manager needs a re-tick.</li>
+        <li>Your first check with Rekordbox decides whether Rekordbox accepts <code>Id="0"</code>. If not, app smart lists stay as today (rules lost at restart) and Rekordbox's lists stay read-only until the own writer lands — a separate plan that needs its own approval, so possibly never.</li>
+        <li>Between two merges of this plan (Task 4 → Task 10) today's editor cannot save an existing smart list: error message, nothing changes. Those PRs merge back-to-back.</li>
+        <li>The restore command also undoes every other library change made after the backup.</li>
+        <li>"Update automatically": what it does inside Rekordbox is not documented; the app keeps its value, the second check records the effect.</li>
+      </ul>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

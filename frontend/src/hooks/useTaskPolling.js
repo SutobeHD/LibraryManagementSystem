@@ -40,6 +40,7 @@ export const TERMINAL_TASK_STATES = new Set([
     'Failed',
     'Error',
     'Analysis Failed',
+    'Import Failed',
     'Skipped',
     'Linked',
     'Duplicate',

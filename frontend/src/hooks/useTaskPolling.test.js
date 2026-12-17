@@ -238,6 +238,8 @@ test('isAnyTaskRunning treats only end states as idle', () => {
         isAnyTaskRunning({ a: { status: 'Linked' }, b: { status: 'Analysis Failed' } }),
         false
     );
+    // A download whose library import failed is finished, not running.
+    assert.equal(isAnyTaskRunning({ a: { status: 'Import Failed' } }), false);
     assert.equal(isAnyTaskRunning({ a: { status: 'Tagging' } }), true);
     assert.equal(isAnyTaskRunning({ a: { status: 'Queued' }, b: { status: 'Failed' } }), true);
 });
