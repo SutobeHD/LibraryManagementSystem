@@ -5698,9 +5698,11 @@ One master.db open per phrase batch via `resolve_anlz_dirs`.
 Phrase length is in bars, and the phrase grid starts on a downbeat.
 
 - `test_generate_route_reads_phrase_length_as_bars()`
+- `test_generate_route_keeps_the_rekordbox_downbeat_unless_asked()`
 - `test_batch_reads_phrase_length_as_bars()`
 - `test_beats_start_on_the_first_downbeat()`
 - `test_beats_of_a_grid_starting_on_a_downbeat_are_all_kept()`
+- `test_beats_of_a_grid_without_beat_numbers_are_all_kept()`
 
 ### `tests/test_phrase_batch.py`
 

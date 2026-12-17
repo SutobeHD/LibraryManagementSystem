@@ -32,6 +32,11 @@ class _DB:
         return {}  # no audio path -> no downbeat detection
 
 
+class _DBWithAudio(_DB):
+    def get_track_details(self, _tid):
+        return {"path": "X:/t.mp3"}
+
+
 def _post(url, json, headers):
     async def _go():
         transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
@@ -52,6 +57,32 @@ def test_generate_route_reads_phrase_length_as_bars(monkeypatch, auth_token):
     assert r.status_code == 200, r.text
     # 16 bars = 64 beats = 32 s at 120 BPM; was one cue every 16 beats (8 cues).
     assert _phrase_starts(r.json()["data"]["cues"]) == [0, 32000]
+
+
+def test_generate_route_keeps_the_rekordbox_downbeat_unless_asked(monkeypatch, auth_token):
+    # The loudest-of-8-beats guess may pick beat 3 of the bar (BEATS[2]); by
+    # default the route must keep the grid on Rekordbox's first downbeat.
+    calls = []
+
+    def _guess(_path, beats):
+        calls.append(len(beats))
+        return beats[2]
+
+    monkeypatch.setattr(main, "db", _DBWithAudio())
+    monkeypatch.setattr(main, "extract_beats_from_db", lambda tid, dbp: list(BEATS))
+    monkeypatch.setattr(main, "detect_first_downbeat", _guess)
+    r = _post("/api/phrase/generate", json={"track_id": 7, "phrase_length": 16}, headers=auth_token)
+    assert r.status_code == 200, r.text
+    assert _phrase_starts(r.json()["data"]["cues"]) == [0, 32000]
+    assert calls == []
+
+    r = _post(
+        "/api/phrase/generate",
+        json={"track_id": 7, "phrase_length": 16, "align_downbeat": True},
+        headers=auth_token,
+    )
+    assert r.status_code == 200, r.text
+    assert calls == [len(BEATS)]
 
 
 def test_batch_reads_phrase_length_as_bars(monkeypatch):
@@ -113,3 +144,12 @@ def test_beats_of_a_grid_starting_on_a_downbeat_are_all_kept(tmp_path):
     beats = anlz_cue_patch.read_beats_from_anlz(str(tmp_path))
     assert beats[0] == 0.1
     assert len(beats) == 12
+
+
+def test_beats_of_a_grid_without_beat_numbers_are_all_kept(tmp_path):
+    beats = [{"beat_number": 0, "tempo": 12000, "time_ms": 100 + i * 500} for i in range(12)]
+    data = build_dat("X:/t.mp3", beats, [0] * 400, [0] * 400, [0] * 100)
+    (tmp_path / "ANLZ0000.DAT").write_bytes(data)
+    beats_s = anlz_cue_patch.read_beats_from_anlz(str(tmp_path))
+    assert beats_s[0] == 0.1
+    assert len(beats_s) == 12

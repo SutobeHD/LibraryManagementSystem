@@ -7795,6 +7795,7 @@ class PhraseGenerateRequest(BaseModel):
 
     track_id: int
     phrase_length: int | None = 16  # bars
+    align_downbeat: bool = False
 
 
 class PhraseCommitRequest(BaseModel):
@@ -7812,7 +7813,7 @@ async def phrase_generate(body: PhraseGenerateRequest):
     Uses stored beat grid from the Rekordbox DB.  Falls back to returning
     an empty list if the track has not been analysed.
 
-    Request body: {track_id, phrase_length?}
+    Request body: {track_id, phrase_length?, align_downbeat?}
     Returns: {status, data: {cues: [...]}}
     """
     logger.info(
@@ -7854,7 +7855,9 @@ async def phrase_generate(body: PhraseGenerateRequest):
         except Exception:
             pass
 
-        if track_path:
+        # Off by default, as in the batch: the grid already starts on Rekordbox's
+        # first downbeat, and the loudest-of-8-beats guess can move it off the bar.
+        if body.align_downbeat and track_path:
             downbeat_t = await asyncio.get_event_loop().run_in_executor(
                 None,
                 lambda: detect_first_downbeat(track_path, beats),
