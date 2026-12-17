@@ -225,9 +225,10 @@ id = "import-quality-panel"
 group = "Import"
 parent = "import-manager"
 name = "Import-Settings-Panel"
-status = "partial"
-test = "testen"
+status = "in_progress"
 desc = "Rechte Spalte im Import: Lossless/Lossy-Analyse, Zielformat, Safe-Delete."
+branch = "feat/import-panel-convert-backup"
+research = "import-panel-convert-backup"
 todo = ["'Convert on import' (Zielformat, Bitrate, Sample Rate) und 'Backup originals' wirken nicht: weder /api/library/import-paths noch /api/audio/import bekommen sie. An die Import-Route anbinden oder aus dem Panel nehmen (Entscheidung)", "Pfad '~/Music/RB_Backups/originals/' ist hart codiert, existiert im Backend nicht", "Zahlen zählen auch Rows ohne Datei (PC: 8 lossless + 12 lossy fehlen auf der Platte)"]
 notes = "PC-Test 2026-11-28 (Library-Kopie, 5042 Rows): GET /api/library/quality-stats = lossless 3247 / lossy 1683 / total 4930, gleich der Zählung nach Endung direkt aus master.db (112 Rows ohne Pfad/Streaming zählen nicht); auf der Platte existieren 3239 + 1671; alle 849 vorhandenen .m4a sind AAC (kein ALAC falsch als lossy). UI zeigt Lossless 3247 / Lossy 1683. Convert on import an, Ziel MP3, Backup aus: kein einziger Request (XHR/fetch mitgeschnitten, nur Heartbeat + Task-Polls). Zielformat und Backup gehen nie ans Backend. Qualitäts-Zahlen kommen seit B16 von GET /api/library/quality-stats (nach Dateiendung, .m4a = lossy); vorher zeigte das Panel hart 1247/892."
 

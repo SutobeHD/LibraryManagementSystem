@@ -1,0 +1,86 @@
+---
+slug: import-panel-convert-backup
+title: Import panel - convert on import + backup originals wired to the import routes
+owner: claude
+created: 2026-12-17
+last_updated: 2026-12-17
+tags: [import, format-converter, backend, frontend, settings]
+related: [library-format-converter, download-format-setting, quality-tiers-audit]
+supersedes: []
+superseded_by: []
+---
+
+# Import panel - convert on import + backup originals wired to the import routes
+
+> Caveman+. Light research-first: one product decision, answered in chat, no plan stages. Only sections that carry facts.
+
+## Lifecycle
+
+- 2026-12-17 — `implement/inprogress_` — created directly in inprogress_; approved in chat by the user 2026-12-17 (decision `import-panel-einstellungen`, option A); built on `feat/import-panel-convert-backup`
+
+## Original Idea (verbatim — never edit)
+
+User in chat, 2026-12-17 (question dialog):
+
+Question: "Import-Panel: Die Schalter 'Convert on import' und 'Backup originals' bewirken heute nichts. Zielformat, Bitrate und Backup gehen nie ans Backend, und der Backup-Pfad ist fest einprogrammiert. Was soll passieren?"
+
+Answer: "Anbinden (Empfohlen): An die Import-Route anbinden, die Konvertierung laeuft ueber den Format-Converter. Bis das fertig ist, sind die Schalter ausgeblendet."
+
+## Prior Art
+
+- Registry `import-quality-panel` (`docs/features/library.toml`): PC test 2026-11-28 - convert on, target MP3, backup off -> zero requests; backup path `~/Music/RB_Backups/originals/` hard-coded; numbers count rows without a file (8 lossless + 12 lossy missing).
+- `app/library_format_swap.py` = the one converter (ffmpeg command, 24-bit PCM, lossy-FLAC s16, MP3 CBR cap, cover via mutagen, work file + rename, decode preflight `_check_output`). Engine works on existing master.db rows (live mode only).
+- `download-format-setting` (PR #128): 6-target dropdown, AIFF default, ALAC as Rekordbox-native alternative.
+- Memory rule: MP3 max 320 CBR, never inflate a lossy source.
+
+## Problem
+
+- Panel state (`targetFormat`, `bitrate`, `sampleRate`, `backupOriginals`) never leaves `ImportView.jsx`. Both import routes (`/api/audio/import` upload, `/api/library/import-paths` Tauri drop + folder picker) run `ImportManager.process_import(original)` unconverted.
+- Backup path is a string literal; no setting, no backend.
+- Quality numbers by extension, also for rows whose file is gone.
+
+## Findings
+
+### 2026-12-17 — codebase
+- Browser drop / Browse Files -> `POST /api/audio/import` (multipart, one file per request, copy into `MUSIC_DIR`, async worker `_run_import_analysis`). Tauri drop + Browse Folder -> `POST /api/library/import-paths` (JSON, in place, worker `_process_one`). Both end in `ImportManager.process_import(path)` -> row from the file at `path` (`create_content` + tags + analysis).
+- Converter helpers usable per file without the engine: `_probe_sample_rate`, `_run_ffmpeg_convert(src, dst, rate, target)` (kbps cap, 24-bit codec, FLAC s16, cover), `_check_output(src, out)` (decoded samples + header length vs source). `_check_output` rejects any sample-rate change -> resample needs a duration compare.
+- Engine `execute()` converts AFTER a row exists: needs live mode, writes a ~50 MB master.db snapshot per batch, keeps old BitRate/SampleRate in the row (fconv todo), analysis ran on the pre-conversion file.
+- `TestEngineConstructor.test_rejects_unknown_target` pins `ogg` as an unknown engine target.
+- Encoders on this PC (resolver, MIXO ffmpeg-static): aac, alac, libmp3lame, libvorbis, libopus, wmav2, flac, pcm_s16le/s24be/s24le; smoke encode of a 3 s sine to all five extras decodes. PATH ffmpeg = pcm_s16le only.
+- `_validate_export_dir` (`app/main.py`): local drive, not protected (Rekordbox dir, app data, Windows dirs), not inside a watched scan folder (else folder watcher re-imports). Same policy fits the backup folder.
+- `tests/test_library_quality_stats.py` counts names that do not exist on disk.
+
+## Recommendation
+
+- Convert BEFORE import, per file: original -> converter helpers -> preflight -> `process_import(converted)`. Row = real values of the new file; analysis on the final file; XML + live mode; no master.db snapshot.
+- Targets: converter's AIFF / FLAC / WAV / MP3 first (standard), extras ALAC / AAC (M4A) / OGG / Opus / WMA as encode-only entries next to `TARGET_CONFIG` (engine keeps its 4). Unavailable encoder -> option disabled with reason.
+- Lossy bitrate = panel choice, max 320; lossy source never above its own rate (MP3 snapped to CBR steps). Sample rate: Original or 44.1 / 48 / 96 kHz, limited per target (MP3 / WMA <= 48 kHz, Opus 48 kHz).
+- Same format already (rate kept, bitrate not lower) -> imported as is, nothing moved.
+- Order: convert to work file -> preflight -> rename -> import -> original handled. Failure anywhere before import end -> converted file removed, original untouched.
+- Backup on -> original moved to `<backup folder>/<YYYYMMDD-HHMMSS>/<name>` (rename, cross-drive copy + sha256 check) + `import-originals.json` (original / backup / converted path, sha256, source codec / kbps / rate, target). Backup off -> original deleted after the import.
+- Backup folder = setting `import_backup_dir`, empty = default `~/Music/LMS Import Originals` (user's music library folder, visible). Validated like export dirs (`_validate_export_dir`), shown + changeable in the panel.
+- Quality stats count only rows whose file exists; response gains `missing`.
+
+## Implementation Plan
+
+### Files touched
+- `app/library_format_swap.py` — edit — encode-only extra targets, lossy kbps cap for every lossy target, `max_kbps` in `_run_ffmpeg_convert`, resample-aware `_check_output`
+- `app/import_convert.py` — new — options model, per-file convert + backup / delete + manifest, backup-dir default
+- `app/main.py` — edit — both import routes take `convert`; `GET /api/import/options`, `POST /api/import/backup-dir`; quality-stats counts existing files
+- `app/services.py` — edit — settings default `import_backup_dir`
+- `frontend/src/components/ImportView.jsx` — edit — send options, targets from backend, backup folder row
+- `tests/test_import_convert.py` — new; `tests/test_library_quality_stats.py` — edit
+
+### Testing
+- pytest: kbps / rate rules, convert + preflight on real ffmpeg (skip without encoder), backup move byte-identical + manifest, backup off delete, failures keep the original, routes pass options, backup-dir validation, quality stats.
+- PC proof (library copy, files under tmp/): 5 files convert on (AIFF -> MP3 320, FLAC -> AIFF) + backup on; convert off -> nothing converted; rows read back fresh; sha256 of backups.
+- UI: Browser pane, one screenshot.
+
+## Task Queue
+
+- [ ] T1 Converter extensions (extra targets, kbps cap, resample-aware preflight) + `app/import_convert.py` + tests
+- [ ] T2 Routes: `convert` on both import routes, import options + backup-dir routes, settings default, quality stats only existing files + tests
+- [ ] T3 Import panel: options to the backend, targets from `/api/import/options`, backup folder row
+- [ ] T4 PC proof on the library copy (API + UI) + registry + changelog fragment
+
+## Implementation Log
