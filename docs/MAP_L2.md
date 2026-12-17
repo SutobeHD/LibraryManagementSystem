@@ -1317,6 +1317,7 @@ Resumable background scan + report / re-format plan assembly.
 - `  QualityScanner.wait()` — Join the workers (tests / shutdown).
 - `  QualityScanner.status()`
 - `clear_caches()` — Forget file signatures + directory listings (tests, after file operations).
+- `adopt_moved()` — Move the store rows of renamed or relinked files to the track's new path.
 - `evaluate_track()` — Report row for one library track (verdict + the facts behind it).
 - `build_report()` — Rows for every track + summary counts (tiers, paper/spectral matrix, flags).
 - `filter_rows()`
@@ -1372,6 +1373,9 @@ Own SQLite cache of the quality audit: measurements + per-track overrides.
 - `set_override()`
 - `clear_override()`
 - `all_overrides()`
+- `identities()` — ``{path key: (track_id, size, mtime_ns)}`` of every row of ``table`` (one of TABLES).
+- `stamp_track_ids()` — Give rows written before rows carried a track ID theirs: ``(key, track_id)`` pairs.
+- `move_rows()` — Re-key rows: ``(old key, new key, track_id)``.
 
 ### `app/quality_audit/tiers.py`
 
@@ -5871,6 +5875,8 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `library_files()`
 - `test_scan_stops_and_resumes_without_remeasuring()`
 - `test_changed_file_is_stale_and_rescanned()`
+- `test_a_schema_1_store_is_migrated_and_its_rows_follow_a_rename()` — Rows written before they carried a track ID follow a rename by (size, mtime_ns).
+- `test_a_row_moves_only_to_a_track_it_clearly_belongs_to()` — Track ID first, a signature only when unambiguous, never away from a file still there.
 - `test_stop_with_every_worker_mid_decode_ends_stopped()` — All workers leave together on stop; one of them must still close the scan.
 - `test_tool_failure_codes_are_not_file_problems()`
 - `test_ffprobe_that_cannot_start_reports_a_tool_error()`
@@ -5882,9 +5888,11 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_decode_reads_the_whole_pipe()` — The pipe reader thread hands over every byte and ends with the process.
 - `test_stop_ends_a_scan_whose_decoders_write_nothing()`
 - `test_tool_failure_stores_nothing_and_the_next_scan_retries()`
+- `test_an_id3_tag_mutagen_rejects_does_not_cost_the_measurement()` — An MP3 whose ID3 tag mutagen cannot read is measured and stored (review PR #139).
 - `quality_api()`
 - `test_routes_scan_report_override_plan()`
 - `test_override_outlives_a_tag_write()` — An override still applies after a tag write changed the file (user rule 2026-10-24).
+- `test_a_renamed_file_keeps_its_measurement_and_override()` — Smart Rename changes a track's path, not its file (review PR #139).
 - `test_report_pages_past_page_max()` — The whole report pages through by offset; one page is capped at PAGE_MAX.
 - `test_mutations_need_a_session()`
 - `test_decode_profile_through_ffmpeg()`

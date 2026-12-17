@@ -9,6 +9,8 @@ Rows are keyed by the normalised file path and carry the file's (size,
 mtime_ns) at measurement time: a changed file is stale and gets re-measured.
 An override keeps applying after the file changed (a tag write changes it too);
 the report marks it ``stale`` until the user sets it again or clears it.
+Rows also carry the track ID, so a renamed or relinked file keeps them
+(``scanner.adopt_moved`` moves them to the new path).
 
 One shared connection behind one lock: the scan writes ~2 rows/s, the report
 reads all rows once per refresh - contention is irrelevant at that rate.
@@ -21,6 +23,7 @@ import logging
 import os
 import sqlite3
 import threading
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -32,7 +35,8 @@ logger = logging.getLogger("QUALITY_AUDIT")
 _APP_DIRNAME = "MusicLibraryManager"
 _DB_FILENAME = "quality_audit.db"
 ENV_DB_PATH = "LMS_QUALITY_DB"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+TABLES = ("measurements", "overrides")
 
 _lock = threading.RLock()
 _conn: sqlite3.Connection | None = None
@@ -42,6 +46,7 @@ _version = 0  # bumped on every write; report cache key
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS measurements (
     path             TEXT PRIMARY KEY,
+    track_id         TEXT,
     size             INTEGER NOT NULL,
     mtime_ns         INTEGER NOT NULL,
     measure_version  INTEGER NOT NULL,
@@ -57,6 +62,7 @@ CREATE TABLE IF NOT EXISTS measurements (
 );
 CREATE TABLE IF NOT EXISTS overrides (
     path       TEXT PRIMARY KEY,
+    track_id   TEXT,
     tier       TEXT NOT NULL,
     note       TEXT NOT NULL DEFAULT '',
     size       INTEGER,
@@ -68,6 +74,18 @@ CREATE TABLE IF NOT EXISTS meta (
     value TEXT NOT NULL
 );
 """
+
+#: Per-table statements; table names come from TABLES only, never from a caller.
+_SQL = {
+    t: {
+        "add_track_id": f"ALTER TABLE {t} ADD COLUMN track_id TEXT",
+        "identities": f"SELECT path, track_id, size, mtime_ns FROM {t}",
+        "stamp": f"UPDATE {t} SET track_id = ? WHERE path = ? AND track_id IS NULL",
+        "move": f"UPDATE OR IGNORE {t} SET path = ?, track_id = ? WHERE path = ?",
+        "drop": f"DELETE FROM {t} WHERE path = ?",
+    }
+    for t in TABLES
+}
 
 
 def db_path() -> Path:
@@ -86,6 +104,10 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {r[0] for r in conn.execute("SELECT name FROM pragma_table_info(?)", (table,))}
+
+
 def _connect() -> sqlite3.Connection:
     global _conn, _conn_path
     path = db_path()
@@ -99,6 +121,14 @@ def _connect() -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.executescript(_SCHEMA)
+    # schema 1 -> 2: rows carry the track ID
+    schema_1 = [t for t in TABLES if "track_id" not in _columns(conn, t)]
+    for table in schema_1:
+        conn.execute(_SQL[table]["add_track_id"])
+    if schema_1:
+        conn.execute(
+            "UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(SCHEMA_VERSION),)
+        )
     conn.execute(
         "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)",
         (str(SCHEMA_VERSION),),
@@ -138,6 +168,7 @@ def _loads(text: str | None) -> Any:
 def _row_meta(r: sqlite3.Row) -> dict[str, Any]:
     return {
         "path": r["path"],
+        "track_id": r["track_id"],
         "size": r["size"],
         "mtime_ns": r["mtime_ns"],
         "measure_version": r["measure_version"],
@@ -153,7 +184,7 @@ def _row_meta(r: sqlite3.Row) -> dict[str, Any]:
 
 
 _META_COLUMNS = (
-    "path, size, mtime_ns, measure_version, measured_at, elapsed_ms, probe, source, "
+    "path, track_id, size, mtime_ns, measure_version, measured_at, elapsed_ms, probe, source, "
     "encoder, decode, analysis_version, analysis"
 )
 
@@ -172,15 +203,17 @@ def put_measurement(
     profile: bytes | None,
     analysis_version: int,
     analysis: dict[str, Any] | None,
+    track_id: str | None = None,
 ) -> None:
     with _lock:
         conn = _connect()
         conn.execute(
-            "INSERT OR REPLACE INTO measurements(path, size, mtime_ns, measure_version, "
-            "measured_at, elapsed_ms, probe, source, encoder, decode, profile, "
-            "analysis_version, analysis) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO measurements(path, track_id, size, mtime_ns, "
+            "measure_version, measured_at, elapsed_ms, probe, source, encoder, decode, "
+            "profile, analysis_version, analysis) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 key,
+                track_id or None,
                 size,
                 mtime_ns,
                 measure_version,
@@ -238,13 +271,20 @@ def count_measurements() -> int:
         return int(_connect().execute("SELECT COUNT(*) FROM measurements").fetchone()[0])
 
 
-def set_override(key: str, tier: str, note: str, size: int | None, mtime_ns: int | None) -> None:
+def set_override(
+    key: str,
+    tier: str,
+    note: str,
+    size: int | None,
+    mtime_ns: int | None,
+    track_id: str | None = None,
+) -> None:
     with _lock:
         conn = _connect()
         conn.execute(
-            "INSERT OR REPLACE INTO overrides(path, tier, note, size, mtime_ns, created_at) "
-            "VALUES (?,?,?,?,?,?)",
-            (key, tier, note, size, mtime_ns, _now()),
+            "INSERT OR REPLACE INTO overrides(path, track_id, tier, note, size, mtime_ns, "
+            "created_at) VALUES (?,?,?,?,?,?,?)",
+            (key, track_id or None, tier, note, size, mtime_ns, _now()),
         )
         conn.commit()
         _bump()
@@ -263,7 +303,44 @@ def all_overrides() -> dict[str, dict[str, Any]]:
     with _lock:
         rows = (
             _connect()
-            .execute("SELECT path, tier, note, size, mtime_ns, created_at FROM overrides")
+            .execute("SELECT path, track_id, tier, note, size, mtime_ns, created_at FROM overrides")
             .fetchall()
         )
     return {r["path"]: dict(r) for r in rows}
+
+
+def identities(table: str) -> dict[str, tuple[str | None, int | None, int | None]]:
+    """``{path key: (track_id, size, mtime_ns)}`` of every row of ``table`` (one of TABLES)."""
+    with _lock:
+        rows = _connect().execute(_SQL[table]["identities"]).fetchall()
+    return {r["path"]: (r["track_id"], r["size"], r["mtime_ns"]) for r in rows}
+
+
+def stamp_track_ids(table: str, pairs: list[tuple[str, str]]) -> None:
+    """Give rows written before rows carried a track ID theirs: ``(key, track_id)`` pairs."""
+    if not pairs:
+        return
+    with _lock:
+        conn = _connect()
+        conn.executemany(_SQL[table]["stamp"], [(tid, key) for key, tid in pairs])
+        conn.commit()
+
+
+def move_rows(table: str, moves: Sequence[tuple[str, str, str | None]]) -> int:
+    """Re-key rows: ``(old key, new key, track_id)``. A row already at the new key wins.
+
+    Returns the rows moved.
+    """
+    if not moves:
+        return 0
+    moved = 0
+    with _lock:
+        conn = _connect()
+        for old, new, tid in moves:
+            if conn.execute(_SQL[table]["move"], (new, tid or None, old)).rowcount:
+                moved += 1
+            else:
+                conn.execute(_SQL[table]["drop"], (old,))
+        conn.commit()
+        _bump()
+    return moved

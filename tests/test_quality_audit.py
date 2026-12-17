@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -431,6 +433,133 @@ def test_changed_file_is_stale_and_rescanned(
     assert row["stale"] and not row["measured"]
 
 
+_SCHEMA_1 = """
+CREATE TABLE measurements (path TEXT PRIMARY KEY, size INTEGER NOT NULL,
+    mtime_ns INTEGER NOT NULL, measure_version INTEGER NOT NULL, measured_at TEXT NOT NULL,
+    elapsed_ms INTEGER, probe TEXT, source TEXT, encoder TEXT, decode TEXT, profile BLOB,
+    analysis_version INTEGER, analysis TEXT);
+CREATE TABLE overrides (path TEXT PRIMARY KEY, tier TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+    size INTEGER, mtime_ns INTEGER, created_at TEXT NOT NULL);
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO meta VALUES ('schema_version', '1');
+"""
+
+
+def _rename(track: dict[str, Any], name: str) -> str:
+    """What Smart Rename does: os.rename + the library row's new path. Returns the old path."""
+    old = Path(track["path"])
+    os.rename(old, old.with_name(name))
+    track["path"] = str(old.with_name(name))
+    scanner.clear_caches()
+    return str(old)
+
+
+def _put(track: dict[str, Any], track_id: str | None) -> None:
+    """Store _fake_record() for ``track`` as the scan would."""
+    rec, sig = _fake_record(track["path"]), probe.file_signature(track["path"])
+    assert sig is not None
+    store.put_measurement(
+        store.path_key(track["path"]),
+        size=sig[0],
+        mtime_ns=sig[1],
+        measure_version=scanner.MEASURE_VERSION,
+        elapsed_ms=1,
+        probe=rec["probe"],
+        source=None,
+        encoder=None,
+        decode=rec["decode"],
+        profile=None,
+        analysis_version=scanner.ANALYSIS_VERSION,
+        analysis=rec["analysis"],
+        track_id=track_id,
+    )
+
+
+def test_a_schema_1_store_is_migrated_and_its_rows_follow_a_rename(
+    qstore: Path, library_files: list[dict[str, Any]]
+) -> None:
+    """Rows written before they carried a track ID follow a rename by (size, mtime_ns)."""
+    con = sqlite3.connect(qstore)
+    con.executescript(_SCHEMA_1)
+    for t in library_files[:2]:
+        rec, sig = _fake_record(t["path"]), probe.file_signature(t["path"])
+        con.execute(
+            "INSERT INTO measurements(path, size, mtime_ns, measure_version, measured_at, "
+            "probe, decode, analysis_version, analysis) VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                store.path_key(t["path"]),
+                *sig,
+                scanner.MEASURE_VERSION,
+                "2026-12-10",
+                json.dumps(rec["probe"]),
+                json.dumps(rec["decode"]),
+                scanner.ANALYSIS_VERSION,
+                json.dumps(rec["analysis"]),
+            ),
+        )
+    sig1 = probe.file_signature(library_files[1]["path"])
+    con.execute(
+        "INSERT INTO overrides VALUES (?, 'C', 'ear', ?, ?, '2026-12-10')",
+        (store.path_key(library_files[1]["path"]), *sig1),
+    )
+    con.commit()
+    con.close()
+
+    _rename(library_files[1], "Artist - Title.mp3")
+    rows = {r["id"]: r for r in scanner.build_report(library_files)["rows"]}
+    assert rows["1"]["measured"] and rows["1"]["tier"] == "C" and "override" in rows["1"]["flags"]
+    assert rows["1"]["override"]["stale"] is False
+    k0, k1 = (store.path_key(t["path"]) for t in library_files[:2])
+    assert store.identities("measurements") == {
+        k0: ("0", *probe.file_signature(library_files[0]["path"])),  # stamped in place
+        k1: ("1", *sig1),  # moved by its signature, stamped on the way
+    }
+    assert set(store.all_overrides()) == {k1}
+    assert [j.track_id for j in scanner.scan_jobs(library_files)] == ["2", "3", "4", "5"]
+    con = sqlite3.connect(qstore)
+    version = con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
+    con.close()
+    assert version == str(store.SCHEMA_VERSION) == "2"
+
+
+def test_a_row_moves_only_to_a_track_it_clearly_belongs_to(
+    qstore: Path, library_files: list[dict[str, Any]]
+) -> None:
+    """Track ID first, a signature only when unambiguous, never away from a file still there."""
+    a, b = library_files[3], library_files[4]
+    Path(b["path"]).write_bytes(Path(a["path"]).read_bytes())
+    st = Path(a["path"]).stat()
+    os.utime(b["path"], ns=(st.st_atime_ns, st.st_mtime_ns))  # a and b: one signature
+    for t in library_files[:6]:
+        _put(t, None if t in (a, b) else t["ID"])  # a, b: written before rows had track IDs
+    t0 = library_files[0]
+    store.set_override(
+        store.path_key(t0["path"]), "D", "", *probe.file_signature(t0["path"]), track_id="0"
+    )
+
+    # relinked to another file (format converter, a re-download): moved by track ID, stale
+    mp3 = Path(t0["path"])
+    mp3.rename(mp3.with_name(mp3.name + ".backup-20261217"))
+    t0["path"] = str(mp3.with_suffix(".aiff"))
+    Path(t0["path"]).write_bytes(b"pcm" * 500)
+    # removed from the library, its file kept: a copy of that file does not take its row
+    copy = Path(library_files[2]["path"]).with_name("copy.mp3")
+    shutil.copy2(library_files[2]["path"], copy)
+    library_files[2] = {**library_files[2], "ID": "7", "path": str(copy)}
+    # two rows of one signature, both files renamed, one of them left in the library
+    _rename(a, "a2.mp3")
+    _rename(b, "b2.mp3")
+    library_files.remove(b)
+
+    rows = {r["id"]: r for r in scanner.build_report(library_files)["rows"]}
+    assert rows["0"]["stale"] and not rows["0"]["measured"]
+    assert rows["0"]["tier"] == "D" and rows["0"]["override"]["stale"] is True
+    assert store.path_key(str(mp3)) not in store.all_measurements()
+    assert not rows["7"]["measured"] and not rows["7"]["stale"]
+    assert not rows["3"]["measured"]
+    assert {j.track_id for j in scanner.scan_jobs(library_files)} == {"0", "3", "7"}
+
+
 def test_stop_with_every_worker_mid_decode_ends_stopped(
     qstore: Path, library_files: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -815,6 +944,43 @@ def test_override_outlives_a_tag_write(
 
             r = await c.post("/api/quality/track/1/override", json={"tier": "D", "note": "ear"})
             assert r.json()["override"]["stale"] is False  # set again: this version
+
+    asyncio.run(run())
+
+
+def test_a_renamed_file_keeps_its_measurement_and_override(
+    quality_api: FastAPI, library_files: list[dict[str, Any]]
+) -> None:
+    """Smart Rename changes a track's path, not its file (review PR #139).
+
+    Keyed by the path alone, the renamed track lost its measurement (measured again,
+    old row left behind; a whole-library rename = the whole ~35 min scan) and the
+    user's override, silently.
+    """
+
+    async def run() -> None:
+        async with _client(quality_api) as c:
+            assert (await c.post("/api/quality/scan", json={"track_ids": ["1"]})).status_code == 200
+            assert scanner.scanner.wait(5)
+            r = await c.post("/api/quality/track/1/override", json={"tier": "C", "note": "ear"})
+            assert r.json()["tier"] == "C"
+            old = _rename(library_files[1], "Artist - Title.mp3")
+            routes._invalidate_report()
+
+            body = (await c.get("/api/quality/track/1")).json()
+            assert body["measured"] and body["tier"] == "C" and "override" in body["flags"]
+            assert body["override"]["stale"] is False
+            key = store.path_key(library_files[1]["path"])
+            assert set(store.all_measurements()) == set(store.all_overrides()) == {key}
+            assert store.path_key(old) != key
+            r = await c.get("/api/quality/report", params={"flag": "override"})
+            assert [x["id"] for x in r.json()["rows"]] == ["1"]
+            assert "1" not in {j.track_id for j in scanner.scan_jobs(library_files)}
+
+            _rename(library_files[1], "Artist - Title (2).mp3")  # cleared before any report
+            r = await c.post("/api/quality/track/1/override", json={"tier": None})
+            assert "override" not in r.json()["flags"] and r.json()["measured"]
+            assert store.all_overrides() == {}  # not left behind at the old path
 
     asyncio.run(run())
 
