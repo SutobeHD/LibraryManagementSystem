@@ -154,6 +154,8 @@ Ready one track's ANLZ trio for a USB stick: the transform Rekordbox applies on 
 - `is_complete_anlz()` — PMAI root, 28-byte header, `len_file == size`, tag chain ending exactly at EOF.
 - `mask_pssi()` — XOR-mask a plain PSSI tag the way Rekordbox 6+ writes it to a stick.
 - `to_usb_bytes()` — `data` with PPTH := `usb_audio_path` (kept when that is empty) and PSSI masked.
+- `tag_key()` — `(magic, cue list type)` of one tag: PCOB/PCO2 type 1 = hot cues, 0 = memory cues.
+- `replace_tags()` — `data` with every tag whose key is in `kept` swapped for those bytes, `len_file` fixed.
 - `export_trio()` — Write `src_dat` and its `.EXT`/`.2EX` siblings into `dst_dir`, transformed for USB.
 
 ### `app/anlz_writer.py`
@@ -435,6 +437,32 @@ LibraryManagementSystem -- Audio Analyzer (Unified Wrapper)
 - `  AudioAnalyzer.analyze_sync()` — Synchronous analysis.
 - `  AudioAnalyzer.capabilities()` — Report which analysis backends are available.
 
+### `app/audio_fingerprint.py`
+
+Transcoding-robust audio fingerprint for the duplicate finder.
+
+- `FingerprintError` — The file could not be decoded into a fingerprint.
+- `DecoderUnavailable` — ffmpeg itself cannot be started: every file would fail the same way.
+- `ProcessTracker` — Receives each ffmpeg process while it runs, so a scan can kill it on cancel.
+- `  ProcessTracker.add()`
+- `  ProcessTracker.discard()`
+- `AudioFingerprint` — One file's fingerprint: ``words[i]`` belongs to frame i, ``active[i]`` says it counts.
+- `  AudioFingerprint.frames()`
+- `  AudioFingerprint.words_blob()`
+- `  AudioFingerprint.active_blob()`
+- `  AudioFingerprint.from_blobs()`
+- `decode_window()` — Mono int16 PCM at ``SAMPLE_RATE`` (first ``window_s`` s) + container duration.
+- `hash_pcm()` — ``(words uint32, active bool)`` for mono int16 PCM at ``SAMPLE_RATE``.
+- `compute()` — Fingerprint one file.
+- `Alignment` — Best alignment of b against a: frame ``i`` of a matches frame ``i - offset`` of b.
+- `  Alignment.offset_s()`
+- `  Alignment.overlap_s()`
+- `ber_at()` — Exact BER over frames active in both at ``offset``; ``(1.0, 0)`` without overlap.
+- `OffsetScores` — BER of b against a at every offset ``-(b.frames-1) ..
+- `  OffsetScores.best()` — Lowest-BER offset (within +-``max_offset`` frames when given), re-scored exactly.
+- `offset_scores()` — Score every offset with >= ``min_overlap`` shared active frames at once.
+- `align()` — Lowest-BER offset over all offsets (or within +-``max_offset`` frames).
+
 ### `app/audio_tags.py`
 
 audio_tags — write metadata back to the source audio file.
@@ -614,6 +642,33 @@ Merge duplicate library tracks into one master track (XML library).
 
 - `track_id()` — Library id of a track dict: live ``ID``, XML ``id``, raw XML ``TrackID``.
 - `merge_tracks()` — Fold ``remove_ids`` into ``keep_id``: playlist entries, play counts, then delete.
+
+### `app/duplicate_scan.py`
+
+Duplicate scan: fingerprint cache, candidate search, match classes, groups, job runner.
+
+- `FileStat`
+- `path_key()`
+- `stat_paths()` — ``FileStat`` for every readable file; duplicates (same key) collapse to the first.
+- `fingerprint_db_path()` — ``%APPDATA%/MusicLibraryManager/fingerprints.db`` (platformdirs dir without APPDATA).
+- `CacheEntry`
+- `FingerprintCache` — SQLite store keyed on the normalised path; valid while size, mtime and version match.
+- `  FingerprintCache.lookup()`
+- `  FingerprintCache.store()`
+- `  FingerprintCache.close()`
+- `find_candidates()` — Index pairs ``(i, j)``, i < j, that share >= ``min_votes`` words at one offset (+-1 frame).
+- `Relation` — How ``b`` relates to ``a``; ``offset_s`` > 0: b starts that far into a.
+- `classify()` — Relation of b to a, or None when they are not the same recording.
+- `ScanCancelled` — Raised inside the match phase when the scan was cancelled.
+- `build_groups()` — Duplicate groups over ``stats[i]`` / ``fps[i]`` (same length, same order).
+- `ScanControl` — Cancel flag + the ffmpeg processes of one scan (an ``afp.ProcessTracker``).
+- `  ScanControl.is_cancelled()`
+- `  ScanControl.add()`
+- `  ScanControl.discard()`
+- `  ScanControl.cancel()`
+- `request_cancel()` — Cancel a running scan; False when no scan with that id is running.
+- `decoder_binary()` — The configured ``ffmpeg_path`` when it exists, else the PATH ``ffmpeg``.
+- `run_scan()` — Run one scan, keeping ``job`` (the polled status dict) up to date.
 
 ### `app/external_track_match.py`
 
@@ -1106,8 +1161,11 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `phrase_batch_status()` — Poll a phrase batch's status.
 - `phrase_batch_cancel()` — Request cancellation of a running phrase batch.
 - `DuplicateScanRequest` — Start a background duplicate scan over provided track paths.
+- `DuplicateCancelRequest` — Cancel a running duplicate scan by job id.
 - `DuplicateMergeRequest` — Merge a set of duplicate tracks into one master.
 - `duplicates_scan()` — Start a background duplicate scan across the provided track paths.
+- `duplicates_cancel()` — Cancel a running duplicate scan.
+- `duplicates_latest()` — The newest duplicate scan (running or finished) so a view can re-attach.
 - `duplicates_results()` — Poll for duplicate scan results.
 - `duplicates_merge()` — Merge duplicate tracks: keep one master, remove duplicates from the library.
 
@@ -1317,6 +1375,7 @@ Resumable background scan + report / re-format plan assembly.
 - `  QualityScanner.wait()` — Join the workers (tests / shutdown).
 - `  QualityScanner.status()`
 - `clear_caches()` — Forget file signatures + directory listings (tests, after file operations).
+- `adopt_moved()` — Move the store rows of renamed or relinked files to the track's new path.
 - `evaluate_track()` — Report row for one library track (verdict + the facts behind it).
 - `build_report()` — Rows for every track + summary counts (tiers, paper/spectral matrix, flags).
 - `filter_rows()`
@@ -1372,6 +1431,9 @@ Own SQLite cache of the quality audit: measurements + per-track overrides.
 - `set_override()`
 - `clear_override()`
 - `all_overrides()`
+- `identities()` — ``{path key: (track_id, size, mtime_ns)}`` of every row of ``table`` (one of TABLES).
+- `stamp_track_ids()` — Give rows written before rows carried a track ID theirs: ``(key, track_id)`` pairs.
+- `move_rows()` — Re-key rows: ``(old key, new key, track_id)``.
 
 ### `app/quality_audit/tiers.py`
 
@@ -1657,13 +1719,76 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbSyncEngine.calculate_diff()` — What a sync would change on the stick.
 - `  UsbSyncEngine.sync_collection()`
 - `  UsbSyncEngine.sync_playlists()`
-- `  UsbSyncEngine.sync_metadata()` — PC -> stick: rewrite exportLibrary.db, export.pdb and rekordbox.xml, copy no audio.
+- `  UsbSyncEngine.sync_metadata()` — Metadata-only sync, no audio copied: modes, direction and categories.
 - `UsbActions` — High-level USB operations.
 - `  UsbActions.eject()` — Safely eject a USB drive on Windows with timeout/verification (Req 23).
 - `  UsbActions.set_label()` — Sets the volume label for a drive.
 - `  UsbActions.format_drive()` — Wipe and re-format a USB drive, then re-create the Pioneer skeleton.
 - `  UsbActions.reset()` — Wipe PIONEER folder on USB and rebuild structure.
 - `  UsbActions.update_all()` — Sync all connected USB devices according to their profiles.
+
+### `app/usb_metadata_sync.py`
+
+USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice.
+
+- `OptionsError` — Unknown mode, main source or category.
+- `RekordboxRunningError` — Rekordbox holds master.db open; nothing was written.
+- `SyncOptions` — What one metadata sync does.
+- `  SyncOptions.parse()` — Validated options; None = default.
+- `  SyncOptions.usb_main()`
+- `  SyncOptions.may_write_pc()`
+- `  SyncOptions.writes_stick()`
+- `  SyncOptions.is_default()`
+- `  SyncOptions.active_categories()` — Ticked categories in panel order, minus what this direction cannot carry.
+- `  SyncOptions.to_dict()`
+- `row_values()` — Row categories as the stick stores them — the OneLibrary writer's own rules.
+- `bpm_x100()` — Row BPM as the stick stores it — the OneLibrary writer's own rule (round, x100).
+- `writer_fields()` — What the stick writers take from a library track outside the six categories.
+- `writer_digest()` — Digest of `writer_fields` plus the state of the track's PC analysis files.
+- `stick_file_sigs()` — `size:mtime_ns` of the stick files a rewrite rebuilds, None = missing.
+- `WriteStart` — Stick file states and library writer inputs, taken just before the writers run.
+- `  WriteStart.take()` — `tracks` yields the library tracks the writers read (`LibrarySource.iter_tracks`).
+- `category_tags()` — `{suffix: {tag key: tag bytes}}` of one ANLZ category, first tag per key.
+- `category_digest()` — Short digest of one ANLZ category's tags (equal bytes -> equal digest).
+- `anlz_values()` — ANLZ category values of one side.
+- `AnlzSide` — One side's ANLZ state for one track.
+- `  AnlzSide.cache()`
+- `  AnlzSide.kept_tags()` — The tags of `categories` read fresh from this side's files, per suffix.
+- `load_anlz()` — First candidate `.DAT` whose trio validates (the writer's own pick), digested.
+- `pc_anlz_candidates()` — The `.DAT` files the OneLibrary writer would try, minus its analysis fallback.
+- `StickRow`
+- `read_stick_rows()` — Track rows of a stick's `exportLibrary.db` (rbox; the file is SQLCipher).
+- `match_rows()` — PC track id -> its stick row.
+- `library_key()` — Stable, non-identifying id of the library a baseline belongs to.
+- `load_baseline()` — `(baseline, state)`; state none | ok | other_library | unreadable.
+- `save_baseline()` — Write `data` atomically; False (no write) when the file already says the same.
+- `Decision`
+- `decide()` — Where one value goes.
+- `TrackPlan`
+- `  TrackPlan.base_values()`
+- `  TrackPlan.final_value()` — The value both sides hold after a decided sync.
+- `  TrackPlan.stick_target()` — What the stick holds after a rewrite.
+- `  TrackPlan.kept_anlz()` — ANLZ categories whose stick tags a rewrite keeps (not synced, or stick-side change).
+- `Plan`
+- `  Plan.count()`
+- `  Plan.conflicts()`
+- `  Plan.alike()` — Values both sides now hold that differ from the baseline.
+- `  Plan.pc_updates()` — `({track id: master.db updates}, {track id: the values before})` for TO_PC.
+- `  Plan.overlay()` — Row values a rewrite takes from the stick instead of the library.
+- `  Plan.anlz_keep()` — Per track: the stick's own ANLZ tags a rewrite puts back (read fresh).
+- `  Plan.summary()`
+- `playlists_signature()` — Digest of the playlist tree the stick gets: what `_write_playlists` writes, in order.
+- `OverlaySource` — A LibrarySource whose track dicts carry per-track overrides.
+- `  OverlaySource.iter_tracks()`
+- `  OverlaySource.get_track()`
+- `PlanError` — The stick or the library could not be read.
+- `LibraryWriteError` — A master.db write failed; the message says what was set back.
+- `MetadataSync` — One metadata sync of one stick: plan, then the writes the plan needs.
+- `  MetadataSync.library()`
+- `  MetadataSync.source()`
+- `  MetadataSync.build_plan()` — The plan for `options` (default: this sync's).
+- `  MetadataSync.seed()` — Baseline after a sync that wrote every row from the library (a normal sync,
+- `  MetadataSync.run()`
 
 ### `app/usb_mysettings.py`
 
@@ -2344,6 +2469,9 @@ Frontend-wide constants.
 - `ARTIST_CATALOGUE_TIMEOUT_MS()` — Axios timeout for the artist catalogue read (GET /api/artists/{id}/catalogue).
 - `ARTIST_DOWNLOAD_POLL_INTERVAL_MS()` — Poll cadence for a running artist batch download (POST /api/artists/{id}/ download-missing → job_id…
 - `ARTIST_DOWNLOAD_MAX_POLL_FAILURES()` — Consecutive failed download-status polls tolerated before the view stops waiting and says it lost t…
+- `DUPLICATE_SCAN_POLL_INTERVAL_MS()` — Poll cadence for a running duplicate scan (POST /api/duplicates/scan → job_id, then GET /api/duplic…
+- `DUPLICATE_SCAN_MAX_POLL_FAILURES()` — Consecutive failed duplicate-scan polls tolerated before the view says it lost the scan (backend re…
+- `DUPLICATE_MERGE_CONFIRM_MAX_ROWS()` — Tracks the duplicate-merge confirm dialog lists by name before "…and N more".
 - `ARTIST_CATALOGUE_PAGE_SIZE()` — Rows one catalogue bucket renders before the "show more" button.
 - `SMART_PLAYLIST_LABEL_THRESHOLD()` — Minimum tracks a label needs before POST /api/library/smart-playlists writes a playlist for it.
 - `LABEL_PLAYLISTS_TOAST_MS()` — The label-playlist toast carries four counts; the 3 s default is too short to read them.
@@ -2372,6 +2500,8 @@ Frontend-wide constants.
 - `METADATA_FIXER_POLL_INTERVAL_MS()` — Metadata fixer (Utilities → Name Fixer): apply / revert job polling.
 - `METADATA_FIXER_MAX_POLL_FAILURES()`
 - `METADATA_FIXER_REVIEW_GATE_TRACKS()` — "I reviewed N tracks" confirmation above this many tracks.
+- `USB_METADATA_SYNC_TIMEOUT_MS()` — Axios timeout for the USB metadata sync (POST /api/usb/sync sync_type=metadata).
+- `METADATA_SYNC_CONFLICT_ROWS()` — Conflict rows the metadata sync result lists before "+ N more".
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -2454,6 +2584,20 @@ SoundCloud download format (setting `sc_download_format`, Settings > Export).
 ### `frontend/src/utils/downloadFormat.test.js`
 
 node:test — `node --test frontend/src/utils/downloadFormat.test.js`
+
+### `frontend/src/utils/duplicateMaster.js`
+
+Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
+
+- `autoMasterPath()` — Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
+- `isCopyMember()`
+- `defaultRemovePaths()` — Paths a merge removes by default when `keepPath` is kept: copies only.
+- `formatDuration()`
+- `mergeConfirmText()` — Title + message for the merge confirmation: every track that leaves the library with its class, con…
+
+### `frontend/src/utils/duplicateMaster.test.js`
+
+Default master of a duplicate group: the scan's reference beats the library bitrate.
 
 ### `frontend/src/utils/insightsStats.js`
 
@@ -2605,7 +2749,7 @@ Stage pipeline (in execution order) — covers BOTH SC-DL and local-import
 
 ### `frontend/src/components/DuplicateView.jsx`
 
-DuplicateView — Acoustic Duplicate Finder & Merge UI Left panel: list of duplicate groups with similarity badge.
+DuplicateView — Acoustic Duplicate Finder & Merge UI Left panel: list of duplicate groups with match class + confidence, filterable by clas…
 
 ### `frontend/src/components/FormatConverterView.jsx`
 
@@ -4372,6 +4516,30 @@ Tests for app/audio_analyzer.py — the pure _normalize_result mapping.
 - `test_analyze_track_default_depth_is_rekordbox()`
 - `test_duration_cap_is_an_explicit_argument_only()` — B9: no 120 s cap hides behind a mode string any more.
 
+### `tests/test_audio_fingerprint.py`
+
+Sub-band hash fingerprint: invariances, offset search, blobs, ffmpeg decode.
+
+- `music_like()` — int16 'music': a new random chord in 200-2500 Hz every 250 ms plus a little noise.
+- `make_fp()`
+- `test_hash_shape_and_determinism()`
+- `test_too_short_signal_gives_empty_print()`
+- `test_gain_change_keeps_the_words()`
+- `test_silence_is_inactive_and_never_counts()`
+- `test_align_finds_a_trim_offset()`
+- `test_align_off_grid_trim_still_matches()`
+- `test_align_unrelated_audio_stays_near_random()`
+- `test_noise_added_copy_has_low_ber()`
+- `test_offset_scores_best_honours_max_offset()`
+- `test_align_respects_min_overlap()`
+- `test_blob_round_trip()`
+- `test_parse_duration_from_ffmpeg_banner()`
+- `test_open_and_read_failures_are_told_apart_from_bad_audio()`
+- `test_missing_decoder_is_its_own_error()`
+- `test_compute_decodes_with_ffmpeg()`
+- `test_compute_rejects_a_non_audio_file()`
+- `test_compute_of_a_missing_file_is_transient()`
+
 ### `tests/test_audio_tags.py`
 
 Tests for app/audio_tags.py — native tag write-back (mutates user files → HIGH risk).
@@ -4791,14 +4959,13 @@ Tests for app/download_registry.py — SoundCloud download dedup/history DB.
 
 ### `tests/test_duplicate_grouping.py`
 
-Duplicate finder: O(n) digest grouping, parallel fingerprinting, location index.
+Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location index.
 
 - `test_grouping_equals_legacy_on_mixed_input()`
 - `test_grouping_equals_legacy_on_5k_digests()`
 - `test_digest_grouping_is_linear_on_5k_paths()`
-- `test_fingerprint_paths_preserves_input_order_and_bounds_inflight()`
 - `test_worker_count_bounds()`
-- `test_run_duplicate_scan_end_to_end_real_decode()` — Real librosa decode on the scan's thread pool, grouping + enrichment.
+- `test_run_duplicate_scan_end_to_end_real_decode()` — Real ffmpeg decode on the scan's thread pool, grouping + enrichment.
 - `test_location_index_first_match_wins_and_keeps_all()`
 - `test_location_index_matches_like_windows_path_equality()`
 - `test_member_info_survives_bad_numeric_metadata()`
@@ -4813,6 +4980,53 @@ Duplicate merges: refuse a live library, really merge an XML library.
 - `test_path_merge_unknown_master_is_404()`
 - `test_id_merge_counts_real_removals()`
 - `test_merge_all_keeps_playlists_and_skips_blank_or_none_titles()`
+
+### `tests/test_duplicate_scan.py`
+
+Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job runner.
+
+- `noisy()`
+- `test_classify_exact_needs_same_audio_and_length()`
+- `test_classify_other_encode()`
+- `test_classify_trimmed_copy_is_partial_with_offset()`
+- `test_classify_loop_track_with_encoder_delay_is_encode_near_zero()` — A copy delayed by half a hop (encoder delay) of a 4-s loop track.
+- `test_classify_unrelated_is_none()`
+- `test_find_candidates_keeps_related_pairs_only()`
+- `test_no_duplicates_gives_no_candidates_and_no_groups()` — Words repeat inside each track, but no bucket holds two tracks.
+- `test_build_groups_classes_reference_and_order()`
+- `test_reference_is_the_whole_song_not_a_short_lossless_clip_of_it()` — A 56-s WAV recording holding 40 s of a 184-s MP3 song (library group #317).
+- `test_reference_among_full_length_copies_is_lossless_then_bitrate()` — Copies within 2 s of the longest count as full length; there quality decides.
+- `test_reference_is_the_original_with_copies_not_another_edit_of_its_length()` — Another artist's edit within 2 s of the original (library group 'bass go').
+- `test_reference_family_with_a_lossless_file_beats_a_longer_lossy_only_edit()` — Original AIFF + its MP3 vs a 1.5 s longer edit that exists only as MP3s.
+- `test_split_of_a_big_component_looks_up_each_pair_about_once()` — 300 files of one length chained by matches: the pick must not rescan all pairs.
+- `test_groups_do_not_chain_through_a_recording()` — A DJ-set recording that contains two tracks must not glue those tracks together.
+- `test_build_groups_honours_cancel()`
+- `test_cache_round_trip_and_invalidation()`
+- `test_cache_ignores_other_fingerprint_versions()`
+- `test_stat_paths_skips_missing_and_duplicate_paths()`
+- `test_fingerprint_db_lives_in_appdata()`
+- `test_run_scan_groups_caches_and_reuses()`
+- `test_run_scan_without_duplicates_is_done_with_no_groups()`
+- `test_run_scan_transient_errors_are_not_cached()`
+- `test_failure_of_a_file_gone_since_the_index_is_not_cached()` — Moved away between the index stat and its decode (drive unplugged, converter swap).
+- `test_run_scan_missing_decoder_fails_the_scan()`
+- `test_cancel_mid_scan_stops_quickly_and_keeps_finished_prints()`
+- `test_cancel_requested_while_queued_stops_before_any_decode()`
+- `test_cancel_ends_the_scan_while_a_decode_hangs()`
+- `test_a_decode_that_never_returns_fails_the_scan()`
+- `test_scan_control_kills_registered_processes()`
+
+### `tests/test_duplicate_scan_routes.py`
+
+Duplicate scan routes: start returns at once, one scan at a time, cancel, latest, results.
+
+- `clean_jobs()`
+- `test_scan_runs_in_background_409_while_running_then_cancel()`
+- `test_scan_without_duplicates_is_done_with_no_groups()`
+- `test_scan_done_groups_carry_classes()`
+- `test_latest_without_scans_is_null()`
+- `test_old_finished_jobs_are_pruned()`
+- `test_scan_task_ending_without_status_does_not_block_next_scan()`
 
 ### `tests/test_export_waits_for_beatgrids.py`
 
@@ -5885,6 +6099,8 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `library_files()`
 - `test_scan_stops_and_resumes_without_remeasuring()`
 - `test_changed_file_is_stale_and_rescanned()`
+- `test_a_schema_1_store_is_migrated_and_its_rows_follow_a_rename()` — Rows written before they carried a track ID follow a rename by (size, mtime_ns).
+- `test_a_row_moves_only_to_a_track_it_clearly_belongs_to()` — Track ID first, a signature only when unambiguous, never away from a file still there.
 - `test_stop_with_every_worker_mid_decode_ends_stopped()` — All workers leave together on stop; one of them must still close the scan.
 - `test_tool_failure_codes_are_not_file_problems()`
 - `test_ffprobe_that_cannot_start_reports_a_tool_error()`
@@ -5896,9 +6112,11 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_decode_reads_the_whole_pipe()` — The pipe reader thread hands over every byte and ends with the process.
 - `test_stop_ends_a_scan_whose_decoders_write_nothing()`
 - `test_tool_failure_stores_nothing_and_the_next_scan_retries()`
+- `test_an_id3_tag_mutagen_rejects_does_not_cost_the_measurement()` — An MP3 whose ID3 tag mutagen cannot read is measured and stored (review PR #139).
 - `quality_api()`
 - `test_routes_scan_report_override_plan()`
 - `test_override_outlives_a_tag_write()` — An override still applies after a tag write changed the file (user rule 2026-10-24).
+- `test_a_renamed_file_keeps_its_measurement_and_override()` — Smart Rename changes a track's path, not its file (review PR #139).
 - `test_report_pages_past_page_max()` — The whole report pages through by offset; one page is capped at PAGE_MAX.
 - `test_mutations_need_a_session()`
 - `test_decode_profile_through_ffmpeg()`
@@ -6979,6 +7197,33 @@ Metadata sync rewrites the stick databases and copies no audio (PC test 2026-11-
 - `test_metadata_only_rewrites_rows_and_copies_no_audio()`
 - `test_engine_metadata_sync_needs_an_export()`
 - `test_engine_metadata_sync_runs_both_writers_without_copying()`
+
+### `tests/test_usb_metadata_sync_modes.py`
+
+USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice.
+
+- `test_options_parse_validates_and_drops_play_counts()`
+- `test_decision_table()`
+- `test_replace_tags_swaps_one_category_and_keeps_the_file_valid()`
+- `rig()`
+- `test_a_normal_sync_seeds_the_baseline_and_an_unchanged_stick_is_not_written()`
+- `test_manual_pc_main_category_choice_keeps_unticked_values_on_the_stick()`
+- `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`
+- `test_usb_main_pull_makes_the_next_stick_sync_rebuild_export_pdb()` — A CDJ edit lands in exportLibrary.db only; USB is Main writes no stick file.
+- `test_stick_write_failure_after_a_library_write_says_what_landed()` — Smart writes the library first, then the stick.
+- `test_stick_contents_view_lets_go_of_export_library_db()` — The USB view lists the stick (GET /api/usb/{id}/contents) before any sync.
+- `test_failed_library_write_sets_the_rows_written_so_far_back()`
+- `test_smart_newer_side_wins_and_stick_cue_edits_stay_on_the_stick()`
+- `test_default_sync_follows_every_field_the_writers_emit()` — PR #119 rebuilt the stick files on every default sync; the no-op skip only looked at
+- `test_smart_after_a_normal_or_subset_sync_never_pulls_an_old_stick_value()` — Review of PR #141.
+- `test_smart_without_a_baseline_never_pulls_into_the_library()` — A stick with no baseline (synced before this version): the stick database's time
+- `test_bpm_travels_with_the_beat_grid()` — Panel: Beat Grids = 'Beat grid and BPM data', unticked ones keep the stick's values.
+- `test_a_library_edit_while_the_writers_run_is_no_stick_value()` — Review of PR #141, second round.
+- `test_live_rekordbox_xml_takes_the_kept_bpm_in_its_own_unit()` — Live rekordbox.xml reads master.db itself: the kept BPM comes from the overlay and
+- `route()` — `/api/usb/sync` with the profile, the library and the engine's run stubbed.
+- `test_route_passes_the_panel_options_and_keeps_the_old_default()`
+- `test_route_refuses_unknown_options_before_any_run()`
+- `test_route_answers_409_while_rekordbox_blocks_a_library_write()`
 
 ### `tests/test_usb_mysettings.py`
 
