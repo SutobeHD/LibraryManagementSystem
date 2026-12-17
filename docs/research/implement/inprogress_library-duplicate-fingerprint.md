@@ -184,7 +184,10 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 - Trade-off (last row): lossless edit with a copy beats a longer lossy-only original with copies. Lossless first keeps the auto KEEP the best file; wrong family = conservative (only the KEEP family's copies pre-ticked).
 - Real prints (4910 cache copy): groups byte-identical to `50ea469` and `2d868b8` (323, 22/267/34, 702 files, dump sha256 `068ea947`).
 - Synthetic: 2 new cases (edit MP3 + exact copy, edit MP3 320 + 128) fail on `50ea469`, pass now; 5 'bass go' cases pass on both. 1000-file chain: 1179499 relation lookups, groups identical, 0.41 s (`50ea469` 0.51 s).
-- Open (star split, also on `2d868b8`): the other family hangs as partial on the reference -> its own copy pair is lost. Its copy is not pre-ticked; a copy that does not match the reference (edit MP3 128) sits in no group. Fix = one group per copy family -> design decision, registry todo.
+- Real audio (tmp/ copy of a real AIFF, 373.05 s, + MP3 320; edit = its first 60 s + another track, 374.6 s, as MP3 320 + retagged copy + MP3 128): classes original MP3 encode 0.991, edit copy exact, edit 128 encode 0.934, original <-> edit partial 0.46-0.49. Reference: `50ea469` edit MP3; `bc50159` / `2d868b8` original AIFF.
+- UI (Browser pane, own library copy, live; scan via API over those 5 files): `50ea469` KEEP = edit MP3, exact copy + MP3 128 pre-ticked, original AIFF + MP3 "Possible 49%" stay. `bc50159` KEEP = original AIFF 6:13, MP3 "Other encode 99%" pre-ticked, 3 edit MP3s "Possible" stay ("1 track(s) will be removed, 3 stay"). No console errors. Merge not clicked; 2 real source AIFFs unchanged (size / mtime / sha256).
+- Full suite at `bc50159`: 3990 passed, 16 skipped, 1 xfailed, 0 failed (360 s).
+- Open (star split, also on `2d868b8`): the other family hangs as partial on the reference -> its own copy pair is lost. Its copy is not pre-ticked; a copy that does not match the reference sits in no group (synthetic noisy edit MP3 128; the real 128 encode above still matched, partial 0.46). Fix = one group per copy family -> design decision, registry todo.
 - **Confidence:** high
 
 ## Options Considered
