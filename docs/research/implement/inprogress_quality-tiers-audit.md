@@ -3,7 +3,7 @@ slug: quality-tiers-audit
 title: Quality audit A-D - spectral measurement, flags, override, spectrogram, re-format plan
 owner: agent qtiers
 created: 2026-12-02
-last_updated: 2026-12-16
+last_updated: 2026-12-17
 tags: [quality, spectral, tiers, library-health]
 related: [library-quality-upgrade-finder]
 supersedes: []
@@ -22,6 +22,7 @@ superseded_by: []
 - 2026-12-10 — `implement/inprogress_` — PR #139 review fixes: stalled decode vs stop/timeout, override after tag write, report paging past 2000 rows
 - 2026-12-11 — `implement/inprogress_` — PR #139 review re-check: 3 fixes confirmed, stop/timeout no longer wait for a wrapper child holding the pipes
 - 2026-12-16 — `implement/inprogress_` — PR #139 review round 3: ffprobe timeout no longer held by a wrapper child; a decoder left running by a stop gets a closed pipe and ends
+- 2026-12-17 — `implement/inprogress_` — PR #139 review round 4 (PR already merged, fixes need a follow-up PR): measurement + override follow a renamed / relinked file; a mutagen error no longer costs the measurement
 
 ## Original Idea (verbatim — never edit)
 
@@ -211,3 +212,12 @@ New DB `quality_audit.db` (schema v1, additive). No existing data touched. Rollb
 - Gap left (registry todo): a child that stalls without writing (hung share) keeps running + its file open until it writes or ends. Needs process-tree kill / Job object — app-wide, every ffmpeg call.
 - Real files, read-only: A/B old vs new probe on 14 files (3 each AIFF / FLAC / M4A / MP3, 2 WAV): ffprobe facts + decode profile / duration / rc / stats identical, 5.35 vs 4.91 s total. `measure_file` ×3 + spectrogram PNG (1 file) OK. 17 files size + mtime + sha256 unchanged.
 - Tests: `tests/test_quality_audit.py` 52 passed (2 new, both red before the fix), 5 repeat runs of the subprocess tests green; full suite on Windows (head 463a68b): 3842 passed / 15 skipped / 1 xfailed.
+
+### 2026-12-17 — PR #139 review round 4: renamed files, mutagen errors
+- PR #139 merged 2026-12-15 before this round → fixes on `feat/quality-audit-spectral` (75e4c5b, e4a97a6) need a follow-up PR into `main`.
+- Path-only keys: Smart Rename (`os.rename` + `update_track_path`, size + mtime kept), Rekordbox relocate, format-converter relink → new path key → measurement missing (re-measured, old row orphaned; whole-library rename = whole ~35 min scan), override silently gone. Repro (real ffprobe/ffmpeg, synthetic 320k MP3, override C, `os.rename` + path update): measured False, tier B, no override, resume `['1']`, 1 + 1 orphan rows. → store schema 2: `track_id` on `measurements` + `overrides` (ALTER on open). `scanner.adopt_moved(tracks)` before report / scan jobs / retry ids / detail / override: a row whose path no track uses and whose file is gone moves to a track without a row — by track ID, else by a (size, mtime_ns) exactly one such row and one track share; rows at a library path without ID get it stamped. Override keeps its stored signature → `stale` only when the file differs (conversion). After: measured True, tier C, override not stale, resume `[]`, 0 orphans (e4a97a6).
+- Guards (tests): row whose file is still there never moves (track removed from library, copy of its file added); two rows of one signature without ID → no move; relink to another file → moved by ID, stale, re-measured.
+- Real data, read-only: library copy (5042 tracks, 4930 files) + copy of PC-run store `tmp/qt/proof2` (4916 rows, schema 1): migrated, 4910 IDs stamped, 6 rows without a track (files present) untouched, 0 moved; report summary + rows hash identical old vs new code; first pass 214 ms, then 33 ms. Synthetic 5000 files: whole-library rename → 5000 rows + 500 overrides moved in 1.2 s (one report), next pass 20 ms.
+- Mutagen: `mp3_encoder_settings` caught OSError / ValueError only. `MutagenError` (wraps open errors) and `ID3UnsupportedVersionError` (ID3v2.5, also `NotImplementedError`) escaped `measure_file` → scan `failed`, nothing stored, `Retry unreadable` empty, every resume re-schedules. Repro (real tools, 320k MP3 + ID3v2.5 header): measured 1 / failed 1, last_error `ID3UnsupportedVersionError`, resume `['1']`. → catch `mutagen.MutagenError` + OSError / ValueError, LAME preset optional (75e4c5b): measured 2 / failed 0, resume `[]`.
+- Gap left (registry todo): path reuse — track B renamed onto track A's old file name before any pass → B shows A's override (stale), A loses it.
+- Tests: `tests/test_quality_audit.py` 56 passed (4 new, all red before their fix); full suite on Windows (e4a97a6): 3928 passed / 16 skipped / 1 xfailed. Not checked in the UI (API + store level only; response shapes unchanged).
