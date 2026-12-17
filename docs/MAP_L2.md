@@ -2123,13 +2123,17 @@ useArtistDetailActions — the click handlers of the artist detail view.
 
 ### `frontend/src/components/daw/shortcutMatch.js`
 
-shortcutMatch — pure key-combo matching for the DJ Edit DAW shortcuts.
+shortcutMatch — pure key handling for the DJ Edit DAW shortcuts: combo matching, the saved-binding merge, and what a keydown triggers.
 
-- `matches()` — shortcutMatch — pure key-combo matching for the DJ Edit DAW shortcuts.
+- `DEFAULT_SHORTCUTS()` — shortcutMatch — pure key handling for the DJ Edit DAW shortcuts: combo matching, the saved-binding …
+- `matches()` — Returns true if a KeyboardEvent matches a combo string.
+- `mergeShortcuts()` — export function isTypingTarget(target) { if (!target) return false; if (target.isContentEditable) r…
+- `dawKeyDown()` — What a keydown does in the DAW: `{ action }` (a DEFAULT_SHORTCUTS name), `{ slip: true }` (Shift do…
+- `dawKeyUp()` — What a keyup does: `{ slip: false }` when it releases the Shift that turned slip mode on (`slipOn`)…
 
 ### `frontend/src/components/daw/shortcutMatch.test.js`
 
-Tests for the DAW shortcut matcher (shortcutMatch.js).
+Tests for the DAW shortcut key handling (shortcutMatch.js).
 
 ### `frontend/src/components/daw/timeline/useTimelineEvents.js`
 

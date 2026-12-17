@@ -19,6 +19,11 @@
   - Fixed: a shortcut saved in Settings reached the DJ Edit editor only after an
     app restart once the editor had been opened; it now applies on save, as the
     Settings page says.
+  - Fixed: once the DJ Edit editor had been opened, its keys kept acting on the
+    hidden editor from every other view (Space started its playback; Delete, the
+    arrows, Home/End and 1-8 changed it). The editor's shortcuts, the Ctrl ones
+    included, now work only while the editor is on screen; in every other view
+    Ctrl+C, Ctrl+V, Ctrl+Z and Ctrl+S do what that view does with them.
 - Quality A-D (new tab in Utilities):
   - Every file track gets an honest tier - A lossless, B club-ready, C emergency
     only, D unplayable: the worse of what its format claims (codec, bitrate, the
