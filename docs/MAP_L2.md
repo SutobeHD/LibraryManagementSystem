@@ -4821,6 +4821,14 @@ Perf contracts of `app/database.py`: cached settings read + coalesced XML saves.
 - `  TestCoalescedSave.test_failed_write_stays_dirty_until_a_later_flush()`
 - `  TestCoalescedSave.test_mutation_during_write_keeps_library_dirty()`
 
+### `tests/test_db_lock_concurrency.py`
+
+Concurrent master.db writers serialise on ``db_lock``: an analysis write vs a track edit.
+
+- `library()`
+- `test_analysis_write_and_track_edit_serialise()`
+- `test_recording_lock_is_the_lock_db_lock_takes()` — Guard for the test above: ``db_lock`` resolves ``_db_write_lock`` at call time.
+
 ### `tests/test_db_taste.py`
 
 taste-vector store tests (recommender-taste-llm-audio T1 — app/db_taste.py).

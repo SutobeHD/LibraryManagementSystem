@@ -23,11 +23,12 @@ notes = "Fix 2026-11-25 (fix/xml-cues-and-import): Hot-Cue-Slot aus djmdCue.Kind
 id = "db-write-lock"
 group = "Datenbank"
 name = "DB-Write-Lock"
-status = "partial"
+status = "shipped"
 test = "getestet"
-tested = "2026-11-14"
+tested = "2026-12-17"
 desc = "db_lock() / _serialised serialisieren alle rbox-Schreiber (in app/database.py)."
-notes = "Lücke: AnalysisDBWriter schreibt rbox direkt ohne Lock. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+paths = ["tests/test_db_lock_concurrency.py"]
+notes = "PC-Test 2026-12-17 (Kopie master.db, 5042 Tracks, echtes rbox): Analyse-Schreiber (analyze_and_save, DSP gestubbt, echte ANLZ) und Kommentar-Edit über die Fassade gleichzeitig auf einer Zeile -> Edit wartet auf den Lock, BPM/Key und Kommentar landen beide. Lock gehalten: Analyse 318 ms (2 Commits), Edit 413 ms (davon ~0,3 s erstes Öffnen der Thread-Verbindung). Gegenprobe db_lock als No-op: Analyse schreibt ihre alte Zeile zurück, Kommentar weg -> der Lock trägt. Audit app/ 2026-12-17: jeder master.db-Schreiber läuft unter db_lock (Fassade _serialised, AnalysisDBWriter._update_db seit b018005 2026-10-10, Live-MyTags, Import-Spalten/ANLZ, Batch-Kommentar, Format-Swap + Rollback, Metadata-Fixer, Artist-Merge, Playcount, Phrasen-Cues, Stick->PC-Sync). Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
 id = "db-write-lock-retrofit"
