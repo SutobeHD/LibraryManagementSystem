@@ -177,7 +177,9 @@ def quality_stop() -> dict[str, Any]:
 
 @router.get("/track/{tid}")
 def quality_track(tid: str) -> dict[str, Any]:
-    return scanner.track_detail(_track(tid))
+    track = _track(tid)
+    scanner.adopt_moved(_tracks())
+    return scanner.track_detail(track)
 
 
 class OverrideReq(BaseModel):
@@ -192,13 +194,19 @@ def quality_override(tid: str, req: OverrideReq) -> dict[str, Any]:
     path = str(track.get("path") or "")
     if scanner.is_stream(path):
         raise HTTPException(status_code=422, detail="streams have no tier")
+    scanner.adopt_moved(_tracks())  # an override set before a rename is cleared, not revived
     key = store.path_key(path)
     if req.tier is None:
         store.clear_override(key)
     else:
         sig = probe.file_signature(path)
         store.set_override(
-            key, req.tier, req.note.strip(), sig[0] if sig else None, sig[1] if sig else None
+            key,
+            req.tier,
+            req.note.strip(),
+            sig[0] if sig else None,
+            sig[1] if sig else None,
+            track_id=str(track.get("ID") or tid),
         )
     _invalidate_report()
     return scanner.track_detail(track)

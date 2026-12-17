@@ -176,6 +176,7 @@ def scan_one(
         profile=rec["profile"],
         analysis_version=ANALYSIS_VERSION,
         analysis=rec["analysis"],
+        track_id=job.track_id,
     )
     return "failed" if rec["probe"].get("error") else "measured"
 
@@ -367,6 +368,76 @@ def _signature(path: str) -> tuple[int, int] | None:
     return _sig_cache.get(path, lambda: probe.file_signature(path))
 
 
+def adopt_moved(tracks: Iterable[dict[str, Any]]) -> int:
+    """Move the store rows of renamed or relinked files to the track's new path.
+
+    Smart Rename, Rekordbox's relocate and the format converter give a track a new
+    path. Keyed by the path alone, its measurement and the user's override were lost
+    (a whole-library rename threw away the whole scan; review PR #139). A row moves
+    to a track that has none when no track uses the row's path and its file is gone:
+    matched by track ID, else by a (size, mtime_ns) no other such row or track
+    shares. Rows written before they carried the track ID get it. Returns rows moved.
+    """
+    live: dict[str, tuple[str, str]] = {}
+    for t in tracks:
+        path = str(t.get("path") or "")
+        if not is_stream(path):
+            live[store.path_key(path)] = (str(t.get("ID") or t.get("id") or ""), path)
+    moved = 0
+    for table in store.TABLES:
+        rows = store.identities(table)
+        store.stamp_track_ids(
+            table,
+            [(k, tid) for k, (tid, _) in live.items() if tid and k in rows and not rows[k][0]],
+        )
+        orphans = {k: v for k, v in rows.items() if k not in live}
+        misses = [k for k in live if k not in rows]
+        if orphans and misses:
+            moved += store.move_rows(table, _moves(live, orphans, misses))
+    return moved
+
+
+def _moves(
+    live: dict[str, tuple[str, str]],
+    orphans: dict[str, tuple[str | None, int | None, int | None]],
+    misses: list[str],
+) -> list[tuple[str, str, str]]:
+    """``(old key, new key, track ID)`` for every miss exactly one orphan belongs to."""
+    gone_at: dict[str, bool] = {}
+
+    def gone(key: str) -> bool:  # a row whose file is still there stays with that file
+        if key not in gone_at:
+            gone_at[key] = probe.file_signature(key) is None
+        return gone_at[key]
+
+    by_tid: dict[str, list[str]] = {}
+    for key, (tid, _, _) in orphans.items():
+        if tid:
+            by_tid.setdefault(tid, []).append(key)
+    moves: list[tuple[str, str, str]] = []
+    left: list[str] = []
+    for new in misses:
+        tid = live[new][0]
+        cands = [k for k in by_tid.get(tid, []) if gone(k)] if tid else []
+        if len(cands) == 1:
+            moves.append((cands[0], new, tid))
+        elif not cands:
+            left.append(new)
+    taken = {old for old, _, _ in moves}
+    by_sig: dict[tuple[int, int], list[str]] = {}
+    for key, (_, size, mtime_ns) in orphans.items():
+        if key not in taken and size is not None and mtime_ns is not None and gone(key):
+            by_sig.setdefault((size, mtime_ns), []).append(key)
+    if by_sig and left:  # only then the misses' signatures are worth a stat
+        sig_of = {k: _signature(live[k][1]) for k in left}
+        misses_per_sig = Counter(sig_of.values())
+        for new, sig in sig_of.items():
+            cands = by_sig.get(sig, []) if sig else []
+            if len(cands) == 1 and misses_per_sig[sig] == 1:
+                moves.append((cands[0], new, live[new][0]))
+    return moves
+
+
 def _current_analysis(key: str, row: dict[str, Any]) -> ProfileAnalysis | None:
     """The stored analysis, recomputed from the stored profile when its version is old."""
     from . import spectrum
@@ -464,7 +535,8 @@ def evaluate_track(
             source_kbps=source_kbps,
         )
     # The user's tier persists (user rule 2026-10-24), also after a tag write changed
-    # the file's (size, mtime_ns); set on another version of the file, it is ``stale``.
+    # the file's (size, mtime_ns) or a rename its path (adopt_moved); set on another
+    # version of the file, it is ``stale``.
     ov = overrides.get(key)
     ov_stale = bool(
         ov is not None
@@ -513,6 +585,8 @@ def evaluate_track(
 def build_report(tracks: Iterable[dict[str, Any]]) -> dict[str, Any]:
     """Rows for every track + summary counts (tiers, paper/spectral matrix, flags)."""
     t0 = time.monotonic()
+    tracks = list(tracks)
+    adopt_moved(tracks)
     measurements = store.all_measurements()
     overrides = store.all_overrides()
     listing = _listing()
@@ -593,6 +667,8 @@ def scan_jobs(
     only_unmeasured: bool = True,
 ) -> list[ScanJob]:
     """Jobs for the scan, lossless containers first (that is where fakes hide)."""
+    tracks = list(tracks)
+    adopt_moved(tracks)
     measurements = store.all_measurements() if only_unmeasured else {}
     jobs: list[tuple[int, str, ScanJob]] = []
     for t in tracks:
@@ -617,6 +693,8 @@ def failed_track_ids(tracks: Iterable[dict[str, Any]]) -> set[str]:
     Rekordbox holds some files open while it runs; those fail here and are worth
     one more try once it is closed.
     """
+    tracks = list(tracks)
+    adopt_moved(tracks)
     measurements = store.all_measurements()
     out: set[str] = set()
     for t in tracks:
