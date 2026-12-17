@@ -20,9 +20,12 @@
     library, so a lossy AAC (listed as 1536 kbps) beat the FLAC it was made from.
     It now keeps the scan's best copy: of the files at full length (within 2 s of
     the longest) that have a copy, and those copies, the lossless one, then the
-    one with the higher real bitrate. A short lossless clip of a song no longer
-    beats the whole song, and another edit of almost the same length never
-    becomes the KEEP over the original that has copies.
+    one with the higher real bitrate. When two different recordings there both
+    have copies, only the recording with the longest file counts. A short
+    lossless clip of a song no longer beats the whole song, and another edit of
+    almost the same length no longer becomes the KEEP over the original that has
+    copies, unless the edit has a copy of its own and one of the two is the
+    longest file.
   - Fixed: when ffmpeg hung before it even started (seen with an app-store ffmpeg),
     the scan froze, Cancel did nothing and every new scan was refused until a
     restart. Cancel now always ends the scan, and a file stuck for 90 s stops the

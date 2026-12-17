@@ -14,8 +14,9 @@ Flow of :func:`run_scan` (one library scan):
                      is split: a group is a reference + the members that match
                      it directly (no chains). The reference is the best copy
                      (lossless, then real kbps) among the full-length files
-                     that have an ``exact``/``encode`` copy and those copies;
-                     next to a ``partial`` member it is not "the better copy".
+                     that have an ``exact``/``encode`` copy and those copies,
+                     of the copy family that holds the longest of them; next
+                     to a ``partial`` member it is not "the better copy".
 
 Match classes (``kind``):
   * ``exact``   identical decoded audio and duration (copy, retag, WAV/FLAC/AIFF
@@ -385,13 +386,17 @@ def _swap(rel: Relation) -> Relation:
 
 
 class _UnionFind:
-    def __init__(self, n: int) -> None:
-        self.parent = list(range(n))
+    """Sets over the indices seen so far; a set's root is its smallest index."""
+
+    def __init__(self) -> None:
+        self.parent: dict[int, int] = {}
 
     def find(self, x: int) -> int:
-        while self.parent[x] != x:
-            self.parent[x] = self.parent[self.parent[x]]
-            x = self.parent[x]
+        parent = self.parent
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
         return x
 
     def union(self, a: int, b: int) -> None:
@@ -414,25 +419,32 @@ def _pick_reference(
     is no copy: another edit of nearly the same length (``partial`` to the rest)
     would turn the original and its copies into possible matches of the edit. So
     the pool is the full-length files with an ``exact``/``encode`` copy plus those
-    copies; all full-length files only when none of them has a copy.
+    copies; all full-length files only when none of them has a copy. When the
+    edit has a copy too, the pool holds two copy families and a few tag bytes
+    (a hair more kbps) would pick between the recordings again: only the family
+    of the longest pool file counts. If that is the edit's family, the edit
+    stays the reference; length cannot tell it from the original.
     ``copies(x, members)`` gives those copies of ``x``; it may also hold members
     grouped since, so only the ones still in ``members`` count.
     """
     length = {x: _length_s(fps[x]) for x in members}
     longest = max(length.values())
     full = [x for x in members if length[x] >= longest - ENCODE_MAX_DUR_DIFF_S]
-    pool: set[int] = set()
+    families = _UnionFind()
     for x in full:
-        found = [y for y in copies(x, members) if y in length]
-        if found:
-            pool.add(x)
-            pool.update(found)
+        for y in copies(x, members):
+            if y in length:
+                families.union(x, y)
 
     def quality(x: int) -> tuple[bool, float, int]:
         kbps = stats[x].size * 8 / 1000 / length[x] if length[x] > 0 else 0.0
         return (Path(stats[x].path).suffix.lower() in LOSSLESS_EXT, kbps, -x)
 
-    return max(pool or full, key=quality)
+    pool = list(families.parent)
+    if not pool:
+        return max(full, key=quality)
+    top = families.find(max(pool, key=lambda x: (length[x], -x)))
+    return max((x for x in pool if families.find(x) == top), key=quality)
 
 
 class ScanCancelled(Exception):
@@ -477,7 +489,7 @@ def build_groups(
         if rel is not None:
             relations[(i, j)] = rel
 
-    uf = _UnionFind(n)
+    uf = _UnionFind()
     for i, j in relations:
         uf.union(i, j)
     components: dict[int, set[int]] = {}
