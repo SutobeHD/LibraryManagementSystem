@@ -17,6 +17,7 @@ const UsbDeviceList = ({
     hiddenCount,
     isConnected,
     onSelect,
+    onContextMenu,
 }) => {
     const sel = allDevices.find((d) => d.device_id === selectedDeviceId);
 
@@ -78,6 +79,7 @@ const UsbDeviceList = ({
                     <button
                         key={device.device_id}
                         onClick={() => onSelect(device.device_id)}
+                        onContextMenu={(e) => onContextMenu?.(e, device)}
                         className={`w-full text-left p-2.5 rounded-mx-sm border transition-all ${
                             isSelected
                                 ? 'bg-mx-selected border-amber2/50'

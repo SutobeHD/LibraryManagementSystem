@@ -33,6 +33,9 @@ import UsbProfileEditor from './usb/UsbProfileEditor';
 import UsbFormatWizard from './usb/UsbFormatWizard';
 import MetadataSyncPanel from './usb/MetadataSyncPanel';
 import PlayCountSync from './usb/PlayCountSync';
+import { useContextMenu } from './shared/ContextMenu';
+import { MENU_ACTIONS } from './shared/menuActions';
+import { usbDeviceMenuItems, usbViewMenuItems } from './shared/viewMenus';
 
 // Devices and profiles carry `drive` ("E:" or a folder); no `path` / `mount_point`.
 // Trailing slash so "E:" means the drive root, not E:'s current directory.
@@ -62,6 +65,7 @@ const UsbView = () => {
 
     // Format wizard — null | {preview, fs, label, ack, typed, busy}
     const [formatModal, setFormatModal] = useState(null);
+    const menu = useContextMenu();
 
     // ── Loaders ──────────────────────────────────────────────────
     const loadUsbContents = useCallback(async (deviceId) => {
@@ -263,18 +267,20 @@ const UsbView = () => {
         }
     };
 
-    const ejectDrive = async () => {
-        if (!sel?.drive) return;
+    // `device`: the right-clicked drive; the panel buttons pass a click event instead.
+    const ejectDrive = async (device) => {
+        const target = device?.device_id ? device : sel;
+        if (!target?.drive) return;
         if (
             !(await confirmModal({
                 title: 'Eject drive',
-                message: `Safely eject ${sel.drive}?`,
+                message: `Safely eject ${target.drive}?`,
                 confirmLabel: 'Eject',
             }))
         )
             return;
         try {
-            const res = await api.post('/api/usb/eject', { drive: sel.drive });
+            const res = await api.post('/api/usb/eject', { drive: target.drive });
             res.data.status === 'success'
                 ? toast.success(res.data.message)
                 : toast.error(res.data.message);
@@ -306,17 +312,18 @@ const UsbView = () => {
         }
     };
 
-    const handleRename = async () => {
-        if (!sel?.drive) return;
+    const handleRename = async (device) => {
+        const target = device?.device_id ? device : sel;
+        if (!target?.drive) return;
         const newLabel = await promptModal({
             title: 'Rename USB drive',
             message: 'Enter new name for USB drive:',
-            defaultValue: sel.label,
+            defaultValue: target.label,
         });
-        if (!newLabel || newLabel === sel.label) return;
+        if (!newLabel || newLabel === target.label) return;
         try {
             const res = await api.post('/api/usb/rename', {
-                drive: sel.drive,
+                drive: target.drive,
                 new_label: newLabel,
             });
             res.data.status === 'success'
@@ -403,9 +410,30 @@ const UsbView = () => {
         }
     }, [formatModal, scanDevices]);
 
+    const selectDevice = (id) => {
+        setSelectedDeviceId(id);
+        setDiff(null);
+    };
+
     // ── Render ───────────────────────────────────────────────────
     return (
-        <div className="h-full flex flex-col bg-mx-deepest text-ink-primary overflow-hidden animate-fade-in">
+        <div
+            className="h-full flex flex-col bg-mx-deepest text-ink-primary overflow-hidden animate-fade-in"
+            onContextMenu={(e) =>
+                menu.open(
+                    e,
+                    usbViewMenuItems(
+                        {
+                            scanning,
+                            syncing: !!syncing,
+                            connectedProfiles: profiles.filter(isConnected).length,
+                        },
+                        { scan: scanDevices, syncAll }
+                    )
+                )
+            }
+        >
+            {menu.node}
             {/* Header */}
             <div className="px-6 py-4 border-b border-line-subtle flex items-center justify-between">
                 <div className="flex items-center gap-3">
@@ -448,10 +476,30 @@ const UsbView = () => {
                     syncing={syncing}
                     hiddenCount={hiddenCount}
                     isConnected={isConnected}
-                    onSelect={(id) => {
-                        setSelectedDeviceId(id);
-                        setDiff(null);
-                    }}
+                    onSelect={selectDevice}
+                    onContextMenu={(e, device) =>
+                        menu.open(
+                            e,
+                            usbDeviceMenuItems(
+                                device,
+                                {
+                                    connected: isConnected(device),
+                                    registered: profiles.some(
+                                        (p) => p.device_id === device.device_id
+                                    ),
+                                    selected: device.device_id === selectedDeviceId,
+                                },
+                                {
+                                    ...MENU_ACTIONS,
+                                    select: selectDevice,
+                                    rename: handleRename,
+                                    eject: ejectDrive,
+                                    deleteProfile,
+                                }
+                            ),
+                            device.label || 'USB Drive'
+                        )
+                    }
                 />
 
                 {/* Detail */}
