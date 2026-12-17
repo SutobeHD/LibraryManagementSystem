@@ -1620,6 +1620,20 @@ USB artwork extraction + bucketed write to PIONEER/Artwork/.
 - `prune_artwork()` — Delete artwork files no image row of the new database points at.
 - `usb_relative_path()` — Return the relative path string used inside the OneLibrary `image` row.
 
+### `app/usb_history.py`
+
+Play history a player recorded on a stick, kept across a re-sync.
+
+- `path_key()` — Compare key for a stick path: one spelling per file on FAT32 / exFAT.
+- `HistoryEntry` — One play: list and content row it points at.
+- `StickHistory` — What the stick's exportLibrary.db held before the sync touched it.
+- `SlotPlan` — Content row per track on a kept stick DB.
+- `read_stick_history()` — History lists, plays and content rows of the stick DB, or None.
+- `plan_slots()` — Give each track the stick row that already holds its file.
+- `carried()` — Plays whose content row a track keeps.
+- `clear_playlists()` — Delete every playlist of the stick DB so the sync can write them anew.
+- `drop_entries()` — Delete the plays of tracks that leave the stick; return the counts.
+
 ### `app/usb_manager.py`
 
 USB Device Manager for Rekordbox Editor Pro.
@@ -6846,6 +6860,26 @@ Per-track fields of a stick export (PC test 2026-11-22).
 - `test_file_type_codes()`
 - `test_audio_format_of_an_unreadable_file()`
 
+### `tests/test_usb_history.py`
+
+Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer).
+
+- `test_path_key_ignores_case_normal_form_and_separators()`
+- `test_track_keeps_the_row_holding_its_file()`
+- `test_relocated_file_keeps_its_row_by_name_and_size()`
+- `test_rows_of_one_path_go_out_lowest_id_first()`
+- `test_new_track_never_gets_the_row_of_a_track_that_left()`
+- `test_plays_of_leaving_tracks_are_dropped_and_counted()`
+- `test_no_stick_db_means_no_history()`
+- `onelib()`
+- `no_analysis()`
+- `test_fresh_stick_writes_no_history()`
+- `test_resync_keeps_rows_of_played_tracks()`
+- `test_track_that_left_drops_its_plays_new_track_gets_own_row()`
+- `test_plays_only_of_tracks_that_left_rebuild_from_template()`
+- `test_playlists_not_cleared_rebuilds_and_warns()`
+- `test_real_history_rows_survive_resync()`
+
 ### `tests/test_usb_lookup_batching.py`
 
 Batched master.db lookups in the USB scan / diff / legacy-export paths.
@@ -8090,6 +8124,18 @@ Task 9: hybrid structure distance = 0.5 RLE-NW (t3_metrics) + 0.5 binned 8-bar e
 - `ed_one()`
 - `ed_all()`
 - `score()`
+
+### `scripts/dev/stick_history.py`
+
+Read or plant player history in a test stick's exportLibrary.db (Windows dev tool).
+
+- `find_dll()` — Rekordbox's SQLCipher build of sqlite3.dll, newest install first.
+- `CipherDb` — Minimal SQLCipher connection through Rekordbox's sqlite3.dll.
+- `  CipherDb.query()`
+- `  CipherDb.close()`
+- `dump()` — Raw history tables + play counts, keyed by path where a row is involved.
+- `inject()` — Plant `lists` sessions of `plays` plays each, one replay per session.
+- `main()`
 
 ### `scripts/dev_dashboard.py`
 

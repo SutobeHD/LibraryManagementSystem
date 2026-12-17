@@ -95,6 +95,7 @@
 | `app/templates/build_template.py` | Build a clean exportLibrary_template.db from any Rekordbox-exported USB stick. |
 | `app/track_fields.py` | Track-metadata field policy: which keys a library backend stores, and their value rules. |
 | `app/usb_artwork.py` | USB artwork extraction + bucketed write to PIONEER/Artwork/. |
+| `app/usb_history.py` | Play history a player recorded on a stick, kept across a re-sync. |
 | `app/usb_manager.py` | USB Device Manager for Rekordbox Editor Pro. |
 | `app/usb_mysettings.py` | USB MYSETTING / DJMMYSETTING file read/write + schema for frontend. |
 | `app/usb_one_library.py` | USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/exportLibrary.db |
@@ -471,6 +472,7 @@
 | `tests/test_usb_copy_atomic.py` | USB audio copies must not leave a truncated file that never self-heals. |
 | `tests/test_usb_device_scan.py` | GET /api/usb/devices without a stick took 4.2-4.9 s per call (PC test 2026-11-22). |
 | `tests/test_usb_export_fields.py` | Per-track fields of a stick export (PC test 2026-11-22). |
+| `tests/test_usb_history.py` | Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer). |
 | `tests/test_usb_lookup_batching.py` | Batched master.db lookups in the USB scan / diff / legacy-export paths. |
 | `tests/test_usb_manager.py` | Tests for `app/usb_manager.py`. |
 | `tests/test_usb_metadata_sync.py` | Metadata sync rewrites the stick databases and copies no audio (PC test 2026-11-28). |
@@ -580,6 +582,7 @@
 | `scripts/dev/sound_component_research/structure/t7_cluster.py` | Task 7: k-medoids / agglomerative on metric (iii) and (ii)/(i-b); do nameable families emerge? |
 | `scripts/dev/sound_component_research/structure/t8_rules.py` | Rule-based families + alternative drop definition + final column table. |
 | `scripts/dev/sound_component_research/structure/t9_hybrid.py` | Task 9: hybrid structure distance = 0.5 RLE-NW (t3_metrics) + 0.5 binned 8-bar edit distance |
+| `scripts/dev/stick_history.py` | Read or plant player history in a test stick's exportLibrary.db (Windows dev tool). |
 | `scripts/dev_dashboard.py` | Live development dashboard: roadmap, running work, history, open decisions, research pipeline. |
 | `scripts/feature_map.py` | Feature registry plus a live overlay of which branch or worktree touches which feature. |
 | `scripts/library_analysis.py` | Whole-library analysis: which track fields are filled, how the Genre field is used, and how |
