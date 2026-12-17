@@ -4,8 +4,8 @@
  * Each tool and each Library-Health filter is its own flat tab in the
  * workspace nav (no inner grid / toggle / sub-tabs). The `mode` prop selects
  * what to render:
- *   • phrase / duplicates / xml / converter — the individual tools
- *   • low_quality / lost / no_artwork        — Library-Health track lists
+ *   • phrase / duplicates / xml / converter / rename / comments / fixer — the tools
+ *   • low_quality / lost / no_artwork — Library-Health track lists
  */
 
 import React, { useState, useEffect, useMemo, useDeferredValue, Suspense, lazy } from 'react';
@@ -25,6 +25,8 @@ const PhraseGeneratorView = lazy(() => import('./PhraseGeneratorView'));
 const DuplicateView = lazy(() => import('./DuplicateView'));
 const XmlCleanView = lazy(() => import('./XmlCleanView'));
 const FormatConverterView = lazy(() => import('./FormatConverterView'));
+const ToolsView = lazy(() => import('./ToolsView'));
+const MetadataFixerReport = lazy(() => import('./MetadataFixerReport'));
 
 const HEALTH_META = {
     low_quality: {
@@ -106,6 +108,9 @@ const UtilitiesView = ({
                     {mode === 'duplicates' && <DuplicateView />}
                     {mode === 'xml' && <XmlCleanView />}
                     {mode === 'converter' && <FormatConverterView />}
+                    {mode === 'rename' && <ToolsView tool="rename" />}
+                    {mode === 'comments' && <ToolsView tool="comments" />}
+                    {mode === 'fixer' && <MetadataFixerReport />}
                 </Suspense>
             </div>
         );

@@ -2,6 +2,85 @@
 
 ## [Unreleased]
 
+- Duplicate finder:
+  - New: finds the same recording in another format or bitrate (an MP3 or AAC made
+    from the AIFF, a 128k re-encode) and trimmed copies or edits, not only identical
+    files. Each group says how it matched (exact copy, other encode, possible
+    trimmed/edit) with a confidence, and the list filters by that.
+  - Safer merge: a possible match (an edit, an extended mix, a mashup, a DJ
+    recording that contains the track) is never ticked for removal by default:
+    each track has its own "Remove" tick. Every merge first lists the tracks it
+    removes, with match class, length and offset, and asks.
+  - Faster: fingerprints are kept per file, so a rescan only reads new or changed
+    files: the whole library in 7 s instead of 81 s (the first scan takes ~3.5 min).
+  - New: a running scan shows its phase and can be cancelled; fingerprints finished
+    so far are kept. Leaving the page no longer loses the scan: coming back shows its
+    progress or its result.
+  - Fixed: "Auto (best quality)" kept the copy with the highest bitrate in the
+    library, so a lossy AAC (listed as 1536 kbps) beat the FLAC it was made from.
+    It now keeps the scan's best copy: of the files at full length (within 2 s of
+    the longest) that have a copy, and those copies, the lossless one, then the
+    one with the higher real bitrate. When two different recordings there both
+    have copies, the recording with a lossless file counts first, then the one
+    with the longest file. A short lossless clip of a song no longer beats the
+    whole song, and another edit of almost the same length no longer becomes the
+    KEEP over the original that has copies, unless the edit has a copy of its own
+    and wins by those two rules (lossless first, then length).
+  - Fixed: when ffmpeg hung before it even started (seen with an app-store ffmpeg),
+    the scan froze, Cancel did nothing and every new scan was refused until a
+    restart. Cancel now always ends the scan, and a file stuck for 90 s stops the
+    scan with a message that points to the ffmpeg path setting.
+- Quality A-D (new tab in Utilities):
+  - Every file track gets an honest tier - A lossless, B club-ready, C emergency
+    only, D unplayable: the worse of what its format claims (codec, bitrate, the
+    lossy original the format converter left beside it) and what the audio really
+    holds (measured spectrum cutoff). Defects (missing, undecodable, truncated, mono,
+    below 44.1 kHz) are D.
+  - A background scan measures the spectrum, about 0.4 s per track; stop it any
+    time, the next start resumes. Results live in the app's own `quality_audit.db`,
+    never in Rekordbox, and the scan only reads your files. When ffmpeg/ffprobe
+    itself cannot run, or a decode hangs on a stalled disk or network share, the
+    file is not marked defective; the next scan measures it again. Stop works
+    even while a decode hangs.
+  - Flags: Converted (a lossless file holding lossy audio), Inflated (the format
+    claims more than the spectrum carries), Check (borderline - look at the
+    spectrogram), plus Upsampled, Clipped and Defect. Only a hard encoder edge in
+    the spectrum lowers a tier; audio that just rolls off gently gets Check
+    instead (your rule of 2026-11-08). Each track shows its spectrogram with the
+    tier lines, and you can set its tier yourself. Your tier stays when the app
+    writes tags into the file; the track then says the file changed since.
+  - Re-format plan: every C/D track with the reason and "upgrade source". It is
+    a list only; nothing is swapped.
+- Utilities and playlists:
+  - New: Smart Rename and Batch Comment have their own Utilities tabs (both were
+    built but could not be opened). Rename works on the whole library or one
+    playlist, shows every new name first and skips streaming tracks and names
+    that would be empty or too long. After a run the Library list and an open
+    artist page show the new file names and comments right away, so renamed
+    tracks still play.
+  - New: the Tag button in the playlist sidebar header builds the label playlists
+    (Auto Playlists › By Label) again and reports new / updated / unchanged /
+    failed in one message. A second run changes nothing.
+- Name Fixer (new, Utilities → Name Fixer):
+  - Finds broken artist/title names: a track number in front of the title
+    ("01 - Intro"), the artist repeated in the title, a catalogue number at the end
+    ("[TNT014]"), HTML entities ("&amp;"), curly quotes and long dashes, and an
+    artist in brackets when the artist field is empty (offered, never ticked by
+    default: check each one). "feat." in a title is only shown. A 5042-track
+    library is scanned in well under a second (97 findings); the report can be
+    saved as CSV.
+  - Nothing is written until you click Apply. Findings are ticked per track and
+    grouped by rule; more than 50 tracks need "I reviewed all N tracks" first. A
+    track changed since the scan, in the app or in Rekordbox, is skipped whole:
+    neither its title nor its artist is changed. File tags follow Settings
+    ("write tags to files").
+  - Every change is journalled. History reverts a run: the old title and artist go
+    back into the library (a track that had no artist has none again). A re-tagged
+    file comes back byte for byte if the app had not written to it before the run;
+    otherwise the old title and artist are written back into its tags. A field
+    changed since the run, in the app or in Rekordbox, is kept. A change the
+    library did not take back stays in History for another try. An artist the fix
+    created stays in the library, unused.
 - Format converter:
   - Fixed: rolling a batch back copied the whole library database snapshot over
     the open database. The copy failed on a locked file and every following read
