@@ -23,6 +23,7 @@ superseded_by: []
 - 2026-12-12 — implement/inprogress_ — PR #138 review fixes (no-duplicate scan, cached I/O failures, reference ranking, merge of "possible" groups) + UI proof; stays inprogress_ until owner sign-off
 - 2026-12-16 — implement/inprogress_ — PR #138 review: reference pool needs a copy (2-s band let another edit win, 'bass go'); stays inprogress_ until owner sign-off
 - 2026-12-17 — implement/inprogress_ — PR #138 review: an edit with its own copy won the reference again; pool split into copy families; stays inprogress_ until owner sign-off
+- 2026-12-17 — implement/inprogress_ — PR #138 review: a lossy-only edit family beat a lossless original; families ranked lossless first, then length; stays inprogress_ until owner sign-off
 
 ## Original Idea (verbatim — never edit)
 
@@ -135,7 +136,7 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 
 ### 2026-12-11 — PR #138 review: reference + merge of "possible" groups
 - Reference key was (lossless, rounded length, kbps): 56-s WAV recording holding 40 s of a 184-s MP3 song = reference (#317), 162-s AIFF edit over the 331-s original MP3 (#310); MP3 128 with 0.6 s more lead-in over MP3 320.
-- Now per split step: full length = within 2 s (`ENCODE_MAX_DUR_DIFF_S`) of the longest remaining member; then lossless, then real kbps (2026-12-16: only full-length files with a copy + their copies; 2026-12-17: only the copy family of the longest of them). Real prints (4910): 323 groups, classes 22/267/34 unchanged, 322/323 member sets identical, #311 reference = 291-s m4a (178-s remix drops out: matched only the old reference). References: 4 changed as meant (#317, #310, 2 by kbps inside the 2-s band). First count said 5: the fifth ('bass go') was a regression, one member went encode -> partial (see 2026-12-16).
+- Now per split step: full length = within 2 s (`ENCODE_MAX_DUR_DIFF_S`) of the longest remaining member; then lossless, then real kbps (2026-12-16: only full-length files with a copy + their copies; 2026-12-17: one copy family of them, one with a lossless file first, then the one of the longest file). Real prints (4910): 323 groups, classes 22/267/34 unchanged, 322/323 member sets identical, #311 reference = 291-s m4a (178-s remix drops out: matched only the old reference). References: 4 changed as meant (#317, #310, 2 by kbps inside the 2-s band). First count said 5: the fifth ('bass go') was a regression, one member went encode -> partial (see 2026-12-16).
 - Long recordings stay references of the tracks they contain (WAV recordings already were: lossless + longest).
 - Merge: partial groups got the one-click merge of exact copies (every member but the KEEP removed, no confirm). Now per-card "Remove" tick: copies pre-ticked only when the KEEP is the reference or a copy of it, partial members never; merge always confirms with the list.
 - **Confidence:** high
@@ -164,7 +165,26 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 - Fix `b25596d`: union-find over the found x -> copies edges = copy families; only the family holding the longest pool file counts (tie: lowest index), then lossless, then kbps. = reviewer's variant G.
 - Real prints (4910): groups byte-identical to `2d868b8` (323, 22/267/34, dump sha256 equal); shape absent from the library.
 - Synthetic: 5 cases (3 old + edit with its MP3 + edit with an exact copy) pass; the 2 new ones fail on `2d868b8`. 1000-file chain 0.64 s, 1179499 relation lookups (`2d868b8` 0.69 s, 1179400).
-- Open: edit family holds the longest file (edit or its copy longest) -> edit stays reference, original + its copy partial, copy not pre-ticked (same on `2d868b8`). Length cannot tell original from edit -> registry todo.
+- Open: edit family holds the longest file (edit or its copy longest) -> edit stays reference, original + its copy partial, copy not pre-ticked. Length cannot tell original from edit -> registry todo. Not the same on `2d868b8` (corrected in the next review): there lossless, then kbps over both families decided (2 AIFFs: tag bytes; lossy-only edit: the lossless original won).
+- **Confidence:** high
+
+### 2026-12-17 — PR #138 review: lossy-only edit family beat a lossless original
+- Gap in `b25596d`: family of the longest file first, quality only inside it -> "lossless first" lost between families. Edit up to 2 s longer, only MP3s, with a copy of its own -> edit's lossy MP3 = reference.
+- Probe (song/edit helpers of the tests; original AIFF 303.6 s + MP3 320 303.61 s; edit 305.08 s), reference per version:
+
+| Shape | `2d868b8` | `b25596d` | `bc50159` |
+|---|---|---|---|
+| Edit MP3 + exact copy | orig AIFF | edit MP3 (orig AIFF partial 0.462, MP3 0.448) | orig AIFF |
+| Edit MP3 320 + MP3 128 | orig AIFF | edit MP3 320 | orig AIFF |
+| 2 AIFF families, edit +1200 B tags | edit AIFF | edit AIFF | edit AIFF |
+| 2 AIFF families, orig +2000 B tags | orig AIFF | edit AIFF | edit AIFF |
+| Orig only MP3s (longer), edit AIFF + MP3 | edit AIFF | orig MP3 320 | edit AIFF |
+
+- Fix `bc50159` (= reviewer's variant, tie as `b25596d`): families ranked by (has a lossless file, longest file, lowest index of it), then lossless, then kbps inside. = `b25596d` when both or neither family is lossless, = `2d868b8` when only one is.
+- Trade-off (last row): lossless edit with a copy beats a longer lossy-only original with copies. Lossless first keeps the auto KEEP the best file; wrong family = conservative (only the KEEP family's copies pre-ticked).
+- Real prints (4910 cache copy): groups byte-identical to `50ea469` and `2d868b8` (323, 22/267/34, 702 files, dump sha256 `068ea947`).
+- Synthetic: 2 new cases (edit MP3 + exact copy, edit MP3 320 + 128) fail on `50ea469`, pass now; 5 'bass go' cases pass on both. 1000-file chain: 1179499 relation lookups, groups identical, 0.41 s (`50ea469` 0.51 s).
+- Open (star split, also on `2d868b8`): the other family hangs as partial on the reference -> its own copy pair is lost. Its copy is not pre-ticked; a copy that does not match the reference (edit MP3 128) sits in no group. Fix = one group per copy family -> design decision, registry todo.
 - **Confidence:** high
 
 ## Options Considered
@@ -229,6 +249,7 @@ Option B. HK hash + offset search finds 36/36 related controlled pairs incl. eve
 - 2026-12-16 — `9353b90` reference pool = full-length files with an exact/encode copy + those copies: another edit within 2 s without a copy of its own no longer the reference ('bass go'); 3 regression cases.
 - 2026-12-16 — `f240972` copies of a file found once per component, not per pick (cubic -> quadratic in a big component); test caps relation lookups of a 300-file chain at 2 n².
 - 2026-12-17 — `b25596d` pool split into copy families, only the family of the longest pool file counts: an edit with its own copy (MP3 / exact) no longer the reference; 2 regression cases. Edit family holding the longest file: still the edit (registry todo).
+- 2026-12-17 — `bc50159` copy families ranked by a lossless file first, then the longest file: a longer lossy-only edit family no longer beats the lossless original with its copy; 2 regression cases.
 
 ## Decision / Outcome
 
