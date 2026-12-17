@@ -20,6 +20,7 @@ superseded_by: []
 - 2026-12-16 — `implement/inprogress_` — T3 + T4 done: route options, panel, PC test on the library copy (171/171), UI check; stays inprogress_ until the user signs off graduation
 - 2026-12-17 — `implement/inprogress_` — PR #141 review: 4 findings confirmed + fixed (T5); PC re-proof of the failing sequences open (T6), registry back to `testen`
 - 2026-12-17 — `implement/inprogress_` — PR #141 review round 2: seed race confirmed + fixed (T7); T6 still open
+- 2026-12-17 — `implement/inprogress_` — PR #141 review round 3: T6 + registry todo also cover the round-2 mid-sync edit; T6 still open
 
 ## Original Idea (verbatim — never edit)
 
@@ -105,5 +106,5 @@ Context (not the user's words): point 7 = metadata sync modes of the USB view (s
 - [x] T3 Route options + `dry_run` (`app/main.py`), panel controls + result view
 - [x] T4 PC test on the library copy (API + read-back + UI) + registry + CHANGELOG + maps
 - [x] T5 PR #141 review fixes: writer digest + legacy file state, baseline seeded by normal sync, stick-edit time, no pull without baseline, BPM with the grid — tests: 4 regression tests in `tests/test_usb_metadata_sync_modes.py`
-- [ ] T6 PC re-proof on the library copy: the four review sequences (registry todo), then registry `getestet`
+- [ ] T6 PC re-proof on the library copy: the four review sequences + the round-2 mid-sync edit (genre edit after the OneLibrary writer took its track list -> next PC is Main run rewrites, the run after 'Nothing to write') (registry todo), then registry `getestet`
 - [x] T7 PR #141 review round 2: seed digests the library as the writers started (`WriteStart`) — test: `test_a_library_edit_while_the_writers_run_is_no_stick_value` (normal sync + full rewrite)
