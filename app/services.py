@@ -1625,16 +1625,16 @@ class ImportManager:
                 from .services import SettingsManager as _SM
 
                 cfg = _SM.load() if hasattr(_SM, "load") else {}
-                if cfg.get("write_tags_to_files", True):
-                    audio_tags.write_tags(
-                        file_path,
-                        {
-                            "BPM": track_data.get("BPM"),
-                            "Key": track_data.get("Key"),
-                            "Comment": track_data.get("Comment"),
-                        },
-                        backup=tag_backup,
-                    )
+                if cfg.get("write_tags_to_files", True) and audio_tags.write_tags(
+                    file_path,
+                    {
+                        "BPM": track_data.get("BPM"),
+                        "Key": track_data.get("Key"),
+                        "Comment": track_data.get("Comment"),
+                    },
+                    backup=tag_backup,
+                ):
+                    db.refresh_file_size(str(tid), file_path)
             except Exception as e:
                 logger.debug(f"ID3 sync after import skipped: {e}")
 

@@ -1242,6 +1242,21 @@ class LiveRekordboxDB:
             )
         return out
 
+    def refresh_file_size(self, tid: str, path: str | Path) -> None:
+        """Set the row's FileSize to what ``path`` has now. rbox reads the size in
+        ``create_content``; the import writes BPM and key into the file's tags after that."""
+        from .database import db_lock
+
+        try:
+            size = Path(path).stat().st_size
+            with db_lock():
+                item = self.db.get_content_by_id(str(tid))
+                if item is not None and item.file_size != size:
+                    item.file_size = size
+                    self.db.update_content(item)
+        except Exception as e:  # rbox raises its own error types
+            logger.warning("op=refresh_file_size tid=%s err=%s", tid, e)
+
     def attach_import_anlz(self, tid: str, analysis_result: dict[str, Any]) -> str | None:
         """Write a new track's ANLZ trio into Rekordbox's share and record it in master.db.
 

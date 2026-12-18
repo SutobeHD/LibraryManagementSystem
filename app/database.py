@@ -1257,6 +1257,13 @@ class RekordboxDB:
             return self.active_db.add_track(track_data)
         return None
 
+    def refresh_file_size(self, tid: str, path: str | Path) -> None:
+        """Live mode: FileSize of a row whose file the app just wrote tags into. The XML
+        library stores no size."""
+        refresh = getattr(self.active_db, "refresh_file_size", None)
+        if refresh:
+            refresh(tid, path)
+
     def attach_import_anlz(self, tid: str, analysis_result: dict[str, Any]) -> str | None:
         """Live mode: ANLZ into Rekordbox's share + ``AnalysisDataPath``. Else None.
 

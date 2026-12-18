@@ -38,6 +38,7 @@ class _Row:
         self.bit_rate: int | None = None  # create_content leaves these three empty
         self.sample_rate: int | None = None
         self.bit_depth: int | None = None
+        self.file_size: int | None = None
 
 
 class _MasterDb:
@@ -338,6 +339,20 @@ def test_import_file_type_never_follows_old_library_rows(
     assert master.row.file_type == 12
 
 
+def test_file_size_follows_the_tags_the_import_writes(
+    live: LiveRekordboxDB, master: _MasterDb, tmp_path: Path
+) -> None:
+    audio = tmp_path / "a.mp3"
+    audio.write_bytes(b"x" * 1000)
+    master.row.file_size = 900  # what create_content read before the tags went in
+    live.refresh_file_size("1", audio)
+    assert master.row.file_size == 1000 and len(_content_writes(master)) == 1
+    live.refresh_file_size("1", audio)  # already right: no second write
+    assert len(_content_writes(master)) == 1
+    live.refresh_file_size("1", tmp_path / "gone.mp3")  # logged, the import goes on
+    assert master.row.file_size == 1000
+
+
 def _fake_anlz_writer(written: list[dict[str, Any]], with_dat: bool = True):
     def _write(**kw: Any) -> dict[str, str]:
         written.append(kw)
@@ -427,6 +442,7 @@ class _Facade:
         self.playlists: list[dict[str, Any]] = [{"ID": "p1", "Name": "Import"}]
         self.added: list[dict[str, Any]] = []
         self.attached: list[tuple[str, dict[str, Any]]] = []
+        self.sizes: list[tuple[str, int]] = []
 
     def add_track(self, track_data: dict[str, Any]) -> str:
         self.added.append(track_data)
@@ -435,6 +451,9 @@ class _Facade:
     def attach_import_anlz(self, tid: str, result: dict[str, Any]) -> str:
         self.attached.append((tid, result))
         return _REL
+
+    def refresh_file_size(self, tid: str, path: Path) -> None:
+        self.sizes.append((tid, path.stat().st_size))
 
     def get_playlist_tracks(self, pid: str) -> list[dict[str, Any]]:
         return [{"ID": "1"}]  # already in "Import": no XML auto-export side effect
@@ -513,3 +532,29 @@ def test_import_never_attaches_anlz_from_an_unusable_analysis(
     services.ImportManager.process_import(audio, analysis_result=result)
 
     assert facade.attached == []
+
+
+@pytest.mark.parametrize(("tags_on", "written"), [(True, True), (True, False), (False, True)])
+def test_import_updates_the_file_size_only_after_a_tag_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tags_on: bool, written: bool
+) -> None:
+    """PC proof 2026-12-19: row 9479431 B, file 9489955 B with "write tags to files" on."""
+    audio = tmp_path / "music" / "a.wav"
+    audio.parent.mkdir()
+    audio.write_bytes(b"RIFF")
+    facade = _Facade("live")
+
+    def _write_tags(p: Path, updates: dict[str, Any], **kw: Any) -> bool:
+        if written:
+            p.write_bytes(p.read_bytes() + b"tags")
+        return written
+
+    monkeypatch.setattr(services, "db", facade)
+    monkeypatch.setattr(services, "REKORDBOX_ROOT", tmp_path / "rb" / "rekordbox")
+    monkeypatch.setattr("app.audio_tags.read_tags", lambda p: {"title": "T"})
+    monkeypatch.setattr("app.audio_tags.write_tags", _write_tags)
+    monkeypatch.setattr(services.SettingsManager, "load", lambda: {"write_tags_to_files": tags_on})
+
+    services.ImportManager.process_import(audio, analysis_result=dict(_FULL))
+
+    assert facade.sizes == ([("1", 8)] if tags_on and written else [])

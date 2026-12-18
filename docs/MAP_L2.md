@@ -570,6 +570,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 - `  RekordboxDB.wait_for_beatgrids()` — True once the active library's beat grids are in memory; False on timeout.
 - `  RekordboxDB.import_refusal()` — Why the active library cannot take the file ``path``, None when it can.
 - `  RekordboxDB.add_track()`
+- `  RekordboxDB.refresh_file_size()` — Live mode: FileSize of a row whose file the app just wrote tags into.
 - `  RekordboxDB.attach_import_anlz()` — Live mode: ANLZ into Rekordbox's share + ``AnalysisDataPath``.
 - `  RekordboxDB.delete_track()`
 - `  RekordboxDB.rename_playlist()`
@@ -854,6 +855,7 @@ LibrarySource — uniform abstraction over Live (master.db) and XML modes.
 - `  LiveRekordboxDB.get_track_details()`
 - `  LiveRekordboxDB.import_refusal()` — Why a file cannot become a row of the Rekordbox library, None when it can.
 - `  LiveRekordboxDB.add_track()`
+- `  LiveRekordboxDB.refresh_file_size()` — Set the row's FileSize to what ``path`` has now.
 - `  LiveRekordboxDB.attach_import_anlz()` — Write a new track's ANLZ trio into Rekordbox's share and record it in master.db.
 - `  LiveRekordboxDB.delete_track()` — Always False: rbox 0.1.7 cannot delete a djmdContent row.
 - `  LiveRekordboxDB.update_track_comment()`
@@ -5619,6 +5621,7 @@ An imported track's analysis must reach master.db (B4, 0.1 core-loop test).
 - `test_import_writes_bitrate_sample_rate_and_bit_depth_of_the_file()`
 - `test_import_without_audio_values_leaves_the_columns_empty()`
 - `test_import_file_type_never_follows_old_library_rows()`
+- `test_file_size_follows_the_tags_the_import_writes()`
 - `test_attach_import_anlz_uses_rekordbox_share_layout()`
 - `test_attach_import_anlz_records_nothing_without_a_dat()`
 - `test_attach_import_anlz_removes_its_files_when_master_db_refuses()`
@@ -5626,6 +5629,7 @@ An imported track's analysis must reach master.db (B4, 0.1 core-loop test).
 - `test_attach_import_anlz_refuses_a_uuid_that_escapes_the_share()`
 - `test_import_puts_anlz_in_the_share_in_live_mode_never_next_to_the_audio()`
 - `test_import_never_attaches_anlz_from_an_unusable_analysis()`
+- `test_import_updates_the_file_size_only_after_a_tag_write()` — PC proof 2026-12-19: row 9479431 B, file 9489955 B with "write tags to files" on.
 
 ### `tests/test_live_mytags.py`
 
