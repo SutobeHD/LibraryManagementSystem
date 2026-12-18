@@ -760,14 +760,13 @@ Convert on import: one file through the Format-Converter's encode path, then the
 - `default_backup_dir()` — Default backup folder: inside the user's music folder, where the mock pointed.
 - `backup_dir_from()`
 - `options_payload()` — What the import panel offers: targets with encoder availability, rates, backup folder.
-- `ImportConvertJob` — One import request's conversion: options + backup batch folder (made on first use).
-- `  ImportConvertJob.batch_dir()`
+- `ImportConvertJob` — One import request's conversion: options + where the originals go.
 - `prepare()` — Checks before anything is queued; ``HTTPException`` for a request that cannot run.
 - `validate_backup_dir()` — Normalised setting value for ``raw`` ("" = default); ``HTTPException`` if refused.
 - `ConvertResult`
-- `target_path()`
+- `target_path()` — Where ``src`` converted to ``target`` goes (``_claimed_target`` if that is taken).
 - `needs_conversion()` — False when ``src`` already is the target: same format and rate, bitrate not lowered.
-- `convert_and_import()` — Convert ``src`` (when needed), import the result, then back up / delete ``src``.
+- `convert_and_import()` — Convert ``src`` (when needed), import the result, then move ``src`` to the backup.
 
 ### `app/import_tracker.py`
 
@@ -5179,8 +5178,12 @@ Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
 - `  TestLossyKbps.test_lossy_source_is_never_inflated()`
 - `  TestLossyKbps.test_wma_source_counts_as_lossy()`
 - `  TestLossyKbps.test_unprobeable_lossy_source_fails()`
+- `  TestLossyKbps.test_request_stays_inside_the_encoder_range()`
 - `  TestLossyKbps.test_lossless_target_has_no_rate()`
 - `  TestLossyKbps.test_engine_targets_keep_the_old_rule()`
+- `TestConverterCommand`
+- `  TestConverterCommand.test_ogg_tags_are_read_from_the_stream()`
+- `  TestConverterCommand.test_alac_of_a_lossy_source_is_16_bit()`
 - `TestCheckOutputResample`
 - `  TestCheckOutputResample.test_resampled_output_is_compared_in_seconds()`
 - `TestNeedsConversion`
@@ -5192,15 +5195,24 @@ Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
 - `TestConvertAndImport`
 - `  TestConvertAndImport.test_backup_on_moves_the_original_byte_identical()`
 - `  TestConvertAndImport.test_backup_name_clash_gets_a_number()`
-- `  TestConvertAndImport.test_backup_off_deletes_the_original_after_the_import()`
+- `  TestConvertAndImport.test_one_day_folder_lists_every_original()`
+- `  TestConvertAndImport.test_backup_off_never_deletes_the_users_file()`
+- `  TestConvertAndImport.test_backup_off_removes_the_apps_upload_copy()`
 - `  TestConvertAndImport.test_encode_or_check_failure_keeps_the_original()`
 - `  TestConvertAndImport.test_import_failure_removes_the_converted_file()`
 - `  TestConvertAndImport.test_import_failure_after_the_row_keeps_the_converted_file()`
 - `  TestConvertAndImport.test_existing_target_is_never_overwritten()`
+- `  TestConvertAndImport.test_parallel_uploads_of_one_stem_get_two_files()`
+- `  TestConvertAndImport.test_at_most_two_encodes_at_once()`
 - `  TestConvertAndImport.test_same_format_is_imported_unchanged()`
 - `  TestConvertAndImport.test_request_reaches_the_encoder()`
 - `  TestConvertAndImport.test_cross_drive_backup_copies_and_verifies()`
 - `  TestConvertAndImport.test_backup_copy_mismatch_keeps_the_original()`
+- `  TestConvertAndImport.test_locked_original_leaves_no_second_copy()`
+- `TestCarryTags`
+- `  TestCarryTags.test_tags_isrc_and_cover_reach_a_wav()`
+- `  TestCarryTags.test_untagged_file_keeps_the_name_of_its_source()`
+- `  TestCarryTags.test_fields_that_arrived_are_not_rewritten()`
 - `TestPrepare`
 - `  TestPrepare.test_missing_encoder_is_409()`
 - `  TestPrepare.test_refused_backup_folder_names_the_folder()`
@@ -5210,6 +5222,8 @@ Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
 - `  TestRoutes.test_import_paths_passes_the_options()`
 - `  TestRoutes.test_import_paths_without_convert_never_converts()`
 - `  TestRoutes.test_backup_folder_inside_a_scan_folder_is_refused()`
+- `  TestRoutes.test_dropping_a_folder_again_skips_its_converted_originals()`
+- `  TestRoutes.test_converted_file_gets_no_tag_backup()`
 - `  TestRoutes.test_bad_convert_options_are_422()`
 - `  TestRoutes.test_upload_passes_the_options()`
 - `  TestRoutes.test_upload_with_bad_convert_json_is_422()`
@@ -7080,6 +7094,7 @@ Cover art for the USB stick, with the real Pillow (B8, 0.1 core-loop test).
 - `test_without_a_library_cover_embedded_then_sidecar()`
 - `test_an_undecodable_library_cover_falls_through()`
 - `test_a_matching_library_cover_is_not_reencoded()`
+- `test_embedded_cover_of_a_wav_is_found()` — The cover sits in the ID3 chunk inside the RIFF file (AIFF: same reader).
 
 ### `tests/test_usb_artwork_resync.py`
 

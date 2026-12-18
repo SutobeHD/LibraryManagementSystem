@@ -1440,7 +1440,10 @@ class BeatAnalyzer:
 class ImportManager:
     @staticmethod
     def process_import(
-        file_path: Path, analysis_result: dict | None = None, depth: str | None = None
+        file_path: Path,
+        analysis_result: dict | None = None,
+        depth: str | None = None,
+        tag_backup: bool = True,
     ):
         """Orchestrates analysis and library insertion for a new file.
 
@@ -1448,6 +1451,8 @@ class ImportManager:
         re-analysis is skipped and beatgrid/cues/waveform are taken from there.
         depth: analysis depth for this import; None = the stored setting, read
         once here (main process) and passed to the engine and the ANLZ sidecar.
+        tag_backup: False for a file the app just made itself (convert on import) -
+        a copy of it would only push real originals out of the capped backup store.
         """
         logger.info(f"Processing new import: {file_path}")
         depth = SettingsManager.analysis_depth(depth)
@@ -1601,6 +1606,7 @@ class ImportManager:
                             "Key": track_data.get("Key"),
                             "Comment": track_data.get("Comment"),
                         },
+                        backup=tag_backup,
                     )
             except Exception as e:
                 logger.debug(f"ID3 sync after import skipped: {e}")

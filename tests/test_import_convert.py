@@ -12,6 +12,7 @@ import json
 import shutil
 import subprocess
 import threading
+import wave
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,7 +22,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app import ffmpeg_resolver, import_tracker, main
+from app import audio_tags, ffmpeg_resolver, import_tracker, main
 from app import import_convert as ic
 from app import library_format_swap as lfs
 from app.main import app
@@ -43,7 +44,7 @@ def _options(**kw: Any) -> ic.ImportConvertOptions:
 class TestOptions:
     @pytest.mark.parametrize(
         ("target", "rate"),
-        [("mp3", 96000), ("wma", 96000), ("opus", 44100), ("aiff", 22050)],
+        [("mp3", 96000), ("wma", 96000), ("ogg", 96000), ("opus", 44100), ("aiff", 22050)],
     )
     def test_rate_the_target_cannot_take_is_refused(self, target: str, rate: int) -> None:
         with pytest.raises(ValidationError):
@@ -69,6 +70,10 @@ class TestOptions:
             ("wma", 176400, None, 44100),
             ("opus", 44100, None, 48000),  # libopus encodes 48 kHz only
             ("aac", 96000, None, 96000),
+            ("aac", 192000, None, 96000),  # ffmpeg's AAC encoder stops at 96 kHz
+            ("aac", 176400, None, 88200),
+            ("ogg", 96000, None, 48000),  # libvorbis with a bitrate stops at 48 kHz
+            ("mp3", 192000, None, 48000),
         ],
     )
     def test_output_rate(self, target: str, source: int, requested: Any, expected: int) -> None:
@@ -112,6 +117,28 @@ class TestLossyKbps:
         with pytest.raises(RuntimeError, match="bitrate"):
             lfs._lossy_kbps_for(Path("/m/a.mp3"), "aac", 256)
 
+    @pytest.mark.parametrize(
+        ("target", "mono", "requested", "expected"),
+        [
+            ("opus", True, 320, 256),
+            ("opus", False, 320, 320),
+            ("ogg", True, 320, 240),
+            ("ogg", True, 192, 192),
+            ("ogg", False, 32, 48),  # below libvorbis' stereo floor
+            ("aac", True, 320, 320),
+        ],
+    )
+    def test_request_stays_inside_the_encoder_range(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        target: str,
+        mono: bool,
+        requested: int,
+        expected: int,
+    ) -> None:
+        monkeypatch.setattr(lfs, "_is_mono", lambda _p: mono)
+        assert lfs._lossy_kbps_for(Path("/m/a.flac"), target, requested) == expected
+
     def test_lossless_target_has_no_rate(self) -> None:
         assert lfs._lossy_kbps_for(Path("/m/a.mp3"), "alac", 320) is None
 
@@ -124,6 +151,30 @@ class TestLossyKbps:
         lfs._run_ffmpeg_convert(Path("/m/a.flac"), Path("/m/c.ogg"), 44100, "ogg", "ff", 256)
         assert [c[c.index("-b:a") + 1] for c in cmds] == ["256k", "192k", "256k"]
         assert cmds[2][cmds[2].index("-c:a") + 1] == "libvorbis"
+
+
+class TestConverterCommand:
+    @pytest.mark.parametrize(
+        ("name", "spec"), [("a.ogg", "0:s:a:0"), ("a.OPUS", "0:s:a:0"), ("a.flac", "0")]
+    )
+    def test_ogg_tags_are_read_from_the_stream(self, name: str, spec: str) -> None:
+        cmd = lfs._build_ffmpeg_cmd(Path(f"/m/{name}"), Path("/m/b.aiff"), 44100, "aiff", "ff")
+        assert cmd[cmd.index("-map_metadata") + 1] == spec
+
+    @pytest.mark.parametrize(
+        ("name", "depth", "expected"),
+        [("a.mp3", None, "s16p"), ("a.m4a", 24, None), ("a.flac", None, None)],
+    )
+    def test_alac_of_a_lossy_source_is_16_bit(
+        self, monkeypatch: pytest.MonkeyPatch, name: str, depth: Any, expected: Any
+    ) -> None:
+        monkeypatch.setattr(lfs, "_probe_bit_depth", lambda _p: depth)
+        fmt = lfs._flac_sample_fmt_for(Path(f"/m/{name}"), "alac")
+        assert fmt == expected
+        cmd = lfs._build_ffmpeg_cmd(
+            Path(f"/m/{name}"), Path("/m/b.m4a"), 44100, "alac", "ff", sample_fmt=fmt
+        )
+        assert ("-sample_fmt" in cmd) is (expected is not None)
 
 
 class TestCheckOutputResample:
@@ -182,13 +233,14 @@ class TestNeedsConversion:
         ("depth", "target", "expected"),
         [(16, "alac", False), (None, "alac", True), (None, "aac", False), (24, "aac", True)],
     )
+    @pytest.mark.parametrize("suffix", [".m4a", ".mp4", ".aac", ".alac"])
     def test_m4a_tells_alac_from_aac_by_bit_depth(
-        self, monkeypatch: pytest.MonkeyPatch, depth: Any, target: str, expected: bool
+        self, monkeypatch: pytest.MonkeyPatch, depth: Any, target: str, expected: bool, suffix: str
     ) -> None:
         monkeypatch.setattr(lfs, "_probe_bit_depth", lambda _p: depth)
         monkeypatch.setattr(lfs, "_probe_bitrate_bps", lambda _p: 256_000)
         opts = _options(target=target)
-        assert ic.needs_conversion(Path("/m/a.m4a"), opts, 44100, 44100) is expected
+        assert ic.needs_conversion(Path(f"/m/a{suffix}"), opts, 44100, 44100) is expected
 
     def test_target_path(self) -> None:
         assert ic.target_path(Path("/m/x.flac"), "aiff") == Path("/m/x.aiff")
@@ -230,9 +282,16 @@ def original(tmp_path: Path) -> Path:
     return src
 
 
-def _job(tmp_path: Path, backup: bool = True, **kw: Any) -> ic.ImportConvertJob:
+def _job(
+    tmp_path: Path, backup: bool = True, upload: bool = False, **kw: Any
+) -> ic.ImportConvertJob:
     opts = _options(backup_originals=backup, **kw)
-    return ic.ImportConvertJob(opts, tmp_path / "backups" if backup else None, stamp="S1")
+    return ic.ImportConvertJob(opts, tmp_path / "backups" if backup else None, upload, day="D1")
+
+
+def _backed_up(folder: Path) -> list[dict[str, Any]]:
+    lines = (folder / ic.MANIFEST_NAME).read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines]
 
 
 class TestConvertAndImport:
@@ -246,10 +305,9 @@ class TestConvertAndImport:
         dst = original.with_suffix(".aiff")
         assert imported == [dst] and res.imported == "7" and res.path == dst and res.converted
         assert not original.exists() and dst.exists()
-        backup = tmp_path / "backups" / "S1" / "Song.flac"
+        backup = tmp_path / "backups" / "D1" / "Song.flac"
         assert res.backup == backup and _sha(backup) == sha
-        manifest = json.loads((backup.parent / ic.MANIFEST_NAME).read_text(encoding="utf-8"))
-        (entry,) = manifest["files"]
+        (entry,) = _backed_up(backup.parent)
         assert entry["original"]["path"] == str(original)
         assert entry["original"]["sha256"] == sha and entry["original"]["format"] == "flac"
         assert entry["backup"] == str(backup)
@@ -259,23 +317,41 @@ class TestConvertAndImport:
     def test_backup_name_clash_gets_a_number(
         self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
     ) -> None:
-        clash = tmp_path / "backups" / "S1" / "Song.flac"
+        clash = tmp_path / "backups" / "D1" / "Song.flac"
         clash.parent.mkdir(parents=True)
         clash.write_bytes(b"older backup")
         res = ic.convert_and_import(original, _job(tmp_path), lambda p: "1")
         assert res.backup == clash.parent / "Song (2).flac"
         assert clash.read_bytes() == b"older backup"
 
-    def test_backup_off_deletes_the_original_after_the_import(
+    def test_one_day_folder_lists_every_original(
         self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
     ) -> None:
-        seen: list[bool] = []
-        res = ic.convert_and_import(
-            original, _job(tmp_path, backup=False), lambda p: seen.append(original.exists())
-        )
-        assert seen == [True]  # still there while the import runs
-        assert res.original_deleted and not original.exists()
+        second = original.with_name("Zwei ä.wav")
+        second.write_bytes(b"w" * 5000)
+        for src in (original, second):  # one request per upload = one job per file
+            ic.convert_and_import(src, _job(tmp_path), lambda p: "1")
+        folder = tmp_path / "backups" / "D1"
+        assert [Path(e["backup"]).name for e in _backed_up(folder)] == ["Song.flac", "Zwei ä.wav"]
+        assert [p.name for p in (tmp_path / "backups").iterdir()] == ["D1"]
+
+    def test_backup_off_never_deletes_the_users_file(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
+    ) -> None:
+        sha = _sha(original)
+        res = ic.convert_and_import(original, _job(tmp_path, backup=False), lambda p: "1")
+        assert res.converted and res.backup is None and _sha(original) == sha
+        assert sorted(p.name for p in original.parent.iterdir()) == ["Song.aiff", "Song.flac"]
         assert not (tmp_path / "backups").exists()
+
+    def test_backup_off_removes_the_apps_upload_copy(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
+    ) -> None:
+        job = _job(tmp_path, backup=False, upload=True)
+        seen: list[bool] = []
+        ic.convert_and_import(original, job, lambda p: seen.append(original.exists()))
+        assert seen == [True]  # still there while the import runs
+        assert [p.name for p in original.parent.iterdir()] == ["Song.aiff"]
 
     @pytest.mark.parametrize("failure", ["fail_encode", "fail_check"])
     def test_encode_or_check_failure_keeps_the_original(
@@ -314,16 +390,76 @@ class TestConvertAndImport:
     ) -> None:
         other = original.with_suffix(".aiff")
         other.write_bytes(b"someone else's file")
-        with pytest.raises(RuntimeError, match="already exists"):
-            ic.convert_and_import(original, _job(tmp_path), lambda p: pytest.fail("imported"))
-        assert other.read_bytes() == b"someone else's file" and original.exists()
-        assert fake_encode["calls"] == []
+        res = ic.convert_and_import(original, _job(tmp_path), lambda p: p)
+        assert other.read_bytes() == b"someone else's file"
+        assert res.imported == res.path == original.with_name("Song (2).aiff")
+
+    def test_parallel_uploads_of_one_stem_get_two_files(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
+    ) -> None:
+        wav = original.with_suffix(".wav")
+        wav.write_bytes(b"w" * 5000)
+        both = threading.Barrier(2, timeout=10)
+
+        def _import(p: Path) -> Path:
+            both.wait()  # both conversions are past their name choice, neither has finished
+            return p
+
+        paths: list[Path] = []
+        jobs = [
+            threading.Thread(
+                target=lambda src=src: paths.append(
+                    ic.convert_and_import(src, _job(tmp_path), _import).path
+                )
+            )
+            for src in (original, wav)
+        ]
+        for t in jobs:
+            t.start()
+        for t in jobs:
+            t.join(timeout=20)
+        assert sorted(p.name for p in paths) == ["Song (2).aiff", "Song.aiff"]
+        assert len({dst for _src, dst, *_rest in fake_encode["calls"]}) == 2
+        assert not ic._CLAIMED
+
+    def test_at_most_two_encodes_at_once(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path, monkeypatch
+    ) -> None:
+        running: list[int] = []
+        peak: list[int] = []
+        encode = lfs._run_ffmpeg_convert
+        release = threading.Event()
+
+        def _slow(*a: Any, **kw: Any) -> None:
+            running.append(1)
+            peak.append(len(running))
+            release.wait(timeout=10)
+            encode(*a, **kw)
+            running.pop()
+
+        monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _slow)
+        files = [original.with_name(f"t{i}.flac") for i in range(6)]
+        for f in files:
+            f.write_bytes(b"x" * 5000)
+        jobs = [
+            threading.Thread(target=ic.convert_and_import, args=(f, _job(tmp_path), lambda p: "1"))
+            for f in files
+        ]
+        for t in jobs:
+            t.start()
+        while len(peak) < 2:
+            threading.Event().wait(0.01)
+        release.set()
+        for t in jobs:
+            t.join(timeout=20)
+        assert len(peak) == 6 and max(peak) == 2
 
     def test_same_format_is_imported_unchanged(
         self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
     ) -> None:
         res = ic.convert_and_import(original, _job(tmp_path, target="flac"), lambda p: p)
         assert res.imported == original and not res.converted and original.exists()
+        assert res.note == "Already FLAC - imported as it is"
         assert fake_encode["calls"] == [] and not (tmp_path / "backups").exists()
 
     def test_request_reaches_the_encoder(
@@ -348,8 +484,80 @@ class TestConvertAndImport:
         monkeypatch.setattr(ic, "_same_drive", lambda a, b: False)
         monkeypatch.setattr(ic, "_sha256", lambda p: "x" if "backups" in str(p) else "y")
         res = ic.convert_and_import(original, _job(tmp_path), lambda p: "1")
-        assert res.backup is None and original.exists() and "original kept" in res.note
-        assert not list((tmp_path / "backups" / "S1").glob("Song*.flac"))
+        assert res.backup is None and original.exists() and "not backed up" in res.note
+        assert not list((tmp_path / "backups" / "D1").iterdir())
+
+    def test_locked_original_leaves_no_second_copy(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(ic, "_same_drive", lambda a, b: False)
+        unlink = Path.unlink
+
+        def _locked(self: Path, missing_ok: bool = False) -> None:
+            if self == original:
+                raise PermissionError("in use by another program")
+            unlink(self, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", _locked)
+        res = ic.convert_and_import(original, _job(tmp_path), lambda p: "1")
+        assert res.converted and res.backup is None and original.exists()
+        assert "in use by another program" in res.note
+        assert not list((tmp_path / "backups" / "D1").iterdir())
+
+
+# ── tags the import reads ────────────────────────────────────────────────────
+
+
+def _wav(path: Path) -> Path:
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(44100)
+        w.writeframes(bytes(4 * 4410))
+    return path
+
+
+_TAGS = {
+    "title": "Tïtle",
+    "artist": "Artist & Co",
+    "album": "Album X",
+    "genre": "Techno",
+    "comment": "a comment",
+    "isrc": "DEABC1234567",
+}
+
+
+class TestCarryTags:
+    def test_tags_isrc_and_cover_reach_a_wav(self, tmp_path: Path) -> None:
+        src, out = _wav(tmp_path / "a.wav"), _wav(tmp_path / "b.wav")
+        audio_tags.write_tags(src, _TAGS, artwork=b"\xff\xd8cover", backup=False)
+        ic._write_isrc(src, _TAGS["isrc"])
+        ic._carry_tags(src, out)
+        got = audio_tags.read_tags(out)
+        assert {k: got[k] for k in _TAGS} == _TAGS
+        assert audio_tags.read_artwork(out) == b"\xff\xd8cover"
+
+    def test_untagged_file_keeps_the_name_of_its_source(self, tmp_path: Path) -> None:
+        src = _wav(tmp_path / "Some Artist - Some Title.wav")
+        out = _wav(tmp_path / "Some Artist - Some Title (converted).lms-convert.wav")
+        ic._carry_tags(src, out)
+        got = audio_tags.read_tags(out)
+        assert (got["artist"], got["title"]) == ("Some Artist", "Some Title")
+
+    def test_fields_that_arrived_are_not_rewritten(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tags = {
+            "src": {"title": "T", "year": "2024", "comment": "c", "isrc": ""},
+            "out": {"title": "T", "year": "2024", "comment": "", "isrc": ""},
+        }
+        written: list[dict[str, Any]] = []
+        monkeypatch.setattr(audio_tags, "read_tags", lambda p: tags[Path(p).stem])
+        monkeypatch.setattr(
+            audio_tags, "write_tags", lambda p, u, **kw: written.append({**u, **kw})
+        )
+        ic._carry_tags(tmp_path / "src.flac", tmp_path / "out.aiff")
+        assert written == [{"comment": "c", "artwork": None, "backup": False}]
 
 
 class TestPrepare:
@@ -379,8 +587,11 @@ class TestPrepare:
         assert e.value.status_code == 409
         assert str(tmp_path / "bk") in str(e.value.detail)
         assert "the folder is inside a watched scan folder" in str(e.value.detail)
+        assert ic.options_payload(settings, _refuse)["backup_dir_problem"] == (
+            "the folder is inside a watched scan folder"
+        )
         job = ic.prepare(_options(backup_originals=False), settings, _refuse)
-        assert job.backup_root is None and job.batch_dir is None
+        assert job.backup_root is None and not job.upload
 
     def test_default_folder_is_in_the_music_folder(self) -> None:
         assert ic.backup_dir_from({}) == Path.home() / "Music" / "LMS Import Originals"
@@ -480,6 +691,46 @@ class TestRoutes:
         assert r.status_code == 409 and "Backup folder" in r.json()["detail"]
         assert import_tracker.get_all() == {}
 
+    def test_dropping_a_folder_again_skips_its_converted_originals(
+        self, tmp_path: Path, route_env: SimpleNamespace, auth_token: dict[str, str]
+    ) -> None:
+        drop = tmp_path / "drop"
+        drop.mkdir()
+        for name in ("a.flac", "b.flac"):
+            (drop / name).write_bytes(b"x" * 64)
+        (drop / "a.aiff").write_bytes(b"converted before")
+        route_env.library.tracks["7"] = {"path": str(drop / "a.aiff")}
+        body = {"paths": [str(drop / "a.flac"), str(drop / "b.flac")]}
+        body["convert"] = {"target": "aiff", "backup_originals": False}  # type: ignore[assignment]
+        r = _request("POST", "/api/library/import-paths", auth_token, json=body)
+        assert r.status_code == 200, r.text
+        _join("drop-import")
+        assert [src.name for src, _job_ in route_env.seen] == ["b.flac"]
+        skipped = [t for t in import_tracker.get_all().values() if t["status"] == "Skipped"]
+        assert [(t["error"], t["local_track_id"]) for t in skipped] == [
+            ("Already in library as a.aiff", "7")
+        ]
+
+    def test_converted_file_gets_no_tag_backup(
+        self, tmp_path: Path, route_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: list[tuple[str, dict[str, Any]]] = []
+        monkeypatch.setattr(
+            main.ImportManager,
+            "process_import",
+            staticmethod(lambda p, **kw: calls.append((p.name, kw)) or ("1", {})),
+        )
+        src = tmp_path / "a.flac"
+        job = ic.ImportConvertJob(_options(), None)
+
+        def _convert(s: Path, j: Any, do_import: Any, is_known: Any = None) -> ic.ConvertResult:
+            do_import(s)  # already the target format
+            return ic.ConvertResult(do_import(s.with_suffix(".aiff")), s, converted=True)
+
+        monkeypatch.setattr(ic, "convert_and_import", _convert)
+        main._import_one(src, "tid", job, progress=20)
+        assert calls == [("a.flac", {}), ("a.aiff", {"tag_backup": False})]
+
     def test_bad_convert_options_are_422(
         self, tmp_path: Path, route_env: SimpleNamespace, auth_token: dict[str, str]
     ) -> None:
@@ -504,7 +755,7 @@ class TestRoutes:
         assert r.json()[0]["status"] == "success"
         ((src, job),) = route_env.seen
         assert src == tmp_path / "music" / "Up.flac"
-        assert job.options.target == "aiff" and job.batch_dir is None
+        assert job.options.target == "aiff" and job.backup_root is None and job.upload
 
     def test_upload_with_bad_convert_json_is_422(
         self, route_env: SimpleNamespace, auth_token: dict[str, str]
@@ -526,6 +777,7 @@ class TestRoutes:
         body = r.json()
         assert [t["id"] for t in body["targets"]][:4] == ["aiff", "flac", "wav", "mp3"]
         assert body["backup_dir"] == str(tmp_path / "bk") and body["backup_dir_custom"]
+        assert body["backup_dir_problem"] is None
 
         new = tmp_path / "originals"
         r = _request("POST", "/api/import/backup-dir", auth_token, json={"path": str(new)})
@@ -607,7 +859,6 @@ def test_real_encode_passes_the_preflight(
     job = ic.ImportConvertJob(
         _options(target=target, bitrate_kbps=kbps, sample_rate=rate),
         tmp_path / "bk",
-        stamp="S",
     )
     imported: list[Path] = []
     res = ic.convert_and_import(src, job, lambda p: imported.append(p))

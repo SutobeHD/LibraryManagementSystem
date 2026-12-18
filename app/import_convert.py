@@ -5,12 +5,15 @@ Both import routes (``POST /api/audio/import``, ``POST /api/library/import-paths
 
 Order per file - the original is untouched until the converted file is checked AND imported:
 
-1. encode into a work file next to the target (``library_format_swap._run_ffmpeg_convert``)
+1. encode into a work file next to the target (``library_format_swap._run_ffmpeg_convert``),
+   then the tags the import reads and ffmpeg dropped (``_carry_tags``)
 2. decode preflight against the source (``library_format_swap._check_output``), rename
 3. import the converted file (the route's import function)
-4. original -> backup folder (byte-identical, ``import-originals.json``) or deleted (backup off)
+4. backup on: original -> ``<backup folder>/<day>/`` byte-identical + ``import-originals.jsonl``;
+   backup off: it stays where it is (only an upload's copy in MUSIC_DIR, the app's own, goes)
 
-A failure in 1-3 removes the converted file and leaves the original where it was.
+No path deletes a file of the user's. A failure in 1-3 removes the converted file and
+leaves the original where it was.
 """
 
 from __future__ import annotations
@@ -22,16 +25,19 @@ import logging
 import os
 import shutil
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
+import mutagen
 from fastapi import HTTPException
+from mutagen.id3 import ID3, TSRC
+from mutagen.mp4 import MP4
 from pydantic import BaseModel, Field, model_validator
 
-from app import ffmpeg_resolver
+from app import audio_tags, ffmpeg_resolver
 from app import library_format_swap as lfs
 
 logger = logging.getLogger("IMPORT_CONVERT")
@@ -42,8 +48,9 @@ EXTRA_TARGETS = ("alac", "aac", "ogg", "opus", "wma")
 NOT_IN_REKORDBOX = frozenset({"ogg", "opus", "wma"})
 SAMPLE_RATE_CHOICES = (44100, 48000, 96000)
 BITRATE_CHOICES = (128, 192, 256, 320)
-# MP3 (Layer III) and WMA encode up to 48 kHz; libopus encodes 48 kHz only.
-_MAX_RATE = {"mp3": 48000, "wma": 48000}
+# MP3 (Layer III), WMA and libvorbis with a bitrate stop at 48 kHz, ffmpeg's AAC at
+# 96 kHz (measured 2026-12-18); libopus encodes 48 kHz only.
+_MAX_RATE = {"mp3": 48000, "wma": 48000, "ogg": 48000, "aac": 96000}
 _FIXED_RATE = {"opus": 48000}
 _SAME_FORMAT_EXTS = {
     "aiff": (".aiff", ".aif"),
@@ -56,10 +63,15 @@ _SAME_FORMAT_EXTS = {
 }
 _LOWER_BITRATE_FACTOR = 0.9
 SETTINGS_KEY = "import_backup_dir"
-MANIFEST_NAME = "import-originals.json"
+MANIFEST_NAME = "import-originals.jsonl"
 _HASH_CHUNK = 1 << 20
-# Backup batch folders + their manifest are shared by concurrent upload workers.
+# One backup day folder + its list, shared by concurrent upload workers.
 _BACKUP_LOCK = threading.Lock()
+# Every upload has its own worker thread: without a cap 100 dropped files ran 100 ffmpeg.
+_ENCODE_SLOTS = threading.BoundedSemaphore(2)
+# Target names parallel conversions are working on (their files do not exist yet).
+_CLAIM_LOCK = threading.Lock()
+_CLAIMED: set[Path] = set()
 
 
 def allowed_sample_rates(target: str) -> tuple[int, ...]:
@@ -76,8 +88,8 @@ def output_sample_rate(target: str, source_rate: int, requested: int | None) -> 
         return _FIXED_RATE[target]
     rate = requested or source_rate
     cap = _MAX_RATE.get(target)
-    if cap is not None and rate > cap:
-        rate = 44100 if rate % 44100 == 0 else 48000  # 88.2 / 176.4 -> 44.1, 96 / 192 -> 48
+    while cap is not None and rate > cap:
+        rate //= 2  # 88.2 -> 44.1, 96 -> 48, 192 -> 96 (AAC) or 48
     return rate
 
 
@@ -108,7 +120,18 @@ def backup_dir_from(settings: dict[str, Any]) -> Path:
     return Path(raw).expanduser() if raw else default_backup_dir()
 
 
-def options_payload(settings: dict[str, Any]) -> dict[str, Any]:
+def _folder_problem(folder: Path, validate_dir: Callable[[str], Path]) -> str | None:
+    """Why originals cannot go to ``folder``, None when they can."""
+    try:
+        validate_dir(str(folder))
+    except HTTPException as e:
+        return str(e.detail).replace("dest_dir", "the folder")
+    return None
+
+
+def options_payload(
+    settings: dict[str, Any], validate_dir: Callable[[str], Path]
+) -> dict[str, Any]:
     """What the import panel offers: targets with encoder availability, rates, backup folder."""
     targets = []
     for t in STANDARD_TARGETS + EXTRA_TARGETS:
@@ -126,26 +149,26 @@ def options_payload(settings: dict[str, Any]) -> dict[str, Any]:
                 "sample_rates": list(allowed_sample_rates(t)),
             }
         )
+    folder = backup_dir_from(settings)
     return {
         "targets": targets,
         "bitrates": list(BITRATE_CHOICES),
-        "backup_dir": str(backup_dir_from(settings)),
+        "backup_dir": str(folder),
         "backup_dir_default": str(default_backup_dir()),
         "backup_dir_custom": bool(str(settings.get(SETTINGS_KEY) or "").strip()),
+        "backup_dir_problem": _folder_problem(folder, validate_dir),
     }
 
 
 @dataclass
 class ImportConvertJob:
-    """One import request's conversion: options + backup batch folder (made on first use)."""
+    """One import request's conversion: options + where the originals go."""
 
     options: ImportConvertOptions
     backup_root: Path | None  # None = backup off
-    stamp: str = field(default_factory=lambda: datetime.now().strftime("%Y%m%d-%H%M%S"))
-
-    @property
-    def batch_dir(self) -> Path | None:
-        return self.backup_root / self.stamp if self.backup_root is not None else None
+    upload: bool = False  # sources are the app's own copies in MUSIC_DIR, not the user's files
+    # One folder per day, not per request: the panel uploads one file per request.
+    day: str = field(default_factory=lambda: datetime.now().strftime("%Y-%m-%d"))
 
 
 def _folder_error(e: HTTPException, folder: Path) -> HTTPException:
@@ -157,6 +180,7 @@ def prepare(
     options: ImportConvertOptions,
     settings: dict[str, Any],
     validate_dir: Callable[[str], Path],
+    upload: bool = False,
 ) -> ImportConvertJob:
     """Checks before anything is queued; ``HTTPException`` for a request that cannot run.
 
@@ -177,7 +201,7 @@ def prepare(
             root = validate_dir(str(folder))
         except HTTPException as e:
             raise _folder_error(e, folder) from e
-    return ImportConvertJob(options, root)
+    return ImportConvertJob(options, root, upload)
 
 
 def validate_backup_dir(raw: str, validate_dir: Callable[[str], Path]) -> str:
@@ -197,11 +221,11 @@ class ConvertResult:
     path: Path  # the file that was imported
     converted: bool
     backup: Path | None = None
-    original_deleted: bool = False
     note: str = ""
 
 
 def target_path(src: Path, target: str) -> Path:
+    """Where ``src`` converted to ``target`` goes (``_claimed_target`` if that is taken)."""
     ext = str(lfs.ENCODE_TARGETS[target]["ext"])
     if src.suffix.lower() == ext:
         return src.with_name(f"{src.stem} (converted){ext}")
@@ -211,7 +235,7 @@ def target_path(src: Path, target: str) -> Path:
 def _same_format(src: Path, target: str) -> bool:
     suffix = src.suffix.lower()
     if target in ("alac", "aac"):
-        if suffix not in (".m4a", ".mp4"):
+        if suffix not in (".m4a", ".mp4", ".aac", ".alac"):
             return False
         # ALAC carries a bit depth, AAC decodes to float (as _flac_sample_fmt_for).
         return (lfs._probe_bit_depth(src) is not None) == (target == "alac")
@@ -242,29 +266,88 @@ def _kbps(path: Path) -> int | None:
     return round(bps / 1000) if bps else None
 
 
-def _origin(src: Path, source_rate: int, with_hash: bool) -> dict[str, Any]:
-    """Source format, bitrate, rate, depth (+ sha256): what the converted row came from."""
-    out: dict[str, Any] = {
+def _origin(src: Path, source_rate: int) -> dict[str, Any]:
+    """Source format, bitrate, rate, depth, sha256: what the converted row came from."""
+    return {
         "path": str(src),
         "format": src.suffix.lower().lstrip("."),
         "kbps": _kbps(src),
         "sample_rate": source_rate,
         "bit_depth": lfs._probe_bit_depth(src),
         "size": src.stat().st_size,
+        "sha256": _sha256(src),
     }
-    if with_hash:
-        out["sha256"] = _sha256(src)
-    return out
 
 
-def _free_name(folder: Path, name: str) -> Path:
-    candidate = folder / name
-    stem, suffix = Path(name).stem, Path(name).suffix
-    n = 2
-    while candidate.exists():
-        candidate = folder / f"{stem} ({n}){suffix}"
+def _free_name(first: Path) -> Path:
+    """``first``, or ``stem (N).ext`` when that name is on disk or claimed."""
+    candidate, n = first, 2
+    while candidate.exists() or candidate in _CLAIMED:
+        candidate = first.with_name(f"{first.stem} ({n}){first.suffix}")
         n += 1
     return candidate
+
+
+@contextlib.contextmanager
+def _claimed_target(src: Path, target: str) -> Iterator[Path]:
+    """A free name for the converted ``src``: no existing file is overwritten, and two
+    parallel uploads of ``a.flac`` and ``a.wav`` never write the same ``a.aiff``."""
+    with _CLAIM_LOCK:
+        dst = _free_name(target_path(src, target))
+        _CLAIMED.add(dst)
+    try:
+        yield dst
+    finally:
+        with _CLAIM_LOCK:
+            _CLAIMED.discard(dst)
+
+
+def _write_isrc(path: Path, isrc: str) -> None:
+    """ISRC into ID3 / MP4 tags; ``audio_tags.write_tags`` has no ISRC field."""
+    f = cast(Any, mutagen.File(str(path)))
+    if f is None:
+        return
+    if isinstance(f.tags, ID3):
+        f.tags.setall("TSRC", [TSRC(encoding=3, text=[isrc])])
+    elif isinstance(f, MP4):
+        f["----:com.apple.iTunes:ISRC"] = [isrc.encode()]
+    else:
+        return
+    f.save()
+
+
+def _carry_tags(src: Path, out: Path) -> None:
+    """What the import reads from ``src`` and ffmpeg did not bring into ``out``.
+
+    ffmpeg writes a WAV's tags as a RIFF INFO list nobody here reads, the comment as
+    ``TXXX:comment`` / ``DESCRIPTION``, and drops the ISRC between tag families. Fields
+    that arrived stay as they are (a full release date is not cut down to its year).
+    """
+    want, have = audio_tags.read_tags(src), audio_tags.read_tags(out)
+    lost = {k: v for k, v in want.items() if v and have.get(k) != v}
+    cover = audio_tags.read_artwork(src) if out.suffix.lower() == ".wav" else None
+    if lost or cover:
+        audio_tags.write_tags(out, lost, artwork=cover, backup=False)
+    if "isrc" in lost:
+        try:
+            _write_isrc(out, lost["isrc"])
+        except (mutagen.MutagenError, OSError, ValueError) as e:
+            logger.warning("op=import_convert isrc_not_written file=%s err=%s", out.name, e)
+
+
+def _encode(src: Path, dst: Path, rate: int, options: ImportConvertOptions) -> None:
+    """``src`` -> ``dst`` via a checked work file. ``RuntimeError`` / ``OSError``: no ``dst``."""
+    work = lfs._convert_tmp_path(dst)
+    try:
+        work.unlink(missing_ok=True)  # leftover of an interrupted run
+        lfs._run_ffmpeg_convert(src, work, rate, options.target, max_kbps=options.bitrate_kbps)
+        _carry_tags(src, work)
+        lfs._check_output(src, work, rate)
+        work.rename(dst)
+    except (RuntimeError, OSError):
+        with contextlib.suppress(OSError):
+            work.unlink(missing_ok=True)
+        raise
 
 
 def _same_drive(a: Path, b: Path) -> bool:
@@ -276,68 +359,56 @@ def _same_drive(a: Path, b: Path) -> bool:
 
 def _move_identical(src: Path, dest: Path, sha256: str) -> None:
     """Move ``src`` to ``dest`` without changing a byte: rename on one drive, else
-    copy + sha256 compare + delete. ``RuntimeError`` (original kept) on a mismatch."""
+    copy + sha256 compare + delete. On an error ``src`` is kept and no copy is left."""
     if _same_drive(src, dest.parent):
         with contextlib.suppress(OSError):
             src.rename(dest)
             return
-    shutil.copy2(src, dest)
-    if _sha256(dest) != sha256:
-        dest.unlink(missing_ok=True)
-        raise RuntimeError("backup copy differs from the original")
-    src.unlink()
-
-
-def _append_manifest(batch_dir: Path, entry: dict[str, Any]) -> None:
-    path = batch_dir / MANIFEST_NAME
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
-        data = {"created": datetime.now().isoformat(timespec="seconds"), "files": []}
-    data["files"].append(entry)
-    tmp = path.with_name(MANIFEST_NAME + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    tmp.replace(path)
+        shutil.copy2(src, dest)
+        if _sha256(dest) != sha256:
+            raise RuntimeError("backup copy differs from the original")
+        src.unlink()
+    except (OSError, RuntimeError):
+        with contextlib.suppress(OSError):
+            dest.unlink(missing_ok=True)
+        raise
 
 
-def _settle_original(
+def _back_up_original(
     src: Path, dst: Path, job: ImportConvertJob, origin: dict[str, Any], result: ConvertResult
 ) -> None:
-    """Backup or delete the original once its converted file is in the library.
-
-    A failure here never undoes the import: the original simply stays where it was.
-    """
-    batch_dir = job.batch_dir
-    try:
-        if batch_dir is None:
-            src.unlink()
-            result.original_deleted = True
-            logger.info("op=import_convert original_deleted src=%s", src)
-            return
-        with _BACKUP_LOCK:
-            batch_dir.mkdir(parents=True, exist_ok=True)
-            backup = _free_name(batch_dir, src.name)
+    """Move ``src`` into the day folder and list it there. Never undoes the import: a
+    failed move leaves the original where it was and says so in ``result.note``."""
+    folder = cast(Path, job.backup_root) / job.day
+    with _BACKUP_LOCK:
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            backup = _free_name(folder / src.name)
             _move_identical(src, backup, str(origin["sha256"]))
-            result.backup = backup
-            _append_manifest(
-                batch_dir,
-                {
-                    "original": origin,
-                    "backup": str(backup),
-                    "converted": {
-                        "path": str(dst),
-                        "target": job.options.target,
-                        "kbps": _kbps(dst),
-                        "sample_rate": lfs._probe_sample_rate(dst),
-                        "size": dst.stat().st_size,
-                    },
-                    "at": datetime.now().isoformat(timespec="seconds"),
-                },
-            )
+        except (OSError, RuntimeError) as e:
+            logger.warning("op=import_convert original_kept src=%s err=%s", src, e)
+            result.note = f"Original not backed up, still at {src}: {e}"
+            return
+        result.backup = backup
         logger.info("op=import_convert original_backup src=%s backup=%s", src, backup)
-    except (OSError, RuntimeError) as e:
-        logger.warning("op=import_convert original_kept src=%s err=%s", src, e)
-        result.note = f"original kept at {src}: {e}"
+        converted = {
+            "path": str(dst),
+            "target": job.options.target,
+            "kbps": _kbps(dst),
+            "sample_rate": lfs._probe_sample_rate(dst),
+        }
+        entry = {
+            "at": datetime.now().isoformat(timespec="seconds"),
+            "original": origin,
+            "backup": str(backup),
+            "converted": converted,
+        }
+        try:
+            with (folder / MANIFEST_NAME).open("a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except OSError as e:
+            logger.warning("op=import_convert manifest_failed dir=%s err=%s", folder, e)
 
 
 def convert_and_import(
@@ -346,7 +417,7 @@ def convert_and_import(
     do_import: Callable[[Path], Any],
     is_known: Callable[[Path], bool] | None = None,
 ) -> ConvertResult:
-    """Convert ``src`` (when needed), import the result, then back up / delete ``src``.
+    """Convert ``src`` (when needed), import the result, then move ``src`` to the backup.
 
     Raises ``RuntimeError`` / the import's exception with ``src`` untouched. ``is_known``
     tells whether a failed import still created the row - then the converted file stays.
@@ -357,34 +428,26 @@ def convert_and_import(
         raise RuntimeError("ffprobe could not read the sample rate")
     rate = output_sample_rate(opts.target, source_rate, opts.sample_rate)
     if not needs_conversion(src, opts, rate, source_rate):
-        return ConvertResult(
-            do_import(src), src, converted=False, note=f"already {opts.target.upper()}"
-        )
-    dst = target_path(src, opts.target)
-    if dst.exists():
-        raise RuntimeError(f"target file already exists: {dst.name}")
-    origin = _origin(src, source_rate, with_hash=job.batch_dir is not None)
-    work = lfs._convert_tmp_path(dst)
-    try:
-        with contextlib.suppress(FileNotFoundError):
-            work.unlink()  # leftover of an interrupted run
-        lfs._run_ffmpeg_convert(src, work, rate, opts.target, max_kbps=opts.bitrate_kbps)
-        lfs._check_output(src, work, rate)
-        work.rename(dst)
-    except (RuntimeError, OSError):
-        with contextlib.suppress(OSError):
-            work.unlink(missing_ok=True)
-        raise
-    logger.info(
-        "op=import_convert converted src=%s dst=%s target=%s rate=%s", src, dst, opts.target, rate
-    )
-    try:
-        imported = do_import(dst)
-    except Exception:
-        if is_known is None or not is_known(dst):
-            with contextlib.suppress(OSError):
-                dst.unlink(missing_ok=True)
-        raise
+        note = f"Already {opts.target.upper()} - imported as it is"
+        return ConvertResult(do_import(src), src, converted=False, note=note)
+    with _claimed_target(src, opts.target) as dst:
+        with _ENCODE_SLOTS:
+            origin = _origin(src, source_rate) if job.backup_root is not None else {}
+            _encode(src, dst, rate, opts)
+        logger.info("op=import_convert converted src=%s dst=%s rate=%s", src, dst, rate)
+        try:
+            imported = do_import(dst)
+        except Exception:
+            if is_known is None or not is_known(dst):
+                with contextlib.suppress(OSError):
+                    dst.unlink(missing_ok=True)
+            raise
     result = ConvertResult(imported, dst, converted=True)
-    _settle_original(src, dst, job, origin, result)
+    if job.backup_root is not None:
+        _back_up_original(src, dst, job, origin, result)
+    elif job.upload:
+        try:
+            src.unlink()  # the app's copy; the user's file was only read by the browser
+        except OSError as e:
+            logger.warning("op=import_convert upload_copy_kept src=%s err=%s", src, e)
     return result

@@ -158,6 +158,10 @@ EXTRA_ENCODE_TARGETS: dict[str, dict[str, Any]] = {
 }
 ENCODE_TARGETS: dict[str, dict[str, Any]] = {**TARGET_CONFIG, **EXTRA_ENCODE_TARGETS}
 LOSSY_TARGETS = frozenset({"mp3", "aac", "ogg", "opus", "wma"})
+# Encoder limits measured 2026-12-18: libopus refuses > 256 kbps per channel,
+# libvorbis > 240 kbps mono and < 45 kbps stereo.
+_MONO_MAX_KBPS = {"ogg": 240, "opus": 256}
+_MIN_KBPS = {"ogg": 48}
 # Lossy inputs for the bitrate cap; .wma / .mp4 are lossy too but not library-swap sources.
 _LOSSY_INPUT_EXTS = LOSSY_SOURCE_EXTS | {".wma", ".mp4"}
 
@@ -165,6 +169,8 @@ _LOSSY_INPUT_EXTS = LOSSY_SOURCE_EXTS | {".wma", ".mp4"}
 # AIFF is big-endian. 16-bit stays pcm_s16le (AIFF-C 'sowt'): the only PCM encoder
 # of the stripped PATH ffmpeg, and what the library's AIFF files already are.
 _PCM24_CODEC = {"aiff": "pcm_s24be", "wav": "pcm_s24le"}
+# 16-bit sample format of the encoders that take several (see _flac_sample_fmt_for).
+_LOSSLESS_S16_FMT = {"flac": "s16", "alac": "s16p"}
 
 # Targets whose container carries a cover. WAV gets none (ffmpeg's wav muxer
 # refuses picture streams). Export copies stream-copy it for mp3/flac.
@@ -378,6 +384,18 @@ def _probe_sample_rate(audio_path: Path) -> int | None:
         return None
 
 
+def _is_mono(audio_path: Path) -> bool:
+    """One-channel first audio stream; False when the probe fails."""
+    cmd = [_ffprobe_bin(), "-v", "error", "-select_streams", "a:0"]
+    cmd += ["-show_entries", "stream=channels", "-of", "default=nw=1:nk=1", str(audio_path)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    except (subprocess.SubprocessError, OSError) as e:
+        logger.debug("ffprobe channels failed for %s: %s", audio_path.name, e)
+        return False
+    return (r.stdout or "").split()[:1] == ["1"]
+
+
 def _probe_bitrate_bps(audio_path: Path) -> int | None:
     """Audio bitrate in bit/s: the first audio stream's, else the container's.
 
@@ -462,18 +480,19 @@ def _pcm_codec_for(src: Path, target: str) -> str | None:
 
 
 def _flac_sample_fmt_for(src: Path, target: str) -> str | None:
-    """``s16`` for a FLAC encode of a lossy source, else None (the encoder keeps the depth).
+    """16 bit for a FLAC / ALAC encode of a lossy source, else None (the encoder keeps the depth).
 
-    AAC/MP3 decode to float, and ffmpeg's flac encoder turns float into a 24-bit
-    file (s32) from a source that never had a bit depth. Lossy to AIFF/WAV is
+    AAC/MP3 decode to float, and ffmpeg's flac / alac encoders turn float into a
+    24-bit file from a source that never had a bit depth. Lossy to AIFF/WAV is
     16 bit (pcm_s16le); lossy to FLAC now matches it. Lossless sources keep their
     depth (16 -> 16, 24 -> 24) — so does ALAC in an .m4a, which probes a depth.
     Only the lossless extensions skip the probe: an AAC in an .mp4 is lossy too.
     """
-    if target != "flac" or src.suffix.lower() in LOSSLESS_SOURCE_EXTS:
+    s16 = _LOSSLESS_S16_FMT.get(target)
+    if s16 is None or src.suffix.lower() in LOSSLESS_SOURCE_EXTS:
         return None
     depth = _probe_bit_depth(src)
-    return "s16" if depth is None or depth <= 16 else None
+    return s16 if depth is None or depth <= 16 else None
 
 
 def _encoder_binary(codec: str) -> str:
@@ -579,8 +598,9 @@ def _lossy_kbps_for(src: Path, target: str, requested: int | None = None) -> int
     """kbps for a lossy encode of ``src``; None for lossless targets.
 
     ``requested`` (default and ceiling 320) never goes above a lossy source's own
-    rate; MP3 snaps down to its CBR steps. Same rules as ``_mp3_kbps_for``, for
-    every lossy target. ``RuntimeError`` when a lossy source cannot be probed.
+    rate; MP3 snaps down to its CBR steps, OGG / Opus stay inside their encoder's
+    range. Same rules as ``_mp3_kbps_for``, for every lossy target.
+    ``RuntimeError`` when a lossy source cannot be probed.
     """
     if target not in LOSSY_TARGETS:
         return None
@@ -593,7 +613,10 @@ def _lossy_kbps_for(src: Path, target: str, requested: int | None = None) -> int
     if target == "mp3":
         fitting = [k for k in MP3_CBR_KBPS if k <= want]
         return fitting[-1] if fitting else MP3_CBR_KBPS[0]
-    return max(want, MP3_CBR_KBPS[0])
+    mono_max = _MONO_MAX_KBPS.get(target)
+    if mono_max is not None and want > mono_max and _is_mono(src):
+        want = mono_max
+    return max(want, _MIN_KBPS.get(target, MP3_CBR_KBPS[0]))
 
 
 def _build_ffmpeg_cmd(
@@ -609,7 +632,7 @@ def _build_ffmpeg_cmd(
     """``mp3_kbps`` overrides the bitrate of the MP3 target (and of the other lossy
     encode targets; see ``_mp3_kbps_for`` / ``_lossy_kbps_for``);
     ``pcm_codec`` the AIFF/WAV 16-bit codec (see ``_pcm_codec_for``);
-    ``sample_fmt`` pins the FLAC sample format (see ``_flac_sample_fmt_for``)."""
+    ``sample_fmt`` pins the FLAC / ALAC sample format (see ``_flac_sample_fmt_for``)."""
     cfg = ENCODE_TARGETS[target]
     if ffmpeg_bin is None:
         resolved = ffmpeg_resolver.resolve_for_encoder(pcm_codec or str(cfg["required_encoder"]))
@@ -628,15 +651,17 @@ def _build_ffmpeg_cmd(
         codec_args[codec_args.index("-b:a") + 1] = f"{min(mp3_kbps, MP3_MAX_KBPS)}k"
     if pcm_codec is not None and target in _PCM24_CODEC:
         codec_args[1] = pcm_codec
-    if sample_fmt is not None and target == "flac":
+    if sample_fmt is not None and target in _LOSSLESS_S16_FMT:
         codec_args.extend(["-sample_fmt", sample_fmt])
     cmd.extend(codec_args)
+    # OGG / Opus keep their tags per stream, every other container globally.
+    tags_from = "0:s:a:0" if src.suffix.lower() in (".ogg", ".opus") else "0"
     cmd.extend(
         [
             "-ar",
             str(sample_rate),
             "-map_metadata",
-            "0",
+            tags_from,
             "-write_id3v2",
             "1",
             "-y",

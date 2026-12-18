@@ -5069,13 +5069,14 @@ async def import_paths(r: ImportPathsReq):
 
     def _process_one(f: Path, tid: str) -> None:
         local_id: str | None = None
-        if _is_known_audio_path(f):
-            local_id = _track_id_for_path(f)
+        known = _known_import_path(f, job)
+        if known is not None:
+            local_id = _track_id_for_path(known)
             import_tracker.update(
                 tid,
                 status="Skipped",
                 progress=100,
-                error="Already in library",
+                error="Already in library" + (f" as {known.name}" if known != f else ""),
                 local_track_id=local_id,
             )
             counters["skipped"] += 1
@@ -5189,7 +5190,7 @@ def clear_import_tasks():
 @app.get("/api/import/options", dependencies=[Depends(require_session)])
 def get_import_options() -> dict[str, Any]:
     """Convert-on-import targets (encoder availability, sample rates) + backup folder."""
-    return import_convert.options_payload(SettingsManager.load())
+    return import_convert.options_payload(SettingsManager.load(), _validate_export_dir)
 
 
 class ImportBackupDirReq(BaseModel):
@@ -5203,7 +5204,7 @@ def set_import_backup_dir(r: ImportBackupDirReq) -> dict[str, Any]:
     s = SettingsManager.load()
     s[import_convert.SETTINGS_KEY] = value
     SettingsManager.save(s)
-    return import_convert.options_payload(s)
+    return import_convert.options_payload(s, _validate_export_dir)
 
 
 @app.get("/api/artwork")
@@ -5351,6 +5352,17 @@ async def render(r: ExportRequest):
         raise HTTPException(500, safe_error_message(e))
 
 
+def _known_import_path(path: Path, job: import_convert.ImportConvertJob | None) -> Path | None:
+    """``path`` when the library has it, else the file an earlier convert on import made
+    of it: dropping a folder again must not convert the originals left there once more."""
+    if _is_known_audio_path(path):
+        return path
+    if job is None:
+        return None
+    converted = import_convert.target_path(path, job.options.target)
+    return converted if _is_known_audio_path(converted) else None
+
+
 def _import_one(
     path: Path, task_id: str, job: import_convert.ImportConvertJob | None, progress: int
 ) -> Any:
@@ -5360,7 +5372,9 @@ def _import_one(
 
     def _analyse(p: Path) -> Any:
         import_tracker.update(task_id, status="Analyzing", progress=progress)
-        return ImportManager.process_import(p)
+        if p == path:
+            return ImportManager.process_import(p)
+        return ImportManager.process_import(p, tag_backup=False)  # the app's own new file
 
     if job is None:
         return _analyse(path)
@@ -5370,7 +5384,6 @@ def _import_one(
         task_id,
         converted_path=str(conv.path) if conv.converted else None,
         backup_path=str(conv.backup) if conv.backup else None,
-        original_deleted=conv.original_deleted,
         note=conv.note or None,
     )
     return conv.imported
@@ -5433,7 +5446,9 @@ def import_audio(
             options = import_convert.ImportConvertOptions.model_validate_json(convert)
         except ValueError as e:
             raise HTTPException(422, f"convert: {e}") from e
-        job = import_convert.prepare(options, SettingsManager.load(), _validate_export_dir)
+        job = import_convert.prepare(
+            options, SettingsManager.load(), _validate_export_dir, upload=True
+        )
 
     results = []
     for file in files:
