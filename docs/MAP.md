@@ -465,6 +465,7 @@
 | `tests/test_soundcloud_downloader.py` | Download format (``sc_download_format``): the setting and the per-target encode. |
 | `tests/test_soundcloud_downloader_ratelimit.py` | HTTP 429 on the downloader's own SoundCloud API calls: wait, retry, then say so. |
 | `tests/test_soundcloud_downloader_security.py` | Security regression tests for app/soundcloud_downloader. |
+| `tests/test_soundcloud_downloader_tasks.py` | What ``GET /api/soundcloud/tasks`` tells the UI about a download. |
 | `tests/test_soundcloud_log_redaction.py` | Regression guard: no SoundCloud log record may carry a `client_id`. |
 | `tests/test_soundcloud_refresh_route.py` | Route tests for the persistent SoundCloud login (T-19). |
 | `tests/test_stream_chunking.py` | GET /api/stream: file reads happen off the event loop, in 1 MiB chunks. |

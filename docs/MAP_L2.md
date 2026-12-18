@@ -6789,6 +6789,15 @@ Security regression tests for app/soundcloud_downloader.
 - `  TestTranscodingChoice.test_plain_hls_is_found_behind_encrypted_entries()`
 - `  TestTranscodingChoice.test_drm_only_track_is_refused_without_signing()`
 
+### `tests/test_soundcloud_downloader_tasks.py`
+
+What ``GET /api/soundcloud/tasks`` tells the UI about a download.
+
+- `audio()`
+- `test_every_task_carries_the_track_link()`
+- `test_a_request_without_a_link_falls_back_to_the_registry()` — ``POST /api/soundcloud/download {sc_track_id}`` sends no url.
+- `test_an_unknown_link_is_an_empty_string()` — The UI tests ``task.url || ''``; None would reach it as JSON null.
+
 ### `tests/test_soundcloud_log_redaction.py`
 
 Regression guard: no SoundCloud log record may carry a `client_id`.
