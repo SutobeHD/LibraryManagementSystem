@@ -226,7 +226,7 @@ const SoundCloudView = () => {
                             ) : (
                                 <div className="space-y-3">
                                     {Object.values(tasks)
-                                        .sort((a, b) => b.startTime - a.startTime)
+                                        .sort((a, b) => b.start_time - a.start_time)
                                         .map((task) => (
                                             <div
                                                 key={task.id}
