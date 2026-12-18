@@ -30,6 +30,13 @@ import { Copy, Check, AlertTriangle, Loader2, Trash2, Zap, RefreshCw, X } from '
 import api, { fetchLibraryTracks } from '../api/api';
 import toast from 'react-hot-toast';
 import { confirmModal } from './ConfirmModal';
+import { useContextMenu } from './shared/ContextMenu';
+import { MENU_ACTIONS } from './shared/menuActions';
+import {
+    duplicateGroupMenuItems,
+    duplicateTrackMenuItems,
+    duplicateViewMenuItems,
+} from './shared/viewMenus';
 import {
     autoMasterPath,
     defaultRemovePaths,
@@ -135,8 +142,9 @@ const offsetText = (offsetS) => {
  *   willRemove     — whether a merge removes this track (its "Remove" tick)
  *   onSelect       — called when the card is clicked (make it the master)
  *   onToggleRemove — called when the "Remove" tick is clicked
+ *   onContextMenu  — right-click on the card (shared context menu)
  */
-const TrackCard = ({ track, isMaster, willRemove, onSelect, onToggleRemove }) => {
+const TrackCard = ({ track, isMaster, willRemove, onSelect, onToggleRemove, onContextMenu }) => {
     const offset = offsetText(track.offset_s);
     return (
         <div
@@ -148,6 +156,7 @@ const TrackCard = ({ track, isMaster, willRemove, onSelect, onToggleRemove }) =>
                       : 'bg-mx-card border-line-subtle hover:border-line-default'
             }`}
             onClick={onSelect}
+            onContextMenu={onContextMenu}
             data-testid="duplicate-track-card"
         >
             {/* Radio (keep) or Remove tick */}
@@ -248,6 +257,7 @@ const GroupDetail = ({ group, onMergeSuccess }) => {
     const [mergePlayCounts, setMergePlayCounts] = useState(true);
     const [merging, setMerging] = useState(false);
     const [merged, setMerged] = useState(false);
+    const cardMenu = useContextMenu();
 
     const chooseMaster = useCallback(
         (path) => {
@@ -328,6 +338,7 @@ const GroupDetail = ({ group, onMergeSuccess }) => {
 
     return (
         <div className="h-full flex flex-col gap-4">
+            {cardMenu.node}
             {/* Header */}
             <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
@@ -352,16 +363,35 @@ const GroupDetail = ({ group, onMergeSuccess }) => {
 
             {/* Track cards — horizontal scroll */}
             <div className="flex gap-3 overflow-x-auto pb-2">
-                {members.map((track, i) => (
-                    <TrackCard
-                        key={track.path || i}
-                        track={track}
-                        isMaster={track.path === masterPath}
-                        willRemove={track.path !== masterPath && removing.includes(track.path)}
-                        onSelect={() => chooseMaster(track.path)}
-                        onToggleRemove={() => toggleRemove(track.path)}
-                    />
-                ))}
+                {members.map((track, i) => {
+                    const isMaster = track.path === masterPath;
+                    const willRemove = !isMaster && removing.includes(track.path);
+                    return (
+                        <TrackCard
+                            key={track.path || i}
+                            track={track}
+                            isMaster={isMaster}
+                            willRemove={willRemove}
+                            onSelect={() => chooseMaster(track.path)}
+                            onToggleRemove={() => toggleRemove(track.path)}
+                            onContextMenu={(e) =>
+                                cardMenu.open(
+                                    e,
+                                    duplicateTrackMenuItems(
+                                        track,
+                                        { isMaster, willRemove },
+                                        {
+                                            ...MENU_ACTIONS,
+                                            keep: () => chooseMaster(track.path),
+                                            toggleRemove: () => toggleRemove(track.path),
+                                        }
+                                    ),
+                                    track.title || track.path?.split(/[\\/]/).pop()
+                                )
+                            }
+                        />
+                    );
+                })}
             </div>
 
             {/* Options */}
@@ -472,6 +502,7 @@ const DuplicateView = () => {
     const [scanNote, setScanNote] = useState(null);
     const [classFilter, setClassFilter] = useState('all');
     const [selectedGroupIdx, setSelectedGroupIdx] = useState(0);
+    const menu = useContextMenu();
     const pollRef = useRef(null);
     // Bumped to orphan an in-flight poll (new scan, unmount): its answer is dropped.
     const pollGenRef = useRef(0);
@@ -710,7 +741,19 @@ const DuplicateView = () => {
 
     // ── Render ───────────────────────────────────────────────────────────────
     return (
-        <div className="h-full flex flex-col bg-mx-deepest">
+        <div
+            className="h-full flex flex-col bg-mx-deepest"
+            onContextMenu={(e) =>
+                menu.open(
+                    e,
+                    duplicateViewMenuItems(
+                        { scanning, cancelling, canCancel: Boolean(jobId) },
+                        { scan: startScan, cancel: cancelScan }
+                    )
+                )
+            }
+        >
+            {menu.node}
             {/* Toolbar */}
             <div className="flex items-center gap-3 px-6 py-4 border-b border-line-subtle shrink-0">
                 <div
@@ -853,6 +896,16 @@ const DuplicateView = () => {
                                     <button
                                         key={g.master || i}
                                         onClick={() => setSelectedGroupIdx(i)}
+                                        onContextMenu={(e) =>
+                                            menu.open(
+                                                e,
+                                                duplicateGroupMenuItems(g, {
+                                                    ...MENU_ACTIONS,
+                                                    open: () => setSelectedGroupIdx(i),
+                                                }),
+                                                repTrack?.title
+                                            )
+                                        }
                                         className={`w-full text-left px-4 py-3 transition-colors ${
                                             isActive
                                                 ? 'bg-amber2/5 border-l-2 border-amber2'
