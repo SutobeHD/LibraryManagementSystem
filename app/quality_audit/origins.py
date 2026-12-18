@@ -20,6 +20,7 @@ import logging
 import os
 import sqlite3
 import struct
+import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -41,14 +42,17 @@ _EXT_CODEC = {
     ".wma": "wmav2",
 }
 _LOSSLESS_CONTAINERS = (".aif", ".aiff", ".wav", ".flac")
+_pin_lock = threading.Lock()
 
 #: The digest reads this many windows spread over the audio, not the whole file.
 _WINDOWS = 8
 _WINDOW_BYTES = 8192
 #: Seconds one report may spend on digests: ~10 ms for a file that is not in the OS cache
 #: (PC 2026-12-18), 0.4 ms else. Reports only check changed files; a record the report
-#: writes itself has no digest until the scan adds it and is taken at its word.
+#: writes itself gets its digest from ``pin()`` and is taken at its word until then.
 DIGEST_BUDGET_S = 1.0
+#: Seconds one ``pin()`` run may take; the next report's run goes on from there.
+PIN_BUDGET_S = 120.0
 
 
 @dataclass(frozen=True)
@@ -408,6 +412,35 @@ def sync(
     except (sqlite3.Error, OSError) as e:  # this report is right without them
         logger.warning("origins: %d records not written err=%s", len(puts), e)
     return out
+
+
+def pin() -> int:
+    """Give every record without a digest the one of its file; returns how many got it.
+
+    ``sync`` writes such records (2864 files converted earlier in the user's library): a
+    purchased file that took over the path or the track would count as the converted one.
+    Runs after a report went out (``routes.quality_report``), since it opens every file.
+    A file changed since its record was written is left out: its audio may be another.
+    """
+    if not _pin_lock.acquire(blocking=False):
+        return 0  # the run of an earlier report is at it
+    pinned = 0
+    try:
+        deadline = time.monotonic() + PIN_BUDGET_S
+        for key, size, mtime_ns in store.unpinned_origins():
+            if time.monotonic() > deadline:
+                break
+            sig = (size, mtime_ns)
+            if probe.file_signature(key) != sig:
+                continue
+            digest = audio_digest(key)
+            if digest is not None and probe.file_signature(key) == sig:
+                pinned += store.pin_origin(key, digest, size, mtime_ns)
+    except (sqlite3.Error, OSError) as e:
+        logger.warning("origins: digests not written err=%s", e)
+    finally:
+        _pin_lock.release()
+    return pinned
 
 
 def mp3_kbps() -> dict[str, int]:

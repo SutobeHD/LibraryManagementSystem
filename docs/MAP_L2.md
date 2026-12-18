@@ -1343,6 +1343,7 @@ Lossy origins: what a converted file was before the conversion.
 - `forget()` — Drop the record of a file that was deleted (rollback).
 - `settle()` — The scan's word on one file: verify its record, or write it from ``source``.
 - `sync()` — ``{path key: origin}`` of every library file made from a lossy one.
+- `pin()` — Give every record without a digest the one of its file; returns how many got it.
 - `mp3_kbps()` — ``{path key: kbps}`` of every file converted from an MP3.
 
 ### `app/quality_audit/probe.py`
@@ -1455,6 +1456,8 @@ Own SQLite store of the quality audit: measurements, per-track overrides, lossy 
 - `put_origins()` — Insert or replace lossy origins; keys of a row as in _ORIGIN_COLUMNS.
 - `get_origin()`
 - `all_origins()`
+- `unpinned_origins()` — ``(path key, size, mtime_ns)`` of every lossy origin that has no digest yet.
+- `pin_origin()` — Add the digest to an origin still without one and still of that file version.
 - `drop_origin()`
 - `identities()` — ``{path key: (track_id, size, mtime_ns)}`` of every row of ``table`` (one of TABLES).
 - `stamp_track_ids()` — Give rows written before rows carried a track ID theirs: ``(key, track_id)`` pairs.
@@ -6230,6 +6233,9 @@ Lossy origins: a converted lossy file is never rated lossless (app/quality_audit
 - `test_converted_file_is_never_lossless_without_its_backup()`
 - `test_purchased_file_is_not_taken_for_the_converted_one()`
 - `test_backup_seen_once_is_remembered_after_its_deletion()`
+- `test_report_records_get_their_digest_after_the_response()`
+- `test_purchased_file_replaces_one_converted_before_the_records()`
+- `test_pin_skips_a_file_changed_since_its_record()`
 - `test_alac_backup_is_no_lossy_origin()`
 - `test_digest_budget_used_up_keeps_the_record()`
 - `test_scan_pins_the_original_it_measured()`

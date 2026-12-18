@@ -6,6 +6,7 @@ audio), so tags, renames and replacements run through mutagen and the file syste
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sqlite3
 import struct
@@ -190,6 +191,78 @@ def test_backup_seen_once_is_remembered_after_its_deletion(qstore: Path, tmp_pat
     assert _rate(_track(f))[0]["tier"] == "B"
     _tag(f, "x")  # written without a digest: taken at its word
     assert _rate(_track(f))[0]["tier"] == "B"
+
+
+def test_report_records_get_their_digest_after_the_response(
+    qstore: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    import httpx
+    from fastapi import FastAPI
+
+    from app.quality_audit import routes
+
+    f = _aiff(tmp_path / "a.aiff")
+    (tmp_path / "a.m4a.backup-20260501-100000").write_bytes(b"m" * 9_600_000)  # 256 kbps
+    key, at_report = store.path_key(str(f)), []
+    build = scanner.build_report
+
+    def building(tracks: Any) -> dict[str, Any]:
+        report = build(tracks)
+        at_report.append(store.get_origin(key)["digest"])
+        return report
+
+    monkeypatch.setattr(scanner, "build_report", building)
+    monkeypatch.setattr(routes, "db", SimpleNamespace(tracks={"7": _track(f)}))
+    monkeypatch.setattr(routes, "_rekordbox_running", lambda: False)
+    routes._invalidate_report()
+    api = FastAPI()
+    api.include_router(routes.router)
+
+    async def get() -> dict[str, Any]:
+        transport = httpx.ASGITransport(app=api)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return (await c.get("/api/quality/report")).json()
+
+    version = store.version()
+    assert asyncio.run(get())["rows"][0]["tier"] == "B"
+    assert at_report == [None]  # opening 2864 files would hold the report for ~30 s
+    assert store.get_origin(key)["digest"] == origins.audio_digest(str(f))
+    assert store.version() == version + 1  # the record; its digest changes no report
+    assert origins.pin() == 0
+
+
+def test_purchased_file_replaces_one_converted_before_the_records(
+    qstore: Path, tmp_path: Path
+) -> None:
+    f = _aiff(tmp_path / "a.aiff", seed=1)
+    (tmp_path / "a.m4a.backup-20260501-100000").write_bytes(b"m" * 9_600_000)
+    assert _rate(_track(f))[0]["tier"] == "B"
+    assert origins.pin() == 1
+    # same track relinked to a purchased file, the converted one deleted
+    g = _aiff(tmp_path / "purchased.aiff", seed=3)
+    f.unlink()
+    assert _rate(_track(g))[0]["tier"] == "A"
+    # or bought under the old name
+    _aiff(f, seed=2)
+    assert _rate(_track(f))[0]["tier"] == "A"
+
+
+def test_pin_skips_a_file_changed_since_its_record(qstore: Path, tmp_path: Path) -> None:
+    f, gone = _aiff(tmp_path / "a.aiff"), _aiff(tmp_path / "gone.aiff", seed=4)
+    for x in (f, gone):
+        (tmp_path / f"{x.stem}.m4a.backup-20260501-100000").write_bytes(b"m" * 9_600_000)
+    _rate(_track(f), _track(gone, tid="8"))
+    _tag(f, "x")
+    gone.unlink()
+    assert origins.pin() == 0
+    assert [r["digest"] for r in store.all_origins().values()] == [None, None]
+    # held by another run: left to it
+    _rate(_track(f))
+    with origins._pin_lock:
+        assert origins.pin() == 0
+    assert origins.pin() == 1
 
 
 def test_alac_backup_is_no_lossy_origin(qstore: Path, tmp_path: Path) -> None:

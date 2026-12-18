@@ -354,6 +354,36 @@ def all_origins() -> dict[str, dict[str, Any]]:
     return {r["path"]: dict(r) for r in rows}
 
 
+def unpinned_origins() -> list[tuple[str, int, int]]:
+    """``(path key, size, mtime_ns)`` of every lossy origin that has no digest yet."""
+    with _lock:
+        rows = (
+            _connect()
+            .execute(
+                "SELECT path, size, mtime_ns FROM origins "
+                "WHERE digest IS NULL AND codec IS NOT NULL"
+            )
+            .fetchall()
+        )
+    return [(r["path"], r["size"], r["mtime_ns"]) for r in rows]
+
+
+def pin_origin(key: str, digest: str, size: int, mtime_ns: int) -> bool:
+    """Add the digest to an origin still without one and still of that file version.
+
+    No ``_bump()``: a digest only matters once the file changes, the report stays valid.
+    """
+    with _lock:
+        conn = _connect()
+        hit = conn.execute(
+            "UPDATE origins SET digest = ? "
+            "WHERE path = ? AND size = ? AND mtime_ns = ? AND digest IS NULL",
+            (digest, key, size, mtime_ns),
+        ).rowcount
+        conn.commit()
+    return bool(hit)
+
+
 def drop_origin(key: str) -> None:
     with _lock:
         conn = _connect()
