@@ -57,6 +57,24 @@ def test_is_audio():
     assert _is_audio(Path("/m/x")) is False
 
 
+def test_converter_work_file_is_never_imported(tmp_path):
+    """The converter's half-written ``Song.lms-convert.aiff`` became a library row of its
+    own when the folder of the converted file was watched."""
+    from app.library_format_swap import _convert_tmp_path
+
+    song = tmp_path / "Song.aiff"
+    work = _convert_tmp_path(song)
+    assert _is_audio(work) and not fw.is_importable(work)
+    assert fw.is_importable(song)
+
+    w = FolderWatcher(import_callback=lambda p: None, is_known_callback=lambda p: False)
+    w._enqueue(work)
+    assert w.status()["pending_imports"] == 0
+    w._enqueue(song)
+    assert w.status()["pending_imports"] == 1
+    w.stop()
+
+
 # --- _wait_until_stable ----------------------------------------------------
 
 

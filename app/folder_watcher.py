@@ -55,8 +55,17 @@ DEBOUNCE_SECONDS = 2.5
 STABILITY_INTERVAL = 0.75
 
 
+# Work files of a running conversion (``library_format_swap._convert_tmp_path``).
+WORK_FILE_MARK = ".lms-convert"
+
+
 def _is_audio(path: Path) -> bool:
     return path.suffix.lower() in AUDIO_EXTENSIONS
+
+
+def is_importable(path: Path) -> bool:
+    """An audio file that can become a track: not a converter's half-written work file."""
+    return _is_audio(path) and not path.stem.endswith(WORK_FILE_MARK)
 
 
 class _Handler(FileSystemEventHandler):
@@ -190,7 +199,8 @@ class FolderWatcher:
             return {
                 "running": not self._stopped,
                 "folders": [
-                    {"path": p, "alive": obs.is_alive()} for p, obs in self._observers.items()  # type: ignore[attr-defined]  # watchdog Observer is a factory alias; stubs lose the concrete type
+                    {"path": p, "alive": obs.is_alive()}
+                    for p, obs in self._observers.items()  # type: ignore[attr-defined]  # watchdog Observer is a factory alias; stubs lose the concrete type
                 ],
                 "pending_imports": len(self._timers),
             }
@@ -205,7 +215,7 @@ class FolderWatcher:
             return ""
 
     def _enqueue(self, file_path: Path) -> None:
-        if not _is_audio(file_path):
+        if not is_importable(file_path):
             return
         try:
             key = str(file_path.resolve())
@@ -275,7 +285,7 @@ class FolderWatcher:
         skipped = 0
         for entry in root.rglob("*"):
             try:
-                if not entry.is_file() or not _is_audio(entry):
+                if not entry.is_file() or not is_importable(entry):
                     continue
                 if self._is_known(entry):
                     skipped += 1

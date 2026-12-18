@@ -4951,10 +4951,7 @@ async def scan_folder(r: PathRequest):
         imported = 0
         skipped = 0
         for audio_file in scan_path.rglob("*"):
-            if (
-                not audio_file.is_file()
-                or audio_file.suffix.lower() not in folder_watcher.AUDIO_EXTENSIONS
-            ):
+            if not audio_file.is_file() or not folder_watcher.is_importable(audio_file):
                 continue
             try:
                 if _is_known_audio_path(audio_file):
@@ -5053,7 +5050,7 @@ async def import_paths(r: ImportPathsReq):
                 if folder_for_pl is None:
                     folder_for_pl = t
                 for f in t.rglob("*"):
-                    if f.is_file() and f.suffix.lower() in folder_watcher.AUDIO_EXTENSIONS:
+                    if f.is_file() and folder_watcher.is_importable(f):
                         tid = import_tracker.register(str(f), source="drag-drop")
                         queued.append((f, tid))
             elif t.is_file():
@@ -5763,7 +5760,7 @@ async def _on_startup():
 
         watcher = folder_watcher.init_watcher(
             import_callback=_import_one,
-            is_known_callback=_is_known_audio_path,
+            is_known_callback=lambda p: _is_known_audio_path(p) or import_convert.is_converting(p),
         )
         cfg = SettingsManager.load()
         scan_folders = cfg.get("scan_folders") or []

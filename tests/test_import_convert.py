@@ -423,6 +423,23 @@ class TestConvertAndImport:
         assert len({dst for _src, dst, *_rest in fake_encode["calls"]}) == 2
         assert not ic._CLAIMED
 
+    def test_running_conversion_is_known_to_the_folder_watcher(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
+    ) -> None:
+        """A watched folder reports the new file after 2.5 s, long before its row exists:
+        the watcher imported it (and the original) a second time."""
+        dst = original.with_suffix(".aiff")
+        during: list[bool] = []
+
+        def _import(p: Path) -> str:
+            during.extend(ic.is_converting(f.resolve()) for f in (original, dst))
+            during.append(ic.is_converting(original.with_name("Other.flac")))
+            return "1"
+
+        ic.convert_and_import(original, _job(tmp_path), _import)
+        assert during == [True, True, False]
+        assert not ic.is_converting(original.resolve()) and not ic.is_converting(dst.resolve())
+
     def test_at_most_two_encodes_at_once(
         self, tmp_path: Path, fake_encode: dict[str, Any], original: Path, monkeypatch
     ) -> None:
@@ -708,6 +725,19 @@ class TestRoutes:
         r = _request("POST", "/api/library/import-paths", auth_token, json=body)
         assert r.status_code == 409 and "Backup folder" in r.json()["detail"]
         assert import_tracker.get_all() == {}
+
+    def test_leftover_work_file_in_a_dropped_folder_is_no_track(
+        self, tmp_path: Path, route_env: SimpleNamespace, auth_token: dict[str, str]
+    ) -> None:
+        drop = tmp_path / "drop"
+        drop.mkdir()
+        song = drop / "a.flac"
+        song.write_bytes(b"x" * 64)
+        lfs._convert_tmp_path(song.with_suffix(".aiff")).write_bytes(b"half a song")
+        r = _request("POST", "/api/library/import-paths", auth_token, json={"paths": [str(drop)]})
+        assert r.status_code == 200 and r.json()["queued_total"] == 1, r.text
+        _join("drop-import")
+        assert [Path(t["path"]).name for t in route_env.library.tracks.values()] == ["a.flac"]
 
     def test_dropping_a_folder_again_skips_its_converted_originals(
         self, tmp_path: Path, route_env: SimpleNamespace, auth_token: dict[str, str]

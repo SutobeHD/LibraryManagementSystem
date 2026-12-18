@@ -69,7 +69,8 @@ _HASH_CHUNK = 1 << 20
 _BACKUP_LOCK = threading.Lock()
 # Every upload has its own worker thread: without a cap 100 dropped files ran 100 ffmpeg.
 _ENCODE_SLOTS = threading.BoundedSemaphore(2)
-# Target names parallel conversions are working on (their files do not exist yet).
+# Paths running conversions work on: the target names (their files do not exist yet)
+# and the originals.
 _CLAIM_LOCK = threading.Lock()
 _CLAIMED: set[Path] = set()
 
@@ -308,12 +309,20 @@ def _claimed_target(src: Path, target: str) -> Iterator[Path]:
     parallel uploads of ``a.flac`` and ``a.wav`` never write the same ``a.aiff``."""
     with _CLAIM_LOCK:
         dst = _free_name(target_path(src, target))
-        _CLAIMED.add(dst)
+        _CLAIMED.update((src, dst))
     try:
         yield dst
     finally:
         with _CLAIM_LOCK:
-            _CLAIMED.discard(dst)
+            _CLAIMED.difference_update((src, dst))
+
+
+def is_converting(path: Path) -> bool:
+    """``path`` belongs to a running conversion: its import makes the library row, the
+    folder watcher (which sees the new file at once) must not import it as well."""
+    with _CLAIM_LOCK:
+        claimed = list(_CLAIMED)
+    return any(p == path or p.resolve() == path for p in claimed)
 
 
 def _write_isrc(path: Path, isrc: str) -> None:
