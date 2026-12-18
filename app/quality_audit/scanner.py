@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import probe, store, tiers
+from . import origins, probe, store, tiers
 
 if TYPE_CHECKING:
     from .spectrum import ProfileAnalysis
@@ -163,6 +163,7 @@ def scan_one(
     rec = measure_file(job.path, listing, should_stop)
     if rec is None:
         return "stopped"
+    rec["source"] = origins.settle(job.path, job.track_id, sig, rec["source"])
     store.put_measurement(
         key,
         size=sig[0],
@@ -479,11 +480,17 @@ def _size_kbps(size: int | None, length_s: float) -> int | None:
     return round(size * 8 / length_s / 1000)
 
 
+def _known_origins(
+    tracks: Iterable[dict[str, Any]], measurements: dict[str, dict[str, Any]]
+) -> dict[str, origins.Origin]:
+    return origins.sync(tracks, measurements, _listing(), _signature, is_stream)
+
+
 def evaluate_track(
     track: dict[str, Any],
     measurements: dict[str, dict[str, Any]],
     overrides: dict[str, dict[str, Any]],
-    listing: probe.DirListingCache,
+    known_origins: dict[str, origins.Origin],
 ) -> dict[str, Any]:
     """Report row for one library track (verdict + the facts behind it)."""
     path = str(track.get("path") or "")
@@ -502,6 +509,7 @@ def evaluate_track(
     rb_length = float(track.get("TotalTime") or 0.0)
     row = measurements.get(key)
     current = _row_is_current(row, sig)
+    origin = known_origins.get(key)
     probe_info: probe.ProbeInfo | None = None
     source_info: probe.ProbeInfo | None = None
     analysis = None
@@ -516,24 +524,15 @@ def evaluate_track(
         analysis = _current_analysis(key, row)
         measurement = _measurement_of(row.get("decode"))
     else:
-        source_ext = None
-        source_kbps = None
-        ext = base["ext"]
-        if exists and ext in (".aif", ".aiff", ".wav", ".flac"):
-            original = probe.find_lossy_original(path, listing)
-            if original:
-                source_ext = tiers.file_ext(original.split(".backup-")[0])
-                osig = probe.file_signature(original)
-                source_kbps = _size_kbps(osig[0] if osig else None, rb_length)
         paper = tiers.provisional_paper(
             ext=base["ext"],
             exists=exists,
             rb_bitrate=int(track.get("Bitrate") or 0),
             rb_sample_rate=int(track.get("SampleRate") or 0),
             size_kbps=_size_kbps(sig[0] if sig else None, rb_length),
-            source_ext=source_ext,
-            source_kbps=source_kbps,
         )
+    if origin is not None:
+        paper = tiers.cap_by_origin(paper, origin.codec, origin.kbps)
     # The user's tier persists (user rule 2026-10-24), also after a tag write changed
     # the file's (size, mtime_ns) or a rename its path (adopt_moved); set on another
     # version of the file, it is ``stale``.
@@ -550,7 +549,7 @@ def evaluate_track(
         probe=probe_info,
         analysis=analysis,
         measurement=measurement,
-        has_source=source_info is not None,
+        has_source=source_info is not None or origin is not None,
         rb_length_s=rb_length or None,
         override_tier=ov["tier"] if ov else None,
         override_note=(ov.get("note") or "") if ov else "",
@@ -571,7 +570,9 @@ def evaluate_track(
         if probe_info
         else (int(track.get("SampleRate") or 0) or None),
         "source": (
-            {"codec": source_info.codec, "kbps": source_info.bitrate_kbps}
+            {"codec": origin.codec, "kbps": origin.kbps}
+            if origin is not None
+            else {"codec": source_info.codec, "kbps": source_info.bitrate_kbps}
             if source_info is not None
             else None
         ),
@@ -589,8 +590,8 @@ def build_report(tracks: Iterable[dict[str, Any]]) -> dict[str, Any]:
     adopt_moved(tracks)
     measurements = store.all_measurements()
     overrides = store.all_overrides()
-    listing = _listing()
-    rows = [evaluate_track(t, measurements, overrides, listing) for t in tracks]
+    known = _known_origins(tracks, measurements)
+    rows = [evaluate_track(t, measurements, overrides, known) for t in tracks]
     files = [r for r in rows if not r.get("stream")]
     tier_counts = Counter(r["tier"] for r in files if r.get("tier"))
     paper_counts = Counter(r["paper_tier"] for r in files if r.get("paper_tier"))
@@ -719,7 +720,8 @@ def track_detail(track: dict[str, Any]) -> dict[str, Any]:
     """Report row + raw measurement for one track (detail drawer)."""
     path = str(track.get("path") or "")
     measurements = store.all_measurements() if not is_stream(path) else {}
-    row = evaluate_track(track, measurements, store.all_overrides(), _listing())
+    known = _known_origins([track], measurements)
+    row = evaluate_track(track, measurements, store.all_overrides(), known)
     if not is_stream(path):
         m = measurements.get(store.path_key(path))
         if m is not None:

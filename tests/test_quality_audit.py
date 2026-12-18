@@ -177,20 +177,24 @@ def test_provisional_paper_uses_size_for_m4a() -> None:
         rb_bitrate=1411,
         rb_sample_rate=44100,
         size_kbps=258,
-        source_ext=None,
-        source_kbps=None,
     )
     assert r.tier == "B"
-    r = tiers.provisional_paper(
-        ext=".aiff",
-        exists=True,
-        rb_bitrate=1411,
-        rb_sample_rate=44100,
-        size_kbps=1411,
-        source_ext=".m4a",
-        source_kbps=130,
+
+
+def test_a_known_lossy_origin_caps_the_paper_tier() -> None:
+    aiff = tiers.provisional_paper(
+        ext=".aiff", exists=True, rb_bitrate=1411, rb_sample_rate=44100, size_kbps=1411
     )
-    assert r.tier == "C"
+    assert aiff.tier == "A"
+    assert tiers.cap_by_origin(aiff, "mp3", 320).tier == "B"
+    capped = tiers.cap_by_origin(aiff, "aac", 130)
+    assert (capped.tier, capped.reasons) == ("C", ("lossless container, lossy original aac 130k",))
+    # a lossy file made from it carries no more than the original did
+    mp3 = tiers.paper_rating(exists=True, probe=_probe("mp3", 320))
+    assert tiers.cap_by_origin(mp3, "mp3", 128).tier == "D"
+    assert tiers.cap_by_origin(mp3, "mp3", 320) is mp3
+    missing = tiers.paper_rating(exists=False, probe=None)
+    assert tiers.cap_by_origin(missing, "mp3", 128) is missing  # a defect keeps its reason
 
 
 # ── verdict + flags ──────────────────────────────────────────────────────────
@@ -519,7 +523,7 @@ def test_a_schema_1_store_is_migrated_and_its_rows_follow_a_rename(
     con = sqlite3.connect(qstore)
     version = con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
     con.close()
-    assert version == str(store.SCHEMA_VERSION) == "2"
+    assert version == str(store.SCHEMA_VERSION) == "3"
 
 
 def test_a_row_moves_only_to_a_track_it_clearly_belongs_to(
