@@ -447,6 +447,8 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                         status: trackerToRowStatus(taskStatus),
                         stage: taskStatus,
                         convertedPath: task.converted_path || row.convertedPath,
+                        backupPath: task.backup_path || row.backupPath,
+                        note: task.note || row.note,
                         progress: typeof task.progress === 'number' ? task.progress : row.progress,
                         trackId: task.local_track_id || row.trackId,
                         bpm: typeof task.bpm === 'number' ? task.bpm : row.bpm,
@@ -652,6 +654,14 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                                             <p className="text-[10px] text-ink-muted font-mono">
                                                 {(f.file.size / (1024 * 1024)).toFixed(2)} MB
                                             </p>
+                                            {f.note && (
+                                                <p
+                                                    className="text-[10px] text-ink-muted truncate"
+                                                    title={f.note}
+                                                >
+                                                    {f.note}
+                                                </p>
+                                            )}
                                         </div>
                                         <div className="flex items-center gap-2">
                                             {f.status === 'uploading' && (
@@ -682,7 +692,11 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                                                         {f.convertedPath && (
                                                             <span
                                                                 className="text-[10px] font-mono text-ink-muted ml-2"
-                                                                title={f.convertedPath}
+                                                                title={
+                                                                    f.backupPath
+                                                                        ? `${f.convertedPath}\nOriginal: ${f.backupPath}`
+                                                                        : f.convertedPath
+                                                                }
                                                             >
                                                                 →{' '}
                                                                 {f.convertedPath
@@ -893,7 +907,8 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                                 </select>
                             </div>
                             <p className="text-[9px] text-ink-muted">
-                                Files already in this format are imported as they are.
+                                Files already in this format are imported as they are, unless you
+                                pick a lower bitrate or another sample rate.
                             </p>
                         </div>
                     )}
@@ -910,12 +925,10 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                             <span className="text-[11px] text-ink-primary">
                                 Backup originals before conversion
                             </span>
-                            <span
-                                className={`text-[9px] ${backupOriginals ? 'text-ink-muted' : 'text-warn'}`}
-                            >
+                            <span className="text-[9px] text-ink-muted">
                                 {backupOriginals
                                     ? 'Originals move to this folder after the converted file is checked and imported'
-                                    : 'Off: originals are deleted after the converted file is checked and imported'}
+                                    : 'Off: originals stay where they are, next to the converted file'}
                             </span>
                         </div>
                         <input
@@ -925,6 +938,11 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                             className="accent-amber2 w-3.5 h-3.5"
                         />
                     </label>
+                    {backupOriginals && convertOptions?.backup_dir_problem && (
+                        <p className="text-[9px] text-bad mt-1 px-2">
+                            This folder cannot be used: {convertOptions.backup_dir_problem}
+                        </p>
+                    )}
                     {backupDirDraft === null ? (
                         <div className="mt-2 p-2 bg-mx-input rounded-mx-xs border border-line-subtle flex items-center gap-2">
                             <FolderOpen size={11} className="text-ink-muted shrink-0" />
