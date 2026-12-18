@@ -122,6 +122,7 @@ from .library_artwork import COVERS_DIR, ArtworkPathError, resolve_artwork_path
 from .metadata_fixer import schema as fixer_log
 from .metadata_fixer import service as fixer_service
 from .phrase_generator import (
+    BEATS_PER_BAR,
     PhraseNotAnalysedError,
     commit_phrase_cues,
     detect_first_downbeat,
@@ -7429,6 +7430,10 @@ async def get_soundcloud_me(request: Request):
         logger.warning(f"[SC] Auth expired on /me fetch: {e}")
         raise HTTPException(401, detail="auth_expired")
 
+    except RateLimitError as e:
+        logger.warning(f"[SC] Rate limited on /me fetch: {e}")
+        raise HTTPException(429, detail="SoundCloud rate limit hit. Please wait and try again.")
+
     except Exception as e:
         logger.error(f"[SC] Failed to fetch user profile: {e}", exc_info=True)
         raise HTTPException(500, safe_error_message(e))
@@ -7852,6 +7857,7 @@ class PhraseGenerateRequest(BaseModel):
 
     track_id: int
     phrase_length: int | None = 16  # bars
+    align_downbeat: bool = False
 
 
 class PhraseCommitRequest(BaseModel):
@@ -7869,7 +7875,7 @@ async def phrase_generate(body: PhraseGenerateRequest):
     Uses stored beat grid from the Rekordbox DB.  Falls back to returning
     an empty list if the track has not been analysed.
 
-    Request body: {track_id, phrase_length?}
+    Request body: {track_id, phrase_length?, align_downbeat?}
     Returns: {status, data: {cues: [...]}}
     """
     logger.info(
@@ -7911,7 +7917,9 @@ async def phrase_generate(body: PhraseGenerateRequest):
         except Exception:
             pass
 
-        if track_path:
+        # Off by default, as in the batch: the grid already starts on Rekordbox's
+        # first downbeat, and the loudest-of-8-beats guess can move it off the bar.
+        if body.align_downbeat and track_path:
             downbeat_t = await asyncio.get_event_loop().run_in_executor(
                 None,
                 lambda: detect_first_downbeat(track_path, beats),
@@ -7919,7 +7927,7 @@ async def phrase_generate(body: PhraseGenerateRequest):
             # Trim beats before detected downbeat
             beats = [b for b in beats if b >= downbeat_t - 0.01]
 
-        cues = generate_phrase_cues(beats, phrase_length=phrase_len)
+        cues = generate_phrase_cues(beats, phrase_length=phrase_len * BEATS_PER_BAR)
         logger.info("[PHRASE] generated %d cues for track_id=%d", len(cues), body.track_id)
         return {"status": "ok", "data": {"cues": cues}}
 
@@ -8154,7 +8162,7 @@ async def _run_phrase_batch(
                     )
                     beats = [b for b in beats if b >= downbeat_t - 0.01]
 
-                cues = generate_phrase_cues(beats, phrase_length=phrase_length)
+                cues = generate_phrase_cues(beats, phrase_length=phrase_length * BEATS_PER_BAR)
                 if not any(c.get("type") == "phrase_start" for c in cues):
                     job["skipped"] += 1
                     _phrase_append_error(job, tid, title, "no phrase cues")
