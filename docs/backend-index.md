@@ -101,7 +101,7 @@ Marker convention in the route tables below:
 | GET | `/api/audio/analyze/{task_id}` | Poll analysis result: `{ status, bpm, key, confidence }` |
 | POST | `/api/audio/slice` `[AUTH]` | Slice audio file at beat positions |
 | POST | `/api/audio/render` `[AUTH]` | Render audio with FFmpeg (format conversion, export) |
-| POST | `/api/audio/import` `[AUTH]` `[RB]` | Import a local audio file into the library |
+| POST | `/api/audio/import` `[AUTH]` `[RB]` | Import a local audio file into the library. Optional form field `convert` = JSON of `ImportConvertOptions` (`target`, `bitrate_kbps` 32-320, `sample_rate`, `backup_originals`): the upload is converted first (`app/import_convert.py`), the row is the new file |
 | POST | `/api/track/{tid}/analyze` `[AUTH]` | Full analysis pipeline on single track. Optional body `{ depth? }` (`rekordbox` \| `high`; null → stored setting) |
 | POST | `/api/track/{tid}/analyze-full` `[AUTH]` | Analyze + write ANLZ files + update master.db in one call. Body: `{ force: bool, depth?: 'rekordbox'|'high' }` (depth null → stored `analysis_depth`; resolved once per request before the single-flight claim). 409 when not in live mode / live library not loaded (`db.get_analysis_writer()` is None) or when Rekordbox is running. Writer errors map by `reason` (`_ANALYZE_FULL_ERRORS`): `track_not_found` → 404, `no_anlz_path` / `audio_missing` → 409, anything else → 500; fixed `detail` strings, never the writer's `error` text (can hold an absolute path). Single-flight with `analyze-batch` (`_analysis_db_run_lock`): 409 while either runs. Before 2026-10 it answered 400 in every mode (`hasattr` probe on the facade). Ok body `data` = `_public_analysis_result`: no file paths, `anlz_paths` → `anlz_files` (kinds written, e.g. `["dat", "ext"]`) |
 | POST | `/api/library/analyze-batch` `[AUTH]` | Batch analyze multiple tracks; NDJSON streaming progress. Body: `{ track_ids: [int], force: bool, depth?: 'rekordbox'|'high' }` (depth resolved once per batch). Same 409 gates as `analyze-full`, incl. the shared single-flight slot; the stream's `finally` or the response's `BackgroundTask` frees it (whichever first), so a stream that never starts cannot leak it. One line per track via `_public_analysis_result`: `track_id`, `index`, `total`, `analyzed`/`skipped`/`errors` counters, `status`, `reason`, results (`bpm`, `key`, `camelot`, …), `anlz_files`; no file paths — an error's text is the fixed per-`reason` detail of `analyze-full` |
@@ -120,7 +120,7 @@ Marker convention in the route tables below:
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/library/status` | Library load state, mode (XML/live), path |
-| GET | `/api/library/quality-stats` | Lossless/lossy track counts of the loaded library by file extension (`LOSSLESS_SOURCE_EXTS` / `LOSSY_SOURCE_EXTS`, `library_format_swap`). Returns `{lossless, lossy, total}`, `total = lossless + lossy`; streaming entries and unknown extensions (e.g. `.wma`) count as neither; `.m4a` = lossy (ALAC not detected). Zeros when no library is loaded. Called by `ImportView` |
+| GET | `/api/library/quality-stats` | Lossless/lossy track counts of the loaded library by file extension (`LOSSLESS_SOURCE_EXTS` / `LOSSY_SOURCE_EXTS`, `library_format_swap`). Counts only rows whose file exists on disk. Returns `{lossless, lossy, total, missing}`, `total = lossless + lossy`, `missing` = rows with a path but no file; streaming entries and unknown extensions (e.g. `.wma`) count as neither; `.m4a` = lossy (ALAC not detected). Zeros when no library is loaded. Called by `ImportView` |
 | POST | `/api/library/mode` `[AUTH]` | Switch between XML and live (SQLite) mode |
 | POST | `/api/library/load` `[AUTH]` | Load a Rekordbox XML file into memory |
 | POST | `/api/library/unload` `[AUTH]` | Unload current library |
@@ -128,12 +128,14 @@ Marker convention in the route tables below:
 | POST | `/api/library/sync` `[AUTH]` | Persist current state (XML mode writes rekordbox.xml; live mode is a no-op) |
 | POST | `/api/library/smart-playlists` `[AUTH]` `[RB]` | Generate smart playlists from rules |
 | POST | `/api/library/scan-folder` `[AUTH]` `[RB]` | Background scan of a directory; auto-imports audio files not yet in library. Body: `{ path: str }`. Dedup per file against the live `db.tracks` via `_is_known_audio_path`; `resolve()` memoised in `_resolve_cached`, cleared at batch start |
-| POST | `/api/library/import-paths` `[AUTH]` `[RB]` | Bulk-import a list of explicit file paths (files or folders). Same dedup as scan-folder: live `db.tracks` per file (a track another writer adds mid-batch is skipped, not re-imported), memo cleared at batch start |
+| POST | `/api/library/import-paths` `[AUTH]` `[RB]` | Bulk-import a list of explicit file paths (files or folders). Optional `convert` block (same fields as `/api/audio/import`): per file convert -> import -> original into the backup folder; 409 when the target has no encoder or the Rekordbox library cannot hold it; a refused backup folder answers like an export folder (403 / 409 / 422). Same dedup as scan-folder: live `db.tracks` per file (a track another writer adds mid-batch is skipped, not re-imported), memo cleared at batch start |
 | POST | `/api/library/clean-titles` `[AUTH]` `[RB]` | Clean track title strings (remove tags, fix encoding) |
 | GET | `/api/library/folder-watcher/status` | Report active folder-watcher state |
 | POST | `/api/library/folder-watcher/add` `[AUTH]` | Register a folder for auto-watch + auto-import |
 | POST | `/api/library/folder-watcher/remove` `[AUTH]` | Stop watching a folder |
-| GET | `/api/import/tasks` | List pending/completed import tasks |
+| GET | `/api/import/tasks` | List pending/completed import tasks. Converted files: stage `Converting`, fields `converted_path`, `backup_path`, `note` |
+| GET | `/api/import/options` `[AUTH]` | Import panel: convert targets with `available` + `reason` (no encoder / not possible in the Rekordbox library), sample rates per target, backup folder + `backup_dir_problem` |
+| POST | `/api/import/backup-dir` `[AUTH]` | Set the folder for originals of converted imports (`{path}`, empty = default `~/Music/LMS Import Originals`). Validated like export folders; returns the same payload as `/api/import/options` |
 | POST | `/api/import/tasks/clear` `[AUTH]` | Clear completed import tasks |
 | POST | `/api/debug/load_xml` `[AUTH]` | Debug endpoint: reload XML from disk |
 

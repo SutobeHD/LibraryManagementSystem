@@ -3,7 +3,7 @@ slug: import-panel-convert-backup
 title: Import panel - convert on import + backup originals wired to the import routes
 owner: claude
 created: 2026-12-17
-last_updated: 2026-12-17
+last_updated: 2026-12-18
 tags: [import, format-converter, backend, frontend, settings]
 related: [library-format-converter, download-format-setting, quality-tiers-audit]
 supersedes: []
@@ -55,9 +55,10 @@ Answer: "Anbinden (Empfohlen): An die Import-Route anbinden, die Konvertierung l
 - Convert BEFORE import, per file: original -> converter helpers -> preflight -> `process_import(converted)`. Row = real values of the new file; analysis on the final file; XML + live mode; no master.db snapshot.
 - Targets: converter's AIFF / FLAC / WAV / MP3 first (standard), extras ALAC / AAC (M4A) / OGG / Opus / WMA as encode-only entries next to `TARGET_CONFIG` (engine keeps its 4). Unavailable encoder -> option disabled with reason.
 - Lossy bitrate = panel choice, max 320; lossy source never above its own rate (MP3 snapped to CBR steps). Sample rate: Original or 44.1 / 48 / 96 kHz, limited per target (MP3 / WMA <= 48 kHz, Opus 48 kHz).
-- Same format already (rate kept, bitrate not lower) -> imported as is, nothing moved.
+- Same format already (rate kept, bitrate not lower) -> imported as is, nothing moved, row says so.
 - Order: convert to work file -> preflight -> rename -> import -> original handled. Failure anywhere before import end -> converted file removed, original untouched.
-- Backup on -> original moved to `<backup folder>/<YYYYMMDD-HHMMSS>/<name>` (rename, cross-drive copy + sha256 check) + `import-originals.json` (original / backup / converted path, sha256, source codec / kbps / rate, target). Backup off -> original deleted after the import.
+- Backup on -> original moved to `<backup folder>/<YYYY-MM-DD>/<name>` (rename, cross-drive copy + sha256 check) + one line in `import-originals.jsonl` (original / backup / converted path, sha256, source codec / kbps / rate, target). Move fails -> original stays, row says where. Backup off -> user's original stays where it is; only the app's own upload copy goes.
+- Live library + format rbox cannot hold (`.ogg` `.opus` `.wma` `.aac` `.alac`) -> refused with a message; as convert target disabled with reason, as convert source fine.
 - Backup folder = setting `import_backup_dir`, empty = default `~/Music/LMS Import Originals` (user's music library folder, visible). Validated like export dirs (`_validate_export_dir`), shown + changeable in the panel.
 - Quality stats count only rows whose file exists; response gains `missing`.
 
@@ -65,14 +66,16 @@ Answer: "Anbinden (Empfohlen): An die Import-Route anbinden, die Konvertierung l
 
 ### Files touched
 - `app/library_format_swap.py` — edit — encode-only extra targets, lossy kbps cap for every lossy target, `max_kbps` in `_run_ffmpeg_convert`, resample-aware `_check_output`
-- `app/import_convert.py` — new — options model, per-file convert + backup / delete + manifest, backup-dir default
+- `app/import_convert.py` — new — options model, per-file convert + tag carry-over + backup + manifest, backup-dir default
+- `app/live_database.py` / `app/database.py` — edit — `import_refusal`, BitRate / SampleRate / BitDepth of new rows
+- `app/audio_tags.py`, `app/usb_artwork.py` — edit — WMA read keys, embedded covers of AIFF / WAV
 - `app/main.py` — edit — both import routes take `convert`; `GET /api/import/options`, `POST /api/import/backup-dir`; quality-stats counts existing files
 - `app/services.py` — edit — settings default `import_backup_dir`
 - `frontend/src/components/ImportView.jsx` — edit — send options, targets from backend, backup folder row
 - `tests/test_import_convert.py` — new; `tests/test_library_quality_stats.py` — edit
 
 ### Testing
-- pytest: kbps / rate rules, convert + preflight on real ffmpeg (skip without encoder), backup move byte-identical + manifest, backup off delete, failures keep the original, routes pass options, backup-dir validation, quality stats.
+- pytest: kbps / rate rules, convert + preflight on real ffmpeg (skip without encoder), backup move byte-identical + manifest, backup off keeps the original, failures keep the original, routes pass options, backup-dir validation, quality stats.
 - PC proof (library copy, files under tmp/): 5 files convert on (AIFF -> MP3 320, FLAC -> AIFF) + backup on; convert off -> nothing converted; rows read back fresh; sha256 of backups.
 - UI: Browser pane, one screenshot.
 
