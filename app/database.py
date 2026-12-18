@@ -156,6 +156,9 @@ atexit.register(flush_pending_saves)
 
 
 class RekordboxXMLDB:
+    #: What ``load_xml`` replaces, and puts back when the file fails halfway.
+    _LOADED_STATE = ("_xml_path", "tracks", "playlists", "playlists_tracks", "artists", "genres")
+
     def __init__(self):
         self._xml_path = Path("rekordbox.xml")
         self.tracks = {}  # ID -> Track Dict
@@ -249,9 +252,17 @@ class RekordboxXMLDB:
             self._dirty = False
             self._flush_cv.notify_all()
 
-    def load_xml(self, path: str):
+    def load_xml(self, path: str) -> bool:
+        """Replace the library in memory with the file at ``path``. False = nothing replaced.
+
+        All or nothing: a file that broke halfway used to leave its first tracks in
+        memory, bound to that file, and the next save wrote the fragment over it. Call
+        this through ``RekordboxDB.load_library``: ``tracks`` is half full while it runs,
+        so no save may get in between.
+        """
         if self._dirty and not self.flush():
             logger.warning("load_xml: unsaved changes to %s are lost", self._xml_path)
+        before = {name: getattr(self, name) for name in self._LOADED_STATE}
         try:
             tree = ET.parse(path)
             root = tree.getroot()
@@ -267,6 +278,9 @@ class RekordboxXMLDB:
             # PARSE PLAYLISTS (accept both schemas: with or without ROOT wrapper)
             playlists_root = root.find("PLAYLISTS")
             self.playlists = []
+            # Keyed by position + name: entries of the library before this one would join
+            # a playlist of the same name here.
+            self.playlists_tracks = defaultdict(list)
             if playlists_root is not None:
                 top_nodes = playlists_root.findall("NODE")
                 # Standard Rekordbox-XML: single ROOT wrapper of Type=0 carrying all top-level playlists
@@ -285,6 +299,8 @@ class RekordboxXMLDB:
             )
             return True
         except Exception as e:
+            for name, value in before.items():
+                setattr(self, name, value)
             logger.error(f"Failed to load XML: {e}")
             return False
 
@@ -1144,7 +1160,7 @@ class RekordboxDB:
             if not path:
                 path = "rekordbox.xml"
             success = self.xml_db.load_xml(path)
-            self.loaded = success
+            self.loaded = self.xml_db.loaded  # a failed load leaves the open library open
             return success
 
     def unload_library(self) -> bool:

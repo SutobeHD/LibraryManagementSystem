@@ -9,6 +9,7 @@ still answered "success".
 from __future__ import annotations
 
 import asyncio
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import httpx
@@ -122,6 +123,21 @@ def test_failed_load_puts_the_old_file_back(
     assert r.status_code == 400, r.text
     assert Path("rekordbox.xml").read_bytes() == old
     assert _backups() == []
+
+
+def test_upload_that_breaks_halfway_leaves_the_old_library_open(
+    xml_db: RekordboxDB, auth_token: dict[str, str]
+) -> None:
+    """The old file came back, but memory kept the upload's first track for the next save."""
+    upload = _xml("New one", "New two").replace(b'TrackID="2"', b'TrackID="2" BitRate="320.0"')
+
+    r = _upload(upload, auth_token)
+
+    assert r.status_code == 400, r.text
+    assert xml_db.loaded
+    assert xml_db.update_tracks_metadata(["1"], {"Comment": "after the refusal"})
+    saved = ET.parse("rekordbox.xml").findall("COLLECTION/TRACK")
+    assert [(t.get("Name"), t.get("Comments")) for t in saved] == [("Old one", "after the refusal")]
 
 
 def test_pending_changes_are_saved_into_the_backup_not_over_the_upload(
