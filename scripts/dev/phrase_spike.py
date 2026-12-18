@@ -39,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from app.anlz_cue_patch import _walk_tags  # noqa: E402
 from app.config import DB_FILENAME  # noqa: E402
 from app.phrase_generator import (  # noqa: E402
+    BEATS_PER_BAR,
     commit_phrase_cues,
     extract_beats_from_db,
     generate_phrase_cues,
@@ -115,7 +116,7 @@ def main() -> int:
     if not beats:
         print("ERROR: no beat grid for this track — analyse it first")
         return 2
-    cues = generate_phrase_cues(beats, phrase_length=args.phrase_length)
+    cues = generate_phrase_cues(beats, phrase_length=args.phrase_length * BEATS_PER_BAR)
     phrase_cues = [c for c in cues if c.get("type") == "phrase_start"]
     print(f"generated  : {len(phrase_cues)} phrase cues (every {args.phrase_length} bars)")
 
