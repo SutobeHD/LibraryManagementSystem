@@ -44,6 +44,7 @@ import shutil
 import subprocess
 import threading
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -199,9 +200,11 @@ class TrackPlan:
     source_file_size: int
     copy_only: bool = False
     # The row's stored FolderPath / FileNameL ("C:/..." from Rekordbox), not
-    # str(Path): a provisional manifest entry restores them verbatim.
+    # str(Path): a provisional manifest entry restores them verbatim. Same for
+    # the stored BitRate / BitDepth / SampleRate.
     source_folder_path: str = ""
     source_file_name_l: str = ""
+    source_audio: dict[str, int | None] = field(default_factory=dict)
 
 
 @dataclass
@@ -419,6 +422,37 @@ def _probe_bit_depth(audio_path: Path) -> int | None:
             continue
     best = max(depths, default=0)
     return best or None
+
+
+# Audio columns of a djmdContent row: BitRate (kbps), BitDepth, SampleRate.
+_ROW_AUDIO_COLUMNS = ("bit_rate", "bit_depth", "sample_rate")
+# Rekordbox stores 16 for a codec without a bit depth (every analysed MP3 / AAC row).
+_ROW_LOSSY_BIT_DEPTH = 16
+
+
+def _stored_row_audio(row: Any) -> dict[str, int | None]:
+    """The row's BitRate / BitDepth / SampleRate as stored, for the manifest."""
+    values = {col: getattr(row, col, None) for col in _ROW_AUDIO_COLUMNS}
+    return {col: v if isinstance(v, int) else None for col, v in values.items()}
+
+
+def _probe_row_audio(path: Path) -> dict[str, int]:
+    """BitRate / BitDepth / SampleRate of a converted file for its library row.
+
+    The file's real values (user decision 2026-12-17), in Rekordbox's units: kbps cut
+    off, not rounded (a 24-bit 44.1 kHz WAV is 2116), 16 bit for a lossy codec. FLAC gets
+    its average bitrate, where Rekordbox itself leaves 0. ``RuntimeError`` when ffprobe
+    cannot tell: the track then fails before its original is renamed.
+    """
+    bps = _probe_bitrate_bps(path)
+    rate = _probe_sample_rate(path)
+    if not bps or not rate:
+        raise RuntimeError("ffprobe reports no bitrate / sample rate for the converted file")
+    return {
+        "bit_rate": bps // 1000,
+        "bit_depth": _probe_bit_depth(path) or _ROW_LOSSY_BIT_DEPTH,
+        "sample_rate": rate,
+    }
 
 
 def _pcm_codec_for(src: Path, target: str) -> str | None:
@@ -771,8 +805,9 @@ _SNAPSHOT_README = """\
 Emergency backup of master.db, taken before format-converter batch {timestamp}.
 
 The app never restores it. Rollback in the Format Converter undoes the batch
-track by track (row path / name / type / size, file renames, converted file)
-and keeps every library change made after the batch.
+track by track (row path / name / type / size / bitrate / bit depth / sample
+rate, file renames, converted file) and keeps every library change made after
+the batch.
 
 Manual restore - drops EVERY library change made after {timestamp}:
   1. Close this app and Rekordbox.
@@ -1091,6 +1126,7 @@ class FormatSwapEngine:
                         source_file_size=int(getattr(c, "file_size", 0) or 0),
                         source_folder_path=str(c.folder_path),
                         source_file_name_l=name_l if isinstance(name_l, str) else "",
+                        source_audio=_stored_row_audio(c),
                     )
                 )
             except (TypeError, ValueError):
@@ -1469,6 +1505,7 @@ class FormatSwapEngine:
                         work.unlink()  # leftover of an interrupted run
                     _run_ffmpeg_convert(src, work, sample_rate, self.target)
                     _check_output(src, work)
+                    new_audio = _probe_row_audio(work)
                     # Rollback deletes a file at the converted name only while it
                     # still has this size once the backup is gone (_not_the_batch_file).
                     target_size = work.stat().st_size
@@ -1524,6 +1561,7 @@ class FormatSwapEngine:
                             "file_name_l": plan.source_file_name_l or src.name,
                             "file_type": plan.source_file_type,
                             "file_size": plan.source_file_size,
+                            **plan.source_audio,
                             "audio_backup": str(backup_audio),
                             "audio_size": audio_size,
                         },
@@ -1549,6 +1587,8 @@ class FormatSwapEngine:
                     _store_batch(bid, result)
                     continue
 
+                # Rekordbox stores "C:/..."; str(Path) would write backslashes.
+                new_folder_path = dst.as_posix()
                 try:
                     new_size = dst.stat().st_size
                     # Read inside the lock: update_content writes the whole row, so
@@ -1559,10 +1599,13 @@ class FormatSwapEngine:
                         old_file_name_l = c.file_name_l
                         old_file_type = int(c.file_type)
                         old_file_size = int(c.file_size or 0)
-                        c.folder_path = str(dst)
+                        old_audio = _stored_row_audio(c)
+                        c.folder_path = new_folder_path
                         c.file_name_l = dst.name
                         c.file_type = target_file_type
                         c.file_size = new_size
+                        for col, value in new_audio.items():
+                            setattr(c, col, value)
                         rbox_db.update_content(c)
                 except Exception as e:  # pyrekordbox raises generic MasterDbError
                     logger.error("DB update failed for %s: %s", plan.content_id, e)
@@ -1600,18 +1643,20 @@ class FormatSwapEngine:
                         "file_name_l": old_file_name_l,
                         "file_type": old_file_type,
                         "file_size": old_file_size,
+                        **old_audio,
                         "audio_backup": str(backup_audio),
                         "audio_size": audio_size,
                     },
                     "new": {
-                        "folder_path": str(dst),
+                        "folder_path": new_folder_path,
                         "file_name_l": dst.name,
                         "file_type": target_file_type,
                         "file_size": new_size,
+                        **new_audio,
                     },
                 }
                 save_manifest()
-                self._set_cached_path(plan.content_id, str(dst))
+                self._sync_cached_row(plan.content_id, new_folder_path, new_audio)
                 result.tracks_converted += 1
                 import_tracker.update(task_id, status="Completed", progress=100)
                 _store_batch(bid, result)
@@ -1621,12 +1666,13 @@ class FormatSwapEngine:
         _store_batch(bid, result)
         return result
 
-    def _set_cached_path(self, content_id: str, path: str) -> None:
-        """Point the loaded library's cached row at ``path``.
+    def _sync_cached_row(self, content_id: str, path: str, audio: Mapping[str, Any]) -> None:
+        """Point the loaded library's cached row at ``path`` with its bitrate / sample rate.
 
-        Without it the track list kept the renamed-away source path until the
-        next library reload, and the folder watcher took the new file for an
-        unknown one.
+        Without it the track list kept the renamed-away source path and the old
+        bitrate until the next library reload, and the folder watcher took the new
+        file for an unknown one. ``audio`` = row columns (_ROW_AUDIO_COLUMNS); a
+        column it does not name keeps its cached value.
         """
         tracks = getattr(self.live_db, "tracks", None)
         if not isinstance(tracks, dict):
@@ -1634,6 +1680,9 @@ class FormatSwapEngine:
         row = tracks.get(content_id)
         if isinstance(row, dict):
             row["path"] = path
+            for col, key in (("bit_rate", "Bitrate"), ("sample_rate", "SampleRate")):
+                if col in audio:
+                    row[key] = int(audio[col] or 0)
 
     # — Export copies —
 
@@ -1803,14 +1852,14 @@ class FormatSwapEngine:
         """Undo one batch, track by track, from its manifest. Returns counters.
 
         Per track only what the batch changed goes back: the row's FolderPath,
-        FileNameL, FileType and FileSize (``db_lock`` + ``update_content``, the
-        batch's own write path), the ``.backup-<ts>`` file to its original name,
-        and the converted file is deleted. Other columns and rows stay as they
-        are, so edits made after the batch survive. master.db is never copied:
-        the snapshot next to the manifest is a manual emergency backup. Copying
-        it over the open database broke the running session (PC 2026-11-28:
-        the mapped -shm refused, every read failed until a restart) and dropped
-        every edit made after the batch.
+        FileNameL, FileType, FileSize, BitRate, BitDepth and SampleRate (``db_lock``
+        + ``update_content``, the batch's own write path), the ``.backup-<ts>`` file
+        to its original name, and the converted file is deleted. Other columns and
+        rows stay as they are, so edits made after the batch survive. master.db is
+        never copied: the snapshot next to the manifest is a manual emergency
+        backup. Copying it over the open database broke the running session (PC
+        2026-11-28: the mapped -shm refused, every read failed until a restart) and
+        dropped every edit made after the batch.
 
         A track whose row no longer points at the converted file (moved or
         converted again since), whose original name holds another file, or
@@ -1972,6 +2021,10 @@ class FormatSwapEngine:
                     row.file_size = (
                         int(file_size) if file_size is not None else original.stat().st_size
                     )
+                    # Batches before 2026-12-18 never touched these and do not list them.
+                    for col in _ROW_AUDIO_COLUMNS:
+                        if col in orig:
+                            setattr(row, col, orig[col])
                     rbox_db.update_content(row)
                     done["rows_restored"] = 1
                     on_original = True
@@ -1988,7 +2041,7 @@ class FormatSwapEngine:
 
         # Here the row is on the original again (or gone) and the original is back.
         if on_original:
-            self._set_cached_path(cid, str(orig["folder_path"]))
+            self._sync_cached_row(cid, str(orig["folder_path"]), orig)
         if converted is not None and converted != original and converted.exists():
             try:
                 converted.unlink()

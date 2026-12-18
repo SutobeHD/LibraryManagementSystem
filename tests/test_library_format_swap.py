@@ -753,6 +753,10 @@ def _mp3_with_cover(path: Path) -> Path:
     return path
 
 
+# What ffprobe says about a 16-bit 44.1 kHz stereo AIFF.
+AIFF_AUDIO = {"bit_rate": 1411, "bit_depth": 16, "sample_rate": 44100}
+
+
 @pytest.fixture
 def swap_env(tmp_path, monkeypatch):
     """One m4a library row on disk + an engine wired to tmp dirs; ffmpeg faked."""
@@ -769,8 +773,9 @@ def swap_env(tmp_path, monkeypatch):
     monkeypatch.setattr(lfs, "_rekordbox_dir", lambda: tmp_path / "rb")
     monkeypatch.setattr(lfs, "_check_rekordbox_running", lambda: False)
     monkeypatch.setattr(lfs, "_probe_sample_rate", lambda _p: 44100)
-    # Faked encodes are no audio; TestOutputPreflight drives the real check.
+    # Faked encodes are no audio; TestOutputPreflight / TestRowValues drive the real ones.
     monkeypatch.setattr(lfs, "_check_output", lambda _src, _out: None)
+    monkeypatch.setattr(lfs, "_probe_row_audio", lambda _p: dict(AIFF_AUDIO))
     return SimpleNamespace(
         src=src,
         dst=music / "a.aiff",
@@ -844,10 +849,10 @@ class TestInPlaceFileSafety:
         assert swap_env.dst.read_bytes() == b"A" * 4096
         assert not swap_env.work.exists()
         assert not swap_env.src.exists()  # renamed to .backup-<ts>
-        assert swap_env.content.folder_path == str(swap_env.dst)
+        assert swap_env.content.folder_path == swap_env.dst.as_posix()
         assert swap_env.content.file_type == FILE_TYPE_AIFF
         # The loaded library follows: the old path no longer exists on disk.
-        assert swap_env.live.tracks["7"]["path"] == str(swap_env.dst)
+        assert swap_env.live.tracks["7"]["path"] == swap_env.dst.as_posix()
 
     def test_failed_encode_leaves_no_partial_file(self, swap_env, monkeypatch):
         def _fake(src, dst, sample_rate, target, ffmpeg_bin=None):
@@ -1052,7 +1057,7 @@ def rollback_env(swap_env, monkeypatch):
         monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _fake_encode)
         res = swap_env.engine.execute(swap_env.scope)
         assert res.tracks_converted == 1, res.failures
-        assert fake.rows["7"]["folder_path"] == str(swap_env.dst)
+        assert fake.rows["7"]["folder_path"] == swap_env.dst.as_posix()
         return Path(res.manifest_path).name
 
     swap_env.convert = convert
@@ -1175,7 +1180,7 @@ class TestPerTrackRollback:
         assert "exists next to its backup" in res["skipped"][0]["reason"]
         assert env.src.read_bytes() == b"a new file under the old name"
         assert env.dst.exists()
-        assert env.fake.rows["7"]["folder_path"] == str(env.dst)
+        assert env.fake.rows["7"]["folder_path"] == env.dst.as_posix()
 
     def test_missing_original_audio_keeps_the_converted_file(self, rollback_env):
         env = rollback_env
@@ -1187,7 +1192,7 @@ class TestPerTrackRollback:
 
         assert "original audio missing" in res["skipped"][0]["reason"]
         assert env.dst.read_bytes() == b"A" * 4096  # the only copy of the track
-        assert env.fake.rows["7"]["folder_path"] == str(env.dst)
+        assert env.fake.rows["7"]["folder_path"] == env.dst.as_posix()
 
     def test_second_rollback_changes_nothing(self, rollback_env):
         env = rollback_env
@@ -1341,7 +1346,7 @@ class TestPerTrackRollback:
 
         assert (res["rows_restored"], res["audio_restored"], res["target_deleted"]) == (0, 1, 0)
         assert "row not reset" in res["skipped"][0]["reason"]
-        assert env.fake.rows["7"]["folder_path"] == str(env.dst)
+        assert env.fake.rows["7"]["folder_path"] == env.dst.as_posix()
         assert env.dst.exists() and env.src.exists()  # the row's file is still there
 
         env.fake.fail = None
@@ -1363,7 +1368,7 @@ class TestPerTrackRollback:
 
         assert "is another file now" in res["skipped"][0]["reason"]
         assert env.dst.exists()
-        assert env.fake.rows["7"]["folder_path"] == str(env.dst)
+        assert env.fake.rows["7"]["folder_path"] == env.dst.as_posix()
 
     def test_rekordbox_starting_mid_rollback_stops_it(self, tmp_path, monkeypatch):
         music = tmp_path / "m"
@@ -1476,6 +1481,108 @@ class TestPerTrackRollback:
 
 
 _REAL_CHECK_OUTPUT = lfs._check_output
+_REAL_PROBE_ROW_AUDIO = lfs._probe_row_audio
+
+
+class TestRowValues:
+    """The row gets the new file's real bitrate / depth / rate and a "C:/..." path."""
+
+    M4A_ROW = {"bit_rate": 256, "bit_depth": 16, "sample_rate": 48000}
+
+    def _convert(self, env) -> tuple[str, dict]:
+        env.fake.rows["7"].update(self.M4A_ROW, folder_path=env.src.as_posix())
+        env.live.tracks["7"].update(Bitrate=256, SampleRate=48000)
+        name = env.convert()
+        folder = name.removeprefix("manifest-").removesuffix(".json")
+        manifest = json.loads((env.backups / folder / name).read_text(encoding="utf-8"))
+        return name, manifest["tracks"][0]
+
+    def test_row_manifest_and_loaded_library_carry_the_real_values(self, rollback_env):
+        env = rollback_env
+        _name, entry = self._convert(env)
+
+        row = env.fake.rows["7"]
+        assert {k: row[k] for k in AIFF_AUDIO} == AIFF_AUDIO
+        assert row["folder_path"] == env.dst.as_posix() and "\\" not in row["folder_path"]
+        assert {k: entry["new"][k] for k in AIFF_AUDIO} == AIFF_AUDIO
+        assert {k: entry["original"][k] for k in self.M4A_ROW} == self.M4A_ROW
+        cached = env.live.tracks["7"]
+        assert (cached["path"], cached["Bitrate"], cached["SampleRate"]) == (
+            env.dst.as_posix(),
+            1411,
+            44100,
+        )
+
+    def test_rollback_restores_them(self, rollback_env):
+        env = rollback_env
+        name, _entry = self._convert(env)
+        assert env.engine.rollback(name)["rows_restored"] == 1
+        row = env.fake.rows["7"]
+        assert {k: row[k] for k in self.M4A_ROW} == self.M4A_ROW
+        cached = env.live.tracks["7"]
+        assert (cached["Bitrate"], cached["SampleRate"]) == (256, 48000)
+
+    def test_rollback_restores_an_unanalysed_rows_empty_values(self, rollback_env):
+        env = rollback_env
+        env.fake.rows["7"].update(bit_rate=None, bit_depth=None, sample_rate=None)
+        name = env.convert()
+        assert env.fake.rows["7"]["bit_rate"] == 1411
+        assert env.engine.rollback(name)["rows_restored"] == 1
+        row = env.fake.rows["7"]
+        assert (row["bit_rate"], row["bit_depth"], row["sample_rate"]) == (None, None, None)
+
+    def test_rollback_of_an_older_batch_leaves_the_values_alone(self, rollback_env):
+        # Manifests written before 2026-12-18 do not list them: nothing to restore.
+        env = rollback_env
+        name, _entry = self._convert(env)
+        folder = env.backups / name.removeprefix("manifest-").removesuffix(".json")
+        manifest = json.loads((folder / name).read_text(encoding="utf-8"))
+        for part in ("original", "new"):
+            for key in self.M4A_ROW:
+                del manifest["tracks"][0][part][key]
+        (folder / name).write_text(json.dumps(manifest), encoding="utf-8")
+
+        assert env.engine.rollback(name)["rows_restored"] == 1
+
+        assert {k: env.fake.rows["7"][k] for k in AIFF_AUDIO} == AIFF_AUDIO
+        assert env.live.tracks["7"]["Bitrate"] == 1411
+
+    def test_unreadable_values_fail_the_track_before_any_rename(self, rollback_env, monkeypatch):
+        env = rollback_env
+
+        def _unreadable(_path):
+            raise RuntimeError("ffprobe reports no bitrate / sample rate for the converted file")
+
+        monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _fake_encode)
+        monkeypatch.setattr(lfs, "_probe_row_audio", _unreadable)
+        before = dict(env.fake.rows["7"])
+        res = env.engine.execute(env.scope)
+        assert (res.tracks_converted, res.tracks_failed) == (0, 1)
+        assert env.src.exists() and not env.dst.exists() and not env.work.exists()
+        assert env.fake.rows["7"] == before and env.fake.writes == []
+
+    @pytest.mark.parametrize(
+        ("bps", "depth", "rate", "expected"),
+        [
+            (2_116_800, 24, 44100, (2116, 24, 44100)),  # Rekordbox's own 24-bit WAV rows
+            (1_536_000, 16, 48000, (1536, 16, 48000)),
+            (320_000, None, 44100, (320, 16, 44100)),  # no depth in a lossy codec
+        ],
+    )
+    def test_probe_uses_rekordboxs_units(self, monkeypatch, bps, depth, rate, expected):
+        monkeypatch.setattr(lfs, "_probe_bitrate_bps", lambda _p: bps)
+        monkeypatch.setattr(lfs, "_probe_bit_depth", lambda _p: depth)
+        monkeypatch.setattr(lfs, "_probe_sample_rate", lambda _p: rate)
+        got = _REAL_PROBE_ROW_AUDIO(Path("x.aiff"))
+        assert (got["bit_rate"], got["bit_depth"], got["sample_rate"]) == expected
+
+    @pytest.mark.parametrize(("bps", "rate"), [(None, 44100), (320_000, None)])
+    def test_probe_refuses_to_guess(self, monkeypatch, bps, rate):
+        monkeypatch.setattr(lfs, "_probe_bitrate_bps", lambda _p: bps)
+        monkeypatch.setattr(lfs, "_probe_bit_depth", lambda _p: 16)
+        monkeypatch.setattr(lfs, "_probe_sample_rate", lambda _p: rate)
+        with pytest.raises(RuntimeError, match="no bitrate / sample rate"):
+            _REAL_PROBE_ROW_AUDIO(Path("x.aiff"))
 
 
 class TestOutputPreflight:
@@ -1650,7 +1757,7 @@ class TestSnapshotOnlyWhenSomethingConverts:
         assert entry["target"] == str(swap_env.dst)
         assert entry["target_size"] == 4096
         assert entry["original"]["audio_size"] == 1200
-        assert entry["new"]["folder_path"] == str(swap_env.dst)
+        assert entry["new"]["folder_path"] == swap_env.dst.as_posix()
 
     def test_failed_snapshot_stops_the_batch_before_any_rename(self, rollback_env, monkeypatch):
         # The snapshot runs after the first encode. Disk full there let the error
