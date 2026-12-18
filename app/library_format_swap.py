@@ -256,6 +256,31 @@ def _store_batch(batch_id: str, result: ExecuteResult) -> None:
         _BATCHES[batch_id] = result
 
 
+def open_batch(mode: str = "in_place") -> str:
+    """Register a batch before its thread starts; returns the id to poll.
+
+    The first poll arrives while the engine still scans for Rekordbox or plans, and an
+    error there would leave an id nobody knows: the UI polled 404 and spun forever.
+    """
+    batch_id = uuid.uuid4().hex[:12]
+    _store_batch(
+        batch_id,
+        ExecuteResult(
+            batch_id=batch_id,
+            manifest_path="",
+            tracks_planned=0,
+            tracks_converted=0,
+            tracks_failed=0,
+            failures=[],
+            aborted=False,
+            timestamp=datetime.now().strftime("%Y%m%d-%H%M%S"),
+            finished=False,
+            mode=mode,
+        ),
+    )
+    return batch_id
+
+
 def _failure(plan: TrackPlan, error: str) -> dict[str, str]:
     """One entry of ``ExecuteResult.failures``; the UI lists ``name`` with ``error``."""
     return {"id": plan.content_id, "name": plan.source_path.name, "error": error}
@@ -794,7 +819,8 @@ def _check_output(src: Path, out: Path) -> None:
         )
     if abs(got.samples - want.samples) > want.sample_rate * PREFLIGHT_TOLERANCE_SEC:
         raise RuntimeError(
-            f"output check failed: {got.samples} samples, source {want.samples} "
+            f"output check failed: {got.samples / want.sample_rate:.1f} s long, source "
+            f"{want.samples / want.sample_rate:.1f} s "
             f"({(got.samples - want.samples) / want.sample_rate:+.3f} s)"
         )
     want_sec = want.samples / want.sample_rate

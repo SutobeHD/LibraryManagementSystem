@@ -208,7 +208,11 @@ const FormatConverterView = () => {
 
     useEffect(() => {
         if (!polledBatch || !batchId) return;
-        setBatchStatus(polledBatch);
+        // Planned stays at the preview's count until the engine has planned the batch.
+        setBatchStatus((prev) => ({
+            ...polledBatch,
+            tracks_planned: polledBatch.tracks_planned || prev?.tracks_planned || 0,
+        }));
         if (!polledBatch.finished || announcedBatchRef.current === batchId) return;
         announcedBatchRef.current = batchId;
         setFinishedBatchId(batchId);

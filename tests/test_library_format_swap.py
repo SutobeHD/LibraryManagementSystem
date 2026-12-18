@@ -859,6 +859,86 @@ class TestRekordboxRunningBatch:
         assert r.json()["detail"].startswith("Rekordbox is running")
 
 
+@pytest.mark.parametrize(
+    ("route", "method", "mode"),
+    [("execute", "execute", "in_place"), ("export", "export_copies", "export_copies")],
+)
+class TestBatchIsKnownBeforeItsThread:
+    """The UI polls as soon as the route has answered; the engine stores its own entry only
+    after the Rekordbox scan and the planning."""
+
+    def _run(self, monkeypatch, auth_token, tmp_path, route, method, work, until_finished):
+        import httpx
+
+        from app import main
+
+        live = SimpleNamespace(mode="live", active_db=SimpleNamespace(list_mytags=lambda: []))
+        monkeypatch.setattr(main, "db", live)
+        monkeypatch.setattr(main, "_is_rekordbox_running", lambda: False)
+        monkeypatch.setattr(main, "_validate_export_dir", lambda _d: tmp_path / "out")
+        monkeypatch.setattr(
+            lfs.ffmpeg_resolver,
+            "resolve_for_encoder",
+            lambda enc: ResolvedFfmpeg(available=True, binary="ff", source="x", reason=None),
+        )
+        monkeypatch.setattr(FormatSwapEngine, method, work)
+
+        async def go():
+            transport = httpx.ASGITransport(app=main.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+                r = await c.post(
+                    f"/api/library/format-swap/{route}",
+                    json={
+                        "target": "aiff",
+                        "scope": {"kind": "track_ids", "ids": ["1"]},
+                        "dest_dir": str(tmp_path),
+                    },
+                    headers=auth_token,
+                )
+                assert r.status_code == 200, r.text
+                url = f"/api/library/format-swap/batch/{r.json()['batch_id']}"
+                for _ in range(100):
+                    poll = await c.get(url)
+                    if not until_finished or poll.status_code != 200 or poll.json()["finished"]:
+                        return poll
+                    await asyncio.sleep(0.05)
+                return poll
+
+        return asyncio.run(go())
+
+    def test_first_poll_is_answered(self, monkeypatch, auth_token, tmp_path, route, method, mode):
+        import threading
+
+        planning = threading.Event()
+        try:
+            poll = self._run(
+                monkeypatch,
+                auth_token,
+                tmp_path,
+                route,
+                method,
+                lambda *_a, **_k: planning.wait(10),
+                until_finished=False,
+            )
+        finally:
+            planning.set()
+        assert poll.status_code == 200, poll.text
+        assert (poll.json()["finished"], poll.json()["mode"]) == (False, mode)
+
+    def test_error_while_planning_ends_the_batch(
+        self, monkeypatch, auth_token, tmp_path, route, method, mode
+    ):
+        def broken(*_a, **_k):
+            raise TypeError("no such playlist")
+
+        poll = self._run(
+            monkeypatch, auth_token, tmp_path, route, method, broken, until_finished=True
+        )
+        assert poll.status_code == 200, poll.text
+        assert poll.json()["finished"] is True
+        assert poll.json()["error"] == "TypeError: no such playlist"
+
+
 class TestInPlaceFileSafety:
     def test_converted_file_lands_under_the_target_name(self, swap_env, monkeypatch):
         calls: list[Path] = []
@@ -1647,7 +1727,7 @@ class TestOutputPreflight:
             ((441000, 44100, 10.0), None),
             ((441000, 44100, 10.052), None),  # MP3 header counts delay + padding
             ((441000 - 4410, 44100, 9.9), None),  # 0.1 s slack
-            ((220500, 44100, 10.0), "220500 samples, source 441000"),  # truncated
+            ((220500, 44100, 10.0), "5.0 s long, source 10.0 s"),  # truncated
             ((441000, 48000, 9.1875), "48000 Hz"),
             ((441000, 44100, None), "no duration"),
             ((441000, 44100, 5.0), "header says 5.000 s"),
@@ -1676,7 +1756,7 @@ class TestOutputPreflight:
         res = env.engine.execute(env.scope)
 
         assert (res.tracks_converted, res.tracks_failed) == (0, 1)
-        assert "output check failed: 220500 samples, source 441000" in res.failures[0]["error"]
+        assert "output check failed: 5.0 s long, source 10.0 s" in res.failures[0]["error"]
         assert env.src.read_bytes() == original
         assert not env.work.exists() and not env.dst.exists()
         assert not list(env.src.parent.glob("*.backup-*"))

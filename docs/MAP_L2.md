@@ -778,6 +778,7 @@ Library-wide audio format conversion engine.
 - `TrackPlan`
 - `DryRunResult`
 - `ExecuteResult`
+- `open_batch()` — Register a batch before its thread starts; returns the id to poll.
 - `get_batch()`
 - `DecodedLength`
 - `FormatSwapEngine` — Resolve a scope to a list of ``TrackPlan``s, dry-run or execute the
@@ -5314,6 +5315,7 @@ Tests for app.library_format_swap.
 - `TestScopeEnumeration`
 - `  TestScopeEnumeration.test_unknown_scope_kind_raises()`
 - `  TestScopeEnumeration.test_track_ids_scope_with_empty_list()`
+- `  TestScopeEnumeration.test_playlist_scope_hands_rbox_the_id_as_text()`
 - `  TestScopeEnumeration.test_playlist_scope_requires_id()`
 - `  TestScopeEnumeration.test_path_scope_requires_path()`
 - `  TestScopeEnumeration.test_skips_already_target_ext()`
@@ -5357,6 +5359,9 @@ Tests for app.library_format_swap.
 - `TestRekordboxRunningBatch`
 - `  TestRekordboxRunningBatch.test_refused_batch_is_stored_finished_with_the_error()`
 - `  TestRekordboxRunningBatch.test_execute_route_answers_409_before_starting_a_batch()`
+- `TestBatchIsKnownBeforeItsThread` — The UI polls as soon as the route has answered; the engine stores its own entry only
+- `  TestBatchIsKnownBeforeItsThread.test_first_poll_is_answered()`
+- `  TestBatchIsKnownBeforeItsThread.test_error_while_planning_ends_the_batch()`
 - `TestInPlaceFileSafety`
 - `  TestInPlaceFileSafety.test_converted_file_lands_under_the_target_name()`
 - `  TestInPlaceFileSafety.test_failed_encode_leaves_no_partial_file()`

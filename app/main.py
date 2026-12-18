@@ -4123,20 +4123,20 @@ def _validate_export_dir(raw: str) -> Path:
     from app import library_format_swap as _lfs
 
     if not raw or not str(raw).strip():
-        raise HTTPException(422, "dest_dir required")
+        raise HTTPException(422, "Export folder missing")
     try:
         expanded = Path(str(raw)).expanduser()
     except (ValueError, OSError) as e:
-        raise HTTPException(422, f"Invalid dest_dir: {e}") from e
+        raise HTTPException(422, f"Invalid export folder: {e}") from e
     # Absoluteness checked BEFORE resolve() — resolve() anchors relative paths
     # to the sidecar CWD, which would silently accept them.
     if not expanded.is_absolute():
-        raise HTTPException(422, "dest_dir must be an absolute path")
+        raise HTTPException(422, "Export folder must be a full path, e.g. D:\\Export")
     try:
         # Junction/symlink escape is validated on the resolved path.
         resolved = expanded.resolve()
     except (ValueError, OSError) as e:
-        raise HTTPException(422, f"Invalid dest_dir: {e}") from e
+        raise HTTPException(422, f"Invalid export folder: {e}") from e
 
     protected: list[Path] = [_lfs._rekordbox_dir()]
     appdata = os.environ.get("APPDATA")
@@ -4157,12 +4157,16 @@ def _validate_export_dir(raw: str) -> Path:
                     "SECURITY: format-swap export dest_dir inside protected dir: %s",
                     resolved,
                 )
-                raise HTTPException(403, "dest_dir inside a protected directory")
+                raise HTTPException(
+                    403,
+                    "Export folder is inside a protected folder "
+                    "(Rekordbox, this app, Windows, Program Files)",
+                )
         except OSError:
             continue
 
     if os.name == "nt" and not _re_drive.match(resolved.drive):
-        raise HTTPException(422, "dest_dir must be on a local drive letter (no UNC/network paths)")
+        raise HTTPException(422, "Export folder must be on a local drive (no network path)")
 
     try:
         scan_folders = SettingsManager.load().get("scan_folders") or []
@@ -4176,9 +4180,9 @@ def _validate_export_dir(raw: str) -> Path:
         if resolved.is_relative_to(sfp):
             raise HTTPException(
                 409,
-                "dest_dir is inside a watched scan folder — exported copies would be "
-                "auto-imported into the library as new tracks. Pick a folder outside "
-                "your scan folders.",
+                "Export folder is inside a watched scan folder: the copies would be "
+                "imported into the library as new tracks. Pick a folder outside your "
+                "scan folders.",
             )
     return resolved
 
@@ -4283,7 +4287,7 @@ def format_swap_execute(r: FormatSwapExecuteReq):
     """
     _reject_while_rekordbox_runs("converting tracks")
     from app import ffmpeg_resolver
-    from app.library_format_swap import TARGET_CONFIG, FormatSwapEngine
+    from app.library_format_swap import TARGET_CONFIG, FormatSwapEngine, open_batch
 
     live = _require_live_db()
     engine = FormatSwapEngine(live, r.target)
@@ -4295,7 +4299,7 @@ def format_swap_execute(r: FormatSwapExecuteReq):
     if not resolved.available:
         raise HTTPException(409, resolved.reason or f"no capable ffmpeg for target {r.target}")
 
-    batch_id = uuid.uuid4().hex[:12]
+    batch_id = open_batch()
 
     def _run() -> None:
         try:
@@ -4339,7 +4343,7 @@ def format_swap_export(r: FormatSwapExportReq):
     in ``dest_dir`` instead). Poll the same batch endpoint as execute.
     """
     from app import ffmpeg_resolver
-    from app.library_format_swap import TARGET_CONFIG, FormatSwapEngine
+    from app.library_format_swap import TARGET_CONFIG, FormatSwapEngine, open_batch
 
     live = _require_live_db()
     engine = FormatSwapEngine(live, r.target)
@@ -4353,7 +4357,7 @@ def format_swap_export(r: FormatSwapExportReq):
     if not resolved.available:
         raise HTTPException(409, resolved.reason or f"no capable ffmpeg for target {r.target}")
 
-    batch_id = uuid.uuid4().hex[:12]
+    batch_id = open_batch("export_copies")
 
     def _run() -> None:
         try:
