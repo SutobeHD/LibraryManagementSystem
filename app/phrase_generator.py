@@ -25,6 +25,10 @@ logger = logging.getLogger(__name__)
 _COLOR_PHRASE_START = 0xFF8C00  # amber / orange — phrase boundary
 _COLOR_BAR_START = 0x444444  # dark grey — bar marker (non-phrase)
 
+# The UI and the routes take the phrase length in BARS; generate_phrase_cues
+# counts BEATS. Passing bars straight through put a "16 Bars" cue every 4 bars.
+BEATS_PER_BAR = 4
+
 
 class PhraseNotAnalysedError(RuntimeError):
     """Raised when a track has no existing ANLZ files to patch (not analysed)."""
@@ -57,7 +61,8 @@ def extract_beats_from_db(
                    master.db open for tracks it covers.
 
     Returns:
-        Sorted list of beat timestamps in seconds. [] on any failure.
+        Sorted beat timestamps in seconds from the grid's first downbeat (see
+        read_beats_from_anlz). [] on any failure.
     """
     if not isinstance(track_id, int) or track_id <= 0:
         logger.warning("extract_beats_from_db: invalid track_id=%r", track_id)
@@ -196,8 +201,8 @@ def generate_phrase_cues(
 
     Args:
         beats:         Sorted list of beat timestamps in seconds.
-        phrase_length: Number of beats per phrase (8, 16, or 32).
-                       Must be a positive multiple of 4.
+        phrase_length: Number of BEATS per phrase, a positive multiple of 4.
+                       Callers holding bars pass bars * BEATS_PER_BAR.
 
     Returns:
         List of cue dicts:
