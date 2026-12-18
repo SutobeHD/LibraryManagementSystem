@@ -52,9 +52,9 @@ Parse and surface the same: errors, warnings, type issues with file:line.
 
 ## Rust side — what to check (semantic review after tool checks)
 
-- **`src-tauri/src/audio/`**: cpal output, symphonia decode, rubato resample, ringbuf for SPSC, crossbeam-channel for control.
+- **`src-tauri/src/audio/`**: cpal output, symphonia decode, ringbuf for SPSC, `Arc<AtomicBool>` flags + one-shot `std::sync::mpsc` for control.
 - **Realtime constraints**: audio callback runs on a high-prio thread. No allocations, no locks, no syscalls in the callback. Allocation in the callback = audible glitch.
-- **Sample rate / channel layout**: rubato handles SR conversion. New format support means symphonia features in `Cargo.toml` and resampler config.
+- **Sample rate / channel layout**: no resampler crate (`rubato` removed, HANDOVER 2.12) — `audio/engine.rs` only `warn!`s on file/device SR mismatch. A change that adds resampling must add the crate to `Cargo.toml`. New format support means symphonia features in `Cargo.toml`.
 - **memmap2**: used for large file IO. Validate file size before mmap. Don't mmap files > 4 GB on 32-bit (none here, but worth noting).
 - **rustfft**: `6.1` API. Plans are reusable; build once, reuse across calls.
 - **fingerprint.rs** (acoustic): 11025 Hz mono → 32-band Mel → Chromaprint-style u32 hash words. `hamming_similarity()`. Tauri events emitted via `fingerprint_progress`.

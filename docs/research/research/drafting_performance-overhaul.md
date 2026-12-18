@@ -77,7 +77,7 @@ App feels slow across USB section, library scroll, tab switching, and playlist e
 - First library open fetches once, not twice
 
 **Non-goals**
-- No audio-engine (Rust cpal/symphonia/rubato) rewrite
+- No audio-engine (Rust cpal/symphonia) rewrite
 - No new heavy frontend dep without explicit Schicht-A audit + user sign-off (react-window / @tanstack/react-query are decisions, not assumptions)
 - Not a visual redesign — same layout, columns, interactions
 - No `master.db` / ANLZ / USB PDB schema or byte-layout change
