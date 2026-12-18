@@ -937,7 +937,7 @@ class FormatSwapEngine:
 
     def _enumerate_by_playlist(self, playlist_id: int | str) -> list[Any]:
         try:
-            return list(self.live_db.db.get_playlist_contents(int(playlist_id)))
+            return list(self.live_db.db.get_playlist_contents(str(playlist_id)))
         except (RuntimeError, ValueError):
             return []
 

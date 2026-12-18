@@ -280,6 +280,19 @@ class TestScopeEnumeration:
         result = engine.enumerate_scope({"kind": "track_ids", "ids": []})
         assert result == []
 
+    def test_playlist_scope_hands_rbox_the_id_as_text(self):
+        # The UI sends a number; rbox raised "'int' object cannot be cast as 'str'" and the
+        # whole playlist scope answered 500 (PC 2026-12-19). A MagicMock takes anything.
+        def contents(playlist_id):
+            if not isinstance(playlist_id, str):
+                raise TypeError("argument 'id': 'int' object cannot be cast as 'str'")
+            return ["row"] if playlist_id == "156054080" else []
+
+        live = SimpleNamespace(db=SimpleNamespace(get_playlist_contents=contents))
+        engine = FormatSwapEngine(live, "aiff")
+        assert engine.enumerate_scope({"kind": "playlist", "playlist_id": 156054080}) == ["row"]
+        assert engine.enumerate_scope({"kind": "playlist", "playlist_id": 1}) == []
+
     def test_playlist_scope_requires_id(self):
         engine = FormatSwapEngine(MagicMock(), "aiff")
         with pytest.raises(ValueError, match="playlist_id"):
