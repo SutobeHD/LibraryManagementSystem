@@ -1,0 +1,657 @@
+{
+ "about": "SoundCloud sync matcher baseline (external-track-match T-10 / test T13). Expected (local_id, score) pairs were recorded from SoundCloudSyncEngine._fuzzy_match_with_score BEFORE the matcher moved into app/external_track_match.py (origin/main 2c7bec1, 2026-12-01). Synthetic titles modelled on the 2026-11-29 PC test; no real library or account data. Regenerating it from the current code proves nothing - change it only when the matching rules change on purpose.",
+ "library": {
+  "101": {
+   "Title": "Hollow",
+   "Artist": "Pale Lantern",
+   "TotalTime": 352
+  },
+  "102": {
+   "Title": "Hollow",
+   "Artist": "",
+   "TotalTime": 268
+  },
+  "103": {
+   "Title": "Elirith",
+   "Artist": "Northline",
+   "TotalTime": 304
+  },
+  "104": {
+   "Title": "Northline - Aesir",
+   "Artist": "Northline",
+   "TotalTime": 359
+  },
+  "105": {
+   "Title": "Velvet Shuffle",
+   "Artist": "Some DJ",
+   "TotalTime": 401
+  },
+  "106": {
+   "Title": "Velvet Shuffle",
+   "Artist": "Other DJ",
+   "TotalTime": 0
+  },
+  "107": {
+   "Title": "Twin Peak",
+   "Artist": "Mirror",
+   "TotalTime": 290
+  },
+  "108": {
+   "Title": "Twin Peak",
+   "Artist": "Mirror",
+   "TotalTime": 290
+  },
+  "109": {
+   "Title": "Deep Water (Original Mix)",
+   "Artist": "Blue Harbour",
+   "TotalTime": 431
+  },
+  "110": {
+   "Title": "Deep Water (Extended Mix)",
+   "Artist": "Blue Harbour",
+   "TotalTime": 512
+  },
+  "111": {
+   "Title": "Deep Water (Radio Edit)",
+   "Artist": "Blue Harbour",
+   "TotalTime": 198
+  },
+  "112": {
+   "Title": "Strobe",
+   "Artist": "Lumen Five",
+   "TotalTime": 637
+  },
+  "113": {
+   "Title": "Strobe (Club Edit)",
+   "Artist": "Lumen Five",
+   "TotalTime": 421
+  },
+  "114": {
+   "Title": "Café del Mar (Énergie Remix)",
+   "Artist": "Sol Invicto",
+   "TotalTime": 455
+  },
+  "115": {
+   "Title": "Ærodrome",
+   "Artist": "Kaltfront",
+   "TotalTime": 333
+  },
+  "116": {
+   "Title": "東京 Nights",
+   "Artist": "夜行",
+   "TotalTime": 244
+  },
+  "117": {
+   "Title": "İstanbul Groove",
+   "Artist": "DJ İpek",
+   "TotalTime": 377
+  },
+  "118": {
+   "Title": "A Very Long Title That Keeps Going Past Sixty Four Characters Easily",
+   "Artist": "Long Name",
+   "TotalTime": 300
+  },
+  "119": {
+   "Title": "Endlos Weit",
+   "Artist": "Varix Kollektiv",
+   "TotalTime": 362
+  },
+  "120": {
+   "Title": "Endlos Weit (Live)",
+   "Artist": "Varix Kollektiv",
+   "TotalTime": 611
+  },
+  "121": {
+   "Title": "The Haze",
+   "Artist": "Ephoros",
+   "TotalTime": 352
+  },
+  "122": {
+   "Title": "Up 2 Pace",
+   "Artist": "Ephoros",
+   "TotalTime": 349
+  },
+  "123": {
+   "Title": "Acid Rain",
+   "Artist": "Vault Layer",
+   "TotalTime": 0
+  },
+  "124": {
+   "Title": "Acid Rain",
+   "Artist": "Vault Layer",
+   "TotalTime": 410
+  },
+  "125": {
+   "Title": "Gravity Well",
+   "Artist": "Orbital Decay",
+   "TotalTime": "bad"
+  },
+  "126": {
+   "Title": "Gravity Well",
+   "Artist": "Orbital Decay",
+   "TotalTime": 299
+  },
+  "127": {
+   "Title": "Night Drive",
+   "Artist": null,
+   "TotalTime": 280
+  },
+  "128": {
+   "Title": null,
+   "Artist": "Ghost Artist",
+   "TotalTime": 200
+  },
+  "129": {
+   "Title": "!!!",
+   "Artist": "Punct",
+   "TotalTime": 120
+  },
+  "130": {
+   "Title": "Monolith (Krant Remix)",
+   "Artist": "Stahlwerk",
+   "TotalTime": 388
+  },
+  "131": {
+   "Title": "Monolith",
+   "Artist": "Stahlwerk",
+   "TotalTime": 402
+  },
+  "132": {
+   "Title": "Sunset Ritual",
+   "Artist": "Kaya & Moor",
+   "TotalTime": 455
+  },
+  "133": {
+   "Title": "Sunset Ritual VIP",
+   "Artist": "Kaya & Moor",
+   "TotalTime": 470
+  },
+  "134": {
+   "Title": "Echoes Of Tomorrow",
+   "Artist": "Arc Signal",
+   "TotalTime": 366
+  },
+  "135": {
+   "Title": "Echoes Of Yesterday",
+   "Artist": "Arc Signal",
+   "TotalTime": 371
+  },
+  "136": {
+   "Title": "Blackout",
+   "Artist": "Nerve Cell",
+   "TotalTime": 314
+  },
+  "137": {
+   "Title": "Blackout",
+   "Artist": "Nerve Cell",
+   "TotalTime": 318
+  },
+  "138": {
+   "Title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "Artist": "Autojunk",
+   "TotalTime": 500
+  },
+  "139": {
+   "Title": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+   "Artist": "",
+   "TotalTime": 100
+  },
+  "140": {
+   "Title": "Redshift",
+   "Artist": "Kepler Twins",
+   "TotalTime": 505
+  }
+ },
+ "queries": [
+  {
+   "title": "Hollow",
+   "artist": "bquadrat",
+   "duration_ms": 268565,
+   "expected": [
+    "102",
+    1.0
+   ]
+  },
+  {
+   "title": "Hollow",
+   "artist": "bquadrat",
+   "duration_ms": null,
+   "expected": [
+    "101",
+    1.0
+   ]
+  },
+  {
+   "title": "Hollow",
+   "artist": "bquadrat",
+   "duration_ms": 600000,
+   "expected": [
+    null,
+    0.0
+   ]
+  },
+  {
+   "title": "ÆSIR",
+   "artist": "Northline",
+   "duration_ms": 359758,
+   "expected": [
+    "104",
+    0.667
+   ]
+  },
+  {
+   "title": "Aesir",
+   "artist": "Northline",
+   "duration_ms": 359758,
+   "expected": [
+    "104",
+    0.739
+   ]
+  },
+  {
+   "title": "Elirith",
+   "artist": "Northline",
+   "duration_ms": 304509,
+   "expected": [
+    "103",
+    1.0
+   ]
+  },
+  {
+   "title": "Elirith",
+   "artist": "Northline",
+   "duration_ms": 200000,
+   "expected": [
+    null,
+    0.0
+   ]
+  },
+  {
+   "title": "Elirith",
+   "artist": "Northline",
+   "duration_ms": 0,
+   "expected": [
+    "103",
+    1.0
+   ]
+  },
+  {
+   "title": "velvet shuffle!",
+   "artist": "Some DJ",
+   "duration_ms": 401200,
+   "expected": [
+    "105",
+    1.0
+   ]
+  },
+  {
+   "title": "Velvet Shuffle",
+   "artist": "Other DJ",
+   "duration_ms": 999000,
+   "expected": [
+    "106",
+    1.0
+   ]
+  },
+  {
+   "title": "Velvet Shufle",
+   "artist": "Other DJ",
+   "duration_ms": null,
+   "expected": [
+    "106",
+    0.98
+   ]
+  },
+  {
+   "title": "Twin Peaks",
+   "artist": "Mirror",
+   "duration_ms": 290000,
+   "expected": [
+    "107",
+    0.973
+   ]
+  },
+  {
+   "title": "Deep Water",
+   "artist": "Blue Harbour",
+   "duration_ms": 431000,
+   "expected": [
+    "109",
+    0.769
+   ]
+  },
+  {
+   "title": "Deep Water (Extended Mix)",
+   "artist": "Blue Harbour",
+   "duration_ms": 512400,
+   "expected": [
+    "110",
+    1.0
+   ]
+  },
+  {
+   "title": "Deep Water (Extended Mix)",
+   "artist": "Blue Harbour",
+   "duration_ms": 431000,
+   "expected": [
+    "109",
+    0.825
+   ]
+  },
+  {
+   "title": "Deep Water [FREE DL]",
+   "artist": "Blue Harbour",
+   "duration_ms": 198000,
+   "expected": [
+    "111",
+    0.795
+   ]
+  },
+  {
+   "title": "Blue Harbour - Deep Water (Original Mix)",
+   "artist": "Blue Harbour",
+   "duration_ms": 431000,
+   "expected": [
+    "109",
+    0.842
+   ]
+  },
+  {
+   "title": "Strobe",
+   "artist": "Lumen Five",
+   "duration_ms": 637000,
+   "expected": [
+    "112",
+    1.0
+   ]
+  },
+  {
+   "title": "Strobe (Club Edit)",
+   "artist": "Lumen Five",
+   "duration_ms": 637000,
+   "expected": [
+    "112",
+    0.76
+   ]
+  },
+  {
+   "title": "Strobe (Club Edit)",
+   "artist": "Lumen Five",
+   "duration_ms": 421000,
+   "expected": [
+    "113",
+    1.0
+   ]
+  },
+  {
+   "title": "Cafe del Mar (Energie Remix)",
+   "artist": "Sol Invicto",
+   "duration_ms": 455000,
+   "expected": [
+    "114",
+    0.952
+   ]
+  },
+  {
+   "title": "Aerodrome",
+   "artist": "Kaltfront",
+   "duration_ms": 333000,
+   "expected": [
+    "115",
+    0.927
+   ]
+  },
+  {
+   "title": "東京 Night",
+   "artist": "夜行",
+   "duration_ms": 244000,
+   "expected": [
+    "116",
+    0.963
+   ]
+  },
+  {
+   "title": "Istanbul Groove",
+   "artist": "DJ Ipek",
+   "duration_ms": 377000,
+   "expected": [
+    "117",
+    1.0
+   ]
+  },
+  {
+   "title": "A Very Long Title That Keeps Going Past Sixty Four Characters",
+   "artist": "Long Name",
+   "duration_ms": 300000,
+   "expected": [
+    "118",
+    0.954
+   ]
+  },
+  {
+   "title": "Endlos Weit",
+   "artist": "VARIX",
+   "duration_ms": 362000,
+   "expected": [
+    "119",
+    1.0
+   ]
+  },
+  {
+   "title": "Endlos Weit",
+   "artist": "VARIX",
+   "duration_ms": 611000,
+   "expected": [
+    "120",
+    0.691
+   ]
+  },
+  {
+   "title": "Endlos Weit (Live)",
+   "artist": "Varix Kollektiv",
+   "duration_ms": 362000,
+   "expected": [
+    "119",
+    0.892
+   ]
+  },
+  {
+   "title": "The Haze",
+   "artist": "EPHOROS",
+   "duration_ms": 349500,
+   "expected": [
+    "121",
+    1.0
+   ]
+  },
+  {
+   "title": "The Haze",
+   "artist": "EPHOROS",
+   "duration_ms": 352000,
+   "expected": [
+    "121",
+    1.0
+   ]
+  },
+  {
+   "title": "Acid Rain",
+   "artist": "Vault Layer",
+   "duration_ms": 999000,
+   "expected": [
+    "123",
+    1.0
+   ]
+  },
+  {
+   "title": "Gravity Well",
+   "artist": "Orbital Decay",
+   "duration_ms": 299000,
+   "expected": [
+    "125",
+    1.0
+   ]
+  },
+  {
+   "title": "Night Drive",
+   "artist": "Somebody",
+   "duration_ms": 280000,
+   "expected": [
+    "127",
+    1.0
+   ]
+  },
+  {
+   "title": "",
+   "artist": "Ghost Artist",
+   "duration_ms": 200000,
+   "expected": [
+    "128",
+    1.0
+   ]
+  },
+  {
+   "title": "???",
+   "artist": "Punct",
+   "duration_ms": 120000,
+   "expected": [
+    "129",
+    0.727
+   ]
+  },
+  {
+   "title": "Monolith (Krant Remix)",
+   "artist": "Stahlwerk",
+   "duration_ms": 388000,
+   "expected": [
+    "130",
+    1.0
+   ]
+  },
+  {
+   "title": "Monolith [VLT-033]",
+   "artist": "Stahlwerk",
+   "duration_ms": 402000,
+   "expected": [
+    "131",
+    0.8
+   ]
+  },
+  {
+   "title": "Monolith [VLT-033]",
+   "artist": "Stahlwerk",
+   "duration_ms": 388000,
+   "expected": [
+    "130",
+    0.688
+   ]
+  },
+  {
+   "title": "Sunset Ritual (VIP)",
+   "artist": "Kaya & Moor",
+   "duration_ms": 470000,
+   "expected": [
+    "133",
+    1.0
+   ]
+  },
+  {
+   "title": "Sunset Ritual (VIP)",
+   "artist": "Kaya & Moor",
+   "duration_ms": 455000,
+   "expected": [
+    "132",
+    0.9
+   ]
+  },
+  {
+   "title": "Echoes Of Tomorow",
+   "artist": "Arc Signal",
+   "duration_ms": 366000,
+   "expected": [
+    "134",
+    0.984
+   ]
+  },
+  {
+   "title": "Echoes Of Tomorow",
+   "artist": "Arc Signal",
+   "duration_ms": 371000,
+   "expected": [
+    "134",
+    0.984
+   ]
+  },
+  {
+   "title": "Blackout",
+   "artist": "Nerve Cell",
+   "duration_ms": 316000,
+   "expected": [
+    "136",
+    1.0
+   ]
+  },
+  {
+   "title": "Blackout",
+   "artist": "Nerve Cell",
+   "duration_ms": 327500,
+   "expected": [
+    "137",
+    1.0
+   ]
+  },
+  {
+   "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "artist": "autojunk",
+   "duration_ms": 500000,
+   "expected": [
+    "138",
+    0.989
+   ]
+  },
+  {
+   "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+   "artist": "",
+   "duration_ms": 100000,
+   "expected": [
+    "139",
+    0.992
+   ]
+  },
+  {
+   "title": "Redshift (Original Mix)",
+   "artist": "Kepler Twins",
+   "duration_ms": 505000,
+   "expected": [
+    "140",
+    0.754
+   ]
+  },
+  {
+   "title": "Completely Unrelated Upload",
+   "artist": "Nobody Known",
+   "duration_ms": 300000,
+   "expected": [
+    null,
+    0.0
+   ]
+  },
+  {
+   "title": "Something Else Entirely [Free Download]",
+   "artist": "Random Uploader",
+   "duration_ms": null,
+   "expected": [
+    null,
+    0.0
+   ]
+  },
+  {
+   "title": "Redshift",
+   "artist": "Kepler Twins",
+   "duration_ms": 520000,
+   "expected": [
+    null,
+    0.0
+   ]
+  }
+ ]
+}

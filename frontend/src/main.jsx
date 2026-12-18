@@ -1237,7 +1237,7 @@ const App = () => {
                     )}
                     {isKeptMounted('editor') && (
                         <ViewPane key="eb-editor" active={activeView === 'editor'}>
-                            <DjEditDaw track={activeTrack} />
+                            <DjEditDaw track={activeTrack} active={activeView === 'editor'} />
                         </ViewPane>
                     )}
                     {isKeptMounted('sc-sync') && (
