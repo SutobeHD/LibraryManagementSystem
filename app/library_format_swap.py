@@ -53,6 +53,7 @@ from typing import Any, Literal, cast
 from app import ffmpeg_resolver, import_tracker
 from app.config import FFMPEG_BIN
 from app.database import db_lock
+from app.quality_audit import origins
 
 logger = logging.getLogger("LIBRARY_FORMAT_SWAP")
 
@@ -253,6 +254,11 @@ _BATCHES_LOCK = threading.Lock()
 def _store_batch(batch_id: str, result: ExecuteResult) -> None:
     with _BATCHES_LOCK:
         _BATCHES[batch_id] = result
+
+
+def _failure(plan: TrackPlan, error: str) -> dict[str, str]:
+    """One entry of ``ExecuteResult.failures``; the UI lists ``name`` with ``error``."""
+    return {"id": plan.content_id, "name": plan.source_path.name, "error": error}
 
 
 def get_batch(batch_id: str) -> ExecuteResult | None:
@@ -799,6 +805,22 @@ def _check_output(src: Path, out: Path) -> None:
             f"output check failed: header says {got.header_duration:.3f} s, "
             f"source decodes to {want_sec:.3f} s"
         )
+
+
+def _check_copy(src: Path, out: Path) -> None:
+    """Raise ``RuntimeError`` unless ``out`` is a byte-for-byte copy of ``src``.
+
+    The same bytes decode to the same audio, so a plain copy needs no decode. Not
+    ``filecmp.cmp``: copy2 keeps the mtime, and filecmp answers from its cache for a
+    path, size and mtime it has seen before.
+    """
+    want, got = src.stat().st_size, out.stat().st_size
+    if want != got:
+        raise RuntimeError(f"copy check failed: {got} bytes, source {want} bytes")
+    with src.open("rb") as a, out.open("rb") as b:
+        while chunk := a.read(1 << 20):
+            if chunk != b.read(len(chunk)):
+                raise RuntimeError("copy check failed: content differs from the source")
 
 
 _SNAPSHOT_README = """\
@@ -1469,7 +1491,7 @@ class FormatSwapEngine:
                         task_id, status="Skipped", progress=100, error="file missing"
                     )
                     result.tracks_failed += 1
-                    result.failures.append({"id": plan.content_id, "error": "source missing"})
+                    result.failures.append(_failure(plan, "source missing"))
                     _store_batch(bid, result)
                     continue
                 if dst.exists():
@@ -1478,7 +1500,7 @@ class FormatSwapEngine:
                     err = f"target file already exists: {dst.name}"
                     import_tracker.update(task_id, status="Skipped", progress=100, error=err)
                     result.tracks_failed += 1
-                    result.failures.append({"id": plan.content_id, "error": err})
+                    result.failures.append(_failure(plan, err))
                     _store_batch(bid, result)
                     continue
 
@@ -1492,7 +1514,7 @@ class FormatSwapEngine:
                         error="ffprobe SR failed",
                     )
                     result.tracks_failed += 1
-                    result.failures.append({"id": plan.content_id, "error": "ffprobe SR failed"})
+                    result.failures.append(_failure(plan, "ffprobe SR failed"))
                     _store_batch(bid, result)
                     continue
 
@@ -1500,6 +1522,7 @@ class FormatSwapEngine:
                 # Encode into a work file, rename on success: a failed or killed
                 # ffmpeg never leaves a truncated file under the target name.
                 work = _convert_tmp_path(dst)
+                origin = origins.of_file(str(src))
                 try:
                     with contextlib.suppress(FileNotFoundError):
                         work.unlink()  # leftover of an interrupted run
@@ -1516,7 +1539,7 @@ class FormatSwapEngine:
                     logger.error("convert failed for %s: %s", src.name, e)
                     import_tracker.update(task_id, status="Failed", progress=100, error=str(e))
                     result.tracks_failed += 1
-                    result.failures.append({"id": plan.content_id, "error": str(e)})
+                    result.failures.append(_failure(plan, str(e)))
                     _store_batch(bid, result)
                     continue
 
@@ -1536,7 +1559,7 @@ class FormatSwapEngine:
                         err = f"master.db snapshot failed: {e}"
                         import_tracker.update(task_id, status="Failed", progress=100, error=err)
                         result.tracks_failed += 1
-                        result.failures.append({"id": plan.content_id, "error": err})
+                        result.failures.append(_failure(plan, err))
                         result.error = f"{err} - batch stopped, no file renamed"
                         result.aborted = True
                         _store_batch(bid, result)
@@ -1556,6 +1579,7 @@ class FormatSwapEngine:
                         "id": plan.content_id,
                         "target": str(dst),
                         "target_size": target_size,
+                        "origin": origin.to_dict() if origin else None,
                         "original": {
                             "folder_path": plan.source_folder_path or str(src),
                             "file_name_l": plan.source_file_name_l or src.name,
@@ -1583,7 +1607,7 @@ class FormatSwapEngine:
                         error=f"backup-rename: {e}",
                     )
                     result.tracks_failed += 1
-                    result.failures.append({"id": plan.content_id, "error": f"backup-rename: {e}"})
+                    result.failures.append(_failure(plan, f"backup-rename: {e}"))
                     _store_batch(bid, result)
                     continue
 
@@ -1622,7 +1646,7 @@ class FormatSwapEngine:
                         )
                     import_tracker.update(task_id, status="Failed", progress=100, error=f"db: {e}")
                     result.tracks_failed += 1
-                    result.failures.append({"id": plan.content_id, "error": f"db: {e}"})
+                    result.failures.append(_failure(plan, f"db: {e}"))
                     if "Rekordbox is running" in str(e):
                         logger.warning(
                             "library_format_swap: Rekordbox detected mid-batch — aborting"
@@ -1638,6 +1662,7 @@ class FormatSwapEngine:
                     "id": plan.content_id,
                     "target": str(dst),
                     "target_size": target_size,
+                    "origin": origin.to_dict() if origin else None,
                     "original": {
                         "folder_path": old_folder_path,
                         "file_name_l": old_file_name_l,
@@ -1657,6 +1682,8 @@ class FormatSwapEngine:
                 }
                 save_manifest()
                 self._sync_cached_row(plan.content_id, new_folder_path, new_audio)
+                # The row now says 1411 kbps AIFF: the quality tiers need to know the MP3.
+                origins.record(str(dst), plan.content_id, origin)
                 result.tracks_converted += 1
                 import_tracker.update(task_id, status="Completed", progress=100)
                 _store_batch(bid, result)
@@ -1698,6 +1725,10 @@ class FormatSwapEngine:
         db writes of any kind. Writes an export report (NOT a rollback
         manifest — originals are untouched, rollback stays an in-place-only
         concept) into ``dest_dir`` after every track.
+
+        Each copy is written as a work file and gets its name only after the
+        check the in-place batch runs (``_check_output``; a plain copy must be
+        byte-identical): a truncated file is reported as failed and removed.
         """
         bid = batch_id or uuid.uuid4().hex[:12]
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -1795,6 +1826,7 @@ class FormatSwapEngine:
 
                 src = plan.source_path
                 dst = plan.target_path
+                work = _convert_tmp_path(dst)
                 entry: dict[str, Any] = {
                     "content_id": plan.content_id,
                     "source_path": str(src),
@@ -1806,9 +1838,13 @@ class FormatSwapEngine:
                 try:
                     if not src.exists():
                         raise RuntimeError("source missing")
+                    with contextlib.suppress(FileNotFoundError):
+                        work.unlink()  # leftover of an interrupted run
+                    origin = origins.of_file(str(src))
                     if plan.copy_only:
                         import_tracker.update(task_id, status="Importing", progress=40)
-                        shutil.copy2(src, dst)
+                        shutil.copy2(src, work)
+                        _check_copy(src, work)
                     else:
                         import_tracker.update(task_id, status="Analyzing", progress=10)
                         sample_rate = _probe_sample_rate(src)
@@ -1816,13 +1852,16 @@ class FormatSwapEngine:
                             raise RuntimeError("ffprobe SR failed")
                         import_tracker.update(task_id, status="Analyzing", progress=30)
                         _run_export_convert(
-                            src, dst, sample_rate, self.target, keep_cover, ffmpeg_bin
+                            src, work, sample_rate, self.target, keep_cover, ffmpeg_bin
                         )
+                        _check_output(src, work)
+                    if dst.exists():  # free when planned, taken since
+                        raise RuntimeError(f"target file already exists: {dst.name}")
+                    work.rename(dst)
                 except (RuntimeError, OSError) as e:
                     logger.error("export failed for %s: %s", src.name, e)
-                    # The plan picked a free name, so anything there now is our partial file.
                     with contextlib.suppress(OSError):
-                        dst.unlink(missing_ok=True)
+                        work.unlink(missing_ok=True)
                     entry["status"] = "failed"
                     entry["error"] = str(e)
                     report["totals"]["failed"] += 1
@@ -1830,10 +1869,11 @@ class FormatSwapEngine:
                     save_report()
                     import_tracker.update(task_id, status="Failed", progress=100, error=str(e))
                     result.tracks_failed += 1
-                    result.failures.append({"id": plan.content_id, "error": str(e)})
+                    result.failures.append(_failure(plan, str(e)))
                     _store_batch(bid, result)
                     continue
 
+                origins.record(str(dst), None, origin)
                 report["totals"]["copied" if plan.copy_only else "converted"] += 1
                 report["tracks"].append(entry)
                 save_report()
@@ -2046,6 +2086,7 @@ class FormatSwapEngine:
             try:
                 converted.unlink()
                 done["target_deleted"] = 1
+                origins.forget(str(converted))
             except OSError as e:
                 logger.warning("rollback: converted file %s not deleted: %s", converted, e)
         return done

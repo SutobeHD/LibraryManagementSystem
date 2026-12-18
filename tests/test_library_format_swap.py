@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sqlite3
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,6 +40,8 @@ from app.library_format_swap import (
 from app.library_format_swap import (
     get_batch as _get_batch,
 )
+from app.quality_audit import store
+from app.quality_audit.origins import Origin
 
 
 class TestTargetConfig:
@@ -751,6 +754,15 @@ def _mp3_with_cover(path: Path) -> Path:
     tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=_JPEG))
     tags.save(str(path))
     return path
+
+
+@pytest.fixture
+def origin_store(tmp_path, monkeypatch):
+    """An own, empty quality store for the test."""
+    monkeypatch.setenv(store.ENV_DB_PATH, str(tmp_path / "quality.db"))
+    store.close()
+    yield
+    store.close()
 
 
 # What ffprobe says about a 16-bit 44.1 kHz stereo AIFF.
@@ -1819,6 +1831,203 @@ class TestSnapshotOnlyWhenSomethingConverts:
         assert "4. " in readme
         assert "<name>.backup-20260101-000000" in readme
         assert "run Rollback" in readme
+
+
+class TestLossyOrigin:
+    """The batch remembers what a file was made from; the quality tiers read it."""
+
+    MP3_128 = Origin("mp3", 128, "a.m4a")
+
+    def _origins(self) -> dict[str, tuple]:
+        return {
+            Path(k).name: (r["codec"], r["kbps"], r["track_id"])
+            for k, r in store.all_origins().items()
+        }
+
+    def test_batch_records_the_origin_and_rollback_drops_it(
+        self, rollback_env, origin_store, monkeypatch
+    ):
+        env = rollback_env
+        seen: list[bool] = []
+        monkeypatch.setattr(
+            lfs.origins,
+            "of_file",
+            lambda p: seen.append(Path(p).exists()) or self.MP3_128,
+        )
+        name = env.convert()
+        assert seen == [True]  # asked before the source is renamed away
+        assert self._origins() == {"a.aiff": ("mp3", 128, "7")}
+        folder = env.backups / name.removeprefix("manifest-").removesuffix(".json")
+        entry = json.loads((folder / name).read_text(encoding="utf-8"))["tracks"][0]
+        assert entry["origin"] == {"codec": "mp3", "kbps": 128, "name": "a.m4a"}
+
+        assert env.engine.rollback(name)["target_deleted"] == 1
+        assert self._origins() == {}
+
+    def test_lossless_source_records_none(self, rollback_env, origin_store, monkeypatch):
+        monkeypatch.setattr(lfs.origins, "of_file", lambda _p: None)
+        rollback_env.convert()
+        assert self._origins() == {}
+
+    def test_failed_track_records_none(self, rollback_env, origin_store, monkeypatch):
+        monkeypatch.setattr(lfs.origins, "of_file", lambda _p: self.MP3_128)
+        monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _fake_encode)
+        rollback_env.fake.fail = RuntimeError("database is locked")
+        res = rollback_env.engine.execute(rollback_env.scope)
+        assert (res.tracks_converted, res.tracks_failed) == (0, 1)
+        assert res.failures[0]["name"] == "a.m4a"
+        assert self._origins() == {}
+
+    def test_unwritable_store_does_not_fail_the_batch(
+        self, rollback_env, origin_store, monkeypatch
+    ):
+        def locked(_rows):
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(lfs.origins, "of_file", lambda _p: self.MP3_128)
+        monkeypatch.setattr(store, "put_origins", locked)
+        rollback_env.convert()  # asserts tracks_converted == 1
+
+    def test_low_bitrate_list_keeps_an_mp3_128_after_its_conversion(
+        self, origin_store, tmp_path, monkeypatch
+    ):
+        # The row of the new AIFF says 1411 kbps: by that alone it left the list.
+        from app import main
+
+        files = {}
+        for tid, name in (("1", "from_mp3.aiff"), ("2", "from_aac.aiff"), ("3", "real.aiff")):
+            files[tid] = tmp_path / name
+            files[tid].write_bytes(b"x" * 2000)
+        lfs.origins.record(str(files["1"]), "1", Origin("mp3", 128))
+        lfs.origins.record(str(files["2"]), "2", Origin("aac", 256))
+        tracks = {
+            tid: {"ID": tid, "path": f.as_posix(), "Bitrate": 1411} for tid, f in files.items()
+        }
+        monkeypatch.setattr(main, "db", SimpleNamespace(tracks=tracks))
+        listed = json.loads(main.get_low_quality_tracks().body)
+        assert [t["ID"] for t in listed] == ["1"]
+
+
+@pytest.fixture
+def export_env(tmp_path, monkeypatch, origin_store):
+    """Three library files in ``src``; ffmpeg faked, the preflight's decode too."""
+    src = tmp_path / "src"
+    src.mkdir()
+    rows = {}
+    for cid, name in (("1", "a.m4a"), ("2", "b.m4a"), ("3", "c.mp3")):
+        (src / name).write_bytes(name.encode() * 500)
+        rows[cid] = _make_content(cid, folder_path=str(src / name))
+    live = MagicMock()
+    live.db.get_content_by_id.side_effect = lambda cid: rows[str(cid)]
+    monkeypatch.setattr(
+        lfs.ffmpeg_resolver,
+        "resolve_for_encoder",
+        lambda enc: ResolvedFfmpeg(available=True, binary="ff", source="x", reason=None),
+    )
+    monkeypatch.setattr(lfs, "_probe_sample_rate", lambda _p: 44100)
+    monkeypatch.setattr(
+        lfs, "_run_export_convert", lambda _src, dst, *_a: dst.write_bytes(b"M" * 4096)
+    )
+
+    def decoded(path: Path) -> lfs.DecodedLength:
+        """Full length (10 s) for a source and a whole output, 4 s for a cut one."""
+        size = path.stat().st_size
+        sec = 4.0 if path.suffix == ".mp3" and size < 4096 else 10.0
+        return lfs.DecodedLength(int(sec * 44100), 44100, sec)
+
+    monkeypatch.setattr(lfs, "_probe_decoded_length", decoded)
+    return SimpleNamespace(
+        src=src,
+        dest=tmp_path / "out",
+        engine=FormatSwapEngine(live, "mp3"),
+        scope={"kind": "track_ids", "ids": ["1", "2", "3"]},
+    )
+
+
+class TestExportPreflight:
+    def _names(self, env) -> list[str]:
+        return sorted(p.name for p in env.dest.iterdir() if p.suffix != ".json")
+
+    def _report(self, env) -> dict:
+        return json.loads(next(env.dest.glob("export-report-*.json")).read_text("utf-8"))
+
+    def test_truncated_convert_is_reported_and_removed(self, export_env, monkeypatch):
+        env = export_env
+
+        def cut(src, dst, *_a):  # rc 0 and over 1 KB, what the old check let through
+            dst.write_bytes(b"M" * (2000 if src.name == "b.m4a" else 4096))
+
+        monkeypatch.setattr(lfs, "_run_export_convert", cut)
+        res = env.engine.export_copies(env.scope, env.dest)
+
+        assert (res.tracks_converted, res.tracks_failed) == (2, 1)
+        assert self._names(env) == ["a.mp3", "c.mp3"]
+        failure = res.failures[0]
+        assert (failure["id"], failure["name"]) == ("2", "b.m4a")
+        assert "output check failed" in failure["error"] and "-6.000 s" in failure["error"]
+        report = self._report(env)
+        assert report["totals"] == {"planned": 3, "converted": 1, "copied": 1, "failed": 1}
+        assert [t["status"] for t in report["tracks"]] == ["ok", "failed", "ok"]
+
+    @pytest.mark.parametrize(
+        ("change", "reason"),
+        [
+            (lambda b: b[:-100], "bytes, source"),
+            (lambda b: b[:700] + b"\x00" + b[701:], "content differs"),
+        ],
+    )
+    def test_damaged_plain_copy_is_reported_and_removed(
+        self, export_env, monkeypatch, change, reason
+    ):
+        env = export_env
+        real_copy = lfs.shutil.copy2
+
+        def bad_copy(src, dst):
+            real_copy(src, dst)
+            Path(dst).write_bytes(change(Path(dst).read_bytes()))
+
+        monkeypatch.setattr(lfs.shutil, "copy2", bad_copy)
+        res = env.engine.export_copies({"kind": "track_ids", "ids": ["3"]}, env.dest)
+        assert (res.tracks_converted, res.tracks_failed) == (0, 1)
+        assert "copy check failed" in res.failures[0]["error"]
+        assert reason in res.failures[0]["error"]
+        assert self._names(env) == []
+
+    def test_plain_copy_is_not_decoded(self, export_env, monkeypatch):
+        # A VBR MP3 without a Xing header would fail the header check of _check_output.
+        env = export_env
+
+        def _tripwire(_path):
+            raise AssertionError("a byte-identical copy was decoded")
+
+        monkeypatch.setattr(lfs, "_probe_decoded_length", _tripwire)
+        res = env.engine.export_copies({"kind": "track_ids", "ids": ["3"]}, env.dest)
+        assert res.tracks_converted == 1
+        assert (env.dest / "c.mp3").read_bytes() == (env.src / "c.mp3").read_bytes()
+
+    def test_name_taken_while_converting_is_never_overwritten(self, export_env, monkeypatch):
+        env = export_env
+
+        def taken(_src, dst, *_a):
+            dst.write_bytes(b"M" * 4096)
+            (env.dest / "a.mp3").write_bytes(b"someone else's")
+
+        monkeypatch.setattr(lfs, "_run_export_convert", taken)
+        res = env.engine.export_copies({"kind": "track_ids", "ids": ["1"]}, env.dest)
+        assert res.failures[0]["error"] == "target file already exists: a.mp3"
+        assert (env.dest / "a.mp3").read_bytes() == b"someone else's"
+        assert self._names(env) == ["a.mp3"]
+
+    def test_copies_carry_their_origin(self, export_env, monkeypatch):
+        # A copy imported later must not count as lossless either.
+        monkeypatch.setattr(lfs.origins, "of_file", lambda p: Origin("aac", 256, Path(p).name))
+        export_env.engine.export_copies(export_env.scope, export_env.dest)
+        rows = store.all_origins().values()
+        assert {(Path(r["path"]).name, r["name"], r["track_id"]) for r in rows} == {
+            ("a.mp3", "a.m4a", None),
+            ("b.mp3", "b.m4a", None),
+            ("c.mp3", "c.mp3", None),
+        }
 
 
 class TestExportPartialCleanup:

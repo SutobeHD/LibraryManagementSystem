@@ -357,11 +357,11 @@ def sync(
             live[store.path_key(path)] = (t, path, sig)
     by_tid: dict[str, list[Row]] = {}
     by_sig: dict[Signature, list[Row]] = {}
-    for key, row in rows.items():
+    for key, r in rows.items():
         if key not in live:
-            by_sig.setdefault((row["size"], row["mtime_ns"]), []).append(row)
-            if row["track_id"]:
-                by_tid.setdefault(row["track_id"], []).append(row)
+            by_sig.setdefault((r["size"], r["mtime_ns"]), []).append(r)
+            if r["track_id"]:
+                by_tid.setdefault(r["track_id"], []).append(r)
 
     deadline = time.monotonic() + DIGEST_BUDGET_S
     digests: dict[str, str | None] = {}

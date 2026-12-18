@@ -1371,6 +1371,13 @@ def _health_list_response(tracks: list[dict[str, Any]]) -> Response:
 
 @app.get("/api/insights/low_quality")
 def get_low_quality_tracks() -> Response:
+    """Tracks below the bitrate threshold (setting ``insights_bitrate_threshold``).
+
+    A file converted from an MP3 counts with the MP3's bitrate: its row carries the real
+    rate of the new file, 1411 for an AIFF made from an MP3 128.
+    """
+    from app.quality_audit import origins, store
+
     threshold = 320
     try:
         from .services import SettingsManager
@@ -1382,10 +1389,13 @@ def get_low_quality_tracks() -> Response:
 
     tracks = []
     source = db.tracks.values()
+    mp3_kbps = origins.mp3_kbps()
 
     for t in source:
         try:
             br = t.get("Bitrate", t.get("BitRate", 0))
+            if mp3_kbps:
+                br = min(int(br), mp3_kbps.get(store.path_key(t.get("path") or ""), int(br)))
             if int(br) < threshold and int(br) > 0:
                 tracks.append(t)
         except (ValueError, TypeError) as e:
