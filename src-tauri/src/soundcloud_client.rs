@@ -136,7 +136,28 @@ pub struct ScTokenSet {
 struct SearchResultItem {
     id: u64,
     duration: u64,
-    #[allow(dead_code)] // part of the API response shape; not consumed yet
+    title: Option<String>,
+    #[serde(default)]
+    user: Option<SearchResultUser>,
+}
+
+/// The uploader of a search result.
+#[derive(Debug, Deserialize)]
+struct SearchResultUser {
+    username: Option<String>,
+}
+
+/// One page of `GET /me/playlists?linked_partitioning=true`.
+#[derive(Debug, Deserialize)]
+struct PlaylistPage {
+    #[serde(default)]
+    collection: Vec<PlaylistSummary>,
+    next_href: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PlaylistSummary {
+    id: u64,
     title: Option<String>,
 }
 
@@ -263,24 +284,141 @@ pub async fn exchange_code_for_token(
     })
 }
 
+/// Minimum title similarity for a search result to count as the local track. Same rule as
+/// the library-side matcher (`app/external_track_match.py`): an equal normalised title
+/// scores 1.0, otherwise the `difflib.SequenceMatcher` ratio of the combined
+/// `artist - title` strings has to reach this.
+const TITLE_MATCH_THRESHOLD: f64 = 0.65;
+
+/// Lengths further apart than this are different recordings. An unknown length (0) never
+/// rules a result out — the title still has to match.
+const LENGTH_TOLERANCE_MS: u64 = 10_000;
+
+/// Lowercase, trim, drop every char that is neither a word char nor whitespace
+/// (`re.sub(r"[^\w\s]", "", title.lower().strip())` on the Python side).
+fn normalize_title(title: &str) -> String {
+    title
+        .to_lowercase()
+        .trim()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == '_' || c.is_whitespace())
+        .collect()
+}
+
+/// Characters in the Ratcliff/Obershelp matching blocks of `a` and `b`: the longest common
+/// block (earliest in `a`, then in `b`), plus the same on both sides of it.
+fn matching_chars(a: &[char], b: &[char]) -> usize {
+    if a.is_empty() || b.is_empty() {
+        return 0;
+    }
+    let (mut best_i, mut best_j, mut best_len) = (0, 0, 0);
+    let mut prev = vec![0usize; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![0usize; b.len() + 1];
+        for (j, cb) in b.iter().enumerate() {
+            if ca == cb {
+                cur[j + 1] = prev[j] + 1;
+                if cur[j + 1] > best_len {
+                    best_len = cur[j + 1];
+                    best_i = i + 1 - best_len;
+                    best_j = j + 1 - best_len;
+                }
+            }
+        }
+        prev = cur;
+    }
+    if best_len == 0 {
+        return 0;
+    }
+    best_len
+        + matching_chars(&a[..best_i], &b[..best_j])
+        + matching_chars(&a[best_i + best_len..], &b[best_j + best_len..])
+}
+
+/// `difflib.SequenceMatcher(None, a, b).ratio()` (no junk heuristic — titles are short).
+fn similarity(a: &str, b: &str) -> f64 {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let total = a.len() + b.len();
+    if total == 0 {
+        return 1.0;
+    }
+    2.0 * matching_chars(&a, &b) as f64 / total as f64
+}
+
+/// How well a search result's title (and uploader) fits the local track, 0..1.
+///
+/// SoundCloud titles often carry the artist ("Artist - Title"), so the local
+/// `artist - title` is compared with the bare SC title and with `uploader - title`.
+fn title_score(track: &Track, sc_title: &str, sc_user: &str) -> f64 {
+    let local_norm = normalize_title(&track.title);
+    if local_norm.is_empty() {
+        return 0.0;
+    }
+    if local_norm == normalize_title(sc_title) {
+        return 1.0;
+    }
+    let local = format!("{} - {}", track.artist, track.title).to_lowercase();
+    let with_user = format!("{} - {}", sc_user, sc_title).to_lowercase();
+    similarity(&local, &sc_title.to_lowercase()).max(similarity(&local, &with_user))
+}
+
+/// The best search result for `track`: the title has to fit (see [`title_score`]) and the
+/// length be within [`LENGTH_TOLERANCE_MS`]; the best title wins, then the closest length.
+fn pick_result(track: &Track, results: &[SearchResultItem]) -> Option<u64> {
+    let mut best: Option<(u64, f64, u64)> = None; // (id, title score, length diff)
+    for item in results {
+        let known = track.duration_ms > 0 && item.duration > 0;
+        let diff = if known {
+            item.duration.abs_diff(track.duration_ms)
+        } else {
+            0
+        };
+        if diff > LENGTH_TOLERANCE_MS {
+            continue;
+        }
+        let user = item
+            .user
+            .as_ref()
+            .and_then(|u| u.username.as_deref())
+            .unwrap_or("");
+        let score = title_score(track, item.title.as_deref().unwrap_or(""), user);
+        if score < TITLE_MATCH_THRESHOLD {
+            continue;
+        }
+        let better = match best {
+            None => true,
+            Some((_, best_score, best_diff)) => {
+                score > best_score || (score == best_score && diff < best_diff)
+            }
+        };
+        if better {
+            best = Some((item.id, score, diff));
+        }
+    }
+    best.map(|(id, _, _)| id)
+}
+
 /// Searches for a single track on SoundCloud by artist and title.
 ///
-/// `base` is the API root: [`API_BASE`], or a fake server in the tests.
+/// `base` is the API root: [`API_BASE`], or a fake server in the tests. A result counts
+/// only when its title fits the local one and its length is within 10 s (see
+/// [`pick_result`]) — the length alone picked other tracks of a similar length.
 ///
 /// # Returns
 /// `Some(track_id)` if a match is found, `None` otherwise.
-pub async fn search_track(
-    base: &str,
-    token: &str,
-    query: &str,
-    target_duration_ms: u64,
-) -> Result<Option<u64>, ScError> {
+///
+/// # Errors
+/// - `ScError::Other` if SoundCloud answers non-2xx ("Track search failed")
+/// - `ScError::Network` on transport failure or an unparseable result list
+pub async fn search_track(base: &str, token: &str, track: &Track) -> Result<Option<u64>, ScError> {
     let client = Client::new();
+    let query = format!("{} {}", track.artist, track.title);
 
     let url = format!("{}/tracks", base);
     let resp = client
         .get(&url)
-        .query(&[("q", query), ("limit", "10")])
+        .query(&[("q", query.as_str()), ("limit", "10")])
         .header("Authorization", format!("OAuth {}", token))
         .send()
         .await?;
@@ -292,24 +430,51 @@ pub async fn search_track(
     }
 
     let results: Vec<SearchResultItem> = resp.json().await?;
+    Ok(pick_result(track, &results))
+}
 
-    // Find the best match by duration
-    let mut best_match: Option<(u64, u64)> = None; // (id, abs_diff)
-    let threshold_ms = 10000; // 10 seconds
+/// Pages of `GET /me/playlists` followed at most; 200 playlists per page.
+const MAX_PLAYLIST_PAGES: usize = 20;
 
-    for item in results {
-        let diff = item.duration.abs_diff(target_duration_ms);
-
-        if diff <= threshold_ms {
-            match best_match {
-                None => best_match = Some((item.id, diff)),
-                Some((_, best_diff)) if diff < best_diff => best_match = Some((item.id, diff)),
-                _ => {}
-            }
+/// The id of the account's playlist titled `name` (trimmed, case-insensitive), if any.
+///
+/// Read-only: lists the playlists of the logged-in account, follows `next_href` only on
+/// `base` itself.
+///
+/// # Errors
+/// - `ScError::Other` if SoundCloud answers non-2xx ("Could not list your SoundCloud playlists")
+/// - `ScError::Network` on transport failure or an unparseable page
+async fn find_own_playlist(base: &str, token: &str, name: &str) -> Result<Option<u64>, ScError> {
+    let client = Client::new();
+    let wanted = name.trim().to_lowercase();
+    let mut url = format!(
+        "{}/me/playlists?limit=200&linked_partitioning=true&show_tracks=false",
+        base
+    );
+    for _ in 0..MAX_PLAYLIST_PAGES {
+        let resp = client
+            .get(&url)
+            .header("Authorization", format!("OAuth {}", token))
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            return Err(format!("Could not list your SoundCloud playlists ({})", status).into());
+        }
+        let page: PlaylistPage = resp.json().await?;
+        if let Some(hit) = page
+            .collection
+            .iter()
+            .find(|p| p.title.as_deref().unwrap_or("").trim().to_lowercase() == wanted)
+        {
+            return Ok(Some(hit.id));
+        }
+        match page.next_href {
+            Some(next) if next.starts_with(&format!("{}/", base)) => url = next,
+            _ => return Ok(None),
         }
     }
-
-    Ok(best_match.map(|(id, _)| id))
+    Ok(None)
 }
 
 /// Result of the export operation
@@ -322,7 +487,15 @@ pub struct ExportResult {
 /// Searches for each track sequentially (to avoid rate-limiting) and creates
 /// a SoundCloud playlist with the found tracks.
 ///
-/// Tracks that cannot be found are silently skipped (a warning is printed).
+/// Tracks that cannot be found are skipped and listed in [`ExportResult::failed_tracks`].
+/// Refuses before any search when the account already holds a playlist of that name: a
+/// second export used to create a second playlist of the same name.
+///
+/// # Errors
+/// - "A SoundCloud playlist named ... already exists" — nothing searched, nothing created
+/// - "Could not list your SoundCloud playlists" if the duplicate check cannot run
+/// - "No tracks were found on SoundCloud." if every search came back empty
+/// - "Playlist creation failed (...)" if SoundCloud rejects the create
 pub async fn search_and_create_playlist(
     token: &str,
     playlist_name: &str,
@@ -340,6 +513,20 @@ async fn search_and_create_playlist_at(
     tracks: Vec<Track>,
     app_handle: Option<tauri::AppHandle>,
 ) -> Result<ExportResult, ScError> {
+    if let Some(existing) = find_own_playlist(base, token, playlist_name).await? {
+        log::info!(
+            "[SoundCloud] Playlist '{}' exists already (id {}), export refused.",
+            playlist_name,
+            existing
+        );
+        return Err(format!(
+            "A SoundCloud playlist named '{}' already exists. Delete or rename it on \
+             SoundCloud, or rename the local playlist, then export again.",
+            playlist_name
+        )
+        .into());
+    }
+
     let mut found_ids: Vec<u64> = Vec::new();
     let mut failed_tracks: Vec<String> = Vec::new();
 
@@ -363,7 +550,7 @@ async fn search_and_create_playlist_at(
             );
         }
 
-        match search_track(base, token, &query, track.duration_ms).await {
+        match search_track(base, token, track).await {
             Ok(Some(id)) => {
                 log::info!("[SoundCloud]   ✓ Found track ID {}", id);
                 found_ids.push(id);
@@ -554,12 +741,23 @@ mod tests {
 
     type FakeSc = (String, Arc<Mutex<Vec<Seen>>>, JoinHandle<()>);
 
-    /// `GET /tracks` answers the first canned result whose key occurs in the
-    /// request line (else `[]`), `POST /playlists` answers 201. One request per
-    /// connection; the thread ends after `requests` of them.
-    fn fake_sc(search: Vec<(&'static str, &'static str)>, requests: usize) -> FakeSc {
+    /// Canned answers, each picked by the first key that occurs in the request line.
+    #[derive(Default)]
+    struct Canned {
+        /// `GET /tracks` (else `[]`).
+        search: Vec<(&'static str, &'static str)>,
+        /// `GET /me/playlists` as `(key, status, body)` (else an empty page); `{base}` in a
+        /// body becomes the fake's own address, for `next_href`.
+        pages: Vec<(&'static str, &'static str, &'static str)>,
+    }
+
+    /// Fake API: `GET /me/playlists` and `GET /tracks` answer from `canned`,
+    /// `POST /playlists` answers 201. One request per connection; the thread ends after
+    /// `requests` of them.
+    fn fake_sc_with(canned: Canned, requests: usize) -> FakeSc {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake SoundCloud");
         let base = format!("http://{}", listener.local_addr().expect("fake address"));
+        let own_base = base.clone();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&seen);
         let handle = std::thread::spawn(move || {
@@ -585,13 +783,19 @@ mod tests {
                 }
                 let mut body = vec![0u8; len];
                 reader.read_exact(&mut body).expect("body");
-                let (status, payload) = if line.starts_with("GET /tracks") {
-                    let hit = search.iter().find(|(key, _)| line.contains(key));
-                    ("200 OK", hit.map_or("[]", |(_, json)| *json))
+                let (status, payload) = if line.starts_with("GET /me/playlists") {
+                    let hit = canned.pages.iter().find(|(key, _, _)| line.contains(key));
+                    hit.map_or(
+                        ("200 OK", r#"{"collection": []}"#.to_string()),
+                        |(_, s, b)| (*s, b.replace("{base}", &own_base)),
+                    )
+                } else if line.starts_with("GET /tracks") {
+                    let hit = canned.search.iter().find(|(key, _)| line.contains(key));
+                    ("200 OK", hit.map_or("[]", |(_, json)| *json).to_string())
                 } else if line.starts_with("POST /playlists") {
-                    ("201 Created", r#"{"id": 999}"#)
+                    ("201 Created", r#"{"id": 999}"#.to_string())
                 } else {
-                    ("404 Not Found", "{}")
+                    ("404 Not Found", "{}".to_string())
                 };
                 log.lock().expect("request log").push(Seen {
                     line: line.trim_end().to_string(),
@@ -608,6 +812,16 @@ mod tests {
         (base, seen, handle)
     }
 
+    fn fake_sc(search: Vec<(&'static str, &'static str)>, requests: usize) -> FakeSc {
+        fake_sc_with(
+            Canned {
+                search,
+                ..Canned::default()
+            },
+            requests,
+        )
+    }
+
     fn track(artist: &str, title: &str, duration_ms: u64) -> Track {
         Track {
             artist: artist.into(),
@@ -617,16 +831,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn export_searches_each_track_and_creates_a_private_playlist() {
+    async fn export_checks_the_name_searches_each_track_and_creates_a_private_playlist() {
         let (base, seen, server) = fake_sc(
             vec![(
                 "Elirith",
                 r#"[{"id": 11, "duration": 304509, "title": "Elirith"}]"#,
             )],
-            3,
+            4,
         );
         let tracks = vec![
-            track("Viruks", "Elirith", 304_000),
+            track("Northline", "Elirith", 304_000),
             track("Nobody", "Nothing Here", 200_000),
         ];
         let result = search_and_create_playlist_at(&base, "tok", "acid setlist", tracks, None)
@@ -641,19 +855,26 @@ mod tests {
         );
         let seen = seen.lock().expect("request log");
         assert!(
-            seen[0]
-                .line
-                .starts_with("GET /tracks?q=Viruks+Elirith&limit=10 "),
+            seen[0].line.starts_with(
+                "GET /me/playlists?limit=200&linked_partitioning=true&show_tracks=false "
+            ),
             "{}",
             seen[0].line
         );
+        assert!(
+            seen[1]
+                .line
+                .starts_with("GET /tracks?q=Northline+Elirith&limit=10 "),
+            "{}",
+            seen[1].line
+        );
         assert!(seen.iter().all(|s| s.auth.as_deref() == Some("OAuth tok")));
         assert!(
-            seen[2].line.starts_with("POST /playlists "),
+            seen[3].line.starts_with("POST /playlists "),
             "{}",
-            seen[2].line
+            seen[3].line
         );
-        let body: serde_json::Value = serde_json::from_str(&seen[2].body).expect("json body");
+        let body: serde_json::Value = serde_json::from_str(&seen[3].body).expect("json body");
         assert_eq!(body["playlist"]["title"], "acid setlist");
         assert_eq!(body["playlist"]["sharing"], "private");
         assert_eq!(
@@ -662,10 +883,9 @@ mod tests {
         );
     }
 
-    /// What a real run picks: the search result closest in length within 10 s,
-    /// whatever its title. Here another title 0.1 s off beats the right one 9 s off.
+    /// The length alone used to decide: another title 0.1 s off beat the right one 9 s off.
     #[tokio::test]
-    async fn the_pick_goes_by_length_alone() {
+    async fn the_pick_needs_a_matching_title() {
         let (base, _seen, server) = fake_sc(
             vec![(
                 "Hollow",
@@ -674,22 +894,232 @@ mod tests {
             )],
             1,
         );
-        let picked = search_track(&base, "tok", "bsquared Hollow", 277_000)
+        let picked = search_track(&base, "tok", &track("bquadrat", "Hollow", 277_000))
             .await
             .expect("search");
         server.join().expect("fake SoundCloud");
-        assert_eq!(picked, Some(2));
+        assert_eq!(picked, Some(1));
+    }
+
+    #[tokio::test]
+    async fn only_other_titles_of_the_right_length_is_no_hit() {
+        let (base, _seen, server) = fake_sc(
+            vec![(
+                "Hollow",
+                r#"[{"id": 2, "duration": 277100, "title": "Completely Different"},
+                    {"id": 3, "duration": 276000, "title": "Up 2 Pace", "user": {"username": "Ephoros"}}]"#,
+            )],
+            1,
+        );
+        let picked = search_track(&base, "tok", &track("bquadrat", "Hollow", 277_000))
+            .await
+            .expect("search");
+        server.join().expect("fake SoundCloud");
+        assert_eq!(picked, None);
+    }
+
+    #[test]
+    fn pick_rules() {
+        let item = |id: u64, duration: u64, title: &str, user: &str| SearchResultItem {
+            id,
+            duration,
+            title: Some(title.into()),
+            user: Some(SearchResultUser {
+                username: Some(user.into()),
+            }),
+        };
+        let hollow = track("bquadrat", "Hollow", 268_000);
+        // Right title, other recording (30 s off): no hit.
+        assert_eq!(
+            pick_result(&hollow, &[item(1, 298_001, "Hollow", "x")]),
+            None
+        );
+        // The equal title beats a decorated one that is closer in length.
+        assert_eq!(
+            pick_result(
+                &hollow,
+                &[
+                    item(1, 268_000, "Hollow (Original Mix) [FREE DL]", "x"),
+                    item(2, 270_000, "Hollow", "x"),
+                ]
+            ),
+            Some(2)
+        );
+        // Equal titles: the closer length wins.
+        assert_eq!(
+            pick_result(
+                &hollow,
+                &[
+                    item(1, 275_000, "Hollow", "x"),
+                    item(2, 269_000, "Hollow", "x")
+                ]
+            ),
+            Some(2)
+        );
+        // "Artist - Title" uploads and the uploader name count toward the title.
+        let aesir = track("Northline", "ÆSIR", 359_000);
+        assert_eq!(
+            pick_result(&aesir, &[item(7, 359_758, "Northline - ÆSIR", "label")]),
+            Some(7)
+        );
+        assert_eq!(
+            pick_result(&aesir, &[item(8, 359_758, "ÆSIR (Live)", "Northline")]),
+            Some(8)
+        );
+        // Unknown local length (TotalTime 0): the title alone decides.
+        let unknown = track("bquadrat", "Hollow", 0);
+        assert_eq!(
+            pick_result(
+                &unknown,
+                &[item(1, 400_000, "Hollow", "x"), item(2, 0, "Other", "x")]
+            ),
+            Some(1)
+        );
+        // No local title: nothing to compare, no hit.
+        assert_eq!(
+            pick_result(
+                &track("bquadrat", "", 268_000),
+                &[item(1, 268_000, "Hollow", "x")]
+            ),
+            None
+        );
+    }
+
+    /// `similarity` is `difflib.SequenceMatcher(None, a, b).ratio()` (values from Python).
+    #[test]
+    fn similarity_matches_python_sequencematcher() {
+        let cases = [
+            ("abcd", "bcde", 0.75),
+            ("pale lantern - hollow", "hollow", 0.444_444_444_444_444_4),
+            (
+                " - hollow",
+                "completely different",
+                0.068_965_517_241_379_31,
+            ),
+            (
+                "northline - æsir",
+                "northline - northline - æsir",
+                0.727_272_727_272_727_3,
+            ),
+            (
+                "ephoros - the haze",
+                "ephoros - up 2 pace",
+                0.594_594_594_594_594_6,
+            ),
+            ("", "", 1.0),
+            ("a", "", 0.0),
+        ];
+        for (a, b, want) in cases {
+            assert!((similarity(a, b) - want).abs() < 1e-12, "{a:?} {b:?}");
+        }
+        assert_eq!(
+            normalize_title("  Hollow (Original Mix)! "),
+            "hollow original mix"
+        );
     }
 
     #[tokio::test]
     async fn no_hit_at_all_creates_no_playlist() {
-        let (base, seen, server) = fake_sc(vec![], 1);
+        let (base, seen, server) = fake_sc(vec![], 2);
         let err =
             search_and_create_playlist_at(&base, "tok", "x", vec![track("A", "B", 1000)], None)
                 .await
                 .expect_err("nothing found");
         server.join().expect("fake SoundCloud");
         assert_eq!(err.to_string(), "No tracks were found on SoundCloud.");
+        assert_eq!(seen.lock().expect("request log").len(), 2);
+    }
+
+    /// A second export of the same playlist used to create a second SC playlist of that name.
+    #[tokio::test]
+    async fn re_export_of_an_existing_name_is_refused_before_any_search() {
+        let (base, seen, server) = fake_sc_with(
+            Canned {
+                pages: vec![
+                    (
+                        "page=2",
+                        "200 OK",
+                        r#"{"collection": [{"id": 77, "title": " Acid Setlist "}], "next_href": null}"#,
+                    ),
+                    (
+                        "limit=200",
+                        "200 OK",
+                        r#"{"collection": [{"id": 5, "title": "deep techno"}], "next_href": "{base}/me/playlists?page=2"}"#,
+                    ),
+                ],
+                ..Canned::default()
+            },
+            2,
+        );
+        let err = search_and_create_playlist_at(
+            &base,
+            "tok",
+            "acid setlist",
+            vec![track("Northline", "Elirith", 304_000)],
+            None,
+        )
+        .await
+        .expect_err("duplicate name");
+        server.join().expect("fake SoundCloud");
+        assert!(
+            err.to_string()
+                .starts_with("A SoundCloud playlist named 'acid setlist' already exists."),
+            "{err}"
+        );
+        let seen = seen.lock().expect("request log");
+        let lines: Vec<&str> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines.iter().all(|l| l.starts_with("GET /me/playlists")),
+            "{lines:?}"
+        );
+        assert!(lines[1].contains("page=2"), "{lines:?}");
+    }
+
+    #[tokio::test]
+    async fn the_name_check_stays_on_the_api_host() {
+        let (base, seen, server) = fake_sc_with(
+            Canned {
+                pages: vec![(
+                    "limit=200",
+                    "200 OK",
+                    r#"{"collection": [], "next_href": "http://elsewhere.invalid/me/playlists?page=2"}"#,
+                )],
+                ..Canned::default()
+            },
+            1,
+        );
+        let found = find_own_playlist(&base, "tok", "acid setlist")
+            .await
+            .expect("list");
+        server.join().expect("fake SoundCloud");
+        assert_eq!(found, None);
+        assert_eq!(seen.lock().expect("request log").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_name_check_creates_nothing() {
+        let (base, seen, server) = fake_sc_with(
+            Canned {
+                pages: vec![("limit=200", "401 Unauthorized", "{}")],
+                ..Canned::default()
+            },
+            1,
+        );
+        let err = search_and_create_playlist_at(
+            &base,
+            "tok",
+            "acid setlist",
+            vec![track("Northline", "Elirith", 304_000)],
+            None,
+        )
+        .await
+        .expect_err("listing failed");
+        server.join().expect("fake SoundCloud");
+        assert_eq!(
+            err.to_string(),
+            "Could not list your SoundCloud playlists (401 Unauthorized)"
+        );
         assert_eq!(seen.lock().expect("request log").len(), 1);
     }
 }
