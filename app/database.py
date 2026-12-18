@@ -1247,6 +1247,11 @@ class RekordboxDB:
         wait = getattr(self.active_db, "wait_for_beatgrids", None)
         return True if wait is None else bool(wait(timeout))
 
+    def import_refusal(self, path: str | Path) -> str | None:
+        """Why the active library cannot take the file ``path``, None when it can."""
+        refusal = getattr(self.active_db, "import_refusal", None)
+        return refusal(path) if refusal else None
+
     def add_track(self, track_data: dict[str, Any]) -> str | None:
         if hasattr(self.active_db, "add_track"):
             return self.active_db.add_track(track_data)

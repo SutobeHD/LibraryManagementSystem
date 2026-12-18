@@ -35,6 +35,9 @@ class _Row:
         self.analysed = 0
         self.analysis_data_path: str | None = None
         self.file_type = 0  # what rbox create_content leaves for an mp3
+        self.bit_rate: int | None = None  # create_content leaves these three empty
+        self.sample_rate: int | None = None
+        self.bit_depth: int | None = None
 
 
 class _MasterDb:
@@ -282,14 +285,45 @@ def test_import_without_analysis_still_writes_the_file_type(
     assert live.tracks["1"]["BPM"] == 0.0
 
 
-def test_import_of_an_unknown_format_leaves_file_type_alone(
+@pytest.mark.parametrize("suffix", [".ogg", ".opus", ".wma", ".aac", ".alac", ""])
+def test_import_of_a_file_type_rbox_does_not_know_is_refused_before_rbox(
+    live: LiveRekordboxDB, master: _MasterDb, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    # rbox 0.1.7 create_content panics on these and takes the whole backend down.
+    def _aborts(path: str) -> None:
+        raise AssertionError(f"real rbox aborts the process here: {path}")
+
+    monkeypatch.setattr(master, "create_content", _aborts)
+    with pytest.raises(ValueError, match="cannot hold"):
+        live.add_track({"path": f"C:/music/a{suffix}"})
+
+    assert master.writes == [] and live.tracks == {}
+
+
+@pytest.mark.parametrize("name", ["a.mp3", "a.M4A", "a.mp4", "a.flac", "a.wav", "a.aif", "a.AIFF"])
+def test_file_types_rbox_knows_are_not_refused(name: str) -> None:
+    assert LiveRekordboxDB.import_refusal(f"C:/music/{name}") is None
+
+
+def test_import_writes_bitrate_sample_rate_and_bit_depth_of_the_file(
     live: LiveRekordboxDB, master: _MasterDb
 ) -> None:
-    master.row.file_type = 7  # whatever create_content chose
-    live.add_track({"path": "C:/music/a.ogg"})
+    track = {k: v for k, v in _TRACK.items() if k != "Title"}
+    live.add_track({**track, "Bitrate": 2116, "SampleRate": 44100, "BitDepth": 24})
 
-    assert master.row.file_type == 7
-    assert _content_writes(master) == []
+    row = master.row
+    assert (row.bit_rate, row.sample_rate, row.bit_depth) == (2116, 44100, 24)
+    assert (live.tracks["1"]["Bitrate"], live.tracks["1"]["SampleRate"]) == (2116, 44100)
+    assert len(_content_writes(master)) == 1  # the same write as BPM and length
+
+
+def test_import_without_audio_values_leaves_the_columns_empty(
+    live: LiveRekordboxDB, master: _MasterDb
+) -> None:
+    live.add_track({**_TRACK, "Bitrate": 0, "SampleRate": "", "BitDepth": None})
+
+    row = master.row
+    assert (row.bit_rate, row.sample_rate, row.bit_depth) == (None, None, None)
 
 
 def test_import_file_type_never_follows_old_library_rows(
@@ -435,11 +469,17 @@ def test_import_puts_anlz_in_the_share_in_live_mode_never_next_to_the_audio(
         lambda p, r=None, depth="rekordbox": companion.append(p),
     )
 
+    monkeypatch.setattr(
+        "app.library_format_swap._probe_row_audio",
+        lambda p: {"bit_rate": 1411, "sample_rate": 44100, "bit_depth": 16},
+    )
+
     tid, _ = services.ImportManager.process_import(audio, analysis_result=dict(_FULL))
 
     assert tid == "1"
     sent = facade.added[0]
     assert (sent["BPM"], sent["TotalTime"], sent["KeyID"]) == (128.0, 60.0, 22)
+    assert (sent["Bitrate"], sent["SampleRate"], sent["BitDepth"]) == (1411, 44100, 16)
     if mode == "live":
         assert facade.attached == [("1", _FULL)]
         assert companion == []

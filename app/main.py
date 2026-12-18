@@ -4999,7 +4999,11 @@ async def import_paths(r: ImportPathsReq):
         raise HTTPException(status_code=400, detail="'paths' must be a non-empty list")
     job = (
         await asyncio.to_thread(
-            import_convert.prepare, r.convert, SettingsManager.load(), _validate_export_dir
+            import_convert.prepare,
+            r.convert,
+            SettingsManager.load(),
+            _validate_export_dir,
+            db.import_refusal,
         )
         if r.convert
         else None
@@ -5190,7 +5194,9 @@ def clear_import_tasks():
 @app.get("/api/import/options", dependencies=[Depends(require_session)])
 def get_import_options() -> dict[str, Any]:
     """Convert-on-import targets (encoder availability, sample rates) + backup folder."""
-    return import_convert.options_payload(SettingsManager.load(), _validate_export_dir)
+    return import_convert.options_payload(
+        SettingsManager.load(), _validate_export_dir, db.import_refusal
+    )
 
 
 class ImportBackupDirReq(BaseModel):
@@ -5204,7 +5210,7 @@ def set_import_backup_dir(r: ImportBackupDirReq) -> dict[str, Any]:
     s = SettingsManager.load()
     s[import_convert.SETTINGS_KEY] = value
     SettingsManager.save(s)
-    return import_convert.options_payload(s, _validate_export_dir)
+    return import_convert.options_payload(s, _validate_export_dir, db.import_refusal)
 
 
 @app.get("/api/artwork")
@@ -5447,7 +5453,7 @@ def import_audio(
         except ValueError as e:
             raise HTTPException(422, f"convert: {e}") from e
         job = import_convert.prepare(
-            options, SettingsManager.load(), _validate_export_dir, upload=True
+            options, SettingsManager.load(), _validate_export_dir, db.import_refusal, upload=True
         )
 
     results = []

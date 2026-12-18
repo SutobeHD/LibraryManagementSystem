@@ -470,6 +470,37 @@ def _probe_bit_depth(audio_path: Path) -> int | None:
     return best or None
 
 
+# Audio columns of a djmdContent row: BitRate (kbps), BitDepth, SampleRate.
+_ROW_AUDIO_COLUMNS = ("bit_rate", "bit_depth", "sample_rate")
+# Rekordbox stores 16 for a codec without a bit depth (every analysed MP3 / AAC row).
+_ROW_LOSSY_BIT_DEPTH = 16
+
+
+def _stored_row_audio(row: Any) -> dict[str, int | None]:
+    """The row's BitRate / BitDepth / SampleRate as stored, for the manifest."""
+    values = {col: getattr(row, col, None) for col in _ROW_AUDIO_COLUMNS}
+    return {col: v if isinstance(v, int) else None for col, v in values.items()}
+
+
+def _probe_row_audio(path: Path) -> dict[str, int]:
+    """BitRate / BitDepth / SampleRate of a converted file for its library row.
+
+    The file's real values (user decision 2026-12-17), in Rekordbox's units: kbps cut
+    off, not rounded (a 24-bit 44.1 kHz WAV is 2116), 16 bit for a lossy codec. FLAC gets
+    its average bitrate, where Rekordbox itself leaves 0. ``RuntimeError`` when ffprobe
+    cannot tell: the track then fails before its original is renamed.
+    """
+    bps = _probe_bitrate_bps(path)
+    rate = _probe_sample_rate(path)
+    if not bps or not rate:
+        raise RuntimeError("ffprobe reports no bitrate / sample rate for the converted file")
+    return {
+        "bit_rate": bps // 1000,
+        "bit_depth": _probe_bit_depth(path) or _ROW_LOSSY_BIT_DEPTH,
+        "sample_rate": rate,
+    }
+
+
 def _pcm_codec_for(src: Path, target: str) -> str | None:
     """24-bit PCM codec for an AIFF/WAV encode of a >16-bit source, else None (16-bit)."""
     codec = _PCM24_CODEC.get(target)

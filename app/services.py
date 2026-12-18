@@ -1455,6 +1455,10 @@ class ImportManager:
         a copy of it would only push real originals out of the capped backup store.
         """
         logger.info(f"Processing new import: {file_path}")
+        refusal = getattr(db, "import_refusal", None)
+        reason = refusal(file_path) if refusal else None
+        if reason:
+            raise ValueError(reason)
         depth = SettingsManager.analysis_depth(depth)
         try:
             # 1. Analyze (skip if pre-computed result provided)
@@ -1565,6 +1569,15 @@ class ImportManager:
                 year,
             )
 
+            # The file's real bitrate (kbps), sample rate and bit depth for the new row.
+            from .library_format_swap import _probe_row_audio
+
+            try:
+                audio_columns = _probe_row_audio(file_path)
+            except RuntimeError as e:
+                logger.warning("op=import_audio_columns file=%s err=%s", file_path.name, e)
+                audio_columns = {}
+
             # 3. Prepare track data
             track_data = {
                 "Title": title,
@@ -1583,6 +1596,9 @@ class ImportManager:
                 "Peak": analysis.get("peak", 0),
                 "path": str(file_path.absolute()),
                 "TotalTime": analysis["totalTime"],
+                "Bitrate": audio_columns.get("bit_rate", 0),
+                "SampleRate": audio_columns.get("sample_rate", 0),
+                "BitDepth": audio_columns.get("bit_depth", 0),
                 "beatGrid": analysis["beats"],
                 "Artwork": artwork_path,
                 "positionMarks": [],

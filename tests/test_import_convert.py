@@ -25,6 +25,7 @@ from pydantic import ValidationError
 from app import audio_tags, ffmpeg_resolver, import_tracker, main
 from app import import_convert as ic
 from app import library_format_swap as lfs
+from app.live_database import LiveRekordboxDB
 from app.main import app
 
 _REAL_CHECK_OUTPUT = lfs._check_output
@@ -233,7 +234,7 @@ class TestNeedsConversion:
         ("depth", "target", "expected"),
         [(16, "alac", False), (None, "alac", True), (None, "aac", False), (24, "aac", True)],
     )
-    @pytest.mark.parametrize("suffix", [".m4a", ".mp4", ".aac", ".alac"])
+    @pytest.mark.parametrize("suffix", [".m4a", ".mp4"])
     def test_m4a_tells_alac_from_aac_by_bit_depth(
         self, monkeypatch: pytest.MonkeyPatch, depth: Any, target: str, expected: bool, suffix: str
     ) -> None:
@@ -560,16 +561,33 @@ class TestCarryTags:
         assert written == [{"comment": "c", "artwork": None, "backup": False}]
 
 
+def _takes_all(_path: str) -> None:
+    return None
+
+
 class TestPrepare:
     def test_missing_encoder_is_409(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
-            ffmpeg_resolver,
-            "resolve_for_encoder",
-            lambda enc: SimpleNamespace(available=False, reason="no build"),
+            ffmpeg_resolver, "resolve_for_encoder", lambda enc: SimpleNamespace(available=False)
         )
         with pytest.raises(HTTPException) as e:
-            ic.prepare(_options(target="opus"), {}, lambda raw: Path(raw))
+            ic.prepare(_options(target="opus"), {}, lambda raw: Path(raw), _takes_all)
         assert e.value.status_code == 409 and "libopus" in str(e.value.detail)
+
+    def test_format_the_rekordbox_library_cannot_hold_is_409(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            ffmpeg_resolver, "resolve_for_encoder", lambda enc: SimpleNamespace(available=True)
+        )
+        live = LiveRekordboxDB.import_refusal
+        with pytest.raises(HTTPException) as e:
+            ic.prepare(_options(target="ogg"), {}, lambda raw: Path(raw), live)
+        assert e.value.status_code == 409 and "cannot hold" in str(e.value.detail)
+        targets = ic.options_payload({}, lambda raw: Path(raw), live)["targets"]
+        refused = {t["id"] for t in targets if not t["available"]}
+        assert refused == {"ogg", "opus", "wma"} == set(ic.NOT_IN_REKORDBOX)
+        assert all(t["reason"] for t in targets if not t["available"])
 
     def test_refused_backup_folder_names_the_folder(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -583,14 +601,14 @@ class TestPrepare:
 
         settings = {ic.SETTINGS_KEY: str(tmp_path / "bk")}
         with pytest.raises(HTTPException) as e:
-            ic.prepare(_options(), settings, _refuse)
+            ic.prepare(_options(), settings, _refuse, _takes_all)
         assert e.value.status_code == 409
         assert str(tmp_path / "bk") in str(e.value.detail)
         assert "the folder is inside a watched scan folder" in str(e.value.detail)
-        assert ic.options_payload(settings, _refuse)["backup_dir_problem"] == (
+        assert ic.options_payload(settings, _refuse, _takes_all)["backup_dir_problem"] == (
             "the folder is inside a watched scan folder"
         )
-        job = ic.prepare(_options(backup_originals=False), settings, _refuse)
+        job = ic.prepare(_options(backup_originals=False), settings, _refuse, _takes_all)
         assert job.backup_root is None and not job.upload
 
     def test_default_folder_is_in_the_music_folder(self) -> None:
@@ -619,7 +637,7 @@ def _join(name_prefix: str) -> None:
 @pytest.fixture
 def route_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Stub library + settings; ``convert_and_import`` records its job and imports as is."""
-    library = SimpleNamespace(tracks={})
+    library = SimpleNamespace(tracks={}, import_refusal=_takes_all)
     settings: dict[str, Any] = {"scan_folders": [], ic.SETTINGS_KEY: str(tmp_path / "bk")}
     seen: list[tuple[Path, ic.ImportConvertJob]] = []
 

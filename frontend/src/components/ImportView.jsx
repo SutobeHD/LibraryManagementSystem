@@ -50,10 +50,11 @@ const TARGET_LABELS = {
     wma: 'WMA (lossy)',
 };
 
-const targetOptionLabel = (t) =>
-    `${TARGET_LABELS[t.id] || t.id.toUpperCase()}${t.rekordbox ? '' : ' - not in Rekordbox'}${
-        t.available ? '' : ' - no encoder'
-    }`;
+const targetOptionLabel = (t) => {
+    const name = TARGET_LABELS[t.id] || t.id.toUpperCase();
+    if (!t.rekordbox) return `${name} - not in Rekordbox`;
+    return t.available ? name : `${name} - no encoder`;
+};
 
 const formatKhz = (rate) =>
     `${(rate / 1000).toLocaleString('en', { maximumFractionDigits: 1 })} kHz`;
@@ -859,10 +860,7 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                                     </optgroup>
                                 </select>
                                 {target && !target.available && (
-                                    <p className="text-[9px] text-bad mt-1">
-                                        No ffmpeg with this encoder ({target.reason}) - set a full
-                                        FFmpeg build in Settings &gt; Export.
-                                    </p>
+                                    <p className="text-[9px] text-bad mt-1">{target.reason}</p>
                                 )}
                             </div>
 

@@ -568,6 +568,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 - `  RekordboxDB.get_playlist_tracks()`
 - `  RekordboxDB.get_track_details()`
 - `  RekordboxDB.wait_for_beatgrids()` — True once the active library's beat grids are in memory; False on timeout.
+- `  RekordboxDB.import_refusal()` — Why the active library cannot take the file ``path``, None when it can.
 - `  RekordboxDB.add_track()`
 - `  RekordboxDB.attach_import_anlz()` — Live mode: ANLZ into Rekordbox's share + ``AnalysisDataPath``.
 - `  RekordboxDB.delete_track()`
@@ -759,7 +760,7 @@ Convert on import: one file through the Format-Converter's encode path, then the
 - `ImportConvertOptions` — The import panel's "Convert on import" block.
 - `default_backup_dir()` — Default backup folder: inside the user's music folder, where the mock pointed.
 - `backup_dir_from()`
-- `options_payload()` — What the import panel offers: targets with encoder availability, rates, backup folder.
+- `options_payload()` — What the import panel offers: targets with availability, rates, backup folder.
 - `ImportConvertJob` — One import request's conversion: options + where the originals go.
 - `prepare()` — Checks before anything is queued; ``HTTPException`` for a request that cannot run.
 - `validate_backup_dir()` — Normalised setting value for ``raw`` ("" = default); ``HTTPException`` if refused.
@@ -849,6 +850,7 @@ LibrarySource — uniform abstraction over Live (master.db) and XML modes.
 - `  LiveRekordboxDB.get_playlist_tree()`
 - `  LiveRekordboxDB.get_playlist_tracks()`
 - `  LiveRekordboxDB.get_track_details()`
+- `  LiveRekordboxDB.import_refusal()` — Why a file cannot become a row of the Rekordbox library, None when it can.
 - `  LiveRekordboxDB.add_track()`
 - `  LiveRekordboxDB.attach_import_anlz()` — Write a new track's ANLZ trio into Rekordbox's share and record it in master.db.
 - `  LiveRekordboxDB.delete_track()` — Always False: rbox 0.1.7 cannot delete a djmdContent row.
@@ -5215,6 +5217,7 @@ Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
 - `  TestCarryTags.test_fields_that_arrived_are_not_rewritten()`
 - `TestPrepare`
 - `  TestPrepare.test_missing_encoder_is_409()`
+- `  TestPrepare.test_format_the_rekordbox_library_cannot_hold_is_409()`
 - `  TestPrepare.test_refused_backup_folder_names_the_folder()`
 - `  TestPrepare.test_default_folder_is_in_the_music_folder()`
 - `route_env()` — Stub library + settings; ``convert_and_import`` records its job and imports as is.
@@ -5579,7 +5582,10 @@ An imported track's analysis must reach master.db (B4, 0.1 core-loop test).
 - `test_refused_analysis_write_leaves_the_cache_at_what_master_db_holds()`
 - `test_import_sets_file_type_in_the_same_write_as_bpm_and_length()`
 - `test_import_without_analysis_still_writes_the_file_type()`
-- `test_import_of_an_unknown_format_leaves_file_type_alone()`
+- `test_import_of_a_file_type_rbox_does_not_know_is_refused_before_rbox()`
+- `test_file_types_rbox_knows_are_not_refused()`
+- `test_import_writes_bitrate_sample_rate_and_bit_depth_of_the_file()`
+- `test_import_without_audio_values_leaves_the_columns_empty()`
 - `test_import_file_type_never_follows_old_library_rows()`
 - `test_attach_import_anlz_uses_rekordbox_share_layout()`
 - `test_attach_import_anlz_records_nothing_without_a_dat()`

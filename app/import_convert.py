@@ -129,14 +129,31 @@ def _folder_problem(folder: Path, validate_dir: Callable[[str], Path]) -> str | 
     return None
 
 
+def _target_problem(target: str, refusal: Callable[[str], str | None]) -> str | None:
+    """Why ``target`` cannot be imported now, None when it can. ``refusal`` = the loaded
+    library's answer for a file name (Rekordbox takes no OGG / Opus / WMA)."""
+    cfg = lfs.ENCODE_TARGETS[target]
+    if refusal(f"x{cfg['ext']}"):
+        return "The Rekordbox library cannot hold this format."
+    encoder = str(cfg["required_encoder"])
+    if not ffmpeg_resolver.resolve_for_encoder(encoder).available:
+        return (
+            f"No ffmpeg with the {encoder} encoder for {target.upper()}: "
+            "set a full FFmpeg build in Settings > Export."
+        )
+    return None
+
+
 def options_payload(
-    settings: dict[str, Any], validate_dir: Callable[[str], Path]
+    settings: dict[str, Any],
+    validate_dir: Callable[[str], Path],
+    refusal: Callable[[str], str | None],
 ) -> dict[str, Any]:
-    """What the import panel offers: targets with encoder availability, rates, backup folder."""
+    """What the import panel offers: targets with availability, rates, backup folder."""
     targets = []
     for t in STANDARD_TARGETS + EXTRA_TARGETS:
         cfg = lfs.ENCODE_TARGETS[t]
-        resolved = ffmpeg_resolver.resolve_for_encoder(str(cfg["required_encoder"]))
+        problem = _target_problem(t, refusal)
         targets.append(
             {
                 "id": t,
@@ -144,8 +161,8 @@ def options_payload(
                 "lossy": t in lfs.LOSSY_TARGETS,
                 "rekordbox": t not in NOT_IN_REKORDBOX,
                 "ext": cfg["ext"],
-                "available": resolved.available,
-                "reason": None if resolved.available else resolved.reason or "no encoder",
+                "available": problem is None,
+                "reason": problem,
                 "sample_rates": list(allowed_sample_rates(t)),
             }
         )
@@ -180,6 +197,7 @@ def prepare(
     options: ImportConvertOptions,
     settings: dict[str, Any],
     validate_dir: Callable[[str], Path],
+    refusal: Callable[[str], str | None],
     upload: bool = False,
 ) -> ImportConvertJob:
     """Checks before anything is queued; ``HTTPException`` for a request that cannot run.
@@ -187,13 +205,9 @@ def prepare(
     ``validate_dir`` = the export-folder policy of ``app/main.py`` (local drive, not a
     protected or watched folder - a backup inside a scan folder would be re-imported).
     """
-    encoder = str(lfs.ENCODE_TARGETS[options.target]["required_encoder"])
-    if not ffmpeg_resolver.resolve_for_encoder(encoder).available:
-        raise HTTPException(
-            409,
-            f"No ffmpeg with the {encoder} encoder for {options.target.upper()}: "
-            "set a full FFmpeg build in Settings > Export.",
-        )
+    problem = _target_problem(options.target, refusal)
+    if problem:
+        raise HTTPException(409, problem)
     root = None
     if options.backup_originals:
         folder = backup_dir_from(settings)
@@ -235,7 +249,7 @@ def target_path(src: Path, target: str) -> Path:
 def _same_format(src: Path, target: str) -> bool:
     suffix = src.suffix.lower()
     if target in ("alac", "aac"):
-        if suffix not in (".m4a", ".mp4", ".aac", ".alac"):
+        if suffix not in (".m4a", ".mp4"):  # .aac / .alac: Rekordbox takes neither
             return False
         # ALAC carries a bit depth, AAC decodes to float (as _flac_sample_fmt_for).
         return (lfs._probe_bit_depth(src) is not None) == (target == "alac")
