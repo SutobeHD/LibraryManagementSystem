@@ -38,6 +38,9 @@ import ExportCopiesPanel from './format-swap/ExportCopiesPanel';
 import { failureRows } from './format-swap/exportCopies';
 import ScopeBucketPicker from './format-swap/ScopeBucketPicker';
 import { rollbackToast } from './format-swap/rollbackCopy';
+import { useContextMenu } from './shared/ContextMenu';
+import { MENU_ACTIONS } from './shared/menuActions';
+import { formatConverterFileMenuItems, formatConverterMenuItems } from './shared/viewMenus';
 
 const TARGETS = [
     { value: 'aiff', label: 'AIFF (uncompressed PCM)' },
@@ -50,6 +53,7 @@ const isBatchRunning = (status) => !status?.finished;
 
 const FormatConverterView = () => {
     const toast = useToast();
+    const menu = useContextMenu();
 
     // ── Scope + target form ──────────────────────────────────────────────────
     const [target, setTarget] = useState('aiff');
@@ -287,7 +291,24 @@ const FormatConverterView = () => {
             : 0;
 
     return (
-        <div className="h-full overflow-y-auto bg-mx-deepest p-6 animate-fade-in">
+        <div
+            className="h-full overflow-y-auto bg-mx-deepest p-6 animate-fade-in"
+            onContextMenu={(e) =>
+                menu.open(
+                    e,
+                    formatConverterMenuItems(
+                        {
+                            canDryRun:
+                                scopeIsValid && !dryLoading && batchStatus?.finished !== false,
+                            batchId,
+                            manifestPath: batchStatus?.manifest_path,
+                        },
+                        { ...MENU_ACTIONS, dryRun: runDryRun, reloadManifests: fetchManifests }
+                    )
+                )
+            }
+        >
+            {menu.node}
             <div className="max-w-4xl mx-auto space-y-6">
                 {/* Header */}
                 <div className="flex items-center gap-2.5">
@@ -439,6 +460,13 @@ const FormatConverterView = () => {
                                         <li
                                             key={t.content_id}
                                             className="truncate text-ink-secondary"
+                                            onContextMenu={(e) =>
+                                                menu.open(
+                                                    e,
+                                                    formatConverterFileMenuItems(t, MENU_ACTIONS),
+                                                    t.source?.split(/[\\/]/).pop()
+                                                )
+                                            }
                                         >
                                             <span className="text-ink-muted">[{t.content_id}]</span>{' '}
                                             {t.source}
