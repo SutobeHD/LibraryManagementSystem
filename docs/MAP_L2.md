@@ -513,7 +513,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 - `  RekordboxXMLDB.xml_path()`
 - `  RekordboxXMLDB.pending_save()` — True while a mutation is in memory but not yet in the library file.
 - `  RekordboxXMLDB.flush()` — Write pending changes now.
-- `  RekordboxXMLDB.load_xml()`
+- `  RekordboxXMLDB.load_xml()` — Replace the library in memory with the file at ``path``.
 - `  RekordboxXMLDB.get_playlist_tracks()`
 - `  RekordboxXMLDB.get_track_details()`
 - `  RekordboxXMLDB.get_all_labels()`
@@ -1051,7 +1051,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `set_lib_mode()`
 - `sync_lib()` — Persist the in-memory library.
 - `LoadLibReq`
-- `load_lib()`
+- `load_lib()` — Load or reload the library: master.db in live mode, else ``path`` or the open XML file.
 - `unload_lib()`
 - `rbx_export()` — Write tracks, or one playlist/folder with its NODE tree, as Rekordbox XML into ``EXPORT_DIR``.
 - `rbx_import()` — Add/update library tracks from a Rekordbox XML file, matched by path.
@@ -4887,6 +4887,16 @@ Perf contracts of `app/database.py`: cached settings read + coalesced XML saves.
 - `  TestCoalescedSave.test_failed_write_stays_dirty_until_a_later_flush()`
 - `  TestCoalescedSave.test_mutation_during_write_keeps_library_dirty()`
 
+### `tests/test_db_lock_concurrency.py`
+
+Library writers serialise on ``db_lock``: a track edit vs an analysis write or a library load.
+
+- `library()`
+- `test_analysis_write_and_track_edit_serialise()`
+- `test_live_reload_and_track_edit_serialise()`
+- `test_xml_load_and_track_edit_serialise()`
+- `test_recording_lock_is_the_lock_db_lock_takes()` — Guard for the tests above: ``db_lock`` resolves ``_db_write_lock`` at call time.
+
 ### `tests/test_db_taste.py`
 
 taste-vector store tests (recommender-taste-llm-audio T1 — app/db_taste.py).
@@ -7584,6 +7594,16 @@ Tests for app/xml_generator.py — Rekordbox collection XML export.
 - `test_route_track_ids_without_a_name_keep_root_alone()`
 - `test_route_refuses_without_writing()`
 
+### `tests/test_xml_library_load.py`
+
+Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``).
+
+- `mine()`
+- `db()` — ``mine.xml`` open as the XML library behind the routes, playlist "Set" = tracks 1 + 2.
+- `test_load_that_breaks_halfway_keeps_the_open_library()`
+- `test_failed_load_with_nothing_open_reports_no_library()`
+- `test_playlists_hold_what_the_loaded_file_says()`
+
 ### `tests/test_xml_upload.py`
 
 POST /api/xml/clean: refuse a live library, never lose the previous XML library.
@@ -7593,6 +7613,7 @@ POST /api/xml/clean: refuse a live library, never lose the previous XML library.
 - `test_upload_becomes_the_library_and_the_old_file_is_kept()`
 - `test_bad_upload_is_400_and_changes_nothing()`
 - `test_failed_load_puts_the_old_file_back()`
+- `test_upload_that_breaks_halfway_leaves_the_old_library_open()` — The old file came back, but memory kept the upload's first track for the next save.
 - `test_pending_changes_are_saved_into_the_backup_not_over_the_upload()`
 
 
