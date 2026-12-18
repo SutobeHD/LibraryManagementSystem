@@ -74,12 +74,13 @@
 | `app/popularity_engine.py` | Popularity sidecar engine — SoundCloud-only at M1 (underground-mainstream T1-T3). |
 | `app/pyrekordbox_compat.py` | Importing pyrekordbox without letting it reconfigure our logging. |
 | `app/quality_audit/__init__.py` | quality_audit — honest A-D quality map of the library (feature ``quality-tiers-audit``). |
+| `app/quality_audit/origins.py` | Lossy origins: what a converted file was before the conversion. |
 | `app/quality_audit/probe.py` | File-side inputs of the quality audit: ffprobe facts, the lossy original, the PCM decode. |
 | `app/quality_audit/routes.py` | ``/api/quality/*`` — report, background scan, per-track override, spectrogram, plan. |
 | `app/quality_audit/scanner.py` | Resumable background scan + report / re-format plan assembly. |
 | `app/quality_audit/spectrogram.py` | On-demand spectrogram PNG of one track, with the tier lines drawn in. |
 | `app/quality_audit/spectrum.py` | Spectral measurement on decoded 16-bit PCM: cutoff, lowpass step, clipping, stereo. |
-| `app/quality_audit/store.py` | Own SQLite cache of the quality audit: measurements + per-track overrides. |
+| `app/quality_audit/store.py` | Own SQLite store of the quality audit: measurements, per-track overrides, lossy origins. |
 | `app/quality_audit/tiers.py` | Paper tier, spectral tier, final tier, flags and the re-format plan action. |
 | `app/rate_limit.py` | In-process token-bucket rate limiter for the FastAPI sidecar. |
 | `app/rbep_parser.py` | RBEP Parser — Parses Rekordbox Editor Project (.rbep) files. |
@@ -166,6 +167,8 @@
 | `frontend/src/components/editor/useEditorPersistence.js` | useEditorPersistence - .rbep project save / list / load Talks to backend endpoints: - POST /api/projects/save… |
 | `frontend/src/components/editor/useEditorPlayback.js` | useEditorPlayback - Audio loading + playback engine + render/export Owns: - audioContextRef, sourceBufferRef,… |
 | `frontend/src/components/editor/useEditorRegions.js` | useEditorRegions - Region/palette/marker/zoom/snap/grid handlers. |
+| `frontend/src/components/format-swap/exportCopies.js` | Texts of the export-copies section (format converter, "Advanced"). |
+| `frontend/src/components/format-swap/exportCopies.test.js` | node:test — `node --test frontend/src/components/format-swap/exportCopies.test.js` |
 | `frontend/src/components/format-swap/rollbackCopy.js` | The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback). |
 | `frontend/src/components/format-swap/rollbackCopy.test.js` | node:test — `node --test frontend/src/components/format-swap/rollbackCopy.test.js` |
 | `frontend/src/components/metadataFixer/fixerModel.js` | fixerModel — the pure half of the metadata-fixer view (no React, no axios), so the selection rules are testab… |
@@ -274,6 +277,7 @@
 | `frontend/src/components/editor/Palette.jsx` | Palette - Drag & Drop clipboard for audio regions A side panel with slots for storing region copies. |
 | `frontend/src/components/editor/RegionBlock.jsx` | RegionBlock - Visual representation of an audio region on the timeline Displays the waveform, envelope overla… |
 | `frontend/src/components/editor/TimelineCanvas.jsx` | TimelineCanvas - Main editing canvas for the non-destructive audio editor Features: - Zoomable timeline with … |
+| `frontend/src/components/format-swap/ExportCopiesPanel.jsx` | ExportCopiesPanel — the "Advanced" section of the format converter: write copies of the picked scope into a f… |
 | `frontend/src/components/format-swap/ScopeBucketPicker.jsx` | ScopeBucketPicker — 4-bucket scope chooser for the Format Converter. |
 | `frontend/src/components/settings/SettingsAnalysis.jsx` | SettingsAnalysis — Analysis depth, ranking filter, library insight thresholds. |
 | `frontend/src/components/settings/SettingsAppearance.jsx` | SettingsAppearance — UI theme (skin), waveform band colours, locale picker. |
@@ -434,6 +438,7 @@
 | `tests/test_playlist_tracks_light.py` | Track-list routes answer light rows by default (app/main.py ``_track_list_response``). |
 | `tests/test_popularity_engine.py` | PopularityStore tests (underground-mainstream-classifier T1-T3). |
 | `tests/test_quality_audit.py` | Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable scan, routes. |
+| `tests/test_quality_origins.py` | Lossy origins: a converted lossy file is never rated lossless (app/quality_audit/origins.py). |
 | `tests/test_rate_limit.py` | Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter. |
 | `tests/test_rbep_parser.py` | Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser. |
 | `tests/test_rekordbox_bridge.py` | Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library. |

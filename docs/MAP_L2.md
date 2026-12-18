@@ -934,7 +934,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `genre_atlas_suggest()` — Ranked genre candidates (with reasons) for free-form track metadata.
 - `track_genre_suggestions()` — Genre candidates for a library track, each with the library's own spelling if present.
 - `get_library_tracks()` — Every track of the loaded library (hide_streaming applied).
-- `get_low_quality_tracks()`
+- `get_low_quality_tracks()` — Tracks below the bitrate threshold (setting ``insights_bitrate_threshold``).
 - `get_no_artwork_tracks()`
 - `get_lost_tracks()`
 - `get_labels()`
@@ -1329,6 +1329,22 @@ Importing pyrekordbox without letting it reconfigure our logging.
 
 quality_audit — honest A-D quality map of the library (feature ``quality-tiers-audit``).
 
+### `app/quality_audit/origins.py`
+
+Lossy origins: what a converted file was before the conversion.
+
+- `Origin` — The lossy file the audio once was.
+- `  Origin.tier()`
+- `  Origin.to_dict()`
+- `worst()` — The lossy step that limits the audio: lowest tier, then lowest bitrate.
+- `audio_digest()` — Identity of the audio in ``path``, tags left out; None when it cannot be read.
+- `of_file()` — The lossy origin a copy of ``path``'s audio inherits; None when it has none.
+- `record()` — Remember ``origin`` for the file just written to ``path`` (None: it has none).
+- `forget()` — Drop the record of a file that was deleted (rollback).
+- `settle()` — The scan's word on one file: verify its record, or write it from ``source``.
+- `sync()` — ``{path key: origin}`` of every library file made from a lossy one.
+- `mp3_kbps()` — ``{path key: kbps}`` of every file converted from an MP3.
+
 ### `app/quality_audit/probe.py`
 
 File-side inputs of the quality audit: ffprobe facts, the lossy original, the PCM decode.
@@ -1421,7 +1437,7 @@ Spectral measurement on decoded 16-bit PCM: cutoff, lowpass step, clipping, ster
 
 ### `app/quality_audit/store.py`
 
-Own SQLite cache of the quality audit: measurements + per-track overrides.
+Own SQLite store of the quality audit: measurements, per-track overrides, lossy origins.
 
 - `db_path()`
 - `path_key()` — Store key of a file path: one spelling per file on this OS.
@@ -1436,6 +1452,10 @@ Own SQLite cache of the quality audit: measurements + per-track overrides.
 - `set_override()`
 - `clear_override()`
 - `all_overrides()`
+- `put_origins()` — Insert or replace lossy origins; keys of a row as in _ORIGIN_COLUMNS.
+- `get_origin()`
+- `all_origins()`
+- `drop_origin()`
 - `identities()` — ``{path key: (track_id, size, mtime_ns)}`` of every row of ``table`` (one of TABLES).
 - `stamp_track_ids()` — Give rows written before rows carried a track ID theirs: ``(key, track_id)`` pairs.
 - `move_rows()` — Re-key rows: ``(old key, new key, track_id)``.
@@ -1450,6 +1470,7 @@ Paper tier, spectral tier, final tier, flags and the re-format plan action.
 - `Rating`
 - `  Rating.defect()`
 - `paper_rating()` — Paper tier from what the file declares (+ its known lossy original).
+- `cap_by_origin()` — ``paper`` limited by the lossy file the audio once was (``origins.py``).
 - `provisional_paper()` — Paper tier before a file is probed: Rekordbox fields + file size, no ffprobe.
 - `SpectralRating`
 - `spectral_rating()`
@@ -2346,6 +2367,17 @@ useEditorRegions - Region/palette/marker/zoom/snap/grid handlers.
 
 - `useEditorRegions()`
 
+### `frontend/src/components/format-swap/exportCopies.js`
+
+Texts of the export-copies section (format converter, "Advanced").
+
+- `exportPreviewText()`
+- `failureRows()` — export const exportBlocker = (dry) => { if (!dry) return 'Run the preview first.'; if (dry.error) r…
+
+### `frontend/src/components/format-swap/exportCopies.test.js`
+
+node:test — `node --test frontend/src/components/format-swap/exportCopies.test.js`
+
 ### `frontend/src/components/format-swap/rollbackCopy.js`
 
 The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback).
@@ -2982,6 +3014,10 @@ RegionBlock - Visual representation of an audio region on the timeline Displays 
 ### `frontend/src/components/editor/TimelineCanvas.jsx`
 
 TimelineCanvas - Main editing canvas for the non-destructive audio editor Features: - Zoomable timeline with beat grid overlay - Region blo…
+
+### `frontend/src/components/format-swap/ExportCopiesPanel.jsx`
+
+ExportCopiesPanel — the "Advanced" section of the format converter: write copies of the picked scope into a folder instead of converting th…
 
 ### `frontend/src/components/format-swap/ScopeBucketPicker.jsx`
 
@@ -5286,6 +5322,7 @@ Tests for app.library_format_swap.
 - `  TestMasterDbWriteLock.test_db_lock_is_the_global_write_lock()` — Not a second private RLock that only serialises this module.
 - `  TestMasterDbWriteLock.test_every_master_db_mutation_holds_the_lock()`
 - `  TestMasterDbWriteLock.test_rollback_never_copies_a_database_file()` — PC 2026-11-28: copy2 of the snapshot over the open master.db failed on the
+- `origin_store()` — An own, empty quality store for the test.
 - `swap_env()` — One m4a library row on disk + an engine wired to tmp dirs; ffmpeg faked.
 - `TestRekordboxRunningBatch`
 - `  TestRekordboxRunningBatch.test_refused_batch_is_stored_finished_with_the_error()`
@@ -5327,6 +5364,14 @@ Tests for app.library_format_swap.
 - `  TestPerTrackRollback.test_provisional_entry_restores_the_files_without_a_row_write()`
 - `  TestPerTrackRollback.test_old_provisional_entry_on_the_converted_row_is_reset()`
 - `  TestPerTrackRollback.test_deleted_row_still_gets_its_audio_back()`
+- `TestRowValues` — The row gets the new file's real bitrate / depth / rate and a "C:/..." path.
+- `  TestRowValues.test_row_manifest_and_loaded_library_carry_the_real_values()`
+- `  TestRowValues.test_rollback_restores_them()`
+- `  TestRowValues.test_rollback_restores_an_unanalysed_rows_empty_values()`
+- `  TestRowValues.test_rollback_of_an_older_batch_leaves_the_values_alone()`
+- `  TestRowValues.test_unreadable_values_fail_the_track_before_any_rename()`
+- `  TestRowValues.test_probe_uses_rekordboxs_units()`
+- `  TestRowValues.test_probe_refuses_to_guess()`
 - `TestOutputPreflight`
 - `  TestOutputPreflight.test_probe_sums_every_decoded_frame()`
 - `  TestOutputPreflight.test_probe_of_an_undecodable_file_raises()`
@@ -5344,6 +5389,19 @@ Tests for app.library_format_swap.
 - `  TestSnapshotOnlyWhenSomethingConverts.test_converting_batch_snapshots_before_the_first_rename()`
 - `  TestSnapshotOnlyWhenSomethingConverts.test_failed_snapshot_stops_the_batch_before_any_rename()`
 - `  TestSnapshotOnlyWhenSomethingConverts.test_snapshot_readme_says_how_to_get_the_originals_back()`
+- `TestLossyOrigin` — The batch remembers what a file was made from; the quality tiers read it.
+- `  TestLossyOrigin.test_batch_records_the_origin_and_rollback_drops_it()`
+- `  TestLossyOrigin.test_lossless_source_records_none()`
+- `  TestLossyOrigin.test_failed_track_records_none()`
+- `  TestLossyOrigin.test_unwritable_store_does_not_fail_the_batch()`
+- `  TestLossyOrigin.test_low_bitrate_list_keeps_an_mp3_128_after_its_conversion()`
+- `export_env()` — Three library files in ``src``; ffmpeg faked, the preflight's decode too.
+- `TestExportPreflight`
+- `  TestExportPreflight.test_truncated_convert_is_reported_and_removed()`
+- `  TestExportPreflight.test_damaged_plain_copy_is_reported_and_removed()`
+- `  TestExportPreflight.test_plain_copy_is_not_decoded()`
+- `  TestExportPreflight.test_name_taken_while_converting_is_never_overwritten()`
+- `  TestExportPreflight.test_copies_carry_their_origin()`
 - `TestExportPartialCleanup`
 - `  TestExportPartialCleanup.test_failed_export_removes_its_partial_file()`
 
@@ -6085,6 +6143,7 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_lossy_paper_tier()`
 - `test_paper_rating_rules()`
 - `test_provisional_paper_uses_size_for_m4a()`
+- `test_a_known_lossy_origin_caps_the_paper_tier()`
 - `test_fake_lossless_is_converted_inflated_and_d()`
 - `test_known_lossy_original_is_converted_not_inflated()`
 - `test_upsampled_mp3_is_inflated()`
@@ -6121,6 +6180,27 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_decode_profile_through_ffmpeg()`
 - `test_spectrogram_png()`
 - `test_spectrogram_labels_do_not_overlap()` — Cutoff 21.1 kHz sits 12 px above the 20.5 kHz line (PC check 2026-12-02).
+
+### `tests/test_quality_origins.py`
+
+Lossy origins: a converted lossy file is never rated lossless (app/quality_audit/origins.py).
+
+- `qstore()`
+- `test_digest_ignores_tags_and_tells_other_audio()`
+- `test_digest_of_an_aiff_survives_mutagen_and_ape_is_cut()`
+- `test_worst_origin_is_the_lowest_tier_then_the_lowest_bitrate()`
+- `test_converted_file_is_never_lossless_without_its_backup()`
+- `test_purchased_file_is_not_taken_for_the_converted_one()`
+- `test_backup_seen_once_is_remembered_after_its_deletion()`
+- `test_alac_backup_is_no_lossy_origin()`
+- `test_digest_budget_used_up_keeps_the_record()`
+- `test_scan_pins_the_original_it_measured()`
+- `test_measurement_of_an_older_version_gives_the_origin()`
+- `test_origin_is_inherited_along_a_chain()`
+- `test_origin_of_a_file_converted_before_comes_from_its_backup()`
+- `test_unreadable_lossy_source_counts_as_unknown_not_as_lossless()`
+- `test_record_without_origin_drops_an_old_one_and_never_raises()`
+- `test_mp3_kbps_lists_only_mp3_origins()`
 
 ### `tests/test_rate_limit.py`
 

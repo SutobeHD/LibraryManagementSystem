@@ -1,0 +1,6 @@
+- Format converter:
+  - Fixed: a converted track gets the new file's real bitrate, bit depth and sample rate in the library; the old values came from the original file (an AIFF still said 256 kbps). Rollback restores them.
+  - Fixed: a file made from an MP3 or AAC is never rated lossless in the quality view, also after its backup was deleted, its tags were edited or it was renamed. The app remembers the original's format and bitrate.
+  - Fixed: converted and renamed tracks store their path with forward slashes, as Rekordbox does.
+  - Fixed: exported copies are checked against their source; a truncated copy is reported by name and removed.
+  - Added: "Advanced: export copies to a folder" in the converter writes copies in the target format and leaves the library and the originals as they are. Failed files of a batch are listed with their reason.
