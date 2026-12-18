@@ -121,7 +121,7 @@ LibraryManagementSystem -- Analysis Settings
 
 anlz_cue_patch.py — non-destructive memory-cue injection into existing ANLZ files.
 
-- `read_beats_from_anlz()` — Read beat timestamps (in seconds) from a track's ANLZ PQTZ tag.
+- `read_beats_from_anlz()` — Beat timestamps (s) from a track's ANLZ PQTZ tag, from its first downbeat on.
 - `patch_memory_cues()` — Inject `memory_cues` into the existing ANLZ files in `anlz_dir`, preserving
 
 ### `app/anlz_safe.py`
@@ -2251,6 +2251,20 @@ node --import ./frontend/src/components/artistHub/useArtistCatalogue.test.resolv
 
 useArtistDetailActions — the click handlers of the artist detail view.
 
+### `frontend/src/components/daw/shortcutMatch.js`
+
+shortcutMatch — pure key handling for the DJ Edit DAW shortcuts: combo matching, the saved-binding merge, and what a keydown triggers.
+
+- `DEFAULT_SHORTCUTS()` — shortcutMatch — pure key handling for the DJ Edit DAW shortcuts: combo matching, the saved-binding …
+- `matches()` — Returns true if a KeyboardEvent matches a combo string.
+- `mergeShortcuts()` — export function isTypingTarget(target) { if (!target) return false; if (target.isContentEditable) r…
+- `dawKeyDown()` — What a keydown does in the DAW: `{ action }` (a DEFAULT_SHORTCUTS name), `{ slip: true }` (Shift do…
+- `dawKeyUp()` — What a keyup does: `{ slip: false }` when it releases the Shift that turned slip mode on (`slipOn`)…
+
+### `frontend/src/components/daw/shortcutMatch.test.js`
+
+Tests for the DAW shortcut key handling (shortcutMatch.js).
+
 ### `frontend/src/components/daw/timeline/useTimelineEvents.js`
 
 useTimelineEvents — Event-handler layer for DawTimeline Owns: - Hit-testing for cue flags (hot + memory) - Mouse down/move/up handlers (cli…
@@ -2287,7 +2301,6 @@ useDawProject — Project persistence hook for the DJ Edit DAW Owns: • File in
 
 useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW.
 
-- `matches()` — Returns true if a KeyboardEvent matches a combo string.
 - `useDawShortcuts()`
 
 ### `frontend/src/components/daw/usePlayheadClock.js`
@@ -2373,12 +2386,56 @@ fixerModel — the pure half of the metadata-fixer view (no React, no axios), so
 
 node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixer view.
 
+### `frontend/src/components/shared/contextMenuModel.js`
+
+Pure helpers of the app-wide context-menu system (no React, no DOM globals at import),
+
+- `SEPARATOR()` — Pure helpers of the app-wide context-menu system (no React, no DOM globals at import), so node:test…
+- `isEditableTarget()` — export const isTextInput = (el) => !!el && ((el.tagName === 'INPUT' && !NON_TEXT_INPUT_TYPES.includ…
+- `normalizeItems()` — Drop falsy entries, separators at the start or end and runs of separators, so a builder can write `…
+- `selectionAt()` — export function filterSubmenu(children, query) { const q = String(query || '') .trim() .toLowerCase…
+- `isCoveredByDialog()` — export const withSelectionItem = (items, selection, copyItem) => selection ?
+- `shouldOpen()` — Whether `surface` opens its menu for a right-click on `target`.
+- `flyoutSide()` — The side a flyout opens on: right of and down from its row, unless it would leave the window there …
+
+### `frontend/src/components/shared/contextMenus.test.js`
+
+node --test frontend/src/components/shared/contextMenus.test.js The app-wide context-menu system: the item model (separator tidy-up, submen…
+
+### `frontend/src/components/shared/menuActions.js`
+
+Side effects shared by context-menu items: clipboard, Explorer, external links.
+
+- `copyText()`
+- `MENU_ACTIONS()` — export async function revealPath(path) { try { await api.post('/api/file/reveal', { path }); return…
+
 ### `frontend/src/components/shared/seededWaveform.js`
 
 seededWaveform — deterministic pseudo-waveform generator + painter.
 
 - `waveAmps()` — export function hashSeed(input) { const str = String(input ??
 - `drawSeededWave()` — Paint a seeded waveform onto `canvas`, sized to its parent's width.
+
+### `frontend/src/components/shared/viewMenus.js`
+
+Item builders for every right-click menu in the app (shared/ContextMenu.jsx renders
+
+- `trackIdOf()`
+- `trackPathOf()`
+- `artistTitle()`
+- `trackMenuItems()` — ── Library: track rows (TrackTable) ───────────────────────────────────────── a: { play?, edit, edi…
+- `isRootNode()` — export function columnMenuItems(columns, visible, toggle) { return columns .filter((c) => !c.fixed)…
+- `playlistMenuItems()` — a: { select, editSmart, rename, duplicate, exportXml, remove, createFolder(node), createPlaylist(no…
+- `catalogViewMenuItems()` — ── Library: label / album cards (MetadataView) ────────────────────────────── export function catal…
+- `rankingSourceMenuItems()` — ── Ranking: source list ───────────────────────────────────────────────────── source: { name, folde…
+- `downloadViewMenuItems()` — ── Import manager (DownloadManagerView) ───────────────────────────────────── export function downl…
+- `scViewMenuItems()` — ── SoundCloud downloader ──────────────────────────────────────────────────── export function scTas…
+- `usbDeviceMenuItems()` — ── USB export ─────────────────────────────────────────────────────────────── state: { connected, r…
+- `duplicateGroupMenuItems()` — export function usbViewMenuItems({ scanning, syncing, connectedProfiles }, a) { return [ { id: 'sca…
+- `duplicateTrackMenuItems()` — state: { isMaster, willRemove }.
+- `formatConverterMenuItems()` — export function duplicateViewMenuItems({ scanning, cancelling, canCancel }, a) { if (scanning && a.…
+- `importFileMenuItems()` — export function formatConverterFileMenuItems(file, a) { const path = file.source || ''; return norm…
+- `xmlCleanMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
 
 ### `frontend/src/components/usePhraseBatch.js`
 
@@ -2673,6 +2730,10 @@ Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
 
 Same cases as tests/test_smart_rename.py: the preview must name files like the backend.
 
+### `frontend/src/utils/settingsEvents.js`
+
+settingsEvents — app-wide notice that /api/settings was saved.
+
 ### `frontend/src/utils/theme.js`
 
 theme — UI skin selection (per device, localStorage).
@@ -2858,7 +2919,7 @@ ToolsView — Smart Rename and Batch Comment, one tool per Utilities tab (`util-
 
 ### `frontend/src/components/TrackTable.jsx`
 
-*(no module docstring)*
+TrackTable — the virtualized track list of the Library and every view that lists tracks:
 
 ### `frontend/src/components/UsbSettingsView.jsx`
 
@@ -5160,6 +5221,16 @@ Route tests for the genre-atlas hints (app/main.py).
 - `test_track_route_fills_library_spelling()`
 - `test_track_route_library_genre_none_without_match()`
 
+### `tests/test_import_auto_export.py`
+
+Import -> auto-export XML (``ImportManager.process_import`` -> ``export_collection``).
+
+- `facade()`
+- `audio()`
+- `test_precomputed_analysis_reaches_the_library_in_the_grid_shape()`
+- `test_import_auto_export_writes_every_beat_as_tempo()`
+- `test_beat_analyzer_and_import_share_one_conversion()`
+
 ### `tests/test_import_dedup.py`
 
 Import dedup — ``/api/library/import-paths``, ``/api/library/scan-folder`` and
@@ -5912,6 +5983,17 @@ One master.db open per phrase batch via `resolve_anlz_dirs`.
 - `  TestPhraseBatchOpens.test_empty_map_after_failed_prefetch_falls_back()`
 - `  TestPhraseBatchOpens.test_stale_map_entry_is_rechecked()`
 - `  TestPhraseBatchOpens.test_not_analysed_in_map_raises_without_open()`
+
+### `tests/test_phrase_bars.py`
+
+Phrase length is in bars, and the phrase grid starts on a downbeat.
+
+- `test_generate_route_reads_phrase_length_as_bars()`
+- `test_generate_route_keeps_the_rekordbox_downbeat_unless_asked()`
+- `test_batch_reads_phrase_length_as_bars()`
+- `test_beats_start_on_the_first_downbeat()`
+- `test_beats_of_a_grid_starting_on_a_downbeat_are_all_kept()`
+- `test_beats_of_a_grid_without_beat_numbers_are_all_kept()`
 
 ### `tests/test_phrase_batch.py`
 
@@ -6784,6 +6866,15 @@ Security regression tests for app/soundcloud_downloader.
 - `  TestTranscodingChoice.test_a_403_on_signing_is_respected()` — SoundCloud refusing the account is final — no other candidate is tried.
 - `  TestTranscodingChoice.test_plain_hls_is_found_behind_encrypted_entries()`
 - `  TestTranscodingChoice.test_drm_only_track_is_refused_without_signing()`
+
+### `tests/test_soundcloud_downloader_tasks.py`
+
+What ``GET /api/soundcloud/tasks`` tells the UI about a download.
+
+- `audio()`
+- `test_every_task_carries_the_track_link()`
+- `test_a_request_without_a_link_falls_back_to_the_registry()` — ``POST /api/soundcloud/download {sc_track_id}`` sends no url.
+- `test_an_unknown_link_is_an_empty_string()` — The UI tests ``task.url || ''``; None would reach it as JSON null.
 
 ### `tests/test_soundcloud_log_redaction.py`
 

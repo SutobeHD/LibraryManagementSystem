@@ -7,6 +7,9 @@ import PlaylistBrowser from './PlaylistBrowser';
 import { promptModal } from './PromptModal';
 import MergeDialog from './artistHub/MergeDialog';
 import { Search, User, ArrowLeft, Tag, Disc, GitMerge, RotateCw } from 'lucide-react';
+import { useContextMenu } from './shared/ContextMenu';
+import { MENU_ACTIONS } from './shared/menuActions';
+import { catalogItemMenuItems, catalogViewMenuItems } from './shared/viewMenus';
 
 /**
  * MetadataView — library browser. The active mode (playlists / artists /
@@ -33,6 +36,7 @@ const MetadataView = ({
     // USB layout, so they go through the Artist-Hub dialog (preview + journal +
     // revert). Labels and albums keep the alias-only mapping merge below.
     const [mergeArtist, setMergeArtist] = useState(null);
+    const menu = useContextMenu();
 
     const loadItems = () => {
         if (!libraryStatus?.loaded) return;
@@ -223,11 +227,30 @@ const MetadataView = ({
                         />
                     </div>
                 ) : (
-                    <div className="p-4 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 overflow-y-auto h-full pb-20">
+                    <div
+                        className="p-4 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 overflow-y-auto h-full pb-20"
+                        onContextMenu={(e) =>
+                            menu.open(
+                                e,
+                                catalogViewMenuItems({ loading: isLoading }, { refresh: loadItems })
+                            )
+                        }
+                    >
                         {filteredItems.map((a) => (
                             <div
                                 key={a.id}
                                 onClick={() => handleSelect(a)}
+                                onContextMenu={(e) =>
+                                    menu.open(
+                                        e,
+                                        catalogItemMenuItems(a, {
+                                            ...MENU_ACTIONS,
+                                            open: handleSelect,
+                                            merge: handleMerge,
+                                        }),
+                                        a.name
+                                    )
+                                }
                                 className="bg-mx-card/40 hover:bg-amber2/10 border border-white/5 hover:border-amber2/50 p-6 rounded-xl cursor-pointer transition-all group flex flex-col items-center justify-center text-center gap-2 relative"
                             >
                                 <button
@@ -270,6 +293,7 @@ const MetadataView = ({
                 )}
             </div>
 
+            {menu.node}
             {mergeArtist !== null && (
                 <MergeDialog
                     seedName={mergeArtist}
