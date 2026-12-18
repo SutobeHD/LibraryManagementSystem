@@ -4761,20 +4761,25 @@ class LoadLibReq(BaseModel):
 
 @app.post("/api/library/load", dependencies=[Depends(require_session)])
 def load_lib(r: LoadLibReq = Body(default=None)):
+    """Load or reload the library: master.db in live mode, else ``path`` or the open XML file.
+
+    Under ``db_lock``: a load empties the track cache and refills it. Unlocked, an edit
+    saved in between wrote the half-filled library over the XML file; in live mode the
+    cache went back to the value from before the edit.
+    """
     requested_path = r.path if r else None
     try:
-        if db.mode == "live":
-            success = db.active_db.load()
-        else:
-            xml_path = requested_path or str(db.xml_db.xml_path) or "rekordbox.xml"
-            success = db.xml_db.load_xml(xml_path)
-        db.loaded = success
-        return {
-            "status": "success" if success else "error",
-            "message": "Library loaded" if success else "Failed to load library",
-            "tracks": len(db.tracks),
-            "path": str(db.xml_db.xml_path) if db.mode == "xml" else str(db.live_db_path),
-        }
+        with db_lock():
+            xml_path = None
+            if db.mode != "live":
+                xml_path = requested_path or str(db.xml_db.xml_path)
+            success = db.load_library(xml_path)
+            return {
+                "status": "success" if success else "error",
+                "message": "Library loaded" if success else "Failed to load library",
+                "tracks": len(db.tracks),
+                "path": str(db.xml_db.xml_path) if db.mode == "xml" else str(db.live_db_path),
+            }
     except Exception as e:
         logger.error(f"Failed to load library: {e}\n{traceback.format_exc()}")
         return {"status": "error", "message": safe_error_message(e)}
