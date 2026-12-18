@@ -30,6 +30,10 @@ const UsbFormatWizard = ({ state, onChange, onClose, onSubmit }) => {
         <div
             className="fixed inset-0 z-[200] flex items-center justify-center bg-black/70 backdrop-blur-sm"
             onClick={busy ? undefined : onClose}
+            role="dialog"
+            // Also keeps the USB page's right-click menu (scan, update all) off the wizard.
+            aria-modal="true"
+            aria-label="Format USB drive"
         >
             <div
                 className="w-[560px] max-w-[92vw] bg-mx-deepest border border-bad/40 rounded-2xl shadow-2xl shadow-bad/20 overflow-hidden"

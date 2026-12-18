@@ -3,11 +3,12 @@ import ReactDOM from 'react-dom';
 import { Check, ChevronRight, Copy } from 'lucide-react';
 import { copyText } from './menuActions';
 import {
-    SEPARATOR,
     filterSubmenu,
-    isEditableTarget,
+    flyoutSide,
     normalizeItems,
     selectionAt,
+    shouldOpen,
+    withSelectionItem,
 } from './contextMenuModel';
 
 // App-wide right-click menu. Every surface that reacts to a right-click renders
@@ -24,9 +25,6 @@ import {
 
 const MENU_MARGIN = 8;
 const SUBMENU_CLOSE_DELAY_MS = 250;
-// Match the flyout's min-w-[200px] / max-h-[320px]: used to decide which side it opens on.
-const SUBMENU_MIN_WIDTH_PX = 200;
-const SUBMENU_MAX_HEIGHT_PX = 320;
 
 const TONE_CLASS = {
     default: 'hover:bg-mx-hover hover:text-amber2',
@@ -68,6 +66,7 @@ const SubmenuItem = ({ item, onClose }) => {
     const [query, setQuery] = useState('');
     const [side, setSide] = useState({ right: true, down: true });
     const anchorRef = useRef(null);
+    const flyoutRef = useRef(null);
     const closeTimer = useRef(null);
 
     const cancelClose = useCallback(() => {
@@ -85,15 +84,20 @@ const SubmenuItem = ({ item, onClose }) => {
     };
     useEffect(() => cancelClose, [cancelClose]);
 
-    // Open towards the side with room; near the right / bottom edge the flyout flips.
+    // Near the right / bottom edge the flyout flips. Its width follows the longest label,
+    // so the side is decided from the rendered size, before the browser paints it.
     useLayoutEffect(() => {
-        const el = anchorRef.current;
-        if (!open || !el) return;
-        const r = el.getBoundingClientRect();
-        setSide({
-            right: r.right + SUBMENU_MIN_WIDTH_PX + MENU_MARGIN <= window.innerWidth,
-            down: r.top + SUBMENU_MAX_HEIGHT_PX + MENU_MARGIN <= window.innerHeight,
-        });
+        const anchor = anchorRef.current;
+        const flyout = flyoutRef.current;
+        if (!open || !anchor || !flyout) return;
+        setSide(
+            flyoutSide(
+                anchor.getBoundingClientRect(),
+                { width: flyout.offsetWidth, height: flyout.offsetHeight },
+                { width: window.innerWidth, height: window.innerHeight },
+                MENU_MARGIN
+            )
+        );
     }, [open]);
 
     const children = filterSubmenu(item.children, item.searchable ? query : '');
@@ -117,6 +121,7 @@ const SubmenuItem = ({ item, onClose }) => {
             </button>
             {open && !item.disabled && (
                 <div
+                    ref={flyoutRef}
                     role="menu"
                     data-submenu={item.id}
                     className={`absolute ${side.right ? 'left-full -ml-px' : 'right-full -mr-px'} ${
@@ -250,6 +255,13 @@ export const ContextMenu = ({ x, y, items, header, onClose }) => {
 
 const currentSelection = () => (typeof window !== 'undefined' ? window.getSelection?.() : null);
 
+const copySelectionItem = (text) => ({
+    id: 'copy-selection',
+    label: 'Auswahl kopieren',
+    icon: Copy,
+    onSelect: () => copyText(text),
+});
+
 /**
  * State holder for a single context menu per component.
  *
@@ -264,16 +276,15 @@ const currentSelection = () => (typeof window !== 'undefined' ? window.getSelect
  *   {ctx.render((row) => buildItems(row))}
  *
  * `open` steps aside (returns false, event untouched) on a text field, so the
- * app-wide input menu keeps it, and when an item list is empty, so an outer
- * surface's menu can take the click. A right-click inside a text selection adds
- * "Auswahl kopieren" on top.
+ * app-wide input menu keeps it, when a dialog (`aria-modal="true"`) covers the
+ * surface, and when an item list is empty, so an outer surface's menu can take the
+ * click. A right-click inside a text selection adds "Auswahl kopieren" on top.
  */
 export function useContextMenu() {
     const [state, setState] = useState(null);
     const close = useCallback(() => setState(null), []);
     const open = useCallback((e, itemsOrPayload, header) => {
-        if (isEditableTarget(e.target)) return false;
-        if (Array.isArray(itemsOrPayload) && !normalizeItems(itemsOrPayload).length) return false;
+        if (!shouldOpen(e.target, e.currentTarget, itemsOrPayload)) return false;
         e.preventDefault();
         e.stopPropagation();
         setState({
@@ -290,23 +301,11 @@ export function useContextMenu() {
         if (!state) return null;
         const built = build ? build(state.payload) : state.payload;
         if (!Array.isArray(built)) return null;
-        const items = state.selection
-            ? [
-                  {
-                      id: 'copy-selection',
-                      label: 'Auswahl kopieren',
-                      icon: Copy,
-                      onSelect: () => copyText(state.selection),
-                  },
-                  SEPARATOR,
-                  ...built,
-              ]
-            : built;
         return (
             <ContextMenu
                 x={state.x}
                 y={state.y}
-                items={items}
+                items={withSelectionItem(built, state.selection, copySelectionItem)}
                 header={state.header}
                 onClose={close}
             />

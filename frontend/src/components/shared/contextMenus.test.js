@@ -2,20 +2,25 @@
  * node --test frontend/src/components/shared/contextMenus.test.js
  *
  * The app-wide context-menu system: the item model (separator tidy-up, submenu search,
- * which targets keep the input menu) and every surface's item builder — which items a
- * right-click shows, when they are disabled and which handler each one calls.
+ * when a surface steps aside, which side a flyout opens on) and every surface's item
+ * builder — which items a right-click shows, when they are disabled and which handler
+ * each one calls.
  */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
     SEPARATOR,
     filterSubmenu,
+    flyoutSide,
     isEditableTarget,
     isTextInput,
     normalizeItems,
     selectionAt,
+    shouldOpen,
+    withSelectionItem,
 } from './contextMenuModel.js';
 import {
     artistTitle,
@@ -101,6 +106,106 @@ test('selectionAt offers a selection only when the click lies in it', () => {
     assert.equal(selectionAt(sel('Daft Punk', false), target), '');
     assert.equal(selectionAt(sel('   ', true), target), '');
     assert.equal(selectionAt(null, target), '');
+});
+
+test('withSelectionItem puts the copy item on top, only for a selection', () => {
+    const own = [{ id: 'own' }];
+    const copyItem = (text) => ({ id: 'copy-selection', text });
+    assert.deepEqual(withSelectionItem(own, 'Daft Punk', copyItem), [
+        { id: 'copy-selection', text: 'Daft Punk' },
+        SEPARATOR,
+        { id: 'own' },
+    ]);
+    assert.equal(withSelectionItem(own, '', copyItem), own);
+});
+
+/** DOM stand-in: a tree that answers contains / closest / querySelector for dialogs. */
+class FakeElement {
+    constructor(parent = null, { modal = false, tagName = 'DIV', type } = {}) {
+        Object.assign(this, { parent, modal, tagName, type, children: [] });
+        parent?.children.push(this);
+    }
+
+    contains(other) {
+        for (let node = other; node; node = node.parent) if (node === this) return true;
+        return false;
+    }
+
+    closest(selector) {
+        assert.equal(selector, '[aria-modal="true"]');
+        for (let node = this; node; node = node.parent) if (node.modal) return node;
+        return null;
+    }
+
+    querySelector(selector) {
+        assert.equal(selector, '[aria-modal="true"]');
+        for (const child of this.children) {
+            const hit = child.modal ? child : child.querySelector(selector);
+            if (hit) return hit;
+        }
+        return null;
+    }
+}
+
+test('a surface steps aside on text fields and empty item lists', () => {
+    const page = new FakeElement();
+    const label = new FakeElement(page);
+    const items = [{ id: 'scan' }];
+    assert.equal(shouldOpen(label, page, items), true);
+    assert.equal(shouldOpen(new FakeElement(page, { tagName: 'INPUT' }), page, items), false);
+    assert.equal(shouldOpen(label, page, []), false);
+    assert.equal(shouldOpen(label, page, [false, SEPARATOR]), false);
+    // A payload (the row itself) is built into items at render time.
+    assert.equal(shouldOpen(label, page, { ID: '5', Name: 'Peak' }), true);
+});
+
+test('a dialog blocks the menu of the view it covers', () => {
+    const items = [{ id: 'sync-all' }];
+    // Rendered inside the page (USB format wizard): React bubbles its clicks to the page.
+    const page = new FakeElement();
+    const button = new FakeElement(page);
+    const wizard = new FakeElement(page, { modal: true });
+    const warning = new FakeElement(wizard);
+    assert.equal(shouldOpen(warning, page, items), false);
+    assert.equal(shouldOpen(wizard, page, items), false);
+    // Menu key while the focus is still behind the dialog.
+    assert.equal(shouldOpen(button, page, items), false);
+    // A list inside the dialog keeps its own menu.
+    assert.equal(shouldOpen(new FakeElement(warning), warning, items), true);
+
+    // Portal to <body>: not inside the view in the DOM, but React bubbles through it.
+    const body = new FakeElement();
+    const view = new FakeElement(body);
+    const portal = new FakeElement(body, { modal: true });
+    assert.equal(shouldOpen(new FakeElement(portal), view, items), false);
+    assert.equal(shouldOpen(new FakeElement(view), view, items), true);
+});
+
+test('the USB format wizard declares itself a dialog, or the page menu opens over it', () => {
+    const source = readFileSync(new URL('../usb/UsbFormatWizard.jsx', import.meta.url), 'utf8');
+    assert.match(source, /role="dialog"/);
+    assert.match(source, /aria-modal="true"/);
+});
+
+test('flyouts flip by their real size, not by a minimum', () => {
+    const viewport = { width: 1200, height: 800 };
+    const at = (left, top) => ({ left, right: left + 220, top, bottom: top + 34 });
+    const side = (anchor, width, height) => flyoutSide(anchor, { width, height }, viewport, 8);
+
+    assert.deepEqual(side(at(100, 100), 320, 320), { right: true, down: true });
+    // 300 px of room on the right: enough for a short list, not for long playlist names.
+    assert.equal(side(at(680, 100), 200, 320).right, true);
+    assert.equal(side(at(680, 100), 320, 320).right, false);
+    // Near the bottom only a list that does not fit opens upwards.
+    assert.equal(side(at(100, 600), 200, 100).down, true);
+    assert.equal(side(at(100, 600), 200, 320).down, false);
+    // No side fits: the roomier one.
+    const narrow = flyoutSide(
+        at(100, 100),
+        { width: 320, height: 320 },
+        { width: 500, height: 800 }
+    );
+    assert.equal(narrow.right, true);
 });
 
 // ── library: track rows ──────────────────────────────────────────────────────
@@ -283,23 +388,66 @@ test('ranking sources: folders expand, playlists and cards start a run', () => {
     ]);
 });
 
+// Tasks as the backend sends them — no field the API does not have. The SoundCloud shape is
+// pinned by tests/test_soundcloud_downloader_tasks.py, the import one is
+// app/import_tracker.py:register. `_src` is added by DownloadManagerView.
+const SC_TASK = {
+    id: 'sc_4242_1765000000',
+    sc_track_id: '4242',
+    url: 'https://soundcloud.com/deadmau5/strobe',
+    title: 'Strobe',
+    artist: 'deadmau5',
+    playlist_title: '',
+    status: 'Completed',
+    progress: 100,
+    error: null,
+    start_time: 1765000000.5,
+    stage_history: [{ stage: 'Starting', ts: 1765000000.5 }],
+    local_track_id: '5099',
+    bpm: 128,
+    key: 'Am',
+    file_path: 'C:/Music/SoundCloud/deadmau5/Strobe.aiff',
+};
+const IMPORT_TASK = {
+    id: '0f3a9c51d2e4',
+    file_path: 'C:/in/strobe.aiff',
+    title: 'strobe.aiff',
+    source: 'drag-drop',
+    status: 'Queued',
+    progress: 0,
+    error: null,
+    start_time: 1765000000.5,
+    stage_history: [{ stage: 'Queued', ts: 1765000000.5 }],
+    bpm: null,
+    key: null,
+    local_track_id: null,
+};
+
 test('import manager task cards', () => {
     const { calls, handlers } = recorder();
-    const local = downloadTaskMenuItems(
-        { _src: 'import', title: 'Strobe', artist: 'deadmau5', file_path: 'C:/in/strobe.aiff' },
-        handlers
-    );
+    const local = downloadTaskMenuItems({ ...IMPORT_TASK, _src: 'import' }, handlers);
     assert.deepEqual(ids(local), ['copy-title', 'copy-path', 'reveal']);
+    const sc = downloadTaskMenuItems({ ...SC_TASK, _src: 'soundcloud' }, handlers);
+    assert.deepEqual(ids(sc), ['copy-title', 'copy-path', 'reveal', 'open-url']);
     const failed = downloadTaskMenuItems(
-        { _src: 'soundcloud', title: 'X', url: 'https://soundcloud.com/a/x', error: 'HTTP 404' },
+        {
+            ...SC_TASK,
+            _src: 'soundcloud',
+            status: 'Failed',
+            error: 'HTTP 404',
+            file_path: null,
+            local_track_id: null,
+        },
         handlers
     );
     assert.deepEqual(ids(failed), ['copy-title', 'open-url', 'copy-error']);
     byId(local, 'copy-title').onSelect();
+    byId(sc, 'copy-title').onSelect();
     byId(failed, 'open-url').onSelect();
     assert.deepEqual(calls, [
+        ['copy', 'strobe.aiff'],
         ['copy', 'deadmau5 - Strobe'],
-        ['openUrl', 'https://soundcloud.com/a/x'],
+        ['openUrl', 'https://soundcloud.com/deadmau5/strobe'],
     ]);
     // Nothing to offer → empty, so the list's own menu takes the click.
     assert.deepEqual(downloadTaskMenuItems({ _src: 'import' }, handlers), []);
@@ -309,11 +457,12 @@ test('import manager task cards', () => {
 
 test('soundcloud tasks and page', () => {
     const { calls, handlers } = recorder();
-    const items = scTaskMenuItems({ url: 'https://soundcloud.com/a/b' }, handlers);
+    const items = scTaskMenuItems(SC_TASK, handlers);
     assert.deepEqual(ids(items), ['copy-url', 'open-url', 'reuse-url']);
     byId(items, 'reuse-url').onSelect();
-    assert.deepEqual(calls, [['reuse', 'https://soundcloud.com/a/b']]);
-    assert.deepEqual(scTaskMenuItems({}, handlers), []);
+    assert.deepEqual(calls, [['reuse', SC_TASK.url]]);
+    // Link unknown to the backend → no items, so the page menu takes the click.
+    assert.deepEqual(scTaskMenuItems({ ...SC_TASK, url: '' }, handlers), []);
     const page = scViewMenuItems({ loggedIn: true, loggingIn: true }, handlers);
     assert.deepEqual(ids(page), ['open-soundcloud', 'login']);
     assert.equal(byId(page, 'login').label, 'Reconnect account');

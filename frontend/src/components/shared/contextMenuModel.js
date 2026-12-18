@@ -55,3 +55,44 @@ export function selectionAt(selection, target) {
     if (!text || !target || typeof selection?.containsNode !== 'function') return '';
     return selection.containsNode(target, true) ? String(selection) : '';
 }
+
+/** `copyItem(selection)` above the surface's own items when the click hit selected text. */
+export const withSelectionItem = (items, selection, copyItem) =>
+    selection ? [copyItem(selection), SEPARATOR, ...items] : items;
+
+const MODAL = '[aria-modal="true"]';
+
+/**
+ * A dialog covers `surface`: it is rendered inside it, or the click bubbled out of a portal.
+ * React hands a right-click inside a modal on to the view that renders the modal, so the
+ * view's page menu ("Update all") would open on top of e.g. the USB format wizard.
+ */
+export function isCoveredByDialog(target, surface) {
+    if (surface?.querySelector?.(MODAL)) return true;
+    const dialog = target?.closest?.(MODAL);
+    return !!dialog && !dialog.contains(surface);
+}
+
+/**
+ * Whether `surface` opens its menu for a right-click on `target`. False = step aside and
+ * leave the event alone: text fields keep the app-wide input menu, a dialog blocks what it
+ * covers, and an empty item list leaves the click to an outer surface. `itemsOrPayload`
+ * that is no array is the payload of a render-time builder.
+ */
+export function shouldOpen(target, surface, itemsOrPayload) {
+    if (isEditableTarget(target) || isCoveredByDialog(target, surface)) return false;
+    return !Array.isArray(itemsOrPayload) || normalizeItems(itemsOrPayload).length > 0;
+}
+
+/**
+ * The side a flyout opens on: right of and down from its row, unless it would leave the
+ * window there and the other side has more room. `anchor` = the row's bounding rect.
+ */
+export function flyoutSide(anchor, size, viewport, margin = 0) {
+    const roomRight = viewport.width - anchor.right;
+    const roomDown = viewport.height - anchor.top;
+    return {
+        right: roomRight >= size.width + margin || roomRight >= anchor.left,
+        down: roomDown >= size.height + margin || roomDown >= anchor.bottom,
+    };
+}
