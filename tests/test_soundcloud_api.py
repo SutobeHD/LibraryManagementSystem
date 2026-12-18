@@ -295,3 +295,32 @@ class TestFuzzyMatch:
         tid, score = engine._fuzzy_match_with_score("Same", "Same", local)
         assert tid == "t1"
         assert 0.99 <= score <= 1.0
+
+
+# ---------------------------------------------------------------------------
+# GET /api/soundcloud/me — the account chip's profile proxy
+# ---------------------------------------------------------------------------
+
+
+class TestMeRoute:
+    def test_rate_limit_is_429_not_500(self, monkeypatch) -> None:
+        """SoundCloud keeps answering 429: the route says so instead of a 500 'server error'."""
+        import asyncio
+
+        import httpx
+
+        from app import main
+
+        stub = _make_get_stub([_FakeResponse(429, json_data={}) for _ in range(4)])
+        monkeypatch.setattr("app.soundcloud_api.requests.get", stub)
+        monkeypatch.setattr(main, "_sc_access_token", lambda: "tok")
+
+        async def _go() -> httpx.Response:
+            transport = httpx.ASGITransport(app=main.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://t") as ac:
+                return await ac.get("/api/soundcloud/me")
+
+        r = asyncio.run(_go())
+        assert r.status_code == 429, r.text
+        assert "rate limit" in r.json()["detail"]
+        assert stub.state["i"] == 4  # first try + 3 backoff retries, then give up
