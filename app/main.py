@@ -4721,21 +4721,25 @@ def get_lib_status():
 def get_library_quality_stats() -> dict[str, int]:
     """Lossless/lossy track counts of the loaded library, by file extension.
 
-    Extension only, no file I/O: ``.m4a`` counts as lossy even when it holds ALAC.
-    Streaming entries and unknown extensions count as neither.
+    A file made from a lossy one (an AIFF converted from an MP3) counts as lossy,
+    ``.m4a`` even when it holds ALAC. Streaming entries and unknown extensions
+    count as neither.
     """
     from app.library_format_swap import LOSSLESS_SOURCE_EXTS, LOSSY_SOURCE_EXTS
+    from app.quality_audit import scanner, store
 
     lossless = lossy = 0
     if db.loaded:
-        for t in db.get_all_tracks():
+        tracks = db.get_all_tracks()
+        from_lossy = scanner.library_origins(tracks)
+        for t in tracks:
             p = str(t.get("path") or t.get("Location") or "")
             if not p or p.startswith(_STREAMING_PREFIXES):
                 continue
             ext = Path(p).suffix.lower()
-            if ext in LOSSLESS_SOURCE_EXTS:
+            if ext in LOSSLESS_SOURCE_EXTS and store.path_key(p) not in from_lossy:
                 lossless += 1
-            elif ext in LOSSY_SOURCE_EXTS:
+            elif ext in LOSSLESS_SOURCE_EXTS or ext in LOSSY_SOURCE_EXTS:
                 lossy += 1
     return {"lossless": lossless, "lossy": lossy, "total": lossless + lossy}
 
@@ -8510,6 +8514,13 @@ def _enrich_duplicate_groups(groups: list[dict[str, Any]]) -> list[dict[str, Any
     ]
 
 
+def _dup_lossy_origins() -> Mapping[str, Any]:
+    """Lossy origins of the library's files: an AIFF from an MP3 is no better copy."""
+    from app.quality_audit import scanner
+
+    return scanner.library_origins(db.get_all_tracks() or []) if db.loaded else {}
+
+
 def _dup_scan_worker_count(n_paths: int) -> int:
     cpu = os.cpu_count() or 2
     return max(1, min(cpu - 1, _DUP_SCAN_MAX_WORKERS, n_paths))
@@ -8554,6 +8565,7 @@ async def _run_duplicate_scan(job_id: str, track_paths: list[str]) -> None:
             track_paths,
             workers=_dup_scan_worker_count(len(track_paths)),
             enrich=_enrich_duplicate_groups,
+            made_from=_dup_lossy_origins,
         )
 
 

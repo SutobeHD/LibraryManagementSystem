@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import sqlite3
 import threading
 import time
 from collections import Counter
@@ -484,6 +485,19 @@ def _known_origins(
     tracks: Iterable[dict[str, Any]], measurements: dict[str, dict[str, Any]]
 ) -> dict[str, origins.Origin]:
     return origins.sync(tracks, measurements, _listing(), _signature, is_stream)
+
+
+def library_origins(tracks: Iterable[dict[str, Any]]) -> dict[str, origins.Origin]:
+    """``{store.path_key: origin}`` of the tracks whose file was made from a lossy one.
+
+    For code outside the audit that goes by the file extension. Never raises: without
+    the store a file counts as what it looks like.
+    """
+    try:
+        return _known_origins(tracks, store.all_measurements())
+    except (sqlite3.Error, OSError) as e:
+        logger.warning("quality: origins not readable err=%s", e)
+        return {}
 
 
 def evaluate_track(

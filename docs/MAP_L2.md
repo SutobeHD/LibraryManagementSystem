@@ -1399,6 +1399,7 @@ Resumable background scan + report / re-format plan assembly.
 - `  QualityScanner.status()`
 - `clear_caches()` — Forget file signatures + directory listings (tests, after file operations).
 - `adopt_moved()` — Move the store rows of renamed or relinked files to the track's new path.
+- `library_origins()` — ``{store.path_key: origin}`` of the tracks whose file was made from a lossy one.
 - `evaluate_track()` — Report row for one library track (verdict + the facts behind it).
 - `build_report()` — Rows for every track + summary counts (tiers, paper/spectral matrix, flags).
 - `filter_rows()`
@@ -5058,6 +5059,7 @@ Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location i
 - `test_digest_grouping_is_linear_on_5k_paths()`
 - `test_worker_count_bounds()`
 - `test_run_duplicate_scan_end_to_end_real_decode()` — Real ffmpeg decode on the scan's thread pool, grouping + enrichment.
+- `test_scan_rates_a_converted_file_by_what_it_was_made_from()` — The library's lossy origins reach the pick of a group's best copy.
 - `test_location_index_first_match_wins_and_keeps_all()`
 - `test_location_index_matches_like_windows_path_equality()`
 - `test_member_info_survives_bad_numeric_metadata()`
@@ -5088,6 +5090,7 @@ Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job 
 - `test_build_groups_classes_reference_and_order()`
 - `test_reference_is_the_whole_song_not_a_short_lossless_clip_of_it()` — A 56-s WAV recording holding 40 s of a 184-s MP3 song (library group #317).
 - `test_reference_among_full_length_copies_is_lossless_then_bitrate()` — Copies within 2 s of the longest count as full length; there quality decides.
+- `test_reference_takes_a_converted_file_for_the_lossy_one_it_came_from()` — An AIFF made from an MP3 128 was "lossless" and beat the MP3 320 of the song.
 - `test_reference_is_the_original_with_copies_not_another_edit_of_its_length()` — Another artist's edit within 2 s of the original (library group 'bass go').
 - `test_reference_family_with_a_lossless_file_beats_a_longer_lossy_only_edit()` — Original AIFF + its MP3 vs a 1.5 s longer edit that exists only as MP3s.
 - `test_split_of_a_big_component_looks_up_each_pair_about_once()` — 300 files of one length chained by matches: the pick must not rescan all pairs.
@@ -5542,6 +5545,7 @@ GET /api/library/quality-stats — lossless/lossy counts by file extension (B16)
 
 - `facade()`
 - `test_counts_by_extension_without_auth()`
+- `test_a_file_made_from_a_lossy_one_counts_as_lossy()`
 - `test_no_library_loaded_returns_zeros()`
 
 ### `tests/test_library_source.py`

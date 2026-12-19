@@ -11,6 +11,7 @@ import pytest
 from app import main, services
 from app.database import RekordboxDB
 from app.main import app
+from app.quality_audit import origins, scanner, store
 
 LOSSLESS = ["a.flac", "b.AIFF", "c.aif", "d.wav"]
 LOSSY = ["e.mp3", "f.m4a", "g.ogg"]
@@ -51,6 +52,23 @@ def test_counts_by_extension_without_auth(facade: RekordboxDB) -> None:
     r = _get()
     assert r.status_code == 200, r.text
     assert r.json() == {"lossless": 4, "lossy": 3, "total": 7}
+
+
+def test_a_file_made_from_a_lossy_one_counts_as_lossy(
+    facade: RekordboxDB, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(store.ENV_DB_PATH, str(tmp_path / "q.db"))
+    store.close()
+    for name in LOSSLESS:
+        (tmp_path / name).write_bytes(b"x" * 4000)
+    origins.record(str(tmp_path / "b.AIFF"), "1", origins.Origin("mp3", 320))
+    # converted before the app kept records: the original still lies beside it
+    (tmp_path / "d.m4a.backup-20260501-100000").write_bytes(b"x" * 900)
+    scanner.clear_caches()
+    try:
+        assert _get().json() == {"lossless": 2, "lossy": 5, "total": 7}
+    finally:
+        store.close()
 
 
 def test_no_library_loaded_returns_zeros(facade: RekordboxDB) -> None:
