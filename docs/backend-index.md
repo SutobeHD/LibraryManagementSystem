@@ -157,8 +157,8 @@ Marker convention in the route tables below:
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/tools/duplicates` | Find duplicate tracks (title + artist matching) |
-| POST | `/api/tools/duplicates/merge` `[AUTH]` `[RB]` | Merge a set of duplicate tracks |
-| POST | `/api/tools/duplicates/merge-all` `[AUTH]` `[RB]` | Auto-merge all detected duplicates |
+| POST | `/api/tools/duplicates/merge` `[AUTH]` `[RB]` | Merge a set of duplicate tracks (XML only: deletes rows; live → 409) |
+| POST | `/api/tools/duplicates/merge-all` `[AUTH]` `[RB]` | Auto-merge all detected duplicates (XML only, live → 409) |
 | POST | `/api/tools/rename` `[AUTH]` | Rename tracks (not supported in XML-only mode) |
 | POST | `/api/tools/batch-comment` `[AUTH]` | Batch update comments on multiple tracks. Body `{source_id: "LIB"\|playlist_id, action: remove\|replace\|append\|set, find?, replace?}` → `{status, count}`. Runs `batch_worker.apply_batch_comment` in-process on the live library's rbox connection (`db.active_db.db`), each track's re-read + `update_content` under `db_lock()` (per track, not per run), and refreshes the cached `Comment` of every changed track; 409 outside live mode or while Rekordbox runs, 422 for any other `action` (`Literal`), 404 for a `source_id` that is neither `LIB` nor a playlist (`UnknownPlaylistError`); elapsed time logged on every exit. Plain `def` (threadpool), off the event loop. Was hard-wired to `%APPDATA%/Pioneer/rekordbox[6]/master.db`, then a `[sys.executable, batch_worker.py]` subprocess — in the frozen build that booted a second sidecar (fresh `LMS_TOKEN=` logged, token file overwritten) |
 | POST | `/api/metadata/merge` `[AUTH]` | Merge metadata from one track into another |
@@ -641,7 +641,10 @@ Background scan job (`app/duplicate_scan.py`): cached fingerprints (`app/audio_f
 | POST | `/api/duplicates/cancel` `[AUTH]` | Cancel a running scan by `job_id`: running ffmpeg decodes are killed, fingerprints finished so far stay cached (the next scan resumes). → `{cancelled, status}`; 404 unknown job |
 | GET | `/api/duplicates/latest` | Newest scan, running or finished, so the view re-attaches after a page change → `{job_id, ...job}` or `null` |
 | GET | `/api/duplicates/results` | Poll scan status/results |
-| POST | `/api/duplicates/merge` `[AUTH]` `[RB]` | Merge duplicate tracks in library |
+| POST | `/api/duplicates/merge` `[AUTH]` `[RB]` | Merge by path `{keep_path, remove_paths, merge_play_counts}`. XML: duplicates leave the library (`app/duplicate_merge.py`). Live: nothing is deleted - playlist entries + plays go to the kept track, the duplicate gets `[Duplicate]` in front of its comment (`app/duplicate_live_merge.py`: undo record + `master.db.dupmergebak-*` first, writes taken back on failure) → adds `{run_id, marked, entries_dropped, plays_added, duplicates[].stays}`; 409 for an already merged track or while Rekordbox runs |
+| POST | `/api/duplicates/merge/preview` `[AUTH]` | Live library: what that merge would move and what stays on the duplicates (My Tags, cues, rating, colour, history, smart playlists); writes nothing |
+| GET | `/api/duplicates/merges` | `{mode, merges}`: library mode + live merges that can still be undone (from `metadata_fixer_log.db`, run kind `duplicate_merge`) |
+| POST | `/api/duplicates/merge/undo` `[AUTH]` `[RB]` | Undo one live merge `{run_id, skip_changed}`. 409 `{message, conflicts, can_skip}` when rows changed since; `skip_changed` undoes the rest |
 
 ---
 

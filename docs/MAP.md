@@ -47,6 +47,7 @@
 | `app/database.py` | *(no module docstring)* |
 | `app/db_taste.py` | db_taste — sidecar store for per-user taste vectors (recommender-taste-llm M1, T1). |
 | `app/download_registry.py` | Download Registry — SQLite-based deduplication & analysis history log. |
+| `app/duplicate_live_merge.py` | Merge duplicates in a live Rekordbox library without deleting anything, with undo. |
 | `app/duplicate_merge.py` | Merge duplicate library tracks into one master track (XML library). |
 | `app/duplicate_scan.py` | Duplicate scan: fingerprint cache, candidate search, match classes, groups, job runner. |
 | `app/external_track_match.py` | external_track_match — shared title/version parsing + fuzzy-match + fingerprint. |
@@ -226,7 +227,7 @@
 | `frontend/src/components/BatchEditBar.jsx` | *(no module docstring)* |
 | `frontend/src/components/ConfirmModal.jsx` | Module-level subscriber registry so a single mounted <ConfirmModalRoot /> |
 | `frontend/src/components/DownloadManagerView.jsx` | Stage pipeline (in execution order) — covers BOTH SC-DL and local-import |
-| `frontend/src/components/DuplicateView.jsx` | DuplicateView — Acoustic Duplicate Finder & Merge UI Left panel: list of duplicate groups with match class + … |
+| `frontend/src/components/DuplicateView.jsx` | *(no module docstring)* |
 | `frontend/src/components/FormatConverterView.jsx` | FormatConverterView — Library-wide audio format converter UI. |
 | `frontend/src/components/GenreSuggestions.jsx` | Genre suggestions from the genre atlas for one library track. |
 | `frontend/src/components/ImportProgressBanner.jsx` | Sticky progress banner — visible on every screen while local-file or SoundCloud imports are running. |
@@ -390,7 +391,7 @@
 | `tests/test_download_names_route.py` | ``POST /api/soundcloud/downloads/{sc_track_id}/names`` (artist hub T-31, Threat T18). |
 | `tests/test_download_registry.py` | Tests for app/download_registry.py — SoundCloud download dedup/history DB. |
 | `tests/test_duplicate_grouping.py` | Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location index. |
-| `tests/test_duplicate_merge.py` | Duplicate merges: refuse a live library, really merge an XML library. |
+| `tests/test_duplicate_merge.py` | Duplicate merges of an XML library, and the routes that stay refused in live mode. |
 | `tests/test_duplicate_scan.py` | Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job runner. |
 | `tests/test_duplicate_scan_offloop.py` | POST /api/duplicates/scan: the path check runs off the event loop. |
 | `tests/test_duplicate_scan_routes.py` | Duplicate scan routes: start returns at once, one scan at a time, cancel, latest, results. |

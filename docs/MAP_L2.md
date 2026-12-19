@@ -636,6 +636,18 @@ Download Registry — SQLite-based deduplication & analysis history log.
 - `get_stats()` — Aggregate statistics for the history dashboard widget.
 - `compute_sha256()` — Stream-hash a file with SHA-256.
 
+### `app/duplicate_live_merge.py`
+
+Merge duplicates in a live Rekordbox library without deleting anything, with undo.
+
+- `MergeError` — Refused before any write; the message is meant for the user.
+- `UndoConflict` — Rows changed since the merge.
+- `WriteFailed` — A library write failed half way.
+- `preview()` — What :func:`merge` would do and what stays on the duplicates.
+- `merge()` — Fold ``remove_ids`` into ``keep_id``; the duplicates stay, marked in their comment.
+- `list_merges()` — Merges that can still be undone or need attention, newest first.
+- `undo()` — Put playlists, play count and comments back to what they were before ``run_id``.
+
 ### `app/duplicate_merge.py`
 
 Merge duplicate library tracks into one master track (XML library).
@@ -1168,11 +1180,15 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `DuplicateScanRequest` — Start a background duplicate scan over provided track paths.
 - `DuplicateCancelRequest` — Cancel a running duplicate scan by job id.
 - `DuplicateMergeRequest` — Merge a set of duplicate tracks into one master.
+- `DuplicateMergeUndoRequest` — Undo one live merge; ``skip_changed`` leaves what was edited since as it is.
 - `duplicates_scan()` — Start a background duplicate scan across the provided track paths.
 - `duplicates_cancel()` — Cancel a running duplicate scan.
 - `duplicates_latest()` — The newest duplicate scan (running or finished) so a view can re-attach.
 - `duplicates_results()` — Poll for duplicate scan results.
-- `duplicates_merge()` — Merge duplicate tracks: keep one master, remove duplicates from the library.
+- `duplicates_merge()` — Merge duplicate tracks: keep one master, fold the others into it.
+- `duplicates_merge_preview()` — What a live merge would move and what stays on the duplicates.
+- `duplicates_merges()` — ``{mode, merges}``: the library mode and the live merges that can still be undone.
+- `duplicates_merge_undo()` — Put playlists, play count and comments back.
 
 ### `app/metadata_fixer/__init__.py`
 
@@ -2432,7 +2448,7 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 - `scViewMenuItems()` — ── SoundCloud downloader ──────────────────────────────────────────────────── export function scTas…
 - `usbDeviceMenuItems()` — ── USB export ─────────────────────────────────────────────────────────────── state: { connected, r…
 - `duplicateGroupMenuItems()` — export function usbViewMenuItems({ scanning, syncing, connectedProfiles }, a) { return [ { id: 'sca…
-- `duplicateTrackMenuItems()` — state: { isMaster, willRemove }.
+- `duplicateTrackMenuItems()` — state: { isMaster, willRemove, live?, merged?
 - `formatConverterMenuItems()` — export function duplicateViewMenuItems({ scanning, cancelling, canCancel }, a) { if (scanning && a.…
 - `importFileMenuItems()` — export function formatConverterFileMenuItems(file, a) { const path = file.source || ''; return norm…
 - `xmlCleanMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
@@ -2641,7 +2657,9 @@ Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
 - `isCopyMember()`
 - `defaultRemovePaths()` — Paths a merge removes by default when `keepPath` is kept: copies only.
 - `formatDuration()`
-- `mergeConfirmText()` — Title + message for the merge confirmation: every track that leaves the library with its class, con…
+- `mergeConfirmText()` — const mergedMembers = (group, keepPath, removePaths, maxRows) => { const members = (group?.duplicat…
+- `liveMergeConfirmText()` — const staysText = (s = {}) => [ s.my_tags?.length && `My Tags ${names(s.my_tags)}`, s.rating && `ra…
+- `mergesOfGroup()` — export const mergeSummary = ({ entries_moved = 0, entries_dropped = 0, plays_added = 0 }) => [ `${c…
 
 ### `frontend/src/utils/duplicateMaster.test.js`
 
@@ -2801,7 +2819,7 @@ Stage pipeline (in execution order) — covers BOTH SC-DL and local-import
 
 ### `frontend/src/components/DuplicateView.jsx`
 
-DuplicateView — Acoustic Duplicate Finder & Merge UI Left panel: list of duplicate groups with match class + confidence, filterable by clas…
+*(no module docstring)*
 
 ### `frontend/src/components/FormatConverterView.jsx`
 
@@ -5035,14 +5053,35 @@ Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location i
 
 ### `tests/test_duplicate_merge.py`
 
-Duplicate merges: refuse a live library, really merge an XML library.
+Duplicate merges of an XML library, and the routes that stay refused in live mode.
 
-- `test_live_library_merge_is_refused_before_any_write()`
+- `test_merge_that_deletes_rows_is_refused_for_a_live_library()`
 - `xml_library()`
 - `test_path_merge_removes_dup_moves_playlist_entries_and_sums_plays()`
 - `test_path_merge_unknown_master_is_404()`
 - `test_id_merge_counts_real_removals()`
 - `test_merge_all_keeps_playlists_and_skips_blank_or_none_titles()`
+- `live()`
+- `test_live_merge_moves_entries_and_plays_and_marks_the_duplicates()`
+- `test_live_merge_leaves_the_play_count_alone_when_asked_to()`
+- `test_live_merge_names_what_stays_on_the_duplicate()`
+- `test_undo_restores_every_playlist_the_play_count_and_the_comments()`
+- `test_undo_record_and_snapshot_exist_before_the_first_write()`
+- `test_no_backup_no_merge()`
+- `test_a_failure_half_way_leaves_the_library_as_it_was()`
+- `test_the_failure_tests_cover_every_write_of_a_merge()`
+- `test_a_merge_that_cannot_be_taken_back_says_so_and_can_be_undone_later()`
+- `test_a_failed_undo_leaves_the_merge_in_place()`
+- `test_undo_refuses_rows_changed_since_and_can_undo_the_rest()`
+- `test_undo_keeps_tracks_added_at_the_end_since()`
+- `test_undo_refuses_when_a_duplicate_was_deleted_in_rekordbox()`
+- `test_a_merged_duplicate_is_not_merged_twice()`
+- `test_merges_of_another_library_are_not_listed()`
+- `test_unknown_tracks_are_refused()`
+- `test_live_routes_merge_list_and_undo()`
+- `test_live_routes_refuse_while_rekordbox_runs()`
+- `test_live_routes_need_the_session_token()`
+- `test_a_failed_live_merge_answers_500_in_plain_words()`
 
 ### `tests/test_duplicate_scan.py`
 
