@@ -19,12 +19,22 @@ rewritten, and player data on that row such as the play count stays with its
 track), the plays of tracks that leave are deleted and counted (`drop_entries`),
 and the playlists go so the sync can write them again (`clear_playlists`).
 
+A rename moves a track to another stick path, and with the new name in its tags
+the file's bytes, often its size, change too: nothing on the stick says any more
+that it is the same track. Each sync therefore leaves the stick path per library
+track id in `PIONEER/.lms-stick-tracks.json` (`save_stick_tracks`).
+
 rbox 0.1.7 quirks this module works around (measured on a template copy):
 - `delete_history_content` deletes the rows, then always raises "column index
   out of range" (also when nothing matched): the result is read back instead.
 - `delete_content` of a row with plays deletes it and its plays, then raises
   the same error and skips the rest of its cascade (myTag links): the plays
   are therefore removed before the content rows go.
+- `delete_history` gives the lists after it a new `sequenceNo`. A list whose last
+  play goes therefore stays on the stick, empty: no history row is rewritten.
+- One row with a NULL where rbox expects a value makes every list read of its
+  table fail (`get_contents`, `get_histories`). Reading by id still works for the
+  others, so the rows are found that way (`_scan_ids`).
 
 export.pdb history is not carried: there is no verified page layout for
 tables 11/12 in the writer (registry todo, usb-onelibrary-export).
@@ -33,10 +43,13 @@ tables 11/12 in the writer (registry todo, usb-onelibrary-export).
 from __future__ import annotations
 
 import gc
+import json
 import logging
+import os
 import unicodedata
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -45,6 +58,18 @@ try:
     import rbox
 except Exception:  # rbox missing / broken wheel: the template path never calls in here
     rbox = None
+
+
+#: Stick path per library track id as the last write of exportLibrary.db left them.
+STICK_TRACKS_NAME = ".lms-stick-tracks.json"
+_STICK_TRACKS_VERSION = 1
+
+#: Ids without a row before a scan by id ends (10,000 reads take 0.04 s).
+_ID_GAP = 10_000
+
+
+class StickDbUnreadable(RuntimeError):
+    """rbox cannot read the stick's exportLibrary.db: whether it held plays is unknown."""
 
 
 def _rbox_failure(exc: BaseException) -> bool:
@@ -78,10 +103,21 @@ class HistoryEntry:
 class StickHistory:
     """What the stick's exportLibrary.db held before the sync touched it."""
 
-    lists: int
     entries: list[HistoryEntry]
     #: every content row of the stick DB: id -> (USB path, file size)
     rows: dict[int, tuple[str, int]]
+    #: `masterContentId` of those rows: the PC library rows they were exported from
+    master_ids: frozenset[int] = frozenset()
+
+    @property
+    def lists(self) -> int:
+        """Lists with a play in them; folders and empty lists do not count."""
+        return len({e.history_id for e in self.entries})
+
+    @property
+    def played(self) -> set[int]:
+        """Content rows with at least one play."""
+        return {e.content_id for e in self.entries}
 
 
 @dataclass
@@ -97,82 +133,216 @@ class SlotPlan:
     kept: set[int]
 
 
+def _scan_ids(get: Callable[[int], Any]) -> tuple[list[int], list[int]]:
+    """`(readable, half-empty)` row ids of a table whose list call fails.
+
+    `get` is rbox's by-id read: None for a missing id, "Unexpected null for
+    non-null column" for a row with a NULL where rbox expects a value. Any other
+    error is not one bad row but a damaged file, and goes to the caller.
+    """
+    readable: list[int] = []
+    half: list[int] = []
+    row_id = misses = 0
+    while misses < _ID_GAP:
+        row_id += 1
+        try:
+            row = get(row_id)
+        except Exception as exc:  # rbox OneLibraryError
+            if "unexpected null" not in str(exc).lower():
+                raise
+            half.append(row_id)
+            misses = 0
+            continue
+        if row is None:
+            misses += 1
+            continue
+        readable.append(row_id)
+        misses = 0
+    return readable, half
+
+
+def _history_ids(db: Any) -> list[int]:
+    """Ids of all history lists and folders.
+
+    The history columns accept NULL and what a player writes there is not
+    verified. The plays of such a list are read by its id like any other.
+    """
+    try:
+        return [int(h.id) for h in db.get_histories()]
+    except Exception as exc:  # rbox OneLibraryError
+        logger.info("[USB-history] history lists read one by one: %s", exc)
+    readable, half = _scan_ids(db.get_history_by_id)
+    return sorted(readable + half)
+
+
+def _contents(db: Any) -> list[Any]:
+    """All content rows, after removing those a killed sync left half-written.
+
+    `OneLibraryUsbWriter._new_slot` adds a row with empty columns and fills it
+    with the next call. A sync that dies in between leaves the row, and no list
+    read gets past it. Nobody played it: the caller has read the content row of
+    every play before.
+    """
+    try:
+        return list(db.get_contents())
+    except Exception as exc:  # rbox OneLibraryError
+        logger.info("[USB-history] content rows read one by one: %s", exc)
+    for cid in _scan_ids(db.get_content_by_id)[1]:
+        db.delete_content(cid)
+        logger.warning("[USB-history] half-written content row %d removed", cid)
+    return list(db.get_contents())
+
+
 def read_stick_history(db_path: Path) -> StickHistory | None:
     """History lists, plays and content rows of the stick DB, or None.
 
-    None when there is nothing to keep: no file, no play recorded, or a file
-    rbox cannot read (then the template rebuild replaces it, as before).
+    None when there is nothing to keep: no file, an empty one, or no play
+    recorded. Raises `StickDbUnreadable` when rbox cannot read the file: the
+    caller replaces it like one without plays, but has to say so.
+    Half-written content rows are removed on the way (`_contents`).
     Opens and releases its own handle: the caller may replace the file next.
     """
-    if rbox is None or not Path(db_path).is_file():
+    path = Path(db_path)
+    if rbox is None or not path.is_file() or not path.stat().st_size:
         return None
+    reason = ""
+    db = None
     try:
-        db = rbox.OneLibrary(str(db_path))
-    except BaseException as exc:
-        if not _rbox_failure(exc):
-            raise
-        logger.warning("[USB-history] stick DB unreadable, history not kept: %s", exc)
-        return None
-    try:
-        lists = db.get_histories()
+        db = rbox.OneLibrary(str(path))
         entries = [
-            HistoryEntry(int(h.id), int(c.id))
-            for h in lists
-            for c in db.get_history_contents(int(h.id))
+            HistoryEntry(hid, int(c.id))
+            for hid in _history_ids(db)
+            for c in db.get_history_contents(hid)
         ]
         if not entries:
             return None
-        rows = {int(c.id): (str(c.path or ""), int(c.file_size or 0)) for c in db.get_contents()}
-        return StickHistory(lists=len(lists), entries=entries, rows=rows)
+        contents = _contents(db)
+        return StickHistory(
+            entries=entries,
+            rows={int(c.id): (str(c.path or ""), int(c.file_size or 0)) for c in contents},
+            master_ids=frozenset(int(c.master_content_id or 0) for c in contents),
+        )
     except BaseException as exc:
         if not _rbox_failure(exc):
             raise
-        logger.warning("[USB-history] stick history unreadable, not kept: %s", exc)
-        return None
+        reason = str(exc) or type(exc).__name__
     finally:
         # The only reference: dropping it here closes the file before the caller
         # replaces it (Windows keeps an open SQLite file locked).
         del db
         gc.collect()
+    # Outside the handler: a chained exception keeps the frames that hold the handle.
+    raise StickDbUnreadable(reason)
 
 
-def plan_slots(rows: dict[int, tuple[str, int]], wanted: list[tuple[str, int] | None]) -> SlotPlan:
+def _title_and_stem(key: str) -> tuple[str, str]:
+    """Title folder and file stem of a `/Contents/<artist>/<title>/<file>` key."""
+    path = PurePosixPath(key)
+    return path.parent.name, path.stem
+
+
+def plan_slots(
+    rows: dict[int, tuple[str, int]],
+    wanted: list[tuple[str, int] | None],
+    known: list[str] | None = None,
+    stable_ids: bool = False,
+    same_file: Callable[[int, int], bool] | None = None,
+    played: Collection[int] = (),
+) -> SlotPlan:
     """Give each track the stick row that already holds its file.
 
-    `wanted[i]` is `(USB path, source file size)` for track i, None when it gets
-    no file on the stick. A row matches by path first. A track whose path
-    changed (artist renamed: the relocation pass moves the file) takes a row
-    left over with the same file name and byte size - the test that pass uses
-    to call it the same file. A path held by several rows hands them out lowest
-    id first. Rows no track takes are `stale`. A track without a row of its own
-    gets None, never a stale row: that row's player data (plays, play count,
-    saved cues) belongs to the track that left.
+    `wanted[i]` is `(USB path, PC file size)` for track i: size 0 when its PC
+    file cannot be read, None for a track without a file. `known[i]` is the path
+    the last sync gave this library track. A track takes the first row it finds:
+
+    1. at `known[i]`. In a library that may come back with new ids
+       (`stable_ids` False: an XML file written by another tool) only when the
+       artist folder or the file type is all that changed, and no other track
+       belongs there now;
+    2. at the planned path;
+    3. at `known[i]`, when the title or the file name changed, not both;
+    4. left over, with the same file name and size, when `same_file(i, row id)`
+       finds the same content. Name and size alone also fit two recordings.
+
+    Tracks that share a path get its rows lowest id first; with more rows than
+    tracks, the rows with plays (`played`) are the ones that stay. Rows no track
+    takes are `stale`. A track without a row of its own gets None, never a stale
+    row: that row's player data (plays, play count, saved cues) belongs to the
+    track that left.
     """
-    by_path: dict[str, list[int]] = {}
+    free: dict[str, list[int]] = {}
     for cid in sorted(rows):
         key = path_key(rows[cid][0])
         if key:
-            by_path.setdefault(key, []).append(cid)
-    ordered: list[int | None] = []
-    for want in wanted:
-        ids = by_path.get(path_key(want[0])) if want else None
-        ordered.append(ids.pop(0) if ids else None)
+            free.setdefault(key, []).append(cid)
+    planned = [path_key(want[0]) if want else "" for want in wanted]
+    claimed = set(planned)
+    sure = [""] * len(wanted)
+    likely = [""] * len(wanted)
+    for i, path in enumerate(known or []):
+        key = path_key(path)
+        if stable_ids or key == planned[i]:
+            sure[i] = key
+        elif planned[i] and key not in claimed:
+            old, new = _title_and_stem(key), _title_and_stem(planned[i])
+            if old == new:
+                sure[i] = key
+            elif old[0] == new[0] or old[1] == new[1]:
+                likely[i] = key
 
-    taken = {cid for cid in ordered if cid is not None}
+    ordered: list[int | None] = [None] * len(wanted)
+
+    def played_first(cid: int) -> tuple[bool, int]:
+        return cid not in played, cid
+
+    for keys in (sure, planned, likely):
+        asking: dict[str, list[int]] = {}
+        for i, key in enumerate(keys):
+            if ordered[i] is None and free.get(key):
+                asking.setdefault(key, []).append(i)
+        for key, tracks in asking.items():
+            stay = sorted(sorted(free[key], key=played_first)[: len(tracks)])
+            for i, cid in zip(tracks, stay, strict=False):
+                ordered[i] = cid
+                free[key].remove(cid)
+
     by_file: dict[tuple[str, int], list[int]] = {}
-    for cid in sorted(rows):
-        path, size = rows[cid]
-        if cid not in taken and path and size > 0:
-            by_file.setdefault((path_key(path).rsplit("/", 1)[-1], size), []).append(cid)
+    for key, ids in free.items():
+        for cid in ids:
+            by_file.setdefault((PurePosixPath(key).name, rows[cid][1]), []).append(cid)
     for i, want in enumerate(wanted):
-        if ordered[i] is None and want and want[1] > 0:
-            ids = by_file.get((path_key(want[0]).rsplit("/", 1)[-1], want[1]))
-            if ids:
-                ordered[i] = ids.pop(0)
+        if same_file is None or ordered[i] is not None or not want or want[1] <= 0:
+            continue
+        left = by_file.get((PurePosixPath(planned[i]).name, want[1]), [])
+        for cid in sorted(left, key=played_first):
+            if same_file(i, cid):
+                ordered[i] = cid
+                left.remove(cid)
+                break
 
     kept = {cid for cid in ordered if cid is not None}
     stale = [cid for cid in sorted(rows) if cid not in kept]
     return SlotPlan(ordered=ordered, stale=stale, kept=kept)
+
+
+def set_aside(db_path: Path, folder: Path) -> str:
+    """Move the stick DB to `folder` before the template replaces it; the new name, or "".
+
+    For plays the sync cannot carry over: the file stays on the stick, so they
+    are not lost for good. "" when the move failed (the rebuild then replaces it).
+    """
+    n = 1
+    while (target := Path(folder) / f".lms-exportLibrary-old-{n}.db").exists():
+        n += 1
+    try:
+        os.rename(db_path, target)
+        # A -wal with frames belongs to the file: without it they would be missing there.
+        wal = Path(f"{db_path}-wal")
+        if wal.exists() and wal.stat().st_size:
+            os.rename(wal, f"{target}-wal")
+    except OSError as exc:
+        logger.warning("[USB-history] %s not set aside: %s", Path(db_path).name, exc)
+    return target.name if target.exists() else ""
 
 
 def carried(history: StickHistory, kept: set[int]) -> int:
@@ -256,7 +426,7 @@ def drop_entries(db: Any, history: StickHistory, kept: set[int]) -> dict[str, in
                 hid,
             )
     counts = {
-        "lists": history.lists,
+        "lists": len({e.history_id for e in history.entries if e.content_id in kept}),
         "kept": len(history.entries) - len(gone),
         "dropped": len(gone),
         "lost": 0,
@@ -268,3 +438,46 @@ def drop_entries(db: Any, history: StickHistory, kept: set[int]) -> dict[str, in
         counts["dropped"],
     )
     return counts
+
+
+def load_stick_tracks(pioneer: Path, library: str) -> dict[str, str]:
+    """Stick path per library track id, as the last OneLibrary write left them.
+
+    Empty when the stick has no such file or it belongs to another library
+    (`library` is `usb_metadata_sync.library_key`): track ids only mean something
+    inside one library.
+    """
+    path = Path(pioneer) / STICK_TRACKS_NAME
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        logger.warning("[USB-history] %s not readable: %s", path.name, exc)
+        return {}
+    if (
+        not isinstance(data, dict)
+        or data.get("version") != _STICK_TRACKS_VERSION
+        or data.get("library") != library
+        or not isinstance(data.get("tracks"), dict)
+    ):
+        return {}
+    return {str(tid): str(stick_path) for tid, stick_path in data["tracks"].items()}
+
+
+def save_stick_tracks(pioneer: Path, library: str, tracks: dict[str, str]) -> None:
+    """Record the stick path per library track id after a OneLibrary write.
+
+    Kept apart from the metadata-sync baseline: that one goes before every normal
+    sync and comes back only after a clean one, while the paths are true as soon
+    as the database is written. Without the file a renamed track is only found by
+    its content, so a failed write is logged, not raised.
+    """
+    path = Path(pioneer) / STICK_TRACKS_NAME
+    tmp = path.with_name(path.name + ".tmp")
+    data = {"version": _STICK_TRACKS_VERSION, "library": library, "tracks": tracks}
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as exc:
+        logger.warning("[USB-history] %s not written: %s", path.name, exc)

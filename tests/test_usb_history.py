@@ -1,19 +1,22 @@
 """Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer).
 
-Unit tests for the slot plan and the play drop need nothing. The sync tests run
-the full writer against a folder stick under `tmp_path` and need rbox; rbox
-cannot create history rows, so they stand the plays in through
-`read_stick_history`. The last test plants real rows the way a player stores
-them (scripts/dev/stick_history.py, Rekordbox's SQLCipher dll) and only runs on
-a Windows PC with Rekordbox installed.
+Unit tests for the slot plan, the play drop and the path memory need nothing. The
+sync tests run the full writer against a folder stick under `tmp_path` and need
+rbox; rbox cannot create history rows, so `_played` adds the plays to what its
+handle reports. The last tests plant real rows the way a player stores them
+(scripts/dev/stick_history.py, Rekordbox's SQLCipher dll) and only run on a
+Windows PC with Rekordbox installed.
 """
 
 from __future__ import annotations
 
 import gc
 import importlib.util
+import json
+import shutil
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -28,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_path_key_ignores_case_normal_form_and_separators():
     assert usb_history.path_key("/Contents/Beyoncé/A.MP3") == usb_history.path_key(
-        "\\contents\\beyoncé\\a.mp3"
+        "\\contents\\beyoncé\\a.mp3"
     )
 
 
@@ -38,29 +41,68 @@ def test_track_keeps_the_row_holding_its_file():
         2: ("/Contents/B/b.mp3", 200),
         3: ("/Contents/C/c.mp3", 9),
     }
-    plan = plan_slots(rows, [("/contents/b/B.mp3", 200), None, ("/Contents/D/d.mp3", 400)])
-    assert plan.ordered == [2, None, None]
+    plan = plan_slots(rows, [("/contents/b/B.mp3", 0), None, ("/Contents/D/d.mp3", 400)])
+    assert plan.ordered == [2, None, None]  # size 0: the PC file is out of reach
     assert plan.kept == {2}
     assert plan.stale == [1, 3]
 
 
-def test_relocated_file_keeps_its_row_by_name_and_size():
+def test_name_and_size_alone_do_not_identify_a_file():
     rows = {4: ("/Contents/Old Name/x.mp3", 500), 5: ("/Contents/Other/y.mp3", 500)}
-    plan = plan_slots(rows, [("/Contents/New Name/x.mp3", 500), ("/Contents/Z/y.mp3", 501)])
+    wanted = [("/Contents/New Name/x.mp3", 500), ("/Contents/Z/y.mp3", 500)]
+    asked = []
+
+    def same_file(i: int, cid: int) -> bool:
+        asked.append((i, cid))
+        return cid == 4
+
+    plan = plan_slots(rows, wanted, same_file=same_file)
     assert plan.ordered == [4, None]
     assert plan.stale == [5]
+    assert asked == [(0, 4), (1, 5)]
+    assert plan_slots(rows, wanted).ordered == [None, None]
 
 
-def test_rows_of_one_path_go_out_lowest_id_first():
+def test_rows_of_one_path_go_out_lowest_id_first_rows_with_plays_stay():
     rows = {5: ("/Contents/A/a.mp3", 1), 2: ("/Contents/A/a.mp3", 1)}
     assert plan_slots(rows, [("/Contents/A/a.mp3", 1)] * 3).ordered == [2, 5, None]
+    assert plan_slots(rows, [("/Contents/A/a.mp3", 1)], played={5}).ordered == [5]
+    assert plan_slots(rows, [("/Contents/A/a.mp3", 1)] * 2, played={5}).ordered == [2, 5]
 
 
 def test_new_track_never_gets_the_row_of_a_track_that_left():
     rows = {1: ("/Contents/Gone/gone.mp3", 300)}
-    plan = plan_slots(rows, [("/Contents/New/new.mp3", 300)])
+    plan = plan_slots(rows, [("/Contents/New/new.mp3", 300)], same_file=lambda _i, _cid: True)
     assert plan.ordered == [None]
     assert plan.stale == [1]
+
+
+OLD = "/Contents/Old/Title/x.mp3"
+
+
+@pytest.mark.parametrize(
+    ("now", "stable_ids", "found"),
+    [
+        ("/Contents/New/Title/x.mp3", False, True),  # artist renamed
+        ("/Contents/Old/Title/x.aiff", False, True),  # file converted
+        ("/Contents/New/New/x.mp3", False, True),  # title edited, same file name
+        ("/Contents/New/Title/y.mp3", False, True),  # file renamed, same title
+        ("/Contents/New/New/y.mp3", False, False),  # the id may name another song
+        ("/Contents/New/New/y.mp3", True, True),  # ... not in a Rekordbox library
+    ],
+)
+def test_track_is_found_at_the_path_of_the_last_sync(now, stable_ids, found):
+    rows = {7: (OLD, 100)}
+    plan = plan_slots(rows, [(now, 555)], known=[OLD], stable_ids=stable_ids)
+    assert plan.ordered == [7 if found else None]
+
+
+def test_a_path_that_belongs_to_another_track_now_is_not_followed_without_stable_ids():
+    """An XML library re-created with new ids: id 0 named the file track 1 has now."""
+    rows = {7: (OLD, 100)}
+    wanted = [("/Contents/New/Title/x.mp3", 100), (OLD, 100)]
+    assert plan_slots(rows, wanted, known=[OLD, ""]).ordered == [None, 7]
+    assert plan_slots(rows, wanted, known=[OLD, ""], stable_ids=True).ordered == [7, None]
 
 
 class _Play:
@@ -83,19 +125,47 @@ class _FakeDb:
 
 
 def test_plays_of_leaving_tracks_are_dropped_and_counted():
-    plays = [(1, 10), (1, 11), (1, 10), (2, 12), (2, 11)]
+    plays = [(1, 10), (1, 11), (1, 10), (2, 12), (2, 11), (3, 10)]
     history = StickHistory(
-        lists=2, entries=[HistoryEntry(h, c) for h, c in plays], rows={10: ("", 0), 11: ("", 0)}
+        entries=[HistoryEntry(h, c) for h, c in plays], rows={10: ("", 0), 11: ("", 0)}
     )
+    assert (history.lists, history.played) == (3, {10, 11, 12})
     db = _FakeDb(plays)
     counts = usb_history.drop_entries(db, history, kept={11, 12})
-    assert counts == {"lists": 2, "kept": 3, "dropped": 2, "lost": 0}
+    # List 3 held plays of the leaving track only: it is empty now and not counted.
+    assert counts == {"lists": 2, "kept": 3, "dropped": 3, "lost": 0}
     assert db.plays == [(1, 11), (2, 12), (2, 11)]
     assert usb_history.carried(history, {11, 12}) == 3
 
 
-def test_no_stick_db_means_no_history(tmp_path):
-    assert usb_history.read_stick_history(tmp_path / "exportLibrary.db") is None
+# ─── files next to the stick DB ──────────────────────────────────────────
+
+
+def test_stick_tracks_belong_to_one_library(tmp_path):
+    tracks = {"7": "/Contents/Beyoncé/T/t.mp3"}
+    assert usb_history.load_stick_tracks(tmp_path, "lib") == {}
+    usb_history.save_stick_tracks(tmp_path, "lib", tracks)
+    assert usb_history.load_stick_tracks(tmp_path, "lib") == tracks
+    assert usb_history.load_stick_tracks(tmp_path, "other") == {}
+    assert [p.name for p in tmp_path.iterdir()] == [usb_history.STICK_TRACKS_NAME]
+    for broken in ("{", "[]", json.dumps({"version": 1, "library": "lib", "tracks": []})):
+        (tmp_path / usb_history.STICK_TRACKS_NAME).write_text(broken, encoding="utf-8")
+        assert usb_history.load_stick_tracks(tmp_path, "lib") == {}
+
+
+def test_set_aside_keeps_every_old_database_with_its_wal(tmp_path):
+    db = tmp_path / "exportLibrary.db"
+    names = []
+    for n, wal in enumerate((b"", b"frames")):
+        db.write_bytes(b"old %d" % n)
+        Path(f"{db}-wal").write_bytes(wal)
+        names.append(usb_history.set_aside(db, tmp_path))
+        assert not db.exists()
+    assert names == [".lms-exportLibrary-old-1.db", ".lms-exportLibrary-old-2.db"]
+    assert [(tmp_path / n).read_bytes() for n in names] == [b"old 0", b"old 1"]
+    assert not (tmp_path / f"{names[0]}-wal").exists()
+    assert (tmp_path / f"{names[1]}-wal").read_bytes() == b"frames"
+    assert usb_history.set_aside(db, tmp_path) == ""
 
 
 # ─── full sync on a folder stick (rbox) ──────────────────────────────────
@@ -119,8 +189,48 @@ def no_analysis(monkeypatch):
     monkeypatch.setattr(anlz_sidecar, "write_companion_anlz", boom)
 
 
+class _PlayedDb:
+    """A real rbox handle that also reports `plays[title]` plays per track, in list 1."""
+
+    def __init__(self, db, plays: dict[str, int]):
+        self._db, self._plays = db, plays
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+    def get_histories(self) -> list[SimpleNamespace]:
+        return [SimpleNamespace(id=1)]
+
+    def get_history_contents(self, _hid: int) -> list:
+        found = []
+        for cid in range(1, 100):
+            try:
+                row = self._db.get_content_by_id(cid)
+            except Exception:  # a half-written row
+                continue
+            if row is not None:
+                found += [row] * self._plays.get(row.title, 0)
+        return found
+
+
+def _played(monkeypatch, plays: dict[str, int]) -> None:
+    """From now on the stick reads back as if a player played each title that often."""
+    import rbox
+
+    stand_in = SimpleNamespace(OneLibrary=lambda p: _PlayedDb(rbox.OneLibrary(p), plays))
+    monkeypatch.setattr(usb_history, "rbox", stand_in)
+
+
 def _db_path(stick: Path) -> Path:
     return stick / "PIONEER" / "rekordbox" / "exportLibrary.db"
+
+
+def _sync(stick: Path, source, **options) -> list[dict]:
+    """One sync the way the engine runs it: with the library's id."""
+    from app.usb_one_library import OneLibraryUsbWriter
+
+    writer = OneLibraryUsbWriter(str(stick), library_id="lib")
+    return list(writer.sync(source, audio_copy=True, copy_anlz=True, **options))
 
 
 def _state(stick: Path) -> dict:
@@ -128,12 +238,14 @@ def _state(stick: Path) -> dict:
 
     db = rbox.OneLibrary(str(_db_path(stick)))
     try:
+        images = {int(i.id): i.path or "" for i in db.get_images()}
         rows = {
             int(c.id): {
                 "title": c.title,
                 "path": c.path,
                 "refs": (c.artist_id, c.album_id, c.genre_id, c.key_id),
                 "anlz": c.analysis_data_file_path,
+                "cover": images.get(int(c.image_id or 0), ""),
             }
             for c in db.get_contents()
         }
@@ -153,28 +265,19 @@ def _state(stick: Path) -> dict:
     }
 
 
-def _stand_in_plays(monkeypatch, plays: dict[str, int]) -> None:
-    """The stick DB reads back as if a player played each title `plays[title]` times."""
+def _edit_rows(stick: Path, **fields) -> None:
+    """Set the same values on every content row of the stick."""
     import rbox
 
-    def read(db_path: Path) -> StickHistory | None:
-        if not Path(db_path).is_file():
-            return None
-        db = rbox.OneLibrary(str(db_path))
-        try:
-            rows = {int(c.id): (c.path or "", int(c.file_size or 0)) for c in db.get_contents()}
-            titles = {int(c.id): c.title for c in db.get_contents()}
-        finally:
-            del db
-            gc.collect()
-        entries = [
-            HistoryEntry(1, cid)
-            for cid, title in titles.items()
-            for _ in range(plays.get(title, 0))
-        ]
-        return StickHistory(lists=1, entries=entries, rows=rows) if entries else None
-
-    monkeypatch.setattr(usb_history, "read_stick_history", read)
+    db = rbox.OneLibrary(str(_db_path(stick)))
+    try:
+        for row in db.get_contents():
+            for name, value in fields.items():
+                setattr(row, name, value)
+            db.update_content(row)
+    finally:
+        del db
+        gc.collect()
 
 
 def _without(helpers, source, title: str, extra: dict | None = None):
@@ -188,48 +291,8 @@ def _without(helpers, source, title: str, extra: dict | None = None):
     return helpers._Source(tracks, playlists, source.sidecar)
 
 
-def _final(events: list[dict]) -> dict:
-    assert not [e for e in events if e.get("stage") in ("error", "warning")], events
-    assert events[-1]["stage"] == "complete"
-    return events[-1]
-
-
-def test_fresh_stick_writes_no_history(onelib, tmp_path, no_analysis):
-    source = onelib._library(tmp_path, 4)
-    final = _final(onelib._sync(tmp_path / "stick", source))
-    assert final["history"] is None
-    assert final["message"] == "OneLibrary export written: 4 tracks"
-
-
-def test_resync_keeps_rows_of_played_tracks(onelib, tmp_path, no_analysis, monkeypatch):
-    source = onelib._library(tmp_path, 6)
-    stick = tmp_path / "stick"
-    _final(onelib._sync(stick, source))
-    before = _state(stick)
-
-    _stand_in_plays(monkeypatch, {"Track 0001": 2, "Track 0003": 1})
-    final = _final(onelib._sync(stick, source))
-    after = _state(stick)
-
-    assert final["history"] == {"lists": 1, "kept": 3, "dropped": 0, "lost": 0}
-    assert "player history: 3 play(s) kept in 1 list(s), 0 dropped" in final["message"]
-    assert after["ids"] == before["ids"]
-    assert after["playlists"] == before["playlists"]
-    assert after["number"] == 6
-    assert after["rows"] == before["rows"]
-
-
-def test_track_that_left_drops_its_plays_new_track_gets_own_row(
-    onelib, tmp_path, no_analysis, monkeypatch
-):
-    source = onelib._library(tmp_path, 6)
-    stick = tmp_path / "stick"
-    _final(onelib._sync(stick, source))
-    before = _state(stick)
-
-    fresh_audio = tmp_path / "music" / "fresh.mp3"
-    fresh_audio.write_bytes(b"\xff\xfb" + b"\x01" * 80)
-    fresh = {
+def _new_track(audio: Path) -> dict:
+    return {
         "id": "2000",
         "title": "Fresh",
         "artist": "",
@@ -239,27 +302,132 @@ def test_track_that_left_drops_its_plays_new_track_gets_own_row(
         "label": "",
         "bpm": 125.0,
         "duration_ms": 30000,
-        "path": str(fresh_audio),
+        "path": str(audio),
     }
-    _stand_in_plays(monkeypatch, {"Track 0001": 2, "Track 0003": 1})
-    final = _final(onelib._sync(stick, _without(onelib, source, "Track 0001", fresh)))
+
+
+def _final(events: list[dict]) -> dict:
+    assert not [e for e in events if e.get("stage") in ("error", "warning")], events
+    assert events[-1]["stage"] == "complete"
+    return events[-1]
+
+
+def _only_warning(events: list[dict]) -> str:
+    assert events[-1]["stage"] == "complete", events[-1]
+    warnings = [e["message"] for e in events if e.get("stage") == "warning"]
+    assert len(warnings) == 1, warnings
+    return warnings[0]
+
+
+def test_fresh_stick_writes_no_history(onelib, tmp_path, no_analysis):
+    source = onelib._library(tmp_path, 4)
+    assert usb_history.read_stick_history(_db_path(tmp_path / "stick")) is None
+    final = _final(_sync(tmp_path / "stick", source))
+    assert final["history"] is None
+    assert final["message"] == "OneLibrary export written: 4 tracks"
+    assert usb_history.read_stick_history(_db_path(tmp_path / "stick")) is None
+
+
+def test_resync_keeps_rows_of_played_tracks(onelib, tmp_path, no_analysis, monkeypatch):
+    source = onelib._library(tmp_path, 6)
+    stick = tmp_path / "stick"
+    _final(_sync(stick, source))
+    before = _state(stick)
+
+    _played(monkeypatch, {"Track 0001": 2, "Track 0003": 1})
+    final = _final(_sync(stick, source))
+    after = _state(stick)
+
+    assert final["history"] == {"lists": 1, "kept": 3, "dropped": 0, "lost": 0}
+    assert "player history: 3 play(s) kept in 1 list(s), 0 dropped" in final["message"]
+    assert after == before
+
+
+def test_track_that_left_drops_its_plays_new_track_gets_a_template_row(
+    onelib, tmp_path, no_analysis, monkeypatch
+):
+    source = onelib._library(tmp_path, 6)
+    stick = tmp_path / "stick"
+    _final(_sync(stick, source))
+    before = _state(stick)
+    _edit_rows(stick, track_no=7, disc_no=3)  # values a new row must not take over
+
+    audio = tmp_path / "music" / "fresh.mp3"
+    audio.write_bytes(b"\xff\xfb" + b"\x01" * 80)
+    _played(monkeypatch, {"Track 0001": 2, "Track 0003": 1})
+    final = _final(_sync(stick, _without(onelib, source, "Track 0001", _new_track(audio))))
     after = _state(stick)
 
     assert final["history"] == {"lists": 1, "kept": 1, "dropped": 2, "lost": 0}
     assert "Track 0001" not in after["ids"]
-    for title, cid in after["ids"].items():
-        if title != "Fresh":
-            assert before["ids"][title] == cid
-    # A new row, cloned from the lowest stick row: none of that track's refs or ANLZ.
-    assert after["ids"]["Fresh"] > max(before["rows"])
-    base = before["rows"][min(before["rows"])]
-    assert all(ref is not None for ref in base["refs"])
-    assert after["rows"][after["ids"]["Fresh"]]["refs"] == (None, None, None, None)
-    assert after["rows"][after["ids"]["Fresh"]]["anlz"] != base["anlz"]
+    assert {t: cid for t, cid in after["ids"].items() if t != "Fresh"} == {
+        t: cid for t, cid in before["ids"].items() if t != "Track 0001"
+    }
+    new_id = after["ids"]["Fresh"]
+    assert new_id > max(before["rows"])
+    assert after["rows"][new_id]["refs"] == (None, None, None, None)
+    assert after["rows"][new_id]["anlz"] not in {r["anlz"] for r in before["rows"].values()}
     assert after["number"] == 6
 
+    import rbox
+
+    db = rbox.OneLibrary(str(_db_path(stick)))
+    rows = {c.title: (c.track_no, c.disc_no) for c in db.get_contents()}
+    del db
+    gc.collect()
+    assert rows["Fresh"] == (0, 0) and rows["Track 0003"] == (7, 3)
     tables = onelib._read_pdb(stick / "PIONEER" / "rekordbox" / "export.pdb")
     assert set(onelib._pdb_tracks(tables)) == set(after["rows"])
+
+
+def test_other_recording_with_the_same_name_and_size_gets_its_own_row(
+    onelib, tmp_path, no_analysis, monkeypatch
+):
+    """Two WAV files of one length have the same size: the plays must not change tracks."""
+    source = onelib._library(tmp_path, 6)
+    stick = tmp_path / "stick"
+    _final(_sync(stick, source))
+    before = _state(stick)
+
+    played_file = Path(source.tracks[1]["path"])
+    other = tmp_path / "other" / played_file.name
+    other.parent.mkdir()
+    other.write_bytes(played_file.read_bytes()[:-4] + b"\x07" * 4)
+    _played(monkeypatch, {"Track 0001": 2, "Track 0003": 1})
+    final = _final(_sync(stick, _without(onelib, source, "Track 0001", _new_track(other))))
+
+    assert final["history"] == {"lists": 1, "kept": 1, "dropped": 2, "lost": 0}
+    assert _state(stick)["ids"]["Fresh"] not in before["rows"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "changes"),
+    [("xml", {"artist": "Renamed"}), ("live", {"artist": "Renamed", "title": "New Title"})],
+)
+def test_renamed_track_with_new_tags_keeps_its_row(
+    onelib, tmp_path, no_analysis, monkeypatch, mode, changes
+):
+    """The rename is written into the file too: path, size and bytes all differ."""
+    source = onelib._library(tmp_path, 6)
+    source.mode = mode
+    stick = tmp_path / "stick"
+    _final(_sync(stick, source))
+    before = _state(stick)
+
+    track = source.tracks[1]
+    track.update(changes)
+    path = Path(track["path"])
+    if mode == "live":
+        path = path.rename(path.with_name("renamed.mp3"))
+        track["path"] = str(path)
+    path.write_bytes(path.read_bytes() + b"\x03" * 40)
+    _played(monkeypatch, {"Track 0001": 2})
+    final = _final(_sync(stick, source))
+    row = _state(stick)["rows"][before["ids"]["Track 0001"]]
+
+    assert final["history"] == {"lists": 1, "kept": 2, "dropped": 0, "lost": 0}
+    assert (row["title"], Path(row["path"]).name) == (track["title"], path.name)
+    assert row["path"] != before["rows"][before["ids"]["Track 0001"]]["path"]
 
 
 def test_failed_write_keeps_the_row_and_its_plays(onelib, tmp_path, no_analysis, monkeypatch):
@@ -268,7 +436,7 @@ def test_failed_write_keeps_the_row_and_its_plays(onelib, tmp_path, no_analysis,
 
     source = onelib._library(tmp_path, 6)
     stick = tmp_path / "stick"
-    _final(onelib._sync(stick, source))
+    _final(_sync(stick, source))
     before = _state(stick)
 
     changed = next(t for t in source.tracks if t["title"] == "Track 0001")
@@ -281,20 +449,38 @@ def test_failed_write_keeps_the_row_and_its_plays(onelib, tmp_path, no_analysis,
         real_copy(src, dst)
 
     monkeypatch.setattr(usb_one_library, "_copy_file_atomic", full_stick)
-    _stand_in_plays(monkeypatch, {"Track 0001": 2, "Track 0003": 1})
-    final = _final(onelib._sync(stick, source))
-    after = _state(stick)
+    _played(monkeypatch, {"Track 0001": 2, "Track 0003": 1})
+    final = _final(_sync(stick, source))
 
     assert final["history"] == {"lists": 1, "kept": 3, "dropped": 0, "lost": 0}
+    assert final["rows_left"] == {changed["id"]: "failed"}
     assert final["message"].startswith(
-        "OneLibrary export written: 5 tracks, 1 more left as the last sync wrote them"
+        "OneLibrary export written: 5 tracks, 1 more left as the last sync wrote them "
+        "(write failed, see log)"
     )
-    assert after["ids"] == before["ids"]
-    assert after["rows"] == before["rows"]
-    assert after["playlists"] == before["playlists"]
-    assert after["number"] == 6
+    after = _state(stick)
+    assert after == before
     tables = onelib._read_pdb(stick / "PIONEER" / "rekordbox" / "export.pdb")
     assert set(onelib._pdb_tracks(tables)) == set(after["rows"])
+
+
+def test_unreachable_pc_files_keep_their_rows(onelib, tmp_path, no_analysis, monkeypatch):
+    """Music drive switched off: the tracks and their files are still on the stick."""
+    source = onelib._library(tmp_path, 4)
+    stick = tmp_path / "stick"
+    _final(_sync(stick, source))
+    before = _state(stick)
+
+    for t in source.tracks[:2]:
+        Path(t["path"]).rename(tmp_path / Path(t["path"]).name)
+        t["artist"] = "Renamed meanwhile"
+    _played(monkeypatch, {"Track 0001": 2, "Track 0003": 1})
+    final = _final(_sync(stick, source))
+
+    assert final["history"] == {"lists": 1, "kept": 3, "dropped": 0, "lost": 0}
+    assert final["rows_left"] == {"1000": "no_pc_file", "1001": "no_pc_file"}
+    assert "2 more left as the last sync wrote them (PC file not found)" in final["message"]
+    assert _state(stick) == before
 
 
 def test_plays_only_of_tracks_that_left_rebuild_from_template(
@@ -302,40 +488,108 @@ def test_plays_only_of_tracks_that_left_rebuild_from_template(
 ):
     source = onelib._library(tmp_path, 4)
     stick = tmp_path / "stick"
-    _final(onelib._sync(stick, source))
+    _final(_sync(stick, source))
 
-    _stand_in_plays(monkeypatch, {"Track 0001": 2})
-    final = _final(onelib._sync(stick, _without(onelib, source, "Track 0001")))
+    _played(monkeypatch, {"Track 0001": 2})
+    final = _final(_sync(stick, _without(onelib, source, "Track 0001")))
 
     assert final["history"] == {"lists": 0, "kept": 0, "dropped": 2, "lost": 0}
     assert sorted(_state(stick)["rows"]) == [1, 2, 3]
 
 
+# ─── a stick DB the sync cannot build on ─────────────────────────────────
+
+
 def test_playlists_not_cleared_rebuilds_and_warns(onelib, tmp_path, no_analysis, monkeypatch):
     source = onelib._library(tmp_path, 4)
     stick = tmp_path / "stick"
-    _final(onelib._sync(stick, source))
+    _final(_sync(stick, source))
 
-    _stand_in_plays(monkeypatch, {"Track 0002": 3})
+    _played(monkeypatch, {"Track 0002": 3})
     monkeypatch.setattr(usb_history, "clear_playlists", lambda _path: False)
-    events = onelib._sync(stick, source)
+    events = _sync(stick, source)
 
-    warnings = [e for e in events if e.get("stage") == "warning"]
-    assert len(warnings) == 1 and "could not be kept" in warnings[0]["message"]
+    assert "could not be kept: its playlists could not be cleared" in _only_warning(events)
     assert events[-1]["history"] == {"lists": 0, "kept": 0, "dropped": 0, "lost": 3}
     assert "3 not kept" in events[-1]["message"]
+
+
+def test_unreadable_stick_db_is_set_aside_and_said(onelib, tmp_path, no_analysis, monkeypatch):
+    source = onelib._library(tmp_path, 4)
+    stick = tmp_path / "stick"
+    _final(_sync(stick, source))
+    before = _state(stick)
+    damaged = _db_path(stick).read_bytes()[:9000]
+    _db_path(stick).write_bytes(damaged)
+
+    def refuse(_path: str):  # rbox retries for 30 s before it says this
+        raise RuntimeError("Connection pool error: database disk image is malformed")
+
+    monkeypatch.setattr(usb_history, "rbox", SimpleNamespace(OneLibrary=refuse))
+    message = _only_warning(_sync(stick, source))
+    assert message.startswith("exportLibrary.db on the stick could not be read")
+    assert message.endswith("PIONEER/.lms-exportLibrary-old-1.db")
+    assert (stick / "PIONEER" / ".lms-exportLibrary-old-1.db").read_bytes() == damaged
+    assert _state(stick) == before
+
+
+def test_row_a_killed_sync_left_half_written_does_not_cost_the_history(
+    onelib, tmp_path, no_analysis, monkeypatch
+):
+    import rbox
+
+    source = onelib._library(tmp_path, 4)
+    stick = tmp_path / "stick"
+    _final(_sync(stick, source))
+    before = _state(stick)
+    db = rbox.OneLibrary(str(_db_path(stick)))
+    with pytest.raises(Exception, match="null"):
+        db.create_content("/x.mp3")  # what `_new_slot` fills in with its next call
+    with pytest.raises(Exception, match="null"):
+        db.get_contents()
+    del db
+    gc.collect()
+
+    _played(monkeypatch, {"Track 0002": 3})
+    assert _final(_sync(stick, source))["history"]["kept"] == 3
+    assert _state(stick) == before
+
+
+def test_stick_written_by_rekordbox_is_rebuilt_and_said(onelib, tmp_path, no_analysis, monkeypatch):
+    """Its rows carry values this writer does not know: never built on."""
+    source = onelib._library(tmp_path, 4)
+    stick = tmp_path / "stick"
+    _final(_sync(stick, source))
+    _edit_rows(stick, master_content_id=4711, track_no=7)
+    old = _db_path(stick).read_bytes()
+
+    _played(monkeypatch, {"Track 0002": 3})
+    events = _sync(stick, source)
+    message = _only_warning(events)
+    assert "(3 plays) could not be kept: its exportLibrary.db was written by Rekordbox" in message
+    assert (stick / "PIONEER" / ".lms-exportLibrary-old-1.db").read_bytes() == old
+    assert events[-1]["history"] == {"lists": 0, "kept": 0, "dropped": 0, "lost": 3}
+
+    _final(_sync(stick, source))  # our own file again: kept from here on
+    assert not (stick / "PIONEER" / ".lms-exportLibrary-old-2.db").exists()
 
 
 # ─── real player rows (Windows PC with Rekordbox) ────────────────────────
 
 
-def _dev_tool():
+@pytest.fixture
+def tool():
+    """scripts/dev/stick_history.py: the stick DB through Rekordbox's own SQLCipher dll."""
+    if sys.platform != "win32":
+        pytest.skip("needs Rekordbox's SQLCipher dll")
     spec = importlib.util.spec_from_file_location(
         "stick_history", ROOT / "scripts" / "dev" / "stick_history.py"
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    if module.find_dll() is None:
+        pytest.skip("Rekordbox not installed")
     return module
 
 
@@ -347,14 +601,10 @@ def _dump(tool, stick: Path) -> dict:
         db.close()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="needs Rekordbox's SQLCipher dll")
-def test_real_history_rows_survive_resync(onelib, tmp_path, no_analysis):
-    tool = _dev_tool()
-    if tool.find_dll() is None:
-        pytest.skip("Rekordbox not installed")
+def test_real_history_rows_survive_resync(onelib, tmp_path, no_analysis, tool):
     source = onelib._library(tmp_path, 6)
     stick = tmp_path / "stick"
-    _final(onelib._sync(stick, source))
+    _final(_sync(stick, source))
     assert _dump(tool, stick)["plays"] == []
 
     db = tool.CipherDb(_db_path(stick))
@@ -365,7 +615,7 @@ def test_real_history_rows_survive_resync(onelib, tmp_path, no_analysis):
     planted = _dump(tool, stick)
     assert len(planted["plays"]) == 8
 
-    final = _final(onelib._sync(stick, source))
+    final = _final(_sync(stick, source))
     kept = _dump(tool, stick)
     assert final["history"] == {"lists": 2, "kept": 8, "dropped": 0, "lost": 0}
     assert kept["lists"] == planted["lists"]
@@ -380,9 +630,31 @@ def test_real_history_rows_survive_resync(onelib, tmp_path, no_analysis):
     gone_title = next(
         t["title"] for t in source.tracks if Path(t["path"]).name == Path(gone_path).name
     )
-    final = _final(onelib._sync(stick, _without(onelib, source, gone_title)))
+    final = _final(_sync(stick, _without(onelib, source, gone_title)))
     left = _dump(tool, stick)
     dropped = planted["play_counts"][gone_path]
     assert final["history"] == {"lists": 2, "kept": 8 - dropped, "dropped": dropped, "lost": 0}
     assert left["plays"] == [p for p in planted["plays"] if p[3] != gone_path]
     assert left["lists"] == planted["lists"]
+
+
+def test_lists_with_empty_columns_are_read(onelib, tmp_path, tool):
+    """The history columns accept NULL, and rbox then refuses to list the table."""
+    from app.usb_one_library import OneLibraryUsbWriter
+
+    for n, columns in enumerate(
+        ("1,'HISTORY 001',0,NULL", "1,'HISTORY 001',NULL,0", "NULL,'HISTORY 001',0,0", "1,NULL,0,0")
+    ):
+        path = tmp_path / f"{n}.db"
+        shutil.copyfile(OneLibraryUsbWriter.TEMPLATE_DB, path)
+        db = tool.CipherDb(path)
+        try:
+            db.query(
+                "INSERT INTO history (history_id, sequenceNo, name, attribute, history_id_parent)"
+                f" VALUES (3,{columns})"
+            )
+            db.query("INSERT INTO history_content VALUES (3,2,1),(3,5,2)")
+        finally:
+            db.close()
+        history = usb_history.read_stick_history(path)
+        assert history is not None and history.entries == [HistoryEntry(3, 2), HistoryEntry(3, 5)]

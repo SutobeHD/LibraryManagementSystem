@@ -1686,15 +1686,21 @@ USB artwork extraction + bucketed write to PIONEER/Artwork/.
 
 Play history a player recorded on a stick, kept across a re-sync.
 
+- `StickDbUnreadable` — rbox cannot read the stick's exportLibrary.db: whether it held plays is unknown.
 - `path_key()` — Compare key for a stick path: one spelling per file on FAT32 / exFAT.
 - `HistoryEntry` — One play: list and content row it points at.
 - `StickHistory` — What the stick's exportLibrary.db held before the sync touched it.
+- `  StickHistory.lists()` — Lists with a play in them; folders and empty lists do not count.
+- `  StickHistory.played()` — Content rows with at least one play.
 - `SlotPlan` — Content row per track on a kept stick DB.
 - `read_stick_history()` — History lists, plays and content rows of the stick DB, or None.
 - `plan_slots()` — Give each track the stick row that already holds its file.
+- `set_aside()` — Move the stick DB to `folder` before the template replaces it; the new name, or "".
 - `carried()` — Plays whose content row a track keeps.
 - `clear_playlists()` — Delete every playlist of the stick DB so the sync can write them anew.
 - `drop_entries()` — Delete the plays of tracks that leave the stick; return the counts.
+- `load_stick_tracks()` — Stick path per library track id, as the last OneLibrary write left them.
+- `save_stick_tracks()` — Record the stick path per library track id after a OneLibrary write.
 
 ### `app/usb_manager.py`
 
@@ -1806,6 +1812,7 @@ USB MYSETTING / DJMMYSETTING file read/write + schema for frontend.
 
 USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/exportLibrary.db
 
+- `left_reasons()` — `rows_left` (track id -> LEFT_*) for a message: "PC file not found", with
 - `FolderNames` — One spelling per case-folded folder under `Contents/`, for one stick and one sync.
 - `  FolderNames.settle()`
 - `  FolderNames.apply()`
@@ -7084,20 +7091,31 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 
 - `test_path_key_ignores_case_normal_form_and_separators()`
 - `test_track_keeps_the_row_holding_its_file()`
-- `test_relocated_file_keeps_its_row_by_name_and_size()`
-- `test_rows_of_one_path_go_out_lowest_id_first()`
+- `test_name_and_size_alone_do_not_identify_a_file()`
+- `test_rows_of_one_path_go_out_lowest_id_first_rows_with_plays_stay()`
 - `test_new_track_never_gets_the_row_of_a_track_that_left()`
+- `test_track_is_found_at_the_path_of_the_last_sync()`
+- `test_a_path_that_belongs_to_another_track_now_is_not_followed_without_stable_ids()` — An XML library re-created with new ids: id 0 named the file track 1 has now.
 - `test_plays_of_leaving_tracks_are_dropped_and_counted()`
-- `test_no_stick_db_means_no_history()`
+- `test_stick_tracks_belong_to_one_library()`
+- `test_set_aside_keeps_every_old_database_with_its_wal()`
 - `onelib()`
 - `no_analysis()`
 - `test_fresh_stick_writes_no_history()`
 - `test_resync_keeps_rows_of_played_tracks()`
-- `test_track_that_left_drops_its_plays_new_track_gets_own_row()`
+- `test_track_that_left_drops_its_plays_new_track_gets_a_template_row()`
+- `test_other_recording_with_the_same_name_and_size_gets_its_own_row()` — Two WAV files of one length have the same size: the plays must not change tracks.
+- `test_renamed_track_with_new_tags_keeps_its_row()` — The rename is written into the file too: path, size and bytes all differ.
 - `test_failed_write_keeps_the_row_and_its_plays()` — A played track whose new file cannot be copied (full stick) has not left the stick.
+- `test_unreachable_pc_files_keep_their_rows()` — Music drive switched off: the tracks and their files are still on the stick.
 - `test_plays_only_of_tracks_that_left_rebuild_from_template()`
 - `test_playlists_not_cleared_rebuilds_and_warns()`
+- `test_unreadable_stick_db_is_set_aside_and_said()`
+- `test_row_a_killed_sync_left_half_written_does_not_cost_the_history()`
+- `test_stick_written_by_rekordbox_is_rebuilt_and_said()` — Its rows carry values this writer does not know: never built on.
+- `tool()` — scripts/dev/stick_history.py: the stick DB through Rekordbox's own SQLCipher dll.
 - `test_real_history_rows_survive_resync()`
+- `test_lists_with_empty_columns_are_read()` — The history columns accept NULL, and rbox then refuses to list the table.
 
 ### `tests/test_usb_lookup_batching.py`
 

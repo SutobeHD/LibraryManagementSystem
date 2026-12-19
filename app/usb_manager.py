@@ -1611,6 +1611,7 @@ class UsbSyncEngine:
         try:
             from .database import db as global_db
             from .library_source import from_db
+            from .usb_metadata_sync import library_key
             from .usb_one_library import OneLibraryUsbWriter
 
             # Any: OverlaySource is a duck-typed LibrarySource (delegates via __getattr__).
@@ -1623,6 +1624,7 @@ class UsbSyncEngine:
                 profile["drive"],
                 dest_resolver=self._raw_dest_path,
                 folder_names=self.folder_names,
+                library_id=library_key(self.local_path),
             )
             writer.anlz_keep = self.anlz_keep
             # `usb_write_legacy_pdb` (default True) controls whether the
