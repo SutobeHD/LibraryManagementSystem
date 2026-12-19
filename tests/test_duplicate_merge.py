@@ -13,6 +13,7 @@ scan crashed on a row whose Title is None.
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -558,7 +559,7 @@ def test_a_failed_undo_leaves_the_merge_in_place(live: _LiveLibrary, at: int) ->
 def test_undo_refuses_rows_changed_since_and_can_undo_the_rest(live: _LiveLibrary) -> None:
     fake = live.live_db.fake
     run_id = live_merge.merge(live, "1", ["2", "3"])["run_id"]
-    fake.songs["10"].reverse()
+    fake.songs["10"].pop(1)  # the user took the kept track out
     fake.contents["1"]["dj_play_count"] = 10  # two plays since
     fake.contents["2"]["commnt"] = "[Duplicate] my new text"
     changed = fake.state()
@@ -576,18 +577,126 @@ def test_undo_refuses_rows_changed_since_and_can_undo_the_rest(live: _LiveLibrar
 
     assert live_merge.undo(live, run_id, skip_changed=True)["skipped"] == err.value.conflicts
     orders, contents = fake.state()
-    assert orders["10"] == ["9", "1", "8"]  # the user's order stays
+    assert orders["10"] == ["8", "9"]  # stays as the user left it
     assert orders["11"] == ["2", "1", "3", "8"]
     assert contents["1"][1] == 7  # the two plays since stay, the merged three go
     assert contents["2"] == ("my new text", 3)  # his text stays, the marker goes
 
 
-def test_undo_keeps_tracks_added_at_the_end_since(live: _LiveLibrary) -> None:
+@pytest.mark.parametrize(
+    ("before", "today", "undone"),
+    [
+        pytest.param("8 2 9", "8 1 9 7", "8 2 9 7", id="track-added-at-the-end"),
+        pytest.param("8 2 9", "8 7 1 9", "8 7 2 9", id="track-added-in-front"),
+        pytest.param("8 2 9", "9 1 8", "9 2 8", id="reordered"),
+        pytest.param("8 2 9", "8 1 5", "8 2 5", id="a-later-merge-swapped-a-neighbour"),
+        pytest.param("2 1 3 8", "1 7 8", "2 1 3 7 8", id="taken-out-beside-the-kept-track"),
+        pytest.param("3 8 2 3", "5 1 8", "5 3 8 2 3", id="one-swapped-two-taken-out"),
+        pytest.param("7 2 1", "1 5", "2 1 5", id="one-neighbour-left"),
+        pytest.param("7 2 6 1", "1", None, id="both-neighbours-gone"),
+        pytest.param("8 2 9", "8 9", None, id="kept-track-taken-out"),
+        pytest.param("8 2 9", "8 1 9 1", None, id="kept-track-added-again"),
+        pytest.param("8 2 9", "8 2 1 9 7", None, id="duplicate-added-again"),
+    ],
+)
+def test_undo_puts_an_entry_back_whatever_else_changed_in_the_playlist(
+    live: _LiveLibrary, before: str, today: str, undone: str | None
+) -> None:
     fake = live.live_db.fake
-    run_id = live_merge.merge(live, "1", ["2"])["run_id"]
-    fake.songs["10"].append(("new", "3"))
-    live_merge.undo(live, run_id)
-    assert fake.state()[0]["10"] == ["8", "2", "9", "3"]
+    fake.contents.update({c: dict(fake.contents["8"]) for c in ("5", "6", "7")})
+    fake.songs = {"10": [(f"a{i}", c) for i, c in enumerate(before.split())]}
+    run_id = live_merge.merge(live, "1", ["2", "3"])["run_id"]
+    fake.songs["10"] = [(f"b{i}", c) for i, c in enumerate(today.split())]
+
+    if undone is None:
+        with pytest.raises(live_merge.UndoConflict, match='playlist "List 10" was changed'):
+            live_merge.undo(live, run_id)
+    else:
+        live_merge.undo(live, run_id)
+    assert fake.state()[0]["10"] == (undone or today).split()
+
+
+@pytest.mark.parametrize("first", [0, 1])
+def test_merges_that_share_playlists_are_undone_in_any_order(
+    live: _LiveLibrary, first: int
+) -> None:
+    fake = live.live_db.fake
+    before = fake.state()
+    runs = [
+        live_merge.merge(live, "1", ["2", "3"])["run_id"],
+        live_merge.merge(live, "8", ["9"])["run_id"],  # 10 and 13 hold both
+    ]
+    assert fake.state()[0]["10"] == ["8", "1"]
+    live_merge.undo(live, runs[first])
+    live_merge.undo(live, runs[1 - first])
+    assert fake.state() == before
+
+
+def test_undo_waits_for_the_later_merge_of_the_kept_track(live: _LiveLibrary) -> None:
+    fake = live.live_db.fake
+    before = fake.state()
+    first = live_merge.merge(live, "1", ["2"])["run_id"]
+    later = live_merge.merge(live, "8", ["1"])["run_id"]
+    writes = fake.writes
+    with pytest.raises(live_merge.UndoConflict, match='"Keep" was merged into "Other 8"') as err:
+        live_merge.undo(live, first, skip_changed=True)
+    assert (err.value.can_skip, fake.writes) == (False, writes)
+    live_merge.undo(live, later)
+    live_merge.undo(live, first)
+    assert fake.state() == before
+
+
+@pytest.mark.parametrize("done", range(MERGE_WRITES + 1))
+def test_a_merge_cut_off_by_a_crash_can_be_undone(
+    live: _LiveLibrary, monkeypatch: pytest.MonkeyPatch, done: int
+) -> None:
+    fake = live.live_db.fake
+    before = fake.state()
+
+    def killed(mdb: Any, writes: Any, _what: str) -> None:
+        for write in writes[:done]:
+            write.apply(mdb)
+        raise KeyboardInterrupt  # the process ends here: nothing is taken back
+
+    with monkeypatch.context() as patch:
+        patch.setattr(live_merge, "_run_writes", killed)
+        with pytest.raises(KeyboardInterrupt):
+            live_merge.merge(live, "1", ["2", "3"])
+
+    (run,) = live_merge.list_merges(live)
+    assert run["interrupted"]
+    live_merge.undo(live, run["run_id"])
+    assert fake.state() == before
+
+
+def test_a_half_written_undo_record_is_no_merge(
+    live: _LiveLibrary, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = undo_log.record_mutation
+    calls: list[int] = []
+
+    def full_disk(*args: Any, **kwargs: Any) -> str:
+        calls.append(1)
+        if len(calls) == 2:
+            raise sqlite3.OperationalError("database or disk is full")
+        return record(*args, **kwargs)
+
+    monkeypatch.setattr(undo_log, "record_mutation", full_disk)
+    with pytest.raises(live_merge.MergeError, match="Nothing was changed"):
+        live_merge.merge(live, "1", ["2"])
+    assert live.live_db.fake.writes == 0
+    assert live_merge.list_merges(live) == []
+    live_merge.merge(live, "1", ["2"])
+
+
+def test_a_merge_without_its_kept_track_is_over(live: _LiveLibrary) -> None:
+    live_merge.merge(live, "1", ["2"])
+    del live.live_db.fake.contents["1"], live.live_db.tracks["1"]  # the wrong one was deleted
+    assert live_merge.list_merges(live) == []
+    with pytest.raises(live_merge.MergeError, match="Remove the marker from the comment"):
+        live_merge.merge(live, "8", ["2"])
+    live.live_db.fake.contents["2"]["commnt"] = "old /* Peak */"
+    assert live_merge.merge(live, "8", ["2"])["plays_added"] == 3
 
 
 def test_undo_refuses_when_a_duplicate_was_deleted_in_rekordbox(live: _LiveLibrary) -> None:
@@ -610,7 +719,7 @@ def test_a_merged_duplicate_is_not_merged_twice(live: _LiveLibrary) -> None:
             live_merge.merge(live, keep, remove)
 
     undo_log.set_run_status(run_id, undo_log.RUN_REVERTED)  # marker, but no undo record
-    with pytest.raises(live_merge.MergeError, match="no undo record"):
+    with pytest.raises(live_merge.MergeError, match="cannot be undone here"):
         live_merge.merge(live, "1", ["2"])
     assert live.live_db.fake.writes == writes
 
@@ -656,13 +765,13 @@ def test_live_routes_merge_list_and_undo(live: _LiveLibrary, auth_token: dict[st
     assert listed["mode"] == "live"
     assert [t["path"] for t in listed["merges"][0]["merged"]] == ["C:/m/2.mp3", "C:/m/3.mp3"]
 
-    fake.songs["10"].reverse()
+    entry = fake.songs["10"].pop(1)
     body = {"run_id": data["run_id"]}
     refused = _post("/api/duplicates/merge/undo", body, auth_token)
     assert refused.status_code == 409
     assert refused.json()["detail"]["conflicts"] == ['playlist "List 10" was changed']
     assert refused.json()["detail"]["can_skip"] is True
-    fake.songs["10"].reverse()
+    fake.songs["10"].insert(1, entry)
     assert _post("/api/duplicates/merge/undo", body, auth_token).status_code == 200
     assert fake.state() == before
     assert _post("/api/duplicates/merge/undo", body, auth_token).status_code == 404

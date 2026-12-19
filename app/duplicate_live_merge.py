@@ -27,6 +27,7 @@ import sqlite3
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -260,7 +261,12 @@ def _plan(db: Any, mdb: Any, keep_id: str, dup_ids: list[str], merge_play_counts
     """What the merge writes, from fresh rows. Raises LookupError / MergeError; writes nothing."""
     keep = _content(mdb, keep_id)
     dup_rows = {d: _content(mdb, d) for d in dup_ids}
-    merged_before = {m["id"]: r for r in _active_runs(db) for m in r["note"]["merged"]}
+    merged_before = {
+        m["id"]: run
+        for run in _active_runs(db)
+        for m in run["note"]["merged"]
+        if mdb.get_content_by_id(run["note"]["kept"]["id"]) is not None
+    }
     for cid, row in {keep_id: keep, **dup_rows}.items():
         title = row.title or cid
         if cid in merged_before:
@@ -268,8 +274,8 @@ def _plan(db: Any, mdb: Any, keep_id: str, dup_ids: list[str], merge_play_counts
             raise MergeError(f'"{title}" is already merged into "{kept}". Undo that merge first.')
         if cid != keep_id and (row.commnt or "").startswith(MARKER):
             raise MergeError(
-                f'"{title}" already carries {MARKER} in its comment, but this computer has no '
-                "undo record of that merge. Remove the marker from the comment to merge it again."
+                f'"{title}" carries {MARKER} in its comment from an earlier merge that cannot be '
+                "undone here. Remove the marker from the comment to merge it again."
             )
 
     dups = set(dup_ids)
@@ -333,30 +339,34 @@ def _record(plan: _Plan, note: dict[str, Any]) -> str:
     """Journal every old value; runs before the first library write."""
     undo_log.init_db()
     run_id = undo_log.create_run([], note=json.dumps(note))
-    for p in plan.playlists:
-        undo_log.record_mutation(
-            run_id,
-            None,
-            None,
-            "entries",
-            before_value=None,
-            after_value=None,
-            before_json={"name": p.name, "rows": p.rows},
-            after_json={"order": p.states[-1]},
-            entity_kind=_ENTITY_PLAYLIST,
-            entity_id=p.pid,
-        )
-    for w in plan.contents:
-        undo_log.record_mutation(
-            run_id,
-            w.cid,
-            None,
-            w.attr,
-            before_value=None if w.before is None else str(w.before),
-            after_value=str(w.after),
-            before_json={w.attr: w.before},
-            after_json={w.attr: w.after},
-        )
+    try:
+        for p in plan.playlists:
+            undo_log.record_mutation(
+                run_id,
+                None,
+                None,
+                "entries",
+                before_value=None,
+                after_value=None,
+                before_json={"name": p.name, "rows": p.rows},
+                after_json={"order": p.states[-1]},
+                entity_kind=_ENTITY_PLAYLIST,
+                entity_id=p.pid,
+            )
+        for w in plan.contents:
+            undo_log.record_mutation(
+                run_id,
+                w.cid,
+                None,
+                w.attr,
+                before_value=None if w.before is None else str(w.before),
+                after_value=str(w.after),
+                before_json={w.attr: w.before},
+                after_json={w.attr: w.after},
+            )
+    except sqlite3.Error:
+        _set_status(run_id, undo_log.RUN_FAILED)  # half a record is no merge
+        raise
     return run_id
 
 
@@ -621,9 +631,9 @@ def _refresh(db: Any, live: Any, mdb: Any, plan: _Plan) -> None:
 
 
 def list_merges(db: Any) -> list[dict[str, Any]]:
-    """Merges that can still be undone or need attention, newest first.
+    """This library's merges that are not undone, newest first.
 
-    A merge whose duplicates are all gone from the library is done and not listed.
+    Without its kept track or without any of its duplicates a merge is over: not listed.
     """
     from app.database import db_lock
 
@@ -637,7 +647,7 @@ def list_merges(db: Any) -> list[dict[str, Any]]:
         for t in tracks:  # a renamed or converted file: the group shows today's path
             t["path"] = (live.tracks.get(t["id"]) or {}).get("path") or t["path"]
         present = [t["id"] in live.tracks for t in tracks]
-        if not any(present[1:]):
+        if not present[0] or not any(present[1:]):
             continue
         merges.append(
             {
@@ -651,12 +661,53 @@ def list_merges(db: Any) -> list[dict[str, Any]]:
     return merges
 
 
+def _way_back(p: _PlaylistPlan, plan: _Plan, order: list[str]) -> list[list[str]] | None:
+    """One-step orders from today's ``order`` to the duplicates' entries back in place.
+
+    Changes elsewhere in the playlist stay (later merges swap other entries, the user adds
+    or moves some): a duplicate goes back to where the kept track stands now, an entry that
+    was taken out goes back between the neighbours it had. ``None`` when that place is gone.
+    """
+    if order in p.states:  # untouched since, or a merge that stopped on the way
+        return p.states[p.states.index(order) :: -1]
+    before, merged = p.states[0], p.states[-1]
+    swapped = plan.keep_id not in before
+    if any(d in order for d in plan.dup_ids) or (swapped and order.count(plan.keep_id) != 1):
+        return None
+    place: dict[int, int] = {}  # index in the merged order -> index today
+    for op, a1, a2, b1, b2 in SequenceMatcher(None, merged, order, autojunk=False).get_opcodes():
+        if op == "equal" or (op == "replace" and a2 - a1 == b2 - b1):
+            place.update(zip(range(a1, a2), range(b1, b2), strict=True))
+    if swapped:
+        place[merged.index(plan.keep_id)] = order.index(plan.keep_id)
+
+    back: list[tuple[int, int, str]] = []  # (place today, rank, duplicate)
+    ahead = 0  # merged entries in front of the current one
+    for rank, cid in enumerate(before):
+        if cid not in plan.dup_ids:
+            ahead += 1
+            continue
+        if swapped and not back:
+            ahead += 1  # the kept track's own entry: the duplicate goes back right behind it
+        if ahead - 1 in place:
+            back.append((place[ahead - 1] + 1, rank, cid))
+        elif ahead in place:
+            back.append((place[ahead], rank, cid))
+        else:
+            return None
+    way = [order]
+    for at, _rank, cid in sorted(back, reverse=True):
+        way.append([*way[-1][:at], cid, *way[-1][at:]])
+    if swapped:
+        way.append([cid for cid in way[-1] if cid != plan.keep_id])
+    return way
+
+
 def _undo_writes(
     mdb: Any, plan: _Plan, titles: Mapping[str, str]
 ) -> tuple[list[_Write], list[str]]:
     """The way back from what the library holds now, and what changed since the merge.
 
-    Tracks added at the end of a playlist are no change: they stay behind the old order.
     For a changed column only the merge's own part is taken back (its plays, its marker).
     """
     existing = {str(p.id) for p in mdb.get_playlists()}
@@ -667,17 +718,10 @@ def _undo_writes(
         if p.pid not in existing:
             conflicts.append(f'playlist "{p.name}" no longer exists')
             continue
-        order = [cid for _, cid in _rows(mdb, p.pid)]
-        merged = p.states[-1]
-        if order in p.states:  # an interrupted merge stops at any of them
-            at = p.states.index(order)
-        elif order[: len(merged)] == merged:
-            at = len(p.states) - 1
-        else:
+        way = _way_back(p, plan, [cid for _, cid in _rows(mdb, p.pid)])
+        if way is None:
             conflicts.append(f'playlist "{p.name}" was changed')
             continue
-        added = order[len(p.states[at]) :]
-        way = [[*state, *added] for state in reversed(p.states[: at + 1])]
         steps += [_PlaylistStep(p.pid, a, b) for a, b in pairwise(way)]
     for w in plan.contents:
         now = getattr(_content(mdb, w.cid), w.attr)
@@ -713,6 +757,14 @@ def undo(db: Any, run_id: str, skip_changed: bool = False) -> dict[str, Any]:
         run = next((r for r in _active_runs(db) if r["run_id"] == run_id), None)
         if run is None:
             raise LookupError("no such merge, or it is undone already")
+        kept = run["note"]["kept"]
+        for later in _active_runs(db):
+            if kept["id"] in (m["id"] for m in later["note"]["merged"]):
+                into = later["note"]["kept"]["title"]
+                raise UndoConflict(
+                    [f'"{kept["title"]}" was merged into "{into}" since, undo that merge first'],
+                    can_skip=False,
+                )
         titles = {t["id"]: t["title"] for t in (run["note"]["kept"], *run["note"]["merged"])}
         gone = [t for cid, t in titles.items() if mdb.get_content_by_id(cid) is None]
         if gone:
