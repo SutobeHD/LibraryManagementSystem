@@ -609,10 +609,16 @@ function serializeTrack(lines, track, mastergrid) {
  * region's current position — split, paste, duplicate and moves leave stale caches behind.
  */
 function regionBeat(cached, seconds, tempoMap) {
-    if (Number.isFinite(cached) && Math.abs(beatsToSeconds(cached, tempoMap) - seconds) < 0.0005) {
-        return cached;
-    }
-    return secondsToBeats(seconds, tempoMap);
+    const isWithin = (toleranceSec, beat) =>
+        Math.abs(beatsToSeconds(beat, tempoMap) - seconds) < toleranceSec;
+    if (Number.isFinite(cached) && isWithin(0.0005, cached)) return cached;
+
+    // Rekordbox rounds a song grid to whole ms but not the edit grid: a cut on a beat of the
+    // edit lies up to 1 ms beside that beat of the song ("10.0007"): 0.5 ms from the beat, 0.5
+    // from the region's start. 1/8 beat is the finest step the DAW snaps to.
+    const beat = secondsToBeats(seconds, tempoMap);
+    const gridBeat = Math.round(beat * 8) / 8;
+    return isWithin(0.00101, gridBeat) ? gridBeat : beat;
 }
 
 /**

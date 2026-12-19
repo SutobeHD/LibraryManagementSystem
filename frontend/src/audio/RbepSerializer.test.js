@@ -86,6 +86,42 @@ test('splitting an opened region saves both halves at the split beat', () => {
     ]);
 });
 
+test('a cut on a beat is saved as that beat although song grids hold whole ms', () => {
+    // 149.99 BPM: Rekordbox writes the edit grid in fractions of a ms but rounds the song grid.
+    // Song beat 19 is rounded up and beat 56 down, so the cut at 37 lies 1 ms beside the beat.
+    const msPerBeat = 60000 / 149.99;
+    const grid = (position) =>
+        Array.from(
+            { length: 64 },
+            (_, i) => `<beat index="${i}" bpm="149.99" position="${position(i * msPerBeat)}"/>`
+        ).join('\n');
+    const state = openFixture(
+        FIXTURE.replace(
+            /(<position>\s*<data>)[\s\S]*?(<\/data>)/,
+            '$1<section start="0.0" end="44.0" songstart="19.0" songend="63.0"/>$2'
+        )
+            .replace(/(<orggrid[^>]*>\s*<data>)[\s\S]*?(<\/data>)/, `$1${grid(Math.round)}$2`)
+            .replace(/(<mastergrid[^>]*>\s*<data>)[\s\S]*?(<\/data>)/, `$1${grid(Number)}$2`)
+    );
+    const cutAt = (beat) => {
+        const regionId = state.regions[0].id;
+        const splitTime = beatsToSeconds(beat, state.tempoMap);
+        const payload = { regionId, splitTime };
+        return sectionBeats(save(dawReducer(state, { type: 'SPLIT_REGION_AT', payload })));
+    };
+
+    // Whole beats and 1/8, the DAW's finest snap
+    for (const beat of [...Array.from({ length: 43 }, (_, i) => i + 1), 10.125, 36.875]) {
+        assert.deepEqual(cutAt(beat), [
+            [0, beat, 19, 19 + beat],
+            [beat, 44, 19 + beat, 63],
+        ]);
+    }
+    // 10 ms after beat 10 is not beat 10
+    const songEnd = cutAt(10 + 10 / msPerBeat)[0][3];
+    assert.ok(Math.abs(songEnd - (29 + 10 / msPerBeat)) < 0.003, String(songEnd));
+});
+
 test('a duplicated region is saved where it was placed, not where it was copied from', () => {
     let state = openFixture();
     state = dawReducer(state, { type: 'SELECT_REGION', payload: state.regions[1].id });
