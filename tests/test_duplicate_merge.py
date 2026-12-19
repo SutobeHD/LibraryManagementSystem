@@ -1,4 +1,6 @@
-"""Duplicate merges: refuse a live library, really merge an XML library.
+"""Duplicate merges of an XML library, and the routes that stay refused in live mode.
+
+The live merge (nothing deleted, undoable) has its own rules below the XML tests.
 
 On a copy of a real Rekordbox library (live mode) ``POST /api/duplicates/merge`` answered
 ``ok, removed 0`` and changed nothing: it read ``TrackID``/``track_id``, keys no library
@@ -21,8 +23,7 @@ import pytest
 from app import main, services
 from app.database import RekordboxDB
 
-_MERGE_ROUTES: list[tuple[str, dict[str, Any] | None]] = [
-    ("/api/duplicates/merge", {"keep_path": "C:/a.mp3", "remove_paths": ["C:/b.mp3"]}),
+_DELETING_ROUTES: list[tuple[str, dict[str, Any] | None]] = [
     ("/api/tools/duplicates/merge", {"keep_id": "1", "remove_ids": ["2"]}),
     ("/api/tools/duplicates/merge-all", None),
 ]
@@ -55,8 +56,8 @@ class _LiveDB:
         return lambda *_a, **_k: True
 
 
-@pytest.mark.parametrize(("url", "body"), _MERGE_ROUTES, ids=[u for u, _ in _MERGE_ROUTES])
-def test_live_library_merge_is_refused_before_any_write(
+@pytest.mark.parametrize(("url", "body"), _DELETING_ROUTES, ids=[u for u, _ in _DELETING_ROUTES])
+def test_merge_that_deletes_rows_is_refused_for_a_live_library(
     monkeypatch: pytest.MonkeyPatch, auth_token: dict[str, str], url: str, body: Any
 ) -> None:
     fake = _LiveDB()
@@ -67,7 +68,7 @@ def test_live_library_merge_is_refused_before_any_write(
     r = _post(url, body, auth_token)
 
     assert r.status_code == 409, r.text
-    assert "Merging duplicates is not supported for the Rekordbox library" in r.text
+    assert "This merge removes tracks" in r.text
     assert fake.calls == []
 
 
