@@ -805,6 +805,28 @@ class TestRoutes:
         assert src == tmp_path / "music" / "Up.flac"
         assert job.options.target == "aiff" and job.backup_root is None and job.upload
 
+    def test_upload_in_a_relative_music_folder_reports_full_paths(
+        self, tmp_path: Path, route_env: SimpleNamespace, auth_token: dict[str, str], monkeypatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(main, "MUSIC_DIR", Path("music"))
+        (tmp_path / "music").mkdir()
+
+        def _convert(src: Path, job: Any, do_import: Any, is_known: Any = None) -> Any:
+            return ic.ConvertResult(do_import(src), src.with_suffix(".aiff"), converted=True)
+
+        monkeypatch.setattr(ic, "convert_and_import", _convert)
+        r = _request(
+            "POST",
+            "/api/audio/import?wait=true",
+            auth_token,
+            files={"files": ("Up.flac", b"y" * 64, "audio/flac")},
+            data={"convert": json.dumps({"target": "aiff", "backup_originals": False})},
+        )
+        assert r.status_code == 200, r.text
+        (task,) = import_tracker.get_all().values()
+        assert Path(task["converted_path"]) == (tmp_path / "music" / "Up.aiff")
+
     def test_upload_with_bad_convert_json_is_422(
         self, route_env: SimpleNamespace, auth_token: dict[str, str]
     ) -> None:

@@ -5374,6 +5374,8 @@ def _import_one(
     asked for it (``job``). Tracker stages: Converting -> Analyzing."""
     from . import import_tracker
 
+    path = path.absolute()  # an upload sits in "./music": task, note and backup list name files
+
     def _analyse(p: Path) -> Any:
         import_tracker.update(task_id, status="Analyzing", progress=progress)
         if p == path:
