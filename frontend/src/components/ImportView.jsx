@@ -24,6 +24,7 @@ import {
 import { useContextMenu } from './shared/ContextMenu';
 import { MENU_ACTIONS } from './shared/menuActions';
 import { importFileMenuItems, importViewMenuItems } from './shared/viewMenus';
+import { rowFromTask, runningTaskIds } from './import/importTasks';
 
 const AUDIO_EXTENSIONS = [
     '.wav',
@@ -133,7 +134,7 @@ const collectFilesFromDataTransfer = async (items) => {
     return collected;
 };
 
-const ImportView = ({ onSelectTrack, onImportComplete }) => {
+const ImportView = ({ active = true, onSelectTrack, onImportComplete }) => {
     const [files, setFiles] = useState([]);
     const [isDragging, setIsDragging] = useState(false);
     const [importing, setImporting] = useState(false);
@@ -175,7 +176,7 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
         };
     }, []);
 
-    useEffect(() => {
+    const loadQualityStats = useCallback(() => {
         api.get('/api/library/quality-stats')
             .then((res) => {
                 if (res.data) setQualityStats(res.data);
@@ -184,13 +185,20 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                 console.error('[ImportView] quality-stats failed', err);
                 toast.error('Library-Qualität konnte nicht geladen werden.');
             });
+    }, []);
+
+    // The view stays mounted while hidden (main.jsx ViewPane). The FFmpeg setting, the
+    // library mode and watched folders can change in between, so every visit asks again.
+    useEffect(() => {
+        if (!active) return;
+        loadQualityStats();
         api.get('/api/import/options')
             .then((res) => setConvertOptions(res.data || null))
             .catch((err) => {
                 console.error('[ImportView] import options failed', err);
                 toast.error('Convert-on-import options could not be loaded.');
             });
-    }, []);
+    }, [active, loadQualityStats]);
 
     const targets = convertOptions?.targets || [];
     const target = targets.find((t) => t.id === targetFormat) || null;
@@ -403,17 +411,6 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
         setFiles((prev) => [...prev, ...fileObjects]);
     };
 
-    // Map a backend tracker status (Queued/Uploading/Analyzing/Importing/
-    // Completed/Failed/Skipped) onto the three states the row UI knows about
-    // (uploading / success / error). Any non-terminal stage stays "uploading"
-    // because the progress bar + spinner already convey "still working".
-    const trackerToRowStatus = (taskStatus) => {
-        if (taskStatus === 'Completed') return 'success';
-        if (taskStatus === 'Failed') return 'error';
-        if (taskStatus === 'Skipped') return 'success'; // already in library counts as done
-        return 'uploading';
-    };
-
     const stopPolling = useCallback(() => {
         if (pollIntervalRef.current) {
             clearInterval(pollIntervalRef.current);
@@ -429,52 +426,26 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
         }
         try {
             const res = await api.get('/api/import/tasks');
-            const snapshot = res.data || {};
-            const stillActive = new Set();
-            let anyTerminal = false;
-
+            const tasks = res.data || {};
+            const tracked = activeTaskIdsRef.current;
+            if (!tracked.size) return; // an overlapping poll has closed the loop already
+            const running = runningTaskIds(tracked, tasks);
             setFiles((prev) =>
-                prev.map((row) => {
-                    if (!row.taskId || !activeTaskIdsRef.current.has(row.taskId)) return row;
-                    const task = snapshot[row.taskId];
-                    if (!task) {
-                        // Tracker hasn't picked it up yet — keep polling.
-                        stillActive.add(row.taskId);
-                        return row;
-                    }
-                    const taskStatus = task.status;
-                    const terminal = ['Completed', 'Failed', 'Skipped'].includes(taskStatus);
-                    if (!terminal) stillActive.add(row.taskId);
-                    else anyTerminal = true;
-
-                    return {
-                        ...row,
-                        status: trackerToRowStatus(taskStatus),
-                        stage: taskStatus,
-                        convertedPath: task.converted_path || row.convertedPath,
-                        backupPath: task.backup_path || row.backupPath,
-                        note: task.note || row.note,
-                        progress: typeof task.progress === 'number' ? task.progress : row.progress,
-                        trackId: task.local_track_id || row.trackId,
-                        bpm: typeof task.bpm === 'number' ? task.bpm : row.bpm,
-                        totalTime:
-                            typeof task.total_time === 'number' ? task.total_time : row.totalTime,
-                        error: taskStatus === 'Failed' ? task.error || 'Import failed' : row.error,
-                    };
-                })
+                prev.map((row) =>
+                    tracked.has(row.taskId) ? rowFromTask(row, tasks[row.taskId]) : row
+                )
             );
-
-            activeTaskIdsRef.current = stillActive;
-
-            if (!stillActive.size) {
+            activeTaskIdsRef.current = running;
+            if (!running.size) {
                 stopPolling();
                 setImporting(false);
-                if (anyTerminal && onImportComplete) onImportComplete();
+                loadQualityStats();
+                if (onImportComplete) onImportComplete();
             }
         } catch (err) {
             console.warn('[Import] task-poll failed', err);
         }
-    }, [onImportComplete, stopPolling]);
+    }, [onImportComplete, stopPolling, loadQualityStats]);
 
     const startImport = async () => {
         if (files.length === 0 || importing) return;

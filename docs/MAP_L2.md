@@ -2396,6 +2396,16 @@ The one toast for a format-swap rollback result (POST /api/library/format-swap/r
 
 node:test — `node --test frontend/src/components/format-swap/rollbackCopy.test.js`
 
+### `frontend/src/components/import/importTasks.js`
+
+File rows of the import view against the backend's GET /api/import/tasks snapshot.
+
+- `rowFromTask()` — export const runningTaskIds = (ids, tasks) => new Set([...ids].filter((id) => !TERMINAL.has(tasks[i…
+
+### `frontend/src/components/import/importTasks.test.js`
+
+node --test frontend/src/components/import/importTasks.test.js The import view's rows against GET /api/import/tasks: when polling may stop …
+
 ### `frontend/src/components/metadataFixer/fixerModel.js`
 
 fixerModel — the pure half of the metadata-fixer view (no React, no axios), so the selection rules are testable with `node --test`.
@@ -5307,6 +5317,7 @@ Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
 - `  TestRoutes.test_converted_file_gets_no_tag_backup()`
 - `  TestRoutes.test_bad_convert_options_are_422()`
 - `  TestRoutes.test_upload_passes_the_options()`
+- `  TestRoutes.test_upload_in_a_relative_music_folder_reports_full_paths()`
 - `  TestRoutes.test_upload_with_bad_convert_json_is_422()`
 - `  TestRoutes.test_options_and_backup_dir_setting()`
 - `test_real_encode_passes_the_preflight()`

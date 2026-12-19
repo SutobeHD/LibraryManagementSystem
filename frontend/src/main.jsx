@@ -1220,6 +1220,7 @@ const App = () => {
                     {isKeptMounted('import') && (
                         <ViewPane key="eb-import" active={activeView === 'import'}>
                             <ImportView
+                                active={activeView === 'import'}
                                 onSelectTrack={handleTrackEdit}
                                 onImportComplete={checkLibraryStatus}
                                 onPlayTrack={handlePlayTrack}
