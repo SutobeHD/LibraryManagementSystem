@@ -70,7 +70,7 @@ Answer: "Saeubern (Empfohlen): Bericht der Defekte, Vorschau, dann eine saubere 
 | `bad_id` | TrackID missing / no number | free ID | on |
 | `twin_file` | same file listed twice | one entry stays, gets cues + empty fields + playlist entries of the others | on |
 | `twin_audio` | other file, same audio (fingerprint) | one entry stays, playlists follow | off |
-| `missing_file` | file gone or no path | track + its playlist entries leave the copy | on |
+| `missing_file` | file gone or no path | track + its playlist entries leave the copy | on; off when most files are gone (moved folder, other PC) |
 | `bad_path` | path Rekordbox cannot read | re-encoded | on |
 | `bad_number` | number fields without a number, rating 1-5 | corrected / dropped | on |
 | `blank_title` | empty title | file name | on |
@@ -79,7 +79,7 @@ Answer: "Saeubern (Empfohlen): Bericht der Defekte, Vorschau, dann eine saubere 
 | `repeated_entry` | same track again in one playlist | later ones removed | off |
 | `empty_playlist` | playlist without entries | removed | off |
 | `wrong_count` | Entries / Count do not match | corrected | on |
-| info | drive not connected, streaming, no artist | counted only | - |
+| `no_artist`, `offline_file` | no artist; drive not connected, other computer, network share | listed only | - |
 
 ## Implementation Plan
 
@@ -91,17 +91,25 @@ Answer: "Saeubern (Empfohlen): Bericht der Defekte, Vorschau, dann eine saubere 
 
 ### Risks
 - Wrong splice = broken XML -> copy is parsed again before it gets its name; failure deletes it.
-- Original changes between scan and write -> size / mtime / SHA-256 compared, 409.
+- Original changes between scan and write -> size checked before, SHA-256 after the write; different = copy deleted, "scan again".
+- XML from somebody else names `//server/share` files -> looking would send the Windows login there; network shares are never contacted.
 - Whole drive offline -> own bucket, never removed.
 
 ## Task Queue
 
-- [ ] T1 streaming index (`source.py`), repair of illegal characters, truncated file refused
-- [ ] T2 defect report (`defects.py`)
-- [ ] T3 clean copy + check (`writer.py`)
-- [ ] T4 jobs with progress + cancel, routes
-- [ ] T5 loader on its own route and page
-- [ ] T6 cleaner UI
+- [x] T1 streaming index (`source.py`), repair of illegal characters, truncated file refused
+- [x] T2 defect report (`defects.py`)
+- [x] T3 clean copy + check (`writer.py`)
+- [x] T4 jobs with progress + cancel, routes
+- [x] T5 loader on its own route and page
+- [x] T6 cleaner UI
 - [ ] T7 PC proof (real exports, defect file, whole library), registry, docs
 
 ## Implementation Log
+
+### 2026-12-19
+- T1-T6 as planned. Extra module `audio_twins.py`: only plausible pairs are compared (same size, same artist + title, same file name), 565 of 4910 files; a full fingerprint run would take hours.
+- Copy is read back and compared value by value with the plan (every attribute, beat grid and cue count, every playlist entry); any difference deletes it.
+- Merging same-file twins: hot cue slot taken -> cue point becomes a memory cue (max 10); twin that stays shares its TrackID with another track -> gets its own, else moved playlist entries would point at the stranger.
+- Merging same-audio twins: no cue points move, encoders shift the start. Default = entry with cue points, then lossless, then bitrate.
+- Fuzz, 16000 random libraries with random picks: 0 broken copies; one find fixed (two spellings of a path in a `KeyType="1"` playlist).

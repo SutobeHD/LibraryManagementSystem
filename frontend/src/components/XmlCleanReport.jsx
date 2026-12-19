@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Loader2 } from 'lucide-react';
 import api from '../api/api';
 import { XML_CLEAN_PAGE_SIZE } from '../config/constants';
@@ -170,22 +170,25 @@ export default function XmlCleanReport({ scan, picks, onPicks, disabled, onMenu 
     const [loading, setLoading] = useState(false);
     const [failed, setFailed] = useState(false);
     const listed = active && active !== 'illegal_char';
+    const request = useRef(0); // a slow answer must not land in the list of another kind
 
     const load = useCallback(
         async (offset) => {
+            const mine = ++request.current;
             setLoading(true);
             setFailed(false);
             try {
                 const { data } = await api.get(`/api/xml/clean/scans/${scan.scan_id}/items`, {
                     params: { kind: active, offset, limit: XML_CLEAN_PAGE_SIZE },
                 });
+                if (mine !== request.current) return;
                 setRows((old) => (offset ? [...old, ...data.items] : data.items));
                 setTotal(data.total);
             } catch (err) {
                 console.error('[XmlClean] loading the findings failed', err);
-                setFailed(true);
+                if (mine === request.current) setFailed(true);
             } finally {
-                setLoading(false);
+                if (mine === request.current) setLoading(false);
             }
         },
         [scan.scan_id, active]

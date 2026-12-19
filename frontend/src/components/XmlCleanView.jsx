@@ -319,13 +319,24 @@ export default function XmlCleanView() {
         }
     }, []);
 
-    const scanPath = (path) =>
+    // The backend drops the old scan as soon as a new one starts.
+    const clear = () => {
+        setScan(null);
+        setResult(null);
+        setNumbers(null);
+        setPicks({});
+    };
+
+    const scanPath = (path) => {
+        clear();
         start(() => api.post(`${URL}/scan`, { path, audio }), 'The file could not be read.');
+    };
 
     const scanFile = async (file) => {
         const body = new FormData();
         body.append('file', file);
         body.append('audio', String(audio));
+        clear();
         setUpload(0);
         await start(
             () =>
@@ -371,10 +382,7 @@ export default function XmlCleanView() {
                 if (err?.response?.status !== 404) console.error('[XmlClean] discard failed', err);
             });
         }
-        setScan(null);
-        setResult(null);
-        setNumbers(null);
-        setPicks({});
+        clear();
         setJob(null);
         setError(null);
     };
