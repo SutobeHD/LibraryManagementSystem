@@ -24,6 +24,17 @@ export function projectFileName(name) {
     return stem || UNTITLED;
 }
 
+/**
+ * SET_PROJECT payload for the name typed into the toolbar, null if it is the one shown.
+ * A renamed project gives up its file: its next save is a first save, so it goes to a new
+ * file and the project saved under the old name stays.
+ */
+export function renamedProject(project, typed) {
+    const name = typed.trim() || UNTITLED;
+    if (name === (project.name || UNTITLED).trim()) return null;
+    return { name, filepath: '', dirty: true };
+}
+
 /** The project's own file from `state.project.filepath` ('<name>.rbep'), '' if it has none. */
 export function ownFileName(filepath) {
     return String(filepath || '')

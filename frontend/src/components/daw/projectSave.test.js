@@ -7,7 +7,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { freeProjectName, ownFileName, projectFileName, saveProject } from './projectSave.js';
+import {
+    freeProjectName,
+    ownFileName,
+    projectFileName,
+    renamedProject,
+    saveProject,
+} from './projectSave.js';
 
 // The project folder as the DAW sees it: names the list reports, a backend that answers
 // 409 for a taken name without overwrite, and prompts answered from a script.
@@ -127,4 +133,22 @@ test('the own file comes from the saved file name or a listed one', () => {
     assert.equal(ownFileName('Glitch Vortex (Edit).rbep'), 'Glitch Vortex (Edit)');
     assert.equal(ownFileName(''), '');
     assert.equal(ownFileName(null), '');
+});
+
+test('a renamed project gives up its file, so its next save is a first save', () => {
+    const project = { name: 'Aaa (Edit)', filepath: 'Aaa (Edit).rbep', dirty: false };
+
+    assert.deepEqual(renamedProject(project, ' Long version '), {
+        name: 'Long version',
+        filepath: '',
+        dirty: true,
+    });
+    assert.equal(renamedProject(project, '').name, 'Untitled Project');
+});
+
+test('leaving the name field without a new name keeps the file', () => {
+    // A name can hold outer blanks: it comes from a picked file or the list.
+    const saved = { name: ' Aaa (Edit)', filepath: 'Aaa (Edit).rbep' };
+    assert.equal(renamedProject(saved, ' Aaa (Edit)'), null);
+    assert.equal(renamedProject({ name: '', filepath: '' }, 'Untitled Project'), null);
 });
