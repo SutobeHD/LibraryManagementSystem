@@ -73,6 +73,9 @@ def _remove_stick_file(path: Path) -> bool:
     return False
 
 
+_SHARING_VIOLATION = 32  # Windows error code: another handle is open
+
+
 def _stick_file_in_use(path: Path) -> bool:
     """True when another program holds ``path`` open (Windows only, else False).
 
@@ -84,13 +87,15 @@ def _stick_file_in_use(path: Path) -> bool:
         try:
             os.rename(path, path)
             return False
-        except PermissionError as exc:
+        except OSError as exc:
+            # Anything else (no such file, a file system that refuses the no-op; only
+            # NTFS was tried) says nothing about other programs.
+            if getattr(exc, "winerror", None) != _SHARING_VIOLATION:
+                return False
             if attempt:
                 logger.error("[OneLibrary] %s is in use: %s", path, exc)
                 return True
             gc.collect()
-        except OSError:  # no such file, or a file system that refuses the no-op
-            return False
     return False
 
 
@@ -1497,7 +1502,9 @@ class OneLibraryUsbWriter:
 
         - a row does not come from our template, so Rekordbox or another program
           wrote the file. Its rows carry values of their own (master ids, track
-          numbers, remixers) this writer does not know; never tried on such a stick;
+          numbers, remixers) this writer does not know; never tried on such a stick.
+          Told by `master_content_id`: a new template file needs the 16 ids of
+          today's, or the sticks written so far look foreign;
         - the stick's playlists cannot be cleared: Stage 4 would write them a
           second time next to the old ones.
         """

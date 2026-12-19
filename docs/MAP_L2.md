@@ -7097,6 +7097,7 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `test_track_is_found_at_the_path_of_the_last_sync()`
 - `test_a_path_that_belongs_to_another_track_now_is_not_followed_without_stable_ids()` — An XML library re-created with new ids: id 0 named the file track 1 has now.
 - `test_plays_of_leaving_tracks_are_dropped_and_counted()`
+- `test_lists_are_found_by_id_when_one_row_breaks_the_list_call()`
 - `test_stick_tracks_belong_to_one_library()`
 - `test_set_aside_keeps_every_old_database_with_its_wal()`
 - `onelib()`

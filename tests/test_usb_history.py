@@ -139,6 +139,27 @@ def test_plays_of_leaving_tracks_are_dropped_and_counted():
     assert usb_history.carried(history, {11, 12}) == 3
 
 
+class _BrokenLists:
+    """rbox when one `history` row cannot be read: the list call fails for all."""
+
+    def __init__(self, good: set[int], empty_column: set[int]):
+        self.good, self.empty_column = good, empty_column
+
+    def get_histories(self):
+        raise RuntimeError("Diesel error: Unexpected null for non-null column")
+
+    def get_history_by_id(self, hid: int):
+        if hid in self.empty_column:
+            raise RuntimeError("Diesel error: Unexpected null for non-null column")
+        return _Play(hid) if hid in self.good else None
+
+
+def test_lists_are_found_by_id_when_one_row_breaks_the_list_call():
+    assert usb_history._history_ids(_BrokenLists({1, 400}, {3})) == [1, 3, 400]
+    with pytest.raises(RuntimeError):  # the broken row is out of reach: unreadable, not empty
+        usb_history._history_ids(_BrokenLists({1}, set()))
+
+
 # ─── files next to the stick DB ──────────────────────────────────────────
 
 

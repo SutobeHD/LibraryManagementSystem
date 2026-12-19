@@ -230,6 +230,7 @@ def _rows(stick: Path) -> dict[str, dict]:
                 "anlz": c.analysis_data_file_path,
                 "bpm": c.bpmx100,
                 "genre": genres.get(int(c.genre_id or 0), ""),
+                "path": c.path,
             }
             for c in db.get_contents()
         }
@@ -593,13 +594,14 @@ def test_metadata_sync_keeps_the_row_of_a_renamed_file(rig, monkeypatch) -> None
 def test_metadata_sync_without_the_pc_file_writes_the_row(rig, monkeypatch) -> None:
     """One file missing on the PC must not make every metadata sync end on an error."""
     _played(monkeypatch, {"Track 0001": 2})
-    ids = _content_ids(rig.stick)
+    ids, path = _content_ids(rig.stick), _rows(rig.stick)["Track 0001"]["path"]
     Path(rig.source.get_track("1001")["path"]).rename(rig.tmp / "elsewhere.mp3")
     rig.lib.edit("1001", genre="House")
 
     out = rig.run()
     assert out["stage"] == "complete" and out["written"]["stick_files"], out
-    assert _rows(rig.stick)["Track 0001"]["genre"] == "House"
+    row = _rows(rig.stick)["Track 0001"]
+    assert (row["genre"], row["path"]) == ("House", path)
     assert _content_ids(rig.stick) == ids
     assert rig.run()["message"].startswith("Nothing to write")
 

@@ -170,9 +170,11 @@ def _history_ids(db: Any) -> list[int]:
     try:
         return [int(h.id) for h in db.get_histories()]
     except Exception as exc:  # rbox OneLibraryError
+        readable, half = _scan_ids(db.get_history_by_id)
+        if not half:  # not an empty column: calling this "no plays" would lose them
+            raise
         logger.info("[USB-history] history lists read one by one: %s", exc)
-    readable, half = _scan_ids(db.get_history_by_id)
-    return sorted(readable + half)
+        return sorted(readable + half)
 
 
 def _contents(db: Any) -> list[Any]:
