@@ -1,4 +1,4 @@
-"""POST /api/xml/clean: upload copy + full library reload run off the event loop.
+"""POST /api/xml/import: upload copy + full library reload run off the event loop.
 
 Both used to run inside the ``async def`` handler (``shutil.copyfileobj`` +
 ``db.load_library`` -> full ET.parse). Now one worker-thread job, holding
@@ -42,7 +42,7 @@ def test_clean_xml_loads_in_worker_thread_under_db_lock(
         )
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
             r = await ac.post(
-                "/api/xml/clean",
+                "/api/xml/import",
                 files={"file": ("lib.xml", XML, "application/xml")},
                 headers=auth_token,
             )
@@ -65,10 +65,32 @@ def test_clean_xml_rejects_non_xml(
         transport = httpx.ASGITransport(app=main.app, client=("127.0.0.1", 12345))
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
             return await ac.post(
-                "/api/xml/clean",
+                "/api/xml/import",
                 files={"file": ("lib.txt", b"x", "text/plain")},
                 headers=auth_token,
             )
 
     assert asyncio.run(_go()).status_code == 400
     assert not (tmp_path / "rekordbox.xml").exists()
+
+
+def test_import_names_the_cleaner_when_characters_break_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, auth_token: dict[str, str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    broken = XML.replace(
+        b'Entries="0"/>', b'Entries="1"><TRACK TrackID="1" Name="a\x02b"/></COLLECTION>'
+    )
+
+    async def _go() -> httpx.Response:
+        transport = httpx.ASGITransport(app=main.app, client=("127.0.0.1", 12345))
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+            return await ac.post(
+                "/api/xml/import",
+                files={"file": ("lib.xml", broken, "application/xml")},
+                headers=auth_token,
+            )
+
+    r = asyncio.run(_go())
+    assert r.status_code == 400 and "XML Cleaner" in r.json()["detail"], r.text
+    assert list(tmp_path.iterdir()) == []

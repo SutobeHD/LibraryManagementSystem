@@ -41,7 +41,7 @@ class Cancelled(Exception):
     """The user stopped the job."""
 
 
-class _Malformed(XmlSourceError):
+class Malformed(XmlSourceError):
     """Not well-formed. ``repairable`` = a character problem ``repair`` may fix."""
 
     def __init__(self, message: str, *, repairable: bool) -> None:
@@ -200,20 +200,20 @@ _REPAIRABLE = frozenset(
 )
 
 
-def _explain(e: expat.ExpatError) -> _Malformed:
+def _explain(e: expat.ExpatError) -> Malformed:
     if e.code in _TRUNCATED:
-        return _Malformed(
+        return Malformed(
             f"The file stops in the middle (line {e.lineno}), part of it is missing. "
             "Export it again.",
             repairable=False,
         )
     if e.code == _TRAILING:
-        return _Malformed(
+        return Malformed(
             f"More text follows after the end of the library (line {e.lineno}). "
             "Two exports in one file cannot be read.",
             repairable=False,
         )
-    return _Malformed(
+    return Malformed(
         f"Not a readable XML file: {expat.errors.messages.get(e.code, 'error')} "
         f"at line {e.lineno}, column {e.offset + 1}.",
         repairable=e.code in _REPAIRABLE,
@@ -574,7 +574,7 @@ def open_source(
         try:
             index = read_index(original, progress, cancelled)
             return Source(original, index.sha256, index, Repairs())
-        except _Malformed as e:
+        except Malformed as e:
             if not e.repairable:
                 raise
     repairs = repair(original, work_file, progress, cancelled)

@@ -27,7 +27,6 @@ from fastapi import (
     Depends,
     FastAPI,
     File,
-    Form,
     HTTPException,
     Query,
     Request,
@@ -1149,13 +1148,9 @@ def _replace_and_load_xml(src: BinaryIO, target_path: Path) -> Path | None:
         return replace_library_xml(src, target_path, db.load_library, _STREAM_CHUNK_BYTES)
 
 
-@app.post("/api/xml/clean", dependencies=[Depends(require_session)])
-async def clean_xml(
-    file: UploadFile = File(...),
-    artist_folder: str = Form("_AUTO_ARTISTS"),
-    label_folder: str = Form("_AUTO_LABELS"),
-):
-    """Load an uploaded Rekordbox XML as the XML library. Cleans nothing (see xml_upload).
+@app.post("/api/xml/import", dependencies=[Depends(require_session)])
+async def import_xml(file: UploadFile = File(...)):
+    """Load an uploaded Rekordbox XML as the XML library. Cleans nothing (see xml_cleaner).
 
     409 in live mode: there it overwrote ``rekordbox.xml`` and reloaded master.db.
     """

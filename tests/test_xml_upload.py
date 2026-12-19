@@ -1,4 +1,4 @@
-"""POST /api/xml/clean: refuse a live library, never lose the previous XML library.
+"""POST /api/xml/import: refuse a live library, never lose the previous XML library.
 
 Measured on a copy of a real library: in live mode the route overwrote ``rekordbox.xml``
 in the working directory and reloaded master.db (answer: "success", live counts); in XML
@@ -35,7 +35,7 @@ def _upload(data: bytes, headers: dict[str, str], name: str = "lib.xml") -> http
         transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
             return await ac.post(
-                "/api/xml/clean", files={"file": (name, data, "application/xml")}, headers=headers
+                "/api/xml/import", files={"file": (name, data, "application/xml")}, headers=headers
             )
 
     return asyncio.run(_go())
