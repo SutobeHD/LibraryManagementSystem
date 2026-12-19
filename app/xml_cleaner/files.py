@@ -126,13 +126,13 @@ def local_path(location: str) -> str:
 def look_up(location: str, disk: Disk) -> FileRef:
     """Resolve ``location``: decoded path, state on disk, corrected Location if needed."""
     raw = location.strip()
-    if not raw:
+    rest = _strip_scheme(raw)
+    if not rest.strip("/"):
         return FileRef("", NO_PATH, None)
     uri = stream_uri(raw)
     if uri is not None:
         return FileRef(uri, STREAM, ("stream", uri))
 
-    rest = _strip_scheme(raw)
     # A "%" in a file name is written raw by some tools, and old ones encode in cp1252.
     candidates = [unquote(rest), rest, unquote(rest, encoding="cp1252")]
     paths = list(dict.fromkeys(_native(c) for c in candidates))

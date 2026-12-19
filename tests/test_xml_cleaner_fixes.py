@@ -108,6 +108,7 @@ def test_numbers(name: str, raw: str, want: str | None) -> None:
     ("location", "state", "fixed"),
     [
         ("", files.NO_PATH, False),
+        ("file://localhost/", files.NO_PATH, False),
         ("file://localhost/soundcloud:tracks:1", files.STREAM, False),
         ("{there}", files.OK, False),
         ("{raw}", files.OK, True),  # blanks and umlauts not encoded

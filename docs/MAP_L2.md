@@ -929,7 +929,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `FileRevealReq`
 - `file_reveal()` — Open the OS file explorer pointing at the given audio file path.
 - `file_write()` — Writes text content to a file (used for .rbep project saving).
-- `clean_xml()` — Load an uploaded Rekordbox XML as the XML library.
+- `import_xml()` — Load an uploaded Rekordbox XML as the XML library.
 - `get_genres()`
 - `genre_atlas_suggest()` — Ranked genre candidates (with reasons) for free-form track metadata.
 - `track_genre_suggestions()` — Genre candidates for a library track, each with the library's own spelling if present.
@@ -1859,6 +1859,136 @@ variant_schema — DDL + idempotent migration runner for the variants sidecar.
 
 - `migrate()` — Bring ``conn`` to ``SCHEMA_VERSION``.
 
+### `app/xml_cleaner/__init__.py`
+
+XML Cleaner: defect report of a Rekordbox library XML and a clean copy of it.
+
+### `app/xml_cleaner/audio_twins.py`
+
+Twins that are different files with the same audio.
+
+- `candidates()` — One track per file that has a plausible partner, in file order.
+- `find()` — Add ``twin_audio`` items to ``report``.
+
+### `app/xml_cleaner/defects.py`
+
+Defect report over an ``XmlIndex``: what is wrong, and what the fix would write.
+
+- `Item` — One finding.
+- `Report`
+- `  Report.track_of()` — Track a playlist entry names.
+- `  Report.count()`
+- `  Report.fixable()`
+- `tidy()` — Without blanks around it and without double blanks; single odd blanks inside stay.
+- `clean_number()` — Corrected value of a number field, None when ``raw`` is fine (empty counts as fine).
+- `is_empty()`
+- `title_from_path()` — Title for a track without one: the file name, minus a leading "Artist - ".
+- `cleaned_attrs()` — ``track.attrs`` with text, numbers and path corrected (title and ID untouched).
+- `track_label()`
+- `node_path()` — ``Folder / Playlist`` without the ROOT node.
+- `best_member()`
+- `twin_item()`
+- `count_of()` — Count attribute of a node and the number it should hold.
+- `analyse()` — Every defect except ``twin_audio`` (``audio_twins.find`` adds those).
+- `file_detail()` — ``MP3 320 kbps, 3:45`` for a twin's row.
+
+### `app/xml_cleaner/files.py`
+
+Where a track's ``Location`` points and whether that file is there.
+
+- `FileRef` — One track's file.
+- `Disk` — File lookups with a memory: the check of the finished copy asks the same questions.
+- `  Disk.stat()` — ``os.stat`` of a regular file, else None.
+- `  Disk.volume_online()`
+- `stream_uri()` — ``soundcloud:tracks:123`` for a streaming track's Location, else None.
+- `path_key()`
+- `local_path()` — Decoded local path, without looking at the disk.
+- `look_up()` — Resolve ``location``: decoded path, state on disk, corrected Location if needed.
+
+### `app/xml_cleaner/routes.py`
+
+``/api/xml/clean/*``: report on a Rekordbox XML, preview of the fixes, clean copy.
+
+- `ScanReq`
+- `FixReq`
+- `FixesReq`
+- `  FixesReq.choices()`
+- `scan()` — Start the check of a file on this computer.
+- `upload()` — Start the check of an uploaded file; its clean copy goes to the app's export folder.
+- `job()` — Stage, percent and, when done, the result of a scan or a write.
+- `cancel()`
+- `items()` — One page of the findings of a kind.
+- `preview()` — Numbers of the copy the picked fixes would give.
+- `write()` — Start writing the clean copy under a new name.
+- `discard()` — Forget a scan and its staged upload.
+
+### `app/xml_cleaner/service.py`
+
+One scan in memory, one background job at a time: scan a file, then write its clean copy.
+
+- `Busy` — A scan or a write is still running.
+- `NotFound` — No such job or scan (the app was restarted, or a newer scan replaced it).
+- `BadChoice` — The picked fixes do not belong to this report.
+- `Job`
+- `  Job.step()`
+- `  Job.to_dict()`
+- `Scan`
+- `XmlCleaner`
+- `  XmlCleaner.job()`
+- `  XmlCleaner.cancel()`
+- `  XmlCleaner.stage_upload()` — Keep an upload for the scan.
+- `  XmlCleaner.start_scan()` — Check ``path`` in the background; the job's result is the overview.
+- `  XmlCleaner.scan()`
+- `  XmlCleaner.discard()`
+- `  XmlCleaner.items()` — One page of findings of ``kind``.
+- `  XmlCleaner.check_choices()`
+- `  XmlCleaner.preview()` — Numbers of the copy these picks would give.
+- `  XmlCleaner.start_write()`
+
+### `app/xml_cleaner/source.py`
+
+Byte-exact index of a Rekordbox library XML, read in one streaming pass.
+
+- `XmlSourceError` — The file cannot be cleaned; the message is for the user.
+- `Cancelled` — The user stopped the job.
+- `Malformed` — Not well-formed.
+- `Buffer` — What the byte helpers need from ``bytes`` / ``mmap``.
+- `  Buffer.find()`
+- `Cue` — One ``POSITION_MARK`` whose numbers are readable.
+- `Track` — One ``COLLECTION/TRACK``.
+- `Entry` — One playlist entry (``NODE/TRACK``).
+- `Node` — One ``PLAYLISTS//NODE``: folder (Type 0), playlist (1) or smart playlist (4).
+- `  Node.is_folder()`
+- `  Node.keyed_by_location()` — ``KeyType="1"``: entries name the file instead of the TrackID.
+- `Collection`
+- `XmlIndex`
+- `Repairs` — Characters changed to make the file readable at all.
+- `  Repairs.total()`
+- `Source` — ``original`` = the user's file, ``index.path`` = the file the offsets belong to.
+- `tag_end()` — Offset after the ``>`` of the start tag at ``start`` (``>`` inside quotes is text).
+- `is_self_closing()`
+- `element_end()` — Offset after the whole element at ``start``.
+- `read_index()` — Index ``path`` (UTF-8).
+- `repair()` — Write ``src`` as clean UTF-8 text to ``dst``, dropping what XML cannot carry.
+- `file_sha256()`
+- `open_source()` — Index ``original``; a file XML rejects for its characters is repaired into ``work_file``.
+
+### `app/xml_cleaner/writer.py`
+
+Write the clean copy: the user's picks -> ``Outcome`` -> byte edits -> new file -> check.
+
+- `OriginalChanged` — The original is no longer the file that was scanned.
+- `Choice` — What the user picked for one kind: every item except ``exclude``.
+- `Outcome` — The copy before it is written.
+- `  Outcome.removed()`
+- `decide()` — What the copy will hold.
+- `summary()` — Numbers of the copy against the original, for the preview and the result.
+- `rewrite_tag()` — Start tag ``raw`` with the values that differ replaced and missing ones appended.
+- `make_edits()` — Every byte range that changes, in file order, without overlaps.
+- `check_copy()` — Read ``copy`` back and compare it with the plan, value by value.
+- `write_copy()` — Write and check the clean copy in ``folder``.
+- `remaining()` — Second look at the finished copy: per picked kind found before, left now, left on purpose.
+
 ### `app/xml_generator.py`
 
 Rekordbox collection XML (DJ_PLAYLISTS) writer for the /api/rekordbox/export bridge.
@@ -1876,10 +2006,10 @@ Rekordbox collection XML (DJ_PLAYLISTS) writer for the /api/rekordbox/export bri
 
 ### `app/xml_upload.py`
 
-Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/clean``).
+Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/import``).
 
 - `InvalidLibraryXml` — The upload is no Rekordbox library XML; nothing was replaced.
-- `check_library_xml()` — Raise ``InvalidLibraryXml`` unless ``path`` parses as ``DJ_PLAYLISTS`` + ``COLLECTION``.
+- `check_library_xml()` — Raise ``InvalidLibraryXml`` unless ``path`` is a complete Rekordbox library XML.
 - `replace_library_xml()` — Validate the upload, keep the old ``target``, swap the upload in and load it.
 
 
@@ -2435,7 +2565,8 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 - `duplicateTrackMenuItems()` — state: { isMaster, willRemove }.
 - `formatConverterMenuItems()` — export function duplicateViewMenuItems({ scanning, cancelling, canCancel }, a) { if (scanning && a.…
 - `importFileMenuItems()` — export function formatConverterFileMenuItems(file, a) { const path = file.source || ''; return norm…
-- `xmlCleanMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
+- `xmlImportMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
+- `xmlCleanMenuItems()` — XML Cleaner, page or one finding.
 
 ### `frontend/src/components/usePhraseBatch.js`
 
@@ -2510,7 +2641,11 @@ Frontend-wide constants.
 - `TOAST_DURATION_LONG_MS()` — Duration for long-form error toasts that the user needs time to read (full failure paths in DAW / e…
 - `AUDIO_IMPORT_TIMEOUT_MS()` — Axios timeout for the synchronous audio-import endpoint (/api/audio/import → full analysis pipeline…
 - `IMPORT_TASK_POLL_INTERVAL_MS()` — Poll cadence for /api/import/tasks while one or more uploaded files are still being analysed in the…
-- `XML_IMPORT_TIMEOUT_MS()` — Axios timeout for loading a Rekordbox XML as the library (/api/xml/clean: upload + parse).
+- `XML_IMPORT_TIMEOUT_MS()` — Axios timeout for sending a Rekordbox XML (/api/xml/import: upload + load; /api/xml/clean/upload: u…
+- `XML_CLEAN_POLL_MS()` — XML Cleaner: poll cadence of the scan / write job (a 265 MB library reads in 6 s), polls that may f…
+- `XML_CLEAN_MAX_POLL_FAILURES()`
+- `XML_CLEAN_PREVIEW_DELAY_MS()`
+- `XML_CLEAN_PAGE_SIZE()`
 - `ARTIST_MERGE_POLL_INTERVAL_MS()` — Poll cadence for a running artist-merge job (POST /api/artists/merge/apply → job_id, then GET /api/…
 - `ARTIST_MERGE_MAX_POLL_FAILURES()` — Consecutive failed status polls tolerated before the dialog stops waiting and tells the user it los…
 - `ARTIST_LONG_OP_TIMEOUT_MS()` — Axios timeout for the long artist-hub mutations (merge apply, merge revert, projection sync).
@@ -2774,6 +2909,23 @@ Sort helpers for TrackTable.
 
 *(no module docstring)*
 
+### `frontend/src/utils/xmlCleaner.js`
+
+Texts and picks of the XML Cleaner (backend: app/xml_cleaner).
+
+- `KIND_TEXT()`
+- `initialPicks()` — export const TWIN_KINDS = new Set(['twin_file', 'twin_audio']); const STAGE_TEXT = { read: 'Reading…
+- `toggleKind()`
+- `keepTwin()` — export function toggleRow(picks, kind, index) { const pick = picks[kind]; if (!pick?.on) return pic…
+- `isPicked()`
+- `showBlanks()` — export function toFixes(picks) { const fixes = {}; for (const [kind, pick] of Object.entries(picks)…
+- `checkRows()` — export function copyLine(n) { if (!n) return ''; const change = (before, after, what) => before ===…
+- `formatSize()`
+
+### `frontend/src/utils/xmlCleaner.test.js`
+
+*(no module docstring)*
+
 ### `frontend/src/components/ArtistHubView.jsx`
 
 *(no module docstring)*
@@ -2942,7 +3094,19 @@ Waveform editor used by Ranking mode (simpleMode): master + overview WaveSurfer,
 - `BAND_PEAKS_PER_SECOND()` — 3-band RMS envelope resolution requested from /api/audio/waveform: 2 px per point at ZOOM_DEFAULT (…
 - `BAND_FETCH_TIMEOUT_MS()` — Uncached analysis of a long track (librosa load + 3 Butterworth passes) can exceed axios' 10 s defa…
 
+### `frontend/src/components/XmlCleanReport.jsx`
+
+*(no module docstring)*
+
+- `XmlCleanReport()` — function KindList({ kinds, picks, active, onSelect, onPicks, disabled }) { return ( <div className=…
+
 ### `frontend/src/components/XmlCleanView.jsx`
+
+*(no module docstring)*
+
+- `XmlCleanView()` — function Start({ busy, audio, setAudio, onBrowse, onPath, onFile }) { const [path, setPath] = useSt…
+
+### `frontend/src/components/XmlImportView.jsx`
 
 *(no module docstring)*
 
@@ -7545,10 +7709,69 @@ Pool workers must not outlive the backend process.
 
 ### `tests/test_xml_clean_offloop.py`
 
-POST /api/xml/clean: upload copy + full library reload run off the event loop.
+POST /api/xml/import: upload copy + full library reload run off the event loop.
 
 - `test_clean_xml_loads_in_worker_thread_under_db_lock()`
 - `test_clean_xml_rejects_non_xml()`
+- `test_import_names_the_cleaner_when_characters_break_the_file()`
+
+### `tests/test_xml_cleaner_fixes.py`
+
+XML Cleaner: what the report finds, and what the clean copy holds.
+
+- `audio_file()`
+- `test_report_counts_every_defect()`
+- `test_missing_files_are_not_preselected_when_most_are_gone()`
+- `test_numbers()`
+- `test_locations()`
+- `test_network_shares_are_never_contacted()` — Looking at ``//server/share`` would send the Windows login to that server.
+- `test_all_fixes_leave_no_fixable_defect_and_the_original_untouched()`
+- `test_summary_is_the_copy()`
+- `test_nothing_picked_keeps_every_byte()`
+- `test_one_fix_changes_one_value()`
+- `test_excluded_rows_stay()`
+- `test_user_decides_which_twin_stays()`
+- `test_twin_cue_points_move_without_replacing_any()`
+- `test_self_closing_twin_is_opened_for_cues()`
+- `test_moved_entry_never_lands_on_another_track()` — The twin that stays shares its TrackID with a stranger: it gets its own.
+- `test_copy_never_replaces_a_file()`
+- `test_original_changed_since_the_scan()`
+- `test_copy_that_reads_back_wrong_is_deleted()`
+- `test_cancel_leaves_nothing()`
+- `test_audio_comparison_reports_a_missing_decoder()`
+
+### `tests/test_xml_cleaner_routes.py`
+
+``/api/xml/clean/*``: scan, preview, write as background jobs; the open library stays.
+
+- `Client` — Synchronous calls into the app (the pinned starlette's TestClient needs an older httpx).
+- `  Client.request()`
+- `  Client.get()`
+- `  Client.post()`
+- `  Client.delete()`
+- `client()`
+- `test_scan_preview_write()`
+- `test_upload_writes_into_the_export_folder()`
+- `test_bad_paths()`
+- `test_truncated_file_fails_with_a_reason()`
+- `test_one_job_at_a_time_and_cancel()`
+- `test_picks_that_do_not_fit_the_report()`
+- `test_every_route_needs_the_session()`
+
+### `tests/test_xml_cleaner_source.py`
+
+XML Cleaner index: exact byte ranges, refused files, repaired characters.
+
+- `test_every_range_is_the_element_it_names()`
+- `test_utf8_bom_does_not_shift_offsets()`
+- `test_numbers_no_reader_can_parse_are_marked()`
+- `test_unreadable_files_are_refused_with_a_reason()`
+- `test_missing_file_is_refused()`
+- `test_clean_file_needs_no_work_file()`
+- `test_illegal_characters_are_repaired_into_the_work_file()` — Control characters, bad references, a raw & and a Windows byte; across chunk borders.
+- `test_other_encodings_are_read_as_utf8()`
+- `test_utf8_file_labelled_utf16_is_read()`
+- `test_cancel_and_progress()`
 
 ### `tests/test_xml_generator.py`
 
@@ -7586,7 +7809,7 @@ Tests for app/xml_generator.py — Rekordbox collection XML export.
 
 ### `tests/test_xml_upload.py`
 
-POST /api/xml/clean: refuse a live library, never lose the previous XML library.
+POST /api/xml/import: refuse a live library, never lose the previous XML library.
 
 - `xml_db()` — XML library loaded from ``rekordbox.xml`` in the cwd, like the default XML mode.
 - `test_live_library_is_refused_and_no_file_written()`
@@ -7594,6 +7817,14 @@ POST /api/xml/clean: refuse a live library, never lose the previous XML library.
 - `test_bad_upload_is_400_and_changes_nothing()`
 - `test_failed_load_puts_the_old_file_back()`
 - `test_pending_changes_are_saved_into_the_backup_not_over_the_upload()`
+
+### `tests/xml_cleaner_fixture.py`
+
+A Rekordbox XML with every defect the XML Cleaner knows, for its tests.
+
+- `offline_drive()` — A Windows drive letter that is not connected (on Linux every one is).
+- `build()` — Write ``lib.xml`` + its audio files (dummies) below ``folder``.
+- `fake_fingerprint()` — The two "Deep Space" files sound alike, everything else is unrelated.
 
 
 ## scripts/ — Dev/Build Utilities
