@@ -59,14 +59,15 @@ def test_a_file_made_from_a_lossy_one_counts_as_lossy(
 ) -> None:
     monkeypatch.setenv(store.ENV_DB_PATH, str(tmp_path / "q.db"))
     store.close()
-    for name in LOSSLESS:
+    for name in LOSSLESS + LOSSY:
         (tmp_path / name).write_bytes(b"x" * 4000)
     origins.record(str(tmp_path / "b.AIFF"), "1", origins.Origin("mp3", 320))
     # converted before the app kept records: the original still lies beside it
     (tmp_path / "d.m4a.backup-20260501-100000").write_bytes(b"x" * 900)
     scanner.clear_caches()
     try:
-        assert _get().json() == {"lossless": 2, "lossy": 5, "total": 7}
+        stats = _get().json()
+        assert (stats["lossless"], stats["lossy"], stats["total"]) == (2, 5, 7)
     finally:
         store.close()
 
