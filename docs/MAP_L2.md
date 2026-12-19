@@ -1812,7 +1812,7 @@ USB MYSETTING / DJMMYSETTING file read/write + schema for frontend.
 
 USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/exportLibrary.db
 
-- `left_reasons()` — `rows_left` (track id -> LEFT_*) for a message: "PC file not found", with
+- `left_reasons()` — `rows_left` (track id -> LEFT_*) for a message, with counts when the reasons differ.
 - `FolderNames` — One spelling per case-folded folder under `Contents/`, for one stick and one sync.
 - `  FolderNames.settle()`
 - `  FolderNames.apply()`
@@ -7108,7 +7108,7 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `test_renamed_track_with_new_tags_keeps_its_row()` — The rename is written into the file too: path, size and bytes all differ.
 - `test_album_of_a_renamed_artist_names_the_new_one()`
 - `test_failed_write_keeps_the_row_and_its_plays()` — A played track whose new file cannot be copied (full stick) has not left the stick.
-- `test_unreachable_pc_files_keep_their_rows()` — Music drive switched off: the tracks and their files are still on the stick.
+- `test_unreachable_pc_files_keep_what_the_stick_has()` — Music drive switched off: the files, covers and plays on the stick stay, and the
 - `test_plays_only_of_tracks_that_left_rebuild_from_template()`
 - `test_cover_of_a_track_that_left_is_not_named_any_more()`
 - `test_playlists_not_cleared_rebuilds_and_warns()`
@@ -7233,6 +7233,10 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`
 - `test_usb_main_pull_makes_the_next_stick_sync_rebuild_export_pdb()` — A CDJ edit lands in exportLibrary.db only; USB is Main writes no stick file.
 - `test_stick_write_failure_after_a_library_write_says_what_landed()` — Smart writes the library first, then the stick.
+- `test_row_a_full_stick_left_behind_is_written_by_the_next_metadata_sync()` — A normal sync cannot copy a played track's changed file: the row stays, and the
+- `test_metadata_sync_reports_a_row_it_could_not_write()`
+- `test_metadata_sync_keeps_the_row_of_a_renamed_file()` — A rename written into the file too.
+- `test_metadata_sync_without_the_pc_file_writes_the_row()` — One file missing on the PC must not make every metadata sync end on an error.
 - `test_stick_contents_view_lets_go_of_export_library_db()` — The USB view lists the stick (GET /api/usb/{id}/contents) before any sync.
 - `test_failed_library_write_sets_the_rows_written_so_far_back()`
 - `test_smart_newer_side_wins_and_stick_cue_edits_stay_on_the_stick()`

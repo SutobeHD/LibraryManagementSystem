@@ -1304,6 +1304,9 @@ class UsbSyncEngine:
         # track whose file is not on the stick yet is left out (counted here).
         self.copy_new_audio = True
         self.not_on_stick = 0
+        # Track id -> reason, from the OneLibrary writer: tracks whose row on the stick
+        # it left as the last sync wrote it. Their new values are not on the stick.
+        self.rows_left: dict[str, str] = {}
         # Metadata sync modes (usb_metadata_sync): row values per track id the writers
         # take from the stick instead of the library, and ANLZ tags the stick keeps.
         self.metadata_overlay: dict[str, dict] = {}
@@ -1353,7 +1356,8 @@ class UsbSyncEngine:
         # exportLibrary.db is left alone here. It is SQLCipher, so a plain sqlite3 open
         # always failed, and the failed connection kept the file locked on Windows: the
         # OneLibrary writer could then not replace it and every re-sync left the stick's
-        # database stale. The writer rebuilds the file from the template on each sync.
+        # database stale. The writer rebuilds the file from the template, or writes into
+        # it when it holds plays of tracks that stay (usb_history).
 
     def _usb_library(self) -> tuple[dict[str, dict], dict[str, dict]]:
         """Tracks and playlists of the stick's exportLibrary.db: ({id: row}, {name: row}).
@@ -1495,8 +1499,8 @@ class UsbSyncEngine:
         """What a sync would change on the stick.
 
         With `playlist_ids` the local side is what a playlist sync writes: the tracks
-        of those playlists and the playlists themselves. The stick's database is
-        rebuilt on every sync, so stick tracks outside that set count as removals.
+        of those playlists and the playlists themselves. After a sync the stick's
+        database holds just these, so stick tracks outside that set count as removals.
         """
         # One master.db open for all local readers.
         local_db = self._open_local_db()
@@ -1608,6 +1612,7 @@ class UsbSyncEngine:
         export.pdb. Playlist tree on USB is also pruned to only the
         selected playlists (plus the folder ancestors needed to reach them).
         """
+        self.rows_left = {}
         try:
             from .database import db as global_db
             from .library_source import from_db
@@ -1639,14 +1644,16 @@ class UsbSyncEngine:
             # regression.
             settings = UsbProfileManager.get_settings() or {}
             write_pdb = bool(settings.get("usb_write_legacy_pdb", True))
-            yield from writer.sync(
+            for event in writer.sync(
                 source,
                 audio_copy=True,
                 copy_anlz=True,
                 playlist_filter=playlist_ids or None,
                 write_pdb=write_pdb,
                 copy_new_audio=self.copy_new_audio,
-            )
+            ):
+                self.rows_left = event.get("rows_left") or self.rows_left
+                yield event
         except Exception as e:
             logger.error(f"OneLibrary sync failed: {e}", exc_info=True)
             yield {"stage": "error", "message": f"OneLibrary: {e}", "progress": -1}

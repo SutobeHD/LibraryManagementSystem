@@ -39,6 +39,7 @@ rbox = pytest.importorskip("rbox")
 
 from tests.test_anlz_usb_export import BEATS, LOCAL, PHRASES  # noqa: E402
 from tests.test_onelibrary_track_limit import _library, _Source  # noqa: E402
+from tests.test_usb_history import _played  # noqa: E402
 from tests.test_usb_metadata_sync import _pdb_rows  # noqa: E402
 
 OLD = datetime(2020, 1, 1, tzinfo=timezone.utc)
@@ -482,6 +483,125 @@ def test_stick_write_failure_after_a_library_write_says_what_landed(rig, monkeyp
     synced = rig.run()
     assert synced["written"]["stick_files"], synced
     assert _pdb_rows(rig.stick)["Track 0001"]["rating"] == 5
+
+
+# ── a stick with plays: rows the writer left as they were ─────────────────
+
+
+def _content_ids(stick: Path) -> dict[str, int]:
+    """title -> content row id. A play names the id, so it belongs to whoever has the row."""
+    db = rbox.OneLibrary(str(_db(stick)))
+    try:
+        return {c.title: int(c.id) for c in db.get_contents()}
+    finally:
+        del db
+        gc.collect()
+
+
+def test_row_a_full_stick_left_behind_is_written_by_the_next_metadata_sync(
+    rig, monkeypatch
+) -> None:
+    """A normal sync cannot copy a played track's changed file: the row stays, and the
+    baseline it seeds must not say that the library's values are on the stick."""
+    from app import usb_one_library
+
+    _played(monkeypatch, {"Track 0001": 2})
+    ids = _content_ids(rig.stick)
+    audio = Path(rig.source.get_track("1001")["path"])
+    audio.write_bytes(audio.read_bytes() + b"\x02" * 100)
+    rig.lib.edit("1001", genre="House")
+    copy = usb_one_library._copy_file_atomic
+
+    def full_stick(src: Path, dst: Path) -> None:
+        if Path(src) == audio:
+            raise OSError(28, "No space left on device")
+        copy(src, dst)
+
+    with monkeypatch.context() as full:
+        full.setattr(usb_one_library, "_copy_file_atomic", full_stick)
+        assert list(rig.engine.sync_playlists(rig.profile, ["all"], ["library_one"]))[-1][
+            "stage"
+        ] == ("complete")
+    assert rig.engine.rows_left == {"1001": "failed"}
+    assert _rows(rig.stick)["Track 0001"]["genre"] == "Techno"
+    assert "writer" not in _baseline(rig.stick)["tracks"]["1001"]
+
+    synced = rig.run()
+    assert synced["stage"] == "complete" and synced["written"]["stick_files"], synced
+    assert _rows(rig.stick)["Track 0001"]["genre"] == "House"
+    assert _content_ids(rig.stick) == ids
+    assert rig.run()["message"].startswith("Nothing to write")
+
+
+class _RefusesTrack:
+    """Real rbox handle that cannot write the row of one track."""
+
+    def __init__(self, db, title: str) -> None:
+        self._db, self._title = db, title
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+    def update_content(self, slot):
+        if slot.title == self._title:
+            raise RuntimeError("Diesel error: disk I/O error")
+        return self._db.update_content(slot)
+
+
+def test_metadata_sync_reports_a_row_it_could_not_write(rig, monkeypatch) -> None:
+    from app import usb_one_library
+
+    _played(monkeypatch, {"Track 0001": 2})
+    rig.lib.edit("1001", genre="House")
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            usb_one_library,
+            "rbox",
+            SimpleNamespace(OneLibrary=lambda p: _RefusesTrack(rbox.OneLibrary(p), "Track 0001")),
+        )
+        failed = rig.run()
+    assert failed["stage"] == "error", failed
+    assert "1001:row" in failed["message"] and "write failed, see log" in failed["message"]
+    assert _rows(rig.stick)["Track 0001"]["genre"] == "Techno"
+
+    assert rig.run()["stage"] == "complete"
+    assert _rows(rig.stick)["Track 0001"]["genre"] == "House"
+
+
+def test_metadata_sync_keeps_the_row_of_a_renamed_file(rig, monkeypatch) -> None:
+    """A rename written into the file too. A metadata sync copies no audio, so the stick
+    still has the old file: row and plays stay until a normal sync brings the new one."""
+    _played(monkeypatch, {"Track 0001": 2})
+    ids, rows = _content_ids(rig.stick), _rows(rig.stick)
+    rig.lib.edit("1001", artist="Renamed")
+    audio = Path(rig.source.get_track("1001")["path"])
+    audio.write_bytes(audio.read_bytes() + b"\x01" * 100)
+
+    out = rig.run()
+    assert out["stage"] == "error", out
+    assert "renamed or re-tagged file not copied by a metadata sync" in out["message"]
+    assert out["message"].endswith("run a normal sync.")
+    assert (_content_ids(rig.stick), _rows(rig.stick)) == (ids, rows)
+
+    events = list(rig.engine.sync_playlists(rig.profile, ["all"], ["library_one"]))
+    assert events[-1]["stage"] == "complete" and rig.engine.rows_left == {}
+    assert _content_ids(rig.stick) == ids
+    assert (rig.stick / "Contents" / "Renamed" / "Track 0001" / audio.name).is_file()
+    assert rig.run()["message"].startswith("Nothing to write")
+
+
+def test_metadata_sync_without_the_pc_file_writes_the_row(rig, monkeypatch) -> None:
+    """One file missing on the PC must not make every metadata sync end on an error."""
+    _played(monkeypatch, {"Track 0001": 2})
+    ids = _content_ids(rig.stick)
+    Path(rig.source.get_track("1001")["path"]).rename(rig.tmp / "elsewhere.mp3")
+    rig.lib.edit("1001", genre="House")
+
+    out = rig.run()
+    assert out["stage"] == "complete" and out["written"]["stick_files"], out
+    assert _rows(rig.stick)["Track 0001"]["genre"] == "House"
+    assert _content_ids(rig.stick) == ids
+    assert rig.run()["message"].startswith("Nothing to write")
 
 
 def test_stick_contents_view_lets_go_of_export_library_db(tmp_path, monkeypatch) -> None:
