@@ -69,7 +69,7 @@ import { HEARTBEAT_INTERVAL_MS, LIBRARY_STATUS_INTERVAL_MS } from './config/cons
 const DjEditDaw = lazy(() => import('./components/daw/DjEditDaw'));
 const SettingsView = lazy(() => import('./components/SettingsView'));
 const RankingView = lazy(() => import('./components/RankingView'));
-const XmlCleanView = lazy(() => import('./components/XmlCleanView'));
+const XmlImportView = lazy(() => import('./components/XmlImportView'));
 const MetadataView = lazy(() => import('./components/MetadataView'));
 const ArtistHubView = lazy(() => import('./components/ArtistHubView'));
 const ImportView = lazy(() => import('./components/ImportView'));
@@ -907,7 +907,7 @@ const App = () => {
             }
 
             if (submode === 'import') {
-                // Hand off to XmlCleanView — its existing drop-zone handles the upload.
+                // Hand off to XmlImportView — its existing drop-zone handles the upload.
                 setAppMode('xml');
                 setActiveTab('xml');
                 // Don't show the loading splash — the user is about to drop a file.
@@ -1249,7 +1249,7 @@ const App = () => {
                     {/* Everything else mounts only while its tab is active. */}
                     {activeTab === 'xml' && (
                         <ViewPane key="eb-xml">
-                            <XmlCleanView libraryStatus={libraryStatus} />
+                            <XmlImportView />
                         </ViewPane>
                     )}
                     {activeTab === 'insights' && (
