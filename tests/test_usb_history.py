@@ -644,6 +644,40 @@ def test_stick_written_by_rekordbox_is_rebuilt_and_said(onelib, tmp_path, no_ana
     assert not (stick / "PIONEER" / ".lms-exportLibrary-old-2.db").exists()
 
 
+@pytest.mark.parametrize("opened", ["before", "during"])
+def test_stick_db_open_in_another_program_is_an_error(
+    onelib, tmp_path, no_analysis, monkeypatch, opened
+):
+    """The new data would stay in the -wal file, and the sync used to end on "complete"."""
+    import rbox
+
+    from app.usb_one_library import OneLibraryUsbWriter
+
+    source = onelib._library(tmp_path, 4)
+    stick = tmp_path / "stick"
+    _final(_sync(stick, source))
+    before = _db_path(stick).read_bytes()
+    _played(monkeypatch, {"Track 0002": 3})
+
+    other = rbox.OneLibrary(str(_db_path(stick))) if opened == "before" else None
+    if other:
+        other.get_contents()
+    events = []
+    for event in OneLibraryUsbWriter(str(stick)).sync(source, audio_copy=True, copy_anlz=True):
+        events.append(event)
+        if event["stage"] == "tracks" and other is None:
+            other = rbox.OneLibrary(str(_db_path(stick)))
+            other.get_contents()
+    assert events[-1]["stage"] == "error"
+    assert "another program" in events[-1]["message"] and "Close" in events[-1]["message"]
+    if opened == "before" and sys.platform == "win32":  # elsewhere only the end tells
+        assert [e["stage"] for e in events if e["stage"] != "preparing"] == ["error"]
+        assert _db_path(stick).read_bytes() == before
+    del other
+    gc.collect()
+    assert _final(_sync(stick, source))["history"]["kept"] == 3
+
+
 # ─── real player rows (Windows PC with Rekordbox) ────────────────────────
 
 

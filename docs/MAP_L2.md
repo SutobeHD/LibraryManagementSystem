@@ -7115,6 +7115,7 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `test_unreadable_stick_db_is_set_aside_and_said()`
 - `test_row_a_killed_sync_left_half_written_does_not_cost_the_history()`
 - `test_stick_written_by_rekordbox_is_rebuilt_and_said()` — Its rows carry values this writer does not know: never built on.
+- `test_stick_db_open_in_another_program_is_an_error()` — The new data would stay in the -wal file, and the sync used to end on "complete".
 - `tool()` — scripts/dev/stick_history.py: the stick DB through Rekordbox's own SQLCipher dll.
 - `test_real_history_rows_survive_resync()`
 - `test_lists_with_empty_columns_are_read()` — The history columns accept NULL, and rbox then refuses to list the table.

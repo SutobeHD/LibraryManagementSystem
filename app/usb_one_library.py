@@ -73,6 +73,38 @@ def _remove_stick_file(path: Path) -> bool:
     return False
 
 
+def _stick_file_in_use(path: Path) -> bool:
+    """True when another program holds ``path`` open (Windows only, else False).
+
+    Renaming a file to its own name changes nothing, but Windows refuses it while
+    any handle is open - what deleting the file tells ``_remove_stick_file``, for a
+    file that stays. Same collection pass first for handles of our own.
+    """
+    for attempt in range(2):
+        try:
+            os.rename(path, path)
+            return False
+        except PermissionError as exc:
+            if attempt:
+                logger.error("[OneLibrary] %s is in use: %s", path, exc)
+                return True
+            gc.collect()
+        except OSError:  # no such file, or a file system that refuses the no-op
+            return False
+    return False
+
+
+def _in_use_event(name: str) -> dict[str, Any]:
+    return {
+        "stage": "error",
+        "message": (
+            f"{name} on the stick is in use by another program "
+            "(Rekordbox, a file preview, a backup tool). Close it and sync again."
+        ),
+        "progress": -1,
+    }
+
+
 #: Why a track's row on a kept stick DB stays as the last sync wrote it.
 LEFT_FAILED = "failed"
 LEFT_NO_PC_FILE = "no_pc_file"
@@ -922,6 +954,12 @@ class OneLibraryUsbWriter:
                 len(playlist_filter),
             )
 
+        # Another program with the database open would keep reading the old pages,
+        # and SQLite could not move the -wal into the file at the end.
+        if _stick_file_in_use(self.db_path):
+            yield _in_use_event(self.db_path.name)
+            return
+
         # Stage 0 — play history a player recorded on this stick (app/usb_history).
         # rbox cannot write history rows, so they survive only on the stick's own
         # DB: when some of it belongs to a track that stays, the sync builds on
@@ -958,14 +996,7 @@ class OneLibraryUsbWriter:
                 src = Path(str(self.TEMPLATE_DB) + ext)
                 dst = Path(str(self.db_path) + ext)
                 if not _remove_stick_file(dst):
-                    yield {
-                        "stage": "error",
-                        "message": (
-                            f"{dst.name} on the stick is in use by another program "
-                            "(Rekordbox, a file preview, a backup tool). Close it and sync again."
-                        ),
-                        "progress": -1,
-                    }
+                    yield _in_use_event(dst.name)
                     return
                 if src.exists():
                     shutil.copy2(str(src), str(dst))
@@ -1360,9 +1391,9 @@ class OneLibraryUsbWriter:
             gc.collect()
             time.sleep(0.5)
             self._reopen_for_recovery()
-            self._log_post_flush_state()
         except Exception as e:
             logger.warning(f"[OneLibrary] WAL flush failed: {e}", exc_info=False)
+        wal_left = self._log_post_flush_state()
         if self._library_id:
             usb_history.save_stick_tracks(self.pioneer, self._library_id, stick_tracks)
 
@@ -1382,7 +1413,18 @@ class OneLibraryUsbWriter:
                 f"({left_reasons(rows_left)})" + history_note
             )
         result: dict[str, Any] = {"history": history_counts, "rows_left": rows_left}
-        if skipped_overflow > 0:
+        if wal_left:
+            yield {
+                "stage": "error",
+                "message": (
+                    f"{self.db_path.name} was opened by another program during the sync "
+                    "(Rekordbox, a backup tool): the new data is still in its -wal file. "
+                    "Close that program and sync again."
+                ),
+                "progress": -1,
+                **result,
+            }
+        elif skipped_overflow > 0:
             yield {
                 "stage": "warning",
                 "message": (
@@ -1842,28 +1884,25 @@ class OneLibraryUsbWriter:
         gc.collect()
         time.sleep(0.5)
 
-    def _log_post_flush_state(self) -> None:
-        """Diagnostic — verify the fix worked in the field.
+    def _log_post_flush_state(self) -> int:
+        """Bytes left in the -wal file after the flush (target 0), logged.
 
-        Target: -wal = 0 B. SHM may still exist (~32 KB) which is normal
-        for a cleanly-closed WAL-mode SQLCipher DB.
+        More than 0: another connection has the database open, so SQLite could not
+        empty the -wal file and the main file misses the new data. SHM may still
+        exist (~32 KB), which is normal for a cleanly-closed WAL-mode SQLCipher DB.
         """
         try:
-            wal = Path(str(self.db_path) + "-wal")
-            wal_size = wal.stat().st_size if wal.exists() else 0
-            logger.info(
-                "[OneLibrary] WAL flush complete: -wal=%d B (target 0)",
+            wal_size = Path(f"{self.db_path}-wal").stat().st_size
+        except OSError:  # no -wal file: everything is in the database
+            wal_size = 0
+        logger.info("[OneLibrary] WAL flush complete: -wal=%d B (target 0)", wal_size)
+        if wal_size > 0:
+            logger.warning(
+                "[OneLibrary] WAL still has %d bytes after flush — "
+                "Rekordbox may flag the library as corrupted.",
                 wal_size,
             )
-            if wal_size > 0:
-                logger.warning(
-                    "[OneLibrary] WAL still has %d bytes after flush — "
-                    "Rekordbox may flag the library as corrupted. "
-                    "Investigate rbox close semantics.",
-                    wal_size,
-                )
-        except Exception:
-            pass
+        return wal_size
 
     def _get_or_create_artist(self, db, cache: dict, name: str) -> str | None:
         if not name:
