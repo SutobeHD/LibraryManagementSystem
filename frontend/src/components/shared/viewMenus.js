@@ -464,8 +464,9 @@ export function duplicateGroupMenuItems(group, a) {
 }
 
 /**
- * state: { isMaster, willRemove }. a: { keep, toggleRemove?, copy, reveal }.
- * "Remove on merge" mirrors the card's Remove tick; the master has none.
+ * state: { isMaster, willRemove, live?, merged? }. a: { keep, toggleRemove?, copy, reveal }.
+ * "Remove on merge" (live library: "Merge into the kept track", nothing is removed)
+ * mirrors the card's tick; the master and a merged duplicate have none.
  */
 export function duplicateTrackMenuItems(track, state, a) {
     const path = track.path || '';
@@ -474,13 +475,14 @@ export function duplicateTrackMenuItems(track, state, a) {
             id: 'keep',
             label: 'Keep this one',
             icon: CheckCircle2,
-            disabled: state.isMaster,
+            disabled: state.isMaster || Boolean(state.merged),
             onSelect: a.keep,
         },
         !state.isMaster &&
+            !state.merged &&
             a.toggleRemove && {
                 id: 'remove-on-merge',
-                label: 'Remove on merge',
+                label: state.live ? 'Merge into the kept track' : 'Remove on merge',
                 checked: Boolean(state.willRemove),
                 onSelect: a.toggleRemove,
             },

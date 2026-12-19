@@ -9,6 +9,11 @@
  * (partial) never do. Merge options: "Merge Play Counts" checkbox.
  * Merge → confirm dialog listing every track it removes → POST /api/duplicates/merge.
  *
+ * Live Rekordbox library (GET /api/duplicates/merges → mode "live"): nothing is removed.
+ * Entries and plays go to the kept track, the duplicates stay and carry "[Duplicate]" in
+ * their comment. The dialog lists what moves and what stays (/merge/preview); a merged
+ * group shows its merge and "Undo merge" (/merge/undo), also after a rescan or restart.
+ *
  * Match classes (backend app/duplicate_scan.py):
  *   exact   — identical decoded audio (copy, retag, WAV/FLAC/AIFF of the same PCM)
  *   encode  — same recording, other encode (MP3/AAC/FLAC of one master)
@@ -26,7 +31,18 @@
  */
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Copy, Check, AlertTriangle, Loader2, Trash2, Zap, RefreshCw, X } from 'lucide-react';
+import {
+    AlertTriangle,
+    Check,
+    Copy,
+    GitMerge,
+    Loader2,
+    RefreshCw,
+    Trash2,
+    Undo2,
+    X,
+    Zap,
+} from 'lucide-react';
 import api, { fetchLibraryTracks } from '../api/api';
 import toast from 'react-hot-toast';
 import { confirmModal } from './ConfirmModal';
@@ -42,8 +58,13 @@ import {
     defaultRemovePaths,
     formatDuration,
     isCopyMember,
+    liveMergeConfirmText,
     mergeConfirmText,
+    mergesOfGroup,
+    mergeSummary,
+    samePath,
 } from '../utils/duplicateMaster';
+import { announceLibraryTracksChanged } from '../utils/libraryEvents';
 import {
     DUPLICATE_MERGE_CONFIRM_MAX_ROWS,
     DUPLICATE_SCAN_MAX_POLL_FAILURES,
@@ -51,6 +72,12 @@ import {
 } from '../config/constants';
 
 const log = (level, msg, data) => console[level]?.(`[DuplicateView] ${msg}`, data ?? '');
+
+/** The server's words for a failed request; an undo conflict answers {message, conflicts}. */
+const errorText = (e) => {
+    const detail = e?.response?.data?.detail;
+    return detail?.message || detail || e?.message || 'Unknown error';
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Helpers
@@ -144,7 +171,16 @@ const offsetText = (offsetS) => {
  *   onToggleRemove — called when the "Remove" tick is clicked
  *   onContextMenu  — right-click on the card (shared context menu)
  */
-const TrackCard = ({ track, isMaster, willRemove, onSelect, onToggleRemove, onContextMenu }) => {
+const TrackCard = ({
+    track,
+    isMaster,
+    willRemove,
+    live,
+    merged,
+    onSelect,
+    onToggleRemove,
+    onContextMenu,
+}) => {
     const offset = offsetText(track.offset_s);
     return (
         <div
@@ -152,10 +188,12 @@ const TrackCard = ({ track, isMaster, willRemove, onSelect, onToggleRemove, onCo
                 isMaster
                     ? 'bg-amber2/5 border-amber2/40'
                     : willRemove
-                      ? 'bg-bad/5 border-bad/30'
+                      ? live
+                          ? 'bg-info/5 border-info/30'
+                          : 'bg-bad/5 border-bad/30'
                       : 'bg-mx-card border-line-subtle hover:border-line-default'
             }`}
-            onClick={onSelect}
+            onClick={merged ? undefined : onSelect}
             onContextMenu={onContextMenu}
             data-testid="duplicate-track-card"
         >
@@ -172,26 +210,35 @@ const TrackCard = ({ track, isMaster, willRemove, onSelect, onToggleRemove, onCo
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-amber2">
                         Keep
                     </span>
+                ) : merged ? (
+                    <span
+                        className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-ok"
+                        title="Merged into the kept track. Still in the library, marked [Duplicate] in its comment."
+                    >
+                        <Check size={11} /> Merged
+                    </span>
                 ) : (
                     <label
                         className={`flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider cursor-pointer ${
-                            willRemove ? 'text-bad' : 'text-ink-muted'
+                            !willRemove ? 'text-ink-muted' : live ? 'text-info' : 'text-bad'
                         }`}
                         onClick={(e) => e.stopPropagation()}
                         title={
-                            willRemove
-                                ? 'Merge removes this track from the library'
-                                : 'Stays in the library. Tick to remove it on merge.'
+                            live
+                                ? 'Ticked: its playlist entries and plays go to the kept track. It stays in the library, marked as a duplicate.'
+                                : willRemove
+                                  ? 'Merge removes this track from the library'
+                                  : 'Stays in the library. Tick to remove it on merge.'
                         }
                     >
                         <input
                             type="checkbox"
                             checked={willRemove}
                             onChange={onToggleRemove}
-                            className="accent-bad w-3 h-3"
+                            className={`${live ? 'accent-info' : 'accent-bad'} w-3 h-3`}
                             data-testid="duplicate-remove-tick"
                         />
-                        {willRemove ? 'Remove' : 'Stays'}
+                        {live ? 'Merge' : willRemove ? 'Remove' : 'Stays'}
                     </label>
                 )}
                 {track.match_class && (
@@ -247,13 +294,22 @@ const TrackCard = ({ track, isMaster, willRemove, onSelect, onToggleRemove, onCo
  *
  * Props:
  *   group           — {master, match_class, confidence, similarity, duplicates: [{path,...}]}
- *   onMergeSuccess  — called when merge completes successfully
+ *   mode            — library mode ('live' / 'xml'; null until known: no merge yet)
+ *   merges          — live merges of this group's tracks (GET /api/duplicates/merges)
+ *   onMergeSuccess  — called when a merge or an undo changed the library
  */
-const GroupDetail = ({ group, onMergeSuccess }) => {
-    const [masterPath, setMasterPath] = useState(() => autoMasterPath(group));
-    const [removePaths, setRemovePaths] = useState(() =>
-        defaultRemovePaths(group, autoMasterPath(group))
+const GroupDetail = ({ group, mode, merges, onMergeSuccess }) => {
+    const live = mode === 'live';
+    const members = useMemo(() => group.duplicates || [], [group]);
+    const isMerged = useCallback(
+        (path) => merges.some((m) => m.merged.some((t) => samePath(t.path, path))),
+        [merges]
     );
+    // After a live merge the kept track stays the group's master.
+    const keptPath = members.find((t) => merges.some((m) => samePath(m.kept.path, t.path)))?.path;
+    const startMaster = keptPath || autoMasterPath(group);
+    const [masterPath, setMasterPath] = useState(startMaster);
+    const [removePaths, setRemovePaths] = useState(() => defaultRemovePaths(group, startMaster));
     const [mergePlayCounts, setMergePlayCounts] = useState(true);
     const [merging, setMerging] = useState(false);
     const [merged, setMerged] = useState(false);
@@ -269,55 +325,118 @@ const GroupDetail = ({ group, onMergeSuccess }) => {
 
     // Reset when group changes
     useEffect(() => {
-        chooseMaster(autoMasterPath(group));
+        chooseMaster(startMaster);
         setMerged(false);
-    }, [group, chooseMaster]);
+    }, [startMaster, chooseMaster]);
 
-    const handleAutoSelect = () => chooseMaster(autoMasterPath(group));
+    const handleAutoSelect = () => chooseMaster(startMaster);
 
     const toggleRemove = (path) =>
         setRemovePaths((prev) =>
             prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path]
         );
 
-    const members = group.duplicates || [];
-    const removing = removePaths.filter((p) => p !== masterPath);
-    const staying = members.filter((t) => t.path !== masterPath && !removing.includes(t.path));
+    const removing = removePaths.filter((p) => p !== masterPath && !isMerged(p));
+    const staying = members.filter(
+        (t) => t.path !== masterPath && !removing.includes(t.path) && !isMerged(t.path)
+    );
     const possibleStaying = staying.filter((t) => !isCopyMember(t)).length;
 
     const handleMerge = async () => {
         if (removing.length === 0) {
-            toast.error('Nothing to remove — tick "Remove" on the tracks to merge');
+            toast.error(
+                live
+                    ? 'Nothing to merge — tick "Merge" on the duplicates'
+                    : 'Nothing to remove — tick "Remove" on the tracks to merge'
+            );
             return;
         }
-        const ok = await confirmModal({
-            ...mergeConfirmText(group, masterPath, removing, {
-                maxRows: DUPLICATE_MERGE_CONFIRM_MAX_ROWS,
-            }),
-            confirmLabel: `Remove ${removing.length}`,
-            danger: true,
-        });
-        if (!ok) return;
-
+        const body = {
+            keep_path: masterPath,
+            remove_paths: removing,
+            merge_play_counts: mergePlayCounts,
+        };
+        const maxRows = DUPLICATE_MERGE_CONFIRM_MAX_ROWS;
         setMerging(true);
-        log('info', 'merging', { masterPath, removing, mergePlayCounts });
         try {
-            const res = await api.post('/api/duplicates/merge', {
-                keep_path: masterPath,
-                remove_paths: removing,
-                merge_play_counts: mergePlayCounts,
-            });
+            let question;
+            if (live) {
+                const preview = (await api.post('/api/duplicates/merge/preview', body)).data.data;
+                question = {
+                    ...liveMergeConfirmText(group, masterPath, removing, preview, { maxRows }),
+                    confirmLabel: `Merge ${removing.length}`,
+                };
+            } else {
+                question = {
+                    ...mergeConfirmText(group, masterPath, removing, { maxRows }),
+                    confirmLabel: `Remove ${removing.length}`,
+                    danger: true,
+                };
+            }
+            if (!(await confirmModal(question))) return;
+
+            log('info', 'merging', body);
+            const res = await api.post('/api/duplicates/merge', body);
             if (res.data?.status !== 'ok') throw new Error(res.data?.message || 'Merge failed');
 
             const result = res.data.data;
-            toast.success(`Merged — ${result.removed} duplicate(s) removed from library`);
-            setMerged(true);
+            if (live) {
+                toast.success(`Merged — ${mergeSummary(result)}`);
+                announceLibraryTracksChanged();
+            } else {
+                toast.success(`Merged — ${result.removed} duplicate(s) removed from library`);
+                setMerged(true);
+            }
             onMergeSuccess?.();
             log('info', 'merge success', result);
         } catch (e) {
             log('error', 'merge failed', e);
-            const msg = e?.response?.data?.detail || e.message || 'Unknown error';
-            toast.error(`Merge failed: ${msg}`);
+            toast.error(`Merge failed: ${errorText(e)}`);
+        } finally {
+            setMerging(false);
+        }
+    };
+
+    const handleUndo = async (merge) => {
+        const ok = await confirmModal({
+            title: 'Undo this merge?',
+            message:
+                'The playlists, the play count and the comments go back to what they were ' +
+                `before the merge (${mergeSummary(merge)}).`,
+            confirmLabel: 'Undo merge',
+        });
+        if (!ok) return;
+        const undo = (skipChanged) =>
+            api.post('/api/duplicates/merge/undo', {
+                run_id: merge.run_id,
+                skip_changed: skipChanged,
+            });
+        setMerging(true);
+        try {
+            try {
+                await undo(false);
+            } catch (e) {
+                const detail = e?.response?.data?.detail;
+                if (!detail?.can_skip) throw e;
+                const rest = await confirmModal({
+                    title: 'Some things changed since the merge',
+                    message: [
+                        ...detail.conflicts.map((c) => `• ${c}`),
+                        '',
+                        'Undo the rest? Your later changes stay as they are.',
+                    ].join('\n'),
+                    confirmLabel: 'Undo the rest',
+                });
+                if (!rest) return;
+                await undo(true);
+            }
+            toast.success('Merge undone');
+            announceLibraryTracksChanged();
+            onMergeSuccess?.();
+        } catch (e) {
+            log('error', 'undo failed', e);
+            toast.error(`Undo failed: ${errorText(e)}`);
+            onMergeSuccess?.(); // a half undone merge shows its new state
         } finally {
             setMerging(false);
         }
@@ -366,12 +485,15 @@ const GroupDetail = ({ group, onMergeSuccess }) => {
                 {members.map((track, i) => {
                     const isMaster = track.path === masterPath;
                     const willRemove = !isMaster && removing.includes(track.path);
+                    const trackMerged = isMerged(track.path);
                     return (
                         <TrackCard
                             key={track.path || i}
                             track={track}
                             isMaster={isMaster}
                             willRemove={willRemove}
+                            live={live}
+                            merged={trackMerged}
                             onSelect={() => chooseMaster(track.path)}
                             onToggleRemove={() => toggleRemove(track.path)}
                             onContextMenu={(e) =>
@@ -379,7 +501,7 @@ const GroupDetail = ({ group, onMergeSuccess }) => {
                                     e,
                                     duplicateTrackMenuItems(
                                         track,
-                                        { isMaster, willRemove },
+                                        { isMaster, willRemove, live, merged: trackMerged },
                                         {
                                             ...MENU_ACTIONS,
                                             keep: () => chooseMaster(track.path),
@@ -394,58 +516,112 @@ const GroupDetail = ({ group, onMergeSuccess }) => {
                 })}
             </div>
 
-            {/* Options */}
-            <label className="flex items-center gap-2 cursor-pointer text-[12px] text-ink-secondary hover:text-ink-primary">
-                <input
-                    type="checkbox"
-                    checked={mergePlayCounts}
-                    onChange={(e) => setMergePlayCounts(e.target.checked)}
-                    className="accent-amber2 w-4 h-4"
-                />
-                Merge play counts into master track
-            </label>
-
-            {/* Merge button */}
-            <div className="mt-auto">
+            {merges.map((m) => (
                 <div
-                    className="text-[10px] text-ink-muted mb-2"
-                    data-testid="duplicate-merge-summary"
+                    key={m.run_id}
+                    className="p-3 rounded-mx-md border border-ok/30 bg-ok/5 flex items-start gap-3"
+                    data-testid="duplicate-merged"
                 >
-                    Master:{' '}
-                    <span className="font-mono text-ink-secondary">
-                        {masterPath?.split(/[\\/]/).pop() || '—'}
-                    </span>{' '}
-                    — {removing.length} track(s) will be removed from the library
-                    {staying.length > 0 && <>, {staying.length} stay</>}.
-                    {possibleStaying > 0 && (
-                        <>
-                            {' '}
-                            Possible matches are not copies: tick &quot;Remove&quot; only after
-                            checking them.
-                        </>
+                    <Check size={16} className="text-ok shrink-0 mt-0.5" />
+                    <div className="min-w-0 flex-1 text-[11px] text-ink-secondary space-y-1">
+                        <p className="text-[12px] font-semibold text-ink-primary">
+                            Merged into {m.kept.title || m.kept.path?.split(/[\\/]/).pop()}
+                        </p>
+                        <p>{mergeSummary(m)}.</p>
+                        <p className="text-ink-muted">
+                            {m.interrupted
+                                ? 'This merge stopped half way. Undo it to put the library back.'
+                                : m.undoable
+                                  ? 'The duplicates stay in the library, marked [Duplicate] in their comment. Delete them yourself in Rekordbox.'
+                                  : 'Cannot be undone any more: a track of this merge is no longer in the library.'}
+                        </p>
+                    </div>
+                    {m.undoable && (
+                        <button
+                            onClick={() => handleUndo(m)}
+                            disabled={merging}
+                            className="btn-secondary shrink-0 flex items-center gap-1.5 text-[11px] disabled:opacity-40"
+                        >
+                            {merging ? (
+                                <Loader2 size={12} className="animate-spin" />
+                            ) : (
+                                <Undo2 size={12} />
+                            )}
+                            Undo merge
+                        </button>
                     )}
                 </div>
-                <button
-                    onClick={handleMerge}
-                    disabled={merging || removing.length === 0}
-                    title={
-                        removing.length === 0
-                            ? 'Tick "Remove" on the tracks to merge into the master'
-                            : undefined
-                    }
-                    className="w-full btn-primary flex items-center justify-center gap-2 py-2.5 disabled:opacity-40"
-                >
-                    {merging ? (
-                        <>
-                            <Loader2 size={14} className="animate-spin" /> Merging…
-                        </>
-                    ) : (
-                        <>
-                            <Trash2 size={14} /> Merge — Remove Duplicates
-                        </>
-                    )}
-                </button>
-            </div>
+            ))}
+
+            {(merges.length === 0 || removing.length + staying.length > 0) && (
+                <>
+                    {/* Options */}
+                    <label className="flex items-center gap-2 cursor-pointer text-[12px] text-ink-secondary hover:text-ink-primary">
+                        <input
+                            type="checkbox"
+                            checked={mergePlayCounts}
+                            onChange={(e) => setMergePlayCounts(e.target.checked)}
+                            className="accent-amber2 w-4 h-4"
+                        />
+                        Merge play counts into master track
+                    </label>
+
+                    {/* Merge button */}
+                    <div className="mt-auto">
+                        <div
+                            className="text-[10px] text-ink-muted mb-2"
+                            data-testid="duplicate-merge-summary"
+                        >
+                            Master:{' '}
+                            <span className="font-mono text-ink-secondary">
+                                {masterPath?.split(/[\\/]/).pop() || '—'}
+                            </span>{' '}
+                            — {removing.length} track(s) will be{' '}
+                            {live
+                                ? 'merged into it and stay in the library'
+                                : 'removed from the library'}
+                            {staying.length > 0 && (
+                                <>
+                                    , {staying.length} {live ? 'not merged' : 'stay'}
+                                </>
+                            )}
+                            .
+                            {possibleStaying > 0 && (
+                                <>
+                                    {' '}
+                                    Possible matches are not copies: tick &quot;
+                                    {live ? 'Merge' : 'Remove'}&quot; only after checking them.
+                                </>
+                            )}
+                        </div>
+                        <button
+                            onClick={handleMerge}
+                            disabled={merging || removing.length === 0 || !mode}
+                            title={
+                                !mode
+                                    ? 'Waiting for the library'
+                                    : removing.length === 0
+                                      ? `Tick "${live ? 'Merge' : 'Remove'}" on the tracks to merge into the master`
+                                      : undefined
+                            }
+                            className="w-full btn-primary flex items-center justify-center gap-2 py-2.5 disabled:opacity-40"
+                        >
+                            {merging ? (
+                                <>
+                                    <Loader2 size={14} className="animate-spin" /> Merging…
+                                </>
+                            ) : (
+                                <>
+                                    {live ? <GitMerge size={14} /> : <Trash2 size={14} />}{' '}
+                                    {live
+                                        ? 'Merge — Keep One, Mark the Rest'
+                                        : 'Merge — Remove Duplicates'}
+                                </>
+                            )}
+                        </button>
+                    </div>
+                </>
+            )}
         </div>
     );
 };
@@ -502,6 +678,7 @@ const DuplicateView = () => {
     const [scanNote, setScanNote] = useState(null);
     const [classFilter, setClassFilter] = useState('all');
     const [selectedGroupIdx, setSelectedGroupIdx] = useState(0);
+    const [library, setLibrary] = useState({ mode: null, merges: [] });
     const menu = useContextMenu();
     const pollRef = useRef(null);
     // Bumped to orphan an in-flight poll (new scan, unmount): its answer is dropped.
@@ -707,14 +884,20 @@ const DuplicateView = () => {
         }
     }, [jobId]);
 
-    const handleMergeSuccess = useCallback(() => {
-        // Refresh after merge — re-run scan or just update local state
-        setGroups((prev) => {
-            if (!prev) return prev;
-            // Keep the group in the list but it will show "merged" state
-            return [...prev];
-        });
+    // Library mode and, in a live library, the merges that can still be undone.
+    const loadMerges = useCallback(async () => {
+        try {
+            const data = (await api.get('/api/duplicates/merges')).data?.data;
+            setLibrary({ mode: data?.mode ?? null, merges: data?.merges ?? [] });
+        } catch (e) {
+            log('error', 'merge list failed', e);
+            toast.error(`Could not read the merges: ${errorText(e)}`);
+        }
     }, []);
+
+    useEffect(() => {
+        loadMerges();
+    }, [loadMerges]);
 
     const classCounts = useMemo(() => {
         const counts = { exact: 0, encode: 0, partial: 0 };
@@ -738,6 +921,10 @@ const DuplicateView = () => {
     };
 
     const selectedGroup = visibleGroups[selectedGroupIdx];
+    const selectedMerges = useMemo(
+        () => mergesOfGroup(selectedGroup, library.merges),
+        [selectedGroup, library.merges]
+    );
 
     // ── Render ───────────────────────────────────────────────────────────────
     return (
@@ -917,9 +1104,15 @@ const DuplicateView = () => {
                                                 kind={g.match_class}
                                                 confidence={g.confidence ?? g.similarity}
                                             />
-                                            <span className="text-[10px] text-ink-muted font-mono">
-                                                {(g.duplicates || []).length} tracks
-                                            </span>
+                                            {mergesOfGroup(g, library.merges).length > 0 ? (
+                                                <span className="text-[10px] text-ok flex items-center gap-1">
+                                                    <Check size={10} /> merged
+                                                </span>
+                                            ) : (
+                                                <span className="text-[10px] text-ink-muted font-mono">
+                                                    {(g.duplicates || []).length} tracks
+                                                </span>
+                                            )}
                                         </div>
                                         <p className="text-[12px] text-ink-primary truncate">
                                             {repTrack?.title ||
@@ -941,7 +1134,9 @@ const DuplicateView = () => {
                             <GroupDetail
                                 key={`${classFilter}-${selectedGroupIdx}`}
                                 group={selectedGroup}
-                                onMergeSuccess={handleMergeSuccess}
+                                mode={library.mode}
+                                merges={selectedMerges}
+                                onMergeSuccess={loadMerges}
                             />
                         )}
                     </div>
