@@ -188,8 +188,12 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
 
     const handleSave = useCallback(async () => {
         if (savingRef.current) return;
-        savingRef.current = true;
         const state = stateRef.current;
+        if (!state.sourceBuffer) {
+            toast.error('Nothing to save');
+            return;
+        }
+        savingRef.current = true;
         try {
             const project = projectFromDawState(state);
             // A picked file is saved as a copy in the project folder, never over the original.

@@ -269,6 +269,21 @@ test('while the next track loads, Save still saves the project on screen', async
     assert.equal(daw.state.trackMeta.title, 'Bbb');
 });
 
+test('Save writes nothing before the first track is there', async () => {
+    const daw = await openEditor();
+    const decoded = hold(`audio ${audioOf('Aaa')}`);
+    await daw.loadTrack('Aaa');
+    const saving = daw.save();
+    await settle();
+    assert.equal(prompts.length, 0, 'it would save an empty project under the typed name');
+    await saving;
+    decoded();
+    await settle();
+
+    assert.deepEqual(writes, []);
+    assert.equal(daw.state.project.name, 'Aaa (Edit)');
+});
+
 test('a track that cannot be loaded leaves the editor as it was', async () => {
     const daw = await openEditor();
     await daw.loadTrack('Aaa');
