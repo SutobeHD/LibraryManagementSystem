@@ -21,6 +21,9 @@ import {
     IMPORT_CONVERT_DEFAULT_TARGET,
     IMPORT_TASK_POLL_INTERVAL_MS,
 } from '../config/constants';
+import { useContextMenu } from './shared/ContextMenu';
+import { MENU_ACTIONS } from './shared/menuActions';
+import { importFileMenuItems, importViewMenuItems } from './shared/viewMenus';
 
 const AUDIO_EXTENSIONS = [
     '.wav',
@@ -134,6 +137,7 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
     const [files, setFiles] = useState([]);
     const [isDragging, setIsDragging] = useState(false);
     const [importing, setImporting] = useState(false);
+    const menu = useContextMenu();
     const [conversionEnabled, setConversionEnabled] = useState(false);
     const [targetFormat, setTargetFormat] = useState(IMPORT_CONVERT_DEFAULT_TARGET);
     const [bitrate, setBitrate] = useState(String(IMPORT_CONVERT_DEFAULT_KBPS));
@@ -554,7 +558,23 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
         qualityStats.total > 0 ? Math.round((qualityStats.lossless / qualityStats.total) * 100) : 0;
 
     return (
-        <div className="flex h-full bg-mx-deepest animate-fade-in">
+        <div
+            className="flex h-full bg-mx-deepest animate-fade-in"
+            onContextMenu={(e) =>
+                menu.open(
+                    e,
+                    importViewMenuItems(
+                        { importing, fileCount: files.length },
+                        {
+                            browseFiles: () => document.getElementById('fileInput')?.click(),
+                            browseFolder,
+                            start: startImport,
+                        }
+                    )
+                )
+            }
+        >
+            {menu.node}
             {/* Left panel — drop zone + file list */}
             <div className="flex-1 flex flex-col overflow-hidden">
                 <div className="px-6 py-4 border-b border-line-subtle">
@@ -644,6 +664,21 @@ const ImportView = ({ onSelectTrack, onImportComplete }) => {
                                     <div
                                         key={f.id}
                                         className="p-2.5 border-b border-line-subtle flex items-center gap-3 group hover:bg-mx-hover transition-colors"
+                                        onContextMenu={(e) =>
+                                            menu.open(
+                                                e,
+                                                importFileMenuItems(
+                                                    { ...f, name: f.file.name },
+                                                    { importing },
+                                                    {
+                                                        ...MENU_ACTIONS,
+                                                        remove: removeFile,
+                                                        openInEditor: (id) => onSelectTrack({ id }),
+                                                    }
+                                                ),
+                                                f.file.name
+                                            )
+                                        }
                                     >
                                         <div className="w-8 h-8 bg-mx-input rounded-mx-sm flex items-center justify-center shrink-0 border border-line-subtle">
                                             <FileAudio size={16} className="text-amber2" />

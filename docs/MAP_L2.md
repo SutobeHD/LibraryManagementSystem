@@ -2413,12 +2413,56 @@ fixerModel — the pure half of the metadata-fixer view (no React, no axios), so
 
 node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixer view.
 
+### `frontend/src/components/shared/contextMenuModel.js`
+
+Pure helpers of the app-wide context-menu system (no React, no DOM globals at import),
+
+- `SEPARATOR()` — Pure helpers of the app-wide context-menu system (no React, no DOM globals at import), so node:test…
+- `isEditableTarget()` — export const isTextInput = (el) => !!el && ((el.tagName === 'INPUT' && !NON_TEXT_INPUT_TYPES.includ…
+- `normalizeItems()` — Drop falsy entries, separators at the start or end and runs of separators, so a builder can write `…
+- `selectionAt()` — export function filterSubmenu(children, query) { const q = String(query || '') .trim() .toLowerCase…
+- `isCoveredByDialog()` — export const withSelectionItem = (items, selection, copyItem) => selection ?
+- `shouldOpen()` — Whether `surface` opens its menu for a right-click on `target`.
+- `flyoutSide()` — The side a flyout opens on: right of and down from its row, unless it would leave the window there …
+
+### `frontend/src/components/shared/contextMenus.test.js`
+
+node --test frontend/src/components/shared/contextMenus.test.js The app-wide context-menu system: the item model (separator tidy-up, submen…
+
+### `frontend/src/components/shared/menuActions.js`
+
+Side effects shared by context-menu items: clipboard, Explorer, external links.
+
+- `copyText()`
+- `MENU_ACTIONS()` — export async function revealPath(path) { try { await api.post('/api/file/reveal', { path }); return…
+
 ### `frontend/src/components/shared/seededWaveform.js`
 
 seededWaveform — deterministic pseudo-waveform generator + painter.
 
 - `waveAmps()` — export function hashSeed(input) { const str = String(input ??
 - `drawSeededWave()` — Paint a seeded waveform onto `canvas`, sized to its parent's width.
+
+### `frontend/src/components/shared/viewMenus.js`
+
+Item builders for every right-click menu in the app (shared/ContextMenu.jsx renders
+
+- `trackIdOf()`
+- `trackPathOf()`
+- `artistTitle()`
+- `trackMenuItems()` — ── Library: track rows (TrackTable) ───────────────────────────────────────── a: { play?, edit, edi…
+- `isRootNode()` — export function columnMenuItems(columns, visible, toggle) { return columns .filter((c) => !c.fixed)…
+- `playlistMenuItems()` — a: { select, editSmart, rename, duplicate, exportXml, remove, createFolder(node), createPlaylist(no…
+- `catalogViewMenuItems()` — ── Library: label / album cards (MetadataView) ────────────────────────────── export function catal…
+- `rankingSourceMenuItems()` — ── Ranking: source list ───────────────────────────────────────────────────── source: { name, folde…
+- `downloadViewMenuItems()` — ── Import manager (DownloadManagerView) ───────────────────────────────────── export function downl…
+- `scViewMenuItems()` — ── SoundCloud downloader ──────────────────────────────────────────────────── export function scTas…
+- `usbDeviceMenuItems()` — ── USB export ─────────────────────────────────────────────────────────────── state: { connected, r…
+- `duplicateGroupMenuItems()` — export function usbViewMenuItems({ scanning, syncing, connectedProfiles }, a) { return [ { id: 'sca…
+- `duplicateTrackMenuItems()` — state: { isMaster, willRemove }.
+- `formatConverterMenuItems()` — export function duplicateViewMenuItems({ scanning, cancelling, canCancel }, a) { if (scanning && a.…
+- `importFileMenuItems()` — export function formatConverterFileMenuItems(file, a) { const path = file.source || ''; return norm…
+- `xmlCleanMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
 
 ### `frontend/src/components/usePhraseBatch.js`
 
@@ -2904,7 +2948,7 @@ ToolsView — Smart Rename and Batch Comment, one tool per Utilities tab (`util-
 
 ### `frontend/src/components/TrackTable.jsx`
 
-*(no module docstring)*
+TrackTable — the virtualized track list of the Library and every view that lists tracks:
 
 ### `frontend/src/components/UsbSettingsView.jsx`
 
@@ -6907,6 +6951,15 @@ Security regression tests for app/soundcloud_downloader.
 - `  TestTranscodingChoice.test_a_403_on_signing_is_respected()` — SoundCloud refusing the account is final — no other candidate is tried.
 - `  TestTranscodingChoice.test_plain_hls_is_found_behind_encrypted_entries()`
 - `  TestTranscodingChoice.test_drm_only_track_is_refused_without_signing()`
+
+### `tests/test_soundcloud_downloader_tasks.py`
+
+What ``GET /api/soundcloud/tasks`` tells the UI about a download.
+
+- `audio()`
+- `test_every_task_carries_the_track_link()`
+- `test_a_request_without_a_link_falls_back_to_the_registry()` — ``POST /api/soundcloud/download {sc_track_id}`` sends no url.
+- `test_an_unknown_link_is_an_empty_string()` — The UI tests ``task.url || ''``; None would reach it as JSON null.
 
 ### `tests/test_soundcloud_log_redaction.py`
 

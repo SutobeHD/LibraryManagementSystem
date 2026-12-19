@@ -20,6 +20,9 @@ import {
     Volume2,
 } from 'lucide-react';
 import WaveformEditor from './WaveformEditor';
+import { useContextMenu } from './shared/ContextMenu';
+import { MENU_ACTIONS } from './shared/menuActions';
+import { rankingSourceMenuItems } from './shared/viewMenus';
 import GenreSuggestions from './GenreSuggestions';
 import { useHotkeys } from 'react-hotkeys-hook';
 import { toast } from 'react-hot-toast';
@@ -63,7 +66,7 @@ const TagRow = ({ tags, comment, onToggle }) => (
     </div>
 );
 
-const PlaylistNode = ({ node, level = 0, onSelect }) => {
+const PlaylistNode = ({ node, level = 0, onSelect, onMenu }) => {
     const [isOpen, setIsOpen] = useState(false);
     // Backend returns 'Children' (uppercase)
     const children = node.Children || [];
@@ -73,6 +76,13 @@ const PlaylistNode = ({ node, level = 0, onSelect }) => {
         <div>
             <div
                 onClick={() => (hasChildren ? setIsOpen(!isOpen) : onSelect(node))}
+                onContextMenu={(e) =>
+                    onMenu?.(
+                        e,
+                        node,
+                        hasChildren && { open: isOpen, toggle: () => setIsOpen(!isOpen) }
+                    )
+                }
                 className="flex items-center gap-2 py-2 pr-2 cursor-pointer hover:bg-white/5 text-ink-secondary hover:text-white select-none transition-colors rounded-r-xl mr-2"
                 style={{ paddingLeft: `${level * 16 + 12}px` }}
             >
@@ -95,7 +105,13 @@ const PlaylistNode = ({ node, level = 0, onSelect }) => {
             {isOpen && hasChildren && (
                 <div className="border-l border-white/5 ml-4">
                     {children.map((c) => (
-                        <PlaylistNode key={c.ID} node={c} level={level} onSelect={onSelect} />
+                        <PlaylistNode
+                            key={c.ID}
+                            node={c}
+                            level={level}
+                            onSelect={onSelect}
+                            onMenu={onMenu}
+                        />
                     ))}
                 </div>
             )}
@@ -125,6 +141,7 @@ const RankingView = ({ libraryStatus, appMode }) => {
     const [isPlaying, setIsPlaying] = useState(true); // Auto-play default
     const isMountedRef = React.useRef(true);
     const wavesurferRef = React.useRef(null);
+    const menu = useContextMenu();
 
     useEffect(() => {
         isMountedRef.current = true;
@@ -372,6 +389,21 @@ const RankingView = ({ libraryStatus, appMode }) => {
             });
     };
 
+    // `folder`: { open, toggle } for a playlist folder — it expands instead of ranking.
+    const openSourceMenu = (e, item, name, folder) =>
+        menu.open(
+            e,
+            rankingSourceMenuItems(
+                { name, folder: !!folder, open: folder?.open },
+                {
+                    start: () => handleSelectSource(item),
+                    toggle: folder?.toggle,
+                    copy: MENU_ACTIONS.copy,
+                }
+            ),
+            name
+        );
+
     if (!selectedPlaylist) {
         const SOURCE_TABS = [
             { id: 'playlist', label: 'Playlists', Icon: ListMusic },
@@ -381,6 +413,7 @@ const RankingView = ({ libraryStatus, appMode }) => {
         ];
         return (
             <div className="h-full flex flex-col">
+                {menu.node}
                 {/* Source tabs — identical flat strip to the Library workspace nav */}
                 <div className="flex items-stretch h-9 bg-mx-shell/40 border-b border-line-subtle shrink-0 px-2 gap-1 select-none">
                     {SOURCE_TABS.map(({ id, label, Icon }) => {
@@ -428,6 +461,9 @@ const RankingView = ({ libraryStatus, appMode }) => {
                                         key={n.ID}
                                         node={n}
                                         onSelect={handleSelectSource}
+                                        onMenu={(e, node, folder) =>
+                                            openSourceMenu(e, node, node.Name, folder)
+                                        }
                                     />
                                 ))
                             )}
@@ -438,6 +474,7 @@ const RankingView = ({ libraryStatus, appMode }) => {
                                 <div
                                     key={item.id}
                                     onClick={() => handleSelectSource(item)}
+                                    onContextMenu={(e) => openSourceMenu(e, item, item.name)}
                                     className="bg-mx-card/40 hover:bg-amber2/10 border border-white/5 hover:border-amber2/50 p-6 rounded-xl cursor-pointer transition-all group flex flex-col items-center justify-center text-center gap-2"
                                 >
                                     <div className="w-16 h-16 rounded-full bg-mx-shell flex items-center justify-center mb-2 group-hover:scale-110 transition-transform border border-white/5 text-ink-muted group-hover:text-amber2">
