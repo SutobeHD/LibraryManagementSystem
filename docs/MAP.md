@@ -176,7 +176,11 @@
 | `frontend/src/components/format-swap/rollbackCopy.test.js` | node:test — `node --test frontend/src/components/format-swap/rollbackCopy.test.js` |
 | `frontend/src/components/metadataFixer/fixerModel.js` | fixerModel — the pure half of the metadata-fixer view (no React, no axios), so the selection rules are testab… |
 | `frontend/src/components/metadataFixer/fixerModel.test.js` | node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixe… |
+| `frontend/src/components/shared/contextMenuModel.js` | Pure helpers of the app-wide context-menu system (no React, no DOM globals at import), |
+| `frontend/src/components/shared/contextMenus.test.js` | node --test frontend/src/components/shared/contextMenus.test.js The app-wide context-menu system: the item mo… |
+| `frontend/src/components/shared/menuActions.js` | Side effects shared by context-menu items: clipboard, Explorer, external links. |
 | `frontend/src/components/shared/seededWaveform.js` | seededWaveform — deterministic pseudo-waveform generator + painter. |
+| `frontend/src/components/shared/viewMenus.js` | Item builders for every right-click menu in the app (shared/ContextMenu.jsx renders |
 | `frontend/src/components/usePhraseBatch.js` | usePhraseBatch — start + poll a phrase-cue batch job. |
 | `frontend/src/components/waveform/computeBeats.js` | Builds the beat array used for grid rendering + snap-to-grid. |
 | `frontend/src/components/waveform/persistence.js` | localStorage auto-save (cuts + cues, keyed by track.id) |
@@ -252,7 +256,7 @@
 | `frontend/src/components/SoundCloudView.jsx` | PRIVACY: do not hold the actual OAuth token in React state — the real |
 | `frontend/src/components/ToastContext.jsx` | *(no module docstring)* |
 | `frontend/src/components/ToolsView.jsx` | ToolsView — Smart Rename and Batch Comment, one tool per Utilities tab (`util-rename` / `util-comments`; Util… |
-| `frontend/src/components/TrackTable.jsx` | *(no module docstring)* |
+| `frontend/src/components/TrackTable.jsx` | TrackTable — the virtualized track list of the Library and every view that lists tracks: |
 | `frontend/src/components/UsbSettingsView.jsx` | UsbSettingsView — edit MYSETTING.DAT / MYSETTING2.DAT / DJMMYSETTING.DAT Per-stick CDJ + DJM hardware setting… |
 | `frontend/src/components/UsbView.jsx` | UsbView — Melodex-styled USB device manager (container). |
 | `frontend/src/components/UtilitiesView.jsx` | UtilitiesView — router for the Utilities workspace. |
@@ -354,6 +358,7 @@
 | `tests/test_anlz_usb_export_sync.py` | Full `OneLibraryUsbWriter.sync()` with copy_anlz=True against the real template. |
 | `tests/test_anlz_waveform_values.py` | Value model of the ANLZ waveform tags (app/analysis_engine.py generate_waveform_data). |
 | `tests/test_anlz_writer_guards.py` | Tests for app/anlz_writer.py logic-safety guards + waveform tag headers. |
+| `tests/test_artist_assign_light.py` | POST /api/artists/{id}/local-tracks/{track} answers with a light track row (app/main.py). |
 | `tests/test_artist_attribution.py` | Local attribution tests (T-24 — app/artist_store/attribution.py). |
 | `tests/test_artist_catalogue.py` | Artist-Hub catalogue tests (T-14 — app/artist_store/catalogue.py). |
 | `tests/test_artist_catalogue_routes.py` | Artist-Hub SoundCloud route tests — binding, catalogue, batch download (T-13/T-15). |
@@ -393,6 +398,7 @@
 | `tests/test_duplicate_grouping.py` | Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location index. |
 | `tests/test_duplicate_merge.py` | Duplicate merges: refuse a live library, really merge an XML library. |
 | `tests/test_duplicate_scan.py` | Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job runner. |
+| `tests/test_duplicate_scan_offloop.py` | POST /api/duplicates/scan: the path check runs off the event loop. |
 | `tests/test_duplicate_scan_routes.py` | Duplicate scan routes: start returns at once, one scan at a time, cancel, latest, results. |
 | `tests/test_export_waits_for_beatgrids.py` | The Rekordbox XML export must never write a live library's tracks without beat grids. |
 | `tests/test_external_track_match.py` | external_track_match unit tests (external-track-match-unified-module T-1, T-3..T-10). |
@@ -474,6 +480,7 @@
 | `tests/test_soundcloud_downloader.py` | Download format (``sc_download_format``): the setting and the per-target encode. |
 | `tests/test_soundcloud_downloader_ratelimit.py` | HTTP 429 on the downloader's own SoundCloud API calls: wait, retry, then say so. |
 | `tests/test_soundcloud_downloader_security.py` | Security regression tests for app/soundcloud_downloader. |
+| `tests/test_soundcloud_downloader_tasks.py` | What ``GET /api/soundcloud/tasks`` tells the UI about a download. |
 | `tests/test_soundcloud_log_redaction.py` | Regression guard: no SoundCloud log record may carry a `client_id`. |
 | `tests/test_soundcloud_refresh_route.py` | Route tests for the persistent SoundCloud login (T-19). |
 | `tests/test_stream_chunking.py` | GET /api/stream: file reads happen off the event loop, in 1 MiB chunks. |

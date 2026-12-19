@@ -2419,12 +2419,56 @@ fixerModel — the pure half of the metadata-fixer view (no React, no axios), so
 
 node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixer view.
 
+### `frontend/src/components/shared/contextMenuModel.js`
+
+Pure helpers of the app-wide context-menu system (no React, no DOM globals at import),
+
+- `SEPARATOR()` — Pure helpers of the app-wide context-menu system (no React, no DOM globals at import), so node:test…
+- `isEditableTarget()` — export const isTextInput = (el) => !!el && ((el.tagName === 'INPUT' && !NON_TEXT_INPUT_TYPES.includ…
+- `normalizeItems()` — Drop falsy entries, separators at the start or end and runs of separators, so a builder can write `…
+- `selectionAt()` — export function filterSubmenu(children, query) { const q = String(query || '') .trim() .toLowerCase…
+- `isCoveredByDialog()` — export const withSelectionItem = (items, selection, copyItem) => selection ?
+- `shouldOpen()` — Whether `surface` opens its menu for a right-click on `target`.
+- `flyoutSide()` — The side a flyout opens on: right of and down from its row, unless it would leave the window there …
+
+### `frontend/src/components/shared/contextMenus.test.js`
+
+node --test frontend/src/components/shared/contextMenus.test.js The app-wide context-menu system: the item model (separator tidy-up, submen…
+
+### `frontend/src/components/shared/menuActions.js`
+
+Side effects shared by context-menu items: clipboard, Explorer, external links.
+
+- `copyText()`
+- `MENU_ACTIONS()` — export async function revealPath(path) { try { await api.post('/api/file/reveal', { path }); return…
+
 ### `frontend/src/components/shared/seededWaveform.js`
 
 seededWaveform — deterministic pseudo-waveform generator + painter.
 
 - `waveAmps()` — export function hashSeed(input) { const str = String(input ??
 - `drawSeededWave()` — Paint a seeded waveform onto `canvas`, sized to its parent's width.
+
+### `frontend/src/components/shared/viewMenus.js`
+
+Item builders for every right-click menu in the app (shared/ContextMenu.jsx renders
+
+- `trackIdOf()`
+- `trackPathOf()`
+- `artistTitle()`
+- `trackMenuItems()` — ── Library: track rows (TrackTable) ───────────────────────────────────────── a: { play?, edit, edi…
+- `isRootNode()` — export function columnMenuItems(columns, visible, toggle) { return columns .filter((c) => !c.fixed)…
+- `playlistMenuItems()` — a: { select, editSmart, rename, duplicate, exportXml, remove, createFolder(node), createPlaylist(no…
+- `catalogViewMenuItems()` — ── Library: label / album cards (MetadataView) ────────────────────────────── export function catal…
+- `rankingSourceMenuItems()` — ── Ranking: source list ───────────────────────────────────────────────────── source: { name, folde…
+- `downloadViewMenuItems()` — ── Import manager (DownloadManagerView) ───────────────────────────────────── export function downl…
+- `scViewMenuItems()` — ── SoundCloud downloader ──────────────────────────────────────────────────── export function scTas…
+- `usbDeviceMenuItems()` — ── USB export ─────────────────────────────────────────────────────────────── state: { connected, r…
+- `duplicateGroupMenuItems()` — export function usbViewMenuItems({ scanning, syncing, connectedProfiles }, a) { return [ { id: 'sca…
+- `duplicateTrackMenuItems()` — state: { isMaster, willRemove }.
+- `formatConverterMenuItems()` — export function duplicateViewMenuItems({ scanning, cancelling, canCancel }, a) { if (scanning && a.…
+- `importFileMenuItems()` — export function formatConverterFileMenuItems(file, a) { const path = file.source || ''; return norm…
+- `xmlCleanMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
 
 ### `frontend/src/components/usePhraseBatch.js`
 
@@ -2908,7 +2952,7 @@ ToolsView — Smart Rename and Batch Comment, one tool per Utilities tab (`util-
 
 ### `frontend/src/components/TrackTable.jsx`
 
-*(no module docstring)*
+TrackTable — the virtualized track list of the Library and every view that lists tracks:
 
 ### `frontend/src/components/UsbSettingsView.jsx`
 
@@ -3720,6 +3764,17 @@ Tests for app/anlz_writer.py logic-safety guards + waveform tag headers.
 - `test_pwv7_header_and_7_bit_clamp()`
 - `test_pwv5_header_and_bit_layout()`
 - `test_pwv3_out_of_range_clamped_preserves_count()`
+
+### `tests/test_artist_assign_light.py`
+
+POST /api/artists/{id}/local-tracks/{track} answers with a light track row (app/main.py).
+
+- `library()`
+- `test_assign_answers_a_light_row()`
+- `test_clear_answers_a_light_row()`
+- `test_light_false_keeps_the_full_row()`
+- `test_the_cached_track_keeps_its_grid()`
+- `test_exclude_answers_no_row()`
 
 ### `tests/test_artist_attribution.py`
 
@@ -5077,6 +5132,15 @@ Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job 
 - `test_cancel_ends_the_scan_while_a_decode_hangs()`
 - `test_a_decode_that_never_returns_fails_the_scan()`
 - `test_scan_control_kills_registered_processes()`
+
+### `tests/test_duplicate_scan_offloop.py`
+
+POST /api/duplicates/scan: the path check runs off the event loop.
+
+- `started()`
+- `test_scan_checks_paths_in_a_worker_thread()`
+- `test_scan_without_an_existing_file_is_400()`
+- `test_scan_while_one_runs_is_409_before_any_path_check()`
 
 ### `tests/test_duplicate_scan_routes.py`
 
@@ -6883,6 +6947,15 @@ Security regression tests for app/soundcloud_downloader.
 - `  TestTranscodingChoice.test_a_403_on_signing_is_respected()` — SoundCloud refusing the account is final — no other candidate is tried.
 - `  TestTranscodingChoice.test_plain_hls_is_found_behind_encrypted_entries()`
 - `  TestTranscodingChoice.test_drm_only_track_is_refused_without_signing()`
+
+### `tests/test_soundcloud_downloader_tasks.py`
+
+What ``GET /api/soundcloud/tasks`` tells the UI about a download.
+
+- `audio()`
+- `test_every_task_carries_the_track_link()`
+- `test_a_request_without_a_link_falls_back_to_the_registry()` — ``POST /api/soundcloud/download {sc_track_id}`` sends no url.
+- `test_an_unknown_link_is_an_empty_string()` — The UI tests ``task.url || ''``; None would reach it as JSON null.
 
 ### `tests/test_soundcloud_log_redaction.py`
 

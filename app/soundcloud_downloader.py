@@ -1377,7 +1377,7 @@ class SoundCloudDownloader:
 
         Args:
           sc_track_id       : SoundCloud numeric track ID (as string)
-          sc_permalink_url  : SC track URL (for registry / logging)
+          sc_permalink_url  : SC track URL (registry row + the task's `url`)
           title, artist     : Track metadata for file naming + registry
           duration_ms       : Track duration in ms (from SC API)
           downloadable      : Must be True — from SC API 'downloadable' field
@@ -1401,11 +1401,14 @@ class SoundCloudDownloader:
         # ── Gate: Deduplication — skip download but STILL link to playlist ────
         existing = _dedup_record(sc_track_id)
         if existing is not None:
+            # A request by track id alone brings no link; the registry kept the first one.
+            task_url = sc_permalink_url or existing.get("sc_permalink_url") or ""
             retry_file = _import_retry_file(existing)
             if retry_file is not None:
                 return self._retry_import(
                     task_id,
                     sc_track_id=sc_track_id,
+                    url=task_url,
                     title=title,
                     artist=artist,
                     file_path=retry_file,
@@ -1450,6 +1453,7 @@ class SoundCloudDownloader:
                 {
                     "id": task_id,
                     "sc_track_id": sc_track_id,
+                    "url": task_url,
                     "title": title,
                     "artist": artist,
                     "playlist_title": sc_playlist_title or "",
@@ -1489,6 +1493,7 @@ class SoundCloudDownloader:
             {
                 "id": task_id,
                 "sc_track_id": sc_track_id,
+                "url": sc_permalink_url or "",
                 "title": title,
                 "artist": artist,
                 "playlist_title": sc_playlist_title or "",
@@ -1924,6 +1929,7 @@ class SoundCloudDownloader:
         task_id: str,
         *,
         sc_track_id: str,
+        url: str,
         title: str,
         artist: str,
         file_path: Path,
@@ -1940,6 +1946,7 @@ class SoundCloudDownloader:
             {
                 "id": task_id,
                 "sc_track_id": sc_track_id,
+                "url": url,
                 "title": title,
                 "artist": artist,
                 "playlist_title": sc_playlist_title or "",

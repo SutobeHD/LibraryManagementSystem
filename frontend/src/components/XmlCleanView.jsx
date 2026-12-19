@@ -3,6 +3,9 @@ import api from '../api/api';
 import { XML_IMPORT_TIMEOUT_MS } from '../config/constants';
 import { confirmModal } from './ConfirmModal';
 import { Upload, FileCode, CheckCircle, AlertTriangle, Zap, Server } from 'lucide-react';
+import { useContextMenu } from './shared/ContextMenu';
+import { MENU_ACTIONS } from './shared/menuActions';
+import { xmlCleanMenuItems } from './shared/viewMenus';
 
 const XmlCleanView = () => {
     const [dragActive, setDragActive] = useState(false);
@@ -10,6 +13,7 @@ const XmlCleanView = () => {
     const [scanning, setScanning] = useState(false);
     const [scanResult, setScanResult] = useState(null);
     const [error, setError] = useState(null);
+    const menu = useContextMenu();
 
     const handleDrag = (e) => {
         e.preventDefault();
@@ -59,7 +63,27 @@ const XmlCleanView = () => {
     };
 
     return (
-        <div className="p-12 h-full flex flex-col items-center justify-center bg-transparent text-white overflow-y-auto">
+        <div
+            className="p-12 h-full flex flex-col items-center justify-center bg-transparent text-white overflow-y-auto"
+            onContextMenu={(e) =>
+                menu.open(
+                    e,
+                    xmlCleanMenuItems(
+                        { hasFile: !!file, scanning, hasResult: !!scanResult, error },
+                        {
+                            ...MENU_ACTIONS,
+                            choose: () => document.getElementById('fileUpload')?.click(),
+                            scan: startScan,
+                            reset: () => {
+                                setFile(null);
+                                setScanResult(null);
+                            },
+                        }
+                    )
+                )
+            }
+        >
+            {menu.node}
             <div className="text-center mb-10">
                 <h1 className="text-5xl font-bold mb-4 flex items-center justify-center gap-4 drop-shadow-lg">
                     <Server size={48} className="text-amber2" />

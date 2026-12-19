@@ -2,6 +2,9 @@ import React, { useState, useMemo } from 'react';
 import { useTaskPolling, IMPORT_TASKS_ENDPOINT, SC_TASKS_ENDPOINT } from '../hooks/useTaskPolling';
 import RecognitionPanel from './downloads/RecognitionPanel';
 import { formatBadge } from '../utils/downloadFormat';
+import { useContextMenu } from './shared/ContextMenu';
+import { MENU_ACTIONS } from './shared/menuActions';
+import { downloadTaskMenuItems, downloadViewMenuItems } from './shared/viewMenus';
 import {
     Download,
     CheckCircle,
@@ -153,7 +156,7 @@ const FormatBadge = ({ task }) => {
     );
 };
 
-const TaskCard = ({ task }) => {
+const TaskCard = ({ task, onContextMenu }) => {
     const isFailed = FAILURE_STATES.has(task.status);
     const isSkip = SKIP_STATES.has(task.status);
     const isDone = task.status === 'Completed' || isSkip;
@@ -161,6 +164,7 @@ const TaskCard = ({ task }) => {
 
     return (
         <div
+            onContextMenu={onContextMenu}
             className={`p-4 rounded-2xl border transition-all
             ${
                 isFailed
@@ -316,6 +320,7 @@ const DownloadManagerView = () => {
     // running for the progress banner either way. null = live.
     const [pausedSnapshot, setPausedSnapshot] = useState(null);
     const autoRefresh = pausedSnapshot === null;
+    const menu = useContextMenu();
 
     const scTasks = (autoRefresh ? scPoll.data : pausedSnapshot.sc) || NO_TASKS;
     const importTasks = (autoRefresh ? importPoll.data : pausedSnapshot.imp) || NO_TASKS;
@@ -384,7 +389,19 @@ const DownloadManagerView = () => {
     }, [allTasks, filter]);
 
     return (
-        <div className="h-full flex flex-col bg-transparent text-white overflow-hidden">
+        <div
+            className="h-full flex flex-col bg-transparent text-white overflow-hidden"
+            onContextMenu={(e) =>
+                menu.open(
+                    e,
+                    downloadViewMenuItems(
+                        { live: autoRefresh },
+                        { refresh: refreshNow, toggleLive: toggleAutoRefresh }
+                    )
+                )
+            }
+        >
+            {menu.node}
             {/* Header */}
             <div className="px-6 pt-6 pb-3 border-b border-white/5">
                 <div className="flex items-center justify-between mb-4">
@@ -515,7 +532,15 @@ const DownloadManagerView = () => {
                         </p>
                     </div>
                 ) : (
-                    visible.map((t) => <TaskCard key={t.id || t.sc_track_id} task={t} />)
+                    visible.map((t) => (
+                        <TaskCard
+                            key={t.id || t.sc_track_id}
+                            task={t}
+                            onContextMenu={(e) =>
+                                menu.open(e, downloadTaskMenuItems(t, MENU_ACTIONS), t.title)
+                            }
+                        />
+                    ))
                 )}
             </div>
         </div>
