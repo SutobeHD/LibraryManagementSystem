@@ -13,6 +13,7 @@ from __future__ import annotations
 import gc
 import importlib.util
 import json
+import logging
 import shutil
 import struct
 import sys
@@ -25,6 +26,13 @@ from app import usb_history
 from app.usb_history import HistoryEntry, StickHistory, plan_slots
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def _every_log_record_is_kept(caplog):
+    """Some handlers keep their records. An rbox error in one would keep, through its
+    traceback, the handle of the function that met it, and the stick DB open."""
+    caplog.set_level(logging.DEBUG)
 
 
 # ─── slot plan ───────────────────────────────────────────────────────────

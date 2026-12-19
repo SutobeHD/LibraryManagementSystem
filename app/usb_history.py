@@ -35,6 +35,9 @@ rbox 0.1.7 quirks this module works around (measured on a template copy):
 - One row with a NULL where rbox expects a value makes every list read of its
   table fail (`get_contents`, `get_histories`). Reading by id still works for the
   others, so the rows are found that way (`_scan_ids`).
+- There is no `close()`: the file stays open as long as anything refers to the
+  handle. An exception does, through the frames of its traceback, and a kept log
+  record keeps the exceptions passed to it. Functions that get a `db` log `str(exc)`.
 
 export.pdb history is not carried: there is no verified page layout for
 tables 11/12 in the writer (registry todo, usb-onelibrary-export).
@@ -173,7 +176,7 @@ def _history_ids(db: Any) -> list[int]:
         readable, half = _scan_ids(db.get_history_by_id)
         if not half:  # not an empty column: calling this "no plays" would lose them
             raise
-        logger.info("[USB-history] history lists read one by one: %s", exc)
+        logger.info("[USB-history] history lists read one by one: %s", str(exc))
         return sorted(readable + half)
 
 
@@ -188,7 +191,7 @@ def _contents(db: Any) -> list[Any]:
     try:
         return list(db.get_contents())
     except Exception as exc:  # rbox OneLibraryError
-        logger.info("[USB-history] content rows read one by one: %s", exc)
+        logger.info("[USB-history] content rows read one by one: %s", str(exc))
     for cid in _scan_ids(db.get_content_by_id)[1]:
         db.delete_content(cid)
         logger.warning("[USB-history] half-written content row %d removed", cid)
@@ -414,11 +417,11 @@ def drop_entries(db: Any, history: StickHistory, kept: set[int]) -> dict[str, in
         try:
             db.delete_history_content(hid, cid)
         except Exception as exc:  # rbox 0.1.7 raises after deleting; read it back
-            logger.debug("[USB-history] delete_history_content(%d, %d): %s", hid, cid, exc)
+            logger.debug("[USB-history] delete_history_content(%d, %d): %s", hid, cid, str(exc))
         try:
             left = any(int(c.id) == cid for c in db.get_history_contents(hid))
         except Exception as exc:  # rbox OneLibraryError
-            logger.warning("[USB-history] list %d not read back: %s", hid, exc)
+            logger.warning("[USB-history] list %d not read back: %s", hid, str(exc))
             continue
         if left:
             logger.warning(

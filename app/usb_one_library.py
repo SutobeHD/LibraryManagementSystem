@@ -1252,7 +1252,9 @@ class OneLibraryUsbWriter:
                             db, slot, src_path, art_manifest, t.get("artwork")
                         )
                     except Exception as exc:
-                        logger.debug("[OneLibrary] artwork skipped for slot %s: %s", slot.id, exc)
+                        logger.debug(
+                            "[OneLibrary] artwork skipped for slot %s: %s", slot.id, str(exc)
+                        )
                 elif audio_on_stick is not None and slot.image_id:
                     art_id = int(slot.image_id)
 
@@ -1390,7 +1392,9 @@ class OneLibraryUsbWriter:
         # CRITICAL: the `del db` MUST run in this scope — passing `db` to
         # a helper and `del`-ing the parameter inside the helper only
         # drops the local binding; the outer ref keeps the rbox object
-        # alive and the handle is never released. Same trap with closures.
+        # alive and the handle is never released. Same trap with closures, and
+        # with an rbox error kept in a log record: its traceback holds the frames
+        # of the helpers that had `db`. Helpers therefore log `str(exc)`.
         # Verified: helper-based del leaves -wal=387312 B; inline del
         # leaves -wal=0 B.
         try:
@@ -1588,7 +1592,7 @@ class OneLibraryUsbWriter:
                     continue
                 album = db.get_album_by_id(int(row.album_id)) if row.album_id else None
             except Exception as exc:  # rbox OneLibraryError: the row goes as before
-                logger.warning("[OneLibrary] stick row %s not read back: %s", slot.id, exc)
+                logger.warning("[OneLibrary] stick row %s not read back: %s", slot.id, str(exc))
                 continue
             for table in _REF_TABLES:
                 ref = getattr(row, f"{table}_id", None)
@@ -1632,7 +1636,7 @@ class OneLibraryUsbWriter:
         try:
             paths = {int(c.id): c.path or "" for c in db.get_contents()}
         except Exception as exc:  # rbox OneLibraryError: nothing to remember this time
-            logger.warning("[OneLibrary] track paths not read back: %s", exc)
+            logger.warning("[OneLibrary] track paths not read back: %s", str(exc))
             return {}
         return {
             str(tid): paths[int(cid)] for tid, cid in content_id_map.items() if paths.get(int(cid))
@@ -1698,7 +1702,7 @@ class OneLibraryUsbWriter:
             try:
                 blank[table] = int(make().id)
             except Exception as exc:  # rbox OneLibraryError: the row keeps its old ref
-                logger.warning("[OneLibrary] blank %s row not created: %s", table, exc)
+                logger.warning("[OneLibrary] blank %s row not created: %s", table, str(exc))
                 continue
             template_refs[table].add(blank[table])
         return blank
@@ -1772,7 +1776,7 @@ class OneLibraryUsbWriter:
                     "[OneLibrary] create_content failed, no half-written row at id %d (%r): %s",
                     new_id,
                     found,
-                    exc,
+                    str(exc),
                 )
                 return None
         else:
@@ -1789,12 +1793,12 @@ class OneLibraryUsbWriter:
             db.update_content(slot)
             return db.get_content_by_id(new_id)
         except Exception as exc:
-            logger.warning("[OneLibrary] Content slot %d repair failed: %s", new_id, exc)
+            logger.warning("[OneLibrary] Content slot %d repair failed: %s", new_id, str(exc))
             try:
                 db.delete_content(new_id)
             except Exception as del_exc:
                 logger.error(
-                    "[OneLibrary] Could not remove broken content row %d: %s", new_id, del_exc
+                    "[OneLibrary] Could not remove broken content row %d: %s", new_id, str(del_exc)
                 )
             return None
 
@@ -1823,7 +1827,7 @@ class OneLibraryUsbWriter:
                     deleted += 1
                 except Exception as exc:  # rbox OneLibraryError; keep the row, go on
                     logger.warning(
-                        "[OneLibrary] template %s %d not deleted: %s", table, row_id, exc
+                        "[OneLibrary] template %s %d not deleted: %s", table, row_id, str(exc)
                     )
         if deleted:
             logger.info("[OneLibrary] dropped %d unused template reference row(s)", deleted)
@@ -1844,7 +1848,7 @@ class OneLibraryUsbWriter:
                 album.artist_id = artist  # rbox skips None here, as for content refs
                 db.update_album(album)
         except Exception as exc:  # rbox OneLibraryError
-            logger.warning("[OneLibrary] artist of album %d not updated: %s", album_id, exc)
+            logger.warning("[OneLibrary] artist of album %d not updated: %s", album_id, str(exc))
 
     @staticmethod
     def _clear_image_paths(db, live: set[int]) -> None:
@@ -1860,7 +1864,7 @@ class OneLibraryUsbWriter:
                     image.path = ""
                     db.update_image(image)
         except Exception as exc:  # rbox OneLibraryError
-            logger.warning("[OneLibrary] image rows without a cover not cleared: %s", exc)
+            logger.warning("[OneLibrary] image rows without a cover not cleared: %s", str(exc))
 
     @staticmethod
     def _set_number_of_contents(db, count: int) -> None:
@@ -1870,7 +1874,7 @@ class OneLibraryUsbWriter:
             prop.number_of_contents = count
             db.update_property(prop)
         except Exception as exc:  # rbox OneLibraryError, or no property row (IndexError)
-            logger.warning("[OneLibrary] numberOfContents update skipped: %s", exc)
+            logger.warning("[OneLibrary] numberOfContents update skipped: %s", str(exc))
 
     def _reopen_for_recovery(self) -> None:
         """Open + immediately close the DB once more to force WAL recovery.
@@ -2177,7 +2181,7 @@ class OneLibraryUsbWriter:
                         logger.debug(
                             "[OneLibrary] PDB playlist_contents skipped for %s: %s",
                             p.id,
-                            exc,
+                            str(exc),
                         )
 
         # ── Write ──────────────────────────────────────────────────────
@@ -2269,7 +2273,7 @@ class OneLibraryUsbWriter:
                 image_id = int(img.id)
                 slot.image_id = image_id
             except Exception as exc:
-                logger.debug("[OneLibrary] create_image failed: %s", exc)
+                logger.debug("[OneLibrary] create_image failed: %s", str(exc))
                 return None
 
         result = usb_artwork.write_artwork_pair(
@@ -2289,7 +2293,7 @@ class OneLibraryUsbWriter:
                 img_row.path = usb_artwork.usb_relative_path(int(image_id))
                 db.update_image(img_row)
         except Exception as exc:
-            logger.debug("[OneLibrary] update_image path skipped: %s", exc)
+            logger.debug("[OneLibrary] update_image path skipped: %s", str(exc))
             return None
         return int(image_id)
 
@@ -2522,7 +2526,7 @@ class OneLibraryUsbWriter:
                                     "(pl=%s,content=%s): %s",
                                     one_id,
                                     content_id_str,
-                                    e,
+                                    str(e),
                                 )
                         logger.info(
                             "[OneLibrary] playlist '%s' linked %d/%d tracks",
