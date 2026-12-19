@@ -14,7 +14,7 @@ from typing import Any, BinaryIO
 
 from app.config import EXPORT_DIR, TEMP_DIR
 
-from . import audio_twins, defects, files, writer
+from . import defects, files, writer
 from .defects import Report
 from .source import CHUNK_BYTES, MAX_XML_BYTES, Cancelled, Source, XmlSourceError, open_source
 from .writer import Choice, Choices
@@ -177,6 +177,9 @@ class XmlCleaner:
             disk = files.Disk()
             report = defects.analyse(source.index, source.repairs, disk, job.step, cancelled)
             if audio:
+                # Here, not at the top: it loads numpy, which the app start must not wait for.
+                from . import audio_twins
+
                 audio_twins.find(report, job.step, cancelled)
             scan = Scan(
                 id=job.id,
