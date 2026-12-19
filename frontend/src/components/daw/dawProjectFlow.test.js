@@ -32,6 +32,7 @@ import {
     prompts,
     resetStubs,
     toasts,
+    waveformLevel,
     writes,
 } from './dawProjectFlow.test.stubs.mjs';
 
@@ -69,13 +70,14 @@ const openEditor = async () => {
             return hook.current.state;
         },
         dispatch: (type, payload) => hook.current.dispatch({ type, payload }),
-        loadTrack: (title) =>
-            step((daw) => {
-                const path = audioOf(title);
-                daw.setActiveTrack({ id: title, Title: title, Artist: 'Artist', BPM: 120, path });
-            }),
+        loadTrack: (title, path = audioOf(title)) =>
+            step((daw) =>
+                daw.setActiveTrack({ id: path, Title: title, Artist: 'Artist', BPM: 120, path })
+            ),
         openProject: (name) =>
             step((daw) => daw.handleOpenProject({ name, filename: `${name}.rbep` })),
+        pickFile: (name, content) =>
+            step((daw) => daw.handleFileSelect({ target: { files: [{ name, content }] } })),
         save: () => step((daw) => daw.handleSave()),
         // The toolbar's name field
         rename: (name) =>
@@ -91,6 +93,13 @@ const comparable = ({ regions, ...state }) => ({
     ...state,
     regions: regions.map(({ id: _id, ...region }) => region),
 });
+
+// Node has no FileReader; the picked "file" carries its text.
+globalThis.FileReader = class {
+    readAsText(file) {
+        this.onload({ target: { result: file.content } });
+    }
+};
 
 beforeEach(resetStubs);
 
@@ -137,6 +146,21 @@ test('a project renamed to the name of another one does not replace it', async (
     assert.equal(contentOf('Theirs'), theirs);
 });
 
+test('a picked .rbep is saved as a copy in the project folder', async () => {
+    putProject('From Rekordbox');
+    const taken = contentOf('From Rekordbox');
+    const daw = await openEditor();
+    await daw.pickFile('From Rekordbox.rbep', FIXTURE.replace('Test Artist', 'Somebody'));
+    assert.equal(daw.state.trackMeta.artist, 'Somebody');
+
+    const saving = daw.save();
+    await settle();
+    prompts[0].answer(prompts[0].defaultValue);
+    await saving;
+    assert.deepEqual(writes, [{ name: 'From Rekordbox (2)', overwrite: false }]);
+    assert.equal(contentOf('From Rekordbox'), taken);
+});
+
 test('a project that opens while Save asks for a name keeps its own file', async () => {
     putProject('Glitch (Edit)');
     putProject('Other', FIXTURE.replace('Test &amp; Wavegro&#223;', 'Other'));
@@ -165,20 +189,24 @@ test('a project that opens while Save asks for a name keeps its own file', async
 
 test('a track loaded while a save is on its way does not get the saved file', async () => {
     const daw = await openEditor();
-    await daw.loadTrack('Aaa');
+    await daw.loadTrack('Intro');
     const written = hold('save');
     const saving = daw.save();
-    await daw.loadTrack('Bbb');
+    await daw.loadTrack('Intro', 'C:/Music/other/Intro.flac'); // another track, same title
     written();
     await saving;
+    assert.deepEqual(daw.state.project, { name: 'Intro (Edit)', filepath: '', dirty: false });
 
-    assert.deepEqual(daw.state.project, { name: 'Bbb (Edit)', filepath: '', dirty: false });
-    await daw.save();
+    const first = contentOf('Intro (Edit)');
+    const savingSecond = daw.save();
+    await settle();
+    prompts[0].answer(prompts[0].defaultValue);
+    await savingSecond;
     assert.deepEqual(writes, [
-        { name: 'Aaa (Edit)', overwrite: false },
-        { name: 'Bbb (Edit)', overwrite: false },
+        { name: 'Intro (Edit)', overwrite: false },
+        { name: 'Intro (Edit 2)', overwrite: false },
     ]);
-    assert.equal(titleIn('Aaa (Edit)'), 'Aaa');
+    assert.equal(contentOf('Intro (Edit)'), first);
 });
 
 test('a rename made while a save is on its way is kept', async () => {
@@ -215,6 +243,7 @@ test('a library track carries nothing of the project that was open before it', a
     putProject('Before'); // volume 0.75 over the whole edit
     const daw = await openEditor();
     await daw.openProject('Before');
+    assert.equal(engine.stops, 1, 'opening a project stops what plays too');
     assert.equal(daw.state.volumeData.length, 1);
     daw.dispatch('PUSH_UNDO', 'Edit');
     daw.dispatch('SET_HOT_CUE', { index: 0, cue: { name: 'A', time: 4 } });
@@ -298,6 +327,18 @@ test('a track that cannot be loaded leaves the editor as it was', async () => {
     });
 });
 
+test('a load that fails after a newer one is open says nothing', async () => {
+    const daw = await openEditor();
+    const missing = hold(`audio ${audioOf('Aaa')}`);
+    engine.missing.add(audioOf('Aaa'));
+    await daw.loadTrack('Aaa');
+    await daw.loadTrack('Bbb');
+    missing();
+    await settle();
+
+    assert.deepEqual([...toasts.values()], [{ type: 'success', message: 'Track loaded' }]);
+});
+
 // The editor is busy for seconds while audio decodes, and the list stays clickable.
 const start = {
     track: (daw, title) => daw.loadTrack(title),
@@ -352,6 +393,7 @@ test('late waveform peaks of the track before are dropped', async () => {
     analysed();
     await settle();
 
-    assert.equal(daw.state.bandPeaks.path, audioOf('Bbb'));
+    const level = waveformLevel(audioOf('Bbb'));
+    assert.deepEqual(daw.state.bandPeaks.low, [{ min: -level, max: level }]);
     assert.deepEqual(daw.state.fallbackPeaks, [{ path: audioOf('Bbb') }]);
 });

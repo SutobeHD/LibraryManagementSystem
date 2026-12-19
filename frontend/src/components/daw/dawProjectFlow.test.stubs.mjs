@@ -56,6 +56,8 @@ export const analyzer = {
 
 // api/api
 export const fetchTrackBeatGrid = async () => [];
+/** The one peak the backend "measures" in a file: differs between the test's tracks. */
+export const waveformLevel = (path) => path.split('/').pop().charCodeAt(0) / 100;
 const httpError = (status) =>
     Object.assign(new Error(`Request failed with status code ${status}`), {
         response: { status, data: {} },
@@ -65,7 +67,8 @@ export const api = {
     async get(url, { params } = {}) {
         if (url === '/api/audio/waveform') {
             await held.get(`peaks ${params.path}`);
-            return { data: {} }; // no backend waveform: the client-side peaks are used
+            const level = waveformLevel(params.path);
+            return { data: { low: [level], mid: [level], high: [level] } };
         }
         if (url === '/api/projects/rbep/list') {
             return { data: [...files.values()].map(({ name }) => ({ name })) };
