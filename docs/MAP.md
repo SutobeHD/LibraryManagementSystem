@@ -356,6 +356,7 @@
 | `tests/test_anlz_usb_export_sync.py` | Full `OneLibraryUsbWriter.sync()` with copy_anlz=True against the real template. |
 | `tests/test_anlz_waveform_values.py` | Value model of the ANLZ waveform tags (app/analysis_engine.py generate_waveform_data). |
 | `tests/test_anlz_writer_guards.py` | Tests for app/anlz_writer.py logic-safety guards + waveform tag headers. |
+| `tests/test_artist_assign_light.py` | POST /api/artists/{id}/local-tracks/{track} answers with a light track row (app/main.py). |
 | `tests/test_artist_attribution.py` | Local attribution tests (T-24 — app/artist_store/attribution.py). |
 | `tests/test_artist_catalogue.py` | Artist-Hub catalogue tests (T-14 — app/artist_store/catalogue.py). |
 | `tests/test_artist_catalogue_routes.py` | Artist-Hub SoundCloud route tests — binding, catalogue, batch download (T-13/T-15). |
@@ -395,6 +396,7 @@
 | `tests/test_duplicate_grouping.py` | Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location index. |
 | `tests/test_duplicate_merge.py` | Duplicate merges: refuse a live library, really merge an XML library. |
 | `tests/test_duplicate_scan.py` | Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job runner. |
+| `tests/test_duplicate_scan_offloop.py` | POST /api/duplicates/scan: the path check runs off the event loop. |
 | `tests/test_duplicate_scan_routes.py` | Duplicate scan routes: start returns at once, one scan at a time, cancel, latest, results. |
 | `tests/test_export_waits_for_beatgrids.py` | The Rekordbox XML export must never write a live library's tracks without beat grids. |
 | `tests/test_external_track_match.py` | external_track_match unit tests (external-track-match-unified-module T-1, T-3..T-10). |
