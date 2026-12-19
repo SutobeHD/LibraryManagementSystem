@@ -215,6 +215,8 @@ User clicks sync to USB
     → Lock file prevents concurrent syncs
     → Incremental diff — only copies changed tracks
     → Updates USB Rekordbox library DB
+      (exportLibrary.db: template copy, or the stick's own file when it holds
+       plays of tracks that stay — app/usb_history.py)
   → Progress streamed back via SSE or polling
 ```
 
