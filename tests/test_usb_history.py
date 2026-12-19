@@ -481,6 +481,7 @@ def test_failed_write_keeps_the_row_and_its_plays(onelib, tmp_path, no_analysis,
 
     changed = next(t for t in source.tracks if t["title"] == "Track 0001")
     Path(changed["path"]).write_bytes(b"\xff\xfb" + b"\x02" * 200)  # re-tagged: size differs
+    changed["artist"] = "Renamed"
     real_copy = usb_one_library._copy_file_atomic
 
     def full_stick(src: Path, dst: Path) -> None:
@@ -500,28 +501,46 @@ def test_failed_write_keeps_the_row_and_its_plays(onelib, tmp_path, no_analysis,
     )
     after = _state(stick)
     assert after == before
+    assert _dangling_artists(onelib, stick) == []
     tables = onelib._read_pdb(stick / "PIONEER" / "rekordbox" / "export.pdb")
     assert set(onelib._pdb_tracks(tables)) == set(after["rows"])
 
 
-def test_unreachable_pc_files_keep_their_rows(onelib, tmp_path, no_analysis, monkeypatch):
-    """Music drive switched off: the tracks and their files are still on the stick."""
+def _with_covers(source, tmp_path: Path) -> None:
+    """Each track in a folder of its own with a cover.jpg."""
+    from PIL import Image
+
+    for i, t in enumerate(source.tracks):
+        folder = tmp_path / "music" / str(i)
+        folder.mkdir()
+        t["path"] = str(Path(t["path"]).rename(folder / Path(t["path"]).name))
+        Image.new("RGB", (300, 300), (60 * i, 10, 90)).save(folder / "cover.jpg")
+
+
+@pytest.mark.parametrize("copy_new_audio", [True, False], ids=["sync", "metadata-sync"])
+def test_unreachable_pc_files_keep_what_the_stick_has(
+    onelib, tmp_path, no_analysis, monkeypatch, copy_new_audio
+):
+    """Music drive switched off: the files, covers and plays on the stick stay, and the
+    rows still get the library's values."""
     source = onelib._library(tmp_path, 4)
+    _with_covers(source, tmp_path)
     stick = tmp_path / "stick"
     _final(_sync(stick, source))
     before = _state(stick)
 
-    for t in source.tracks[:2]:
-        Path(t["path"]).rename(tmp_path / Path(t["path"]).name)
-        t["artist"] = "Renamed meanwhile"
+    (tmp_path / "music").rename(tmp_path / "drive off")
+    source.tracks[1]["title"] = "New Title"
     _played(monkeypatch, {"Track 0001": 2, "Track 0003": 1})
-    final = _final(_sync(stick, source))
+    final = _final(_sync(stick, source, copy_new_audio=copy_new_audio))
 
     assert final["history"] == {"lists": 1, "kept": 3, "dropped": 0, "lost": 0}
-    assert final["rows_left"] == {"1000": "no_pc_file", "1001": "no_pc_file"}
-    assert "2 more left as the last sync wrote them (PC file not found)" in final["message"]
+    assert final["rows_left"] == {}
+    assert "4 tracks, 4 of them with the file already on the stick" in final["message"]
+    before["rows"][before["ids"]["Track 0001"]]["title"] = "New Title"
+    before["ids"]["New Title"] = before["ids"].pop("Track 0001")
     assert _state(stick) == before
-    assert _dangling_artists(onelib, stick) == []
+    assert len(before["covers"]) == 4
 
 
 def test_plays_only_of_tracks_that_left_rebuild_from_template(
@@ -541,14 +560,8 @@ def test_plays_only_of_tracks_that_left_rebuild_from_template(
 def test_cover_of_a_track_that_left_is_not_named_any_more(
     onelib, tmp_path, no_analysis, monkeypatch
 ):
-    from PIL import Image
-
     source = onelib._library(tmp_path, 4)
-    for i, t in enumerate(source.tracks):
-        folder = tmp_path / "music" / str(i)
-        folder.mkdir()
-        t["path"] = str(Path(t["path"]).rename(folder / Path(t["path"]).name))
-        Image.new("RGB", (300, 300), (60 * i, 10, 90)).save(folder / "cover.jpg")
+    _with_covers(source, tmp_path)
     stick = tmp_path / "stick"
     _final(_sync(stick, source))
     assert len(_state(stick)["covers"]) == 4

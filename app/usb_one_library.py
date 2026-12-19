@@ -107,18 +107,15 @@ def _in_use_event(name: str) -> dict[str, Any]:
 
 #: Why a track's row on a kept stick DB stays as the last sync wrote it.
 LEFT_FAILED = "failed"
-LEFT_NO_PC_FILE = "no_pc_file"
 LEFT_NOT_COPIED = "not_copied"
 _LEFT_TEXT = {
     LEFT_FAILED: "write failed, see log",
-    LEFT_NO_PC_FILE: "PC file not found",
     LEFT_NOT_COPIED: "renamed or re-tagged file not copied by a metadata sync",
 }
 
 
 def left_reasons(rows_left: dict[str, str]) -> str:
-    """`rows_left` (track id -> LEFT_*) for a message: "PC file not found", with
-    several reasons "2 PC file not found; 1 write failed, see log"."""
+    """`rows_left` (track id -> LEFT_*) for a message, with counts when the reasons differ."""
     counts = Counter(rows_left.values())
     if len(counts) == 1:
         return _LEFT_TEXT[next(iter(counts))]
@@ -1137,6 +1134,7 @@ class OneLibraryUsbWriter:
 
         # Stage 2 — populate slots via update_content (the working path)
         not_on_stick = 0
+        no_pc_file = 0
         # Tracks not written: index -> LEFT_*. On a kept stick DB their rows stay
         # (`_keep_left_rows`); on a fresh one the slot goes in Stage 3.
         left: dict[int, str] = {}
@@ -1145,13 +1143,9 @@ class OneLibraryUsbWriter:
             if i >= slot_count or placeholders[i] is None:
                 skipped_overflow += 1
                 continue
-            if audio_copy:
-                pc_file = Path(t["path"]) if t.get("path") else None
-                if pc_file is None or not _exists_safe(pc_file):
-                    if plan is not None and self._row_file_on_stick(placeholders[i], plan):
-                        left[i] = LEFT_NO_PC_FILE
-                        continue
-                elif not copy_new_audio and not _exists_safe(self._planned_dest(t, pc_file)):
+            if not copy_new_audio and audio_copy and t.get("path"):
+                src = Path(t["path"])
+                if _exists_safe(src) and not _exists_safe(self._planned_dest(t, src)):
                     not_on_stick += 1
                     left[i] = LEFT_NOT_COPIED
                     continue
@@ -1189,6 +1183,12 @@ class OneLibraryUsbWriter:
                         _copy_file_atomic(src_path, dest_path)
                     usb_rel_path = self._usb_rel(dest_path)
                     audio_on_stick: Path | None = dest_path
+                elif audio_copy and plan is not None and self._row_file_on_stick(slot, plan):
+                    # PC file out of reach (music drive off): the track keeps the file,
+                    # and below the cover, the last sync copied.
+                    usb_rel_path = slot.path
+                    audio_on_stick = self._on_stick(slot.path)
+                    no_pc_file += 1
                 else:
                     usb_rel_path = ""
                     audio_on_stick = None
@@ -1248,6 +1248,8 @@ class OneLibraryUsbWriter:
                         )
                     except Exception as exc:
                         logger.debug("[OneLibrary] artwork skipped for slot %s: %s", slot.id, exc)
+                elif audio_on_stick is not None and slot.image_id:
+                    art_id = int(slot.image_id)
 
                 # ANLZ sidecars (DAT/EXT/2EX) — beatgrid + cues + waveforms.
                 # Done before update_content so the analysis_data_file_path
@@ -1412,6 +1414,11 @@ class OneLibraryUsbWriter:
                 f", {len(rows_left)} more left as the last sync wrote them "
                 f"({left_reasons(rows_left)})" + history_note
             )
+        if no_pc_file:
+            history_note = (
+                f", {no_pc_file} of them with the file already on the stick (PC file not found)"
+                + history_note
+            )
         result: dict[str, Any] = {"history": history_counts, "rows_left": rows_left}
         if wal_left:
             yield {
@@ -1557,12 +1564,11 @@ class OneLibraryUsbWriter:
         """Slot indices whose stick row stays as the last sync wrote it.
 
         Stage 2 did not write these tracks: an rbox error, a full stick when a
-        changed file is copied again, a PC file out of reach, a renamed file a
-        metadata sync does not copy. Stage 3 would delete their rows and with
-        them the plays and player data of tracks that never left the stick. A
-        row stays when its file is still on the stick; its refs and cover stay
-        in use and it stays in its playlists. A new row (not in `plan.kept`)
-        goes as before.
+        changed file is copied again, a renamed file a metadata sync does not
+        copy. Stage 3 would delete their rows and with them the plays and player
+        data of tracks that never left the stick. A row stays when its file is
+        still on the stick; its refs and cover stay in use and it stays in its
+        playlists. A new row (not in `plan.kept`) goes as before.
         """
         unchanged: set[int] = set()
         for i in left:
