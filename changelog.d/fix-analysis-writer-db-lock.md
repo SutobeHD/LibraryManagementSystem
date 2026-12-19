@@ -9,7 +9,13 @@
   - Fixed: an XML library with one malformed number failed to load, but its
     first tracks stayed open, and the next edit wrote only those back (a file of
     20 tracks was left with 10). After a refused XML import the same happened to
-    the library you had open. A failed load now changes nothing.
+    the library you had open. A failed load now leaves the open library as it
+    was.
+  - Fixed: when the app could not read its XML library at startup, or after
+    "Unload", the next import or new playlist replaced the whole file. One new
+    song in a watched folder was enough: 1 of 20 tracks was left. The file now
+    stays as it is, and the import or playlist fails with the reason. To go on,
+    load or import a working XML; an import keeps the old file as a backup.
   - Fixed: after switching to another XML library, a playlist with the same name
     and position as one in the library before also listed that one's tracks, and
     saved them.

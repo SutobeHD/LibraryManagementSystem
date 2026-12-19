@@ -508,6 +508,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 
 - `db_lock()` — Acquire `_db_write_lock` for the duration of the `with` block.
 - `flush_pending_saves()` — Write every XML library with unsaved changes.
+- `LibraryNotOpen` — Refused: the XML library file is on disk but not in memory, nothing can be added to it.
 - `RekordboxXMLDB`
 - `  RekordboxXMLDB.xml_path()` — Library file path.
 - `  RekordboxXMLDB.xml_path()`
@@ -869,6 +870,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `validate_audio_path()` — Security: Validates that a file path is a real audio file within allowed directories.
 - `safe_error_message()` — Sanitize error messages to avoid leaking internal paths or system info.
 - `validation_exception_handler()` — EC4/EC10: Surface Pydantic 422 validation errors with field-level detail.
+- `library_not_open_handler()` — A new playlist or track while the XML library file is not open: 409 with the reason.
 - `global_exception_handler()` — SECURITY: Catch all unhandled exceptions to prevent hard crashes and data leaks.
 - `FileWriteReq`
 - `ExportRequest`
@@ -7495,6 +7497,13 @@ Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``).
 - `test_load_that_breaks_halfway_keeps_the_open_library()`
 - `test_failed_load_with_nothing_open_reports_no_library()`
 - `test_playlists_hold_what_the_loaded_file_says()`
+- `closed()` — ``mine.xml`` is the library file of the app, but it is not in memory.
+- `test_a_library_that_is_not_open_takes_nothing_new()`
+- `test_no_save_replaces_a_library_that_is_not_open()`
+- `test_import_into_a_library_that_is_not_open_fails()` — What the folder watcher calls for every new file, also right after a failed start.
+- `test_create_playlist_route_says_why()`
+- `test_unload_leaves_no_playlist_an_edit_could_change()`
+- `test_imports_without_a_library_file_start_one()`
 
 ### `tests/test_xml_upload.py`
 
@@ -7506,6 +7515,7 @@ POST /api/xml/clean: refuse a live library, never lose the previous XML library.
 - `test_bad_upload_is_400_and_changes_nothing()`
 - `test_failed_load_puts_the_old_file_back()`
 - `test_upload_that_breaks_halfway_leaves_the_old_library_open()` — The old file came back, but memory kept the upload's first track for the next save.
+- `test_upload_repairs_a_library_that_could_not_be_read()` — The way out after a failed start; the unreadable file is kept as it was.
 - `test_pending_changes_are_saved_into_the_backup_not_over_the_upload()`
 
 

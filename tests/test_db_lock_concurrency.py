@@ -429,6 +429,9 @@ def test_xml_load_and_track_edit_serialise(
         f"<DJ_PLAYLISTS><COLLECTION>{rows}</COLLECTION><PLAYLISTS/></DJ_PLAYLISTS>",
         encoding="utf-8",
     )
+    facade = _facade("xml")
+    assert facade.load_library(str(library_xml))  # race a reload: no save touches an unopened file
+    monkeypatch.setattr(main, "db", facade)
     parse_track = RekordboxXMLDB._parse_track
 
     def gated_parse_track(self: RekordboxXMLDB, node: ET.Element) -> None:
@@ -436,8 +439,6 @@ def test_xml_load_and_track_edit_serialise(
         race.after_read("_parse_track")
 
     monkeypatch.setattr(RekordboxXMLDB, "_parse_track", gated_parse_track)
-    facade = _facade("xml")
-    monkeypatch.setattr(main, "db", facade)
     race.arm("load", "_parse_track")  # the first of 20 tracks is in memory, the edit hits it
     request = main.LoadLibReq(path=str(library_xml))
     answer = _race_the_edit(race, facade, ids[0], "load", lambda: main.load_lib(request))

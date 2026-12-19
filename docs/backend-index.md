@@ -79,7 +79,7 @@ Marker convention in the route tables below:
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/playlists/tree` | Full playlist tree (nested folders + playlists) |
-| POST | `/api/playlists/create` `[AUTH]` `[RB]` | Create playlist (`type` "1") or folder ("0"). → `{status: "success", id: "<playlist id>"}` (was the whole node dict); 500 when the backend created nothing (was `success` + `id: null`) |
+| POST | `/api/playlists/create` `[AUTH]` `[RB]` | Create playlist (`type` "1") or folder ("0"). → `{status: "success", id: "<playlist id>"}` (was the whole node dict); 500 when the backend created nothing (was `success` + `id: null`); 409 while the XML library file is not open (`LibraryNotOpen`) |
 | POST | `/api/playlists/rename` `[AUTH]` `[RB]` | Rename playlist |
 | POST | `/api/playlists/move` `[AUTH]` `[RB]` | Move playlist in tree |
 | POST | `/api/playlists/delete` `[AUTH]` `[RB]` | Delete playlist |
@@ -125,7 +125,7 @@ Marker convention in the route tables below:
 | POST | `/api/library/load` `[AUTH]` | Load or reload the library under `db_lock`: master.db in live mode, else `path` or the open XML. A file that fails halfway leaves the open library as it was |
 | POST | `/api/library/unload` `[AUTH]` | Unload current library |
 | POST | `/api/library/new` `[AUTH]` | Create a new empty library |
-| POST | `/api/library/sync` `[AUTH]` | Persist current state (XML mode writes rekordbox.xml; live mode is a no-op) |
+| POST | `/api/library/sync` `[AUTH]` | Persist current state (XML mode writes rekordbox.xml; live mode is a no-op). `status: "error"` when nothing was written, also while the file is not open |
 | POST | `/api/library/smart-playlists` `[AUTH]` `[RB]` | Generate smart playlists from rules |
 | POST | `/api/library/scan-folder` `[AUTH]` `[RB]` | Background scan of a directory; auto-imports audio files not yet in library. Body: `{ path: str }`. Dedup per file against the live `db.tracks` via `_is_known_audio_path`; `resolve()` memoised in `_resolve_cached`, cleared at batch start |
 | POST | `/api/library/import-paths` `[AUTH]` `[RB]` | Bulk-import a list of explicit file paths (files or folders). Same dedup as scan-folder: live `db.tracks` per file (a track another writer adds mid-batch is skipped, not re-imported), memo cleared at batch start |
@@ -284,9 +284,9 @@ XML-based library (default mode). In-memory dict cache for fast lookups. Also co
 | `get_track_details(tid)` | `Track` | Single track by ID |
 | `get_all_labels()` / `get_all_albums()` | `[str]` | Label/album lists for filtering |
 | `get_tracks_by_artist/label/album(id)` | `[Track]` | Filter tracks by grouping |
-| `add_track(track_data)` | `str` (new ID) | Add track to XML library |
+| `add_track(track_data)` | `str` (new ID) | Add track to XML library. Raises `LibraryNotOpen` while the library file exists but is not loaded (first load failed, not loaded yet, unloaded); so do new playlists and the MyTag writers. Unhandled in a route: 409 with the reason |
 | `delete_track(tid)` | `bool` | Remove track from XML |
-| `save_xml()` | `bool` | Write current state back to the XML file — every track's `Rating` (was dropped on every save) and the app's own `ColorID` included. Atomic: written to `<file>.tmp`, then `os.replace` onto the library file (3 tries, 50 ms apart, for a scanner holding it open); a read-only library file is refused, not swapped out. False on any failure, with the old file intact (was: written in place, so a value ElementTree could not serialise left it truncated) |
+| `save_xml()` | `bool` | Write current state back to the XML file — every track's `Rating` (was dropped on every save) and the app's own `ColorID` included. Atomic: written to `<file>.tmp`, then `os.replace` onto the library file (3 tries, 50 ms apart, for a scanner holding it open); a read-only library file is refused, not swapped out, and so is a file that exists but was never loaded. False on any failure, with the old file intact (was: written in place, so a value ElementTree could not serialise left it truncated) |
 | `save_track_cues(tid, cues)` | `bool` | Persist cue points |
 | `save_track_beatgrid(tid, grid)` | `bool` | Persist beatgrid |
 | `get_track_cues(tid)` | `[Cue]` | Read stored cues |

@@ -155,6 +155,10 @@ def flush_pending_saves(lock_timeout: float = _EXIT_FLUSH_LOCK_TIMEOUT_S) -> boo
 atexit.register(flush_pending_saves)
 
 
+class LibraryNotOpen(RuntimeError):
+    """Refused: the XML library file is on disk but not in memory, nothing can be added to it."""
+
+
 class RekordboxXMLDB:
     #: What ``load_xml`` replaces, and puts back when the file fails halfway.
     _LOADED_STATE = ("_xml_path", "tracks", "playlists", "playlists_tracks", "artists", "genres")
@@ -197,6 +201,22 @@ class RekordboxXMLDB:
     def pending_save(self) -> bool:
         """True while a mutation is in memory but not yet in the library file."""
         return self._dirty
+
+    def _file_not_open(self) -> bool:
+        """True while the library file exists but was never loaded or written from here.
+
+        Nothing loaded yet, the first load failed, or the user unloaded the library:
+        memory is empty then, and a save would replace the whole file with that.
+        """
+        return not self.loaded and self._xml_path.exists()
+
+    def _require_open(self) -> None:
+        """Refuse a track, playlist or MyTag that could never be saved (``_file_not_open``)."""
+        if self._file_not_open():
+            raise LibraryNotOpen(
+                f"The library file {self._xml_path.name} is not open (not loaded yet, or it "
+                "could not be read). Nothing was changed."
+            )
 
     def _mark_dirty(self) -> None:
         """Record a mutation and make sure the debounce flusher is running."""
@@ -572,6 +592,7 @@ class RekordboxXMLDB:
         return [t for t in self.tracks.values() if t.get("Album") == album_name]
 
     def add_track(self, track_data):
+        self._require_open()
         tid = track_data.get("TrackID") or str(int(time.time() * 1000))
         track_data["id"] = tid
         self.tracks[tid] = track_data
@@ -585,6 +606,7 @@ class RekordboxXMLDB:
         """Create a new playlist node in the XML library.
         Type "1" = playlist (holds tracks), Type "0" = folder (holds children).
         """
+        self._require_open()
         pid = f"pl_{int(time.time() * 1000)}"
         node = {
             "ID": pid,
@@ -768,6 +790,7 @@ class RekordboxXMLDB:
         Example: {"LogicalOperator": "all", "AutomaticUpdate": "1",
                   "conditions": [{"Field": "8", "Operator": "0", "ValueLeft": "120", "ValueRight": "130", "ValueUnit": "0"}]}
         """
+        self._require_open()
         pid = f"pl_{int(time.time() * 1000)}"
         node = {
             "ID": pid,
@@ -810,6 +833,7 @@ class RekordboxXMLDB:
         return [{"id": tid, "name": n} for tid, n in self._mytags.items()]
 
     def create_mytag(self, name):
+        self._require_open()
         self._ensure_mytags()
         tid = f"mt_{int(time.time() * 1000)}"
         self._mytags[tid] = name
@@ -817,6 +841,7 @@ class RekordboxXMLDB:
         return tid
 
     def delete_mytag(self, tag_id):
+        self._require_open()
         self._ensure_mytags()
         self._mytags.pop(str(tag_id), None)
         for tids in self._track_mytags.values():
@@ -830,6 +855,7 @@ class RekordboxXMLDB:
         return [{"id": i, "name": self._mytags.get(i, "")} for i in ids]
 
     def set_track_mytags(self, tid, tag_ids):
+        self._require_open()
         self._ensure_mytags()
         self._track_mytags[str(tid)] = set(str(x) for x in tag_ids)
         self._mark_dirty()
@@ -872,6 +898,9 @@ class RekordboxXMLDB:
 
     def _write_xml(self) -> bool:
         try:
+            if self._file_not_open():
+                logger.error("save_xml: %s was never loaded, not overwriting it", self._xml_path)
+                return False
             root = ET.Element("DJ_PLAYLISTS", Version="1.0.0")
             collection = ET.SubElement(root, "COLLECTION", Entries=str(len(self.tracks)))
             for tid, track in self.tracks.items():
@@ -974,6 +1003,7 @@ class RekordboxXMLDB:
 
             build_xml_node(playlists_root_node, "ROOT")
             _write_atomically(ET.ElementTree(root), self._xml_path)
+            self.loaded = True  # a library made by its first save: the file is ours from now on
             logger.info(f"Saved XML to {self._xml_path}")
             return True
         except Exception as e:
@@ -1170,6 +1200,7 @@ class RekordboxDB:
             logger.warning("unload_library: unsaved XML changes are lost")
         self.xml_db.tracks = {}
         self.xml_db.playlists = []
+        self.xml_db.playlists_tracks = defaultdict(list)
         self.xml_db.loaded = False
         self.xml_db._discard_pending()
         if self.live_db:

@@ -114,7 +114,7 @@ from .artist_store import schema as artist_schema
 from .artist_store import sync as artist_sync
 from .audio_analyzer import LIBROSA_AVAILABLE, AudioAnalyzer, fingerprint_pcm_md5
 from .config import EXPORT_DIR, LOG_DIR, MUSIC_DIR, TEMP_DIR
-from .database import _STREAMING_PREFIXES, db, db_lock
+from .database import _STREAMING_PREFIXES, LibraryNotOpen, db, db_lock
 from .duplicate_merge import merge_tracks
 from .duplicate_merge import track_id as merge_track_id
 from .genre_atlas import get_atlas, library_spelling
@@ -367,6 +367,13 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
             ],
         },
     )
+
+
+@app.exception_handler(LibraryNotOpen)
+async def library_not_open_handler(request: Request, exc: LibraryNotOpen) -> JSONResponse:
+    """A new playlist or track while the XML library file is not open: 409 with the reason."""
+    logger.warning("%s %s refused: %s", request.method, request.url.path, exc)
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 @app.exception_handler(Exception)
