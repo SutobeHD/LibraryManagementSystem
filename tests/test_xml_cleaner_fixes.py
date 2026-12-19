@@ -138,6 +138,17 @@ def test_locations(
     assert ref.fixed_location == ((percent if "percent" in location else there) if fixed else None)
 
 
+def test_network_shares_are_never_contacted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Looking at ``//server/share`` would send the Windows login to that server."""
+    disk = files.Disk()
+    monkeypatch.setattr(files.os, "stat", lambda p: pytest.fail(f"stat {p}"))
+    monkeypatch.setattr(files.os.path, "isdir", lambda p: pytest.fail(f"isdir {p}"))
+    for location in ("file://localhost//nas/m/a b.mp3", "file://nas/m/a.mp3", "//nas/m/a.mp3"):
+        ref = files.look_up(location, disk)
+        assert (ref.state, ref.volume) == (files.OFFLINE, files.NETWORK)
+    assert ref.fixed_location == "file://localhost//nas/m/a.mp3"
+
+
 # ── clean copy ────────────────────────────────────────────────────────────────
 
 

@@ -3,7 +3,7 @@
 Rekordbox writes ``file://localhost/C:/Music/A%20%231.mp3``: spaces and non-ASCII
 percent-encoded, ``#``, ``,`` and brackets often raw. Streaming tracks carry
 ``file://localhost/soundcloud:tracks:123`` and have no file. A file on a drive that is not
-connected, or on another computer, is ``offline``: nobody can say whether it exists.
+connected, on another computer or on a network share is ``offline``: not checked.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ STREAM = "stream"
 NO_PATH = "none"
 
 OTHER_COMPUTER = "another computer"
+NETWORK = "network share"
 
 _DRIVE = re.compile(r"[A-Za-z]:(?=[\\/]|$)")
 #: What Rekordbox can read: the prefix, then printable ASCII with ``%`` only as an escape.
@@ -97,7 +98,7 @@ def _native(path: str) -> str:
 
 
 def _volume(path: str) -> str | None:
-    """Drive / share / mount a path lives on, None when it belongs to another system."""
+    """Drive or mount a path lives on, None when it belongs to another system."""
     if os.name == "nt":
         drive = os.path.splitdrive(path)[0]
         return drive + os.sep if drive else None
@@ -135,15 +136,19 @@ def look_up(location: str, disk: Disk) -> FileRef:
     # A "%" in a file name is written raw by some tools, and old ones encode in cp1252.
     candidates = [unquote(rest), rest, unquote(rest, encoding="cp1252")]
     paths = list(dict.fromkeys(_native(c) for c in candidates))
-    path = next((p for p in paths if disk.stat(p) is not None), paths[0])
+    # Asking Windows about ``\\\\server\\share`` signs in to whatever server the file names.
+    network = paths[0].replace("/", "\\").startswith("\\\\")
+    path = paths[0] if network else next((p for p in paths if disk.stat(p)), paths[0])
     fixed = None
     if path != paths[0] or not _READABLE.fullmatch(raw):
         fixed = location_for_path(path)
-        if path.startswith("\\\\"):  # a network share keeps its second slash
+        if network:  # a share keeps its second slash
             fixed = fixed.replace("file://localhost/", "file://localhost//", 1)
         if fixed == raw:
             fixed = None
 
+    if network:
+        return FileRef(path, OFFLINE, path_key(path), volume=NETWORK, fixed_location=fixed)
     st = disk.stat(path)
     if st is not None:
         # Two spellings of one file (link, subst drive) share the file number; size and

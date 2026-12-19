@@ -433,7 +433,7 @@ def _files(report: Report) -> None:
                 "Drive",
                 f"{n} {'track' if n == 1 else 'tracks'}",
                 None,
-                "not connected, so these files were not checked; the tracks stay",
+                "not checked: not connected, or not on this computer; the tracks stay",
             )
         )
 
