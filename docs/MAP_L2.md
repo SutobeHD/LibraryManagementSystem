@@ -7106,9 +7106,11 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `test_track_that_left_drops_its_plays_new_track_gets_a_template_row()`
 - `test_other_recording_with_the_same_name_and_size_gets_its_own_row()` — Two WAV files of one length have the same size: the plays must not change tracks.
 - `test_renamed_track_with_new_tags_keeps_its_row()` — The rename is written into the file too: path, size and bytes all differ.
+- `test_album_of_a_renamed_artist_names_the_new_one()`
 - `test_failed_write_keeps_the_row_and_its_plays()` — A played track whose new file cannot be copied (full stick) has not left the stick.
 - `test_unreachable_pc_files_keep_their_rows()` — Music drive switched off: the tracks and their files are still on the stick.
 - `test_plays_only_of_tracks_that_left_rebuild_from_template()`
+- `test_cover_of_a_track_that_left_is_not_named_any_more()`
 - `test_playlists_not_cleared_rebuilds_and_warns()`
 - `test_unreadable_stick_db_is_set_aside_and_said()`
 - `test_row_a_killed_sync_left_half_written_does_not_cost_the_history()`

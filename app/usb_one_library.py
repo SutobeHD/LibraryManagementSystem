@@ -1132,6 +1132,8 @@ class OneLibraryUsbWriter:
                 album_id = self._get_or_create_album(
                     db, album_cache, t.get("album") or "", artist_id
                 )
+                if album_id is not None and int(album_id) not in used_refs["album"]:
+                    self._set_album_artist(db, int(album_id), artist_id)
                 genre_id = self._get_or_create_genre(db, genre_cache, t.get("genre") or "")
                 key_id = self._get_or_create_key(db, key_cache, t.get("key") or "")
                 label_id = self._get_or_create_label(db, label_cache, t.get("label") or "")
@@ -1281,6 +1283,7 @@ class OneLibraryUsbWriter:
 
         # Cover files of slots that are gone, or whose track has no cover now,
         # would otherwise stay on the stick (and an image id could show them).
+        self._clear_image_paths(db, art_live)
         try:
             usb_artwork.prune_artwork(self.pioneer, art_live, art_manifest)
             usb_artwork.save_manifest(self.pioneer, art_manifest)
@@ -1772,6 +1775,39 @@ class OneLibraryUsbWriter:
         return deleted
 
     @staticmethod
+    def _set_album_artist(db, album_id: int, artist_id: str | None) -> None:
+        """Point an album at the artist of its first track in this sync (0 = none).
+
+        A new album has that artist already. One reused from a kept stick DB still
+        names the artist of the last sync, and `_drop_template_refs` deletes it
+        when no track uses it any more (an artist rename).
+        """
+        try:
+            album = db.get_album_by_id(album_id)
+            artist = int(artist_id or 0)
+            if album is not None and int(album.artist_id or 0) != artist:
+                album.artist_id = artist  # rbox skips None here, as for content refs
+                db.update_album(album)
+        except Exception as exc:  # rbox OneLibraryError
+            logger.warning("[OneLibrary] artist of album %d not updated: %s", album_id, exc)
+
+    @staticmethod
+    def _clear_image_paths(db, live: set[int]) -> None:
+        """Empty the path of every image row whose cover files are about to go.
+
+        On a kept stick DB a track that left, or lost its cover, leaves a row that
+        names the deleted file, and export.pdb copies every row with a path.
+        Template rows have none.
+        """
+        try:
+            for image in db.get_images():
+                if image.path and int(image.id) not in live:
+                    image.path = ""
+                    db.update_image(image)
+        except Exception as exc:  # rbox OneLibraryError
+            logger.warning("[OneLibrary] image rows without a cover not cleared: %s", exc)
+
+    @staticmethod
     def _set_number_of_contents(db, count: int) -> None:
         """Make `property.numberOfContents` match the rows on the stick."""
         try:
@@ -2192,7 +2228,7 @@ class OneLibraryUsbWriter:
             library_image=library_artwork_file(library_artwork),
         )
         if not result:
-            return None  # no cover: the image row keeps the template's empty path
+            return None  # no cover: `_clear_image_paths` empties the row's path
 
         # Point the image record at our small JPEG so CDJ list-view can find it
         try:

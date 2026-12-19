@@ -14,6 +14,7 @@ import gc
 import importlib.util
 import json
 import shutil
+import struct
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -262,6 +263,7 @@ def _state(stick: Path) -> dict:
         "ids": {r["title"]: cid for cid, r in rows.items()},
         "playlists": playlists,
         "number": number,
+        "covers": sorted(path for path in images.values() if path),
     }
 
 
@@ -278,6 +280,29 @@ def _edit_rows(stick: Path, **fields) -> None:
     finally:
         del db
         gc.collect()
+
+
+def _dangling_artists(onelib, stick: Path) -> list[str]:
+    """Albums and tracks on the stick that name an artist row which is not there."""
+    import rbox
+
+    db = rbox.OneLibrary(str(_db_path(stick)))
+    try:
+        artists = {int(a.id) for a in db.get_artists()}
+        bad = [f"db album {a.name}" for a in db.get_albums() if (a.artist_id or 0) not in artists]
+        bad += [f"db track {c.title}" for c in db.get_contents() if c.artist_id not in artists]
+    finally:
+        del db
+        gc.collect()
+    tables = onelib._read_pdb(stick / "PIONEER" / "rekordbox" / "export.pdb")
+
+    def u32(table: int, offset: int) -> list[int]:
+        rows = [row for page in tables.get(table, []) for row in page]
+        return [struct.unpack_from("<I", row, offset)[0] for row in rows]
+
+    pdb_artists = set(u32(2, 4))
+    bad += [f"pdb album artist {i}" for i in u32(3, 8) if i not in pdb_artists]
+    return bad
 
 
 def _without(helpers, source, title: str, extra: dict | None = None):
@@ -428,6 +453,21 @@ def test_renamed_track_with_new_tags_keeps_its_row(
     assert final["history"] == {"lists": 1, "kept": 2, "dropped": 0, "lost": 0}
     assert (row["title"], Path(row["path"]).name) == (track["title"], path.name)
     assert row["path"] != before["rows"][before["ids"]["Track 0001"]]["path"]
+    assert _dangling_artists(onelib, stick) == []
+
+
+def test_album_of_a_renamed_artist_names_the_new_one(onelib, tmp_path, no_analysis, monkeypatch):
+    source = onelib._library(tmp_path, 4)
+    for i, t in enumerate(source.tracks):
+        t["artist"], t["album"] = ("Alpha", "First LP") if i < 2 else ("Beta", "Second LP")
+    stick = tmp_path / "stick"
+    _final(_sync(stick, source))
+
+    for t in source.tracks[:2]:
+        t["artist"] = "Alpha Renamed"
+    _played(monkeypatch, {"Track 0001": 1, "Track 0003": 1})
+    assert _final(_sync(stick, source))["history"]["kept"] == 2
+    assert _dangling_artists(onelib, stick) == []
 
 
 def test_failed_write_keeps_the_row_and_its_plays(onelib, tmp_path, no_analysis, monkeypatch):
@@ -481,6 +521,7 @@ def test_unreachable_pc_files_keep_their_rows(onelib, tmp_path, no_analysis, mon
     assert final["rows_left"] == {"1000": "no_pc_file", "1001": "no_pc_file"}
     assert "2 more left as the last sync wrote them (PC file not found)" in final["message"]
     assert _state(stick) == before
+    assert _dangling_artists(onelib, stick) == []
 
 
 def test_plays_only_of_tracks_that_left_rebuild_from_template(
@@ -495,6 +536,35 @@ def test_plays_only_of_tracks_that_left_rebuild_from_template(
 
     assert final["history"] == {"lists": 0, "kept": 0, "dropped": 2, "lost": 0}
     assert sorted(_state(stick)["rows"]) == [1, 2, 3]
+
+
+def test_cover_of_a_track_that_left_is_not_named_any_more(
+    onelib, tmp_path, no_analysis, monkeypatch
+):
+    from PIL import Image
+
+    source = onelib._library(tmp_path, 4)
+    for i, t in enumerate(source.tracks):
+        folder = tmp_path / "music" / str(i)
+        folder.mkdir()
+        t["path"] = str(Path(t["path"]).rename(folder / Path(t["path"]).name))
+        Image.new("RGB", (300, 300), (60 * i, 10, 90)).save(folder / "cover.jpg")
+    stick = tmp_path / "stick"
+    _final(_sync(stick, source))
+    assert len(_state(stick)["covers"]) == 4
+
+    (tmp_path / "music" / "0" / "cover.jpg").unlink()
+    _played(monkeypatch, {"Track 0001": 1})
+    _final(_sync(stick, _without(onelib, source, "Track 0003")))
+    after = _state(stick)
+
+    assert {r["title"]: bool(r["cover"]) for r in after["rows"].values()} == {
+        "Track 0000": False,
+        "Track 0001": True,
+        "Track 0002": True,
+    }
+    assert len(after["covers"]) == 2
+    assert all((stick / path.lstrip("/")).is_file() for path in after["covers"])
 
 
 # ─── a stick DB the sync cannot build on ─────────────────────────────────
