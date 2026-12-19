@@ -3225,6 +3225,10 @@ In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: 
 - `prompts()`
 - `toasts()`
 - `engine()`
+- `waveformLevel()` — export function hold(key) { let release; held.set( key, new Promise((resolve) => { release = resolv…
+- `api()`
+- `promptModal()` — PromptModal
+- `toast()`
 
 
 ## src-tauri/src/ — Rust Desktop Wrapper
