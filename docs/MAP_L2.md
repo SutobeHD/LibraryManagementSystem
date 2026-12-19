@@ -7734,6 +7734,7 @@ XML Cleaner: what the report finds, and what the clean copy holds.
 - `test_twin_cue_points_move_without_replacing_any()`
 - `test_self_closing_twin_is_opened_for_cues()`
 - `test_moved_entry_never_lands_on_another_track()` — The twin that stays shares its TrackID with a stranger: it gets its own.
+- `test_two_spellings_of_a_path_become_one_playlist_entry()`
 - `test_copy_never_replaces_a_file()`
 - `test_original_changed_since_the_scan()`
 - `test_copy_that_reads_back_wrong_is_deleted()`
