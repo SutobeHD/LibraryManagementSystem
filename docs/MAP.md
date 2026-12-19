@@ -152,6 +152,7 @@
 | `frontend/src/components/artistHub/useArtistCatalogue.js` | Move one row into the bucket its new role renders in — the optimistic half of a pin. |
 | `frontend/src/components/artistHub/useArtistCatalogue.test.js` | node --import ./frontend/src/components/artistHub/useArtistCatalogue.test.resolver.mjs \ --test frontend/src/… |
 | `frontend/src/components/artistHub/useArtistDetailActions.js` | useArtistDetailActions — the click handlers of the artist detail view. |
+| `frontend/src/components/daw/dawProjectFlow.test.js` | Load, rename and save in the DAW: the real useDawProject + useTrackLoader + dawReducer + .rbep serialiser, wi… |
 | `frontend/src/components/daw/projectSave.js` | DAW Save: which file in the project folder a project goes to. |
 | `frontend/src/components/daw/projectSave.test.js` | DAW Save never replaces another project on a first save. |
 | `frontend/src/components/daw/shortcutMatch.js` | shortcutMatch — pure key handling for the DJ Edit DAW shortcuts: combo matching, the saved-binding merge, and… |
@@ -309,8 +310,10 @@
 | `frontend/src/components/waveform/WaveformZoom.jsx` | Floating zoom controls overlay — sits absolutely positioned over the detail container. |
 | `frontend/src/hooks/useBackendLifecycle.jsx` | Keeps the App in step with the backend process. |
 | `frontend/src/main.jsx` | *(no module docstring)* |
+| `frontend/src/audio/RbepSerializer.test.fixture.mjs` | Shared by the tests that read .rbep text in Node: a DOMParser stand-in (installed on import) and one project … |
 | `frontend/src/components/artistHub/useArtistCatalogue.test.api-stub.mjs` | Stand-in for `artistCatalogueApi` in `useArtistCatalogue.test.js`. |
 | `frontend/src/components/artistHub/useArtistCatalogue.test.fake-react.mjs` | Minimal hooks runtime standing in for `react` in `useArtistCatalogue.test.js`. |
+| `frontend/src/components/daw/dawProjectFlow.test.stubs.mjs` | In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: audio decode, waveform peaks,… |
 
 ## src-tauri/src/ — Rust Desktop Wrapper
 

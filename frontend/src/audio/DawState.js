@@ -16,6 +16,7 @@ import { cuesReducer } from './dawState/cues';
 import { historyReducer } from './dawState/history';
 import {
     createInitialState,
+    createEmptyProject,
     getSnapUnit,
     snapToGrid,
     getPositionInfo,
@@ -29,6 +30,7 @@ import {
 // dispatches — sub-reducers' switch statements are the source of truth.
 const KNOWN_ACTIONS = new Set([
     'SET_PROJECT',
+    'PROJECT_SAVED',
     'SET_TRACK_META',
     'MARK_DIRTY',
     'MARK_CLEAN',
@@ -106,6 +108,7 @@ export function dawReducer(state, action) {
 
 export {
     createInitialState,
+    createEmptyProject,
     getSnapUnit,
     snapToGrid,
     getPositionInfo,
@@ -116,6 +119,7 @@ export {
 
 export default {
     createInitialState,
+    createEmptyProject,
     dawReducer,
     getSnapUnit,
     snapToGrid,

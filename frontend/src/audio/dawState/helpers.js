@@ -97,6 +97,27 @@ export function createInitialState(overrides = {}) {
     };
 }
 
+// How the user looks at and works on the timeline: theirs, not the project's.
+const VIEW_SETTINGS = [
+    'zoom',
+    'snapEnabled',
+    'snapDivision',
+    'slipMode',
+    'waveformStyle',
+    'activeTool',
+];
+
+/**
+ * The initial state without the view settings: the base of a HYDRATE payload that leaves
+ * nothing of the previous track or project behind.
+ * @returns {Object} partial DAW state
+ */
+export function createEmptyProject() {
+    const state = createInitialState();
+    for (const key of VIEW_SETTINGS) delete state[key];
+    return state;
+}
+
 // ─── REGION NORMALISATION ──────────────────────────────────────────────────────
 
 /**

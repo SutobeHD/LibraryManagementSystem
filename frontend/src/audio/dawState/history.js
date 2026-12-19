@@ -110,7 +110,8 @@ export function historyReducer(state, action) {
                 undoStack: [],
                 redoStack: [],
                 selectedRegionIds: new Set(),
-                project: { ...state.project, ...action.payload.project, dirty: false },
+                // Not merged: the bpm of the project before would stay on a library track.
+                project: { ...(action.payload.project || state.project), dirty: false },
             };
 
         default:

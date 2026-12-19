@@ -87,6 +87,7 @@ const DjEditDaw = ({ track: initialTrack, active = true }) => {
     const {
         fileInputRef,
         skipNextAutoLoad,
+        loads,
         handleSave,
         handleOpen,
         handleFileSelect,
@@ -107,7 +108,7 @@ const DjEditDaw = ({ track: initialTrack, active = true }) => {
     }, []);
 
     // ── LOAD TRACK (audio decode + tempo map + waveform peaks) ──
-    useTrackLoader({ activeTrack, dispatch, skipNextAutoLoad, hasInitialized });
+    useTrackLoader({ activeTrack, dispatch, skipNextAutoLoad, loads, hasInitialized });
 
     // ── LIVE PLAYHEAD (outside the reducer) ──
     // Playback ticks go to this store, not to dispatch — the memoised DAW

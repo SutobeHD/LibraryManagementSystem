@@ -2070,6 +2070,7 @@ Tests for the composed dawReducer (DawState.js barrel) — Phase 4B split.
 DawState helpers — pure utilities and the initial-state factory.
 
 - `createInitialState()` — DawState helpers — pure utilities and the initial-state factory.
+- `createEmptyProject()` — The initial state without the view settings: the base of a HYDRATE payload that leaves nothing of t…
 - `normalizeRegion()` — ─── REGION NORMALISATION ────────────────────────────────────────────────────── Coerce a region int…
 - `normalizeRegions()`
 - `timelineLength()` — Edit length in seconds: where the last region ends on the timeline (what an export renders).
@@ -2267,12 +2268,17 @@ node --import ./frontend/src/components/artistHub/useArtistCatalogue.test.resolv
 
 useArtistDetailActions — the click handlers of the artist detail view.
 
+### `frontend/src/components/daw/dawProjectFlow.test.js`
+
+Load, rename and save in the DAW: the real useDawProject + useTrackLoader + dawReducer + .rbep serialiser, wired as in DjEditDaw.
+
 ### `frontend/src/components/daw/projectSave.js`
 
 DAW Save: which file in the project folder a project goes to.
 
-- `ownFileName()` — export function projectFileName(name) { let stem = String(name ??
-- `saveProject()` — export function freeProjectName(name, takenNames) { const taken = new Set(takenNames.map((n) => n.t…
+- `renamedProject()` — export function projectFileName(name) { let stem = String(name ??
+- `freeProjectName()` — export function ownFileName(filepath) { return String(filepath || '') .split(/[\\/]/) .pop() .repla…
+- `saveProject()` — Save the DAW's project into the project folder.
 
 ### `frontend/src/components/daw/projectSave.test.js`
 
@@ -3175,6 +3181,13 @@ Keeps the App in step with the backend process.
 
 *(no module docstring)*
 
+### `frontend/src/audio/RbepSerializer.test.fixture.mjs`
+
+Shared by the tests that read .rbep text in Node: a DOMParser stand-in (installed on import) and one project file.
+
+- `MS_PER_BEAT()`
+- `FIXTURE()` — 64-beat song (first beat 20 ms); edit: beats 0-16, 8-16 again, then 16-64 -> 72 beats.
+
 ### `frontend/src/components/artistHub/useArtistCatalogue.test.api-stub.mjs`
 
 Stand-in for `artistCatalogueApi` in `useArtistCatalogue.test.js`.
@@ -3202,6 +3215,16 @@ Minimal hooks runtime standing in for `react` in `useArtistCatalogue.test.js`.
 - `useEffect()`
 - `useLayoutEffect()`
 - `settle()` — export const renderHook = (fn, props) => { const instance = { fn, props, hooks: [], index: 0, queue…
+
+### `frontend/src/components/daw/dawProjectFlow.test.stubs.mjs`
+
+In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: audio decode, waveform peaks, the project folder behind `/a…
+
+- `files()` — In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: audio decode, wavef…
+- `writes()`
+- `prompts()`
+- `toasts()`
+- `engine()`
 
 
 ## src-tauri/src/ — Rust Desktop Wrapper

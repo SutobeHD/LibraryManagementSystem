@@ -4,6 +4,7 @@
     `%APPDATA%/MusicLibraryManager/edit-projects`, the folder the DAW's browser lists.
     A project's first save never replaces another one: a second edit of the same track
     (both are named "<Title> (Edit)") asks for a name and offers "<Title> (Edit 2)".
+    A renamed project is saved as a new file, the one under the old name stays.
     A picked `.rbep` is saved there as a copy, never over the original. On Windows
     every saved line also ended in CR CR LF; the file is now written exactly as the
     DAW produced it.
@@ -27,3 +28,8 @@
   - Fixed: a click on a project in the DAW browser's Projects tab opened the file picker
     instead of the project; it now opens the project from the project folder, always as last
     saved (the browser never reuses an older copy of the file).
+  - Fixed: a track loaded into the editor kept the cues, loops, undo steps and clipboard of
+    what was open before it, and a project's volume curve, which changed the level of the
+    track's WAV export. Picking something else while audio was still loading could leave a
+    mix of both. The editor now switches in one step; until the new audio is ready it shows,
+    and Save saves, what was open. The old audio stops playing at that point.

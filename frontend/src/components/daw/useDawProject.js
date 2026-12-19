@@ -5,7 +5,9 @@
  *   • File input ref used by the hidden <input type="file" />
  *   • `skipNextAutoLoad` ref so the activeTrack effect can be bypassed when
  *     a .rbep project has already hydrated regions + audio.
- *   • Open / save / file-select handlers and the buildProjectFromState helper.
+ *   • `loads` ref: the order of overlapping loads, shared with useTrackLoader.
+ *   • Open / save / file-select handlers. What a project file holds comes from
+ *     RbepSerializer (stateFromRbepTrack, projectFromDawState).
  *
  * Exposes handlers consumed by the toolbar and keyboard shortcuts:
  *   handleSave, handleOpen, handleFileSelect, handleOpenProject
@@ -49,6 +51,10 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
     // activeTrack loadTrack useEffect to skip re-initializing the regions/audio,
     // so it doesn't overwrite the 9 parsed regions with a single default region.
     const skipNextAutoLoad = useRef(false);
+    // Loads overlap: audio decodes for seconds while the list stays clickable. Each load takes
+    // the next number when it is picked; a result older than the one shown is dropped, so the
+    // last pick wins and two loads never mix (one project's regions under another's file).
+    const loads = useRef({ requested: 0, shown: 0 });
     // A second Ctrl+S while the first save runs would find the first one's file and ask
     // for another name.
     const savingRef = useRef(false);
@@ -60,19 +66,20 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
     }, []);
 
     // Hydrates the DAW from .rbep text: a picked file or a project from the DAW browser.
-    // `ownFile`: the file's name in the project folder (a listed project saves back over it);
-    // '' for a picked file, which is saved as a new project.
+    // `load`: its number in `loads`. `ownFile`: the file's name in the project folder (a listed
+    // project saves back over it); '' for a picked file, which is saved as a new project.
     const openProjectXml = useCallback(
-        async (xmlString, fileName, ownFile = '') => {
+        async (xmlString, fileName, load, ownFile = '') => {
+            const toastId = `daw-open-${load}`;
             let audioPath = '';
             try {
-                toast.loading('Opening project...', { id: 'daw-open' });
+                toast.loading('Opening project...', { id: toastId });
 
                 // Parse the XML content directly
                 const project = parseRbep(xmlString);
 
                 if (!project.tracks || project.tracks.length === 0) {
-                    toast.error('No tracks in project', { id: 'daw-open' });
+                    toast.error('No tracks in project', { id: toastId });
                     return;
                 }
 
@@ -80,7 +87,7 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
                 audioPath = trackData.song.filepath || trackData.song.Location;
 
                 if (!audioPath) {
-                    toast.error('Project track missing audio path', { id: 'daw-open' });
+                    toast.error('Project track missing audio path', { id: toastId });
                     return;
                 }
 
@@ -131,24 +138,30 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
                 // Resume context and play (optional)
                 await DawEngine.resumeContext();
 
+                if (load < loads.current.shown) {
+                    toast.dismiss(toastId);
+                    return;
+                }
+                loads.current.shown = load;
+                DawEngine.stopPlayback(); // the old project's audio would play on
                 dispatch({ type: 'HYDRATE', payload: newState });
                 // Prevent the activeTrack useEffect from re-initializing audio + regions.
                 // Without this flag, the useEffect would replace the 9 parsed regions
                 // with a single default region spanning the full source (= original song).
                 skipNextAutoLoad.current = true;
                 setActiveTrack(newState.trackMeta);
-                toast.success(`Opened: ${projectName}`, { id: 'daw-open' });
+                toast.success(`Opened: ${projectName}`, { id: toastId });
             } catch (err) {
                 console.error(err);
                 if (err.message.includes('fetch')) {
                     // If fetch failed, it might be backend or path issue
                     toast.error(`Failed to load: ${err.message} (${audioPath || 'Unknown Path'})`, {
-                        id: 'daw-open',
+                        id: toastId,
                         duration: TOAST_DURATION_LONG_MS,
                     });
                 } else {
                     toast.error(`Failed to open project: ${err.message}`, {
-                        id: 'daw-open',
+                        id: toastId,
                         duration: TOAST_DURATION_LONG_MS,
                     });
                 }
@@ -165,8 +178,9 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
             // Reset input value to allow re-selecting same file
             e.target.value = null;
 
+            const load = ++loads.current.requested;
             const reader = new FileReader();
-            reader.onload = (ev) => openProjectXml(ev.target.result, file.name);
+            reader.onload = (ev) => openProjectXml(ev.target.result, file.name, load);
             reader.readAsText(file);
         },
         [openProjectXml]
@@ -189,8 +203,12 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
             });
             if (!saved) return; // cancelled
             dispatch({
-                type: 'SET_PROJECT',
-                payload: { name: saved.name, filepath: `${saved.fileName}.rbep`, dirty: false },
+                type: 'PROJECT_SAVED',
+                payload: {
+                    written: state,
+                    name: saved.name,
+                    filepath: `${saved.fileName}.rbep`,
+                },
             });
             toast.success(`Project saved: ${saved.fileName}`);
         } catch (err) {
@@ -205,14 +223,14 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
     // hand a file picker, so the file comes from the project folder through the backend.
     const handleOpenProject = useCallback(
         async (prj) => {
+            const load = ++loads.current.requested;
             try {
                 const xmlString = await fetchProjectXml(prj.name);
                 const fileName = prj.filename || `${prj.name}.rbep`;
-                await openProjectXml(xmlString, fileName, fileName);
+                await openProjectXml(xmlString, fileName, load, fileName);
             } catch (err) {
                 console.error('[useDawProject] open from project list failed', err);
                 toast.error(`Failed to open project: ${err.message}`, {
-                    id: 'daw-open',
                     duration: TOAST_DURATION_LONG_MS,
                 });
             }
@@ -223,6 +241,7 @@ export default function useDawProject({ state, dispatch, setActiveTrack }) {
     return {
         fileInputRef,
         skipNextAutoLoad,
+        loads,
         handleSave,
         handleOpen,
         handleFileSelect,
