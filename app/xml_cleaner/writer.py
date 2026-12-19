@@ -208,9 +208,16 @@ def _playlists(report: Report, choices: Choices, out: Outcome) -> None:
         for kind in (defects.DEAD_ENTRY, defects.REPEATED_ENTRY)
         for _, item in _picked(report, choices, kind)
     }
+    once = choices.get(defects.REPEATED_ENTRY)
+    spared_repeats = {
+        (item.node, item.entry)
+        for n, item in enumerate(report.items[defects.REPEATED_ENTRY])
+        if once is not None and n in once.exclude
+    }
     left: dict[int, int] = {}
     for node in nodes:
         count = 0
+        locations: set[str] = set()
         seen: dict[int, set[int]] = {}
         for pos, entry in enumerate(node.entries):
             i = report.track_of(node, entry.key)
@@ -231,9 +238,16 @@ def _playlists(report: Report, choices: Choices, out: Outcome) -> None:
                 if at in drop:
                     out.fixed[drop[at]] += 1
                 continue
-            count += 1
             name = "Location" if node.keyed_by_location else "TrackID"
             final = _attrs(report, out, target).get(name, "")
+            if once is not None and node.keyed_by_location and at not in spared_repeats:
+                # Two spellings of one path became the same entry.
+                if final in locations:
+                    out.entries[at] = None
+                    out.fixed[defects.REPEATED_ENTRY] += 1
+                    continue
+                locations.add(final)
+            count += 1
             moved = target != i or final != tracks[i].attrs.get(name, "")
             if moved and final != entry.key:
                 out.entries[at] = final

@@ -315,6 +315,26 @@ def test_moved_entry_never_lands_on_another_track(
     assert [ids[e.key] for e in index.nodes[0].entries] == ["stays", "stranger"]
 
 
+def test_two_spellings_of_a_path_become_one_playlist_entry(
+    tmp_path: Path, audio_file: Callable[[str], str]
+) -> None:
+    good = audio_file("a b.mp3")
+    raw = good.replace("%20", " ")
+    path = _small(
+        tmp_path,
+        f'<TRACK TrackID="1" Name="x" Location="{good}"/>\n'
+        f'<TRACK TrackID="2" Name="x" Location="{raw}"/>\n',
+        f'<NODE Type="1" Name="P" KeyType="1" Entries="2"><TRACK Key="{good}"/>'
+        f'<TRACK Key="{raw}"/></NODE>',
+    )
+    src, report = _scan(path, audio=False)
+    picks = {defects.BAD_PATH: Choice(), defects.REPEATED_ENTRY: Choice()}
+    copy, index = _write(src, report, picks)
+    assert [e.key for e in index.nodes[0].entries] == [good]
+    left = writer.remaining(report, picks, copy, files.Disk())
+    assert left[defects.REPEATED_ENTRY]["after"] == 0
+
+
 # ── failures leave nothing behind ─────────────────────────────────────────────
 
 
