@@ -24,7 +24,6 @@ import { normalizeRegions } from './helpers';
  */
 export function historyReducer(state, action) {
     switch (action.type) {
-
         // ── History (Undo/Redo) ──────────────
         case 'PUSH_UNDO': {
             const snapshot = {
@@ -41,7 +40,7 @@ export function historyReducer(state, action) {
             return {
                 ...state,
                 undoStack: newUndoStack,
-                redoStack: [],  // Clear redo on new action
+                redoStack: [], // Clear redo on new action
             };
         }
 
@@ -111,7 +110,8 @@ export function historyReducer(state, action) {
                 undoStack: [],
                 redoStack: [],
                 selectedRegionIds: new Set(),
-                project: { ...state.project, ...action.payload.project, dirty: false },
+                // Not merged: the bpm of the project before would stay on a library track.
+                project: { ...(action.payload.project || state.project), dirty: false },
             };
 
         default:
