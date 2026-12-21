@@ -3,7 +3,7 @@ slug: import-panel-convert-backup
 title: Import panel - convert on import + backup originals wired to the import routes
 owner: claude
 created: 2026-12-17
-last_updated: 2026-12-18
+last_updated: 2026-12-22
 tags: [import, format-converter, backend, frontend, settings]
 related: [library-format-converter, download-format-setting, quality-tiers-audit]
 supersedes: []
@@ -84,9 +84,21 @@ Answer: "Anbinden (Empfohlen): An die Import-Route anbinden, die Konvertierung l
 - [x] T1 Converter extensions (extra targets, kbps cap, resample-aware preflight) + `app/import_convert.py` + tests
 - [x] T2 Routes: `convert` on both import routes, import options + backup-dir routes, settings default, quality stats only existing files + tests
 - [x] T3 Import panel: options to the backend, targets from `/api/import/options`, backup folder row
-- [ ] T4 PC proof on the library copy (API + UI) + registry + changelog fragment
+- [x] T4 PC proof on the library copy (API) + registry + changelog fragment
+- [ ] T5 UI check on the library copy (handed to the UI checker with the PR)
 
 ## Implementation Log
 
 - 2026-12-17 T1+T2 `7658e34` quality-stats only existing files (+ `missing`); `2136b80` convert on import (`app/import_convert.py`, converter extras ALAC/AAC/OGG/Opus/WMA encode-only, `_lossy_kbps_for`, resample-aware `_check_output`, both routes + `GET /api/import/options` + `POST /api/import/backup-dir`). 79 tests green (8 real-ffmpeg need `LMS_FFMPEG_FULL` - test sandbox hides `%LOCALAPPDATA%`).
 - 2026-12-17 T3 panel: targets + availability from `/api/import/options` (standard first, "More formats" optgroup, not-in-Rekordbox marked), bitrate only for lossy, rates per target, `convert` sent on upload (form field) + import-paths (body) only when on; backup folder row (Change / Browse / Default); row stage `Converting`; banner `Converting` active; quality card shows `missing`.
+- 2026-12-18 review fixes `f057eda`, `4c9b838`: backup off never deletes the original; free target names; 2 encode slots; one backup folder per day; encoder limits; formats that kill the backend (rbox) refused; audio columns of new rows filled.
+- 2026-12-19 `31f48e1` folder watcher skips files under conversion (was 3 rows for 1 file); `dd6eb7b` `FileSize` follows the tag write.
+- 2026-12-19 T4 API proof, library copy live, 5042 rows: 14 imports, rows show codec / kbps / rate / depth of the new file; 11 backed-up originals sha256-identical; 5042 old rows unchanged; 15 real source files same hash; quality-stats 4930 -> 4910 + 20 missing.
+- 2026-12-19 `f5cd9fe`, `e1bc2c4`, `9671a8a`: full paths for converted uploads, task menu on the new file, rows reach Done, options reload per visit. Unit tests only, no UI run.
+- 2026-12-22 main `b7bb516` merged.
+
+## Known gaps
+
+- Converted imports not in the origins table of PR #148 -> AIFF made from MP3 counts as lossless.
+- Backup off + watched folder -> original imported on next start.
+- OGG / Opus / WMA targets: no cover; WMA no comment.
