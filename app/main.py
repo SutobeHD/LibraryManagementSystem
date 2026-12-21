@@ -122,6 +122,7 @@ from .library_artwork import COVERS_DIR, ArtworkPathError, resolve_artwork_path
 from .metadata_fixer import schema as fixer_log
 from .metadata_fixer import service as fixer_service
 from .phrase_generator import (
+    BEATS_PER_BAR,
     PhraseNotAnalysedError,
     commit_phrase_cues,
     detect_first_downbeat,
@@ -136,8 +137,10 @@ from .playcount_sync import (
     resolve_playcounts,
     save_usb_sync_meta,
 )
+from .rbep_parser import find_project as rbep_find_project
 from .rbep_parser import list_projects as rbep_list_projects
 from .rbep_parser import parse_project as rbep_parse_project
+from .rbep_parser import save_project as rbep_save_project
 from .rekordbox_bridge import BeatgridsLoadingError, PlaylistNotFoundError, RekordboxBridge
 from .services import (
     AudioEngine,
@@ -1093,7 +1096,7 @@ _FILE_WRITE_EXTENSIONS = {".rbep", ".json", ".txt", ".cue", ".m3u", ".m3u8"}
 
 @app.post("/api/file/write", dependencies=[Depends(require_session)])
 async def file_write(r: FileWriteReq):
-    """Writes text content to a file (used for .rbep project saving).
+    """Writes text content to a file. The DAW saves projects via POST /api/projects/rbep/{name}.
 
     SECURITY: previously wrote to *any* path on disk ("we trust the path")
     which made every unauthenticated caller a remote-file-write primitive.
@@ -1129,7 +1132,8 @@ async def file_write(r: FileWriteReq):
             )
 
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        with open(resolved, "w", encoding="utf-8") as f:
+        # newline="": the content as sent. Text mode on Windows turned every CRLF into CR CR LF.
+        with open(resolved, "w", encoding="utf-8", newline="") as f:
             f.write(r.content)
 
         return {"status": "success", "path": str(resolved)}
@@ -2857,9 +2861,12 @@ def artist_local_track_candidates(
     dependencies=[Depends(require_session)],
 )
 def artist_local_track_assign(
-    collection_id: str, track_id: str, r: ArtistTrackAssignReq
+    collection_id: str, track_id: str, r: ArtistTrackAssignReq, light: bool = True
 ) -> dict[str, Any]:
     """Correct the automatic attribution for one library track: assign, exclude or clear.
+
+    The answer's ``track`` row is light (``_light_track``) unless ``light=false``: with the
+    beat grids loaded a full row is ~30 kB, and the UI reads only its ``artist_role``.
 
     The automatic layers read names, and a DJ library is full of names that lie; the user
     knows. `exclude` beats every automatic match, `assign` adds any track under the role
@@ -2891,6 +2898,8 @@ def artist_local_track_assign(
         raise HTTPException(409, str(exc)) from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
+    if light and result.get("track") is not None:
+        result["track"] = _light_track(result["track"])
     return {"status": "ok", **result}
 
 
@@ -6378,6 +6387,17 @@ def rbep_list():
     return rbep_list_projects()
 
 
+@app.get("/api/projects/rbep/{name}/raw")
+def rbep_raw(name: str) -> FileResponse:
+    """A listed project's .rbep as written, for the DAW to open like a picked file."""
+    path = rbep_find_project(name)
+    if path is None:
+        raise HTTPException(404, f"Project '{name}' not found")
+    # no-store: with only Last-Modified the browser reused its first copy, so a project
+    # reopened after a save came back without the edits just saved.
+    return FileResponse(path, media_type="application/xml", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/projects/rbep/{name}")
 def rbep_get(name: str):
     """Parse and return a .rbep project by name."""
@@ -6385,6 +6405,30 @@ def rbep_get(name: str):
     if not project:
         raise HTTPException(404, f"Project '{name}' not found")
     return project
+
+
+class RbepSaveReq(BaseModel):
+    content: str
+    overwrite: bool = False
+
+
+@app.post("/api/projects/rbep/{name}", dependencies=[Depends(require_session)])
+def rbep_save(name: str, r: RbepSaveReq) -> dict[str, str]:
+    """Save a DAW project as <name>.rbep in the project folder /api/projects/rbep/list reads.
+
+    409 when ``overwrite`` is false and a listed project has that name: a project's first
+    save never replaces another one. The DAW sends overwrite=true only for its own file.
+    """
+    try:
+        path = rbep_save_project(name, r.content, overwrite=r.overwrite)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except FileExistsError as e:
+        raise HTTPException(409, f"Project '{name}' already exists") from e
+    except OSError as e:
+        logger.error("rbep save failed name=%s err=%s", name, e)
+        raise HTTPException(500, safe_error_message(e)) from e
+    return {"status": "success", "name": path.stem, "path": str(path)}
 
 
 # ─── Audio Analysis API ──────────────────────────────────────────────────────────
@@ -7403,6 +7447,10 @@ async def get_soundcloud_me(request: Request):
         logger.warning(f"[SC] Auth expired on /me fetch: {e}")
         raise HTTPException(401, detail="auth_expired")
 
+    except RateLimitError as e:
+        logger.warning(f"[SC] Rate limited on /me fetch: {e}")
+        raise HTTPException(429, detail="SoundCloud rate limit hit. Please wait and try again.")
+
     except Exception as e:
         logger.error(f"[SC] Failed to fetch user profile: {e}", exc_info=True)
         raise HTTPException(500, safe_error_message(e))
@@ -7826,6 +7874,7 @@ class PhraseGenerateRequest(BaseModel):
 
     track_id: int
     phrase_length: int | None = 16  # bars
+    align_downbeat: bool = False
 
 
 class PhraseCommitRequest(BaseModel):
@@ -7843,7 +7892,7 @@ async def phrase_generate(body: PhraseGenerateRequest):
     Uses stored beat grid from the Rekordbox DB.  Falls back to returning
     an empty list if the track has not been analysed.
 
-    Request body: {track_id, phrase_length?}
+    Request body: {track_id, phrase_length?, align_downbeat?}
     Returns: {status, data: {cues: [...]}}
     """
     logger.info(
@@ -7885,7 +7934,9 @@ async def phrase_generate(body: PhraseGenerateRequest):
         except Exception:
             pass
 
-        if track_path:
+        # Off by default, as in the batch: the grid already starts on Rekordbox's
+        # first downbeat, and the loudest-of-8-beats guess can move it off the bar.
+        if body.align_downbeat and track_path:
             downbeat_t = await asyncio.get_event_loop().run_in_executor(
                 None,
                 lambda: detect_first_downbeat(track_path, beats),
@@ -7893,7 +7944,7 @@ async def phrase_generate(body: PhraseGenerateRequest):
             # Trim beats before detected downbeat
             beats = [b for b in beats if b >= downbeat_t - 0.01]
 
-        cues = generate_phrase_cues(beats, phrase_length=phrase_len)
+        cues = generate_phrase_cues(beats, phrase_length=phrase_len * BEATS_PER_BAR)
         logger.info("[PHRASE] generated %d cues for track_id=%d", len(cues), body.track_id)
         return {"status": "ok", "data": {"cues": cues}}
 
@@ -8128,7 +8179,7 @@ async def _run_phrase_batch(
                     )
                     beats = [b for b in beats if b >= downbeat_t - 0.01]
 
-                cues = generate_phrase_cues(beats, phrase_length=phrase_length)
+                cues = generate_phrase_cues(beats, phrase_length=phrase_length * BEATS_PER_BAR)
                 if not any(c.get("type") == "phrase_start" for c in cues):
                     job["skipped"] += 1
                     _phrase_append_error(job, tid, title, "no phrase cues")

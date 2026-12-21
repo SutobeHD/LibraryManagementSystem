@@ -85,22 +85,24 @@ group = "Kontextmenüs"
 name = "Track/Playlist-Rechtsklickmenüs"
 status = "shipped"
 test = "getestet"
-tested = "2026-11-14"
-desc = "Portal-Menüs: Track 9 Aktionen, Playlist 8 Aktionen; funktioniert in WebView2."
+tested = "2026-12-18"
+desc = "Rechtsklick-Menüs der Tracktabelle (Zeile 9 Aktionen, Spaltenkopf 19 Häkchen) und des Playlist-Baums (4-9 je Knoten)."
 related = ["track-table", "playlist-tree-crud", "context-menu-system"]
-notes = "2026-11-25: Playlist-Menü + 'Export as Rekordbox XML' (rekordbox-xml-bridge); Position wird nach gemessener Menügröße an den Viewport geklemmt (fixe 320 px schnitten 8-9-Zeilen-Menüs bis 55 px ab). Eigene Implementierung in TrackTable.jsx/PlaylistBrowser.jsx, nicht das shared ContextMenu. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+notes = "2026-11-25: Playlist-Menü + 'Export as Rekordbox XML' (rekordbox-xml-bridge); Position wird nach gemessener Menügröße an den Viewport geklemmt (fixe 320 px schnitten 8-9-Zeilen-Menüs bis 55 px ab). Test 2026-11-14 galt der alten eigenen Implementierung. Seit #145 laufen Track-, Spalten- und Playlist-Menü auf context-menu-system (Items in shared/viewMenus.js); Collection-Wurzel ohne Umbenennen/Duplizieren/Löschen, ihr XML-Export = ganze Collection. PC-Test 2026-12-18 im Tauri-Fenster (Debug-Build, WebView2 159, Library-Kopie, Rechtsklicks per CDP mit isTrusted): Track 9 Einträge, Spalten 19 (Umschalten lässt das Menü offen), Wurzel/Playlist/Ordner/Smart-Liste 4/8/7/9, Esc und Klick daneben schließen, nie das native Menü."
 
 [[feature]]
 id = "context-menu-system"
 group = "Kontextmenüs"
 name = "App-weites Kontextmenü-System"
-status = "partial"
+status = "unmerged"
+branch = "feat/context-menu-all-views"
+pr = 145
 test = "getestet"
-tested = "2026-11-07"
-desc = "Unterdrückt das WebView-Menü überall, Cut/Copy/Paste in Inputs, useContextMenu-Hook."
-paths = ["frontend/src/components/shared/ContextMenu.jsx", "frontend/src/components/shared/GlobalContextMenu.jsx"]
-todo = ["restliche 9 Views anbinden", "Track/Playlist-Menüs auf das System umstellen"]
-notes = "Nutzt bisher nur der Artist Hub. 2026-11-07 geprüft: natives Menü unterdrückt, Input-Menü (Ausschneiden/Kopieren/Einfügen/Alles/Leeren), Artist-Menü, Esc schließt."
+tested = "2026-12-18"
+desc = "Unterdrückt das WebView-Menü überall, Cut/Copy/Paste in Inputs, ein Menü (Untermenüs, Häkchen, Suche) für jeden Rechtsklick; Items pro View in viewMenus.js."
+paths = ["frontend/src/components/shared/ContextMenu.jsx", "frontend/src/components/shared/GlobalContextMenu.jsx", "frontend/src/components/shared/contextMenuModel.js", "frontend/src/components/shared/menuActions.js", "frontend/src/components/shared/viewMenus.js", "frontend/src/components/shared/contextMenus.test.js"]
+todo = ["USB Umbenennen/Auswerfen per Menü am verbundenen Stick prüfen (Hardware-Phase; bisher Ordner statt Stick)", "Suchfeld im Add-to-Playlist-Flyout hat kein Cut/Copy/Paste-Menü (Menü-Wurzel schluckt den Rechtsklick; Strg+V geht) - braucht gestapelte Menüs"]
+notes = "2026-11-07: Artist Hub angebunden, geprüft (natives Menü unterdrückt, Input-Menü, Esc). feat/context-menu-all-views 2026-12-17: Track-, Spalten- und Playlist-Menü umgestellt; neu in Library (Labels/Albums), Ranking, Audio Import, Import Manager, SoundCloud, USB, Duplicates, Converter, XML Cleaner. Browser-Test Library-Kopie 2026-12-17: 64 Rechtsklick-Einträge im Recorder (teils doppelt gezählt), alle ohne natives Menü; Esc und Klick daneben schließen; Inputs behalten das Input-Menü; markierter Text -> 'Auswahl kopieren'. Duplicates/Converter-Ergebnisse per In-Page-Mock (kein Scan, kein Dry-run am Backend). main mit #138 (Duplicate-Finder neu) eingemergt: DuplicateView-Menüs neu verdrahtet, Karte + 'Remove on merge' (wie das Remove-Häkchen), Seite + 'Cancel scan' während eines Scans. Browser-Recheck nach dem Merge (Library-Kopie, /api/duplicates/* per In-Page-Mock, 0 Aufrufe am Backend): 9 Rechtsklicks, alle ohne natives Menü; Cancel scan, Remove on merge (an/aus), Keep this one und Show group per Menü geklickt, Ergebnis wie per Klick auf Karte/Häkchen; Master-Karte: Keep aus, kein Remove-Eintrag. Review-Fixes 2026-12-18: Seitenmenü öffnet nicht mehr über einem Dialog (aria-modal; USB-Format-Wizard, auch während des Formatierens), SoundCloud-Task trägt wieder url (Zeile + Menü waren leer), Flyout-Seite nach gerenderter Größe statt 200 px. PC-Test 2026-12-18 im Browser-Pane, Library-Kopie, echtes Backend: Duplicates mit echtem Scan (4910 Dateien, 323 Gruppen; Scan/Cancel/Show group/Keep/Remove per Menü), Converter mit echtem Dry-run (267 Dateien), SoundCloud-Tasks aus dem echten download_track (Netz aus), Import-Task aus import_tracker, USB mit zwei Ordnern als Sticks und gestubbten Laufwerksaktionen (Eject traf den angeklickten; Wizard auch während eines gestubbten Formatierens ohne Seitenmenü). Danach dasselbe im Tauri-Fenster (Debug-Build, WebView2 159, Rechtsklicks per CDP mit isTrusted): alle 9 Views, Artist Hub, Wizard; 43 Rechtsklicks, nie das native Menü."
 
 # ── Settings ──────────────────────────────────────────────────────────────
 
@@ -135,9 +137,11 @@ id = "keyboard-shortcuts"
 group = "Settings"
 name = "Tastatur-Shortcuts"
 status = "shipped"
+test = "getestet"
+tested = "2026-12-17"
 desc = "Konfigurierbare DAW-Shortcuts (Key-Capture), Editor- und Waveform-Hotkeys."
-paths = ["frontend/src/components/settings/SettingsShortcuts.jsx", "frontend/src/components/daw/useDawShortcuts.js", "frontend/src/components/daw/useDawKeyhandlers.js"]
-notes = "Nur DAW konfigurierbar; kein globaler App-Hotkey-Layer."
+paths = ["frontend/src/components/settings/SettingsShortcuts.jsx", "frontend/src/components/daw/useDawShortcuts.js", "frontend/src/components/daw/useDawKeyhandlers.js", "frontend/src/components/daw/shortcutMatch.js", "frontend/src/components/daw/shortcutMatch.test.js", "frontend/src/utils/settingsEvents.js"]
+notes = "Fix 2026-12-17 (PR #125): die DAW bleibt nach dem ersten Besuch versteckt gemountet und hört auf window - Space/Delete/Pfeile/Home/End/1-8 und (seit dem Strg-Fix) Strg+C/V/Z/E/D/S/O in Library, Ranking, Import, Artists, SC-Sync steuerten den versteckten Editor (Strg+C kopierte nichts + Toast, Strg+S löste Speichern aus, Strg+O öffnete den Datei-Dialog, in Ranking zusätzlich zu den WaveformEditor-Hotkeys). Jetzt active-Flag main.jsx -> DjEditDaw -> useDawShortcuts, Gate in shortcutMatch.dawKeyDown (node:test: inaktiv + Strg+C/Space/1/Shift -> nichts); Shift-Loslassen beendet einen im Editor begonnenen Slip-Modus auch in anderen Views. UI-Test 2026-12-17 (Browser, Library-Kopie, Editor einmal besucht, dann Library): Strg+C/S/O/Z/Umschalt+Z/E/D/V, Delete, Space, 1, Home/End, Pfeile -> kein Toast, DAW-State-Objekt unverändert, defaultPrevented überall false, kein Datei-Dialog; mit geladenem Track (Glitch Vortex, 180 s, 140 BPM): Pfeile/Strg+E/D/V in Library nichts, im Editor Pfeil x4 -> 1,714 s + Strg+E Split (2 Regionen), Strg+Z in Library nichts, im Editor Undo; Shift im Editor gedrückt, in Library losgelassen -> Slip aus. PC-Test 2026-11-30 (Browser, DAW mit Scarlett): alle 14 Settings-Shortcuts + 1-8 ausgelöst (Strg+E Split, Strg+Z/Strg+Umschalt+Z, Strg+C/V/D, Space, Home/End/Pfeile, Delete, 1 -> Hot Cue A); vorher feuerte kein Strg+Buchstabe ('z' vs 'Z') - gefixt. Im Textfeld feuert keiner. Gespeicherte Bindung griff erst nach Neustart - gefixt (lms:settings-saved). useEditorKeyboard/NonDestructiveEditor ist nirgends eingebunden. Nur DAW konfigurierbar; kein globaler App-Hotkey-Layer."
 
 # ── Theming ───────────────────────────────────────────────────────────────
 

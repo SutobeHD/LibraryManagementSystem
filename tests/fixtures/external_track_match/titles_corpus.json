@@ -1,0 +1,40 @@
+{
+ "schema": {
+  "version": 1,
+  "about": "Labelled title corpus for parse_version_tag (external-track-match T-1 scaffold, T-2 = owner labelling). Real titles from the local library, one row per title, labelled by hand. tests/test_external_track_match.py checks the shape of every row now and runs the recall gate once rows reaches min_rows.",
+  "fields": {
+   "title": "the title exactly as stored (string)",
+   "expected_label": "one of labels, or null when the title carries no version tag",
+   "expected_remixer": "remixer / editor name as written, or null",
+   "expected_modifiers": "list of modifier tokens, e.g. [\"Extended\"] or [\"2024\"]; [] when none",
+   "source": "where the title came from, e.g. \"local library\" (string)",
+   "note": "optional free text (string)"
+  },
+  "labels": [
+   "original",
+   "extended",
+   "radio",
+   "club",
+   "dub",
+   "instrumental",
+   "acapella",
+   "vip",
+   "remix",
+   "bootleg",
+   "edit",
+   "mashup"
+  ],
+  "min_rows": 200,
+  "min_rows_per_label": 15,
+  "recall_target": 0.95,
+  "example_row": {
+   "title": "Strobe (Extended Mix)",
+   "expected_label": "extended",
+   "expected_remixer": null,
+   "expected_modifiers": ["Extended"],
+   "source": "example only - not a corpus row",
+   "note": ""
+  }
+ },
+ "rows": []
+}

@@ -2,20 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Clipboard, Copy, Eraser, Scissors, TextSelect } from 'lucide-react';
 import { ContextMenu } from './ContextMenu';
+import { isTextInput } from './contextMenuModel';
 
 // Two jobs:
 //  1. Kill the WebView's own menu app-wide — "Reload", "Back", "Inspect",
 //     "Save image as…" are never valid actions inside a DJ library manager.
 //  2. Where the app itself has no menu for the spot, offer the options that DO
 //     make sense: real edit actions on text fields, copy on a selection.
-
-const isTextInput = (el) =>
-    !!el &&
-    ((el.tagName === 'INPUT' &&
-        !['checkbox', 'radio', 'range', 'color', 'file', 'button', 'submit'].includes(
-            (el.type || 'text').toLowerCase()
-        )) ||
-        el.tagName === 'TEXTAREA');
 
 // A right-click inside an input collapses the selection *before* contextmenu
 // fires, so by the time the menu is built the highlighted text is gone and

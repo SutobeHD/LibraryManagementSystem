@@ -24,6 +24,21 @@ export function transportReducer(state, action) {
         case 'SET_PROJECT':
             return { ...state, project: { ...state.project, ...action.payload } };
 
+        // A save answers for the state it wrote (`written`). By then another track or project
+        // can be open, or this one renamed: giving it the file would make its next save write
+        // over what was just saved. What was edited meanwhile is not in the file either.
+        case 'PROJECT_SAVED': {
+            const { written, name, filepath } = action.payload;
+            if (
+                state.trackMeta !== written.trackMeta ||
+                state.project.name !== written.project.name
+            ) {
+                return state;
+            }
+            const dirty = state.project !== written.project && state.project.dirty;
+            return { ...state, project: { ...state.project, name, filepath, dirty } };
+        }
+
         case 'SET_TRACK_META':
             return { ...state, trackMeta: { ...state.trackMeta, ...action.payload } };
 

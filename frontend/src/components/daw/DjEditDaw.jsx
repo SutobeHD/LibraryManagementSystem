@@ -11,7 +11,8 @@
  *     export / auto-cue)
  *   • Delegates project persistence to useDawProject,
  *     key-event handlers to useDawKeyhandlers, and keyboard binding +
- *     configurable shortcut loading to useDawShortcuts.
+ *     configurable shortcut loading to useDawShortcuts (`active`: the editor
+ *     is the visible view; it stays mounted, hidden, after its first visit).
  *   • Renders <DawLayout> with the panel children wired up.
  */
 import React, { useState, useReducer, useCallback, useEffect, useRef, lazy } from 'react';
@@ -51,7 +52,7 @@ function extendedReducer(state, action) {
 
 // ─── MAIN COMPONENT ────────────────────────────────────────────────────────────
 
-const DjEditDaw = ({ track: initialTrack }) => {
+const DjEditDaw = ({ track: initialTrack, active = true }) => {
     log.info('[DjEditDaw] Mounting with track:', initialTrack);
     const [state, dispatch] = useReducer(extendedReducer, null, () => createInitialState());
 
@@ -86,6 +87,7 @@ const DjEditDaw = ({ track: initialTrack }) => {
     const {
         fileInputRef,
         skipNextAutoLoad,
+        loads,
         handleSave,
         handleOpen,
         handleFileSelect,
@@ -106,7 +108,7 @@ const DjEditDaw = ({ track: initialTrack }) => {
     }, []);
 
     // ── LOAD TRACK (audio decode + tempo map + waveform peaks) ──
-    useTrackLoader({ activeTrack, dispatch, skipNextAutoLoad, hasInitialized });
+    useTrackLoader({ activeTrack, dispatch, skipNextAutoLoad, loads, hasInitialized });
 
     // ── LIVE PLAYHEAD (outside the reducer) ──
     // Playback ticks go to this store, not to dispatch — the memoised DAW
@@ -328,7 +330,7 @@ const DjEditDaw = ({ track: initialTrack }) => {
         handleOpen,
         handleJumpTo,
     });
-    useDawShortcuts({ handlers: keyHandlers, onShiftDown, onShiftUp, onHotcue });
+    useDawShortcuts({ active, handlers: keyHandlers, onShiftDown, onShiftUp, onHotcue });
 
     // Stable callbacks + sliced props below: inline lambdas or the whole
     // `state` object would defeat React.memo on every reducer update.

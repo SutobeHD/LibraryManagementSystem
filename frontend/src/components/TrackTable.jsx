@@ -1,23 +1,8 @@
+// TrackTable — the virtualized track list of the Library and every view that lists tracks:
+// sortable, resizable and hideable columns, drag-reorder inside playlists. Its track and
+// column right-click menus run on shared/ContextMenu (items: shared/viewMenus.js).
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {
-    Star,
-    X,
-    Check,
-    ChevronDown,
-    ChevronUp,
-    ChevronRight,
-    Image as ImageIcon,
-    Scissors,
-    Trash2,
-    Play,
-    Plus,
-    ListMusic,
-    FolderOpen,
-    Copy,
-    Tag,
-    UserPlus,
-    Activity,
-} from 'lucide-react';
+import { Star, X, ChevronDown, ChevronUp, Image as ImageIcon, Play } from 'lucide-react';
 import api from '../api/api';
 import toast from 'react-hot-toast';
 import { confirmModal } from './ConfirmModal';
@@ -29,6 +14,9 @@ import { askAnalysisDepth } from './analysisDepth';
 import { openExternal } from '../utils/openExternal';
 import { useVirtualRows } from '../hooks/useVirtualRows';
 import { dateAdded, formatOf, mytagList, sortTracks } from '../utils/trackSort';
+import { useContextMenu } from './shared/ContextMenu';
+import { MENU_ACTIONS } from './shared/menuActions';
+import { columnMenuItems, trackMenuItems } from './shared/viewMenus';
 
 // `defaultHidden` columns stay off until switched on in the header's right-click menu,
 // so a fresh install keeps the table narrow enough for the percentage columns.
@@ -231,8 +219,9 @@ const TrackTable = ({
             return fallback;
         }
     });
-    const [headerMenu, setHeaderMenu] = useState(null);
-    const [contextMenu, setContextMenu] = useState(null);
+    const trackMenu = useContextMenu();
+    const columnMenu = useContextMenu();
+    const openTrackMenu = trackMenu.open;
     const [overrides, setOverrides] = useState(NO_OVERRIDES);
 
     useEffect(() => {
@@ -309,16 +298,6 @@ const TrackTable = ({
         });
     };
 
-    // Close menu on click outside
-    useEffect(() => {
-        const handleClick = () => {
-            setHeaderMenu(null);
-            setContextMenu(null);
-        };
-        window.addEventListener('click', handleClick);
-        return () => window.removeEventListener('click', handleClick);
-    }, []);
-
     // window.open is refused inside the desktop app; openExternal goes through the
     // shell plugin there and falls back to a new tab in the browser.
     const openSoundCloud = (track) => {
@@ -381,9 +360,7 @@ const TrackTable = ({
                 latest.current.onPlay?.(track);
             },
             openMenu(e, track) {
-                e.preventDefault();
-                setContextMenu({ x: e.clientX, y: e.clientY, track });
-                setHeaderMenu(null);
+                openTrackMenu(e, track, track.Title);
             },
             dragStart(e, track, index) {
                 if (!latest.current.onReorder) return;
@@ -430,7 +407,25 @@ const TrackTable = ({
             // Saved elsewhere (context-menu BPM/Key edit) — just show it.
             patched: applyLocal,
         };
-    }, []);
+    }, [openTrackMenu]);
+
+    // Built at render time from the current props, so the open menu never acts on a
+    // stale handler or playlist list.
+    const buildTrackItems = (track) =>
+        trackMenuItems(track, {
+            ...MENU_ACTIONS,
+            play: onPlay,
+            edit: onEditTrack,
+            editMeta: (t) => editTrackMeta(t, rowActions.patched),
+            analyze: (t) => analyzeTrack(t, rowActions.patched),
+            openSoundCloud,
+            assignArtist: (t) => assignArtistModal({ track: t }),
+            contextActions,
+            playlists: availablePlaylists,
+            addToPlaylist: onAddToPlaylist,
+            remove: onRemove,
+            delete: onDelete ? (t) => confirmRemoveFromCollection(t, onDelete) : undefined,
+        });
 
     const { scrollRef, bodyRef, start, end, offsetTop, offsetBottom } = useVirtualRows({
         rowCount: sortedTracks.length,
@@ -480,13 +475,7 @@ const TrackTable = ({
                         borderBottom: '1px solid var(--line-subtle)',
                     }}
                 >
-                    <tr
-                        onContextMenu={(e) => {
-                            e.preventDefault();
-                            setHeaderMenu({ x: e.clientX, y: e.clientY });
-                            setContextMenu(null);
-                        }}
-                    >
+                    <tr onContextMenu={(e) => columnMenu.open(e, 'columns', 'Toggle Columns')}>
                         {DEFAULT_COLUMNS.map((col) => {
                             if (!visible.has(col.id)) return null;
                             return (
@@ -549,48 +538,8 @@ const TrackTable = ({
                 )}
             </table>
 
-            {/* Column Menu */}
-            {headerMenu && (
-                <div
-                    className="fixed z-[100] bg-mx-panel border border-line-default rounded-mx-md shadow-mx-lg py-1.5 min-w-[160px] animate-fade-in"
-                    style={{ top: headerMenu.y, left: headerMenu.x }}
-                    onClick={(e) => e.stopPropagation()}
-                >
-                    <div className="mx-caption px-3 py-1.5 border-b border-line-subtle mb-1">
-                        Toggle Columns
-                    </div>
-                    {DEFAULT_COLUMNS.map((col) => {
-                        if (col.fixed) return null;
-                        return (
-                            <button
-                                key={col.id}
-                                onClick={() => toggleColumn(col.id)}
-                                className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-mx-hover text-[12px] text-ink-secondary hover:text-ink-primary transition-colors"
-                            >
-                                <span>{col.label}</span>
-                                {visible.has(col.id) && <Check size={12} className="text-amber2" />}
-                            </button>
-                        );
-                    })}
-                </div>
-            )}
-
-            {/* Context Menu */}
-            {contextMenu && (
-                <TrackContextMenuPopup
-                    contextMenu={contextMenu}
-                    onEditTrack={onEditTrack}
-                    onPlay={onPlay}
-                    openSoundCloud={openSoundCloud}
-                    onRemove={onRemove}
-                    onDelete={onDelete}
-                    onAddToPlaylist={onAddToPlaylist}
-                    availablePlaylists={availablePlaylists}
-                    setContextMenu={setContextMenu}
-                    contextActions={contextActions}
-                    onPatched={rowActions.patched}
-                />
-            )}
+            {columnMenu.render(() => columnMenuItems(DEFAULT_COLUMNS, visible, toggleColumn))}
+            {trackMenu.render(buildTrackItems)}
         </div>
     );
 };
@@ -857,352 +806,70 @@ const ColorDot = ({ colorId, onPick }) => {
     );
 };
 
-const TrackContextMenuPopup = ({
-    contextMenu,
-    onEditTrack,
-    onPlay,
-    openSoundCloud,
-    onRemove,
-    onDelete,
-    onAddToPlaylist,
-    availablePlaylists,
-    setContextMenu,
-    contextActions,
-    onPatched,
-}) => {
-    const [showAddSubmenu, setShowAddSubmenu] = useState(false);
-    const [pSearch, setPSearch] = useState('');
-    const closeTimer = React.useRef(null);
-    React.useEffect(
-        () => () => {
-            if (closeTimer.current) clearTimeout(closeTimer.current);
-        },
-        []
-    );
-    const t = contextMenu.track;
-    const trackPath = t.path || t.Path || t.Location || '';
-    // `contextActions` is an array, or a function of the track for per-row items.
-    const extraActions =
-        (typeof contextActions === 'function' ? contextActions(t) : contextActions) || [];
+// Track-menu actions that need a dialog first. `onPatched` shows the saved values at once.
 
-    const handleReveal = async () => {
-        try {
-            await api.post('/api/file/reveal', { path: trackPath });
-        } catch (e) {
-            toast.error('Konnte Datei nicht im Explorer öffnen');
-        }
-        setContextMenu(null);
-    };
-    const handleCopy = () => {
-        const text = `${t.Artist || '?'} - ${t.Title || '?'}`;
-        navigator.clipboard.writeText(text).then(
-            () => toast.success(`Kopiert: ${text}`),
-            () => toast.error('Clipboard-Zugriff verweigert')
+const editTrackMeta = async (t, onPatched) => {
+    const newBpm = await promptModal({
+        title: 'Edit BPM',
+        message: 'BPM:',
+        defaultValue: String(Math.round(t.BPM || 0)),
+    });
+    if (newBpm === null) return;
+    const newKey = await promptModal({
+        title: 'Edit Key',
+        message: 'Key (z.B. Am, 8A):',
+        defaultValue: t.Key || '',
+    });
+    if (newKey === null) return;
+    const updates = { BPM: parseFloat(newBpm) || 0, Key: newKey };
+    try {
+        await api.patch('/api/tracks/batch', {
+            track_ids: [t.id || t.ID],
+            updates,
+        });
+        onPatched?.(t, updates);
+        toast.success('Metadaten aktualisiert');
+    } catch (e) {
+        toast.error('Update fehlgeschlagen: ' + (e.response?.data?.detail || e.message));
+    }
+};
+
+const analyzeTrack = async (t, onPatched) => {
+    const id = t.id || t.ID;
+    const depth = await askAnalysisDepth({
+        subject: `${t.Artist || '?'} - ${t.Title || '?'}`,
+    });
+    if (!depth) return;
+    const toastId = toast.loading(`Analysiere: ${t.Title || id}`);
+    try {
+        const res = await api.post(
+            `/api/track/${id}/analyze-full`,
+            { depth },
+            { timeout: ANALYZE_FULL_TIMEOUT_MS }
         );
-        setContextMenu(null);
-    };
-    const handleEditMeta = async () => {
-        const newBpm = await promptModal({
-            title: 'Edit BPM',
-            message: 'BPM:',
-            defaultValue: String(Math.round(t.BPM || 0)),
+        const data = res.data?.data || {};
+        const updates = {};
+        if (data.bpm) updates.BPM = data.bpm;
+        if (data.key) updates.Key = data.key;
+        if (Object.keys(updates).length) onPatched?.(t, updates);
+        toast.success(`Analyse fertig: ${data.bpm ?? '?'} BPM, ${data.key ?? '?'}`, {
+            id: toastId,
         });
-        if (newBpm === null) {
-            setContextMenu(null);
-            return;
-        }
-        const newKey = await promptModal({
-            title: 'Edit Key',
-            message: 'Key (z.B. Am, 8A):',
-            defaultValue: t.Key || '',
+    } catch (e) {
+        toast.error('Analyse fehlgeschlagen: ' + (e.response?.data?.detail || e.message), {
+            id: toastId,
         });
-        if (newKey === null) {
-            setContextMenu(null);
-            return;
-        }
-        const updates = { BPM: parseFloat(newBpm) || 0, Key: newKey };
-        try {
-            await api.patch('/api/tracks/batch', {
-                track_ids: [t.id || t.ID],
-                updates,
-            });
-            onPatched?.(t, updates);
-            toast.success('Metadaten aktualisiert');
-        } catch (e) {
-            toast.error('Update fehlgeschlagen: ' + (e.response?.data?.detail || e.message));
-        }
-        setContextMenu(null);
-    };
-    const handleAnalyze = async () => {
-        setContextMenu(null);
-        const id = t.id || t.ID;
-        const depth = await askAnalysisDepth({
-            subject: `${t.Artist || '?'} - ${t.Title || '?'}`,
-        });
-        if (!depth) return;
-        const toastId = toast.loading(`Analysiere: ${t.Title || id}`);
-        try {
-            const res = await api.post(
-                `/api/track/${id}/analyze-full`,
-                { depth },
-                { timeout: ANALYZE_FULL_TIMEOUT_MS }
-            );
-            const data = res.data?.data || {};
-            const updates = {};
-            if (data.bpm) updates.BPM = data.bpm;
-            if (data.key) updates.Key = data.key;
-            if (Object.keys(updates).length) onPatched?.(t, updates);
-            toast.success(`Analyse fertig: ${data.bpm ?? '?'} BPM, ${data.key ?? '?'}`, {
-                id: toastId,
-            });
-        } catch (e) {
-            toast.error('Analyse fehlgeschlagen: ' + (e.response?.data?.detail || e.message), {
-                id: toastId,
-            });
-        }
-    };
+    }
+};
 
-    return (
-        <div
-            data-context-menu="true"
-            className="fixed z-[100] bg-mx-panel border border-line-default rounded-mx-md shadow-mx-lg min-w-[220px] animate-fade-in overflow-visible"
-            style={{ top: contextMenu.y, left: contextMenu.x }}
-            onClick={(e) => e.stopPropagation()}
-        >
-            <div className="mx-caption px-3 py-2 border-b border-line-subtle truncate max-w-[260px]">
-                {t.Title}
-            </div>
-            {onPlay && (
-                <button
-                    onClick={() => {
-                        onPlay(t);
-                        setContextMenu(null);
-                    }}
-                    className="w-full flex items-center gap-3 px-4 py-2 hover:bg-mx-hover text-[12px] text-ink-secondary hover:text-amber2 transition-colors text-left"
-                >
-                    <Play size={14} fill="currentColor" /> Abspielen
-                </button>
-            )}
-            <button
-                onClick={() => {
-                    onEditTrack && onEditTrack(t);
-                    setContextMenu(null);
-                }}
-                className="w-full flex items-center gap-3 px-4 py-2 hover:bg-mx-hover text-[12px] text-ink-secondary hover:text-amber2 transition-colors text-left"
-            >
-                <Scissors size={14} /> Im Waveform-Editor öffnen
-            </button>
-            <button
-                onClick={handleEditMeta}
-                className="w-full flex items-center gap-3 px-4 py-2 hover:bg-mx-hover text-[12px] text-ink-secondary hover:text-blue-400 transition-colors text-left"
-            >
-                <Tag size={14} /> Metadaten (BPM/Key)
-            </button>
-            <button
-                onClick={handleAnalyze}
-                disabled={!trackPath}
-                className="w-full flex items-center gap-3 px-4 py-2 hover:bg-mx-hover text-[12px] text-ink-secondary hover:text-amber2 transition-colors text-left disabled:opacity-30"
-            >
-                <Activity size={14} /> Analysieren…
-            </button>
-            <button
-                onClick={handleReveal}
-                disabled={!trackPath}
-                className="w-full flex items-center gap-3 px-4 py-2 hover:bg-mx-hover text-[12px] text-ink-secondary hover:text-cyan-400 transition-colors text-left disabled:opacity-30"
-            >
-                <FolderOpen size={14} /> Im Explorer zeigen
-            </button>
-            <button
-                onClick={handleCopy}
-                className="w-full flex items-center gap-3 px-4 py-2 hover:bg-mx-hover text-[12px] text-ink-secondary hover:text-ink-primary transition-colors text-left"
-            >
-                <Copy size={14} /> "Artist – Title" kopieren
-            </button>
-            <div className="h-px bg-line-subtle" />
-            <button
-                onClick={() => {
-                    openSoundCloud(t);
-                    setContextMenu(null);
-                }}
-                className="w-full flex items-center gap-3 px-4 py-2 hover:bg-[#ff5500]/10 text-[12px] text-ink-secondary hover:text-[#ff5500] transition-colors text-left"
-            >
-                <div
-                    className="w-3.5 h-3.5 bg-current mask-soundcloud"
-                    style={{
-                        maskImage:
-                            'url(https://a-v2.sndcdn.com/assets/images/sc-icons/ios-a62dfc8f.svg)',
-                        WebkitMaskImage:
-                            'url(https://a-v2.sndcdn.com/assets/images/sc-icons/ios-a62dfc8f.svg)',
-                    }}
-                ></div>
-                Auf SoundCloud öffnen
-            </button>
-            <button
-                onClick={() => {
-                    setContextMenu(null);
-                    assignArtistModal({ track: t });
-                }}
-                disabled={t.id == null && t.ID == null}
-                className="w-full flex items-center gap-3 px-4 py-2 hover:bg-mx-hover text-[12px] text-ink-secondary hover:text-amber2 transition-colors text-left disabled:opacity-30"
-            >
-                <UserPlus size={14} /> Artist zuordnen…
-            </button>
-
-            {/* View-specific actions (e.g. the artist page's exclude / re-role) */}
-            {extraActions.length > 0 && (
-                <>
-                    <div className="h-px bg-line-subtle" />
-                    {extraActions.map((action) => {
-                        const Icon = action.icon;
-                        return (
-                            <button
-                                key={action.id}
-                                disabled={action.disabled}
-                                title={action.title}
-                                onClick={() => {
-                                    setContextMenu(null);
-                                    action.onSelect(t);
-                                }}
-                                className={`w-full flex items-center gap-3 px-4 py-2 hover:bg-mx-hover text-[12px] transition-colors text-left disabled:opacity-30 ${
-                                    action.danger
-                                        ? 'text-ink-secondary hover:text-bad'
-                                        : 'text-ink-secondary hover:text-amber2'
-                                }`}
-                            >
-                                {Icon ? <Icon size={14} /> : <span className="w-[14px]" />}
-                                {action.label}
-                            </button>
-                        );
-                    })}
-                </>
-            )}
-
-            {/* Add to Playlist */}
-            {onAddToPlaylist && availablePlaylists.length > 0 && (
-                <>
-                    <div className="h-px bg-line-subtle" />
-                    <div
-                        className="relative"
-                        onMouseEnter={() => {
-                            if (closeTimer.current) {
-                                clearTimeout(closeTimer.current);
-                                closeTimer.current = null;
-                            }
-                            setShowAddSubmenu(true);
-                        }}
-                        onMouseLeave={() => {
-                            // Delayed close so the cursor can travel into the submenu
-                            closeTimer.current = setTimeout(() => setShowAddSubmenu(false), 250);
-                        }}
-                    >
-                        <button
-                            onClick={() => setShowAddSubmenu((v) => !v)}
-                            className="w-full flex items-center gap-3 px-4 py-2 hover:bg-mx-hover text-[12px] text-ink-secondary hover:text-ok transition-colors text-left"
-                        >
-                            <Plus size={14} className="text-ok" /> Add to Playlist
-                            <ChevronRight size={12} className="ml-auto text-ink-muted" />
-                        </button>
-                        {showAddSubmenu && (
-                            <div
-                                className="absolute left-full top-0 -ml-px bg-mx-panel border border-line-default rounded-mx-md shadow-mx-lg py-1 min-w-[200px] max-h-[320px] overflow-y-auto z-[110]"
-                                style={{ paddingLeft: 4, marginLeft: -2 }}
-                                onMouseEnter={() => {
-                                    if (closeTimer.current) {
-                                        clearTimeout(closeTimer.current);
-                                        closeTimer.current = null;
-                                    }
-                                    setShowAddSubmenu(true);
-                                }}
-                                onMouseLeave={() => {
-                                    closeTimer.current = setTimeout(
-                                        () => setShowAddSubmenu(false),
-                                        200
-                                    );
-                                }}
-                            >
-                                <input
-                                    type="text"
-                                    value={pSearch}
-                                    onChange={(e) => setPSearch(e.target.value)}
-                                    placeholder="Suchen…"
-                                    autoFocus
-                                    className="w-full px-3 py-1.5 mb-1 bg-mx-card border-b border-line-subtle text-[11px] text-ink-primary focus:outline-none"
-                                    onClick={(e) => e.stopPropagation()}
-                                />
-                                {availablePlaylists
-                                    .filter(
-                                        (pl) =>
-                                            !pSearch ||
-                                            (pl.Name || '')
-                                                .toLowerCase()
-                                                .includes(pSearch.toLowerCase())
-                                    )
-                                    .map((pl) => (
-                                        <button
-                                            key={pl.ID}
-                                            onClick={() => {
-                                                onAddToPlaylist(
-                                                    pl.ID,
-                                                    contextMenu.track.id || contextMenu.track.ID
-                                                );
-                                                setContextMenu(null);
-                                            }}
-                                            className="w-full flex items-center gap-2 px-4 py-1.5 hover:bg-mx-hover text-[12px] text-ink-secondary hover:text-ink-primary transition-colors truncate"
-                                        >
-                                            <ListMusic
-                                                size={12}
-                                                className="text-amber2/60 shrink-0"
-                                            />
-                                            <span className="truncate">{pl.Name}</span>
-                                        </button>
-                                    ))}
-                            </div>
-                        )}
-                    </div>
-                </>
-            )}
-
-            {/* Remove from Playlist */}
-            {onRemove && (
-                <>
-                    <div className="h-px bg-line-subtle" />
-                    <button
-                        onClick={() => {
-                            onRemove(contextMenu.track.id || contextMenu.track.ID);
-                            setContextMenu(null);
-                        }}
-                        className="w-full flex items-center gap-3 px-4 py-2 hover:bg-amber2/10 text-[12px] text-ink-secondary hover:text-amber2 transition-colors text-left"
-                    >
-                        <X size={14} /> Remove from Playlist
-                    </button>
-                </>
-            )}
-
-            {/* Delete from Collection */}
-            {onDelete && (
-                <>
-                    <div className="h-px bg-line-subtle" />
-                    <button
-                        onClick={async () => {
-                            const ok = await confirmModal({
-                                title: 'Remove track from the library?',
-                                message: `"${contextMenu.track.Title}" is removed from the library and from every playlist. The audio file stays on disk.`,
-                                confirmLabel: 'Remove',
-                                danger: true,
-                            });
-                            if (ok) {
-                                onDelete(contextMenu.track.id || contextMenu.track.ID);
-                            }
-                            setContextMenu(null);
-                        }}
-                        className="w-full flex items-center gap-3 px-4 py-2 hover:bg-bad/10 text-[12px] text-ink-secondary hover:text-bad transition-colors text-left"
-                    >
-                        <Trash2 size={14} /> Remove from Collection
-                    </button>
-                </>
-            )}
-        </div>
-    );
+const confirmRemoveFromCollection = async (t, onDelete) => {
+    const ok = await confirmModal({
+        title: 'Remove track from the library?',
+        message: `"${t.Title}" is removed from the library and from every playlist. The audio file stays on disk.`,
+        confirmLabel: 'Remove',
+        danger: true,
+    });
+    if (ok) onDelete(t.id || t.ID);
 };
 
 export default memo(TrackTable);

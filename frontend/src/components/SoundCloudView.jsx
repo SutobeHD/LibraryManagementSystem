@@ -16,6 +16,9 @@ import {
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { listen } from '@tauri-apps/api/event';
+import { useContextMenu } from './shared/ContextMenu';
+import { MENU_ACTIONS } from './shared/menuActions';
+import { scTaskMenuItems, scViewMenuItems } from './shared/viewMenus';
 
 const NO_TASKS = {};
 
@@ -34,6 +37,7 @@ const SoundCloudView = () => {
     const tasks = useTaskPolling(SC_TASKS_ENDPOINT).data || NO_TASKS;
     const [isLoggingIn, setIsLoggingIn] = useState(false);
     const [loginMessage, setLoginMessage] = useState('');
+    const menu = useContextMenu();
 
     // EC11: Ref-based guard prevents multiple simultaneous login requests
     // even if the user spam-clicks the button before state re-renders.
@@ -148,7 +152,19 @@ const SoundCloudView = () => {
     };
 
     return (
-        <div className="h-full w-full overflow-y-auto p-4 md:p-8 relative animate-slide-up">
+        <div
+            className="h-full w-full overflow-y-auto p-4 md:p-8 relative animate-slide-up"
+            onContextMenu={(e) =>
+                menu.open(
+                    e,
+                    scViewMenuItems(
+                        { loggedIn: hasToken, loggingIn: isLoggingIn },
+                        { ...MENU_ACTIONS, login: handleLogin }
+                    )
+                )
+            }
+        >
+            {menu.node}
             {/* Ambient brand glow — matches SettingsView */}
             <div className="absolute top-[-20%] right-[-10%] w-[600px] h-[600px] bg-amber2/10 rounded-full blur-[120px] pointer-events-none" />
 
@@ -210,10 +226,20 @@ const SoundCloudView = () => {
                             ) : (
                                 <div className="space-y-3">
                                     {Object.values(tasks)
-                                        .sort((a, b) => b.startTime - a.startTime)
+                                        .sort((a, b) => b.start_time - a.start_time)
                                         .map((task) => (
                                             <div
                                                 key={task.id}
+                                                onContextMenu={(e) =>
+                                                    menu.open(
+                                                        e,
+                                                        scTaskMenuItems(task, {
+                                                            ...MENU_ACTIONS,
+                                                            reuse: setUrl,
+                                                        }),
+                                                        task.url
+                                                    )
+                                                }
                                                 className="glass-panel p-4 rounded-2xl flex items-center gap-4 group hover:border-line-interactive transition-colors"
                                             >
                                                 <div

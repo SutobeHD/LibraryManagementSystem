@@ -429,9 +429,12 @@ class AudioEngine:
                 kind_map = {".wav": "WAV File", ".mp3": "MP3 File", ".flac": "FLAC File"}
                 total_duration = sum([c["end"] - c["start"] for c in cuts])
 
+                edit_name = output_filename.rsplit(".", 1)[0]
                 track_data = {
                     "TrackID": new_tid,
-                    "Name": output_filename.rsplit(".", 1)[0],
+                    "Name": edit_name,
+                    # Live mode reads "Title" (master.db rows were created untitled)
+                    "Title": edit_name,
                     "Artist": orig_track.get("Artist", "LibraryManagementSystem")
                     if orig_track
                     else "LibraryManagementSystem",
@@ -443,7 +446,9 @@ class AudioEngine:
                     "DateAdded": datetime.datetime.now().strftime("%Y-%m-%d"),
                     "Bitrate": "320" if output_ext == ".mp3" else "2304",
                     "SampleRate": "44100",
-                    "path": str(final_path),
+                    # EXPORT_DIR is "./exports": a relative path made a master.db row
+                    # Rekordbox can never resolve ("exports/edit.wav").
+                    "path": str(final_path.resolve()),
                     "BPM": orig_track.get("BPM", orig_track.get("AverageBpm", "0"))
                     if orig_track
                     else "0",
@@ -1128,6 +1133,25 @@ class MetadataManager:
         return cls._mappings().get(category, {}).get(name, name)
 
 
+def _library_beat_grid(beats: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Engine beats (PQTZ: time_ms, tempo = BPM x 100, beat_number) as library grid entries.
+
+    The shape the ANLZ loader gives every library track and the XML export reads
+    (time in s, bpm, beat, metro). An entry already in that shape passes through.
+    """
+    return [
+        b
+        if "time" in b
+        else {
+            "time": round(b["time_ms"] / 1000.0, 4),
+            "bpm": b["tempo"] / 100.0,
+            "beat": b["beat_number"],
+            "metro": "4/4",
+        }
+        for b in beats
+    ]
+
+
 class BeatAnalyzer:
     """
     Track analyzer used by POST /api/track/{tid}/analyze.
@@ -1177,17 +1201,7 @@ class BeatAnalyzer:
                         f"Beats={result['beat_count']}, Phrases={len(result.get('phrases', []))}"
                     )
 
-                    # Convert beats to legacy format for frontend
-                    full_beat_list = []
-                    for b in result.get("beats", []):
-                        full_beat_list.append(
-                            {
-                                "time": round(b["time_ms"] / 1000.0, 4),
-                                "bpm": b["tempo"] / 100.0,
-                                "beat": b["beat_number"],
-                                "metro": "4/4",
-                            }
-                        )
+                    full_beat_list = _library_beat_grid(result.get("beats", []))
 
                     # Convert phrases to legacy format
                     phrases_legacy = []
@@ -1462,7 +1476,9 @@ class ImportManager:
                     "lufs": analysis_result.get("lufs", 0),
                     "peak": analysis_result.get("peak", 0),
                     "totalTime": analysis_result.get("duration", 0),
-                    "beats": analysis_result.get("beats", []),
+                    # Raw PQTZ beats became the track's beatGrid: the auto-export
+                    # failed with KeyError 'time' after every SoundCloud download.
+                    "beats": _library_beat_grid(analysis_result.get("beats") or []),
                     "hot_cues": analysis_result.get("hot_cues", []),
                     "memory_cues": analysis_result.get("memory_cues", []),
                 }
@@ -1636,6 +1652,7 @@ class ImportManager:
                             export_path = (
                                 Path(REKORDBOX_ROOT).parent / "exports" / "rekordbox_export.xml"
                             )
+                            export_path.parent.mkdir(parents=True, exist_ok=True)
                             RekordboxBridge.export_collection([str(tid)], export_path)
                             logger.info(f"Auto-export triggered for track {tid} to {export_path}")
                         except Exception as exp_err:
