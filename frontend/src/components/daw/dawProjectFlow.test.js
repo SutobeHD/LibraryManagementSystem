@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import {
     renderHook,
     settle,
+    until,
     useCallback,
     useRef,
     useState,
@@ -26,6 +27,7 @@ import { renamedProject } from './projectSave.js';
 import useDawProject from './useDawProject.js';
 import useTrackLoader from './useTrackLoader.js';
 import {
+    arrived,
     engine,
     files,
     hold,
@@ -88,6 +90,16 @@ const openEditor = async () => {
     };
 };
 
+/**
+ * The name prompt of a save that is on its way. The save gets to it through a
+ * dynamic import, which `settle()` does not wait for.
+ */
+const namePrompt = () => until(() => prompts[0], 'the name prompt');
+
+/** Resolves once the load of `title` waits at its held decode: all it does before that is done. */
+const decoding = (title) =>
+    until(() => arrived(`audio ${audioOf(title)}`), `the decode of ${title}`);
+
 /** State without what differs between two loads of the same thing: region ids. */
 const comparable = ({ regions, ...state }) => ({
     ...state,
@@ -137,9 +149,9 @@ test('a project renamed to the name of another one does not replace it', async (
 
     daw.rename('Theirs');
     const saving = daw.save();
-    await settle();
-    assert.equal(prompts[0].defaultValue, 'Theirs (2)');
-    prompts[0].answer(null);
+    const prompt = await namePrompt();
+    assert.equal(prompt.defaultValue, 'Theirs (2)');
+    prompt.answer(null);
     await saving;
 
     assert.deepEqual(writes, []);
@@ -154,8 +166,8 @@ test('a picked .rbep is saved as a copy in the project folder', async () => {
     assert.equal(daw.state.trackMeta.artist, 'Somebody');
 
     const saving = daw.save();
-    await settle();
-    prompts[0].answer(prompts[0].defaultValue);
+    const prompt = await namePrompt();
+    prompt.answer(prompt.defaultValue);
     await saving;
     assert.deepEqual(writes, [{ name: 'From Rekordbox (2)', overwrite: false }]);
     assert.equal(contentOf('From Rekordbox'), taken);
@@ -170,11 +182,11 @@ test('a project that opens while Save asks for a name keeps its own file', async
     const decoded = hold('audio C:/Music/test.flac');
     const opening = daw.openProject('Other');
     const saving = daw.save();
-    await settle();
-    assert.equal(prompts[0].defaultValue, 'Glitch (Edit 2)');
+    const prompt = await namePrompt();
+    assert.equal(prompt.defaultValue, 'Glitch (Edit 2)');
     decoded();
     await opening;
-    prompts[0].answer('Glitch (Edit 2)');
+    prompt.answer('Glitch (Edit 2)');
     await saving;
 
     assert.equal(daw.state.project.name, 'Other');
@@ -199,8 +211,8 @@ test('a track loaded while a save is on its way does not get the saved file', as
 
     const first = contentOf('Intro (Edit)');
     const savingSecond = daw.save();
-    await settle();
-    prompts[0].answer(prompts[0].defaultValue);
+    const prompt = await namePrompt();
+    prompt.answer(prompt.defaultValue);
     await savingSecond;
     assert.deepEqual(writes, [
         { name: 'Intro (Edit)', overwrite: false },
@@ -367,9 +379,9 @@ for (const [older, newer] of [
                 Bbb: hold(`audio ${audioOf('Bbb')}`),
             };
             start[older](daw, 'Aaa');
-            await settle();
+            await decoding('Aaa');
             start[newer](daw, 'Bbb');
-            await settle();
+            await decoding('Bbb');
             decoded[first]();
             await settle();
             decoded[last]();

@@ -16,14 +16,23 @@ const buffers = new Map();
 /** Let the next calls for `key` wait until the returned function is called. */
 export function hold(key) {
     let release;
-    held.set(
-        key,
-        new Promise((resolve) => {
-            release = resolve;
-        })
-    );
+    const gate = new Promise((resolve) => {
+        release = resolve;
+    });
+    held.set(key, { gate, arrived: false });
     return release;
 }
+
+/** Whether a call has got as far as the hold on `key`: all it does before that is done. */
+export const arrived = (key) => held.get(key)?.arrived === true;
+
+/** What a call for `key` waits on: nothing unless it is held, and then it is noted as arrived. */
+const pass = (key) => {
+    const point = held.get(key);
+    if (!point) return undefined;
+    point.arrived = true;
+    return point.gate;
+};
 
 export function resetStubs() {
     for (const store of [files, toasts, engine.missing, held, buffers]) store.clear();
@@ -39,7 +48,7 @@ export const stopPlayback = () => {
     engine.stops += 1;
 };
 export async function loadAudio(path) {
-    await held.get(`audio ${path}`);
+    await pass(`audio ${path}`);
     if (engine.missing.has(path)) throw new Error('Failed to fetch audio: 404 Not Found');
     if (!buffers.has(path)) {
         buffers.set(path, { path, duration: 30, length: 30 * 44100, sampleRate: 44100 });
@@ -66,7 +75,7 @@ const projectName = (url) => decodeURIComponent(url.split('/')[4]);
 export const api = {
     async get(url, { params } = {}) {
         if (url === '/api/audio/waveform') {
-            await held.get(`peaks ${params.path}`);
+            await pass(`peaks ${params.path}`);
             const level = waveformLevel(params.path);
             return { data: { low: [level], mid: [level], high: [level] } };
         }
@@ -78,7 +87,7 @@ export const api = {
         return { data: file.content };
     },
     async post(url, { content, overwrite }) {
-        await held.get('save');
+        await pass('save');
         const name = projectName(url);
         if (!overwrite && files.has(name.toLowerCase())) throw httpError(409);
         files.set(name.toLowerCase(), { name, content });
