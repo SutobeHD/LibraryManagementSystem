@@ -3261,6 +3261,7 @@ Minimal hooks runtime standing in for `react` in `useArtistCatalogue.test.js`.
 - `useEffect()`
 - `useLayoutEffect()`
 - `settle()` — export const renderHook = (fn, props) => { const instance = { fn, props, hooks: [], index: 0, queue…
+- `until()` — Wait for an outcome `settle()` cannot see coming: resolves with the first truthy value `read` retur…
 
 ### `frontend/src/components/daw/dawProjectFlow.test.stubs.mjs`
 
@@ -3271,7 +3272,8 @@ In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: 
 - `prompts()`
 - `toasts()`
 - `engine()`
-- `waveformLevel()` — export function hold(key) { let release; held.set( key, new Promise((resolve) => { release = resolv…
+- `arrived()` — export function hold(key) { let release; const gate = new Promise((resolve) => { release = resolve;…
+- `waveformLevel()` — const pass = (key) => { const point = held.get(key); if (!point) return undefined; point.arrived = …
 - `api()`
 - `promptModal()` — PromptModal
 - `toast()`
