@@ -371,7 +371,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         const run = runRef.current;
         const fields = { Rating: rating, ColorID: colorId, Comment: comment, Genre: genre };
         const result = await saveRankedTrack(api.post, {
-            trackId: currentTrack.ID,
+            track: currentTrack,
             fields,
             myTagIds: myTagSupported ? changedMyTags(storedMyTagIds, trackMyTagIds) : null,
         });

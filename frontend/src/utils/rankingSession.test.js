@@ -35,7 +35,7 @@ function fakePost(answers = {}) {
 
 test('a saved track advances without a warning', async () => {
     const { post, calls } = fakePost();
-    const out = await saveRankedTrack(post, { trackId: 'a/1', fields: FIELDS });
+    const out = await saveRankedTrack(post, { track: { ID: 'a/1' }, fields: FIELDS });
     assert.deepEqual(out, { advance: true, error: null, warning: null });
     assert.deepEqual(calls, [['/api/track/a%2F1', FIELDS]]);
 });
@@ -43,7 +43,11 @@ test('a saved track advances without a warning', async () => {
 test('a refused save stays, names the reason and does not try the My Tags', async () => {
     const reason = 'Rekordbox is running. Close it before editing tracks.';
     const { post, calls } = fakePost({ '/api/track/1': refused(409, reason) });
-    const out = await saveRankedTrack(post, { trackId: '1', fields: FIELDS, myTagIds: ['7'] });
+    const out = await saveRankedTrack(post, {
+        track: { ID: '1' },
+        fields: FIELDS,
+        myTagIds: ['7'],
+    });
     assert.deepEqual(out, { advance: false, error: reason, warning: null });
     assert.equal(calls.length, 1);
 });
@@ -63,19 +67,23 @@ test('every kind of failed save names a reason in words', async () => {
     ];
     for (const [error, expected] of cases) {
         const { post } = fakePost({ '/api/track/1': error });
-        const out = await saveRankedTrack(post, { trackId: '1', fields: FIELDS });
+        const out = await saveRankedTrack(post, { track: { ID: '1' }, fields: FIELDS });
         assert.equal(out.advance, false);
         assert.equal(out.error, expected);
     }
     const { post, calls } = fakePost();
-    const noId = await saveRankedTrack(post, { trackId: undefined, fields: FIELDS });
+    const noId = await saveRankedTrack(post, { track: {}, fields: FIELDS });
     assert.equal(noId.advance, false);
     assert.equal(calls.length, 0);
 });
 
 test('a My Tag failure advances but does not claim everything was saved', async () => {
     const { post } = fakePost({ '/api/track/1/mytags': refused(500, 'Could not update MyTags') });
-    const out = await saveRankedTrack(post, { trackId: '1', fields: FIELDS, myTagIds: ['7'] });
+    const out = await saveRankedTrack(post, {
+        track: { ID: '1' },
+        fields: FIELDS,
+        myTagIds: ['7'],
+    });
     assert.equal(out.advance, true);
     assert.equal(
         out.warning,
@@ -91,7 +99,7 @@ test('file tags that were not written are a warning, a skipped write-back is not
         ['written', false],
     ]) {
         const { post } = fakePost({ '/api/track/1': { status: 'success', file_tags: fileTags } });
-        const out = await saveRankedTrack(post, { trackId: '1', fields: FIELDS });
+        const out = await saveRankedTrack(post, { track: { ID: '1' }, fields: FIELDS });
         assert.equal(out.advance, true);
         assert.equal(out.warning !== null, warned, fileTags);
     }
@@ -102,6 +110,23 @@ test('My Tags are sent only when they were read and changed', () => {
     assert.equal(changedMyTags(['1', '2'], ['2', '1']), null);
     assert.deepEqual(changedMyTags(['1'], ['1', '2']), ['1', '2']);
     assert.deepEqual(changedMyTags(['1'], []), []);
+});
+
+test('an XML row is ranked in stars and written back on the XML scale', async () => {
+    const rows = [0, 51, 255, 3].map((Rating, i) => ({ id: String(i), Rating }));
+    const queue = rankingQueue(rows, 'all');
+    assert.deepEqual(
+        queue.map((t) => [t.ID, t.Rating]),
+        [
+            ['0', 0],
+            ['1', 1],
+            ['2', 5],
+            ['3', 3],
+        ]
+    );
+    const { post, calls } = fakePost();
+    await saveRankedTrack(post, { track: queue[1], fields: FIELDS });
+    assert.deepEqual(calls, [['/api/track/1', { ...FIELDS, Rating: 204 }]]);
 });
 
 test('counter and bar stay inside the queue', () => {
@@ -129,7 +154,6 @@ test('ranking filter and the reason for an empty queue', () => {
     assert.deepEqual(ids('all'), ['1', '2', '3']);
     assert.deepEqual(ids('unrated'), ['1']);
     assert.deepEqual(ids('untagged'), ['2', '3']);
-    assert.equal(rankingQueue([{ id: '9', Rating: 1 }], 'all')[0].ID, '9');
     assert.equal(emptyQueueText(0, 'unrated'), 'This source has no tracks.');
     assert.match(emptyQueueText(3, 'unrated'), /^All 3 tracks are already rated\./);
     assert.match(emptyQueueText(1, 'untagged'), /^Its only track is already commented\./);

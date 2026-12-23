@@ -165,13 +165,18 @@ id = "ranking-mode"
 group = "Bewertung & Tags"
 name = "Ranking-Modus"
 status = "shipped"
+test = "testen"
 desc = "Track für Track durchgehen: Rating, Farbe, Genre, Kommentar, MyTags; Filter unrated/untagged."
 paths = ["frontend/src/components/RankingView.jsx", "frontend/src/utils/rankingSession.js", "frontend/src/utils/rankingSession.test.js"]
 routes = ["/api/track/{tid}", "/api/track/{tid}/mytags", "/api/genres"]
 depends_on = ["track-metadata-update", "mytag-management"]
 related = ["mobile-companion"]
-todo = ["Leere/fertige Playlist zeigt 'Track 1 / 0'"]
-notes = "Springt auch bei fehlgeschlagenem Save weiter. 'Service Mark' ist ein Platzhalter."
+todo = [
+  "Rating/Farbe/Comment/Genre über Ranking in die master.db-Kopie schreiben und frisch lesen: am 2026-12-23 nicht möglich, Rekordbox lief (409 / rbox verweigert)",
+  "'Mark as Service' setzt 5 Sterne + Rot; ob es das soll, ist Produktfrage. Seit 2026-12-23 sagt es der Tooltip",
+  "Vorheriger Track verwirft getippte Werte ohne Rückfrage",
+]
+notes = "Fix 2026-12-23 (fix/ranking-mode-save-and-empty): gescheiterter Save bleibt auf dem Track, behält alle Eingaben, nennt den Grund; weiter nur per Save oder 'Skip without saving'. Logik in utils/rankingSession.js, 10 node-Tests. Beweis mit genau diesem Modul gegen das Backend (Port 8137, Library-Kopie 5075 Tracks live), echtes Rekordbox lief: 5 von 5 Saves abgelehnt (409 'Rekordbox is running...'), advance=false, frischer rbox-Read 0 von 5075 Zeilen geändert. XML-Kopie (6 Tracks): 5 von 5 gespeichert, Datei trägt Rating 51/102/153/204/255, ColorID, Comment (Umlaute), Genre (auch neu), 6. Track unverändert; leere Playlist -> 'empty', 0 %. Dabei gefunden und gefixt: XML-Zeilen heißen 'id', jeder Save ging an /api/track/undefined; Rating roh (51 je Stern) als 5 Sterne gezeigt; Zurück zeigte alte Werte und schrieb sie wieder; Leertaste speicherte auch bei verstecktem Ranking. MyTags gehen nur noch raus, wenn gelesen und geändert (live 500, siehe mytag-management) - Meldung sagt dann, dass sie fehlen."
 
 [[feature]]
 id = "ranking-genre-tree"

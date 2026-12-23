@@ -6,12 +6,23 @@
 /** What "Mark as Service" sets. The colour id is Rekordbox's: 2 = Red. */
 export const SERVICE_MARK = { Rating: 5, ColorID: 2 };
 
+// A Rekordbox XML stores one star as 51 (five as 255), master.db as 1.
+const XML_RATING_STEP = 51;
+const MAX_STARS = 5;
+
 /**
- * Tracks the `ranking_filter_mode` setting leaves in the queue. XML library rows name
- * their id `id`, master.db rows `ID`; the queue always has `ID`.
+ * An XML library row in the shape of a master.db row: `ID` instead of `id`, the rating
+ * in stars. `ratingStep` is what one star is when the rating is written back.
  */
+const fromXmlRow = (row) => {
+    const raw = row.Rating || 0;
+    const stars = raw > MAX_STARS ? Math.round(raw / XML_RATING_STEP) : raw;
+    return { ...row, ID: row.id, Rating: stars, ratingStep: XML_RATING_STEP };
+};
+
+/** Tracks the `ranking_filter_mode` setting leaves in the queue. */
 export const rankingQueue = (rows, mode) => {
-    const tracks = rows.map((t) => (t.ID ? t : { ...t, ID: t.id }));
+    const tracks = rows.map((row) => (row.ID ? row : fromXmlRow(row)));
     if (mode === 'unrated') return tracks.filter((t) => !t.Rating);
     if (mode === 'untagged') return tracks.filter((t) => !t.Comment?.trim());
     return tracks;
@@ -62,14 +73,17 @@ const reasonOf = (error) => {
  * inside the audio file cannot hold the user back, but `warning` says what is missing.
  *
  * @param {(url: string, body: object) => Promise<{data: object}>} post
+ * @param {{track: object, fields: object, myTagIds?: string[]|null}} edit `track` is a
+ *   row of `rankingQueue`, `fields.Rating` is in stars
  * @returns {Promise<{advance: boolean, error: string|null, warning: string|null}>}
  */
-export const saveRankedTrack = async (post, { trackId, fields, myTagIds = null }) => {
-    if (!trackId) return { advance: false, error: 'The track has no library id.', warning: null };
-    const url = `/api/track/${encodeURIComponent(trackId)}`;
+export const saveRankedTrack = async (post, { track, fields, myTagIds = null }) => {
+    if (!track.ID) return { advance: false, error: 'The track has no library id.', warning: null };
+    const url = `/api/track/${encodeURIComponent(track.ID)}`;
+    const body = { ...fields, Rating: fields.Rating * (track.ratingStep ?? 1) };
     let answer;
     try {
-        answer = (await post(url, fields))?.data;
+        answer = (await post(url, body))?.data;
     } catch (error) {
         return { advance: false, error: reasonOf(error), warning: null };
     }
