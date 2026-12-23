@@ -17,7 +17,8 @@ jobs:
   python-lint-test:
     name: Python — ruff + mypy + pytest
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # pytest alone needs 10-14 min on the runner; 15 min cancelled green runs.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
 
