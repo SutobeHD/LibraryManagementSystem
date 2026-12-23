@@ -214,7 +214,7 @@ Marker convention in the route tables below:
 | POST | `/api/usb/rename` `[AUTH]` | Rename a USB device profile |
 | GET | `/api/usb/settings` | Get USB sync global settings |
 | POST | `/api/usb/settings` `[AUTH]` | Update USB sync global settings |
-| POST | `/api/usb/history` `[AUTH]` | Append a sync-history entry |
+| POST | `/api/usb/history` `[AUTH]` | Sessions a player recorded on the stick, tracks in play order: `{sessions: [{name, date, sources, tracks: [{seq, path, title}]}], warnings}` (`app/usb_play_history.py`). Reads only; 404 without exportLibrary.db and export.pdb |
 | GET | `/api/usb/mysettings/schema` | Hardware-settings field schema (dropdowns/enums) |
 | GET | `/api/usb/mysettings/{device_id}` | Read CDJ/DJM settings from a USB device |
 | POST | `/api/usb/mysettings` `[AUTH]` | Write CDJ/DJM settings to a USB device: patches a valid file byte by byte; 422 for an unknown file/key/value (nothing written), 500 when a file fails |
@@ -599,8 +599,8 @@ New module for three-way play-count diffing between PC and USB.
 **API endpoints added to `app/main.py`**:
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/usb/playcount/diff` | Diff PC vs USB play counts |
-| POST | `/api/usb/playcount/resolve` `[AUTH]` `[RB]` | Commit resolved play counts: live mode → the live library's master.db (`_live_master_db_path`) under `db_lock()`, then the USB XML. XML library → USB XML only, `pc_db_skipped: true`. Writes `dj_play_count` via `update_content` (no last-played column in master.db) and updates the library cache. Returns `{committed (master.db tracks), usb_updated (USB XML tracks), pc_db_skipped, pc_counts, errors}` |
+| GET | `/api/usb/playcount/diff` | Plays since the last sync from the stick's history (`source: "history"`: `auto` rows with `pc_count`, `new_plays`, `resolved_count`; `history` = sessions, `unmatched`; `can_apply`, `warnings`); without a session the three-way diff with the stick XML (`source: "xml"`), else `"none"` |
+| POST | `/api/usb/playcount/resolve` `[AUTH]` `[RB]` | `history: true` → reads the stick's history again and adds the new plays to master.db (`new_plays` in the result; 409 without a live library). Otherwise commit resolved play counts: live mode → the live library's master.db (`_live_master_db_path`) under `db_lock()`, then the USB XML. XML library → USB XML only, `pc_db_skipped: true`. Writes `dj_play_count` via `update_content` (no last-played column in master.db) and updates the library cache. Returns `{committed (master.db tracks), usb_updated (USB XML tracks), pc_db_skipped, pc_counts, errors}` |
 
 ---
 
