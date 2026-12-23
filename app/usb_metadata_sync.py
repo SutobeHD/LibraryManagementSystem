@@ -51,7 +51,7 @@ from typing import Any
 
 from .anlz_cue_patch import _walk_tags
 from .anlz_usb_export import TagKey, _read_source, tag_key
-from .usb_one_library import _color_id
+from .usb_one_library import _color_id, left_reasons
 
 logger = logging.getLogger(__name__)
 
@@ -1303,6 +1303,9 @@ class MetadataSync:
         and the plan was made afterwards. Either way the stick now holds the library's
         other fields (writer digest, usn); a run that wrote no stick file carries the
         old ones, so a later stick write still sees what changed meanwhile.
+
+        A row the writer left as it was (`engine.rows_left`) is still there, but holds
+        the values of the sync before: it counts as missed, whatever it compares to.
         """
         wrote = rewritten or seeded
         stick_root = Path(self.engine.usb_root)
@@ -1319,7 +1322,7 @@ class MetadataSync:
         kept_drift = 0
         for tp in plan.tracks:
             row = rows_by_id.get(tp.pc_id)
-            if row is None:
+            if row is None or (rewritten and tp.pc_id in self.engine.rows_left):
                 missed.append(f"{tp.pc_id}:row")
                 continue
             values: dict[str, Any] = {}
@@ -1415,8 +1418,10 @@ class MetadataSync:
 
         The writer digest takes the library's fields as the writers started: an edit
         made since counts as a change on the next run (worst case one rewrite too many);
-        a track the snapshot lacks gets none. The PC analysis files count as they are
-        now — the writers' analysis fallback creates some during the sync.
+        a track the snapshot lacks gets none, nor does one whose row the writer left as
+        it was (`engine.rows_left`): the next run that writes the stick tries it again.
+        The PC analysis files count as they are now — the writers' analysis fallback
+        creates some during the sync.
 
         Raises what the plan raises (rbox, file system). Returns whether it wrote.
         """
@@ -1426,7 +1431,7 @@ class MetadataSync:
         plan = self.build_plan(SyncOptions(categories=frozenset()), read_pc_rows=False)
         started = before.fields or {}
         for tp in plan.tracks:
-            fields = started.get(tp.pc_id)
+            fields = None if tp.pc_id in self.engine.rows_left else started.get(tp.pc_id)
             sig = tp.pc_anlz.sig if tp.pc_anlz else ""
             tp.writer = "" if fields is None else writer_digest(tp.track, sig, fields)
         baseline, _missed, _drift = self._new_baseline(
@@ -1583,9 +1588,16 @@ class MetadataSync:
             logger.warning("usb_metadata_sync: %d kept cue/grid tag set(s) differ", kept_drift)
         if missed:
             logger.error("usb_metadata_sync: values missed on the stick: %s", missed[:20])
+            why, again = "", "the sync again"
+            if rewritten and eng.rows_left:
+                why = (
+                    f" {len(eng.rows_left)} track(s) keep the values of the last sync: "
+                    f"{left_reasons(eng.rows_left)}."
+                )
+                again = "a normal sync"
             yield _error(
                 f"Sync incomplete: {len(missed)} value(s) did not land on the stick "
-                f"(e.g. {', '.join(missed[:3])}). Baseline not updated; run the sync again."
+                f"(e.g. {', '.join(missed[:3])}).{why} Baseline not updated; run {again}."
             )
             return
         try:
