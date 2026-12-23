@@ -199,8 +199,8 @@ class FolderWatcher:
             return {
                 "running": not self._stopped,
                 "folders": [
-                    {"path": p, "alive": obs.is_alive()}
-                    for p, obs in self._observers.items()  # type: ignore[attr-defined]  # watchdog Observer is a factory alias; stubs lose the concrete type
+                    {"path": p, "alive": obs.is_alive()}  # type: ignore[attr-defined]  # watchdog Observer is a factory alias; stubs lose the concrete type
+                    for p, obs in self._observers.items()
                 ],
                 "pending_imports": len(self._timers),
             }
