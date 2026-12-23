@@ -18,6 +18,7 @@ from app import audio_tags
 from app import library_format_swap as converter
 from app import soundcloud_downloader as dl
 from app.ffmpeg_resolver import ResolvedFfmpeg, resolve_ffprobe, resolve_for_encoder
+from app.quality_audit import origins, store
 from app.services import SettingsManager
 
 # ── Setting → target ───────────────────────────────────────────────────────────
@@ -108,6 +109,7 @@ def fake_ffmpeg(monkeypatch):
     monkeypatch.setattr(converter, "_probe_bit_depth", lambda _p: probe["depth"])
     monkeypatch.setattr(converter, "_probe_bitrate_bps", lambda _p: probe["bitrate"])
     monkeypatch.setattr(dl, "_is_alac", lambda _p: False)
+    monkeypatch.setattr(origins, "of_file", lambda _p: None)
     monkeypatch.setattr(audio_tags, "read_tags", lambda _p: {})
     monkeypatch.setattr(audio_tags, "read_artwork", lambda _p: None)
     return calls, probe
@@ -351,9 +353,11 @@ def sources(tmp_path_factory) -> dict[str, tuple[Path, bytes]]:
         ("deep.wav", "mp3", "mp3", None, 320_000),
     ],
 )
-def test_real_encode_keeps_audio_tags_and_cover(
-    sources, tmp_path, source, target, codec, depth, bitrate
+def test_real_encode_keeps_audio_tags_cover_and_origin(
+    sources, tmp_path, monkeypatch, source, target, codec, depth, bitrate
 ) -> None:
+    monkeypatch.setenv(store.ENV_DB_PATH, str(tmp_path / "quality.db"))
+    store.close()
     original, cover = sources[source]
     src = tmp_path / original.name
     shutil.copy2(original, src)
@@ -381,6 +385,15 @@ def test_real_encode_keeps_audio_tags_and_cover(
     if bitrate is not None:
         assert int(info["bit_rate"]) == bitrate
     assert abs(float(info["duration"]) - float(before["duration"])) < 0.1
+    # The source is gone: only the record says that the AIFF is no lossless file.
+    known = store.get_origin(store.path_key(str(out)))
+    store.close()
+    want = {"lossy.mp3": ("mp3", 128), "lossy.m4a": ("aac", 160)}.get(source)
+    if want is None:
+        assert known is None
+    else:
+        assert known["codec"] == want[0] and abs(known["kbps"] - want[1]) <= 12
+        assert known["digest"] == origins.audio_digest(str(out))
     tags = audio_tags.read_tags(out)
     assert {f: tags[f] for f in fields} == expected
     assert audio_tags.read_artwork(out) == cover

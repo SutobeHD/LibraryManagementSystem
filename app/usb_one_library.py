@@ -21,11 +21,14 @@ import hashlib
 import logging
 import os
 import shutil
+import tempfile
 import time
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable
 from pathlib import Path
 from typing import Any
+
+from . import usb_history
 
 
 def _copy_file_atomic(src: Path, dst: Path) -> None:
@@ -68,6 +71,60 @@ def _remove_stick_file(path: Path) -> bool:
                 return False
             gc.collect()
     return False
+
+
+_SHARING_VIOLATION = 32  # Windows error code: another handle is open
+
+
+def _stick_file_in_use(path: Path) -> bool:
+    """True when another program holds ``path`` open (Windows only, else False).
+
+    Renaming a file to its own name changes nothing, but Windows refuses it while
+    any handle is open - what deleting the file tells ``_remove_stick_file``, for a
+    file that stays. Same collection pass first for handles of our own.
+    """
+    for attempt in range(2):
+        try:
+            os.rename(path, path)
+            return False
+        except OSError as exc:
+            # Anything else (no such file, a file system that refuses the no-op; only
+            # NTFS was tried) says nothing about other programs.
+            if getattr(exc, "winerror", None) != _SHARING_VIOLATION:
+                return False
+            if attempt:
+                logger.error("[OneLibrary] %s is in use: %s", path, exc)
+                return True
+            gc.collect()
+    return False
+
+
+def _in_use_event(name: str) -> dict[str, Any]:
+    return {
+        "stage": "error",
+        "message": (
+            f"{name} on the stick is in use by another program "
+            "(Rekordbox, a file preview, a backup tool). Close it and sync again."
+        ),
+        "progress": -1,
+    }
+
+
+#: Why a track's row on a kept stick DB stays as the last sync wrote it.
+LEFT_FAILED = "failed"
+LEFT_NOT_COPIED = "not_copied"
+_LEFT_TEXT = {
+    LEFT_FAILED: "write failed, see log",
+    LEFT_NOT_COPIED: "renamed or re-tagged file not copied by a metadata sync",
+}
+
+
+def left_reasons(rows_left: dict[str, str]) -> str:
+    """`rows_left` (track id -> LEFT_*) for a message, with counts when the reasons differ."""
+    counts = Counter(rows_left.values())
+    if len(counts) == 1:
+        return _LEFT_TEXT[next(iter(counts))]
+    return "; ".join(f"{n} {_LEFT_TEXT[reason]}" for reason, n in counts.most_common())
 
 
 def _audio_format(path: Path) -> tuple[int, int, int, int]:
@@ -728,6 +785,7 @@ class OneLibraryUsbWriter:
         usb_root: str,
         dest_resolver: Callable[[str, str, str], Path] | None = None,
         folder_names: FolderNames | None = None,
+        library_id: str = "",
     ):
         """
         dest_resolver(artist, album, filename) -> absolute Path on the USB.
@@ -739,6 +797,10 @@ class OneLibraryUsbWriter:
         folder_names: the case-insensitive folder spellings shared with the
         legacy writer of the same sync (the resolver then returns raw paths).
         Without one, each `sync()` keeps its own.
+
+        library_id: the library the track ids belong to (`usb_metadata_sync.
+        library_key`). With it the stick remembers each track's path, so a renamed
+        track keeps its row and its plays (`usb_history.save_stick_tracks`).
         """
         if len(usb_root) == 2 and usb_root[1] == ":":
             usb_root = usb_root + "\\"
@@ -755,6 +817,7 @@ class OneLibraryUsbWriter:
         self.music_dir = self.usb_root / "Contents"
         self.db_path = self.rb_dir / "exportLibrary.db"
         self._dest_resolver = dest_resolver
+        self._library_id = library_id
         self._shared_names = folder_names
         self._names = folder_names or FolderNames(self.music_dir)
         # Metadata sync: source track id -> {suffix: {tag key: bytes}} the stick keeps
@@ -867,25 +930,97 @@ class OneLibraryUsbWriter:
         if self._shared_names is None:
             self._names = FolderNames(self.music_dir)
 
-        # Stage 1 — copy template to USB (DB + WAL + SHM together)
-        for ext in ("", "-shm", "-wal"):
-            src = Path(str(self.TEMPLATE_DB) + ext)
-            dst = Path(str(self.db_path) + ext)
-            if not _remove_stick_file(dst):
-                yield {
-                    "stage": "error",
-                    "message": (
-                        f"{dst.name} on the stick is in use by another program "
-                        "(Rekordbox, a file preview, a backup tool). Close it and sync again."
-                    ),
-                    "progress": -1,
-                }
-                return
-            if src.exists():
-                shutil.copy2(str(src), str(dst))
-        logger.info(
-            "[OneLibrary] Copied template to %s (%d B)", self.db_path, self.db_path.stat().st_size
-        )
+        all_tracks = list(source.iter_tracks())
+
+        # Restrict to the playlists the user checked in the UI. Without this
+        # the OneLibrary placeholder slots get overwritten with the first N
+        # tracks of the entire library — playlist selection in the UI was a
+        # no-op for everything except SetSticks.
+        if playlist_filter:
+            target_ids: set[str] = set()
+            for pid in playlist_filter:
+                try:
+                    target_ids.update(str(tid) for tid in source.get_playlist_track_ids(pid))
+                except Exception as exc:
+                    logger.warning(
+                        "[OneLibrary] couldn't resolve playlist %s: %s",
+                        pid,
+                        exc,
+                    )
+            before = len(all_tracks)
+            all_tracks = [t for t in all_tracks if str(t.get("id")) in target_ids]
+            logger.info(
+                "[OneLibrary] Playlist filter: %d/%d tracks kept (%d playlists)",
+                len(all_tracks),
+                before,
+                len(playlist_filter),
+            )
+
+        # Another program with the database open would keep reading the old pages,
+        # and SQLite could not move the -wal into the file at the end.
+        if _stick_file_in_use(self.db_path):
+            yield _in_use_event(self.db_path.name)
+            return
+
+        # Stage 0 — play history a player recorded on this stick (app/usb_history).
+        # rbox cannot write history rows, so they survive only on the stick's own
+        # DB: when some of it belongs to a track that stays, the sync builds on
+        # that file instead of the template.
+        history: usb_history.StickHistory | None = None
+        plan: usb_history.SlotPlan | None = None
+        history_counts: dict[str, int] | None = None
+        template_rows: list = []
+        not_kept = ""
+        try:
+            history = usb_history.read_stick_history(self.db_path)
+        except usb_history.StickDbUnreadable as exc:
+            logger.warning("[OneLibrary] stick DB unreadable, template rebuild: %s", exc)
+            not_kept = (
+                "exportLibrary.db on the stick could not be read: a play history in it was not kept"
+            )
+        if history is not None:
+            template_rows = self._template_rows()
+            plan, history_counts, not_kept = self._history_plan(
+                history, all_tracks, audio_copy, source, template_rows
+            )
+        if not_kept:
+            aside = usb_history.set_aside(self.db_path, self.pioneer)
+            if aside:
+                not_kept += f". The old file stays on the stick as PIONEER/{aside}"
+            # Logged too: `/api/usb/sync` returns only the last event of the sync.
+            logger.warning("[OneLibrary] %s", not_kept)
+            yield {"stage": "warning", "message": not_kept, "progress": 2}
+
+        if plan is None:
+            # Stage 1 — copy template to USB (DB + WAL + SHM together)
+            for ext in ("", "-shm", "-wal"):
+                src = Path(str(self.TEMPLATE_DB) + ext)
+                dst = Path(str(self.db_path) + ext)
+                if not _remove_stick_file(dst):
+                    yield _in_use_event(dst.name)
+                    return
+                if src.exists():
+                    shutil.copy2(str(src), str(dst))
+            logger.info(
+                "[OneLibrary] Copied template to %s (%d B)",
+                self.db_path,
+                self.db_path.stat().st_size,
+            )
+        else:
+            assert history is not None
+            logger.info(
+                "[OneLibrary] Keeping the stick DB for its %d recorded play(s) in %d list(s)",
+                len(history.entries),
+                history.lists,
+            )
+            yield {
+                "stage": "preparing",
+                "message": (
+                    f"Keeping the play history recorded on the stick "
+                    f"({len(history.entries)} plays in {history.lists} lists)"
+                ),
+                "progress": 2,
+            }
 
         try:
             db = rbox.OneLibrary(str(self.db_path))
@@ -914,7 +1049,11 @@ class OneLibraryUsbWriter:
         # Sorted by id — gives deterministic slot allocation
         placeholders = sorted(db.get_contents(), key=lambda c: c.id)
         slot_count = len(placeholders)
-        logger.info("[OneLibrary] Template provides %d content slots", slot_count)
+        logger.info(
+            "[OneLibrary] %s provides %d content slots",
+            "Template" if plan is None else "Stick DB",
+            slot_count,
+        )
 
         # Reference-table caches (these CAN be created fresh — only
         # create_content is broken, the others work).
@@ -946,35 +1085,16 @@ class OneLibraryUsbWriter:
                 template_refs["label"].add(int(lab.id))
         except Exception as exc:
             logger.debug("[OneLibrary] cache pre-warm skipped: %s", exc)
+        blank_refs = self._blank_refs(db, template_refs) if plan is not None else {}
 
         content_id_map: dict[str, str] = {}
-        all_tracks = list(source.iter_tracks())
 
-        # Restrict to the playlists the user checked in the UI. Without this
-        # the OneLibrary placeholder slots get overwritten with the first N
-        # tracks of the entire library — playlist selection in the UI was a
-        # no-op for everything except SetSticks.
-        if playlist_filter:
-            target_ids = set()
-            for pid in playlist_filter:
-                try:
-                    target_ids.update(str(tid) for tid in source.get_playlist_track_ids(pid))
-                except Exception as exc:
-                    logger.warning(
-                        "[OneLibrary] couldn't resolve playlist %s: %s",
-                        pid,
-                        exc,
-                    )
-            before = len(all_tracks)
-            all_tracks = [t for t in all_tracks if str(t.get("id")) in target_ids]
-            logger.info(
-                "[OneLibrary] Playlist filter: %d/%d tracks kept (%d playlists)",
-                len(all_tracks),
-                before,
-                len(playlist_filter),
-            )
-
-        placeholders = self._grow_slots(db, placeholders, len(all_tracks))
+        # Rows of tracks that left the stick (kept stick DB only): deleted in Stage 3.
+        stale_rows: list = []
+        if plan is None:
+            placeholders = self._grow_slots(db, placeholders, len(all_tracks))
+        else:
+            placeholders, stale_rows = self._kept_slots(db, placeholders, plan, template_rows)
         slot_count = len(placeholders)
 
         total = len(all_tracks)
@@ -1018,14 +1138,20 @@ class OneLibraryUsbWriter:
 
         # Stage 2 — populate slots via update_content (the working path)
         not_on_stick = 0
+        no_pc_file = 0
+        # Tracks not written: index -> LEFT_*. On a kept stick DB their rows stay
+        # (`_keep_left_rows`); on a fresh one the slot goes in Stage 3.
+        left: dict[int, str] = {}
         for i, t in enumerate(all_tracks):
-            if i >= slot_count:
+            # None: a kept stick DB could not add the new row this track needed.
+            if i >= slot_count or placeholders[i] is None:
                 skipped_overflow += 1
                 continue
             if not copy_new_audio and audio_copy and t.get("path"):
                 src = Path(t["path"])
                 if _exists_safe(src) and not _exists_safe(self._planned_dest(t, src)):
                     not_on_stick += 1
+                    left[i] = LEFT_NOT_COPIED
                     continue
             try:
                 slot = placeholders[i]
@@ -1035,6 +1161,8 @@ class OneLibraryUsbWriter:
                 album_id = self._get_or_create_album(
                     db, album_cache, t.get("album") or "", artist_id
                 )
+                if album_id is not None and int(album_id) not in used_refs["album"]:
+                    self._set_album_artist(db, int(album_id), artist_id)
                 genre_id = self._get_or_create_genre(db, genre_cache, t.get("genre") or "")
                 key_id = self._get_or_create_key(db, key_cache, t.get("key") or "")
                 label_id = self._get_or_create_label(db, label_cache, t.get("label") or "")
@@ -1047,6 +1175,8 @@ class OneLibraryUsbWriter:
                 ):
                     if ref is not None:
                         used_refs[table].add(int(ref))
+                    elif table in blank_refs:
+                        setattr(slot, f"{table}_id", blank_refs[table])
 
                 # Audio file copy → USB (Pioneer-canonical /Contents/<Artist>/<Title>/)
                 src_path = Path(t["path"]) if t.get("path") else None
@@ -1055,10 +1185,14 @@ class OneLibraryUsbWriter:
                     if copy_new_audio and _needs_copy(src_path, dest_path):
                         dest_path.parent.mkdir(parents=True, exist_ok=True)
                         _copy_file_atomic(src_path, dest_path)
-                    usb_rel_path = "/" + str(dest_path.relative_to(self.usb_root)).replace(
-                        "\\", "/"
-                    )
+                    usb_rel_path = self._usb_rel(dest_path)
                     audio_on_stick: Path | None = dest_path
+                elif audio_copy and plan is not None and self._row_file_on_stick(slot, plan):
+                    # PC file out of reach (music drive off): the track keeps the file,
+                    # and below the cover, the last sync copied.
+                    usb_rel_path = slot.path
+                    audio_on_stick = self._on_stick(slot.path)
+                    no_pc_file += 1
                 else:
                     usb_rel_path = ""
                     audio_on_stick = None
@@ -1117,7 +1251,11 @@ class OneLibraryUsbWriter:
                             db, slot, src_path, art_manifest, t.get("artwork")
                         )
                     except Exception as exc:
-                        logger.debug("[OneLibrary] artwork skipped for slot %s: %s", slot.id, exc)
+                        logger.debug(
+                            "[OneLibrary] artwork skipped for slot %s: %s", slot.id, str(exc)
+                        )
+                elif audio_on_stick is not None and slot.image_id:
+                    art_id = int(slot.image_id)
 
                 # ANLZ sidecars (DAT/EXT/2EX) — beatgrid + cues + waveforms.
                 # Done before update_content so the analysis_data_file_path
@@ -1150,24 +1288,41 @@ class OneLibraryUsbWriter:
                     f"[OneLibrary] Slot {i} update failed for track {t.get('id')}: {e}",
                     exc_info=False,
                 )
+                left[i] = LEFT_FAILED
+
+        # Kept stick DB: plays of tracks that leave go before their rows do. A
+        # track Stage 2 did not write has not left: its row stays as it was.
+        rows_left: dict[str, str] = {}
+        if plan is not None and history is not None:
+            unchanged = self._keep_left_rows(
+                db, left, all_tracks, placeholders, plan, used_refs, art_live, content_id_map
+            )
+            rows_left = {str(all_tracks[i]["id"]): left[i] for i in sorted(unchanged)}
+            populated |= unchanged
+            history_counts = usb_history.drop_entries(
+                db, history, {int(placeholders[i].id) for i in populated}
+            )
 
         # Stage 3 — delete unused placeholder rows so the CDJ menu doesn't
-        # show "__placeholder_X__" entries
-        for j, unused in enumerate(placeholders):
-            if j in populated:
-                continue
+        # show "__placeholder_X__" entries (and, on a kept stick DB, the rows
+        # of tracks that left the stick)
+        unused_rows = [
+            row for j, row in enumerate(placeholders) if j not in populated and row is not None
+        ]
+        for unused in unused_rows + stale_rows:
             try:
                 db.delete_content(unused.id)
             except Exception as exc:
                 logger.debug(f"[OneLibrary] couldn't delete unused slot {unused.id}: {exc}")
 
         # The template's property row says 16 whatever the stick holds.
-        self._set_number_of_contents(db, used_slots)
+        self._set_number_of_contents(db, used_slots + len(rows_left))
 
         self._drop_template_refs(db, template_refs, used_refs)
 
         # Cover files of slots that are gone, or whose track has no cover now,
         # would otherwise stay on the stick (and an image id could show them).
+        self._clear_image_paths(db, art_live)
         try:
             usb_artwork.prune_artwork(self.pioneer, art_live, art_manifest)
             usb_artwork.save_manifest(self.pioneer, art_manifest)
@@ -1224,6 +1379,8 @@ class OneLibraryUsbWriter:
                     logger.debug("[OneLibrary] couldn't remove stale PDB %s: %s", stale, exc)
             logger.info("[OneLibrary] PDB write disabled (write_pdb=False) — OneLibrary-only sync")
 
+        stick_tracks = self._stick_tracks(db, content_id_map) if self._library_id else {}
+
         # Stage 6 — Force WAL flush by destroying the rbox handle. WHY:
         # rbox 0.1.7 holds the SQLite connection open for the lifetime of
         # the Python wrapper and exposes no `close()` / no PRAGMA passthrough.
@@ -1234,7 +1391,9 @@ class OneLibraryUsbWriter:
         # CRITICAL: the `del db` MUST run in this scope — passing `db` to
         # a helper and `del`-ing the parameter inside the helper only
         # drops the local binding; the outer ref keeps the rbox object
-        # alive and the handle is never released. Same trap with closures.
+        # alive and the handle is never released. Same trap with closures, and
+        # with an rbox error kept in a log record: its traceback holds the frames
+        # of the helpers that had `db`. Helpers therefore log `str(exc)`.
         # Verified: helper-based del leaves -wal=387312 B; inline del
         # leaves -wal=0 B.
         try:
@@ -1242,31 +1401,310 @@ class OneLibraryUsbWriter:
             gc.collect()
             time.sleep(0.5)
             self._reopen_for_recovery()
-            self._log_post_flush_state()
         except Exception as e:
             logger.warning(f"[OneLibrary] WAL flush failed: {e}", exc_info=False)
+        wal_left = self._log_post_flush_state()
+        if self._library_id:
+            usb_history.save_stick_tracks(self.pioneer, self._library_id, stick_tracks)
 
         # Final summary
-        if skipped_overflow > 0:
+        history_note = ""
+        if history_counts is not None:
+            history_note = (
+                f" — player history: {history_counts['kept']} play(s) kept in "
+                f"{history_counts['lists']} list(s), {history_counts['dropped']} dropped "
+                f"(track left the stick)"
+            )
+            if history_counts["lost"]:
+                history_note += f", {history_counts['lost']} not kept (see log)"
+        if rows_left:
+            history_note = (
+                f", {len(rows_left)} more left as the last sync wrote them "
+                f"({left_reasons(rows_left)})" + history_note
+            )
+        if no_pc_file:
+            history_note = (
+                f", {no_pc_file} of them with the file already on the stick (PC file not found)"
+                + history_note
+            )
+        result: dict[str, Any] = {"history": history_counts, "rows_left": rows_left}
+        if wal_left:
+            yield {
+                "stage": "error",
+                "message": (
+                    f"{self.db_path.name} was opened by another program during the sync "
+                    "(Rekordbox, a backup tool): the new data is still in its -wal file. "
+                    "Close that program and sync again."
+                ),
+                "progress": -1,
+                **result,
+            }
+        elif skipped_overflow > 0:
             yield {
                 "stage": "warning",
                 "message": (
                     f"OneLibrary: {used_slots}/{total} tracks written "
                     f"({skipped_overflow} skipped — could not add content slots past "
                     f"{slot_count}, see log). "
-                    f"All {total} tracks are in rekordbox.xml for manual import."
+                    f"All {total} tracks are in rekordbox.xml for manual import"
+                    + history_note
+                    + "."
                 ),
                 "progress": 100,
+                **result,
             }
         else:
             yield {
                 "stage": "complete",
-                "message": f"OneLibrary export written: {used_slots} tracks",
+                "message": f"OneLibrary export written: {used_slots} tracks" + history_note,
                 "progress": 100,
                 "not_on_stick": not_on_stick,
+                **result,
             }
 
     # ─── helpers ─────────────────────────────────────────────────────────
+
+    def _template_rows(self) -> list:
+        """The template's content rows, read from a throw-away copy of the file.
+
+        What a new row on a kept stick DB starts from, so it carries the same values
+        as on a fresh stick: a copy of another stick row would carry that track's.
+        Their refs and analysis path mean nothing on the stick and are emptied here.
+        """
+        with tempfile.TemporaryDirectory(prefix="lms-template-", ignore_cleanup_errors=True) as tmp:
+            copy = Path(tmp) / self.TEMPLATE_DB.name
+            for ext in ("", "-wal"):
+                part = Path(f"{self.TEMPLATE_DB}{ext}")
+                if part.exists():
+                    shutil.copyfile(part, f"{copy}{ext}")
+            db = rbox.OneLibrary(str(copy))
+            try:
+                rows = list(db.get_contents())
+            finally:
+                del db
+                gc.collect()
+        for row in rows:
+            for table in _REF_TABLES:
+                setattr(row, f"{table}_id", None)
+            row.analysis_data_file_path = ""
+        return rows
+
+    def _history_plan(
+        self,
+        history: usb_history.StickHistory,
+        tracks: list[dict],
+        audio_copy: bool,
+        source,
+        template_rows: list,
+    ) -> tuple[usb_history.SlotPlan | None, dict[str, int] | None, str]:
+        """`(slot plan, None, "")` when the sync keeps the stick DB for its history.
+
+        Else `(None, counts, why)` and the template rebuild runs: when no recorded
+        play belongs to a track of this sync (all `dropped`, no `why`), or with a
+        `why` for the user when the plays could not be kept (all `lost`):
+
+        - a row does not come from our template, so Rekordbox or another program
+          wrote the file. Its rows carry values of their own (master ids, track
+          numbers, remixers) this writer does not know; never tried on such a stick.
+          Told by `master_content_id`: a new template file needs the 16 ids of
+          today's, or the sticks written so far look foreign;
+        - the stick's playlists cannot be cleared: Stage 4 would write them a
+          second time next to the old ones.
+        """
+        plays = len(history.entries)
+        lost = {"lists": 0, "kept": 0, "dropped": 0, "lost": plays}
+        if history.master_ids - {int(row.master_content_id or 0) for row in template_rows}:
+            return (
+                None,
+                lost,
+                f"The play history on the stick ({plays} plays) could not be kept: "
+                "its exportLibrary.db was written by Rekordbox or another program",
+            )
+        sources = [Path(t["path"]) if t.get("path") else None for t in tracks]
+        known = usb_history.load_stick_tracks(self.pioneer, self._library_id)
+
+        def same_file(i: int, cid: int) -> bool:
+            return _same_content(self._on_stick(history.rows[cid][0]), sources[i])
+
+        plan = usb_history.plan_slots(
+            history.rows,
+            self._wanted_files(tracks, sources, audio_copy),
+            known=[known.get(str(t.get("id")), "") for t in tracks],
+            stable_ids=getattr(source, "mode", "") == "live",
+            same_file=same_file,
+            played=history.played,
+        )
+        if not usb_history.carried(history, plan.kept):
+            logger.info(
+                "[OneLibrary] none of the %d recorded play(s) belongs to a track of this "
+                "sync — template rebuild",
+                plays,
+            )
+            return None, {"lists": 0, "kept": 0, "dropped": plays, "lost": 0}, ""
+        if not usb_history.clear_playlists(self.db_path):
+            return (
+                None,
+                lost,
+                f"The play history on the stick ({plays} plays) could not be kept: "
+                "its playlists could not be cleared (see log)",
+            )
+        return plan, None, ""
+
+    def _on_stick(self, usb_path: str | None) -> Path:
+        """The file a DB row's path (`/Contents/...`) names on this stick."""
+        return self.usb_root / (usb_path or "").lstrip("/")
+
+    def _row_file_on_stick(self, row, plan: usb_history.SlotPlan) -> bool:
+        """True for a row the track already had, whose audio file is on the stick."""
+        return (
+            int(row.id) in plan.kept and bool(row.path) and _exists_safe(self._on_stick(row.path))
+        )
+
+    def _keep_left_rows(
+        self,
+        db,
+        left: dict[int, str],
+        tracks: list[dict],
+        slots: list,
+        plan: usb_history.SlotPlan,
+        used_refs: dict[str, set[int]],
+        art_live: set[int],
+        content_id_map: dict[str, str],
+    ) -> set[int]:
+        """Slot indices whose stick row stays as the last sync wrote it.
+
+        Stage 2 did not write these tracks: an rbox error, a full stick when a
+        changed file is copied again, a renamed file a metadata sync does not
+        copy. Stage 3 would delete their rows and with them the plays and player
+        data of tracks that never left the stick. A row stays when its file is
+        still on the stick; its refs and cover stay in use and it stays in its
+        playlists. A new row (not in `plan.kept`) goes as before.
+        """
+        unchanged: set[int] = set()
+        for i in left:
+            slot = slots[i]
+            if slot is None or int(slot.id) not in plan.kept:
+                continue
+            try:
+                row = db.get_content_by_id(int(slot.id))
+                if row is None or not self._row_file_on_stick(row, plan):
+                    continue
+                album = db.get_album_by_id(int(row.album_id)) if row.album_id else None
+            except Exception as exc:  # rbox OneLibraryError: the row goes as before
+                logger.warning("[OneLibrary] stick row %s not read back: %s", slot.id, str(exc))
+                continue
+            for table in _REF_TABLES:
+                ref = getattr(row, f"{table}_id", None)
+                if ref is not None:
+                    used_refs[table].add(int(ref))
+            if album is not None and album.artist_id:
+                used_refs["artist"].add(int(album.artist_id))
+            if row.image_id:
+                art_live.add(int(row.image_id))
+            content_id_map[tracks[i]["id"]] = str(row.id)
+            unchanged.add(i)
+        if unchanged:
+            logger.warning(
+                "[OneLibrary] %d track(s) not written keep their stick row from the last sync",
+                len(unchanged),
+            )
+        return unchanged
+
+    def _wanted_files(
+        self, tracks: list[dict], sources: list[Path | None], audio_copy: bool
+    ) -> list[tuple[str, int] | None]:
+        """`(USB path, PC file size)` per track, None for a track without a file.
+
+        Size 0 when the PC file cannot be read: a music drive that is switched off
+        does not take its tracks off the stick. Settles the folder spellings for
+        these tracks the way Stage 1b does (its own settle then finds them
+        settled), so the paths match Stage 2's.
+        """
+        if not audio_copy:
+            return [None] * len(tracks)
+        files = list(zip(tracks, sources, strict=True))
+        self._names.settle(self._raw_dest(t, p) for t, p in files if p is not None)
+        return [
+            (self._usb_rel(self._planned_dest(t, p)), _size_of(p) or 0) if p is not None else None
+            for t, p in files
+        ]
+
+    @staticmethod
+    def _stick_tracks(db, content_id_map: dict[str, str]) -> dict[str, str]:
+        """Stick path per library track id, read back from the finished database."""
+        try:
+            paths = {int(c.id): c.path or "" for c in db.get_contents()}
+        except Exception as exc:  # rbox OneLibraryError: nothing to remember this time
+            logger.warning("[OneLibrary] track paths not read back: %s", str(exc))
+            return {}
+        return {
+            str(tid): paths[int(cid)] for tid, cid in content_id_map.items() if paths.get(int(cid))
+        }
+
+    def _usb_rel(self, dest: Path) -> str:
+        """`dest` as the DB row stores it: `/Contents/...`, forward slashes."""
+        return "/" + str(dest.relative_to(self.usb_root)).replace("\\", "/")
+
+    def _kept_slots(
+        self, db, rows: list, plan: usb_history.SlotPlan, template_rows: list
+    ) -> tuple[list, list]:
+        """Slots on a kept stick DB: `(one row or None per track, stale rows)`.
+
+        A track keeps the row of its file; a track new on the stick gets a new
+        row copied from `template_rows` (`_new_slot`), never the row of a track
+        that left. None marks a track for which no row could be added (Stage 2
+        counts it as skipped).
+        """
+        by_id = {int(c.id): c for c in rows}
+        slots: list = [by_id.get(cid) if cid is not None else None for cid in plan.ordered]
+        missing = [i for i, slot in enumerate(slots) if slot is None]
+        next_id = max(by_id, default=0) + 1
+        for n, i in enumerate(missing):
+            slot = self._new_slot(db, 0, next_id, template_rows[n % len(template_rows)])
+            if slot is None:
+                logger.warning(
+                    "[OneLibrary] Could not add content row %d — %d new track(s) left out",
+                    next_id,
+                    len(missing) - n,
+                )
+                break
+            slots[i] = slot
+            next_id = int(slot.id) + 1
+        stale = [by_id[cid] for cid in plan.stale if cid in by_id]
+        logger.info(
+            "[OneLibrary] Stick DB slots: %d kept, %d new, %d to delete",
+            len(plan.kept),
+            len(missing),
+            len(stale),
+        )
+        return slots, stale
+
+    @staticmethod
+    def _blank_refs(db, template_refs: dict[str, set[int]]) -> dict[str, int]:
+        """One blank artist/album/genre/key/label row each, dropped again after Stage 3.
+
+        On a kept stick DB a row still points at the refs the last sync gave its
+        track. rbox 0.1.7 `update_content` skips a None ref, so a track that lost
+        its album cannot clear it by assignment; it points at the blank row, and
+        `_drop_template_refs` deletes that row (listed in `template_refs`, never
+        used), which clears the ref - verified, the row reads back None.
+        """
+        makers = {
+            "artist": lambda: db.create_artist(""),
+            "album": lambda: db.create_album("", None, None),
+            "genre": lambda: db.create_genre(""),
+            "key": lambda: db.create_key(""),
+            "label": lambda: db.create_label(""),
+        }
+        blank: dict[str, int] = {}
+        for table, make in makers.items():
+            try:
+                blank[table] = int(make().id)
+            except Exception as exc:  # rbox OneLibraryError: the row keeps its old ref
+                logger.warning("[OneLibrary] blank %s row not created: %s", table, str(exc))
+                continue
+            template_refs[table].add(blank[table])
+        return blank
 
     def _grow_slots(self, db, placeholders: list, needed: int) -> list:
         """Return the template's content slots extended to `needed` rows.
@@ -1298,8 +1736,11 @@ class OneLibraryUsbWriter:
         return slots
 
     @staticmethod
-    def _new_slot(db, base_id: int, new_id: int):
+    def _new_slot(db, base_id: int, new_id: int, donor=None):
         """Add one content row at `new_id` as a copy of template row `base_id`.
+
+        `donor`: a row object read from another file to copy instead (kept stick
+        DB, `_template_rows`). It is re-labelled in place and can be used again.
 
         rbox 0.1.7: `create_content` INSERTs a row whose non-null model
         columns (`file_type`, …) stay NULL, then fails to read it back with
@@ -1334,13 +1775,13 @@ class OneLibraryUsbWriter:
                     "[OneLibrary] create_content failed, no half-written row at id %d (%r): %s",
                     new_id,
                     found,
-                    exc,
+                    str(exc),
                 )
                 return None
         else:
             new_id = int(created.id)  # create_content works: still fill it from the template
         try:
-            slot = db.get_content_by_id(base_id)
+            slot = donor if donor is not None else db.get_content_by_id(base_id)
             slot.id = new_id
             slot.title = f"__placeholder_{new_id}__"
             slot.path = f"/__placeholder__/{new_id}.mp3"
@@ -1351,12 +1792,12 @@ class OneLibraryUsbWriter:
             db.update_content(slot)
             return db.get_content_by_id(new_id)
         except Exception as exc:
-            logger.warning("[OneLibrary] Content slot %d repair failed: %s", new_id, exc)
+            logger.warning("[OneLibrary] Content slot %d repair failed: %s", new_id, str(exc))
             try:
                 db.delete_content(new_id)
             except Exception as del_exc:
                 logger.error(
-                    "[OneLibrary] Could not remove broken content row %d: %s", new_id, del_exc
+                    "[OneLibrary] Could not remove broken content row %d: %s", new_id, str(del_exc)
                 )
             return None
 
@@ -1385,11 +1826,44 @@ class OneLibraryUsbWriter:
                     deleted += 1
                 except Exception as exc:  # rbox OneLibraryError; keep the row, go on
                     logger.warning(
-                        "[OneLibrary] template %s %d not deleted: %s", table, row_id, exc
+                        "[OneLibrary] template %s %d not deleted: %s", table, row_id, str(exc)
                     )
         if deleted:
             logger.info("[OneLibrary] dropped %d unused template reference row(s)", deleted)
         return deleted
+
+    @staticmethod
+    def _set_album_artist(db, album_id: int, artist_id: str | None) -> None:
+        """Point an album at the artist of its first track in this sync (0 = none).
+
+        A new album has that artist already. One reused from a kept stick DB still
+        names the artist of the last sync, and `_drop_template_refs` deletes it
+        when no track uses it any more (an artist rename).
+        """
+        try:
+            album = db.get_album_by_id(album_id)
+            artist = int(artist_id or 0)
+            if album is not None and int(album.artist_id or 0) != artist:
+                album.artist_id = artist  # rbox skips None here, as for content refs
+                db.update_album(album)
+        except Exception as exc:  # rbox OneLibraryError
+            logger.warning("[OneLibrary] artist of album %d not updated: %s", album_id, str(exc))
+
+    @staticmethod
+    def _clear_image_paths(db, live: set[int]) -> None:
+        """Empty the path of every image row whose cover files are about to go.
+
+        On a kept stick DB a track that left, or lost its cover, leaves a row that
+        names the deleted file, and export.pdb copies every row with a path.
+        Template rows have none.
+        """
+        try:
+            for image in db.get_images():
+                if image.path and int(image.id) not in live:
+                    image.path = ""
+                    db.update_image(image)
+        except Exception as exc:  # rbox OneLibraryError
+            logger.warning("[OneLibrary] image rows without a cover not cleared: %s", str(exc))
 
     @staticmethod
     def _set_number_of_contents(db, count: int) -> None:
@@ -1399,7 +1873,7 @@ class OneLibraryUsbWriter:
             prop.number_of_contents = count
             db.update_property(prop)
         except Exception as exc:  # rbox OneLibraryError, or no property row (IndexError)
-            logger.warning("[OneLibrary] numberOfContents update skipped: %s", exc)
+            logger.warning("[OneLibrary] numberOfContents update skipped: %s", str(exc))
 
     def _reopen_for_recovery(self) -> None:
         """Open + immediately close the DB once more to force WAL recovery.
@@ -1426,28 +1900,25 @@ class OneLibraryUsbWriter:
         gc.collect()
         time.sleep(0.5)
 
-    def _log_post_flush_state(self) -> None:
-        """Diagnostic — verify the fix worked in the field.
+    def _log_post_flush_state(self) -> int:
+        """Bytes left in the -wal file after the flush (target 0), logged.
 
-        Target: -wal = 0 B. SHM may still exist (~32 KB) which is normal
-        for a cleanly-closed WAL-mode SQLCipher DB.
+        More than 0: another connection has the database open, so SQLite could not
+        empty the -wal file and the main file misses the new data. SHM may still
+        exist (~32 KB), which is normal for a cleanly-closed WAL-mode SQLCipher DB.
         """
         try:
-            wal = Path(str(self.db_path) + "-wal")
-            wal_size = wal.stat().st_size if wal.exists() else 0
-            logger.info(
-                "[OneLibrary] WAL flush complete: -wal=%d B (target 0)",
+            wal_size = Path(f"{self.db_path}-wal").stat().st_size
+        except OSError:  # no -wal file: everything is in the database
+            wal_size = 0
+        logger.info("[OneLibrary] WAL flush complete: -wal=%d B (target 0)", wal_size)
+        if wal_size > 0:
+            logger.warning(
+                "[OneLibrary] WAL still has %d bytes after flush — "
+                "Rekordbox may flag the library as corrupted.",
                 wal_size,
             )
-            if wal_size > 0:
-                logger.warning(
-                    "[OneLibrary] WAL still has %d bytes after flush — "
-                    "Rekordbox may flag the library as corrupted. "
-                    "Investigate rbox close semantics.",
-                    wal_size,
-                )
-        except Exception:
-            pass
+        return wal_size
 
     def _get_or_create_artist(self, db, cache: dict, name: str) -> str | None:
         if not name:
@@ -1709,7 +2180,7 @@ class OneLibraryUsbWriter:
                         logger.debug(
                             "[OneLibrary] PDB playlist_contents skipped for %s: %s",
                             p.id,
-                            exc,
+                            str(exc),
                         )
 
         # ── Write ──────────────────────────────────────────────────────
@@ -1801,7 +2272,7 @@ class OneLibraryUsbWriter:
                 image_id = int(img.id)
                 slot.image_id = image_id
             except Exception as exc:
-                logger.debug("[OneLibrary] create_image failed: %s", exc)
+                logger.debug("[OneLibrary] create_image failed: %s", str(exc))
                 return None
 
         result = usb_artwork.write_artwork_pair(
@@ -1812,7 +2283,7 @@ class OneLibraryUsbWriter:
             library_image=library_artwork_file(library_artwork),
         )
         if not result:
-            return None  # no cover: the image row keeps the template's empty path
+            return None  # no cover: `_clear_image_paths` empties the row's path
 
         # Point the image record at our small JPEG so CDJ list-view can find it
         try:
@@ -1821,7 +2292,7 @@ class OneLibraryUsbWriter:
                 img_row.path = usb_artwork.usb_relative_path(int(image_id))
                 db.update_image(img_row)
         except Exception as exc:
-            logger.debug("[OneLibrary] update_image path skipped: %s", exc)
+            logger.debug("[OneLibrary] update_image path skipped: %s", str(exc))
             return None
         return int(image_id)
 
@@ -2054,7 +2525,7 @@ class OneLibraryUsbWriter:
                                     "(pl=%s,content=%s): %s",
                                     one_id,
                                     content_id_str,
-                                    e,
+                                    str(e),
                                 )
                         logger.info(
                             "[OneLibrary] playlist '%s' linked %d/%d tracks",

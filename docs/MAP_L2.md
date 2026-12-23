@@ -779,6 +779,7 @@ Library-wide audio format conversion engine.
 - `TrackPlan`
 - `DryRunResult`
 - `ExecuteResult`
+- `open_batch()` — Register a batch before its thread starts; returns the id to poll.
 - `get_batch()`
 - `DecodedLength`
 - `FormatSwapEngine` — Resolve a scope to a list of ``TrackPlan``s, dry-run or execute the
@@ -942,7 +943,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `genre_atlas_suggest()` — Ranked genre candidates (with reasons) for free-form track metadata.
 - `track_genre_suggestions()` — Genre candidates for a library track, each with the library's own spelling if present.
 - `get_library_tracks()` — Every track of the loaded library (hide_streaming applied).
-- `get_low_quality_tracks()`
+- `get_low_quality_tracks()` — Tracks below the bitrate threshold (setting ``insights_bitrate_threshold``).
 - `get_no_artwork_tracks()`
 - `get_lost_tracks()`
 - `get_labels()`
@@ -1340,6 +1341,23 @@ Importing pyrekordbox without letting it reconfigure our logging.
 
 quality_audit — honest A-D quality map of the library (feature ``quality-tiers-audit``).
 
+### `app/quality_audit/origins.py`
+
+Lossy origins: what a converted file was before the conversion.
+
+- `Origin` — The lossy file the audio once was.
+- `  Origin.tier()`
+- `  Origin.to_dict()`
+- `worst()` — The lossy step that limits the audio: lowest tier, then lowest bitrate.
+- `audio_digest()` — Identity of the audio in ``path``, tags left out; None when it cannot be read.
+- `of_file()` — The lossy origin a copy of ``path``'s audio inherits; None when it has none.
+- `record()` — Remember ``origin`` for the file just written to ``path`` (None: it has none).
+- `forget()` — Drop the record of a file that was deleted (rollback).
+- `settle()` — The scan's word on one file: verify its record, or write it from ``source``.
+- `sync()` — ``{path key: origin}`` of every library file made from a lossy one.
+- `pin()` — Give every record without a digest the one of its file; returns how many got it.
+- `limiting_kbps()` — ``{path key: kbps}`` of the lossy originals that limit a bitrate list.
+
 ### `app/quality_audit/probe.py`
 
 File-side inputs of the quality audit: ffprobe facts, the lossy original, the PCM decode.
@@ -1392,6 +1410,7 @@ Resumable background scan + report / re-format plan assembly.
 - `  QualityScanner.status()`
 - `clear_caches()` — Forget file signatures + directory listings (tests, after file operations).
 - `adopt_moved()` — Move the store rows of renamed or relinked files to the track's new path.
+- `library_origins()` — ``{store.path_key: origin}`` of the tracks whose file was made from a lossy one.
 - `evaluate_track()` — Report row for one library track (verdict + the facts behind it).
 - `build_report()` — Rows for every track + summary counts (tiers, paper/spectral matrix, flags).
 - `filter_rows()`
@@ -1432,7 +1451,7 @@ Spectral measurement on decoded 16-bit PCM: cutoff, lowpass step, clipping, ster
 
 ### `app/quality_audit/store.py`
 
-Own SQLite cache of the quality audit: measurements + per-track overrides.
+Own SQLite store of the quality audit: measurements, per-track overrides, lossy origins.
 
 - `db_path()`
 - `path_key()` — Store key of a file path: one spelling per file on this OS.
@@ -1447,6 +1466,12 @@ Own SQLite cache of the quality audit: measurements + per-track overrides.
 - `set_override()`
 - `clear_override()`
 - `all_overrides()`
+- `put_origins()` — Insert or replace lossy origins; keys of a row as in _ORIGIN_COLUMNS.
+- `get_origin()`
+- `all_origins()`
+- `unpinned_origins()` — ``(path key, size, mtime_ns)`` of every lossy origin that has no digest yet.
+- `pin_origin()` — Add the digest to an origin still without one and still of that file version.
+- `drop_origin()`
 - `identities()` — ``{path key: (track_id, size, mtime_ns)}`` of every row of ``table`` (one of TABLES).
 - `stamp_track_ids()` — Give rows written before rows carried a track ID theirs: ``(key, track_id)`` pairs.
 - `move_rows()` — Re-key rows: ``(old key, new key, track_id)``.
@@ -1461,6 +1486,7 @@ Paper tier, spectral tier, final tier, flags and the re-format plan action.
 - `Rating`
 - `  Rating.defect()`
 - `paper_rating()` — Paper tier from what the file declares (+ its known lossy original).
+- `cap_by_origin()` — ``paper`` limited by the lossy file the audio once was (``origins.py``).
 - `provisional_paper()` — Paper tier before a file is probed: Rekordbox fields + file size, no ffprobe.
 - `SpectralRating`
 - `spectral_rating()`
@@ -1702,6 +1728,26 @@ USB artwork extraction + bucketed write to PIONEER/Artwork/.
 - `prune_artwork()` — Delete artwork files no image row of the new database points at.
 - `usb_relative_path()` — Return the relative path string used inside the OneLibrary `image` row.
 
+### `app/usb_history.py`
+
+Play history a player recorded on a stick, kept across a re-sync.
+
+- `StickDbUnreadable` — rbox cannot read the stick's exportLibrary.db: whether it held plays is unknown.
+- `path_key()` — Compare key for a stick path: one spelling per file on FAT32 / exFAT.
+- `HistoryEntry` — One play: list and content row it points at.
+- `StickHistory` — What the stick's exportLibrary.db held before the sync touched it.
+- `  StickHistory.lists()` — Lists with a play in them; folders and empty lists do not count.
+- `  StickHistory.played()` — Content rows with at least one play.
+- `SlotPlan` — Content row per track on a kept stick DB.
+- `read_stick_history()` — History lists, plays and content rows of the stick DB, or None.
+- `plan_slots()` — Give each track the stick row that already holds its file.
+- `set_aside()` — Move the stick DB to `folder` before the template replaces it; the new name, or "".
+- `carried()` — Plays whose content row a track keeps.
+- `clear_playlists()` — Delete every playlist of the stick DB so the sync can write them anew.
+- `drop_entries()` — Delete the plays of tracks that leave the stick; return the counts.
+- `load_stick_tracks()` — Stick path per library track id, as the last OneLibrary write left them.
+- `save_stick_tracks()` — Record the stick path per library track id after a OneLibrary write.
+
 ### `app/usb_manager.py`
 
 USB Device Manager for Rekordbox Editor Pro.
@@ -1812,6 +1858,7 @@ USB MYSETTING / DJMMYSETTING file read/write + schema for frontend.
 
 USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/exportLibrary.db
 
+- `left_reasons()` — `rows_left` (track id -> LEFT_*) for a message, with counts when the reasons differ.
 - `FolderNames` — One spelling per case-folded folder under `Contents/`, for one stick and one sync.
 - `  FolderNames.settle()`
 - `  FolderNames.apply()`
@@ -2399,6 +2446,17 @@ useEditorPlayback - Audio loading + playback engine + render/export Owns: - audi
 useEditorRegions - Region/palette/marker/zoom/snap/grid handlers.
 
 - `useEditorRegions()`
+
+### `frontend/src/components/format-swap/exportCopies.js`
+
+Texts of the export-copies section (format converter, "Advanced").
+
+- `exportPreviewText()`
+- `failureRows()` — export const exportBlocker = (dry) => { if (!dry) return 'Run the preview first.'; if (dry.error) r…
+
+### `frontend/src/components/format-swap/exportCopies.test.js`
+
+node:test — `node --test frontend/src/components/format-swap/exportCopies.test.js`
 
 ### `frontend/src/components/format-swap/rollbackCopy.js`
 
@@ -3084,6 +3142,10 @@ RegionBlock - Visual representation of an audio region on the timeline Displays 
 ### `frontend/src/components/editor/TimelineCanvas.jsx`
 
 TimelineCanvas - Main editing canvas for the non-destructive audio editor Features: - Zoomable timeline with beat grid overlay - Region blo…
+
+### `frontend/src/components/format-swap/ExportCopiesPanel.jsx`
+
+ExportCopiesPanel — the "Advanced" section of the format converter: write copies of the picked scope into a folder instead of converting th…
 
 ### `frontend/src/components/format-swap/ScopeBucketPicker.jsx`
 
@@ -5103,6 +5165,7 @@ Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location i
 - `test_digest_grouping_is_linear_on_5k_paths()`
 - `test_worker_count_bounds()`
 - `test_run_duplicate_scan_end_to_end_real_decode()` — Real ffmpeg decode on the scan's thread pool, grouping + enrichment.
+- `test_scan_rates_a_converted_file_by_what_it_was_made_from()` — The library's lossy origins reach the pick of a group's best copy.
 - `test_location_index_first_match_wins_and_keeps_all()`
 - `test_location_index_matches_like_windows_path_equality()`
 - `test_member_info_survives_bad_numeric_metadata()`
@@ -5133,6 +5196,7 @@ Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job 
 - `test_build_groups_classes_reference_and_order()`
 - `test_reference_is_the_whole_song_not_a_short_lossless_clip_of_it()` — A 56-s WAV recording holding 40 s of a 184-s MP3 song (library group #317).
 - `test_reference_among_full_length_copies_is_lossless_then_bitrate()` — Copies within 2 s of the longest count as full length; there quality decides.
+- `test_reference_takes_a_converted_file_for_the_lossy_one_it_came_from()` — An AIFF made from an MP3 128 was "lossless" and beat the MP3 320 of the song.
 - `test_reference_is_the_original_with_copies_not_another_edit_of_its_length()` — Another artist's edit within 2 s of the original (library group 'bass go').
 - `test_reference_family_with_a_lossless_file_beats_a_longer_lossy_only_edit()` — Original AIFF + its MP3 vs a 1.5 s longer edit that exists only as MP3s.
 - `test_split_of_a_big_component_looks_up_each_pair_about_once()` — 300 files of one length chained by matches: the pick must not rescan all pairs.
@@ -5413,6 +5477,7 @@ Tests for app.library_format_swap.
 - `TestScopeEnumeration`
 - `  TestScopeEnumeration.test_unknown_scope_kind_raises()`
 - `  TestScopeEnumeration.test_track_ids_scope_with_empty_list()`
+- `  TestScopeEnumeration.test_playlist_scope_hands_rbox_the_id_as_text()`
 - `  TestScopeEnumeration.test_playlist_scope_requires_id()`
 - `  TestScopeEnumeration.test_path_scope_requires_path()`
 - `  TestScopeEnumeration.test_skips_already_target_ext()`
@@ -5451,10 +5516,14 @@ Tests for app.library_format_swap.
 - `  TestMasterDbWriteLock.test_db_lock_is_the_global_write_lock()` — Not a second private RLock that only serialises this module.
 - `  TestMasterDbWriteLock.test_every_master_db_mutation_holds_the_lock()`
 - `  TestMasterDbWriteLock.test_rollback_never_copies_a_database_file()` — PC 2026-11-28: copy2 of the snapshot over the open master.db failed on the
+- `origin_store()` — An own, empty quality store for the test.
 - `swap_env()` — One m4a library row on disk + an engine wired to tmp dirs; ffmpeg faked.
 - `TestRekordboxRunningBatch`
 - `  TestRekordboxRunningBatch.test_refused_batch_is_stored_finished_with_the_error()`
 - `  TestRekordboxRunningBatch.test_execute_route_answers_409_before_starting_a_batch()`
+- `TestBatchIsKnownBeforeItsThread` — The UI polls as soon as the route has answered; the engine stores its own entry only
+- `  TestBatchIsKnownBeforeItsThread.test_first_poll_is_answered()`
+- `  TestBatchIsKnownBeforeItsThread.test_error_while_planning_ends_the_batch()`
 - `TestInPlaceFileSafety`
 - `  TestInPlaceFileSafety.test_converted_file_lands_under_the_target_name()`
 - `  TestInPlaceFileSafety.test_failed_encode_leaves_no_partial_file()`
@@ -5492,6 +5561,14 @@ Tests for app.library_format_swap.
 - `  TestPerTrackRollback.test_provisional_entry_restores_the_files_without_a_row_write()`
 - `  TestPerTrackRollback.test_old_provisional_entry_on_the_converted_row_is_reset()`
 - `  TestPerTrackRollback.test_deleted_row_still_gets_its_audio_back()`
+- `TestRowValues` — The row gets the new file's real bitrate / depth / rate and a "C:/..." path.
+- `  TestRowValues.test_row_manifest_and_loaded_library_carry_the_real_values()`
+- `  TestRowValues.test_rollback_restores_them()`
+- `  TestRowValues.test_rollback_restores_an_unanalysed_rows_empty_values()`
+- `  TestRowValues.test_rollback_of_an_older_batch_leaves_the_values_alone()`
+- `  TestRowValues.test_unreadable_values_fail_the_track_before_any_rename()`
+- `  TestRowValues.test_probe_uses_rekordboxs_units()`
+- `  TestRowValues.test_probe_refuses_to_guess()`
 - `TestOutputPreflight`
 - `  TestOutputPreflight.test_probe_sums_every_decoded_frame()`
 - `  TestOutputPreflight.test_probe_of_an_undecodable_file_raises()`
@@ -5509,6 +5586,21 @@ Tests for app.library_format_swap.
 - `  TestSnapshotOnlyWhenSomethingConverts.test_converting_batch_snapshots_before_the_first_rename()`
 - `  TestSnapshotOnlyWhenSomethingConverts.test_failed_snapshot_stops_the_batch_before_any_rename()`
 - `  TestSnapshotOnlyWhenSomethingConverts.test_snapshot_readme_says_how_to_get_the_originals_back()`
+- `TestLossyOrigin` — The batch remembers what a file was made from; the quality tiers read it.
+- `  TestLossyOrigin.test_batch_records_the_origin_and_rollback_drops_it()`
+- `  TestLossyOrigin.test_lossless_source_records_none()`
+- `  TestLossyOrigin.test_failed_track_records_none()`
+- `  TestLossyOrigin.test_unwritable_store_does_not_fail_the_batch()`
+- `  TestLossyOrigin.test_unreadable_origin_fails_the_track_not_the_batch()`
+- `  TestLossyOrigin.test_rollback_of_a_chain_gives_the_first_file_its_origin_back()`
+- `  TestLossyOrigin.test_low_bitrate_list_keeps_an_mp3_128_after_its_conversion()`
+- `export_env()` — Three library files in ``src``; ffmpeg faked, the preflight's decode too.
+- `TestExportPreflight`
+- `  TestExportPreflight.test_truncated_convert_is_reported_and_removed()`
+- `  TestExportPreflight.test_damaged_plain_copy_is_reported_and_removed()`
+- `  TestExportPreflight.test_plain_copy_is_not_decoded()`
+- `  TestExportPreflight.test_name_taken_while_converting_is_never_overwritten()`
+- `  TestExportPreflight.test_copies_carry_their_origin()`
 - `TestExportPartialCleanup`
 - `  TestExportPartialCleanup.test_failed_export_removes_its_partial_file()`
 
@@ -5570,6 +5662,8 @@ GET /api/library/quality-stats — lossless/lossy counts by file extension (B16)
 
 - `facade()`
 - `test_counts_by_extension_without_auth()`
+- `test_a_file_made_from_a_lossy_one_counts_as_lossy()`
+- `test_records_get_their_digest_without_the_quality_page()`
 - `test_no_library_loaded_returns_zeros()`
 
 ### `tests/test_library_source.py`
@@ -6278,6 +6372,7 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_lossy_paper_tier()`
 - `test_paper_rating_rules()`
 - `test_provisional_paper_uses_size_for_m4a()`
+- `test_a_known_lossy_origin_caps_the_paper_tier()`
 - `test_fake_lossless_is_converted_inflated_and_d()`
 - `test_known_lossy_original_is_converted_not_inflated()`
 - `test_upsampled_mp3_is_inflated()`
@@ -6297,7 +6392,9 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_tool_failure_codes_are_not_file_problems()`
 - `test_ffprobe_that_cannot_start_reports_a_tool_error()`
 - `test_ffprobe_timeout_returns_when_a_child_of_ffprobe_keeps_its_pipes()` — The ffprobe timeout holds although a child of the killed ffprobe keeps the pipes.
+- `test_find_lossy_original_skips_backups_deleted_since_the_listing()`
 - `test_measure_file_raises_tool_failure()` — PC run 2026-12-07: ffprobe that never started -> 56 files stored as undecodable (D).
+- `test_clear_caches_drops_listings_right_after_boot()` — CI 2026-12-23: a runner booted under LISTING_TTL_S ago kept the listing it should drop.
 - `test_decode_that_writes_nothing_times_out_and_stops()` — An ffmpeg that writes nothing is killed at the decode timeout and on stop.
 - `test_decode_returns_when_a_child_of_the_decoder_keeps_its_pipes()` — Stop and timeout return at once although a child of the killed decoder holds the pipes.
 - `test_a_decoder_left_running_by_a_stop_gets_a_closed_pipe_and_ends()` — The real decoder behind a killed wrapper fails its next write after a stop and exits.
@@ -6314,6 +6411,32 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_decode_profile_through_ffmpeg()`
 - `test_spectrogram_png()`
 - `test_spectrogram_labels_do_not_overlap()` — Cutoff 21.1 kHz sits 12 px above the 20.5 kHz line (PC check 2026-12-02).
+
+### `tests/test_quality_origins.py`
+
+Lossy origins: a converted lossy file is never rated lossless (app/quality_audit/origins.py).
+
+- `qstore()`
+- `test_digest_ignores_tags_and_tells_other_audio()`
+- `test_digest_of_an_aiff_survives_mutagen_and_ape_is_cut()`
+- `test_worst_origin_is_the_lowest_tier_then_the_lowest_bitrate()`
+- `test_converted_file_is_never_lossless_without_its_backup()`
+- `test_purchased_file_is_not_taken_for_the_converted_one()`
+- `test_backup_seen_once_is_remembered_after_its_deletion()`
+- `test_report_records_get_their_digest_after_the_response()`
+- `test_purchased_file_replaces_one_converted_before_the_records()`
+- `test_pin_skips_a_file_changed_since_its_record()`
+- `test_file_replaced_before_its_record_got_a_digest_is_not_tied_to_it()`
+- `test_backup_marker_in_the_folder_or_the_name()`
+- `test_alac_backup_is_no_lossy_origin()`
+- `test_digest_budget_used_up_keeps_the_record()`
+- `test_scan_pins_the_original_it_measured()`
+- `test_measurement_of_an_older_version_gives_the_origin()`
+- `test_origin_is_inherited_along_a_chain()`
+- `test_origin_of_a_file_converted_before_comes_from_its_backup()`
+- `test_unreadable_lossy_source_counts_as_unknown_not_as_lossless()`
+- `test_record_without_origin_drops_an_old_one_and_never_raises()`
+- `test_limiting_kbps_lists_mp3_and_other_low_origins()`
 
 ### `tests/test_rate_limit.py`
 
@@ -6928,7 +7051,7 @@ Download format (``sc_download_format``): the setting and the per-target encode.
 - `test_a_convert_never_overwrites_another_file()` — The old AIFF step ran ``-y`` onto ``<title>.aiff``: another download of that name died.
 - `test_the_task_card_names_the_codec()`
 - `sources()` — Three tagged sources with a cover: MP3 128k, AAC 160k (.m4a), 24-bit WAV.
-- `test_real_encode_keeps_audio_tags_and_cover()`
+- `test_real_encode_keeps_audio_tags_cover_and_origin()`
 
 ### `tests/test_soundcloud_downloader_ratelimit.py`
 
@@ -7310,6 +7433,42 @@ Per-track fields of a stick export (PC test 2026-11-22).
 - `test_file_type_codes()`
 - `test_audio_format_of_an_unreadable_file()`
 
+### `tests/test_usb_history.py`
+
+Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer).
+
+- `test_path_key_ignores_case_normal_form_and_separators()`
+- `test_track_keeps_the_row_holding_its_file()`
+- `test_name_and_size_alone_do_not_identify_a_file()`
+- `test_rows_of_one_path_go_out_lowest_id_first_rows_with_plays_stay()`
+- `test_new_track_never_gets_the_row_of_a_track_that_left()`
+- `test_track_is_found_at_the_path_of_the_last_sync()`
+- `test_a_path_that_belongs_to_another_track_now_is_not_followed_without_stable_ids()` — An XML library re-created with new ids: id 0 named the file track 1 has now.
+- `test_plays_of_leaving_tracks_are_dropped_and_counted()`
+- `test_lists_are_found_by_id_when_one_row_breaks_the_list_call()`
+- `test_stick_tracks_belong_to_one_library()`
+- `test_set_aside_keeps_every_old_database_with_its_wal()`
+- `onelib()`
+- `no_analysis()`
+- `test_fresh_stick_writes_no_history()`
+- `test_resync_keeps_rows_of_played_tracks()`
+- `test_track_that_left_drops_its_plays_new_track_gets_a_template_row()`
+- `test_other_recording_with_the_same_name_and_size_gets_its_own_row()` — Two WAV files of one length have the same size: the plays must not change tracks.
+- `test_renamed_track_with_new_tags_keeps_its_row()` — The rename is written into the file too: path, size and bytes all differ.
+- `test_album_of_a_renamed_artist_names_the_new_one()`
+- `test_failed_write_keeps_the_row_and_its_plays()` — A played track whose new file cannot be copied (full stick) has not left the stick.
+- `test_unreachable_pc_files_keep_what_the_stick_has()` — Music drive switched off: the files, covers and plays on the stick stay, and the
+- `test_plays_only_of_tracks_that_left_rebuild_from_template()`
+- `test_cover_of_a_track_that_left_is_not_named_any_more()`
+- `test_playlists_not_cleared_rebuilds_and_warns()`
+- `test_unreadable_stick_db_is_set_aside_and_said()`
+- `test_row_a_killed_sync_left_half_written_does_not_cost_the_history()`
+- `test_stick_written_by_rekordbox_is_rebuilt_and_said()` — Its rows carry values this writer does not know: never built on.
+- `test_stick_db_open_in_another_program_is_an_error()` — The new data would stay in the -wal file, and the sync used to end on "complete".
+- `tool()` — scripts/dev/stick_history.py: the stick DB through Rekordbox's own SQLCipher dll.
+- `test_real_history_rows_survive_resync()`
+- `test_lists_with_empty_columns_are_read()` — The history columns accept NULL, and rbox then refuses to list the table.
+
 ### `tests/test_usb_lookup_batching.py`
 
 Batched master.db lookups in the USB scan / diff / legacy-export paths.
@@ -7423,6 +7582,10 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`
 - `test_usb_main_pull_makes_the_next_stick_sync_rebuild_export_pdb()` — A CDJ edit lands in exportLibrary.db only; USB is Main writes no stick file.
 - `test_stick_write_failure_after_a_library_write_says_what_landed()` — Smart writes the library first, then the stick.
+- `test_row_a_full_stick_left_behind_is_written_by_the_next_metadata_sync()` — A normal sync cannot copy a played track's changed file: the row stays, and the
+- `test_metadata_sync_reports_a_row_it_could_not_write()`
+- `test_metadata_sync_keeps_the_row_of_a_renamed_file()` — A rename written into the file too.
+- `test_metadata_sync_without_the_pc_file_writes_the_row()` — One file missing on the PC must not make every metadata sync end on an error.
 - `test_stick_contents_view_lets_go_of_export_library_db()` — The USB view lists the stick (GET /api/usb/{id}/contents) before any sync.
 - `test_failed_library_write_sets_the_rows_written_so_far_back()`
 - `test_smart_newer_side_wins_and_stick_cue_edits_stay_on_the_stick()`
@@ -8600,6 +8763,18 @@ Task 9: hybrid structure distance = 0.5 RLE-NW (t3_metrics) + 0.5 binned 8-bar e
 - `ed_one()`
 - `ed_all()`
 - `score()`
+
+### `scripts/dev/stick_history.py`
+
+Read or plant player history in a test stick's exportLibrary.db (Windows dev tool).
+
+- `find_dll()` — Rekordbox's SQLCipher build of sqlite3.dll, newest install first.
+- `CipherDb` — Minimal SQLCipher connection through Rekordbox's sqlite3.dll.
+- `  CipherDb.query()`
+- `  CipherDb.close()`
+- `dump()` — Raw history tables + play counts, keyed by path where a row is involved.
+- `inject()` — Plant `lists` sessions of `plays` plays each, one replay per session.
+- `main()`
 
 ### `scripts/dev_dashboard.py`
 
