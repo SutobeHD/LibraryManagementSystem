@@ -149,7 +149,13 @@ def test_packaged_sidecar_uses_the_folder_too(caching, tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     py_file = os.path.join("librosa", "core", "pitch.py")
     numbas_own = caching._UserProvidedCacheLocator
-    ours = librosa_loader._frozen_locator(numbas_own)
+    data_file = caching.IndexDataCacheFile
+    monkeypatch.setattr(data_file, "_data_name", data_file._data_name.__wrapped__)
+    monkeypatch.setattr(
+        caching.CacheImpl, "_locator_classes", list(caching.CacheImpl._locator_classes)
+    )
+    librosa_loader._patch_numba_cache()
+    ours = caching.CacheImpl._locator_classes[0]  # numba takes the first that fits
 
     def func() -> None: ...
 
