@@ -1,11 +1,13 @@
 """Move the music library onto the NAS layout: plan, copy + verify, quality scan.
 
-Nothing here writes to master.db or touches the source files. Steps:
+Nothing here writes to the live master.db or touches the source files. Steps:
 
     python scripts/dev/nas_migrate.py plan   --db <master.db copy> --work <dir>
     python scripts/dev/nas_migrate.py copy   --work <dir> [--workers 4]
     python scripts/dev/nas_migrate.py scan   --work <dir> [--workers 3]   (needs the app venv)
     python scripts/dev/nas_migrate.py report --work <dir>
+    python scripts/dev/nas_migrate.py index  --work <dir>
+    python scripts/dev/nas_migrate.py switch --work <dir> --db <master.db copy> [--limit 20 | --undo]
 
 Layout (root = N:/Music/DJ): Tracks/<Artist>/<Artist> - <Title>.<ext> for
 Rekordbox rows, Inbox/Manual/<old relative path> for audio Rekordbox does not
@@ -443,15 +445,89 @@ def cmd_index(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_switch(args: argparse.Namespace) -> int:
+    """Point Rekordbox rows at their NAS copy (FolderPath + FileNameL), journaled, undoable.
+
+    Works on a copy only: the live master.db is written by the app under db_lock().
+    """
+    import sqlalchemy as sa
+    from pyrekordbox import Rekordbox6Database
+
+    db_path = Path(args.db).resolve()
+    live = Path(os.environ.get("APPDATA", "")) / "Pioneer" / "rekordbox" / "master.db"
+    if os.path.normcase(db_path) == os.path.normcase(live.resolve()):
+        print("refused: this is the live master.db - switch works on a copy")
+        return 2
+    journal = db_path.with_name("switch.jsonl")
+    db = Rekordbox6Database(path=str(db_path))
+    if args.undo:
+        with journal.open(encoding="utf-8") as fh:
+            rows = [json.loads(line) for line in fh if line.strip()]
+        for j in rows:
+            c = db.get_content(ID=j["id"])
+            c.FolderPath, c.FileNameL = j["old_path"], j["old_name"]
+        db.commit()
+        db.close()
+        print("restored", len(rows))
+        return 0
+    work, root = Path(args.work), Path(args.root)
+    done: dict[str, dict] = {}
+    with (work / "copied.jsonl").open(encoding="utf-8") as fh:
+        for line in fh:
+            j = json.loads(line)
+            if j.get("ok"):
+                done[j["id"]] = j
+    cues = dict(
+        db.session.execute(
+            sa.text("select ContentID, count(*) from djmdCue group by ContentID")
+        ).all()
+    )
+    todo = [e for e in read_plan(work) if e["kind"] == "track" and e["id"] in done]
+    if args.ids:
+        wanted = set(args.ids.split(","))
+        todo = [e for e in todo if e["id"] in wanted]
+    elif args.limit:  # trial: spread over the formats, tracks with the most cues first
+        by_ext: dict[str, list[dict]] = collections.defaultdict(list)
+        for e in sorted(todo, key=lambda e: -cues.get(e["id"], 0)):
+            by_ext[Path(e["dst"]).suffix.lower()].append(e)
+        todo = []
+        while len(todo) < args.limit and any(by_ext.values()):
+            for group in by_ext.values():
+                if group and len(todo) < args.limit:
+                    todo.append(group.pop(0))
+    n = 0
+    with journal.open("a", encoding="utf-8") as jr:
+        for e in todo:
+            target = root / e["dst"]
+            c = db.get_content(ID=e["id"])
+            if c is None or not target.is_file() or target.stat().st_size != done[e["id"]]["size"]:
+                print("skipped", e["id"], e["dst"])
+                continue
+            new = PureWindowsPath(target).as_posix()
+            if c.FolderPath == new:
+                continue
+            rec = {"id": e["id"], "old_path": c.FolderPath, "old_name": c.FileNameL,
+                   "new_path": new, "new_name": target.name, "cues": cues.get(e["id"], 0)}  # fmt: skip
+            jr.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            c.FolderPath, c.FileNameL = new, target.name
+            n += 1
+    db.commit()
+    db.close()
+    print("switched", n, "journal", journal)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=["plan", "copy", "scan", "report", "index"])
+    ap.add_argument("cmd", choices=["plan", "copy", "scan", "report", "index", "switch"])
     ap.add_argument("--work", required=True)
     ap.add_argument("--db")
     ap.add_argument("--music", default=str(Path.home() / "Music"))
     ap.add_argument("--root", default="N:\\Music\\DJ")
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--kinds", default="track,extra,keep", help="plan kinds to handle")
+    ap.add_argument("--ids", help="switch: comma-separated Rekordbox IDs")
+    ap.add_argument("--undo", action="store_true", help="switch: restore the journaled paths")
     ap.add_argument("--limit", type=int, default=0, help="first N entries only (trial run)")
     args = ap.parse_args()
     return {
@@ -460,6 +536,7 @@ def main() -> int:
         "scan": cmd_scan,
         "report": cmd_report,
         "index": cmd_index,
+        "switch": cmd_switch,
     }[args.cmd](args)
 
 
