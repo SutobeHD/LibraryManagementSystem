@@ -28,6 +28,7 @@ ai_tasks: false  # set true to opt-in AI routines — see ## AI Tasks below
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED (user delegated gate authority to the agent for PASS-verified plans). Ready for `inprogress_`; implement-tier needs branch-model direction.
 - 2026-05-29 — `implement/inprogress_` — T1 (`app/auth_db.py`) shipped on `claude/research-continuation-7rm30` (10 tests green, ruff clean). T2–T7 remain `[ ]` for `research-implement` routine.
 - 2026-05-29 — `implement/inprogress_` — T2 (`app/pairing_store.py`) + T3 (`app/auth.py` dual-acceptance) shipped (31/31 combined green). T4–T7 remain `[ ]`.
+- 2026-12-23 — `implement/inprogress_` — backend + T4–T7 replaced by [approvalgate_library-server-mobile](approvalgate_library-server-mobile.md) (server on NAS instead of the desktop sidecar); T1–T3 code is reused. Do not build T4–T7 on the sidecar until that plan is approved or rejected
 
 ## AI Tasks
 

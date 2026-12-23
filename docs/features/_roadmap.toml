@@ -322,6 +322,7 @@ features = [
   # Hardware + Geräte
   "recording-booth",
   "mobile-companion",
+  "nas-library-server",
   "paired-device-tokens",
   "docker-deploy",
 ]

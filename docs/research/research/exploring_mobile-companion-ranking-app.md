@@ -27,6 +27,7 @@ related: []
 - 2026-05-28 — `research/exploring_` — wave-2 verifier pass (Adversarial + Citation Quality + Research Verification added); recommendation: stay `exploring_` — 4 gaps + hard prereq `ideagate_security-mobile-paired-tokens-phase2` GATE A pending
 - 2026-05-29 — `research/exploring_` — partial wave-2 close-out: CORS Constraints paragraph rewritten to reflect shipped `allow_credentials=False` + explicit method/header lists (was incorrectly asserting wildcards + True). Hard prereq `ideagate_security-mobile-paired-tokens-phase2` GATE A still pending → STAYS exploring_ until user passes that gate
 - 2026-05-29 — `research/exploring_` — wave-2 GAPS narrowed: Constraints line 63 actually corrected (CORS `allow_credentials=False`, refs `:238-251`); 3/3 stale `app/main.py` citations refreshed (`:1124`/`:1073`/`:238-251`) + re-verified PASS; Phase-2 prereq now PASSED GATE A (exploring_), but its CODE is still 0 LoC. Remaining blocker = OQ14 + OQ7 user sign-off only. STAYS exploring_ (user-gated)
+- 2026-12-23 — `research/exploring_` — backend + OQ3/4/6/7/8/12/14 decisions replaced by [approvalgate_library-server-mobile](../implement/approvalgate_library-server-mobile.md) (server on NAS instead of the desktop sidecar); PWA choice + ranking field list still valid. No further routine work here until that plan is approved or rejected
 
 ---
 

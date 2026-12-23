@@ -122,7 +122,7 @@ desc = "Gehashter Device-Token-Store, One-Shot-QR-Pairing-Codes, require_session
 paths = ["app/auth_db.py", "app/pairing_store.py", "tests/test_pairing*.py", "tests/test_require_session.py"]
 depends_on = ["bearer-session-auth"]
 related = ["mobile-companion"]
-todo = ["T4 /api/pairing/start + complete", "T5 Geräte-Liste + Revoke", "T6 Tauri-QR-Render", "T7 Settings-UI 'Paired Devices'"]
+todo = ["T4-T7 (Pairing-Routen, Geräte-Liste, QR, Settings) laufen laut Plan library-server-mobile über den Server statt über den Sidecar - erst nach dessen Freigabe"]
 
 [[feature]]
 id = "dependency-hardening-audit"
@@ -194,7 +194,8 @@ name = "Docker-Setup"
 status = "partial"
 desc = "Dockerfile für Backend + Frontend, docker-compose."
 paths = ["Dockerfile.backend", "Dockerfile.frontend", "docker-compose.yml"]
-notes = "Backend bindet im Container 127.0.0.1 (unerreichbar). HANDOVER 5.5 sagt: löschen."
+related = ["nas-library-server"]
+notes = "Backend bindet im Container 127.0.0.1 (unerreichbar). HANDOVER 5.5 sagt: löschen. Nicht die Basis für den NAS-Server: der bekommt ein eigenes Image."
 
 # ── Performance ───────────────────────────────────────────────────────────
 
@@ -369,10 +370,22 @@ group = "Mobile"
 name = "Mobile Companion (PWA)"
 status = "research"
 research = "mobile-companion-ranking-app"
-desc = "Dünner PWA-Client für den Ranking-Modus; braucht die laufende Haupt-App im LAN/Tunnel."
-depends_on = ["paired-device-tokens"]
+desc = "Handy-Seite zum Hören und Bewerten; spricht nur mit dem Library-Server auf dem NAS."
+depends_on = ["paired-device-tokens", "nas-library-server"]
 related = ["ranking-mode"]
-todo = ["OQ14 QR-TTL 60 s Sign-off", "OQ7 nur Text vs. Cover-Thumb", "Tailscale-Funnel-Rezept"]
+notes = "Aktueller Plan: library-server-mobile. Das ältere Doc (Handy gegen laufende Haupt-App) gilt nur noch für Feldliste und PWA-Entscheidung."
+
+[[feature]]
+id = "nas-library-server"
+group = "Mobile"
+name = "Library-Server ohne Oberfläche (NAS)"
+status = "research"
+research = "library-server-mobile"
+desc = "Eigenes kleines Serverprogramm (Docker/NAS oder PC): hält Library-Kopie und Hör-Kopien, sammelt Handy-Bewertungen, verwaltet Geräte und später das SoundCloud-Login."
+depends_on = ["paired-device-tokens"]
+related = ["mobile-companion", "docker-deploy", "usb-metadata-sync"]
+todo = ["Freigabe durch den User", "NAS-Modell, freier Speicher (ca. 55 GB, geschätzt) und Docker klären"]
+notes = "master.db schreibt weiter nur der PC. PR 131 (Geräte-Sync) sieht 'keinen zentralen Server' vor: dieser Server ist die kleinere Vorstufe zu Hause, beim Mergen abgleichen."
 
 # ── Release & CI ──────────────────────────────────────────────────────────
 
