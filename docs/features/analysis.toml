@@ -239,3 +239,14 @@ research = "sound-component-sorting"
 related = ["recommender-similar-tracks", "recommender-taste", "analysis-depth", "library-analysis-report"]
 notes = "Wunsch 2026-11-08, ausdrücklich nur festhalten, nicht lösen. Planung (P7) nach docs/LIBRARY_ANALYSIS_HANDOVER.md §9: 8 Wünsche in Wert / Ähnlichkeit / Kategorie geteilt, 10 Fragen an den User, Hürden gemessen (§9.2.1): Baseline ohne neue Dependency = Band-Split + hpss + chroma/mfcc ~33 CPU-h extra (Schätzung), pyin auf vollen Tracks ~103 CPU-h -> nur Ausschnitte oder isolierte Melodie; hpss braucht ~1.9 GB RSS pro Worker; GPU-torch für Windows = 2.0-2.9 GB Wheel, damit ist das +400-MB-Installer-Gate von recommender-taste nur mit CPU-torch (111-121 MB) erreichbar; der 22.05k-Backfill-Pfad von recommender-similar-tracks schneidet das Hi-Hat-Band ab. Kein torch/ONNX installiert, RTX 2070 SUPER 8 GB (CUDA 13.4), Stems für die Library ~1 TB vs 178 GB frei -> nie speichern. Ähnlichkeit erweitert die Named Slices von recommender-similar-tracks; torch-Entscheidung gemeinsam mit recommender-taste M2."
 todo = ["Approval-Gate (Plan-Revision 5.1, 2026-11-22): /approve steht aus; Revision 5 nach User-Wunsch \"mehr Merkmale aus den gesammelten Daten\" (rund 16 Werte, 3 kombinierte Ähnlichkeiten, 4 Filter), Plan-Review PASS; die 8 Gate-Entscheidungen sind wie empfohlen bestätigt (u. a. App für Verteilung geplant -> kein htdemucs)", "User-Eingaben: 5 Bass-Paare + 5 Hats-Paare, PSSI-Screenshots für 157309106 / 235643068 / 80581211, Bells 5+5, Lead vs Pad 5+5, 5 Melodie-Paare, W7-Kategorie \"Unassed\"", "Nach /approve: Phase A (T1-T13); Mess-Phase B0: B3 (User-Beispiele), B5 (PyInstaller + onnxruntime), danach B4 (Folge-Plan Melodie / Klangklassen)"]
+
+[[feature]]
+id = "track-section-detection"
+group = "Ideen"
+name = "Track-Abschnitte erkennen (Kick / Bass / Melodie / Break)"
+status = "idea"
+desc = "Zerlegt einen Track taktgenau in die Abschnitte, die man auch in der Waveform sieht: Teile mit Kick und Bass, Teile ohne Bass, Melodie-Teile, Breaks, Intro/Outro. Vor allem für Techno."
+depends_on = ["analysis-engine"]
+related = ["auto-cues-phrases", "sound-component-sorting", "analysis-engine-ideas", "multiband-waveform-data"]
+todo = ["Abschnittstypen festlegen (Vorschlag: Kick+Bass, Kick ohne Bass, Melodie, Break, Intro, Outro)", "Grenzen aus Band-Energie pro Takt (Low/Mid/High) aufs Beatgrid gerastet; Rekordbox-Phrasen (PSSI) als Vergleich oder zweite Quelle messen", "Verlässlichkeit pro Track: unklare Tracks melden statt Abschnitte raten", "An 20-30 Techno-Tracks gegen von Hand gesetzte Grenzen messen, danach andere Genres"]
+notes = "Wunsch 2026-12-23. Heute: detect_phrases in app/analysis_engine.py rechnet in festen 8-Takt-Fenstern ab 0 s über Gesamtenergie + MFCC und vergibt Rekordbox-Namen (Intro/Up/Chorus) - sagt nicht, ob Bass oder Melodie läuft. Basis für track-section-view, section-hot-cues, section-pattern-playlists."

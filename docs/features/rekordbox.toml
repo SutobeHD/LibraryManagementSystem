@@ -272,6 +272,17 @@ related = ["rbox-upgrade", "pyrekordbox-upgrade", "live-master-db", "usb-onelibr
 notes = "Idee User-Chat 2026-12-01 ('Airbox' = rbox). Lizenzen laut User erstmal kein Kriterium, nur notiert: rbox GPL-3.0-only, pyrekordbox MIT, App MIT."
 
 [[feature]]
+id = "section-hot-cues"
+group = "Cues & Phrasen"
+name = "Hot-Cues am Abschnittsanfang (farbig)"
+status = "idea"
+desc = "Setzt an den Anfang jedes Abschnitts automatisch einen Hot-Cue mit Name und Farbe des Abschnittstyps (z. B. Bass, Melodie, Break), einzeln oder für viele Tracks."
+depends_on = ["track-section-detection", "rekordbox-cue-beatgrid-write"]
+related = ["phrase-cue-generator", "hot-cue-16-limits", "auto-cues-phrases", "track-section-view", "track-lock-flag"]
+todo = ["Mehr Abschnitte als freie Hot-Cues (heute 8): Auswahlregel festlegen, Rest als Memory-Cues", "Vorhandene Hot-Cues nie überschreiben, Vorschau + Backup vor dem Schreiben", "Rekordbox-Farbpalette pro Abschnittstyp; Farben auf Stick/CDJ prüfen"]
+notes = "Wunsch 2026-12-23. phrase-cue-generator setzt heute Memory-Cues im festen Takt-Raster und nur in ANLZ, ohne Bezug zum Inhalt."
+
+[[feature]]
 id = "track-lock-flag"
 group = "Cues & Phrasen"
 name = "Track-Sperre"
