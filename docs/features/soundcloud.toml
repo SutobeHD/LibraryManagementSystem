@@ -94,6 +94,7 @@ name = "Lokale Playlist -> SoundCloud"
 status = "shipped"
 test = "testen"
 desc = "Tracks auf SC suchen, SC-Playlist anlegen, Fortschritts-Modal."
+user_part = "Den echten Export in dein SoundCloud-Konto machst du"
 paths = ["frontend/src/components/SoundCloudProgressModal.jsx"]
 depends_on = ["sc-oauth-pkce"]
 related = ["sc-playlist-write"]
@@ -107,6 +108,7 @@ name = "SC-Collection-Sync"
 status = "research"
 research = "soundcloud-collection-sync"
 desc = "Likes + Playlists als Rekordbox-Playlists spiegeln, nur neue Tracks laden, SC-Genre -> Genres-Baum."
+user_part = "Freigabe nach der Recherche"
 depends_on = ["artist-hub"]
 related = ["library-folder-projections", "genre-normalization", "unified-downloader", "sc-playlist-write"]
 todo = ["research-explore (17 OQs, 3 empirisch)", "Likes > 500 via /me/likes/tracks", "Removal-Policy", "Subgenre-Träger klären (Comment/MyTag)"]
@@ -118,6 +120,7 @@ group = "Sync"
 name = "SC-Playlists in der App bearbeiten"
 status = "idea"
 desc = "SoundCloud-Playlist anlegen/ergänzen (POST /playlists form-encoded + PUT)."
+user_part = "Schreibt in dein SoundCloud-Konto, das machst du"
 related = ["sc-collection-sync", "sc-playlist-export"]
 
 # ── Downloads ─────────────────────────────────────────────────────────────
@@ -261,6 +264,7 @@ test = "testen"
 research = "downloader-unified-multi-source"
 branch = "claude/dreamy-taussig-5d11c4"
 desc = "Ein Eingabefeld (Spotify/SC/Tidal/Qobuz-URL oder Artist - Title), paralleles Probing, 100-%-Match, Best-Quality-Pick."
+user_part = "Entscheiden: übernehmen oder verwerfen"
 depends_on = ["external-track-match", "quality-upgrade-finder"]
 related = ["download-format-setting", "download-gate-assistant", "safe-download-sources-survey", "genre-normalization"]
 todo = ["dreamy-taussig portieren oder verwerfen (299 hinter main)", "Phase 6 Frontend", "Phase 7 Tests + 50-Eintrag-Match-Set", "genre_sync mit genre-normalization abgleichen"]
@@ -274,6 +278,7 @@ status = "research"
 research = "download-gate-assistant"
 branch = "claude/dreamy-taussig-5d11c4"
 desc = "Hypeddit/Toneden-Gates im eingebetteten Webview durchklicken."
+user_part = "Zugangsdaten gibst du selbst ein"
 related = ["unified-downloader", "safe-download-sources-survey"]
 notes = "Credentials im Webview = security-sensitiv. State ideagate_ veraltet."
 

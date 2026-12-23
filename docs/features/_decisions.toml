@@ -6,13 +6,15 @@
 #   frage       die Frage in einem Satz
 #   erklaerung  optional: Hintergrund, damit die Frage ohne Vorwissen verständlich ist
 #   optionen    Liste der Wahlmöglichkeiten (leer bei Aufgaben wie Hardware-Tests)
+#   mehrfach    optional: true = mehrere Optionen zugleich wählbar
 #   empfehlung  was Claude empfiehlt
 #   status      "offen" | "beantwortet"
 #   antwort     Antwort des Users (Pflicht bei "beantwortet")
 #   datum       YYYY-MM-DD: gestellt (offen) bzw. beantwortet
 #   feature     optional: Feature-id aus docs/features/*.toml
 #
-# Antwort eintragen: status = "beantwortet", antwort + datum setzen, im selben Commit wie die Umsetzung.
+# Antwort eintragen: im Dev-Dashboard anklicken (schreibt status, antwort und datum hierher, ohne Commit)
+# oder von Hand; committet wird im selben Commit wie die Umsetzung.
 
 # ── Offen ─────────────────────────────────────────────────────────────────
 
@@ -85,6 +87,7 @@ optionen = [
   "B: kompletter Ersatz für Lesen und Schreiben",
   "C: eigenes Repo als Bibliothek, LMS nutzt es",
 ]
+mehrfach = true
 empfehlung = "A zuerst, Details und die Wahl der SQLCipher-Bindung am Approval-Gate des Research-Docs."
 status = "offen"
 datum = "2026-12-01"
