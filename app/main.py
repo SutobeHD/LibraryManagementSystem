@@ -680,9 +680,11 @@ class MergeReq(BaseModel):
 
 
 class RbxSyncReq(BaseModel):
-    """Tracks by id (``playlist_name`` makes them one playlist) or one library playlist/folder."""
+    """Tracks by id (``playlist_name`` makes them one playlist), one library playlist/folder,
+    or the ``whole_library`` with every playlist."""
 
     track_ids: list[str] = _Field(default_factory=list)
+    whole_library: bool = False
     filename: str | None = "rekordbox_export.xml"
     playlist_id: str | None = None
     playlist_name: str | None = None
@@ -4861,20 +4863,23 @@ def _rbx_export_path(filename: str | None) -> Path:
 
 @app.post("/api/rekordbox/export", dependencies=[Depends(require_session)])
 def rbx_export(r: RbxSyncReq) -> dict[str, Any]:
-    """Write tracks, or one playlist/folder with its NODE tree, as Rekordbox XML into ``EXPORT_DIR``.
+    """Write tracks, one playlist/folder with its NODE tree, or the whole library with all
+    playlists as Rekordbox XML into ``EXPORT_DIR``.
 
     Streaming tracks have no file and are left out (``skipped_streaming``). 400 on a bad
-    name, on ``playlist_id`` together with ``track_ids``, or when nothing exportable is
-    left; 404 for an unknown ``playlist_id``. Right after a live-library load it waits
+    name, on more than one of ``whole_library`` / ``playlist_id`` / ``track_ids``, or when
+    nothing exportable is left; 404 for an unknown ``playlist_id``. Right after a live-library load it waits
     for the beat grids (``BEATGRID_WAIT_TIMEOUT_S``), then 503 rather than writing
     tracks without TEMPO.
     """
     output_path = _rbx_export_path(r.filename)
     name = (r.playlist_name or "").strip() or None
-    if r.playlist_id and r.track_ids:
-        raise HTTPException(400, "Send either track_ids or playlist_id, not both.")
+    if sum(map(bool, (r.whole_library, r.playlist_id, r.track_ids))) > 1:
+        raise HTTPException(400, "Send only one of whole_library, playlist_id and track_ids.")
     try:
-        if r.playlist_id:
+        if r.whole_library:
+            result = RekordboxBridge.export_library(output_path)
+        elif r.playlist_id:
             result = RekordboxBridge.export_playlist(r.playlist_id, output_path, name)
         else:
             result = RekordboxBridge.export_collection(r.track_ids, output_path, name)
@@ -4897,6 +4902,7 @@ def rbx_export(r: RbxSyncReq) -> dict[str, Any]:
         "exported": result.exported,
         "skipped_streaming": result.skipped_streaming,
         "playlist": result.playlist,
+        "playlists": result.playlists,
     }
 
 

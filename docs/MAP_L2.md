@@ -509,6 +509,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 - `db_lock()` — Acquire `_db_write_lock` for the duration of the `with` block.
 - `flush_pending_saves()` — Write every XML library with unsaved changes.
 - `LibraryNotOpen` — Refused: the XML library file is on disk but not in memory, nothing can be added to it.
+- `UnreadableNumber` — An XML number that cannot be read; the text names the track, field and value.
 - `RekordboxXMLDB`
 - `  RekordboxXMLDB.xml_path()` — Library file path.
 - `  RekordboxXMLDB.xml_path()`
@@ -908,7 +909,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `AnalyzeFullReq`
 - `AnalyzeBatchReq`
 - `MergeReq`
-- `RbxSyncReq` — Tracks by id (``playlist_name`` makes them one playlist) or one library playlist/folder.
+- `RbxSyncReq` — Tracks by id (``playlist_name`` makes them one playlist), one library playlist/folder,
 - `RbxImportReq`
 - `PlCreateReq`
 - `PlRenameReq`
@@ -1062,7 +1063,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `LoadLibReq`
 - `load_lib()` — Load or reload the library: master.db in live mode, else ``path`` or the open XML file.
 - `unload_lib()`
-- `rbx_export()` — Write tracks, or one playlist/folder with its NODE tree, as Rekordbox XML into ``EXPORT_DIR``.
+- `rbx_export()` — Write tracks, one playlist/folder with its NODE tree, or the whole library with all
 - `rbx_import()` — Add/update library tracks from a Rekordbox XML file, matched by path.
 - `gen_smart()` — Rebuild the "By Label" auto-playlists.
 - `PathRequest` — Generic single-path body used by every endpoint that needs to point at
@@ -1531,6 +1532,7 @@ RBEP Parser — Parses Rekordbox Editor Project (.rbep) files.
 - `RbxExportResult`
 - `RekordboxBridge`
 - `  RekordboxBridge.export_collection()` — Selected tracks as Rekordbox XML.
+- `  RekordboxBridge.export_library()` — Every library track plus the whole playlist tree as Rekordbox XML.
 - `  RekordboxBridge.export_playlist()` — One library playlist, or a folder with its subtree, as Rekordbox XML.
 - `  RekordboxBridge.import_library()` — Add or update library tracks from a Rekordbox XML COLLECTION, matched by path.
 
@@ -3018,8 +3020,7 @@ Texts and picks of the XML Cleaner (backend: app/xml_cleaner).
 - `keepTwin()` — export function toggleRow(picks, kind, index) { const pick = picks[kind]; if (!pick?.on) return pic…
 - `isPicked()`
 - `showBlanks()` — export function toFixes(picks) { const fixes = {}; for (const [kind, pick] of Object.entries(picks)…
-- `checkRows()` — export function copyLine(n) { if (!n) return ''; const change = (before, after, what) => before ===…
-- `formatSize()`
+- `copyLine()` — export const amount = (n, one, many = `${one}s`) => `${number(n)} ${Number(n) === 1 ?
 
 ### `frontend/src/utils/xmlCleaner.test.js`
 
@@ -8116,6 +8117,7 @@ Tests for app/xml_generator.py — Rekordbox collection XML export.
 - `test_route_exports_a_library_playlist_in_order()`
 - `test_route_playlist_export_keeps_the_verified_track_fields()`
 - `test_route_exports_a_folder_as_nested_nodes()`
+- `test_route_whole_library_has_every_track_and_playlist()` — The push sent all track ids: 5000 tracks arrived, none of the 338 playlists.
 - `test_route_playlist_name_overrides_the_library_name()`
 - `test_route_track_ids_with_a_name_form_one_playlist()`
 - `test_route_track_ids_without_a_name_keep_root_alone()`
@@ -8148,6 +8150,9 @@ POST /api/xml/import: refuse a live library, never lose the previous XML library
 - `test_bad_upload_is_400_and_changes_nothing()`
 - `test_failed_load_puts_the_old_file_back()`
 - `test_upload_that_breaks_halfway_leaves_the_old_library_open()` — The old file came back, but memory kept the upload's first track for the next save.
+- `test_refusal_names_every_track_with_a_number_that_cannot_be_read()` — The XML Cleaner leaves "1,234" alone (two meanings); the loader only said "could not".
+- `test_refusal_names_a_broken_grid_or_cue_number()`
+- `test_missing_and_empty_numbers_still_load()`
 - `test_upload_repairs_a_library_that_could_not_be_read()` — The way out after a failed start; the unreadable file is kept as it was.
 - `test_pending_changes_are_saved_into_the_backup_not_over_the_upload()`
 

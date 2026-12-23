@@ -518,8 +518,8 @@ function xmlExportFilename(name) {
  * Write Rekordbox XML into the backend's `exports/` folder (`POST /api/rekordbox/export`).
  * `node` = a playlist-tree node (playlist, smart playlist, or folder with its subtree),
  * written as `<node name>.xml`; without it the whole library goes to
- * `rekordbox_export.xml` with no playlist. Resolves to the route's body:
- * `{path, exported, skipped_streaming, playlist, message}`.
+ * `rekordbox_export.xml` with every playlist. Resolves to the route's body:
+ * `{path, exported, skipped_streaming, playlist, playlists, message}`.
  */
 export async function exportRekordboxXml(node = null) {
     if (node) {
@@ -530,12 +530,9 @@ export async function exportRekordboxXml(node = null) {
         );
         return res.data;
     }
-    const tracks = await fetchLibraryTracks();
-    // Live-library tracks carry `ID`, XML-mode tracks `id`.
-    const ids = tracks.data.map((t) => t.ID ?? t.id).filter(Boolean);
     const res = await api.post(
         '/api/rekordbox/export',
-        { track_ids: ids },
+        { whole_library: true },
         { timeout: XML_EXPORT_TIMEOUT_MS }
     );
     return res.data;
@@ -543,9 +540,12 @@ export async function exportRekordboxXml(node = null) {
 
 /** One-line toast text for an `exportRekordboxXml` result. */
 export function rekordboxXmlExportSummary(data) {
-    let text = `Exported ${data.exported} tracks as Rekordbox XML: ${data.path}`;
+    const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+    let text = `Exported ${count(data.exported, 'track')}`;
+    if (data.playlists > 0) text += ` and ${count(data.playlists, 'playlist')}`;
+    text += ` as Rekordbox XML: ${data.path}`;
     if (data.skipped_streaming > 0) {
-        text += ` (${data.skipped_streaming} streaming tracks without a local file skipped)`;
+        text += ` (${count(data.skipped_streaming, 'streaming track')} without a local file skipped)`;
     }
     return text;
 }
