@@ -4808,6 +4808,17 @@ Tests for ``app/auth.py`` -- Bearer-token session authentication.
 - `TestCaseN_UngatedAcceptsAuthHeader`
 - `  TestCaseN_UngatedAcceptsAuthHeader.test_heartbeat_with_bearer_header_still_2xx()`
 
+### `tests/test_backend_spec_datas.py`
+
+Every data file the backend opens next to its own code must be bundled by backend.spec.
+
+- `spec_datas()` — ``{source: destination folder}`` of the literal ``datas`` entries in the spec.
+- `opened_by_path()` — ``{data file: modules}`` for existing files named by a ``__file__`` expression under app/.
+- `data_files()` — Every non-code file under app/, whether or not a path expression was recognised.
+- `test_scan_finds_the_known_files()` — Guards the scanner itself: an empty scan would make the next test pass for nothing.
+- `test_every_runtime_data_file_is_bundled()`
+- `test_bundled_files_exist_and_keep_their_folder()`
+
 ### `tests/test_batch_comment_route.py`
 
 POST /api/tools/batch-comment.
@@ -5380,6 +5391,16 @@ Route tests for the genre-atlas hints (app/main.py).
 - `test_track_route_404_for_unknown_track()`
 - `test_track_route_fills_library_spelling()`
 - `test_track_route_library_genre_none_without_match()`
+
+### `tests/test_genre_hint_accuracy.py`
+
+The accuracy measurement counts what it claims to count (scripts/genre_hint_accuracy.py).
+
+- `atlas()`
+- `test_strip_my_tags_keeps_the_rest_of_the_comment()`
+- `test_truth_uses_the_feature_normalisation()`
+- `test_my_tags_do_not_count_as_a_blind_hit()`
+- `test_real_appdata_is_refused()`
 
 ### `tests/test_import_auto_export.py`
 
@@ -8918,6 +8939,19 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `cmd_coverage()`
 - `build_model()`
 - `cmd_html()`
+- `main()`
+
+### `scripts/genre_hint_accuracy.py`
+
+Measure how well the genre-atlas hints (app/genre_atlas.py) hit the library's own genre tags.
+
+- `truth_ids()` — Atlas genre ids that count as a hit for a library tag, per rule.
+- `track_inputs()` — The arguments the suggestion route passes to ``suggest()``, without the genre.
+- `strip_my_tags()` — The comment without the ``/* My Tag / My Tag */`` blocks Rekordbox writes into it.
+- `constant_baseline()` — Best fixed Top-1 / Top-3 answer per rule (Top-3 picked greedily).
+- `measure()` — Hit counts overall and per normalised library genre.
+- `markdown()` — The report as a Markdown table (percent of the tracks in the row).
+- `load_tracks()` — All tracks of the Rekordbox library below ``appdata`` (a copy of %APPDATA%).
 - `main()`
 
 ### `scripts/library_analysis.py`

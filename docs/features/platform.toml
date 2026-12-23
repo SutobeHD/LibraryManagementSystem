@@ -26,8 +26,8 @@ status = "shipped"
 test = "getestet"
 tested = "2026-11-14"
 desc = "backend_entry + backend.spec -> RB_Backend-Binary als Tauri externalBin."
-paths = ["backend_entry.py", "backend.spec"]
-notes = "PC-Test 2026-11-28: frisch aus backend.spec gebaut (PyInstaller 6.11.1, 196 s, 181 MB, ohne essentia) und als externalBin im Release-Build gelaufen. Sidecar-Name überall RB_Backend (backend.spec, externalBin, main.rs SIDECAR_NAME; die Capability nennt die Sidecar seit 2026-11-28 nicht mehr); cargo test sidecar_name_tests hält das synchron. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+paths = ["backend_entry.py", "backend.spec", "tests/test_backend_spec_datas.py"]
+notes = "Bundle-Lücke geschlossen (fix/backend-spec-template-genre-accuracy, 2026-12-23): app/templates/exportLibrary_template.db fehlte in datas, die installierte App schrieb Sticks ohne exportLibrary.db. tests/test_backend_spec_datas.py vergleicht jede Datendatei unter app/ mit datas (vorher 1 fehlend, jetzt 0). Beweis: backend.spec gebaut (PyInstaller 6.11.1, 181 MB), Archiv enthält Template und genre_atlas.json; gleiche Spec mit Test-Einstieg eingefroren: Sync in einen Ordner schreibt exportLibrary.db mit 20/20 Tracks. Nicht geprüft: RB_Backend.exe selbst und die installierte App (Port 8000). PC-Test 2026-11-28: frisch aus backend.spec gebaut (PyInstaller 6.11.1, 196 s, 181 MB, ohne essentia) und als externalBin im Release-Build gelaufen. Sidecar-Name überall RB_Backend (backend.spec, externalBin, main.rs SIDECAR_NAME; die Capability nennt die Sidecar seit 2026-11-28 nicht mehr); cargo test sidecar_name_tests hält das synchron. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
 id = "tauri-capabilities"
