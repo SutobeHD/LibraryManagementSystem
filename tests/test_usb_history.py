@@ -667,7 +667,9 @@ def test_row_a_killed_sync_left_half_written_does_not_cost_the_history(
     assert _state(stick) == before
 
 
-def test_stick_written_by_rekordbox_is_rebuilt_and_said(onelib, tmp_path, no_analysis, monkeypatch):
+def test_stick_written_by_rekordbox_is_rebuilt_and_said(
+    onelib, tmp_path, no_analysis, monkeypatch, caplog
+):
     """Its rows carry values this writer does not know: never built on."""
     source = onelib._library(tmp_path, 4)
     stick = tmp_path / "stick"
@@ -679,6 +681,7 @@ def test_stick_written_by_rekordbox_is_rebuilt_and_said(onelib, tmp_path, no_ana
     events = _sync(stick, source)
     message = _only_warning(events)
     assert "(3 plays) could not be kept: its exportLibrary.db was written by Rekordbox" in message
+    assert message in caplog.text  # the sync route returns only its last event
     assert (stick / "PIONEER" / ".lms-exportLibrary-old-1.db").read_bytes() == old
     assert events[-1]["history"] == {"lists": 0, "kept": 0, "dropped": 0, "lost": 3}
 

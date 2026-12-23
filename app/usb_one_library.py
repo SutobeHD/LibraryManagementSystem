@@ -985,12 +985,11 @@ class OneLibraryUsbWriter:
             )
         if not_kept:
             aside = usb_history.set_aside(self.db_path, self.pioneer)
-            yield {
-                "stage": "warning",
-                "message": not_kept
-                + (f". The old file stays on the stick as PIONEER/{aside}" if aside else ""),
-                "progress": 2,
-            }
+            if aside:
+                not_kept += f". The old file stays on the stick as PIONEER/{aside}"
+            # Logged too: `/api/usb/sync` returns only the last event of the sync.
+            logger.warning("[OneLibrary] %s", not_kept)
+            yield {"stage": "warning", "message": not_kept, "progress": 2}
 
         if plan is None:
             # Stage 1 — copy template to USB (DB + WAL + SHM together)
