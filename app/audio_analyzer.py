@@ -73,8 +73,9 @@ def fingerprint_pcm_md5(path: str) -> bytes | None:
     """
     try:
         try:
-            import librosa
+            from .librosa_loader import load_librosa
 
+            librosa = load_librosa()
             y, _ = librosa.load(path, sr=11025, mono=True, duration=30.0)
             raw = (y * 32768).astype("int16").tobytes()
         except ImportError:
@@ -108,9 +109,11 @@ class AudioAnalyzer:
         # unguarded check-then-create could spawn two pools (one leaking its
         # worker processes). cpu_count() is read once — a second call could
         # return None and make `None - 1` raise.
-        if cls._executor is None:
+        # A dead worker breaks a ProcessPoolExecutor for good (``_broken`` is set before
+        # its futures fail): replace it, the jobs it held already carry the error.
+        if cls._executor is None or getattr(cls._executor, "_broken", False):
             with cls._executor_lock:
-                if cls._executor is None:
+                if cls._executor is None or getattr(cls._executor, "_broken", False):
                     n = os.cpu_count()
                     cores = max(1, n - 1) if n else 2
                     cls._executor = ProcessPoolExecutor(max_workers=cores)
@@ -234,8 +237,11 @@ class AudioAnalyzer:
         try:
             import warnings
 
-            import librosa
             import numpy as np
+
+            from .librosa_loader import load_librosa
+
+            librosa = load_librosa()
 
             warnings.filterwarnings("ignore")
 

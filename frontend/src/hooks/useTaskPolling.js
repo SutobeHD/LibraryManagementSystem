@@ -53,6 +53,7 @@ export const TASK_START_URL_PREFIXES = [
     '/api/audio/import',
     '/api/library/import-paths',
     '/api/library/format-swap/execute',
+    '/api/library/format-swap/export',
 ];
 
 const EMPTY_STATE = Object.freeze({ data: undefined, error: null, updatedAt: 0 });
