@@ -532,9 +532,12 @@ class AudioEngine:
     @staticmethod
     def generate_multiband_waveform(path: str, pixels_per_second: int = 50):
         """Generates 3-band waveform data for professional visualization."""
-        import librosa
         import numpy as np
         from scipy.signal import butter, lfilter
+
+        from .librosa_loader import load_librosa
+
+        librosa = load_librosa()
 
         logger.info(f"Generating multiband waveform for {path} at {pixels_per_second} pps")
 
@@ -1252,9 +1255,12 @@ class BeatAnalyzer:
     def _legacy_analyze(path: str):
         """Legacy analysis fallback using basic librosa."""
         try:
-            import librosa
             import numpy as np
             from scipy.ndimage import gaussian_filter1d
+
+            from .librosa_loader import load_librosa
+
+            librosa = load_librosa()
         except ImportError:
             raise RuntimeError("Audio analysis dependencies missing (librosa, scipy).")
 
@@ -1345,9 +1351,11 @@ class BeatAnalyzer:
             pass
 
         # Fallback: basic chroma correlation
-        import librosa
         import numpy as np
 
+        from .librosa_loader import load_librosa
+
+        librosa = load_librosa()
         chroma = librosa.feature.chroma_cqt(y=y, sr=sr)
         chroma_mean = np.mean(chroma, axis=1)
 
@@ -1396,9 +1404,11 @@ class BeatAnalyzer:
             pass
 
         # Fallback: basic MFCC segmentation
-        import librosa
         import numpy as np
 
+        from .librosa_loader import load_librosa
+
+        librosa = load_librosa()
         try:
             hop_length = 2048
             mfcc = librosa.feature.mfcc(y=y, sr=sr, hop_length=hop_length)

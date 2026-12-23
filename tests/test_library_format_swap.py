@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sqlite3
 import subprocess
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -39,6 +41,8 @@ from app.library_format_swap import (
 from app.library_format_swap import (
     get_batch as _get_batch,
 )
+from app.quality_audit import probe, store
+from app.quality_audit.origins import Origin
 
 
 class TestTargetConfig:
@@ -276,6 +280,19 @@ class TestScopeEnumeration:
         engine = FormatSwapEngine(live_db, "aiff")
         result = engine.enumerate_scope({"kind": "track_ids", "ids": []})
         assert result == []
+
+    def test_playlist_scope_hands_rbox_the_id_as_text(self):
+        # The UI sends a number; rbox raised "'int' object cannot be cast as 'str'" and the
+        # whole playlist scope answered 500 (PC 2026-12-19). A MagicMock takes anything.
+        def contents(playlist_id):
+            if not isinstance(playlist_id, str):
+                raise TypeError("argument 'id': 'int' object cannot be cast as 'str'")
+            return ["row"] if playlist_id == "156054080" else []
+
+        live = SimpleNamespace(db=SimpleNamespace(get_playlist_contents=contents))
+        engine = FormatSwapEngine(live, "aiff")
+        assert engine.enumerate_scope({"kind": "playlist", "playlist_id": 156054080}) == ["row"]
+        assert engine.enumerate_scope({"kind": "playlist", "playlist_id": 1}) == []
 
     def test_playlist_scope_requires_id(self):
         engine = FormatSwapEngine(MagicMock(), "aiff")
@@ -754,6 +771,19 @@ def _mp3_with_cover(path: Path) -> Path:
 
 
 @pytest.fixture
+def origin_store(tmp_path, monkeypatch):
+    """An own, empty quality store for the test."""
+    monkeypatch.setenv(store.ENV_DB_PATH, str(tmp_path / "quality.db"))
+    store.close()
+    yield
+    store.close()
+
+
+# What ffprobe says about a 16-bit 44.1 kHz stereo AIFF.
+AIFF_AUDIO = {"bit_rate": 1411, "bit_depth": 16, "sample_rate": 44100}
+
+
+@pytest.fixture
 def swap_env(tmp_path, monkeypatch):
     """One m4a library row on disk + an engine wired to tmp dirs; ffmpeg faked."""
     music = tmp_path / "music"
@@ -769,8 +799,9 @@ def swap_env(tmp_path, monkeypatch):
     monkeypatch.setattr(lfs, "_rekordbox_dir", lambda: tmp_path / "rb")
     monkeypatch.setattr(lfs, "_check_rekordbox_running", lambda: False)
     monkeypatch.setattr(lfs, "_probe_sample_rate", lambda _p: 44100)
-    # Faked encodes are no audio; TestOutputPreflight drives the real check.
+    # Faked encodes are no audio; TestOutputPreflight / TestRowValues drive the real ones.
     monkeypatch.setattr(lfs, "_check_output", lambda _src, _out: None)
+    monkeypatch.setattr(lfs, "_probe_row_audio", lambda _p: dict(AIFF_AUDIO))
     return SimpleNamespace(
         src=src,
         dst=music / "a.aiff",
@@ -829,6 +860,86 @@ class TestRekordboxRunningBatch:
         assert r.json()["detail"].startswith("Rekordbox is running")
 
 
+@pytest.mark.parametrize(
+    ("route", "method", "mode"),
+    [("execute", "execute", "in_place"), ("export", "export_copies", "export_copies")],
+)
+class TestBatchIsKnownBeforeItsThread:
+    """The UI polls as soon as the route has answered; the engine stores its own entry only
+    after the Rekordbox scan and the planning."""
+
+    def _run(self, monkeypatch, auth_token, tmp_path, route, method, work, until_finished):
+        import httpx
+
+        from app import main
+
+        live = SimpleNamespace(mode="live", active_db=SimpleNamespace(list_mytags=lambda: []))
+        monkeypatch.setattr(main, "db", live)
+        monkeypatch.setattr(main, "_is_rekordbox_running", lambda: False)
+        monkeypatch.setattr(main, "_validate_export_dir", lambda _d: tmp_path / "out")
+        monkeypatch.setattr(
+            lfs.ffmpeg_resolver,
+            "resolve_for_encoder",
+            lambda enc: ResolvedFfmpeg(available=True, binary="ff", source="x", reason=None),
+        )
+        monkeypatch.setattr(FormatSwapEngine, method, work)
+
+        async def go():
+            transport = httpx.ASGITransport(app=main.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+                r = await c.post(
+                    f"/api/library/format-swap/{route}",
+                    json={
+                        "target": "aiff",
+                        "scope": {"kind": "track_ids", "ids": ["1"]},
+                        "dest_dir": str(tmp_path),
+                    },
+                    headers=auth_token,
+                )
+                assert r.status_code == 200, r.text
+                url = f"/api/library/format-swap/batch/{r.json()['batch_id']}"
+                for _ in range(100):
+                    poll = await c.get(url)
+                    if not until_finished or poll.status_code != 200 or poll.json()["finished"]:
+                        return poll
+                    await asyncio.sleep(0.05)
+                return poll
+
+        return asyncio.run(go())
+
+    def test_first_poll_is_answered(self, monkeypatch, auth_token, tmp_path, route, method, mode):
+        import threading
+
+        planning = threading.Event()
+        try:
+            poll = self._run(
+                monkeypatch,
+                auth_token,
+                tmp_path,
+                route,
+                method,
+                lambda *_a, **_k: planning.wait(10),
+                until_finished=False,
+            )
+        finally:
+            planning.set()
+        assert poll.status_code == 200, poll.text
+        assert (poll.json()["finished"], poll.json()["mode"]) == (False, mode)
+
+    def test_error_while_planning_ends_the_batch(
+        self, monkeypatch, auth_token, tmp_path, route, method, mode
+    ):
+        def broken(*_a, **_k):
+            raise TypeError("no such playlist")
+
+        poll = self._run(
+            monkeypatch, auth_token, tmp_path, route, method, broken, until_finished=True
+        )
+        assert poll.status_code == 200, poll.text
+        assert poll.json()["finished"] is True
+        assert poll.json()["error"] == "TypeError: no such playlist"
+
+
 class TestInPlaceFileSafety:
     def test_converted_file_lands_under_the_target_name(self, swap_env, monkeypatch):
         calls: list[Path] = []
@@ -844,10 +955,10 @@ class TestInPlaceFileSafety:
         assert swap_env.dst.read_bytes() == b"A" * 4096
         assert not swap_env.work.exists()
         assert not swap_env.src.exists()  # renamed to .backup-<ts>
-        assert swap_env.content.folder_path == str(swap_env.dst)
+        assert swap_env.content.folder_path == swap_env.dst.as_posix()
         assert swap_env.content.file_type == FILE_TYPE_AIFF
         # The loaded library follows: the old path no longer exists on disk.
-        assert swap_env.live.tracks["7"]["path"] == str(swap_env.dst)
+        assert swap_env.live.tracks["7"]["path"] == swap_env.dst.as_posix()
 
     def test_failed_encode_leaves_no_partial_file(self, swap_env, monkeypatch):
         def _fake(src, dst, sample_rate, target, ffmpeg_bin=None):
@@ -1052,7 +1163,7 @@ def rollback_env(swap_env, monkeypatch):
         monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _fake_encode)
         res = swap_env.engine.execute(swap_env.scope)
         assert res.tracks_converted == 1, res.failures
-        assert fake.rows["7"]["folder_path"] == str(swap_env.dst)
+        assert fake.rows["7"]["folder_path"] == swap_env.dst.as_posix()
         return Path(res.manifest_path).name
 
     swap_env.convert = convert
@@ -1175,7 +1286,7 @@ class TestPerTrackRollback:
         assert "exists next to its backup" in res["skipped"][0]["reason"]
         assert env.src.read_bytes() == b"a new file under the old name"
         assert env.dst.exists()
-        assert env.fake.rows["7"]["folder_path"] == str(env.dst)
+        assert env.fake.rows["7"]["folder_path"] == env.dst.as_posix()
 
     def test_missing_original_audio_keeps_the_converted_file(self, rollback_env):
         env = rollback_env
@@ -1187,7 +1298,7 @@ class TestPerTrackRollback:
 
         assert "original audio missing" in res["skipped"][0]["reason"]
         assert env.dst.read_bytes() == b"A" * 4096  # the only copy of the track
-        assert env.fake.rows["7"]["folder_path"] == str(env.dst)
+        assert env.fake.rows["7"]["folder_path"] == env.dst.as_posix()
 
     def test_second_rollback_changes_nothing(self, rollback_env):
         env = rollback_env
@@ -1341,7 +1452,7 @@ class TestPerTrackRollback:
 
         assert (res["rows_restored"], res["audio_restored"], res["target_deleted"]) == (0, 1, 0)
         assert "row not reset" in res["skipped"][0]["reason"]
-        assert env.fake.rows["7"]["folder_path"] == str(env.dst)
+        assert env.fake.rows["7"]["folder_path"] == env.dst.as_posix()
         assert env.dst.exists() and env.src.exists()  # the row's file is still there
 
         env.fake.fail = None
@@ -1363,7 +1474,7 @@ class TestPerTrackRollback:
 
         assert "is another file now" in res["skipped"][0]["reason"]
         assert env.dst.exists()
-        assert env.fake.rows["7"]["folder_path"] == str(env.dst)
+        assert env.fake.rows["7"]["folder_path"] == env.dst.as_posix()
 
     def test_rekordbox_starting_mid_rollback_stops_it(self, tmp_path, monkeypatch):
         music = tmp_path / "m"
@@ -1476,6 +1587,108 @@ class TestPerTrackRollback:
 
 
 _REAL_CHECK_OUTPUT = lfs._check_output
+_REAL_PROBE_ROW_AUDIO = lfs._probe_row_audio
+
+
+class TestRowValues:
+    """The row gets the new file's real bitrate / depth / rate and a "C:/..." path."""
+
+    M4A_ROW = {"bit_rate": 256, "bit_depth": 16, "sample_rate": 48000}
+
+    def _convert(self, env) -> tuple[str, dict]:
+        env.fake.rows["7"].update(self.M4A_ROW, folder_path=env.src.as_posix())
+        env.live.tracks["7"].update(Bitrate=256, SampleRate=48000)
+        name = env.convert()
+        folder = name.removeprefix("manifest-").removesuffix(".json")
+        manifest = json.loads((env.backups / folder / name).read_text(encoding="utf-8"))
+        return name, manifest["tracks"][0]
+
+    def test_row_manifest_and_loaded_library_carry_the_real_values(self, rollback_env):
+        env = rollback_env
+        _name, entry = self._convert(env)
+
+        row = env.fake.rows["7"]
+        assert {k: row[k] for k in AIFF_AUDIO} == AIFF_AUDIO
+        assert row["folder_path"] == env.dst.as_posix() and "\\" not in row["folder_path"]
+        assert {k: entry["new"][k] for k in AIFF_AUDIO} == AIFF_AUDIO
+        assert {k: entry["original"][k] for k in self.M4A_ROW} == self.M4A_ROW
+        cached = env.live.tracks["7"]
+        assert (cached["path"], cached["Bitrate"], cached["SampleRate"]) == (
+            env.dst.as_posix(),
+            1411,
+            44100,
+        )
+
+    def test_rollback_restores_them(self, rollback_env):
+        env = rollback_env
+        name, _entry = self._convert(env)
+        assert env.engine.rollback(name)["rows_restored"] == 1
+        row = env.fake.rows["7"]
+        assert {k: row[k] for k in self.M4A_ROW} == self.M4A_ROW
+        cached = env.live.tracks["7"]
+        assert (cached["Bitrate"], cached["SampleRate"]) == (256, 48000)
+
+    def test_rollback_restores_an_unanalysed_rows_empty_values(self, rollback_env):
+        env = rollback_env
+        env.fake.rows["7"].update(bit_rate=None, bit_depth=None, sample_rate=None)
+        name = env.convert()
+        assert env.fake.rows["7"]["bit_rate"] == 1411
+        assert env.engine.rollback(name)["rows_restored"] == 1
+        row = env.fake.rows["7"]
+        assert (row["bit_rate"], row["bit_depth"], row["sample_rate"]) == (None, None, None)
+
+    def test_rollback_of_an_older_batch_leaves_the_values_alone(self, rollback_env):
+        # Manifests written before 2026-12-18 do not list them: nothing to restore.
+        env = rollback_env
+        name, _entry = self._convert(env)
+        folder = env.backups / name.removeprefix("manifest-").removesuffix(".json")
+        manifest = json.loads((folder / name).read_text(encoding="utf-8"))
+        for part in ("original", "new"):
+            for key in self.M4A_ROW:
+                del manifest["tracks"][0][part][key]
+        (folder / name).write_text(json.dumps(manifest), encoding="utf-8")
+
+        assert env.engine.rollback(name)["rows_restored"] == 1
+
+        assert {k: env.fake.rows["7"][k] for k in AIFF_AUDIO} == AIFF_AUDIO
+        assert env.live.tracks["7"]["Bitrate"] == 1411
+
+    def test_unreadable_values_fail_the_track_before_any_rename(self, rollback_env, monkeypatch):
+        env = rollback_env
+
+        def _unreadable(_path):
+            raise RuntimeError("ffprobe reports no bitrate / sample rate for the converted file")
+
+        monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _fake_encode)
+        monkeypatch.setattr(lfs, "_probe_row_audio", _unreadable)
+        before = dict(env.fake.rows["7"])
+        res = env.engine.execute(env.scope)
+        assert (res.tracks_converted, res.tracks_failed) == (0, 1)
+        assert env.src.exists() and not env.dst.exists() and not env.work.exists()
+        assert env.fake.rows["7"] == before and env.fake.writes == []
+
+    @pytest.mark.parametrize(
+        ("bps", "depth", "rate", "expected"),
+        [
+            (2_116_800, 24, 44100, (2116, 24, 44100)),  # Rekordbox's own 24-bit WAV rows
+            (1_536_000, 16, 48000, (1536, 16, 48000)),
+            (320_000, None, 44100, (320, 16, 44100)),  # no depth in a lossy codec
+        ],
+    )
+    def test_probe_uses_rekordboxs_units(self, monkeypatch, bps, depth, rate, expected):
+        monkeypatch.setattr(lfs, "_probe_bitrate_bps", lambda _p: bps)
+        monkeypatch.setattr(lfs, "_probe_bit_depth", lambda _p: depth)
+        monkeypatch.setattr(lfs, "_probe_sample_rate", lambda _p: rate)
+        got = _REAL_PROBE_ROW_AUDIO(Path("x.aiff"))
+        assert (got["bit_rate"], got["bit_depth"], got["sample_rate"]) == expected
+
+    @pytest.mark.parametrize(("bps", "rate"), [(None, 44100), (320_000, None)])
+    def test_probe_refuses_to_guess(self, monkeypatch, bps, rate):
+        monkeypatch.setattr(lfs, "_probe_bitrate_bps", lambda _p: bps)
+        monkeypatch.setattr(lfs, "_probe_bit_depth", lambda _p: 16)
+        monkeypatch.setattr(lfs, "_probe_sample_rate", lambda _p: rate)
+        with pytest.raises(RuntimeError, match="no bitrate / sample rate"):
+            _REAL_PROBE_ROW_AUDIO(Path("x.aiff"))
 
 
 class TestOutputPreflight:
@@ -1515,7 +1728,7 @@ class TestOutputPreflight:
             ((441000, 44100, 10.0), None),
             ((441000, 44100, 10.052), None),  # MP3 header counts delay + padding
             ((441000 - 4410, 44100, 9.9), None),  # 0.1 s slack
-            ((220500, 44100, 10.0), "220500 samples, source 441000"),  # truncated
+            ((220500, 44100, 10.0), "5.0 s long, source 10.0 s"),  # truncated
             ((441000, 48000, 9.1875), "48000 Hz"),
             ((441000, 44100, None), "no duration"),
             ((441000, 44100, 5.0), "header says 5.000 s"),
@@ -1544,7 +1757,7 @@ class TestOutputPreflight:
         res = env.engine.execute(env.scope)
 
         assert (res.tracks_converted, res.tracks_failed) == (0, 1)
-        assert "output check failed: 220500 samples, source 441000" in res.failures[0]["error"]
+        assert "output check failed: 5.0 s long, source 10.0 s" in res.failures[0]["error"]
         assert env.src.read_bytes() == original
         assert not env.work.exists() and not env.dst.exists()
         assert not list(env.src.parent.glob("*.backup-*"))
@@ -1650,7 +1863,7 @@ class TestSnapshotOnlyWhenSomethingConverts:
         assert entry["target"] == str(swap_env.dst)
         assert entry["target_size"] == 4096
         assert entry["original"]["audio_size"] == 1200
-        assert entry["new"]["folder_path"] == str(swap_env.dst)
+        assert entry["new"]["folder_path"] == swap_env.dst.as_posix()
 
     def test_failed_snapshot_stops_the_batch_before_any_rename(self, rollback_env, monkeypatch):
         # The snapshot runs after the first encode. Disk full there let the error
@@ -1712,6 +1925,256 @@ class TestSnapshotOnlyWhenSomethingConverts:
         assert "4. " in readme
         assert "<name>.backup-20260101-000000" in readme
         assert "run Rollback" in readme
+
+
+class TestLossyOrigin:
+    """The batch remembers what a file was made from; the quality tiers read it."""
+
+    MP3_128 = Origin("mp3", 128, "a.m4a")
+
+    def _origins(self) -> dict[str, tuple]:
+        return {
+            Path(k).name: (r["codec"], r["kbps"], r["track_id"])
+            for k, r in store.all_origins().items()
+        }
+
+    def test_batch_records_the_origin_and_rollback_drops_it(
+        self, rollback_env, origin_store, monkeypatch
+    ):
+        env = rollback_env
+        seen: list[bool] = []
+        monkeypatch.setattr(
+            lfs.origins,
+            "of_file",
+            lambda p: seen.append(Path(p).exists()) or self.MP3_128,
+        )
+        name = env.convert()
+        assert seen == [True]  # asked before the source is renamed away
+        assert self._origins() == {"a.aiff": ("mp3", 128, "7")}
+        folder = env.backups / name.removeprefix("manifest-").removesuffix(".json")
+        entry = json.loads((folder / name).read_text(encoding="utf-8"))["tracks"][0]
+        assert entry["origin"] == {"codec": "mp3", "kbps": 128, "name": "a.m4a"}
+
+        assert env.engine.rollback(name)["target_deleted"] == 1
+        assert self._origins() == {}
+
+    def test_lossless_source_records_none(self, rollback_env, origin_store, monkeypatch):
+        monkeypatch.setattr(lfs.origins, "of_file", lambda _p: None)
+        rollback_env.convert()
+        assert self._origins() == {}
+
+    def test_failed_track_records_none(self, rollback_env, origin_store, monkeypatch):
+        monkeypatch.setattr(lfs.origins, "of_file", lambda _p: self.MP3_128)
+        monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _fake_encode)
+        rollback_env.fake.fail = RuntimeError("database is locked")
+        res = rollback_env.engine.execute(rollback_env.scope)
+        assert (res.tracks_converted, res.tracks_failed) == (0, 1)
+        assert res.failures[0]["name"] == "a.m4a"
+        assert self._origins() == {}
+
+    def test_unwritable_store_does_not_fail_the_batch(
+        self, rollback_env, origin_store, monkeypatch
+    ):
+        def locked(_rows):
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(lfs.origins, "of_file", lambda _p: self.MP3_128)
+        monkeypatch.setattr(store, "put_origins", locked)
+        rollback_env.convert()  # asserts tracks_converted == 1
+
+    def test_unreadable_origin_fails_the_track_not_the_batch(
+        self, rollback_env, origin_store, monkeypatch
+    ):
+        def gone(_p):
+            raise OSError("device not ready")
+
+        monkeypatch.setattr(lfs.origins, "of_file", gone)
+        monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _fake_encode)
+        res = rollback_env.engine.execute(rollback_env.scope)
+        assert (res.finished, res.tracks_converted, res.tracks_failed) == (True, 0, 1)
+        assert "device not ready" in res.failures[0]["error"]
+        assert rollback_env.src.exists()
+
+    def test_rollback_of_a_chain_gives_the_first_file_its_origin_back(
+        self, rollback_env, origin_store, monkeypatch
+    ):
+        class Clock(datetime):  # one batch per second, as by hand
+            ticks = 0
+
+            @classmethod
+            def now(cls, tz=None):
+                cls.ticks += 1
+                return datetime(2026, 1, 1, tzinfo=tz) + timedelta(seconds=cls.ticks)
+
+        def fake_probe(path: str) -> probe.ProbeInfo:
+            codec, kbps = {
+                ".m4a": ("aac", 128),
+                ".mp3": ("mp3", 320),
+            }.get(Path(path.partition(".backup-")[0]).suffix, ("pcm_s16be", 1411))
+            return probe.ProbeInfo(codec, None, 44100, 2, 16, kbps, 300.0)
+
+        monkeypatch.setattr(lfs, "datetime", Clock)
+        monkeypatch.setattr(probe, "ffprobe", fake_probe)
+        monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _fake_encode)
+        env = rollback_env
+
+        def batch(target: str) -> str:
+            res = FormatSwapEngine(env.live, target).execute(env.scope)
+            assert res.tracks_converted == 1, res.failures
+            return Path(res.manifest_path).name
+
+        batch("aiff")
+        first = {"a.aiff": ("aac", 128, "7")}
+        assert self._origins() == first
+        next(env.src.parent.glob("a.m4a.backup-*")).unlink()  # only the record tells now
+        to_mp3, back_to_aiff = batch("mp3"), batch("aiff")
+        assert env.engine.rollback(back_to_aiff)["target_deleted"] == 1
+        assert env.engine.rollback(to_mp3)["target_deleted"] == 1
+        assert [f.name for f in env.src.parent.iterdir()] == ["a.aiff"]
+        assert self._origins() == first
+
+    def test_low_bitrate_list_keeps_an_mp3_128_after_its_conversion(
+        self, origin_store, tmp_path, monkeypatch
+    ):
+        # The row of the new AIFF says 1411 kbps: by that alone it left the list.
+        from app import main
+
+        files = {}
+        names = ("from_mp3.aiff", "from_aac.aiff", "real.aiff", "from_low_aac.aiff")
+        for tid, name in zip("1234", names, strict=True):
+            files[tid] = tmp_path / name
+            files[tid].write_bytes(b"x" * 2000)
+        lfs.origins.record(str(files["1"]), "1", Origin("mp3", 128))
+        lfs.origins.record(str(files["2"]), "2", Origin("aac", 256))
+        lfs.origins.record(str(files["4"]), "4", Origin("aac", 128))
+        tracks = {
+            tid: {"ID": tid, "path": f.as_posix(), "Bitrate": 1411} for tid, f in files.items()
+        }
+        monkeypatch.setattr(main, "db", SimpleNamespace(tracks=tracks))
+        listed = json.loads(main.get_low_quality_tracks().body)
+        assert [t["ID"] for t in listed] == ["1", "4"]
+
+
+@pytest.fixture
+def export_env(tmp_path, monkeypatch, origin_store):
+    """Three library files in ``src``; ffmpeg faked, the preflight's decode too."""
+    src = tmp_path / "src"
+    src.mkdir()
+    rows = {}
+    for cid, name in (("1", "a.m4a"), ("2", "b.m4a"), ("3", "c.mp3")):
+        (src / name).write_bytes(name.encode() * 500)
+        rows[cid] = _make_content(cid, folder_path=str(src / name))
+    live = MagicMock()
+    live.db.get_content_by_id.side_effect = lambda cid: rows[str(cid)]
+    monkeypatch.setattr(
+        lfs.ffmpeg_resolver,
+        "resolve_for_encoder",
+        lambda enc: ResolvedFfmpeg(available=True, binary="ff", source="x", reason=None),
+    )
+    monkeypatch.setattr(lfs, "_probe_sample_rate", lambda _p: 44100)
+    monkeypatch.setattr(
+        lfs, "_run_export_convert", lambda _src, dst, *_a: dst.write_bytes(b"M" * 4096)
+    )
+
+    def decoded(path: Path) -> lfs.DecodedLength:
+        """Full length (10 s) for a source and a whole output, 4 s for a cut one."""
+        size = path.stat().st_size
+        sec = 4.0 if path.suffix == ".mp3" and size < 4096 else 10.0
+        return lfs.DecodedLength(int(sec * 44100), 44100, sec)
+
+    monkeypatch.setattr(lfs, "_probe_decoded_length", decoded)
+    return SimpleNamespace(
+        src=src,
+        dest=tmp_path / "out",
+        engine=FormatSwapEngine(live, "mp3"),
+        scope={"kind": "track_ids", "ids": ["1", "2", "3"]},
+    )
+
+
+class TestExportPreflight:
+    def _names(self, env) -> list[str]:
+        return sorted(p.name for p in env.dest.iterdir() if p.suffix != ".json")
+
+    def _report(self, env) -> dict:
+        return json.loads(next(env.dest.glob("export-report-*.json")).read_text("utf-8"))
+
+    def test_truncated_convert_is_reported_and_removed(self, export_env, monkeypatch):
+        env = export_env
+
+        def cut(src, dst, *_a):  # rc 0 and over 1 KB, what the old check let through
+            dst.write_bytes(b"M" * (2000 if src.name == "b.m4a" else 4096))
+
+        monkeypatch.setattr(lfs, "_run_export_convert", cut)
+        res = env.engine.export_copies(env.scope, env.dest)
+
+        assert (res.tracks_converted, res.tracks_failed) == (2, 1)
+        assert self._names(env) == ["a.mp3", "c.mp3"]
+        failure = res.failures[0]
+        assert (failure["id"], failure["name"]) == ("2", "b.m4a")
+        assert "output check failed" in failure["error"] and "-6.000 s" in failure["error"]
+        report = self._report(env)
+        assert report["totals"] == {"planned": 3, "converted": 1, "copied": 1, "failed": 1}
+        assert [t["status"] for t in report["tracks"]] == ["ok", "failed", "ok"]
+
+    @pytest.mark.parametrize(
+        ("change", "reason"),
+        [
+            (lambda b: b[:-100], "bytes, source"),
+            (lambda b: b[:700] + b"\x00" + b[701:], "content differs"),
+        ],
+    )
+    def test_damaged_plain_copy_is_reported_and_removed(
+        self, export_env, monkeypatch, change, reason
+    ):
+        env = export_env
+        real_copy = lfs.shutil.copy2
+
+        def bad_copy(src, dst):
+            real_copy(src, dst)
+            Path(dst).write_bytes(change(Path(dst).read_bytes()))
+
+        monkeypatch.setattr(lfs.shutil, "copy2", bad_copy)
+        res = env.engine.export_copies({"kind": "track_ids", "ids": ["3"]}, env.dest)
+        assert (res.tracks_converted, res.tracks_failed) == (0, 1)
+        assert "copy check failed" in res.failures[0]["error"]
+        assert reason in res.failures[0]["error"]
+        assert self._names(env) == []
+
+    def test_plain_copy_is_not_decoded(self, export_env, monkeypatch):
+        # A VBR MP3 without a Xing header would fail the header check of _check_output.
+        env = export_env
+
+        def _tripwire(_path):
+            raise AssertionError("a byte-identical copy was decoded")
+
+        monkeypatch.setattr(lfs, "_probe_decoded_length", _tripwire)
+        res = env.engine.export_copies({"kind": "track_ids", "ids": ["3"]}, env.dest)
+        assert res.tracks_converted == 1
+        assert (env.dest / "c.mp3").read_bytes() == (env.src / "c.mp3").read_bytes()
+
+    def test_name_taken_while_converting_is_never_overwritten(self, export_env, monkeypatch):
+        env = export_env
+
+        def taken(_src, dst, *_a):
+            dst.write_bytes(b"M" * 4096)
+            (env.dest / "a.mp3").write_bytes(b"someone else's")
+
+        monkeypatch.setattr(lfs, "_run_export_convert", taken)
+        res = env.engine.export_copies({"kind": "track_ids", "ids": ["1"]}, env.dest)
+        assert res.failures[0]["error"] == "target file already exists: a.mp3"
+        assert (env.dest / "a.mp3").read_bytes() == b"someone else's"
+        assert self._names(env) == ["a.mp3"]
+
+    def test_copies_carry_their_origin(self, export_env, monkeypatch):
+        # A copy imported later must not count as lossless either.
+        monkeypatch.setattr(lfs.origins, "of_file", lambda p: Origin("aac", 256, Path(p).name))
+        export_env.engine.export_copies(export_env.scope, export_env.dest)
+        rows = store.all_origins().values()
+        assert {(Path(r["path"]).name, r["name"], r["track_id"]) for r in rows} == {
+            ("a.mp3", "a.m4a", None),
+            ("b.mp3", "b.m4a", None),
+            ("c.mp3", "c.mp3", None),
+        }
 
 
 class TestExportPartialCleanup:

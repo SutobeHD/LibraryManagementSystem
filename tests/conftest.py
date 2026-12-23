@@ -95,6 +95,12 @@ def _isolate_host_dirs() -> Path:
 
 TEST_SANDBOX_ROOT = _isolate_host_dirs()
 
+# app/librosa_loader.py keeps numba's cache below APPDATA. The sandbox is new for every
+# session: without this, each run would compile librosa's helpers again.
+os.environ.setdefault(
+    "NUMBA_CACHE_DIR", str(Path(__file__).resolve().parent.parent / ".pytest_cache" / "numba")
+)
+
 # Importing this module at top-level triggers the boot-time token
 # generation in ``app/auth.py`` (banner-emit + file-write side
 # effects) — inside the sandbox set up above. The suite as a whole

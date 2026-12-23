@@ -184,7 +184,7 @@ class TestCheckOutputResample:
         [
             ((480000, 48000, 10.0), None),
             ((479000, 48000, 9.98), None),  # within 0.1 s
-            ((240000, 48000, 10.0), "decodes to 5.000 s"),
+            ((240000, 48000, 10.0), "5.0 s long, source 10.0 s"),
             ((441000, 44100, 10.0), "44100 Hz, requested 48000 Hz"),
             ((480000, 48000, 5.0), "header says 5.000 s"),
         ],

@@ -219,6 +219,19 @@ def paper_rating(
     return Rating(tier, (label,))
 
 
+def cap_by_origin(paper: Rating, codec: str, kbps: int | None) -> Rating:
+    """``paper`` limited by the lossy file the audio once was (``origins.py``).
+
+    Also for a lossy file: an MP3 320 made from an AIFF that came from an MP3 128 carries
+    no more than the MP3 128 did.
+    """
+    tier = lossy_tier(codec, kbps)
+    if paper.defect or paper.tier is None or RANK[paper.tier] >= RANK[tier]:
+        return paper
+    head = "lossless container" if paper.tier == "A" else paper.reasons[0]
+    return Rating(tier, (f"{head}, lossy original {codec} {kbps or '?'}k",))
+
+
 def provisional_paper(
     *,
     ext: str,
@@ -226,8 +239,6 @@ def provisional_paper(
     rb_bitrate: int,
     rb_sample_rate: int,
     size_kbps: int | None,
-    source_ext: str | None,
-    source_kbps: int | None,
 ) -> Rating:
     """Paper tier before a file is probed: Rekordbox fields + file size, no ffprobe.
 
@@ -241,10 +252,6 @@ def provisional_paper(
         return Rating("D", (f"sample rate {rb_sample_rate} Hz",), (R_SAMPLE_RATE,))
     ext = ext.lower()
     if ext in _PCM_EXTS or ext == ".flac":
-        if source_ext:
-            codec = "aac" if source_ext in _AAC_EXTS else source_ext.lstrip(".")
-            text = f"lossless container, lossy original {codec} ~{source_kbps or '?'}k"
-            return Rating(lossy_tier(codec, source_kbps), (text,))
         return Rating("A", ("lossless (not probed yet)",))
     if ext in _AAC_EXTS:
         if size_kbps and size_kbps >= ALAC_MIN_KBPS:

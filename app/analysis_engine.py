@@ -25,6 +25,7 @@ Optional:     madmom (better beats), essentia (better key)
 import contextlib
 import logging
 import os
+import threading
 import warnings
 from concurrent.futures import Future, ProcessPoolExecutor
 from typing import Any, NamedTuple
@@ -110,10 +111,11 @@ def _ensure_libs():
     if _LIBS_LOADED:
         return True
     try:
-        import librosa as _lr
         import scipy.signal as _sig
 
-        librosa = _lr
+        from .librosa_loader import load_librosa
+
+        librosa = load_librosa()
         signal = _sig
         _LIBS_LOADED = True
     except ImportError as e:
@@ -2627,19 +2629,24 @@ class AnalysisEngine:
 
     _executor: ProcessPoolExecutor | None = None
     _tasks: dict[str, Future] = {}
+    _executor_lock = threading.Lock()
 
     @classmethod
     def get_executor(cls):
-        if cls._executor is None:
-            cores = max(1, (os.cpu_count() or 2) - 1)
-            cls._executor = ProcessPoolExecutor(max_workers=cores)
-        return cls._executor
+        # A dead worker breaks a ProcessPoolExecutor for good (``_broken`` is set before
+        # its futures fail): replace it, the jobs it held already carry the error.
+        with cls._executor_lock:
+            if cls._executor is None or getattr(cls._executor, "_broken", False):
+                cores = max(1, (os.cpu_count() or 2) - 1)
+                cls._executor = ProcessPoolExecutor(max_workers=cores)
+            return cls._executor
 
     @classmethod
     def shutdown(cls):
-        if cls._executor:
-            cls._executor.shutdown(wait=False)
-            cls._executor = None
+        with cls._executor_lock:
+            if cls._executor:
+                cls._executor.shutdown(wait=False)
+                cls._executor = None
 
     @classmethod
     def submit(

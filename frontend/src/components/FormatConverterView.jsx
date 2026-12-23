@@ -13,6 +13,8 @@
  *   4. Poll /api/library/format-swap/batch/{batch_id} + import_tracker for
  *      per-track progress.
  *   5. Manifests panel allows rollback of any prior batch.
+ *
+ * "Advanced" in the same card: export copies into a folder (ExportCopiesPanel).
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
@@ -32,6 +34,8 @@ import { TOAST_DURATION_LONG_MS } from '../config/constants';
 import { useTaskPolling } from '../hooks/useTaskPolling';
 import { useToast } from './ToastContext';
 import { confirmModal } from './ConfirmModal';
+import ExportCopiesPanel from './format-swap/ExportCopiesPanel';
+import { failureRows } from './format-swap/exportCopies';
 import ScopeBucketPicker from './format-swap/ScopeBucketPicker';
 import { rollbackToast } from './format-swap/rollbackCopy';
 import { useContextMenu } from './shared/ContextMenu';
@@ -166,6 +170,17 @@ const FormatConverterView = () => {
         }
     };
 
+    const handleExportStarted = useCallback((id, planned) => {
+        setBatchId(id);
+        setBatchStatus({
+            mode: 'export_copies',
+            tracks_planned: planned,
+            tracks_converted: 0,
+            tracks_failed: 0,
+            finished: false,
+        });
+    }, []);
+
     // ── Manifest list + rollback ──────────────────────────────────────────────
     const fetchManifests = useCallback(async () => {
         try {
@@ -197,7 +212,11 @@ const FormatConverterView = () => {
 
     useEffect(() => {
         if (!polledBatch || !batchId) return;
-        setBatchStatus(polledBatch);
+        // Planned stays at the preview's count until the engine has planned the batch.
+        setBatchStatus((prev) => ({
+            ...polledBatch,
+            tracks_planned: polledBatch.tracks_planned || prev?.tracks_planned || 0,
+        }));
         if (!polledBatch.finished || announcedBatchRef.current === batchId) return;
         announcedBatchRef.current = batchId;
         setFinishedBatchId(batchId);
@@ -230,7 +249,7 @@ const FormatConverterView = () => {
                 `Manifest: ${rollbackTarget}`,
                 `Tracks: ${m?.tracks ?? '?'}`,
                 '',
-                'Each converted track goes back to its original file (path, name, type and size in the library) and its .backup-<ts> file is renamed back. The converted files (.aiff / .flac / etc.) are deleted.',
+                'Each converted track goes back to its original file (path, name, type, size, bitrate, bit depth and sample rate in the library) and its .backup-<ts> file is renamed back. The converted files (.aiff / .flac / etc.) are deleted.',
                 'Changes made after the batch (comments, ratings, cues, other tracks) stay.',
                 '',
                 'Rekordbox MUST be closed.',
@@ -260,6 +279,8 @@ const FormatConverterView = () => {
         }
     };
 
+    const isExport = batchStatus?.mode === 'export_copies';
+    const failures = failureRows(batchStatus?.failures);
     const progressPct =
         batchStatus && batchStatus.tracks_planned > 0
             ? Math.round(
@@ -376,6 +397,13 @@ const FormatConverterView = () => {
                             Execute
                         </button>
                     </div>
+
+                    <ExportCopiesPanel
+                        target={target}
+                        scope={scopeIsValid ? scopeValue.scope : null}
+                        busy={batchStatus?.finished === false}
+                        onStarted={handleExportStarted}
+                    />
                 </div>
 
                 {/* Dry-run preview */}
@@ -471,7 +499,8 @@ const FormatConverterView = () => {
                             ) : (
                                 <Loader2 size={14} className="text-amber2 animate-spin" />
                             )}
-                            Batch <code className="font-mono text-[11px]">{batchId}</code>
+                            {isExport ? 'Export' : 'Batch'}{' '}
+                            <code className="font-mono text-[11px]">{batchId}</code>
                             {batchStatus.finished && (
                                 <span className="text-tiny text-ink-muted ml-1">
                                     (
@@ -519,9 +548,22 @@ const FormatConverterView = () => {
                                     {batchStatus.error}
                                 </div>
                             )}
+                            {failures.length > 0 && (
+                                <ul
+                                    aria-label="Failed tracks"
+                                    className="text-tiny p-2 rounded-mx-sm bg-rose-500/10 border border-rose-500/30 space-y-1 max-h-48 overflow-y-auto"
+                                >
+                                    {failures.map((f) => (
+                                        <li key={f.key} className="text-rose-200">
+                                            <span className="font-mono">{f.name}</span>
+                                            <span className="text-ink-muted"> — {f.error}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
                             {batchStatus.manifest_path && (
                                 <div className="text-tiny text-ink-muted font-mono truncate">
-                                    Manifest: {batchStatus.manifest_path}
+                                    {isExport ? 'Report' : 'Manifest'}: {batchStatus.manifest_path}
                                 </div>
                             )}
                         </div>
