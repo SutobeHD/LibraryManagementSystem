@@ -38,8 +38,8 @@ import {
     SERVICE_MARK,
     changedMyTags,
     emptyQueueText,
-    filterRankingTracks,
     queueProgress,
+    rankingQueue,
     rankingScreen,
     saveRankedTrack,
 } from '../utils/rankingSession';
@@ -427,7 +427,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
                 if (!isMountedRef.current || run !== runRef.current) return;
 
                 const filterMode = settingsRes.data?.ranking_filter_mode || 'all';
-                const tracks = filterRankingTracks(res.data, filterMode);
+                const tracks = rankingQueue(res.data, filterMode);
                 setQueue(tracks);
                 setSourceState('ready');
                 if (tracks.length > 0) showTrack(tracks, 0);

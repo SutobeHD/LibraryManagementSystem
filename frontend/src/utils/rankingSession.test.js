@@ -9,8 +9,8 @@ import assert from 'node:assert/strict';
 import {
     changedMyTags,
     emptyQueueText,
-    filterRankingTracks,
     queueProgress,
+    rankingQueue,
     rankingScreen,
     saveRankedTrack,
 } from './rankingSession.js';
@@ -125,10 +125,11 @@ test('ranking filter and the reason for an empty queue', () => {
         { ID: '2', Rating: 3, Comment: '  ' },
         { ID: '3', Rating: 3 },
     ];
-    const ids = (mode) => filterRankingTracks(tracks, mode).map((t) => t.ID);
+    const ids = (mode) => rankingQueue(tracks, mode).map((t) => t.ID);
     assert.deepEqual(ids('all'), ['1', '2', '3']);
     assert.deepEqual(ids('unrated'), ['1']);
     assert.deepEqual(ids('untagged'), ['2', '3']);
+    assert.equal(rankingQueue([{ id: '9', Rating: 1 }], 'all')[0].ID, '9');
     assert.equal(emptyQueueText(0, 'unrated'), 'This source has no tracks.');
     assert.match(emptyQueueText(3, 'unrated'), /^All 3 tracks are already rated\./);
     assert.match(emptyQueueText(1, 'untagged'), /^Its only track is already commented\./);

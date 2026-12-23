@@ -6,8 +6,12 @@
 /** What "Mark as Service" sets. The colour id is Rekordbox's: 2 = Red. */
 export const SERVICE_MARK = { Rating: 5, ColorID: 2 };
 
-/** Tracks the `ranking_filter_mode` setting leaves in the queue. */
-export const filterRankingTracks = (tracks, mode) => {
+/**
+ * Tracks the `ranking_filter_mode` setting leaves in the queue. XML library rows name
+ * their id `id`, master.db rows `ID`; the queue always has `ID`.
+ */
+export const rankingQueue = (rows, mode) => {
+    const tracks = rows.map((t) => (t.ID ? t : { ...t, ID: t.id }));
     if (mode === 'unrated') return tracks.filter((t) => !t.Rating);
     if (mode === 'untagged') return tracks.filter((t) => !t.Comment?.trim());
     return tracks;
