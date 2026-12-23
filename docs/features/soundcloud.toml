@@ -220,10 +220,10 @@ status = "shipped"
 test = "getestet"
 tested = "2026-11-22"
 desc = "Fortschrittsbanner auf jedem Screen, Klick öffnet den Manager."
-paths = ["frontend/src/components/ImportProgressBanner.jsx"]
+paths = ["frontend/src/components/ImportProgressBanner.jsx", "frontend/src/hooks/useAnnounceImports.js", "frontend/src/hooks/useAnnounceImports.test.js"]
 related = ["download-manager-view"]
-todo = ["Klick auf Banner öffnet Manager + Poll-Backoff ungeprüft"]
-notes = "PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): Banner 'Import läuft — 0/3' mit Stufe und Datei, verschwindet nach dem Import. Polling seit PR #65 (in #60) über useTaskPolling mit Idle-Backoff."
+todo = ["Klick auf Banner öffnet Manager + Poll-Backoff ungeprüft", "Library-Ansicht nach einem Import ohne Neuladen: UI-Prüfung steht aus"]
+notes = "Fix 2026-12-23 (PR #151): Banner meldet fertige Import- und SoundCloud-Tasks an die Library-Ansicht (useAnnounceImports -> libraryEvents), sie liest die Liste neu: einmal pro Stapel, bei langen Stapeln alle 30 s; vorher fehlten neue Tracks bis zum Neuladen der Seite. Auswahl hängt an der Track-ID statt an der Zeilennummer (trackSort.rowKeysOf). Nur node-Tests. | PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): Banner 'Import läuft — 0/3' mit Stufe und Datei, verschwindet nach dem Import. Polling seit PR #65 (in #60) über useTaskPolling mit Idle-Backoff."
 
 [[feature]]
 id = "download-format-setting"

@@ -201,6 +201,8 @@
 | `frontend/src/config/constants.js` | Frontend-wide constants. |
 | `frontend/src/config/tagTaxonomy.js` | Tag chips for the Ranking view. |
 | `frontend/src/config/tagTaxonomy.test.js` | node --test frontend/src/config/tagTaxonomy.test.js Pure module, imports carry extensions — no resolver neede… |
+| `frontend/src/hooks/useAnnounceImports.js` | useAnnounceImports — tells the kept-alive views that a background task brought tracks into the library (utils… |
+| `frontend/src/hooks/useAnnounceImports.test.js` | node --test frontend/src/hooks/useAnnounceImports.test.js When a finished import makes the Library view re-re… |
 | `frontend/src/hooks/useTaskPolling.js` | useTaskPolling — one shared poller per endpoint for background-task status. |
 | `frontend/src/hooks/useTaskPolling.test.js` | node:test for the shared task-polling store (refcount, back-off, pause, kick). |
 | `frontend/src/hooks/useVirtualRows.js` | Row windowing for long tables: only the rows in (and near) the viewport are mounted; spacers above and below … |
@@ -216,7 +218,7 @@
 | `frontend/src/utils/insightsStats.test.js` | 30 rare keys first in track order, the common key last: the grid used to show |
 | `frontend/src/utils/labelPlaylists.js` | Toast for a `POST /api/library/smart-playlists` answer (`app/services.py` `_generate_label_playlists`): one l… |
 | `frontend/src/utils/labelPlaylists.test.js` | Answer shapes of POST /api/library/smart-playlists (app/services.py). |
-| `frontend/src/utils/libraryEvents.js` | Window event for library rows a Utilities tool changed behind other views. |
+| `frontend/src/utils/libraryEvents.js` | Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views. |
 | `frontend/src/utils/libraryEvents.test.js` | The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: r… |
 | `frontend/src/utils/log.js` | Dev-only logging utility. |
 | `frontend/src/utils/openExternal.js` | Open a web link outside the app: the system browser in Tauri, a new tab in the browser. |

@@ -2710,6 +2710,17 @@ Tag chips for the Ranking view.
 
 node --test frontend/src/config/tagTaxonomy.test.js Pure module, imports carry extensions — no resolver needed.
 
+### `frontend/src/hooks/useAnnounceImports.js`
+
+useAnnounceImports — tells the kept-alive views that a background task brought tracks into the library (utils/libraryEvents.js), so the Lib…
+
+- `IMPORT_ANNOUNCE_MAX_WAIT_MS()`
+- `createImportWatch()` — Watches one task endpoint: call the returned function with every `{ id: task }` snapshot.
+
+### `frontend/src/hooks/useAnnounceImports.test.js`
+
+node --test frontend/src/hooks/useAnnounceImports.test.js When a finished import makes the Library view re-read its list: once per batch, n…
+
 ### `frontend/src/hooks/useTaskPolling.js`
 
 useTaskPolling — one shared poller per endpoint for background-task status.
@@ -2810,10 +2821,10 @@ Answer shapes of POST /api/library/smart-playlists (app/services.py).
 
 ### `frontend/src/utils/libraryEvents.js`
 
-Window event for library rows a Utilities tool changed behind other views.
+Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views.
 
-- `LIBRARY_TRACKS_CHANGED_EVENT()` — Window event for library rows a Utilities tool changed behind other views.
-- `announceLibraryTracksChanged()` — Tells every listener that library rows changed (file path, comment).
+- `LIBRARY_TRACKS_CHANGED_EVENT()` — Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind oth…
+- `announceLibraryTracksChanged()` — Tells every listener that library rows changed (file path, comment) or were added.
 - `onLibraryTracksChanged()` — Calls `handler` on every announcement; returns the function that stops it.
 - `reloadOnLibraryTracksChanged()` — Re-reads the one item a view has open (the Artist Hub's artist page) on every announcement, and not…
 
@@ -2910,6 +2921,7 @@ Sort helpers for TrackTable.
 - `dateAdded()` — "YYYY-MM-DD" a track was added, else null.
 - `SORT_VALUES()`
 - `sortTracks()` — New array sorted by one column; ties keep their incoming order.
+- `rowKeysOf()` — One stable key per row.
 
 ### `frontend/src/utils/trackSort.test.js`
 

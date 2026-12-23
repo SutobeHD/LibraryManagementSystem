@@ -7,6 +7,7 @@ import {
     formatOf,
     keySortValue,
     mytagList,
+    rowKeysOf,
     sortTracks,
 } from './trackSort.js';
 
@@ -195,4 +196,20 @@ test('no sort key returns the same array; unknown columns fall back to text', ()
     ];
     assert.equal(sortTracks(tracks, { key: null }), tracks);
     assert.deepEqual(ids(sortTracks(tracks, { key: 'Foo', direction: 'asc' })), [2, 1]);
+});
+
+test('row keys follow the track when new rows come in before it', () => {
+    const before = [{ ID: '7' }, { ID: '9' }];
+    const after = [{ ID: '12' }, ...before];
+    assert.deepEqual(rowKeysOf(before), ['7', '9']);
+    assert.deepEqual(rowKeysOf(after), ['12', '7', '9']);
+});
+
+test('row keys are unique for repeated tracks and rows without an id', () => {
+    assert.deepEqual(rowKeysOf([{ id: 5 }, { ID: '6' }, { id: 5 }, {}]), [
+        '5',
+        '6',
+        '5#1',
+        'row-3',
+    ]);
 });
