@@ -79,7 +79,7 @@ Marker convention in the route tables below:
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/playlists/tree` | Full playlist tree (nested folders + playlists) |
-| POST | `/api/playlists/create` `[AUTH]` `[RB]` | Create playlist (`type` "1") or folder ("0"). → `{status: "success", id: "<playlist id>"}` (was the whole node dict); 500 when the backend created nothing (was `success` + `id: null`) |
+| POST | `/api/playlists/create` `[AUTH]` `[RB]` | Create playlist (`type` "1") or folder ("0"). → `{status: "success", id: "<playlist id>"}` (was the whole node dict); 500 when the backend created nothing (was `success` + `id: null`); 409 while the XML library file is not open (`LibraryNotOpen`) |
 | POST | `/api/playlists/rename` `[AUTH]` `[RB]` | Rename playlist |
 | POST | `/api/playlists/move` `[AUTH]` `[RB]` | Move playlist in tree |
 | POST | `/api/playlists/delete` `[AUTH]` `[RB]` | Delete playlist |
@@ -113,8 +113,10 @@ Marker convention in the route tables below:
 | GET | `/api/projects` | List `.rbep` project files |
 | POST | `/api/projects/save` `[AUTH]` | Save non-destructive edit project to `.rbep` |
 | GET | `/api/projects/{name}` | Load and parse a specific `.rbep` project |
-| GET | `/api/projects/rbep/list` | List available `.rbep` files |
+| GET | `/api/projects/rbep/list` | List available `.rbep` files (`%APPDATA%/MusicLibraryManager/edit-projects` + legacy `archive/data/prj`, read-only) |
 | GET | `/api/projects/rbep/{name}` | Get parsed content of a `.rbep` project |
+| GET | `/api/projects/rbep/{name}/raw` | The `.rbep` file as written (DAW browser opens a listed project); 404 outside the project folder |
+| POST | `/api/projects/rbep/{name}` `[AUTH]` | DAW Save: `{content, overwrite}` -> `<name>.rbep` in the project folder, text as sent; 409 when `overwrite` is false and the name is listed, 400 for a name no file may have |
 
 ### Library Management Endpoints
 | Method | Path | Description |
@@ -122,10 +124,10 @@ Marker convention in the route tables below:
 | GET | `/api/library/status` | Library load state, mode (XML/live), path |
 | GET | `/api/library/quality-stats` | Lossless/lossy track counts of the loaded library by file extension (`LOSSLESS_SOURCE_EXTS` / `LOSSY_SOURCE_EXTS`, `library_format_swap`). Counts only rows whose file exists on disk. Returns `{lossless, lossy, total, missing}`, `total = lossless + lossy`, `missing` = rows with a path but no file; streaming entries and unknown extensions (e.g. `.wma`) count as neither; `.m4a` = lossy (ALAC not detected). Zeros when no library is loaded. Called by `ImportView` |
 | POST | `/api/library/mode` `[AUTH]` | Switch between XML and live (SQLite) mode |
-| POST | `/api/library/load` `[AUTH]` | Load a Rekordbox XML file into memory |
+| POST | `/api/library/load` `[AUTH]` | Load or reload the library under `db_lock`: master.db in live mode, else `path` or the open XML. A file that fails halfway leaves the open library as it was |
 | POST | `/api/library/unload` `[AUTH]` | Unload current library |
 | POST | `/api/library/new` `[AUTH]` | Create a new empty library |
-| POST | `/api/library/sync` `[AUTH]` | Persist current state (XML mode writes rekordbox.xml; live mode is a no-op) |
+| POST | `/api/library/sync` `[AUTH]` | Persist current state (XML mode writes rekordbox.xml; live mode is a no-op). `status: "error"` when nothing was written, also while the file is not open |
 | POST | `/api/library/smart-playlists` `[AUTH]` `[RB]` | Generate smart playlists from rules |
 | POST | `/api/library/scan-folder` `[AUTH]` `[RB]` | Background scan of a directory; auto-imports audio files not yet in library. Body: `{ path: str }`. Dedup per file against the live `db.tracks` via `_is_known_audio_path`; `resolve()` memoised in `_resolve_cached`, cleared at batch start |
 | POST | `/api/library/import-paths` `[AUTH]` `[RB]` | Bulk-import a list of explicit file paths (files or folders). Optional `convert` block (same fields as `/api/audio/import`): per file convert -> import -> original into the backup folder; 409 when the target has no encoder or the Rekordbox library cannot hold it; a refused backup folder answers like an export folder (403 / 409 / 422). Same dedup as scan-folder: live `db.tracks` per file (a track another writer adds mid-batch is skipped, not re-imported), memo cleared at batch start |
@@ -286,9 +288,9 @@ XML-based library (default mode). In-memory dict cache for fast lookups. Also co
 | `get_track_details(tid)` | `Track` | Single track by ID |
 | `get_all_labels()` / `get_all_albums()` | `[str]` | Label/album lists for filtering |
 | `get_tracks_by_artist/label/album(id)` | `[Track]` | Filter tracks by grouping |
-| `add_track(track_data)` | `str` (new ID) | Add track to XML library |
+| `add_track(track_data)` | `str` (new ID) | Add track to XML library. Raises `LibraryNotOpen` while the library file exists but is not loaded (first load failed, not loaded yet, unloaded); so do new playlists and the MyTag writers. Unhandled in a route: 409 with the reason |
 | `delete_track(tid)` | `bool` | Remove track from XML |
-| `save_xml()` | `bool` | Write current state back to the XML file — every track's `Rating` (was dropped on every save) and the app's own `ColorID` included. Atomic: written to `<file>.tmp`, then `os.replace` onto the library file (3 tries, 50 ms apart, for a scanner holding it open); a read-only library file is refused, not swapped out. False on any failure, with the old file intact (was: written in place, so a value ElementTree could not serialise left it truncated) |
+| `save_xml()` | `bool` | Write current state back to the XML file — every track's `Rating` (was dropped on every save) and the app's own `ColorID` included. Atomic: written to `<file>.tmp`, then `os.replace` onto the library file (3 tries, 50 ms apart, for a scanner holding it open); a read-only library file is refused, not swapped out, and so is a file that exists but was never loaded. False on any failure, with the old file intact (was: written in place, so a value ElementTree could not serialise left it truncated) |
 | `save_track_cues(tid, cues)` | `bool` | Persist cue points |
 | `save_track_beatgrid(tid, grid)` | `bool` | Persist beatgrid |
 | `get_track_cues(tid)` | `[Cue]` | Read stored cues |

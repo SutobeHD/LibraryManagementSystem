@@ -15,6 +15,7 @@
 const MAX_RENDER_PASSES = 50;
 const MAX_SETTLE_TICKS = 50;
 const QUIET_TICKS = 2;
+const UNTIL_LIMIT_MS = 10_000;
 
 let active = null;
 let renders = 0;
@@ -153,6 +154,12 @@ export const renderHook = (fn, props) => {
  * state the moment a stub chain grows one await longer, and passes or fails on
  * timing rather than on behaviour. A parked promise counts as settled — it
  * renders nothing — so only a hook that never stops rendering hits the throw.
+ *
+ * The limit of that: work that is under way without rendering looks just as
+ * quiet. A dynamic `import()` is such work — with resolver hooks registered, Node
+ * 20 and 22 ask the hooks thread and leave this thread free, so `settle()` can
+ * return before the import has. Where an action that is not awaited crosses one,
+ * name what it leads to and wait for that with `until`.
  */
 export const settle = async (maxTicks = MAX_SETTLE_TICKS) => {
     let quiet = 0;
@@ -169,4 +176,25 @@ export const settle = async (maxTicks = MAX_SETTLE_TICKS) => {
         if (quiet >= QUIET_TICKS) return;
     }
     throw new Error(`fake-react: settle() still re-rendering after ${maxTicks} ticks`);
+};
+
+/**
+ * Wait for an outcome `settle()` cannot see coming: resolves with the first
+ * truthy value `read` returns, checked once per timer tick.
+ *
+ * The limit only ends a wait for something that never happens, with an error that
+ * names it. It is far above any real wait, so it decides nothing on a slow machine.
+ */
+export const until = async (read, what = 'the awaited state') => {
+    const deadline = performance.now() + UNTIL_LIMIT_MS;
+    for (;;) {
+        const value = read();
+        if (value) return value;
+        if (performance.now() > deadline) {
+            throw new Error(`fake-react: ${what} never came (waited ${UNTIL_LIMIT_MS} ms)`);
+        }
+        await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+        });
+    }
 };

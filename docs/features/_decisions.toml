@@ -194,6 +194,33 @@ status = "offen"
 datum = "2026-12-01"
 feature = "cdj-hardware-validation"
 
+[[decision]]
+id = "daw-ungespeicherte-aenderungen"
+frage = "Studio: Was soll passieren, wenn du einen anderen Track oder ein anderes Projekt lädst und noch ungespeicherte Änderungen hast?"
+erklaerung = "Heute sind die Änderungen ohne Rückfrage weg. Der Punkt bleibt als kleiner Fix in 0.5, auch wenn das Studio selbst auf 'Nach 1.0' steht."
+optionen = [
+  "A: Rückfrage-Dialog (Speichern / Verwerfen / Abbrechen)",
+  "B: Automatisch speichern, bevor etwas anderes geladen wird",
+]
+empfehlung = "A - der Dialog ist klein, verliert nie Arbeit und überschreibt kein Projekt ungefragt."
+status = "offen"
+datum = "2026-12-23"
+feature = "daw-unsaved-changes-guard"
+
+[[decision]]
+id = "track-editor-ort"
+frage = "Wo willst du in 0.4 Cues, Loops und Beatgrid bearbeiten, wenn das Studio erst nach 1.0 dran ist?"
+erklaerung = "Heute geht das nur im Studio, und dort landet es nur in der Projektdatei, nicht am Track in der Library. Der volle Waveform-Editor (Hot-Cues, Loop, Zoom) ist im Code, aber in keine Seite eingebaut; im Ranking läuft nur seine einfache Ansicht zum Abspielen. Panels für Cue, Loop und Grid liegen auf einem alten Branch, dort im Code des vollen Waveform-Editors und des Studios eingehängt, aber per Schalter ausgeschaltet."
+optionen = [
+  "A: Eigene Seite Track-Editor - vollen Waveform-Editor wieder einbauen, Panels dazu",
+  "B: Im Ranking unter der Wellenform",
+  "C: Doch im Studio - dann kommt dessen Cue-/Loop-/Grid-Teil zurück nach 0.4",
+]
+empfehlung = "A - der volle Waveform-Editor ist schon im Code, die Panels sind auf dem alten Branch dort schon eingehängt (ausgeschaltet), und 0.4 hängt dann nicht am Studio. Er ist seit Langem ungenutzt und muss vorher geprüft werden."
+status = "offen"
+datum = "2026-12-23"
+feature = "track-editor-panels"
+
 # ── Beantwortet ───────────────────────────────────────────────────────────
 
 [[decision]]
@@ -288,3 +315,11 @@ frage = "Library-Kopien in Worktrees und Test-Sticks in %TEMP% aufräumen?"
 antwort = "Ja, aufräumen."
 status = "beantwortet"
 datum = "2026-12-01"
+
+[[decision]]
+id = "daw-studio-nach-1-0"
+frage = "Soll der Studio-Teil der DAW von 0.4 auf 'Nach 1.0' verschoben werden?"
+antwort = "Ja, verschieben. Sechs Studio-Features (dj-edit-daw, daw-state-reducer, daw-timeline-canvas, daw-cue-loop-grid-edit, daw-export, rbep-projects) stehen jetzt unter 'Nach 1.0'. Das Studio bleibt in der App wie es ist, ist aber keine Bedingung mehr für 1.0. Cues, Loops, Beatgrid und Editor bleiben in 0.4. Zwei Daten-Fixes bleiben in 0.5: daw-render-rekordbox-guard (betrifft nur den MP3-/FLAC-Export) und daw-unsaved-changes-guard."
+status = "beantwortet"
+datum = "2026-12-23"
+feature = "dj-edit-daw"
