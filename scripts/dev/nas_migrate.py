@@ -1,0 +1,383 @@
+"""Move the music library onto the NAS layout: plan, copy + verify, quality scan.
+
+Nothing here writes to master.db or touches the source files. Steps:
+
+    python scripts/dev/nas_migrate.py plan   --db <master.db copy> --work <dir>
+    python scripts/dev/nas_migrate.py copy   --work <dir> [--workers 4]
+    python scripts/dev/nas_migrate.py scan   --work <dir> [--workers 3]   (needs the app venv)
+    python scripts/dev/nas_migrate.py report --work <dir>
+
+Layout (root = N:/Music/DJ): Tracks/<Artist>/<Artist> - <Title>.<ext> for
+Rekordbox rows, Inbox/Manual/<old relative path> for audio Rekordbox does not
+know. ``plan.jsonl`` in the work dir is the single source for the later steps.
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import csv
+import hashlib
+import json
+import os
+import re
+import sys
+import threading
+import time
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path, PureWindowsPath
+
+AUDIO_EXTS = {".mp3", ".wav", ".flac", ".aiff", ".aif", ".m4a", ".ogg", ".aac", ".opus", ".wma"}
+RESERVED = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+MAX_PATH = 240
+CHUNK = 4 * 1024 * 1024
+#: Rekordbox's own material; it expects these where they are.
+KEEP_DIRS = ("pioneerdj",)
+
+
+def clean(name: str, maxlen: int) -> str:
+    s = unicodedata.normalize("NFC", name)
+    s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", s)
+    s = re.sub(r"\s+", " ", s).strip(" .")
+    if s.upper().split(".")[0] in RESERVED:
+        s = "_" + s
+    return s[:maxlen].rstrip(" .") or "_"
+
+
+def first_artist(artist: str) -> str:
+    return re.split(r",\s+|\s+(?:feat\.?|ft\.?|x|&|vs\.?)\s+", artist, maxsplit=1, flags=re.I)[
+        0
+    ].strip()
+
+
+def read_plan(work: Path) -> list[dict]:
+    with (work / "plan.jsonl").open(encoding="utf-8") as fh:
+        return [json.loads(line) for line in fh if line.strip()]
+
+
+# ── plan ─────────────────────────────────────────────────────────────────────
+
+
+def cmd_plan(args: argparse.Namespace) -> int:
+    from pyrekordbox import Rekordbox6Database
+
+    music = Path(args.music)
+    db = Rekordbox6Database(path=args.db)
+    entries: list[dict] = []
+    known: set[str] = set()
+    taken: dict[str, str] = {}
+    artist_case: dict[str, str] = {}
+    rows = sorted(db.get_content(), key=lambda c: int(c.ID))
+    for c in rows:
+        raw = c.FolderPath or ""
+        e = {
+            "id": str(c.ID),
+            "uuid": c.UUID,
+            "title": c.Title or "",
+            "artist": c.ArtistName or "",
+            "length": c.Length or 0,
+            "bitrate": c.BitRate or 0,
+            "sample_rate": c.SampleRate or 0,
+            "src": raw,
+        }
+        if not re.match(r"^[A-Za-z]:[\\/]", raw):
+            entries.append({**e, "kind": "stream"})
+            continue
+        src = Path(raw.replace("/", "\\"))
+        e["src"] = str(src)
+        known.add(os.path.normcase(str(src)))
+        if not src.is_file():
+            entries.append({**e, "kind": "missing"})
+            continue
+        e["size"] = src.stat().st_size
+        rel = PureWindowsPath(str(src).lower())
+        if any(k in rel.parts for k in KEEP_DIRS):
+            entries.append({**e, "kind": "keep"})
+            continue
+        stem = src.stem
+        artist = first_artist(e["artist"]) or (
+            first_artist(stem.split(" - ")[0]) if " - " in stem else ""
+        )
+        folder = clean(artist, 60) if artist else "_Unknown Artist"
+        folder = artist_case.setdefault(folder.lower(), folder)
+        if " - " not in stem and e["artist"] and e["title"]:
+            stem = f"{e['artist']} - {e['title']}"
+        name = clean(stem, 150)
+        ext = src.suffix.lower()
+        dst = f"Tracks\\{folder}\\{name}{ext}"
+        if dst.lower() in taken:
+            dst = f"Tracks\\{folder}\\{clean(stem, 140)} [{c.ID}]{ext}"
+        taken[dst.lower()] = e["id"]
+        entries.append({**e, "kind": "track", "dst": dst})
+
+    n = 0
+    for dirpath, _dirs, files in os.walk(music):
+        for f in files:
+            p = Path(dirpath) / f
+            if p.suffix.lower() not in AUDIO_EXTS or os.path.normcase(str(p)) in known:
+                continue
+            rel = p.relative_to(music)
+            if any(k in [x.lower() for x in rel.parts] for k in KEEP_DIRS):
+                continue
+            n += 1
+            dst = "Inbox\\Manual\\" + "\\".join(clean(x, 150) for x in rel.parts)
+            if dst.lower() in taken:
+                dst = dst[: -len(p.suffix)] + f" [x{n}]" + p.suffix
+            taken[dst.lower()] = f"x{n}"
+            entries.append(
+                {
+                    "kind": "extra",
+                    "id": f"x{n}",
+                    "src": str(p),
+                    "dst": dst,
+                    "size": p.stat().st_size,
+                    "title": p.stem,
+                    "artist": "",
+                    "length": 0,
+                    "bitrate": 0,
+                    "sample_rate": 0,
+                }
+            )
+
+    root_len = len(args.root.rstrip("\\/")) + 1
+    for e in entries:
+        if "dst" in e and root_len + len(e["dst"]) > MAX_PATH:
+            e["too_long"] = root_len + len(e["dst"])
+    work = Path(args.work)
+    work.mkdir(parents=True, exist_ok=True)
+    with (work / "plan.jsonl").open("w", encoding="utf-8") as fh:
+        for e in entries:
+            fh.write(json.dumps(e, ensure_ascii=False) + "\n")
+    kinds = collections.Counter(e["kind"] for e in entries)
+    size = collections.Counter()
+    for e in entries:
+        size[e["kind"]] += e.get("size", 0)
+    print("entries", dict(kinds))
+    print("GB", {k: round(v / 1e9, 1) for k, v in size.items()})
+    print(
+        "artist folders",
+        len({e["dst"].split("\\")[1].lower() for e in entries if e["kind"] == "track"}),
+    )
+    print(
+        "renamed for collision",
+        sum(1 for e in entries if re.search(r" \[x?\d+\]\.\w+$", e.get("dst", ""))),
+    )
+    print("too long", sum(1 for e in entries if e.get("too_long")))
+    print(
+        "unknown artist", sum(1 for e in entries if e.get("dst", "").startswith("Tracks\\_Unknown"))
+    )
+    top = collections.Counter(
+        PureWindowsPath(e["src"]).relative_to(music).parts[0]
+        for e in entries
+        if e["kind"] == "extra"
+    )
+    print("extra by top folder", top.most_common(15))
+    return 0
+
+
+# ── copy ─────────────────────────────────────────────────────────────────────
+
+
+def _sha(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(CHUNK):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def cmd_copy(args: argparse.Namespace) -> int:
+    work, root = Path(args.work), Path(args.root)
+    kinds = args.kinds.split(",")
+    todo = [
+        e for e in read_plan(work) if e["kind"] in kinds and "dst" in e and not e.get("too_long")
+    ]
+    todo = todo[: args.limit] if args.limit else todo
+    journal = work / "copied.jsonl"
+    done: dict[str, dict] = {}
+    if journal.exists():
+        with journal.open(encoding="utf-8") as fh:
+            for line in fh:
+                j = json.loads(line)
+                if j.get("ok"):
+                    done[j["id"]] = j
+    lock = threading.Lock()
+    stats = collections.Counter()
+    t0 = time.monotonic()
+    out = journal.open("a", encoding="utf-8")
+
+    def one(e: dict) -> None:
+        src, dst = Path(e["src"]), root / e["dst"]
+        rec: dict = {"id": e["id"], "src": e["src"], "dst": e["dst"]}
+        try:
+            prev = done.get(e["id"])
+            if prev and dst.is_file() and dst.stat().st_size == prev["size"]:
+                with lock:
+                    stats["skipped"] += 1
+                return
+            st = src.stat()
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            part = dst.with_name(dst.name + ".part")
+            h = hashlib.sha256()
+            with src.open("rb") as fi, part.open("wb") as fo:
+                while chunk := fi.read(CHUNK):
+                    h.update(chunk)
+                    fo.write(chunk)
+            if _sha(part) != h.hexdigest():
+                part.unlink(missing_ok=True)
+                raise OSError("hash mismatch after copy")
+            os.replace(part, dst)
+            os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
+            rec.update(ok=True, size=st.st_size, sha256=h.hexdigest(), mtime_ns=st.st_mtime_ns)
+            key = "copied"
+        except OSError as exc:
+            rec.update(ok=False, error=f"{type(exc).__name__}: {exc}")
+            key = "failed"
+        with lock:
+            stats[key] += 1
+            stats["bytes"] += rec.get("size", 0)
+            out.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            out.flush()
+            n = stats["copied"] + stats["failed"] + stats["skipped"]
+            if n % 100 == 0:
+                el = time.monotonic() - t0
+                (work / "copy.status").write_text(
+                    f"{n}/{len(todo)} copied={stats['copied']} skipped={stats['skipped']} "
+                    f"failed={stats['failed']} GB={stats['bytes'] / 1e9:.1f} "
+                    f"MB/s={stats['bytes'] / 1e6 / max(el, 1):.0f} min={el / 60:.0f}\n"
+                )
+
+    with ThreadPoolExecutor(args.workers) as pool:
+        list(pool.map(one, todo))
+    out.close()
+    el = time.monotonic() - t0
+    line = (
+        f"DONE {len(todo)} copied={stats['copied']} skipped={stats['skipped']} "
+        f"failed={stats['failed']} GB={stats['bytes'] / 1e9:.1f} min={el / 60:.0f}\n"
+    )
+    (work / "copy.status").write_text(line)
+    print(line)
+    return 1 if stats["failed"] else 0
+
+
+# ── quality scan (app engine) ────────────────────────────────────────────────
+
+
+def _tracks(work: Path, kinds: str = "track,extra,keep", limit: int = 0) -> list[dict]:
+    rows = [
+        {
+            "ID": e["id"],
+            "path": e["src"],
+            "Title": e["title"],
+            "Artist": e["artist"],
+            "TotalTime": e["length"],
+            "Bitrate": e["bitrate"],
+            "SampleRate": e["sample_rate"],
+        }
+        for e in read_plan(work)
+        if e["kind"] in kinds.split(",")
+    ]
+    return rows[:limit] if limit else rows
+
+
+def _engine(work: Path):
+    os.environ["LMS_QUALITY_DB"] = str(work / "quality_audit.db")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from app.quality_audit import scanner
+
+    return scanner
+
+
+def cmd_scan(args: argparse.Namespace) -> int:
+    work = Path(args.work)
+    scanner = _engine(work)
+    jobs = scanner.scan_jobs(_tracks(work, args.kinds, args.limit), only_unmeasured=True)
+    print("jobs", len(jobs), flush=True)
+    qs = scanner.QualityScanner()
+    qs.start(jobs, workers=args.workers)
+    t0 = time.monotonic()
+    while not qs.wait(timeout=60):
+        st = qs.status()
+        (work / "scan.status").write_text(
+            f"min={(time.monotonic() - t0) / 60:.0f} "
+            + json.dumps({k: v for k, v in st.items() if not isinstance(v, (list, dict))})
+            + "\n"
+        )
+    st = qs.status()
+    line = "DONE " + json.dumps({k: v for k, v in st.items() if not isinstance(v, (list, dict))})
+    (work / "scan.status").write_text(line + "\n")
+    print(line)
+    return 0
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    work = Path(args.work)
+    scanner = _engine(work)
+    rep = scanner.build_report(_tracks(work))
+    rows = rep["rows"]
+    (work / "quality_rows.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    print(
+        "summary",
+        json.dumps({k: v for k, v in rep.items() if k != "rows"}, ensure_ascii=False)[:1500],
+    )
+    plan = {e["id"]: e for e in read_plan(work)}
+    cols = [
+        "id",
+        "tier",
+        "flags",
+        "artist",
+        "title",
+        "ext",
+        "codec",
+        "kbps",
+        "cutoff_hz",
+        "reasons",
+        "src",
+        "dst",
+    ]
+    with (work / "quality_report.csv").open("w", encoding="utf-8-sig", newline="") as fh:
+        w = csv.writer(fh, delimiter=";")
+        w.writerow(cols)
+        for r in sorted(
+            rows,
+            key=lambda r: (
+                -(scanner.tiers.RANK.get(r.get("tier") or "A", 0)),
+                r.get("artist") or "",
+            ),
+        ):
+            p = plan.get(r["id"], {})
+            vals = {**r, "src": p.get("src", ""), "dst": p.get("dst", "")}
+            vals["flags"] = ",".join(r.get("flags") or [])
+            vals["reasons"] = " | ".join(str(x) for x in (r.get("reasons") or []))
+            w.writerow([vals.get(c, "") for c in cols])
+    if rows:
+        print("row keys", sorted(rows[0].keys()))
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("cmd", choices=["plan", "copy", "scan", "report"])
+    ap.add_argument("--work", required=True)
+    ap.add_argument("--db")
+    ap.add_argument("--music", default=str(Path.home() / "Music"))
+    ap.add_argument("--root", default="N:\\Music\\DJ")
+    ap.add_argument("--workers", type=int, default=3)
+    ap.add_argument("--kinds", default="track,extra,keep", help="plan kinds to handle")
+    ap.add_argument("--limit", type=int, default=0, help="first N entries only (trial run)")
+    args = ap.parse_args()
+    return {"plan": cmd_plan, "copy": cmd_copy, "scan": cmd_scan, "report": cmd_report}[args.cmd](
+        args
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

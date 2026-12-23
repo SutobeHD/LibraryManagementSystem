@@ -7962,6 +7962,19 @@ compare_rekordbox.py — A/B accuracy harness: our engine vs Rekordbox.
 - `compare_track()` — Read RB analysis for one track and re-run ours; return a comparison row.
 - `main()`
 
+### `scripts/dev/nas_migrate.py`
+
+Move the music library onto the NAS layout: plan, copy + verify, quality scan.
+
+- `clean()`
+- `first_artist()`
+- `read_plan()`
+- `cmd_plan()`
+- `cmd_copy()`
+- `cmd_scan()`
+- `cmd_report()`
+- `main()`
+
 ### `scripts/dev/phrase_spike.py`
 
 phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write.
