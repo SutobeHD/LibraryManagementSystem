@@ -815,6 +815,12 @@ LibrarySource — uniform abstraction over Live (master.db) and XML modes.
 - `  LiveLibrarySource.get_rekordbox_anlz_dat()` — The ``.DAT`` at the AnalysisDataPath master.db records, when it is on disk.
 - `from_db()` — Factory: pick correct source from DBWrapper.
 
+### `app/librosa_loader.py`
+
+The only place in ``app/`` that imports librosa: call ``load_librosa()``.
+
+- `load_librosa()` — Return the librosa module, with numba's disk cache made safe before the first use.
+
 ### `app/live_database.py`
 
 *(no module docstring)*
@@ -3493,7 +3499,7 @@ Unit tests for AnalysisDBWriter — the values it writes into Rekordbox master.d
 - `test_update_db_raises_for_a_missing_row()`
 - `test_failed_key_write_is_not_swallowed()`
 - `test_analysis_runs_in_the_worker_pool_not_the_sidecar()` — librosa/madmom in the sidecar process held the GIL for minutes per batch.
-- `test_a_crashed_worker_drops_the_pool_for_the_next_track()`
+- `test_a_crashed_worker_fails_the_running_track()`
 - `test_rewrites_a_rekordbox_reanalysis_under_its_recorded_file_name()`
 - `test_key_failure_after_the_row_write_keeps_the_cache_on_the_new_bpm()`
 - `test_the_worker_gets_the_requested_depth()`
@@ -5608,6 +5614,23 @@ Booting the sidecar (``import app.main``) must not import librosa / numpy.
 
 - `test_import_app_main_does_not_load_librosa_or_numpy()`
 - `test_flag_is_a_plain_bool_and_engine_loads_on_demand()`
+
+### `tests/test_librosa_loader.py`
+
+app/librosa_loader.py: numba's disk cache must survive several processes filling it.
+
+- `caching()`
+- `test_interleaved_saves_never_load_the_code_of_another_key()`
+- `test_numba_itself_still_mixes_the_code_up()` — Negative control.
+- `test_a_process_never_reuses_its_own_file_name()` — Another process dropped our entry, a third one brings it back later.
+- `test_another_numba_is_left_alone()`
+- `app_data()` — Empty APPDATA, NUMBA_CACHE_DIR unset.
+- `test_cache_folder_is_below_the_app_data_and_named_after_the_versions()`
+- `test_a_cache_folder_that_is_already_set_wins()`
+- `test_a_folder_that_cannot_be_created_is_only_a_warning()`
+- `test_packaged_sidecar_uses_the_folder_too()` — PyInstaller leaves relative source paths that do not exist on disk.
+- `test_librosa_is_imported_in_one_place_only()`
+- `test_a_dead_worker_costs_its_job_but_not_the_next_one()`
 
 ### `tests/test_live_cue_loading.py`
 
