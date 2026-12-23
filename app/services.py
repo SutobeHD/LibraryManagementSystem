@@ -896,7 +896,15 @@ class SettingsManager:
     _LOAD_MAX_LIST_ITEMS = 256
     # Retired keys stripped on load so a stale settings.json stops round-tripping them.
     # analysis_quality (fast/standard/thorough) was never read; analysis_depth replaces it.
-    _LEGACY_KEYS = frozenset({"analysis_quality"})
+    # sc_aggressive_mode + its two reveal flags: hidden SoundCloud switch, removed 2026-12-23.
+    _LEGACY_KEYS = frozenset(
+        {
+            "analysis_quality",
+            "sc_aggressive_mode",
+            "_sc_expert_clicks",
+            "_sc_expert_revealed",
+        }
+    )
 
     @classmethod
     def _sanitize_loaded(cls, data: dict[str, Any]) -> dict[str, Any]:
