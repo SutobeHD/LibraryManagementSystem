@@ -224,6 +224,8 @@
 | `frontend/src/utils/rememberedMode.test.js` | Boot auto-open of the remembered library mode. |
 | `frontend/src/utils/renamePattern.js` | Smart-rename preview: mirror of `app/smart_rename.py:build_name`. |
 | `frontend/src/utils/renamePattern.test.js` | Same cases as tests/test_smart_rename.py: the preview must name files like the backend. |
+| `frontend/src/utils/renderOutcome.js` | What POST /api/audio/render answered, in words for the user. |
+| `frontend/src/utils/renderOutcome.test.js` | *(no module docstring)* |
 | `frontend/src/utils/settingsEvents.js` | settingsEvents — app-wide notice that /api/settings was saved. |
 | `frontend/src/utils/theme.js` | theme — UI skin selection (per device, localStorage). |
 | `frontend/src/utils/trackSearch.js` | Token search for the Collection / playlist views. |

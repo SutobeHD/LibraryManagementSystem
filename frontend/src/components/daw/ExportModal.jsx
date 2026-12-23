@@ -19,6 +19,7 @@ import * as DawEngine from '../../audio/DawEngine';
 import { timelineLength } from '../../audio/dawState/helpers';
 import api from '../../api/api';
 import { log } from '../../utils/log';
+import { libraryOutcome, renderErrorText } from '../../utils/renderOutcome';
 import { RENDER_API_TIMEOUT_MS, BLOB_URL_REVOKE_DELAY_MS } from '../../config/constants';
 
 // ─── TAURI HELPERS (graceful fallback for browser/dev) ──────────────────────────
@@ -125,6 +126,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
     const [progress, setProgress] = useState(0);
     const [errorMsg, setErrorMsg] = useState('');
     const [savedPath, setSavedPath] = useState('');
+    const [libraryResult, setLibraryResult] = useState(null); // MP3/FLAC only: { ok, text }
 
     // Resolve track metadata from correct state paths
     const trackTitle = state.trackMeta?.title || state.project?.name || 'Untitled';
@@ -159,6 +161,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
         setProgress(0);
         setErrorMsg('');
         setSavedPath('');
+        setLibraryResult(null);
 
         try {
             if (!state.sourceBuffer || !state.regions?.length) {
@@ -248,6 +251,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
                 timeout: RENDER_API_TIMEOUT_MS,
             });
             setProgress(75);
+            setLibraryResult(libraryOutcome(resp.data));
 
             const dl =
                 resp.data?.download_url ||
@@ -301,7 +305,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
         } catch (err) {
             console.error('[ExportModal] Export failed:', err);
             setPhase('error');
-            setErrorMsg(err.message || String(err));
+            setErrorMsg(renderErrorText(err));
         }
     }, [outputDir, filename, format, normalize, state]);
 
@@ -482,6 +486,13 @@ const ExportModal = React.memo(({ state, onClose }) => {
                                     {savedPath && (
                                         <div className="text-[10px] font-mono text-ink-muted truncate mt-0.5">
                                             {savedPath}
+                                        </div>
+                                    )}
+                                    {libraryResult && (
+                                        <div
+                                            className={`text-xs break-words mt-1 ${libraryResult.ok ? 'text-ink-secondary' : 'text-amber2'}`}
+                                        >
+                                            {libraryResult.text}
                                         </div>
                                     )}
                                 </div>

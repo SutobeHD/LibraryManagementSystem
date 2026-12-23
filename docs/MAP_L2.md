@@ -1079,7 +1079,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `set_sc()` — Legacy name-keyed bind — kept working, now writing to the real store.
 - `SliceReq`
 - `slice_endpoint()`
-- `render()`
+- `render()` — Render an edit to ``exports/`` and add the file to the library.
 - `import_audio()` — Batch audio upload + analysis + library insertion.
 - `get_s()`
 - `save_s()`
@@ -1560,9 +1560,10 @@ Constant-time equality helper for tokens, secrets, HMAC outputs.
 - `  XMLProcessor.process()`
 - `SystemGuard`
 - `  SystemGuard.is_rekordbox_running()`
+- `RenderedEdit` — What became of the library row of a rendered edit; the file itself is written.
 - `AudioEngine`
 - `  AudioEngine.check_ffmpeg()`
-- `  AudioEngine.render_segment()`
+- `  AudioEngine.render_segment()` — Render ``cuts`` into ``EXPORT_DIR/output_filename`` and add it to the library.
 - `  AudioEngine.slice_audio()`
 - `  AudioEngine.generate_multiband_waveform()` — Generates 3-band waveform data for professional visualization.
 - `FileManager`
@@ -2605,6 +2606,7 @@ Frontend-wide constants.
 - `BACKEND_WAIT_TIMEOUT_MS()`
 - `BACKEND_HEALTH_TIMEOUT_MS()` — Axios timeout of one /api/system/health probe during that wait.
 - `RENDER_API_TIMEOUT_MS()` — Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
+- `LIBRARY_NOTE_TOAST_MS()` — Toast time for "file saved, but not in the library: <reason>" - longer than the default because the…
 - `BLOB_URL_REVOKE_DELAY_MS()` — Delay before we revoke a generated blob: URL after triggering a download.
 - `TOAST_DURATION_LONG_MS()` — Duration for long-form error toasts that the user needs time to read (full failure paths in DAW / e…
 - `AUDIO_IMPORT_TIMEOUT_MS()` — Axios timeout for the synchronous audio-import endpoint (/api/audio/import → full analysis pipeline…
@@ -2828,6 +2830,16 @@ Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
 ### `frontend/src/utils/renamePattern.test.js`
 
 Same cases as tests/test_smart_rename.py: the preview must name files like the backend.
+
+### `frontend/src/utils/renderOutcome.js`
+
+What POST /api/audio/render answered, in words for the user.
+
+- `libraryOutcome()` — What POST /api/audio/render answered, in words for the user.
+
+### `frontend/src/utils/renderOutcome.test.js`
+
+*(no module docstring)*
 
 ### `frontend/src/utils/settingsEvents.js`
 
@@ -6567,6 +6579,15 @@ The library row a DAW render adds must point at the rendered file and carry its 
 
 - `library()`
 - `test_render_adds_the_edit_with_absolute_path_and_title()`
+- `source()`
+- `test_live_render_refused_while_rekordbox_runs()`
+- `test_rekordbox_started_during_the_render_keeps_the_file_and_writes_no_row()`
+- `test_live_render_answers_the_id_master_db_gave()`
+- `test_failed_row_write_answers_no_id()`
+- `test_row_created_but_not_filled_is_reported_as_incomplete()`
+- `test_second_export_to_the_same_file_adds_no_second_row()`
+- `test_unsaved_xml_library_takes_the_row_back()`
+- `test_xml_mode_never_scans_for_rekordbox()`
 
 ### `tests/test_require_session.py`
 

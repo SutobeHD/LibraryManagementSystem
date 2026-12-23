@@ -47,6 +47,16 @@ GUARDED: list[tuple[str, str, dict[str, Any] | None]] = [
     ("POST", "/api/rekordbox/import", {"xml_path": "C:/nowhere/rb.xml"}),
     ("POST", "/api/library/scan-folder", {"path": "C:/nowhere"}),
     ("POST", "/api/library/import-paths", {"paths": ["C:/nowhere/a.mp3"]}),
+    (
+        "POST",
+        "/api/audio/render",
+        {
+            "source_path": "C:/nowhere/a.mp3",
+            "filename": "a",
+            "cuts": [{"start": 0, "end": 1}],
+            "output_name": "a.mp3",
+        },
+    ),
     ("POST", "/api/tools/duplicates/merge", {"keep_id": "1", "remove_ids": ["2"]}),
     ("POST", "/api/tools/duplicates/merge-all", None),
     ("POST", "/api/duplicates/merge", {"keep_path": "C:/a.mp3", "remove_paths": ["C:/b.mp3"]}),
