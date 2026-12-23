@@ -2806,6 +2806,19 @@ Ask `check` again until it gives a truthy result or `timeoutMs` has passed.
 
 pollUntil: the boot read of the remembered library mode waits with it until the backend answers (the desktop sidecar prints its token secon…
 
+### `frontend/src/utils/rankingSession.js`
+
+Ranking mode without the DOM: what the view shows for a queue, and what a save did (stay on the track or go on).
+
+- `filterRankingTracks()` — Ranking mode without the DOM: what the view shows for a queue, and what a save did (stay on the tra…
+- `rankingScreen()` — export const emptyQueueText = (sourceTotal, mode) => { if (sourceTotal === 0) return 'This source h…
+- `changedMyTags()` — export const queueProgress = (index, total) => { if (total <= 0) return { label: '0 tracks', percen…
+- `saveRankedTrack()` — Writes one ranked track.
+
+### `frontend/src/utils/rankingSession.test.js`
+
+rankingSession: a refused save keeps the ranking view on its track, a My Tag failure does not, and the counter stays within the queue.
+
 ### `frontend/src/utils/rememberedMode.js`
 
 Boot: open the library mode the user told the app to remember.

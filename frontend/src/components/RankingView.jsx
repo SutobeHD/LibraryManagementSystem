@@ -34,6 +34,15 @@ import {
     hasCommentTag,
     toggleCommentTag,
 } from '../config/tagTaxonomy';
+import {
+    SERVICE_MARK,
+    changedMyTags,
+    emptyQueueText,
+    filterRankingTracks,
+    queueProgress,
+    rankingScreen,
+    saveRankedTrack,
+} from '../utils/rankingSession';
 
 const TagSection = ({ title, children }) => (
     <div>
@@ -131,12 +140,27 @@ const COLORS = [
     { id: 8, hex: '#7c3aed', name: 'Purple' },
 ];
 
-const RankingView = ({ libraryStatus, appMode }) => {
+const SERVICE_MARK_COLOR = COLORS.find((c) => c.id === SERVICE_MARK.ColorID).name.toLowerCase();
+const SERVICE_MARK_TITLE = `Sets ${SERVICE_MARK.Rating} stars and the color ${SERVICE_MARK_COLOR}, replacing the current rating and color`;
+
+// One toast slot for save results, so retries replace the message instead of stacking.
+const SAVE_TOAST = { id: 'ranking-save' };
+const SAVE_WARNING_TOAST = { ...SAVE_TOAST, icon: '⚠️', duration: 6000 };
+
+const RankingView = ({ libraryStatus, appMode, active = true }) => {
     const [tree, setTree] = useState([]);
     const [selectedPlaylist, setSelectedPlaylist] = useState(null);
     const [queue, setQueue] = useState([]);
     const [currentIndex, setCurrentIndex] = useState(0);
     const [currentTrack, setCurrentTrack] = useState(null);
+    const [sourceState, setSourceState] = useState('loading'); // 'loading' | 'ready' | 'failed'
+    const [emptyText, setEmptyText] = useState('');
+    const [isSaving, setIsSaving] = useState(false);
+    const [saveError, setSaveError] = useState(null);
+    // Counts source changes and exits: an answer from an earlier run changes nothing.
+    const runRef = React.useRef(0);
+    const savingRef = React.useRef(false);
+    const shownTrackRef = React.useRef(null);
     const [genres, setGenres] = useState([]);
     const [isPlaying, setIsPlaying] = useState(true); // Auto-play default
     const isMountedRef = React.useRef(true);
@@ -163,7 +187,9 @@ const RankingView = ({ libraryStatus, appMode }) => {
     const [genre, setGenre] = useState('');
     // MyTag (live mode only — falls silently to no-op in xml mode)
     const [allMyTags, setAllMyTags] = useState([]); // [{id, name}]
-    const [trackMyTagIds, setTrackMyTagIds] = useState([]);
+    // null until the track's tags were read: unread tags are never written back.
+    const [trackMyTagIds, setTrackMyTagIds] = useState(null);
+    const [storedMyTagIds, setStoredMyTagIds] = useState(null);
     const [newMyTagName, setNewMyTagName] = useState('');
     const myTagSupported = appMode === 'live' || libraryStatus?.mode === 'live';
     const [volume, setVolumeState] = useState(() => {
@@ -178,12 +204,14 @@ const RankingView = ({ libraryStatus, appMode }) => {
     useHotkeys(
         'space',
         (e) => {
-            if (currentTrack) {
-                e.preventDefault();
-                saveAndNext();
-            }
+            if (!currentTrack) return;
+            e.preventDefault();
+            // Auto-repeat of a held key would save track after track.
+            if (!e.repeat) saveAndNext();
         },
-        [currentTrack, rating, colorId, comment, genre, currentIndex, queue]
+        // The view stays mounted while another tab is open; space is not ours then.
+        { enabled: active },
+        [currentTrack, rating, colorId, comment, genre, trackMyTagIds, currentIndex, queue]
     );
 
     useEffect(() => {
@@ -243,19 +271,26 @@ const RankingView = ({ libraryStatus, appMode }) => {
 
     const loadTrack = (track) => {
         if (!track) return;
+        shownTrackRef.current = track;
+        setSaveError(null);
         setCurrentTrack(track);
         setRating(track.Rating || 0);
         setColorId(track.ColorID || 0);
         setComment(track.Comment || '');
         setGenre(track.Genre || '');
         setIsPlaying(true);
+        setTrackMyTagIds(null);
+        setStoredMyTagIds(null);
         // Load this track's MyTag assignments (live mode only).
         if (myTagSupported && track.ID) {
             api.get(`/api/track/${encodeURIComponent(track.ID)}/mytags`)
-                .then((res) => setTrackMyTagIds((res.data || []).map((t) => String(t.id))))
-                .catch(() => setTrackMyTagIds([]));
-        } else {
-            setTrackMyTagIds([]);
+                .then((res) => {
+                    if (shownTrackRef.current !== track) return;
+                    const ids = (res.data || []).map((t) => String(t.id));
+                    setTrackMyTagIds(ids);
+                    setStoredMyTagIds(ids);
+                })
+                .catch((err) => console.error('[RankingView] Failed to load MyTags:', err));
         }
     };
 
@@ -274,8 +309,8 @@ const RankingView = ({ libraryStatus, appMode }) => {
 
     const toggleMyTag = (tagId) => {
         const id = String(tagId);
-        setTrackMyTagIds((prev) =>
-            prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+        setTrackMyTagIds(
+            (prev) => prev && (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])
         );
     };
 
@@ -286,7 +321,7 @@ const RankingView = ({ libraryStatus, appMode }) => {
             const res = await api.post('/api/mytags', { name });
             const newTag = { id: String(res.data.id), name: res.data.name };
             setAllMyTags((prev) => [...prev, newTag]);
-            setTrackMyTagIds((prev) => [...prev, newTag.id]);
+            setTrackMyTagIds((prev) => prev && [...prev, newTag.id]);
             setNewMyTagName('');
             toast.success(`MyTag "${name}" created`);
         } catch (e) {
@@ -295,60 +330,82 @@ const RankingView = ({ libraryStatus, appMode }) => {
     };
 
     const handleServiceMark = () => {
-        // Toggle service mark (e.g. Star rating 5 + Color 2?)
-        // For now, let's assume it marks it 5 stars and red color
-        setRating(5);
-        setColorId(2);
+        setRating(SERVICE_MARK.Rating);
+        setColorId(SERVICE_MARK.ColorID);
+    };
+
+    const showTrack = (tracks, index) => {
+        setCurrentIndex(index);
+        if (index < tracks.length) {
+            loadTrack(tracks[index]);
+        } else {
+            shownTrackRef.current = null;
+            setCurrentTrack(null);
+        }
+    };
+
+    // Also ends a run: answers still on their way belong to the old one.
+    const startRun = () => {
+        runRef.current += 1;
+        savingRef.current = false;
+        shownTrackRef.current = null;
+        setIsSaving(false);
+        setSaveError(null);
+        setIsPlaying(false);
+        setCurrentTrack(null);
+        setCurrentIndex(0);
+        setQueue([]);
+        return runRef.current;
+    };
+
+    const exitRanking = () => {
+        startRun();
+        setSelectedPlaylist(null);
     };
 
     const saveAndNext = async () => {
-        if (!currentTrack) return;
+        if (!currentTrack || savingRef.current) return;
+        savingRef.current = true;
+        setIsSaving(true);
+        setSaveError(null);
+        const run = runRef.current;
+        const fields = { Rating: rating, ColorID: colorId, Comment: comment, Genre: genre };
+        const result = await saveRankedTrack(api.post, {
+            trackId: currentTrack.ID,
+            fields,
+            myTagIds: myTagSupported ? changedMyTags(storedMyTagIds, trackMyTagIds) : null,
+        });
 
-        const payload = {
-            Rating: rating,
-            ColorID: colorId,
-            Comment: comment,
-            Genre: genre,
-        };
-
-        try {
-            log.debug('Saving track...', currentTrack);
-            if (!currentTrack.ID) console.warn('Track ID is missing!');
-            await api.post(`/api/track/${encodeURIComponent(currentTrack.ID)}`, payload);
-            // Persist MyTags too (live mode); failure is non-fatal.
-            if (myTagSupported) {
-                try {
-                    await api.post(`/api/track/${encodeURIComponent(currentTrack.ID)}/mytags`, {
-                        tag_ids: trackMyTagIds,
-                    });
-                } catch (tagErr) {
-                    console.warn('MyTag save failed:', tagErr);
-                    toast(tagErr.response?.data?.detail || 'MyTag save failed', { icon: '⚠️' });
-                }
-            }
-            toast.success('Saved');
-        } catch (e) {
-            console.error('Save failed:', e);
-            toast.error('Failed to save: ' + (e.response?.data?.detail || e.message));
-
-            // Temporary: Advance anyway to prevent getting stuck if backend is failing
-            // return;
-        }
-        const nextIdx = currentIndex + 1;
-        if (nextIdx < queue.length) {
-            setCurrentIndex(nextIdx);
-            loadTrack(queue[nextIdx]);
+        if (result.error) {
+            console.error('[RankingView] Save failed:', result.error);
+            toast.error(`"${currentTrack.Title}" was not saved. ${result.error}`, SAVE_TOAST);
+        } else if (result.warning) {
+            console.warn('[RankingView] Save incomplete:', result.warning);
+            toast(result.warning, SAVE_WARNING_TOAST);
         } else {
-            setCurrentTrack(null);
-            setCurrentIndex(queue.length);
+            toast.success('Saved', SAVE_TOAST);
         }
+        if (run !== runRef.current) return;
+        savingRef.current = false;
+        setIsSaving(false);
+        if (!result.advance) {
+            setSaveError(result.error);
+            return;
+        }
+        // Going back, or meeting the track twice in the list, must show what was saved.
+        const saved = queue.map((t) => (t.ID === currentTrack.ID ? { ...t, ...fields } : t));
+        setQueue(saved);
+        showTrack(saved, currentIndex + 1);
+    };
+
+    const skipTrack = () => {
+        if (!savingRef.current) showTrack(queue, currentIndex + 1);
     };
 
     const handleSelectSource = (item) => {
+        const run = startRun();
         setSelectedPlaylist(item);
-        setIsPlaying(false);
-        setCurrentTrack(null);
-        setQueue([]);
+        setSourceState('loading');
 
         let endpoint = '';
         if (sourceMode === 'playlist') endpoint = `/api/playlist/${item.ID}/tracks`;
@@ -367,25 +424,18 @@ const RankingView = ({ libraryStatus, appMode }) => {
             }),
         ])
             .then(([res, settingsRes]) => {
-                if (!isMountedRef.current) return;
+                if (!isMountedRef.current || run !== runRef.current) return;
 
                 const filterMode = settingsRes.data?.ranking_filter_mode || 'all';
-
-                let tracks = res.data;
-                if (filterMode === 'unrated') {
-                    tracks = tracks.filter((t) => !t.Rating || t.Rating === 0);
-                } else if (filterMode === 'untagged') {
-                    tracks = tracks.filter((t) => !t.Comment || t.Comment.trim() === '');
-                }
-
+                const tracks = filterRankingTracks(res.data, filterMode);
                 setQueue(tracks);
-                setCurrentIndex(0);
-                if (tracks.length > 0) loadTrack(tracks[0]);
-                else toast.error('No tracks found matching your filter criteria.');
+                setSourceState('ready');
+                if (tracks.length > 0) showTrack(tracks, 0);
+                else setEmptyText(emptyQueueText(res.data.length, filterMode));
             })
             .catch((err) => {
-                console.error('Failed to load source tracks', err);
-                toast.error('Source list failed to load');
+                console.error('[RankingView] Failed to load source tracks:', err);
+                if (isMountedRef.current && run === runRef.current) setSourceState('failed');
             });
     };
 
@@ -501,25 +551,31 @@ const RankingView = ({ libraryStatus, appMode }) => {
         );
     }
 
+    const progress = queueProgress(currentIndex, queue.length);
+    const screen = rankingScreen(sourceState, currentIndex, queue.length);
+
     return (
         <div className="h-full flex flex-col bg-transparent overflow-hidden relative">
             <div className="absolute top-0 w-full h-1 bg-mx-card">
                 <div
                     className="h-full bg-amber2 transition-all duration-300 shadow-[0_0_10px_rgba(232,164,42,0.5)]"
-                    style={{ width: `${((currentIndex + 1) / queue.length) * 100}%` }}
+                    style={{ width: `${progress.percent}%` }}
                 ></div>
             </div>
 
             <div className="bg-mx-shell/80 p-4 border-b border-white/5 flex justify-between items-center shrink-0 z-10 backdrop-blur-md">
                 <h2 className="text-xl font-bold flex items-center gap-2 text-white">
-                    <Zap className="text-amber2" size={20} /> {selectedPlaylist.Name}
+                    <Zap className="text-amber2" size={20} />{' '}
+                    {selectedPlaylist.Name || selectedPlaylist.name}
                 </h2>
                 <div className="flex items-center gap-4">
-                    <div className="text-ink-secondary text-sm font-mono bg-black/20 px-3 py-1 rounded-full border border-white/5">
-                        Track {currentIndex + 1} / {queue.length}
-                    </div>
+                    {sourceState === 'ready' && (
+                        <div className="text-ink-secondary text-sm font-mono bg-black/20 px-3 py-1 rounded-full border border-white/5">
+                            {progress.label}
+                        </div>
+                    )}
                     <button
-                        onClick={() => setSelectedPlaylist(null)}
+                        onClick={exitRanking}
                         className="text-xs text-amber2 hover:text-white uppercase font-bold tracking-widest hover:underline border border-amber2/30 px-3 py-1 rounded-full hover:bg-amber2/10 transition-colors"
                     >
                         Exit Full Screen
@@ -527,7 +583,7 @@ const RankingView = ({ libraryStatus, appMode }) => {
                 </div>
             </div>
 
-            {currentTrack ? (
+            {screen === 'track' && currentTrack ? (
                 <div className="flex-1 overflow-y-auto p-4 flex flex-col items-center relative custom-scrollbar">
                     {/* Cleaned-up wrapper: no triple-stacked glass card. Content sits flat on
                         the shell, separated only by the existing background and a single
@@ -574,13 +630,9 @@ const RankingView = ({ libraryStatus, appMode }) => {
                             <div className="flex items-center gap-4">
                                 <button
                                     onClick={() => {
-                                        const prev = currentIndex - 1;
-                                        if (prev >= 0) {
-                                            setIsPlaying(true);
-                                            setCurrentIndex(prev);
-                                            loadTrack(queue[prev]);
-                                        }
+                                        if (currentIndex > 0) showTrack(queue, currentIndex - 1);
                                     }}
+                                    disabled={isSaving}
                                     className="text-ink-muted hover:text-ink-primary p-2 transition-colors"
                                     title="Previous track"
                                 >
@@ -631,7 +683,8 @@ const RankingView = ({ libraryStatus, appMode }) => {
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-10">
+                        {/* Locked while a save runs: what is typed then would be lost. */}
+                        <fieldset disabled={isSaving} className="grid grid-cols-2 gap-10 min-w-0">
                             {/* Left Column: Rating & Color — flat, hairline-separated rows */}
                             <div className="space-y-6">
                                 <div className="py-4 border-b border-line-subtle">
@@ -639,6 +692,7 @@ const RankingView = ({ libraryStatus, appMode }) => {
                                         <label className="mx-caption">Rate Track</label>
                                         <button
                                             onClick={handleServiceMark}
+                                            title={SERVICE_MARK_TITLE}
                                             className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider rounded-mx-sm bg-mx-input border border-line-subtle text-ink-secondary hover:text-amber2 hover:border-amber2/40 hover:bg-amber2/5 transition-colors"
                                         >
                                             Mark as Service
@@ -786,12 +840,15 @@ const RankingView = ({ libraryStatus, appMode }) => {
                                                 </span>
                                             )}
                                             {allMyTags.map((t) => {
-                                                const active = trackMyTagIds.includes(String(t.id));
+                                                const active = !!trackMyTagIds?.includes(
+                                                    String(t.id)
+                                                );
                                                 return (
                                                     <button
                                                         key={t.id}
                                                         type="button"
                                                         onClick={() => toggleMyTag(t.id)}
+                                                        disabled={!trackMyTagIds}
                                                         className={`px-2.5 py-1 rounded-md text-[10px] font-bold border transition-all ${
                                                             active
                                                                 ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
@@ -826,31 +883,70 @@ const RankingView = ({ libraryStatus, appMode }) => {
                                     </div>
                                 )}
                             </div>
-                        </div>
+                        </fieldset>
 
                         {/* Footer: Persistent Save & Next Actions */}
-                        <div className="mt-8 flex justify-center items-center pb-8">
+                        {saveError && (
+                            <div
+                                role="alert"
+                                className="mt-8 mx-auto max-w-2xl px-4 py-3 rounded-mx-sm border border-bad/40 bg-bad/10 text-sm text-ink-primary"
+                            >
+                                <div className="font-semibold">Not saved: {saveError}</div>
+                                <div className="text-ink-secondary">
+                                    Your entries are still here. Save again, or skip the track
+                                    without saving.
+                                </div>
+                            </div>
+                        )}
+                        <div className="mt-8 flex flex-col justify-center items-center gap-5 pb-8">
                             <button
                                 onClick={saveAndNext}
+                                aria-disabled={isSaving}
                                 className="group relative px-16 py-6 bg-amber2 hover:bg-amber2-hover rounded-2xl font-black text-2xl uppercase tracking-widest text-black shadow-[0_0_40px_rgba(232,164,42,0.4)] hover:shadow-[0_0_60px_rgba(232,164,42,0.6)] transform transition-all hover:-translate-y-1 hover:scale-105 active:scale-95 flex items-center gap-4"
                             >
-                                <span className="relative z-10">Save & Next</span>
+                                <span className="relative z-10">
+                                    {isSaving ? 'Saving...' : 'Save & Next'}
+                                </span>
                                 <ArrowRight
                                     size={32}
                                     className="relative z-10 group-hover:translate-x-2 transition-transform"
                                 />
                                 <div className="absolute inset-0 rounded-2xl bg-gradient-to-r from-transparent via-white/20 to-transparent translate-x-[-100%] group-hover:animate-shimmer" />
                             </button>
+                            <button
+                                onClick={skipTrack}
+                                disabled={isSaving}
+                                title="Go to the next track; changes to this one are discarded"
+                                className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider rounded-mx-sm bg-mx-input border border-line-subtle text-ink-secondary hover:text-amber2 hover:border-amber2/40 hover:bg-amber2/5 transition-colors disabled:opacity-50"
+                            >
+                                Skip without saving
+                            </button>
                         </div>
                     </div>
                 </div>
             ) : (
                 <div className="flex-1 flex items-center justify-center text-white flex-col animate-fade-in">
-                    {queue.length > 0 && currentIndex < queue.length ? (
+                    {screen === 'loading' || screen === 'track' ? (
                         // Loading State
                         <div className="flex flex-col items-center">
                             <div className="w-16 h-16 border-4 border-amber2 border-t-transparent rounded-full animate-spin mb-6"></div>
                             <h2 className="text-2xl font-bold mb-2">Loading Track...</h2>
+                        </div>
+                    ) : screen === 'failed' ? (
+                        <div className="flex flex-col items-center">
+                            <h2 className="text-2xl font-bold mb-4">Source list failed to load</h2>
+                            <button
+                                onClick={() => handleSelectSource(selectedPlaylist)}
+                                className="text-xs text-amber2 hover:text-white uppercase font-bold tracking-widest border border-amber2/30 px-3 py-1 rounded-full hover:bg-amber2/10 transition-colors"
+                            >
+                                Try again
+                            </button>
+                        </div>
+                    ) : screen === 'empty' ? (
+                        <div className="flex flex-col items-center">
+                            <ListMusic size={48} className="text-ink-placeholder mb-6" />
+                            <h2 className="text-2xl font-bold mb-2">Nothing to rank</h2>
+                            <p className="text-ink-secondary">{emptyText}</p>
                         </div>
                     ) : (
                         // Actually Completed State

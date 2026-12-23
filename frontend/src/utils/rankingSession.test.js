@@ -1,0 +1,135 @@
+/**
+ * rankingSession: a refused save keeps the ranking view on its track, a My Tag failure
+ * does not, and the counter stays within the queue.
+ * node --test frontend/src/utils/rankingSession.test.js
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+    changedMyTags,
+    emptyQueueText,
+    filterRankingTracks,
+    queueProgress,
+    rankingScreen,
+    saveRankedTrack,
+} from './rankingSession.js';
+
+const FIELDS = { Rating: 4, ColorID: 3, Comment: 'Raw', Genre: 'Techno' };
+const refused = (status, detail) =>
+    Object.assign(new Error(`Request failed with status code ${status}`), {
+        response: { status, data: { detail } },
+    });
+
+/** post() that records its calls; `answers` maps a URL to a body or an Error. */
+function fakePost(answers = {}) {
+    const calls = [];
+    const post = async (url, body) => {
+        calls.push([url, body]);
+        const answer = answers[url] ?? { status: 'success', file_tags: 'written' };
+        if (answer instanceof Error) throw answer;
+        return { data: answer };
+    };
+    return { post, calls };
+}
+
+test('a saved track advances without a warning', async () => {
+    const { post, calls } = fakePost();
+    const out = await saveRankedTrack(post, { trackId: 'a/1', fields: FIELDS });
+    assert.deepEqual(out, { advance: true, error: null, warning: null });
+    assert.deepEqual(calls, [['/api/track/a%2F1', FIELDS]]);
+});
+
+test('a refused save stays, names the reason and does not try the My Tags', async () => {
+    const reason = 'Rekordbox is running. Close it before editing tracks.';
+    const { post, calls } = fakePost({ '/api/track/1': refused(409, reason) });
+    const out = await saveRankedTrack(post, { trackId: '1', fields: FIELDS, myTagIds: ['7'] });
+    assert.deepEqual(out, { advance: false, error: reason, warning: null });
+    assert.equal(calls.length, 1);
+});
+
+test('every kind of failed save names a reason in words', async () => {
+    const cases = [
+        [
+            refused(422, [{ msg: 'Input should be a valid integer' }]),
+            'Input should be a valid integer',
+        ],
+        [refused(500, undefined), 'Request failed with status code 500'],
+        [
+            Object.assign(new Error('timeout'), { code: 'ECONNABORTED' }),
+            'The app did not answer in time.',
+        ],
+        [new Error('Network Error'), 'The app backend cannot be reached.'],
+    ];
+    for (const [error, expected] of cases) {
+        const { post } = fakePost({ '/api/track/1': error });
+        const out = await saveRankedTrack(post, { trackId: '1', fields: FIELDS });
+        assert.equal(out.advance, false);
+        assert.equal(out.error, expected);
+    }
+    const { post, calls } = fakePost();
+    const noId = await saveRankedTrack(post, { trackId: undefined, fields: FIELDS });
+    assert.equal(noId.advance, false);
+    assert.equal(calls.length, 0);
+});
+
+test('a My Tag failure advances but does not claim everything was saved', async () => {
+    const { post } = fakePost({ '/api/track/1/mytags': refused(500, 'Could not update MyTags') });
+    const out = await saveRankedTrack(post, { trackId: '1', fields: FIELDS, myTagIds: ['7'] });
+    assert.equal(out.advance, true);
+    assert.equal(
+        out.warning,
+        'Rating, color, comment and genre saved. My Tags were not saved: Could not update MyTags'
+    );
+});
+
+test('file tags that were not written are a warning, a skipped write-back is not', async () => {
+    for (const [fileTags, warned] of [
+        ['failed', true],
+        ['error', true],
+        ['skipped', false],
+        ['written', false],
+    ]) {
+        const { post } = fakePost({ '/api/track/1': { status: 'success', file_tags: fileTags } });
+        const out = await saveRankedTrack(post, { trackId: '1', fields: FIELDS });
+        assert.equal(out.advance, true);
+        assert.equal(out.warning !== null, warned, fileTags);
+    }
+});
+
+test('My Tags are sent only when they were read and changed', () => {
+    assert.equal(changedMyTags(null, null), null);
+    assert.equal(changedMyTags(['1', '2'], ['2', '1']), null);
+    assert.deepEqual(changedMyTags(['1'], ['1', '2']), ['1', '2']);
+    assert.deepEqual(changedMyTags(['1'], []), []);
+});
+
+test('counter and bar stay inside the queue', () => {
+    assert.deepEqual(queueProgress(0, 0), { label: '0 tracks', percent: 0 });
+    assert.deepEqual(queueProgress(0, 4), { label: 'Track 1 / 4', percent: 25 });
+    assert.deepEqual(queueProgress(3, 4), { label: 'Track 4 / 4', percent: 100 });
+    assert.deepEqual(queueProgress(4, 4), { label: 'Track 4 / 4', percent: 100 });
+});
+
+test('screen for each state of the source', () => {
+    assert.equal(rankingScreen('loading', 0, 0), 'loading');
+    assert.equal(rankingScreen('failed', 0, 0), 'failed');
+    assert.equal(rankingScreen('ready', 0, 0), 'empty');
+    assert.equal(rankingScreen('ready', 0, 1), 'track');
+    assert.equal(rankingScreen('ready', 1, 1), 'finished');
+});
+
+test('ranking filter and the reason for an empty queue', () => {
+    const tracks = [
+        { ID: '1', Rating: 0, Comment: 'Raw' },
+        { ID: '2', Rating: 3, Comment: '  ' },
+        { ID: '3', Rating: 3 },
+    ];
+    const ids = (mode) => filterRankingTracks(tracks, mode).map((t) => t.ID);
+    assert.deepEqual(ids('all'), ['1', '2', '3']);
+    assert.deepEqual(ids('unrated'), ['1']);
+    assert.deepEqual(ids('untagged'), ['2', '3']);
+    assert.equal(emptyQueueText(0, 'unrated'), 'This source has no tracks.');
+    assert.match(emptyQueueText(3, 'unrated'), /^All 3 tracks are already rated\./);
+    assert.match(emptyQueueText(1, 'untagged'), /^Its only track is already commented\./);
+});
