@@ -186,7 +186,7 @@ features = [
 id = "0.4"
 stage = "alpha"
 name = "Editor, Cues & Beatgrid"
-goal = "Tracks im Editor bearbeiten: Cues, Loops, Beatgrid setzen und echt nach Rekordbox und auf den Stick schreiben. DJ-Edits im Studio schneiden und exportieren."
+goal = "Tracks im Editor bearbeiten: Cues, Loops, Beatgrid setzen und echt nach Rekordbox und auf den Stick schreiben."
 features = [
   # Editor
   "wavesurfer-waveform-editor",
@@ -194,6 +194,7 @@ features = [
   "keyboard-shortcuts",
   # Cues + Beatgrid
   "cues-beatgrid-io",
+  "editor-rekordbox-beatgrid",
   "rekordbox-cue-beatgrid-write",
   "hot-cue-16-limits",
   "anlz-memory-cue-patch",
@@ -202,13 +203,6 @@ features = [
   "phrase-db-writer",
   "usb-export-manual-cues",
   "track-lock-flag",
-  # Studio / DAW
-  "dj-edit-daw",
-  "daw-state-reducer",
-  "daw-timeline-canvas",
-  "daw-cue-loop-grid-edit",
-  "daw-export",
-  "rbep-projects",
 ]
 
 [[release]]
@@ -236,6 +230,8 @@ features = [
   "anlz-parser-simplify",
   "metadata-merge-consolidation",
   "xml-standalone-leftovers",
+  "daw-render-rekordbox-guard",
+  "daw-unsaved-changes-guard",
   # Sicherheit + Qualitäts-Gates
   "dependency-hardening-audit",
   "dependency-security-bumps",
@@ -307,6 +303,13 @@ features = [
   "genre-definition-schema",
   # Analyse
   "analysis-engine-ideas",
+  # Studio / DAW (2026-12-23 aus 0.4 hierher: bleibt in der App, keine Bedingung für 1.0)
+  "dj-edit-daw",
+  "daw-state-reducer",
+  "daw-timeline-canvas",
+  "daw-cue-loop-grid-edit",
+  "daw-export",
+  "rbep-projects",
   # Native Audio (Rust)
   "rust-native-playback",
   "audio-output-device-picker",
