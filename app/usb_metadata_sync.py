@@ -466,12 +466,13 @@ def match_rows(
     rows: list[StickRow],
     planned: dict[str, str],
     remembered: dict[str, str],
+    name_needs_title: bool = False,
 ) -> dict[str, StickRow]:
     """PC track id -> its stick row. One row per track.
 
     Order: the path the baseline remembers (survives an artist rename on the PC),
     the path the writer would give the track now, the PC file name when exactly one
-    unclaimed row carries it.
+    unclaimed row carries it (`name_needs_title`: and the track's title as well).
     """
     by_path: dict[str, list[StickRow]] = {}
     by_name: dict[str, list[StickRow]] = {}
@@ -503,6 +504,9 @@ def match_rows(
         if tid in out or not name:
             continue
         free = [r for r in by_name.get(name, []) if r.id not in taken]
+        if name_needs_title:
+            title = str(t.get("title") or "").strip().casefold()
+            free = [r for r in free if r.title.strip().casefold() == title]
         if len(free) == 1:
             taken.add(free[0].id)
             out[tid] = free[0]
@@ -969,24 +973,30 @@ class MetadataSync:
         return "/" + rel.as_posix()
 
     def _match(
-        self, tracks: list[dict], rows: list[StickRow], base_tracks: dict[str, dict]
+        self,
+        tracks: list[dict],
+        rows: list[StickRow],
+        base_tracks: dict[str, dict],
+        name_needs_title: bool = False,
     ) -> tuple[dict[str, str], dict[str, StickRow]]:
         """`(planned stick path, stick row)` per track id."""
         planned = {str(t["id"]): self._planned_path(t) for t in tracks}
         remembered = {tid: e.get("path", "") for tid, e in base_tracks.items()}
-        return planned, match_rows(tracks, rows, planned, remembered)
+        return planned, match_rows(tracks, rows, planned, remembered, name_needs_title)
 
     def match_library(self, rows: list[StickRow]) -> dict[str, StickRow]:
         """Library track id -> its stick row, for callers that need no plan.
 
-        The tracks of the sync set match as in `build_plan`. The rest of the library
-        may own what is left (a playlist taken out of the profile), by stick path only:
-        a file name alone would hand them rows of tracks the library no longer has.
+        The tracks of the sync set match as in `build_plan`, but a file name counts only
+        with the same title: alone it hands them rows of tracks the library does not
+        have (the set is the whole library for a stick without a playlist selection).
+        The rest of the library may own what is left (a playlist taken out of the
+        profile), by stick path only.
         """
         baseline, _state = load_baseline(self.baseline_path, self.library_id)
         base_tracks: dict[str, dict] = baseline.get("tracks", {}) if baseline else {}
         tracks = self._sync_set()
-        matched = self._match(tracks, rows, base_tracks)[1]
+        matched = self._match(tracks, rows, base_tracks, name_needs_title=True)[1]
         done = {str(t["id"]) for t in tracks}
         rest = [t for t in self.source.iter_tracks() if str(t["id"]) not in done]
         if rest:

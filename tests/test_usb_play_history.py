@@ -290,6 +290,24 @@ def test_track_not_in_the_library_is_listed_and_counts_once_it_is_back(stick, li
     assert (library.stored["101"], library.stored["102"]) == (6, 7)
 
 
+def test_file_name_alone_does_not_hand_plays_to_another_track(stick, library):
+    """No profile for the stick: the whole library is searched, also by file name."""
+    library.tracks.pop("102")
+    library.tracks["200"] = {
+        "ID": "200",
+        "Title": "Another Recording",
+        "Artist": "Somebody",
+        "path": f"/music/other/{TITLES[B]}.mp3",
+        "PlayCount": 0,
+    }
+    # Same file name and title under a path this app would not write: still the track.
+    library.tracks["103"]["Artist"] = "Renamed Artist"
+    _write_pdb(stick, ("HISTORY 001", [B, C]))
+    plays = uph.new_plays(stick, library)
+    assert list(plays.tracks) == ["103"]
+    assert plays.as_diff()["unmatched"] == [{"path": _file(B), "title": TITLES[B], "plays": 1}]
+
+
 def test_failed_track_stays_new(stick, library):
     _write_pdb(stick, ("HISTORY 001", [A, B]))
     library.locked = {"102"}

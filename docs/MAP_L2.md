@@ -7691,6 +7691,7 @@ Plays a player recorded on the stick -> play counts of the library.
 - `test_second_sync_adds_nothing_and_a_grown_session_only_its_tail()`
 - `test_last_played_is_the_date_of_the_new_session()`
 - `test_track_not_in_the_library_is_listed_and_counts_once_it_is_back()`
+- `test_file_name_alone_does_not_hand_plays_to_another_track()` — No profile for the stick: the whole library is searched, also by file name.
 - `test_failed_track_stays_new()`
 - `test_plays_of_tracks_a_sync_took_off_the_stick()` — The sync deletes them from the kept exportLibrary.db; the rest stays counted.
 - `test_new_list_under_an_old_name_after_a_sync_emptied_the_pdb()`
