@@ -43,7 +43,7 @@ class _Library:
         self.mode = mode
         self.tracks: dict[str, dict[str, Any]] = {}
         self.added: list[dict[str, Any]] = []
-        self.rows: dict[str, _Row] = {}  # path -> master.db row
+        self.rows: dict[str, _Row] = {}  # FolderPath -> master.db row
         self.fail: Exception | None = None
         self.fail_after_create = False
         self.save_ok = True
@@ -62,7 +62,8 @@ class _Library:
     def add_track(self, track_data: dict[str, Any]) -> str:
         if self.fail and not self.fail_after_create:
             raise self.fail
-        self.rows[track_data["path"]] = _Row("4711")
+        # rbox keeps forward slashes, a lookup with backslashes finds nothing
+        self.rows[Path(track_data["path"]).as_posix()] = _Row("4711")
         if self.fail:
             raise self.fail
         self.added.append(track_data)

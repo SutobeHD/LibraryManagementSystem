@@ -502,6 +502,8 @@ class AudioEngine:
         would leave Rekordbox time to start.
         """
         path = track_data["path"]
+        # rbox stores and looks up FolderPath with forward slashes, also on Windows
+        row_path = Path(path).as_posix()
         with db_lock():
             refusal = row_refusal()
             if refusal:
@@ -509,7 +511,7 @@ class AudioEngine:
                 return RenderedEdit(None, f"Not added to the library: {refusal}")
 
             live = db.active_db if db.mode == "live" else None
-            if live is not None and live.db.get_content_by_path(path) is not None:
+            if live is not None and live.db.get_content_by_path(row_path) is not None:
                 return RenderedEdit(
                     None, "Not added again: the library already has a track for this file."
                 )
@@ -518,7 +520,7 @@ class AudioEngine:
             except Exception as e:
                 # The live writer creates the row first and fills it after. rbox cannot
                 # delete a row, so a failure in between leaves one the user must know of.
-                row = live.db.get_content_by_path(path) if live is not None else None
+                row = live.db.get_content_by_path(row_path) if live is not None else None
                 if row is None:
                     raise
                 logger.error("op=render_row tid=%s incomplete: %s", row.id, e)
