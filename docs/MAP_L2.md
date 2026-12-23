@@ -7974,6 +7974,7 @@ Move the music library onto the NAS layout: plan, copy + verify, quality scan.
 - `cmd_scan()`
 - `marks()` — The three user-facing markings for one measured report row.
 - `cmd_report()`
+- `cmd_index()` — Write library.json, the file index and the move journal into _library/.
 - `main()`
 
 ### `scripts/dev/phrase_spike.py`

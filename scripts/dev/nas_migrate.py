@@ -397,9 +397,55 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_index(args: argparse.Namespace) -> int:
+    """Write library.json, the file index and the move journal into _library/."""
+    work, lib = Path(args.work), Path(args.root) / "_library"
+    done: dict[str, dict] = {}
+    with (work / "copied.jsonl").open(encoding="utf-8") as fh:
+        for line in fh:
+            j = json.loads(line)
+            if j.get("ok"):
+                done[j["id"]] = j
+    marks_file = work / "quality_marks.json"
+    quality = json.loads(marks_file.read_text(encoding="utf-8")) if marks_file.exists() else {}
+    (lib / "index").mkdir(parents=True, exist_ok=True)
+    (lib / "migration").mkdir(parents=True, exist_ok=True)
+    n = 0
+    with (
+        (lib / "index" / "tracks.jsonl").open("w", encoding="utf-8") as idx,
+        (lib / "migration" / f"journal-{time.strftime('%Y-%m-%d')}.jsonl").open(
+            "w", encoding="utf-8"
+        ) as jr,
+    ):
+        for e in read_plan(work):
+            j = done.get(e["id"])
+            if not j:
+                continue
+            n += 1
+            rec = {"path": e["dst"], "size": j["size"], "sha256": j["sha256"], "mtime_ns": j["mtime_ns"],
+                   "rekordbox_id": e["id"] if e["kind"] == "track" else None, "uuid": e.get("uuid"),
+                   "artist": e["artist"], "title": e["title"], "marks": quality.get(e["id"], "")}  # fmt: skip
+            idx.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            jr.write(
+                json.dumps(
+                    {"old": e["src"], "new": e["dst"], "sha256": j["sha256"]}, ensure_ascii=False
+                )
+                + "\n"
+            )
+    (lib / "library.json").write_text(
+        json.dumps({"layout": 1, "created": time.strftime("%Y-%m-%d"), "files": n,
+                    "folders": ["Tracks", "Copies", "Inbox", "Recordings", "Removed", "_library"]}, indent=2),
+        encoding="utf-8",
+    )  # fmt: skip
+    for d in ("Copies", "Inbox/SoundCloud", "Recordings", "Removed", "_library/backups/app"):
+        (Path(args.root) / d).mkdir(parents=True, exist_ok=True)
+    print("indexed", n)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=["plan", "copy", "scan", "report"])
+    ap.add_argument("cmd", choices=["plan", "copy", "scan", "report", "index"])
     ap.add_argument("--work", required=True)
     ap.add_argument("--db")
     ap.add_argument("--music", default=str(Path.home() / "Music"))
@@ -408,9 +454,13 @@ def main() -> int:
     ap.add_argument("--kinds", default="track,extra,keep", help="plan kinds to handle")
     ap.add_argument("--limit", type=int, default=0, help="first N entries only (trial run)")
     args = ap.parse_args()
-    return {"plan": cmd_plan, "copy": cmd_copy, "scan": cmd_scan, "report": cmd_report}[args.cmd](
-        args
-    )
+    return {
+        "plan": cmd_plan,
+        "copy": cmd_copy,
+        "scan": cmd_scan,
+        "report": cmd_report,
+        "index": cmd_index,
+    }[args.cmd](args)
 
 
 if __name__ == "__main__":
