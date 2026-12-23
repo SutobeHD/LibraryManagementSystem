@@ -265,6 +265,45 @@ def test_pin_skips_a_file_changed_since_its_record(qstore: Path, tmp_path: Path)
     assert origins.pin() == 1
 
 
+def test_file_replaced_before_its_record_got_a_digest_is_not_tied_to_it(
+    qstore: Path, tmp_path: Path
+) -> None:
+    # The import page and the duplicate scan write records too, without the report's pin().
+    f = _aiff(tmp_path / "a.aiff", seed=1)
+    backup = tmp_path / "a.m4a.backup-20260501-100000"
+    backup.write_bytes(b"m" * 9_600_000)  # 256 kbps
+    scanner.clear_caches()
+    key = store.path_key(str(f))
+    assert scanner.library_origins([_track(f)])[key].codec == "aac"
+    written = store.get_origin(key)
+    backup.unlink()
+    pcm = _wav(_pcm(2, frames=50_000), b"")
+    f.write_bytes(pcm)
+    assert _rate(_track(f))[0]["tier"] == "B"  # nothing to compare with: the careful side
+    assert origins.pin() == 0  # but never settled with the new file's digest
+    origins.settle(str(f), "7", probe.file_signature(str(f)), None)
+    assert store.get_origin(key) == written
+    assert written["digest"] is None
+
+
+@pytest.mark.parametrize(
+    ("folder", "stem"), [("Music.backup-2024", "t"), ("music", "t.backup-1"), ("m", "Ä.BACKUP-x")]
+)
+def test_backup_marker_in_the_folder_or_the_name(
+    qstore: Path, tmp_path: Path, folder: str, stem: str
+) -> None:
+    (tmp_path / folder).mkdir()
+    f = _aiff(tmp_path / folder / f"{stem}.aiff")
+    original = f.with_name(f"{stem}.m4a.backup-20260501-100000")
+    original.write_bytes(b"m" * 9_600_000)
+    scanner.clear_caches()
+    found = {store.path_key(str(f)): Origin("aac", 256, original.name)}
+    assert scanner.library_origins([_track(f)]) == found
+    assert _rate(_track(f))[0]["tier"] == "B"
+    store.drop_origin(store.path_key(str(f)))
+    assert origins.of_file(str(f)).codec == "aac"  # the converter's lookup
+
+
 def test_alac_backup_is_no_lossy_origin(qstore: Path, tmp_path: Path) -> None:
     f = _aiff(tmp_path / "a.aiff")
     (tmp_path / "a.m4a.backup-20260501-100000").write_bytes(b"m" * 38_000_000)  # ~1013 kbps
@@ -430,11 +469,18 @@ def test_record_without_origin_drops_an_old_one_and_never_raises(
     monkeypatch.setattr(store, "get_origin", locked)
     monkeypatch.setattr(store, "all_origins", locked)
     origins.record(str(f), "7", MP3_320)
-    assert origins.mp3_kbps() == {}
+    assert origins.limiting_kbps() == {}
 
 
-def test_mp3_kbps_lists_only_mp3_origins(qstore: Path, tmp_path: Path) -> None:
-    a, b = _aiff(tmp_path / "a.aiff"), _aiff(tmp_path / "b.aiff", seed=2)
-    origins.record(str(a), "1", Origin("mp3", 128))
-    origins.record(str(b), "2", Origin("aac", 128))
-    assert origins.mp3_kbps() == {store.path_key(str(a)): 128}
+def test_limiting_kbps_lists_mp3_and_other_low_origins(qstore: Path, tmp_path: Path) -> None:
+    lossy = {
+        "mp3_320": Origin("mp3", 320),
+        "aac_128": Origin("aac", 128),  # C
+        "opus_64": Origin("opus", 64),  # D
+        "aac_256": Origin("aac", 256),  # B: no low quality
+        "unknown": Origin("aac", None),
+    }
+    for seed, (name, origin) in enumerate(lossy.items()):
+        origins.record(str(_aiff(tmp_path / f"{name}.aiff", seed=seed)), None, origin)
+    listed = {Path(k).stem: kbps for k, kbps in origins.limiting_kbps().items()}
+    assert listed == {"mp3_320": 320, "aac_128": 128, "opus_64": 64}

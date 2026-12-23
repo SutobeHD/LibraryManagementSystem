@@ -235,6 +235,11 @@ def _same_audio(path: str, sig: Signature, row: Row, digest_of: DigestOf) -> boo
     return None if digest is None else digest == row["digest"]
 
 
+def _unproven(sig: Signature, row: Row) -> bool:
+    """The file changed before its record got a digest: same audio or not, nothing tells."""
+    return row["digest"] is None and (row["size"], row["mtime_ns"]) != sig
+
+
 # ── the converter's side ─────────────────────────────────────────────────────
 
 
@@ -295,7 +300,10 @@ def _beside(
     original = probe.find_lossy_original(path, listing)
     if original is None:
         return None
-    name, codec = Path(original).name, _EXT_CODEC[tiers.file_ext(original.split(".backup-")[0])]
+    # From the file name behind the stem: a folder or the stem may contain ".backup-" too.
+    name = Path(original).name
+    ext = name.lower()[len(Path(path).stem.lower()) :].partition(".backup-")[0]
+    codec = _EXT_CODEC.get(ext, "mp3")
     if length_s is None:
         info = probe.ffprobe(original)
         if info.codec and probe.is_lossless_codec(info.codec):  # ALAC in an .m4a
@@ -325,6 +333,8 @@ def settle(
         if found is not None:
             store.put_origins([_row(path, track_id, sig, found, audio_digest(path))])
         return source
+    if found is None and _unproven(sig, row):
+        return source  # no original to compare with: the record stays as it is
     origin = _origin(row)
     same = _same_audio(path, sig, row, audio_digest)
     if same is False:
@@ -350,7 +360,9 @@ def sync(
 
     Brings the records up to date on the way: a changed file is checked against its
     digest, a record follows its renamed file (signature or track ID, the audio decides),
-    and an original lying beside a file without a record is recorded.
+    and an original lying beside a file without a record is recorded. A file changed before
+    its record got a digest keeps the origin, but the record keeps the old signature unless
+    the original still lies beside it: ``pin()`` must not tie it to audio nobody compared.
     """
     rows = store.all_origins()
     live: dict[str, tuple[dict[str, Any], str, Signature]] = {}
@@ -404,6 +416,10 @@ def sync(
         if same is None or (row is None and origin is None):  # not checked now / nothing to say
             continue
         digest = digests.get(path) or (row["digest"] if row is not None else None)
+        if row is not None and same and _unproven(sig, row):
+            digest = None
+            if _beside(path, listing, float(t.get("TotalTime") or 0.0)) is None:
+                sig = (row["size"], row["mtime_ns"])  # nothing ties the new audio to the record
         new = _row(path, tid or (row or {}).get("track_id"), sig, origin, digest)
         if new != rows.get(key):
             puts.append(new)
@@ -419,7 +435,8 @@ def pin() -> int:
 
     ``sync`` writes such records (2864 files converted earlier in the user's library): a
     purchased file that took over the path or the track would count as the converted one.
-    Runs after a report went out (``routes.quality_report``), since it opens every file.
+    Runs in the background after everything that calls ``sync`` (quality report, import
+    page, duplicate scan), since it opens every file.
     A file changed since its record was written is left out: its audio may be another.
     """
     if not _pin_lock.acquire(blocking=False):
@@ -443,15 +460,24 @@ def pin() -> int:
     return pinned
 
 
-def mp3_kbps() -> dict[str, int]:
-    """``{path key: kbps}`` of every file converted from an MP3. Never raises.
+def limiting_kbps() -> dict[str, int]:
+    """``{path key: kbps}`` of the lossy originals that limit a bitrate list. Never raises.
 
     For lists that go by the library row's bitrate: the row carries the real rate of the
-    new file (1411 for an AIFF), which says nothing about an MP3 128 inside it.
+    new file (1411 for an AIFF), which says nothing about an MP3 128 inside it. An MP3
+    always counts. Another codec only in tier C or D: AAC 256 is no low quality, though
+    below a threshold meant for MP3 (320).
     """
     try:
         rows = store.all_origins()
     except (sqlite3.Error, OSError) as e:
         logger.warning("origins: store not readable err=%s", e)
         return {}
-    return {k: int(r["kbps"]) for k, r in rows.items() if r["codec"] == "mp3" and r["kbps"]}
+    out: dict[str, int] = {}
+    for key, row in rows.items():
+        origin = _origin(row)
+        if origin is None or not origin.kbps:
+            continue
+        if origin.codec == "mp3" or origin.tier in ("C", "D"):
+            out[key] = int(origin.kbps)
+    return out

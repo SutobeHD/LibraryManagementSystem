@@ -12,6 +12,7 @@ import json
 import os
 import sqlite3
 import subprocess
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -40,7 +41,7 @@ from app.library_format_swap import (
 from app.library_format_swap import (
     get_batch as _get_batch,
 )
-from app.quality_audit import store
+from app.quality_audit import probe, store
 from app.quality_audit.origins import Origin
 
 
@@ -1981,6 +1982,57 @@ class TestLossyOrigin:
         monkeypatch.setattr(store, "put_origins", locked)
         rollback_env.convert()  # asserts tracks_converted == 1
 
+    def test_unreadable_origin_fails_the_track_not_the_batch(
+        self, rollback_env, origin_store, monkeypatch
+    ):
+        def gone(_p):
+            raise OSError("device not ready")
+
+        monkeypatch.setattr(lfs.origins, "of_file", gone)
+        monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _fake_encode)
+        res = rollback_env.engine.execute(rollback_env.scope)
+        assert (res.finished, res.tracks_converted, res.tracks_failed) == (True, 0, 1)
+        assert "device not ready" in res.failures[0]["error"]
+        assert rollback_env.src.exists()
+
+    def test_rollback_of_a_chain_gives_the_first_file_its_origin_back(
+        self, rollback_env, origin_store, monkeypatch
+    ):
+        class Clock(datetime):  # one batch per second, as by hand
+            ticks = 0
+
+            @classmethod
+            def now(cls, tz=None):
+                cls.ticks += 1
+                return datetime(2026, 1, 1, tzinfo=tz) + timedelta(seconds=cls.ticks)
+
+        def fake_probe(path: str) -> probe.ProbeInfo:
+            codec, kbps = {
+                ".m4a": ("aac", 128),
+                ".mp3": ("mp3", 320),
+            }.get(Path(path.partition(".backup-")[0]).suffix, ("pcm_s16be", 1411))
+            return probe.ProbeInfo(codec, None, 44100, 2, 16, kbps, 300.0)
+
+        monkeypatch.setattr(lfs, "datetime", Clock)
+        monkeypatch.setattr(probe, "ffprobe", fake_probe)
+        monkeypatch.setattr(lfs, "_run_ffmpeg_convert", _fake_encode)
+        env = rollback_env
+
+        def batch(target: str) -> str:
+            res = FormatSwapEngine(env.live, target).execute(env.scope)
+            assert res.tracks_converted == 1, res.failures
+            return Path(res.manifest_path).name
+
+        batch("aiff")
+        first = {"a.aiff": ("aac", 128, "7")}
+        assert self._origins() == first
+        next(env.src.parent.glob("a.m4a.backup-*")).unlink()  # only the record tells now
+        to_mp3, back_to_aiff = batch("mp3"), batch("aiff")
+        assert env.engine.rollback(back_to_aiff)["target_deleted"] == 1
+        assert env.engine.rollback(to_mp3)["target_deleted"] == 1
+        assert [f.name for f in env.src.parent.iterdir()] == ["a.aiff"]
+        assert self._origins() == first
+
     def test_low_bitrate_list_keeps_an_mp3_128_after_its_conversion(
         self, origin_store, tmp_path, monkeypatch
     ):
@@ -1988,17 +2040,19 @@ class TestLossyOrigin:
         from app import main
 
         files = {}
-        for tid, name in (("1", "from_mp3.aiff"), ("2", "from_aac.aiff"), ("3", "real.aiff")):
+        names = ("from_mp3.aiff", "from_aac.aiff", "real.aiff", "from_low_aac.aiff")
+        for tid, name in zip("1234", names, strict=True):
             files[tid] = tmp_path / name
             files[tid].write_bytes(b"x" * 2000)
         lfs.origins.record(str(files["1"]), "1", Origin("mp3", 128))
         lfs.origins.record(str(files["2"]), "2", Origin("aac", 256))
+        lfs.origins.record(str(files["4"]), "4", Origin("aac", 128))
         tracks = {
             tid: {"ID": tid, "path": f.as_posix(), "Bitrate": 1411} for tid, f in files.items()
         }
         monkeypatch.setattr(main, "db", SimpleNamespace(tracks=tracks))
         listed = json.loads(main.get_low_quality_tracks().body)
-        assert [t["ID"] for t in listed] == ["1"]
+        assert [t["ID"] for t in listed] == ["1", "4"]
 
 
 @pytest.fixture

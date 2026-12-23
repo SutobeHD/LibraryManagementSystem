@@ -1548,8 +1548,8 @@ class FormatSwapEngine:
                 # Encode into a work file, rename on success: a failed or killed
                 # ffmpeg never leaves a truncated file under the target name.
                 work = _convert_tmp_path(dst)
-                origin = origins.of_file(str(src))
                 try:
+                    origin = origins.of_file(str(src))
                     with contextlib.suppress(FileNotFoundError):
                         work.unlink()  # leftover of an interrupted run
                     _run_ffmpeg_convert(src, work, sample_rate, self.target)
@@ -2115,7 +2115,22 @@ class FormatSwapEngine:
                 origins.forget(str(converted))
             except OSError as e:
                 logger.warning("rollback: converted file %s not deleted: %s", converted, e)
+        self._restore_origin(original, cid, track.get("origin"))
         return done
+
+    @staticmethod
+    def _restore_origin(original: Path, content_id: str, listed: Any) -> None:
+        """Give ``original`` back the record a later batch of the chain replaced.
+
+        AIFF (from an MP3) -> MP3 -> AIFF: the last batch records its own file under the
+        first one's name, and its rollback drops that record. ``listed`` is the origin
+        the manifest holds for ``original``.
+        """
+        if not isinstance(listed, dict) or not listed.get("codec") or not original.exists():
+            return
+        origin = origins.Origin(listed["codec"], listed.get("kbps"), listed.get("name") or "")
+        if origins.of_file(str(original)) != origin:  # else its record or the file itself tells
+            origins.record(str(original), content_id, origin)
 
     # — Manifest listing —
 

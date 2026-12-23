@@ -1384,8 +1384,9 @@ def _health_list_response(tracks: list[dict[str, Any]]) -> Response:
 def get_low_quality_tracks() -> Response:
     """Tracks below the bitrate threshold (setting ``insights_bitrate_threshold``).
 
-    A file converted from an MP3 counts with the MP3's bitrate: its row carries the real
-    rate of the new file, 1411 for an AIFF made from an MP3 128.
+    A file converted from an MP3 counts with the MP3's bitrate, one from another lossy
+    codec only if that original is tier C or D (AAC below 186 kbps): its row carries the
+    real rate of the new file, 1411 for an AIFF made from an MP3 128.
     """
     from app.quality_audit import origins, store
 
@@ -1400,13 +1401,13 @@ def get_low_quality_tracks() -> Response:
 
     tracks = []
     source = db.tracks.values()
-    mp3_kbps = origins.mp3_kbps()
+    limits = origins.limiting_kbps()
 
     for t in source:
         try:
             br = t.get("Bitrate", t.get("BitRate", 0))
-            if mp3_kbps:
-                br = min(int(br), mp3_kbps.get(store.path_key(t.get("path") or ""), int(br)))
+            if limits:
+                br = min(int(br), limits.get(store.path_key(t.get("path") or ""), int(br)))
             if int(br) < threshold and int(br) > 0:
                 tracks.append(t)
         except (ValueError, TypeError) as e:
@@ -4733,7 +4734,7 @@ def get_lib_status():
 
 
 @app.get("/api/library/quality-stats")
-def get_library_quality_stats() -> dict[str, int]:
+def get_library_quality_stats(background_tasks: BackgroundTasks) -> dict[str, int]:
     """Lossless/lossy track counts of the loaded library, by file extension.
 
     A file made from a lossy one (an AIFF converted from an MP3) counts as lossy,
@@ -4741,12 +4742,13 @@ def get_library_quality_stats() -> dict[str, int]:
     count as neither.
     """
     from app.library_format_swap import LOSSLESS_SOURCE_EXTS, LOSSY_SOURCE_EXTS
-    from app.quality_audit import scanner, store
+    from app.quality_audit import origins, scanner, store
 
     lossless = lossy = 0
     if db.loaded:
         tracks = db.get_all_tracks()
         from_lossy = scanner.library_origins(tracks)
+        background_tasks.add_task(origins.pin)  # digests for the records just written
         for t in tracks:
             p = str(t.get("path") or t.get("Location") or "")
             if not p or p.startswith(_STREAMING_PREFIXES):
@@ -8571,9 +8573,14 @@ def _enrich_duplicate_groups(groups: list[dict[str, Any]]) -> list[dict[str, Any
 
 def _dup_lossy_origins() -> Mapping[str, Any]:
     """Lossy origins of the library's files: an AIFF from an MP3 is no better copy."""
-    from app.quality_audit import scanner
+    from app.quality_audit import origins, scanner
 
-    return scanner.library_origins(db.get_all_tracks() or []) if db.loaded else {}
+    if not db.loaded:
+        return {}
+    known = scanner.library_origins(db.get_all_tracks() or [])
+    # Digests for the records just written, beside the scan: it opens every file.
+    threading.Thread(target=origins.pin, name="origins-pin", daemon=True).start()
+    return known
 
 
 def _dup_scan_worker_count(n_paths: int) -> int:

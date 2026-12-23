@@ -1350,7 +1350,7 @@ Lossy origins: what a converted file was before the conversion.
 - `settle()` — The scan's word on one file: verify its record, or write it from ``source``.
 - `sync()` — ``{path key: origin}`` of every library file made from a lossy one.
 - `pin()` — Give every record without a digest the one of its file; returns how many got it.
-- `mp3_kbps()` — ``{path key: kbps}`` of every file converted from an MP3.
+- `limiting_kbps()` — ``{path key: kbps}`` of the lossy originals that limit a bitrate list.
 
 ### `app/quality_audit/probe.py`
 
@@ -5564,6 +5564,8 @@ Tests for app.library_format_swap.
 - `  TestLossyOrigin.test_lossless_source_records_none()`
 - `  TestLossyOrigin.test_failed_track_records_none()`
 - `  TestLossyOrigin.test_unwritable_store_does_not_fail_the_batch()`
+- `  TestLossyOrigin.test_unreadable_origin_fails_the_track_not_the_batch()`
+- `  TestLossyOrigin.test_rollback_of_a_chain_gives_the_first_file_its_origin_back()`
 - `  TestLossyOrigin.test_low_bitrate_list_keeps_an_mp3_128_after_its_conversion()`
 - `export_env()` — Three library files in ``src``; ffmpeg faked, the preflight's decode too.
 - `TestExportPreflight`
@@ -5634,6 +5636,7 @@ GET /api/library/quality-stats — lossless/lossy counts by file extension (B16)
 - `facade()`
 - `test_counts_by_extension_without_auth()`
 - `test_a_file_made_from_a_lossy_one_counts_as_lossy()`
+- `test_records_get_their_digest_without_the_quality_page()`
 - `test_no_library_loaded_returns_zeros()`
 
 ### `tests/test_library_source.py`
@@ -6377,6 +6380,8 @@ Lossy origins: a converted lossy file is never rated lossless (app/quality_audit
 - `test_report_records_get_their_digest_after_the_response()`
 - `test_purchased_file_replaces_one_converted_before_the_records()`
 - `test_pin_skips_a_file_changed_since_its_record()`
+- `test_file_replaced_before_its_record_got_a_digest_is_not_tied_to_it()`
+- `test_backup_marker_in_the_folder_or_the_name()`
 - `test_alac_backup_is_no_lossy_origin()`
 - `test_digest_budget_used_up_keeps_the_record()`
 - `test_scan_pins_the_original_it_measured()`
@@ -6385,7 +6390,7 @@ Lossy origins: a converted lossy file is never rated lossless (app/quality_audit
 - `test_origin_of_a_file_converted_before_comes_from_its_backup()`
 - `test_unreadable_lossy_source_counts_as_unknown_not_as_lossless()`
 - `test_record_without_origin_drops_an_old_one_and_never_raises()`
-- `test_mp3_kbps_lists_only_mp3_origins()`
+- `test_limiting_kbps_lists_mp3_and_other_low_origins()`
 
 ### `tests/test_rate_limit.py`
 
@@ -7000,7 +7005,7 @@ Download format (``sc_download_format``): the setting and the per-target encode.
 - `test_a_convert_never_overwrites_another_file()` — The old AIFF step ran ``-y`` onto ``<title>.aiff``: another download of that name died.
 - `test_the_task_card_names_the_codec()`
 - `sources()` — Three tagged sources with a cover: MP3 128k, AAC 160k (.m4a), 24-bit WAV.
-- `test_real_encode_keeps_audio_tags_and_cover()`
+- `test_real_encode_keeps_audio_tags_cover_and_origin()`
 
 ### `tests/test_soundcloud_downloader_ratelimit.py`
 
