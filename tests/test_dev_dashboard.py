@@ -1428,6 +1428,16 @@ const click = async (c, key) => { on["wartet-body:click"]({ target: c.buttons[ke
   refuse = false;
   await click(many, "save");
   await click(one, "A: so");
+  // Option C is reworded in the file while it is ticked: the redraw drops that tick.
+  await click(many, "A");
+  await click(many, "C");
+  const c2 = many.buttons.C;
+  delete many.buttons.C;
+  c2.dataset.value = "C neu";
+  many.buttons["C neu"] = c2;
+  state.decisions.open.find((d) => d.id === "many").optionen[2] = "C neu";
+  await click(one, "A: so");
+  await click(many, "save");
   console.log(JSON.stringify({ html, sent, pressed, failed, polled: polls - before }));
 })();
 """
@@ -1466,7 +1476,9 @@ def test_clicks_on_the_page_send_the_answer(tmp_path: Path) -> None:
     }
     bodies = [s["body"] for s in out["sent"]]
     multi = {"id": "many", "optionen": ["C", "A"], "text": "bald"}
-    assert bodies == [multi, multi, {"id": "one", "optionen": ["A: so"], "text": ""}]
+    single = {"id": "one", "optionen": ["A: so"], "text": ""}
+    reworded = {"id": "many", "optionen": ["A"], "text": ""}
+    assert bodies == [multi, multi, single, single, reworded]
     assert all(s["method"] == "POST" for s in out["sent"])
     assert all(s["headers"]["X-Dashboard-Token"] == "tok" for s in out["sent"])
-    assert out["polled"] == 2  # the page reloads after each stored answer
+    assert out["polled"] == 4  # the page reloads after each stored answer

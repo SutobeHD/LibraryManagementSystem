@@ -2294,7 +2294,11 @@ function applyDrafts() {
     const own = card.querySelector(".own"), err = card.querySelector(".dec-err");
     if (own && own.value !== d.text) own.value = d.text;
     if (err) err.textContent = d.err;
-    card.querySelectorAll("button").forEach((b) => {
+    const buttons = [...card.querySelectorAll("button")];
+    // An option reworded in the file has no button any more: its tick could not be taken back.
+    const shown = new Set(buttons.filter((b) => b.dataset.act === "toggle").map((b) => b.dataset.value));
+    d.picks.forEach((v) => { if (!shown.has(v)) d.picks.delete(v); });
+    buttons.forEach((b) => {
       b.disabled = d.busy;
       if (b.dataset.act === "toggle") b.setAttribute("aria-pressed", String(d.picks.has(b.dataset.value)));
     });
