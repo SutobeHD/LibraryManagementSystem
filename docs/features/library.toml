@@ -429,3 +429,19 @@ status = "idea"
 desc = "Playlists als M3U/M3U8 rein und raus; nicht gefundene Pfade bleiben als MISSING-Platzhalter zum späteren Relinken."
 related = ["import-manager", "missing-file-relink"]
 notes = "Vorbild Syndicate: docs/reference/syndicate/library-export.md §3-4, performance-control.md Roadmap."
+
+[[feature]]
+id = "nas-library-layout"
+group = "Ablage & Ordnerstruktur"
+name = "Library-Ablage auf dem NAS"
+status = "idea"
+desc = "Eine feste Ordnerstruktur auf dem NAS für Musik, Kopien, Neueingänge und Sicherungen der Rekordbox- und App-Daten; Rekordbox bindet sie über einen Laufwerksbuchstaben ein."
+related = ["missing-file-relink", "folder-watcher", "rekordbox-write-backups", "hardwerk-format-copies", "mobile-companion"]
+todo = [
+  "Einstellbare Library-Wurzel statt fest verdrahtetem ./music und Laufwerken C-H",
+  "Pfadvergleich ohne resolve(): macht aus N: einen UNC-Pfad",
+  "Einsortieren: Inbox -> Tracks nach Namensschema",
+  "Umzug: kopieren, prüfen, FolderPath umschreiben, Rückweg per Protokoll",
+  "Sicherungslauf für master.db, share und App-Datenbanken",
+]
+notes = "Nicht der NAS-Server für das Handy (mobile-companion). master.db und alle SQLite-Datenbanken bleiben lokal auf dem PC; auf das NAS kommen nur Audio und Sicherungen. Gemessen 2026-12-23: 5075 Tracks, 214,7 GB, 2594 Ordner unter C:\\Users\\...\\Music; N: = NAS-Freigabe, 1 TB frei, N:\\Music leer."
