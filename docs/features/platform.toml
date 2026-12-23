@@ -381,10 +381,10 @@ group = "Mobile"
 name = "Library-Server ohne Oberfläche (NAS)"
 status = "research"
 research = "library-server-mobile"
-desc = "Eigenes kleines Serverprogramm (Docker/NAS oder PC): hält Library-Kopie und Hör-Kopien, sammelt Handy-Bewertungen, verwaltet Geräte und später das SoundCloud-Login."
+desc = "Eigenes kleines Serverprogramm (Docker/NAS oder PC): hält Library-Kopie und Hör-Kopien, sammelt Handy-Bewertungen und verwaltet Geräte. SoundCloud-Login bleibt vorerst am PC."
 depends_on = ["paired-device-tokens"]
 related = ["mobile-companion", "docker-deploy", "usb-metadata-sync"]
-todo = ["Freigabe durch den User", "NAS-Modell, freier Speicher (ca. 55 GB, geschätzt) und Docker klären"]
+todo = ["Freigabe durch den User", "NAS-Modell, CPU, freier Speicher (ca. 55 GB, geschätzt), Docker und Verwalter klären", "Entscheiden: eigener Server (B) oder fertiger Musikserver, nur Sterne (D)"]
 notes = "master.db schreibt weiter nur der PC. PR 131 (Geräte-Sync) sieht 'keinen zentralen Server' vor: dieser Server ist die kleinere Vorstufe zu Hause, beim Mergen abgleichen."
 
 # ── Release & CI ──────────────────────────────────────────────────────────

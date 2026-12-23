@@ -23,6 +23,7 @@ superseded_by: []
 - 2026-12-23 — `implement/draftplan_` — plan written; user: "arbeite den Plan bitte weiter aus, aber fangen wir noch nichts an umzusetzen"
 - 2026-12-23 — `implement/review_` — handed to independent review
 - 2026-12-23 — `implement/approvalgate_` — 15 review findings worked in; waiting for the user
+- 2026-12-23 — `implement/approvalgate_` — second critical pass (user request): SoundCloud login cut from v1, desktop editors fixed first (T20), Option D added, effort XL; still waiting for the user
 
 ## Original Idea (verbatim — never edit)
 
@@ -34,7 +35,7 @@ superseded_by: []
 
 ## Prior Art
 
-- **Active:** [exploring_mobile-companion-ranking-app](../research/exploring_mobile-companion-ranking-app.md) — phone PWA against the running desktop sidecar. This doc replaces its backend + these decisions: OQ3 Funnel → Serve; OQ4 `lmsapp://` → normal link; OQ6 sidecar port → own server; OQ7 text only → covers; OQ8 last-write-wins → ask; OQ12 CORS → same origin; OQ14 60 s → 2 min; non-goal audio → goal. Kept: PWA, ranking field list, `@use-gesture/react`, bundle ≤200 KB gz, 44 px targets, no token expiry + revoke.
+- **Active:** [exploring_mobile-companion-ranking-app](../research/exploring_mobile-companion-ranking-app.md) — phone PWA against the running desktop sidecar. This doc replaces its backend + these decisions: OQ3 Funnel → Serve; OQ4 `lmsapp://` → normal link; OQ6 sidecar port → own server; OQ7 text only → covers; OQ8 last-write-wins → ask; OQ12 CORS → same origin; OQ14 60 s → 10 min; non-goal audio → goal. Kept: PWA, ranking field list, `@use-gesture/react`, bundle ≤200 KB gz, 44 px targets, no token expiry + revoke.
 - **Active:** [inprogress_security-mobile-paired-tokens-phase2](inprogress_security-mobile-paired-tokens-phase2.md) — T1–T3 code reused; open T4–T7 move here (on the server, not the sidecar).
 - **Open PR 131** (`exploring_platform-library-ecosystem`): every install = peer with own replica, "no central server". Later vision (roadmap "later"). See OQ1.
 - **Shipped:** USB metadata sync (`app/usb_metadata_sync.py`) — baseline three-way compare, plan before write, `master.db` snapshot, set-back on failure. Pattern for the return path.
@@ -49,14 +50,16 @@ Phone app planned so far needs desktop app open on a PC. Phone use happens when 
 - G1 — rank + listen on phone with PC off
 - G2 — phone edits reach Rekordbox library without lost or silently overwritten values
 - G3 — pair once: desktop ↔ server, phone by QR; one device list, revoke works everywhere
-- G4 — one SoundCloud login shared by desktop + server (step 6)
+- G4 — moved out of v1 (shared SoundCloud login), see `### Later`
 - G5 — desktop app without server behaves exactly as today
-- G6 — same server program also starts on a PC
+- G6 — same server program also starts on a PC: Docker image anywhere; native start for development, desktop port then on loopback without TLS
 
 **Non-goals (v1)**
 - Analysis, USB export, downloads or `master.db` on the server
 - Playlist editing, waveform, offline mode on phone
 - **Changing MyTags on the phone** — shown only. rbox 0.1.7 cannot write them (`app/live_database.py:1533`); comes after `own-rekordbox-db-layer`
+- **Shared SoundCloud login** — server has no SoundCloud feature in v1; a token on a NAS that others may administer = risk without use
+- Timer-driven apply while the desktop app is open (start + button only)
 - Native iOS/Android app
 - Several users / several libraries per server
 - Public internet exposure (no port forward, no Funnel)
@@ -85,11 +88,11 @@ Phone app planned so far needs desktop app open on a PC. Phone use happens when 
 | Dep | Kind | Version | License | Schicht-A audit needed? | Why |
 |---|---|---|---|---|---|
 | fastapi, uvicorn, pydantic, platformdirs | py | as in `requirements.txt` | MIT/BSD | no (already pinned) | server runtime |
-| requests | py | as in `requirements.txt` | Apache-2.0 | no | SoundCloud refresh, step 6 |
 | QR render lib | npm | pin at task T06 | check at T06 | **yes** | QR in desktop settings |
 | `@use-gesture/react` | npm | pin at task T12 | check at T12 | **yes** | swipe to next track |
 | openssl | system, server image | Debian package | Apache-2.0 | yes | self-signed certificate for desktop ↔ server |
 | Docker (Compose) | system, NAS | — | — | no | runtime; user's NAS must support it |
+| GHCR (`ghcr.io`) | external | — | — | no | image delivery; repo is public → NAS pulls without login |
 | Tailscale | external, optional | — | — | no | HTTPS + access on the road |
 
 FFmpeg only on the PC (already required). Not in the server image.
@@ -101,11 +104,13 @@ FFmpeg only on the PC (already required). Not in the server image.
 3. Which audio lies on the server? — **Resolved:** phone copies made on the PC. Lossless → AAC 256 kbit/s; MP3 + AAC unchanged stream.
 4. How do phone edits reach `master.db`? — **Resolved:** queue on server, PC pulls + applies, conflict → user decides.
 5. How does the player authenticate? — **Resolved in plan, rule change needed:** short-lived stream ticket in URL. Part of the approval.
-6. Who owns the SoundCloud login? — **Resolved:** server once connected; otherwise desktop as today.
-7. Does a second SoundCloud login invalidate the first? — **Open**, not documented. Tested in T17 before any SC code. Plan works either way: only one owner at a time.
+6. Who owns the SoundCloud login? — **Deferred:** desktop as today. Server takes over only with its first SoundCloud feature (`### Later`).
+7. Does a second SoundCloud login invalidate the first? — **Open**, not documented. Not needed for v1.
 8. Does the real iPhone play the copies, seek, continue with locked screen? — **Open**, device check in T10. Locked-screen playback not promised (many WebKit bugs, e.g. 198277, 243258).
-9. NAS model, free space, Docker? — **Open, user.** Needed before T03 is tested on the NAS, not for approval. T01–T02 can run on the PC.
+9. NAS model, CPU type, free space, Docker allowed, who administers it? — **Open, user.** A NAS share is mapped on the PC; nothing more known. Decides T03. No Docker there → same image on another always-on box (mini PC, Raspberry Pi) or on the PC (G6); plan unchanged. T01–T02 run on the PC.
 10. Do Safari and the Home Screen app share the stored login? — **Open**, WebKit pages do not say. Plan assumes "no": the Home Screen app offers code entry too.
+11. How does the image reach the NAS? — **Resolved:** release workflow publishes `amd64` + `arm64` to GHCR; NAS pulls without login. Update = pull + restart.
+12. Do the originals already lie on the NAS? — **Open, user.** If yes, a read-only mount saves the upload of MP3/AAC files. Decided at T08; protocol unchanged (server reports what it lacks).
 
 ## Research Plan
 
@@ -135,6 +140,15 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 - **Synthesis:** size/mtime only as a hint; on change compare hash of the audio stream (FFmpeg `-map 0:a -c copy -f hash`); upload only when it differs. Copies carry no tags or cover.
 - **Confidence:** high.
 
+### 2026-12-23 — Desktop editor writes all four fields on every save
+- **Codebase:** `frontend/src/components/RankingView.jsx:306-317` posts Rating, ColorID, Comment, Genre from the values loaded when the track was shown. Frontend has no library-change event.
+- **Synthesis:** a phone edit applied behind an open desktop view is written back to the old value by the next desktop save, without a conflict. Needs: editors send changed fields only, views reload after an apply, no timer-driven apply in v1.
+- **Confidence:** high (code read; other editors not listed yet → T20).
+
+### 2026-12-23 — File ending is not the codec
+- m4a can hold ALAC (not played by Chrome/Android); 112 tracks have no ending. Copy rule goes by probed codec. AAC encoder = FFmpeg built-in `aac`.
+- **Confidence:** high for the rule; share of ALAC not measured.
+
 ### 2026-12-23 — Return path has a precedent
 - **Codebase:** `usb_metadata_sync._snapshot` / `_write_pc` = backup, lock, write, set back. Differs in one point: newest-wins there, ask here.
 - **Confidence:** high.
@@ -155,7 +169,7 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 ## Citation Quality
 
 ### 2026-12-23 — see `## Review`
-- Checked by the independent review agent.
+- `file:line` claims checked by the review agent. Web claims read by the author only.
 
 ## Research Verification
 
@@ -176,7 +190,7 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 - Sketch: `app/server/` with own entry + requirements; PC pushes copy, pulls edits
 - Pros: `master.db` untouched by network; small attack surface; light on NAS; each program works alone
 - Cons: sync code; library only as fresh as last PC run
-- Effort: L
+- Effort: XL — 18 tasks, T05/T08/T13/T14 likely two PRs each
 - Risk: medium (return path), low elsewhere
 - Prior-art match: USB metadata sync pattern
 
@@ -188,16 +202,24 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 - Risk: high
 - Prior-art match: `platform-library-ecosystem`
 
+### Option D — ready-made music server (Navidrome) on the NAS, LMS only feeds it
+- Sketch: Navidrome container; PC pushes copies + playlists; phone uses an existing Subsonic app; PC reads star ratings back over the Subsonic API, applies them with the same journal + conflict rule
+- Pros: no own server, no own phone page; native apps with offline + lock-screen playback (which the web page cannot promise); roughly a third of the work
+- Cons: only stars come back — no color, comment, genre, no ranking flow, no "waiting edits" view; no own device list; second product to keep running; no base for later server features
+- Effort: M
+- Risk: low–medium (return path stays)
+- Prior-art match: none in repo. Written from memory, not tried.
+
 ## Recommendation
 
-**Option B.** Only option that keeps `master.db` safe and still works with PC off. Steps 1–4 are useful alone and cannot touch `master.db`; the risky part (return path) comes last and is tested on a copy first. Path to Option C stays open (UUIDs, base values).
+**Option B** — the user asked for an own server version, and the ranking flow needs color, comment, genre. **Option D is the cheaper route** if stars + listening are enough; phone copies and the apply engine are needed in both. B is the only own-server option that keeps `master.db` safe and still works with PC off. Steps 1–4 are useful alone and cannot touch `master.db`; the risky part (return path) comes last and is tested on a copy first. Path to Option C stays open (UUIDs, base values).
 
 ---
 
 ## Implementation Plan
 
 ### Scope
-- **In:** server program, Docker image, pairing, one-way library + audio push, phone app (ranking + listening), return path with conflicts, shared SC login, Tailscale recipe.
+- **In:** server program, Docker image, pairing, one-way library + audio push, phone app (ranking + listening), return path with conflicts, Tailscale recipe.
 - **Out:** see Non-goals.
 
 ### Architecture
@@ -207,7 +229,6 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
  Desktop app + sidecar :8000   HTTPS   lms-server                HTTP*  Browser / Home Screen app
  sole writer of master.db    ───────►  library copy, audio copies ◄───── ranking + player
                              pull/ack  edit queue, device list
-                                       (step 6: SoundCloud login)
  * home network; HTTPS via Tailscale
 ```
 
@@ -224,20 +245,21 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 | `snapshots/<n>.db` | library copy: tracks, playlists, artists/labels/albums, genres, MyTags, color names. Swapped atomically, last 3 kept |
 | `edits.db` | phone edits, state, conflicts, history. Never touched by a snapshot |
 | `audio/<uuid>.<ext>`, `art/<hash>.jpg` | phone copies, 400 px covers |
-| `secrets/` (0600) | TLS key, SC refresh token (step 6) |
+| `secrets/` (0600) | TLS key |
 
 ### Sync PC → server
 1. Desktop builds the full snapshot (JSON, gzip), key = track UUID, plus library ID and list of audio stream hashes. No delta protocol: full set is a few MB. Only in live mode; built under `db_lock()` from fresh strict reads; any failed table read or unresolved genre ID → abort, nothing sent.
    - Carries a rising sequence number + IDs of all phone edits finished at that moment (from the PC journal). Server rejects a lower number.
 2. Server checks schema version + library ID, writes new snapshot, switches pointer, returns missing audio/covers + tracks gone.
 3. Desktop makes missing copies one by one (FFmpeg, low priority), uploads in resumable chunks; server verifies SHA-256, then renames into place.
-4. Triggers: app start, library change (debounced 60 s), button "Sync now". Local file paths are not sent.
+   - Rule by probed codec, not file ending: MP3 + AAC → stream copied as is; everything else (AIFF, WAV, FLAC, ALAC) → AAC 256 kbit/s, stereo, ≤48 kHz. Unreadable or missing file → track listed, marked "no audio".
+4. Triggers: app start, button "Sync now", after a write the app makes (debounced 60 s), and when `master.db` changed on disk since the last snapshot (checked every 10 min; covers work done in Rekordbox). Local file paths are not sent.
 5. Audio of removed tracks deleted only after 7 days and never when a snapshot lost >20 % of tracks without user confirmation.
 
 ### Edits phone → PC
-1. Phone sends per track: edit ID (random), track UUID, per field `{base, new}`. Fields: Rating, ColorID, Comment, Genre. MyTags shown only.
+1. Phone sends per track: edit ID (random), track UUID, per **changed** field `{base, new}`. Fields: Rating, ColorID, Comment, Genre. MyTags shown only.
 2. Server stores, answers, shows the new value at once (overlay over the snapshot). Same edit ID twice = one edit. Phone goes to the next track only after the answer; on failure stays on the track, input kept.
-3. Desktop pulls open edits in order at app start, every 5 min and via button. Library live + Rekordbox closed, else wait and show the count.
+3. Desktop pulls open edits in order at app start and via button; a badge shows the count. No timer in v1. Library live + Rekordbox closed, else wait and show the count.
 4. **Journal on the PC** (own SQLite file, never in `master.db`): one row per edit ID + field: `intent` (old value, new value) before the write → `library_done` → `tags_done`, or `conflict` / `failed`. Checked first:
 
 | Journal | Action |
@@ -261,23 +283,25 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 9. Write through the same function as the desktop editor (library, then file tags), `db_lock()` per track.
 10. Result per edit back to the server: `applied` / `conflict` / `failed` + reason. Overlay for an edit ends only when a snapshot lists its ID.
 11. Track gone from the library → `failed`, listed on the PC, never dropped silently. File-tag failure → library value stays, retry, then shown.
+12. Before the first apply (T20): desktop editors send only fields the user changed; open views reload the tracks an apply touched.
 
 ### Login + devices
 1. First desktop code: server writes code + certificate fingerprint to `/data/pairing.txt` when no desktop is paired; 24 h, one use, deleted after use; owner = user ID set in the compose file, so the NAS file browser can open it. Or on demand: `docker exec … python -m app.server pair` (terminal only). Never in the log.
 2. Desktop settings → "Server": address + code + fingerprint in one pasted line. Desktop checks the certificate **before** sending the code, then pins it, stores the desktop token (OS keyring).
-3. "Connect phone": desktop asks server for a phone code, shows QR `<phone address>/#pair=<code>`, valid 2 min, renews itself while the dialog is open. Code sits after `#` → never sent in the request line. Page posts it, gets the phone token.
+3. "Connect phone": desktop asks server for a phone code, shows QR `<phone address>/#pair=<code>` + the code as text. Code: 8 characters without look-alikes (40 bit), valid 10 min, one use, void after 5 wrong tries. Does not change while the user types it. Code sits after `#` → never sent in the request line. Page posts it, gets the phone token.
    - Code is bound to its scope: desktop codes accepted on 8421 only, phone codes give `phone` only.
-   - Phone address = one setting. Browser login belongs to one address → switching from home address to Tailscale means scanning once more. Settings page says so; recommended: decide before pairing the phone.
+   - Phone address = one setting. Browser login belongs to one address → switching from home address to Tailscale means scanning once more. Chosen at T19, before the phone is paired (T10).
 4. Same code typeable in the page → covers Home Screen app (OQ10) and devices without camera.
 5. Device list + revoke in desktop settings, stored on the server. Every request, stream chunks included, checks the device row → revoke works at once, also from the CLI process. Last desktop cannot revoke itself without a warning.
-6. Scope `phone`: read library, stream, send edits, see own device. Scope `desktop`: sync, devices, SC. No route without auth except health, page files, `pair/complete`.
+6. Scope `phone`: read library, stream, send edits, see own device. Scope `desktop`: sync, devices. No route without auth except health, page files, `pair/complete`.
 
 ### Player
 - `POST /api/stream-tickets {track}` (Bearer) → random ticket, bound to device + track, 1 h, memory only. `<audio src="/api/stream/<ticket>">` with Range. Expired/restarted → page fetches a new ticket, continues at the position.
 - Needs two amendments in `coding-rules.md`: (1) ticket allowed for `GET /api/stream/` only; never a device token in a URL; ticket masked in access logs. (2) The server uses its own scope dependency instead of `require_session`, same rule: no mutating route without it.
 - Covers loaded by `fetch` with Bearer → no ticket.
 
-### SoundCloud (step 6)
+### Later: shared SoundCloud login (not part of this approval)
+- Comes with the first server-side SoundCloud feature, own approval. Design kept for then:
 0. First: all direct `sc_token` keyring readers in `app/main.py` go through one accessor; otherwise deleting the desktop copy breaks them.
 1. Login window stays in the desktop app (redirect `127.0.0.1:5001`). When a server is connected, desktop hands the refresh token over (8421 only), server confirms storage, desktop deletes its copy.
 2. Desktop asks server for the current access token; server alone refreshes (single flight, new token saved before use).
@@ -289,11 +313,11 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 1. **Server skeleton** — T01–T03
 2. **Login** — T04–T06
 3. **Library + audio to the server** — T07–T09
-4. **Phone app** — T10–T13 → usable for listening; ratings wait on the server until step 5
-5. **Edits back** — T14–T16
-6. **Shared SoundCloud login** — T17–T18
-   (MyTags on the phone: own follow-up after `own-rekordbox-db-layer`)
-7. **On the road** — T19
+4. **On the road** — T19 (fixes the phone address before the phone is paired)
+5. **Phone app** — T10–T13 → usable for listening; ratings wait on the server until step 6
+6. **Edits back** — T14, T15, T20, T16
+
+Later, own approvals: MyTags on the phone (after `own-rekordbox-db-layer`), shared SoundCloud login, timer-driven apply.
 
 ### Files touched
 - `app/server/` (new) — entry, routes, stores
@@ -303,7 +327,8 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 - `app/main.py` (edit) — desktop routes `/api/server-link/*`, all `require_session`
 - `app/auth.py` + `tests/test_require_session.py` (edit) — paired tokens out of the sidecar
 - `app/live_database.py` (edit) — expose UUID, strict fresh read of a track
-- `app/soundcloud_auth.py` (edit, step 6) — file store, remote owner
+- `frontend/src/components/RankingView.jsx` + other track editors (edit) — changed fields only, reload after apply
+- `.github/workflows/release.yml` (edit) — publish server image
 - `frontend/src/mobile/` + second Vite entry (new); settings page "Server" (new)
 - `Dockerfile.backend`, old compose — unusable today; removal is a separate decision
 - `docs/SECURITY.md`, `docs/architecture.md`, `.claude/rules/coding-rules.md`
@@ -312,14 +337,14 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 - Everything runs against a library **copy**. Return path meets the real library only after the user agrees to that run.
 
 ### Risks & rollback
-- Desktop: feature inert until a server is paired; "Disconnect" returns to today's state (SC token handed back first; server dead → log in to SoundCloud again on the PC).
+- Desktop: feature inert until a server is paired; "Disconnect" returns to today's state.
 - Server: delete container + volume. No original lies there.
 - Return path: daily `.phonesyncbak-` backup + off switch "Apply phone edits".
 
 ## Threat Model
 
 ### Assets
-- `master.db` integrity; device tokens; SC refresh token; audio copies
+- `master.db` integrity; device tokens; audio copies
 
 ### Trust boundaries
 - Phone → server: untrusted input, scope `phone`
@@ -330,19 +355,20 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 | ID | Threat | Mitigation in plan | Test covers |
 |---|---|---|---|
 | S1 | Unknown device reads library/audio | Auth on every route by default; allowlist of three | P1 |
-| S2 | Phone token used for sync/devices/SC | Scopes; desktop routes only on 8421 | P2 |
-| S3 | Pairing code guessed or reused | 64 bit, one use, 2 min, rate limit without loopback exemption | P3 |
+| S2 | Phone token used for sync/devices | Scopes; desktop routes only on 8421 | P2 |
+| S3 | Pairing code guessed or reused | 40 bit, one use, 10 min, void after 5 wrong tries, rate limit without loopback exemption | P3 |
 | S4 | Phone token read on home Wi-Fi (HTTP) | Narrow scope, revoke, Tailscale HTTPS option | residual |
-| S5 | Desktop token / SC token intercepted | TLS, fingerprint checked at pairing, then pinned | P4 |
+| S5 | Desktop token intercepted | TLS, fingerprint checked at pairing, then pinned | P4 |
 | S6 | Path traversal in upload/stream | Names built from validated UUID/hash only | P5 |
 | S7 | Ticket or code leaks via log/referrer | Fragment, masked log, `Referrer-Policy: no-referrer` | P6 |
 | S8 | Script injection through track text steals token | React escaping, CSP `script-src 'self'` | J3 |
 | S9 | Bad edit damages library | Validation, journal, base compare, backup, lock | P9–P12, P16 |
 | S10 | Disk filled by upload | Desktop scope only, declared size, free-space check | P7 |
-| S11 | Malicious website calls server via browser | No cookies, no CORS headers, Host check | P1 |
+| S11 | Malicious website calls server via browser | No cookies, no CORS headers; token stored per address → a foreign page has none | P1 |
 
 ### Residual risk
-- Phone over HTTP at home: someone in the same Wi-Fi could read the phone token, then read the library, stream, and queue edits. No access to desktop or SC.  SC token readable for whoever has admin rights on the NAS.
+- Phone over HTTP at home: someone in the same Wi-Fi could read the phone token, then read the library, stream, and queue edits. No access to desktop routes.
+- Whoever administers the NAS can read library copy, audio copies and stored edits.
 
 ## Migration Path
 
@@ -352,7 +378,7 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 - Sidecar stops accepting paired tokens (T04): unused today, avoids full-power phone tokens.
 
 ### Backfill / forward-compat
-- Protocol number in every sync call; mismatch → clear message "update server/app", nothing written.
+- Protocol number in every sync call; mismatch → clear message "update server/app", nothing written. Additive changes keep the number; server accepts current + previous.
 - Server databases carry a schema number; newer server migrates on start after copying the file.
 - Rollback: disconnect; old desktop version ignores the settings block.
 
@@ -369,7 +395,7 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 | Save edit → next track | ≤300 ms | untested | T13 |
 | Snapshot build + send, 5075 tracks | ≤20 s, UI not blocked | untested | T07 |
 | Phone page first load | ≤200 KB gz | — | build check T10 |
-| Apply 100 edits | ≤60 s | untested | T15 |
+| Apply 100 edits | ≤60 s | untested | T14 |
 
 ### Worst-case scenario
 - 20k tracks, 1000 waiting edits, weak NAS CPU. List pages of 200, SQLite indexes, no conversion on NAS. Apply in portions, lock released between tracks.
@@ -380,7 +406,7 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 - Open: `GET /api/health`, `POST /api/pair/complete`, page files
 - `phone`: `GET /api/library/{playlists|artists|labels|albums|genres|mytags}`, `GET /api/library/tracks?source=…`, `GET /api/art/{hash}`, `POST /api/stream-tickets`, `POST /api/edits`, `GET /api/status`
 - Ticket: `GET /api/stream/{ticket}`
-- `desktop` (8421): `POST /api/pair/start`, `GET|DELETE /api/devices`, `/api/sync/{snapshot,audio,art,edits,results}`, step 6 `/api/soundcloud/{handover,access-token,logout}`
+- `desktop` (8421): `POST /api/pair/start`, `GET|DELETE /api/devices`, `/api/sync/{snapshot,audio,art,edits,results}`
 
 ### Backend (sidecar)
 - New `/api/server-link/{status,connect,disconnect,sync,phone-code,devices,conflicts}` — `require_session`; apply under `db_lock()`
@@ -406,24 +432,24 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 
 | ID | Layer | Test file | Case | Covers |
 |---|---|---|---|---|
-| P1 | py | `tests/server/test_auth_default.py` | every registered route rejects missing token except allowlist; no CORS headers; foreign Host refused | S1, S11 |
+| P1 | py | `tests/server/test_auth_default.py` | every registered route rejects missing token except allowlist; no CORS headers | S1, S11 |
 | P2 | py | `tests/server/test_scopes.py` | phone token on each desktop route → 403; desktop route on 8420 → 404 | S2 |
-| P3 | py | `tests/server/test_pairing.py` | reuse, expiry, restart keeps code, desktop code on 8420 refused, flood from loopback proxy, revoke from other process stops a running stream | S3, step 2 |
+| P3 | py | `tests/server/test_pairing.py` | reuse, expiry, 5 wrong tries void the code, restart keeps code, desktop code on 8420 refused, flood from loopback proxy, revoke from other process stops a running stream | S3, step 2 |
 | P4 | py | `tests/server_link/test_tls_pin.py` | wrong fingerprint at first pairing → code not sent; other certificate later → token not sent | S5 |
 | P5 | py | `tests/server/test_paths.py` | `..`, absolute, foreign UUID | S6 |
 | P6 | py | `tests/server/test_log_redaction.py` | token/code/ticket absent from logs | S7 |
 | P7 | py | `tests/server/test_upload.py` | resume, wrong hash, disk full, cut connection | S10, step 3 |
 | P8 | py | `tests/server_link/test_snapshot.py` | round trip on library copy; tag-only file change → no upload; other library → confirm; >20 % loss → confirm | step 3 |
-| P9 | py | `tests/server_link/test_apply_cases.py` | full case table incl. chain of edits, NULL/empty comment, cleared genre, failed genre read, deleted track, PC value changed while dialog open | S9, step 5 |
+| P9 | py | `tests/server_link/test_apply_cases.py` | full case table incl. chain of edits, NULL/empty comment, cleared genre, failed genre read, deleted track, PC value changed while dialog open | S9, step 6 |
 | P10 | py | `tests/server_link/test_apply_crash.py` | stop after each journal step; lost answer + PC changes the value back → PC value stays; tag step retried | S9 |
 | P11 | py | `tests/server_link/test_apply_guards.py` | Rekordbox running, not live, bad values → nothing written | S9 |
 | P12 | integration | `tests/server_link/test_roundtrip_copy.py` | copy → server → edit → apply → read back with pyrekordbox; all other rows unchanged | S9, G2 |
-| P16 | py | `tests/server_link/test_snapshot_order.py` | snapshot built before, sent after an apply → overlay stays; lower number refused; backup keeps first set + 7 days | S9, step 5 |
-| P13 | py | `tests/server/test_soundcloud_owner.py` | parallel requests = one refresh; handover fails midway → login survives | step 6 |
-| P14 | ci | server image build + health check; import check: no heavy module, no `app.auth` | step 1 |
+| P16 | py | `tests/server_link/test_snapshot_order.py` | snapshot built before, sent after an apply → overlay stays; lower number refused; backup keeps first set + 7 days | S9, step 6 |
+| P17 | js + py | `frontend/src/components/*.test.js`, `tests/server_link/test_editor_fields.py` | desktop save sends changed fields only; value applied meanwhile survives a save of another field | G2, step 6 |
+| P14 | ci | server image build + health check; import check: no heavy module, no `app.auth`; image built for `amd64` + `arm64`; native start on loopback | step 1, G6 |
 | P15 | py | `tests/server_link/test_unpaired.py` | without server: no calls, SC + editing as before | G5 |
-| J1 | js | `frontend/src/mobile/*.test.js` | save failure keeps track + input | step 4 |
-| J2 | js | same | ticket renewal keeps position | step 4 |
+| J1 | js | `frontend/src/mobile/*.test.js` | save failure keeps track + input | step 5 |
+| J2 | js | same | ticket renewal keeps position | step 5 |
 | J3 | js | same | markup in title/comment shown as text; CSP header present | S8 |
 | D1 | device | checklist in Implementation Log | iPhone + (if present) Android: play, seek, lock screen, Home Screen login | OQ8, OQ10 |
 | D2 | device | same | budgets on the real NAS and phone | Perf table |
@@ -431,24 +457,23 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 ## Task Queue
 
 - [ ] T01 Server package with health route, settings, auth-by-default + slim `requirements-server.txt` — Step 1, P1, P14
-- [ ] T02 `Dockerfile.server` + compose file, non-root, `/data` volume; CI build — Step 1, P14
-- [ ] T03 Install guide + trial on the user's NAS (needs OQ9) — Step 1, D2
+- [ ] T02 `Dockerfile.server` + compose file, non-root, `/data` volume; release workflow publishes `amd64` + `arm64` — Step 1, P14
+- [ ] T03 Install guide + trial on the user's NAS or other box (needs OQ9) — Step 1, D2
 - [ ] T04 Device store: scope, path, stored codes; sidecar (`app/auth.py`) no longer accepts paired tokens; rate limit proxy-safe — Step 2, P2, P3
 - [ ] T05 Second port with own certificate; `pair` commands; pairing + device routes — Step 2, P2–P4, P6
-- [ ] T06 Desktop settings "Server": connect, phone QR, device list, revoke — Step 2, P4, P15
+- [ ] T06 Desktop settings "Server": connect, phone code + QR, device list, revoke — Step 2, P4, P15
 - [ ] T07 UUID + strict reads; snapshot build + receive with sequence number — Step 3, P8, P16
-- [ ] T08 Phone copies + covers: size estimate, conversion, resumable upload — Step 3, P5, P7, P8
+- [ ] T08 Phone copies + covers: codec probe, size estimate, conversion, resumable upload (needs OQ12) — Step 3, P5, P7, P8
 - [ ] T09 Read routes on the server — Step 3, P1, D2
-- [ ] T10 Phone page: pairing, one track, ticket player; **device check first** — Step 4, J2, J3, D1
-- [ ] T11 Phone: source list + track list — Step 4, D2
-- [ ] T12 Phone: ranking screen, read-only values, swipe — Step 4, D1
-- [ ] T13 Edit queue + overlay on server; saving on phone (edits wait, not applied yet) — Step 4, P9 (server part), J1
-- [ ] T14 Journal + apply engine on the PC, copy only, no switch in the app yet — Step 5, P9–P12, P16
-- [ ] T15 Conflict dialog — Step 5, P9
-- [ ] T16 Settings switch, automatic run, result messages; first real-library run only with the user's OK — Step 5, P11, P12
-- [ ] T17 SoundCloud: test second login (OQ7), file store, sole refresh on server — Step 6, P13
-- [ ] T18 One accessor for all `sc_token` readers, then desktop uses server login; handover, logout, fallback — Step 6, P13, P15
-- [ ] T19 Tailscale recipe, tried on the NAS — Step 7, D2
+- [ ] T19 Tailscale recipe, tried on the box; phone address chosen — Step 4, D2
+- [ ] T10 Phone page: pairing, one track, ticket player; **device check first** — Step 5, J2, J3, D1
+- [ ] T11 Phone: source list + track list — Step 5, D2
+- [ ] T12 Phone: ranking screen, read-only values, swipe — Step 5, D1
+- [ ] T13 Edit queue + overlay on server; saving on phone (edits wait, not applied yet) — Step 5, P9 (server part), J1
+- [ ] T14 Journal + apply engine on the PC, copy only, no switch in the app yet — Step 6, P9–P12, P16
+- [ ] T15 Conflict dialog — Step 6, P9
+- [ ] T20 Desktop editors send changed fields only; views reload after an apply — Step 6, P17
+- [ ] T16 Settings switch, run at start + button, badge, result messages; first real-library run only with the user's OK — Step 6, P11, P12
 
 ## Review
 
@@ -456,7 +481,14 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 - Main corrections: MyTags display-only (no writer exists); PC journal against silent overwrite after a lost answer; fresh strict reads; daily backups instead of 5 per 25 min; numbered snapshots; stored + scope-bound pairing codes; certificate fingerprint at first pairing; conflict dialog before automatic run; second scan when switching to Tailscale; SC readers behind one accessor.
 - Re-checked by the author in code: MyTag writer, metadata maps, backup pruning, `app.auth` import effects, `sc_token` readers.
 - Reviewer confirmed: size arithmetic, other `file:line` claims, scope of auth on today's routes.
-- Not verified by anyone: container on the user's NAS, iPhone behaviour, FFmpeg stream hash after tag change, SC second login. Each has a task (T03, T10, T08, T17). Web claims read by the author only, not re-checked by the reviewer.
+- Not verified by anyone: container on the user's NAS, iPhone behaviour, FFmpeg stream hash after tag change, Each has a task (T03, T10, T08). Web claims read by the author only, not re-checked by the reviewer.
+
+### 2026-12-23 — second pass by the author, user: "Arbeite den Plan nochmal kritisch durch"
+- Found in code: desktop ranking save writes all four fields → would undo a phone edit applied behind an open view. Fix: T20, no timer-driven apply.
+- Cut: shared SoundCloud login (no server feature uses it; NAS may be administered by others), Host check, self-renewing 2-min codes.
+- Added: Option D (ready-made server) as the cheaper route; image delivery (GHCR, two CPU types); codec probe; snapshot trigger for work done in Rekordbox; Tailscale before phone pairing; G6 got a test.
+- Corrected: effort L → XL; the first review's "every goal has a test" was wrong for G6.
+- Still unverified: as above, plus Option D details and the ALAC share.
 
 - [x] Every goal has a step and a test
 - [x] Every threat has a test or is listed as residual risk
@@ -465,12 +497,12 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 
 ## Approval Summary
 
-- **What it does:** A small server program without a window runs on your NAS. Your phone connects to it, so you can listen to tracks and rate them while the PC is off. The desktop app stays a separate program and is the only one that writes to your Rekordbox library.
-- **What you'll notice:** a settings page "Server" with a QR code for the phone and a list of all connected devices; a phone page with playlists, covers, player, stars, color, comment and genre. Your phone ratings go into Rekordbox while the desktop app is open and Rekordbox is closed, with a backup first. If both sides changed the same field, the app asks. Later: one SoundCloud login for both.
-- **Limits:** MyTags are only shown on the phone for now. New tracks and ratings move only while the desktop app runs. The server holds smaller listening copies (about 55 GB, estimated); the first upload takes hours. The NAS must support Docker. If you restore an old library backup, phone ratings applied after it are gone.
-- **Security:** at home the phone connection is unencrypted; someone in your Wi-Fi could read the phone's login, see and play the library, and send ratings. Tailscale avoids this. The audio player needs a small exception to the project's login rule.
-- **Scope:** 19 tasks, effort L, risk medium. Ratings reach Rekordbox only with step 5 of 7.
-- **Rollback:** disconnect the server and delete it on the NAS; the desktop app works as today.
+- **What it does:** A small server program without a window runs on your NAS (or any always-on box). Your phone connects to it, so you can listen to tracks and rate them while the PC is off. The desktop app stays a separate program and is the only one that writes to your Rekordbox library.
+- **What you'll notice:** a settings page "Server" with a code for the phone and a list of connected devices; a phone page with playlists, covers, player, stars, color, comment and genre. Phone ratings go into Rekordbox when you start the desktop app or press a button, Rekordbox closed, with a backup first. If both sides changed the same field, the app asks.
+- **Limits:** MyTags are only shown on the phone. New tracks and ratings move only while the desktop app runs. The server holds smaller listening copies (about 55 GB, estimated); the first upload takes hours. The box must run Docker. If you restore an old library backup, phone ratings applied after it are gone. SoundCloud stays on the PC for now.
+- **Security:** at home the phone connection is unencrypted; someone in your Wi-Fi could read the phone's login, see and play the library, and send ratings. Tailscale avoids this. Whoever administers the NAS can read what lies on it. Two project rules get a small exception (audio player, server login check).
+- **Scope:** 18 tasks, effort XL, risk medium. Ratings reach Rekordbox only with the last of 6 steps. A cheaper route exists (Option D: ready-made music server, stars only).
+- **Rollback:** disconnect the server and delete it; the desktop app works as today.
 
 ## Mockup
 
@@ -502,7 +534,7 @@ None yet.
 - [ ] `docs/FILE_MAP.md`
 - [ ] `docs/backend-index.md`
 - [ ] `docs/frontend-index.md`
-- [ ] `docs/SECURITY.md` + ticket rule in `.claude/rules/coding-rules.md`
+- [ ] `docs/SECURITY.md` + both rule exceptions (stream ticket, server login check) in `.claude/rules/coding-rules.md`
 - [ ] Changelog fragment `changelog.d/library-server-mobile.md`
 
 ## Links
