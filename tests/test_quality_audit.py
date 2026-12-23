@@ -648,6 +648,19 @@ def test_ffprobe_timeout_returns_when_a_child_of_ffprobe_keeps_its_pipes(
     assert time.monotonic() - t0 < 2.0 + 2.5
 
 
+def test_find_lossy_original_skips_backups_deleted_since_the_listing(tmp_path: Path) -> None:
+    older = tmp_path / "a.mp3.backup-20260501-100000"
+    newest = tmp_path / "a.mp3.backup-20260502-100000"
+    older.write_bytes(b"x")
+    newest.write_bytes(b"x")
+    track, listing = str(tmp_path / "a.aiff"), probe.DirListingCache()
+    assert probe.find_lossy_original(track, listing) == str(newest)
+    newest.unlink()
+    assert probe.find_lossy_original(track, listing) == str(older)
+    older.unlink()
+    assert probe.find_lossy_original(track, listing) is None
+
+
 def test_measure_file_raises_tool_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """PC run 2026-12-07: ffprobe that never started -> 56 files stored as undecodable (D)."""
     f = tmp_path / "t.aiff"

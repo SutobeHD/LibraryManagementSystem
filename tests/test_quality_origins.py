@@ -10,6 +10,7 @@ import asyncio
 import os
 import sqlite3
 import struct
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -265,10 +266,12 @@ def test_pin_skips_a_file_changed_since_its_record(qstore: Path, tmp_path: Path)
     assert origins.pin() == 1
 
 
+@pytest.mark.parametrize("forget", [scanner.clear_caches, scanner._sig_cache.clear])
 def test_file_replaced_before_its_record_got_a_digest_is_not_tied_to_it(
-    qstore: Path, tmp_path: Path
+    qstore: Path, tmp_path: Path, forget: Callable[[], None]
 ) -> None:
     # The import page and the duplicate scan write records too, without the report's pin().
+    # The app keeps a folder listing longer than a signature: it still names the backup.
     f = _aiff(tmp_path / "a.aiff", seed=1)
     backup = tmp_path / "a.m4a.backup-20260501-100000"
     backup.write_bytes(b"m" * 9_600_000)  # 256 kbps
@@ -279,7 +282,9 @@ def test_file_replaced_before_its_record_got_a_digest_is_not_tied_to_it(
     backup.unlink()
     pcm = _wav(_pcm(2, frames=50_000), b"")
     f.write_bytes(pcm)
-    assert _rate(_track(f))[0]["tier"] == "B"  # nothing to compare with: the careful side
+    forget()
+    report = scanner.build_report([_track(f)])
+    assert report["rows"][0]["tier"] == "B"  # nothing to compare with: the careful side
     assert origins.pin() == 0  # but never settled with the new file's digest
     origins.settle(str(f), "7", probe.file_signature(str(f)), None)
     assert store.get_origin(key) == written
