@@ -632,6 +632,52 @@ def test_merges_that_share_playlists_are_undone_in_any_order(
     assert fake.state() == before
 
 
+@pytest.mark.parametrize("oldest_first", [False, True])
+def test_two_merges_into_one_track_give_the_old_play_count_back(
+    live: _LiveLibrary, oldest_first: bool
+) -> None:
+    fake = live.live_db.fake
+    fake.contents["3"]["dj_play_count"] = 4
+    before = fake.state()
+    first = live_merge.merge(live, "1", ["2"])["run_id"]
+    later = live_merge.merge(live, "1", ["3"])["run_id"]
+    assert fake.contents["1"]["dj_play_count"] == 12
+    if oldest_first:
+        writes = fake.writes
+        with pytest.raises(live_merge.UndoConflict, match='"Dup B" was merged into "Keep"') as err:
+            live_merge.undo(live, first, skip_changed=True)
+        assert (err.value.can_skip, fake.writes) == (False, writes)
+    assert live_merge.undo(live, later)["skipped"] == []
+    assert live_merge.undo(live, first)["skipped"] == []
+    assert fake.state() == before
+
+
+@pytest.mark.parametrize("first", [0, 1])
+def test_two_merges_into_one_track_without_plays_are_undone_in_any_order(
+    live: _LiveLibrary, first: int
+) -> None:
+    fake = live.live_db.fake
+    before = fake.state()
+    # Dup B has no plays: only the first merge writes the count
+    runs = [live_merge.merge(live, "1", [dup])["run_id"] for dup in ("2", "3")]
+    live_merge.undo(live, runs[first])
+    live_merge.undo(live, runs[1 - first])
+    assert fake.state() == before
+
+
+def test_a_later_merge_that_is_over_does_not_block_the_undo(live: _LiveLibrary) -> None:
+    fake = live.live_db.fake
+    fake.contents["3"]["dj_play_count"] = 4
+    first = live_merge.merge(live, "1", ["2"])["run_id"]
+    live_merge.merge(live, "1", ["3"])
+    del fake.contents["3"]  # deleted in Rekordbox, as the dialog says
+    with pytest.raises(live_merge.UndoConflict, match='"Keep" has 12 plays now') as err:
+        live_merge.undo(live, first)
+    assert err.value.can_skip
+    live_merge.undo(live, first, skip_changed=True)
+    assert fake.contents["1"]["dj_play_count"] == 9  # 5 + the plays of the deleted Dup B
+
+
 def test_undo_waits_for_the_later_merge_of_the_kept_track(live: _LiveLibrary) -> None:
     fake = live.live_db.fake
     before = fake.state()

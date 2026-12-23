@@ -16,6 +16,14 @@ export const autoMasterPath = (group) => {
     return best?.path || group?.master || null;
 };
 
+/** The track of a group that its live merges kept: not one that was itself merged later. */
+export const keptMasterPath = (group, merges) => {
+    const isIn = (tracks, t) => tracks.some((m) => samePath(m.path, t.path));
+    const merged = merges.flatMap((m) => m.merged);
+    const kept = merges.map((m) => m.kept);
+    return (group?.duplicates || []).find((t) => isIn(kept, t) && !isIn(merged, t))?.path;
+};
+
 // Classes that mean "the same recording at full length as the reference".
 const COPY_CLASSES = new Set(['reference', 'exact', 'encode']);
 
@@ -127,6 +135,8 @@ const staysText = (s = {}) =>
         s.hot_cue_banks && count(s.hot_cue_banks, 'hot cue bank entry', 'hot cue bank entries'),
         s.related_tracks && count(s.related_tracks, 'related-tracks link'),
         s.tag_list && 'its Tag List entry',
+        s.playlist_folders &&
+            count(s.playlist_folders, 'entry on a playlist folder', 'entries on playlist folders'),
     ]
         .filter(Boolean)
         .join(', ');

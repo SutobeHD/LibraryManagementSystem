@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {
     autoMasterPath,
     defaultRemovePaths,
+    keptMasterPath,
     liveMergeConfirmText,
     mergeConfirmText,
     mergesOfGroup,
@@ -204,12 +205,21 @@ test('live confirm text says what moves, what stays and that it can be undone', 
             'No file is changed. You can undo the merge here.',
             '',
             'Does not move, stays on the duplicate:',
-            '• Song.mp3: My Tags A, B, C +2, rating 5, colour Vocal, 1 hot cue, smart playlists Groove, 3 history entries',
+            '• Song.mp3: My Tags A, B, C +2, rating 5, colour Vocal, 1 hot cue, smart playlists Groove, 3 history entries, 2 entries on playlist folders',
             '',
             'Could not be checked: hot cue banks.',
         ].join('\n')
     );
     assert.doesNotMatch(message, /Remove/);
+});
+
+test('keptMasterPath skips a kept track that was merged into another one later', () => {
+    const [a, b, k] = ['C:/m/a.mp3', 'C:/m/b.mp3', 'C:/m/k.mp3'].map((path) => ({ path }));
+    const group = { duplicates: [k, a, b] };
+    const first = { kept: k, merged: [a] };
+    assert.equal(keptMasterPath(group, []), undefined);
+    assert.equal(keptMasterPath(group, [first]), k.path);
+    assert.equal(keptMasterPath(group, [{ kept: b, merged: [k] }, first]), b.path);
 });
 
 test('live confirm text warns about a possible match and leaves empty parts out', () => {

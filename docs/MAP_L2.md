@@ -2753,8 +2753,7 @@ node:test — `node --test frontend/src/utils/downloadFormat.test.js`
 Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
 
 - `autoMasterPath()` — Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
-- `isCopyMember()`
-- `defaultRemovePaths()` — Paths a merge removes by default when `keepPath` is kept: copies only.
+- `defaultRemovePaths()` — export const keptMasterPath = (group, merges) => { const isIn = (tracks, t) => tracks.some((m) => s…
 - `formatDuration()`
 - `mergeConfirmText()` — const mergedMembers = (group, keepPath, removePaths, maxRows) => { const members = (group?.duplicat…
 - `liveMergeConfirmText()` — const staysText = (s = {}) => [ s.my_tags?.length && `My Tags ${names(s.my_tags)}`, s.rating && `ra…
@@ -5223,6 +5222,9 @@ Duplicate merges of an XML library, and the routes that stay refused in live mod
 - `test_undo_refuses_rows_changed_since_and_can_undo_the_rest()`
 - `test_undo_puts_an_entry_back_whatever_else_changed_in_the_playlist()`
 - `test_merges_that_share_playlists_are_undone_in_any_order()`
+- `test_two_merges_into_one_track_give_the_old_play_count_back()`
+- `test_two_merges_into_one_track_without_plays_are_undone_in_any_order()`
+- `test_a_later_merge_that_is_over_does_not_block_the_undo()`
 - `test_undo_waits_for_the_later_merge_of_the_kept_track()`
 - `test_a_merge_cut_off_by_a_crash_can_be_undone()`
 - `test_a_half_written_undo_record_is_no_merge()`

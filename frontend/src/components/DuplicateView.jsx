@@ -58,6 +58,7 @@ import {
     defaultRemovePaths,
     formatDuration,
     isCopyMember,
+    keptMasterPath,
     liveMergeConfirmText,
     mergeConfirmText,
     mergesOfGroup,
@@ -306,8 +307,7 @@ const GroupDetail = ({ group, mode, merges, onMergeSuccess }) => {
         [merges]
     );
     // After a live merge the kept track stays the group's master.
-    const keptPath = members.find((t) => merges.some((m) => samePath(m.kept.path, t.path)))?.path;
-    const startMaster = keptPath || autoMasterPath(group);
+    const startMaster = keptMasterPath(group, merges) || autoMasterPath(group);
     const [masterPath, setMasterPath] = useState(startMaster);
     const [removePaths, setRemovePaths] = useState(() => defaultRemovePaths(group, startMaster));
     const [mergePlayCounts, setMergePlayCounts] = useState(true);

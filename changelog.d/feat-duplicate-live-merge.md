@@ -6,8 +6,9 @@
     comment, audio files are not touched. Rekordbox has to be closed.
   - Added: the confirm dialog names what does not move and stays on the
     duplicate: My Tags, rating, colour, hot and memory cues, smart playlists,
-    history.
+    history, entries on playlist folders.
   - Added: "Undo merge" in the group puts playlists, play count and comments
     back, also after a restart. Anything changed since the merge is listed
-    first and kept. Before the first merge of a session the app saves a copy
+    first and kept. Two merges that added plays to the same track are undone
+    newest first. Before the first merge of a session the app saves a copy
     of `master.db` (`master.db.dupmergebak-...`, the last 3 are kept).

@@ -743,6 +743,27 @@ def _undo_writes(
     return _in_order(steps, contents), conflicts
 
 
+def _later_play_merge(mdb: Any, runs: list[dict[str, Any]], run: dict[str, Any]) -> str | None:
+    """Duplicates of a newer merge that also added plays to ``run``'s kept track.
+
+    Both recorded absolute counts, so only newest first leads back to the old one. A merge
+    that cannot be undone any more (a track of it was deleted) does not block. ``runs`` is
+    :func:`_active_runs`, newest first.
+    """
+    if _recorded_plan(run).plays is None:
+        return None
+    kept_id = run["note"]["kept"]["id"]
+    for later in runs[: runs.index(run)]:
+        merged = later["note"]["merged"]
+        if (
+            later["note"]["kept"]["id"] == kept_id
+            and _recorded_plan(later).plays is not None
+            and all(mdb.get_content_by_id(m["id"]) is not None for m in merged)
+        ):
+            return ", ".join(f'"{m["title"]}"' for m in merged)
+    return None
+
+
 def undo(db: Any, run_id: str, skip_changed: bool = False) -> dict[str, Any]:
     """Put playlists, play count and comments back to what they were before ``run_id``.
 
@@ -754,17 +775,23 @@ def undo(db: Any, run_id: str, skip_changed: bool = False) -> dict[str, Any]:
     with db_lock():
         live = _live(db)
         mdb = live.db
-        run = next((r for r in _active_runs(db) if r["run_id"] == run_id), None)
+        runs = _active_runs(db)
+        run = next((r for r in runs if r["run_id"] == run_id), None)
         if run is None:
             raise LookupError("no such merge, or it is undone already")
         kept = run["note"]["kept"]
-        for later in _active_runs(db):
+        for later in runs:
             if kept["id"] in (m["id"] for m in later["note"]["merged"]):
                 into = later["note"]["kept"]["title"]
                 raise UndoConflict(
                     [f'"{kept["title"]}" was merged into "{into}" since, undo that merge first'],
                     can_skip=False,
                 )
+        if merged_later := _later_play_merge(mdb, runs, run):
+            raise UndoConflict(
+                [f'{merged_later} was merged into "{kept["title"]}" since, undo that merge first'],
+                can_skip=False,
+            )
         titles = {t["id"]: t["title"] for t in (run["note"]["kept"], *run["note"]["merged"])}
         gone = [t for cid, t in titles.items() if mdb.get_content_by_id(cid) is None]
         if gone:
