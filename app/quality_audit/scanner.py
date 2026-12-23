@@ -363,7 +363,8 @@ def _listing() -> probe.DirListingCache:
 def clear_caches() -> None:
     """Forget file signatures + directory listings (tests, after file operations)."""
     _sig_cache.clear()
-    _listing_holder["at"] = 0.0
+    # Not "at" = 0.0: monotonic() counts from boot, so within the TTL that is not in the past.
+    _listing_holder["listing"] = probe.DirListingCache()
 
 
 def _signature(path: str) -> tuple[int, int] | None:

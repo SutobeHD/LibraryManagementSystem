@@ -673,6 +673,18 @@ def test_measure_file_raises_tool_failure(tmp_path: Path, monkeypatch: pytest.Mo
         scanner.measure_file(str(f), listing)
 
 
+def test_clear_caches_drops_listings_right_after_boot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CI 2026-12-23: a runner booted under LISTING_TTL_S ago kept the listing it should drop."""
+    monkeypatch.setattr(scanner.time, "monotonic", lambda: 30.0)
+    scanner.clear_caches()
+    assert scanner._listing().names(str(tmp_path)) == []
+    (tmp_path / "a.mp3").write_bytes(b"x")
+    scanner.clear_caches()
+    assert scanner._listing().names(str(tmp_path)) == ["a.mp3"]
+
+
 def _child_decoder(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
     """Every ffmpeg the decode starts is ``python -c <code>`` instead (no ffmpeg needed)."""
     real_popen = subprocess.Popen
