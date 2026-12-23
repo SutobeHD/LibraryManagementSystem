@@ -475,31 +475,29 @@ const TopBar = ({
  * stay fully immersive.
  */
 const WorkspaceNav = ({ items, activeTab, setActiveTab, rightSlot }) => (
-    <div className="flex items-stretch h-7 bg-mx-shell/40 border-b border-line-subtle shrink-0 px-2 gap-1 select-none">
-        {items.map((it) => {
-            const Icon = it.icon;
-            const active = activeTab === it.tab;
-            return (
-                <button
-                    key={it.tab}
-                    onClick={() => setActiveTab(it.tab)}
-                    className={`flex items-center gap-1.5 px-2.5 my-0.5 rounded-sm text-[10px] whitespace-nowrap transition-colors ${
-                        active
-                            ? 'bg-mx-selected text-ink-primary font-medium'
-                            : 'text-ink-secondary hover:text-ink-primary hover:bg-mx-hover'
-                    }`}
-                >
-                    <Icon size={12} className={active ? 'text-amber2' : 'opacity-70'} />
-                    {it.label}
-                </button>
-            );
-        })}
-        {rightSlot && (
-            <>
-                <div className="flex-1 min-w-[8px]" />
-                <div className="flex items-center pr-0.5">{rightSlot}</div>
-            </>
-        )}
+    <div className="flex items-stretch min-h-7 bg-mx-shell/40 border-b border-line-subtle shrink-0 px-2 gap-1 select-none">
+        {/* Wraps: the 12 Utilities tabs are 1124 px wide, the last one was out of reach at 1024. */}
+        <div className="flex flex-wrap grow min-w-0 gap-x-1">
+            {items.map((it) => {
+                const Icon = it.icon;
+                const active = activeTab === it.tab;
+                return (
+                    <button
+                        key={it.tab}
+                        onClick={() => setActiveTab(it.tab)}
+                        className={`flex items-center gap-1.5 h-[23px] px-2.5 my-0.5 rounded-sm text-[10px] whitespace-nowrap transition-colors ${
+                            active
+                                ? 'bg-mx-selected text-ink-primary font-medium'
+                                : 'text-ink-secondary hover:text-ink-primary hover:bg-mx-hover'
+                        }`}
+                    >
+                        <Icon size={12} className={active ? 'text-amber2' : 'opacity-70'} />
+                        {it.label}
+                    </button>
+                );
+            })}
+        </div>
+        {rightSlot && <div className="flex items-center pl-1 pr-0.5">{rightSlot}</div>}
     </div>
 );
 
@@ -1177,7 +1175,7 @@ const App = () => {
                 onUnloadLibrary={handleUnloadLibrary}
             />
 
-            <main className="flex-1 min-h-0 overflow-hidden relative z-10 bg-mx-deepest flex flex-col">
+            <main className="flex-1 min-h-0 overflow-clip relative z-10 bg-mx-deepest flex flex-col">
                 {currentWorkspace.items.length > 1 && (
                     <WorkspaceNav
                         items={currentWorkspace.items}
