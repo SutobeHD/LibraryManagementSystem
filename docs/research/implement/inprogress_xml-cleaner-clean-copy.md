@@ -103,7 +103,7 @@ Answer: "Saeubern (Empfohlen): Bericht der Defekte, Vorschau, dann eine saubere 
 - [x] T4 jobs with progress + cancel, routes
 - [x] T5 loader on its own route and page
 - [x] T6 cleaner UI
-- [ ] T7 PC proof (real exports, defect file, whole library), registry, docs
+- [ ] T7 PC proof (real exports, defect file, whole library), registry, docs: done 2026-12-19. Open: UI check in the browser and in the desktop window
 
 ## Implementation Log
 
