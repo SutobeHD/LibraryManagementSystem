@@ -5075,6 +5075,7 @@ scripts/decision_answers.py: answers from the dev dashboard land in _decisions.t
 - `test_the_real_check_accepts_a_copy_and_rejects_a_broken_registry()`
 - `test_user_part_and_user_only()`
 - `test_brief_names_worktrees_with_uncommitted_answers()`
+- `test_two_detached_worktrees_on_one_commit_both_keep_their_answers()` — Real git: the second worktree must not replace the first one in collect_sites().
 
 ### `tests/test_dev_dashboard.py`
 

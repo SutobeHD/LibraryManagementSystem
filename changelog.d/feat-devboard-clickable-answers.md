@@ -11,3 +11,5 @@
     answers.
   - Fixed: a busy port 8765 no longer ends the program; without `--port` it
     takes the next free port up to 8775.
+  - Fixed: several worktrees detached on the same commit no longer replace each
+    other in `feature_map.py --active` / `--brief` and on the page.

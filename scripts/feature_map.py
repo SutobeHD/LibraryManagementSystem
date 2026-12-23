@@ -897,7 +897,7 @@ class Site:
             bits.append(f"PR#{self.pr}")
         if self.current:
             bits.append("(dieser Checkout)")
-        elif self.worktree:
+        elif self.worktree and not self.name.endswith(f"[{self.worktree}]"):
             bits.append(f"[{self.worktree}]")
         return " ".join(bits)
 
@@ -1044,6 +1044,10 @@ def collect_sites(
                 site = Site(f"detached@{head[:7]}", head, "detached")
                 with contextlib.suppress(RuntimeError):
                     site.last = _git("log", "-1", "--format=%cs", head).strip()
+                # Several worktrees can sit detached on one commit: each stays its own site.
+                for tag in (rel, path.as_posix()):
+                    if site.name in sites:
+                        site.name = f"detached@{head[:7]} [{tag}]"
             sites[site.name] = site
         site.worktree = rel
         site.dirty = dirty

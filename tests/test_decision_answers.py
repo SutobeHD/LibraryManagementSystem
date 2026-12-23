@@ -3,6 +3,7 @@ change nothing but the one entry. Every test works on a temp copy, never on the 
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -246,3 +247,48 @@ def test_brief_names_worktrees_with_uncommitted_answers(monkeypatch: pytest.Monk
     site = fm.Site("detached@abc", "abc", "detached", worktree="wt/board", answers=2)
     assert "wt/board (2)" in fm._answers_line([site])
     assert fm._answers_line([fm.Site("x", "y", "branch")]) == ""
+
+
+def test_two_detached_worktrees_on_one_commit_both_keep_their_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real git: the second worktree must not replace the first one in collect_sites()."""
+    root = tmp_path / "repo"
+    rel = "docs/features/_decisions.toml"
+
+    def git(*args: str) -> None:
+        ident = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+        plain = ("-c", "commit.gpgsign=false", "-c", "core.autocrlf=false")
+        cmd = ["git", *ident, *plain, *args]
+        subprocess.run(cmd, cwd=root, check=True, capture_output=True, timeout=60)
+
+    (root / rel).parent.mkdir(parents=True)
+    (root / rel).write_text(SAMPLE, encoding="utf-8", newline="\n")
+    (root / "README.md").write_text("x\n", encoding="utf-8", newline="\n")
+    git("init", "-q", "-b", "main")
+    git("add", ".")
+    git("commit", "-q", "-m", "init")
+    # "same" twice outside the repo: the short name is taken as well.
+    board, other = root / "wt" / "board", root / "wt" / "other"
+    outside = [tmp_path / d / "same" for d in "ab"]
+    for path in (board, other, *outside):
+        git("worktree", "add", "-q", "--detach", str(path))
+    for path in (board, *outside):
+        text = da.set_answer(SAMPLE, "single", "A: so", TODAY)
+        (path / rel).write_text(text, encoding="utf-8", newline="\n")
+    (other / "README.md").write_text("y\n", encoding="utf-8", newline="\n")
+
+    run = fm._git
+    monkeypatch.setattr(fm, "_git", lambda *a, cwd=root, **kw: run(*a, cwd=cwd, **kw))
+    monkeypatch.setattr(fm, "REPO", root)
+    monkeypatch.setattr(fm, "DECISIONS_FILE", root / rel)
+    monkeypatch.setattr(fm, "_load_cache", dict)
+    monkeypatch.setattr(fm, "_save_cache", lambda _cache: None)
+    reg = fm.Registry({"base": "main"}, [], {}, [], [])
+    sites, _ = fm.collect_sites(reg, fm.Mapper(reg), pr_max_age=0, prs={})
+
+    detached = [s for s in sites if s.kind == "detached"]
+    assert len(detached) == len({s.name for s in detached}) == 4
+    line = fm._answers_line(sites)
+    assert "wt/board (1)" in line and line.count("same (1)") == 2 and "other" not in line
+    assert all(s.label().count(s.worktree) == 1 for s in detached if s.worktree != "same")
