@@ -889,6 +889,7 @@ class Site:
     unmapped: list[str] = field(default_factory=list)
     stale: bool = False
     parked: bool = False
+    answers: int = 0  # decisions answered in this worktree (dev dashboard), not committed
 
     def label(self) -> str:
         bits = [self.name]
@@ -914,6 +915,17 @@ def _worktrees() -> list[dict]:
         key, _, val = line.partition(" ")
         cur[key] = val or True
     return items
+
+
+def _uncommitted_answers(worktree: Path, dirty: set[str]) -> int:
+    rel = DECISIONS_FILE.relative_to(REPO).as_posix()
+    if rel not in dirty:
+        return 0
+    try:
+        diff = _git("diff", "-U0", "HEAD", "--", rel, cwd=worktree)
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        return 0
+    return len(re.findall(r"""^\+status\s*=\s*["']beantwortet["']""", diff, re.M))
 
 
 def _dirty_files(path: Path) -> set[str]:
@@ -1035,6 +1047,7 @@ def collect_sites(
             sites[site.name] = site
         site.worktree = rel
         site.dirty = dirty
+        site.answers = _uncommitted_answers(path, dirty)
         site.current = path.resolve() == current_top
 
     ordered = list(sites.values())
@@ -1181,6 +1194,17 @@ def _site_line(s: Site, reg: Registry, limit: int = 6) -> str:
     return f"  {s.label()} ({', '.join(extra)}) -> {shown or '(keine kartierten Features)'}"
 
 
+def _answers_line(sites: list[Site]) -> str:
+    """Answers the user clicked in the dev dashboard that no session has committed yet."""
+    hits = [f"{s.worktree or s.name} ({s.answers})" for s in sites if s.answers]
+    if not hits:
+        return ""
+    return (
+        f"Antworten des Users, noch in keinem Commit: {', '.join(hits)} -> git diff "
+        "docs/features/_decisions.toml dort, per PR übernehmen (.claude/commands/devboard.md)"
+    )
+
+
 def cmd_brief(reg: Registry, sites: list[Site], overlaps: dict[str, list[str]]) -> None:
     print(f"Feature-Map ({len(reg.features)} Features, docs/features/): {_fmt_counts(reg)}")
     print(f"Phasen: {_fmt_phases(reg)}")
@@ -1199,6 +1223,8 @@ def cmd_brief(reg: Registry, sites: list[Site], overlaps: dict[str, list[str]]) 
             f"Liegengeblieben (>{days} Tage): {len(stale)} Branches, "
             f"geparkt (Backups): {len(parked)} - Details: --active"
         )
+    if answers := _answers_line(sites):
+        print(answers)
     if overlaps:
         items = [f"{fid} <- {' + '.join(names)}" for fid, names in list(overlaps.items())[:6]]
         print("Überschneidungen: " + "; ".join(items))
@@ -1213,6 +1239,8 @@ def cmd_brief(reg: Registry, sites: list[Site], overlaps: dict[str, list[str]]) 
 
 
 def cmd_active(reg: Registry, sites: list[Site], overlaps: dict[str, list[str]]) -> None:
+    if answers := _answers_line(sites):
+        print(f"{answers}\n")
     for title, group in (
         ("Aktive Baustellen", [s for s in sites if not s.stale]),
         ("Liegengeblieben", [s for s in sites if s.stale and not s.parked]),

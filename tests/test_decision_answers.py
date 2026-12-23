@@ -235,3 +235,14 @@ def test_user_part_and_user_only(
         assert any(error in e for e in errors)
     else:
         assert errors == [] and reg.features["f"].user_share == share
+
+
+def test_brief_names_worktrees_with_uncommitted_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    diff = '-status = "offen"\n+antwort = "A"\n+status = "beantwortet"  # x\n+status = "offen"\n'
+    monkeypatch.setattr(fm, "_git", lambda *_a, **_k: diff)
+    changed = {"docs/features/_decisions.toml"}
+    assert fm._uncommitted_answers(ROOT, changed) == 1
+    assert fm._uncommitted_answers(ROOT, {"README.md"}) == 0
+    site = fm.Site("detached@abc", "abc", "detached", worktree="wt/board", answers=2)
+    assert "wt/board (2)" in fm._answers_line([site])
+    assert fm._answers_line([fm.Site("x", "y", "branch")]) == ""

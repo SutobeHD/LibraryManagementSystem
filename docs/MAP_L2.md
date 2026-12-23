@@ -5074,6 +5074,7 @@ scripts/decision_answers.py: answers from the dev dashboard land in _decisions.t
 - `test_undo_restores_head_and_only_while_uncommitted()`
 - `test_the_real_check_accepts_a_copy_and_rejects_a_broken_registry()`
 - `test_user_part_and_user_only()`
+- `test_brief_names_worktrees_with_uncommitted_answers()`
 
 ### `tests/test_dev_dashboard.py`
 
