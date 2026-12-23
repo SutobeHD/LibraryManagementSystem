@@ -14,6 +14,7 @@ import pytest
 
 from app import audio_fingerprint as afp
 from app import duplicate_scan as ds
+from app.quality_audit.origins import Origin
 from tests.test_audio_fingerprint import SR, make_fp, music_like
 
 
@@ -147,11 +148,20 @@ def test_build_groups_classes_reference_and_order() -> None:
     assert trimmed["duration_s"] == 380.0
 
 
-def _groups_of(items: list[tuple[str, np.ndarray, float, int]]) -> list[dict[str, Any]]:
-    """build_groups over (name, pcm, length s, size bytes) plus 6 unrelated tracks."""
+def _groups_of(
+    items: list[tuple[str, np.ndarray, float, int]], **made_from: Origin
+) -> list[dict[str, Any]]:
+    """build_groups over (name, pcm, length s, size bytes) plus 6 unrelated tracks.
+
+    ``made_from``: file name without extension -> the lossy file an AIFF came from.
+    """
     items = items + [(f"x {i}.mp3", music_like(60, 400 + i), 250.0, 9_000_000) for i in range(6)]
     stats = [ds.FileStat(f"/m/{n}", ds.path_key(f"/m/{n}"), size, 1) for n, _, _, size in items]
-    return ds.build_groups(stats, [make_fp(pcm, dur) for _, pcm, dur, _ in items])
+    return ds.build_groups(
+        stats,
+        [make_fp(pcm, dur) for _, pcm, dur, _ in items],
+        made_from={ds.path_key(f"/m/{n}.aiff"): o for n, o in made_from.items()},
+    )
 
 
 def _members(group: dict[str, Any]) -> list[tuple[str, str]]:
@@ -199,6 +209,25 @@ def test_reference_among_full_length_copies_is_lossless_then_bitrate() -> None:
     (group,) = _groups_of([("song.flac", base, 299.0, 30_000_000), *mp3s])
     assert _members(group)[0] == ("song.flac", ds.KIND_REFERENCE)
     assert {kind for _, kind in _members(group)[1:]} == {ds.KIND_ENCODE}
+
+
+def test_reference_takes_a_converted_file_for_the_lossy_one_it_came_from() -> None:
+    """An AIFF made from an MP3 128 was "lossless" and beat the MP3 320 of the song."""
+    base = music_like(120, 12)
+    aiff = ("converted.aiff", noisy(base, 200, 4), 300.0, 53_000_000)
+    mp3 = ("song 320.mp3", noisy(base, 60, 3), 300.0, 12_000_000)
+    real = ("song.flac", base, 300.0, 30_000_000)
+
+    def best(*items: tuple[str, np.ndarray, float, int], **made_from: Origin) -> str:
+        (group,) = _groups_of(list(items), **made_from)
+        return Path(group["master"]).name
+
+    assert best(aiff, mp3) == "converted.aiff"  # nothing known: by its extension
+    assert best(aiff, mp3, converted=Origin("mp3", 128)) == "song 320.mp3"
+    assert best(aiff, mp3, converted=Origin("mp3", None)) == "song 320.mp3"
+    assert best(aiff, mp3, real, converted=Origin("mp3", 128)) == "song.flac"
+    low = ("song 96.mp3", *mp3[1:3], 3_600_000)
+    assert best(aiff, low, converted=Origin("mp3", 128)) == "converted.aiff"
 
 
 @pytest.mark.parametrize(
@@ -325,7 +354,7 @@ def test_split_of_a_big_component_looks_up_each_pair_about_once(
         return known(ref, other, rel)
 
     monkeypatch.setattr(ds, "_known_relation", counting)
-    groups = ds._split_component(set(range(n)), relations, stats, fps)
+    groups = ds._split_component(set(range(n)), relations, stats, fps, {})
     assert n > ds.MAX_DIRECT_COMPONENT
     grouped = [x for ref, attached in groups for x in (ref, *(m for m, _rel in attached))]
     assert groups and len(grouped) == len(set(grouped))

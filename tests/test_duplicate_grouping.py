@@ -15,11 +15,15 @@ import shutil
 import time
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 import app.main as main
+from app import audio_fingerprint as afp
+from app.quality_audit import origins, store
+from tests.test_audio_fingerprint import make_fp, music_like
 
 
 def _legacy_group_duplicates(
@@ -189,6 +193,39 @@ def test_run_duplicate_scan_end_to_end_real_decode(
         assert [d["match_class"] for d in group["duplicates"]] == ["reference", "exact"]
     finally:
         main._dup_jobs.pop(job_id, None)
+
+
+def test_scan_rates_a_converted_file_by_what_it_was_made_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The library's lossy origins reach the pick of a group's best copy."""
+    monkeypatch.setenv(store.ENV_DB_PATH, str(tmp_path / "q.db"))
+    store.close()
+    aiff, mp3 = tmp_path / "a.aiff", tmp_path / "b.mp3"
+    for f, size in ((aiff, 5_300_000), (mp3, 1_200_000)):
+        with f.open("wb") as fh:
+            fh.truncate(size)
+    tracks = [{"ID": "1", "path": str(aiff)}, {"ID": "2", "path": str(mp3)}]
+    lib = SimpleNamespace(loaded=True, get_all_tracks=lambda: tracks)
+    monkeypatch.setattr(main, "db", lib)
+    audio = make_fp(music_like(28, 3), 30.0)
+    monkeypatch.setattr(afp, "compute", lambda _path, **_kw: audio)
+
+    def master() -> str:
+        try:
+            asyncio.run(main._run_duplicate_scan("o1", [str(aiff), str(mp3)]))
+            job = main._dup_jobs["o1"]
+            assert job["status"] == "done", job.get("error")
+            return job["groups"][0]["master"]
+        finally:
+            main._dup_jobs.pop("o1", None)
+
+    try:
+        assert master() == str(aiff)
+        origins.record(str(aiff), "1", origins.Origin("mp3", 128))
+        assert master() == str(mp3)
+    finally:
+        store.close()
 
 
 # --- library location index (enrichment + merge) ---

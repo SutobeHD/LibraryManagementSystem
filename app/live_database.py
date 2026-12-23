@@ -1302,8 +1302,9 @@ class LiveRekordboxDB:
     def update_track_path(self, tid: str, new_path: str) -> bool:
         """Point a row at its renamed file: ``FolderPath`` (full path) + ``FileNameL``.
 
-        Same two columns ``library_format_swap`` writes when it relinks a row. False
-        (cache untouched) when the row is unknown or the write fails.
+        Same two columns ``library_format_swap`` writes when it relinks a row, the path
+        with forward slashes as Rekordbox stores it. False (cache untouched) when the row
+        is unknown or the write fails.
         """
         from .database import db_lock
 
@@ -1315,14 +1316,14 @@ class LiveRekordboxDB:
                 if item is None:
                     logger.warning("op=update_track_path tid=%s unknown row", tid)
                     return False
-                item.folder_path = str(target)
+                item.folder_path = target.as_posix()
                 item.file_name_l = target.name
                 self.db.update_content(item)
         except Exception as e:  # rbox raises its own MasterDbError (no common base)
             logger.error("op=update_track_path tid=%s write failed: %s", tid, e)
             return False
         if tid in self.tracks:
-            self.tracks[tid]["path"] = str(target)
+            self.tracks[tid]["path"] = target.as_posix()
         return True
 
     def update_track_metadata(self, tid: str, updates: dict[str, Any]) -> bool:
