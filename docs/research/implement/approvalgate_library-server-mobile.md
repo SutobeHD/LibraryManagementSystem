@@ -25,6 +25,7 @@ superseded_by: []
 - 2026-12-23 — `implement/approvalgate_` — 15 review findings worked in; waiting for the user
 - 2026-12-23 — `implement/approvalgate_` — second critical pass (user request): SoundCloud login cut from v1, desktop editors fixed first (T20), Option D added, effort XL; still waiting for the user
 - 2026-12-23 — `implement/approvalgate_` — user: as much data as possible on the phone → B over D; layered variant (Option E) checked, rejected; Navidrome on the `audio/` folder noted as later add-on
+- 2026-12-23 — `implement/approvalgate_` — user wants both: DJ page + plain listening app → G7, step 7, T21
 
 ## Original Idea (verbatim — never edit)
 
@@ -54,6 +55,7 @@ Phone app planned so far needs desktop app open on a PC. Phone use happens when 
 - G4 — moved out of v1 (shared SoundCloud login), see `### Later`
 - G5 — desktop app without server behaves exactly as today
 - G6 — same server program also starts on a PC: Docker image anywhere; native start for development, desktop port then on loopback without TLS
+- G7 — besides the own phone page (DJ view), a plain listening app on the phone: ready-made music server (Navidrome) reads the server's listening copies; any Subsonic app plays them, offline too (user 2026-12-23)
 
 **Non-goals (v1)**
 - Analysis, USB export, downloads or `master.db` on the server
@@ -61,6 +63,7 @@ Phone app planned so far needs desktop app open on a PC. Phone use happens when 
 - **Changing MyTags on the phone** — shown only. rbox 0.1.7 cannot write them (`app/live_database.py:1533`); comes after `own-rekordbox-db-layer`
 - **Shared SoundCloud login** — server has no SoundCloud feature in v1; a token on a NAS that others may administer = risk without use
 - Timer-driven apply while the desktop app is open (start + button only)
+- Stars or playlists changed in the listening app coming back to Rekordbox
 - Native iOS/Android app
 - Several users / several libraries per server
 - Public internet exposure (no port forward, no Funnel)
@@ -191,7 +194,7 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 - Sketch: `app/server/` with own entry + requirements; PC pushes copy, pulls edits
 - Pros: `master.db` untouched by network; small attack surface; light on NAS; each program works alone
 - Cons: sync code; library only as fresh as last PC run
-- Effort: XL — 18 tasks, T05/T08/T13/T14 likely two PRs each
+- Effort: XL — 19 tasks, T05/T08/T13/T14 likely two PRs each
 - Risk: medium (return path), low elsewhere
 - Prior-art match: USB metadata sync pattern
 
@@ -218,7 +221,7 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 - Adds: second container, second login on the phone (Subsonic password next to the device token), mapping Rekordbox track ↔ Navidrome track by path, originals must lie on the NAS, converting load on the NAS CPU while playing.
 - Effort: XL, not smaller than B. Risk: higher (two products, two logins).
 - Verdict: not worth it. Playing a file is the small part of B.
-- **Cheap add-on instead (later, no plan change):** Navidrome reads the server's `audio/` folder read-only → pure listening with a native app (offline, lock screen) next to the own page. Needs: copies keep their tags (T08). No data returns through it.
+- **Taken into the plan instead (step 7, T21):** Navidrome reads the server's `audio/` folder read-only → pure listening with a native app (offline, lock screen) next to the own page. Needs: copies keep their tags (T08). No data returns through it.
 - Written from memory, not tried.
 
 ## Recommendation
@@ -329,6 +332,7 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 4. **On the road** — T19 (fixes the phone address before the phone is paired)
 5. **Phone app** — T10–T13 → usable for listening; ratings wait on the server until step 6
 6. **Edits back** — T14, T15, T20, T16
+7. **Listening app** — T21. Optional second container in the compose file: Navidrome, `audio/` mounted read-only, own login. Server writes one `.m3u` per Rekordbox playlist → playlists appear there. Copies carry tags + cover (T08). Independent of steps 5–6, can come right after step 3.
 
 Later, own approvals: MyTags on the phone (after `own-rekordbox-db-layer`), shared SoundCloud login, timer-driven apply.
 
@@ -487,6 +491,7 @@ Later, own approvals: MyTags on the phone (after `own-rekordbox-db-layer`), shar
 - [ ] T15 Conflict dialog — Step 6, P9
 - [ ] T20 Desktop editors send changed fields only; views reload after an apply — Step 6, P17
 - [ ] T16 Settings switch, run at start + button, badge, result messages; first real-library run only with the user's OK — Step 6, P11, P12
+- [ ] T21 Listening app: Navidrome in the compose file on `audio/` read-only, playlist files written by the server, guide for one phone app; tried on the box — Step 7, D2 (needs T08)
 
 ## Review
 
@@ -511,10 +516,10 @@ Later, own approvals: MyTags on the phone (after `own-rekordbox-db-layer`), shar
 ## Approval Summary
 
 - **What it does:** A small server program without a window runs on your NAS (or any always-on box). Your phone connects to it, so you can listen to tracks and rate them while the PC is off. The desktop app stays a separate program and is the only one that writes to your Rekordbox library.
-- **What you'll notice:** a settings page "Server" with a code for the phone and a list of connected devices; a phone page with playlists, covers, player, stars, color, comment and genre. Phone ratings go into Rekordbox when you start the desktop app or press a button, Rekordbox closed, with a backup first. If both sides changed the same field, the app asks.
+- **What you'll notice:** a settings page "Server" with a code for the phone and a list of connected devices; a phone page with playlists, covers, player, stars, color, comment and genre. Phone ratings go into Rekordbox when you start the desktop app or press a button, Rekordbox closed, with a backup first. If both sides changed the same field, the app asks. For plain listening you can also use a ready-made music app (offline, lock screen); ratings made there do not come back.
 - **Limits:** MyTags are only shown on the phone. New tracks and ratings move only while the desktop app runs. The server holds smaller listening copies (about 55 GB, estimated); the first upload takes hours. The box must run Docker. If you restore an old library backup, phone ratings applied after it are gone. SoundCloud stays on the PC for now.
 - **Security:** at home the phone connection is unencrypted; someone in your Wi-Fi could read the phone's login, see and play the library, and send ratings. Tailscale avoids this. Whoever administers the NAS can read what lies on it. Two project rules get a small exception (audio player, server login check).
-- **Scope:** 18 tasks, effort XL, risk medium. Ratings reach Rekordbox only with the last of 6 steps. A cheaper route exists (Option D: ready-made music server, stars only).
+- **Scope:** 19 tasks, effort XL, risk medium. Ratings reach Rekordbox only with the last of 6 steps. A cheaper route exists (Option D: ready-made music server, stars only).
 - **Rollback:** disconnect the server and delete it; the desktop app works as today.
 
 ## Mockup

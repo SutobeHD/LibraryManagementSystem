@@ -384,7 +384,7 @@ research = "library-server-mobile"
 desc = "Eigenes kleines Serverprogramm (Docker/NAS oder PC): hält Library-Kopie und Hör-Kopien, sammelt Handy-Bewertungen und verwaltet Geräte. SoundCloud-Login bleibt vorerst am PC."
 depends_on = ["paired-device-tokens"]
 related = ["mobile-companion", "docker-deploy", "usb-metadata-sync"]
-todo = ["Freigabe durch den User", "NAS-Modell, CPU, freier Speicher (ca. 55 GB, geschätzt), Docker und Verwalter klären"]
+todo = ["Freigabe durch den User", "Hör-App: Navidrome liest die Hör-Kopien mit (Schritt 7), auf dem Gerät ausprobieren", "NAS-Modell, CPU, freier Speicher (ca. 55 GB, geschätzt), Docker und Verwalter klären"]
 notes = "master.db schreibt weiter nur der PC. PR 131 (Geräte-Sync) sieht 'keinen zentralen Server' vor: dieser Server ist die kleinere Vorstufe zu Hause, beim Mergen abgleichen."
 
 # ── Release & CI ──────────────────────────────────────────────────────────
