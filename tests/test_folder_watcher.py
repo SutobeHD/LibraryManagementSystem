@@ -75,6 +75,20 @@ def test_converter_work_file_is_never_imported(tmp_path):
     w.stop()
 
 
+def test_originals_backed_up_by_the_import_are_left_out(tmp_path):
+    """The user watches ~/Music, and "LMS Import Originals" lies in there."""
+    day = tmp_path / "LMS Import Originals" / "2026-12-23"
+    day.mkdir(parents=True)
+    (day / fw.BACKUP_LIST_NAME).write_text("{}\n", encoding="utf-8")
+    for f in (day / "original.flac", tmp_path / "song.flac"):
+        f.write_bytes(b"x")
+    seen = []
+    w = FolderWatcher(import_callback=seen.append, is_known_callback=lambda p: False)
+    w._initial_scan(tmp_path)
+    w.stop()
+    assert seen == [tmp_path / "song.flac"]
+
+
 # --- _wait_until_stable ----------------------------------------------------
 
 

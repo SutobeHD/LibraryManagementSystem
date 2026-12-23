@@ -17,3 +17,7 @@
     for the stick's artwork.
   - Fixed: the quality numbers in the import panel counted tracks whose file is
     gone. They now count files on disk and name the missing ones.
+  - Fixed: a track made from an MP3 or AAC while importing counts as lossy in
+    the quality numbers, also when it is an AIFF, WAV or FLAC now.
+  - Changed: originals in the "Backup originals" folder are not imported again
+    when you watch or import a folder above it.

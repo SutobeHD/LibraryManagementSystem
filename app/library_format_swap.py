@@ -522,7 +522,8 @@ def _probe_row_audio(path: Path) -> dict[str, int]:
     The file's real values (user decision 2026-12-17), in Rekordbox's units: kbps cut
     off, not rounded (a 24-bit 44.1 kHz WAV is 2116), 16 bit for a lossy codec. FLAC gets
     its average bitrate, where Rekordbox itself leaves 0. ``RuntimeError`` when ffprobe
-    cannot tell: the track then fails before its original is renamed.
+    cannot tell: the converter then fails the track before its original is renamed, the
+    import (``services.py``) writes the row without these columns.
     """
     bps = _probe_bitrate_bps(path)
     rate = _probe_sample_rate(path)

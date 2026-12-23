@@ -12,6 +12,9 @@ Order per file - the original is untouched until the converted file is checked A
 4. backup on: original -> ``<backup folder>/<day>/`` byte-identical + ``import-originals.jsonl``;
    backup off: it stays where it is (only an upload's copy in MUSIC_DIR, the app's own, goes)
 
+After 3 the quality audit's store learns the lossy origin of the new file
+(``quality_audit/origins.py``) and which source it came from (``converted_before``).
+
 No path deletes a file of the user's. A failure in 1-3 removes the converted file and
 leaves the original where it was.
 """
@@ -24,6 +27,7 @@ import json
 import logging
 import os
 import shutil
+import sqlite3
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -39,6 +43,8 @@ from pydantic import BaseModel, Field, model_validator
 
 from app import audio_tags, ffmpeg_resolver
 from app import library_format_swap as lfs
+from app.folder_watcher import BACKUP_LIST_NAME
+from app.quality_audit import origins, store
 
 logger = logging.getLogger("IMPORT_CONVERT")
 
@@ -63,7 +69,7 @@ _SAME_FORMAT_EXTS = {
 }
 _LOWER_BITRATE_FACTOR = 0.9
 SETTINGS_KEY = "import_backup_dir"
-MANIFEST_NAME = "import-originals.jsonl"
+MANIFEST_NAME = BACKUP_LIST_NAME
 _HASH_CHUNK = 1 << 20
 # One backup day folder + its list, shared by concurrent upload workers.
 _BACKUP_LOCK = threading.Lock()
@@ -358,6 +364,23 @@ def _carry_tags(src: Path, out: Path) -> None:
             logger.warning("op=import_convert isrc_not_written file=%s err=%s", out.name, e)
 
 
+def _publish(work: Path, dst: Path) -> None:
+    """Give ``work`` its final name. ``FileExistsError`` when another program has made
+    ``dst`` since the name was picked; that file stays."""
+    if os.name != "nt":  # rename replaces an existing file there, a hard link never does
+        try:
+            os.link(work, dst)
+        except FileExistsError:
+            raise
+        except OSError:  # no hard links on this drive (exFAT, some network shares)
+            if dst.exists():
+                raise FileExistsError(f"{dst} exists") from None
+        else:
+            work.unlink()
+            return
+    work.rename(dst)
+
+
 def _encode(src: Path, dst: Path, rate: int, options: ImportConvertOptions) -> None:
     """``src`` -> ``dst`` via a checked work file. ``RuntimeError`` / ``OSError``: no ``dst``."""
     work = lfs._convert_tmp_path(dst)
@@ -366,7 +389,7 @@ def _encode(src: Path, dst: Path, rate: int, options: ImportConvertOptions) -> N
         lfs._run_ffmpeg_convert(src, work, rate, options.target, max_kbps=options.bitrate_kbps)
         _carry_tags(src, work)
         lfs._check_output(src, work, rate)
-        work.rename(dst)
+        _publish(work, dst)
     except (RuntimeError, OSError):
         with contextlib.suppress(OSError):
             work.unlink(missing_ok=True)
@@ -434,6 +457,41 @@ def _back_up_original(
             logger.warning("op=import_convert manifest_failed dir=%s err=%s", folder, e)
 
 
+def _remember(
+    src: Path, dst: Path, target: str, imported: Any, lossy: origins.Origin | None
+) -> None:
+    """Record what ``dst`` was made of: its lossy origin and its source. Never raises."""
+    track_id = imported[0] if isinstance(imported, tuple) else imported
+    origins.record(str(dst), str(track_id) if track_id else None, lossy)
+    digest = origins.audio_digest(str(src))
+    if digest is None:
+        return
+    try:
+        store.put_conversion(store.path_key(str(src.absolute())), target, str(dst), digest)
+    except (sqlite3.Error, OSError) as e:
+        logger.warning("op=import_convert source_not_recorded src=%s err=%s", src.name, e)
+
+
+def converted_before(src: Path, target: str) -> Path | None:
+    """The file an earlier import made of ``src`` in ``target``, None when there is none.
+
+    From the record, never from the name: ``01.flac`` and ``01.wav`` can be two songs. The
+    audio must still be the converted one; tags may have changed. A ``src`` that is gone
+    (moved to the backup by the same drop) needs no comparison.
+    """
+    try:
+        row = store.get_conversion(store.path_key(str(src.absolute())), target)
+    except (sqlite3.Error, OSError) as e:
+        logger.warning("op=import_convert record_not_readable src=%s err=%s", src.name, e)
+        return None
+    if row is None:
+        return None
+    converted, digest = row
+    if src.exists() and origins.audio_digest(str(src)) != digest:
+        return None
+    return Path(converted)
+
+
 def convert_and_import(
     src: Path,
     job: ImportConvertJob,
@@ -456,15 +514,19 @@ def convert_and_import(
     with _claimed_target(src, opts.target) as dst:
         with _ENCODE_SLOTS:
             origin = _origin(src, source_rate) if job.backup_root is not None else {}
+            lossy = origins.of_file(str(src))
             _encode(src, dst, rate, opts)
         logger.info("op=import_convert converted src=%s dst=%s rate=%s", src, dst, rate)
         try:
             imported = do_import(dst)
         except Exception:
-            if is_known is None or not is_known(dst):
+            if is_known is not None and is_known(dst):
+                _remember(src, dst, opts.target, None, lossy)
+            else:
                 with contextlib.suppress(OSError):
                     dst.unlink(missing_ok=True)
             raise
+        _remember(src, dst, opts.target, imported, lossy)
     result = ConvertResult(imported, dst, converted=True)
     if job.backup_root is not None:
         _back_up_original(src, dst, job, origin, result)

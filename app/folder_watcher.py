@@ -57,15 +57,24 @@ STABILITY_INTERVAL = 0.75
 
 # Work files of a running conversion (``library_format_swap._convert_tmp_path``).
 WORK_FILE_MARK = ".lms-convert"
+# Lies in every day folder of "Backup originals" (``import_convert._back_up_original``).
+BACKUP_LIST_NAME = "import-originals.jsonl"
 
 
 def _is_audio(path: Path) -> bool:
     return path.suffix.lower() in AUDIO_EXTENSIONS
 
 
-def is_importable(path: Path) -> bool:
-    """An audio file that can become a track: not a converter's half-written work file."""
-    return _is_audio(path) and not path.stem.endswith(WORK_FILE_MARK)
+def is_importable(path: Path, dropped: Path | None = None) -> bool:
+    """An audio file that can become a track: not a converter's half-written work file,
+    not an original the import has backed up (its converted file is the track).
+
+    ``dropped`` = the folder the user picked: a backup folder picked itself is imported.
+    """
+    if not _is_audio(path) or path.stem.endswith(WORK_FILE_MARK):
+        return False
+    day = path.parent
+    return dropped in (day, day.parent) or not (day / BACKUP_LIST_NAME).is_file()
 
 
 class _Handler(FileSystemEventHandler):

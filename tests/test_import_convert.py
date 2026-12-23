@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -27,8 +28,10 @@ from app import import_convert as ic
 from app import library_format_swap as lfs
 from app.live_database import LiveRekordboxDB
 from app.main import app
+from app.quality_audit import origins, store
 
 _REAL_CHECK_OUTPUT = lfs._check_output
+_REAL_CONVERT = ic.convert_and_import
 
 
 def _sha(path: Path) -> str:
@@ -395,6 +398,67 @@ class TestConvertAndImport:
         assert other.read_bytes() == b"someone else's file"
         assert res.imported == res.path == original.with_name("Song (2).aiff")
 
+    def test_target_made_by_another_program_meanwhile_is_kept(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path, monkeypatch
+    ) -> None:
+        other = original.with_suffix(".aiff")
+        monkeypatch.setattr(lfs, "_check_output", lambda *_a: other.write_bytes(b"theirs"))
+        with pytest.raises(FileExistsError):
+            ic.convert_and_import(original, _job(tmp_path), lambda p: "1")
+        assert other.read_bytes() == b"theirs"
+        assert sorted(p.name for p in original.parent.iterdir()) == ["Song.aiff", "Song.flac"]
+
+    @pytest.mark.parametrize("hard_links", [True, False])
+    def test_publish_off_windows_never_replaces_a_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hard_links: bool
+    ) -> None:
+        def _no_link(*_a: Any) -> None:
+            raise PermissionError("operation not permitted")  # exFAT
+
+        fake_os = SimpleNamespace(name="posix", link=os.link if hard_links else _no_link)
+        monkeypatch.setattr(ic, "os", fake_os)
+        work, dst = tmp_path / "a.lms-convert.aiff", tmp_path / "a.aiff"
+        work.write_bytes(b"mine")
+        ic._publish(work, dst)
+        assert dst.read_bytes() == b"mine" and not work.exists()
+        work.write_bytes(b"second")
+        with pytest.raises(FileExistsError):
+            ic._publish(work, dst)
+        assert dst.read_bytes() == b"mine"
+
+    def test_lossy_origin_of_the_converted_file_is_recorded(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
+    ) -> None:
+        mp3 = original.with_name("Lossy.mp3")
+        mp3.write_bytes(b"m" * 4096)
+        lossy = ic.convert_and_import(mp3, _job(tmp_path), lambda p: ("42", {}))
+        lossless = ic.convert_and_import(original, _job(tmp_path), lambda p: ("43", {}))
+        row = store.get_origin(store.path_key(str(lossy.path)))
+        assert row is not None and (row["codec"], row["track_id"]) == ("mp3", "42")
+        assert store.get_origin(store.path_key(str(lossless.path))) is None
+        assert origins.of_file(str(lossy.path)) is not None
+
+    def test_converted_before_needs_the_same_audio_and_target(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
+    ) -> None:
+        assert ic.converted_before(original, "aiff") is None
+        res = ic.convert_and_import(original, _job(tmp_path, backup=False), lambda p: "1")
+        assert ic.converted_before(original, "aiff") == res.path
+        assert ic.converted_before(original, "mp3") is None
+        assert ic.converted_before(original.with_suffix(".wav"), "aiff") is None
+        original.write_bytes(b"another song" * 900)
+        assert ic.converted_before(original, "aiff") is None
+
+    def test_failed_import_with_a_row_is_still_recorded(
+        self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
+    ) -> None:
+        def _fails(_p: Path) -> str:
+            raise ValueError("analysis failed")
+
+        with pytest.raises(ValueError, match="analysis"):
+            ic.convert_and_import(original, _job(tmp_path), _fails, lambda _p: True)
+        assert ic.converted_before(original, "aiff") == original.with_suffix(".aiff")
+
     def test_parallel_uploads_of_one_stem_get_two_files(
         self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
     ) -> None:
@@ -662,7 +726,7 @@ def route_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespac
         seen.append((src, job))
         return ic.ConvertResult(do_import(src), src, converted=False)
 
-    def _process_import(fp: Path) -> tuple[str, dict[str, Any]]:
+    def _process_import(fp: Path, **_kw: Any) -> tuple[str, dict[str, Any]]:
         library.tracks[f"t{len(library.tracks)}"] = {"path": str(Path(fp).absolute())}
         return f"t{len(library.tracks) - 1}", {}
 
@@ -748,6 +812,7 @@ class TestRoutes:
             (drop / name).write_bytes(b"x" * 64)
         (drop / "a.aiff").write_bytes(b"converted before")
         route_env.library.tracks["7"] = {"path": str(drop / "a.aiff")}
+        ic._remember(drop / "a.flac", drop / "a.aiff", "aiff", "7", None)
         body = {"paths": [str(drop / "a.flac"), str(drop / "b.flac")]}
         body["convert"] = {"target": "aiff", "backup_originals": False}  # type: ignore[assignment]
         r = _request("POST", "/api/library/import-paths", auth_token, json=body)
@@ -758,6 +823,63 @@ class TestRoutes:
         assert [(t["error"], t["local_track_id"]) for t in skipped] == [
             ("Already in library as a.aiff", "7")
         ]
+
+    @pytest.mark.parametrize("backup", [True, False])
+    def test_two_songs_with_one_stem_are_both_imported(
+        self,
+        tmp_path: Path,
+        route_env: SimpleNamespace,
+        fake_encode: dict[str, Any],
+        auth_token: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        backup: bool,
+    ) -> None:
+        """01.flac + 01.wav, and song.wav beside a song.aiff the library already has."""
+        monkeypatch.setattr(ic, "convert_and_import", _REAL_CONVERT)
+        monkeypatch.setattr(main, "_validate_export_dir", Path)
+        drop = tmp_path / "drop"
+        drop.mkdir()
+        for name in ("01.flac", "01.wav", "song.wav", "song.aiff"):
+            (drop / name).write_bytes(name.encode() * 600)
+        route_env.library.tracks["old"] = {"path": str(drop / "song.aiff")}
+        convert = {"target": "aiff", "backup_originals": backup}
+
+        def _drop() -> tuple[list[str], list[str]]:
+            import_tracker._TASKS.clear()
+            body = {"paths": [str(drop)], "convert": convert}
+            r = _request("POST", "/api/library/import-paths", auth_token, json=body)
+            assert r.status_code == 200, r.text
+            _join("drop-import")
+            tasks = import_tracker.get_all().values()
+            assert all(t["status"] in ("Completed", "Skipped") for t in tasks), list(tasks)
+            return (
+                sorted(Path(t["path"]).name for t in route_env.library.tracks.values()),
+                sorted(str(t["status"]) for t in tasks),
+            )
+
+        rows = ["01 (2).aiff", "01.aiff", "song (2).aiff", "song.aiff"]
+        assert _drop() == (rows, ["Completed"] * 3 + ["Skipped"])
+        # Again: the originals left there (backup off) are known by their record.
+        assert _drop() == (rows, ["Skipped"] * (4 if backup else 7))
+
+    def test_backed_up_originals_are_no_new_tracks(
+        self, tmp_path: Path, route_env: SimpleNamespace, auth_token: dict[str, str]
+    ) -> None:
+        day = tmp_path / "Music" / "LMS Import Originals" / "2026-12-23"
+        day.mkdir(parents=True)
+        for f in (day / "old.flac", tmp_path / "Music" / "new.flac"):
+            f.write_bytes(b"x" * 64)
+        (day / ic.MANIFEST_NAME).write_text("{}\n", encoding="utf-8")
+
+        def _drop(folder: Path) -> list[str]:
+            body = {"paths": [str(folder)]}
+            r = _request("POST", "/api/library/import-paths", auth_token, json=body)
+            assert r.status_code == 200, r.text
+            _join("drop-import")
+            return sorted(Path(t["path"]).name for t in route_env.library.tracks.values())
+
+        assert _drop(tmp_path / "Music") == ["new.flac"]
+        assert _drop(day.parent) == ["new.flac", "old.flac"]  # picked on purpose
 
     def test_converted_file_gets_no_tag_backup(
         self, tmp_path: Path, route_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch

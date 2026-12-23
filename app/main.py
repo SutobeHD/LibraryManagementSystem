@@ -4991,7 +4991,9 @@ async def scan_folder(r: PathRequest):
         imported = 0
         skipped = 0
         for audio_file in scan_path.rglob("*"):
-            if not audio_file.is_file() or not folder_watcher.is_importable(audio_file):
+            if not audio_file.is_file() or not folder_watcher.is_importable(
+                audio_file, dropped=scan_path
+            ):
                 continue
             try:
                 if _is_known_audio_path(audio_file):
@@ -5090,7 +5092,7 @@ async def import_paths(r: ImportPathsReq):
                 if folder_for_pl is None:
                     folder_for_pl = t
                 for f in t.rglob("*"):
-                    if f.is_file() and folder_watcher.is_importable(f):
+                    if f.is_file() and folder_watcher.is_importable(f, dropped=t):
                         tid = import_tracker.register(str(f), source="drag-drop")
                         queued.append((f, tid))
             elif t.is_file():
@@ -5398,13 +5400,14 @@ async def render(r: ExportRequest):
 
 def _known_import_path(path: Path, job: import_convert.ImportConvertJob | None) -> Path | None:
     """``path`` when the library has it, else the file an earlier convert on import made
-    of it: dropping a folder again must not convert the originals left there once more."""
+    of this very file (recorded, a shared name is no proof): dropping a folder again must
+    not convert the originals left there once more."""
     if _is_known_audio_path(path):
         return path
     if job is None:
         return None
-    converted = import_convert.target_path(path, job.options.target)
-    return converted if _is_known_audio_path(converted) else None
+    converted = import_convert.converted_before(path, job.options.target)
+    return converted if converted is not None and _is_known_audio_path(converted) else None
 
 
 def _import_one(

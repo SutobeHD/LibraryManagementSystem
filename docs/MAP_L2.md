@@ -726,7 +726,7 @@ Per-encoder FFmpeg binary resolution with cached ``-encoders`` probing.
 
 FolderWatcher — auto-import audio files from user-configured folders.
 
-- `is_importable()` — An audio file that can become a track: not a converter's half-written work file.
+- `is_importable()` — An audio file that can become a track: not a converter's half-written work file,
 - `FolderWatcher` — Process-wide singleton.
 - `  FolderWatcher.start()`
 - `  FolderWatcher.stop()`
@@ -771,6 +771,7 @@ Convert on import: one file through the Format-Converter's encode path, then the
 - `target_path()` — Where ``src`` converted to ``target`` goes (``_claimed_target`` if that is taken).
 - `needs_conversion()` — False when ``src`` already is the target: same format and rate, bitrate not lowered.
 - `is_converting()` — ``path`` belongs to a running conversion: its import makes the library row, the
+- `converted_before()` — The file an earlier import made of ``src`` in ``target``, None when there is none.
 - `convert_and_import()` — Convert ``src`` (when needed), import the result, then move ``src`` to the backup.
 
 ### `app/import_tracker.py`
@@ -1499,6 +1500,8 @@ Own SQLite store of the quality audit: measurements, per-track overrides, lossy 
 - `unpinned_origins()` — ``(path key, size, mtime_ns)`` of every lossy origin that has no digest yet.
 - `pin_origin()` — Add the digest to an origin still without one and still of that file version.
 - `drop_origin()`
+- `put_conversion()` — Convert on import made ``converted`` of the source; ``digest`` = the source's audio.
+- `get_conversion()` — ``(converted path, digest of the source's audio)`` of the last conversion.
 - `identities()` — ``{path key: (track_id, size, mtime_ns)}`` of every row of ``table`` (one of TABLES).
 - `stamp_track_ids()` — Give rows written before rows carried a track ID theirs: ``(key, track_id)`` pairs.
 - `move_rows()` — Re-key rows: ``(old key, new key, track_id)``.
@@ -5349,6 +5352,7 @@ Tests for app/folder_watcher.py — auto-import folder watcher.
 
 - `test_is_audio()`
 - `test_converter_work_file_is_never_imported()` — The converter's half-written ``Song.lms-convert.aiff`` became a library row of its
+- `test_originals_backed_up_by_the_import_are_left_out()` — The user watches ~/Music, and "LMS Import Originals" lies in there.
 - `test_stable_file_is_ready()`
 - `test_growing_file_is_not_ready()` — Regression: a file still being copied (size changes every read) must
 - `test_empty_file_is_not_ready()`
@@ -5448,6 +5452,11 @@ Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
 - `  TestConvertAndImport.test_import_failure_removes_the_converted_file()`
 - `  TestConvertAndImport.test_import_failure_after_the_row_keeps_the_converted_file()`
 - `  TestConvertAndImport.test_existing_target_is_never_overwritten()`
+- `  TestConvertAndImport.test_target_made_by_another_program_meanwhile_is_kept()`
+- `  TestConvertAndImport.test_publish_off_windows_never_replaces_a_file()`
+- `  TestConvertAndImport.test_lossy_origin_of_the_converted_file_is_recorded()`
+- `  TestConvertAndImport.test_converted_before_needs_the_same_audio_and_target()`
+- `  TestConvertAndImport.test_failed_import_with_a_row_is_still_recorded()`
 - `  TestConvertAndImport.test_parallel_uploads_of_one_stem_get_two_files()`
 - `  TestConvertAndImport.test_running_conversion_is_known_to_the_folder_watcher()` — A watched folder reports the new file after 2.5 s, long before its row exists:
 - `  TestConvertAndImport.test_at_most_two_encodes_at_once()`
@@ -5472,6 +5481,8 @@ Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
 - `  TestRoutes.test_backup_folder_inside_a_scan_folder_is_refused()`
 - `  TestRoutes.test_leftover_work_file_in_a_dropped_folder_is_no_track()`
 - `  TestRoutes.test_dropping_a_folder_again_skips_its_converted_originals()`
+- `  TestRoutes.test_two_songs_with_one_stem_are_both_imported()` — 01.flac + 01.wav, and song.wav beside a song.aiff the library already has.
+- `  TestRoutes.test_backed_up_originals_are_no_new_tracks()`
 - `  TestRoutes.test_converted_file_gets_no_tag_backup()`
 - `  TestRoutes.test_bad_convert_options_are_422()`
 - `  TestRoutes.test_upload_passes_the_options()`
