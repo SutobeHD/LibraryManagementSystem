@@ -318,48 +318,82 @@ def cmd_scan(args: argparse.Namespace) -> int:
     return 0
 
 
+def marks(r: dict) -> list[str]:
+    """The three user-facing markings for one measured report row."""
+    out: list[str] = []
+    codes = set(r.get("codes") or [])
+    flags = set(r.get("flags") or [])
+    cut = r.get("cutoff_hz")
+    if r.get("tier") == "D":
+        out.append("NICHT AUF ANLAGE")
+    elif r.get("tier") == "C":
+        out.append("NUR IM NOTFALL")
+    if "truncated" in codes:
+        out.append("ABGESCHNITTEN")
+    if cut is not None and r.get("hard_edge") and cut < 19000:
+        out.append("CUTOFF STARK" if cut <= 17000 else "CUTOFF")
+    odd = sorted(flags & {"check", "clipped", "defect", "upsampled"})
+    if odd or (codes - {"hard_edge", "boundary", "truncated"}):
+        out.append("AUFFAELLIG")
+    return out
+
+
 def cmd_report(args: argparse.Namespace) -> int:
     work = Path(args.work)
     scanner = _engine(work)
-    rep = scanner.build_report(_tracks(work))
-    rows = rep["rows"]
-    (work / "quality_rows.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
-    print(
-        "summary",
-        json.dumps({k: v for k, v in rep.items() if k != "rows"}, ensure_ascii=False)[:1500],
-    )
+    rows = scanner.build_report(_tracks(work))["rows"]
     plan = {e["id"]: e for e in read_plan(work)}
-    cols = [
-        "id",
-        "tier",
-        "flags",
-        "artist",
-        "title",
-        "ext",
-        "codec",
-        "kbps",
-        "cutoff_hz",
-        "reasons",
-        "src",
-        "dst",
-    ]
-    with (work / "quality_report.csv").open("w", encoding="utf-8-sig", newline="") as fh:
-        w = csv.writer(fh, delimiter=";")
-        w.writerow(cols)
-        for r in sorted(
-            rows,
-            key=lambda r: (
-                -(scanner.tiers.RANK.get(r.get("tier") or "A", 0)),
-                r.get("artist") or "",
-            ),
-        ):
-            p = plan.get(r["id"], {})
-            vals = {**r, "src": p.get("src", ""), "dst": p.get("dst", "")}
-            vals["flags"] = ",".join(r.get("flags") or [])
-            vals["reasons"] = " | ".join(str(x) for x in (r.get("reasons") or []))
-            w.writerow([vals.get(c, "") for c in cols])
-    if rows:
-        print("row keys", sorted(rows[0].keys()))
+    rank = {"A": 0, "B": 1, "C": 2, "D": 3}
+    cols = ["markierung", "tier", "flags", "artist", "title", "ext", "codec", "kbps",
+            "cutoff_hz", "gruende", "in_rekordbox", "neu", "alt"]  # fmt: skip
+    table: list[dict] = []
+    stats: dict[str, collections.Counter] = {
+        "rb": collections.Counter(),
+        "extra": collections.Counter(),
+    }
+    for r in rows:
+        p = plan.get(r["id"], {})
+        grp = "extra" if p.get("kind") == "extra" else "rb"
+        if not r.get("measured"):
+            stats[grp]["nicht messbar"] += 1
+            m = ["NICHT MESSBAR"]
+        else:
+            m = marks(r)
+            stats[grp]["gemessen"] += 1
+            stats[grp]["Tier " + str(r.get("tier"))] += 1
+            for x in m:
+                stats[grp][x] += 1
+            for f in r.get("flags") or []:
+                stats[grp]["flag " + f] += 1
+        why = [*(r.get("paper_reasons") or []), *(str(x) for x in r.get("reasons") or [])]
+        if r.get("action_reason"):
+            why.append(r["action_reason"])
+        table.append({
+            "markierung": ", ".join(m), "tier": r.get("tier") or "", "flags": ",".join(r.get("flags") or []),
+            "artist": r.get("artist") or "", "title": r.get("title") or "", "ext": r.get("ext") or "",
+            "codec": r.get("codec") or "", "kbps": r.get("kbps") or "", "cutoff_hz": r.get("cutoff_hz") or "",
+            "gruende": " | ".join(why), "in_rekordbox": "nein" if grp == "extra" else "ja",
+            "neu": p.get("dst", ""), "alt": p.get("src", ""), "id": r["id"],
+        })  # fmt: skip
+    table.sort(
+        key=lambda t: (t["in_rekordbox"] == "nein", -rank.get(t["tier"], 0), t["artist"].lower())
+    )
+    for name, keep in (
+        ("quality_report.csv", lambda t: True),
+        ("quality_marked.csv", lambda t: t["markierung"]),
+    ):
+        with (work / name).open("w", encoding="utf-8-sig", newline="") as fh:
+            w = csv.writer(fh, delimiter=";")
+            w.writerow(cols)
+            w.writerows([t[c] for c in cols] for t in table if keep(t))
+    (work / "quality_marks.json").write_text(
+        json.dumps(
+            {t["id"]: t["markierung"] for t in table if t["markierung"]}, ensure_ascii=False
+        ),
+        encoding="utf-8",
+    )
+    for grp, c in stats.items():
+        print(grp, json.dumps(dict(sorted(c.items())), ensure_ascii=False))
     return 0
 
 
