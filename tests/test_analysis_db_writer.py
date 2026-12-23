@@ -461,20 +461,17 @@ def test_analysis_runs_in_the_worker_pool_not_the_sidecar(monkeypatch):
     ]
 
 
-def test_a_crashed_worker_drops_the_pool_for_the_next_track(monkeypatch):
+def test_a_crashed_worker_fails_the_running_track(monkeypatch):
+    # The next track gets a fresh pool: tests/test_librosa_loader.py.
     from concurrent.futures.process import BrokenProcessPool
 
     from app import analysis_engine
 
     pool = _FakePool(BrokenProcessPool("worker died"))
-    dropped: list[bool] = []
     monkeypatch.setattr(analysis_engine.AnalysisEngine, "get_executor", lambda: pool)
-    monkeypatch.setattr(analysis_engine.AnalysisEngine, "shutdown", lambda: dropped.append(True))
 
     with pytest.raises(BrokenProcessPool):
         AnalysisDBWriter(object())._run_analysis("x.mp3")
-
-    assert dropped == [True]
 
 
 def test_rewrites_a_rekordbox_reanalysis_under_its_recorded_file_name(tmp_path, monkeypatch):

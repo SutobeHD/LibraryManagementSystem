@@ -57,6 +57,7 @@
 | `app/library_artwork.py` | Library artwork path -> image file on disk. |
 | `app/library_format_swap.py` | Library-wide audio format conversion engine. |
 | `app/library_source.py` | LibrarySource — uniform abstraction over Live (master.db) and XML modes. |
+| `app/librosa_loader.py` | The only place in ``app/`` that imports librosa: call ``load_librosa()``. |
 | `app/live_database.py` | *(no module docstring)* |
 | `app/logging_utils.py` | Log redaction helpers — scrub absolute paths from log lines + tracebacks. |
 | `app/main.py` | *(no module docstring)* |
@@ -425,6 +426,7 @@
 | `tests/test_library_source.py` | Tests for app/library_source.py — the Live/XML normalization layer. |
 | `tests/test_library_tracks_light.py` | GET /api/library/tracks — the optional ``light`` projection (app/main.py). |
 | `tests/test_librosa_lazy_import.py` | Booting the sidecar (``import app.main``) must not import librosa / numpy. |
+| `tests/test_librosa_loader.py` | app/librosa_loader.py: numba's disk cache must survive several processes filling it. |
 | `tests/test_live_cue_loading.py` | Cue loading in `app.live_database`. |
 | `tests/test_live_import_analysis.py` | An imported track's analysis must reach master.db (B4, 0.1 core-loop test). |
 | `tests/test_live_mytags.py` | Live MyTag writes: report failure, keep the cache equal to master.db, hold db_lock. |
