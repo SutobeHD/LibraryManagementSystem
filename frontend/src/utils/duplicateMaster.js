@@ -3,10 +3,10 @@
  *
  * The scan marks the group's best copy as `match_class: 'reference'`: of the files
  * at full length (within 2 s of the longest) the lossless one, then the higher real
- * bitrate from file size and length (app/duplicate_scan.py). The library's bitrate
- * field cannot stand in for it: FLAC rows carry none and AAC .m4a rows can report
- * the 1536 kbps PCM rate. Groups without match classes fall back to the highest
- * library bitrate.
+ * bitrate from file size and length; a file made from a lossy one counts as that one
+ * (app/duplicate_scan.py). The library's bitrate field cannot stand in for it: FLAC
+ * rows carry none and AAC .m4a rows can report the 1536 kbps PCM rate. Groups without
+ * match classes fall back to the highest library bitrate.
  */
 export const autoMasterPath = (group) => {
     const members = group?.duplicates || [];

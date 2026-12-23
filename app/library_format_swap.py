@@ -44,6 +44,7 @@ import shutil
 import subprocess
 import threading
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -52,6 +53,7 @@ from typing import Any, Literal, cast
 from app import ffmpeg_resolver, import_tracker
 from app.config import FFMPEG_BIN
 from app.database import db_lock
+from app.quality_audit import origins
 
 logger = logging.getLogger("LIBRARY_FORMAT_SWAP")
 
@@ -199,9 +201,11 @@ class TrackPlan:
     source_file_size: int
     copy_only: bool = False
     # The row's stored FolderPath / FileNameL ("C:/..." from Rekordbox), not
-    # str(Path): a provisional manifest entry restores them verbatim.
+    # str(Path): a provisional manifest entry restores them verbatim. Same for
+    # the stored BitRate / BitDepth / SampleRate.
     source_folder_path: str = ""
     source_file_name_l: str = ""
+    source_audio: dict[str, int | None] = field(default_factory=dict)
 
 
 @dataclass
@@ -250,6 +254,36 @@ _BATCHES_LOCK = threading.Lock()
 def _store_batch(batch_id: str, result: ExecuteResult) -> None:
     with _BATCHES_LOCK:
         _BATCHES[batch_id] = result
+
+
+def open_batch(mode: str = "in_place") -> str:
+    """Register a batch before its thread starts; returns the id to poll.
+
+    The first poll arrives while the engine still scans for Rekordbox or plans, and an
+    error there would leave an id nobody knows: the UI polled 404 and spun forever.
+    """
+    batch_id = uuid.uuid4().hex[:12]
+    _store_batch(
+        batch_id,
+        ExecuteResult(
+            batch_id=batch_id,
+            manifest_path="",
+            tracks_planned=0,
+            tracks_converted=0,
+            tracks_failed=0,
+            failures=[],
+            aborted=False,
+            timestamp=datetime.now().strftime("%Y%m%d-%H%M%S"),
+            finished=False,
+            mode=mode,
+        ),
+    )
+    return batch_id
+
+
+def _failure(plan: TrackPlan, error: str) -> dict[str, str]:
+    """One entry of ``ExecuteResult.failures``; the UI lists ``name`` with ``error``."""
+    return {"id": plan.content_id, "name": plan.source_path.name, "error": error}
 
 
 def get_batch(batch_id: str) -> ExecuteResult | None:
@@ -419,6 +453,37 @@ def _probe_bit_depth(audio_path: Path) -> int | None:
             continue
     best = max(depths, default=0)
     return best or None
+
+
+# Audio columns of a djmdContent row: BitRate (kbps), BitDepth, SampleRate.
+_ROW_AUDIO_COLUMNS = ("bit_rate", "bit_depth", "sample_rate")
+# Rekordbox stores 16 for a codec without a bit depth (every analysed MP3 / AAC row).
+_ROW_LOSSY_BIT_DEPTH = 16
+
+
+def _stored_row_audio(row: Any) -> dict[str, int | None]:
+    """The row's BitRate / BitDepth / SampleRate as stored, for the manifest."""
+    values = {col: getattr(row, col, None) for col in _ROW_AUDIO_COLUMNS}
+    return {col: v if isinstance(v, int) else None for col, v in values.items()}
+
+
+def _probe_row_audio(path: Path) -> dict[str, int]:
+    """BitRate / BitDepth / SampleRate of a converted file for its library row.
+
+    The file's real values (user decision 2026-12-17), in Rekordbox's units: kbps cut
+    off, not rounded (a 24-bit 44.1 kHz WAV is 2116), 16 bit for a lossy codec. FLAC gets
+    its average bitrate, where Rekordbox itself leaves 0. ``RuntimeError`` when ffprobe
+    cannot tell: the track then fails before its original is renamed.
+    """
+    bps = _probe_bitrate_bps(path)
+    rate = _probe_sample_rate(path)
+    if not bps or not rate:
+        raise RuntimeError("ffprobe reports no bitrate / sample rate for the converted file")
+    return {
+        "bit_rate": bps // 1000,
+        "bit_depth": _probe_bit_depth(path) or _ROW_LOSSY_BIT_DEPTH,
+        "sample_rate": rate,
+    }
 
 
 def _pcm_codec_for(src: Path, target: str) -> str | None:
@@ -754,7 +819,8 @@ def _check_output(src: Path, out: Path) -> None:
         )
     if abs(got.samples - want.samples) > want.sample_rate * PREFLIGHT_TOLERANCE_SEC:
         raise RuntimeError(
-            f"output check failed: {got.samples} samples, source {want.samples} "
+            f"output check failed: {got.samples / want.sample_rate:.1f} s long, source "
+            f"{want.samples / want.sample_rate:.1f} s "
             f"({(got.samples - want.samples) / want.sample_rate:+.3f} s)"
         )
     want_sec = want.samples / want.sample_rate
@@ -767,12 +833,29 @@ def _check_output(src: Path, out: Path) -> None:
         )
 
 
+def _check_copy(src: Path, out: Path) -> None:
+    """Raise ``RuntimeError`` unless ``out`` is a byte-for-byte copy of ``src``.
+
+    The same bytes decode to the same audio, so a plain copy needs no decode. Not
+    ``filecmp.cmp``: copy2 keeps the mtime, and filecmp answers from its cache for a
+    path, size and mtime it has seen before.
+    """
+    want, got = src.stat().st_size, out.stat().st_size
+    if want != got:
+        raise RuntimeError(f"copy check failed: {got} bytes, source {want} bytes")
+    with src.open("rb") as a, out.open("rb") as b:
+        while chunk := a.read(1 << 20):
+            if chunk != b.read(len(chunk)):
+                raise RuntimeError("copy check failed: content differs from the source")
+
+
 _SNAPSHOT_README = """\
 Emergency backup of master.db, taken before format-converter batch {timestamp}.
 
 The app never restores it. Rollback in the Format Converter undoes the batch
-track by track (row path / name / type / size, file renames, converted file)
-and keeps every library change made after the batch.
+track by track (row path / name / type / size / bitrate / bit depth / sample
+rate, file renames, converted file) and keeps every library change made after
+the batch.
 
 Manual restore - drops EVERY library change made after {timestamp}:
   1. Close this app and Rekordbox.
@@ -880,7 +963,7 @@ class FormatSwapEngine:
 
     def _enumerate_by_playlist(self, playlist_id: int | str) -> list[Any]:
         try:
-            return list(self.live_db.db.get_playlist_contents(int(playlist_id)))
+            return list(self.live_db.db.get_playlist_contents(str(playlist_id)))
         except (RuntimeError, ValueError):
             return []
 
@@ -1091,6 +1174,7 @@ class FormatSwapEngine:
                         source_file_size=int(getattr(c, "file_size", 0) or 0),
                         source_folder_path=str(c.folder_path),
                         source_file_name_l=name_l if isinstance(name_l, str) else "",
+                        source_audio=_stored_row_audio(c),
                     )
                 )
             except (TypeError, ValueError):
@@ -1433,7 +1517,7 @@ class FormatSwapEngine:
                         task_id, status="Skipped", progress=100, error="file missing"
                     )
                     result.tracks_failed += 1
-                    result.failures.append({"id": plan.content_id, "error": "source missing"})
+                    result.failures.append(_failure(plan, "source missing"))
                     _store_batch(bid, result)
                     continue
                 if dst.exists():
@@ -1442,7 +1526,7 @@ class FormatSwapEngine:
                     err = f"target file already exists: {dst.name}"
                     import_tracker.update(task_id, status="Skipped", progress=100, error=err)
                     result.tracks_failed += 1
-                    result.failures.append({"id": plan.content_id, "error": err})
+                    result.failures.append(_failure(plan, err))
                     _store_batch(bid, result)
                     continue
 
@@ -1456,7 +1540,7 @@ class FormatSwapEngine:
                         error="ffprobe SR failed",
                     )
                     result.tracks_failed += 1
-                    result.failures.append({"id": plan.content_id, "error": "ffprobe SR failed"})
+                    result.failures.append(_failure(plan, "ffprobe SR failed"))
                     _store_batch(bid, result)
                     continue
 
@@ -1465,10 +1549,12 @@ class FormatSwapEngine:
                 # ffmpeg never leaves a truncated file under the target name.
                 work = _convert_tmp_path(dst)
                 try:
+                    origin = origins.of_file(str(src))
                     with contextlib.suppress(FileNotFoundError):
                         work.unlink()  # leftover of an interrupted run
                     _run_ffmpeg_convert(src, work, sample_rate, self.target)
                     _check_output(src, work)
+                    new_audio = _probe_row_audio(work)
                     # Rollback deletes a file at the converted name only while it
                     # still has this size once the backup is gone (_not_the_batch_file).
                     target_size = work.stat().st_size
@@ -1479,7 +1565,7 @@ class FormatSwapEngine:
                     logger.error("convert failed for %s: %s", src.name, e)
                     import_tracker.update(task_id, status="Failed", progress=100, error=str(e))
                     result.tracks_failed += 1
-                    result.failures.append({"id": plan.content_id, "error": str(e)})
+                    result.failures.append(_failure(plan, str(e)))
                     _store_batch(bid, result)
                     continue
 
@@ -1499,7 +1585,7 @@ class FormatSwapEngine:
                         err = f"master.db snapshot failed: {e}"
                         import_tracker.update(task_id, status="Failed", progress=100, error=err)
                         result.tracks_failed += 1
-                        result.failures.append({"id": plan.content_id, "error": err})
+                        result.failures.append(_failure(plan, err))
                         result.error = f"{err} - batch stopped, no file renamed"
                         result.aborted = True
                         _store_batch(bid, result)
@@ -1519,11 +1605,13 @@ class FormatSwapEngine:
                         "id": plan.content_id,
                         "target": str(dst),
                         "target_size": target_size,
+                        "origin": origin.to_dict() if origin else None,
                         "original": {
                             "folder_path": plan.source_folder_path or str(src),
                             "file_name_l": plan.source_file_name_l or src.name,
                             "file_type": plan.source_file_type,
                             "file_size": plan.source_file_size,
+                            **plan.source_audio,
                             "audio_backup": str(backup_audio),
                             "audio_size": audio_size,
                         },
@@ -1545,10 +1633,12 @@ class FormatSwapEngine:
                         error=f"backup-rename: {e}",
                     )
                     result.tracks_failed += 1
-                    result.failures.append({"id": plan.content_id, "error": f"backup-rename: {e}"})
+                    result.failures.append(_failure(plan, f"backup-rename: {e}"))
                     _store_batch(bid, result)
                     continue
 
+                # Rekordbox stores "C:/..."; str(Path) would write backslashes.
+                new_folder_path = dst.as_posix()
                 try:
                     new_size = dst.stat().st_size
                     # Read inside the lock: update_content writes the whole row, so
@@ -1559,10 +1649,13 @@ class FormatSwapEngine:
                         old_file_name_l = c.file_name_l
                         old_file_type = int(c.file_type)
                         old_file_size = int(c.file_size or 0)
-                        c.folder_path = str(dst)
+                        old_audio = _stored_row_audio(c)
+                        c.folder_path = new_folder_path
                         c.file_name_l = dst.name
                         c.file_type = target_file_type
                         c.file_size = new_size
+                        for col, value in new_audio.items():
+                            setattr(c, col, value)
                         rbox_db.update_content(c)
                 except Exception as e:  # pyrekordbox raises generic MasterDbError
                     logger.error("DB update failed for %s: %s", plan.content_id, e)
@@ -1579,7 +1672,7 @@ class FormatSwapEngine:
                         )
                     import_tracker.update(task_id, status="Failed", progress=100, error=f"db: {e}")
                     result.tracks_failed += 1
-                    result.failures.append({"id": plan.content_id, "error": f"db: {e}"})
+                    result.failures.append(_failure(plan, f"db: {e}"))
                     if "Rekordbox is running" in str(e):
                         logger.warning(
                             "library_format_swap: Rekordbox detected mid-batch — aborting"
@@ -1595,23 +1688,28 @@ class FormatSwapEngine:
                     "id": plan.content_id,
                     "target": str(dst),
                     "target_size": target_size,
+                    "origin": origin.to_dict() if origin else None,
                     "original": {
                         "folder_path": old_folder_path,
                         "file_name_l": old_file_name_l,
                         "file_type": old_file_type,
                         "file_size": old_file_size,
+                        **old_audio,
                         "audio_backup": str(backup_audio),
                         "audio_size": audio_size,
                     },
                     "new": {
-                        "folder_path": str(dst),
+                        "folder_path": new_folder_path,
                         "file_name_l": dst.name,
                         "file_type": target_file_type,
                         "file_size": new_size,
+                        **new_audio,
                     },
                 }
                 save_manifest()
-                self._set_cached_path(plan.content_id, str(dst))
+                self._sync_cached_row(plan.content_id, new_folder_path, new_audio)
+                # The row now says 1411 kbps AIFF: the quality tiers need to know the MP3.
+                origins.record(str(dst), plan.content_id, origin)
                 result.tracks_converted += 1
                 import_tracker.update(task_id, status="Completed", progress=100)
                 _store_batch(bid, result)
@@ -1621,12 +1719,13 @@ class FormatSwapEngine:
         _store_batch(bid, result)
         return result
 
-    def _set_cached_path(self, content_id: str, path: str) -> None:
-        """Point the loaded library's cached row at ``path``.
+    def _sync_cached_row(self, content_id: str, path: str, audio: Mapping[str, Any]) -> None:
+        """Point the loaded library's cached row at ``path`` with its bitrate / sample rate.
 
-        Without it the track list kept the renamed-away source path until the
-        next library reload, and the folder watcher took the new file for an
-        unknown one.
+        Without it the track list kept the renamed-away source path and the old
+        bitrate until the next library reload, and the folder watcher took the new
+        file for an unknown one. ``audio`` = row columns (_ROW_AUDIO_COLUMNS); a
+        column it does not name keeps its cached value.
         """
         tracks = getattr(self.live_db, "tracks", None)
         if not isinstance(tracks, dict):
@@ -1634,6 +1733,9 @@ class FormatSwapEngine:
         row = tracks.get(content_id)
         if isinstance(row, dict):
             row["path"] = path
+            for col, key in (("bit_rate", "Bitrate"), ("sample_rate", "SampleRate")):
+                if col in audio:
+                    row[key] = int(audio[col] or 0)
 
     # — Export copies —
 
@@ -1649,6 +1751,10 @@ class FormatSwapEngine:
         db writes of any kind. Writes an export report (NOT a rollback
         manifest — originals are untouched, rollback stays an in-place-only
         concept) into ``dest_dir`` after every track.
+
+        Each copy is written as a work file and gets its name only after the
+        check the in-place batch runs (``_check_output``; a plain copy must be
+        byte-identical): a truncated file is reported as failed and removed.
         """
         bid = batch_id or uuid.uuid4().hex[:12]
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -1746,6 +1852,7 @@ class FormatSwapEngine:
 
                 src = plan.source_path
                 dst = plan.target_path
+                work = _convert_tmp_path(dst)
                 entry: dict[str, Any] = {
                     "content_id": plan.content_id,
                     "source_path": str(src),
@@ -1757,9 +1864,13 @@ class FormatSwapEngine:
                 try:
                     if not src.exists():
                         raise RuntimeError("source missing")
+                    with contextlib.suppress(FileNotFoundError):
+                        work.unlink()  # leftover of an interrupted run
+                    origin = origins.of_file(str(src))
                     if plan.copy_only:
                         import_tracker.update(task_id, status="Importing", progress=40)
-                        shutil.copy2(src, dst)
+                        shutil.copy2(src, work)
+                        _check_copy(src, work)
                     else:
                         import_tracker.update(task_id, status="Analyzing", progress=10)
                         sample_rate = _probe_sample_rate(src)
@@ -1767,13 +1878,16 @@ class FormatSwapEngine:
                             raise RuntimeError("ffprobe SR failed")
                         import_tracker.update(task_id, status="Analyzing", progress=30)
                         _run_export_convert(
-                            src, dst, sample_rate, self.target, keep_cover, ffmpeg_bin
+                            src, work, sample_rate, self.target, keep_cover, ffmpeg_bin
                         )
+                        _check_output(src, work)
+                    if dst.exists():  # free when planned, taken since
+                        raise RuntimeError(f"target file already exists: {dst.name}")
+                    work.rename(dst)
                 except (RuntimeError, OSError) as e:
                     logger.error("export failed for %s: %s", src.name, e)
-                    # The plan picked a free name, so anything there now is our partial file.
                     with contextlib.suppress(OSError):
-                        dst.unlink(missing_ok=True)
+                        work.unlink(missing_ok=True)
                     entry["status"] = "failed"
                     entry["error"] = str(e)
                     report["totals"]["failed"] += 1
@@ -1781,10 +1895,11 @@ class FormatSwapEngine:
                     save_report()
                     import_tracker.update(task_id, status="Failed", progress=100, error=str(e))
                     result.tracks_failed += 1
-                    result.failures.append({"id": plan.content_id, "error": str(e)})
+                    result.failures.append(_failure(plan, str(e)))
                     _store_batch(bid, result)
                     continue
 
+                origins.record(str(dst), None, origin)
                 report["totals"]["copied" if plan.copy_only else "converted"] += 1
                 report["tracks"].append(entry)
                 save_report()
@@ -1803,14 +1918,14 @@ class FormatSwapEngine:
         """Undo one batch, track by track, from its manifest. Returns counters.
 
         Per track only what the batch changed goes back: the row's FolderPath,
-        FileNameL, FileType and FileSize (``db_lock`` + ``update_content``, the
-        batch's own write path), the ``.backup-<ts>`` file to its original name,
-        and the converted file is deleted. Other columns and rows stay as they
-        are, so edits made after the batch survive. master.db is never copied:
-        the snapshot next to the manifest is a manual emergency backup. Copying
-        it over the open database broke the running session (PC 2026-11-28:
-        the mapped -shm refused, every read failed until a restart) and dropped
-        every edit made after the batch.
+        FileNameL, FileType, FileSize, BitRate, BitDepth and SampleRate (``db_lock``
+        + ``update_content``, the batch's own write path), the ``.backup-<ts>`` file
+        to its original name, and the converted file is deleted. Other columns and
+        rows stay as they are, so edits made after the batch survive. master.db is
+        never copied: the snapshot next to the manifest is a manual emergency
+        backup. Copying it over the open database broke the running session (PC
+        2026-11-28: the mapped -shm refused, every read failed until a restart) and
+        dropped every edit made after the batch.
 
         A track whose row no longer points at the converted file (moved or
         converted again since), whose original name holds another file, or
@@ -1972,6 +2087,10 @@ class FormatSwapEngine:
                     row.file_size = (
                         int(file_size) if file_size is not None else original.stat().st_size
                     )
+                    # Batches before 2026-12-18 never touched these and do not list them.
+                    for col in _ROW_AUDIO_COLUMNS:
+                        if col in orig:
+                            setattr(row, col, orig[col])
                     rbox_db.update_content(row)
                     done["rows_restored"] = 1
                     on_original = True
@@ -1988,14 +2107,30 @@ class FormatSwapEngine:
 
         # Here the row is on the original again (or gone) and the original is back.
         if on_original:
-            self._set_cached_path(cid, str(orig["folder_path"]))
+            self._sync_cached_row(cid, str(orig["folder_path"]), orig)
         if converted is not None and converted != original and converted.exists():
             try:
                 converted.unlink()
                 done["target_deleted"] = 1
+                origins.forget(str(converted))
             except OSError as e:
                 logger.warning("rollback: converted file %s not deleted: %s", converted, e)
+        self._restore_origin(original, cid, track.get("origin"))
         return done
+
+    @staticmethod
+    def _restore_origin(original: Path, content_id: str, listed: Any) -> None:
+        """Give ``original`` back the record a later batch of the chain replaced.
+
+        AIFF (from an MP3) -> MP3 -> AIFF: the last batch records its own file under the
+        first one's name, and its rollback drops that record. ``listed`` is the origin
+        the manifest holds for ``original``.
+        """
+        if not isinstance(listed, dict) or not listed.get("codec") or not original.exists():
+            return
+        origin = origins.Origin(listed["codec"], listed.get("kbps"), listed.get("name") or "")
+        if origins.of_file(str(original)) != origin:  # else its record or the file itself tells
+            origins.record(str(original), content_id, origin)
 
     # — Manifest listing —
 

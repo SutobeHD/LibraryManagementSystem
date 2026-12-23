@@ -114,7 +114,7 @@ const MATCH_CLASSES = {
         label: 'Reference',
         short: 'Reference',
         tone: 'text-ink-secondary bg-mx-hover border-line-subtle',
-        hint: 'The track the others are compared to: of the full-length files (within 2 s of the longest) the lossless one, then the higher real bitrate. Next to a possible match it is only the longer file, not a better copy.',
+        hint: 'The track the others are compared to: of the full-length files (within 2 s of the longest) the lossless one, then the higher real bitrate. A file made from an MP3 or AAC counts as that, not as lossless. Next to a possible match it is only the longer file, not a better copy.',
     },
 };
 

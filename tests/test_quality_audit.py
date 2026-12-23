@@ -177,20 +177,24 @@ def test_provisional_paper_uses_size_for_m4a() -> None:
         rb_bitrate=1411,
         rb_sample_rate=44100,
         size_kbps=258,
-        source_ext=None,
-        source_kbps=None,
     )
     assert r.tier == "B"
-    r = tiers.provisional_paper(
-        ext=".aiff",
-        exists=True,
-        rb_bitrate=1411,
-        rb_sample_rate=44100,
-        size_kbps=1411,
-        source_ext=".m4a",
-        source_kbps=130,
+
+
+def test_a_known_lossy_origin_caps_the_paper_tier() -> None:
+    aiff = tiers.provisional_paper(
+        ext=".aiff", exists=True, rb_bitrate=1411, rb_sample_rate=44100, size_kbps=1411
     )
-    assert r.tier == "C"
+    assert aiff.tier == "A"
+    assert tiers.cap_by_origin(aiff, "mp3", 320).tier == "B"
+    capped = tiers.cap_by_origin(aiff, "aac", 130)
+    assert (capped.tier, capped.reasons) == ("C", ("lossless container, lossy original aac 130k",))
+    # a lossy file made from it carries no more than the original did
+    mp3 = tiers.paper_rating(exists=True, probe=_probe("mp3", 320))
+    assert tiers.cap_by_origin(mp3, "mp3", 128).tier == "D"
+    assert tiers.cap_by_origin(mp3, "mp3", 320) is mp3
+    missing = tiers.paper_rating(exists=False, probe=None)
+    assert tiers.cap_by_origin(missing, "mp3", 128) is missing  # a defect keeps its reason
 
 
 # ── verdict + flags ──────────────────────────────────────────────────────────
@@ -519,7 +523,7 @@ def test_a_schema_1_store_is_migrated_and_its_rows_follow_a_rename(
     con = sqlite3.connect(qstore)
     version = con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
     con.close()
-    assert version == str(store.SCHEMA_VERSION) == "2"
+    assert version == str(store.SCHEMA_VERSION) == "3"
 
 
 def test_a_row_moves_only_to_a_track_it_clearly_belongs_to(
@@ -644,6 +648,19 @@ def test_ffprobe_timeout_returns_when_a_child_of_ffprobe_keeps_its_pipes(
     assert time.monotonic() - t0 < 2.0 + 2.5
 
 
+def test_find_lossy_original_skips_backups_deleted_since_the_listing(tmp_path: Path) -> None:
+    older = tmp_path / "a.mp3.backup-20260501-100000"
+    newest = tmp_path / "a.mp3.backup-20260502-100000"
+    older.write_bytes(b"x")
+    newest.write_bytes(b"x")
+    track, listing = str(tmp_path / "a.aiff"), probe.DirListingCache()
+    assert probe.find_lossy_original(track, listing) == str(newest)
+    newest.unlink()
+    assert probe.find_lossy_original(track, listing) == str(older)
+    older.unlink()
+    assert probe.find_lossy_original(track, listing) is None
+
+
 def test_measure_file_raises_tool_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """PC run 2026-12-07: ffprobe that never started -> 56 files stored as undecodable (D)."""
     f = tmp_path / "t.aiff"
@@ -667,6 +684,18 @@ def test_measure_file_raises_tool_failure(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(probe, "decode_profile", lambda *a, **k: stalled)
     with pytest.raises(scanner.ToolFailure):  # a decode timeout was stored as "truncated" (D)
         scanner.measure_file(str(f), listing)
+
+
+def test_clear_caches_drops_listings_right_after_boot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CI 2026-12-23: a runner booted under LISTING_TTL_S ago kept the listing it should drop."""
+    monkeypatch.setattr(scanner.time, "monotonic", lambda: 30.0)
+    scanner.clear_caches()
+    assert scanner._listing().names(str(tmp_path)) == []
+    (tmp_path / "a.mp3").write_bytes(b"x")
+    scanner.clear_caches()
+    assert scanner._listing().names(str(tmp_path)) == ["a.mp3"]
 
 
 def _child_decoder(monkeypatch: pytest.MonkeyPatch, code: str) -> None:

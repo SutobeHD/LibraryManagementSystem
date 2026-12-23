@@ -271,20 +271,25 @@ class DirListingCache:
 
 
 def find_lossy_original(path: str, listing: DirListingCache) -> str | None:
-    """Newest ``<stem><lossy-ext>.backup-<ts>`` sibling of a converted file, else None."""
+    """Newest ``<stem><lossy-ext>.backup-<ts>`` sibling of a converted file, else None.
+
+    ``listing`` outlives the files it names (a report's 300 s, a scan's to its end), so a
+    name counts only while its file is there.
+    """
     p = Path(path)
     prefix = p.stem.lower()
-    best: tuple[str, str] | None = None
+    found: list[tuple[str, str]] = []
     for name in listing.names(str(p.parent)):
         low = name.lower()
         if not low.startswith(prefix) or ".backup-" not in low:
             continue
         middle, _, stamp = low[len(prefix) :].partition(".backup-")
-        if middle not in LOSSY_SOURCE_EXTS:
-            continue
-        if best is None or stamp > best[0]:
-            best = (stamp, name)
-    return None if best is None else str(p.parent / best[1])
+        if middle in LOSSY_SOURCE_EXTS:
+            found.append((stamp, str(p.parent / name)))
+    for _, original in sorted(found, key=lambda f: f[0], reverse=True):
+        if file_signature(original) is not None:
+            return original
+    return None
 
 
 @dataclass(frozen=True)
