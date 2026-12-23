@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 
 import {
     changedMyTags,
+    createSaveGate,
     emptyQueueText,
     queueProgress,
     rankingQueue,
@@ -20,6 +21,8 @@ const refused = (status, detail) =>
     Object.assign(new Error(`Request failed with status code ${status}`), {
         response: { status, data: { detail } },
     });
+
+const timeout = () => Object.assign(new Error('timeout'), { code: 'ECONNABORTED' });
 
 /** post() that records its calls; `answers` maps a URL to a body or an Error. */
 function fakePost(answers = {}) {
@@ -48,7 +51,7 @@ test('a refused save stays, names the reason and does not try the My Tags', asyn
         fields: FIELDS,
         myTagIds: ['7'],
     });
-    assert.deepEqual(out, { advance: false, error: reason, warning: null });
+    assert.deepEqual(out, { advance: false, error: `Not saved: ${reason}`, warning: null });
     assert.equal(calls.length, 1);
 });
 
@@ -56,14 +59,15 @@ test('every kind of failed save names a reason in words', async () => {
     const cases = [
         [
             refused(422, [{ msg: 'Input should be a valid integer' }]),
-            'Input should be a valid integer',
+            'Not saved: Input should be a valid integer',
         ],
-        [refused(500, undefined), 'Request failed with status code 500'],
+        [refused(500, undefined), 'Not saved: Request failed with status code 500'],
+        // The backend may still finish this write: no claim that it was not saved.
         [
-            Object.assign(new Error('timeout'), { code: 'ECONNABORTED' }),
-            'The app did not answer in time.',
+            timeout(),
+            'The app did not answer in time; the track may or may not be saved. Save again to be sure.',
         ],
-        [new Error('Network Error'), 'The app backend cannot be reached.'],
+        [new Error('Network Error'), 'Not saved: The app backend cannot be reached.'],
     ];
     for (const [error, expected] of cases) {
         const { post } = fakePost({ '/api/track/1': error });
@@ -89,6 +93,36 @@ test('a My Tag failure advances but does not claim everything was saved', async 
         out.warning,
         'Rating, color, comment and genre saved. My Tags were not saved: Could not update MyTags'
     );
+});
+
+test('My Tags that timed out are reported as unknown', async () => {
+    const { post } = fakePost({ '/api/track/1/mytags': timeout() });
+    const out = await saveRankedTrack(post, {
+        track: { ID: '1' },
+        fields: FIELDS,
+        myTagIds: ['7'],
+    });
+    assert.equal(out.advance, true);
+    assert.match(out.warning, /My Tags may or may not be saved\.$/);
+});
+
+test('a running save blocks the next one and is waited for before a new queue', async () => {
+    const gate = createSaveGate();
+    await gate.idle(); // nothing running: resolves
+    const order = [];
+    let land;
+    const save = gate.run(() => new Promise((resolve) => (land = resolve)));
+    assert.equal(gate.busy(), true);
+    const fetched = gate.idle().then(() => order.push('fetch', gate.busy()));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(order, []);
+    order.push('saved');
+    land('done');
+    assert.equal(await save, 'done');
+    await fetched;
+    assert.deepEqual(order, ['saved', 'fetch', false]);
+    await assert.rejects(gate.run(() => Promise.reject(new Error('x'))));
+    assert.equal(gate.busy(), false);
 });
 
 test('file tags that were not written are a warning, a skipped write-back is not', async () => {
@@ -127,6 +161,14 @@ test('an XML row is ranked in stars and written back on the XML scale', async ()
     const { post, calls } = fakePost();
     await saveRankedTrack(post, { track: queue[1], fields: FIELDS });
     assert.deepEqual(calls, [['/api/track/1', { ...FIELDS, Rating: 204 }]]);
+});
+
+test('a color of an XML row is a number, like the ids of the color buttons', () => {
+    const rows = ['2', undefined, null, ''].map((ColorID, i) => ({ id: String(i), ColorID }));
+    assert.deepEqual(
+        rankingQueue(rows, 'all').map((t) => t.ColorID),
+        [2, 0, 0, 0]
+    );
 });
 
 test('counter and bar stay inside the queue', () => {

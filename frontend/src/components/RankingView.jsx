@@ -37,6 +37,7 @@ import {
 import {
     SERVICE_MARK,
     changedMyTags,
+    createSaveGate,
     emptyQueueText,
     queueProgress,
     rankingQueue,
@@ -159,7 +160,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     const [saveError, setSaveError] = useState(null);
     // Counts source changes and exits: an answer from an earlier run changes nothing.
     const runRef = React.useRef(0);
-    const savingRef = React.useRef(false);
+    const [saveGate] = useState(createSaveGate);
     const shownTrackRef = React.useRef(null);
     const [genres, setGenres] = useState([]);
     const [isPlaying, setIsPlaying] = useState(true); // Auto-play default
@@ -344,10 +345,10 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         }
     };
 
-    // Also ends a run: answers still on their way belong to the old one.
+    // Also ends a run: answers still on their way belong to the old one. A running save
+    // keeps the gate closed until it settles.
     const startRun = () => {
         runRef.current += 1;
-        savingRef.current = false;
         shownTrackRef.current = null;
         setIsSaving(false);
         setSaveError(null);
@@ -364,21 +365,22 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     };
 
     const saveAndNext = async () => {
-        if (!currentTrack || savingRef.current) return;
-        savingRef.current = true;
+        if (!currentTrack || saveGate.busy()) return;
         setIsSaving(true);
         setSaveError(null);
         const run = runRef.current;
         const fields = { Rating: rating, ColorID: colorId, Comment: comment, Genre: genre };
-        const result = await saveRankedTrack(api.post, {
-            track: currentTrack,
-            fields,
-            myTagIds: myTagSupported ? changedMyTags(storedMyTagIds, trackMyTagIds) : null,
-        });
+        const result = await saveGate.run(() =>
+            saveRankedTrack(api.post, {
+                track: currentTrack,
+                fields,
+                myTagIds: myTagSupported ? changedMyTags(storedMyTagIds, trackMyTagIds) : null,
+            })
+        );
 
         if (result.error) {
             console.error('[RankingView] Save failed:', result.error);
-            toast.error(`"${currentTrack.Title}" was not saved. ${result.error}`, SAVE_TOAST);
+            toast.error(`"${currentTrack.Title}": ${result.error}`, SAVE_TOAST);
         } else if (result.warning) {
             console.warn('[RankingView] Save incomplete:', result.warning);
             toast(result.warning, SAVE_WARNING_TOAST);
@@ -386,7 +388,6 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
             toast.success('Saved', SAVE_TOAST);
         }
         if (run !== runRef.current) return;
-        savingRef.current = false;
         setIsSaving(false);
         if (!result.advance) {
             setSaveError(result.error);
@@ -399,13 +400,16 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     };
 
     const skipTrack = () => {
-        if (!savingRef.current) showTrack(queue, currentIndex + 1);
+        if (!saveGate.busy()) showTrack(queue, currentIndex + 1);
     };
 
-    const handleSelectSource = (item) => {
+    const handleSelectSource = async (item) => {
         const run = startRun();
         setSelectedPlaylist(item);
         setSourceState('loading');
+        // A queue read before a running save lands would show, and write back, old values.
+        await saveGate.idle();
+        if (!isMountedRef.current || run !== runRef.current) return;
 
         let endpoint = '';
         if (sourceMode === 'playlist') endpoint = `/api/playlist/${item.ID}/tracks`;
@@ -891,7 +895,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
                                 role="alert"
                                 className="mt-8 mx-auto max-w-2xl px-4 py-3 rounded-mx-sm border border-bad/40 bg-bad/10 text-sm text-ink-primary"
                             >
-                                <div className="font-semibold">Not saved: {saveError}</div>
+                                <div className="font-semibold">{saveError}</div>
                                 <div className="text-ink-secondary">
                                     Your entries are still here. Save again, or skip the track
                                     without saving.
