@@ -264,7 +264,7 @@ Option B. HK hash + offset search finds 36/36 related controlled pairs incl. eve
 - [x] T8 live merge without delete: `app/duplicate_live_merge.py` (plan, undo record, snapshot, compensated writes), live branch of `POST /api/duplicates/merge`
 - [x] T9 undo: `POST /api/duplicates/merge/undo`, `GET /api/duplicates/merges`, `POST /api/duplicates/merge/preview` (what moves, what stays)
 - [x] T10 DuplicateView live mode: dialog, merged state, Undo merge
-- [x] T11 PC proof: 5 real groups on a copy, tables before / merged / undone, rbox + pyrekordbox open, UI
+- [x] T11 PC proof: 5 real groups on a copy, tables before / merged / undone, rbox + pyrekordbox open (through the API; UI check still open)
 - [ ] T12 delete the duplicate row itself: own DB layer (`rbox-upgrade`)
 
 ## Implementation Log

@@ -646,7 +646,7 @@ Merge duplicates in a live Rekordbox library without deleting anything, with und
 - `WriteFailed` — A library write failed half way.
 - `preview()` — What :func:`merge` would do and what stays on the duplicates.
 - `merge()` — Fold ``remove_ids`` into ``keep_id``; the duplicates stay, marked in their comment.
-- `list_merges()` — Merges that can still be undone or need attention, newest first.
+- `list_merges()` — This library's merges that are not undone, newest first.
 - `undo()` — Put playlists, play count and comments back to what they were before ``run_id``.
 
 ### `app/duplicate_merge.py`
@@ -5162,7 +5162,12 @@ Duplicate merges of an XML library, and the routes that stay refused in live mod
 - `test_a_merge_that_cannot_be_taken_back_says_so_and_can_be_undone_later()`
 - `test_a_failed_undo_leaves_the_merge_in_place()`
 - `test_undo_refuses_rows_changed_since_and_can_undo_the_rest()`
-- `test_undo_keeps_tracks_added_at_the_end_since()`
+- `test_undo_puts_an_entry_back_whatever_else_changed_in_the_playlist()`
+- `test_merges_that_share_playlists_are_undone_in_any_order()`
+- `test_undo_waits_for_the_later_merge_of_the_kept_track()`
+- `test_a_merge_cut_off_by_a_crash_can_be_undone()`
+- `test_a_half_written_undo_record_is_no_merge()`
+- `test_a_merge_without_its_kept_track_is_over()`
 - `test_undo_refuses_when_a_duplicate_was_deleted_in_rekordbox()`
 - `test_a_merged_duplicate_is_not_merged_twice()`
 - `test_merges_of_another_library_are_not_listed()`
