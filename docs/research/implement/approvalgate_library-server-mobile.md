@@ -24,6 +24,7 @@ superseded_by: []
 - 2026-12-23 — `implement/review_` — handed to independent review
 - 2026-12-23 — `implement/approvalgate_` — 15 review findings worked in; waiting for the user
 - 2026-12-23 — `implement/approvalgate_` — second critical pass (user request): SoundCloud login cut from v1, desktop editors fixed first (T20), Option D added, effort XL; still waiting for the user
+- 2026-12-23 — `implement/approvalgate_` — user: as much data as possible on the phone → B over D; layered variant (Option E) checked, rejected; Navidrome on the `audio/` folder noted as later add-on
 
 ## Original Idea (verbatim — never edit)
 
@@ -210,7 +211,19 @@ Done in this session: codebase (routes, auth, SC, ranking view, USB metadata syn
 - Risk: low–medium (return path stays)
 - Prior-art match: none in repo. Written from memory, not tried.
 
+### Option E — layered: Navidrome for audio, own server for everything else
+- Sketch: own phone page stays (ready-made Subsonic apps cannot show data from a second server). Page takes audio + covers from Navidrome, all other data from the own server.
+- Saves: conversion ahead of time (Navidrome converts while playing), part of T08/T09.
+- Keeps: pairing, snapshot, edit queue, journal, conflict dialog, phone page — the expensive parts.
+- Adds: second container, second login on the phone (Subsonic password next to the device token), mapping Rekordbox track ↔ Navidrome track by path, originals must lie on the NAS, converting load on the NAS CPU while playing.
+- Effort: XL, not smaller than B. Risk: higher (two products, two logins).
+- Verdict: not worth it. Playing a file is the small part of B.
+- **Cheap add-on instead (later, no plan change):** Navidrome reads the server's `audio/` folder read-only → pure listening with a native app (offline, lock screen) next to the own page. Needs: copies keep their tags (T08). No data returns through it.
+- Written from memory, not tried.
+
 ## Recommendation
+
+**User 2026-12-23: as much information as possible on the phone → B, not D.**
 
 **Option B** — the user asked for an own server version, and the ranking flow needs color, comment, genre. **Option D is the cheaper route** if stars + listening are enough; phone copies and the apply engine are needed in both. B is the only own-server option that keeps `master.db` safe and still works with PC off. Steps 1–4 are useful alone and cannot touch `master.db`; the risky part (return path) comes last and is tested on a copy first. Path to Option C stays open (UUIDs, base values).
 
@@ -463,7 +476,7 @@ Later, own approvals: MyTags on the phone (after `own-rekordbox-db-layer`), shar
 - [ ] T05 Second port with own certificate; `pair` commands; pairing + device routes — Step 2, P2–P4, P6
 - [ ] T06 Desktop settings "Server": connect, phone code + QR, device list, revoke — Step 2, P4, P15
 - [ ] T07 UUID + strict reads; snapshot build + receive with sequence number — Step 3, P8, P16
-- [ ] T08 Phone copies + covers: codec probe, size estimate, conversion, resumable upload (needs OQ12) — Step 3, P5, P7, P8
+- [ ] T08 Phone copies + covers: codec probe, size estimate, conversion (copies keep their tags), resumable upload (needs OQ12) — Step 3, P5, P7, P8
 - [ ] T09 Read routes on the server — Step 3, P1, D2
 - [ ] T19 Tailscale recipe, tried on the box; phone address chosen — Step 4, D2
 - [ ] T10 Phone page: pairing, one track, ticket player; **device check first** — Step 5, J2, J3, D1
