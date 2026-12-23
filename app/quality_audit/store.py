@@ -1,4 +1,4 @@
-"""Own SQLite cache of the quality audit: measurements + per-track overrides.
+"""Own SQLite store of the quality audit: measurements, per-track overrides, lossy origins.
 
 Lives in the app's user-data dir (``quality_audit.db`` beside ``auth.db`` and
 ``metadata_fixer_log.db``), never inside Rekordbox's ``master.db`` - so no write
@@ -10,7 +10,9 @@ mtime_ns) at measurement time: a changed file is stale and gets re-measured.
 An override keeps applying after the file changed (a tag write changes it too);
 the report marks it ``stale`` until the user sets it again or clears it.
 Rows also carry the track ID, so a renamed or relinked file keeps them
-(``scanner.adopt_moved`` moves them to the new path).
+(``scanner.adopt_moved`` moves them to the new path). ``origins`` is no cache: what a
+converted file was made from is recorded once and cannot be measured again
+(``origins.py``, which also moves its rows: only with the audio).
 
 One shared connection behind one lock: the scan writes ~2 rows/s, the report
 reads all rows once per refresh - contention is irrelevant at that rate.
@@ -35,7 +37,8 @@ logger = logging.getLogger("QUALITY_AUDIT")
 _APP_DIRNAME = "MusicLibraryManager"
 _DB_FILENAME = "quality_audit.db"
 ENV_DB_PATH = "LMS_QUALITY_DB"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+#: Tables whose rows follow a track to its new path (``scanner.adopt_moved``).
 TABLES = ("measurements", "overrides")
 
 _lock = threading.RLock()
@@ -67,6 +70,17 @@ CREATE TABLE IF NOT EXISTS overrides (
     note       TEXT NOT NULL DEFAULT '',
     size       INTEGER,
     mtime_ns   INTEGER,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS origins (
+    path       TEXT PRIMARY KEY,
+    track_id   TEXT,
+    size       INTEGER NOT NULL,
+    mtime_ns   INTEGER NOT NULL,
+    codec      TEXT,
+    kbps       INTEGER,
+    name       TEXT NOT NULL DEFAULT '',
+    digest     TEXT,
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS meta (
@@ -121,16 +135,13 @@ def _connect() -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.executescript(_SCHEMA)
-    # schema 1 -> 2: rows carry the track ID
-    schema_1 = [t for t in TABLES if "track_id" not in _columns(conn, t)]
-    for table in schema_1:
-        conn.execute(_SQL[table]["add_track_id"])
-    if schema_1:
-        conn.execute(
-            "UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(SCHEMA_VERSION),)
-        )
+    # schema 1 -> 2: rows carry the track ID. 2 -> 3: origins, created above.
+    for table in TABLES:
+        if "track_id" not in _columns(conn, table):
+            conn.execute(_SQL[table]["add_track_id"])
     conn.execute(
-        "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)",
+        "INSERT INTO meta(key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE "
+        "SET value = excluded.value WHERE CAST(value AS INTEGER) < CAST(excluded.value AS INTEGER)",
         (str(SCHEMA_VERSION),),
     )
     conn.commit()
@@ -307,6 +318,78 @@ def all_overrides() -> dict[str, dict[str, Any]]:
             .fetchall()
         )
     return {r["path"]: dict(r) for r in rows}
+
+
+_ORIGIN_COLUMNS = "path, track_id, size, mtime_ns, codec, kbps, name, digest"
+
+
+def put_origins(rows: Sequence[dict[str, Any]]) -> None:
+    """Insert or replace lossy origins; keys of a row as in _ORIGIN_COLUMNS."""
+    if not rows:
+        return
+    with _lock:
+        conn = _connect()
+        conn.executemany(
+            f"INSERT OR REPLACE INTO origins({_ORIGIN_COLUMNS}, created_at) VALUES (:path, "
+            ":track_id, :size, :mtime_ns, :codec, :kbps, :name, :digest, :created_at)",
+            [{**r, "created_at": _now()} for r in rows],
+        )
+        conn.commit()
+        _bump()
+
+
+def get_origin(key: str) -> dict[str, Any] | None:
+    with _lock:
+        r = (
+            _connect()
+            .execute(f"SELECT {_ORIGIN_COLUMNS} FROM origins WHERE path = ?", (key,))
+            .fetchone()
+        )
+    return None if r is None else dict(r)
+
+
+def all_origins() -> dict[str, dict[str, Any]]:
+    with _lock:
+        rows = _connect().execute(f"SELECT {_ORIGIN_COLUMNS} FROM origins").fetchall()
+    return {r["path"]: dict(r) for r in rows}
+
+
+def unpinned_origins() -> list[tuple[str, int, int]]:
+    """``(path key, size, mtime_ns)`` of every lossy origin that has no digest yet."""
+    with _lock:
+        rows = (
+            _connect()
+            .execute(
+                "SELECT path, size, mtime_ns FROM origins "
+                "WHERE digest IS NULL AND codec IS NOT NULL"
+            )
+            .fetchall()
+        )
+    return [(r["path"], r["size"], r["mtime_ns"]) for r in rows]
+
+
+def pin_origin(key: str, digest: str, size: int, mtime_ns: int) -> bool:
+    """Add the digest to an origin still without one and still of that file version.
+
+    No ``_bump()``: a digest only matters once the file changes, the report stays valid.
+    """
+    with _lock:
+        conn = _connect()
+        hit = conn.execute(
+            "UPDATE origins SET digest = ? "
+            "WHERE path = ? AND size = ? AND mtime_ns = ? AND digest IS NULL",
+            (digest, key, size, mtime_ns),
+        ).rowcount
+        conn.commit()
+    return bool(hit)
+
+
+def drop_origin(key: str) -> None:
+    with _lock:
+        conn = _connect()
+        if conn.execute("DELETE FROM origins WHERE path = ?", (key,)).rowcount:
+            _bump()
+        conn.commit()
 
 
 def identities(table: str) -> dict[str, tuple[str | None, int | None, int | None]]:
