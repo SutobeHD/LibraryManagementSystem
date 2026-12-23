@@ -13,7 +13,8 @@ Flow of :func:`run_scan` (one library scan):
   4. groups          union-find over the classified pairs, then each component
                      is split: a group is a reference + the members that match
                      it directly (no chains). The reference is the best copy
-                     (lossless, then real kbps) among the full-length files
+                     (lossless, then real kbps; a file made from a lossy one
+                     counts as that one) among the full-length files
                      that have an ``exact``/``encode`` copy and those copies,
                      of one copy family (one with a lossless file first, then
                      the one that holds the longest file); next to a
@@ -42,15 +43,18 @@ import sqlite3
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from app import audio_fingerprint as afp
+
+if TYPE_CHECKING:
+    from app.quality_audit.origins import Origin
 
 logger = logging.getLogger(__name__)
 
@@ -411,6 +415,7 @@ def _pick_reference(
     copies: Callable[[int, Sequence[int]], set[int]],
     stats: Sequence[FileStat],
     fps: Sequence[afp.AudioFingerprint],
+    made_from: Mapping[str, Origin],
 ) -> int:
     """Best copy among ``members``: a full-length copy, then lossless, then the real kbps.
 
@@ -428,7 +433,9 @@ def _pick_reference(
     that holds the longest file. If that is the edit's family, the edit stays
     the reference; length cannot tell it from the original.
     ``copies(x, members)`` gives those copies of ``x``; it may also hold members
-    grouped since, so only the ones still in ``members`` count.
+    grouped since, so only the ones still in ``members`` count. ``made_from``
+    holds the lossy origin of converted files: an AIFF made from an MP3 128 is
+    not lossless here and has 128 kbps.
     """
     length = {x: _length_s(fps[x]) for x in members}
     longest = max(length.values())
@@ -440,10 +447,14 @@ def _pick_reference(
                 families.union(x, y)
 
     def lossless(x: int) -> bool:
-        return Path(stats[x].path).suffix.lower() in LOSSLESS_EXT
+        st = stats[x]
+        return Path(st.path).suffix.lower() in LOSSLESS_EXT and st.key not in made_from
 
     def quality(x: int) -> tuple[bool, float, int]:
         kbps = stats[x].size * 8 / 1000 / length[x] if length[x] > 0 else 0.0
+        origin = made_from.get(stats[x].key)
+        if origin is not None:
+            kbps = min(kbps, origin.kbps or 0)
         return (lossless(x), kbps, -x)
 
     if not families.parent:
@@ -467,8 +478,12 @@ def build_groups(
     fps: Sequence[afp.AudioFingerprint],
     *,
     cancelled: Callable[[], bool] = lambda: False,
+    made_from: Mapping[str, Origin] | None = None,
 ) -> list[dict[str, Any]]:
-    """Duplicate groups over ``stats[i]`` / ``fps[i]`` (same length, same order)."""
+    """Duplicate groups over ``stats[i]`` / ``fps[i]`` (same length, same order).
+
+    ``made_from`` = ``{FileStat.key: origin}`` of the files made from a lossy one.
+    """
     n = len(fps)
     relations: dict[tuple[int, int], Relation] = {}
 
@@ -511,7 +526,7 @@ def build_groups(
     for component in components.values():
         if cancelled():
             raise ScanCancelled
-        for ref, attached in _split_component(component, relations, stats, fps):
+        for ref, attached in _split_component(component, relations, stats, fps, made_from or {}):
             rows = [_member_row(stats[ref], KIND_REFERENCE, 1.0, 0.0, 0.0, fps[ref])]
             rows += [
                 _member_row(stats[m], rel.kind, rel.confidence, rel.ber, rel.offset_s, fps[m])
@@ -550,6 +565,7 @@ def _split_component(
     relations: dict[tuple[int, int], Relation],
     stats: Sequence[FileStat],
     fps: Sequence[afp.AudioFingerprint],
+    made_from: Mapping[str, Origin],
 ) -> list[tuple[int, list[tuple[int, Relation]]]]:
     """Groups of one connected component: a reference + the members that match it.
 
@@ -591,7 +607,7 @@ def _split_component(
 
     out: list[tuple[int, list[tuple[int, Relation]]]] = []
     while len(left) >= 2:
-        ref = _pick_reference(left, copies, stats, fps)
+        ref = _pick_reference(left, copies, stats, fps, made_from)
         rest = [m for m in left if m != ref]
         attached: list[tuple[int, Relation]] = []
         left = []
@@ -702,6 +718,7 @@ async def run_scan(
     workers: int,
     cache_path: Path | None = None,
     enrich: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
+    made_from: Callable[[], Mapping[str, Origin]] | None = None,
     fingerprint_fn: FingerprintFn | None = None,
 ) -> None:
     """Run one scan, keeping ``job`` (the polled status dict) up to date. Never raises.
@@ -828,7 +845,11 @@ async def run_scan(
         job["phase"] = "match"
         usable = [s for s in stats if s.key in prints]
         groups = await asyncio.to_thread(
-            build_groups, usable, [prints[s.key] for s in usable], cancelled=ctl.is_cancelled
+            build_groups,
+            usable,
+            [prints[s.key] for s in usable],
+            cancelled=ctl.is_cancelled,
+            made_from=await asyncio.to_thread(made_from) if made_from else None,
         )
         if enrich is not None:
             job["phase"] = "enrich"

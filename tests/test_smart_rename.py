@@ -182,9 +182,10 @@ def test_live_update_track_path_writes_folder_path_and_file_name(tmp_path: Path)
     live.tracks = {"7": {"ID": "7", "path": "C:/Music/old.mp3"}}
     new = str(tmp_path / "Artist - New.mp3")
 
+    stored = Path(new).as_posix()  # Rekordbox stores "C:/...", never backslashes
     assert live.update_track_path("7", new) is True
-    assert seen == {"locked": True, "row": (new, "Artist - New.mp3")}
-    assert live.tracks["7"]["path"] == new
+    assert seen == {"locked": True, "row": (stored, "Artist - New.mp3")}
+    assert live.tracks["7"]["path"] == stored
     assert live.update_track_path("8", new) is False
 
 

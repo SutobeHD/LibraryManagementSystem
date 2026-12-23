@@ -123,7 +123,9 @@ def detect_first_downbeat(audio_path: str, beats: list[float]) -> float:
     logger.debug("detect_first_downbeat: analysing %s, %d beats", audio_file, len(beats))
 
     try:
-        import librosa  # type: ignore  # soft-dependency
+        from .librosa_loader import load_librosa
+
+        librosa = load_librosa()  # soft dependency
 
         # Only analyse the first 8 beats — enough to find the downbeat
         candidates = beats[:8]

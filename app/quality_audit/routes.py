@@ -14,13 +14,13 @@ import threading
 import time
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from app.auth import require_session
 from app.database import db
 
-from . import probe, scanner, store, tiers
+from . import origins, probe, scanner, store, tiers
 
 logger = logging.getLogger("QUALITY_AUDIT")
 
@@ -103,6 +103,7 @@ def _status() -> dict[str, Any]:
 
 @router.get("/report")
 def quality_report(
+    background: BackgroundTasks,
     tier: TierName | Literal["none"] | None = None,
     flag: str | None = None,
     action: Literal["upgrade", "keep"] | None = None,
@@ -115,6 +116,7 @@ def quality_report(
     if flag is not None and flag not in tiers.FLAGS:
         raise HTTPException(status_code=422, detail=f"unknown flag {flag!r}")
     report = _report()
+    background.add_task(origins.pin)  # after the response: it opens every new record's file
     rows = scanner.filter_rows(
         report["rows"], tier=tier, flag=flag, measured=measured, action=action, q=q
     )

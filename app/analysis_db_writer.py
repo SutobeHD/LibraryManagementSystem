@@ -17,7 +17,6 @@ import re
 import time
 from collections.abc import Generator, Iterable
 from concurrent.futures import ProcessPoolExecutor
-from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import Any
 
@@ -352,13 +351,9 @@ class AnalysisDBWriter:
         from .analysis_engine import AnalysisEngine, run_full_analysis
 
         future = AnalysisEngine.get_executor().submit(run_full_analysis, file_path, depth=depth)
-        try:
-            return future.result(timeout=_ANALYSIS_TIMEOUT_S)
-        except BrokenProcessPool:
-            # A worker died mid-track. Drop the pool so the next submit (this batch's
-            # next track, or any /api/analysis call) gets a fresh one, not this error.
-            AnalysisEngine.shutdown()
-            raise
+        # A worker that dies mid-track raises BrokenProcessPool here; get_executor()
+        # replaces the broken pool for the batch's next track.
+        return future.result(timeout=_ANALYSIS_TIMEOUT_S)
 
     def _write_anlz(
         self, track_id: str, file_path: str, analysis: dict[str, Any], recorded_dat: Path

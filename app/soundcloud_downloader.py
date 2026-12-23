@@ -1175,6 +1175,7 @@ def _convert_to_target_format(src_path: Path, target: str) -> Path | None:
 
     from . import audio_tags
     from . import library_format_swap as converter
+    from .quality_audit import origins
 
     ext, args_16, args_deep = encode
     try:
@@ -1198,6 +1199,7 @@ def _convert_to_target_format(src_path: Path, target: str) -> Path | None:
     if target == "aiff":
         cmd += ["-write_id3v2", "1"]  # the source's tags into the ID3 chunk Rekordbox reads
     cmd += ["-y", str(work)]
+    lossy = origins.of_file(str(src_path))  # the source is deleted below
     started = time.monotonic()
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=_CONVERT_TIMEOUT)
@@ -1234,6 +1236,7 @@ def _convert_to_target_format(src_path: Path, target: str) -> Path | None:
     except OSError as exc:  # the source may be gone already: keep the converted file
         logger.warning("[SC-DL] converted file kept as %s: %s", work.name, exc)
         final = work
+    origins.record(str(final), None, lossy)  # an AIFF from an MP3 stream is not lossless
     logger.info(
         "[SC-DL] Converted to %s in %.1fs: %s (%d bytes)",
         target,

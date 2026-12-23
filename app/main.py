@@ -1382,6 +1382,14 @@ def _health_list_response(tracks: list[dict[str, Any]]) -> Response:
 
 @app.get("/api/insights/low_quality")
 def get_low_quality_tracks() -> Response:
+    """Tracks below the bitrate threshold (setting ``insights_bitrate_threshold``).
+
+    A file converted from an MP3 counts with the MP3's bitrate, one from another lossy
+    codec only if that original is tier C or D (AAC below 186 kbps): its row carries the
+    real rate of the new file, 1411 for an AIFF made from an MP3 128.
+    """
+    from app.quality_audit import origins, store
+
     threshold = 320
     try:
         from .services import SettingsManager
@@ -1393,10 +1401,13 @@ def get_low_quality_tracks() -> Response:
 
     tracks = []
     source = db.tracks.values()
+    limits = origins.limiting_kbps()
 
     for t in source:
         try:
             br = t.get("Bitrate", t.get("BitRate", 0))
+            if limits:
+                br = min(int(br), limits.get(store.path_key(t.get("path") or ""), int(br)))
             if int(br) < threshold and int(br) > 0:
                 tracks.append(t)
         except (ValueError, TypeError) as e:
@@ -4124,20 +4135,20 @@ def _validate_export_dir(raw: str) -> Path:
     from app import library_format_swap as _lfs
 
     if not raw or not str(raw).strip():
-        raise HTTPException(422, "dest_dir required")
+        raise HTTPException(422, "Export folder missing")
     try:
         expanded = Path(str(raw)).expanduser()
     except (ValueError, OSError) as e:
-        raise HTTPException(422, f"Invalid dest_dir: {e}") from e
+        raise HTTPException(422, f"Invalid export folder: {e}") from e
     # Absoluteness checked BEFORE resolve() — resolve() anchors relative paths
     # to the sidecar CWD, which would silently accept them.
     if not expanded.is_absolute():
-        raise HTTPException(422, "dest_dir must be an absolute path")
+        raise HTTPException(422, "Export folder must be a full path, e.g. D:\\Export")
     try:
         # Junction/symlink escape is validated on the resolved path.
         resolved = expanded.resolve()
     except (ValueError, OSError) as e:
-        raise HTTPException(422, f"Invalid dest_dir: {e}") from e
+        raise HTTPException(422, f"Invalid export folder: {e}") from e
 
     protected: list[Path] = [_lfs._rekordbox_dir()]
     appdata = os.environ.get("APPDATA")
@@ -4158,12 +4169,16 @@ def _validate_export_dir(raw: str) -> Path:
                     "SECURITY: format-swap export dest_dir inside protected dir: %s",
                     resolved,
                 )
-                raise HTTPException(403, "dest_dir inside a protected directory")
+                raise HTTPException(
+                    403,
+                    "Export folder is inside a protected folder "
+                    "(Rekordbox, this app, Windows, Program Files)",
+                )
         except OSError:
             continue
 
     if os.name == "nt" and not _re_drive.match(resolved.drive):
-        raise HTTPException(422, "dest_dir must be on a local drive letter (no UNC/network paths)")
+        raise HTTPException(422, "Export folder must be on a local drive (no network path)")
 
     try:
         scan_folders = SettingsManager.load().get("scan_folders") or []
@@ -4177,9 +4192,9 @@ def _validate_export_dir(raw: str) -> Path:
         if resolved.is_relative_to(sfp):
             raise HTTPException(
                 409,
-                "dest_dir is inside a watched scan folder — exported copies would be "
-                "auto-imported into the library as new tracks. Pick a folder outside "
-                "your scan folders.",
+                "Export folder is inside a watched scan folder: the copies would be "
+                "imported into the library as new tracks. Pick a folder outside your "
+                "scan folders.",
             )
     return resolved
 
@@ -4284,7 +4299,7 @@ def format_swap_execute(r: FormatSwapExecuteReq):
     """
     _reject_while_rekordbox_runs("converting tracks")
     from app import ffmpeg_resolver
-    from app.library_format_swap import TARGET_CONFIG, FormatSwapEngine
+    from app.library_format_swap import TARGET_CONFIG, FormatSwapEngine, open_batch
 
     live = _require_live_db()
     engine = FormatSwapEngine(live, r.target)
@@ -4296,7 +4311,7 @@ def format_swap_execute(r: FormatSwapExecuteReq):
     if not resolved.available:
         raise HTTPException(409, resolved.reason or f"no capable ffmpeg for target {r.target}")
 
-    batch_id = uuid.uuid4().hex[:12]
+    batch_id = open_batch()
 
     def _run() -> None:
         try:
@@ -4340,7 +4355,7 @@ def format_swap_export(r: FormatSwapExportReq):
     in ``dest_dir`` instead). Poll the same batch endpoint as execute.
     """
     from app import ffmpeg_resolver
-    from app.library_format_swap import TARGET_CONFIG, FormatSwapEngine
+    from app.library_format_swap import TARGET_CONFIG, FormatSwapEngine, open_batch
 
     live = _require_live_db()
     engine = FormatSwapEngine(live, r.target)
@@ -4354,7 +4369,7 @@ def format_swap_export(r: FormatSwapExportReq):
     if not resolved.available:
         raise HTTPException(409, resolved.reason or f"no capable ffmpeg for target {r.target}")
 
-    batch_id = uuid.uuid4().hex[:12]
+    batch_id = open_batch("export_copies")
 
     def _run() -> None:
         try:
@@ -4715,24 +4730,29 @@ def get_lib_status():
 
 
 @app.get("/api/library/quality-stats")
-def get_library_quality_stats() -> dict[str, int]:
+def get_library_quality_stats(background_tasks: BackgroundTasks) -> dict[str, int]:
     """Lossless/lossy track counts of the loaded library, by file extension.
 
-    Extension only, no file I/O: ``.m4a`` counts as lossy even when it holds ALAC.
-    Streaming entries and unknown extensions count as neither.
+    A file made from a lossy one (an AIFF converted from an MP3) counts as lossy,
+    ``.m4a`` even when it holds ALAC. Streaming entries and unknown extensions
+    count as neither.
     """
     from app.library_format_swap import LOSSLESS_SOURCE_EXTS, LOSSY_SOURCE_EXTS
+    from app.quality_audit import origins, scanner, store
 
     lossless = lossy = 0
     if db.loaded:
-        for t in db.get_all_tracks():
+        tracks = db.get_all_tracks()
+        from_lossy = scanner.library_origins(tracks)
+        background_tasks.add_task(origins.pin)  # digests for the records just written
+        for t in tracks:
             p = str(t.get("path") or t.get("Location") or "")
             if not p or p.startswith(_STREAMING_PREFIXES):
                 continue
             ext = Path(p).suffix.lower()
-            if ext in LOSSLESS_SOURCE_EXTS:
+            if ext in LOSSLESS_SOURCE_EXTS and store.path_key(p) not in from_lossy:
                 lossless += 1
-            elif ext in LOSSY_SOURCE_EXTS:
+            elif ext in LOSSLESS_SOURCE_EXTS or ext in LOSSY_SOURCE_EXTS:
                 lossy += 1
     return {"lossless": lossless, "lossy": lossy, "total": lossless + lossy}
 
@@ -8547,6 +8567,18 @@ def _enrich_duplicate_groups(groups: list[dict[str, Any]]) -> list[dict[str, Any
     ]
 
 
+def _dup_lossy_origins() -> Mapping[str, Any]:
+    """Lossy origins of the library's files: an AIFF from an MP3 is no better copy."""
+    from app.quality_audit import origins, scanner
+
+    if not db.loaded:
+        return {}
+    known = scanner.library_origins(db.get_all_tracks() or [])
+    # Digests for the records just written, beside the scan: it opens every file.
+    threading.Thread(target=origins.pin, name="origins-pin", daemon=True).start()
+    return known
+
+
 def _dup_scan_worker_count(n_paths: int) -> int:
     cpu = os.cpu_count() or 2
     return max(1, min(cpu - 1, _DUP_SCAN_MAX_WORKERS, n_paths))
@@ -8591,6 +8623,7 @@ async def _run_duplicate_scan(job_id: str, track_paths: list[str]) -> None:
             track_paths,
             workers=_dup_scan_worker_count(len(track_paths)),
             enrich=_enrich_duplicate_groups,
+            made_from=_dup_lossy_origins,
         )
 
 
