@@ -60,7 +60,7 @@ Marker convention in the route tables below:
 | GET | `/api/artists/{collection_id}/soundcloud/candidates` `[AUTH]` | "Which SoundCloud account is theirs?" — ONE `sc_api.search_users` call on the canonical name (`ARTIST_SC_CANDIDATES_CALL_BUDGET` = 2), ranked by `links.rank_soundcloud_accounts`: `match` = `exact` / `close` (same after dropping punctuation + spaces) / `weak`, more followers first within a tier, top 5. Suggestions only, writes nothing — the bind stays the user's click on `POST …/link`. Session-gated although a GET: the search runs live on the user's OAuth token. 400 no name / not connected, 401 `auth_expired`, 429 rate-limited |
 | GET | `/api/artists/{collection_id}/local-tracks` | The artist page's local half (`artist_store.attribution.local_tracks`): every library track credited to them + `artist_role` (`role`/`confidence`/`source`/`detail`) — Artist field across every alias spelling, then Remixer field + title credits (`(X Remix)`, `feat. X`, `X - Title`), then the user's assign / exclude rows (later layers win). Plus `counts` (per role + `manual` + `total`), `excluded` (with `would_be`), `assigned_missing` (manual rows whose track left the library or whose id now names another recording — `reason: gone\|replaced`), `library_names`, `stored`. Read-only, no network, no session gate. **No `_artist_collection_or_404`**: hub/browse ids for library spellings nothing has stored yet must still list tracks — 404 only when neither the store nor the loaded library knows the id. No library ⇒ `library_loaded: false` ("not loaded", never "has no tracks"). Track rows light unless `light=false` |
 | GET | `/api/artists/{collection_id}/local-tracks/candidates` | Library search behind "Add tracks": case-insensitive substring (plus `fold_key` form) over Title / Artist / Remixer; `q`, `limit` (default 50, cap 200). Each hit carries this artist's current `artist_role` (null = not theirs) and `excluded`. Blank query ⇒ nothing (a search box, not a browser). 404 like the page. Registered before `…/local-tracks/{track_id}` (Starlette serves the first match). Read-only |
-| POST | `/api/artists/{collection_id}/local-tracks/{track_id}` `[AUTH]` | Correct one track's attribution. Body `{action: "assign"\|"exclude"\|"clear", role?, name?}` — `exclude` beats every automatic match, `assign` adds any library track under `role` (default `primary`; `uncertain` is not assignable), `clear` hands it back to the automatic layers (needs no loaded library). Keyed by library content id (never `art_{i}`) with a title/artist snapshot. `name` stores a library-only artist on the first write — only a name that derives exactly this id. → `{track, counts, excluded_count, action}`. 404 unknown collection (no deriving `name`) / track not in the loaded library, 409 library not loaded, 400 unknown role, 422 unknown action. Writes the `artists.db` sidecar alone under its own lock — never `master.db`, no `db_lock` |
+| POST | `/api/artists/{collection_id}/local-tracks/{track_id}` `[AUTH]` | Correct one track's attribution. Body `{action: "assign"\|"exclude"\|"clear", role?, name?}` — `exclude` beats every automatic match, `assign` adds any library track under `role` (default `primary`; `uncertain` is not assignable), `clear` hands it back to the automatic layers (needs no loaded library). Keyed by library content id (never `art_{i}`) with a title/artist snapshot. `name` stores a library-only artist on the first write — only a name that derives exactly this id. → `{track, counts, excluded_count, action}`; `track` is the light row (`_light_track`) unless `light=false`. 404 unknown collection (no deriving `name`) / track not in the loaded library, 409 library not loaded, 400 unknown role, 422 unknown action. Writes the `artists.db` sidecar alone under its own lock — never `master.db`, no `db_lock` |
 | POST | `/api/artists/{collection_id}/download-missing` `[AUTH]` | Queue missing tracks through the existing SC downloader → job id. Body `{sc_ids[]}` **or** `{auto_queue: true}`, never both: auto-queue may only pick tracks the identity layer marked `auto_queue_allowed` (role `primary`/`remixer` at `high`/`medium`) that the diff proved missing — a review-bucket row (`remixed_by_others` / `featured` / `uncertain`) or an excluded mix has to be named. Reads the catalogue cache only (no metadata calls of its own), refuses more than `ARTIST_DOWNLOAD_MAX_TRACKS` per run instead of trimming, 409 while a batch is in flight or the catalogue is not fetched. `sc_aggressive_mode` is **not** inherited |
 | GET | `/api/artists/download/status` | Poll one batch download by `job_id` (`total/done/percent/eta_seconds/cancel_requested`, `succeeded/skipped/failed`, `errors[]`, `call_cap`). Same envelope as `/api/phrase/batch/status` |
 | GET | `/api/artists/discover` `[AUTH]` | Artist Hub: artists you do **not** own yet, seeded from your favourites. Two tiers under ONE `CallBudget` (`discovery.DEFAULT_DISCOVERY_BUDGET`): `GET /users/{urn}/related` once per **linked** favourite — at most **one hop**, never a hop on a result — plus a zero-call uploader co-occurrence pass over catalogues already cached in the sidecar. Never a bare list: `sources` reports `ok`/`failed`/`skipped_budget`/`not_queried` (related) and `ok`/`no_data` (co-occurrence), `sources_detail` names the seeds that were queried / failed / skipped / are unlinked, and `excluded_against` says what the "you do not have this yet" filter was actually checked against — an empty `suggestions` with a non-`ok` source means "we could not look", never "nothing found". Signed out is not an error (related = `not_queried`, `soundcloud.connected: false`, the offline tier still answers). `limit` is capped at 4× the default. Session-gated: the related tier has no cache and hops live on the user's OAuth token |
@@ -79,7 +79,7 @@ Marker convention in the route tables below:
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/playlists/tree` | Full playlist tree (nested folders + playlists) |
-| POST | `/api/playlists/create` `[AUTH]` `[RB]` | Create playlist (`type` "1") or folder ("0"). → `{status: "success", id: "<playlist id>"}` (was the whole node dict); 500 when the backend created nothing (was `success` + `id: null`) |
+| POST | `/api/playlists/create` `[AUTH]` `[RB]` | Create playlist (`type` "1") or folder ("0"). → `{status: "success", id: "<playlist id>"}` (was the whole node dict); 500 when the backend created nothing (was `success` + `id: null`); 409 while the XML library file is not open (`LibraryNotOpen`) |
 | POST | `/api/playlists/rename` `[AUTH]` `[RB]` | Rename playlist |
 | POST | `/api/playlists/move` `[AUTH]` `[RB]` | Move playlist in tree |
 | POST | `/api/playlists/delete` `[AUTH]` `[RB]` | Delete playlist |
@@ -113,8 +113,10 @@ Marker convention in the route tables below:
 | GET | `/api/projects` | List `.rbep` project files |
 | POST | `/api/projects/save` `[AUTH]` | Save non-destructive edit project to `.rbep` |
 | GET | `/api/projects/{name}` | Load and parse a specific `.rbep` project |
-| GET | `/api/projects/rbep/list` | List available `.rbep` files |
+| GET | `/api/projects/rbep/list` | List available `.rbep` files (`%APPDATA%/MusicLibraryManager/edit-projects` + legacy `archive/data/prj`, read-only) |
 | GET | `/api/projects/rbep/{name}` | Get parsed content of a `.rbep` project |
+| GET | `/api/projects/rbep/{name}/raw` | The `.rbep` file as written (DAW browser opens a listed project); 404 outside the project folder |
+| POST | `/api/projects/rbep/{name}` `[AUTH]` | DAW Save: `{content, overwrite}` -> `<name>.rbep` in the project folder, text as sent; 409 when `overwrite` is false and the name is listed, 400 for a name no file may have |
 
 ### Library Management Endpoints
 | Method | Path | Description |
@@ -122,10 +124,10 @@ Marker convention in the route tables below:
 | GET | `/api/library/status` | Library load state, mode (XML/live), path |
 | GET | `/api/library/quality-stats` | Lossless/lossy track counts of the loaded library by file extension (`LOSSLESS_SOURCE_EXTS` / `LOSSY_SOURCE_EXTS`, `library_format_swap`). Returns `{lossless, lossy, total}`, `total = lossless + lossy`; streaming entries and unknown extensions (e.g. `.wma`) count as neither; `.m4a` = lossy (ALAC not detected). Zeros when no library is loaded. Called by `ImportView` |
 | POST | `/api/library/mode` `[AUTH]` | Switch between XML and live (SQLite) mode |
-| POST | `/api/library/load` `[AUTH]` | Load a Rekordbox XML file into memory |
+| POST | `/api/library/load` `[AUTH]` | Load or reload the library under `db_lock`: master.db in live mode, else `path` or the open XML. A file that fails halfway leaves the open library as it was |
 | POST | `/api/library/unload` `[AUTH]` | Unload current library |
 | POST | `/api/library/new` `[AUTH]` | Create a new empty library |
-| POST | `/api/library/sync` `[AUTH]` | Persist current state (XML mode writes rekordbox.xml; live mode is a no-op) |
+| POST | `/api/library/sync` `[AUTH]` | Persist current state (XML mode writes rekordbox.xml; live mode is a no-op). `status: "error"` when nothing was written, also while the file is not open |
 | POST | `/api/library/smart-playlists` `[AUTH]` `[RB]` | Generate smart playlists from rules |
 | POST | `/api/library/scan-folder` `[AUTH]` `[RB]` | Background scan of a directory; auto-imports audio files not yet in library. Body: `{ path: str }`. Dedup per file against the live `db.tracks` via `_is_known_audio_path`; `resolve()` memoised in `_resolve_cached`, cleared at batch start |
 | POST | `/api/library/import-paths` `[AUTH]` `[RB]` | Bulk-import a list of explicit file paths (files or folders). Same dedup as scan-folder: live `db.tracks` per file (a track another writer adds mid-batch is skipped, not re-imported), memo cleared at batch start |
@@ -292,9 +294,9 @@ XML-based library (default mode). In-memory dict cache for fast lookups. Also co
 | `get_track_details(tid)` | `Track` | Single track by ID |
 | `get_all_labels()` / `get_all_albums()` | `[str]` | Label/album lists for filtering |
 | `get_tracks_by_artist/label/album(id)` | `[Track]` | Filter tracks by grouping |
-| `add_track(track_data)` | `str` (new ID) | Add track to XML library |
+| `add_track(track_data)` | `str` (new ID) | Add track to XML library. Raises `LibraryNotOpen` while the library file exists but is not loaded (first load failed, not loaded yet, unloaded); so do new playlists and the MyTag writers. Unhandled in a route: 409 with the reason |
 | `delete_track(tid)` | `bool` | Remove track from XML |
-| `save_xml()` | `bool` | Write current state back to the XML file — every track's `Rating` (was dropped on every save) and the app's own `ColorID` included. Atomic: written to `<file>.tmp`, then `os.replace` onto the library file (3 tries, 50 ms apart, for a scanner holding it open); a read-only library file is refused, not swapped out. False on any failure, with the old file intact (was: written in place, so a value ElementTree could not serialise left it truncated) |
+| `save_xml()` | `bool` | Write current state back to the XML file — every track's `Rating` (was dropped on every save) and the app's own `ColorID` included. Atomic: written to `<file>.tmp`, then `os.replace` onto the library file (3 tries, 50 ms apart, for a scanner holding it open); a read-only library file is refused, not swapped out, and so is a file that exists but was never loaded. False on any failure, with the old file intact (was: written in place, so a value ElementTree could not serialise left it truncated) |
 | `save_track_cues(tid, cues)` | `bool` | Persist cue points |
 | `save_track_beatgrid(tid, grid)` | `bool` | Persist beatgrid |
 | `get_track_cues(tid)` | `[Cue]` | Read stored cues |
@@ -640,12 +642,14 @@ Batch internals (module-level in `main.py`): `_phrase_jobs` (in-memory job store
 
 ## Acoustic Duplicate Finder (in `app/main.py`)
 
-Background job system with Python fallback fingerprinting (librosa PCM / MD5).
+Background scan job (`app/duplicate_scan.py`): cached fingerprints (`app/audio_fingerprint.py`, ffmpeg decode on a thread pool), match classes, cancellable.
 
 **API endpoints added to `app/main.py`**:
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/duplicates/scan` `[AUTH]` | Start background fingerprint scan, returns `job_id` |
+| POST | `/api/duplicates/scan` `[AUTH]` | Start a background scan (asyncio task → `duplicate_scan.run_scan`), returns `{job_id, total}` at once. One scan at a time: 409 while another runs, checked before the path check (no path is stat'ed) and again after it. Path check (resolve + is_file per path, `_valid_scan_paths`) runs in a worker thread: the UI sends every library path. 400 empty list / no existing file |
+| POST | `/api/duplicates/cancel` `[AUTH]` | Cancel a running scan by `job_id`: running ffmpeg decodes are killed, fingerprints finished so far stay cached (the next scan resumes). → `{cancelled, status}`; 404 unknown job |
+| GET | `/api/duplicates/latest` | Newest scan, running or finished, so the view re-attaches after a page change → `{job_id, ...job}` or `null` |
 | GET | `/api/duplicates/results` | Poll scan status/results |
 | POST | `/api/duplicates/merge` `[AUTH]` `[RB]` | Merge duplicate tracks in library |
 

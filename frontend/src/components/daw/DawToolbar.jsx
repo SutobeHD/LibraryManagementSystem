@@ -16,6 +16,7 @@ import {
     FileAudio,
     Hash,
 } from 'lucide-react';
+import { renamedProject } from './projectSave';
 
 const DawToolbar = React.memo(
     ({
@@ -47,13 +48,9 @@ const DawToolbar = React.memo(
 
         const handleNameBlur = useCallback(() => {
             setIsEditingName(false);
-            if (tempName.trim() !== project.name) {
-                dispatch({
-                    type: 'SET_PROJECT',
-                    payload: { name: tempName.trim() || 'Untitled Project', dirty: true },
-                });
-            }
-        }, [tempName, project.name, dispatch]);
+            const renamed = renamedProject(project, tempName);
+            if (renamed) dispatch({ type: 'SET_PROJECT', payload: renamed });
+        }, [tempName, project, dispatch]);
 
         const handleNameKeyDown = useCallback(
             (e) => {
@@ -85,7 +82,7 @@ const DawToolbar = React.memo(
                         <span
                             className="text-sm font-semibold text-white truncate max-w-[300px] cursor-text hover:text-amber2-hover transition-colors"
                             onDoubleClick={handleNameDoubleClick}
-                            title="Double-click to rename"
+                            title="Double-click to rename (then saves as a new project)"
                         >
                             {project.name || 'Untitled Project'}
                         </span>

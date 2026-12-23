@@ -508,12 +508,13 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 
 - `db_lock()` — Acquire `_db_write_lock` for the duration of the `with` block.
 - `flush_pending_saves()` — Write every XML library with unsaved changes.
+- `LibraryNotOpen` — Refused: the XML library file is on disk but not in memory, nothing can be added to it.
 - `RekordboxXMLDB`
 - `  RekordboxXMLDB.xml_path()` — Library file path.
 - `  RekordboxXMLDB.xml_path()`
 - `  RekordboxXMLDB.pending_save()` — True while a mutation is in memory but not yet in the library file.
 - `  RekordboxXMLDB.flush()` — Write pending changes now.
-- `  RekordboxXMLDB.load_xml()`
+- `  RekordboxXMLDB.load_xml()` — Replace the library in memory with the file at ``path``.
 - `  RekordboxXMLDB.get_playlist_tracks()`
 - `  RekordboxXMLDB.get_track_details()`
 - `  RekordboxXMLDB.get_all_labels()`
@@ -874,6 +875,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `validate_audio_path()` — Security: Validates that a file path is a real audio file within allowed directories.
 - `safe_error_message()` — Sanitize error messages to avoid leaking internal paths or system info.
 - `validation_exception_handler()` — EC4/EC10: Surface Pydantic 422 validation errors with field-level detail.
+- `library_not_open_handler()` — A new playlist or track while the XML library file is not open: 409 with the reason.
 - `global_exception_handler()` — SECURITY: Catch all unhandled exceptions to prevent hard crashes and data leaks.
 - `FileWriteReq`
 - `ExportRequest`
@@ -928,7 +930,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `get_multiband_waveform()` — Returns 3-band waveform data for professional visualization.
 - `FileRevealReq`
 - `file_reveal()` — Open the OS file explorer pointing at the given audio file path.
-- `file_write()` — Writes text content to a file (used for .rbep project saving).
+- `file_write()` — Writes text content to a file.
 - `import_xml()` — Load an uploaded Rekordbox XML as the XML library.
 - `get_genres()`
 - `genre_atlas_suggest()` — Ranked genre candidates (with reasons) for free-form track metadata.
@@ -1051,7 +1053,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `set_lib_mode()`
 - `sync_lib()` — Persist the in-memory library.
 - `LoadLibReq`
-- `load_lib()`
+- `load_lib()` — Load or reload the library: master.db in live mode, else ``path`` or the open XML file.
 - `unload_lib()`
 - `rbx_export()` — Write tracks, or one playlist/folder with its NODE tree, as Rekordbox XML into ``EXPORT_DIR``.
 - `rbx_import()` — Add/update library tracks from a Rekordbox XML file, matched by path.
@@ -1117,7 +1119,10 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `merge_duplicates()` — Merge duplicate tracks: keep one, transfer playlist memberships, delete others.
 - `merge_all_duplicates()` — Auto-merge all duplicate groups using best-metadata heuristic.
 - `rbep_list()` — List available .rbep project files.
+- `rbep_raw()` — A listed project's .rbep as written, for the DAW to open like a picked file.
 - `rbep_get()` — Parse and return a .rbep project by name.
+- `RbepSaveReq`
+- `rbep_save()` — Save a DAW project as <name>.rbep in the project folder /api/projects/rbep/list reads.
 - `analyze_audio()` — Submit an audio file for background analysis at the requested or stored depth.
 - `get_analysis_status()` — Check the status/result of a background audio analysis job.
 - `analyze_track_full()` — Analyze a track with our engine and write BPM, key, waveforms, beatgrid
@@ -1476,10 +1481,14 @@ In-process token-bucket rate limiter for the FastAPI sidecar.
 
 RBEP Parser — Parses Rekordbox Editor Project (.rbep) files.
 
+- `projects_dir()` — %APPDATA%/MusicLibraryManager/edit-projects: where the DAW saves and lists projects.
+- `project_path()` — ``<directory>/<name>.rbep``; ValueError unless that file lies directly in ``directory``.
+- `find_project()` — The .rbep file of a listed project: project folder first, then the legacy folder.
+- `save_project()` — Write ``<name>.rbep`` into the project folder, the text exactly as sent.
 - `RbepProject` — Represents a parsed .rbep project file.
 - `  RbepProject.to_dict()` — Convert the project to a JSON-serializable dict.
-- `list_projects()` — List all available .rbep project files.
-- `parse_project()` — Parse a specific .rbep project file by name.
+- `list_projects()` — All .rbep projects; a name in the project folder hides the same name in the legacy one.
+- `parse_project()` — Parse a listed .rbep project by name (with or without the .rbep extension).
 
 ### `app/rekordbox_bridge.py`
 
@@ -1687,6 +1696,26 @@ USB artwork extraction + bucketed write to PIONEER/Artwork/.
 - `prune_artwork()` — Delete artwork files no image row of the new database points at.
 - `usb_relative_path()` — Return the relative path string used inside the OneLibrary `image` row.
 
+### `app/usb_history.py`
+
+Play history a player recorded on a stick, kept across a re-sync.
+
+- `StickDbUnreadable` — rbox cannot read the stick's exportLibrary.db: whether it held plays is unknown.
+- `path_key()` — Compare key for a stick path: one spelling per file on FAT32 / exFAT.
+- `HistoryEntry` — One play: list and content row it points at.
+- `StickHistory` — What the stick's exportLibrary.db held before the sync touched it.
+- `  StickHistory.lists()` — Lists with a play in them; folders and empty lists do not count.
+- `  StickHistory.played()` — Content rows with at least one play.
+- `SlotPlan` — Content row per track on a kept stick DB.
+- `read_stick_history()` — History lists, plays and content rows of the stick DB, or None.
+- `plan_slots()` — Give each track the stick row that already holds its file.
+- `set_aside()` — Move the stick DB to `folder` before the template replaces it; the new name, or "".
+- `carried()` — Plays whose content row a track keeps.
+- `clear_playlists()` — Delete every playlist of the stick DB so the sync can write them anew.
+- `drop_entries()` — Delete the plays of tracks that leave the stick; return the counts.
+- `load_stick_tracks()` — Stick path per library track id, as the last OneLibrary write left them.
+- `save_stick_tracks()` — Record the stick path per library track id after a OneLibrary write.
+
 ### `app/usb_manager.py`
 
 USB Device Manager for Rekordbox Editor Pro.
@@ -1797,6 +1826,7 @@ USB MYSETTING / DJMMYSETTING file read/write + schema for frontend.
 
 USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/exportLibrary.db
 
+- `left_reasons()` — `rows_left` (track id -> LEFT_*) for a message, with counts when the reasons differ.
 - `FolderNames` — One spelling per case-folded folder under `Contents/`, for one stick and one sync.
 - `  FolderNames.settle()`
 - `  FolderNames.apply()`
@@ -2123,13 +2153,21 @@ DawState — Central state management for the DJ Edit DAW.
 
 RbepSerializer — .rbep XML Parser/Serializer Handles the critical Beat ↔ Seconds conversion for Rekordbox Edit Project files.
 
-- `buildTempoMap()` — RbepSerializer — .rbep XML Parser/Serializer Handles the critical Beat ↔ Seconds conversion for Rek…
+- `buildTempoMap()` — ─── TEMPO MAP UTILITIES ─────────────────────────────────────────────────────── Build a tempo map f…
 - `beatsToSeconds()` — Convert a beat index to seconds using a tempo map.
 - `secondsToBeats()` — Convert seconds to a beat index using a tempo map.
 - `parseRbep()` — ─── .rbep XML PARSER ────────────────────────────────────────────────────────── Parse a .rbep XML s…
+- `stateFromRbepTrack()` — ─── DAW STATE ↔ PROJECT ─────────────────────────────────────────────────────── DAW timeline state …
+- `projectFromDawState()` — Serialisable project from DAW state.
 - `serializeRbep()` — ─── .rbep XML SERIALIZER ────────────────────────────────────────────────────── Serialize a runtime…
 - `loadRbepFile()` — ─── PROJECT FILE I/O ────────────────────────────────────────────────────────── Load a .rbep file f…
-- `saveRbepFile()` — Save a project to a .rbep file.
+- `fetchProjectXml()` — The .rbep text of a project in the DAW's project folder (the list the DAW browser shows).
+- `fetchProjectNames()` — Names of the projects in the project folder (what the DAW browser lists).
+- `saveRbepProject()` — Save a project into the project folder as `<name>.rbep`.
+
+### `frontend/src/audio/RbepSerializer.test.js`
+
+.rbep round trip: parse -> DAW state -> edit with the real dawReducer -> save -> parse.
 
 ### `frontend/src/audio/TimelineState.js`
 
@@ -2185,8 +2223,10 @@ Tests for the composed dawReducer (DawState.js barrel) — Phase 4B split.
 DawState helpers — pure utilities and the initial-state factory.
 
 - `createInitialState()` — DawState helpers — pure utilities and the initial-state factory.
+- `createEmptyProject()` — The initial state without the view settings: the base of a HYDRATE payload that leaves nothing of t…
 - `normalizeRegion()` — ─── REGION NORMALISATION ────────────────────────────────────────────────────── Coerce a region int…
 - `normalizeRegions()`
+- `timelineLength()` — Edit length in seconds: where the last region ends on the timeline (what an export renders).
 - `getSnapUnit()` — ─── GRID SNAP UTILITIES ─────────────────────────────────────────────────────── Calculate the snap …
 - `snapToGrid()` — Snap a time value to the nearest grid position.
 - `getPositionInfo()` — Get the beat number at a given time.
@@ -2381,6 +2421,22 @@ node --import ./frontend/src/components/artistHub/useArtistCatalogue.test.resolv
 
 useArtistDetailActions — the click handlers of the artist detail view.
 
+### `frontend/src/components/daw/dawProjectFlow.test.js`
+
+Load, rename and save in the DAW: the real useDawProject + useTrackLoader + dawReducer + .rbep serialiser, wired as in DjEditDaw.
+
+### `frontend/src/components/daw/projectSave.js`
+
+DAW Save: which file in the project folder a project goes to.
+
+- `renamedProject()` — export function projectFileName(name) { let stem = String(name ??
+- `freeProjectName()` — export function ownFileName(filepath) { return String(filepath || '') .split(/[\\/]/) .pop() .repla…
+- `saveProject()` — Save the DAW's project into the project folder.
+
+### `frontend/src/components/daw/projectSave.test.js`
+
+DAW Save never replaces another project on a first save.
+
 ### `frontend/src/components/daw/shortcutMatch.js`
 
 shortcutMatch — pure key handling for the DJ Edit DAW shortcuts: combo matching, the saved-binding merge, and what a keydown triggers.
@@ -2425,7 +2481,7 @@ useDawKeyhandlers — Pure key-event handlers for the DJ Edit DAW.
 
 useDawProject — Project persistence hook for the DJ Edit DAW Owns: • File input ref used by the hidden <input type="file" /> • `skipNextAut…
 
-- `useDawProject()`
+- `useDawProject()` — state.project.filepath: the project's own file in the project folder ('<name>.rbep'), '' until its …
 
 ### `frontend/src/components/daw/useDawShortcuts.js`
 
@@ -3356,6 +3412,13 @@ Keeps the App in step with the backend process.
 
 *(no module docstring)*
 
+### `frontend/src/audio/RbepSerializer.test.fixture.mjs`
+
+Shared by the tests that read .rbep text in Node: a DOMParser stand-in (installed on import) and one project file.
+
+- `MS_PER_BEAT()`
+- `FIXTURE()` — 64-beat song (first beat 20 ms); edit: beats 0-16, 8-16 again, then 16-64 -> 72 beats.
+
 ### `frontend/src/components/artistHub/useArtistCatalogue.test.api-stub.mjs`
 
 Stand-in for `artistCatalogueApi` in `useArtistCatalogue.test.js`.
@@ -3383,6 +3446,22 @@ Minimal hooks runtime standing in for `react` in `useArtistCatalogue.test.js`.
 - `useEffect()`
 - `useLayoutEffect()`
 - `settle()` — export const renderHook = (fn, props) => { const instance = { fn, props, hooks: [], index: 0, queue…
+- `until()` — Wait for an outcome `settle()` cannot see coming: resolves with the first truthy value `read` retur…
+
+### `frontend/src/components/daw/dawProjectFlow.test.stubs.mjs`
+
+In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: audio decode, waveform peaks, the project folder behind `/a…
+
+- `files()` — In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: audio decode, wavef…
+- `writes()`
+- `prompts()`
+- `toasts()`
+- `engine()`
+- `arrived()` — export function hold(key) { let release; const gate = new Promise((resolve) => { release = resolve;…
+- `waveformLevel()` — const pass = (key) => { const point = held.get(key); if (!point) return undefined; point.arrived = …
+- `api()`
+- `promptModal()` — PromptModal
+- `toast()`
 
 
 ## src-tauri/src/ — Rust Desktop Wrapper
@@ -3874,6 +3953,17 @@ Tests for app/anlz_writer.py logic-safety guards + waveform tag headers.
 - `test_pwv7_header_and_7_bit_clamp()`
 - `test_pwv5_header_and_bit_layout()`
 - `test_pwv3_out_of_range_clamped_preserves_count()`
+
+### `tests/test_artist_assign_light.py`
+
+POST /api/artists/{id}/local-tracks/{track} answers with a light track row (app/main.py).
+
+- `library()`
+- `test_assign_answers_a_light_row()`
+- `test_clear_answers_a_light_row()`
+- `test_light_false_keeps_the_full_row()`
+- `test_the_cached_track_keeps_its_grid()`
+- `test_exclude_answers_no_row()`
 
 ### `tests/test_artist_attribution.py`
 
@@ -5051,6 +5141,16 @@ Perf contracts of `app/database.py`: cached settings read + coalesced XML saves.
 - `  TestCoalescedSave.test_failed_write_stays_dirty_until_a_later_flush()`
 - `  TestCoalescedSave.test_mutation_during_write_keeps_library_dirty()`
 
+### `tests/test_db_lock_concurrency.py`
+
+Library writers serialise on ``db_lock``: a track edit vs an analysis write or a library load.
+
+- `library()`
+- `test_analysis_write_and_track_edit_serialise()`
+- `test_live_reload_and_track_edit_serialise()`
+- `test_xml_load_and_track_edit_serialise()`
+- `test_recording_lock_is_the_lock_db_lock_takes()` — Guard for the tests above: ``db_lock`` resolves ``_db_write_lock`` at call time.
+
 ### `tests/test_db_taste.py`
 
 taste-vector store tests (recommender-taste-llm-audio T1 — app/db_taste.py).
@@ -5231,6 +5331,15 @@ Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job 
 - `test_cancel_ends_the_scan_while_a_decode_hangs()`
 - `test_a_decode_that_never_returns_fails_the_scan()`
 - `test_scan_control_kills_registered_processes()`
+
+### `tests/test_duplicate_scan_offloop.py`
+
+POST /api/duplicates/scan: the path check runs off the event loop.
+
+- `started()`
+- `test_scan_checks_paths_in_a_worker_thread()`
+- `test_scan_without_an_existing_file_is_400()`
+- `test_scan_while_one_runs_is_409_before_any_path_check()`
 
 ### `tests/test_duplicate_scan_routes.py`
 
@@ -6392,6 +6501,26 @@ Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser.
 - `test_list_projects_empty_for_missing_dir()`
 - `test_list_and_parse_project_by_name()`
 
+### `tests/test_rbep_project_save.py`
+
+The DJ-Edit DAW saves its .rbep projects through POST /api/projects/rbep/{name}.
+
+- `prj_dir()`
+- `test_daw_save_lands_in_the_project_folder_and_is_listed()`
+- `test_projects_live_in_app_data_not_in_the_code_tree()`
+- `test_a_second_edit_of_the_same_track_never_overwrites_the_first()`
+- `test_a_project_saves_over_its_own_file()`
+- `test_crlf_content_is_written_byte_for_byte()`
+- `test_file_write_keeps_crlf_too()`
+- `test_file_write_no_longer_writes_into_the_project_folder()`
+- `test_a_name_that_is_no_plain_file_name_is_refused()`
+- `test_a_listed_file_with_an_odd_name_opens_and_saves_back()`
+- `test_save_needs_a_session()`
+- `test_projects_in_the_old_code_tree_folder_stay_listed_and_open()`
+- `test_a_listed_project_opens_as_written()`
+- `test_a_reopened_project_is_never_served_from_the_browser_cache()`
+- `test_raw_open_stays_inside_the_project_folder()`
+
 ### `tests/test_rekordbox_bridge.py`
 
 Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library.
@@ -6449,6 +6578,13 @@ Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes.
 - `test_any_is_logical_operator_2()`
 - `test_rekordbox_property_names()`
 - `test_stock_date_in_the_last()`
+
+### `tests/test_render_library_row.py`
+
+The library row a DAW render adds must point at the rendered file and carry its name.
+
+- `library()`
+- `test_render_adds_the_edit_with_absolute_path_and_title()`
 
 ### `tests/test_require_session.py`
 
@@ -7336,6 +7472,42 @@ Per-track fields of a stick export (PC test 2026-11-22).
 - `test_file_type_codes()`
 - `test_audio_format_of_an_unreadable_file()`
 
+### `tests/test_usb_history.py`
+
+Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer).
+
+- `test_path_key_ignores_case_normal_form_and_separators()`
+- `test_track_keeps_the_row_holding_its_file()`
+- `test_name_and_size_alone_do_not_identify_a_file()`
+- `test_rows_of_one_path_go_out_lowest_id_first_rows_with_plays_stay()`
+- `test_new_track_never_gets_the_row_of_a_track_that_left()`
+- `test_track_is_found_at_the_path_of_the_last_sync()`
+- `test_a_path_that_belongs_to_another_track_now_is_not_followed_without_stable_ids()` — An XML library re-created with new ids: id 0 named the file track 1 has now.
+- `test_plays_of_leaving_tracks_are_dropped_and_counted()`
+- `test_lists_are_found_by_id_when_one_row_breaks_the_list_call()`
+- `test_stick_tracks_belong_to_one_library()`
+- `test_set_aside_keeps_every_old_database_with_its_wal()`
+- `onelib()`
+- `no_analysis()`
+- `test_fresh_stick_writes_no_history()`
+- `test_resync_keeps_rows_of_played_tracks()`
+- `test_track_that_left_drops_its_plays_new_track_gets_a_template_row()`
+- `test_other_recording_with_the_same_name_and_size_gets_its_own_row()` — Two WAV files of one length have the same size: the plays must not change tracks.
+- `test_renamed_track_with_new_tags_keeps_its_row()` — The rename is written into the file too: path, size and bytes all differ.
+- `test_album_of_a_renamed_artist_names_the_new_one()`
+- `test_failed_write_keeps_the_row_and_its_plays()` — A played track whose new file cannot be copied (full stick) has not left the stick.
+- `test_unreachable_pc_files_keep_what_the_stick_has()` — Music drive switched off: the files, covers and plays on the stick stay, and the
+- `test_plays_only_of_tracks_that_left_rebuild_from_template()`
+- `test_cover_of_a_track_that_left_is_not_named_any_more()`
+- `test_playlists_not_cleared_rebuilds_and_warns()`
+- `test_unreadable_stick_db_is_set_aside_and_said()`
+- `test_row_a_killed_sync_left_half_written_does_not_cost_the_history()`
+- `test_stick_written_by_rekordbox_is_rebuilt_and_said()` — Its rows carry values this writer does not know: never built on.
+- `test_stick_db_open_in_another_program_is_an_error()` — The new data would stay in the -wal file, and the sync used to end on "complete".
+- `tool()` — scripts/dev/stick_history.py: the stick DB through Rekordbox's own SQLCipher dll.
+- `test_real_history_rows_survive_resync()`
+- `test_lists_with_empty_columns_are_read()` — The history columns accept NULL, and rbox then refuses to list the table.
+
 ### `tests/test_usb_lookup_batching.py`
 
 Batched master.db lookups in the USB scan / diff / legacy-export paths.
@@ -7449,6 +7621,10 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`
 - `test_usb_main_pull_makes_the_next_stick_sync_rebuild_export_pdb()` — A CDJ edit lands in exportLibrary.db only; USB is Main writes no stick file.
 - `test_stick_write_failure_after_a_library_write_says_what_landed()` — Smart writes the library first, then the stick.
+- `test_row_a_full_stick_left_behind_is_written_by_the_next_metadata_sync()` — A normal sync cannot copy a played track's changed file: the row stays, and the
+- `test_metadata_sync_reports_a_row_it_could_not_write()`
+- `test_metadata_sync_keeps_the_row_of_a_renamed_file()` — A rename written into the file too.
+- `test_metadata_sync_without_the_pc_file_writes_the_row()` — One file missing on the PC must not make every metadata sync end on an error.
 - `test_stick_contents_view_lets_go_of_export_library_db()` — The USB view lists the stick (GET /api/usb/{id}/contents) before any sync.
 - `test_failed_library_write_sets_the_rows_written_so_far_back()`
 - `test_smart_newer_side_wins_and_stick_cue_edits_stay_on_the_stick()`
@@ -7808,6 +7984,23 @@ Tests for app/xml_generator.py — Rekordbox collection XML export.
 - `test_route_track_ids_without_a_name_keep_root_alone()`
 - `test_route_refuses_without_writing()`
 
+### `tests/test_xml_library_load.py`
+
+Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``).
+
+- `mine()`
+- `db()` — ``mine.xml`` open as the XML library behind the routes, playlist "Set" = tracks 1 + 2.
+- `test_load_that_breaks_halfway_keeps_the_open_library()`
+- `test_failed_load_with_nothing_open_reports_no_library()`
+- `test_playlists_hold_what_the_loaded_file_says()`
+- `closed()` — ``mine.xml`` is the library file of the app, but it is not in memory.
+- `test_a_library_that_is_not_open_takes_nothing_new()`
+- `test_no_save_replaces_a_library_that_is_not_open()`
+- `test_import_into_a_library_that_is_not_open_fails()` — What the folder watcher calls for every new file, also right after a failed start.
+- `test_create_playlist_route_says_why()`
+- `test_unload_leaves_no_playlist_an_edit_could_change()`
+- `test_imports_without_a_library_file_start_one()`
+
 ### `tests/test_xml_upload.py`
 
 POST /api/xml/import: refuse a live library, never lose the previous XML library.
@@ -7817,6 +8010,8 @@ POST /api/xml/import: refuse a live library, never lose the previous XML library
 - `test_upload_becomes_the_library_and_the_old_file_is_kept()`
 - `test_bad_upload_is_400_and_changes_nothing()`
 - `test_failed_load_puts_the_old_file_back()`
+- `test_upload_that_breaks_halfway_leaves_the_old_library_open()` — The old file came back, but memory kept the upload's first track for the next save.
+- `test_upload_repairs_a_library_that_could_not_be_read()` — The way out after a failed start; the unreadable file is kept as it was.
 - `test_pending_changes_are_saved_into_the_backup_not_over_the_upload()`
 
 ### `tests/xml_cleaner_fixture.py`
@@ -8675,6 +8870,18 @@ Task 9: hybrid structure distance = 0.5 RLE-NW (t3_metrics) + 0.5 binned 8-bar e
 - `ed_one()`
 - `ed_all()`
 - `score()`
+
+### `scripts/dev/stick_history.py`
+
+Read or plant player history in a test stick's exportLibrary.db (Windows dev tool).
+
+- `find_dll()` — Rekordbox's SQLCipher build of sqlite3.dll, newest install first.
+- `CipherDb` — Minimal SQLCipher connection through Rekordbox's sqlite3.dll.
+- `  CipherDb.query()`
+- `  CipherDb.close()`
+- `dump()` — Raw history tables + play counts, keyed by path where a row is involved.
+- `inject()` — Plant `lists` sessions of `plays` plays each, one replay per session.
+- `main()`
 
 ### `scripts/dev_dashboard.py`
 

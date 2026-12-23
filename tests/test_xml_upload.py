@@ -9,13 +9,14 @@ still answered "success".
 from __future__ import annotations
 
 import asyncio
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import httpx
 import pytest
 
 from app import main
-from app.database import RekordboxDB
+from app.database import LibraryNotOpen, RekordboxDB
 
 
 def _xml(*titles: str) -> bytes:
@@ -122,6 +123,44 @@ def test_failed_load_puts_the_old_file_back(
     assert r.status_code == 400, r.text
     assert Path("rekordbox.xml").read_bytes() == old
     assert _backups() == []
+
+
+def test_upload_that_breaks_halfway_leaves_the_old_library_open(
+    xml_db: RekordboxDB, auth_token: dict[str, str]
+) -> None:
+    """The old file came back, but memory kept the upload's first track for the next save."""
+    upload = _xml("New one", "New two").replace(b'TrackID="2"', b'TrackID="2" BitRate="320.0"')
+
+    r = _upload(upload, auth_token)
+
+    assert r.status_code == 400, r.text
+    assert xml_db.loaded
+    assert xml_db.update_tracks_metadata(["1"], {"Comment": "after the refusal"})
+    saved = ET.parse("rekordbox.xml").findall("COLLECTION/TRACK")
+    assert [(t.get("Name"), t.get("Comments")) for t in saved] == [("Old one", "after the refusal")]
+
+
+def test_upload_repairs_a_library_that_could_not_be_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, auth_token: dict[str, str]
+) -> None:
+    """The way out after a failed start; the unreadable file is kept as it was."""
+    monkeypatch.chdir(tmp_path)
+    broken = _xml("Old one").replace(b'TrackID="1"', b'TrackID="1" BitRate="320.0"')
+    Path("rekordbox.xml").write_bytes(broken)
+    db = RekordboxDB()
+    db.mode = "xml"
+    monkeypatch.setattr(main, "db", db)
+    assert not db.load_library()
+    with pytest.raises(LibraryNotOpen):  # an import of the folder watcher meanwhile
+        db.add_track({"Title": "New song", "path": "C:/m/new.mp3"})
+
+    r = _upload(_xml("New one"), auth_token)
+
+    assert r.status_code == 200, r.text
+    [backup] = _backups()
+    assert backup.read_bytes() == broken
+    assert db.loaded
+    assert [t["Title"] for t in db.xml_db.tracks.values()] == ["New one"]
 
 
 def test_pending_changes_are_saved_into_the_backup_not_over_the_upload(
