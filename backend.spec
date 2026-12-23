@@ -154,8 +154,15 @@ hiddenimports += collect_submodules(
 # --- App-internal modules ---
 hiddenimports += collect_submodules('app')
 
-# --- App data files (read at runtime via Path(__file__).parent / 'data') ---
-datas += [('app/data/genre_atlas.json', 'app/data')]
+# --- App data files (opened at runtime via Path(__file__).parent / ...) ---
+# collect_submodules only takes Python modules; every other file under app/ needs a
+# line here, or the packaged app misses it (tests/test_backend_spec_datas.py).
+datas += [
+    ('app/data/genre_atlas.json', 'app/data'),
+    # Base of every exportLibrary.db (app/usb_one_library.py): without it a stick
+    # written by the packaged app has no OneLibrary database.
+    ('app/templates/exportLibrary_template.db', 'app/templates'),
+]
 
 
 a = Analysis(
