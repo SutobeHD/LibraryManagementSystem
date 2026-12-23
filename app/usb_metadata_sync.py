@@ -968,6 +968,36 @@ class MetadataSync:
             return ""
         return "/" + rel.as_posix()
 
+    def _match(
+        self, tracks: list[dict], rows: list[StickRow], base_tracks: dict[str, dict]
+    ) -> tuple[dict[str, str], dict[str, StickRow]]:
+        """`(planned stick path, stick row)` per track id."""
+        planned = {str(t["id"]): self._planned_path(t) for t in tracks}
+        remembered = {tid: e.get("path", "") for tid, e in base_tracks.items()}
+        return planned, match_rows(tracks, rows, planned, remembered)
+
+    def match_library(self, rows: list[StickRow]) -> dict[str, StickRow]:
+        """Library track id -> its stick row, for callers that need no plan.
+
+        The tracks of the sync set match as in `build_plan`. The rest of the library
+        may own what is left (a playlist taken out of the profile), by stick path only:
+        a file name alone would hand them rows of tracks the library no longer has.
+        """
+        baseline, _state = load_baseline(self.baseline_path, self.library_id)
+        base_tracks: dict[str, dict] = baseline.get("tracks", {}) if baseline else {}
+        tracks = self._sync_set()
+        matched = self._match(tracks, rows, base_tracks)[1]
+        done = {str(t["id"]) for t in tracks}
+        rest = [t for t in self.source.iter_tracks() if str(t["id"]) not in done]
+        if rest:
+            taken = {r.id for r in matched.values()}
+            planned = {str(t["id"]): self._planned_path(t) for t in rest}
+            remembered = {tid: e.get("path", "") for tid, e in base_tracks.items()}
+            free = [r for r in rows if r.id not in taken]
+            by_path_only = [{"id": t["id"]} for t in rest]
+            matched |= match_rows(by_path_only, free, planned, remembered)
+        return matched
+
     def _pc_row(self, tid: str) -> tuple[int | None, float | None]:
         """`(rb_local_usn, updated_at)` of the master.db row; (None, None) outside live mode."""
         getter = getattr(self.library, "get_content_by_id", None)
@@ -1019,9 +1049,7 @@ class MetadataSync:
         rows = read_stick_rows(stick_db)
         legacy_expected, legacy_dropped = self._legacy_files()
         tracks = self._sync_set()
-        planned = {str(t["id"]): self._planned_path(t) for t in tracks}
-        remembered = {tid: e.get("path", "") for tid, e in base_tracks.items()}
-        matched = match_rows(tracks, rows, planned, remembered)
+        planned, matched = self._match(tracks, rows, base_tracks)
 
         active = opts.active_categories()
         skipped: dict[str, str] = {}

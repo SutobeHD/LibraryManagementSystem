@@ -171,6 +171,14 @@ from .usb_manager import (
     UsbSyncEngine,
     refuse_reason_for_format,
 )
+from .usb_play_history import (
+    PlayHistoryError,
+    add_new_plays,
+    library_tracks,
+    new_plays,
+    read_stick_plays,
+    stick_root,
+)
 from .xml_upload import InvalidLibraryXml, replace_library_xml
 
 # Per-operation lock — prevents race conditions on concurrent sync requests (Criterion 10)
@@ -3918,45 +3926,27 @@ class UsbHistoryReq(BaseModel):
 @app.post("/api/usb/history", dependencies=[Depends(require_session)])
 def read_usb_history(r: UsbHistoryReq):
     """
-    Read CDJ-written history (history_entries / history_contents) from a USB stick
-    after a gig. Returns the played tracks per session so the user can review what
-    was played, in what order.
+    Sessions a player recorded on the stick (exportLibrary.db and export.pdb), with the
+    played tracks in order. Reads only; `date` is null when the player stored none.
     """
-    try:
-        from pathlib import Path as _P
-
-        import rbox
-
-        usb = _P(r.drive)
-        if len(r.drive) == 2 and r.drive[1] == ":":
-            usb = _P(r.drive + "\\")
-        db_path = usb / "PIONEER" / "rekordbox" / "exportLibrary.db"
-        if not db_path.exists():
-            raise HTTPException(404, f"No exportLibrary.db on {usb}")
-        ol = rbox.OneLibrary(str(db_path))
-        sessions = []
-        for h in ol.get_histories():
-            children = ol.get_history_contents(h.id) if hasattr(ol, "get_history_contents") else []
-            sessions.append(
-                {
-                    "id": str(h.id),
-                    "name": getattr(h, "name", ""),
-                    "date": getattr(h, "date_created", ""),
-                    "tracks": [
-                        {
-                            "content_id": str(getattr(c, "content_id", c)),
-                            "seq": getattr(c, "seq", 0),
-                        }
-                        for c in children
-                    ],
-                }
-            )
-        return {"sessions": sessions}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"USB history read failed: {e}")
-        raise HTTPException(500, safe_error_message(e))
+    root = stick_root(r.drive)
+    stick = read_stick_plays(root)
+    if not stick.read and not stick.warnings:
+        raise HTTPException(404, f"No exportLibrary.db or export.pdb on {root}")
+    return {
+        "sessions": [
+            {
+                "name": s.name,
+                "date": s.date,
+                "sources": list(s.sources),
+                "tracks": [
+                    {"seq": n, "path": p.path, "title": p.title} for n, p in enumerate(s.plays, 1)
+                ],
+            }
+            for s in stick.sessions
+        ],
+        "warnings": stick.warnings,
+    }
 
 
 @app.post("/api/playlists/folder/create", dependencies=[Depends(require_session)])
@@ -7779,55 +7769,55 @@ class PlayCountResolveItem(BaseModel):
 
 
 class PlayCountResolveRequest(BaseModel):
-    resolutions: list[PlayCountResolveItem]
+    resolutions: list[PlayCountResolveItem] = []
     usb_root: str
-    usb_xml_path: str
+    usb_xml_path: str = ""
+    # Add the new plays of the stick's own history; the server reads them again.
+    history: bool = False
 
 
 @app.get("/api/usb/playcount/diff")
-async def usb_playcount_diff(usb_root: str, usb_xml_path: str):
+def usb_playcount_diff(usb_root: str, usb_xml_path: str = ""):
     """
-    Compare play counts between the PC Rekordbox library and a USB drive.
+    Plays on a USB drive against the play counts of the PC library.
 
-    Query params:
-      usb_root     — absolute path to USB root (e.g. "E:\\")
-      usb_xml_path — path to the Rekordbox XML on the USB drive
+    `source` "history": a player recorded sessions on the stick. `auto` holds one row per
+    track played since the last sync (PC count + new plays), `history` the sessions.
+    `source` "xml": no session on the stick, but the XML this app writes: the three-way
+    diff of both counts. `source` "none": neither.
 
     Returns:
-      {status, data: {auto: [...], conflicts: [...], last_sync_ts: float}}
+      {status, data: {source, auto: [...], conflicts: [...], last_sync_ts, history,
+       warnings: [...], can_apply}}
     """
     logger.info("[USB-PC] playcount diff: usb_root=%s xml=%s", usb_root, usb_xml_path)
+    if not db.loaded:
+        raise HTTPException(status_code=400, detail="Library not loaded")
     try:
-        # Load last-sync metadata
-        meta = load_usb_sync_meta(usb_root)
-        last_sync_ts = float(meta.get("last_sync_ts", 0.0))
-
-        # Read USB tracks from XML
-        usb_tracks = read_usb_xml_playcounts(usb_xml_path)
-        if not usb_tracks:
-            logger.warning("[USB-PC] no tracks found in USB XML: %s", usb_xml_path)
-
-        # Read PC tracks from live DB
-        if not db.loaded:
-            raise HTTPException(status_code=400, detail="Library not loaded")
-
-        pc_tracks_raw = db.get_all_tracks()
-        pc_tracks = []
-        for t in pc_tracks_raw:
-            pc_tracks.append(
-                {
-                    # live cache rows carry "ID", XML rows "TrackID"
-                    "track_id": str(t.get("TrackID") or t.get("ID") or t.get("track_id") or ""),
-                    "title": t.get("Name") or t.get("Title") or t.get("title") or "",
-                    "artist": t.get("Artist") or t.get("artist") or "",
-                    "play_count": int(t.get("PlayCount") or t.get("play_count") or 0),
-                    "last_played": float(t.get("last_played") or 0.0),
-                }
-            )
-
-        result = diff_playcounts(pc_tracks, usb_tracks, last_sync_ts)
-        result["last_sync_ts"] = last_sync_ts
-        return {"status": "ok", "data": result}
+        root = stick_root(usb_root)
+        stick = read_stick_plays(root)
+        live = _live_master_db_path() is not None
+        if stick.sessions:
+            plays = new_plays(root, db, stick)
+            result = {
+                "source": "history",
+                "auto": list(plays.tracks.values()),
+                "conflicts": [],
+                "last_sync_ts": plays.last_sync_ts,
+                "history": plays.as_diff(),
+                "can_apply": live,
+            }
+        else:
+            last_sync_ts = float(load_usb_sync_meta(usb_root).get("last_sync_ts", 0.0))
+            usb_tracks = read_usb_xml_playcounts(usb_xml_path) if usb_xml_path else []
+            result = {
+                **diff_playcounts(library_tracks(db), usb_tracks, last_sync_ts),
+                "source": "xml" if usb_tracks else "none",
+                "last_sync_ts": last_sync_ts,
+                "history": None,
+                "can_apply": True,
+            }
+        return {"status": "ok", "data": {**result, "warnings": stick.warnings}}
     except HTTPException:
         raise
     except Exception as exc:
@@ -7845,10 +7835,16 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
     Live mode: 409 while Rekordbox runs. XML library: no master.db, so only the USB XML
     is patched and ``pc_db_skipped`` is true.
 
-    Request body: {resolutions: [...], usb_root, usb_xml_path}
+    ``history: true`` ignores ``resolutions``: the new plays of the stick's history are
+    read again and added to master.db (``new_plays`` in the result). On the stick only
+    the app's own sync file changes. 409 without a live library.
+
+    Request body: {resolutions: [...], usb_root, usb_xml_path, history}
     Returns: {status, data: {committed, usb_updated, pc_db_skipped, errors}}
     """
     _reject_while_rekordbox_runs("syncing play counts")
+    if body.history:
+        master_db = _require_live_master_db("Counting plays")
     live_db_path = _live_master_db_path()
     pc_db_path = str(live_db_path) if live_db_path is not None else None
     logger.info(
@@ -7858,14 +7854,19 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
     )
     try:
         resolutions_dicts = [r.model_dump() for r in body.resolutions]
-        result = await asyncio.get_event_loop().run_in_executor(
-            None,
-            lambda: resolve_playcounts(resolutions_dicts, pc_db_path, body.usb_xml_path),
-        )
+
+        def _resolve() -> dict:
+            if body.history:
+                return add_new_plays(stick_root(body.usb_root), db, master_db)
+            return resolve_playcounts(resolutions_dicts, pc_db_path, body.usb_xml_path)
+
+        result = await asyncio.get_event_loop().run_in_executor(None, _resolve)
         # The next diff reads the library cache, not master.db.
         for tid, count in result.get("pc_counts", {}).items():
             if tid in db.tracks:
                 db.tracks[tid]["PlayCount"] = count
+        if body.history:
+            return {"status": "ok", "data": result}
 
         # Update sync metadata timestamp
         meta = load_usb_sync_meta(body.usb_root)
@@ -7879,6 +7880,8 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
         return {"status": "ok", "data": result}
     except HTTPException:
         raise
+    except PlayHistoryError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except Exception as exc:
         logger.error("[USB-PC] playcount resolve error: %s", exc, exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))
