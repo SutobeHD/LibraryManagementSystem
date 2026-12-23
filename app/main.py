@@ -399,6 +399,10 @@ from .quality_audit.routes import router as quality_router  # noqa: E402
 
 app.include_router(quality_router)
 
+from .track_edits.routes import router as track_edits_router  # noqa: E402
+
+app.include_router(track_edits_router)
+
 
 # --- DATA MODELS ---
 class FileWriteReq(BaseModel):

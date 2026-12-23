@@ -336,6 +336,9 @@ class SafeAnlzParser:
     def __init__(self) -> None:
         self._executor: ProcessPoolExecutor | None = None
         self._bad_ids: set[str] = set()
+        # Ids of the last batch whose grid was never read (path lookup, timeout, batch
+        # error, panic budget). Their missing result does not mean "no grid".
+        self._skipped_ids: set[str] = set()
         self._panic_count: int = 0
 
     # ------------------------------------------------------------------
@@ -388,6 +391,7 @@ class SafeAnlzParser:
         if not ids:
             return {}
 
+        self._skipped_ids.clear()
         # Resolve every path up front, in this process. Cheap (~0.3s for a
         # 4700-track library) and, unlike the old per-track rbox lookup in
         # the worker, incapable of panicking.
@@ -395,6 +399,7 @@ class SafeAnlzParser:
             paths = resolve_anlz_paths(db_path, ids)
         except Exception as exc:
             logger.error("SafeAnlzParser: could not resolve ANLZ paths: %s", exc)
+            self._skipped_ids.update(ids)
             return {}
 
         items: list[tuple[str, str]] = [(t, paths[t]["DAT"]) for t in ids if t in paths]
@@ -440,6 +445,7 @@ class SafeAnlzParser:
                         self._panic_count,
                         sum(len(c) for c in queue) + len(chunk),
                     )
+                    self._skipped_ids.update(it[0] for c in (chunk, *queue) for it in c)
                     break
 
                 if len(chunk) == 1:
@@ -468,6 +474,7 @@ class SafeAnlzParser:
                     PER_CHUNK_TIMEOUT_S,
                     len(chunk),
                 )
+                self._skipped_ids.update(it[0] for it in chunk)
                 self._restart_executor()
                 # Don't bisect on timeout: a hung worker is a different
                 # failure mode and bisecting would just hang again.
@@ -478,6 +485,7 @@ class SafeAnlzParser:
                     exc,
                     len(chunk),
                 )
+                self._skipped_ids.update(it[0] for it in chunk)
 
         logger.info(
             "SafeAnlzParser: batch done — scanned=%d hits=%d no_anlz=%d bad_ids=%d panics=%d",
@@ -542,6 +550,11 @@ class SafeAnlzParser:
     # ------------------------------------------------------------------
     # Diagnostics
     # ------------------------------------------------------------------
+    @property
+    def failed_ids(self) -> frozenset[str]:
+        """Ids whose grid could not be read: blacklisted, or skipped by the last batch."""
+        return frozenset(self._bad_ids | self._skipped_ids)
+
     @property
     def stats(self) -> dict:
         return {
