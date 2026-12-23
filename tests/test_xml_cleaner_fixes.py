@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -84,24 +85,75 @@ def test_missing_files_are_not_preselected_when_most_are_gone(tmp_path: Path) ->
 @pytest.mark.parametrize(
     ("name", "raw", "want"),
     [
-        ("BitRate", "320", None),
-        ("BitRate", "", None),
+        ("BitRate", "320", "320"),
+        ("BitRate", "", ""),
         ("BitRate", "320.0", "320"),
         ("BitRate", "320 kbps", "320"),
+        ("BitRate", "ca. 320", None),
+        ("BitRate", "320.000", None),  # 320 or 320000
+        ("SampleRate", "44,100", "44100"),
+        ("SampleRate", "44.1 kHz", "44100"),
+        ("SampleRate", "48 kHz", "48000"),
+        ("SampleRate", "44100 Hz", "44100"),
+        ("SampleRate", "44100.000", "44100"),
+        ("SampleRate", "45.3 kHz", None),
+        ("Size", "3.500.000", "3500000"),
+        ("Size", "3 500 000 bytes", "3500000"),
+        ("Size", "3.500,000", None),
+        ("Size", "3.5 MB", None),
+        ("PlayCount", "1.000", None),
         ("TrackNumber", "3/12", "3"),
+        ("TrackNumber", "A1", None),
         ("Year", "2023-05-01", "2023"),
+        ("Year", "01.05.2023", "2023"),
+        ("Year", "2023/24", "2023"),
+        ("Year", "1.5.23", None),
         ("Year", "unknown", "0"),
-        ("Rating", "255", None),
+        ("Rating", "255", "255"),
         ("Rating", "5", "255"),
-        ("Rating", "0", None),
+        ("Rating", "4/5", "204"),
+        ("Rating", "0", "0"),
+        ("Rating", "*****", None),
         ("AverageBpm", "128,50", "128.50"),
-        ("AverageBpm", "128.00", None),
+        ("AverageBpm", "128 BPM", "128"),
+        ("AverageBpm", "128.00", "128.00"),
+        ("AverageBpm", "120-128", None),
+        ("AverageBpm", "nan", "0"),
         ("TotalTime", "3:45", "225"),
-        ("TotalTime", "225.0", None),
+        ("TotalTime", "1:02:03", "3723"),
+        ("TotalTime", "3:75", None),
+        ("TotalTime", "1:75:03", None),
+        ("TotalTime", "1,234", None),
+        ("TotalTime", "3m45s", None),
+        ("TotalTime", "225.0", "225.0"),
     ],
 )
 def test_numbers(name: str, raw: str, want: str | None) -> None:
-    assert defects.clean_number(name, raw) == want
+    """The same value back = fine, None = broken, but nobody can tell what it means."""
+    assert defects.read_number(name, raw) == want
+
+
+def test_number_nobody_can_read_is_reported_and_stays(
+    tmp_path: Path, audio_file: Callable[[str], str]
+) -> None:
+    path = _small(
+        tmp_path,
+        f'<TRACK TrackID="1" Name="x" TotalTime="1,234" BitRate="ca. 320" Size="3.500.000"'
+        f' Location="{audio_file("a.mp3")}"/>\n',
+    )
+    src, report = _scan(path, audio=False)
+    found = [(i.attr, i.before, i.after) for i in report.items[defects.BAD_NUMBER]]
+    assert sorted(found) == [
+        ("BitRate", "ca. 320", None),
+        ("Size", "3.500.000", "3500000"),
+        ("TotalTime", "1,234", None),
+    ]
+    assert defects.file_detail(report.index.tracks[0], report.files[0]) == "MP3"
+    copy, index = _write(src, report, ALL)
+    attrs = index.tracks[0].attrs
+    assert [attrs[n] for n in ("TotalTime", "BitRate", "Size")] == ["1,234", "ca. 320", "3500000"]
+    left = writer.remaining(report, ALL, copy, files.Disk())[defects.BAD_NUMBER]
+    assert (left["after"], left["after_fixable"]) == (2, 0)
 
 
 @pytest.mark.parametrize(
@@ -148,6 +200,39 @@ def test_network_shares_are_never_contacted(monkeypatch: pytest.MonkeyPatch) -> 
         ref = files.look_up(location, disk)
         assert (ref.state, ref.volume) == (files.OFFLINE, files.NETWORK)
     assert ref.fixed_location == "file://localhost//nas/m/a.mp3"
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "file://localhost/??/UNC/nas/m/a.mp3",
+        "file://localhost/%3F%3F/UNC/nas/m/a.mp3",
+        "file://localhost/%5C%3F%3F%5CUNC%5Cnas%5Cm%5Ca.mp3",
+        "file://localhost//%3F/UNC/nas/m/a.mp3",
+        "file://localhost//./UNC/nas/m/a.mp3",
+        "file://localhost/%5C%5Cnas/m/a.mp3",
+        "/??/UNC/nas/m/a%2Fb.mp3",
+        "\\\\?\\UNC\\nas\\m\\a.mp3",
+    ],
+)
+def test_other_spellings_of_a_share_are_never_contacted(location: str) -> None:
+    class NoDisk(files.Disk):
+        def stat(self, path: str) -> None:
+            pytest.fail(f"stat {path}")
+
+        def volume_online(self, volume: str) -> bool:
+            pytest.fail(f"volume {volume}")
+
+    ref = files.look_up(location, NoDisk())
+    assert (ref.state, ref.volume) == (files.OFFLINE, files.NETWORK)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="drive letters")
+@pytest.mark.parametrize("location", ["file://localhost/Users/me/a.mp3", "file://localhost/a.mp3"])
+def test_windows_looks_only_at_drive_paths(monkeypatch: pytest.MonkeyPatch, location: str) -> None:
+    monkeypatch.setattr(files.os, "stat", lambda p: pytest.fail(f"stat {p}"))
+    ref = files.look_up(location, files.Disk())
+    assert (ref.state, ref.volume) == (files.OFFLINE, files.OTHER_COMPUTER)
 
 
 # ── clean copy ────────────────────────────────────────────────────────────────
@@ -313,6 +398,51 @@ def test_moved_entry_never_lands_on_another_track(
     _, index = _write(src, report, {defects.TWIN_FILE: Choice()})
     ids = {t.attrs["TrackID"]: t.attrs["Name"] for t in index.tracks}
     assert [ids[e.key] for e in index.nodes[0].entries] == ["stays", "stranger"]
+
+
+def test_new_id_never_wakes_a_dead_entry(tmp_path: Path, audio_file: Callable[[str], str]) -> None:
+    """2 and 3 are the lowest free numbers, but the playlist still names them."""
+    a, b, c = (audio_file(f"{n}.mp3") for n in "abc")
+    path = _small(
+        tmp_path,
+        f'<TRACK TrackID="1" Name="One" Location="{a}"/>\n'
+        f'<TRACK TrackID="1" Name="Two" Location="{b}"/>\n'
+        f'<TRACK TrackID="abc" Name="Three" Location="{c}"/>\n',
+        '<NODE Type="1" Name="P" KeyType="0" Entries="3"><TRACK Key="1"/><TRACK Key="2"/>'
+        '<TRACK Key="3"/></NODE>',
+    )
+    src, report = _scan(path, audio=False)
+    picks = {defects.DUPLICATE_ID: Choice(), defects.BAD_ID: Choice()}
+    _, index = _write(src, report, picks)
+    assert [t.attrs["TrackID"] for t in index.tracks] == ["1", "4", "5"]
+    assert [e.key for e in index.nodes[0].entries] == ["1", "2", "3"]
+
+
+def test_cues_of_a_twin_that_goes_itself_are_not_counted(
+    tmp_path: Path, audio_file: Callable[[str], str]
+) -> None:
+    """a (twice, the second with cue and grid) becomes one entry, which goes for b."""
+    a, b = audio_file("a.mp3"), audio_file("b.mp3")
+    path = _small(
+        tmp_path,
+        f'<TRACK TrackID="1" Name="x" Location="{a}"/>\n'
+        f'<TRACK TrackID="2" Name="x" Location="{a}">'
+        '<TEMPO Inizio="0.1" Bpm="128.00" Metro="4/4" Battito="1"/>'
+        '<POSITION_MARK Name="" Type="0" Start="1" Num="0"/></TRACK>\n'
+        f'<TRACK TrackID="3" Name="x" Location="{b}"/>\n',
+    )
+    src, report = _scan(path, audio=False)
+    report.items[defects.TWIN_AUDIO].append(defects.twin_item(report, [0, 2], ""))
+    picks = {
+        defects.TWIN_FILE: Choice(keep={0: 0}),
+        defects.TWIN_AUDIO: Choice(keep={0: 2}),
+    }
+    numbers = writer.summary(report, writer.decide(report, picks))
+    _, index = _write(src, report, picks)
+    assert [(t.attrs["TrackID"], t.cues, t.tempos) for t in index.tracks] == [("3", [], 0)]
+    assert numbers["twins_merged"] == 2
+    keys = ("tracks_changed", "cues_taken_over", "grids_taken_over", "cues_left_out")
+    assert [numbers[k] for k in keys] == [0, 0, 0, 0]
 
 
 def test_two_spellings_of_a_path_become_one_playlist_entry(

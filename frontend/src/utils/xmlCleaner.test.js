@@ -81,6 +81,7 @@ test('the result table tells a chosen rest from one nobody can fix', () => {
         blank_title: { before: 6, after: 5, after_fixable: 0, left_out: 0 },
         bad_path: { before: 0, after: 0, after_fixable: 0, left_out: 0 },
         padded_text: { before: 9, after: 0, after_fixable: 0, left_out: 0 },
+        bad_number: { before: 3, after: 1, after_fixable: 0, left_out: 0 },
     });
     assert.deepEqual(
         rows.map((r) => [r.kind, r.after, r.clean, r.why]),
@@ -88,6 +89,7 @@ test('the result table tells a chosen rest from one nobody can fix', () => {
             ['missing_file', 1, true, 'left as you chose'],
             ['blank_title', 5, true, 'nothing to take a value from'],
             ['padded_text', 0, true, ''],
+            ['bad_number', 1, true, 'value not clear, left as it is'],
         ]
     );
 });

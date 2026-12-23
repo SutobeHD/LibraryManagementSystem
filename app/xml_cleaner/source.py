@@ -18,11 +18,11 @@ from __future__ import annotations
 
 import codecs
 import hashlib
-import math
 import re
 import xml.parsers.expat as expat
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from math import isfinite
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -222,7 +222,7 @@ def _explain(e: expat.ExpatError) -> Malformed:
 
 def _finite(value: str) -> float:
     number = float(value)
-    if not math.isfinite(number):
+    if not isfinite(number):
         raise ValueError(value)
     return number
 
@@ -284,12 +284,11 @@ class _Indexer:
             try:
                 # Rekordbox ends on Battito, this app's own library file on Metro.
                 if attrs[0] == "Inizio" and attrs[2] == "Bpm" and len(attrs) == 8:
-                    float(attrs[1])
-                    float(attrs[3])
                     int(attrs[5] if attrs[4] == "Battito" else attrs[7])
-                    if track.tempo_start < 0:
-                        track.tempo_start = self.parser.CurrentByteIndex
-                    return
+                    if isfinite(float(attrs[1])) and isfinite(float(attrs[3])):
+                        if track.tempo_start < 0:
+                            track.tempo_start = self.parser.CurrentByteIndex
+                        return
             except (ValueError, IndexError):
                 pass
             at = self.parser.CurrentByteIndex

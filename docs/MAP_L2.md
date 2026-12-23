@@ -1942,7 +1942,7 @@ Defect report over an ``XmlIndex``: what is wrong, and what the fix would write.
 - `  Report.count()`
 - `  Report.fixable()`
 - `tidy()` — Without blanks around it and without double blanks; single odd blanks inside stay.
-- `clean_number()` — Corrected value of a number field, None when ``raw`` is fine (empty counts as fine).
+- `read_number()` — The value number field ``name`` should hold: ``raw`` itself when it is fine (empty counts
 - `is_empty()`
 - `title_from_path()` — Title for a track without one: the file name, minus a leading "Artist - ".
 - `cleaned_attrs()` — ``track.attrs`` with text, numbers and path corrected (title and ID untouched).
@@ -8023,9 +8023,12 @@ XML Cleaner: what the report finds, and what the clean copy holds.
 - `audio_file()`
 - `test_report_counts_every_defect()`
 - `test_missing_files_are_not_preselected_when_most_are_gone()`
-- `test_numbers()`
+- `test_numbers()` — The same value back = fine, None = broken, but nobody can tell what it means.
+- `test_number_nobody_can_read_is_reported_and_stays()`
 - `test_locations()`
 - `test_network_shares_are_never_contacted()` — Looking at ``//server/share`` would send the Windows login to that server.
+- `test_other_spellings_of_a_share_are_never_contacted()`
+- `test_windows_looks_only_at_drive_paths()`
 - `test_all_fixes_leave_no_fixable_defect_and_the_original_untouched()`
 - `test_summary_is_the_copy()`
 - `test_nothing_picked_keeps_every_byte()`
@@ -8035,12 +8038,21 @@ XML Cleaner: what the report finds, and what the clean copy holds.
 - `test_twin_cue_points_move_without_replacing_any()`
 - `test_self_closing_twin_is_opened_for_cues()`
 - `test_moved_entry_never_lands_on_another_track()` — The twin that stays shares its TrackID with a stranger: it gets its own.
+- `test_new_id_never_wakes_a_dead_entry()` — 2 and 3 are the lowest free numbers, but the playlist still names them.
+- `test_cues_of_a_twin_that_goes_itself_are_not_counted()` — a (twice, the second with cue and grid) becomes one entry, which goes for b.
 - `test_two_spellings_of_a_path_become_one_playlist_entry()`
 - `test_copy_never_replaces_a_file()`
 - `test_original_changed_since_the_scan()`
 - `test_copy_that_reads_back_wrong_is_deleted()`
 - `test_cancel_leaves_nothing()`
 - `test_audio_comparison_reports_a_missing_decoder()`
+
+### `tests/test_xml_cleaner_random.py`
+
+XML Cleaner: random libraries with random picks, compared file by file with the copy.
+
+- `check_random_library()`
+- `test_every_entry_keeps_its_file()`
 
 ### `tests/test_xml_cleaner_routes.py`
 

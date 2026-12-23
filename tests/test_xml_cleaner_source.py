@@ -78,17 +78,23 @@ def test_numbers_no_reader_can_parse_are_marked(tmp_path: Path) -> None:
         '<TEMPO Inizio="" Bpm="128.00" Metro="4/4" Battito="1"/>'
         '<TEMPO Inizio="0.1" Bpm="128.00" Battito="2" Metro="4/4"/>'
         '<TEMPO Inizio="0.2" Bpm="abc" Battito="1" Metro="4/4"/>'
+        '<TEMPO Inizio="0.3" Bpm="nan" Metro="4/4" Battito="1"/>'
+        '<TEMPO Inizio="0.4" Bpm="-inf" Metro="4/4" Battito="1"/>'
+        '<TEMPO Inizio="inf" Bpm="128.00" Battito="1" Metro="4/4"/>'
         '<POSITION_MARK Name="ok" Type="0" Start="1.5" Num="-1"/>'
         '<POSITION_MARK Name="x" Type="0" Start="1,5" Num="0"/>'
         '<POSITION_MARK Name="y" Type="0" Start="2" Num=""/>'
         "</TRACK></COLLECTION></DJ_PLAYLISTS>"
     )
     [track] = read_index(_write(tmp_path / "n.xml", HEAD + body)).tracks
-    assert track.tempos == 3
+    assert track.tempos == 6
     assert [c.pos for c in track.cues] == [1.5]
     assert [what for _, _, what in track.bad_children] == [
         'beat grid Inizio=""',
         'beat grid Bpm="abc"',
+        'beat grid Bpm="nan"',
+        'beat grid Bpm="-inf"',
+        'beat grid Inizio="inf"',
         'cue point Start="1,5"',
         'cue point Num=""',
     ]

@@ -32,7 +32,7 @@ export const KIND_TEXT = {
     },
     bad_number: {
         label: 'Broken numbers',
-        fix: 'Year, bitrate, length, rating and the like become plain numbers. Cue points and grid markers without a position are removed.',
+        fix: 'Year, bitrate, length, rating and the like become plain numbers; a value that can mean two things stays. Cue points and grid markers without a position are removed.',
     },
     blank_title: {
         label: 'Blank titles',
@@ -164,7 +164,9 @@ export function checkRows(check) {
                     ? ''
                     : v.left_out && v.after_fixable
                       ? 'left as you chose'
-                      : 'nothing to take a value from',
+                      : kind === 'bad_number'
+                        ? 'value not clear, left as it is'
+                        : 'nothing to take a value from',
         }));
 }
 

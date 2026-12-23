@@ -538,6 +538,7 @@
 | `tests/test_worker_processes.py` | Pool workers must not outlive the backend process. |
 | `tests/test_xml_clean_offloop.py` | POST /api/xml/import: upload copy + full library reload run off the event loop. |
 | `tests/test_xml_cleaner_fixes.py` | XML Cleaner: what the report finds, and what the clean copy holds. |
+| `tests/test_xml_cleaner_random.py` | XML Cleaner: random libraries with random picks, compared file by file with the copy. |
 | `tests/test_xml_cleaner_routes.py` | ``/api/xml/clean/*``: scan, preview, write as background jobs; the open library stays. |
 | `tests/test_xml_cleaner_source.py` | XML Cleaner index: exact byte ranges, refused files, repaired characters. |
 | `tests/test_xml_generator.py` | Tests for app/xml_generator.py — Rekordbox collection XML export. |

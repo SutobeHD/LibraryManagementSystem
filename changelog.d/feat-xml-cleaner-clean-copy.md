@@ -4,6 +4,7 @@
     missing files, paths Rekordbox cannot read, broken numbers, blank titles,
     stray blanks, dead, repeated and empty playlist entries and wrong counts,
     each with the value before and after.
+    A number that can mean two things ("1,234") is listed but not changed.
   - Added: you pick the fixes, leave single rows out and choose which twin
     stays. The clean copy is written next to the original under a new name
     and read back; the original and the open library are never changed.

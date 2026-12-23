@@ -26,6 +26,7 @@ from .source import (
     Cue,
     ProgressFn,
     Source,
+    Track,
     XmlSourceError,
     element_end,
     file_sha256,
@@ -156,10 +157,17 @@ def _take_cues(out: Outcome, have: list[Cue], cues: list[Cue], keep: int) -> Non
         taken.append((cue, hot))
 
 
+def _good_tempos(track: Track) -> int:
+    """Readable grid markers of a track; the broken ones are never taken over."""
+    return track.tempos - sum(1 for b in track.bad_children if b[2].startswith("beat grid"))
+
+
 def _merge_data(report: Report, out: Outcome, pairs: list[tuple[int, int]]) -> None:
     """The entry that stays takes what only the removed one has."""
     tracks = report.index.tracks
     for gone, keep in pairs:
+        if keep in out.merged:
+            continue  # it goes itself, into another file with its own cue points and grid
         mine, theirs = _attrs(report, out, keep), _attrs(report, out, gone)
         for name in defects.FILL_FIELDS:
             value = theirs.get(name, "")
@@ -170,7 +178,7 @@ def _merge_data(report: Report, out: Outcome, pairs: list[tuple[int, int]]) -> N
         if cues:
             _take_cues(out, tracks[keep].cues, cues, keep)
         grid = out.grid_from.pop(gone, gone)
-        if not tracks[keep].tempos and keep not in out.grid_from and tracks[grid].tempos:
+        if not tracks[keep].tempos and keep not in out.grid_from and _good_tempos(tracks[grid]):
             out.grid_from[keep] = grid
     out.new_cues = {k: v for k, v in out.new_cues.items() if v}
 
@@ -552,9 +560,7 @@ def check_copy(report: Report, out: Outcome, copy: Path, progress: ProgressFn) -
         )
         if i in out.grid_from:
             donor = old.tracks[out.grid_from[i]]
-            tempos += donor.tempos - sum(
-                1 for b in donor.bad_children if b[2].startswith("beat grid")
-            )
+            tempos += _good_tempos(donor)
         cues = len(track.cues) + len(out.new_cues.get(i, []))
         if (
             new.attrs != out.attrs.get(i, track.attrs)

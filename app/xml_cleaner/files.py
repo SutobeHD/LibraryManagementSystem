@@ -25,6 +25,8 @@ NO_PATH = "none"
 OTHER_COMPUTER = "another computer"
 NETWORK = "network share"
 
+#: The forms Windows takes for a share or a device: ``\\server``, ``\\?\``, ``\\.\``, ``\??\``.
+_REMOTE = ("\\\\", "\\??\\")
 _DRIVE = re.compile(r"[A-Za-z]:(?=[\\/]|$)")
 #: What Rekordbox can read: the prefix, then printable ASCII with ``%`` only as an escape.
 _READABLE = re.compile(r"file://localhost/(?:[!-$&-\[\]-~]|%[0-9A-Fa-f]{2})*")
@@ -123,6 +125,20 @@ def local_path(location: str) -> str:
     return _native(unquote(_strip_scheme(location.strip())))
 
 
+def _is_remote(path: str) -> bool:
+    return path.replace("/", "\\").startswith(_REMOTE)
+
+
+def _may_ask(path: str) -> bool:
+    """Whether looking at ``path`` stays on this computer's own drives.
+
+    Asking Windows about a share signs in to whatever server the XML names.
+    """
+    if os.name == "nt":
+        return re.match(r"[A-Za-z]:\\", path) is not None
+    return not _is_remote(path)
+
+
 def look_up(location: str, disk: Disk) -> FileRef:
     """Resolve ``location``: decoded path, state on disk, corrected Location if needed."""
     raw = location.strip()
@@ -136,19 +152,22 @@ def look_up(location: str, disk: Disk) -> FileRef:
     # A "%" in a file name is written raw by some tools, and old ones encode in cp1252.
     candidates = [unquote(rest), rest, unquote(rest, encoding="cp1252")]
     paths = list(dict.fromkeys(_native(c) for c in candidates))
-    # Asking Windows about ``\\\\server\\share`` signs in to whatever server the file names.
-    network = paths[0].replace("/", "\\").startswith("\\\\")
-    path = paths[0] if network else next((p for p in paths if disk.stat(p)), paths[0])
+    network = _is_remote(paths[0])
+    path = paths[0]
+    if _may_ask(path):
+        path = next((p for p in paths if _may_ask(p) and disk.stat(p)), path)
     fixed = None
     if path != paths[0] or not _READABLE.fullmatch(raw):
         fixed = location_for_path(path)
-        if network:  # a share keeps its second slash
+        if path.replace("/", "\\").startswith("\\\\"):  # a share keeps its second slash
             fixed = fixed.replace("file://localhost/", "file://localhost//", 1)
         if fixed == raw:
             fixed = None
 
     if network:
         return FileRef(path, OFFLINE, path_key(path), volume=NETWORK, fixed_location=fixed)
+    if not _may_ask(path):
+        return FileRef(path, OFFLINE, path_key(path), volume=OTHER_COMPUTER, fixed_location=fixed)
     st = disk.stat(path)
     if st is not None:
         # Two spellings of one file (link, subst drive) share the file number; size and

@@ -100,8 +100,30 @@ _EDGE = " \t\r\n\x0b\x0c\x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff\u200b
     chr(c) for c in range(0x2000, 0x200B)
 )
 _GAP = re.compile(r"\s{2,}|[\t\r\n\x0b\x0c\x85\u2028\u2029]")
-_DIGITS = re.compile(r"-?\d+")
-_MIN_SEC = re.compile(r"(\d+):([0-5]\d)")
+_INT = re.compile(r"-?\d+", re.ASCII)
+_PLAIN_FLOAT = re.compile(r"-?\d+(\.\d+)?", re.ASCII)
+_FLOAT = re.compile(r"-?\d+([.,]\d+)?", re.ASCII)
+_DECIMAL = re.compile(r"(-?\d+)[.,](\d+)", re.ASCII)
+#: "3.500.000", "3 500 000": one kind of separator, groups of exactly three digits.
+_GROUPED = re.compile(r"-?[1-9]\d{0,2}(?=([.,' \xa0\u202f\u2019])\d)((?:\1\d{3})+)", re.ASCII)
+_GROUPED_FIELDS = frozenset({"Size", "BitRate", "SampleRate", "PlayCount"})
+_CLOCK = re.compile(r"(?:(\d+):(?=[0-5]\d:))?(\d+):([0-5]\d)(?:[.,]\d+)?", re.ASCII)
+_KILO = re.compile(r"(\d+(?:[.,]\d+)?)(?:\s*khz)?", re.ASCII | re.IGNORECASE)
+_OF_TOTAL = re.compile(r"(\d+)\s*(?:/|of)\s*\d+", re.ASCII)
+_YEAR_FIRST = re.compile(r"(\d{4})[-/.]\d{1,2}(?!\d)", re.ASCII)
+_YEAR_LAST = re.compile(r"\d{1,2}[-/.]\d{1,2}[-/.](\d{4})", re.ASCII)
+_STARS = re.compile(r"([0-5])\s*(?:/\s*5|stars?)", re.ASCII | re.IGNORECASE)
+_UNITS = {
+    "BitRate": re.compile(r"\s*k(?:bps|bit/s|b/s)?$", re.IGNORECASE),
+    "SampleRate": re.compile(r"(?<!k)\s*hz$", re.IGNORECASE),
+    "Size": re.compile(r"\s*b(?:ytes?)?$", re.IGNORECASE),
+    "TotalTime": re.compile(r"\s*s(?:ec)?$", re.IGNORECASE),
+    "AverageBpm": re.compile(r"\s*bpm$", re.IGNORECASE),
+}
+_SAMPLE_RATES = frozenset(
+    {8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000}
+    | {176400, 192000, 352800, 384000}
+)
 #: A value "0" / "0.00" in these means "not set".
 _ZERO_IS_EMPTY = frozenset(
     {"Year", "DiscNumber", "TrackNumber", "AverageBpm", "Rating", "PlayCount"}
@@ -169,26 +191,65 @@ def tidy(text: str) -> str:
     return _GAP.sub(" ", text.strip(_EDGE))
 
 
-def clean_number(name: str, raw: str) -> str | None:
-    """Corrected value of a number field, None when ``raw`` is fine (empty counts as fine)."""
-    if not raw:
-        return None
-    text = raw.strip().replace(",", ".")
+def _whole_number(name: str, text: str) -> str | None:
+    """The integer ``text`` can only mean, else None."""
+    if _INT.fullmatch(text):
+        return text
+    number = _UNITS[name].sub("", text) if name in _UNITS else text
+    if name == "SampleRate":
+        m = _KILO.fullmatch(number)
+        hertz = round(float(m.group(1).replace(",", ".")) * 1000) if m else 0
+        if hertz in _SAMPLE_RATES:  # "44.1 kHz"; "44,100" gives the same either way
+            return str(hertz)
+    if _INT.fullmatch(number):
+        return number
+    m = _GROUPED.fullmatch(number) if name in _GROUPED_FIELDS else None
+    # One group alone may be decimals ("320.000"); only a file size is never that small.
+    if m:
+        clear = name == "Size" or len(m.group(2)) > 4
+        return re.sub(r"[^\d-]", "", number) if clear else None
+    m = _DECIMAL.fullmatch(number)
+    if m and not m.group(2).strip("0"):
+        return m.group(1)
+    if name in ("TrackNumber", "DiscNumber"):
+        m = _OF_TOTAL.fullmatch(number)
+    elif name == "Year":
+        m = _YEAR_FIRST.match(number) or _YEAR_LAST.fullmatch(number)
+    elif name == "Rating":
+        m = _STARS.fullmatch(number)
+    else:
+        m = None
+    return m.group(1) if m else None
+
+
+def _decimal_number(name: str, text: str) -> str | None:
+    """The length in seconds or tempo ``text`` can only mean, else None."""
+    if name == "TotalTime":
+        m = _CLOCK.fullmatch(text)
+        if m:
+            return str(int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3)))
+        if _GROUPED.fullmatch(text) and "." not in text:
+            return None  # "1,234": a decimal comma or a thousands separator
+    m = _FLOAT.fullmatch(_UNITS[name].sub("", text))
+    return m.group().replace(",", ".") if m else None
+
+
+def read_number(name: str, raw: str) -> str | None:
+    """The value number field ``name`` should hold: ``raw`` itself when it is fine (empty counts
+    as fine), None when it is broken and nobody can tell which number it means."""
+    if not raw or (name in _FLOAT_FIELDS and _PLAIN_FLOAT.fullmatch(raw)):
+        return raw
+    text = raw.strip(_EDGE)
+    if not any(c.isdigit() for c in text) and name != "Rating":
+        return "0"  # "unknown", "nan": there is no number to lose
     if name in _FLOAT_FIELDS:
-        if re.fullmatch(r"-?\d+(\.\d+)?", raw):
-            return None
-        m = _MIN_SEC.fullmatch(text)
-        if m and name == "TotalTime":
-            return str(int(m.group(1)) * 60 + int(m.group(2)))
-        num = re.match(r"-?\d+(\.\d+)?", text)
-        return num.group() if num else "0"
-    digits = _DIGITS.match(text)
-    value = digits.group() if digits else "0"  # "320.0", "320 kbps", "2023-05-01", "3/12"
-    if name == "Rating":
+        return _decimal_number(name, text)
+    value = _whole_number(name, text)
+    if name == "Rating" and value is not None:
         stars = int(value)
         # Rekordbox counts 0, 51 ... 255; no value of its own lies in 1-5.
-        value = str(stars * 51) if 1 <= stars <= 5 else str(min(max(stars, 0), 255))
-    return None if value == raw else value
+        return str(stars * 51) if 1 <= stars <= 5 else str(min(max(stars, 0), 255))
+    return value
 
 
 def is_empty(name: str, value: str) -> bool:
@@ -213,8 +274,8 @@ def cleaned_attrs(track: Track, file: files.FileRef) -> dict[str, str]:
         if name in out:
             out[name] = tidy(out[name])
     for name in (*_INT_FIELDS, *_FLOAT_FIELDS):
-        better = clean_number(name, out.get(name, ""))
-        if better is not None:
+        better = read_number(name, out.get(name, ""))
+        if name in out and better is not None:
             out[name] = better
     if file.fixed_location:
         out["Location"] = file.fixed_location
@@ -295,10 +356,11 @@ def _ids(report: Report) -> None:
     tracks = report.index.tracks
     used = {t.attrs.get("TrackID", "") for t in tracks}
     seen: dict[str, int] = {}
-    fresh = _free_ids(used)
     entries: Counter[str] = Counter(
         e.key for n in report.index.nodes if not n.keyed_by_location for e in n.entries
     )
+    # A dead playlist entry must not come alive with the track that gets its number.
+    fresh = _free_ids(used | entries.keys())
     for t in tracks:
         tid = t.attrs.get("TrackID", "")
         label = track_label(t, report.files[t.index])
@@ -349,10 +411,16 @@ def _track_fields(report: Report) -> None:
                 )
         for name in (*_INT_FIELDS, *_FLOAT_FIELDS):
             raw = t.attrs.get(name, "")
-            if raw != clean.get(name, ""):
-                note = "stars, Rekordbox counts 51-255" if name == "Rating" else ""
+            value = read_number(name, raw)
+            if value is None:
+                note = "not clear which number this is, it stays as it is"
+            elif name == "Rating":
+                note = "stars, Rekordbox counts 51-255"
+            else:
+                note = ""
+            if raw != value:
                 items[BAD_NUMBER].append(
-                    Item(label, name, raw, clean[name], note, track=t.index, attr=name)
+                    Item(label, name, raw, value, note, track=t.index, attr=name)
                 )
         for child, (_start, _raw_end, what) in enumerate(t.bad_children):
             items[BAD_NUMBER].append(
@@ -583,9 +651,8 @@ def file_detail(track: Track, file: files.FileRef) -> str:
     rate = track.attrs.get("BitRate", "")
     if rate.isdigit() and rate != "0":
         parts[0] = f"{parts[0]} {rate} kbps".strip()
-    seconds = clean_number("TotalTime", track.attrs.get("TotalTime", ""))
-    raw = seconds if seconds is not None else track.attrs.get("TotalTime", "")
-    if raw and raw != "0":
-        total = int(float(raw))
+    seconds = read_number("TotalTime", track.attrs.get("TotalTime", ""))
+    if seconds and seconds != "0":
+        total = int(float(seconds))
         parts.append(f"{total // 60}:{total % 60:02d}")
     return ", ".join(p for p in parts if p)
