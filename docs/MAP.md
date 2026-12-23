@@ -124,6 +124,7 @@
 | `frontend/src/audio/DawEngine.js` | DawEngine — Web Audio API Playback Engine Manages AudioContext lifecycle, audio loading, and region-based pla… |
 | `frontend/src/audio/DawState.js` | DawState — Central state management for the DJ Edit DAW. |
 | `frontend/src/audio/RbepSerializer.js` | RbepSerializer — .rbep XML Parser/Serializer Handles the critical Beat ↔ Seconds conversion for Rekordbox Edi… |
+| `frontend/src/audio/RbepSerializer.test.js` | .rbep round trip: parse -> DAW state -> edit with the real dawReducer -> save -> parse. |
 | `frontend/src/audio/TimelineState.js` | TimelineState - State management for the non-destructive audio editor Manages all timeline state including re… |
 | `frontend/src/audio/beatGrid.js` | Rekordbox beat-grid helpers shared by the DAW and the waveform editor. |
 | `frontend/src/audio/beatGrid.test.js` | Beat-grid helpers + the waveform editor's computeBeats. |
@@ -152,6 +153,9 @@
 | `frontend/src/components/artistHub/useArtistCatalogue.js` | Move one row into the bucket its new role renders in — the optimistic half of a pin. |
 | `frontend/src/components/artistHub/useArtistCatalogue.test.js` | node --import ./frontend/src/components/artistHub/useArtistCatalogue.test.resolver.mjs \ --test frontend/src/… |
 | `frontend/src/components/artistHub/useArtistDetailActions.js` | useArtistDetailActions — the click handlers of the artist detail view. |
+| `frontend/src/components/daw/dawProjectFlow.test.js` | Load, rename and save in the DAW: the real useDawProject + useTrackLoader + dawReducer + .rbep serialiser, wi… |
+| `frontend/src/components/daw/projectSave.js` | DAW Save: which file in the project folder a project goes to. |
+| `frontend/src/components/daw/projectSave.test.js` | DAW Save never replaces another project on a first save. |
 | `frontend/src/components/daw/shortcutMatch.js` | shortcutMatch — pure key handling for the DJ Edit DAW shortcuts: combo matching, the saved-binding merge, and… |
 | `frontend/src/components/daw/shortcutMatch.test.js` | Tests for the DAW shortcut key handling (shortcutMatch.js). |
 | `frontend/src/components/daw/timeline/useTimelineEvents.js` | useTimelineEvents — Event-handler layer for DawTimeline Owns: - Hit-testing for cue flags (hot + memory) - Mo… |
@@ -314,8 +318,10 @@
 | `frontend/src/components/waveform/WaveformZoom.jsx` | Floating zoom controls overlay — sits absolutely positioned over the detail container. |
 | `frontend/src/hooks/useBackendLifecycle.jsx` | Keeps the App in step with the backend process. |
 | `frontend/src/main.jsx` | *(no module docstring)* |
+| `frontend/src/audio/RbepSerializer.test.fixture.mjs` | Shared by the tests that read .rbep text in Node: a DOMParser stand-in (installed on import) and one project … |
 | `frontend/src/components/artistHub/useArtistCatalogue.test.api-stub.mjs` | Stand-in for `artistCatalogueApi` in `useArtistCatalogue.test.js`. |
 | `frontend/src/components/artistHub/useArtistCatalogue.test.fake-react.mjs` | Minimal hooks runtime standing in for `react` in `useArtistCatalogue.test.js`. |
+| `frontend/src/components/daw/dawProjectFlow.test.stubs.mjs` | In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: audio decode, waveform peaks,… |
 
 ## src-tauri/src/ — Rust Desktop Wrapper
 
@@ -389,6 +395,7 @@
 | `tests/test_cue_beatgrid_persistence.py` | Round-trip tests for the cue / beatgrid sidecar persistence. |
 | `tests/test_database.py` | Tests for `app/database.py`. |
 | `tests/test_database_save_cache.py` | Perf contracts of `app/database.py`: cached settings read + coalesced XML saves. |
+| `tests/test_db_lock_concurrency.py` | Library writers serialise on ``db_lock``: a track edit vs an analysis write or a library load. |
 | `tests/test_db_taste.py` | taste-vector store tests (recommender-taste-llm-audio T1 — app/db_taste.py). |
 | `tests/test_dev_dashboard.py` | Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadmap summary, |
 | `tests/test_download_names_route.py` | ``POST /api/soundcloud/downloads/{sc_track_id}/names`` (artist hub T-31, Threat T18). |
@@ -452,9 +459,11 @@
 | `tests/test_quality_origins.py` | Lossy origins: a converted lossy file is never rated lossless (app/quality_audit/origins.py). |
 | `tests/test_rate_limit.py` | Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter. |
 | `tests/test_rbep_parser.py` | Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser. |
+| `tests/test_rbep_project_save.py` | The DJ-Edit DAW saves its .rbep projects through POST /api/projects/rbep/{name}. |
 | `tests/test_rekordbox_bridge.py` | Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library. |
 | `tests/test_rekordbox_running_guard.py` | Live master.db writers refuse while Rekordbox runs (B13); playlist create + XML export. |
 | `tests/test_rekordbox_smart_list_rules.py` | Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes. |
+| `tests/test_render_library_row.py` | The library row a DAW render adds must point at the rendered file and carry its name. |
 | `tests/test_require_session.py` | Phase-2 require_session dual-acceptance tests (T3 — app/auth.py). |
 | `tests/test_route_uniqueness.py` | Routing-table invariant: no duplicate (method, path) registrations. |
 | `tests/test_sc_download_format_e2e.py` | T7: a SoundCloud download end to end under each download-format setting. |
@@ -513,6 +522,7 @@
 | `tests/test_worker_processes.py` | Pool workers must not outlive the backend process. |
 | `tests/test_xml_clean_offloop.py` | POST /api/xml/clean: upload copy + full library reload run off the event loop. |
 | `tests/test_xml_generator.py` | Tests for app/xml_generator.py — Rekordbox collection XML export. |
+| `tests/test_xml_library_load.py` | Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``). |
 | `tests/test_xml_upload.py` | POST /api/xml/clean: refuse a live library, never lose the previous XML library. |
 
 ## scripts/ — Dev/Build Utilities
