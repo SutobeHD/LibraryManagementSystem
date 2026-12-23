@@ -73,6 +73,18 @@ test('the line about the copy names only what changes', () => {
         '4,930 → 4,910 tracks · 2 playlists · 30 → 28 playlist entries · 265 tracks changed'
     );
     assert.equal(copyLine(null), '');
+    assert.equal(
+        copyLine({
+            tracks_before: 2,
+            tracks_after: 1,
+            playlists_before: 1,
+            playlists_after: 1,
+            entries_before: 1,
+            entries_after: 1,
+            tracks_changed: 1,
+        }),
+        '2 → 1 track · 1 playlist · 1 playlist entry · 1 track changed'
+    );
 });
 
 test('the result table tells a chosen rest from one nobody can fix', () => {
@@ -89,7 +101,12 @@ test('the result table tells a chosen rest from one nobody can fix', () => {
             ['missing_file', 1, true, 'left as you chose'],
             ['blank_title', 5, true, 'nothing to take a value from'],
             ['padded_text', 0, true, ''],
-            ['bad_number', 1, true, 'value not clear, left as it is'],
+            [
+                'bad_number',
+                1,
+                true,
+                'value not clear, left as it is; while it is there, the file may not load as a library',
+            ],
         ]
     );
 });

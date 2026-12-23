@@ -55,12 +55,17 @@ def _backup_path(target: Path) -> Path:
 
 
 def replace_library_xml(
-    src: BinaryIO, target: Path, load: Callable[[str], bool], chunk_bytes: int
+    src: BinaryIO,
+    target: Path,
+    load: Callable[[str], bool],
+    chunk_bytes: int,
+    load_error: Callable[[], str | None] = lambda: None,
 ) -> Path | None:
     """Validate the upload, keep the old ``target``, swap the upload in and load it.
 
     Returns the backup path (None when there was no file). Raises ``InvalidLibraryXml``
-    with ``target`` unchanged when the upload does not parse or does not load. Caller
+    with ``target`` unchanged when the upload does not parse or does not load;
+    ``load_error`` says why ``load`` answered False, None = not known. Caller
     holds ``db_lock`` and has flushed the current library.
     """
     staged = target.with_name(target.name + ".upload")
@@ -84,4 +89,9 @@ def replace_library_xml(
         os.replace(backup, target)
     else:
         target.unlink(missing_ok=True)
-    raise InvalidLibraryXml("The XML could not be loaded as a library.")
+    why = load_error()
+    raise InvalidLibraryXml(
+        f"The XML could not be loaded as a library. {why}. Correct them in the file and load it again."
+        if why
+        else "The XML could not be loaded as a library."
+    )

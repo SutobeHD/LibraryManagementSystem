@@ -18,6 +18,7 @@ import {
     XML_IMPORT_TIMEOUT_MS,
 } from '../config/constants';
 import {
+    amount,
     checkRows,
     copyLine,
     formatSize,
@@ -148,10 +149,11 @@ function Result({ result, onBack, onReset }) {
     const ok = rows.every((r) => r.clean);
     const s = result.summary;
     const extras = [
-        s.twins_merged && `${s.twins_merged} double tracks merged`,
-        s.cues_taken_over && `${s.cues_taken_over} cue points taken over`,
-        s.cues_left_out && `${s.cues_left_out} cue points left out, all memory cue places are full`,
-        s.grids_taken_over && `${s.grids_taken_over} beat grids taken over`,
+        s.twins_merged && `${amount(s.twins_merged, 'double track')} merged`,
+        s.cues_taken_over && `${amount(s.cues_taken_over, 'cue point')} taken over`,
+        s.cues_left_out &&
+            `${amount(s.cues_left_out, 'cue point')} left out, all memory cue places are full`,
+        s.grids_taken_over && `${amount(s.grids_taken_over, 'beat grid')} taken over`,
     ].filter(Boolean);
     return (
         <div className="flex-1 overflow-y-auto p-6 space-y-4 text-[12px]">

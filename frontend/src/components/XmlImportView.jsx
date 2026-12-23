@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import api from '../api/api';
 import { XML_IMPORT_TIMEOUT_MS } from '../config/constants';
+import { formatSize } from '../utils/xmlCleaner';
 import { confirmModal } from './ConfirmModal';
 import { Upload, FileCode, CheckCircle, AlertTriangle, Zap, Server } from 'lucide-react';
 import { useContextMenu } from './shared/ContextMenu';
@@ -120,7 +121,7 @@ const XmlImportView = () => {
                                 </div>
                                 <p className="font-bold text-xl text-white mb-1">{file.name}</p>
                                 <p className="text-sm font-mono text-amber2">
-                                    {(file.size / 1024 / 1024).toFixed(2)} MB
+                                    {formatSize(file.size)}
                                 </p>
                             </div>
                         ) : (

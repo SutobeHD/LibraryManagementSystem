@@ -1155,7 +1155,13 @@ def _replace_and_load_xml(src: BinaryIO, target_path: Path) -> Path | None:
     with db_lock():
         if not db.xml_db.flush():
             raise HTTPException(500, "Could not save the current library; nothing was replaced.")
-        return replace_library_xml(src, target_path, db.load_library, _STREAM_CHUNK_BYTES)
+        return replace_library_xml(
+            src,
+            target_path,
+            db.load_library,
+            _STREAM_CHUNK_BYTES,
+            lambda: db.xml_db.load_error,
+        )
 
 
 @app.post("/api/xml/import", dependencies=[Depends(require_session)])

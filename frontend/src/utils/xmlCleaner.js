@@ -133,19 +133,20 @@ export const showBlanks = (text) =>
 
 const number = (n) => Number(n || 0).toLocaleString('en-US');
 
+/** "1 track", "2 tracks", "1,234 tracks". */
+export const amount = (n, one, many = `${one}s`) => `${number(n)} ${Number(n) === 1 ? one : many}`;
+
 /** One line: what the copy will hold. */
 export function copyLine(n) {
     if (!n) return '';
-    const change = (before, after, what) =>
-        before === after
-            ? `${number(after)} ${what}`
-            : `${number(before)} → ${number(after)} ${what}`;
+    const change = (before, after, ...what) =>
+        (before === after ? '' : `${number(before)} → `) + amount(after, ...what);
     const parts = [
-        change(n.tracks_before, n.tracks_after, 'tracks'),
-        change(n.playlists_before, n.playlists_after, 'playlists'),
-        change(n.entries_before, n.entries_after, 'playlist entries'),
+        change(n.tracks_before, n.tracks_after, 'track'),
+        change(n.playlists_before, n.playlists_after, 'playlist'),
+        change(n.entries_before, n.entries_after, 'playlist entry', 'playlist entries'),
     ];
-    if (n.tracks_changed) parts.push(`${number(n.tracks_changed)} tracks changed`);
+    if (n.tracks_changed) parts.push(`${amount(n.tracks_changed, 'track')} changed`);
     return parts.join(' · ');
 }
 
@@ -165,7 +166,7 @@ export function checkRows(check) {
                     : v.left_out && v.after_fixable
                       ? 'left as you chose'
                       : kind === 'bad_number'
-                        ? 'value not clear, left as it is'
+                        ? 'value not clear, left as it is; while it is there, the file may not load as a library'
                         : 'nothing to take a value from',
         }));
 }

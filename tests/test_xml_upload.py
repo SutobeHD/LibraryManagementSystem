@@ -140,6 +140,55 @@ def test_upload_that_breaks_halfway_leaves_the_old_library_open(
     assert [(t.get("Name"), t.get("Comments")) for t in saved] == [("Old one", "after the refusal")]
 
 
+def test_refusal_names_every_track_with_a_number_that_cannot_be_read(
+    xml_db: RekordboxDB, auth_token: dict[str, str]
+) -> None:
+    """The XML Cleaner leaves "1,234" alone (two meanings); the loader only said "could not"."""
+    upload = _xml("One", "Two", "Three", "Four", "Five")
+    for i in (2, 3, 4, 5):
+        upload = upload.replace(b'TrackID="%d"' % i, b'TrackID="%d" TotalTime="1,234"' % i)
+    upload = upload.replace(b'TrackID="2" TotalTime="1,234"', b'TrackID="2" BitRate="320.000"')
+
+    r = _upload(upload, auth_token)
+
+    assert r.status_code == 400, r.text
+    detail = r.json()["detail"]
+    assert '"Two" (TrackID 2): BitRate="320.000"; "Three" (TrackID 3): TotalTime="1,234"' in detail
+    assert "; 1 more tracks." in detail and "One" not in detail
+    assert [t["Title"] for t in xml_db.xml_db.tracks.values()] == ["Old one"]
+
+    assert _upload(_xml("New"), auth_token).status_code == 200
+    assert xml_db.xml_db.load_error is None
+
+
+@pytest.mark.parametrize(
+    "child",
+    ['<TEMPO Inizio="0.1" Bpm="128,0"/>', '<POSITION_MARK Name="A" Type="0" Start="" Num="0"/>'],
+)
+def test_refusal_names_a_broken_grid_or_cue_number(
+    xml_db: RekordboxDB, auth_token: dict[str, str], child: str
+) -> None:
+    r = _upload(_xml("New").replace(b'.mp3"/>', f'.mp3">{child}</TRACK>'.encode()), auth_token)
+
+    assert r.status_code == 400, r.text
+    assert ('Bpm="128,0"' if "TEMPO" in child else 'Start=""') in r.json()["detail"]
+
+
+def test_missing_and_empty_numbers_still_load(
+    xml_db: RekordboxDB, auth_token: dict[str, str]
+) -> None:
+    upload = _xml("New").replace(
+        b'.mp3"/>',
+        b'.mp3" TotalTime="" Rating=""><TEMPO/><POSITION_MARK Red=""/></TRACK>',
+    )
+
+    assert _upload(upload, auth_token).status_code == 200
+    (track,) = xml_db.xml_db.tracks.values()
+    assert (track["TotalTime"], track["Rating"], track["BPM"]) == (0.0, 0, 0.0)
+    assert track["beatGrid"] == [{"time": 0.0, "bpm": 0.0, "beat": 1, "metro": "4/4"}]
+    assert (track["positionMarks"][0]["Num"], track["positionMarks"][0]["Red"]) == (-1, 0)
+
+
 def test_upload_repairs_a_library_that_could_not_be_read(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, auth_token: dict[str, str]
 ) -> None:

@@ -14,3 +14,6 @@
     with upload progress, and no longer sends artist and label folder names
     nothing used.
   - Perf: checking a 265 MB XML takes 5 s instead of 36 s.
+  - Fixed: an XML that cannot be loaded because of an unreadable number now
+    says which track and which value ("TotalTime="1,234""), and the cleaner
+    warns about it where it leaves such a number alone.
