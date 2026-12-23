@@ -23,11 +23,12 @@ notes = "Fix 2026-11-25 (fix/xml-cues-and-import): Hot-Cue-Slot aus djmdCue.Kind
 id = "db-write-lock"
 group = "Datenbank"
 name = "DB-Write-Lock"
-status = "partial"
+status = "shipped"
 test = "getestet"
-tested = "2026-11-14"
+tested = "2026-12-19"
 desc = "db_lock() / _serialised serialisieren alle rbox-Schreiber (in app/database.py)."
-notes = "Lücke: AnalysisDBWriter schreibt rbox direkt ohne Lock. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+paths = ["tests/test_db_lock_concurrency.py"]
+notes = "Fix + PC-Test 2026-12-19: POST /api/library/load lief am Lock vorbei. XML-Modus: ein Edit während des Ladens schrieb die halb geladene Library über die Datei (5000 Tracks, Timing nicht erzwungen: in 4 von 16 Läufen blieben 139-169 Tracks in der Datei, Antwort trotzdem 'success'; in den anderen 12 ging der Edit verloren). Live-Modus (Kopie master.db, echtes rbox): Edit nach dem Lesen der Zeilen stand in master.db, die App zeigte den alten Kommentar. Jetzt über load_library unter db_lock: 16 von 16 heil, der Edit wartet das Laden ab. PC-Test 2026-12-17 (Kopie master.db, 5042 Tracks, echtes rbox): Analyse-Schreiber (analyze_and_save, DSP gestubbt, echte ANLZ) und Kommentar-Edit über die Fassade gleichzeitig auf einer Zeile -> Edit wartet auf den Lock, BPM/Key und Kommentar landen beide. Lock gehalten: Analyse 318 ms (2 Commits), Edit 413 ms (davon ~0,3 s erstes Öffnen der Thread-Verbindung). Gegenprobe db_lock als No-op: Analyse schreibt ihre alte Zeile zurück, Kommentar weg -> der Lock trägt. Mit echter DSP (180-s-Track, 37,5 s Analyse): Analyse hält den Lock einmal 299 ms, 180 Kommentar-Edits laufen nebenher (Median 103 ms, max 183 ms während der DSP, einer traf das Lock-Fenster: 293 ms), 182 Writes alle im Lock, Endzeile BPM 140 / analysed 105 / Key 2A / letzter Kommentar, Audio-Datei sha256 unverändert. Audit app/ 2026-12-17: jeder master.db-Schreiber läuft unter db_lock (Fassade _serialised, AnalysisDBWriter._update_db seit b018005 2026-10-10, Live-MyTags, Import-Spalten/ANLZ, Batch-Kommentar, Format-Swap + Rollback, Metadata-Fixer, Artist-Merge, Playcount, Phrasen-Cues, Stick->PC-Sync). Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
 id = "db-write-lock-retrofit"
@@ -40,7 +41,7 @@ branch = "claude/research-continuation-U6R4p"
 desc = "Präfix-Decorator @serialise_mutators + AST-Drift-Guard statt handgepflegter setattr-Liste."
 related = ["track-write-safety", "analysis-api-manual"]
 todo = ["4eecafb auf aktuellen main portieren", "Doc-State vereinheitlichen"]
-notes = "Drei Fassungen des Docs: main exploring_, vigilant-goldwasser rework_, U6R4p inprogress_ (5/5). 485cbfe hat einen frischen Gap-Re-Audit."
+notes = "Stand 2026-12-17 (Re-Audit im Doc): die Lücken sind auf main per Callsite-Lock zu - Analyse b018005, MyTags d15ff75, Format-Swap-Read 5748839, Playcount 734c329. Offen bleibt nur der Kern dieses Eintrags: Handliste driftet, Live-Playlist-Schreiber hängen allein am Fassaden-Lock, kein AST-Drift-Guard. Race-Harness (Recording-Lock) in tests/test_db_lock_concurrency.py wiederverwendbar. Drei Fassungen des Docs: main exploring_, vigilant-goldwasser rework_, U6R4p inprogress_ (5/5). 485cbfe hat einen frischen Gap-Re-Audit."
 
 [[feature]]
 id = "rekordbox-running-guard"
@@ -70,15 +71,15 @@ notes = "Kein allgemeines master.db-Backup - jedes Feature sichert nur für sich
 id = "standalone-library-mode"
 group = "Standalone & XML"
 name = "Standalone-XML-Modus"
-status = "shipped"
+status = "partial"
 test = "getestet"
 tested = "2026-11-14"
 desc = "Library ohne Rekordbox als rekordbox.xml: neu/laden/speichern, eigene master.db anlegen."
-paths = ["app/library_source.py"]
+paths = ["app/library_source.py", "tests/test_xml_library_load.py"]
 routes = ["/api/library/new", "/api/library/sync", "/api/debug/load_xml"]
 related = ["live-master-db"]
-todo = ["save_xml schreibt PlayCount/BitRate/Year/DateAdded/SampleRate nicht zurück - nach jedem Speichern weg (Byte-Hash in test_database_save_cache pinnt das Format)", "load_xml: doppelte TrackID überschreibt still den ersten Track", "Moduswechsel auf XML lädt rekordbox.xml synchron in POST /api/library/mode: 265 MB ~30 s, UI-Timeout 10 s -> 'Failed to switch to xml mode', Backend lädt weiter"]
-notes = "Eigene master.db nutzt rbox OneLibrary.create (in 0.1.7 kaputt). Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+todo = ["Ist die XML-Datei nicht offen (erstes Laden gescheitert, nach 'Unload'), scheitert jeder Import, aber erst nach der Analyse, und niemand holt ihn nach. Beim Ordner-Watcher steht der Grund nur im Log, er sieht die Datei erst beim nächsten Start wieder. In process_import vor der Analyse prüfen (Haken import_refusal auf feat/import-panel-convert-backup) oder vorher laden und dann anhängen", "Steuerzeichen in einem importierten Tag: add_track prüft nicht (Edits schon, track_fields), die gespeicherte XML ist danach unlesbar; der Standalone-Start (main.jsx handleXmlSubmode) antwortet auf jedes misslungene Laden mit /api/library/new auf demselben Pfad -> Library leer (nachgestellt: 21 Tracks -> 0). _write_xml bereinigen, /new darf eine vorhandene Datei nur mit Backup ersetzen", "Wird die offene XML-Datei außerhalb der App ersetzt (z. B. neuer Export auf dieselbe Datei), überschreibt der nächste Save sie ohne Rückfrage und ohne Backup mit dem Stand im Speicher (nachgestellt 2026-12-19: 25 Tracks -> 20). Vor dem Schreiben mtime + Größe mit dem Stand beim Laden vergleichen", "save_xml schreibt PlayCount/BitRate/Year/DateAdded/SampleRate nicht zurück - nach jedem Speichern weg (Byte-Hash in test_database_save_cache pinnt das Format)", "load_xml: doppelte TrackID überschreibt still den ersten Track", "Moduswechsel auf XML lädt rekordbox.xml synchron in POST /api/library/mode: 265 MB ~30 s, UI-Timeout 10 s -> 'Failed to switch to xml mode', Backend lädt weiter"]
+notes = "Fix 2026-12-19: load_xml ist alles oder nichts. Eine Datei, die mittendrin abbricht (BitRate=\"320.0\"), ließ ihre ersten Tracks im Speicher, der nächste Edit schrieb nur die zurück (20 -> 10; nach abgelehntem XML-Upload 20 -> 3 in der alten Library). Jetzt bleibt die offene Library samt loaded. Eine Datei, die da ist, aber nie geladen wurde, überschreibt kein Save mehr (_write_xml); Importe, neue Playlists und MyTags werden mit Grund abgelehnt (LibraryNotOpen, 409). Vorher blieb nach einem Start mit unlesbarer rekordbox.xml 1 von 20 Tracks übrig, sobald der Ordner-Watcher einen neuen Song importierte; jetzt 20. Ausweg: XML-Import in der App, die alte Datei bleibt als Backup. Playlist-Einträge der vorher geladenen Library landen nicht mehr in einer gleichnamigen Playlist an gleicher Stelle. Eigene master.db nutzt rbox OneLibrary.create (in 0.1.7 kaputt). Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
 id = "xml-standalone-leftovers"
@@ -113,7 +114,7 @@ test = "testen"
 desc = "Rekordbox-XML säubern, Artist/Label-Ordner bauen."
 paths = ["frontend/src/components/XmlCleanView.jsx", "app/xml_upload.py", "tests/test_xml_upload.py"]
 routes = ["/api/xml/clean"]
-todo = ["Säubern + Artist/Label-Ordner gibt es nicht: die Route lädt die XML nur als XML-Library (artist_folder/label_folder ignoriert). Bauen oder Tab 'XML Cleaner' umbenennen/entfernen - Produktentscheidung", "Defekte bleiben drin: doppelte TrackID überschreibt still einen Track (18 von 19 geladen), Zwillinge, fehlende Dateien, Leerzeichen-Titel unverändert"]
+todo = ["Säubern + Artist/Label-Ordner gibt es nicht: die Route lädt die XML nur als XML-Library (artist_folder/label_folder ignoriert). Entschieden 2026-12-17 (xml-cleaner-ziel): säubern - Bericht der Defekte, Vorschau, dann saubere Kopie schreiben, Original bleibt; keine Artist-/Label-Ordner (baut der Artist Hub, artist-projection-rekordbox). Offen: bauen (Bericht, Vorschau, Kopie); Artist-/Label-Optionen aus Tab und desc nehmen", "Defekte bleiben drin: doppelte TrackID überschreibt still einen Track (18 von 19 geladen), Zwillinge, fehlende Dateien, Leerzeichen-Titel unverändert"]
 notes = "PC-Test 2026-11-28/29 (fix/library-tools-pc-test, Library-Kopie live, cwd = Worktree, Sentinel-rekordbox.xml als Nutzer-Library): echter Export (15 Tracks + Playlist, 995 KB), Datei mit eingebauten Defekten, ganze Library (4960 Tracks, 265 MB). Vorher: live 200 'XML Uploaded and Scanned' mit den Live-Zahlen 5054/335, Upload nie geladen, rekordbox.xml im Arbeitsordner überschrieben; XML-Modus: Library-Datei ohne Backup ersetzt; abgeschnittene Datei ebenfalls ersetzt + 200 (alte Library nur noch im Speicher); offene Änderungen schrieb load_xml über den Upload; 265 MB brauchen 36-38 s, UI-Timeout 10 s. Jetzt: live 409 (Datei unverändert), Upload wird vorab geparst (400, Datei unverändert), vorher Flush, alte Datei -> rekordbox.backup-<stamp>.xml, misslungenes Laden stellt sie zurück, Timeout 5 min; XmlCleanView zeigt den Grund. Es wird nichts gesäubert. UI 2026-11-29: XML-Cleaner-Tab live -> Fehlerbox mit dem 409-Grund, rekordbox.xml unverändert; XML-Modus > Import: kaputte Datei -> 'Not a readable XML file', Library bleibt (4960); gültige Datei -> 'Library Loaded' 2 Tracks / 1 Playlist, alte 265-MB-Datei als rekordbox.backup-<stamp>.xml."
 
 # ── ANLZ ──────────────────────────────────────────────────────────────────
@@ -154,10 +155,14 @@ notes = "Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 id = "anlz-memory-cue-patch"
 group = "ANLZ"
 name = "Memory-Cue-Patch ins ANLZ"
-status = "shipped"
+status = "partial"
+test = "getestet"
+tested = "2026-11-30"
 desc = "Ersetzt nur die Memory-Cue-Tags, Rest byte-gleich, mit Backup."
 paths = ["app/anlz_cue_patch.py"]
 depends_on = ["anlz-writer"]
+todo = ["Backup-Prune keep=3: nach 4 Läufen ist das Original-ANLZ weg", "Backup-Stempel sekundengenau: 2 Läufe in 1 s überschreiben das Original-Backup", "write_bytes ohne tmp+rename: Abbruch mitten im Schreiben zerstört das ANLZ"]
+notes = "PC-Test 2026-11-30 (Kopie, 5 Tracks, 3 Läufe über den Phrase-Batch): nur Memory-PCOB/PCO2 ersetzt, DAT 6 + EXT 8 andere Tags byte-gleich zur Vorlage, 2EX/3EX unberührt, PMAI-Kopf gleich bis auf die Länge, pyrekordbox 0.4.4 parst DAT+EXT, App-Loader liest PQTZ weiter (905/809/761 Beats), Original-DAT liegt im Backup. Echte share-ANLZ haben leere Cue-Listen (Cues nur in djmdCue)."
 
 # ── Cues & Phrasen ────────────────────────────────────────────────────────
 
@@ -166,10 +171,12 @@ id = "cues-beatgrid-io"
 group = "Cues & Phrasen"
 name = "Cues & Beatgrid lesen/speichern"
 status = "partial"
+test = "testen"
 desc = "Hot/Memory-Cues aus djmdCue, Beatgrid aus ANLZ, Speichern aus dem Editor."
 routes = ["/api/track/{tid}/cues", "/api/track/{tid}/beatgrid", "/api/track/cues/save", "/api/track/grid/save"]
 depends_on = ["live-master-db", "anlz-safe-reader"]
-notes = "Save schreibt nur einen JSON-Sidecar - Rekordbox sieht die Änderungen nicht."
+todo = ["Editor lädt gespeicherte Cue-Overrides nicht (liest /api/track/{id}, GET /api/track/{id}/cues ruft keine Oberfläche auf) - nach Reload weg; das Grid kommt seit PR #77 über /api/track/{id}/beatgrid", "Save nimmt unbekannte Track-ID an (999999999 -> success)", "Sidecar logs/ hängt am Backend-cwd, nicht an der Library"]
+notes = "PC-Test 2026-11-30 (Kopie, 4 Tracks): GET cues 6/2/8/2 = djmdCue = Mirror (8 Hot Cues Kind 1,2,3,5-9 -> A-H); GET beatgrid liefert 0 bei 905/809/228/761 Beats im Track (suchte BeatGrid statt beatGrid; behoben mit PR #77, 5cead65); Save cues/grid -> Sidecar logs/*_overrides.json, GET liefert Override 1:1, master.db/-wal/xml + 33 ANLZ sha256-gleich; djmdCue 837 Zeilen, App lädt 814 aus dem Mirror (rbox Diesel-NULL), 23 fehlen, alle von Track 9918744. Save schreibt nur einen JSON-Sidecar - Rekordbox sieht die Änderungen nicht."
 
 [[feature]]
 id = "rekordbox-cue-beatgrid-write"
@@ -191,19 +198,22 @@ branch = "claude/investigate-track-data-F8dNm"
 pr = 22
 desc = "Hot-Cues 8 -> 16 (A..P), Memory-Cues 16 -> 40, BPM-Fold 60-200, phrase_bars respektieren."
 related = ["auto-cues-phrases", "phrase-cue-generator", "cdj-hardware-validation"]
-todo = ["auf aktuellem main neu portieren"]
-notes = "PR #22 veraltet (316 hinter main, Konflikte, CI rot) - schließen und neu bauen. main hat cue_max_hot=8."
+todo = ["auf aktuellem main neu portieren", "Vor dem Bau belegen: in Rekordbox auf einem Testtrack Hot Cues I..P setzen, dann djmdCue.Kind (Kopie, pyrekordbox), ANLZ PCOB/PCO2 hot_cue (.DAT/.EXT) und USB-Export (export.pdb + OneLibrary) auslesen; erst dann HOT_CUE_NUM_BY_KIND + cue_max_hot erweitern"]
+notes = "Prüfung 2026-11-30, nichts gebaut: Kopie 837 Cues, Kind nur 0-3 und 5-9, max 8 Hot Cues je Track - keine Daten zu I..P; Doku (pyrekordbox db6, rbox djmd_cue.rs) sagt 'Kind = Hot-Cue-Nummer', widerspricht schon D=5..H=9; Pioneer-Handbuch: bis 16 Hot Cues je Track in rekordbox, Controller 8 (A-H). DAW zeigt schon 16 Pads A-P (nur app-intern). PR #22 veraltet (316 hinter main, Konflikte, CI rot) - schließen und neu bauen. main hat cue_max_hot=8."
 
 [[feature]]
 id = "phrase-cue-generator"
 group = "Cues & Phrasen"
 name = "Phrase-Cue-Generator (Batch)"
 status = "shipped"
+test = "getestet"
+tested = "2026-11-30"
 desc = "Phrasen-/Bar-Marker als Memory-Cues; Scope Single/Playlist/Auswahl/Collection; Progress, Cancel."
-paths = ["app/phrase_generator.py", "frontend/src/components/PhraseGeneratorView.jsx", "frontend/src/components/PhraseScopePicker.jsx", "frontend/src/components/PhraseBatchProgress.jsx", "frontend/src/components/usePhraseBatch.js", "scripts/dev/phrase_spike.py"]
+paths = ["app/phrase_generator.py", "frontend/src/components/PhraseGeneratorView.jsx", "frontend/src/components/PhraseScopePicker.jsx", "frontend/src/components/PhraseBatchProgress.jsx", "frontend/src/components/usePhraseBatch.js", "scripts/dev/phrase_spike.py", "tests/test_phrase_bars.py"]
 routes = ["/api/phrase"]
 depends_on = ["anlz-memory-cue-patch", "anlz-safe-reader"]
-notes = "Schreibt nur ANLZ - die Library-Ansicht von Rekordbox liest djmdCue und zeigt die Cues nicht."
+todo = ["Idee: Phrase-Cues aus Rekordbox-PSSI statt festem Raster (trifft jede Phrase, Namen Intro/Up/Chorus)", "Batch-Option Align to downbeat (librosa, lautester der ersten 8 Beats) kann das Raster wieder vom Takt schieben - PQTZ-Taktposition ist genauer; auch nur Taktanfänge als Kandidaten würden das 16-Takt-Raster um einen Takt kippen -> Option streichen oder umdeuten (Nutzerentscheidung). /api/phrase/generate (ohne UI-Aufrufer) erkennt seit 2026-12-17 nur noch mit align_downbeat=true, wie der Batch"]
+notes = "PC-Test 2026-11-30: '16 Bars' setzte alle 4 Takte einen Cue (zählte Beats) und begann bei 42/400 Tracks mitten im Takt - gefixt. Batch 5 Tracks: vorher 45-65 Cues, 16 Beats Abstand, 2 Tracks komplett auf Taktposition 4; nachher 11-17 Cues, 64 Beats, alle Taktposition 1. UI 8 Bars 'The Beauty': 29 Cues, 19/21 PSSI-Phrasen getroffen. 400 Tracks mit PSSI: 16 Bars Präzision 0,50 / Recall 0,35, 8 Bars 0,42/0,56 (Rekordbox-Phrasen 4-16 Takte variabel). Picker zeigte jeden Track als '(untitled)' - gefixt. Schreibt nur ANLZ - die Library-Ansicht von Rekordbox liest djmdCue und zeigt die Cues nicht."
 
 [[feature]]
 id = "phrase-db-writer"
@@ -215,8 +225,8 @@ test = "testen"
 desc = "Memory-Cues direkt in master.db djmdCue via pyrekordbox, mit Backup/Restore."
 paths = ["app/phrase_db_writer.py", "tests/test_phrase_db_writer.py"]
 depends_on = ["pyrekordbox-upgrade"]
-todo = ["R1-Check: Phrase-Cues in Rekordbox sichtbar?", "verdrahten (verschlüsselte DB ab RB 6.6.5)", "Forward-Compat getattr(generate_unused_id/add) bei Bump"]
-notes = "Spike ohne Aufrufer; läuft nur auf entschlüsselter Kopie."
+todo = ["R1-Check: Phrase-Cues in Rekordbox sichtbar?", "Forward-Compat getattr(generate_unused_id/add) bei Bump", "verdrahten: braucht pyrekordbox >= 0.4 + sqlcipher3-wheels in .venv/requirements (pyrekordbox-upgrade); dann aus commit_phrase_cues/Batch mit einem Handle + einem Snapshot pro Batch, used=-IDs durchreichen", "djmdContentCue-Mirror wird nicht nachgezogen: App (rbox-Fallback auf den Mirror) zeigt die Cues nicht"]
+notes = "PC-Test 2026-11-30 (Kopie): gepinntes pyrekordbox 0.1.7 öffnet die verschlüsselte DB nicht (KeyError 'version') und scheitert auch an der entschlüsselten Kopie am RB7-Datumsformat ('... +00:00') - nichts geschrieben. pyrekordbox 0.4.4 + sqlcipher3 (System-Python) auf der verschlüsselten Kopie: 3 P-Cues geschrieben, 2. Lauf ersetzt (837 -> 840 Zeilen), USN gestempelt, created_at im RB-Format, Restore aus dem Backup-Set -> sha256 wie vorher. djmdContentCue-Mirror bleibt unverändert. Spike ohne Aufrufer; läuft mit dem Pin auf keiner RB7-DB."
 
 # ── Format-Kopien ─────────────────────────────────────────────────────────
 
@@ -257,7 +267,6 @@ group = "Abhängigkeiten"
 name = "Eigene Rekordbox-DB-Schicht (rbox ersetzen)"
 status = "research"
 research = "own-rekordbox-db-layer"
-branch = "docs/research-own-rekordbox-db-layer"
 desc = "Eigener Code für master.db (Rekordbox 6/7, SQLCipher) und den Stick-Export exportLibrary.db statt rbox: alle Schreibwege selbst in der Hand, selbst weiterentwickelbar."
 related = ["rbox-upgrade", "pyrekordbox-upgrade", "live-master-db", "usb-onelibrary-track-limit", "phrase-db-writer", "db-write-lock-retrofit", "rekordbox-write-backups", "rekordbox-running-guard"]
 notes = "Idee User-Chat 2026-12-01 ('Airbox' = rbox). Lizenzen laut User erstmal kein Kriterium, nur notiert: rbox GPL-3.0-only, pyrekordbox MIT, App MIT."

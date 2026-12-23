@@ -4,6 +4,7 @@
   matcher skips it when SC's duration is known (2 of 47 matches were such mix-ups, the
   right file was in the library both times).
 - One local track matched by two SC entries is added once, not twice.
+- A playlist with no track in the library creates no empty ``SC_<title>``.
 - A failed playlist add is reported, not counted as added.
 - A re-run of a playlist download does not stack the same track in ``SC_<title>`` again.
 - Parallel download threads create ``SC_<title>`` once.
@@ -140,6 +141,27 @@ class TestSyncPlaylist:
         assert [p["local_id"] for p in preview] == ["aesir", "elirith"]
         engine.sync_playlist(playlist, "tok")
         assert db.members[db.playlists[0]["ID"]] == ["aesir", "elirith"]
+
+    def test_no_match_creates_no_playlist(self) -> None:
+        db = _FakeDb(_LIBRARY)
+        result = SoundCloudSyncEngine(db).sync_playlist(
+            # Elirith is in the library, but 104 s longer: the length veto rules it out.
+            self._likes(("Nothing Here", "Nobody", 200_000), ("Elirith", "Viruks", 200_000)),
+            "tok",
+        )
+        assert (db.create_calls, db.playlists) == (0, [])
+        assert (result["matched"], result["unmatched"], result["added"]) == (0, 2, 0)
+        assert result["errors"] == []
+
+    def test_first_match_still_creates_the_playlist(self) -> None:
+        db = _FakeDb(_LIBRARY)
+        result = SoundCloudSyncEngine(db).sync_playlist(
+            self._likes(("Nothing Here", "Nobody", 200_000), ("Elirith", "Viruks", 304_509)),
+            "tok",
+        )
+        assert [p["Name"] for p in db.playlists] == ["SC_Likes"]
+        assert db.members[db.playlists[0]["ID"]] == ["elirith"]
+        assert (result["matched"], result["unmatched"], result["added"]) == (1, 1, 1)
 
     def test_failed_add_is_an_error_not_an_add(self) -> None:
         db = _FakeDb(_LIBRARY)

@@ -3,7 +3,7 @@ slug: db-write-lock-retrofit
 title: Close _db_write_lock coverage gaps on master.db write methods
 owner: tb
 created: 2026-05-19
-last_updated: 2026-05-19
+last_updated: 2026-12-19
 tags: [backend, concurrency, rbox, security, follow-up]
 related: [security-api-auth-hardening]
 ai_tasks: false
@@ -20,6 +20,8 @@ ai_tasks: false
 - 2026-05-29 — `research/exploring_` — GATE A PASSED by user; Option B (auto-wrap, prefix-matched) committed in Recommendation; advanced for Stage 2 wave-2 verifier
 - 2026-05-29 — `research/exploring_` — wave-2 verification: citation refresh (5 stale line-anchors fixed) + Adversarial + Research Verifier → **GAPS**. Found THIRD gap class: `AnalysisDBWriter` rbox-direct `master.db` write (`update_content`/`update_content_key`) uncovered by any class decorator; OQ5 drift guard circular. Stays `exploring_` for wave-2 round 2.
 - 2026-10-11 — `research/exploring_` — re-audit vs PR #58: third gap class closed by callsite lock (`b018005` `AnalysisDBWriter._update_db`), batch comment per-track `db_lock` (`dc81255`); facade `_serialised` loop (`3964e50`, 2026-05-11) predates this doc, still a hand list (26 names). Still open: mytag routes unlocked (gap 2), format-swap row read outside lock (`library_format_swap.py:1147`), play-count resolve unlocked + hand-built path (`playcount_sync.py:362`), drift guard circular. Stays `exploring_`.
+- 2026-12-17 — `research/exploring_` — re-audit vs main `0f23d72` (`fix/analysis-writer-db-lock`): every `master.db` writer in `app/` under `db_lock`; gap 2 + format-swap read closed. Race test `tests/test_db_lock_concurrency.py` (real rbox on a library copy). Open: drift guard + hand list. Stays `exploring_`.
+- 2026-12-19 — `research/exploring_` — correction to the 2026-12-17 audit: `POST /api/library/load` was not harmless (XML load + edit = half library on disk). Now under `db_lock`, race-tested. Stays `exploring_`.
 
 ## AI Tasks
 
@@ -143,6 +145,43 @@ Stage 1 Verifier. Dated entries, append-only.
   5. Minor — `soundcloud_api.py:1745-1746` fallback `self.db.active_db.add_track_to_playlist` bypasses the facade; dead while `RekordboxDB.add_track_to_playlist` exists (`:1742` branch wins).
   6. **Drift guard still circular** — `tests/test_database.py:64-87` parametrises a hand list of 20 names (not even the 26 in the loop); `tests/test_cue_beatgrid_persistence.py:124` pins the two savers. No AST / write-detection enumeration, no `LiveRekordboxDB` coverage.
 - Grep basis: `update_content*`, `create_*`, `delete_*`, `set_*`, `commit()`, `MasterDb(`, `Rekordbox6Database(` across `app/`. Out of scope (not `master.db`): `usb_one_library.py` (USB `exportLibrary.db`), `templates/build_template.py` (template build tool), sidecar SQLite stores (`artists.db`, `auth.db`, registry, variants, popularity, metadata-fixer journal).
+
+### 2026-12-17 — re-audit vs main `0f23d72` (branch `fix/analysis-writer-db-lock`)
+- Same grep basis + `move_playlist_song`, `_try_call`, `sqlite3.connect`. Every `master.db` writer holds `db_lock` / `_db_write_lock`:
+
+| Writer | Where | Lock |
+|---|---|---|
+| Facade mutators (26-name `setattr` list) | `database.py` `_serialised` | yes |
+| `ensure_standalone_master_db` (`rbox.OneLibrary.create`) | `database.py:999` | yes, only caller `set_mode` wrapped |
+| `AnalysisDBWriter._update_db` | `analysis_db_writer.py:422` | yes (`b018005`) |
+| Live import columns / `attach_import_anlz` / `update_track_path` / `update_tracks_metadata` | `live_database.py:1168,1259,1313,1432` | yes, own `db_lock` |
+| Live MyTag writers (routes via `_require_live_db()`) | `live_database.py:1555,1570,1612` | yes (`d15ff75`) — gap 2 closed |
+| Live `add_track` + playlist writers | `live_database.py` | yes, facade lock only |
+| Batch comment | `batch_worker.py:86` | yes, per track |
+| Format swap execute / rollback / snapshot | `library_format_swap.py:1556,1930,1402` | yes; row read inside since `5748839` — gap 3 closed |
+| Metadata fixer apply / revert | `metadata_fixer/applier.py:364,493,567` | yes |
+| Artist merge | `artist_store/merge.py:1142,1195,1326,1501,1569` | yes |
+| Artist projection | facade | yes |
+| Play-count resolve (own `rbox.MasterDb`) | `playcount_sync.py:328` | yes (`734c329`) |
+| Phrase cues (pyrekordbox) + `restore_master_db` | `phrase_db_writer.py:375,235` | yes |
+| Stick -> PC metadata sync + snapshot | `usb_metadata_sync.py:1182,1205` | yes |
+| Route multi-steps (XML swap, track edit, dup merges, download names, label playlists) | `main.py:1143,3586,6307,6348,7008,8706`, `services.py:756` | yes |
+
+- Read-only / not `master.db`: `anlz_safe` worker, `phrase_generator._open_master_db`, `usb_manager._open_local_db`, USB history route (`exportLibrary.db`), `usb_one_library`, `templates/build_template.py`, sidecar SQLite stores. `soundcloud_*` `active_db.add_track_to_playlist` fallback dead (facade branch wins).
+- `POST /api/library/load` calls `db.active_db.load()` past the facade lock: reload only, no `master.db` write. **Wrong, see 2026-12-19.**
+- Lock order: `_engine_lock -> db_lock` (format swap), `db_lock -> FileWriteLocks` (track edit, fixer), `db_lock -> _flush_cv` (XML). No reverse nesting found.
+- Race test `tests/test_db_lock_concurrency.py`: analysis write vs facade comment edit on one row, analysis write held until the edit blocks. Real rbox on a 5042-track copy: edit waits, both values land, holds 318 / 413 ms. `db_lock` as no-op: comment clobbered — lock load-bearing.
+- Still open (this doc): hand list drifts by design, live playlist writers rely on facade lock only, no AST drift guard.
+
+### 2026-12-19 — correction: the library load route (branch `fix/analysis-writer-db-lock`)
+- `POST /api/library/load` called `active_db.load()` / `xml_db.load_xml()` past the facade lock. Not harmless:
+  - XML mode: an edit during the load saves the half-filled `tracks` over the file. 5000 tracks, race not forced: 4/16 runs left 139-169 tracks on disk, 12/16 lost the edit.
+  - Live mode: an edit after `get_contents()` lands in `master.db`, the cache shows the old value.
+- Fixed: `db.load_library` under `db_lock`. 30/30 runs intact.
+- Grep `(xml_db|active_db|live_db).<method>(` + container assignments outside the backends: no other load past the facade. Direct backend writers left: the MyTag routes (live: own `db_lock`).
+- For Option B: a cache refill counts as a writer. `RekordboxXMLDB` needs the decorator too; Non-goals premise "XML mode: lower risk" does not hold.
+- XML-mode MyTag writers (`RekordboxXMLDB.create_mytag` / `delete_mytag` / `set_track_mytags`): no lock, memory only, never saved. Registry `mytag-management`.
+- Race harness now holds the racing thread after its row read, not at its write: catches a read ahead of the lock. Added live reload + XML load vs edit.
 
 ## Adversarial Findings
 

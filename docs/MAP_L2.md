@@ -121,7 +121,7 @@ LibraryManagementSystem -- Analysis Settings
 
 anlz_cue_patch.py — non-destructive memory-cue injection into existing ANLZ files.
 
-- `read_beats_from_anlz()` — Read beat timestamps (in seconds) from a track's ANLZ PQTZ tag.
+- `read_beats_from_anlz()` — Beat timestamps (s) from a track's ANLZ PQTZ tag, from its first downbeat on.
 - `patch_memory_cues()` — Inject `memory_cues` into the existing ANLZ files in `anlz_dir`, preserving
 
 ### `app/anlz_safe.py`
@@ -508,12 +508,13 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 
 - `db_lock()` — Acquire `_db_write_lock` for the duration of the `with` block.
 - `flush_pending_saves()` — Write every XML library with unsaved changes.
+- `LibraryNotOpen` — Refused: the XML library file is on disk but not in memory, nothing can be added to it.
 - `RekordboxXMLDB`
 - `  RekordboxXMLDB.xml_path()` — Library file path.
 - `  RekordboxXMLDB.xml_path()`
 - `  RekordboxXMLDB.pending_save()` — True while a mutation is in memory but not yet in the library file.
 - `  RekordboxXMLDB.flush()` — Write pending changes now.
-- `  RekordboxXMLDB.load_xml()`
+- `  RekordboxXMLDB.load_xml()` — Replace the library in memory with the file at ``path``.
 - `  RekordboxXMLDB.get_playlist_tracks()`
 - `  RekordboxXMLDB.get_track_details()`
 - `  RekordboxXMLDB.get_all_labels()`
@@ -697,6 +698,11 @@ external_track_match — shared title/version parsing + fuzzy-match + fingerprin
 - `extract_title_stem()` — Strip tail variant groups + optional feat.
 - `parse_version_tag()` — Parse the tail version descriptor of ``title`` → :class:`VersionTag` or ``None``.
 - `fuzzy_match_with_score()` — Best fuzzy match over ``candidates`` → ``(best_id_or_None, rounded_score)``.
+- `LocalTrackIndex` — Snapshot of a local library, built once per sync / preview, for track matching.
+- `  LocalTrackIndex.n_rows()`
+- `  LocalTrackIndex.covers()` — True while ``local_tracks`` is the same, unresized mapping this index was built from.
+- `  LocalTrackIndex.lcs_upper_bounds()` — Per local track (dict order): an upper bound on ``LCS(query, combined)``.
+- `  LocalTrackIndex.best_match()` — ``(local_track_id, score)`` for one query; ``(None, 0.0)`` below threshold.
 - `is_fingerprinting_available()` — True iff ``fpcalc`` is resolvable on PATH (cached).
 - `fingerprint()` — Compute a Chromaprint fingerprint via ``fpcalc``.
 
@@ -869,6 +875,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `validate_audio_path()` — Security: Validates that a file path is a real audio file within allowed directories.
 - `safe_error_message()` — Sanitize error messages to avoid leaking internal paths or system info.
 - `validation_exception_handler()` — EC4/EC10: Surface Pydantic 422 validation errors with field-level detail.
+- `library_not_open_handler()` — A new playlist or track while the XML library file is not open: 409 with the reason.
 - `global_exception_handler()` — SECURITY: Catch all unhandled exceptions to prevent hard crashes and data leaks.
 - `FileWriteReq`
 - `ExportRequest`
@@ -923,7 +930,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `get_multiband_waveform()` — Returns 3-band waveform data for professional visualization.
 - `FileRevealReq`
 - `file_reveal()` — Open the OS file explorer pointing at the given audio file path.
-- `file_write()` — Writes text content to a file (used for .rbep project saving).
+- `file_write()` — Writes text content to a file.
 - `clean_xml()` — Load an uploaded Rekordbox XML as the XML library.
 - `get_genres()`
 - `genre_atlas_suggest()` — Ranked genre candidates (with reasons) for free-form track metadata.
@@ -1046,7 +1053,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `set_lib_mode()`
 - `sync_lib()` — Persist the in-memory library.
 - `LoadLibReq`
-- `load_lib()`
+- `load_lib()` — Load or reload the library: master.db in live mode, else ``path`` or the open XML file.
 - `unload_lib()`
 - `rbx_export()` — Write tracks, or one playlist/folder with its NODE tree, as Rekordbox XML into ``EXPORT_DIR``.
 - `rbx_import()` — Add/update library tracks from a Rekordbox XML file, matched by path.
@@ -1112,7 +1119,10 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `merge_duplicates()` — Merge duplicate tracks: keep one, transfer playlist memberships, delete others.
 - `merge_all_duplicates()` — Auto-merge all duplicate groups using best-metadata heuristic.
 - `rbep_list()` — List available .rbep project files.
+- `rbep_raw()` — A listed project's .rbep as written, for the DAW to open like a picked file.
 - `rbep_get()` — Parse and return a .rbep project by name.
+- `RbepSaveReq`
+- `rbep_save()` — Save a DAW project as <name>.rbep in the project folder /api/projects/rbep/list reads.
 - `analyze_audio()` — Submit an audio file for background analysis at the requested or stored depth.
 - `get_analysis_status()` — Check the status/result of a background audio analysis job.
 - `analyze_track_full()` — Analyze a track with our engine and write BPM, key, waveforms, beatgrid
@@ -1471,10 +1481,14 @@ In-process token-bucket rate limiter for the FastAPI sidecar.
 
 RBEP Parser — Parses Rekordbox Editor Project (.rbep) files.
 
+- `projects_dir()` — %APPDATA%/MusicLibraryManager/edit-projects: where the DAW saves and lists projects.
+- `project_path()` — ``<directory>/<name>.rbep``; ValueError unless that file lies directly in ``directory``.
+- `find_project()` — The .rbep file of a listed project: project folder first, then the legacy folder.
+- `save_project()` — Write ``<name>.rbep`` into the project folder, the text exactly as sent.
 - `RbepProject` — Represents a parsed .rbep project file.
 - `  RbepProject.to_dict()` — Convert the project to a JSON-serializable dict.
-- `list_projects()` — List all available .rbep project files.
-- `parse_project()` — Parse a specific .rbep project file by name.
+- `list_projects()` — All .rbep projects; a name in the project folder hides the same name in the legacy one.
+- `parse_project()` — Parse a listed .rbep project by name (with or without the .rbep extension).
 
 ### `app/rekordbox_bridge.py`
 
@@ -2009,13 +2023,21 @@ DawState — Central state management for the DJ Edit DAW.
 
 RbepSerializer — .rbep XML Parser/Serializer Handles the critical Beat ↔ Seconds conversion for Rekordbox Edit Project files.
 
-- `buildTempoMap()` — RbepSerializer — .rbep XML Parser/Serializer Handles the critical Beat ↔ Seconds conversion for Rek…
+- `buildTempoMap()` — ─── TEMPO MAP UTILITIES ─────────────────────────────────────────────────────── Build a tempo map f…
 - `beatsToSeconds()` — Convert a beat index to seconds using a tempo map.
 - `secondsToBeats()` — Convert seconds to a beat index using a tempo map.
 - `parseRbep()` — ─── .rbep XML PARSER ────────────────────────────────────────────────────────── Parse a .rbep XML s…
+- `stateFromRbepTrack()` — ─── DAW STATE ↔ PROJECT ─────────────────────────────────────────────────────── DAW timeline state …
+- `projectFromDawState()` — Serialisable project from DAW state.
 - `serializeRbep()` — ─── .rbep XML SERIALIZER ────────────────────────────────────────────────────── Serialize a runtime…
 - `loadRbepFile()` — ─── PROJECT FILE I/O ────────────────────────────────────────────────────────── Load a .rbep file f…
-- `saveRbepFile()` — Save a project to a .rbep file.
+- `fetchProjectXml()` — The .rbep text of a project in the DAW's project folder (the list the DAW browser shows).
+- `fetchProjectNames()` — Names of the projects in the project folder (what the DAW browser lists).
+- `saveRbepProject()` — Save a project into the project folder as `<name>.rbep`.
+
+### `frontend/src/audio/RbepSerializer.test.js`
+
+.rbep round trip: parse -> DAW state -> edit with the real dawReducer -> save -> parse.
 
 ### `frontend/src/audio/TimelineState.js`
 
@@ -2071,8 +2093,10 @@ Tests for the composed dawReducer (DawState.js barrel) — Phase 4B split.
 DawState helpers — pure utilities and the initial-state factory.
 
 - `createInitialState()` — DawState helpers — pure utilities and the initial-state factory.
+- `createEmptyProject()` — The initial state without the view settings: the base of a HYDRATE payload that leaves nothing of t…
 - `normalizeRegion()` — ─── REGION NORMALISATION ────────────────────────────────────────────────────── Coerce a region int…
 - `normalizeRegions()`
+- `timelineLength()` — Edit length in seconds: where the last region ends on the timeline (what an export renders).
 - `getSnapUnit()` — ─── GRID SNAP UTILITIES ─────────────────────────────────────────────────────── Calculate the snap …
 - `snapToGrid()` — Snap a time value to the nearest grid position.
 - `getPositionInfo()` — Get the beat number at a given time.
@@ -2267,6 +2291,36 @@ node --import ./frontend/src/components/artistHub/useArtistCatalogue.test.resolv
 
 useArtistDetailActions — the click handlers of the artist detail view.
 
+### `frontend/src/components/daw/dawProjectFlow.test.js`
+
+Load, rename and save in the DAW: the real useDawProject + useTrackLoader + dawReducer + .rbep serialiser, wired as in DjEditDaw.
+
+### `frontend/src/components/daw/projectSave.js`
+
+DAW Save: which file in the project folder a project goes to.
+
+- `renamedProject()` — export function projectFileName(name) { let stem = String(name ??
+- `freeProjectName()` — export function ownFileName(filepath) { return String(filepath || '') .split(/[\\/]/) .pop() .repla…
+- `saveProject()` — Save the DAW's project into the project folder.
+
+### `frontend/src/components/daw/projectSave.test.js`
+
+DAW Save never replaces another project on a first save.
+
+### `frontend/src/components/daw/shortcutMatch.js`
+
+shortcutMatch — pure key handling for the DJ Edit DAW shortcuts: combo matching, the saved-binding merge, and what a keydown triggers.
+
+- `DEFAULT_SHORTCUTS()` — shortcutMatch — pure key handling for the DJ Edit DAW shortcuts: combo matching, the saved-binding …
+- `matches()` — Returns true if a KeyboardEvent matches a combo string.
+- `mergeShortcuts()` — export function isTypingTarget(target) { if (!target) return false; if (target.isContentEditable) r…
+- `dawKeyDown()` — What a keydown does in the DAW: `{ action }` (a DEFAULT_SHORTCUTS name), `{ slip: true }` (Shift do…
+- `dawKeyUp()` — What a keyup does: `{ slip: false }` when it releases the Shift that turned slip mode on (`slipOn`)…
+
+### `frontend/src/components/daw/shortcutMatch.test.js`
+
+Tests for the DAW shortcut key handling (shortcutMatch.js).
+
 ### `frontend/src/components/daw/timeline/useTimelineEvents.js`
 
 useTimelineEvents — Event-handler layer for DawTimeline Owns: - Hit-testing for cue flags (hot + memory) - Mouse down/move/up handlers (cli…
@@ -2297,13 +2351,12 @@ useDawKeyhandlers — Pure key-event handlers for the DJ Edit DAW.
 
 useDawProject — Project persistence hook for the DJ Edit DAW Owns: • File input ref used by the hidden <input type="file" /> • `skipNextAut…
 
-- `useDawProject()`
+- `useDawProject()` — state.project.filepath: the project's own file in the project folder ('<name>.rbep'), '' until its …
 
 ### `frontend/src/components/daw/useDawShortcuts.js`
 
 useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW.
 
-- `matches()` — Returns true if a KeyboardEvent matches a combo string.
 - `useDawShortcuts()`
 
 ### `frontend/src/components/daw/usePlayheadClock.js`
@@ -2389,12 +2442,56 @@ fixerModel — the pure half of the metadata-fixer view (no React, no axios), so
 
 node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixer view.
 
+### `frontend/src/components/shared/contextMenuModel.js`
+
+Pure helpers of the app-wide context-menu system (no React, no DOM globals at import),
+
+- `SEPARATOR()` — Pure helpers of the app-wide context-menu system (no React, no DOM globals at import), so node:test…
+- `isEditableTarget()` — export const isTextInput = (el) => !!el && ((el.tagName === 'INPUT' && !NON_TEXT_INPUT_TYPES.includ…
+- `normalizeItems()` — Drop falsy entries, separators at the start or end and runs of separators, so a builder can write `…
+- `selectionAt()` — export function filterSubmenu(children, query) { const q = String(query || '') .trim() .toLowerCase…
+- `isCoveredByDialog()` — export const withSelectionItem = (items, selection, copyItem) => selection ?
+- `shouldOpen()` — Whether `surface` opens its menu for a right-click on `target`.
+- `flyoutSide()` — The side a flyout opens on: right of and down from its row, unless it would leave the window there …
+
+### `frontend/src/components/shared/contextMenus.test.js`
+
+node --test frontend/src/components/shared/contextMenus.test.js The app-wide context-menu system: the item model (separator tidy-up, submen…
+
+### `frontend/src/components/shared/menuActions.js`
+
+Side effects shared by context-menu items: clipboard, Explorer, external links.
+
+- `copyText()`
+- `MENU_ACTIONS()` — export async function revealPath(path) { try { await api.post('/api/file/reveal', { path }); return…
+
 ### `frontend/src/components/shared/seededWaveform.js`
 
 seededWaveform — deterministic pseudo-waveform generator + painter.
 
 - `waveAmps()` — export function hashSeed(input) { const str = String(input ??
 - `drawSeededWave()` — Paint a seeded waveform onto `canvas`, sized to its parent's width.
+
+### `frontend/src/components/shared/viewMenus.js`
+
+Item builders for every right-click menu in the app (shared/ContextMenu.jsx renders
+
+- `trackIdOf()`
+- `trackPathOf()`
+- `artistTitle()`
+- `trackMenuItems()` — ── Library: track rows (TrackTable) ───────────────────────────────────────── a: { play?, edit, edi…
+- `isRootNode()` — export function columnMenuItems(columns, visible, toggle) { return columns .filter((c) => !c.fixed)…
+- `playlistMenuItems()` — a: { select, editSmart, rename, duplicate, exportXml, remove, createFolder(node), createPlaylist(no…
+- `catalogViewMenuItems()` — ── Library: label / album cards (MetadataView) ────────────────────────────── export function catal…
+- `rankingSourceMenuItems()` — ── Ranking: source list ───────────────────────────────────────────────────── source: { name, folde…
+- `downloadViewMenuItems()` — ── Import manager (DownloadManagerView) ───────────────────────────────────── export function downl…
+- `scViewMenuItems()` — ── SoundCloud downloader ──────────────────────────────────────────────────── export function scTas…
+- `usbDeviceMenuItems()` — ── USB export ─────────────────────────────────────────────────────────────── state: { connected, r…
+- `duplicateGroupMenuItems()` — export function usbViewMenuItems({ scanning, syncing, connectedProfiles }, a) { return [ { id: 'sca…
+- `duplicateTrackMenuItems()` — state: { isMaster, willRemove }.
+- `formatConverterMenuItems()` — export function duplicateViewMenuItems({ scanning, cancelling, canCancel }, a) { if (scanning && a.…
+- `importFileMenuItems()` — export function formatConverterFileMenuItems(file, a) { const path = file.source || ''; return norm…
+- `xmlCleanMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
 
 ### `frontend/src/components/usePhraseBatch.js`
 
@@ -2689,6 +2786,10 @@ Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
 
 Same cases as tests/test_smart_rename.py: the preview must name files like the backend.
 
+### `frontend/src/utils/settingsEvents.js`
+
+settingsEvents — app-wide notice that /api/settings was saved.
+
 ### `frontend/src/utils/theme.js`
 
 theme — UI skin selection (per device, localStorage).
@@ -2874,7 +2975,7 @@ ToolsView — Smart Rename and Batch Comment, one tool per Utilities tab (`util-
 
 ### `frontend/src/components/TrackTable.jsx`
 
-*(no module docstring)*
+TrackTable — the virtualized track list of the Library and every view that lists tracks:
 
 ### `frontend/src/components/UsbSettingsView.jsx`
 
@@ -3147,6 +3248,13 @@ Keeps the App in step with the backend process.
 
 *(no module docstring)*
 
+### `frontend/src/audio/RbepSerializer.test.fixture.mjs`
+
+Shared by the tests that read .rbep text in Node: a DOMParser stand-in (installed on import) and one project file.
+
+- `MS_PER_BEAT()`
+- `FIXTURE()` — 64-beat song (first beat 20 ms); edit: beats 0-16, 8-16 again, then 16-64 -> 72 beats.
+
 ### `frontend/src/components/artistHub/useArtistCatalogue.test.api-stub.mjs`
 
 Stand-in for `artistCatalogueApi` in `useArtistCatalogue.test.js`.
@@ -3174,6 +3282,22 @@ Minimal hooks runtime standing in for `react` in `useArtistCatalogue.test.js`.
 - `useEffect()`
 - `useLayoutEffect()`
 - `settle()` — export const renderHook = (fn, props) => { const instance = { fn, props, hooks: [], index: 0, queue…
+- `until()` — Wait for an outcome `settle()` cannot see coming: resolves with the first truthy value `read` retur…
+
+### `frontend/src/components/daw/dawProjectFlow.test.stubs.mjs`
+
+In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: audio decode, waveform peaks, the project folder behind `/a…
+
+- `files()` — In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: audio decode, wavef…
+- `writes()`
+- `prompts()`
+- `toasts()`
+- `engine()`
+- `arrived()` — export function hold(key) { let release; const gate = new Promise((resolve) => { release = resolve;…
+- `waveformLevel()` — const pass = (key) => { const point = held.get(key); if (!point) return undefined; point.arrived = …
+- `api()`
+- `promptModal()` — PromptModal
+- `toast()`
 
 
 ## src-tauri/src/ — Rust Desktop Wrapper
@@ -3665,6 +3789,17 @@ Tests for app/anlz_writer.py logic-safety guards + waveform tag headers.
 - `test_pwv7_header_and_7_bit_clamp()`
 - `test_pwv5_header_and_bit_layout()`
 - `test_pwv3_out_of_range_clamped_preserves_count()`
+
+### `tests/test_artist_assign_light.py`
+
+POST /api/artists/{id}/local-tracks/{track} answers with a light track row (app/main.py).
+
+- `library()`
+- `test_assign_answers_a_light_row()`
+- `test_clear_answers_a_light_row()`
+- `test_light_false_keeps_the_full_row()`
+- `test_the_cached_track_keeps_its_grid()`
+- `test_exclude_answers_no_row()`
 
 ### `tests/test_artist_attribution.py`
 
@@ -4842,6 +4977,16 @@ Perf contracts of `app/database.py`: cached settings read + coalesced XML saves.
 - `  TestCoalescedSave.test_failed_write_stays_dirty_until_a_later_flush()`
 - `  TestCoalescedSave.test_mutation_during_write_keeps_library_dirty()`
 
+### `tests/test_db_lock_concurrency.py`
+
+Library writers serialise on ``db_lock``: a track edit vs an analysis write or a library load.
+
+- `library()`
+- `test_analysis_write_and_track_edit_serialise()`
+- `test_live_reload_and_track_edit_serialise()`
+- `test_xml_load_and_track_edit_serialise()`
+- `test_recording_lock_is_the_lock_db_lock_takes()` — Guard for the tests above: ``db_lock`` resolves ``_db_write_lock`` at call time.
+
 ### `tests/test_db_taste.py`
 
 taste-vector store tests (recommender-taste-llm-audio T1 — app/db_taste.py).
@@ -5023,6 +5168,15 @@ Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job 
 - `test_a_decode_that_never_returns_fails_the_scan()`
 - `test_scan_control_kills_registered_processes()`
 
+### `tests/test_duplicate_scan_offloop.py`
+
+POST /api/duplicates/scan: the path check runs off the event loop.
+
+- `started()`
+- `test_scan_checks_paths_in_a_worker_thread()`
+- `test_scan_without_an_existing_file_is_400()`
+- `test_scan_while_one_runs_is_409_before_any_path_check()`
+
 ### `tests/test_duplicate_scan_routes.py`
 
 Duplicate scan routes: start returns at once, one scan at a time, cancel, latest, results.
@@ -5051,7 +5205,7 @@ The Rekordbox XML export must never write a live library's tracks without beat g
 
 ### `tests/test_external_track_match.py`
 
-external_track_match unit tests (external-track-match-unified-module T-3..T-9).
+external_track_match unit tests (external-track-match-unified-module T-1, T-3..T-10).
 
 - `test_normalize_title_lowercases_and_strips_punct()`
 - `test_normalize_title_handles_accents()`
@@ -5072,6 +5226,14 @@ external_track_match unit tests (external-track-match-unified-module T-3..T-9).
 - `test_fuzzy_match_exact_normalised_title_short_circuits()`
 - `test_fuzzy_match_below_threshold_returns_none()`
 - `test_fuzzy_match_picks_best_above_threshold()`
+- `test_fuzzy_match_duration_vetoes_exact_title_of_other_length()`
+- `test_fuzzy_match_unknown_length_never_vetoes()`
+- `test_fuzzy_match_with_score_equivalence_to_sc_baseline()` — T13: 50 queries recorded from the SC sync engine BEFORE T-10 moved its matcher here.
+- `test_local_track_index_equals_brute_force_with_lengths()` — Small vocabulary: many same-title tracks, equal ratios and veto hits at once.
+- `test_soundcloud_engine_uses_the_module_index()` — T-10: the SC engine keeps no matcher of its own.
+- `test_titles_corpus_header_matches_module()`
+- `test_titles_corpus_rows_are_well_formed()`
+- `test_parse_version_tag_label_recall()` — T8: label recall >= recall_target over the labelled corpus (Goals metric).
 - `test_register_get_list_adapter()`
 - `test_register_adapter_idempotent_replace()`
 - `test_get_adapter_unknown_raises()`
@@ -5147,6 +5309,16 @@ Route tests for the genre-atlas hints (app/main.py).
 - `test_track_route_404_for_unknown_track()`
 - `test_track_route_fills_library_spelling()`
 - `test_track_route_library_genre_none_without_match()`
+
+### `tests/test_import_auto_export.py`
+
+Import -> auto-export XML (``ImportManager.process_import`` -> ``export_collection``).
+
+- `facade()`
+- `audio()`
+- `test_precomputed_analysis_reaches_the_library_in_the_grid_shape()`
+- `test_import_auto_export_writes_every_beat_as_tempo()`
+- `test_beat_analyzer_and_import_share_one_conversion()`
 
 ### `tests/test_import_dedup.py`
 
@@ -5901,6 +6073,17 @@ One master.db open per phrase batch via `resolve_anlz_dirs`.
 - `  TestPhraseBatchOpens.test_stale_map_entry_is_rechecked()`
 - `  TestPhraseBatchOpens.test_not_analysed_in_map_raises_without_open()`
 
+### `tests/test_phrase_bars.py`
+
+Phrase length is in bars, and the phrase grid starts on a downbeat.
+
+- `test_generate_route_reads_phrase_length_as_bars()`
+- `test_generate_route_keeps_the_rekordbox_downbeat_unless_asked()`
+- `test_batch_reads_phrase_length_as_bars()`
+- `test_beats_start_on_the_first_downbeat()`
+- `test_beats_of_a_grid_starting_on_a_downbeat_are_all_kept()`
+- `test_beats_of_a_grid_without_beat_numbers_are_all_kept()`
+
 ### `tests/test_phrase_batch.py`
 
 Tests for the phrase-batch backend (app/main.py):
@@ -6154,6 +6337,26 @@ Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser.
 - `test_list_projects_empty_for_missing_dir()`
 - `test_list_and_parse_project_by_name()`
 
+### `tests/test_rbep_project_save.py`
+
+The DJ-Edit DAW saves its .rbep projects through POST /api/projects/rbep/{name}.
+
+- `prj_dir()`
+- `test_daw_save_lands_in_the_project_folder_and_is_listed()`
+- `test_projects_live_in_app_data_not_in_the_code_tree()`
+- `test_a_second_edit_of_the_same_track_never_overwrites_the_first()`
+- `test_a_project_saves_over_its_own_file()`
+- `test_crlf_content_is_written_byte_for_byte()`
+- `test_file_write_keeps_crlf_too()`
+- `test_file_write_no_longer_writes_into_the_project_folder()`
+- `test_a_name_that_is_no_plain_file_name_is_refused()`
+- `test_a_listed_file_with_an_odd_name_opens_and_saves_back()`
+- `test_save_needs_a_session()`
+- `test_projects_in_the_old_code_tree_folder_stay_listed_and_open()`
+- `test_a_listed_project_opens_as_written()`
+- `test_a_reopened_project_is_never_served_from_the_browser_cache()`
+- `test_raw_open_stays_inside_the_project_folder()`
+
 ### `tests/test_rekordbox_bridge.py`
 
 Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library.
@@ -6211,6 +6414,13 @@ Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes.
 - `test_any_is_logical_operator_2()`
 - `test_rekordbox_property_names()`
 - `test_stock_date_in_the_last()`
+
+### `tests/test_render_library_row.py`
+
+The library row a DAW render adds must point at the rendered file and carry its name.
+
+- `library()`
+- `test_render_adds_the_edit_with_absolute_path_and_title()`
 
 ### `tests/test_require_session.py`
 
@@ -6281,6 +6491,8 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `TestSyncPlaylist`
 - `  TestSyncPlaylist.test_two_sc_entries_of_one_local_track_add_it_once()`
 - `  TestSyncPlaylist.test_preview_and_sync_take_the_right_length()`
+- `  TestSyncPlaylist.test_no_match_creates_no_playlist()`
+- `  TestSyncPlaylist.test_first_match_still_creates_the_playlist()`
 - `  TestSyncPlaylist.test_failed_add_is_an_error_not_an_add()`
 - `TestDownloadAutoSort`
 - `  TestDownloadAutoSort.test_relinking_a_downloaded_track_does_not_stack_it()`
@@ -6515,6 +6727,8 @@ Tests for `app/soundcloud_api.py`.
 - `  TestFuzzyMatch.test_empty_local_returns_none()`
 - `  TestFuzzyMatch.test_picks_highest_score_among_candidates()` — When several candidates pass the threshold, the best wins.
 - `  TestFuzzyMatch.test_match_with_score_returns_tuple()` — The underlying API used by the preview endpoint returns (id, score).
+- `TestMeRoute`
+- `  TestMeRoute.test_rate_limit_is_429_not_500()` — SoundCloud keeps answering 429: the route says so instead of a 500 'server error'.
 
 ### `tests/test_soundcloud_artist_api.py`
 
@@ -6768,6 +6982,15 @@ Security regression tests for app/soundcloud_downloader.
 - `  TestTranscodingChoice.test_a_403_on_signing_is_respected()` — SoundCloud refusing the account is final — no other candidate is tried.
 - `  TestTranscodingChoice.test_plain_hls_is_found_behind_encrypted_entries()`
 - `  TestTranscodingChoice.test_drm_only_track_is_refused_without_signing()`
+
+### `tests/test_soundcloud_downloader_tasks.py`
+
+What ``GET /api/soundcloud/tasks`` tells the UI about a download.
+
+- `audio()`
+- `test_every_task_carries_the_track_link()`
+- `test_a_request_without_a_link_falls_back_to_the_registry()` — ``POST /api/soundcloud/download {sc_track_id}`` sends no url.
+- `test_an_unknown_link_is_an_empty_string()` — The UI tests ``task.url || ''``; None would reach it as JSON null.
 
 ### `tests/test_soundcloud_log_redaction.py`
 
@@ -7537,6 +7760,23 @@ Tests for app/xml_generator.py — Rekordbox collection XML export.
 - `test_route_track_ids_without_a_name_keep_root_alone()`
 - `test_route_refuses_without_writing()`
 
+### `tests/test_xml_library_load.py`
+
+Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``).
+
+- `mine()`
+- `db()` — ``mine.xml`` open as the XML library behind the routes, playlist "Set" = tracks 1 + 2.
+- `test_load_that_breaks_halfway_keeps_the_open_library()`
+- `test_failed_load_with_nothing_open_reports_no_library()`
+- `test_playlists_hold_what_the_loaded_file_says()`
+- `closed()` — ``mine.xml`` is the library file of the app, but it is not in memory.
+- `test_a_library_that_is_not_open_takes_nothing_new()`
+- `test_no_save_replaces_a_library_that_is_not_open()`
+- `test_import_into_a_library_that_is_not_open_fails()` — What the folder watcher calls for every new file, also right after a failed start.
+- `test_create_playlist_route_says_why()`
+- `test_unload_leaves_no_playlist_an_edit_could_change()`
+- `test_imports_without_a_library_file_start_one()`
+
 ### `tests/test_xml_upload.py`
 
 POST /api/xml/clean: refuse a live library, never lose the previous XML library.
@@ -7546,6 +7786,8 @@ POST /api/xml/clean: refuse a live library, never lose the previous XML library.
 - `test_upload_becomes_the_library_and_the_old_file_is_kept()`
 - `test_bad_upload_is_400_and_changes_nothing()`
 - `test_failed_load_puts_the_old_file_back()`
+- `test_upload_that_breaks_halfway_leaves_the_old_library_open()` — The old file came back, but memory kept the upload's first track for the next save.
+- `test_upload_repairs_a_library_that_could_not_be_read()` — The way out after a failed start; the unreadable file is kept as it was.
 - `test_pending_changes_are_saved_into_the_backup_not_over_the_upload()`
 
 

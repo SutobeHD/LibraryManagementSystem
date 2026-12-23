@@ -7,7 +7,6 @@ import {
     useMemo,
     useDeferredValue,
 } from 'react';
-import { createPortal } from 'react-dom';
 import api, {
     getScAuthMode,
     fetchLibraryTracks,
@@ -32,7 +31,6 @@ import {
     RotateCw,
     MoreVertical,
     Edit2,
-    Trash2,
     FolderPlus,
     ArrowRightLeft,
     X,
@@ -42,9 +40,10 @@ import {
     GripVertical,
     Library,
     Disc,
-    FileOutput,
 } from 'lucide-react';
 import TrackTable from './TrackTable';
+import { useContextMenu } from './shared/ContextMenu';
+import { playlistMenuItems, isRootNode } from './shared/viewMenus';
 import SoundCloudProgressModal from './SoundCloudProgressModal';
 import RenameModal from './RenameModal';
 import SmartPlaylistEditor from './SmartPlaylistEditor';
@@ -226,6 +225,10 @@ const PlaylistNode = ({
     );
 };
 
+// Virtual root rows: the Collection entry and the empty tree area.
+const COLLECTION_ROOT = { ID: 'ROOT', Name: 'Collection', Type: '0', ParentID: null };
+const LIBRARY_ROOT = { ID: 'ROOT', Name: 'Library', Type: '0', ParentID: null };
+
 // Non-folder, non-intelligent playlists for the "Add to Playlist" submenu.
 const flattenPlaylists = (nodes) => {
     let result = [];
@@ -248,9 +251,8 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
     const [loading, setLoading] = useState(false);
     const [dbLoaded, setDbLoaded] = useState(true);
     const [isProcessing, setIsProcessing] = useState(false);
-    const [contextMenu, setContextMenu] = useState(null);
-    const contextMenuRef = useRef(null);
-    const [contextMenuSize, setContextMenuSize] = useState(null);
+    const playlistMenu = useContextMenu();
+    const openPlaylistMenu = playlistMenu.open;
     const [showSmartEditor, setShowSmartEditor] = useState(false);
     const [smartEditorParent, setSmartEditorParent] = useState('ROOT');
     const [smartEditorEditing, setSmartEditorEditing] = useState(null);
@@ -406,7 +408,15 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         }
     };
 
-    const handleCreatePlaylist = async () => {
+    // `node`: the right-clicked row; a folder becomes the parent.
+    const parentIdFor = (node) =>
+        node?.Type === '0'
+            ? node.ID
+            : selectedPlaylist?.Type === '0'
+              ? selectedPlaylist.ID
+              : 'ROOT';
+
+    const handleCreatePlaylist = async (node) => {
         const name = await promptModal({
             title: 'New playlist',
             message: 'Enter playlist name:',
@@ -414,22 +424,15 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         });
         if (!name) return;
         try {
-            const parentId =
-                contextMenu?.node?.Type === '0'
-                    ? contextMenu.node.ID
-                    : selectedPlaylist?.Type === '0'
-                      ? selectedPlaylist.ID
-                      : 'ROOT';
-            await api.post('/api/playlists/create', { name, parent_id: parentId });
+            await api.post('/api/playlists/create', { name, parent_id: parentIdFor(node) });
             loadTree();
             toast.success('Playlist created!');
-            setContextMenu(null);
         } catch (err) {
             toast.error('Failed to create playlist.');
         }
     };
 
-    const handleCreateFolder = async () => {
+    const handleCreateFolder = async (node) => {
         const name = await promptModal({
             title: 'New folder',
             message: 'Enter folder name:',
@@ -437,16 +440,13 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         });
         if (!name) return;
         try {
-            const parentId =
-                contextMenu?.node?.Type === '0'
-                    ? contextMenu.node.ID
-                    : selectedPlaylist?.Type === '0'
-                      ? selectedPlaylist.ID
-                      : 'ROOT';
-            await api.post('/api/playlists/create', { name, type: '0', parent_id: parentId });
+            await api.post('/api/playlists/create', {
+                name,
+                type: '0',
+                parent_id: parentIdFor(node),
+            });
             loadTree();
             toast.success('Folder created!');
-            setContextMenu(null);
         } catch (err) {
             toast.error('Failed to create folder.');
         }
@@ -454,7 +454,6 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
 
     const handleRename = (node) => {
         setRenameNode(node);
-        setContextMenu(null);
     };
 
     const confirmRename = async (newName) => {
@@ -506,7 +505,6 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         } catch (e) {
             toast.error('Duplizieren fehlgeschlagen');
         }
-        setContextMenu(null);
     };
 
     const handleDelete = async (node) => {
@@ -530,13 +528,14 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         } catch (err) {
             toast.error('Failed to delete.');
         }
-        setContextMenu(null);
     };
 
+    // The Collection / library root exports the whole collection, not a playlist "ROOT".
     const handleExportXml = async (node) => {
-        setContextMenu(null);
         try {
-            toast.success(rekordboxXmlExportSummary(await exportRekordboxXml(node)));
+            toast.success(
+                rekordboxXmlExportSummary(await exportRekordboxXml(isRootNode(node) ? null : node))
+            );
         } catch (err) {
             console.error('[PlaylistBrowser] Rekordbox XML export failed', err);
             const detail = err.response?.data?.detail;
@@ -631,11 +630,26 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         }
     };
 
-    const onPlaylistContextMenu = (e, node) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setContextMenu({ x: e.clientX, y: e.clientY, node });
-    };
+    const onPlaylistContextMenu = (e, node) => playlistMenu.open(e, node, node.Name);
+
+    const buildPlaylistItems = (node) =>
+        playlistMenuItems(node, {
+            select: handleSelect,
+            editSmart: (n) => {
+                setSmartEditorEditing({ id: n.ID, name: n.Name, criteria: n.SmartList || {} });
+                setShowSmartEditor(true);
+            },
+            rename: handleRename,
+            duplicate: handleDuplicate,
+            exportXml: handleExportXml,
+            remove: handleDelete,
+            createFolder: handleCreateFolder,
+            createPlaylist: handleCreatePlaylist,
+            createSmart: (n) => {
+                setSmartEditorParent(n?.Type === '0' ? n.ID : 'ROOT');
+                setShowSmartEditor(true);
+            },
+        });
 
     const handleExportSoundCloud = async () => {
         if (!selectedPlaylist || !tracks.length) return;
@@ -673,28 +687,6 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         }
     };
 
-    // Clamp to the viewport with the measured size: rows differ per node type,
-    // and the old fixed 320 px estimate pushed the last rows off-screen.
-    useLayoutEffect(() => {
-        const el = contextMenuRef.current;
-        if (!contextMenu || !el) return;
-        const w = el.offsetWidth;
-        const h = el.offsetHeight;
-        setContextMenuSize((prev) => (prev?.w === w && prev?.h === h ? prev : { w, h }));
-    }, [contextMenu]);
-
-    useEffect(() => {
-        // Close context menu only on LEFT-click (button 0) outside the menu.
-        const handleMouseDown = (e) => {
-            if (e.button !== 0) return;
-            const menu = e.target.closest && e.target.closest('[data-context-menu="true"]');
-            if (menu) return;
-            setContextMenu(null);
-        };
-        window.addEventListener('mousedown', handleMouseDown);
-        return () => window.removeEventListener('mousedown', handleMouseDown);
-    }, []);
-
     // ── FAILSAFE: document-level contextmenu listener ────────────────────
     // React's per-node onContextMenu sometimes silently fails inside Tauri
     // WebView2 when an ancestor toggles draggable mid-render. We catch
@@ -717,14 +709,11 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                 return null;
             };
             const node = findInTree(tree);
-            if (!node) return;
-            e.preventDefault();
-            e.stopPropagation();
-            setContextMenu({ x: e.clientX, y: e.clientY, node });
+            if (node) openPlaylistMenu(e, node, node.Name);
         };
         document.addEventListener('contextmenu', handleDocCtx, true); // capture phase
         return () => document.removeEventListener('contextmenu', handleDocCtx, true);
-    }, [tree]);
+    }, [tree, openPlaylistMenu]);
 
     // Deferred: the keystroke render reuses the previous result (memo hit) and
     // the re-filter + table update run in a background render React can drop
@@ -873,14 +862,14 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                                 <RotateCw size={12} className={loading ? 'animate-spin' : ''} />
                             </button>
                             <button
-                                onClick={handleCreatePlaylist}
+                                onClick={() => handleCreatePlaylist()}
                                 className="p-1.5 hover:bg-white/5 rounded text-amber2"
                                 title="New Playlist"
                             >
                                 <Plus size={12} />
                             </button>
                             <button
-                                onClick={handleCreateFolder}
+                                onClick={() => handleCreateFolder()}
                                 className="p-1.5 hover:bg-white/5 rounded text-amber-500"
                                 title="New Folder"
                             >
@@ -904,17 +893,9 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                     className={`flex items-center gap-2.5 px-3 py-2.5 cursor-pointer transition-all border-b border-white/5
                         ${showCollection ? 'bg-amber2/10 text-white' : 'text-ink-secondary hover:text-ink-primary hover:bg-white/5'}`}
                     onClick={handleSelectCollection}
-                    onContextMenu={(e) => {
-                        // Treat collection like a virtual ROOT node so the
-                        // create / smart / folder actions are reachable here too.
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setContextMenu({
-                            x: e.clientX,
-                            y: e.clientY,
-                            node: { ID: 'ROOT', Name: 'Collection', Type: '0', ParentID: null },
-                        });
-                    }}
+                    // The collection acts as the library root: create / smart / folder
+                    // actions are reachable here too.
+                    onContextMenu={(e) => playlistMenu.open(e, COLLECTION_ROOT, 'Collection')}
                 >
                     <div
                         className={`p-1.5 rounded-lg ${showCollection ? 'bg-amber2/20' : 'bg-white/5'}`}
@@ -939,14 +920,8 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                     className="flex-1 overflow-y-auto pb-4"
                     onContextMenu={(e) => {
                         // Right-click on empty area inside the tree → ROOT-level options
-                        if (e.target === e.currentTarget) {
-                            e.preventDefault();
-                            setContextMenu({
-                                x: e.clientX,
-                                y: e.clientY,
-                                node: { ID: 'ROOT', Name: 'Library', Type: '0', ParentID: null },
-                            });
-                        }
+                        if (e.target === e.currentTarget)
+                            playlistMenu.open(e, LIBRARY_ROOT, 'Library');
                     }}
                     onDragOver={(e) => {
                         e.preventDefault();
@@ -977,127 +952,7 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                     ))}
                 </div>
 
-                {/* Playlist Context Menu — rendered via portal to escape any
-                    overflow/z-index/transform contexts of the tree container. */}
-                {contextMenu &&
-                    createPortal(
-                        <div
-                            ref={contextMenuRef}
-                            data-context-menu="true"
-                            className="bg-mx-shell border border-white/20 rounded-xl shadow-2xl py-1.5 min-w-[220px] animate-fade-in"
-                            style={{
-                                position: 'fixed',
-                                top: Math.max(
-                                    0,
-                                    Math.min(
-                                        contextMenu.y,
-                                        window.innerHeight - (contextMenuSize?.h ?? 0)
-                                    )
-                                ),
-                                left: Math.max(
-                                    0,
-                                    Math.min(
-                                        contextMenu.x,
-                                        window.innerWidth - (contextMenuSize?.w ?? 0)
-                                    )
-                                ),
-                                zIndex: 99999,
-                                backdropFilter: 'blur(12px)',
-                            }}
-                        >
-                            <div className="mx-caption px-3 py-1.5 border-b border-white/5 truncate text-[10px]">
-                                {contextMenu.node.Name}
-                            </div>
-
-                            {/* Type=1 (playlist) and Type=4 (smart) — both have tracks */}
-                            {(contextMenu.node.Type === '1' || contextMenu.node.Type === '4') && (
-                                <button
-                                    onClick={() => {
-                                        handleSelect(contextMenu.node);
-                                        setContextMenu(null);
-                                    }}
-                                    className="w-full flex items-center gap-3 px-4 py-2 hover:bg-white/5 text-sm transition-colors text-ink-primary"
-                                >
-                                    <ListMusic size={14} className="text-amber2" /> Tracks anzeigen
-                                </button>
-                            )}
-
-                            {/* Smart-Playlist edit (Type=4 only) */}
-                            {contextMenu.node.Type === '4' && (
-                                <button
-                                    onClick={() => {
-                                        setSmartEditorEditing({
-                                            id: contextMenu.node.ID,
-                                            name: contextMenu.node.Name,
-                                            criteria: contextMenu.node.SmartList || {},
-                                        });
-                                        setShowSmartEditor(true);
-                                        setContextMenu(null);
-                                    }}
-                                    className="w-full flex items-center gap-3 px-4 py-2 hover:bg-white/5 text-sm transition-colors text-purple-300"
-                                >
-                                    <Sparkles size={14} /> Bedingungen bearbeiten
-                                </button>
-                            )}
-
-                            {/* Rename / Delete — supported for all node types */}
-                            <button
-                                onClick={() => handleRename(contextMenu.node)}
-                                className="w-full flex items-center gap-3 px-4 py-2 hover:bg-white/5 text-sm transition-colors text-ink-primary"
-                            >
-                                <Edit2 size={14} className="text-ink-muted" /> Umbenennen
-                            </button>
-                            <button
-                                onClick={() => handleDuplicate(contextMenu.node)}
-                                className="w-full flex items-center gap-3 px-4 py-2 hover:bg-white/5 text-sm transition-colors text-cyan-300"
-                            >
-                                <Plus size={14} /> Duplizieren
-                            </button>
-                            <button
-                                onClick={() => handleExportXml(contextMenu.node)}
-                                className="w-full flex items-center gap-3 px-4 py-2 hover:bg-white/5 text-sm transition-colors text-ink-primary"
-                            >
-                                <FileOutput size={14} className="text-amber2" /> Export as Rekordbox
-                                XML
-                            </button>
-                            <button
-                                onClick={() => handleDelete(contextMenu.node)}
-                                className="w-full flex items-center gap-3 px-4 py-2 hover:bg-white/5 text-sm transition-colors text-red-400"
-                            >
-                                <Trash2 size={14} /> Löschen
-                            </button>
-
-                            <div className="h-px bg-white/5 my-1" />
-
-                            <button
-                                onClick={handleCreateFolder}
-                                className="w-full flex items-center gap-3 px-4 py-2 hover:bg-white/5 text-sm transition-colors text-amber-500"
-                            >
-                                <FolderPlus size={14} /> Neuer Ordner
-                            </button>
-                            <button
-                                onClick={handleCreatePlaylist}
-                                className="w-full flex items-center gap-3 px-4 py-2 hover:bg-white/5 text-sm transition-colors text-amber2"
-                            >
-                                <Plus size={14} /> Neue Playlist
-                            </button>
-                            <button
-                                onClick={() => {
-                                    setSmartEditorParent(
-                                        contextMenu?.node?.Type === '0'
-                                            ? contextMenu.node.ID
-                                            : 'ROOT'
-                                    );
-                                    setShowSmartEditor(true);
-                                    setContextMenu(null);
-                                }}
-                                className="w-full flex items-center gap-3 px-4 py-2 hover:bg-white/5 text-sm transition-colors text-purple-400"
-                            >
-                                <Sparkles size={14} /> Neue Smart-Playlist
-                            </button>
-                        </div>,
-                        document.body
-                    )}
+                {playlistMenu.render(buildPlaylistItems)}
 
                 {showSmartEditor && (
                     <SmartPlaylistEditor

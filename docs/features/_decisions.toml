@@ -27,8 +27,9 @@ optionen = [
   "D: Tab in 'XML importieren' umbenennen, Säubern nicht bauen",
 ]
 empfehlung = "A: säubern mit Bericht und sauberer Kopie. Artist-Ordner baut schon der Artist Hub (artist-projection-rekordbox)."
-status = "offen"
-datum = "2026-12-01"
+antwort = "Säubern (Empfohlen): Bericht der Defekte, Vorschau, dann eine saubere Kopie schreiben. Das Original bleibt."
+status = "beantwortet"
+datum = "2026-12-17"
 feature = "xml-cleaner"
 
 [[decision]]
@@ -41,8 +42,9 @@ optionen = [
   "C: Experten-Modus in den Einstellungen blendet Extras ein",
 ]
 empfehlung = "A + B: Standardaktion vorne, Extras im Dialog hinter 'Erweitert'; seltene Werkzeuge gesammelt auf der Werkzeuge-Seite (kommt ohnehin in die Navigation)."
-status = "offen"
-datum = "2026-12-01"
+antwort = "'Erweitert' im Dialog: Die Standardaktion ist vorne sichtbar, Extras liegen hinter 'Erweitert' im selben Dialog."
+status = "beantwortet"
+datum = "2026-12-17"
 feature = "format-converter"
 
 [[decision]]
@@ -55,8 +57,9 @@ optionen = [
   "C: Merge im Live-Modus ganz weglassen, nur XML-Modus",
 ]
 empfehlung = "A jetzt: bringt sofort Nutzen, löscht nichts und ist umkehrbar. Echtes Löschen später mit der eigenen DB-Schicht nachrüsten."
-status = "offen"
-datum = "2026-12-01"
+antwort = "Jetzt ohne Löschen (Empfohlen): Playlist-Einträge und Plays gehen auf den behaltenen Track. Das Duplikat bleibt markiert (Farbe/Kommentar) in der Library, löschen kannst du es selbst. Umkehrbar."
+status = "beantwortet"
+datum = "2026-12-17"
 feature = "duplicate-finder"
 
 [[decision]]
@@ -68,8 +71,9 @@ optionen = [
   "B: behalten, UI-Text korrigieren",
 ]
 empfehlung = "A: entfernen - wirkungslos, verwirrt und birgt das Vorschau-Risiko."
-status = "offen"
-datum = "2026-12-01"
+antwort = "Entfernen (Empfohlen): Schalter und Code raus, weil er wirkungslos ist und verwirrt."
+status = "beantwortet"
+datum = "2026-12-17"
 feature = "sc-aggressive-mode"
 
 [[decision]]
@@ -118,8 +122,9 @@ optionen = [
   "B: Herkunftswerte behalten",
 ]
 empfehlung = "A, und die Herkunft (Quellformat + Bitrate) in der App merken, damit eine konvertierte MP3 nie als verlustfrei zählt."
-status = "offen"
-datum = "2026-12-01"
+antwort = "Echte Werte (Empfohlen): Bitrate, Bit-Tiefe und Samplerate der neuen Datei schreiben und die Herkunft merken, damit eine umgewandelte MP3 nie als verlustfrei zählt."
+status = "beantwortet"
+datum = "2026-12-17"
 feature = "format-converter"
 
 [[decision]]
@@ -131,8 +136,9 @@ optionen = [
   "B: aus dem Panel nehmen",
 ]
 empfehlung = "A (passt zu 'User nie einschränken'); bis es gebaut ist, ausblenden."
-status = "offen"
-datum = "2026-12-01"
+antwort = "Anbinden (Empfohlen): An die Import-Route anbinden, die Konvertierung läuft über den Format-Converter. Bis das fertig ist, sind die Schalter ausgeblendet."
+status = "beantwortet"
+datum = "2026-12-17"
 feature = "import-quality-panel"
 
 [[decision]]
@@ -187,6 +193,33 @@ empfehlung = "Stick aus der App bauen und die Checkliste am Player abhaken."
 status = "offen"
 datum = "2026-12-01"
 feature = "cdj-hardware-validation"
+
+[[decision]]
+id = "daw-ungespeicherte-aenderungen"
+frage = "Studio: Was soll passieren, wenn du einen anderen Track oder ein anderes Projekt lädst und noch ungespeicherte Änderungen hast?"
+erklaerung = "Heute sind die Änderungen ohne Rückfrage weg. Der Punkt bleibt als kleiner Fix in 0.5, auch wenn das Studio selbst auf 'Nach 1.0' steht."
+optionen = [
+  "A: Rückfrage-Dialog (Speichern / Verwerfen / Abbrechen)",
+  "B: Automatisch speichern, bevor etwas anderes geladen wird",
+]
+empfehlung = "A - der Dialog ist klein, verliert nie Arbeit und überschreibt kein Projekt ungefragt."
+status = "offen"
+datum = "2026-12-23"
+feature = "daw-unsaved-changes-guard"
+
+[[decision]]
+id = "track-editor-ort"
+frage = "Wo willst du in 0.4 Cues, Loops und Beatgrid bearbeiten, wenn das Studio erst nach 1.0 dran ist?"
+erklaerung = "Heute geht das nur im Studio, und dort landet es nur in der Projektdatei, nicht am Track in der Library. Der volle Waveform-Editor (Hot-Cues, Loop, Zoom) ist im Code, aber in keine Seite eingebaut; im Ranking läuft nur seine einfache Ansicht zum Abspielen. Panels für Cue, Loop und Grid liegen auf einem alten Branch, dort im Code des vollen Waveform-Editors und des Studios eingehängt, aber per Schalter ausgeschaltet."
+optionen = [
+  "A: Eigene Seite Track-Editor - vollen Waveform-Editor wieder einbauen, Panels dazu",
+  "B: Im Ranking unter der Wellenform",
+  "C: Doch im Studio - dann kommt dessen Cue-/Loop-/Grid-Teil zurück nach 0.4",
+]
+empfehlung = "A - der volle Waveform-Editor ist schon im Code, die Panels sind auf dem alten Branch dort schon eingehängt (ausgeschaltet), und 0.4 hängt dann nicht am Studio. Er ist seit Langem ungenutzt und muss vorher geprüft werden."
+status = "offen"
+datum = "2026-12-23"
+feature = "track-editor-panels"
 
 # ── Beantwortet ───────────────────────────────────────────────────────────
 
@@ -282,3 +315,11 @@ frage = "Library-Kopien in Worktrees und Test-Sticks in %TEMP% aufräumen?"
 antwort = "Ja, aufräumen."
 status = "beantwortet"
 datum = "2026-12-01"
+
+[[decision]]
+id = "daw-studio-nach-1-0"
+frage = "Soll der Studio-Teil der DAW von 0.4 auf 'Nach 1.0' verschoben werden?"
+antwort = "Ja, verschieben. Sechs Studio-Features (dj-edit-daw, daw-state-reducer, daw-timeline-canvas, daw-cue-loop-grid-edit, daw-export, rbep-projects) stehen jetzt unter 'Nach 1.0'. Das Studio bleibt in der App wie es ist, ist aber keine Bedingung mehr für 1.0. Cues, Loops, Beatgrid und Editor bleiben in 0.4. Zwei Daten-Fixes bleiben in 0.5: daw-render-rekordbox-guard (betrifft nur den MP3-/FLAC-Export) und daw-unsaved-changes-guard."
+status = "beantwortet"
+datum = "2026-12-23"
+feature = "dj-edit-daw"
