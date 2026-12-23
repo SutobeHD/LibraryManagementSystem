@@ -7972,6 +7972,7 @@ Move the music library onto the NAS layout: plan, copy + verify, quality scan.
 - `cmd_plan()`
 - `cmd_copy()`
 - `cmd_scan()`
+- `marks()` — The three user-facing markings for one measured report row.
 - `cmd_report()`
 - `main()`
 
