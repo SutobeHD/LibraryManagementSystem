@@ -8,4 +8,4 @@
   - Fixed: Ranking saves tracks of an XML library. Before, every save there failed, and one star (stored as 51) was shown as five.
   - Fixed: rating a track of an XML library writes the same number of stars into the audio file. Before, a rating on the scale of the XML (one star is 51) always became five stars in the file.
   - Fixed: Ranking highlights the color already stored for a track of an XML library.
-  - Changed: when the app does not answer a save in time, Ranking says that the track may or may not be saved. A new source is loaded only after a running save has ended, so it never shows old values.
+  - Changed: when the app does not answer a save in time, Ranking says that the track may or may not be saved. A new source is loaded only after a running save has ended or timed out.
