@@ -211,7 +211,6 @@ test = "testen"
 research = "waveform-editor-extensions"
 branch = "backup/gallant-lumiere-2026-09-25"
 desc = "Cue-, Loop-, Beatgrid- und Metadaten-Panels, 3-Schritt-Undo, Cue-Vorhören."
-user_part = "Entscheiden, wo Cues, Loops und Grid bearbeitet werden"
 depends_on = ["rekordbox-cue-beatgrid-write"]
 related = ["waveform-overhaul", "wavesurfer-waveform-editor"]
 todo = ["Panels gezielt portieren statt mergen (Facade 4a206e7 schon portiert)", "loop_numerator u32/u16-Fehler", "playheadStore-Ruckel-Fix aus dem WIP sichten", "Entschieden 2026-12-23 (track-editor-ort): eigene Seite Track-Editor - vollen WaveformEditor-Modus dort einbauen, Panels dazu; auf dem Branch stecken sie im Code dieses Modus und der DAW, alle per Schalter aus (FEATURE_*_PANEL = false)", "Speichern nach Rekordbox braucht rekordbox-cue-beatgrid-write (Idee)"]
