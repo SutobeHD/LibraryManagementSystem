@@ -1,8 +1,8 @@
 /**
  * useTrackLoader — Effect hook that hydrates DAW state when activeTrack changes.
  *
- * Decodes audio, builds the tempo map, creates an initial region spanning the
- * full track, then generates waveform peaks (preferring the backend 3-band
+ * Decodes the audio, builds the tempo map and hands the track to the DAW as one new project:
+ * a single region over the whole track. Waveform peaks follow (preferring the backend 3-band
  * Butterworth waveform, falling back to client-side BiquadFilter LOD).
  *
  * Skips the auto-load entirely when `skipNextAutoLoad.current === true` — that
@@ -13,6 +13,7 @@ import { useEffect } from 'react';
 import toast from 'react-hot-toast';
 
 import * as DawEngine from '../../audio/DawEngine';
+import { createEmptyProject } from '../../audio/DawState';
 import { buildTempoMap } from '../../audio/RbepSerializer';
 import { beatGridToTempoMap } from '../../audio/beatGrid';
 import AudioBandAnalyzer from '../../utils/AudioBandAnalyzer';
@@ -39,6 +40,7 @@ export default function useTrackLoader({
     activeTrack,
     dispatch,
     skipNextAutoLoad,
+    loads,
     hasInitialized,
 }) {
     useEffect(() => {
@@ -55,6 +57,8 @@ export default function useTrackLoader({
         }
 
         const loadTrack = async () => {
+            const load = ++loads.current.requested; // see `loads` in useDawProject
+            const toastId = `daw-load-${load}`;
             try {
                 DawEngine.getAudioContext();
 
@@ -70,18 +74,7 @@ export default function useTrackLoader({
                 }
 
                 const trackId = track.TrackID || track.ID || track.id || '';
-
-                // Set track metadata
-                dispatch({
-                    type: 'SET_TRACK_META',
-                    payload: {
-                        title: track.Title || track.title || '',
-                        artist: track.Artist || track.artist || '',
-                        album: track.Album || track.album || '',
-                        filepath,
-                        id: trackId,
-                    },
-                });
+                const title = track.Title || track.title || '';
 
                 // The Rekordbox grid loads while the audio decodes. The light
                 // library list carries no beatGrid, so it is fetched per track.
@@ -95,47 +88,22 @@ export default function useTrackLoader({
                       })
                     : Promise.resolve([]);
 
-                dispatch({
-                    type: 'SET_PROJECT',
-                    payload: {
-                        name: `${track.Title || track.title || 'Untitled'} (Edit)`,
-                        filepath: '',
-                        dirty: false,
-                    },
-                });
-
                 // Load and decode audio
-                toast.loading('Loading audio...', { id: 'daw-load' });
+                toast.loading('Loading audio...', { id: toastId });
                 const audioBuffer = await DawEngine.loadAudio(filepath);
-
-                dispatch({ type: 'SET_SOURCE_BUFFER', payload: { buffer: audioBuffer } });
 
                 // Tempo map from the Rekordbox grid; without one, even BPM spacing from 0.
                 const gridTempoMap = beatGridToTempoMap(await gridPromise, audioBuffer.duration);
                 const bpm = track.BPM || track.bpm || gridTempoMap[0]?.bpm || 128;
-                dispatch({ type: 'SET_BPM', payload: bpm });
-
                 const tempoMap =
                     gridTempoMap.length > 0
                         ? gridTempoMap
                         : buildTempoMap(bpm, 0, audioBuffer.duration * 1000);
-                dispatch({ type: 'SET_TEMPO_MAP', payload: tempoMap });
 
-                // Create initial region (entire track)
-                const initialRegion = {
-                    id: crypto.randomUUID(),
-                    sourceFile: filepath,
-                    sourceStart: 0,
-                    sourceEnd: audioBuffer.duration,
-                    sourceDuration: audioBuffer.duration,
-                    timelineStart: 0,
-                    timelineEnd: audioBuffer.duration,
-                    duration: audioBuffer.duration,
-                };
-                dispatch({ type: 'SET_REGIONS', payload: [initialRegion] });
-
-                // Generate waveform peaks for visualization
-                toast.loading('Analyzing waveform...', { id: 'daw-load' });
+                if (load < loads.current.shown) {
+                    toast.dismiss(toastId);
+                    return;
+                }
 
                 // Peak resolution targets — base count of `targetPeaks` peaks
                 // across the full source audio. 16 000 ≈ 40 peaks/sec for a
@@ -149,15 +117,56 @@ export default function useTrackLoader({
                 const samplesPerPixel = Math.ceil(audioBuffer.length / targetPeaks);
 
                 // 1. Always generate mono fallback peaks first (instant, guaranteed)
+                let fallbackPeaks = null;
                 try {
-                    const fallback = AudioBandAnalyzer.generatePeaks(audioBuffer, samplesPerPixel);
-                    dispatch({ type: 'SET_FALLBACK_PEAKS', payload: fallback });
+                    fallbackPeaks = AudioBandAnalyzer.generatePeaks(audioBuffer, samplesPerPixel);
                 } catch (err) {
                     console.warn('[DjEditDaw] Fallback peaks failed:', err);
                 }
 
+                // One step, starting from an empty project: until here the editor shows (and
+                // Save saves) the previous track or project whole, from here on nothing of it.
+                loads.current.shown = load;
+                DawEngine.stopPlayback();
+                const empty = createEmptyProject();
+                dispatch({
+                    type: 'HYDRATE',
+                    payload: {
+                        ...empty,
+                        project: { ...empty.project, name: `${title || 'Untitled'} (Edit)` },
+                        trackMeta: {
+                            ...empty.trackMeta,
+                            title,
+                            artist: track.Artist || track.artist || '',
+                            album: track.Album || track.album || '',
+                            filepath,
+                            id: trackId,
+                        },
+                        sourceBuffer: audioBuffer,
+                        fallbackPeaks,
+                        totalDuration: audioBuffer.duration,
+                        bpm,
+                        tempoMap,
+                        // Initial region (entire track)
+                        regions: [
+                            {
+                                id: crypto.randomUUID(),
+                                sourceFile: filepath,
+                                sourceStart: 0,
+                                sourceEnd: audioBuffer.duration,
+                                sourceDuration: audioBuffer.duration,
+                                timelineStart: 0,
+                                timelineEnd: audioBuffer.duration,
+                                duration: audioBuffer.duration,
+                            },
+                        ],
+                    },
+                });
+
+                toast.loading('Analyzing waveform...', { id: toastId });
+
                 // 2. Try backend 3-band waveform (Butterworth, Rekordbox-quality)
-                let usedBackendWaveform = false;
+                let bandPeaks = null;
                 try {
                     // pps (peaks-per-second) — derived from targetPeaks so
                     // backend matches client-side resolution.
@@ -167,7 +176,7 @@ export default function useTrackLoader({
                         timeout: 15000,
                     });
                     if (resp.data?.low?.length > 0) {
-                        const bandPeaks = convertBackendWaveform(resp.data);
+                        bandPeaks = convertBackendWaveform(resp.data);
                         // Backend returns single-resolution arrays — wrap into
                         // LOD shape so the renderer's LOD-aware code path
                         // (r1/r2/r4) works. We synthesise r2/r4 by decimating
@@ -185,8 +194,6 @@ export default function useTrackLoader({
                                 high: AudioBandAnalyzer._decimatePeaks(bandPeaks.high, 4),
                             },
                         };
-                        dispatch({ type: 'SET_BAND_PEAKS', payload: bandPeaks });
-                        usedBackendWaveform = true;
                     }
                 } catch (err) {
                     console.warn(
@@ -198,23 +205,28 @@ export default function useTrackLoader({
                 // 3. Fallback: client-side band splitting with multi-resolution
                 // LOD (BiquadFilter — less accurate than backend Butterworth
                 // but always available). Returns { low, mid, high, mono, lod }.
-                if (!usedBackendWaveform) {
+                if (!bandPeaks && load === loads.current.shown) {
                     try {
-                        const bandPeaks = await AudioBandAnalyzer.generateMultiResolutionPeaks(
+                        bandPeaks = await AudioBandAnalyzer.generateMultiResolutionPeaks(
                             audioBuffer,
                             samplesPerPixel
                         );
-                        dispatch({ type: 'SET_BAND_PEAKS', payload: bandPeaks });
                     } catch (err) {
                         console.warn('[DjEditDaw] Band peaks failed, using mono fallback:', err);
                     }
                 }
 
-                toast.success('Track loaded', { id: 'daw-load' });
+                if (load < loads.current.shown) {
+                    toast.dismiss(toastId); // these peaks belong to a track no longer open
+                    return;
+                }
+                if (bandPeaks) dispatch({ type: 'SET_BAND_PEAKS', payload: bandPeaks });
+                toast.success('Track loaded', { id: toastId });
                 hasInitialized.current = true;
             } catch (err) {
                 console.error('[DjEditDaw] Load failed:', err);
-                toast.error(`Failed to load: ${err.message}`, { id: 'daw-load' });
+                if (load < loads.current.shown) toast.dismiss(toastId);
+                else toast.error(`Failed to load: ${err.message}`, { id: toastId });
             }
         };
 

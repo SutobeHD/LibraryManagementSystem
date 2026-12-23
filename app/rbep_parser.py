@@ -6,13 +6,112 @@ and beat grid data.
 """
 
 import logging
+import os
+import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from platformdirs import user_data_dir
+
 logger = logging.getLogger(__name__)
 
-# Default project directory — user's local .rbep files
-DEFAULT_PRJ_DIR = Path(__file__).parent.parent / "archive" / "data" / "prj"
+_APP_DIRNAME = "MusicLibraryManager"
+_PROJECT_SUFFIX = ".rbep"
+# Read-only: the code-tree folder the DAW saved to before (dev checkouts). Never written.
+LEGACY_PRJ_DIR = Path(__file__).resolve().parent.parent / "archive" / "data" / "prj"
+
+# Characters Windows refuses in a file name, the path separators among them.
+_BAD_NAME_CHARS = frozenset('<>:"/\\|?*')
+_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"} | {f"{dev}{n}" for dev in ("COM", "LPT") for n in range(1, 10)}
+)
+# Keeps <APPDATA path>/edit-projects/<name>.rbep.tmp under Windows' 260-char MAX_PATH.
+_MAX_NAME_LEN = 150
+# One save at a time: a first save's taken-check and its write, and the shared temp name.
+_save_lock = threading.Lock()
+
+
+def projects_dir() -> Path:
+    """%APPDATA%/MusicLibraryManager/edit-projects: where the DAW saves and lists projects.
+
+    Not the code tree: the installed sidecar is a PyInstaller onefile, its code tree a temp
+    dir unpacked on every start and deleted on exit, so a project saved there was gone after
+    the next restart. Without APPDATA: the platformdirs user-data dir.
+    """
+    app_data = os.environ.get("APPDATA")
+    base = (
+        Path(app_data) / _APP_DIRNAME
+        if app_data
+        else Path(user_data_dir(_APP_DIRNAME, appauthor=False))
+    )
+    return base / "edit-projects"
+
+
+def _project_dirs(prj_dir: str | Path | None) -> list[Path]:
+    """Folders projects are read from: the given one, else the project folder + the legacy one."""
+    if prj_dir:
+        return [Path(prj_dir)]
+    return [projects_dir(), LEGACY_PRJ_DIR]
+
+
+def project_path(name: str, directory: str | Path | None = None) -> Path:
+    """``<directory>/<name>.rbep``; ValueError unless that file lies directly in ``directory``."""
+    folder = Path(directory or projects_dir()).resolve()
+    try:
+        path = (folder / f"{name}{_PROJECT_SUFFIX}").resolve()
+    except (OSError, ValueError) as e:  # e.g. an embedded NUL
+        raise ValueError(f"Invalid project name: {name!r}") from e
+    if not name or path.parent != folder:
+        raise ValueError(f"Invalid project name: {name!r}")
+    return path
+
+
+def _check_new_name(name: str) -> None:
+    """ValueError unless a save may create ``<name>.rbep``: one portable file name."""
+    if (
+        not name.strip()
+        or len(name) > _MAX_NAME_LEN
+        or any(c in _BAD_NAME_CHARS or ord(c) < 32 for c in name)
+        or name.split(".")[0].strip().upper() in _RESERVED_NAMES
+    ):
+        raise ValueError(f"Invalid project name: {name!r}")
+
+
+def find_project(name: str, prj_dir: str | Path | None = None) -> Path | None:
+    """The .rbep file of a listed project: project folder first, then the legacy folder."""
+    for directory in _project_dirs(prj_dir):
+        try:
+            path = project_path(name, directory)
+        except ValueError:
+            return None
+        if path.is_file():
+            return path
+    return None
+
+
+def save_project(name: str, content: str, overwrite: bool = False) -> Path:
+    """Write ``<name>.rbep`` into the project folder, the text exactly as sent.
+
+    ``overwrite=False`` (a project's first save) raises FileExistsError when a listed
+    project has that name, one in the legacy folder included (the new file would hide
+    it): a new edit never replaces another project. ValueError for a name a new file
+    may not have.
+    """
+    path = project_path(name)
+    with _save_lock:
+        existing = find_project(name)
+        if existing is None:
+            _check_new_name(name)
+        elif not overwrite:
+            raise FileExistsError(str(existing))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Temp file + replace: a failed write never leaves a project half written.
+        # newline="": text mode on Windows turned every CRLF of a .rbep into CR CR LF.
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(content, encoding="utf-8", newline="")
+        os.replace(tmp, path)
+    logger.info("rbep: saved project %s (%d chars, overwrite=%s)", path, len(content), overwrite)
+    return path
 
 
 class RbepProject:
@@ -264,15 +363,22 @@ class RbepProject:
 
 
 def list_projects(prj_dir: str | None = None) -> list[dict]:
-    """List all available .rbep project files."""
-    directory = Path(prj_dir) if prj_dir else DEFAULT_PRJ_DIR
-    if not directory.exists():
-        return []
-
-    projects = []
-    for f in sorted(directory.glob("*.rbep")):
-        try:
-            stat = f.stat()
+    """All .rbep projects; a name in the project folder hides the same name in the legacy one."""
+    projects: list[dict] = []
+    seen: set[str] = set()
+    for directory in _project_dirs(prj_dir):
+        if not directory.is_dir():
+            continue
+        names: set[str] = set()
+        for f in sorted(directory.glob(f"*{_PROJECT_SUFFIX}")):
+            if f.stem.casefold() in seen:
+                continue
+            try:
+                stat = f.stat()
+            except OSError as e:
+                logger.warning("rbep: cannot stat %s: %s", f, e)
+                continue
+            names.add(f.stem.casefold())
             projects.append(
                 {
                     "name": f.stem,
@@ -281,20 +387,15 @@ def list_projects(prj_dir: str | None = None) -> list[dict]:
                     "modified": stat.st_mtime,
                 }
             )
-        except Exception:
-            pass
+        seen |= names
     return projects
 
 
 def parse_project(name: str, prj_dir: str | None = None) -> dict | None:
-    """Parse a specific .rbep project file by name."""
-    directory = Path(prj_dir) if prj_dir else DEFAULT_PRJ_DIR
-    filepath = directory / f"{name}.rbep"
-    if not filepath.exists():
-        # Try with the name as-is (might already have extension)
-        filepath = directory / name
-        if not filepath.exists():
-            return None
-
-    project = RbepProject(str(filepath))
-    return project.to_dict()
+    """Parse a listed .rbep project by name (with or without the .rbep extension)."""
+    if name.lower().endswith(_PROJECT_SUFFIX):
+        name = name[: -len(_PROJECT_SUFFIX)]
+    filepath = find_project(name, prj_dir)
+    if filepath is None:
+        return None
+    return RbepProject(str(filepath)).to_dict()

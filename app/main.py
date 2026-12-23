@@ -115,7 +115,7 @@ from .artist_store import schema as artist_schema
 from .artist_store import sync as artist_sync
 from .audio_analyzer import LIBROSA_AVAILABLE, AudioAnalyzer, fingerprint_pcm_md5
 from .config import EXPORT_DIR, LOG_DIR, MUSIC_DIR, TEMP_DIR
-from .database import _STREAMING_PREFIXES, db, db_lock
+from .database import _STREAMING_PREFIXES, LibraryNotOpen, db, db_lock
 from .duplicate_merge import merge_tracks
 from .duplicate_merge import track_id as merge_track_id
 from .genre_atlas import get_atlas, library_spelling
@@ -138,8 +138,10 @@ from .playcount_sync import (
     resolve_playcounts,
     save_usb_sync_meta,
 )
+from .rbep_parser import find_project as rbep_find_project
 from .rbep_parser import list_projects as rbep_list_projects
 from .rbep_parser import parse_project as rbep_parse_project
+from .rbep_parser import save_project as rbep_save_project
 from .rekordbox_bridge import BeatgridsLoadingError, PlaylistNotFoundError, RekordboxBridge
 from .services import (
     AudioEngine,
@@ -369,6 +371,13 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
             ],
         },
     )
+
+
+@app.exception_handler(LibraryNotOpen)
+async def library_not_open_handler(request: Request, exc: LibraryNotOpen) -> JSONResponse:
+    """A new playlist or track while the XML library file is not open: 409 with the reason."""
+    logger.warning("%s %s refused: %s", request.method, request.url.path, exc)
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 @app.exception_handler(Exception)
@@ -1088,7 +1097,7 @@ _FILE_WRITE_EXTENSIONS = {".rbep", ".json", ".txt", ".cue", ".m3u", ".m3u8"}
 
 @app.post("/api/file/write", dependencies=[Depends(require_session)])
 async def file_write(r: FileWriteReq):
-    """Writes text content to a file (used for .rbep project saving).
+    """Writes text content to a file. The DAW saves projects via POST /api/projects/rbep/{name}.
 
     SECURITY: previously wrote to *any* path on disk ("we trust the path")
     which made every unauthenticated caller a remote-file-write primitive.
@@ -1124,7 +1133,8 @@ async def file_write(r: FileWriteReq):
             )
 
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        with open(resolved, "w", encoding="utf-8") as f:
+        # newline="": the content as sent. Text mode on Windows turned every CRLF into CR CR LF.
+        with open(resolved, "w", encoding="utf-8", newline="") as f:
             f.write(r.content)
 
         return {"status": "success", "path": str(resolved)}
@@ -4769,20 +4779,25 @@ class LoadLibReq(BaseModel):
 
 @app.post("/api/library/load", dependencies=[Depends(require_session)])
 def load_lib(r: LoadLibReq = Body(default=None)):
+    """Load or reload the library: master.db in live mode, else ``path`` or the open XML file.
+
+    Under ``db_lock``: a load empties the track cache and refills it. Unlocked, an edit
+    saved in between wrote the half-filled library over the XML file; in live mode the
+    cache went back to the value from before the edit.
+    """
     requested_path = r.path if r else None
     try:
-        if db.mode == "live":
-            success = db.active_db.load()
-        else:
-            xml_path = requested_path or str(db.xml_db.xml_path) or "rekordbox.xml"
-            success = db.xml_db.load_xml(xml_path)
-        db.loaded = success
-        return {
-            "status": "success" if success else "error",
-            "message": "Library loaded" if success else "Failed to load library",
-            "tracks": len(db.tracks),
-            "path": str(db.xml_db.xml_path) if db.mode == "xml" else str(db.live_db_path),
-        }
+        with db_lock():
+            xml_path = None
+            if db.mode != "live":
+                xml_path = requested_path or str(db.xml_db.xml_path)
+            success = db.load_library(xml_path)
+            return {
+                "status": "success" if success else "error",
+                "message": "Library loaded" if success else "Failed to load library",
+                "tracks": len(db.tracks),
+                "path": str(db.xml_db.xml_path) if db.mode == "xml" else str(db.live_db_path),
+            }
     except Exception as e:
         logger.error(f"Failed to load library: {e}\n{traceback.format_exc()}")
         return {"status": "error", "message": safe_error_message(e)}
@@ -6374,6 +6389,17 @@ def rbep_list():
     return rbep_list_projects()
 
 
+@app.get("/api/projects/rbep/{name}/raw")
+def rbep_raw(name: str) -> FileResponse:
+    """A listed project's .rbep as written, for the DAW to open like a picked file."""
+    path = rbep_find_project(name)
+    if path is None:
+        raise HTTPException(404, f"Project '{name}' not found")
+    # no-store: with only Last-Modified the browser reused its first copy, so a project
+    # reopened after a save came back without the edits just saved.
+    return FileResponse(path, media_type="application/xml", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/projects/rbep/{name}")
 def rbep_get(name: str):
     """Parse and return a .rbep project by name."""
@@ -6381,6 +6407,30 @@ def rbep_get(name: str):
     if not project:
         raise HTTPException(404, f"Project '{name}' not found")
     return project
+
+
+class RbepSaveReq(BaseModel):
+    content: str
+    overwrite: bool = False
+
+
+@app.post("/api/projects/rbep/{name}", dependencies=[Depends(require_session)])
+def rbep_save(name: str, r: RbepSaveReq) -> dict[str, str]:
+    """Save a DAW project as <name>.rbep in the project folder /api/projects/rbep/list reads.
+
+    409 when ``overwrite`` is false and a listed project has that name: a project's first
+    save never replaces another one. The DAW sends overwrite=true only for its own file.
+    """
+    try:
+        path = rbep_save_project(name, r.content, overwrite=r.overwrite)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except FileExistsError as e:
+        raise HTTPException(409, f"Project '{name}' already exists") from e
+    except OSError as e:
+        logger.error("rbep save failed name=%s err=%s", name, e)
+        raise HTTPException(500, safe_error_message(e)) from e
+    return {"status": "success", "name": path.stem, "path": str(path)}
 
 
 # ─── Audio Analysis API ──────────────────────────────────────────────────────────
