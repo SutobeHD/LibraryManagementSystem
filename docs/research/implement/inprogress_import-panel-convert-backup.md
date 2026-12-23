@@ -96,6 +96,7 @@ Answer: "Anbinden (Empfohlen): An die Import-Route anbinden, die Konvertierung l
 - 2026-12-19 T4 API proof, library copy live, 5042 rows: 14 imports, rows show codec / kbps / rate / depth of the new file; 11 backed-up originals sha256-identical; 5042 old rows unchanged; 15 real source files same hash; quality-stats 4930 -> 4910 + 20 missing.
 - 2026-12-19 `f5cd9fe`, `e1bc2c4`, `9671a8a`: full paths for converted uploads, task menu on the new file, rows reach Done, options reload per visit. Unit tests only, no UI run.
 - 2026-12-22 main `b7bb516` merged.
+- 2026-12-23 main `d7f2c49` merged (`1d9cf1c`), full pytest 4270 passed, 299 node tests; PR #151 opened. UI check still open.
 
 ## Known gaps
 
