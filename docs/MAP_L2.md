@@ -507,7 +507,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 *(no module docstring)*
 
 - `db_lock()` — Acquire `_db_write_lock` for the duration of the `with` block.
-- `serialise_mutators()` — Class decorator: every public mutator of ``cls`` (by name) runs under `_db_write_lock`.
+- `serialise_mutators()` — Run every public mutator of ``cls`` (told by its name) under `_db_write_lock`.
 - `flush_pending_saves()` — Write every XML library with unsaved changes.
 - `LibraryNotOpen` — Refused: the XML library file is on disk but not in memory, nothing can be added to it.
 - `RekordboxXMLDB`

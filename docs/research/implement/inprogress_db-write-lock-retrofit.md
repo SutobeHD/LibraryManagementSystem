@@ -258,8 +258,7 @@ Diff spans `database.py` + `live_database.py`: one `@serialise_mutators` decorat
 
 Option B, minus what `main` closed in the meantime (callsite locks, see 2026-12-17 / 2026-12-19):
 
-- `serialise_mutators` + prefix tuple in `app/database.py`; on `RekordboxDB`, `RekordboxXMLDB`, `LiveRekordboxDB`. `setattr` list gone.
-- `_invalidates_tracks` list -> decorator at each method.
+- `serialise_mutators` + prefix tuple in `app/database.py`; on `RekordboxDB`, `RekordboxXMLDB`, `LiveRekordboxDB`, applied at the file end where the name list was (no conflict with the open PRs #151, #152). `_invalidates_tracks` keeps its 8 names: cache, not lock.
 - Drift guard on the AST, name-independent.
 
 No separate `app/_db_lock.py` (U6R4p had one): 6 test files patch or probe `app.database._db_write_lock`; `LiveRekordboxDB` is wrapped from `database.py`, which imports it anyway.

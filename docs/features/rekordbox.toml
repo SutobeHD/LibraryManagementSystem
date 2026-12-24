@@ -37,10 +37,10 @@ parent = "db-write-lock"
 name = "Lock-Lücken schließen (Retrofit)"
 status = "shipped"
 research = "db-write-lock-retrofit"
-desc = "Klassen-Decorator serialise_mutators sperrt jede ändernde Methode der Library-Klassen; ein Test findet jeden rbox-Schreibaufruf ohne Sperre."
+desc = "serialise_mutators sperrt jede ändernde Methode der drei Library-Klassen; ein Test findet jeden rbox-Schreibaufruf ohne Sperre."
 paths = ["tests/test_master_db_lock_guard.py"]
 related = ["track-write-safety", "analysis-api-manual"]
-notes = "Gebaut 2026-12-24 (Option B, vom User am 2026-05-29 bestätigt): Handlisten weg, auch direkte Aufrufe der Live-Library sind gesperrt (vorher 14 Schreibstellen nur über die Fassade sicher). Kein User-Test nötig, von außen ändert sich nichts. Vorgeschichte - Stand 2026-12-17 (Re-Audit im Doc): die Lücken sind auf main per Callsite-Lock zu - Analyse b018005, MyTags d15ff75, Format-Swap-Read 5748839, Playcount 734c329. Ältere Fassungen auf den Branches U6R4p (4eecafb) und vigilant-goldwasser sind damit überholt."
+notes = "Gebaut 2026-12-24 (Option B, vom User am 2026-05-29 bestätigt): Handliste weg, auch direkte Aufrufe der Live-Library sind gesperrt (vorher 14 Schreibstellen nur über die Fassade sicher). Kein User-Test nötig, von außen ändert sich nichts. Vorgeschichte - Stand 2026-12-17 (Re-Audit im Doc): die Lücken sind auf main per Callsite-Lock zu - Analyse b018005, MyTags d15ff75, Format-Swap-Read 5748839, Playcount 734c329. Ältere Fassungen auf den Branches U6R4p (4eecafb) und vigilant-goldwasser sind damit überholt."
 
 [[feature]]
 id = "rekordbox-running-guard"

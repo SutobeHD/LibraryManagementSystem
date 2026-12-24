@@ -126,7 +126,7 @@ _MUTATOR_PREFIXES = (
 
 
 def serialise_mutators(cls):
-    """Class decorator: every public mutator of ``cls`` (by name) runs under `_db_write_lock`.
+    """Run every public mutator of ``cls`` (told by its name) under `_db_write_lock`.
 
     Replaces a hand-kept list of names that fell behind. A writer with another name takes
     ``db_lock()`` itself, like ``attach_import_anlz``, which holds it only around its row
@@ -139,15 +139,8 @@ def serialise_mutators(cls):
     return cls
 
 
-# Routes, imports and merges also call the live library directly, past the facade. Wrapped
-# here, not at its definition: live_database cannot import this module at load time.
-serialise_mutators(LiveRekordboxDB)
-
-
 def _invalidates_tracks(method):
     """Decorator: drop the facade's memoised `tracks` view once ``method`` returns.
-
-    For every facade method that can add, drop, swap or re-path tracks.
 
     The bump runs after the mutation, never before: a reader racing a bump that
     preceded the change would memoise the old state under the new version.
@@ -196,7 +189,6 @@ class LibraryNotOpen(RuntimeError):
     """Refused: the XML library file is on disk but not in memory, nothing can be added to it."""
 
 
-@serialise_mutators
 class RekordboxXMLDB:
     #: What ``load_xml`` replaces, and puts back when the file fails halfway.
     _LOADED_STATE = ("_xml_path", "tracks", "playlists", "playlists_tracks", "artists", "genres")
@@ -1049,11 +1041,10 @@ class RekordboxXMLDB:
             return False
 
 
-@serialise_mutators
 class RekordboxDB:
     # Class-level defaults: tests build the facade with __new__, skipping __init__.
-    # Bumped after every facade method that can change the track dict (marked
-    # @_invalidates_tracks); keys the memoised filtered `tracks` view.
+    # Bumped after every facade method that can change the track dict (see the
+    # _invalidates_tracks loop below); keys the memoised filtered `tracks` view.
     _tracks_version: int = 0
     # (source dict, len at build, _tracks_version at build, filtered dict)
     _tracks_memo: tuple[dict[Any, Any], int, int, dict[Any, Any]] | None = None
@@ -1206,7 +1197,6 @@ class RekordboxDB:
             return self.live_db
         return self.xml_db
 
-    @_invalidates_tracks
     def set_mode(self, mode: str) -> bool:
         if mode not in ["xml", "live"]:
             return False
@@ -1221,7 +1211,6 @@ class RekordboxDB:
         logger.info(f"Switched to mode: {self.mode}")
         return True
 
-    @_invalidates_tracks
     def load_library(self, path: str | None = None) -> bool:
         if self.mode == "live":
             success = self.active_db.load()
@@ -1234,7 +1223,6 @@ class RekordboxDB:
             self.loaded = self.xml_db.loaded  # a failed load leaves the open library open
             return success
 
-    @_invalidates_tracks
     def unload_library(self) -> bool:
         # Save what is pending, then forget it: a debounced write after the reset
         # would overwrite the library file with an empty collection.
@@ -1251,7 +1239,6 @@ class RekordboxDB:
         self.loaded = False
         return True
 
-    @_invalidates_tracks
     def create_new_library(self, path: str | None = None) -> bool:
         target = Path(path) if path else Path("rekordbox.xml")
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -1337,7 +1324,6 @@ class RekordboxDB:
         wait = getattr(self.active_db, "wait_for_beatgrids", None)
         return True if wait is None else bool(wait(timeout))
 
-    @_invalidates_tracks
     def add_track(self, track_data: dict[str, Any]) -> str | None:
         if hasattr(self.active_db, "add_track"):
             return self.active_db.add_track(track_data)
@@ -1354,7 +1340,6 @@ class RekordboxDB:
             return live.attach_import_anlz(tid, analysis_result)
         return None
 
-    @_invalidates_tracks
     def delete_track(self, tid: str) -> bool:
         if hasattr(self.active_db, "delete_track"):
             return self.active_db.delete_track(tid)
@@ -1568,7 +1553,6 @@ class RekordboxDB:
         """Field keys ``update_tracks_metadata`` accepts for the active backend."""
         return writable_fields(self.mode)
 
-    @_invalidates_tracks
     def update_tracks_metadata(self, track_ids: list[str], updates: dict[str, Any]) -> bool:
         """Apply ``updates`` to every track. True only once the backend holds them.
 
@@ -1604,7 +1588,6 @@ class RekordboxDB:
     def update_track_comment(self, tid: str, comment: str) -> bool:
         return self.update_tracks_metadata([tid], {"Comment": comment})
 
-    @_invalidates_tracks
     def update_track_path(self, tid: str, new_path: str) -> bool:
         """Update the on-disk file path of a track after a rename operation.
 
@@ -1798,6 +1781,29 @@ class RekordboxDB:
         if track and track.get("beatGrid"):
             return track["beatGrid"]
         return []
+
+
+# Facade methods that can add, drop, swap or re-path tracks. Wrapped inside the lock
+# below, so the memo bump lands before the lock is released.
+for _name in (
+    "set_mode",
+    "load_library",
+    "unload_library",
+    "create_new_library",
+    "add_track",
+    "delete_track",
+    "update_tracks_metadata",
+    "update_track_path",
+):
+    setattr(RekordboxDB, _name, _invalidates_tracks(getattr(RekordboxDB, _name)))
+
+# Lock every mutating method, so concurrent route handlers can't race against each other.
+# The live library too: routes, imports and merges also call it directly, past the facade.
+# Reads (tracks property, get_track_details, get_playlist_tracks, etc.) are NOT wrapped —
+# they snapshot the underlying dicts on access.
+for _cls in (RekordboxXMLDB, LiveRekordboxDB, RekordboxDB):
+    serialise_mutators(_cls)
+del _name, _cls
 
 
 db = RekordboxDB()
