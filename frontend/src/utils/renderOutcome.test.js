@@ -6,6 +6,7 @@ test('a written row is announced', () => {
     assert.deepEqual(libraryOutcome({ track_id: '42', library_note: null }), {
         ok: true,
         text: 'New track added to library.',
+        rowText: 'New track added to library.',
     });
 });
 
@@ -14,14 +15,20 @@ test('no row: file saved plus the reason, never "added"', () => {
     assert.deepEqual(libraryOutcome({ track_id: null, library_note: note }), {
         ok: false,
         text: `File saved. ${note}`,
+        rowText: note,
     });
     assert.equal(libraryOutcome({ track_id: null }).ok, false);
+    assert.equal(libraryOutcome({ track_id: null }).rowText, 'Not added to the library.');
     assert.equal(libraryOutcome(undefined).ok, false);
 });
 
 test('an incomplete row is not reported as a plain success', () => {
     const out = libraryOutcome({ track_id: '42', library_note: 'Details are incomplete.' });
-    assert.deepEqual(out, { ok: false, text: 'File saved. Details are incomplete.' });
+    assert.deepEqual(out, {
+        ok: false,
+        text: 'File saved. Details are incomplete.',
+        rowText: 'Details are incomplete.',
+    });
 });
 
 test('the 409 text of the backend wins over the axios message', () => {

@@ -126,7 +126,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
     const [progress, setProgress] = useState(0);
     const [errorMsg, setErrorMsg] = useState('');
     const [savedPath, setSavedPath] = useState('');
-    const [libraryResult, setLibraryResult] = useState(null); // MP3/FLAC only: { ok, text }
+    const [libraryResult, setLibraryResult] = useState(null); // MP3/FLAC only: { ok, text, rowText }
 
     // Resolve track metadata from correct state paths
     const trackTitle = state.trackMeta?.title || state.project?.name || 'Untitled';
@@ -472,9 +472,17 @@ const ExportModal = React.memo(({ state, onClose }) => {
                         {phase === 'error' ? (
                             <div className="flex items-start gap-2 px-3 py-2.5 rounded-mx-sm bg-bad/10 border border-bad/30">
                                 <AlertCircle size={13} className="text-bad flex-shrink-0 mt-0.5" />
-                                <span className="text-xs text-bad break-words">
-                                    {errorMsg || 'Export failed'}
-                                </span>
+                                <div className="flex-1 min-w-0">
+                                    <div className="text-xs text-bad break-words">
+                                        {errorMsg || 'Export failed'}
+                                    </div>
+                                    {/* set = the render worked, a later step failed */}
+                                    {libraryResult && (
+                                        <div className="text-xs text-ink-secondary break-words mt-1">
+                                            {libraryResult.rowText}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
                         ) : phase === 'done' ? (
                             <div className="flex items-start gap-2 px-3 py-2.5 rounded-mx-sm bg-ok/10 border border-ok/30">

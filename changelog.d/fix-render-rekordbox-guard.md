@@ -6,3 +6,5 @@
   - Fixed: the export reported a new library track even when adding it had failed. The
     export dialog now says whether the track was added and, if not, why. A second export
     to the same file name is named as such: the library already has a track for it.
+    A track that was added without its length, BPM or file type is named as incomplete,
+    and the library line also shows when saving the finished file fails.
