@@ -7384,6 +7384,7 @@ Track-Editor store: the one cue / grid shape, saving, conflicts, failures, auth.
 - `test_xml_cues_shape()`
 - `test_xml_grid_one_and_two_tempo_nodes()`
 - `test_xml_grid_does_not_sum_rounding()`
+- `test_xml_marker_just_after_a_beat_adds_no_stray_beat()` — Real grids step by up to 1.3 beats at a correction; a gap of two beats is filled.
 - `test_xml_grid_with_one_tempo_per_beat_stays_as_it_is()`
 - `test_unreadable_xml_grid_is_an_error_not_an_empty_grid()`
 - `test_track_header()`
@@ -7409,6 +7410,7 @@ Track-Editor store: the one cue / grid shape, saving, conflicts, failures, auth.
 - `test_unreadable_mirror_row_is_an_error_for_its_track()`
 - `test_grid_states()`
 - `test_parser_names_the_tracks_it_skipped()` — One chunk fails, one works; a path lookup that fails takes all of them.
+- `test_beats_the_reader_cannot_parse_are_no_empty_grid()` — One odd field makes pyrekordbox refuse the file: 354 beats once looked like none.
 - `test_503_while_the_library_loads()`
 - `test_damaged_row_is_named_and_left_alone()`
 - `test_failed_write_is_not_reported_as_saved()`

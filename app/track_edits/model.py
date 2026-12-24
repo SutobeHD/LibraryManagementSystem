@@ -36,8 +36,8 @@ END_TOLERANCE_MS = 1000
 _XML_TYPE_CUE = "0"
 _XML_TYPE_LOOP = "4"
 #: A TEMPO node starts a new segment. A beat this close before it (in beats) is that
-#: node's own first beat, moved by rounding, not an extra one.
-_SEGMENT_JOIN = 0.1
+#: node's own first beat: real grids step by up to 1.3 beats at a correction.
+_SEGMENT_JOIN = 0.5
 
 
 class SourceError(ValueError):

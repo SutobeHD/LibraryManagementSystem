@@ -298,20 +298,49 @@ def _parse_pqtz_in_worker(dat_path: str) -> list[dict] | None:
     return _pqtz_entries_from_dat(dat_path)
 
 
+def _has_unread_beats(dat_path: str) -> bool:
+    """True when a .DAT that gave no grid holds one, or is too damaged to tell.
+
+    Walks the tag headers only. pyrekordbox refuses a whole file over one odd field in
+    a beat entry, and a beat grid that is there but unread must not look like "none".
+    """
+    try:
+        data = Path(dat_path).read_bytes()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    if len(data) < ANLZ_MIN_SIZE or data[:4] != ANLZ_MAGIC:
+        return True
+    pos = int.from_bytes(data[4:8], "big")
+    while pos < len(data):
+        size = int.from_bytes(data[pos + 8 : pos + 12], "big")
+        if size < 12 or pos + size > len(data):
+            return True
+        if data[pos : pos + 4] == b"PQTZ":
+            return int.from_bytes(data[pos + 20 : pos + 24], "big") > 0
+        pos += size
+    return False
+
+
 def _parse_beatgrids_in_worker(items: list[tuple[str, str]]) -> dict[str, list[dict]]:
     """Parse PQTZ for `(track_id, dat_path)` pairs.
 
     Touches no database at all — paths are resolved in the parent by
     `resolve_anlz_paths`, so nothing here can hit the rbox panic that
     used to kill this worker.
+
+    An empty list marks a file whose beat grid could not be read.
     """
     out: dict[str, list[dict]] = {}
     for tid, dat_path in items:
-        if not _validate_anlz_header_worker(dat_path):
-            continue
-        entries = _pqtz_entries_from_dat(dat_path)
+        entries = None
+        if _validate_anlz_header_worker(dat_path):
+            entries = _pqtz_entries_from_dat(dat_path)
         if entries:
             out[tid] = entries
+        elif _has_unread_beats(dat_path):
+            out[tid] = []
     return out
 
 
@@ -429,7 +458,11 @@ class SafeAnlzParser:
             try:
                 future = executor.submit(_parse_beatgrids_in_worker, chunk)
                 partial = future.result(timeout=PER_CHUNK_TIMEOUT_S)
-                results.update(partial)
+                results.update({tid: beats for tid, beats in partial.items() if beats})
+                unread = [tid for tid, beats in partial.items() if not beats]
+                self._skipped_ids.update(unread)
+                if unread:
+                    logger.warning("SafeAnlzParser: unreadable beat grid: tracks %s", unread[:20])
                 scanned += len(chunk)
 
             except BrokenExecutor:

@@ -204,15 +204,16 @@ notes = "Verwaist, nirgends gemountet (nur EditorBrowser wird genutzt). EditorBr
 id = "track-editor-panels"
 group = "Track-Editor"
 name = "Cue/Loop/Beatgrid/Meta-Panels"
-status = "unmerged"
+status = "in_progress"
 test = "testen"
 research = "waveform-editor-extensions"
-branch = "backup/gallant-lumiere-2026-09-25"
+branch = "feat/track-edits-store"
 desc = "Cue-, Loop-, Beatgrid- und Metadaten-Panels, 3-Schritt-Undo, Cue-Vorhören."
-depends_on = ["rekordbox-cue-beatgrid-write"]
-related = ["waveform-overhaul", "wavesurfer-waveform-editor"]
-todo = ["Panels gezielt portieren statt mergen (Facade 4a206e7 schon portiert)", "loop_numerator u32/u16-Fehler", "playheadStore-Ruckel-Fix aus dem WIP sichten", "Entschieden 2026-12-23 (track-editor-ort): eigene Seite Track-Editor - vollen WaveformEditor-Modus dort einbauen, Panels dazu; auf dem Branch stecken sie im Code dieses Modus und der DAW, alle per Schalter aus (FEATURE_*_PANEL = false)", "Speichern nach Rekordbox braucht rekordbox-cue-beatgrid-write (Idee)"]
-notes = "PC-Test 2026-12-01: nicht testbar, nichts portiert - nur auf backup/gallant-lumiere-2026-09-25 (8 Commits, 30 Dateien, +3740 Zeilen inkl. 1051-Zeilen-Research-Doc); berührt die mit #77 gemergten Editor-Dateien (WaveformEditor, DjEditDaw, useTimelineRender, useWaveSurfer) und database.py (+126). Nur auf Backup-Branch. claude/gallant-lumiere-cff8ae hat Commits mit KIT-Mail - nie pushen."
+paths = ["app/track_edits/__init__.py", "app/track_edits/model.py", "app/track_edits/routes.py", "app/track_edits/schema.py", "tests/test_track_edits.py"]
+routes = ["/api/track-edits", "/api/track-edits/{tid}", "/api/track-edits/{tid}/cues", "/api/track-edits/{tid}/grid", "/api/track-edits/{tid}/{part}"]
+related = ["rekordbox-cue-beatgrid-write", "cues-beatgrid-io", "waveform-overhaul", "wavesurfer-waveform-editor"]
+todo = ["Seite Track-Editor (UI) auf /api/track-edits bauen", "Mirror-Modus: Tracks, deren Cues Rekordbox nie gespiegelt hat, sehen leer aus (bekannt: 23 Cues, Track 9918744); nur an cue_source = mirror erkennbar", "Track 9918744: Grid mit 354 Beats in der .DAT, pyrekordbox lehnt die Datei ab (ConstError in entries) -> state error, Speichern gesperrt", "Track 192431933: ein Beat im Rekordbox-Grid steht außer der Reihe; unverändert ok, ein verschobenes Grid wird abgelehnt, bis er weg ist", "XML: Metro geht nicht in den Store; mit echtem Rekordbox-XML nicht geprüft", "Panels gezielt portieren statt mergen (Facade 4a206e7 schon portiert)", "loop_numerator u32/u16-Fehler", "playheadStore-Ruckel-Fix aus dem WIP sichten", "Entschieden 2026-12-23 (track-editor-ort): eigene Seite Track-Editor - vollen WaveformEditor-Modus dort einbauen, Panels dazu; auf dem Branch stecken sie im Code dieses Modus und der DAW, alle per Schalter aus (FEATURE_*_PANEL = false)", "Übertragen nach Rekordbox braucht rekordbox-cue-beatgrid-write (Idee); die Seite läuft ohne"]
+notes = "Bauschritt 1 von 6 (Speicher, ohne Oberfläche), Beleg 2026-12-23 auf Library-Kopie (5075 Tracks, Quelle mirror, 815 Cues, 3,89 Mio Beats): GET aller Tracks 200, Median 3,5 ms; Grid ok 5070 / none 4 / error 1; unverändert zurückgespeichert -> 0 Edits; 200 Tracks je Cue + Grid geändert, Library neu geladen -> 200 identisch, alle verworfen -> 0 übrig; 15712 Dateien (master.db + ANLZ) sha256-gleich. 409 body unter detail {reason, message, current}; base_token = Stand der Items, current_token = Library jetzt. Alte Panels: PC-Test 2026-12-01: nicht testbar, nichts portiert - nur auf backup/gallant-lumiere-2026-09-25 (8 Commits, 30 Dateien, +3740 Zeilen inkl. 1051-Zeilen-Research-Doc); berührt die mit #77 gemergten Editor-Dateien (WaveformEditor, DjEditDaw, useTimelineRender, useWaveSurfer) und database.py (+126). Nur auf Backup-Branch. claude/gallant-lumiere-cff8ae hat Commits mit KIT-Mail - nie pushen."
 
 # ── Rust-Audio (ungenutzt) ────────────────────────────────────────────────
 

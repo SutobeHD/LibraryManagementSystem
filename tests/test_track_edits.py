@@ -22,7 +22,7 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
 import app.live_database as live_database
-from app.anlz_safe import SafeAnlzParser
+from app.anlz_safe import SafeAnlzParser, _has_unread_beats, _parse_beatgrids_in_worker
 from app.auth import require_session
 from app.database import RekordboxDB, _db_write_lock
 from app.track_edits import model, routes, schema
@@ -286,6 +286,13 @@ def test_xml_grid_does_not_sum_rounding() -> None:
     beats = model.grid_from_xml([{"time": 0.0, "bpm": 174.0, "beat": 1}], 600.0)
     assert len(beats) == 1740, "the beat on the very end is not in the track"
     assert beats[-1]["time_ms"] == round(1739 * 60000 / 174)
+
+
+def test_xml_marker_just_after_a_beat_adds_no_stray_beat() -> None:
+    """Real grids step by up to 1.3 beats at a correction; a gap of two beats is filled."""
+    marks = [{"time": t, "bpm": 120.0, "beat": b} for t, b in ((0.0, 1), (0.65, 2), (1.65, 4))]
+    beats = model.grid_from_xml(marks, 0.0)
+    assert [(b["time_ms"], b["beat"]) for b in beats] == [(0, 1), (650, 2), (1150, 3), (1650, 4)]
 
 
 def test_xml_grid_with_one_tempo_per_beat_stays_as_it_is() -> None:
@@ -653,14 +660,14 @@ def test_parser_names_the_tracks_it_skipped(monkeypatch: pytest.MonkeyPatch) -> 
             def result(timeout: float) -> dict[str, Any]:
                 if chunk[0][0] == "1":
                     raise RuntimeError("worker error")
-                return {tid: [{"time": 0.0}] for tid, _ in chunk}
+                return {tid: [{"time": 0.0}] if tid != "4" else [] for tid, _ in chunk}
 
             return SimpleNamespace(result=result)
 
     parser = SafeAnlzParser()
     monkeypatch.setattr(parser, "_ensure_executor", Executor)
-    assert set(parser.load_all_beatgrids("x", ["1", "2", "3", "9"], chunk_size=2)) == {"3"}
-    assert parser.failed_ids == {"1", "2"}
+    assert set(parser.load_all_beatgrids("x", ["1", "2", "3", "4", "9"], chunk_size=2)) == {"3"}
+    assert parser.failed_ids == {"1", "2", "4"}
 
     def no_paths(*_: Any) -> dict[str, Any]:
         raise RuntimeError("no database")
@@ -668,6 +675,37 @@ def test_parser_names_the_tracks_it_skipped(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr("app.anlz_safe.resolve_anlz_paths", no_paths)
     assert parser.load_all_beatgrids("x", ["3", "9"]) == {}
     assert parser.failed_ids == {"3", "9"}
+
+
+def test_beats_the_reader_cannot_parse_are_no_empty_grid(tmp_path: Path) -> None:
+    """One odd field makes pyrekordbox refuse the file: 354 beats once looked like none."""
+
+    def dat(name: str, *tags: bytes) -> str:
+        body = b"".join(tags)
+        path = tmp_path / name
+        head = b"PMAI" + (28).to_bytes(4, "big") + (28 + len(body)).to_bytes(4, "big")
+        path.write_bytes(head + bytes(16) + body)
+        return str(path)
+
+    def tag(kind: bytes, content: bytes) -> bytes:
+        return kind + (24).to_bytes(4, "big") + (12 + len(content)).to_bytes(4, "big") + content
+
+    grid = tag(b"PQTZ", bytes(8) + (2).to_bytes(4, "big") + b"\xff" * 16)
+    empty = tag(b"PQTZ", bytes(8) + (0).to_bytes(4, "big"))
+    other = tag(b"PPTH", bytes(40))
+    (tmp_path / "junk.DAT").write_bytes(b"junk")
+    items = [
+        ("odd", dat("odd.DAT", other, grid)),
+        ("cut", dat("cut.DAT", other, grid[:-8])),
+        ("empty", dat("empty.DAT", other, empty)),
+        ("without", dat("without.DAT", other)),
+        ("junk", str(tmp_path / "junk.DAT")),
+        ("gone", str(tmp_path / "gone.DAT")),
+    ]
+    assert [tid for tid, path in items if _has_unread_beats(path)] == ["odd", "cut", "junk"]
+
+    pytest.importorskip("pyrekordbox")
+    assert _parse_beatgrids_in_worker(items) == {"odd": [], "cut": [], "junk": []}
 
 
 def test_503_while_the_library_loads(
