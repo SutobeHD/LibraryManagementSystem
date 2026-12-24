@@ -11,7 +11,9 @@ import asyncio
 import gc
 import hashlib
 import json
+import shutil
 import sys
+import tempfile
 import weakref
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -278,40 +280,82 @@ def _files(stick: Path) -> dict[str, tuple[int, str]]:
     }
 
 
-@pytest.fixture
-def rig(tmp_path: Path, monkeypatch):
+def _no_analysis(monkeypatch) -> None:
     from app import anlz_sidecar
 
     def boom(*_a, **_k):
         raise AssertionError("metadata sync must never re-analyse")
 
     monkeypatch.setattr(anlz_sidecar, "write_companion_anlz", boom)
-    base = _library(tmp_path, 6)
-    source = _LiveSource(base.tracks, base.playlists, tmp_path / "side_per_track")
-    for t in source.tracks:
-        _trio(source.get_anlz_sidecar_dir(t), hot_ms=(1000,), mem_ms=(9000,))
-    db_file = tmp_path / "master.db"
-    db_file.write_bytes(b"stand-in master.db")
-    lib = _Library(source, db_file)
-    stick = tmp_path / "stick"
-    stick.mkdir()
-    engine = UsbSyncEngine(str(db_file), str(stick))
+
+
+def _wire(folder: Path, source: _LiveSource, monkeypatch) -> tuple[_Library, UsbSyncEngine, dict]:
+    """The app on the library in `folder`: (library stand-in, engine, stick profile)."""
+    _no_analysis(monkeypatch)
+    lib = _Library(source, folder / "master.db")
+    engine = UsbSyncEngine(str(lib.live_db_path), str(folder / "stick"))
     monkeypatch.setattr("app.library_source.from_db", lambda _db: source)
     monkeypatch.setattr("app.database.db", lib)
     monkeypatch.setattr("app.usb_manager.UsbProfileManager.save_profile", lambda p: p)
     monkeypatch.setattr("app.usb_manager.UsbProfileManager.get_settings", lambda: {})
     monkeypatch.setattr(mds, "_rekordbox_running", lambda: False)
-    profile = {"device_id": "dev", "drive": str(stick)}
-    events = list(engine.sync_playlists(profile, ["all"], ["library_one"]))
+    return lib, engine, {"device_id": "dev", "drive": str(folder / "stick")}
+
+
+@pytest.fixture(scope="module")
+def synced_folder(tmp_path_factory) -> tuple[Path, Path, _LiveSource, dict]:
+    """A library of 6 tracks and its stick after a normal sync, written once.
+
+    `(master copy, folder it was written in, source, profile)`: the baseline holds hashes
+    of the PC paths, so a copy is only right at the place the first sync saw. The profile
+    remembers the playlists that sync sent.
+    """
+    root = tmp_path_factory.mktemp("synced")
+    folder, master = root / "rig", root / "master"
+    folder.mkdir()
+    base = _library(folder, 6)
+    source = _LiveSource(base.tracks, base.playlists, folder / "side_per_track")
+    for t in source.tracks:
+        _trio(source.get_anlz_sidecar_dir(t), hot_ms=(1000,), mem_ms=(9000,))
+    (folder / "master.db").write_bytes(b"stand-in master.db")
+    (folder / "stick").mkdir()
+    with pytest.MonkeyPatch.context() as mp:
+        # Module scope: the function-scoped patches of conftest.py are not in place yet.
+        mp.setattr("app.anlz_sidecar.anlz_cache_root", lambda: root / "anlz_cache")
+        _lib, engine, profile = _wire(folder, source, mp)
+        events = list(engine.sync_playlists(profile, ["all"], ["library_one"]))
     assert events[-1]["stage"] == "complete", events[-1]
+    folder.rename(master)
+    return master, folder, source, profile
+
+
+@pytest.fixture
+def rig(monkeypatch, synced_folder):
+    """The synced stick with its library, a fresh copy (mtimes kept) for each test.
+
+    Each open of a stick DB derives its SQLCipher key anew (0.3-0.6 s), so the first
+    sync, the same for every test, is not run again.
+    """
+    master, folder, first, first_profile = synced_folder
+    shutil.copytree(master, folder)
+    source = _LiveSource(
+        [dict(t) for t in first.tracks],
+        [{**p, "track_ids": list(p["track_ids"])} for p in first.playlists],
+        first.sidecar,
+    )
+    stick = folder / "stick"
+    lib, engine, _fresh = _wire(folder, source, monkeypatch)
+    profile = dict(first_profile)
 
     def run(mode="manual", main="pc", categories=None, dry_run=False) -> dict:
         opts = SyncOptions.parse(mode, main, categories, dry_run)
         return list(engine.sync_metadata(profile, ["library_one"], opts))[-1]
 
-    return SimpleNamespace(
-        source=source, lib=lib, stick=stick, engine=engine, profile=profile, run=run, tmp=tmp_path
+    yield SimpleNamespace(
+        source=source, lib=lib, stick=stick, engine=engine, profile=profile, run=run, tmp=folder
     )
+    gc.collect()
+    folder.rename(tempfile.mkdtemp(dir=folder.parent, prefix="used-") + "/rig")
 
 
 def _baseline(stick: Path) -> dict:
