@@ -2806,6 +2806,19 @@ Ask `check` again until it gives a truthy result or `timeoutMs` has passed.
 
 pollUntil: the boot read of the remembered library mode waits with it until the backend answers (the desktop sidecar prints its token secon…
 
+### `frontend/src/utils/rankingSession.js`
+
+Ranking mode without the DOM: what the view shows for a queue, and what a save did (stay on the track or go on).
+
+- `emptyQueueText()` — export const rankingQueue = (rows, mode) => { const tracks = rows.map((row) => (row.ID ?
+- `queueProgress()` — export const rankingScreen = (sourceState, index, total) => { if (sourceState !== 'ready') return s…
+- `createSaveGate()` — export const changedMyTags = (stored, current) => { if (!stored || !current) return null; const bef…
+- `saveRankedTrack()` — Writes one ranked track.
+
+### `frontend/src/utils/rankingSession.test.js`
+
+rankingSession: a refused save keeps the ranking view on its track, a My Tag failure does not, and the counter stays within the queue.
+
 ### `frontend/src/utils/rememberedMode.js`
 
 Boot: open the library mode the user told the app to remember.
@@ -6456,6 +6469,15 @@ Lossy origins: a converted lossy file is never rated lossless (app/quality_audit
 - `test_unreadable_lossy_source_counts_as_unknown_not_as_lossless()`
 - `test_record_without_origin_drops_an_old_one_and_never_raises()`
 - `test_limiting_kbps_lists_mp3_and_other_low_origins()`
+
+### `tests/test_ranking_xml_file_rating.py`
+
+An edit of an XML library writes the rating into the audio file in stars.
+
+- `xml_lib()`
+- `test_ranking_rating_reaches_the_file_in_stars()`
+- `test_batch_edit_takes_both_scales()`
+- `test_live_rating_is_not_rescaled()`
 
 ### `tests/test_rate_limit.py`
 

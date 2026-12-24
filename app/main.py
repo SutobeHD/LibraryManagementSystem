@@ -3562,6 +3562,21 @@ def _tag_file_paths(track_ids: list[str]) -> list[str]:
     return paths
 
 
+# A Rekordbox XML stores one star as 51 (five as 255); file tags take 0-5 stars.
+_XML_RATING_STEP = 51
+
+
+def _file_tag_values(updates: dict[str, Any]) -> dict[str, Any]:
+    """``updates`` on the scale of the tag writer: an XML rating above 5 in stars.
+
+    The writer clamps at five stars, so a raw 51 (one star) became five in the file.
+    """
+    rating = updates.get("Rating")
+    if db.mode != "xml" or not isinstance(rating, int) or rating <= 5:
+        return updates
+    return {**updates, "Rating": round(rating / _XML_RATING_STEP)}
+
+
 def _file_tag_writeback(track_ids: list[str], updates: dict[str, Any]) -> dict[str, str]:
     """Mirror ``updates`` into each track's audio file tags, after the library write.
 
@@ -3582,11 +3597,12 @@ def _file_tag_writeback(track_ids: list[str], updates: dict[str, Any]) -> dict[s
         return dict.fromkeys(track_ids, "error")
     if not enabled:
         return status
+    values = _file_tag_values(updates)
     for tid in status:
         try:
             src = (db.get_track_details(tid) or {}).get("path")
             if src and not str(src).startswith(_STREAMING_PREFIXES):
-                ok = audio_tags.write_tags(src, updates)
+                ok = audio_tags.write_tags(src, values)
                 status[tid] = "written" if ok else "failed"
         except Exception as exc:
             logger.warning(f"Tag write-back skipped for {tid}: {exc}")
