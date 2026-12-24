@@ -3463,6 +3463,7 @@ Pytest fixtures shared across the suite.
 
 - `auth_token()` — Pin ``app.auth.SESSION_TOKEN`` to ``TEST_SESSION_TOKEN`` for the test.
 - `anlz_cache_sandbox()` — Point the LMS ANLZ cache at the session's temp dir, never the user's cache.
+- `no_wal_settle_wait()` — Every stick sync waits twice 0.5 s after closing its database; a temp dir needs none.
 - `empty_library()` — Swap ``app.main.db`` for a library that knows no tracks.
 - `pytest_configure()` — Register the ``no_auth`` marker so ``--strict-markers`` is happy.
 
@@ -4908,6 +4909,17 @@ Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md.
 - `test_round_trip_after_a_release_cut_and_one_fold()` — A release cut empties [Unreleased]; after the next fold of one fragment the top
 - `test_round_trip_leaves_out_what_a_fold_cannot_reproduce()`
 - `test_repo_fragments_pass_check()` — Same as the CI step: every fragment committed in changelog.d/ is well-formed.
+
+### `tests/test_ci_test_parts.py`
+
+scripts/ci_test_parts.py: the CI parts hold every test file exactly once.
+
+- `parts()`
+- `test_every_file_is_in_exactly_one_part()`
+- `test_heavy_files_exist_and_do_not_share_a_part()`
+- `test_a_lost_and_a_doubled_test_are_named()`
+- `test_check_fails_when_a_part_misses_a_file()`
+- `test_part_out_of_range_is_refused()`
 
 ### `tests/test_clean_titles.py`
 
@@ -7493,6 +7505,8 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `test_set_aside_keeps_every_old_database_with_its_wal()`
 - `onelib()`
 - `no_analysis()`
+- `first_syncs()` — Fresh sticks written once per kind of library: (folder, source).
+- `synced()` — `synced(n)`: a library of n tracks in `tmp_path` and a stick after its first sync.
 - `test_fresh_stick_writes_no_history()`
 - `test_resync_keeps_rows_of_played_tracks()`
 - `test_track_that_left_drops_its_plays_new_track_gets_a_template_row()`
@@ -7619,7 +7633,8 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_options_parse_validates_and_drops_play_counts()`
 - `test_decision_table()`
 - `test_replace_tags_swaps_one_category_and_keeps_the_file_valid()`
-- `rig()`
+- `synced_folder()` — A library of 6 tracks and its stick after a normal sync, written once.
+- `rig()` — The synced stick with its library, a fresh copy (mtimes kept) for each test.
 - `test_a_normal_sync_seeds_the_baseline_and_an_unchanged_stick_is_not_written()`
 - `test_manual_pc_main_category_choice_keeps_unticked_values_on_the_stick()`
 - `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`
@@ -7990,6 +8005,17 @@ Fold changelog fragments from changelog.d/ into the [Unreleased] section of CHAN
 
 Fail if mypy reports any `attr-defined` error in app/.
 
+- `main()`
+
+### `scripts/ci_test_parts.py`
+
+Split the pytest files into parts for the CI matrix, and prove nothing got lost.
+
+- `test_files()` — Every file pytest collects from ``tests/`` (``python_files`` in pyproject.toml).
+- `split()` — ``files`` in ``parts`` lists of about equal work, each file in exactly one.
+- `difference()` — One line per test that the parts run less or more often than the full suite.
+- `collect()` — Node ids pytest collects for ``targets``.
+- `check()` — 0 when the parts together collect exactly what ``pytest tests/`` collects.
 - `main()`
 
 ### `scripts/compare_rekordbox.py`
