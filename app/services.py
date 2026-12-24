@@ -22,6 +22,7 @@ from mutagen.id3 import APIC, ID3
 from .analysis_cache import DEFAULT_DEPTH, DEPTH_RANK
 from .config import EXPORT_DIR, FFMPEG_BIN, REKORDBOX_ROOT
 from .database import db, db_lock
+from .library_format_swap import file_type_for
 
 try:
     import soundfile as sf
@@ -532,7 +533,45 @@ class AudioEngine:
             if not db.save():  # XML file not writable: take the row out of memory again
                 db.delete_track(tid)
                 raise RuntimeError("the library file could not be saved")
-            return RenderedEdit(str(tid), None)
+            note = (
+                AudioEngine._row_gap_note(live, str(tid), track_data) if live is not None else None
+            )
+            return RenderedEdit(str(tid), note)
+
+    @staticmethod
+    def _row_gap_note(live: Any, tid: str, track_data: dict[str, Any]) -> str | None:
+        """Sentence for the user when length, BPM or file type did not land in master.db.
+
+        ``LiveRekordboxDB.add_track`` only logs a refused write of these columns and still
+        returns the id, so the row is read back and compared. None when all is there.
+        """
+        try:
+            row = live.db.get_content_by_id(tid)
+        except Exception as e:  # rbox raises its own error types
+            logger.error("op=render_row tid=%s read-back failed: %s", tid, e)
+            return f"Added to the library, but its details could not be checked: {e}"
+        try:
+            bpm = round(float(track_data.get("BPM") or 0) * 100)
+        except (TypeError, ValueError):
+            bpm = 0
+        wanted = {
+            "length": ("length", round(float(track_data["TotalTime"]))),
+            "BPM": ("bpm", bpm),
+            "file type": ("file_type", file_type_for(track_data["path"])),
+        }
+        # 0 = the writer had nothing to write (source without BPM, edit under a second)
+        missing = [
+            label
+            for label, (column, value) in wanted.items()
+            if value > 0 and getattr(row, column, None) != value
+        ]
+        if not missing:
+            return None
+        logger.error("op=render_row tid=%s incomplete: missing %s", tid, missing)
+        return (
+            "Added to the library, but its details are incomplete: "
+            f"{', '.join(missing)} could not be written."
+        )
 
     @staticmethod
     def slice_audio(source_path: str, start: float, end: float):

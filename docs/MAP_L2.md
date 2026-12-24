@@ -3019,7 +3019,7 @@ PRIVACY: do not hold the actual OAuth token in React state — the real
 
 ### `frontend/src/components/ToastContext.jsx`
 
-*(no module docstring)*
+A counter, not Date.now(): two toasts of the same millisecond shared an id, so the
 
 - `useToast()`
 - `ToastProvider()`
@@ -6583,6 +6583,7 @@ The library row a DAW render adds must point at the rendered file and carry its 
 - `test_live_render_answers_the_id_master_db_gave()`
 - `test_failed_row_write_answers_no_id()`
 - `test_row_created_but_not_filled_is_reported_as_incomplete()`
+- `test_refused_analysis_columns_are_reported()` — The live writer only logs this failure and still returns the id.
 - `test_second_export_to_the_same_file_adds_no_second_row()`
 - `test_unsaved_xml_library_takes_the_row_back()`
 - `test_xml_mode_never_scans_for_rekordbox()`
