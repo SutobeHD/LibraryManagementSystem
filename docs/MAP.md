@@ -440,6 +440,7 @@
 | `tests/test_logging_redaction.py` | Unit tests for `app.logging_utils.RedactingFormatter`. |
 | `tests/test_main_route_table.py` | app/main.py defines each top-level name once, so no request model or handler is shadowed. |
 | `tests/test_main_security.py` | Regression tests for ``POST /api/file/reveal`` sandbox. |
+| `tests/test_master_db_lock_guard.py` | Every writer of Rekordbox's ``master.db`` holds ``_db_write_lock``: checked on the source. |
 | `tests/test_metadata_fixer_applier.py` | metadata-fixer apply/revert tests (T5 — app/metadata_fixer/applier.py). |
 | `tests/test_metadata_fixer_detector.py` | M0 detector tests — read-only malformation detection. |
 | `tests/test_metadata_fixer_formats.py` | T3 (M0 gate, PC part): per-format tag round trip of a metadata-fixer apply + revert. |
