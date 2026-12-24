@@ -75,7 +75,7 @@ Context (not the user's words): point 7 = metadata sync modes of the USB view (s
 
 ### 2026-12-23 — PC re-proof (T6)
 
-Library copy (5075 tracks), folder sticks, playlist of 24 tracks (393 MB). Syncs through `POST /api/usb/sync`, edits through `PATCH /api/tracks/batch`; after each step a separate process read `master.db` (copy), `exportLibrary.db`, `export.pdb`, `rekordbox.xml`, baseline, sha256 of the stick files. "Quiet" = next run says `Nothing to write`, 0 stick files changed.
+Library copy (5075 tracks), folder sticks, playlist of 24 tracks (393 MB). Syncs through `POST /api/usb/sync`, edits through `PATCH /api/tracks/batch`; after each step a separate process read `master.db` (copy), `exportLibrary.db`, `export.pdb`, `rekordbox.xml`, baseline, sha256 of the stick files. "Quiet" = next run says `Nothing to write`, 0 stick files changed. Rekordbox was open on the PC: all steps, `PATCH` edits included, ran with rbox's process check switched off (library copy only); only the 409 step used the real check.
 
 | Step | Expected | Found |
 |---|---|---|
@@ -87,7 +87,7 @@ Library copy (5075 tracks), folder sticks, playlist of 24 tracks (393 MB). Syncs
 | Stick rating + colour changed, other PC rating changed, baseline deleted -> Smart | no pull, UI says why | into library 0, message `2 value(s) differ with no earlier sync ...`, PC edit pushed, baseline 24 back; PC is Main settles |
 | Genre edit during audio copy of a normal sync (3 runs, after 6/6/22 files) -> PC is Main | stale stick rewritten | `exportLibrary.db` + `export.pdb` rewritten (`1 track(s) changed in the library since the last stick write`); quiet |
 | Both sides changed -> preview, Smart | preview writes nothing, newer side wins, UI says so | 3 conflicts; stick newer -> `master.db`, PC newer -> stick; message + `conflict_details` name the winner; quiet |
-| Rekordbox running -> USB is Main / Smart pull | 409, nothing written | 409 both, nothing written |
+| Rekordbox running (real process check) -> USB is Main / Smart pull / `PATCH` edit | 409, nothing written | 409 all three, nothing written |
 | USB is Main (process check off, copy) | row values into library, cues/grid not | 4 values / 2 tracks, cue/grid categories reported as skipped, stick unchanged except baseline; next Smart rebuilds `export.pdb`, then quiet |
 | Stick of the version before PR #141 (no baseline) -> Smart | no pull, stick value kept | into library 0, newer PC rating pushed, baseline 24; PC is Main settles |
 | Play history (3 lists, 24 plays) through Smart, PC is Main, Smart pull, normal sync | unchanged | lists, order, play counts identical 4/4 |
@@ -95,6 +95,7 @@ Library copy (5075 tracks), folder sticks, playlist of 24 tracks (393 MB). Syncs
 | Audio | untouched | 24/24 sha256 = source on 3 sticks |
 
 - Not covered: stick -> PC with Rekordbox really closed, real USB drive / CDJ, XML mode, memory cues + grid tags individually (2026-12-16 run had them).
+- XML mode, found in the review of PR #158 (4-track `rekordbox.xml`, older than this PR, registry todo): the raw XML rating (0/51/../255) is clamped with `min(5, ...)`, so every rated track gets 5 stars on the stick and changes between non-zero ratings compare as equal. Needs /51; the track table saves 1-5 in XML mode too, so that has to change with it.
 - New gaps (registry todo): stick `rekordbox.xml` has no Genre in live mode (0 of 24); stick BPM kept by Smart reaches `export.pdb` only with the next rewrite.
 
 ## Recommendation
