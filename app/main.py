@@ -2048,8 +2048,7 @@ def artist_projection_status():
 # ToU guardrails (owner decision, docs/research/implement/inprogress_library-artist-hub.md):
 # the catalogue is fetched WHEN THE USER SELECTS AN ARTIST — never speculatively, never
 # for an artist nobody bound. Every fetch carries a `CallBudget` (hard per-run cap,
-# logged), the payload lands in the sidecar's TTL cache and not in a permanent mirror,
-# and the batch download does NOT inherit `sc_aggressive_mode`.
+# logged), and the payload lands in the sidecar's TTL cache, not in a permanent mirror.
 
 ARTIST_JOB_DOWNLOAD = "download_missing"
 
@@ -3017,8 +3016,6 @@ async def _run_artist_download(
     Per track it calls `sc_downloader.download_track` — the same entry point the
     single-track path uses, so the host allowlist, the size cap, the snipped / 401 / 403
     gates and the dedupe registry all still apply and none of it is reimplemented here.
-    `allow_aggressive=False` is the one deviation: `sc_aggressive_mode` is an opt-in for
-    a track the user picked by hand, and a batch must not inherit it.
 
     Sequential on purpose: parallel fan-out across an artist's catalogue is exactly the
     bulk-scraper shape the ToU guardrails rule out.
@@ -3075,7 +3072,6 @@ async def _run_artist_download(
                     duration_ms=int(track.get("duration_ms") or 0),
                     downloadable=bool(track.get("downloadable")),
                     auth_token=auth_token,
-                    allow_aggressive=False,
                     on_complete=_on_complete,
                 )
                 signalled = await loop.run_in_executor(

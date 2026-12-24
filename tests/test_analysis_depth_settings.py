@@ -103,6 +103,16 @@ class TestSettingsManagerDepth:
         SettingsManager.save(SettingsManager.load())
         assert "analysis_quality" not in json.loads(cfg.read_text(encoding="utf-8"))
 
+    def test_removed_soundcloud_switch_keys_load_and_drop_on_save(self, cfg: Path) -> None:
+        old = {"sc_aggressive_mode": True, "_sc_expert_clicks": 7, "_sc_expert_revealed": True}
+        cfg.write_text(json.dumps({**old, "theme": "light", "http_proxy": "x"}), encoding="utf-8")
+        loaded = SettingsManager.load()
+        assert old.keys().isdisjoint(loaded)
+        SettingsManager.save(loaded)
+        stored = json.loads(cfg.read_text(encoding="utf-8"))
+        assert old.keys().isdisjoint(stored)
+        assert (stored["theme"], stored["http_proxy"]) == ("light", "x")
+
 
 # --- SetReq ------------------------------------------------------------------------
 
@@ -135,6 +145,19 @@ def test_settings_post_stores_analysis_depth(
     assert r.status_code == 200, r.text
     assert json.loads(cfg.read_text(encoding="utf-8"))["analysis_depth"] == "high"
     assert _get("/api/settings").json()["analysis_depth"] == "high"
+
+
+def test_settings_get_then_post_drops_the_removed_soundcloud_switch(
+    cfg: Path, auth_token: dict[str, str], quiet_settings_side_effects: None
+) -> None:
+    old = {"sc_aggressive_mode": True, "_sc_expert_clicks": 7, "_sc_expert_revealed": True}
+    cfg.write_text(json.dumps({**old, "theme": "light"}), encoding="utf-8")
+    body = _get("/api/settings").json()
+    assert old.keys().isdisjoint(body)
+    assert _post("/api/settings", auth_token, body).status_code == 200
+    stored = json.loads(cfg.read_text(encoding="utf-8"))
+    assert old.keys().isdisjoint(stored)
+    assert stored["theme"] == "light"
 
 
 def test_settings_post_rejects_an_unknown_depth(
