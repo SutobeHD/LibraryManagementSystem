@@ -336,7 +336,7 @@ class TestTranscodingResolve:
             return _Resp(body={"url": "https://cf-hls-media.sndcdn.com/x.m3u8"})
 
         monkeypatch.setattr(dl.requests, "get", get)
-        out = dl._resolve_stream_via_transcodings("1", None, allow_aggressive=False)
+        out = dl._resolve_stream_via_transcodings("1", None)
         assert out is not None and out["protocol"] == "hls"
         assert {p["client_id"] for p in seen} == {"web-player-id"}
 
@@ -365,7 +365,7 @@ class TestTranscodingResolve:
             ]
         )
         monkeypatch.setattr(dl.requests, "get", rec)
-        out = dl._resolve_stream_via_transcodings("1", _TOKEN, allow_aggressive=False)
+        out = dl._resolve_stream_via_transcodings("1", _TOKEN)
         assert out is not None
         assert rec.calls[0] == ("https://api-v2.soundcloud.com/tracks/1", True)
         assert rec.calls[1] == ("https://attacker.example.com/sign", False)
@@ -401,7 +401,17 @@ class TestTranscodingChoice:
             )
 
         monkeypatch.setattr(dl.requests, "get", get)
-        return dl._resolve_stream_via_transcodings("1", None, allow_aggressive=False), signed
+        return dl._resolve_stream_via_transcodings("1", None), signed
+
+    def test_snipped_only_track_is_refused_unsigned(self, monkeypatch) -> None:
+        preview = {**_tc("progressive", "sq", "mp3_1_0"), "snipped": True}
+        assert self._pick(monkeypatch, [preview]) == (None, [])
+
+    def test_full_stream_beats_a_better_ranked_preview(self, monkeypatch) -> None:
+        preview = {**_tc("progressive", "hq", "aac_256k"), "snipped": True}
+        out, signed = self._pick(monkeypatch, [preview, _tc("hls", "lq", "aac_96k")])
+        assert out is not None and out["quality"] == "lq"
+        assert [url.split("/")[-2] for url in signed] == ["aac_96k"]
 
     def test_sq_beats_an_lq_entry_listed_first(self, monkeypatch) -> None:
         out, signed = self._pick(

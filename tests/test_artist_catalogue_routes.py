@@ -19,8 +19,7 @@ The contracts under test, all of them things this feature has previously got wro
 * the per-run cap (``ARTIST_DOWNLOAD_MAX_TRACKS``) is refused, not silently trimmed.
 * the auto-queue path may only pick what the identity layer marked
   ``auto_queue_allowed`` (role ``primary``/``remixer`` at high/medium confidence); a
-  review-bucket row has to be named explicitly (threat T11). And no queued download
-  inherits ``sc_aggressive_mode`` (ToU guardrail).
+  review-bucket row has to be named explicitly (threat T11).
 
 **No network, no real credentials, no real library.** ``sc_api.get_user_tracks`` /
 ``search_tracks_many`` / ``get_user_reposts`` / ``resolve_user`` and
@@ -711,18 +710,6 @@ def test_a_registry_skip_is_reported_as_skipped_not_downloaded(
     assert {e["error"] for e in data["errors"]} == {"already downloaded"}
 
 
-def test_batch_never_inherits_aggressive_mode(fetched: str, downloads, auth_token) -> None:
-    _request(
-        "POST",
-        f"/api/artists/{fetched}/download-missing",
-        json={"auto_queue": True},
-        headers=auth_token,
-    )
-
-    assert downloads
-    assert all(call["allow_aggressive"] is False for call in downloads)
-
-
 def test_auto_queue_takes_their_music_and_nothing_from_the_review_buckets(
     fetched: str, downloads, auth_token
 ) -> None:
@@ -884,76 +871,6 @@ def test_lock_is_released_so_the_next_run_starts(fetched: str, downloads, auth_t
     assert first.status_code == 200
     assert second.status_code == 200
     assert main._artist_download_lock.locked() is False
-
-
-# ---------------------------------------------------------------------------
-# ToU guardrail: aggressive_mode stops at the downloader boundary
-# ---------------------------------------------------------------------------
-
-
-class _FakeResponse:
-    def __init__(self, payload: dict[str, Any]) -> None:
-        self.status_code = 200
-        self._payload = payload
-
-    def raise_for_status(self) -> None:
-        return None
-
-    def json(self) -> dict[str, Any]:
-        return self._payload
-
-
-@pytest.fixture
-def snipped_only_track(monkeypatch):
-    """A track SoundCloud exposes to this account as a 30 s preview only.
-
-    Plus `sc_aggressive_mode = true`, i.e. the hidden per-track opt-in is ON. All HTTP is
-    replaced; nothing here reaches SoundCloud.
-    """
-    from app import services, soundcloud_api
-    from app import soundcloud_downloader as sc_dl
-
-    metadata = {
-        "media": {
-            "transcodings": [
-                {
-                    "snipped": True,
-                    "quality": "sq",
-                    "url": "https://api-v2.soundcloud.com/media/x/stream/progressive",
-                    "format": {"protocol": "progressive", "mime_type": "audio/mpeg"},
-                }
-            ]
-        },
-        "track_authorization": "ta",
-    }
-
-    def _fake_get(url: str, **_kw: Any) -> _FakeResponse:
-        if "/media/" in url:
-            return _FakeResponse({"url": "https://cf-media.sndcdn.com/signed.mp3"})
-        return _FakeResponse(metadata)
-
-    monkeypatch.setattr(sc_dl.requests, "get", _fake_get)
-    monkeypatch.setattr(soundcloud_api, "get_sc_client_id", lambda: "test-client-id")
-    monkeypatch.setattr(
-        services.SettingsManager, "load", staticmethod(lambda: {"sc_aggressive_mode": True})
-    )
-    return sc_dl
-
-
-def test_aggressive_mode_still_applies_to_a_hand_picked_track(snipped_only_track) -> None:
-    """Control case: with the opt-in on, the single-track path does accept the preview."""
-    source = snipped_only_track._resolve_stream_via_transcodings("101", None)
-
-    assert source is not None
-
-
-def test_batch_path_refuses_the_preview_aggressive_mode_would_accept(snipped_only_track) -> None:
-    """`allow_aggressive=False` makes the setting unreachable — a batch never inherits it."""
-    source = snipped_only_track._resolve_stream_via_transcodings(
-        "101", None, allow_aggressive=False
-    )
-
-    assert source is None
 
 
 class TestEverySourceReportsItsOwnStatus:
