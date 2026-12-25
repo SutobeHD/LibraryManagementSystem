@@ -192,7 +192,8 @@ const SettingsExport = ({ settings, setSettings }) => {
                 </Field>
                 <p className="text-xs text-ink-muted">
                     Writes <span className="font-mono">exports/&lt;name&gt;.xml</span> — a folder
-                    exports its whole subtree. Streaming tracks have no local file and are skipped.
+                    exports its whole subtree, the whole library all playlists. Streaming tracks
+                    have no local file and are skipped.
                 </p>
                 <div className="grid grid-cols-2 gap-3">
                     <button

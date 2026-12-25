@@ -76,10 +76,9 @@ class TestSerialisedDecorator:
         ],
     )
     def test_method_is_wrapped(self, method_name: str) -> None:
-        """The module-level for-loop should have wrapped every mutator
-        in `_serialised`. Wrapped methods carry the closure cell
-        referencing `_db_write_lock` — `functools.wraps` preserves
-        `__wrapped__` so we can detect the decoration."""
+        """`serialise_mutators` should have wrapped every mutator in
+        `_serialised`. `functools.wraps` leaves `__wrapped__`, so we can
+        detect the decoration."""
         method = getattr(RekordboxDB, method_name)
         assert hasattr(method, "__wrapped__"), (
             f"{method_name} is not decorated with @_serialised — "

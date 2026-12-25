@@ -108,8 +108,16 @@
 | `app/usb_pdb.py` | USB export.pdb writer — legacy CDJ DeviceLibrary format. |
 | `app/variant_detector.py` | variant_detector — title-only variant classifier + clusterer (M1). |
 | `app/variant_schema.py` | variant_schema — DDL + idempotent migration runner for the variants sidecar. |
+| `app/xml_cleaner/__init__.py` | XML Cleaner: defect report of a Rekordbox library XML and a clean copy of it. |
+| `app/xml_cleaner/audio_twins.py` | Twins that are different files with the same audio. |
+| `app/xml_cleaner/defects.py` | Defect report over an ``XmlIndex``: what is wrong, and what the fix would write. |
+| `app/xml_cleaner/files.py` | Where a track's ``Location`` points and whether that file is there. |
+| `app/xml_cleaner/routes.py` | ``/api/xml/clean/*``: report on a Rekordbox XML, preview of the fixes, clean copy. |
+| `app/xml_cleaner/service.py` | One scan in memory, one background job at a time: scan a file, then write its clean copy. |
+| `app/xml_cleaner/source.py` | Byte-exact index of a Rekordbox library XML, read in one streaming pass. |
+| `app/xml_cleaner/writer.py` | Write the clean copy: the user's picks -> ``Outcome`` -> byte edits -> new file -> check. |
 | `app/xml_generator.py` | Rekordbox collection XML (DJ_PLAYLISTS) writer for the /api/rekordbox/export bridge. |
-| `app/xml_upload.py` | Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/clean``). |
+| `app/xml_upload.py` | Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/import``). |
 
 ## frontend/src/ — React Frontend
 
@@ -234,6 +242,8 @@
 | `frontend/src/utils/trackSearch.test.js` | *(no module docstring)* |
 | `frontend/src/utils/trackSort.js` | Sort helpers for TrackTable. |
 | `frontend/src/utils/trackSort.test.js` | *(no module docstring)* |
+| `frontend/src/utils/xmlCleaner.js` | Texts and picks of the XML Cleaner (backend: app/xml_cleaner). |
+| `frontend/src/utils/xmlCleaner.test.js` | *(no module docstring)* |
 | `frontend/src/utils/xmlLibrary.js` | Opening and creating XML libraries (standalone mode) without losing one. |
 | `frontend/src/utils/xmlLibrary.test.js` | A library file is only created when the backend says it is missing, and only replaced after the user agreed. |
 | `frontend/src/components/ArtistHubView.jsx` | *(no module docstring)* |
@@ -272,7 +282,9 @@
 | `frontend/src/components/UsbView.jsx` | UsbView — Melodex-styled USB device manager (container). |
 | `frontend/src/components/UtilitiesView.jsx` | UtilitiesView — router for the Utilities workspace. |
 | `frontend/src/components/WaveformEditor.jsx` | Waveform editor used by Ranking mode (simpleMode): master + overview WaveSurfer, 3-band layers. |
+| `frontend/src/components/XmlCleanReport.jsx` | *(no module docstring)* |
 | `frontend/src/components/XmlCleanView.jsx` | *(no module docstring)* |
+| `frontend/src/components/XmlImportView.jsx` | *(no module docstring)* |
 | `frontend/src/components/artistHub/ArtistDetail.jsx` | *(no module docstring)* |
 | `frontend/src/components/artistHub/ArtistLinks.jsx` | *(no module docstring)* |
 | `frontend/src/components/artistHub/AssignArtistModal.jsx` | assignArtistModal — "Artist zuordnen…" from any track table in the app. |
@@ -444,6 +456,7 @@
 | `tests/test_logging_redaction.py` | Unit tests for `app.logging_utils.RedactingFormatter`. |
 | `tests/test_main_route_table.py` | app/main.py defines each top-level name once, so no request model or handler is shadowed. |
 | `tests/test_main_security.py` | Regression tests for ``POST /api/file/reveal`` sandbox. |
+| `tests/test_master_db_lock_guard.py` | Every writer of Rekordbox's ``master.db`` holds ``_db_write_lock``: checked on the source. |
 | `tests/test_metadata_fixer_applier.py` | metadata-fixer apply/revert tests (T5 — app/metadata_fixer/applier.py). |
 | `tests/test_metadata_fixer_detector.py` | M0 detector tests — read-only malformation detection. |
 | `tests/test_metadata_fixer_formats.py` | T3 (M0 gate, PC part): per-format tag round trip of a metadata-fixer apply + revert. |
@@ -533,11 +546,16 @@
 | `tests/test_variant_schema.py` | Tests for app/variant_schema.py — variants.db DDL + migration runner. |
 | `tests/test_waveform_cache.py` | GET /api/audio/waveform: off-loop compute, disk cache, in-flight dedup. |
 | `tests/test_worker_processes.py` | Pool workers must not outlive the backend process. |
-| `tests/test_xml_clean_offloop.py` | POST /api/xml/clean: upload copy + full library reload run off the event loop. |
+| `tests/test_xml_clean_offloop.py` | POST /api/xml/import: upload copy + full library reload run off the event loop. |
+| `tests/test_xml_cleaner_fixes.py` | XML Cleaner: what the report finds, and what the clean copy holds. |
+| `tests/test_xml_cleaner_random.py` | XML Cleaner: random libraries with random picks, compared file by file with the copy. |
+| `tests/test_xml_cleaner_routes.py` | ``/api/xml/clean/*``: scan, preview, write as background jobs; the open library stays. |
+| `tests/test_xml_cleaner_source.py` | XML Cleaner index: exact byte ranges, refused files, repaired characters. |
 | `tests/test_xml_generator.py` | Tests for app/xml_generator.py — Rekordbox collection XML export. |
 | `tests/test_xml_library_load.py` | Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``). |
 | `tests/test_xml_library_safe.py` | The XML library file is never lost: forbidden characters, crashes, other programs, /new. |
-| `tests/test_xml_upload.py` | POST /api/xml/clean: refuse a live library, never lose the previous XML library. |
+| `tests/test_xml_upload.py` | POST /api/xml/import: refuse a live library, never lose the previous XML library. |
+| `tests/xml_cleaner_fixture.py` | A Rekordbox XML with every defect the XML Cleaner knows, for its tests. |
 
 ## scripts/ — Dev/Build Utilities
 
