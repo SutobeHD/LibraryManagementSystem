@@ -44,6 +44,7 @@ import {
     usbDeviceMenuItems,
     usbViewMenuItems,
     xmlCleanMenuItems,
+    xmlImportMenuItems,
 } from './viewMenus.js';
 
 const ids = (items) => items.map((i) => (i.separator ? '|' : i.id));
@@ -534,6 +535,20 @@ test('duplicate finder groups, cards and empty state', () => {
     assert.equal(byId(other, 'remove-on-merge').checked, true);
     byId(other, 'remove-on-merge').onSelect();
     assert.deepEqual(calls.at(-1), ['toggleRemove']);
+    // Live library: the tick merges, nothing is removed; a merged duplicate has no tick.
+    const live = duplicateTrackMenuItems(
+        { path: 'C:/a.mp3' },
+        { isMaster: false, willRemove: true, live: true },
+        handlers
+    );
+    assert.equal(byId(live, 'remove-on-merge').label, 'Merge into the kept track');
+    const merged = duplicateTrackMenuItems(
+        { path: 'C:/a.mp3' },
+        { isMaster: false, willRemove: false, live: true, merged: true },
+        handlers
+    );
+    assert.deepEqual(ids(merged), ['keep', '|', 'reveal', 'copy-path']);
+    assert.equal(byId(merged, 'keep').disabled, true);
     const noToggle = duplicateTrackMenuItems(
         { path: 'C:/a.mp3' },
         { isMaster: false, willRemove: false },
@@ -630,18 +645,46 @@ test('audio import rows by status, and the page', () => {
     assert.equal(byId(page, 'start').disabled, true);
 });
 
-test('xml cleaner menu follows the page state', () => {
+test('xml import menu follows the page state', () => {
     const { handlers } = recorder();
-    assert.deepEqual(ids(xmlCleanMenuItems({}, handlers)), ['choose']);
-    assert.deepEqual(ids(xmlCleanMenuItems({ hasFile: true }, handlers)), ['choose', 'scan']);
-    const scanning = xmlCleanMenuItems({ hasFile: true, scanning: true }, handlers);
+    assert.deepEqual(ids(xmlImportMenuItems({}, handlers)), ['choose']);
+    assert.deepEqual(ids(xmlImportMenuItems({ hasFile: true }, handlers)), ['choose', 'scan']);
+    const scanning = xmlImportMenuItems({ hasFile: true, scanning: true }, handlers);
     assert.equal(byId(scanning, 'scan').disabled, true);
-    assert.deepEqual(ids(xmlCleanMenuItems({ hasFile: true, hasResult: true }, handlers)), [
+    assert.deepEqual(ids(xmlImportMenuItems({ hasFile: true, hasResult: true }, handlers)), [
         'reset',
     ]);
-    assert.deepEqual(ids(xmlCleanMenuItems({ error: 'bad xml' }, handlers)), [
+    assert.deepEqual(ids(xmlImportMenuItems({ error: 'bad xml' }, handlers)), [
         'choose',
         '|',
         'copy-error',
     ]);
+});
+
+test('xml cleaner menu: page, report and one finding', () => {
+    const { calls, handlers } = recorder();
+    assert.deepEqual(ids(xmlCleanMenuItems({}, handlers)), ['choose']);
+    assert.deepEqual(ids(xmlCleanMenuItems({ copyPath: 'C:/x-clean.xml' }, handlers)), [
+        'copy-path',
+        'choose',
+    ]);
+    const row = { path: 'C:/a.mp3', picked: true, fixable: true };
+    const items = xmlCleanMenuItems({ hasReport: true, error: 'no room', row }, handlers);
+    assert.deepEqual(ids(items), [
+        'toggle-row',
+        'copy-row-path',
+        '|',
+        'write',
+        'choose',
+        '|',
+        'copy-error',
+    ]);
+    assert.equal(byId(items, 'toggle-row').label, 'Leave this as it is');
+    byId(items, 'copy-row-path').onSelect();
+    byId(items, 'choose').onSelect();
+    assert.deepEqual(calls, [['copy', 'C:/a.mp3'], ['reset']]);
+    const busy = xmlCleanMenuItems({ busy: true, hasReport: true, row }, handlers);
+    assert.ok(['toggle-row', 'write', 'choose'].every((id) => byId(busy, id).disabled));
+    const info = xmlCleanMenuItems({ hasReport: true, row: { path: '' } }, handlers);
+    assert.deepEqual(ids(info), ['write', 'choose']);
 });

@@ -459,7 +459,6 @@ def _normalize_track_id(raw) -> str | None:
 def _resolve_stream_via_transcodings(
     sc_track_id: str,
     auth_token: str | None,
-    allow_aggressive: bool = True,
 ) -> dict | None:
     """
     Resolve a signed CDN stream URL via the v2 `media.transcodings[]` array.
@@ -557,31 +556,7 @@ def _resolve_stream_via_transcodings(
     # SC serves when the user has NO full access to the track. Downloading the
     # preview and saving as a full file would be misleading and cross from
     # "what I can stream" into "what I'm circumventing".
-    #
-    # OPT-IN OVERRIDE: a hidden user setting (sc_aggressive_mode = true) skips
-    # this one gate: snipped transcodings join the candidates. Nothing else moves —
-    # DRM streams stay out, a 401/403 still ends the track, signing is unchanged.
-    # The user opts in via Settings; the registry row keeps the file size.
-    # `allow_aggressive=False` makes the setting unreachable: the artist batch path
-    # passes it so a per-track opt-in cannot silently become a bulk policy (ToU).
-    aggressive = False
-    if allow_aggressive:
-        try:
-            from .services import SettingsManager
-
-            aggressive = bool(SettingsManager.load().get("sc_aggressive_mode", False))
-        except Exception:
-            pass
-
-    if aggressive:
-        full_transcodings = list(transcodings)
-        if any(t.get("snipped") for t in full_transcodings):
-            logger.info(
-                "[SC-DL] sc_id=%s aggressive_mode=on — accepting snipped/preview transcodings",
-                sc_track_id,
-            )
-    else:
-        full_transcodings = [t for t in transcodings if not t.get("snipped", False)]
+    full_transcodings = [t for t in transcodings if not t.get("snipped", False)]
     if not full_transcodings:
         logger.warning(
             "[SC-DL] sc_id=%s only exposes snipped previews — "
@@ -1364,7 +1339,6 @@ class SoundCloudDownloader:
         downloadable: bool,
         auth_token: str | None = None,
         sc_playlist_title: str | None = None,
-        allow_aggressive: bool = True,
         on_complete: Callable | None = None,
     ) -> str:
         """
@@ -1386,9 +1360,6 @@ class SoundCloudDownloader:
           downloadable      : Must be True — from SC API 'downloadable' field
           auth_token        : OAuth access token (required for most downloads)
           sc_playlist_title : Optional source playlist name for auto-sort
-          allow_aggressive  : False makes `sc_aggressive_mode` unreachable for this
-                              track. The artist batch path passes False — that setting
-                              is a per-track opt-in, not a bulk policy.
           on_complete       : Optional callback(task_id: str, success: bool, file_path: Path | None)
         """
         task_id = f"sc_{sc_track_id}_{int(time.time())}"
@@ -1524,7 +1495,6 @@ class SoundCloudDownloader:
                     downloadable=downloadable,
                     auth_token=auth_token,
                     sc_playlist_title=sc_playlist_title,
-                    allow_aggressive=allow_aggressive,
                     on_complete=on_complete,
                 )
             except Exception as exc:
@@ -1558,7 +1528,6 @@ class SoundCloudDownloader:
         auth_token: str | None,
         sc_playlist_title: str | None,
         on_complete: Callable | None,
-        allow_aggressive: bool = True,
     ) -> None:
         """Full download + hash + registry pipeline. Runs in a background thread."""
 
@@ -1595,9 +1564,7 @@ class SoundCloudDownloader:
                     )
 
             if source is None:
-                source = _resolve_stream_via_transcodings(
-                    sc_track_id, auth_token, allow_aggressive=allow_aggressive
-                )
+                source = _resolve_stream_via_transcodings(sc_track_id, auth_token)
 
             if source is None:
                 err = (
@@ -1903,13 +1870,14 @@ class SoundCloudDownloader:
                     exc,
                     exc_info=True,
                 )
+                if not local_track_id:
+                    # Left at 'analyzing', every later request was skipped as a duplicate.
+                    # Before the task status: whoever sees "Analysis Failed" may retry at once.
+                    self._mark_import_failed(None, sc_track_id, f"Analyse fehlgeschlagen: {exc}")
                 if task_id:
                     self._update_task(
                         task_id, status="Analysis Failed", progress=100, error=str(exc)
                     )
-                if not local_track_id:
-                    # Left at 'analyzing', every later request was skipped as a duplicate.
-                    self._mark_import_failed(None, sc_track_id, f"Analyse fehlgeschlagen: {exc}")
 
         thread = threading.Thread(target=_analyze, daemon=True, name=f"sc-analyze-{sc_track_id}")
         thread.start()

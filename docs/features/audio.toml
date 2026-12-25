@@ -68,6 +68,7 @@ status = "research"
 research = "waveform-overhaul"
 branch = "claude/keen-galileo-61576d"
 desc = "Mehrere Render-Styles mit festen Paletten, >3 Bänder (nur Anzeige), einstellbare Schwellen mit Presets."
+user_part = "Entwurf auswählen"
 related = ["track-editor-panels", "appearance-settings"]
 todo = ["Styles Bars/Kontur/Mirror/Dots/Stereo-Split", "Paletten je Style + Default", "hartcodierte Bandfarben an Settings binden", "Multiband ohne N WaveSurfer-Instanzen"]
 notes = "Doc nur auf Branch (Port auf 485cbfe). gallant-Backup hat WIP-Farbpresets."
@@ -171,12 +172,14 @@ id = "daw-render-rekordbox-guard"
 group = "DAW-Editor"
 parent = "daw-export"
 name = "DAW-Export: Rekordbox-läuft-Prüfung"
-status = "planned"
-desc = "Der MP3-/FLAC-Export legt den fertigen Edit als Track in der Library an (WAV entsteht im Browser und legt keinen an). Läuft Rekordbox dabei, soll er wie die anderen master.db-Schreibwege mit einer klaren Meldung abbrechen, statt hinter Rekordbox' Rücken zu schreiben."
+status = "shipped"
+test = "testen"
+desc = "Der MP3-/FLAC-Export legt den fertigen Edit als Track in der Library an (WAV aus dem Studio-Dialog entsteht im Browser und legt keinen an; die Route selbst legt auch für WAV eine Zeile an). Läuft Rekordbox, bricht er vor dem Rendern mit 409 ab. Startet Rekordbox während des Exports, bleibt die Datei, die Library bleibt unberührt und der Dialog sagt es."
+paths = ["frontend/src/utils/renderOutcome.js", "frontend/src/utils/renderOutcome.test.js"]
 routes = ["/api/audio/render"]
 depends_on = ["rekordbox-running-guard"]
-todo = ["_reject_while_rekordbox_runs als Erstes in der Route POST /api/audio/render aufrufen (außerhalb des try, wie es der Docstring des Helfers verlangt)", "Test: Live-Modus + Rekordbox läuft -> 409, keine Datei gerendert, keine Zeile angelegt"]
-notes = "2026-12-23 aus daw-export herausgelöst: bleibt als kleiner Fix in 0.5, obwohl das Studio auf 'Nach 1.0' steht, weil er die echte master.db betrifft. Stand main 7d8c8c5: render() in app/main.py ruft die Prüfung nicht auf; die Zeile entsteht in AudioEngine.render_segment (app/services.py: db.add_track + db.save)."
+todo = ["Zweiter Export auf denselben Dateinamen überschreibt die Datei, die vorhandene Library-Zeile behält Länge und Werte des ersten (Live-Modus; der XML-Modus legt eine zweite Zeile mit gleichem Pfad an)", "Bricht das Füllen einer schon angelegten Live-Zeile ab, bleibt sie unvollständig stehen (rbox 0.1.7 kann keine Zeile löschen); die Antwort nennt es, nachtragen muss man selbst"]
+notes = "2026-12-24: Länge, BPM und Dateityp werden nach dem Anlegen aus master.db zurückgelesen; fehlen sie, steht es in library_note (add_track loggt diesen Fehler nur). Geprüft über die Route an einer Library-Kopie: zweites update_content verweigert -> ID plus Hinweis, Zeile ohne Länge; MP3/FLAC/WAV normal -> kein Hinweis. Schlägt nach dem Render das Kopieren oder Laden fehl, nennt der Dialog die Library-Zeile unter dem Fehler (UI nicht geprüft). Fix 2026-12-23 (fix/render-rekordbox-guard). Prüfung als erste Anweisung der Route, ein zweites Mal unter db_lock direkt vor der Zeile. track_id ist die ID, die die Library vergeben hat, sonst null; library_note nennt den Grund (vorher immer 'R_<Zeit>', auch wenn die Zeile fehlte). Geprüft über die Route an einer Library-Kopie (live, ffmpeg echt, Rekordbox-Zustand ersetzt, kein echter Prozess): WAV/MP3/FLAC je +1 Zeile (5079 -> 5082), ID in master.db wiedergefunden; gleicher Name noch einmal -> keine zweite Zeile; Rekordbox läuft -> 409, keine Datei, keine Zeile; startet während des Renders -> Datei, keine Zeile; Schreibfehler -> keine ID. XML-Modus: keine Prozesssuche. Zwei Aufrufer: ExportModal.jsx (Studio) und useWaveformInteractions.js (Standardname .wav, dort legt auch WAV eine Zeile an). Der zweite ist in der App nicht erreichbar: das Ranking nutzt den WaveformEditor nur mit simpleMode (WaveformSimpleView ohne EXPORT-Knopf, Strg+E aus). UI noch nicht geprüft."
 
 [[feature]]
 id = "daw-unsaved-changes-guard"
@@ -185,6 +188,7 @@ parent = "dj-edit-daw"
 name = "DAW: ungespeicherte Änderungen schützen"
 status = "idea"
 desc = "Wer im Studio einen anderen Track oder ein anderes Projekt lädt, verliert heute ungespeicherte Änderungen ohne Rückfrage. Die App soll das verhindern."
+user_part = "Entscheiden: Rückfrage oder automatisch speichern"
 related = ["rbep-projects"]
 todo = ["Entscheidung offen (daw-ungespeicherte-aenderungen in _decisions.toml): Rückfrage-Dialog oder Autosave"]
 notes = "2026-12-23 aus dj-edit-daw herausgelöst: bleibt als kleiner Fix in 0.5, obwohl das Studio auf 'Nach 1.0' steht, weil sonst Arbeit verloren geht. Stand main 7d8c8c5: project.dirty gibt es (Toolbar zeigt 'Unsaved changes'), die Ladewege (useTrackLoader.js, useDawProject.js, DawBrowser.jsx) fragen es nicht ab."
@@ -204,15 +208,16 @@ notes = "Verwaist, nirgends gemountet (nur EditorBrowser wird genutzt). EditorBr
 id = "track-editor-panels"
 group = "Track-Editor"
 name = "Cue/Loop/Beatgrid/Meta-Panels"
-status = "unmerged"
-test = "testen"
+status = "in_progress"
 research = "waveform-editor-extensions"
-branch = "backup/gallant-lumiere-2026-09-25"
+branch = "feat/track-edits-store"
+pr = 165
 desc = "Cue-, Loop-, Beatgrid- und Metadaten-Panels, 3-Schritt-Undo, Cue-Vorhören."
-depends_on = ["rekordbox-cue-beatgrid-write"]
-related = ["waveform-overhaul", "wavesurfer-waveform-editor"]
-todo = ["Panels gezielt portieren statt mergen (Facade 4a206e7 schon portiert)", "loop_numerator u32/u16-Fehler", "playheadStore-Ruckel-Fix aus dem WIP sichten", "Entschieden 2026-12-23 (track-editor-ort): eigene Seite Track-Editor, neu aus den getesteten Teilen, alter voller Editor-Modus kommt am Ende weg. Bauschritte: 1 Speicher für Änderungen, 2 Seite zum Ansehen, 3 Cues und Loops, 4 Komfort, 5 Beatgrid, 6 alten Modus entfernen", "Speichern nach Rekordbox braucht rekordbox-cue-beatgrid-write (Idee)"]
-notes = "PC-Test 2026-12-01: nicht testbar, nichts portiert - nur auf backup/gallant-lumiere-2026-09-25 (8 Commits, 30 Dateien, +3740 Zeilen inkl. 1051-Zeilen-Research-Doc); berührt die mit #77 gemergten Editor-Dateien (WaveformEditor, DjEditDaw, useTimelineRender, useWaveSurfer) und database.py (+126). Nur auf Backup-Branch. claude/gallant-lumiere-cff8ae hat Commits mit KIT-Mail - nie pushen."
+paths = ["app/track_edits/__init__.py", "app/track_edits/model.py", "app/track_edits/routes.py", "app/track_edits/schema.py", "tests/test_track_edits.py"]
+routes = ["/api/track-edits", "/api/track-edits/{tid}", "/api/track-edits/{tid}/cues", "/api/track-edits/{tid}/grid", "/api/track-edits/{tid}/{part}"]
+related = ["rekordbox-cue-beatgrid-write", "cues-beatgrid-io", "waveform-overhaul", "wavesurfer-waveform-editor"]
+todo = ["Seite Track-Editor (UI) auf /api/track-edits bauen", "Mirror-Modus: Tracks, deren Cues Rekordbox nie gespiegelt hat, sehen leer aus (bekannt: 23 Cues, Track 9918744); nur an cue_source = mirror erkennbar", "Wechselt die Cue-Quelle nach einem Edit (mirror <-> djmdCue), bleibt base_changed false, auch wenn die Cues wirklich anders sind; die Seite muss bei base_cue_source != cue_source und base_token != current_token selbst warnen", "Track 9918744: Grid mit 354 Beats in der .DAT, pyrekordbox lehnt die Datei ab (ConstError in entries) -> state error, Speichern gesperrt", "Track 192431933: ein Beat im Rekordbox-Grid steht außer der Reihe; unverändert ok, ein verschobenes Grid wird abgelehnt, bis er weg ist", "XML: Metro geht nicht in den Store; mit echtem Rekordbox-XML nicht geprüft", "Panels gezielt portieren statt mergen (Facade 4a206e7 schon portiert)", "loop_numerator u32/u16-Fehler", "playheadStore-Ruckel-Fix aus dem WIP sichten", "Entschieden 2026-12-23 (track-editor-ort): eigene Seite Track-Editor, neu aus den getesteten Teilen, alter voller Editor-Modus kommt am Ende weg. Bauschritte: 1 Speicher für Änderungen (gebaut), 2 Seite zum Ansehen, 3 Cues und Loops, 4 Komfort, 5 Beatgrid, 6 alten Modus entfernen", "Übertragen nach Rekordbox braucht rekordbox-cue-beatgrid-write (Idee); die Seite läuft ohne"]
+notes = "Bauschritt 1 von 6 (Speicher, ohne Oberfläche), Beleg 2026-12-23 auf Library-Kopie (5075 Tracks, Quelle mirror, 815 Cues, 3,89 Mio Beats): GET aller Tracks 200, Median 3,5 ms; Grid ok 5070 / none 4 / error 1; unverändert zurückgespeichert -> 0 Edits; 200 Tracks je Cue + Grid geändert, Library neu geladen -> 200 identisch, alle verworfen -> 0 übrig; 15712 Dateien (master.db + ANLZ) sha256-gleich. 409 body unter detail {reason, message, current}; base_token = Stand der Items, current_token = Library jetzt. 503-Text: 'library is loading' = warten, 'no library is loaded' = warten hilft nicht. Alte Panels: PC-Test 2026-12-01: nicht testbar, nichts portiert - nur auf backup/gallant-lumiere-2026-09-25 (8 Commits, 30 Dateien, +3740 Zeilen inkl. 1051-Zeilen-Research-Doc); berührt die mit #77 gemergten Editor-Dateien (WaveformEditor, DjEditDaw, useTimelineRender, useWaveSurfer) und database.py (+126). Nur auf Backup-Branch. claude/gallant-lumiere-cff8ae hat Commits mit KIT-Mail - nie pushen."
 
 # ── Rust-Audio (ungenutzt) ────────────────────────────────────────────────
 

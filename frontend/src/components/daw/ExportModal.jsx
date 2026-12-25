@@ -19,6 +19,7 @@ import * as DawEngine from '../../audio/DawEngine';
 import { timelineLength } from '../../audio/dawState/helpers';
 import api from '../../api/api';
 import { log } from '../../utils/log';
+import { libraryOutcome, renderErrorText } from '../../utils/renderOutcome';
 import { RENDER_API_TIMEOUT_MS, BLOB_URL_REVOKE_DELAY_MS } from '../../config/constants';
 
 // ─── TAURI HELPERS (graceful fallback for browser/dev) ──────────────────────────
@@ -125,6 +126,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
     const [progress, setProgress] = useState(0);
     const [errorMsg, setErrorMsg] = useState('');
     const [savedPath, setSavedPath] = useState('');
+    const [libraryResult, setLibraryResult] = useState(null); // MP3/FLAC only: { ok, text, rowText }
 
     // Resolve track metadata from correct state paths
     const trackTitle = state.trackMeta?.title || state.project?.name || 'Untitled';
@@ -159,6 +161,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
         setProgress(0);
         setErrorMsg('');
         setSavedPath('');
+        setLibraryResult(null);
 
         try {
             if (!state.sourceBuffer || !state.regions?.length) {
@@ -248,6 +251,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
                 timeout: RENDER_API_TIMEOUT_MS,
             });
             setProgress(75);
+            setLibraryResult(libraryOutcome(resp.data));
 
             const dl =
                 resp.data?.download_url ||
@@ -301,7 +305,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
         } catch (err) {
             console.error('[ExportModal] Export failed:', err);
             setPhase('error');
-            setErrorMsg(err.message || String(err));
+            setErrorMsg(renderErrorText(err));
         }
     }, [outputDir, filename, format, normalize, state]);
 
@@ -468,9 +472,17 @@ const ExportModal = React.memo(({ state, onClose }) => {
                         {phase === 'error' ? (
                             <div className="flex items-start gap-2 px-3 py-2.5 rounded-mx-sm bg-bad/10 border border-bad/30">
                                 <AlertCircle size={13} className="text-bad flex-shrink-0 mt-0.5" />
-                                <span className="text-xs text-bad break-words">
-                                    {errorMsg || 'Export failed'}
-                                </span>
+                                <div className="flex-1 min-w-0">
+                                    <div className="text-xs text-bad break-words">
+                                        {errorMsg || 'Export failed'}
+                                    </div>
+                                    {/* set = the render worked, a later step failed */}
+                                    {libraryResult && (
+                                        <div className="text-xs text-ink-secondary break-words mt-1">
+                                            {libraryResult.rowText}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
                         ) : phase === 'done' ? (
                             <div className="flex items-start gap-2 px-3 py-2.5 rounded-mx-sm bg-ok/10 border border-ok/30">
@@ -482,6 +494,13 @@ const ExportModal = React.memo(({ state, onClose }) => {
                                     {savedPath && (
                                         <div className="text-[10px] font-mono text-ink-muted truncate mt-0.5">
                                             {savedPath}
+                                        </div>
+                                    )}
+                                    {libraryResult && (
+                                        <div
+                                            className={`text-xs break-words mt-1 ${libraryResult.ok ? 'text-ink-secondary' : 'text-amber2'}`}
+                                        >
+                                            {libraryResult.text}
                                         </div>
                                     )}
                                 </div>

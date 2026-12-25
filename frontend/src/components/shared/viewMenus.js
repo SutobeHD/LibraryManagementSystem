@@ -6,11 +6,13 @@
 import {
     Activity,
     AlertTriangle,
+    Check,
     CheckCircle2,
     Cloud,
     Copy,
     Edit2,
     ExternalLink,
+    FileCheck,
     FileOutput,
     FilePlus,
     FolderOpen,
@@ -464,8 +466,9 @@ export function duplicateGroupMenuItems(group, a) {
 }
 
 /**
- * state: { isMaster, willRemove }. a: { keep, toggleRemove?, copy, reveal }.
- * "Remove on merge" mirrors the card's Remove tick; the master has none.
+ * state: { isMaster, willRemove, live?, merged? }. a: { keep, toggleRemove?, copy, reveal }.
+ * "Remove on merge" (live library: "Merge into the kept track", nothing is removed)
+ * mirrors the card's tick; the master and a merged duplicate have none.
  */
 export function duplicateTrackMenuItems(track, state, a) {
     const path = track.path || '';
@@ -474,13 +477,14 @@ export function duplicateTrackMenuItems(track, state, a) {
             id: 'keep',
             label: 'Keep this one',
             icon: CheckCircle2,
-            disabled: state.isMaster,
+            disabled: state.isMaster || Boolean(state.merged),
             onSelect: a.keep,
         },
         !state.isMaster &&
+            !state.merged &&
             a.toggleRemove && {
                 id: 'remove-on-merge',
-                label: 'Remove on merge',
+                label: state.live ? 'Merge into the kept track' : 'Remove on merge',
                 checked: Boolean(state.willRemove),
                 onSelect: a.toggleRemove,
             },
@@ -625,10 +629,10 @@ export function importViewMenuItems({ importing, fileCount }, a) {
     ]);
 }
 
-// ── XML cleaner ──────────────────────────────────────────────────────────────
+// ── XML import + cleaner ─────────────────────────────────────────────────────
 
 /** state: { hasFile, scanning, hasResult, error }. a: { choose, scan, reset, copy } */
-export function xmlCleanMenuItems(state, a) {
+export function xmlImportMenuItems(state, a) {
     return normalizeItems([
         !state.hasResult && {
             id: 'choose',
@@ -640,7 +644,7 @@ export function xmlCleanMenuItems(state, a) {
         state.hasFile &&
             !state.hasResult && {
                 id: 'scan',
-                label: 'Scan library',
+                label: 'Load library',
                 icon: Zap,
                 disabled: state.scanning,
                 onSelect: a.scan,
@@ -650,6 +654,58 @@ export function xmlCleanMenuItems(state, a) {
             label: 'Load a different file',
             icon: RotateCw,
             onSelect: a.reset,
+        },
+        sep,
+        state.error && {
+            id: 'copy-error',
+            label: 'Copy error',
+            icon: AlertTriangle,
+            onSelect: () => a.copy(state.error),
+        },
+    ]);
+}
+
+/**
+ * XML Cleaner, page or one finding.
+ * state: { busy, hasReport, copyPath, error, row: { path, label, picked, fixable } | null }
+ * a: { choose, write, reset, toggleRow, copy }
+ */
+export function xmlCleanMenuItems(state, a) {
+    const { row } = state;
+    return normalizeItems([
+        row?.fixable && {
+            id: 'toggle-row',
+            label: row.picked ? 'Leave this as it is' : 'Fix this',
+            icon: row.picked ? X : Check,
+            disabled: state.busy,
+            onSelect: a.toggleRow,
+        },
+        row?.path && {
+            id: 'copy-row-path',
+            label: 'Copy file path',
+            icon: Copy,
+            onSelect: () => a.copy(row.path),
+        },
+        sep,
+        state.hasReport && {
+            id: 'write',
+            label: 'Write clean copy',
+            icon: FileCheck,
+            disabled: state.busy,
+            onSelect: a.write,
+        },
+        state.copyPath && {
+            id: 'copy-path',
+            label: 'Copy path of the clean copy',
+            icon: Copy,
+            onSelect: () => a.copy(state.copyPath),
+        },
+        {
+            id: 'choose',
+            label: state.hasReport ? 'Check another XML file…' : 'Choose XML file…',
+            icon: Upload,
+            disabled: state.busy,
+            onSelect: state.hasReport ? a.reset : a.choose,
         },
         sep,
         state.error && {

@@ -1,8 +1,10 @@
 import { useCallback } from 'react';
 import { useHotkeys } from 'react-hotkeys-hook';
 import api from '../../api/api';
+import { LIBRARY_NOTE_TOAST_MS } from '../../config/constants';
 import { askAnalysisDepth } from '../analysisDepth';
 import { log } from '../../utils/log';
+import { libraryOutcome, renderErrorText } from '../../utils/renderOutcome';
 
 const ZOOM_MIN = 50;
 const ZOOM_MAX = 800;
@@ -318,13 +320,16 @@ export default function useWaveformInteractions({
                     setIsRendering(false);
                     setRenderProgress(0);
                     toast.success('Render Complete! File saved to exports folder.');
-                    if (res.data.track_id) {
-                        toast.info('New track added to library.');
-                    }
+                    const library = libraryOutcome(res.data);
+                    toast.addToast(
+                        library.text,
+                        'info',
+                        library.ok ? undefined : LIBRARY_NOTE_TOAST_MS
+                    );
                 }, 500);
             } catch (err) {
                 console.error('Render failed', err);
-                toast.error('Render Failed: ' + (err.response?.data?.detail || err.message));
+                toast.error('Render Failed: ' + renderErrorText(err));
                 setIsRendering(false);
             }
         },

@@ -426,7 +426,7 @@ Stage 3 Reviewer-Agent (`review_`). Unchecked box or rework reason → `rework_`
 - Task 3: dropdown in `SettingsExport.jsx` "Format Defaults" (6 targets from `utils/downloadFormat.js`, MP3 → lossy toast, lossy-source + file-size note); old 2-option select out of `SettingsNetwork.jsx` (pointer line stays). `FormatBadge` on the Download Manager card ("AAC → FLAC"; red when the convert fell back to the served file).
 - Deviation: T6 = node:test on `downloadFormat.js` (mapping, lossy, badge) + browser check — repo has no React component test setup.
 - Task 4: FILE_MAP, frontend-/backend-index, MAP/MAP_L2, CHANGELOG.
-- Follow-ups from the PC test: (a) failed auto-import → task `Import Failed` + registry `import_failed`; next request of the track imports the file on disk (`_retry_import`, no network); a file already in the library is linked, not re-imported. (b) `_api_get`: own api/api-v2 calls back off on 429 (Retry-After/reset, ≤60 s, 3 retries), then "SoundCloud drosselt". (c) aggressive-mode text = what the switch does (snipped previews only).
+- Follow-ups from the PC test: (a) failed auto-import → task `Import Failed` + registry `import_failed`; next request of the track imports the file on disk (`_retry_import`, no network); a file already in the library is linked, not re-imported. (b) `_api_get`: own api/api-v2 calls back off on 429 (Retry-After/reset, ≤60 s, 3 retries), then "SoundCloud drosselt". (c) aggressive-mode text = what the switch does (snipped previews only); switch removed 2026-12-23.
 - Not done: retry card has no format badge (no `format_*` on a retry); in-session retry after a partial `add_track` (row written, cache not) still says "already exists" until restart.
 
 ### 2026-12-01 — PC proof (library copy, sandbox `tmp/sc-dl`)
