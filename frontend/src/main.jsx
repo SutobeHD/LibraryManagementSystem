@@ -1230,6 +1230,7 @@ const App = () => {
                     {isKeptMounted('ranking') && (
                         <ViewPane key="eb-ranking" active={activeView === 'ranking'}>
                             <RankingView
+                                active={activeView === 'ranking'}
                                 libraryStatus={libraryStatus}
                                 onSelectTrack={handleTrackSelect}
                                 onEditTrack={handleTrackEdit}
