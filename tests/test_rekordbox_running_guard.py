@@ -112,6 +112,8 @@ def tripwires(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     ):
         monkeypatch.setattr(owner, attr, _wire(f"{owner.__name__}.{attr}"))
     monkeypatch.setattr(main, "_sc_access_token", lambda: None)  # no keyring, no network
+    # An XML library passes the guard, so the play-count route would write under usb_root.
+    monkeypatch.setattr(main, "save_usb_sync_meta", lambda _root, _meta: None)
     return hit
 
 

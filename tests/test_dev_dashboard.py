@@ -11,15 +11,18 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from datetime import date
 from itertools import pairwise
 from pathlib import Path
 
 import pytest
+import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -414,6 +417,23 @@ def test_roadmap_state_fixture_bar_phases_and_order() -> None:
     assert road["current"] == "0.1"
 
 
+def test_roadmap_counts_who_has_to_act_on_open_features_only() -> None:
+    reg = _registry()
+    reg.features["t1"].user_part = "schon getestet, zählt nicht"
+    reg.features["m1"].user_part = "Stick am Gerät prüfen"
+    reg.features["b1"].user_part, reg.features["b1"].user_only = "PC neu starten", True
+    first = dd.roadmap_state(reg)["releases"][0]
+    assert first["who"] == [
+        {"id": "claude", "label": "Claude allein", "n": 1},
+        {"id": "together", "label": "gemeinsam", "n": 1},
+        {"id": "user", "label": "nur du", "n": 1},
+    ]
+    rows = {f["id"]: (f["open"], f["who"], f["user_part"]) for f in first["features"]}
+    assert rows["m1"] == (True, "together", "Stick am Gerät prüfen")
+    assert rows["b1"] == (True, "user", "PC neu starten")
+    assert rows["t1"][0] is False and rows["i1"] == (True, "claude", "")
+
+
 def test_roadmap_state_matches_feature_map_on_the_real_registry() -> None:
     reg = fm.load_registry()
     road = dd.roadmap_state(reg)
@@ -430,6 +450,7 @@ def test_roadmap_state_matches_feature_map_on_the_real_registry() -> None:
         assert row["bar"] == s["bar"]
         assert row["current"] is (cur is rel)
         assert len(row["features"]) == s["total"]
+        assert sum(w["n"] for w in row["who"]) == sum(f["open"] for f in row["features"])
 
 
 def test_tested_growth_cumulates_and_counts_month_dates() -> None:
@@ -973,6 +994,180 @@ def test_page_polls_once_per_interval_even_when_the_tab_flickers(tmp_path: Path)
     assert "nicht erreichbar" not in out["status"]
 
 
+# ── answering a decision ───────────────────────────────────────────────────
+
+DECISIONS = """# Kopf
+
+[[decision]]
+id = "one"
+frage = "Eins?"
+optionen = ["A: so", "B: anders"]
+status = "offen"  # wartet
+datum = "2026-12-01"
+
+[[decision]]
+id = "many"
+frage = "Zwei?"
+optionen = ["A", "B", "C"]
+mehrfach = true
+status = "offen"
+datum = "2026-12-01"
+"""
+
+
+class Live:
+    """A served dashboard whose registry source reads a temp copy of the decisions file."""
+
+    def __init__(self, server: dd.DashboardServer, path: Path) -> None:
+        self.port, self.token, self.path = server.server_address[1], server.token, path
+
+    def post(self, payload: object, **headers: str | None) -> tuple[int, dict]:
+        send = {
+            "Origin": f"http://127.0.0.1:{self.port}",
+            "Content-Type": "application/json",
+            "X-Dashboard-Token": self.token,
+        }
+        send.update({k.replace("_", "-"): v for k, v in headers.items()})
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+        conn.request("POST", "/api/answer", body, {k: v for k, v in send.items() if v is not None})
+        res = conn.getresponse()
+        out = res.status, json.loads(res.read())
+        conn.close()
+        return out
+
+    def decisions(self) -> dict:
+        return json.loads(_get(self.port, "/api/state")[1])["decisions"]
+
+
+@pytest.fixture
+def live(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Live]:
+    path = tmp_path / "_decisions.toml"
+    path.write_bytes(DECISIONS.encode())
+    monkeypatch.setattr(fm, "DECISIONS_FILE", path)
+    monkeypatch.setattr(dd, "head_text", lambda _path, _runner: DECISIONS)
+    board = _stub_board()
+    board.sources["registry"] = dd.Source("registry", 60, board._registry)
+    server = dd.DashboardServer(("127.0.0.1", 0), board)
+    threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    ).start()
+    try:
+        yield Live(server, path)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_answer_is_written_shown_as_pending_and_can_be_taken_back(live: Live) -> None:
+    before = live.decisions()
+    assert before["changed"] is False and [d["id"] for d in before["open"]] == ["one", "many"]
+    code, res = live.post({"id": "one", "optionen": ["B: anders"], "text": ""})
+    assert (code, res["antwort"]) == (200, "B: anders")
+    today = date.today().isoformat()
+    assert live.path.read_bytes().decode() == DECISIONS.replace(
+        'status = "offen"  # wartet\ndatum = "2026-12-01"',
+        f'antwort = "B: anders"\nstatus = "beantwortet"  # wartet\ndatum = "{today}"',
+    )
+    after = live.decisions()  # at once, not after the cache of the source ran out
+    assert after["changed"] is True and [d["id"] for d in after["open"]] == ["many"]
+    assert [(d["id"], d["pending"], d["undo"]) for d in after["answered"]] == [("one", True, True)]
+    assert json.loads(_get(live.port, "/api/state")[1])["kpis"]["decisions_pending"] == 1
+
+    assert live.post({"id": "many", "optionen": ["C", "A"], "text": "bald"})[0] == 200
+    entry = tomllib.loads(live.path.read_text(encoding="utf-8"))["decision"][1]
+    assert entry["antwort"] == "A; C - Anmerkung: bald"
+
+    assert live.post({"id": "one", "undo": True})[0] == 200
+    assert live.post({"id": "many", "undo": True})[0] == 200
+    assert live.path.read_bytes() == DECISIONS.encode()
+    assert live.decisions()["changed"] is False
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "https://evil.example"},
+        {"Origin": "http://127.0.0.1:1"},
+        {"Origin": "null"},
+        {"Origin": None},
+        {"Sec_Fetch_Site": "cross-site"},
+        {"X_Dashboard_Token": None},
+        {"X_Dashboard_Token": "falsch"},
+        {"X_Dashboard_Token": "\u00e4"},
+        {"Host": "evil.example"},
+        {"Content_Type": "text/plain"},
+    ],
+)
+def test_foreign_posts_are_refused(live: Live, headers: dict) -> None:
+    code, res = live.post({"id": "one", "optionen": ["A: so"]}, **headers)
+    assert code == (415 if "Content_Type" in headers else 403) and res["error"]
+    assert live.path.read_bytes() == DECISIONS.encode()
+
+
+@pytest.mark.parametrize(
+    ("payload", "code"),
+    [
+        ({"id": "nope", "optionen": ["A"]}, 404),
+        ({"id": "one", "optionen": ["C"]}, 409),
+        ({"id": "one", "undo": True}, 409),
+        ({"id": 1}, 400),
+        ([], 400),
+        (b"{", 400),
+        (b"\xff", 400),
+        pytest.param(b"x" * (dd.MAX_BODY + 1), 413, id="too-big"),
+    ],
+)
+def test_bad_answers_get_an_error_and_write_nothing(live: Live, payload: object, code: int) -> None:
+    status, res = live.post(payload)
+    assert status == code and res["error"]
+    assert live.path.read_bytes() == DECISIONS.encode()
+
+
+def test_answer_token_is_only_in_the_live_state(live: Live) -> None:
+    assert json.loads(_get(live.port, "/api/state")[1])["answer_token"] == live.token
+    assert live.token.encode() not in _get(live.port, "/")[1]
+    assert "answer_token" not in _stub_board().state()
+
+
+def test_head_text_asks_git_and_survives_its_failure() -> None:
+    call = "git show HEAD:./docs/features/_decisions.toml"
+    path = dd.REPO / "docs" / "features" / "_decisions.toml"
+    assert dd.head_text(path, FakeRunner({call: (0, "x", "")})) == "x"
+    assert dd.head_text(path, FakeRunner({call: (128, "", "fatal")})) is None
+
+
+# ── ports ──────────────────────────────────────────────────────────────────
+
+
+def _free_run(length: int) -> int:
+    """First port of `length` neighbours nobody listens on."""
+    for start in range(28_800, 29_800, length):
+        if not any(dd.port_in_use(p) for p in range(start, start + length)):
+            return start
+    pytest.skip("no free port range")
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "0.0.0.0"])
+def test_busy_default_port_is_skipped_and_an_explicit_one_is_an_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], address: str
+) -> None:
+    # 0.0.0.0: Windows allows a bind to 127.0.0.1 on top and would take over that page.
+    start = _free_run(3)
+    monkeypatch.setattr(dd, "DEFAULT_PORT", start)
+    monkeypatch.setattr(dd, "PORT_TRIES", 2)
+    with socket.create_server((address, start)):
+        server = dd.open_server(None, _stub_board())
+        try:
+            assert server.server_address == ("127.0.0.1", start + 1)
+            with pytest.raises(OSError, match=str(start + 1)):  # both taken now
+                dd.open_server(None, _stub_board())
+        finally:
+            server.server_close()
+        assert dd.main(["--port", str(start)]) == 1
+        assert f"Port {start} nicht verfügbar" in capsys.readouterr().err
+
+
 def test_render_page_embeds_state_without_breaking_the_script_block() -> None:
     state = {"generated": "2026-12-01T10:00:00", "title": "</script><script>alert(1)</script>"}
     page = dd.render_page(state)
@@ -1019,7 +1214,10 @@ console.log(JSON.stringify(html));
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-def test_page_escapes_hostile_text_in_every_section(tmp_path: Path, projects: Path) -> None:
+@pytest.mark.parametrize("token", [{}, {"answer_token": "t"}], ids=["snapshot", "live"])
+def test_page_escapes_hostile_text_in_every_section(
+    tmp_path: Path, projects: Path, token: dict
+) -> None:
     # PR titles, branch names, agent results and TOML text land in innerHTML; the CSP allows
     # inline handlers, so esc() is the only guard. Each slot gets its own numbered payload.
     import pipeline_status as ps
@@ -1062,6 +1260,7 @@ def test_page_escapes_hostile_text_in_every_section(tmp_path: Path, projects: Pa
     reg.features["m1"].name = bad(17)
     reg.features["m1"].todo = [bad(18)]
     reg.errors = [bad(19)]
+    reg.features["b1"].user_part = bad(34)
     registry = dd.registry_state(reg)
     decisions = tmp_path / "_decisions.toml"
     decisions.write_text(
@@ -1088,10 +1287,20 @@ id = '{bad(26)}'
 frage = "x"
 status = "offen"
 datum = "2026-12-01"
+
+[[decision]]
+id = "pending-one"
+frage = '{bad(35)}'
+antwort = '{bad(36)}'
+status = "beantwortet"
+datum = "2026-12-01"
 """,
         encoding="utf-8",
     )
-    registry["decisions"] = dd.decisions_state(reg, decisions)
+    text = decisions.read_text(encoding="utf-8")
+    head = text.replace(f"antwort = '{bad(36)}'\nstatus = \"beantwortet\"", 'status = "offen"')
+    registry["decisions"] = dd.decisions_state(reg, decisions, head)
+    assert [d["id"] for d in registry["decisions"]["answered"] if d["undo"]] == ["pending-one"]
 
     site = fm.Site(name=bad(27), tip="abc", kind="branch", worktree=bad(28), last="2026-12-01")
     site.features = {"m1": ["scripts/x.py"]}
@@ -1121,7 +1330,7 @@ datum = "2026-12-01"
     }
     board.sources = {name: dd.Source(name, 10, lambda v=v: v) for name, v in canned.items()}
     board.sources["commits"] = dd.Source("commits", 10, broken)
-    state = board.state()
+    state = {**board.state(), **token}
     assert any(p.get("agent_reviews") for p in state["prs"]), "the review must reach its PR"
 
     js = tmp_path / "page.js"
@@ -1143,4 +1352,133 @@ datum = "2026-12-01"
     assert "<img" not in html
     raw = [n for n in used if f"alert({n})>" in html]
     unseen = [n for n in used if f"alert({n})&gt;&quot;" not in html]
+    assert ('data-act="' in html) is bool(token)  # a snapshot has nothing to click
     assert raw == [] and unseen == []  # every payload rendered, every one escaped
+
+
+# Renders the live state, fires clicks on fake cards and prints what the page sent and showed.
+_CLICK_HARNESS = r"""
+const fs = require("fs");
+const vm = require("vm");
+const [, , jsFile, stateFile] = process.argv;
+const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+const els = {}, on = {};
+const el = (id) => els[id] || (els[id] = {
+  id, innerHTML: "", textContent: "", hidden: false, disabled: false, style: {}, dataset: {},
+  clientWidth: 600, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+  querySelectorAll: () => [], querySelector: () => null,
+  addEventListener(type, fn) { on[`${id}:${type}`] = fn; },
+  getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 20 }),
+  setAttribute() {}, getAttribute: () => null, replaceChildren() {},
+});
+el("initial-state").textContent = "null";
+const node = (cls) => ({ dataset: {}, value: "", textContent: "", attrs: {}, disabled: false,
+  classList: { contains: (c) => c === cls }, setAttribute(k, v) { this.attrs[k] = v; } });
+function card(id, buttons) {
+  const c = { dataset: { dec: id }, own: node("own"), err: node("dec-err"), buttons: {} };
+  c.querySelector = (s) => (s === ".own" ? c.own : c.err);
+  c.querySelectorAll = () => Object.values(c.buttons);
+  c.own.closest = () => c;
+  for (const [act, value] of buttons) {
+    const b = node("btn");
+    Object.assign(b.dataset, { act, value });
+    b.closest = (s) => (s === "[data-act]" ? b : c);
+    c.buttons[value || act] = b;
+  }
+  return c;
+}
+const one = card("one", [["pick", "A: so"], ["save", ""]]);
+const many = card("many", [["toggle", "A"], ["toggle", "B"], ["toggle", "C"], ["save", ""]]);
+el("wartet-body").querySelectorAll = (s) => (s === "[data-dec]" ? [one, many] : []);
+const document = {
+  hidden: false, getElementById: el, addEventListener() {}, createElement: () => el("_new"),
+  body: { classList: { add() {}, remove() {} } },
+};
+const sent = [];
+let polls = 0, refuse = false;
+const timers = [];
+const ctx = {
+  document, console, AbortController, AbortSignal,
+  window: { innerWidth: 1280, innerHeight: 900, addEventListener() {} },
+  setTimeout: (fn) => { timers.push(fn); return timers.length; }, setInterval: () => 0,
+  clearTimeout() {}, clearInterval() {},
+  fetch: async (url, opt) => {
+    if (url !== "/api/answer") { polls++; return { ok: true, status: 200, json: async () => state }; }
+    sent.push({ method: opt.method, headers: opt.headers, body: JSON.parse(opt.body) });
+    return { ok: !refuse, status: refuse ? 422 : 200, json: async () => (refuse ? { error: "nein" } : {}) };
+  },
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(jsFile, "utf8"), ctx);
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+const click = async (c, key) => { on["wartet-body:click"]({ target: c.buttons[key] }); await settle(); };
+(async () => {
+  await settle();
+  const html = el("wartet-body").innerHTML, before = polls;
+  await click(many, "C");
+  await click(many, "A");
+  await click(many, "B");
+  await click(many, "B");
+  const pressed = Object.values(many.buttons).slice(0, 3).map((b) => b.attrs["aria-pressed"]);
+  many.own.value = "bald";
+  on["wartet-body:input"]({ target: many.own });
+  refuse = true;
+  await click(many, "save");
+  const failed = { err: many.err.textContent, text: many.own.value, disabled: many.buttons.save.disabled };
+  refuse = false;
+  await click(many, "save");
+  await click(one, "A: so");
+  // Option C is reworded in the file while it is ticked: the redraw drops that tick.
+  await click(many, "A");
+  await click(many, "C");
+  const c2 = many.buttons.C;
+  delete many.buttons.C;
+  c2.dataset.value = "C neu";
+  many.buttons["C neu"] = c2;
+  state.decisions.open.find((d) => d.id === "many").optionen[2] = "C neu";
+  await click(one, "A: so");
+  await click(many, "save");
+  console.log(JSON.stringify({ html, sent, pressed, failed, polled: polls - before }));
+})();
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_clicks_on_the_page_send_the_answer(tmp_path: Path) -> None:
+    path = tmp_path / "_decisions.toml"
+    path.write_text(DECISIONS, encoding="utf-8")
+    board = _stub_board()
+    registry = dd.registry_state(_registry())
+    registry["decisions"] = dd.decisions_state(_registry(), path, DECISIONS)
+    board.sources["registry"] = dd.Source("registry", 10, lambda: registry)
+    state = {**board.state(), "answer_token": "tok"}
+    js, state_file, harness = (tmp_path / n for n in ("page.js", "state.json", "click.js"))
+    js.write_text(dd._JS.replace("__POLL_MS__", "15000"), encoding="utf-8")
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    harness.write_text(_CLICK_HARNESS, encoding="utf-8")
+    res = subprocess.run(
+        ["node", str(harness), str(js), str(state_file)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["html"].count('data-act="pick"') == 2
+    assert out["html"].count('data-act="toggle"') == 3
+    assert out["pressed"] == ["true", "false", "true"]
+    assert out["failed"] == {
+        "err": "Nicht gespeichert: nein",
+        "text": "bald",
+        "disabled": False,
+    }
+    bodies = [s["body"] for s in out["sent"]]
+    multi = {"id": "many", "optionen": ["C", "A"], "text": "bald"}
+    single = {"id": "one", "optionen": ["A: so"], "text": ""}
+    reworded = {"id": "many", "optionen": ["A"], "text": ""}
+    assert bodies == [multi, multi, single, single, reworded]
+    assert all(s["method"] == "POST" for s in out["sent"])
+    assert all(s["headers"]["X-Dashboard-Token"] == "tok" for s in out["sent"])
+    assert out["polled"] == 4  # the page reloads after each stored answer
