@@ -9,6 +9,7 @@ import time
 import weakref
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import contextmanager
 from functools import lru_cache, wraps
 from pathlib import Path
@@ -189,7 +190,31 @@ class LibraryNotOpen(RuntimeError):
     """Refused: the XML library file is on disk but not in memory, nothing can be added to it."""
 
 
+#: Tracks named in ``RekordboxXMLDB.load_error``; a broken export can have thousands.
+_MAX_NAMED_TRACKS = 3
+
+
+class UnreadableNumber(ValueError):
+    """An XML number that cannot be read; the text names the track, field and value."""
+
+
+def _xml_number(
+    node: ET.Element, attr: str, cast: Callable[[str], Any], *, empty_ok: bool = False
+) -> Any:
+    """``attr`` as a number, 0 when it is missing (or empty, with ``empty_ok``)."""
+    raw = node.get(attr)
+    if raw is None or (not raw and empty_ok):
+        return cast("0")
+    try:
+        return cast(raw)
+    except ValueError as e:
+        raise UnreadableNumber(f'{attr}="{raw}"') from e
+
+
 class RekordboxXMLDB:
+    #: Why the last ``load_xml`` failed, in words for the user; None = it did not, or see the log.
+    load_error: str | None = None
+
     #: What ``load_xml`` replaces, and puts back when the file fails halfway.
     _LOADED_STATE = ("_xml_path", "tracks", "playlists", "playlists_tracks", "artists", "genres")
 
@@ -313,6 +338,7 @@ class RekordboxXMLDB:
         if self._dirty and not self.flush():
             logger.warning("load_xml: unsaved changes to %s are lost", self._xml_path)
         before = {name: getattr(self, name) for name in self._LOADED_STATE}
+        self.load_error = None
         try:
             tree = ET.parse(path)
             root = tree.getroot()
@@ -322,8 +348,22 @@ class RekordboxXMLDB:
             collection = root.find("COLLECTION")
             self.tracks = {}
             if collection is not None:
+                unreadable: list[str] = []
                 for t in collection.findall("TRACK"):
-                    self._parse_track(t)
+                    try:
+                        self._parse_track(t)
+                    except UnreadableNumber as e:
+                        # Not read as 0: the next save would write the 0 over the value.
+                        unreadable.append(
+                            f'"{t.get("Name", "")}" (TrackID {t.get("TrackID")}): {e}'
+                        )
+                if unreadable:
+                    self.load_error = "Numbers that cannot be read: " + "; ".join(
+                        unreadable[:_MAX_NAMED_TRACKS]
+                    )
+                    if len(unreadable) > _MAX_NAMED_TRACKS:
+                        self.load_error += f"; {len(unreadable) - _MAX_NAMED_TRACKS} more tracks"
+                    raise UnreadableNumber(self.load_error)
 
             # PARSE PLAYLISTS (accept both schemas: with or without ROOT wrapper)
             playlists_root = root.find("PLAYLISTS")
@@ -364,24 +404,24 @@ class RekordboxXMLDB:
             "Title": node.get("Name"),
             "Artist": node.get("Artist"),
             "Album": node.get("Album"),
-            "BPM": float(node.get("AverageBpm", 0) or 0),
-            "Rating": int(node.get("Rating") or 0),
+            "BPM": _xml_number(node, "AverageBpm", float, empty_ok=True),
+            "Rating": _xml_number(node, "Rating", int, empty_ok=True),
             "ColorID": node.get("ColorID"),
             "Comment": node.get("Comments"),
             "path": self._decode_path(node.get("Location", "")),
             "Key": node.get("Tonality"),
             "Genre": node.get("Genre"),
             "Label": node.get("Label"),
-            "TotalTime": float(node.get("TotalTime", 0) or 0),
-            "Bitrate": int(node.get("BitRate") or 0),
-            "PlayCount": int(node.get("PlayCount") or 0),
+            "TotalTime": _xml_number(node, "TotalTime", float, empty_ok=True),
+            "Bitrate": _xml_number(node, "BitRate", int, empty_ok=True),
+            "PlayCount": _xml_number(node, "PlayCount", int, empty_ok=True),
             "Composer": node.get("Composer", ""),
             "Remixer": node.get("Remixer", ""),
             "Lyricist": node.get("Lyricist", ""),
             "Subtitle": node.get("Subtitle", ""),
-            "ReleaseYear": int(node.get("Year", 0) or 0),
+            "ReleaseYear": _xml_number(node, "Year", int, empty_ok=True),
             "StockDate": node.get("DateAdded", ""),
-            "SampleRate": int(node.get("SampleRate", 0) or 0),
+            "SampleRate": _xml_number(node, "SampleRate", int, empty_ok=True),
             "ISRC": node.get("ISRC", ""),
         }
 
@@ -389,9 +429,9 @@ class RekordboxXMLDB:
         for tempo in node.findall("TEMPO"):
             beat_grid.append(
                 {
-                    "time": float(tempo.get("Inizio", 0)),
-                    "bpm": float(tempo.get("Bpm", 0)),
-                    "beat": int(tempo.get("Battito", 1)),
+                    "time": _xml_number(tempo, "Inizio", float),
+                    "bpm": _xml_number(tempo, "Bpm", float),
+                    "beat": _xml_number(tempo, "Battito", int) if "Battito" in tempo.attrib else 1,
                     "metro": tempo.get("Metro", "4/4"),
                 }
             )
@@ -402,14 +442,14 @@ class RekordboxXMLDB:
             m_data = {
                 "Name": mark.get("Name", ""),
                 "Type": mark.get("Type", "0"),
-                "Start": float(mark.get("Start", 0)),
-                "Num": int(mark.get("Num", -1)),
-                "Red": int(mark.get("Red") or 0),
-                "Green": int(mark.get("Green") or 0),
-                "Blue": int(mark.get("Blue") or 0),
+                "Start": _xml_number(mark, "Start", float),
+                "Num": _xml_number(mark, "Num", int) if "Num" in mark.attrib else -1,
+                "Red": _xml_number(mark, "Red", int, empty_ok=True),
+                "Green": _xml_number(mark, "Green", int, empty_ok=True),
+                "Blue": _xml_number(mark, "Blue", int, empty_ok=True),
             }
             if mark.get("End"):
-                m_data["End"] = float(mark.get("End"))
+                m_data["End"] = _xml_number(mark, "End", float)
             position_marks.append(m_data)
         self.tracks[tid]["positionMarks"] = position_marks
 
