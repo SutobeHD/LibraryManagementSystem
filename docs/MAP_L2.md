@@ -4916,7 +4916,7 @@ scripts/ci_test_parts.py: the CI parts hold every test file exactly once.
 
 - `parts()`
 - `test_every_file_is_in_exactly_one_part()`
-- `test_heavy_files_exist_and_do_not_share_a_part()`
+- `test_heavy_files_are_spread_and_a_stale_weight_loses_no_file()`
 - `test_a_lost_and_a_doubled_test_are_named()`
 - `test_check_fails_when_a_part_misses_a_file()`
 - `test_part_out_of_range_is_refused()`
@@ -7633,8 +7633,9 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_options_parse_validates_and_drops_play_counts()`
 - `test_decision_table()`
 - `test_replace_tags_swaps_one_category_and_keeps_the_file_valid()`
-- `synced_folder()` — A library of 6 tracks and its stick after a normal sync, written once.
+- `synced_once()`
 - `rig()` — The synced stick with its library, a fresh copy (mtimes kept) for each test.
+- `test_a_folder_left_locked_by_a_failed_test_is_replaced()`
 - `test_a_normal_sync_seeds_the_baseline_and_an_unchanged_stick_is_not_written()`
 - `test_manual_pc_main_category_choice_keeps_unticked_values_on_the_stick()`
 - `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`

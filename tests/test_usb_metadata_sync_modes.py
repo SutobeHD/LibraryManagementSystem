@@ -8,6 +8,7 @@ library stand-in (rows with usn / updated_at, metadata writes) under `tmp_path`.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gc
 import hashlib
 import json
@@ -15,6 +16,7 @@ import shutil
 import sys
 import tempfile
 import weakref
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -302,15 +304,13 @@ def _wire(folder: Path, source: _LiveSource, monkeypatch) -> tuple[_Library, Usb
     return lib, engine, {"device_id": "dev", "drive": str(folder / "stick")}
 
 
-@pytest.fixture(scope="module")
-def synced_folder(tmp_path_factory) -> tuple[Path, Path, _LiveSource, dict]:
+def _first_sync(root: Path) -> tuple[Path, Path, _LiveSource, dict]:
     """A library of 6 tracks and its stick after a normal sync, written once.
 
     `(master copy, folder it was written in, source, profile)`: the baseline holds hashes
     of the PC paths, so a copy is only right at the place the first sync saw. The profile
     remembers the playlists that sync sent.
     """
-    root = tmp_path_factory.mktemp("synced")
     folder, master = root / "rig", root / "master"
     folder.mkdir()
     base = _library(folder, 6)
@@ -320,7 +320,7 @@ def synced_folder(tmp_path_factory) -> tuple[Path, Path, _LiveSource, dict]:
     (folder / "master.db").write_bytes(b"stand-in master.db")
     (folder / "stick").mkdir()
     with pytest.MonkeyPatch.context() as mp:
-        # Module scope: the function-scoped patches of conftest.py are not in place yet.
+        # Outlives the test that runs it, so not the cache folder of that one test.
         mp.setattr("app.anlz_sidecar.anlz_cache_root", lambda: root / "anlz_cache")
         _lib, engine, profile = _wire(folder, source, mp)
         events = list(engine.sync_playlists(profile, ["all"], ["library_one"]))
@@ -329,14 +329,36 @@ def synced_folder(tmp_path_factory) -> tuple[Path, Path, _LiveSource, dict]:
     return master, folder, source, profile
 
 
+class _SyncedOnce:
+    """The first sync, run once and again only when its folder could not be given back.
+
+    A test that fails with a stick DB open keeps the folder locked on Windows; without a
+    new one every later test of the file would fail too.
+    """
+
+    def __init__(self, new_root: Callable[[], Path]) -> None:
+        self._new_root = new_root
+        self._made: tuple[Path, Path, _LiveSource, dict] | None = None
+
+    def get(self) -> tuple[Path, Path, _LiveSource, dict]:
+        if self._made is None or self._made[1].exists():
+            self._made = _first_sync(self._new_root())
+        return self._made
+
+
+@pytest.fixture(scope="module")
+def synced_once(tmp_path_factory) -> _SyncedOnce:
+    return _SyncedOnce(lambda: tmp_path_factory.mktemp("synced"))
+
+
 @pytest.fixture
-def rig(monkeypatch, synced_folder):
+def rig(monkeypatch, synced_once):
     """The synced stick with its library, a fresh copy (mtimes kept) for each test.
 
     Each open of a stick DB derives its SQLCipher key anew (0.3-0.6 s), so the first
     sync, the same for every test, is not run again.
     """
-    master, folder, first, first_profile = synced_folder
+    master, folder, first, first_profile = synced_once.get()
     shutil.copytree(master, folder)
     source = _LiveSource(
         [dict(t) for t in first.tracks],
@@ -355,7 +377,24 @@ def rig(monkeypatch, synced_folder):
         source=source, lib=lib, stick=stick, engine=engine, profile=profile, run=run, tmp=folder
     )
     gc.collect()
-    folder.rename(tempfile.mkdtemp(dir=folder.parent, prefix="used-") + "/rig")
+    with contextlib.suppress(PermissionError):  # still open after a failure: see _SyncedOnce
+        folder.rename(tempfile.mkdtemp(dir=folder.parent, prefix="used-") + "/rig")
+
+
+def test_a_folder_left_locked_by_a_failed_test_is_replaced(tmp_path, monkeypatch) -> None:
+    made: list[Path] = []
+
+    def first_sync(root: Path):
+        made.append(root)
+        return root / "master", root / "rig", None, {}
+
+    monkeypatch.setattr(f"{__name__}._first_sync", first_sync)
+    roots = iter([tmp_path / "a", tmp_path / "b"])
+    once = _SyncedOnce(lambda: next(roots))
+    assert once.get() is once.get() and made == [tmp_path / "a"]
+    (tmp_path / "a" / "rig").mkdir(parents=True)  # the rename of the teardown failed
+    assert once.get()[1] == tmp_path / "b" / "rig"
+    assert once.get()[1] == tmp_path / "b" / "rig" and len(made) == 2
 
 
 def _baseline(stick: Path) -> dict:

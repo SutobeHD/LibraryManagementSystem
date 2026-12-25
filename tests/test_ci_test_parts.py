@@ -31,11 +31,11 @@ def test_every_file_is_in_exactly_one_part(parts, count) -> None:
     assert parts.split(reversed(files), count) == split  # no matter how a disk lists them
 
 
-def test_heavy_files_exist_and_do_not_share_a_part(parts) -> None:
-    assert set(parts.SECONDS) <= set(parts.test_files())
-    heaviest = sorted(parts.SECONDS, key=parts.SECONDS.get)[-3:]
-    split = parts.split(parts.test_files(), 3)
-    assert sorted(len(set(heaviest) & set(part)) for part in split) == [1, 1, 1]
+def test_heavy_files_are_spread_and_a_stale_weight_loses_no_file(parts, monkeypatch) -> None:
+    weights = {"tests/test_gone.py": 99, "tests/test_a.py": 50, "tests/test_b.py": 40}
+    monkeypatch.setattr(parts, "SECONDS", weights)
+    files = [f"tests/test_{c}.py" for c in "abcd"]
+    assert parts.split(files, 2) == [files[:1], files[1:]]
 
 
 def test_a_lost_and_a_doubled_test_are_named(parts) -> None:
