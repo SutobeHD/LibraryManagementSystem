@@ -152,8 +152,8 @@ class TestFallbackToActiveDb:
 
 class TestWriteLockCoverage:
     def test_savers_are_serialised(self):
-        """Both savers must be in database.py's `_serialised` wrap list —
-        they mutate shared on-disk state from FastAPI worker threads."""
+        """`serialise_mutators` must wrap both savers — they mutate shared
+        on-disk state from FastAPI worker threads."""
         import inspect
 
         for name in ("save_track_cues", "save_track_beatgrid"):
