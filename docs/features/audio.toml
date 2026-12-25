@@ -57,7 +57,7 @@ tested = "2026-12-01"
 desc = "Ranking-Player (simpleMode): WaveSurfer + Overview, blue/rgb/3band-Layer, Klick-Seek mit Beat-Snap. Der volle Editor-Modus (Cuts, Hot-Cues, Loop, Zoom) ist im Code, aber nirgends gemountet."
 paths = ["frontend/src/components/WaveformEditor.jsx", "frontend/src/components/waveform/"]
 depends_on = ["multiband-waveform-data", "audio-stream-route"]
-todo = ["Erster Play von 'ÖTAK - Haymaker' (aiff) im Ranking startete erst nach >20 s - nicht untersucht", "Voller Editor-Modus (Cuts, Hot-Cues, Loop, Zoom) nirgends gemountet und ungetestet - bekommt die eigene Seite Track-Editor (entschieden 2026-12-23, track-editor-panels)"]
+todo = ["Erster Play von 'ÖTAK - Haymaker' (aiff) im Ranking startete erst nach >20 s - nicht untersucht", "Voller Editor-Modus (Cuts, Hot-Cues, Loop, Zoom) nirgends gemountet - wird nach dem Bau der Seite Track-Editor entfernt, nicht wieder eingeschaltet (entschieden 2026-12-23, track-editor-ort)"]
 notes = "getestet gilt nur für den Ranking-simpleMode. PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie, Audio stumm): Ranking-simpleMode mit 7 Tracks (mp3, m4a, flac, 2x wav inkl. 'Wavegroß', 2x aiff inkl. 'ÖTAK - Haymaker') dekodiert und spielt, Klick-Seek rastet auf Beats; simpleMode hat keinen Zoom; Haymaker startete beim ersten Play erst nach >20 s. Voller Modus nicht mehr gemountet (ersetzt durch DjEditDaw); nur simpleMode im Ranking."
 
 [[feature]]
@@ -213,7 +213,7 @@ branch = "backup/gallant-lumiere-2026-09-25"
 desc = "Cue-, Loop-, Beatgrid- und Metadaten-Panels, 3-Schritt-Undo, Cue-Vorhören."
 depends_on = ["rekordbox-cue-beatgrid-write"]
 related = ["waveform-overhaul", "wavesurfer-waveform-editor"]
-todo = ["Panels gezielt portieren statt mergen (Facade 4a206e7 schon portiert)", "loop_numerator u32/u16-Fehler", "playheadStore-Ruckel-Fix aus dem WIP sichten", "Entschieden 2026-12-23 (track-editor-ort): eigene Seite Track-Editor - vollen WaveformEditor-Modus dort einbauen, Panels dazu; auf dem Branch stecken sie im Code dieses Modus und der DAW, alle per Schalter aus (FEATURE_*_PANEL = false)", "Speichern nach Rekordbox braucht rekordbox-cue-beatgrid-write (Idee)"]
+todo = ["Panels gezielt portieren statt mergen (Facade 4a206e7 schon portiert)", "loop_numerator u32/u16-Fehler", "playheadStore-Ruckel-Fix aus dem WIP sichten", "Entschieden 2026-12-23 (track-editor-ort): eigene Seite Track-Editor, neu aus den getesteten Teilen, alter voller Editor-Modus kommt am Ende weg. Bauschritte: 1 Speicher für Änderungen, 2 Seite zum Ansehen, 3 Cues und Loops, 4 Komfort, 5 Beatgrid, 6 alten Modus entfernen", "Speichern nach Rekordbox braucht rekordbox-cue-beatgrid-write (Idee)"]
 notes = "PC-Test 2026-12-01: nicht testbar, nichts portiert - nur auf backup/gallant-lumiere-2026-09-25 (8 Commits, 30 Dateien, +3740 Zeilen inkl. 1051-Zeilen-Research-Doc); berührt die mit #77 gemergten Editor-Dateien (WaveformEditor, DjEditDaw, useTimelineRender, useWaveSurfer) und database.py (+126). Nur auf Backup-Branch. claude/gallant-lumiere-cff8ae hat Commits mit KIT-Mail - nie pushen."
 
 # ── Rust-Audio (ungenutzt) ────────────────────────────────────────────────
