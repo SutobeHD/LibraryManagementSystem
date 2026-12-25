@@ -400,6 +400,10 @@ from .xml_cleaner.routes import router as xml_cleaner_router  # noqa: E402
 app.include_router(quality_router)
 app.include_router(xml_cleaner_router)
 
+from .track_edits.routes import router as track_edits_router  # noqa: E402
+
+app.include_router(track_edits_router)
+
 
 # --- DATA MODELS ---
 class FileWriteReq(BaseModel):

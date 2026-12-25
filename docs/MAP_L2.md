@@ -134,6 +134,7 @@ Safe wrapper around `rbox.MasterDb` + `rbox.Anlz` for PQTZ beatgrid loading.
 - `SafeAnlzParser` — Process-isolated PQTZ extractor with crash recovery.
 - `  SafeAnlzParser.load_all_beatgrids()` — Load PQTZ beatgrids for every track id in one efficient pass.
 - `  SafeAnlzParser.parse_pqtz()` — Parse PQTZ entries from one ANLZ DAT file.
+- `  SafeAnlzParser.failed_ids()` — Ids whose grid could not be read: blacklisted, or skipped by the last batch.
 - `  SafeAnlzParser.stats()`
 - `  SafeAnlzParser.shutdown()` — Tear down the worker.
 
@@ -1706,6 +1707,54 @@ Build a clean exportLibrary_template.db from any Rekordbox-exported USB stick.
 
 - `build_template()` — Build a clean OneLibrary template from the given Rekordbox stick.
 - `main()`
+
+### `app/track_edits/__init__.py`
+
+track_edits — the Track-Editor's own store for edited cues, loops and beat grids.
+
+### `app/track_edits/model.py`
+
+track_edits.model — one shape for cues and beat grids, whatever library they come from.
+
+- `SourceError` — The library's own cues or grid cannot be read.
+- `InvalidEdit` — The client sent something that cannot be saved.
+- `DamagedEdit` — A stored row does not hold what this module wrote.
+- `cues_from_live()` — ``Cues`` of a live track (``LiveRekordboxDB._cue_dict``).
+- `cues_from_xml()` — ``positionMarks`` of an XML track.
+- `grid_from_live()` — ``beatGrid`` of a live track: one entry per beat, from the ANLZ file.
+- `grid_from_xml()` — ``beatGrid`` of an XML track: TEMPO segments, expanded to single beats.
+- `dump()`
+- `token()` — Hash of a normalised state.
+- `load()` — Parse a stored column.
+- `clean_cues()` — Validate the client's cues; the result is sorted and safe to store.
+- `clean_beats()` — Validate the client's beats.
+
+### `app/track_edits/routes.py`
+
+``/api/track-edits`` — read and save cue / loop / beat grid edits of one track.
+
+- `CuesPut`
+- `GridPut`
+- `list_edits()` — All live edits of the open library, also of tracks that have left it.
+- `get_edits()` — Track, cues and grid: the saved edit where there is one, else the library's state.
+- `put_cues()` — Save the whole cue list of a track; answers the new state of the part.
+- `put_grid()` — Save the whole beat grid of a track; answers the new state of the part.
+- `discard_edit()` — Discard one part.
+
+### `app/track_edits/schema.py`
+
+track_edits.schema — sidecar DB for cue / loop / beat grid edits.
+
+- `StoreTooNew` — ``track_edits.db`` was written by a newer version of the app.
+- `EditRow` — One stored row, JSON still unparsed (``model.py`` decides whether it is damaged).
+- `library_key()` — Key of one library: ``live:<master.db>`` or ``xml:<file>``, absolute, OS case rules.
+- `migrate()` — Bring ``conn`` to ``SCHEMA_VERSION``.
+- `writing()` — The module lock plus one transaction, so read-check-write is one step.
+- `get_row()`
+- `live_rows()` — All edits of one library that are not discarded; the JSON columns stay unread.
+- `put_row()` — Insert or replace one row inside ``writing()``.
+- `discard_row()` — Drop the edit, keep the row: ``payload_json`` NULL and ``rev`` + 1.
+- `now_iso()`
 
 ### `app/track_fields.py`
 
@@ -7550,6 +7599,59 @@ Deleting a track (PC test 2026-11-22).
 - `test_post_track_delete_is_shadowed_by_the_edit_route()`
 - `test_running_rekordbox_still_wins_over_the_mode_check()`
 - `test_live_backend_delete_leaves_the_cache_alone()`
+
+### `tests/test_track_edits.py`
+
+Track-Editor store: the one cue / grid shape, saving, conflicts, failures, auth.
+
+- `store()`
+- `live()`
+- `TestClient` — Sync calls through httpx.ASGITransport.
+- `  TestClient.request()`
+- `  TestClient.get()`
+- `  TestClient.put()`
+- `  TestClient.delete()`
+- `client()`
+- `test_live_cues_shape()`
+- `test_unknown_kind_is_readonly_and_missing_ids_are_made_unique()`
+- `test_xml_cues_shape()`
+- `test_xml_grid_one_and_two_tempo_nodes()`
+- `test_xml_grid_does_not_sum_rounding()`
+- `test_xml_marker_just_after_a_beat_adds_no_stray_beat()` — Real grids step by up to 1.3 beats at a correction; a gap of two beats is filled.
+- `test_xml_grid_with_one_tempo_per_beat_stays_as_it_is()`
+- `test_unreadable_xml_grid_is_an_error_not_an_empty_grid()`
+- `test_track_header()`
+- `test_first_save_survives_a_restart()`
+- `test_grid_save_and_back_to_the_original()`
+- `test_unedited_save_makes_no_row()`
+- `test_rev_conflict_and_lost_answer()`
+- `test_first_save_needs_the_current_base()`
+- `test_later_save_keeps_or_replaces_the_base()`
+- `test_discard_then_save_keeps_rev_rising()`
+- `test_list_names_edits_and_orphans()`
+- `test_bad_cues_are_refused()`
+- `test_not_a_number_is_refused()`
+- `test_limits_at_the_edge_pass()`
+- `test_no_end_check_without_a_known_length()`
+- `test_odd_rekordbox_cues_do_not_block_a_save()`
+- `test_client_cannot_change_raw()`
+- `test_bad_beats_are_refused()`
+- `test_odd_rekordbox_beats_pass_and_beats_are_limited()`
+- `test_failed_cue_source_refuses_saving()`
+- `test_saved_edit_stays_visible_when_the_source_fails()`
+- `test_other_cue_source_is_no_change_and_no_original()` — The mirror lacks this track's cues: an emptied list is still an edit.
+- `test_cues_that_appear_in_another_source_are_not_hidden_silently()` — Edited while the mirror had no cues, then djmdCue shows the real ones.
+- `test_unreadable_mirror_row_is_an_error_for_its_track()`
+- `test_grid_states()`
+- `test_parser_names_the_tracks_it_skipped()` — One chunk fails, one works; a path lookup that fails takes all of them.
+- `test_beats_the_reader_cannot_parse_are_no_empty_grid()` — One odd field makes pyrekordbox refuse the file: 354 beats once looked like none.
+- `test_503_while_the_library_loads()`
+- `test_damaged_row_is_named_and_left_alone()`
+- `test_failed_write_is_not_reported_as_saved()`
+- `test_store_of_a_newer_version_is_refused_untouched()`
+- `test_library_key_is_absolute()`
+- `test_put_and_delete_need_a_token()`
+- `test_every_mutating_route_of_the_app_needs_a_session()` — New routes too: a POST/PUT/PATCH/DELETE without ``require_session`` fails here.
 
 ### `tests/test_track_metadata_fields.py`
 
