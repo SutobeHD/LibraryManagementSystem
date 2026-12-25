@@ -238,6 +238,8 @@
 | `frontend/src/utils/rememberedMode.test.js` | Boot auto-open of the remembered library mode. |
 | `frontend/src/utils/renamePattern.js` | Smart-rename preview: mirror of `app/smart_rename.py:build_name`. |
 | `frontend/src/utils/renamePattern.test.js` | Same cases as tests/test_smart_rename.py: the preview must name files like the backend. |
+| `frontend/src/utils/renderOutcome.js` | What POST /api/audio/render answered, in words for the user. |
+| `frontend/src/utils/renderOutcome.test.js` | *(no module docstring)* |
 | `frontend/src/utils/settingsEvents.js` | settingsEvents — app-wide notice that /api/settings was saved. |
 | `frontend/src/utils/theme.js` | theme — UI skin selection (per device, localStorage). |
 | `frontend/src/utils/trackSearch.js` | Token search for the Collection / playlist views. |
@@ -275,7 +277,7 @@
 | `frontend/src/components/SoundCloudProgressModal.jsx` | Listen to progress events from Rust |
 | `frontend/src/components/SoundCloudSyncView.jsx` | *(no module docstring)* |
 | `frontend/src/components/SoundCloudView.jsx` | PRIVACY: do not hold the actual OAuth token in React state — the real |
-| `frontend/src/components/ToastContext.jsx` | *(no module docstring)* |
+| `frontend/src/components/ToastContext.jsx` | A counter, not Date.now(): two toasts of the same millisecond shared an id, so the |
 | `frontend/src/components/ToolsView.jsx` | ToolsView — Smart Rename and Batch Comment, one tool per Utilities tab (`util-rename` / `util-comments`; Util… |
 | `frontend/src/components/TrackTable.jsx` | TrackTable — the virtualized track list of the Library and every view that lists tracks: |
 | `frontend/src/components/UsbSettingsView.jsx` | UsbSettingsView — edit MYSETTING.DAT / MYSETTING2.DAT / DJMMYSETTING.DAT Per-stick CDJ + DJM hardware setting… |
@@ -412,6 +414,7 @@
 | `tests/test_batch_worker.py` | Tests for app/batch_worker.py — the comment transform and the batch loop. |
 | `tests/test_bpm_regression_grid.py` | BPM from a regression line through all beats, uniform grid for steady tracks (B5). |
 | `tests/test_changelog_assemble.py` | Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md. |
+| `tests/test_ci_test_parts.py` | scripts/ci_test_parts.py: the CI parts hold every test file exactly once. |
 | `tests/test_clean_titles.py` | Clean titles: drop the artist from titles that repeat it, preview first. |
 | `tests/test_compare_rekordbox.py` | Unit tests for the pure comparison helpers in scripts/compare_rekordbox.py. |
 | `tests/test_cue_beatgrid_persistence.py` | Round-trip tests for the cue / beatgrid sidecar persistence. |
@@ -565,6 +568,7 @@
 |------|---------|
 | `scripts/changelog_assemble.py` | Fold changelog fragments from changelog.d/ into the [Unreleased] section of CHANGELOG.md. |
 | `scripts/check_attr_defined.py` | Fail if mypy reports any `attr-defined` error in app/. |
+| `scripts/ci_test_parts.py` | Split the pytest files into parts for the CI matrix, and prove nothing got lost. |
 | `scripts/compare_rekordbox.py` | compare_rekordbox.py — A/B accuracy harness: our engine vs Rekordbox. |
 | `scripts/decision_answers.py` | Record the user's answer to one open decision in docs/features/_decisions.toml. |
 | `scripts/dev/phrase_spike.py` | phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write. |

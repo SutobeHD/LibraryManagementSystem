@@ -160,6 +160,17 @@ def anlz_cache_sandbox(
     return root
 
 
+@pytest.fixture(autouse=True)
+def no_wal_settle_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every stick sync waits twice 0.5 s after closing its database; a temp dir needs none.
+
+    The checks that follow the wait (bytes left in the -wal file) stay as they are.
+    """
+    from app import usb_one_library
+
+    monkeypatch.setattr(usb_one_library, "WAL_SETTLE_S", 0)
+
+
 @pytest.fixture
 def empty_library(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Swap ``app.main.db`` for a library that knows no tracks.

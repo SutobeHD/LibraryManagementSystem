@@ -309,7 +309,9 @@ class TestRenderCutSrcSandbox:
         import app.services as services_mod
 
         monkeypatch.setattr(
-            services_mod.AudioEngine, "render_segment", staticmethod(lambda *a, **k: "tid-1")
+            services_mod.AudioEngine,
+            "render_segment",
+            staticmethod(lambda *a, **k: services_mod.RenderedEdit("tid-1", None)),
         )
         r = _post(
             "/api/audio/render",
@@ -331,7 +333,9 @@ class TestRenderCutSrcSandbox:
         import app.services as services_mod
 
         monkeypatch.setattr(
-            services_mod.AudioEngine, "render_segment", staticmethod(lambda *a, **k: "tid-1")
+            services_mod.AudioEngine,
+            "render_segment",
+            staticmethod(lambda *a, **k: services_mod.RenderedEdit("tid-1", None)),
         )
         r = _post(
             "/api/audio/render",

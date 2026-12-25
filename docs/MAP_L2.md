@@ -1083,7 +1083,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `set_sc()` — Legacy name-keyed bind — kept working, now writing to the real store.
 - `SliceReq`
 - `slice_endpoint()`
-- `render()`
+- `render()` — Render an edit to ``exports/`` and add the file to the library.
 - `import_audio()` — Batch audio upload + analysis + library insertion.
 - `get_s()`
 - `save_s()`
@@ -1565,9 +1565,10 @@ Constant-time equality helper for tokens, secrets, HMAC outputs.
 - `  XMLProcessor.process()`
 - `SystemGuard`
 - `  SystemGuard.is_rekordbox_running()`
+- `RenderedEdit` — What became of the library row of a rendered edit; the file itself is written.
 - `AudioEngine`
 - `  AudioEngine.check_ffmpeg()`
-- `  AudioEngine.render_segment()`
+- `  AudioEngine.render_segment()` — Render ``cuts`` into ``EXPORT_DIR/output_filename`` and add it to the library.
 - `  AudioEngine.slice_audio()`
 - `  AudioEngine.generate_multiband_waveform()` — Generates 3-band waveform data for professional visualization.
 - `FileManager`
@@ -2789,6 +2790,7 @@ Frontend-wide constants.
 - `BACKEND_WAIT_TIMEOUT_MS()`
 - `BACKEND_HEALTH_TIMEOUT_MS()` — Axios timeout of one /api/system/health probe during that wait.
 - `RENDER_API_TIMEOUT_MS()` — Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
+- `LIBRARY_NOTE_TOAST_MS()` — Toast time for "file saved, but not in the library: <reason>" - longer than the default because the…
 - `BLOB_URL_REVOKE_DELAY_MS()` — Delay before we revoke a generated blob: URL after triggering a download.
 - `TOAST_DURATION_LONG_MS()` — Duration for long-form error toasts that the user needs time to read (full failure paths in DAW / e…
 - `AUDIO_IMPORT_TIMEOUT_MS()` — Axios timeout for the synchronous audio-import endpoint (/api/audio/import → full analysis pipeline…
@@ -3030,6 +3032,16 @@ Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
 
 Same cases as tests/test_smart_rename.py: the preview must name files like the backend.
 
+### `frontend/src/utils/renderOutcome.js`
+
+What POST /api/audio/render answered, in words for the user.
+
+- `libraryOutcome()` — What POST /api/audio/render answered, in words for the user.
+
+### `frontend/src/utils/renderOutcome.test.js`
+
+*(no module docstring)*
+
 ### `frontend/src/utils/settingsEvents.js`
 
 settingsEvents — app-wide notice that /api/settings was saved.
@@ -3226,7 +3238,7 @@ PRIVACY: do not hold the actual OAuth token in React state — the real
 
 ### `frontend/src/components/ToastContext.jsx`
 
-*(no module docstring)*
+A counter, not Date.now(): two toasts of the same millisecond shared an id, so the
 
 - `useToast()`
 - `ToastProvider()`
@@ -3681,6 +3693,7 @@ Pytest fixtures shared across the suite.
 
 - `auth_token()` — Pin ``app.auth.SESSION_TOKEN`` to ``TEST_SESSION_TOKEN`` for the test.
 - `anlz_cache_sandbox()` — Point the LMS ANLZ cache at the session's temp dir, never the user's cache.
+- `no_wal_settle_wait()` — Every stick sync waits twice 0.5 s after closing its database; a temp dir needs none.
 - `empty_library()` — Swap ``app.main.db`` for a library that knows no tracks.
 - `pytest_configure()` — Register the ``no_auth`` marker so ``--strict-markers`` is happy.
 
@@ -5147,6 +5160,17 @@ Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md.
 - `test_round_trip_after_a_release_cut_and_one_fold()` — A release cut empties [Unreleased]; after the next fold of one fragment the top
 - `test_round_trip_leaves_out_what_a_fold_cannot_reproduce()`
 - `test_repo_fragments_pass_check()` — Same as the CI step: every fragment committed in changelog.d/ is well-formed.
+
+### `tests/test_ci_test_parts.py`
+
+scripts/ci_test_parts.py: the CI parts hold every test file exactly once.
+
+- `parts()`
+- `test_every_file_is_in_exactly_one_part()`
+- `test_heavy_files_are_spread_and_a_stale_weight_loses_no_file()`
+- `test_a_lost_and_a_doubled_test_are_named()`
+- `test_check_fails_when_a_part_misses_a_file()`
+- `test_part_out_of_range_is_refused()`
 
 ### `tests/test_clean_titles.py`
 
@@ -6869,6 +6893,16 @@ The library row a DAW render adds must point at the rendered file and carry its 
 
 - `library()`
 - `test_render_adds_the_edit_with_absolute_path_and_title()`
+- `source()`
+- `test_live_render_refused_while_rekordbox_runs()`
+- `test_rekordbox_started_during_the_render_keeps_the_file_and_writes_no_row()`
+- `test_live_render_answers_the_id_master_db_gave()`
+- `test_failed_row_write_answers_no_id()`
+- `test_row_created_but_not_filled_is_reported_as_incomplete()`
+- `test_refused_analysis_columns_are_reported()` — The live writer only logs this failure and still returns the id.
+- `test_second_export_to_the_same_file_adds_no_second_row()`
+- `test_unsaved_xml_library_takes_the_row_back()`
+- `test_xml_mode_never_scans_for_rekordbox()`
 
 ### `tests/test_require_session.py`
 
@@ -7828,6 +7862,8 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `test_set_aside_keeps_every_old_database_with_its_wal()`
 - `onelib()`
 - `no_analysis()`
+- `first_syncs()` — Fresh sticks written once per kind of library: (folder, source).
+- `synced()` — `synced(n)`: a library of n tracks in `tmp_path` and a stick after its first sync.
 - `test_fresh_stick_writes_no_history()`
 - `test_resync_keeps_rows_of_played_tracks()`
 - `test_track_that_left_drops_its_plays_new_track_gets_a_template_row()`
@@ -7954,7 +7990,9 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_options_parse_validates_and_drops_play_counts()`
 - `test_decision_table()`
 - `test_replace_tags_swaps_one_category_and_keeps_the_file_valid()`
-- `rig()`
+- `synced_once()`
+- `rig()` — The synced stick with its library, a fresh copy (mtimes kept) for each test.
+- `test_a_folder_left_locked_by_a_failed_test_is_replaced()`
 - `test_a_normal_sync_seeds_the_baseline_and_an_unchanged_stick_is_not_written()`
 - `test_manual_pc_main_category_choice_keeps_unticked_values_on_the_stick()`
 - `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`
@@ -8410,6 +8448,17 @@ Fold changelog fragments from changelog.d/ into the [Unreleased] section of CHAN
 
 Fail if mypy reports any `attr-defined` error in app/.
 
+- `main()`
+
+### `scripts/ci_test_parts.py`
+
+Split the pytest files into parts for the CI matrix, and prove nothing got lost.
+
+- `test_files()` — Every file pytest collects from ``tests/`` (``python_files`` in pyproject.toml).
+- `split()` — ``files`` in ``parts`` lists of about equal work, each file in exactly one.
+- `difference()` — One line per test that the parts run less or more often than the full suite.
+- `collect()` — Node ids pytest collects for ``targets``.
+- `check()` — 0 when the parts together collect exactly what ``pytest tests/`` collects.
 - `main()`
 
 ### `scripts/compare_rekordbox.py`
