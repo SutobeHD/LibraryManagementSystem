@@ -1,4 +1,5 @@
 import atexit
+import inspect
 import json
 import logging
 import os
@@ -87,19 +88,15 @@ def db_lock():
             db.add_track(...)
             db.add_track_to_playlist(...)
 
-    Individual mutating methods on `RekordboxDB` are already wrapped, so
-    you only need this for multi-step transactions.
+    The mutating methods of the library classes are already wrapped
+    (`serialise_mutators`), so you only need this for multi-step transactions.
     """
     with _db_write_lock:
         yield
 
 
 def _serialised(method):
-    """Decorator: serialise a method against `_db_write_lock`.
-
-    Applied below to every mutating method on `RekordboxDB` so individual
-    calls are already lock-safe without callers needing to remember.
-    """
+    """Decorator: serialise a method against `_db_write_lock`."""
 
     @wraps(method)
     def wrapper(self, *args, **kwargs):
@@ -107,6 +104,39 @@ def _serialised(method):
             return method(self, *args, **kwargs)
 
     return wrapper
+
+
+#: A public method whose name starts like this changes the library.
+_MUTATOR_PREFIXES = (
+    "add_",
+    "create_",
+    "delete_",
+    "ensure_",
+    "load_",
+    "move_",
+    "refresh_",
+    "remove_",
+    "rename_",
+    "reorder_",
+    "save",
+    "set_",
+    "unload_",
+    "update_",
+)
+
+
+def serialise_mutators(cls):
+    """Run every public mutator of ``cls`` (told by its name) under `_db_write_lock`.
+
+    Replaces a hand-kept list of names that fell behind. A writer with another name takes
+    ``db_lock()`` itself, like ``attach_import_anlz``, which holds it only around its row
+    write. ``tests/test_master_db_lock_guard.py`` finds writers by the rbox calls they
+    make, so one that does neither fails there.
+    """
+    for name, attr in list(vars(cls).items()):
+        if inspect.isfunction(attr) and name.startswith(_MUTATOR_PREFIXES):
+            setattr(cls, name, _serialised(attr))
+    return cls
 
 
 def _invalidates_tracks(method):
@@ -1767,40 +1797,13 @@ for _name in (
 ):
     setattr(RekordboxDB, _name, _invalidates_tracks(getattr(RekordboxDB, _name)))
 
-# Wrap every mutating method on the facade with the module-level write
-# lock so concurrent route handlers can't race against each other.
-# Reads (tracks property, get_track_details, get_playlist_tracks, etc.)
-# are NOT wrapped — they snapshot the underlying dicts on access.
-for _name in (
-    "set_mode",
-    "load_library",
-    "unload_library",
-    "create_new_library",
-    "refresh_metadata",
-    "add_track",
-    "delete_track",
-    "rename_playlist",
-    "move_playlist",
-    "delete_playlist",
-    "reorder_playlist_track",
-    "create_folder",
-    "create_smart_playlist",
-    "update_smart_playlist",
-    "create_playlist",
-    "add_track_to_playlist",
-    "remove_track_from_playlist",
-    "save",
-    "update_tracks_metadata",
-    "update_track_comment",
-    "update_track_path",
-    "save_track_cues",
-    "save_track_beatgrid",
-    "update_content",
-    "create_artist",
-    "delete_artist",
-):
-    setattr(RekordboxDB, _name, _serialised(getattr(RekordboxDB, _name)))
-del _name
+# Lock every mutating method, so concurrent route handlers can't race against each other.
+# The live library too: routes, imports and merges also call it directly, past the facade.
+# Reads (tracks property, get_track_details, get_playlist_tracks, etc.) are NOT wrapped —
+# they snapshot the underlying dicts on access.
+for _cls in (RekordboxXMLDB, LiveRekordboxDB, RekordboxDB):
+    serialise_mutators(_cls)
+del _name, _cls
 
 
 db = RekordboxDB()

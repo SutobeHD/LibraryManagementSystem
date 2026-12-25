@@ -507,6 +507,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 *(no module docstring)*
 
 - `db_lock()` — Acquire `_db_write_lock` for the duration of the `with` block.
+- `serialise_mutators()` — Run every public mutator of ``cls`` (told by its name) under `_db_write_lock`.
 - `flush_pending_saves()` — Write every XML library with unsaved changes.
 - `LibraryNotOpen` — Refused: the XML library file is on disk but not in memory, nothing can be added to it.
 - `RekordboxXMLDB`
@@ -4972,7 +4973,7 @@ Round-trip tests for the cue / beatgrid sidecar persistence.
 - `  TestFallbackToActiveDb.test_beatgrid_falls_back_to_the_loaded_grid()` — Both loaders store the grid as ``beatGrid``.
 - `  TestFallbackToActiveDb.test_beatgrid_sidecar_override_beats_the_loaded_grid()`
 - `TestWriteLockCoverage`
-- `  TestWriteLockCoverage.test_savers_are_serialised()` — Both savers must be in database.py's `_serialised` wrap list —
+- `  TestWriteLockCoverage.test_savers_are_serialised()` — `serialise_mutators` must wrap both savers — they mutate shared
 - `TestEndpointsNoLongerFiveHundred` — The regression that mattered: both save routes returned HTTP 500
 - `  TestEndpointsNoLongerFiveHundred.request_json()`
 - `  TestEndpointsNoLongerFiveHundred.test_cue_save_route()`
@@ -4988,7 +4989,7 @@ Tests for `app/database.py`.
 - `  TestLockPrimitives.test_rlock_is_reentrant()`
 - `  TestLockPrimitives.test_db_lock_releases_on_exception()` — Context manager exits cleanly when the body raises.
 - `TestSerialisedDecorator` — Every mutating method on RekordboxDB must be wrapped.
-- `  TestSerialisedDecorator.test_method_is_wrapped()` — The module-level for-loop should have wrapped every mutator
+- `  TestSerialisedDecorator.test_method_is_wrapped()` — `serialise_mutators` should have wrapped every mutator in
 - `  TestSerialisedDecorator.test_decorator_releases_after_call()` — `_serialised` must release the lock when the wrapped method returns.
 - `  TestSerialisedDecorator.test_decorator_releases_on_exception()`
 - `TestSetMode` — `set_mode` rejects unknown values and lazily creates standalone master.db.
@@ -5925,6 +5926,18 @@ Regression tests for ``POST /api/file/reveal`` sandbox.
 - `  TestRenderCutSrcSandbox.test_cut_src_traversal_is_rejected()`
 - `  TestRenderCutSrcSandbox.test_cut_without_src_still_allowed()` — A cut with no `src` inherits source_path — must not be broken.
 - `  TestRenderCutSrcSandbox.test_cut_src_inside_roots_is_allowed()`
+
+### `tests/test_master_db_lock_guard.py`
+
+Every writer of Rekordbox's ``master.db`` holds ``_db_write_lock``: checked on the source.
+
+- `test_every_master_db_write_holds_the_lock()`
+- `test_the_guard_sees_the_writers_there_are()`
+- `test_the_guard_accepts_a_locked_write()`
+- `test_the_guard_reports_an_unlocked_write()`
+- `test_the_write_list_matches_the_installed_rbox()`
+- `test_mutators_are_wrapped_and_reads_are_not()`
+- `test_a_wrapped_mutator_holds_the_lock_and_gives_it_back()`
 
 ### `tests/test_metadata_fixer_applier.py`
 
