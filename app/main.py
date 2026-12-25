@@ -27,7 +27,6 @@ from fastapi import (
     Depends,
     FastAPI,
     File,
-    Form,
     HTTPException,
     Query,
     Request,
@@ -396,8 +395,14 @@ COVERS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/api/artwork", StaticFiles(directory=COVERS_DIR), name="artwork")
 
 from .quality_audit.routes import router as quality_router  # noqa: E402
+from .xml_cleaner.routes import router as xml_cleaner_router  # noqa: E402
 
 app.include_router(quality_router)
+app.include_router(xml_cleaner_router)
+
+from .track_edits.routes import router as track_edits_router  # noqa: E402
+
+app.include_router(track_edits_router)
 
 
 # --- DATA MODELS ---
@@ -679,9 +684,11 @@ class MergeReq(BaseModel):
 
 
 class RbxSyncReq(BaseModel):
-    """Tracks by id (``playlist_name`` makes them one playlist) or one library playlist/folder."""
+    """Tracks by id (``playlist_name`` makes them one playlist), one library playlist/folder,
+    or the ``whole_library`` with every playlist."""
 
     track_ids: list[str] = _Field(default_factory=list)
+    whole_library: bool = False
     filename: str | None = "rekordbox_export.xml"
     playlist_id: str | None = None
     playlist_name: str | None = None
@@ -1154,16 +1161,18 @@ def _replace_and_load_xml(src: BinaryIO, target_path: Path) -> Path | None:
     with db_lock():
         if not db.xml_db.flush():
             raise HTTPException(500, "Could not save the current library; nothing was replaced.")
-        return replace_library_xml(src, target_path, db.load_library, _STREAM_CHUNK_BYTES)
+        return replace_library_xml(
+            src,
+            target_path,
+            db.load_library,
+            _STREAM_CHUNK_BYTES,
+            lambda: db.xml_db.load_error,
+        )
 
 
-@app.post("/api/xml/clean", dependencies=[Depends(require_session)])
-async def clean_xml(
-    file: UploadFile = File(...),
-    artist_folder: str = Form("_AUTO_ARTISTS"),
-    label_folder: str = Form("_AUTO_LABELS"),
-):
-    """Load an uploaded Rekordbox XML as the XML library. Cleans nothing (see xml_upload).
+@app.post("/api/xml/import", dependencies=[Depends(require_session)])
+async def import_xml(file: UploadFile = File(...)):
+    """Load an uploaded Rekordbox XML as the XML library. Cleans nothing (see xml_cleaner).
 
     409 in live mode: there it overwrote ``rekordbox.xml`` and reloaded master.db.
     """
@@ -3562,6 +3571,21 @@ def _tag_file_paths(track_ids: list[str]) -> list[str]:
     return paths
 
 
+# A Rekordbox XML stores one star as 51 (five as 255); file tags take 0-5 stars.
+_XML_RATING_STEP = 51
+
+
+def _file_tag_values(updates: dict[str, Any]) -> dict[str, Any]:
+    """``updates`` on the scale of the tag writer: an XML rating above 5 in stars.
+
+    The writer clamps at five stars, so a raw 51 (one star) became five in the file.
+    """
+    rating = updates.get("Rating")
+    if db.mode != "xml" or not isinstance(rating, int) or rating <= 5:
+        return updates
+    return {**updates, "Rating": round(rating / _XML_RATING_STEP)}
+
+
 def _file_tag_writeback(track_ids: list[str], updates: dict[str, Any]) -> dict[str, str]:
     """Mirror ``updates`` into each track's audio file tags, after the library write.
 
@@ -3582,11 +3606,12 @@ def _file_tag_writeback(track_ids: list[str], updates: dict[str, Any]) -> dict[s
         return dict.fromkeys(track_ids, "error")
     if not enabled:
         return status
+    values = _file_tag_values(updates)
     for tid in status:
         try:
             src = (db.get_track_details(tid) or {}).get("path")
             if src and not str(src).startswith(_STREAMING_PREFIXES):
-                ok = audio_tags.write_tags(src, updates)
+                ok = audio_tags.write_tags(src, values)
                 status[tid] = "written" if ok else "failed"
         except Exception as exc:
             logger.warning(f"Tag write-back skipped for {tid}: {exc}")
@@ -4854,20 +4879,23 @@ def _rbx_export_path(filename: str | None) -> Path:
 
 @app.post("/api/rekordbox/export", dependencies=[Depends(require_session)])
 def rbx_export(r: RbxSyncReq) -> dict[str, Any]:
-    """Write tracks, or one playlist/folder with its NODE tree, as Rekordbox XML into ``EXPORT_DIR``.
+    """Write tracks, one playlist/folder with its NODE tree, or the whole library with all
+    playlists as Rekordbox XML into ``EXPORT_DIR``.
 
     Streaming tracks have no file and are left out (``skipped_streaming``). 400 on a bad
-    name, on ``playlist_id`` together with ``track_ids``, or when nothing exportable is
-    left; 404 for an unknown ``playlist_id``. Right after a live-library load it waits
+    name, on more than one of ``whole_library`` / ``playlist_id`` / ``track_ids``, or when
+    nothing exportable is left; 404 for an unknown ``playlist_id``. Right after a live-library load it waits
     for the beat grids (``BEATGRID_WAIT_TIMEOUT_S``), then 503 rather than writing
     tracks without TEMPO.
     """
     output_path = _rbx_export_path(r.filename)
     name = (r.playlist_name or "").strip() or None
-    if r.playlist_id and r.track_ids:
-        raise HTTPException(400, "Send either track_ids or playlist_id, not both.")
+    if sum(map(bool, (r.whole_library, r.playlist_id, r.track_ids))) > 1:
+        raise HTTPException(400, "Send only one of whole_library, playlist_id and track_ids.")
     try:
-        if r.playlist_id:
+        if r.whole_library:
+            result = RekordboxBridge.export_library(output_path)
+        elif r.playlist_id:
             result = RekordboxBridge.export_playlist(r.playlist_id, output_path, name)
         else:
             result = RekordboxBridge.export_collection(r.track_ids, output_path, name)
@@ -4890,6 +4918,7 @@ def rbx_export(r: RbxSyncReq) -> dict[str, Any]:
         "exported": result.exported,
         "skipped_streaming": result.skipped_streaming,
         "playlist": result.playlist,
+        "playlists": result.playlists,
     }
 
 

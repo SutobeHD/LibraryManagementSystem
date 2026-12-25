@@ -97,6 +97,10 @@
 | `app/soundcloud_downloader.py` | SoundCloud Downloader — Dedup-aware download pipeline with two acquisition paths. |
 | `app/tag_backups.py` | tag_backups — exact copy of an audio file before the app first rewrites its tags. |
 | `app/templates/build_template.py` | Build a clean exportLibrary_template.db from any Rekordbox-exported USB stick. |
+| `app/track_edits/__init__.py` | track_edits — the Track-Editor's own store for edited cues, loops and beat grids. |
+| `app/track_edits/model.py` | track_edits.model — one shape for cues and beat grids, whatever library they come from. |
+| `app/track_edits/routes.py` | ``/api/track-edits`` — read and save cue / loop / beat grid edits of one track. |
+| `app/track_edits/schema.py` | track_edits.schema — sidecar DB for cue / loop / beat grid edits. |
 | `app/track_fields.py` | Track-metadata field policy: which keys a library backend stores, and their value rules. |
 | `app/usb_artwork.py` | USB artwork extraction + bucketed write to PIONEER/Artwork/. |
 | `app/usb_history.py` | Play history a player recorded on a stick, kept across a re-sync. |
@@ -107,8 +111,16 @@
 | `app/usb_pdb.py` | USB export.pdb writer — legacy CDJ DeviceLibrary format. |
 | `app/variant_detector.py` | variant_detector — title-only variant classifier + clusterer (M1). |
 | `app/variant_schema.py` | variant_schema — DDL + idempotent migration runner for the variants sidecar. |
+| `app/xml_cleaner/__init__.py` | XML Cleaner: defect report of a Rekordbox library XML and a clean copy of it. |
+| `app/xml_cleaner/audio_twins.py` | Twins that are different files with the same audio. |
+| `app/xml_cleaner/defects.py` | Defect report over an ``XmlIndex``: what is wrong, and what the fix would write. |
+| `app/xml_cleaner/files.py` | Where a track's ``Location`` points and whether that file is there. |
+| `app/xml_cleaner/routes.py` | ``/api/xml/clean/*``: report on a Rekordbox XML, preview of the fixes, clean copy. |
+| `app/xml_cleaner/service.py` | One scan in memory, one background job at a time: scan a file, then write its clean copy. |
+| `app/xml_cleaner/source.py` | Byte-exact index of a Rekordbox library XML, read in one streaming pass. |
+| `app/xml_cleaner/writer.py` | Write the clean copy: the user's picks -> ``Outcome`` -> byte edits -> new file -> check. |
 | `app/xml_generator.py` | Rekordbox collection XML (DJ_PLAYLISTS) writer for the /api/rekordbox/export bridge. |
-| `app/xml_upload.py` | Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/clean``). |
+| `app/xml_upload.py` | Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/import``). |
 
 ## frontend/src/ — React Frontend
 
@@ -220,6 +232,8 @@
 | `frontend/src/utils/openExternal.test.js` | node:test — `node --test frontend/src/utils/openExternal.test.js` |
 | `frontend/src/utils/pollUntil.js` | Ask `check` again until it gives a truthy result or `timeoutMs` has passed. |
 | `frontend/src/utils/pollUntil.test.js` | pollUntil: the boot read of the remembered library mode waits with it until the backend answers (the desktop … |
+| `frontend/src/utils/rankingSession.js` | Ranking mode without the DOM: what the view shows for a queue, and what a save did (stay on the track or go o… |
+| `frontend/src/utils/rankingSession.test.js` | rankingSession: a refused save keeps the ranking view on its track, a My Tag failure does not, and the counte… |
 | `frontend/src/utils/rememberedMode.js` | Boot: open the library mode the user told the app to remember. |
 | `frontend/src/utils/rememberedMode.test.js` | Boot auto-open of the remembered library mode. |
 | `frontend/src/utils/renamePattern.js` | Smart-rename preview: mirror of `app/smart_rename.py:build_name`. |
@@ -232,6 +246,8 @@
 | `frontend/src/utils/trackSearch.test.js` | *(no module docstring)* |
 | `frontend/src/utils/trackSort.js` | Sort helpers for TrackTable. |
 | `frontend/src/utils/trackSort.test.js` | *(no module docstring)* |
+| `frontend/src/utils/xmlCleaner.js` | Texts and picks of the XML Cleaner (backend: app/xml_cleaner). |
+| `frontend/src/utils/xmlCleaner.test.js` | *(no module docstring)* |
 | `frontend/src/components/ArtistHubView.jsx` | *(no module docstring)* |
 | `frontend/src/components/BackendExitedHint.jsx` | Toast body for a backend that ended without being asked to (hooks/useBackendLifecycle). |
 | `frontend/src/components/BatchEditBar.jsx` | *(no module docstring)* |
@@ -268,7 +284,9 @@
 | `frontend/src/components/UsbView.jsx` | UsbView — Melodex-styled USB device manager (container). |
 | `frontend/src/components/UtilitiesView.jsx` | UtilitiesView — router for the Utilities workspace. |
 | `frontend/src/components/WaveformEditor.jsx` | Waveform editor used by Ranking mode (simpleMode): master + overview WaveSurfer, 3-band layers. |
+| `frontend/src/components/XmlCleanReport.jsx` | *(no module docstring)* |
 | `frontend/src/components/XmlCleanView.jsx` | *(no module docstring)* |
+| `frontend/src/components/XmlImportView.jsx` | *(no module docstring)* |
 | `frontend/src/components/artistHub/ArtistDetail.jsx` | *(no module docstring)* |
 | `frontend/src/components/artistHub/ArtistLinks.jsx` | *(no module docstring)* |
 | `frontend/src/components/artistHub/AssignArtistModal.jsx` | assignArtistModal — "Artist zuordnen…" from any track table in the app. |
@@ -395,6 +413,7 @@
 | `tests/test_batch_worker.py` | Tests for app/batch_worker.py — the comment transform and the batch loop. |
 | `tests/test_bpm_regression_grid.py` | BPM from a regression line through all beats, uniform grid for steady tracks (B5). |
 | `tests/test_changelog_assemble.py` | Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md. |
+| `tests/test_ci_test_parts.py` | scripts/ci_test_parts.py: the CI parts hold every test file exactly once. |
 | `tests/test_clean_titles.py` | Clean titles: drop the artist from titles that repeat it, preview first. |
 | `tests/test_compare_rekordbox.py` | Unit tests for the pure comparison helpers in scripts/compare_rekordbox.py. |
 | `tests/test_cue_beatgrid_persistence.py` | Round-trip tests for the cue / beatgrid sidecar persistence. |
@@ -402,6 +421,7 @@
 | `tests/test_database_save_cache.py` | Perf contracts of `app/database.py`: cached settings read + coalesced XML saves. |
 | `tests/test_db_lock_concurrency.py` | Library writers serialise on ``db_lock``: a track edit vs an analysis write or a library load. |
 | `tests/test_db_taste.py` | taste-vector store tests (recommender-taste-llm-audio T1 — app/db_taste.py). |
+| `tests/test_decision_answers.py` | scripts/decision_answers.py: answers from the dev dashboard land in _decisions.toml and |
 | `tests/test_dev_dashboard.py` | Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadmap summary, |
 | `tests/test_download_names_route.py` | ``POST /api/soundcloud/downloads/{sc_track_id}/names`` (artist hub T-31, Threat T18). |
 | `tests/test_download_registry.py` | Tests for app/download_registry.py — SoundCloud download dedup/history DB. |
@@ -440,6 +460,7 @@
 | `tests/test_logging_redaction.py` | Unit tests for `app.logging_utils.RedactingFormatter`. |
 | `tests/test_main_route_table.py` | app/main.py defines each top-level name once, so no request model or handler is shadowed. |
 | `tests/test_main_security.py` | Regression tests for ``POST /api/file/reveal`` sandbox. |
+| `tests/test_master_db_lock_guard.py` | Every writer of Rekordbox's ``master.db`` holds ``_db_write_lock``: checked on the source. |
 | `tests/test_metadata_fixer_applier.py` | metadata-fixer apply/revert tests (T5 — app/metadata_fixer/applier.py). |
 | `tests/test_metadata_fixer_detector.py` | M0 detector tests — read-only malformation detection. |
 | `tests/test_metadata_fixer_formats.py` | T3 (M0 gate, PC part): per-format tag round trip of a metadata-fixer apply + revert. |
@@ -464,6 +485,7 @@
 | `tests/test_popularity_engine.py` | PopularityStore tests (underground-mainstream-classifier T1-T3). |
 | `tests/test_quality_audit.py` | Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable scan, routes. |
 | `tests/test_quality_origins.py` | Lossy origins: a converted lossy file is never rated lossless (app/quality_audit/origins.py). |
+| `tests/test_ranking_xml_file_rating.py` | An edit of an XML library writes the rating into the audio file in stars. |
 | `tests/test_rate_limit.py` | Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter. |
 | `tests/test_rbep_parser.py` | Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser. |
 | `tests/test_rbep_project_save.py` | The DJ-Edit DAW saves its .rbep projects through POST /api/projects/rbep/{name}. |
@@ -505,6 +527,7 @@
 | `tests/test_track_batch_tags.py` | PATCH /api/tracks/batch writes the audio-file tags like the single-track edit. |
 | `tests/test_track_batch_writes.py` | Track edits are all or nothing and name an unknown id (PC test 2026-11-22). |
 | `tests/test_track_delete_routes.py` | Deleting a track (PC test 2026-11-22). |
+| `tests/test_track_edits.py` | Track-Editor store: the one cue / grid shape, saving, conflicts, failures, auth. |
 | `tests/test_track_metadata_fields.py` | Track-metadata writes refuse fields and values the backend cannot store (issue K8). |
 | `tests/test_usb_artwork.py` | Cover art for the USB stick, with the real Pillow (B8, 0.1 core-loop test). |
 | `tests/test_usb_artwork_resync.py` | Cover files follow their slot across re-syncs (PC test 2026-11-22). |
@@ -528,10 +551,15 @@
 | `tests/test_variant_schema.py` | Tests for app/variant_schema.py — variants.db DDL + migration runner. |
 | `tests/test_waveform_cache.py` | GET /api/audio/waveform: off-loop compute, disk cache, in-flight dedup. |
 | `tests/test_worker_processes.py` | Pool workers must not outlive the backend process. |
-| `tests/test_xml_clean_offloop.py` | POST /api/xml/clean: upload copy + full library reload run off the event loop. |
+| `tests/test_xml_clean_offloop.py` | POST /api/xml/import: upload copy + full library reload run off the event loop. |
+| `tests/test_xml_cleaner_fixes.py` | XML Cleaner: what the report finds, and what the clean copy holds. |
+| `tests/test_xml_cleaner_random.py` | XML Cleaner: random libraries with random picks, compared file by file with the copy. |
+| `tests/test_xml_cleaner_routes.py` | ``/api/xml/clean/*``: scan, preview, write as background jobs; the open library stays. |
+| `tests/test_xml_cleaner_source.py` | XML Cleaner index: exact byte ranges, refused files, repaired characters. |
 | `tests/test_xml_generator.py` | Tests for app/xml_generator.py — Rekordbox collection XML export. |
 | `tests/test_xml_library_load.py` | Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``). |
-| `tests/test_xml_upload.py` | POST /api/xml/clean: refuse a live library, never lose the previous XML library. |
+| `tests/test_xml_upload.py` | POST /api/xml/import: refuse a live library, never lose the previous XML library. |
+| `tests/xml_cleaner_fixture.py` | A Rekordbox XML with every defect the XML Cleaner knows, for its tests. |
 
 ## scripts/ — Dev/Build Utilities
 
@@ -539,7 +567,9 @@
 |------|---------|
 | `scripts/changelog_assemble.py` | Fold changelog fragments from changelog.d/ into the [Unreleased] section of CHANGELOG.md. |
 | `scripts/check_attr_defined.py` | Fail if mypy reports any `attr-defined` error in app/. |
+| `scripts/ci_test_parts.py` | Split the pytest files into parts for the CI matrix, and prove nothing got lost. |
 | `scripts/compare_rekordbox.py` | compare_rekordbox.py — A/B accuracy harness: our engine vs Rekordbox. |
+| `scripts/decision_answers.py` | Record the user's answer to one open decision in docs/features/_decisions.toml. |
 | `scripts/dev/phrase_spike.py` | phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write. |
 | `scripts/dev/rbox_artist_merge_probe.py` | Probe rbox's artist/playlist write semantics against a COPY of a master.db. |
 | `scripts/dev/rescan_unreadable.py` | Re-scan only the rows marked unreadable in an audio_report.json. |

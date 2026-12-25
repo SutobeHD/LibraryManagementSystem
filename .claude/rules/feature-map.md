@@ -97,6 +97,10 @@ One file maps feature ids to versions: `[[release]]` blocks in order (`id`, `sta
 | `related` | | ids worth knowing about (overlap, sister feature) |
 | `todo` | | open points, short |
 | `notes` | | gaps, bugs, reasons, warnings |
+| `user_part` | | German, one short sentence: what the user has to do (approve, decide, look in Rekordbox). Missing = Claude does it alone |
+| `user_only` | | `true` = nobody but the user can do it; needs `user_part` |
+
+`user_part` / `user_only` drive the three counts per version in `/devboard` (Claude allein / gemeinsam / nur du; open features only). User has done his part → remove the key in the same PR.
 
 Area files carry `[area]` (`id`, `name`, `order`, `desc`). Global settings (hubs, ignore, parked branches, stale days): `docs/features/_meta.toml`. Versions: `docs/features/_roadmap.toml`.
 

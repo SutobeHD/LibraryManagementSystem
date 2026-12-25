@@ -1,0 +1,132 @@
+"""Split the pytest files into parts for the CI matrix, and prove nothing got lost.
+
+    python scripts/ci_test_parts.py --part 2 --of 3    # files of part 2, one per line
+    python scripts/ci_test_parts.py --check --of 3     # parts together == full suite
+
+The split is by file and needs no upkeep: a new test file lands in the part with the
+least work. ``SECONDS`` only balances the parts; a missing or stale number costs time,
+never a test. Stdlib only (``--check`` runs pytest).
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from collections.abc import Iterable
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Seconds on the GitHub runner of the files that take 5 s or more.
+SECONDS: dict[str, int] = {
+    "tests/test_usb_metadata_sync_modes.py": 130,
+    "tests/test_usb_history.py": 90,
+    "tests/test_analysis.py": 61,
+    "tests/test_usb_artwork_resync.py": 25,
+    "tests/test_anlz_reference_parse.py": 16,
+    "tests/test_onelibrary_track_limit.py": 14,
+    "tests/test_usb_resync.py": 13,
+    "tests/test_duplicate_scan.py": 13,
+    "tests/test_sc_fuzzy_index.py": 11,
+    "tests/test_onelibrary_template_refs.py": 10,
+    "tests/test_bpm_regression_grid.py": 9,
+    "tests/test_usb_case_folders.py": 8,
+    "tests/test_usb_metadata_sync.py": 8,
+    "tests/test_quality_audit.py": 7,
+    "tests/test_usb_export_fields.py": 6,
+}
+_OTHER_SECONDS = 0.3
+_COLLECT_TIMEOUT_S = 600
+
+
+def test_files(root: Path = ROOT) -> list[str]:
+    """Every file pytest collects from ``tests/`` (``python_files`` in pyproject.toml)."""
+    return sorted(p.relative_to(root).as_posix() for p in (root / "tests").rglob("test_*.py"))
+
+
+def split(files: Iterable[str], parts: int) -> list[list[str]]:
+    """``files`` in ``parts`` lists of about equal work, each file in exactly one."""
+    if parts < 1:
+        raise ValueError(f"parts must be 1 or more, not {parts}")
+    out: list[list[str]] = [[] for _ in range(parts)]
+    load = [0.0] * parts
+    for name in sorted(files, key=lambda f: (-SECONDS.get(f, _OTHER_SECONDS), f)):
+        part = load.index(min(load))
+        out[part].append(name)
+        load[part] += SECONDS.get(name, _OTHER_SECONDS)
+    return [sorted(part) for part in out]
+
+
+def difference(full: Iterable[str], parts: Iterable[Iterable[str]]) -> list[str]:
+    """One line per test that the parts run less or more often than the full suite."""
+    want, got = Counter(full), Counter(t for part in parts for t in part)
+    return [
+        f"{t}: full {want[t]}x, parts {got[t]}x" for t in sorted(want | got) if want[t] != got[t]
+    ]
+
+
+def collect(targets: Iterable[str]) -> list[str]:
+    """Node ids pytest collects for ``targets``."""
+    with tempfile.TemporaryDirectory(prefix="lms-collect-", ignore_cleanup_errors=True) as cache:
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "--collect-only",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                *targets,
+            ],
+            cwd=ROOT,
+            env={**os.environ, "NUMBA_CACHE_DIR": cache},
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_COLLECT_TIMEOUT_S,
+            check=False,
+        )
+    if done.returncode != 0:
+        raise RuntimeError(
+            f"pytest --collect-only failed ({done.returncode})\n{done.stdout[-3000:]}"
+        )
+    return [ln for ln in done.stdout.splitlines() if ln.startswith("tests/") and "::" in ln]
+
+
+def check(parts: int) -> int:
+    """0 when the parts together collect exactly what ``pytest tests/`` collects."""
+    full = collect(["tests/"])
+    per_part = [collect(files) for files in split(test_files(), parts)]
+    print(f"full suite: {len(full)} tests; parts: {' + '.join(str(len(p)) for p in per_part)}")
+    wrong = difference(full, per_part)
+    if not full or wrong:
+        print(f"FAIL: {len(wrong)} test(s) differ" if full else "FAIL: nothing collected")
+        print("\n".join(wrong[:50]))
+        return 1
+    print("OK: every test runs in exactly one part")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    parser.add_argument("--of", type=int, required=True, help="number of parts")
+    what = parser.add_mutually_exclusive_group(required=True)
+    what.add_argument("--part", type=int, help="print the files of this part (1-based)")
+    what.add_argument("--check", action="store_true", help="compare the parts with the full suite")
+    args = parser.parse_args(argv)
+    if args.of < 1 or (args.part is not None and not 1 <= args.part <= args.of):
+        parser.error("--part must be between 1 and --of")
+    if args.check:
+        return check(args.of)
+    print("\n".join(split(test_files(), args.of)[args.part - 1]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

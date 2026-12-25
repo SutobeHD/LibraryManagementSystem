@@ -1,0 +1,11 @@
+- Ranking:
+  - Fixed: when a save fails, Ranking stays on the track, keeps what you entered and says why. Before, it went on to the next track and the entries were lost. Save again, or go on with the new "Skip without saving" button.
+  - Fixed: My Tags that could not be saved no longer end in "Saved"; the message says that rating, color, comment and genre are saved and My Tags are not. My Tags you did not change are not sent.
+  - Fixed: an empty source shows "Nothing to rank" with the reason, a source that did not load offers "Try again", and the counter and the progress bar never pass the last track.
+  - Fixed: going back to a track shows what was saved. Before, it showed the old values, and saving again wrote them back.
+  - Fixed: the space bar no longer saves the current ranking track while another view is open or after leaving the queue, and holding it down saves only one track.
+  - Changed: the "Mark as Service" button says in its tooltip what it sets (5 stars, color red).
+  - Fixed: Ranking saves tracks of an XML library. Before, every save there failed, and one star (stored as 51) was shown as five.
+  - Fixed: rating a track of an XML library writes the same number of stars into the audio file. Before, a rating on the scale of the XML (one star is 51) always became five stars in the file.
+  - Fixed: Ranking highlights the color already stored for a track of an XML library.
+  - Changed: when the app does not answer a save in time, Ranking says that the track may or may not be saved. A new source is loaded only after a running save has ended or timed out.

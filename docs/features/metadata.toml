@@ -131,6 +131,7 @@ status = "research"
 research = "metadata-genre-normalization"
 branch = "claude/genre-normalization-research-v8nsgu"
 desc = "Kanonisches Genre-Vokabular + Alias-Map + Runtime-Fuzzy statt hunderter gespeicherter Varianten."
+user_part = "Genre-Zuordnung bestätigen"
 related = ["genre-definition-schema", "ranking-genre-tree", "sc-collection-sync", "unified-downloader", "genre-atlas"]
 todo = ["draftplan_ (Phased B)", "rapidfuzz Schicht-A-Audit", "Zeilen-Refs neu prüfen (Branch 124 hinter main)"]
 notes = "Doc nur auf Branch (Port auf 485cbfe). Fünf Genre-Baustellen parallel - vor neuer Genre-Arbeit hier abstimmen."
@@ -141,6 +142,7 @@ group = "Genre"
 name = "Genre-Atlas (eigenes Repo)"
 status = "research"
 desc = "Alle Genres + Subgenres + Beziehungen als eigenes Daten-Repo."
+user_part = "Genre-Zuordnung bestätigen"
 related = ["genre-normalization", "genre-definition-schema", "ranking-genre-tree"]
 notes = "Eigenes Repo C:/Users/tb/Documents/GitHub/genre-atlas (301 Genres, 29 Tags, 116 Szenen, Stand 2026-11-02). LMS nutzt einen schlanken Snapshot, siehe genre-atlas-hints."
 
