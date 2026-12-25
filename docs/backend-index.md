@@ -144,8 +144,16 @@ Marker convention in the route tables below:
 ### Rekordbox XML Endpoints
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/xml/clean` `[AUTH]` | Clean Rekordbox XML (strip tags, fix encoding, normalize) |
-| POST | `/api/rekordbox/export` `[AUTH]` | Export tracks to Rekordbox-compatible XML. Body `RbxSyncReq {track_ids?, filename?, playlist_id?, playlist_name?}`: `playlist_id` = one library playlist, or a folder with its subtree as nested `NODE Type="0" Count`, tracks in playlist-view order; `track_ids` + `playlist_name` = those tracks as one playlist (`NODE Type="1" KeyType="0" Entries`); `track_ids` alone = PLAYLISTS holds ROOT only (`Count="0"`). `playlist_name` also renames a `playlist_id` export. Streaming tracks (`soundcloud:`/`spotify:`/`tidal:`/`beatport:`/`http(s):`) are left out of COLLECTION and playlists. `filename` reduced to its basename, `.xml` appended when missing, default `rekordbox_export.xml`, must resolve inside `EXPORT_DIR` (`_rbx_export_path`) → `{status, message, path, exported, skipped_streaming, playlist}`. 400 on an unusable name (`..`, `?<>|:`, control chars), on `playlist_id` + `track_ids`, or when no exportable track is left (none known / all streaming); 404 for an unknown `playlist_id` |
+| POST | `/api/xml/import` `[AUTH]` | Load an uploaded Rekordbox XML as the XML library (multipart `file`). 409 in live mode, 400 with the reason for an unreadable or cut-off file; the previous file is kept as `rekordbox.backup-<stamp>.xml` |
+| POST | `/api/xml/clean/scan` `[AUTH]` | XML Cleaner: check a file on this computer. Body `{path, audio=true}`: absolute local `.xml` path (network paths refused). Returns a job; its `result` holds the counts per kind |
+| POST | `/api/xml/clean/upload` `[AUTH]` | Same check for an uploaded file (multipart `file`, `audio`); its clean copy goes to the export folder |
+| GET | `/api/xml/clean/jobs/{id}` `[AUTH]` | `{status, stage: read\|files\|audio\|write\|check, percent, error, result}` of the one scan or write job |
+| POST | `/api/xml/clean/jobs/{id}/cancel` `[AUTH]` | Stop it; a half-written copy is deleted |
+| GET | `/api/xml/clean/scans/{id}/items` `[AUTH]` | One page of findings (`kind`, `offset`, `limit`): before, after, note, twin members |
+| POST | `/api/xml/clean/scans/{id}/preview` `[AUTH]` | Numbers of the copy for `{fixes: {kind: {exclude: [row], keep: {row: track}}}}`; writes nothing |
+| POST | `/api/xml/clean/scans/{id}/write` `[AUTH]` | Write `<name>-clean.xml` with those fixes as a job; never overwrites, never touches the original or the open library |
+| DELETE | `/api/xml/clean/scans/{id}` `[AUTH]` | Forget the scan and its staged upload |
+| POST | `/api/rekordbox/export` `[AUTH]` | Export tracks to Rekordbox-compatible XML. Body `RbxSyncReq {track_ids?, filename?, playlist_id?, playlist_name?, whole_library?}`: `whole_library` = every track plus the whole folder/playlist tree (smart playlists as plain lists); `playlist_id` = one library playlist, or a folder with its subtree as nested `NODE Type="0" Count`, tracks in playlist-view order; `track_ids` + `playlist_name` = those tracks as one playlist (`NODE Type="1" KeyType="0" Entries`); `track_ids` alone = PLAYLISTS holds ROOT only (`Count="0"`). `playlist_name` also renames a `playlist_id` export. Streaming tracks (`soundcloud:`/`spotify:`/`tidal:`/`beatport:`/`http(s):`) are left out of COLLECTION and playlists. `filename` reduced to its basename, `.xml` appended when missing, default `rekordbox_export.xml`, must resolve inside `EXPORT_DIR` (`_rbx_export_path`) → `{status, message, path, exported, skipped_streaming, playlist, playlists}` (`playlists` = count without folders). 400 on an unusable name (`..`, `?<>|:`, control chars), on more than one of `whole_library` / `playlist_id` / `track_ids`, or when no exportable track is left (none known / all streaming); 404 for an unknown `playlist_id` |
 | POST | `/api/rekordbox/import` `[AUTH]` `[RB]` | Add/update tracks from a Rekordbox XML export, matched by normalised path; writes only fields the active library stores and only changed ones (`details`: added/updated/unchanged/errors/not_written). `status` success/partial/error. 404 when `xml_path` does not exist |
 | POST | `/api/file/write` `[AUTH]` | Write raw XML content to a file (sandboxed) |
 | POST | `/api/file/reveal` `[AUTH]` | Open OS file-manager at the given sandboxed path |
@@ -259,7 +267,7 @@ All classes are instantiated on import; most methods are instance methods unless
 
 | Class | Key Methods | Purpose |
 |-------|------------|---------|
-| `XMLProcessor` | `clean_xml(path)`, `create_artist_playlists()`, `create_label_playlists()` | Clean/transform Rekordbox XML (strip tags, normalize, create derived playlists) |
+| `XMLProcessor` | `clean_tag(text)`, `process(...)` | Unused leftover of the first XML cleaner; the live one is the package `app/xml_cleaner/` |
 | `SystemGuard` | `is_rekordbox_running() → bool` | Check if Rekordbox process is running before writes |
 | `AudioEngine` | `convert(src, dst, format)`, `render(params)`, `slice(path, positions)` | FFmpeg wrapper — format conversion, render exports, slice at beat positions |
 | `FileManager` | `copy(src, dst)`, `delete(path)`, `compress(path)` | File I/O operations (copy/delete/compress) |

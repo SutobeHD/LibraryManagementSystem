@@ -23,6 +23,8 @@ name = "Rahmenloses Fenster"
 status = "shipped"
 test = "testen"
 desc = "decorations:false, eigene Min/Max/Close, startDragging, Doppelklick maximiert."
+user_part = "Fenster in der installierten App mit der echten Maus ziehen und per Doppelklick maximieren (30 Sekunden)"
+user_only = true
 related = ["system-lifecycle-routes"]
 todo = ["Mit echter Maus prüfen (30 s): Fenster an der Top-Bar und an der Leiste im Select-Mode ziehen; Doppelklick maximiert und stellt wieder her"]
 notes = "PC-Test 2026-11-28/29 (Release-EXE + Debug-EXE, Fensterzustand per user32 gelesen): Minimize -> IsIconic; Wiederherstellen -> altes Rect; Maximize -> IsZoomed, Rect [-8,-8,2568,1400], Inhalt 2560x1392 = Arbeitsbereich (Taskleiste frei); nochmal -> altes Rect; Close -> Shutdown + Prozess weg (2,1 s). Gefixt: (1) Auswahl-, XML- und Lade-Overlay (fixed inset-0, z-110/120) verdeckten die Top-Bar: im 'Select Mode'-Bildschirm (Erststart, nach Unload, bei jedem Release-Start ~2 s) gab es keine Fensterknöpfe und keine Zieh-Fläche (Hit-Test: alle drei Knöpfe unter dem Overlay). Die Overlays tragen jetzt eine eigene Leiste (OverlayWindowBar). (2) Doppelklick maximiert beim zweiten mousedown (detail===2, wie Tauris drag.js) statt über ein dblclick-Event, das nach startDragging am OS-Verschiebe-Loop hängt. Mit synthetischer, vertrauenswürdiger Maus (CDP) geprüft, Top-Bar und Overlay-Leiste: Einzelklick ändert nichts, Doppelklick maximiert bzw. stellt wieder her, Klick auf Minimize/Maximize wirkt, start_dragging-IPC ok. NICHT prüfbar ohne echte Maus: das Ziehen selbst (der OS-Verschiebe-Loop läuft nur bei gedrückter Taste) und der Doppelklick mit Hardware. Close ruft vorher /api/system/shutdown. Code in main.jsx + tauri.conf.json. 2026-11-07 tauri dev (PR #60): Close -> /api/system/shutdown -> Backend sauber beendet; Ziehen/Doppelklick weiter ungeprüft."
@@ -63,6 +65,7 @@ status = "research"
 research = "toast-notification-ux"
 branch = "claude/intelligent-volhard-08ac03"
 desc = "Limit/Dedup, Position oben rechts, eckiges amber-Styling statt grüner Pille."
+user_part = "Einen Entwurf auswählen"
 todo = ["Stage-1-Draft", "klickbares Mockup"]
 notes = "Doc nur auf Branch (Port auf 485cbfe). Klein genug zum direkten Umsetzen."
 
@@ -192,6 +195,7 @@ group = "Navigation & Fenster"
 name = "Modulares Fenster-Layout"
 status = "idea"
 desc = "Ein Fenster mit festen Zonen (Decks, Baum, Browser, Info, Statusleiste) statt Vollbild-Seiten; Werkzeuge als einblendbare Panels, Layout-Presets, Splitter, Pop-out-Fenster."
+user_part = "Entwurf auswählen"
 related = ["workspace-topbar-nav", "rekordbox-skin", "rekordbox-only-theme"]
 notes = "User 2026-11-07: mag die Modularität alter DJ-Software, fehlt komplett. Vorbild Rekordbox-Fenster (docs/reference/rbxport/ui-skin.md §5) + Syndicate-Modi/Browser abdockbar (docs/reference/syndicate/ui-decks-waveform.md §4-5). Mehrere Module -> Research-Doc vor Code."
 
@@ -201,6 +205,7 @@ group = "Theming"
 name = "Rekordbox als einzige Ansicht"
 status = "idea"
 desc = "Rekordbox-Look wird Standard und am Ende einziges Theme; Melodex-Tokens + Theme-Umschalter entfallen."
+user_part = "Entwurf auswählen"
 depends_on = ["rekordbox-skin"]
 related = ["melodex-design-system", "modular-shell"]
 notes = "User 2026-11-07: findet Rekordbox-Look deutlich besser, will am Ende nur eine Ansicht."
