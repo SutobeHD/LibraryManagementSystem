@@ -165,6 +165,7 @@ LibraryManagementSystem -- ANLZ Binary File Writer
 - `build_dat()` — Build a complete .DAT ANLZ file.
 - `build_ext()` — Build a complete .EXT ANLZ file.
 - `build_2ex()` — Build a complete .2EX ANLZ file (CDJ-3000 HD waveforms).
+- `AnlzBackupError` — The backup of an existing ANLZ file failed; the file was not touched.
 - `write_anlz_files()` — Write all three ANLZ files (.DAT, .EXT, .2EX) from AnalysisEngine output.
 
 ### `app/artist_store/__init__.py`
@@ -3884,6 +3885,27 @@ POST /api/track/{tid}/analyze-full and POST /api/library/analyze-batch.
 - `test_analyze_full_rejects_an_unknown_depth()`
 - `test_analyze_batch_resolves_the_stored_depth_once_per_batch()`
 - `test_analyze_batch_body_depth_overrides_the_stored_one()`
+
+### `tests/test_anlz_backup.py`
+
+Backups and atomic writes of ANLZ files (app/anlz_writer.py, app/anlz_cue_patch.py).
+
+- `clock()`
+- `anlz()` — A track folder as Rekordbox leaves it.
+- `test_original_survives_many_runs()`
+- `test_runs_in_one_second_do_not_overwrite_a_backup()`
+- `test_old_names_stay_valid_and_sort_with_new_ones()`
+- `test_clock_set_back_does_not_cost_the_original()`
+- `test_failed_backup_changes_nothing()`
+- `test_failed_write_changes_nothing()` — The disk runs full in the middle of the new content.
+- `test_refused_swap_rolls_the_first_file_back()`
+- `test_failed_first_write_leaves_no_new_file()`
+- `test_short_lock_is_ridden_out()`
+- `test_read_only_file_is_refused()`
+- `test_left_over_temp_file_is_replaced()`
+- `test_parallel_runs_keep_every_backup_distinct()`
+- `test_backup_keeps_bytes_and_mtime()`
+- `test_phrase_commit_reports_the_failed_backup()`
 
 ### `tests/test_anlz_cue_layout.py`
 
