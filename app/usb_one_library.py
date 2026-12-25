@@ -73,6 +73,10 @@ def _remove_stick_file(path: Path) -> bool:
     return False
 
 
+# Wait after a stick DB handle is closed, before its -wal file is looked at. The close
+# itself is synchronous; the wait is for slow sticks and scanners. Tests set it to 0.
+WAL_SETTLE_S = 0.5
+
 _SHARING_VIOLATION = 32  # Windows error code: another handle is open
 
 
@@ -1399,7 +1403,7 @@ class OneLibraryUsbWriter:
         try:
             del db
             gc.collect()
-            time.sleep(0.5)
+            time.sleep(WAL_SETTLE_S)
             self._reopen_for_recovery()
         except Exception as e:
             logger.warning(f"[OneLibrary] WAL flush failed: {e}", exc_info=False)
@@ -1898,7 +1902,7 @@ class OneLibraryUsbWriter:
             list(db2.get_contents())
         del db2
         gc.collect()
-        time.sleep(0.5)
+        time.sleep(WAL_SETTLE_S)
 
     def _log_post_flush_state(self) -> int:
         """Bytes left in the -wal file after the flush (target 0), logged.
