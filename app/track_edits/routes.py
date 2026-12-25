@@ -4,9 +4,10 @@ Every write lands in ``track_edits.db`` (``schema.py``). Nothing here writes
 ``master.db``, an ANLZ file, the XML or a stick.
 
 Answers: 503 while the library loads or none is loaded (the track dict is empty or half
-full then, so a 404 would be a lie; the detail says which of the two it is), 404 only for a loaded library without the track, 409 with
-``{reason, message, current}`` when the save does not fit the current state, 422 for
-values that cannot be saved, 500 for a stored row that is damaged (it is left alone).
+full then, so a 404 would be a lie; the detail says which of the two it is), 404 only
+for a loaded library without the track, 409 with ``{reason, message, current}`` when the
+save does not fit the current state, 422 for values that cannot be saved, 500 for a
+stored row that is damaged (it is left alone).
 """
 
 from __future__ import annotations
