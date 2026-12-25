@@ -3,8 +3,8 @@
 Every write lands in ``track_edits.db`` (``schema.py``). Nothing here writes
 ``master.db``, an ANLZ file, the XML or a stick.
 
-Answers: 503 while the library loads (the track dict is empty or half full then, so a
-404 would be a lie), 404 only for a loaded library without the track, 409 with
+Answers: 503 while the library loads or none is loaded (the track dict is empty or half
+full then, so a 404 would be a lie; the detail says which of the two it is), 404 only for a loaded library without the track, 409 with
 ``{reason, message, current}`` when the save does not fit the current state, 422 for
 values that cannot be saved, 500 for a stored row that is damaged (it is left alone).
 """
@@ -36,6 +36,7 @@ router = APIRouter(prefix="/api/track-edits", tags=["track-edits"])
 #: ``load_library`` holds the lock for the whole load (many seconds). Reads give up.
 LOCK_TIMEOUT_S = 2.0
 _LOADING = "library is loading"
+_NOT_LOADED = "no library is loaded"  # unloaded, or the load failed: waiting does not help
 
 PartName = Literal["cues", "grid"]
 _PARTS: tuple[PartName, ...] = ("cues", "grid")
@@ -77,13 +78,13 @@ class _Snapshot:
 
 @contextmanager
 def _library() -> Iterator[str]:
-    """The library lock for a short read; yields the library key. 503 while it loads."""
+    """The library lock for a short read; yields the library key. 503 without one."""
     if not _db_write_lock.acquire(timeout=LOCK_TIMEOUT_S):
         raise HTTPException(status_code=503, detail=_LOADING)
     try:
         # set_mode() alone switches the backend without loading it: ask both.
         if not db.loaded or not getattr(db.active_db, "loaded", False):
-            raise HTTPException(status_code=503, detail=_LOADING)
+            raise HTTPException(status_code=503, detail=_NOT_LOADED)
         yield schema.library_key(db.mode, db.live_db_path if db.mode == "live" else db.xml_path)
     finally:
         _db_write_lock.release()
@@ -213,8 +214,11 @@ def _part(now: _Now, row: schema.EditRow | None) -> dict[str, Any]:
     """One part of the answer.
 
     ``base_token`` names the state ``items`` stand on, ``current_token`` the library's
-    state now. They differ exactly when ``base_changed`` can be true; saving with
-    ``current_token`` accepts the new state as base.
+    state now; saving with ``current_token`` accepts the new state as base.
+
+    ``base_changed`` compares the two only when both were read from the same cue source.
+    If ``base_cue_source`` is not ``cue_source`` it is always false and means "unknown":
+    differing tokens can then be a real change or just the gaps of the mirror.
     """
     edit = _edit(row)
     readable = now.state == "ok"
@@ -228,6 +232,7 @@ def _part(now: _Now, row: schema.EditRow | None) -> dict[str, Any]:
         "base_changed": False,
         "rev": row.rev if row else 0,
         "cue_source": now.cue_source,
+        "base_cue_source": edit.cue_source if edit else now.cue_source,
     }
     if edit and readable and edit.cue_source == now.cue_source:
         out["base_changed"] = out["base_token"] != current

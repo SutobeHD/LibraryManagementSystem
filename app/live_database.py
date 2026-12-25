@@ -471,6 +471,7 @@ class LiveRekordboxDB:
                 continue
             for e in entries:
                 if not isinstance(e, dict):
+                    failed.add(str(getattr(row, "content_id", "")))
                     continue
                 entry = self._cue_dict(
                     e.get("ID"),

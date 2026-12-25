@@ -7407,6 +7407,7 @@ Track-Editor store: the one cue / grid shape, saving, conflicts, failures, auth.
 - `test_failed_cue_source_refuses_saving()`
 - `test_saved_edit_stays_visible_when_the_source_fails()`
 - `test_other_cue_source_is_no_change_and_no_original()` — The mirror lacks this track's cues: an emptied list is still an edit.
+- `test_cues_that_appear_in_another_source_are_not_hidden_silently()` — Edited while the mirror had no cues, then djmdCue shows the real ones.
 - `test_unreadable_mirror_row_is_an_error_for_its_track()`
 - `test_grid_states()`
 - `test_parser_names_the_tracks_it_skipped()` — One chunk fails, one works; a path lookup that fails takes all of them.

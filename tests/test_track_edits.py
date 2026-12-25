@@ -609,16 +609,34 @@ def test_other_cue_source_is_no_change_and_no_original(
     _reload(live, None, [])
     cues = _get(client)["cues"]
     assert (cues["cue_source"], cues["base_changed"]) == ("mirror", False)
+    assert (cues["base_cue_source"], saved["base_cue_source"]) == ("djmdCue", "djmdCue")
+    assert cues["base_token"] != cues["current_token"]
     emptied = _put(client, saved, []).json()
     assert (emptied["source"], emptied["items"], emptied["rev"]) == ("app", [], 2)
     back = _put(client, emptied, start["items"]).json()
-    assert back["source"] == "rekordbox"
+    assert (back["source"], back["base_cue_source"]) == ("rekordbox", "mirror")
 
 
-def test_unreadable_mirror_row_is_an_error_for_its_track(
+def test_cues_that_appear_in_another_source_are_not_hidden_silently(
     live: RekordboxDB, client: TestClient
 ) -> None:
-    _reload(live, None, [SimpleNamespace(id="1", content_id="100", cues="{broken")])
+    """Edited while the mirror had no cues, then djmdCue shows the real ones."""
+    _reload(live, None, [])
+    empty = _get(client)["cues"]
+    assert (empty["state"], empty["base_cue_source"]) == ("none", "mirror")
+    assert _put(client, empty, [NEW]).status_code == 200
+    _reload(live, CUES)
+    cues = _get(client)["cues"]
+    assert [c["id"] for c in cues["items"]] == ["new-1"]
+    assert (cues["base_cue_source"], cues["cue_source"]) == ("mirror", "djmdCue")
+    assert cues["base_token"] != cues["current_token"]
+
+
+@pytest.mark.parametrize("blob", ["{broken", '{"ID": "1"}', '["x", {"ID": "1", "Kind": 1}]'])
+def test_unreadable_mirror_row_is_an_error_for_its_track(
+    blob: str, live: RekordboxDB, client: TestClient
+) -> None:
+    _reload(live, None, [SimpleNamespace(id="1", content_id="100", cues=blob)])
     assert _get(client)["cues"]["state"] == "error"
     assert _get(client, "200")["cues"]["state"] == "none"
 
@@ -737,10 +755,13 @@ def test_503_while_the_library_loads(
         (503, "library is loading")
     ] * 4
 
+    # Nothing is loading below, so the text must not invite a page to wait.
     live.active_db.loaded = False  # set_mode() without a load
-    assert client.get(f"{API}/999").status_code == 503
-    live.active_db.loaded, live.loaded = True, False
-    assert client.get(f"{API}/999").status_code == 503
+    r = client.get(f"{API}/999")
+    assert (r.status_code, r.json()["detail"]) == (503, "no library is loaded")
+    live.active_db.loaded, live.loaded = True, False  # unloaded, or a failed load
+    r = client.get(f"{API}/999")
+    assert (r.status_code, r.json()["detail"]) == (503, "no library is loaded")
     live.loaded = True
     assert client.get(f"{API}/999").status_code == 404
 
