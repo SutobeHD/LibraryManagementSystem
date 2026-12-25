@@ -179,7 +179,6 @@ features = [
   "sc-playlist-export",
   "sc-playlist-download",
   "sc-collection-sync",
-  "sc-aggressive-mode",
 ]
 
 [[release]]

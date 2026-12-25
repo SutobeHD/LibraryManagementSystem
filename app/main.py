@@ -2049,8 +2049,7 @@ def artist_projection_status():
 # ToU guardrails (owner decision, docs/research/implement/inprogress_library-artist-hub.md):
 # the catalogue is fetched WHEN THE USER SELECTS AN ARTIST — never speculatively, never
 # for an artist nobody bound. Every fetch carries a `CallBudget` (hard per-run cap,
-# logged), the payload lands in the sidecar's TTL cache and not in a permanent mirror,
-# and the batch download does NOT inherit `sc_aggressive_mode`.
+# logged), and the payload lands in the sidecar's TTL cache, not in a permanent mirror.
 
 ARTIST_JOB_DOWNLOAD = "download_missing"
 
@@ -3018,8 +3017,6 @@ async def _run_artist_download(
     Per track it calls `sc_downloader.download_track` — the same entry point the
     single-track path uses, so the host allowlist, the size cap, the snipped / 401 / 403
     gates and the dedupe registry all still apply and none of it is reimplemented here.
-    `allow_aggressive=False` is the one deviation: `sc_aggressive_mode` is an opt-in for
-    a track the user picked by hand, and a batch must not inherit it.
 
     Sequential on purpose: parallel fan-out across an artist's catalogue is exactly the
     bulk-scraper shape the ToU guardrails rule out.
@@ -3076,7 +3073,6 @@ async def _run_artist_download(
                     duration_ms=int(track.get("duration_ms") or 0),
                     downloadable=bool(track.get("downloadable")),
                     auth_token=auth_token,
-                    allow_aggressive=False,
                     on_complete=_on_complete,
                 )
                 signalled = await loop.run_in_executor(
@@ -3571,6 +3567,21 @@ def _tag_file_paths(track_ids: list[str]) -> list[str]:
     return paths
 
 
+# A Rekordbox XML stores one star as 51 (five as 255); file tags take 0-5 stars.
+_XML_RATING_STEP = 51
+
+
+def _file_tag_values(updates: dict[str, Any]) -> dict[str, Any]:
+    """``updates`` on the scale of the tag writer: an XML rating above 5 in stars.
+
+    The writer clamps at five stars, so a raw 51 (one star) became five in the file.
+    """
+    rating = updates.get("Rating")
+    if db.mode != "xml" or not isinstance(rating, int) or rating <= 5:
+        return updates
+    return {**updates, "Rating": round(rating / _XML_RATING_STEP)}
+
+
 def _file_tag_writeback(track_ids: list[str], updates: dict[str, Any]) -> dict[str, str]:
     """Mirror ``updates`` into each track's audio file tags, after the library write.
 
@@ -3591,11 +3602,12 @@ def _file_tag_writeback(track_ids: list[str], updates: dict[str, Any]) -> dict[s
         return dict.fromkeys(track_ids, "error")
     if not enabled:
         return status
+    values = _file_tag_values(updates)
     for tid in status:
         try:
             src = (db.get_track_details(tid) or {}).get("path")
             if src and not str(src).startswith(_STREAMING_PREFIXES):
-                ok = audio_tags.write_tags(src, updates)
+                ok = audio_tags.write_tags(src, values)
                 status[tid] = "written" if ok else "failed"
         except Exception as exc:
             logger.warning(f"Tag write-back skipped for {tid}: {exc}")

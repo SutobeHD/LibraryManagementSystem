@@ -186,7 +186,7 @@ The download recognizer's answer on a SoundCloud task card (artist hub T-31). Ba
 | `components/settings/SettingsAnalysis.jsx` | Analysis depth selector (Rekordbox = what Rekordbox computes incl. loudness / High = plus stereo, mood, genre hint and the E1-E8 quality extras, ~15 % longer; copy from `components/analysisDepth.js`), ranking filter, insight thresholds. Writes `analysis_depth`; the old `analysis_quality` preset is gone. |
 | `components/settings/SettingsAppearance.jsx` | UI theme picker (Melodex / Rekordbox-Stil, instant, per device via `utils/theme.js`; offers Rekordbox waveform colours), waveform band-colour customisation (blue / RGB / 3band / custom), locale picker. |
 | `components/settings/SettingsShortcuts.jsx` | Configurable DAW keyboard shortcut bindings (14 actions) via `KeyCapture`. |
-| `components/settings/SettingsNetwork.jsx` | HTTP proxy, SoundCloud sync target (+ pointer: download format lives under Export), **Artist Background Sync** (`artist_background_sync`, default off — one line stating it only runs while the app is open and idle, only over Auto/Review favourites, capped at 20 artists / 60 calls per pass, and never downloads), backend restart. Hidden "expert" toggle (5× click on muted dot reveals aggressive-download switch; its text says it only admits snipped 30-s previews — 401/403, DRM, batch unchanged). |
+| `components/settings/SettingsNetwork.jsx` | HTTP proxy, SoundCloud sync target (+ pointer: download format lives under Export), **Artist Background Sync** (`artist_background_sync`, default off — one line stating it only runs while the app is open and idle, only over Auto/Review favourites, capped at 20 artists / 60 calls per pass, and never downloads), backend restart. |
 
 ---
 

@@ -2943,6 +2943,19 @@ Ask `check` again until it gives a truthy result or `timeoutMs` has passed.
 
 pollUntil: the boot read of the remembered library mode waits with it until the backend answers (the desktop sidecar prints its token secon…
 
+### `frontend/src/utils/rankingSession.js`
+
+Ranking mode without the DOM: what the view shows for a queue, and what a save did (stay on the track or go on).
+
+- `emptyQueueText()` — export const rankingQueue = (rows, mode) => { const tracks = rows.map((row) => (row.ID ?
+- `queueProgress()` — export const rankingScreen = (sourceState, index, total) => { if (sourceState !== 'ready') return s…
+- `createSaveGate()` — export const changedMyTags = (stored, current) => { if (!stored || !current) return null; const bef…
+- `saveRankedTrack()` — Writes one ranked track.
+
+### `frontend/src/utils/rankingSession.test.js`
+
+rankingSession: a refused save keeps the ranking view on its track, a My Tag failure does not, and the counter stays within the queue.
+
 ### `frontend/src/utils/rememberedMode.js`
 
 Boot: open the library mode the user told the app to remember.
@@ -3759,11 +3772,13 @@ The `analysis_depth` setting ("rekordbox" | "high") and how the analyze routes r
 - `  TestSettingsManagerDepth.test_null_or_invalid_stored_value_normalises_to_the_default()`
 - `  TestSettingsManagerDepth.test_legacy_analysis_quality_is_dropped_on_load()`
 - `  TestSettingsManagerDepth.test_legacy_key_does_not_survive_a_save_round_trip()`
+- `  TestSettingsManagerDepth.test_removed_soundcloud_switch_keys_load_and_drop_on_save()`
 - `TestSetReqDepth`
 - `  TestSetReqDepth.test_accepts_both_levels_and_defaults_to_none()`
 - `  TestSetReqDepth.test_rejects_anything_else()`
 - `quiet_settings_side_effects()`
 - `test_settings_post_stores_analysis_depth()`
+- `test_settings_get_then_post_drops_the_removed_soundcloud_switch()`
 - `test_settings_post_rejects_an_unknown_depth()`
 - `test_settings_get_reports_the_default_without_a_file()`
 - `test_settings_post_without_the_key_still_reads_back_a_valid_depth()` — SetReq dumps undeclared Literal fields as null; GET must still hand out a level.
@@ -4142,7 +4157,6 @@ Artist-Hub SoundCloud route tests — binding, catalogue, batch download (T-13/T
 - `test_download_missing_returns_a_job_id()`
 - `test_download_status_404s_on_an_unknown_job()`
 - `test_a_registry_skip_is_reported_as_skipped_not_downloaded()` — PC test 2026-11-29: a second run of the same track hit the registry gate (no
-- `test_batch_never_inherits_aggressive_mode()`
 - `test_auto_queue_takes_their_music_and_nothing_from_the_review_buckets()` — Their tracks AND their own remixes; never a foreign remix, a feature or a maybe (T11).
 - `test_a_review_bucket_track_must_be_requested_explicitly()` — Refused for the server to pick, accepted when the user points at the row.
 - `test_auto_queue_and_explicit_ids_are_mutually_exclusive()`
@@ -4152,9 +4166,6 @@ Artist-Hub SoundCloud route tests — binding, catalogue, batch download (T-13/T
 - `test_per_run_cap_is_refused_not_trimmed()`
 - `test_second_concurrent_run_is_409()` — A real second start while the first job is mid-flight, not a simulated lock.
 - `test_lock_is_released_so_the_next_run_starts()`
-- `snipped_only_track()` — A track SoundCloud exposes to this account as a 30 s preview only.
-- `test_aggressive_mode_still_applies_to_a_hand_picked_track()` — Control case: with the opt-in on, the single-track path does accept the preview.
-- `test_batch_path_refuses_the_preview_aggressive_mode_would_accept()` — `allow_aggressive=False` makes the setting unreachable — a batch never inherits it.
 - `TestEverySourceReportsItsOwnStatus` — Regression, twice shipped: a bucket nobody queried was rendered as "nothing missing".
 - `  TestEverySourceReportsItsOwnStatus.test_all_three_sources_run_in_budget_order()`
 - `  TestEverySourceReportsItsOwnStatus.test_search_runs_for_the_canonical_name_and_every_alias_on_one_budget()`
@@ -4953,6 +4964,17 @@ Tests for ``app/auth.py`` -- Bearer-token session authentication.
 - `TestCaseN_UngatedAcceptsAuthHeader`
 - `  TestCaseN_UngatedAcceptsAuthHeader.test_heartbeat_with_bearer_header_still_2xx()`
 
+### `tests/test_backend_spec_datas.py`
+
+Every data file the backend opens next to its own code must be bundled by backend.spec.
+
+- `spec_datas()` — ``{source: destination folder}`` of the literal ``datas`` entries in the spec.
+- `opened_by_path()` — ``{data file: modules}`` for existing files named by a ``__file__`` expression under app/.
+- `data_files()` — Every non-code file under app/, whether or not a path expression was recognised.
+- `test_scan_finds_the_known_files()` — Guards the scanner itself: an empty scan would make the next test pass for nothing.
+- `test_every_runtime_data_file_is_bundled()`
+- `test_bundled_files_exist_and_keep_their_folder()`
+
 ### `tests/test_batch_comment_route.py`
 
 POST /api/tools/batch-comment.
@@ -5525,6 +5547,16 @@ Route tests for the genre-atlas hints (app/main.py).
 - `test_track_route_404_for_unknown_track()`
 - `test_track_route_fills_library_spelling()`
 - `test_track_route_library_genre_none_without_match()`
+
+### `tests/test_genre_hint_accuracy.py`
+
+The accuracy measurement counts what it claims to count (scripts/genre_hint_accuracy.py).
+
+- `atlas()`
+- `test_strip_my_tags_keeps_the_rest_of_the_comment()`
+- `test_truth_uses_the_feature_normalisation()`
+- `test_my_tags_do_not_count_as_a_blind_hit()`
+- `test_real_appdata_is_refused()`
 
 ### `tests/test_import_auto_export.py`
 
@@ -6605,6 +6637,15 @@ Lossy origins: a converted lossy file is never rated lossless (app/quality_audit
 - `test_record_without_origin_drops_an_old_one_and_never_raises()`
 - `test_limiting_kbps_lists_mp3_and_other_low_origins()`
 
+### `tests/test_ranking_xml_file_rating.py`
+
+An edit of an XML library writes the rating into the audio file in stars.
+
+- `xml_lib()`
+- `test_ranking_rating_reaches_the_file_in_stars()`
+- `test_batch_edit_takes_both_scales()`
+- `test_live_rating_is_not_rescaled()`
+
 ### `tests/test_rate_limit.py`
 
 Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter.
@@ -7268,6 +7309,8 @@ Security regression tests for app/soundcloud_downloader.
 - `  TestTranscodingResolve.test_web_client_id_falls_back_to_env_when_scrape_fails()`
 - `  TestTranscodingResolve.test_token_not_sent_to_off_sc_transcoding_url()`
 - `TestTranscodingChoice` — Lists as api-v2 served them for liked tracks on 2026-11-28.
+- `  TestTranscodingChoice.test_snipped_only_track_is_refused_unsigned()`
+- `  TestTranscodingChoice.test_full_stream_beats_a_better_ranked_preview()`
 - `  TestTranscodingChoice.test_sq_beats_an_lq_entry_listed_first()`
 - `  TestTranscodingChoice.test_fixed_preset_beats_adaptive_at_equal_quality()`
 - `  TestTranscodingChoice.test_a_candidate_that_404s_on_signing_hands_over()` — Seen live: `abr_sq` 404s on signing, the fixed `lq` entry signs fine.
@@ -9110,6 +9153,19 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `cmd_coverage()`
 - `build_model()`
 - `cmd_html()`
+- `main()`
+
+### `scripts/genre_hint_accuracy.py`
+
+Measure how well the genre-atlas hints (app/genre_atlas.py) hit the library's own genre tags.
+
+- `truth_ids()` — Atlas genre ids that count as a hit for a library tag, per rule.
+- `track_inputs()` — The arguments the suggestion route passes to ``suggest()``, without the genre.
+- `strip_my_tags()` — The comment without the ``/* My Tag / My Tag */`` blocks Rekordbox writes into it.
+- `constant_baseline()` — Best fixed Top-1 / Top-3 answer per rule (Top-3 picked greedily).
+- `measure()` — Hit counts overall and per normalised library genre.
+- `markdown()` — The report as a Markdown table (percent of the tracks in the row).
+- `load_tracks()` — All tracks of the Rekordbox library below ``appdata`` (a copy of %APPDATA%).
 - `main()`
 
 ### `scripts/library_analysis.py`
