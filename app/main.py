@@ -1266,6 +1266,14 @@ def _library_genre_names() -> list[str]:
     return names
 
 
+def _library_genre_counts(exclude_tid: str) -> dict[str, int]:
+    """Tracks per atlas genre in the active library, without the track that is asked about."""
+    tracks = list(db.tracks.items())  # snapshot: a reload may swap or grow the dict meanwhile
+    return get_atlas().library_counts(
+        _track_text(t, "Genre") for tid, t in tracks if str(tid) != str(exclude_tid)
+    )
+
+
 @app.get("/api/genre-atlas/suggest")
 def genre_atlas_suggest(
     title: _GenreHintStr = None,
@@ -1277,7 +1285,10 @@ def genre_atlas_suggest(
     bpm: _Annotated[float | None, Query(gt=0, lt=GENRE_HINT_MAX_BPM)] = None,
     limit: _GenreHintLimit = 8,
 ) -> dict[str, Any]:
-    """Ranked genre candidates (with reasons) for free-form track metadata."""
+    """Ranked genre candidates (with reasons) for free-form track metadata.
+
+    Independent of the library: the text may describe a library track, which must not count.
+    """
     result = get_atlas().suggest(
         title=title,
         artist=artist,
@@ -1312,6 +1323,7 @@ def track_genre_suggestions(tid: str, limit: _GenreHintLimit = 8) -> dict[str, A
         label=_track_text(track, "Label"),
         bpm=_track_bpm(track),
         limit=limit,
+        library_counts=_library_genre_counts(tid),
     )
     library_genres = _library_genre_names()
     for cand in result["candidates"]:

@@ -284,3 +284,110 @@ def test_snapshot_suggests_hard_bounce_for_240kmh_upload():
     atlas = GenreAtlas.load()
     res = atlas.suggest(comment="https://soundcloud.com/240kmhk/track", bpm=152)
     assert res["candidates"][0]["id"] == "hard-bounce"
+
+
+# --- order of equal scores ---------------------------------------------------------------------
+
+
+def _tie_atlas() -> GenreAtlas:
+    """Three genres that all contain 128 BPM; ids and distances disagree on purpose."""
+    return GenreAtlas(
+        {
+            "genres": [
+                _genre("aaa", "Aaa", "electronic", (110, 120, 140, 150), level=1),  # middle 130
+                _genre("house", "House", "electronic", (110, 120, 129, 135), ["Haus"], level=1),
+                _genre("techno", "Techno", "electronic", (110, 126, 132, 150), level=1),  # 129
+            ],
+        }
+    )
+
+
+def _ids(result: dict) -> list[str]:
+    return [c["id"] for c in result["candidates"]]
+
+
+def test_library_counts_use_the_library_spelling_rule():
+    counts = _tie_atlas().library_counts(["HOUSE", "haus", "House", "Deep House", "", None])
+    assert counts == {"house": 3}
+
+
+def test_ties_follow_the_library_then_the_bpm_distance():
+    atlas = _tie_atlas()
+    res = atlas.suggest(bpm=128, library_counts={"house": 5, "aaa": 1})
+    assert _ids(res) == ["house", "aaa", "techno"]
+    assert res["library_order"] is True
+    assert res["bpm_only"] is True
+    # the library orders, it does not add evidence
+    assert len({c["score"] for c in res["candidates"]}) == 1
+    texts = [
+        [r["text"] for r in c["reasons"] if r["source"] == "library"] for c in res["candidates"]
+    ]
+    assert "own library: 5 other tracks tagged House" in texts[0][0]
+    assert "own library: 1 other track tagged Aaa" in texts[1][0]
+    assert "own library: no other tracks tagged Techno" in texts[2][0]
+    # equal counts: distance to the middle of the typical window
+    assert _ids(atlas.suggest(bpm=128, library_counts={"aaa": 2, "techno": 2})) == [
+        "techno",
+        "aaa",
+        "house",
+    ]
+
+
+@pytest.mark.parametrize("counts", [None, {}, {"unrelated": 9}])
+def test_without_a_tagged_library_only_the_bpm_distance_orders(counts):
+    res = _tie_atlas().suggest(bpm=128, library_counts=counts)
+    assert _ids(res) == ["techno", "aaa", "house"]
+    assert res["library_order"] is False
+    assert not any(r["source"] == "library" for c in res["candidates"] for r in c["reasons"])
+
+
+def test_same_distance_falls_back_to_the_genre_id():
+    window = (110, 120, 130, 140)
+    genres = [_genre(g, g, "electronic", window, level=1) for g in ("ccc", "aaa", "bbb")]
+    assert _ids(GenreAtlas({"genres": genres}).suggest(bpm=125)) == ["aaa", "bbb", "ccc"]
+
+
+def test_the_library_never_beats_a_better_score():
+    atlas = _tie_atlas()
+    res = atlas.suggest(genre="Techno", title="house", bpm=128, library_counts={"house": 999})
+    assert _ids(res) == ["techno", "house"]
+    assert res["library_order"] is False
+
+
+# --- ambiguous labels with a genre of their own ------------------------------------------------
+
+
+@pytest.mark.parametrize("field", ["genre", "comment", "title"])
+@pytest.mark.parametrize(("label", "own"), [("Trance", "trance"), ("Hard Dance", "hard-dance")])
+def test_snapshot_ambiguous_label_offers_its_own_genre(label, own, field):
+    res = GenreAtlas.load().suggest(**{field: label})
+    # one of the five chips the UI shows, next to the genres the label resolves to
+    assert own in _ids(res)[:5]
+    assert res["matched"]["tags"]
+    assert len(res["candidates"]) > 1
+    reasons = next(c["reasons"] for c in res["candidates"] if c["id"] == own)
+    assert [r["source"] for r in reasons] == ["genre"]  # counted once
+
+
+def test_snapshot_longer_label_does_not_offer_the_shorter_genre():
+    assert "trance" not in _ids(GenreAtlas.load().suggest(genre="Hard Trance", limit=20))
+
+
+@pytest.mark.parametrize(("label", "first"), [("Raw", "raw-techno"), ("Groove", "hardgroove")])
+def test_snapshot_labels_without_an_own_genre_stay_as_they_are(label, first):
+    atlas = GenreAtlas.load()
+    assert not [g for g in atlas.genres.values() if normalize_key(g["name"]) == label.lower()]
+    assert _ids(atlas.suggest(genre=label))[0] == first
+
+
+def test_snapshot_every_label_offers_the_genre_of_the_same_name(snapshot):
+    atlas = GenreAtlas.load()
+    names = {normalize_key(g["name"]): g["id"] for g in snapshot["genres"]}
+    checked = 0
+    for tag in snapshot["tags"]:
+        for label in [tag["name"], *tag["aliases"]]:
+            own = names.get(normalize_key(label))
+            if own:
+                checked += 1
+                assert own in _ids(atlas.suggest(genre=label, limit=20)), label
+    assert checked

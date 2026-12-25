@@ -14,6 +14,9 @@ Every track with a genre tag is ranked three times with the inputs of
 * ``shipped``: the genre tag is passed in, as the route does. Circular by design; it only shows
   whether the tag itself resolves to a genre the user would recognise.
 
+Ties are ordered by the genre counts of the library as in the route: the measured track is left
+out of the counts, in every mode, so its own tag never helps it.
+
 A candidate hits when it is the tag's genre after the same normalisation the feature uses:
 
 * ``strict``: the normalised tag equals the candidate's name or one of its aliases. This is the
@@ -130,13 +133,18 @@ def measure(atlas: GenreAtlas, tracks: Iterable[dict[str, Any]]) -> dict[str, An
     first: dict[str, Counter[str]] = defaultdict(Counter)
     evidence: dict[str, Counter[str]] = {"bpm_only": Counter(), "metadata": Counter()}
     untagged: Counter[str] = Counter()
+    tracks = list(tracks)
+    library = Counter(str(t.get("Genre") or "").strip() for t in tracks)
 
     for track in tracks:
         tag = str(track.get("Genre") or "").strip()
         inputs = track_inputs(track)
         comment = inputs["comment"]
         bare = {**inputs, "comment": strip_my_tags(comment)}
-        blind = atlas.suggest(**bare, genre=None, limit=max(RANKS))
+        others = library.copy()
+        others[tag] -= 1
+        order = {"limit": max(RANKS), "library_counts": atlas.library_counts(others.elements())}
+        blind = atlas.suggest(**bare, genre=None, **order)
         has_my_tags = bool(comment) and bare["comment"] != comment.strip()
         source = (
             "none" if not blind["candidates"] else "bpm_only" if blind["bpm_only"] else "metadata"
@@ -156,8 +164,8 @@ def measure(atlas: GenreAtlas, tracks: Iterable[dict[str, Any]]) -> dict[str, An
         row["with_my_tags"] += has_my_tags
         results = {
             "blind": blind,
-            "mytag": atlas.suggest(**inputs, genre=None, limit=max(RANKS)),
-            "shipped": atlas.suggest(**inputs, genre=tag, limit=max(RANKS)),
+            "mytag": atlas.suggest(**inputs, genre=None, **order),
+            "shipped": atlas.suggest(**inputs, genre=tag, **order),
         }
         for mode in MODES:
             ids = [c["id"] for c in results[mode]["candidates"]]

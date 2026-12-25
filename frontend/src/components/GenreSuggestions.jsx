@@ -78,6 +78,7 @@ export default function GenreSuggestions({ trackId, currentGenre, onPick }) {
         <div className="mt-2" data-testid="genre-suggestions">
             <div className="text-[9px] font-black text-ink-placeholder uppercase tracking-[0.2em] mb-1.5 px-1 flex items-center gap-1.5">
                 <Sparkles size={10} /> Atlas suggestions{data.bpm_only ? ' · tempo only' : ''}
+                {data.library_order ? ' · ties ordered by your library' : ''}
             </div>
             <div className="flex flex-wrap gap-1.5">
                 {candidates.map((c) => {
