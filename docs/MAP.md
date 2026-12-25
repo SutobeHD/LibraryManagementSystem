@@ -224,6 +224,8 @@
 | `frontend/src/utils/openExternal.test.js` | node:test — `node --test frontend/src/utils/openExternal.test.js` |
 | `frontend/src/utils/pollUntil.js` | Ask `check` again until it gives a truthy result or `timeoutMs` has passed. |
 | `frontend/src/utils/pollUntil.test.js` | pollUntil: the boot read of the remembered library mode waits with it until the backend answers (the desktop … |
+| `frontend/src/utils/rankingSession.js` | Ranking mode without the DOM: what the view shows for a queue, and what a save did (stay on the track or go o… |
+| `frontend/src/utils/rankingSession.test.js` | rankingSession: a refused save keeps the ranking view on its track, a My Tag failure does not, and the counte… |
 | `frontend/src/utils/rememberedMode.js` | Boot: open the library mode the user told the app to remember. |
 | `frontend/src/utils/rememberedMode.test.js` | Boot auto-open of the remembered library mode. |
 | `frontend/src/utils/renamePattern.js` | Smart-rename preview: mirror of `app/smart_rename.py:build_name`. |
@@ -466,6 +468,7 @@
 | `tests/test_popularity_engine.py` | PopularityStore tests (underground-mainstream-classifier T1-T3). |
 | `tests/test_quality_audit.py` | Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable scan, routes. |
 | `tests/test_quality_origins.py` | Lossy origins: a converted lossy file is never rated lossless (app/quality_audit/origins.py). |
+| `tests/test_ranking_xml_file_rating.py` | An edit of an XML library writes the rating into the audio file in stars. |
 | `tests/test_rate_limit.py` | Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter. |
 | `tests/test_rbep_parser.py` | Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser. |
 | `tests/test_rbep_project_save.py` | The DJ-Edit DAW saves its .rbep projects through POST /api/projects/rbep/{name}. |
