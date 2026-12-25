@@ -2665,6 +2665,9 @@ Frontend-wide constants.
 - `METADATA_FIXER_REVIEW_GATE_TRACKS()` — "I reviewed N tracks" confirmation above this many tracks.
 - `USB_METADATA_SYNC_TIMEOUT_MS()` — Axios timeout for the USB metadata sync (POST /api/usb/sync sync_type=metadata).
 - `METADATA_SYNC_CONFLICT_ROWS()` — Conflict rows the metadata sync result lists before "+ N more".
+- `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
+- `LIBRARY_NOTICE_TOAST_MS()`
+- `LIBRARY_NOTICE_SEEN_KEY()`
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -2683,6 +2686,12 @@ Tag chips for the Ranking view.
 ### `frontend/src/config/tagTaxonomy.test.js`
 
 node --test frontend/src/config/tagTaxonomy.test.js Pure module, imports carry extensions — no resolver needed.
+
+### `frontend/src/hooks/useLibraryNotices.js`
+
+Shows what the backend did to the XML library file on its own: another program had replaced it (a dated copy was kept) or a save failed.
+
+- `useLibraryNotices()` — Shows what the backend did to the XML library file on its own: another program had replaced it (a d…
 
 ### `frontend/src/hooks/useTaskPolling.js`
 
@@ -2901,6 +2910,17 @@ Sort helpers for TrackTable.
 ### `frontend/src/utils/trackSort.test.js`
 
 *(no module docstring)*
+
+### `frontend/src/utils/xmlLibrary.js`
+
+Opening and creating XML libraries (standalone mode) without losing one.
+
+- `openStandaloneLibrary()` — Opening and creating XML libraries (standalone mode) without losing one.
+- `createEmptyLibrary()` — Start an empty library.
+
+### `frontend/src/utils/xmlLibrary.test.js`
+
+A library file is only created when the backend says it is missing, and only replaced after the user agreed.
 
 ### `frontend/src/components/ArtistHubView.jsx`
 

@@ -199,6 +199,7 @@
 | `frontend/src/config/constants.js` | Frontend-wide constants. |
 | `frontend/src/config/tagTaxonomy.js` | Tag chips for the Ranking view. |
 | `frontend/src/config/tagTaxonomy.test.js` | node --test frontend/src/config/tagTaxonomy.test.js Pure module, imports carry extensions — no resolver neede… |
+| `frontend/src/hooks/useLibraryNotices.js` | Shows what the backend did to the XML library file on its own: another program had replaced it (a dated copy … |
 | `frontend/src/hooks/useTaskPolling.js` | useTaskPolling — one shared poller per endpoint for background-task status. |
 | `frontend/src/hooks/useTaskPolling.test.js` | node:test for the shared task-polling store (refcount, back-off, pause, kick). |
 | `frontend/src/hooks/useVirtualRows.js` | Row windowing for long tables: only the rows in (and near) the viewport are mounted; spacers above and below … |
@@ -233,6 +234,8 @@
 | `frontend/src/utils/trackSearch.test.js` | *(no module docstring)* |
 | `frontend/src/utils/trackSort.js` | Sort helpers for TrackTable. |
 | `frontend/src/utils/trackSort.test.js` | *(no module docstring)* |
+| `frontend/src/utils/xmlLibrary.js` | Opening and creating XML libraries (standalone mode) without losing one. |
+| `frontend/src/utils/xmlLibrary.test.js` | A library file is only created when the backend says it is missing, and only replaced after the user agreed. |
 | `frontend/src/components/ArtistHubView.jsx` | *(no module docstring)* |
 | `frontend/src/components/BackendExitedHint.jsx` | Toast body for a backend that ended without being asked to (hooks/useBackendLifecycle). |
 | `frontend/src/components/BatchEditBar.jsx` | *(no module docstring)* |

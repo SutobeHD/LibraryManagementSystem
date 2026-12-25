@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import api from '../api/api';
-import { XML_IMPORT_TIMEOUT_MS } from '../config/constants';
+import toast from 'react-hot-toast';
+import { LIBRARY_NOTICE_TOAST_MS, XML_IMPORT_TIMEOUT_MS } from '../config/constants';
+import { createEmptyLibrary, libraryErrorText } from '../utils/xmlLibrary';
 import { confirmModal } from './ConfirmModal';
 import { Upload, FileCode, CheckCircle, AlertTriangle, Zap, Server } from 'lucide-react';
 import { useContextMenu } from './shared/ContextMenu';
@@ -166,9 +168,27 @@ const XmlCleanView = () => {
                                         message: 'Create a fresh, empty library? (rekordbox.xml)',
                                         confirmLabel: 'Create',
                                     });
-                                    if (ok) {
-                                        const res = await api.post('/api/library/new');
+                                    if (!ok) return;
+                                    try {
+                                        const { created, backup } = await createEmptyLibrary({
+                                            create: (body) =>
+                                                api.post('/api/library/new', body, {
+                                                    timeout: XML_IMPORT_TIMEOUT_MS,
+                                                }),
+                                            confirm: confirmModal,
+                                        });
+                                        if (!created) return;
+                                        if (backup) {
+                                            toast.success(`The old library is kept as ${backup}`, {
+                                                duration: LIBRARY_NOTICE_TOAST_MS,
+                                            });
+                                        }
                                         setScanResult({ tracks: 0, playlists: 0 });
+                                    } catch (err) {
+                                        console.error('Create empty library failed', err);
+                                        toast.error(
+                                            `Empty library not created: ${libraryErrorText(err, 'unknown error')}`
+                                        );
                                     }
                                 }}
                                 className="w-full h-12 rounded-xl font-bold text-xs uppercase tracking-widest border border-amber2/30 text-amber2 hover:bg-amber2/10 transition-all flex items-center justify-center gap-2"

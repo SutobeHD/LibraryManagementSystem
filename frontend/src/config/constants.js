@@ -217,3 +217,9 @@ export const USB_METADATA_SYNC_TIMEOUT_MS = 0;
 
 // Conflict rows the metadata sync result lists before "+ N more".
 export const METADATA_SYNC_CONFLICT_ROWS = 20;
+
+// XML library: poll of GET /api/library/notices (file replaced by another program,
+// save failed), how long such a toast stays, and the last notice shown in this window.
+export const LIBRARY_NOTICES_INTERVAL_MS = 5000;
+export const LIBRARY_NOTICE_TOAST_MS = 30_000;
+export const LIBRARY_NOTICE_SEEN_KEY = 'lms.libraryNoticeSeen';
