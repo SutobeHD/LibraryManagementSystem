@@ -780,6 +780,7 @@ Per-file import-progress tracker — gives the frontend a live transparent
 
 - `register()` — Create a task for a file we're about to import.
 - `update()`
+- `run()` — Import one file as a task of its own: ``importer(file_path)``, its result returned.
 - `get_all()` — Return a shallow copy of all current tasks (for the API).
 - `get()`
 - `clear_finished()` — Remove all Completed/Failed/Skipped rows.
@@ -5548,6 +5549,8 @@ Import dedup — ``/api/library/import-paths``, ``/api/library/scan-folder`` and
 - `test_scan_imports_only_unknown_files()`
 - `test_scan_skips_files_another_writer_added_mid_scan()` — Whichever file the scan imports first, the other writer adds all the
 - `test_scan_does_not_trust_a_resolve_memoised_before_it()`
+- `test_scan_imports_are_tasks()` — The UI only learns from /api/import/tasks that new tracks are in the library.
+- `test_watched_folder_imports_are_tasks()` — The watcher as the app starts it: first scan of a folder, then a new file in it.
 - `test_is_known_sees_a_track_added_after_an_earlier_call()` — The folder watcher calls ``_is_known_audio_path(path)`` between batches,
 - `test_track_id_for_path_keeps_the_first_match()`
 - `test_unresolvable_path_falls_back_to_the_raw_string()`

@@ -4,8 +4,8 @@
  * page reload.
  *
  * Fed with the task snapshots the global progress banner already polls: that covers every
- * way in (dropped files, folders, watched folders, SoundCloud, format swap), also while
- * the import view is closed. Nothing is announced while no task completed.
+ * way in (dropped files, folders, folder scans, watched folders, SoundCloud, format swap),
+ * also while the import view is closed. Nothing is announced while no task completed.
  *
  * Each announcement re-reads the whole track list, so a batch is announced once, when its
  * last task ended — and every IMPORT_ANNOUNCE_MAX_WAIT_MS while a long one still runs.

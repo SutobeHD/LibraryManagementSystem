@@ -21,5 +21,8 @@
     the quality numbers, also when it is an AIFF, WAV or FLAC now.
   - Fixed: the Library view shows imported tracks and finished SoundCloud
     downloads without a page reload. The selected track stays selected.
+  - Fixed: tracks from a watched folder or a folder scan appear in the Library
+    view without a page reload too. Their progress shows in the import banner
+    and in the list of downloads and imports, errors included.
   - Changed: originals in the "Backup originals" folder are not imported again
     when you watch or import a folder above it.

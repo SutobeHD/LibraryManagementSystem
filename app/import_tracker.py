@@ -19,10 +19,14 @@ Stages:
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import time
 import uuid
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +85,42 @@ def update(task_id: str, **kwargs) -> None:
                 history.append({"stage": new_stage, "ts": time.time()})
                 t["stage_history"] = history
         t.update(kwargs)
+
+
+def run(file_path: Path, source: str, importer: Callable[[Path], Any]) -> Any:
+    """Import one file as a task of its own: ``importer(file_path)``, its result returned.
+
+    For the ways in that have no import panel behind them (folder watcher, folder scan).
+    The caller has checked that the file is not in the library yet. An error ends the
+    task as Failed and is raised again; an empty result ends it as Skipped.
+    """
+    tid = register(str(file_path), source=source)
+    thread = threading.current_thread()
+    thread._lms_import_tid = tid  # type: ignore[attr-defined]  # deliberate per-thread tag, read by ImportManager for the ANLZ stage
+    try:
+        update(tid, status="Analyzing", progress=20)
+        result = importer(file_path)
+    except Exception as exc:
+        logger.warning("[%s] Import failed for %s: %s", source, file_path, exc)
+        update(tid, status="Failed", progress=100, error=str(exc))
+        raise
+    finally:
+        with contextlib.suppress(AttributeError):
+            del thread._lms_import_tid  # type: ignore[attr-defined]  # see above
+    if not result:
+        update(tid, status="Skipped", progress=100)
+        return result
+    local_id, analysis = result if isinstance(result, tuple) else (result, {})
+    analysis = analysis if isinstance(analysis, dict) else {}
+    update(
+        tid,
+        status="Completed",
+        progress=100,
+        local_track_id=str(local_id) if local_id else None,
+        bpm=analysis.get("bpm"),
+        key=analysis.get("key"),
+    )
+    return result
 
 
 def get_all() -> dict[str, dict]:

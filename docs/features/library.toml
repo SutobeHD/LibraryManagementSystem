@@ -255,7 +255,7 @@ desc = "Überwachte Ordner automatisch importieren, einmaliger Scan."
 paths = ["app/folder_watcher.py"]
 routes = ["/api/library/folder-watcher", "/api/library/scan-folder"]
 depends_on = ["import-manager"]
-notes = "Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+notes = "Fix 2026-12-25 (PR #151): jeder Import aus überwachtem Ordner oder Ordner-Scan ist ein Task in /api/import/tasks (Quelle watch-folder / scan-folder, Completed/Failed), damit zeigt die Library-Ansicht die Tracks ohne Neuladen; nur mit Stub-Library getestet, UI offen. | Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
 id = "rekordbox-free-workflow-toggles"

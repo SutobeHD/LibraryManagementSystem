@@ -4998,6 +4998,8 @@ async def scan_folder(r: PathRequest):
     if not scan_path.exists() or not scan_path.is_dir():
         raise HTTPException(status_code=404, detail=f"Directory not found: {path_str}")
 
+    from . import import_tracker
+
     def _scan():
         _resolve_cached.cache_clear()
         imported = 0
@@ -5011,7 +5013,7 @@ async def scan_folder(r: PathRequest):
                 if _is_known_audio_path(audio_file):
                     skipped += 1
                     continue
-                result = ImportManager.process_import(audio_file)
+                result = import_tracker.run(audio_file, "scan-folder", ImportManager.process_import)
                 if result:
                     imported += 1
                 else:
@@ -5775,6 +5777,29 @@ def _graceful_shutdown():
     os._exit(0)
 
 
+def _start_folder_watcher() -> None:
+    """Auto-import audio files dropped into user-configured folders. Each import is a
+    task in the import tracker, so the UI shows it and the Library view lists the track."""
+    from . import import_tracker
+
+    try:
+        watcher = folder_watcher.init_watcher(
+            import_callback=lambda p: import_tracker.run(
+                p, "watch-folder", ImportManager.process_import
+            ),
+            is_known_callback=lambda p: _is_known_audio_path(p) or import_convert.is_converting(p),
+        )
+        cfg = SettingsManager.load()
+        scan_folders = cfg.get("scan_folders") or []
+        if scan_folders:
+            watcher.start(scan_folders)
+            logger.info("FolderWatcher started for %d folder(s).", len(scan_folders))
+        else:
+            logger.info("FolderWatcher initialised — no folders configured.")
+    except Exception as e:
+        logger.error(f"FolderWatcher startup failed: {e}", exc_info=True)
+
+
 async def _on_startup():
     logger.info("Backend started. Binding to 127.0.0.1:8000 only.")
 
@@ -5809,25 +5834,7 @@ async def _on_startup():
     except Exception as e:
         logger.error(f"Failed to auto-load library on startup: {e}")
 
-    # Folder watcher: auto-import audio files dropped into user-configured folders.
-    try:
-
-        def _import_one(path: Path):
-            return ImportManager.process_import(path)
-
-        watcher = folder_watcher.init_watcher(
-            import_callback=_import_one,
-            is_known_callback=lambda p: _is_known_audio_path(p) or import_convert.is_converting(p),
-        )
-        cfg = SettingsManager.load()
-        scan_folders = cfg.get("scan_folders") or []
-        if scan_folders:
-            watcher.start(scan_folders)
-            logger.info("FolderWatcher started for %d folder(s).", len(scan_folders))
-        else:
-            logger.info("FolderWatcher initialised — no folders configured.")
-    except Exception as e:
-        logger.error(f"FolderWatcher startup failed: {e}", exc_info=True)
+    _start_folder_watcher()
 
     # Artist background sync: a poll loop, not a job. `create_task` returns immediately
     # and the loop sleeps first, so nothing here delays boot; the pass itself is gated on
