@@ -100,3 +100,8 @@ test('the always mounted banner watches both task lists', () => {
     assert.match(banner, /useAnnounceImports\(importTasks\)/);
     assert.match(banner, /useAnnounceImports\(scTasks\)/);
 });
+
+test('the App reads the library status again, so the sidebar count follows an import', () => {
+    const lifecycle = readFileSync(new URL('./useBackendLifecycle.jsx', import.meta.url), 'utf8');
+    assert.match(lifecycle, /onLibraryTracksChanged\(\(\) => checkLibraryStatus\(\)\)/);
+});

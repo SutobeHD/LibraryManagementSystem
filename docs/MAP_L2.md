@@ -5817,6 +5817,7 @@ Tests for app/import_tracker.py — live import-progress tracker.
 - `test_clear_finished_removes_only_terminal()`
 - `test_prune_drops_oldest_finished_first()`
 - `test_prune_keeps_inflight_over_cap()` — Soft cap by design: active (non-terminal) tasks are never dropped, even
+- `test_undecodable_file_fails_with_a_reason()` — audioread raises NoBackendError / EOFError without a text: the task of a text file
 
 ### `tests/test_library_analysis.py`
 

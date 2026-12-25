@@ -4,7 +4,8 @@
  * The Library view and the Artist Hub stay mounted but hidden (main.jsx
  * KEEP_ALIVE_VIEWS) and keep the lists they loaded: after Smart Rename (new file
  * path) or Batch Comment they re-read them, or Play and the editor would ask for
- * the old file; after an import the new tracks would be missing.
+ * the old file; after an import the new tracks would be missing. The App re-reads the
+ * library status for the sidebar's track count (useBackendLifecycle).
  */
 
 // Same `lms:` prefix as BACKEND_RESTARTED_EVENT (api/backendRestart.js).

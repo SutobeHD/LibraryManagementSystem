@@ -24,5 +24,9 @@
   - Fixed: tracks from a watched folder or a folder scan appear in the Library
     view without a page reload too. Their progress shows in the import banner
     and in the list of downloads and imports, errors included.
+  - Fixed: the track count in the sidebar follows imports from a watched folder,
+    a folder scan and SoundCloud. It kept the old number.
+  - Fixed: a file that cannot be read as audio says so when its import fails.
+    The message ended after "Audio analysis failed:".
   - Changed: originals in the "Backup originals" folder are not imported again
     when you watch or import a folder above it.

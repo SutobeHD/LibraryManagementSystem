@@ -1272,6 +1272,7 @@ class BeatAnalyzer:
         except ImportError:
             raise RuntimeError("Audio analysis dependencies missing (librosa, scipy).")
 
+        y = None
         try:
             y, sr = librosa.load(path, sr=None)
             duration = librosa.get_duration(y=y, sr=sr)
@@ -1342,8 +1343,12 @@ class BeatAnalyzer:
                 "dropTime": 0.0,
             }
         except Exception as e:
-            logger.error(f"Legacy analysis failed for {path}: {e}", exc_info=True)
-            raise RuntimeError(f"Audio analysis failed: {e!s}")
+            logger.error(f"Legacy analysis failed for {path}: {e!r}", exc_info=True)
+            reason = str(e).strip()
+            if not reason:  # audioread's NoBackendError and EOFError carry no text
+                what = "unexpected error" if y is not None else "not an audio file, or damaged"
+                reason = f"{what} ({type(e).__name__})"
+            raise RuntimeError(f"Audio analysis failed: {reason}") from e
 
     @staticmethod
     def detect_key(y, sr):
