@@ -1037,7 +1037,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `update_smart_pl()`
 - `evaluate_smart_pl()` — Run smart-playlist criteria → matching tracks, light unless ``light=false``.
 - `UsbHistoryReq`
-- `read_usb_history()` — Read CDJ-written history (history_entries / history_contents) from a USB stick
+- `read_usb_history()` — Sessions a player recorded on the stick (exportLibrary.db and export.pdb), with the
 - `create_folder_pl()` — Convenience: create a folder (Type=0).
 - `get_dupes()`
 - `BatchCommentReq`
@@ -1167,7 +1167,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `merge_soundcloud_playlists()` — Merge multiple SoundCloud playlists into one local playlist.
 - `PlayCountResolveItem` — A single conflict resolution for the play-count sync.
 - `PlayCountResolveRequest`
-- `usb_playcount_diff()` — Compare play counts between the PC Rekordbox library and a USB drive.
+- `usb_playcount_diff()` — Plays on a USB drive against the play counts of the PC library.
 - `usb_playcount_resolve()` — Commit resolved play counts to the PC database and the USB XML.
 - `PhraseGenerateRequest` — Request to generate phrase cues for a track.
 - `PhraseCommitRequest` — Request to commit generated cues to the DB.
@@ -1891,6 +1891,7 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `MetadataSync` — One metadata sync of one stick: plan, then the writes the plan needs.
 - `  MetadataSync.library()`
 - `  MetadataSync.source()`
+- `  MetadataSync.match_library()` — Library track id -> its stick row, for callers that need no plan.
 - `  MetadataSync.build_plan()` — The plan for `options` (default: this sync's).
 - `  MetadataSync.seed()` — Baseline after a sync that wrote every row from the library (a normal sync,
 - `  MetadataSync.run()`
@@ -1954,6 +1955,27 @@ USB export.pdb writer — legacy CDJ DeviceLibrary format.
 - `  PdbExtBuilder.add_tag_track()`
 - `  PdbExtBuilder.build()`
 - `write_export_ext_pdb()` — Write `<usb>/PIONEER/rekordbox/exportExt.pdb`.
+
+### `app/usb_play_history.py`
+
+What players recorded on a stick: played tracks per session, and which of them are new.
+
+- `PlayHistoryError` — The plays cannot be counted; the message is meant for the user.
+- `PlayedFile` — One play: the stick file, and the library track it belongs to ("" = none).
+- `  PlayedFile.key()`
+- `PlaySession` — One history list of a player, plays in order.
+- `  PlaySession.timestamp()`
+- `StickPlays` — All sessions with a play in them, and every track row of the stick.
+- `session_date()` — ISO date in a list name ("2026-12-19", "20261219"), None without a valid one.
+- `stick_root()` — `E:` means the root of the drive, not the current folder on it.
+- `read_stick_plays()` — Every session on the stick.
+- `library_tracks()` — The library's tracks the way the play-count diff compares them.
+- `NewPlays` — The stick's plays against the library: what a sync would add.
+- `  NewPlays.as_diff()` — The `history` part of the diff; `auto` carries the tracks.
+- `  NewPlays.record()` — The sync file's content once the new plays of the tracks in `written` count.
+- `  NewPlays.last_sync_ts()`
+- `new_plays()` — Compare the stick's sessions with the library and with what was counted before.
+- `add_new_plays()` — Add the stick's new plays to master.db and remember them on the stick.
 
 ### `app/variant_detector.py`
 
@@ -8024,6 +8046,45 @@ MYSETTING saves round-trip every option and keep what they do not change (PC tes
 - `test_route_refuses_a_bad_value_and_writes_nothing()`
 - `test_route_writes_play_mode_continue()`
 
+### `tests/test_usb_play_history.py`
+
+Plays a player recorded on the stick -> play counts of the library.
+
+- `stick()`
+- `library()` — master.db writes land in `library.stored`; ids in `library.locked` fail.
+- `test_pdb_sessions_keep_order_and_replays()`
+- `test_pdb_history_over_many_pages()`
+- `test_pdb_deleted_entry_is_not_read()`
+- `test_empty_history()`
+- `test_damaged_pdb_is_a_warning()`
+- `test_pdb_page_chain_that_loops_ends()`
+- `test_session_date_only_from_the_name()`
+- `test_same_session_in_both_databases_counts_once()`
+- `test_other_session_under_the_same_name_is_not_merged()`
+- `test_second_sync_adds_nothing_and_a_grown_session_only_its_tail()`
+- `test_last_played_is_the_date_of_the_new_session()`
+- `test_track_not_in_the_library_is_listed_and_counts_once_it_is_back()`
+- `test_file_name_alone_does_not_hand_plays_to_another_track()` — No profile for the stick: the whole library is searched, also by file name.
+- `test_failed_track_stays_new()`
+- `test_plays_of_tracks_a_sync_took_off_the_stick()` — The sync deletes them from the kept exportLibrary.db; the rest stays counted.
+- `test_new_list_under_an_old_name_after_a_sync_emptied_the_pdb()`
+- `test_renamed_track_stays_counted()`
+- `test_unreadable_database_does_not_count_its_sessions_again()`
+- `test_two_libraries_count_the_same_stick_apart()`
+- `test_count_comes_from_master_db_not_from_the_cache()`
+- `test_write_protected_stick_changes_nothing()`
+- `test_stick_pulled_after_the_write_takes_the_counts_back()`
+- `test_damaged_sync_file_is_a_warning()`
+- `routes()`
+- `test_routes_diff_apply_diff()`
+- `test_resolve_is_refused_while_rekordbox_runs_and_without_a_live_library()`
+- `test_xml_library_shows_the_plays_of_its_own_tracks()` — The real XML library: its rows carry the id under another name than live rows.
+- `test_library_row_without_an_id_gets_no_plays()`
+- `test_history_route_lists_the_sessions()`
+- `test_no_history_and_no_xml()`
+- `test_one_library_rows_are_read_from_a_copy()`
+- `test_file_that_is_no_database_is_a_warning()`
+
 ### `tests/test_usb_profile_route.py`
 
 POST /api/usb/profiles merges a partial body into the stored profile (PC test 2026-11-22).
@@ -9271,7 +9332,7 @@ Task 9: hybrid structure distance = 0.5 RLE-NW (t3_metrics) + 0.5 binned 8-bar e
 
 ### `scripts/dev/stick_history.py`
 
-Read or plant player history in a test stick's exportLibrary.db (Windows dev tool).
+Read or plant player history in a test stick's exportLibrary.db or export.pdb (dev tool).
 
 - `find_dll()` — Rekordbox's SQLCipher build of sqlite3.dll, newest install first.
 - `CipherDb` — Minimal SQLCipher connection through Rekordbox's sqlite3.dll.
@@ -9279,6 +9340,8 @@ Read or plant player history in a test stick's exportLibrary.db (Windows dev too
 - `  CipherDb.close()`
 - `dump()` — Raw history tables + play counts, keyed by path where a row is involved.
 - `inject()` — Plant `lists` sessions of `plays` plays each, one replay per session.
+- `grow()` — Add `plays` plays to the last list.
+- `plant_pdb()` — Make `lists` (name, track ids in play order) the history of an export.pdb.
 - `main()`
 
 ### `scripts/dev_dashboard.py`

@@ -109,6 +109,7 @@
 | `app/usb_mysettings.py` | USB MYSETTING / DJMMYSETTING file read/write + schema for frontend. |
 | `app/usb_one_library.py` | USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/exportLibrary.db |
 | `app/usb_pdb.py` | USB export.pdb writer — legacy CDJ DeviceLibrary format. |
+| `app/usb_play_history.py` | What players recorded on a stick: played tracks per session, and which of them are new. |
 | `app/variant_detector.py` | variant_detector — title-only variant classifier + clusterer (M1). |
 | `app/variant_schema.py` | variant_schema — DDL + idempotent migration runner for the variants sidecar. |
 | `app/xml_cleaner/__init__.py` | XML Cleaner: defect report of a Rekordbox library XML and a clean copy of it. |
@@ -542,6 +543,7 @@
 | `tests/test_usb_metadata_sync_modes.py` | USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice. |
 | `tests/test_usb_mysettings.py` | Tests for app/usb_mysettings.py — Pioneer MYSETTING file schema + I/O. |
 | `tests/test_usb_mysettings_roundtrip.py` | MYSETTING saves round-trip every option and keep what they do not change (PC test 2026-11-28). |
+| `tests/test_usb_play_history.py` | Plays a player recorded on the stick -> play counts of the library. |
 | `tests/test_usb_profile_route.py` | POST /api/usb/profiles merges a partial body into the stored profile (PC test 2026-11-22). |
 | `tests/test_usb_relocate.py` | Tests for the USB relocation pass (`app/usb_one_library.py`). |
 | `tests/test_usb_resync.py` | Re-syncing a stick that already holds an export (PC test 2026-11-22). |
@@ -654,7 +656,7 @@
 | `scripts/dev/sound_component_research/structure/t7_cluster.py` | Task 7: k-medoids / agglomerative on metric (iii) and (ii)/(i-b); do nameable families emerge? |
 | `scripts/dev/sound_component_research/structure/t8_rules.py` | Rule-based families + alternative drop definition + final column table. |
 | `scripts/dev/sound_component_research/structure/t9_hybrid.py` | Task 9: hybrid structure distance = 0.5 RLE-NW (t3_metrics) + 0.5 binned 8-bar edit distance |
-| `scripts/dev/stick_history.py` | Read or plant player history in a test stick's exportLibrary.db (Windows dev tool). |
+| `scripts/dev/stick_history.py` | Read or plant player history in a test stick's exportLibrary.db or export.pdb (dev tool). |
 | `scripts/dev_dashboard.py` | Live development dashboard: roadmap, running work, history, open decisions, research pipeline. |
 | `scripts/feature_map.py` | Feature registry plus a live overlay of which branch or worktree touches which feature. |
 | `scripts/genre_hint_accuracy.py` | Measure how well the genre-atlas hints (app/genre_atlas.py) hit the library's own genre tags. |
