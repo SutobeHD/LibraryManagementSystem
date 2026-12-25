@@ -263,52 +263,53 @@ class LiveRekordboxDB:
 
     def _load_tracks(self):
         self.tracks = {}
-        content_items = self.db.get_contents()
-        for item in content_items:
-            tid = str(item.id)
-            # Map IDs to names using our pre-loaded maps
-            artist = self.artist_map.get(item.artist_id, "")
-            album = self.album_map.get(item.album_id, "")
-            genre = self.genre_map.get(item.genre_id, "")
-            label = self.label_map.get(item.label_id, "")
-            key = self.key_map.get(item.key_id, "")
+        for item in self.db.get_contents():
+            self.tracks[str(item.id)] = self._track_row(item)
 
-            self.tracks[tid] = {
-                "ID": tid,
-                "Title": getattr(item, "title", ""),
-                "Artist": artist,
-                "Album": album,
-                "BPM": float(getattr(item, "bpm", 0) or 0) / 100.0
-                if getattr(item, "bpm", 0)
-                else 0.0,
-                "Rating": int(getattr(item, "rating", 0) or 0),
-                "ColorID": int(getattr(item, "color_id", 0) or 0),
-                "Comment": getattr(item, "commnt", ""),
-                "MyTag": ", ".join(self.track_to_tags.get(tid, [])),
-                "path": getattr(item, "folder_path", ""),
-                "Key": key,
-                "Genre": genre,
-                "Label": label,
-                "TagIDs": self.track_to_tag_ids.get(tid, []),  # NEU: For smart filtering
-                "TotalTime": float(getattr(item, "length", 0) or 0),
-                "Artwork": getattr(item, "image_path", getattr(item, "image_file_path", "")),
-                "Bitrate": int(getattr(item, "bit_rate", 0) or 0),
-                "PlayCount": int(getattr(item, "dj_play_count", 0) or 0),
-                "Composer": self.composer_map.get(getattr(item, "composer_id", None), "")
-                if hasattr(item, "composer_id")
-                else "",
-                "Remixer": self.remixer_map.get(getattr(item, "remixer_id", None), "")
-                if hasattr(item, "remixer_id")
-                else "",
-                "Lyricist": self.lyricist_map.get(getattr(item, "lyricist_id", None), "")
-                if hasattr(item, "lyricist_id")
-                else "",
-                "Subtitle": getattr(item, "subtitle", ""),
-                "ReleaseYear": int(getattr(item, "release_year", 0) or 0),
-                "StockDate": self._stock_date(item),
-                "SampleRate": int(getattr(item, "sample_rate", 0) or 0),
-                "ISRC": getattr(item, "isrc", ""),
-            }
+    def _track_row(self, item: Any) -> dict[str, Any]:
+        """One ``djmdContent`` row as this class keeps it in ``tracks``."""
+        tid = str(item.id)
+        # Map IDs to names using our pre-loaded maps
+        artist = self.artist_map.get(item.artist_id, "")
+        album = self.album_map.get(item.album_id, "")
+        genre = self.genre_map.get(item.genre_id, "")
+        label = self.label_map.get(item.label_id, "")
+        key = self.key_map.get(item.key_id, "")
+
+        return {
+            "ID": tid,
+            "Title": getattr(item, "title", ""),
+            "Artist": artist,
+            "Album": album,
+            "BPM": float(getattr(item, "bpm", 0) or 0) / 100.0 if getattr(item, "bpm", 0) else 0.0,
+            "Rating": int(getattr(item, "rating", 0) or 0),
+            "ColorID": int(getattr(item, "color_id", 0) or 0),
+            "Comment": getattr(item, "commnt", ""),
+            "MyTag": ", ".join(self.track_to_tags.get(tid, [])),
+            "path": getattr(item, "folder_path", ""),
+            "Key": key,
+            "Genre": genre,
+            "Label": label,
+            "TagIDs": self.track_to_tag_ids.get(tid, []),  # NEU: For smart filtering
+            "TotalTime": float(getattr(item, "length", 0) or 0),
+            "Artwork": getattr(item, "image_path", getattr(item, "image_file_path", "")),
+            "Bitrate": int(getattr(item, "bit_rate", 0) or 0),
+            "PlayCount": int(getattr(item, "dj_play_count", 0) or 0),
+            "Composer": self.composer_map.get(getattr(item, "composer_id", None), "")
+            if hasattr(item, "composer_id")
+            else "",
+            "Remixer": self.remixer_map.get(getattr(item, "remixer_id", None), "")
+            if hasattr(item, "remixer_id")
+            else "",
+            "Lyricist": self.lyricist_map.get(getattr(item, "lyricist_id", None), "")
+            if hasattr(item, "lyricist_id")
+            else "",
+            "Subtitle": getattr(item, "subtitle", ""),
+            "ReleaseYear": int(getattr(item, "release_year", 0) or 0),
+            "StockDate": self._stock_date(item),
+            "SampleRate": int(getattr(item, "sample_rate", 0) or 0),
+            "ISRC": getattr(item, "isrc", ""),
+        }
 
     # Rekordbox POSITION_MARK convention, shared by xml_generator.py and
     # TimelineCanvas.jsx — Num -1 is a memory cue, 0-7 are hot cues A-H.
@@ -1069,7 +1070,7 @@ class LiveRekordboxDB:
             # (update_track_metadata refuses them), so step 2b writes them directly.
             updates = {
                 k: track_data[k]
-                for k in ("Title", "Artist", "Album", "Genre", "Comment")
+                for k in ("Title", "Artist", "Album", "Genre", "Comment", "Rating")
                 if track_data.get(k) is not None
             }
 
@@ -1095,6 +1096,7 @@ class LiveRekordboxDB:
                 "Comment": track_data.get("Comment", ""),
                 "Artwork": track_data.get("Artwork", ""),
             }
+            self._complete_new_row(tid, track_data)
 
             return tid
         except Exception as e:
@@ -1105,6 +1107,41 @@ class LiveRekordboxDB:
 
             logger.error(f"Failed to add track to live DB: {e}")
             raise e
+
+    def _complete_new_row(self, tid: str, track_data: dict[str, Any]) -> None:
+        """Store a new track's year and ISRC, then cache every field the loader reads.
+
+        ``add_track`` used to cache only what it had just written. Until the next load
+        the track had no Genre, no date added and no rating: smart playlists on them
+        missed it, "Date added" sorted it last and a stick got it without a genre.
+        """
+        from .database import db_lock
+
+        try:
+            year = int(track_data.get("ReleaseYear") or 0)
+        except (TypeError, ValueError):
+            year = 0
+        isrc = str(track_data.get("ISRC") or "").strip()
+        try:
+            if year > 0 or isrc:
+                with db_lock():
+                    item = self.db.get_content_by_id(tid)
+                    if year > 0:
+                        item.release_year = year
+                    if isrc:
+                        item.isrc = isrc
+                    self.db.update_content(item)
+        except Exception as e:  # rbox raises its own error types
+            logger.error("op=complete_new_row tid=%s year=%s write failed: %s", tid, year, e)
+
+        stored: dict[str, Any] = {}
+        try:
+            stored = self._track_row(self.db.get_content_by_id(tid))
+        except Exception as e:  # rbox raises its own error types
+            logger.error("op=complete_new_row tid=%s read failed: %s", tid, e)
+        # The name maps are from the last load, a genre this import created is not in them.
+        stored["Genre"] = track_data.get("Genre") or ""
+        self.tracks[tid] = {**stored, **self.tracks[tid]}
 
     @staticmethod
     def _import_key_id(track_data: dict[str, Any]) -> int | None:

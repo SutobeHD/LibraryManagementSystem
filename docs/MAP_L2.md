@@ -6006,6 +6006,19 @@ An imported track's analysis must reach master.db (B4, 0.1 core-loop test).
 - `test_import_puts_anlz_in_the_share_in_live_mode_never_next_to_the_audio()`
 - `test_import_never_attaches_anlz_from_an_unusable_analysis()`
 
+### `tests/test_live_import_row.py`
+
+A new track must look in memory exactly as it does after the next library load.
+
+- `master()`
+- `live()`
+- `test_new_track_is_cached_the_way_a_load_reads_it()`
+- `test_smart_playlists_see_a_new_track_at_once()`
+- `test_a_stick_gets_genre_and_year_of_a_new_track()`
+- `test_stars_of_an_xml_import_reach_the_library()`
+- `test_a_refused_year_does_not_fail_the_import()`
+- `test_a_missing_or_broken_year_is_left_out()`
+
 ### `tests/test_live_mytags.py`
 
 Live MyTag writes: report failure, keep the cache equal to master.db, hold db_lock.
