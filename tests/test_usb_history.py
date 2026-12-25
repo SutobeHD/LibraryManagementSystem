@@ -263,6 +263,44 @@ def _sync(stick: Path, source, **options) -> list[dict]:
     return list(writer.sync(source, audio_copy=True, copy_anlz=True, **options))
 
 
+@pytest.fixture(scope="module")
+def first_syncs(tmp_path_factory) -> dict:
+    """Fresh sticks written once per kind of library: (folder, source). Read only."""
+    return {}
+
+
+@pytest.fixture
+def synced(onelib, tmp_path, tmp_path_factory, no_analysis, first_syncs):
+    """`synced(n)`: a library of n tracks in `tmp_path` and a stick after its first sync.
+
+    Each open of a stick DB derives its SQLCipher key anew (0.3-0.6 s), so the same first
+    sync is run once per module and copied. The copies keep the mtimes; nothing on the
+    stick names the PC folder.
+    """
+
+    def make(n: int, *, mode: str = "xml", covers: bool = False):
+        key = (n, mode, covers)
+        if key not in first_syncs:
+            folder = tmp_path_factory.mktemp("first_sync")
+            source = onelib._library(folder, n)
+            source.mode = mode
+            if covers:
+                _with_covers(source, folder)
+            _final(_sync(folder / "stick", source))
+            first_syncs[key] = (folder, source)
+        folder, first = first_syncs[key]
+        shutil.copytree(folder, tmp_path, dirs_exist_ok=True)
+        tracks = [
+            {**t, "path": str(tmp_path / Path(t["path"]).relative_to(folder))} for t in first.tracks
+        ]
+        playlists = [{**p, "track_ids": list(p["track_ids"])} for p in first.playlists]
+        source = onelib._Source(tracks, playlists, tmp_path / first.sidecar.relative_to(folder))
+        source.mode = mode
+        return source, tmp_path / "stick"
+
+    return make
+
+
 def _state(stick: Path) -> dict:
     import rbox
 
@@ -382,10 +420,8 @@ def test_fresh_stick_writes_no_history(onelib, tmp_path, no_analysis):
     assert usb_history.read_stick_history(_db_path(tmp_path / "stick")) is None
 
 
-def test_resync_keeps_rows_of_played_tracks(onelib, tmp_path, no_analysis, monkeypatch):
-    source = onelib._library(tmp_path, 6)
-    stick = tmp_path / "stick"
-    _final(_sync(stick, source))
+def test_resync_keeps_rows_of_played_tracks(synced, monkeypatch):
+    source, stick = synced(6)
     before = _state(stick)
 
     _played(monkeypatch, {"Track 0001": 2, "Track 0003": 1})
@@ -398,11 +434,9 @@ def test_resync_keeps_rows_of_played_tracks(onelib, tmp_path, no_analysis, monke
 
 
 def test_track_that_left_drops_its_plays_new_track_gets_a_template_row(
-    onelib, tmp_path, no_analysis, monkeypatch
+    onelib, tmp_path, synced, monkeypatch
 ):
-    source = onelib._library(tmp_path, 6)
-    stick = tmp_path / "stick"
-    _final(_sync(stick, source))
+    source, stick = synced(6)
     before = _state(stick)
     _edit_rows(stick, track_no=7, disc_no=3)  # values a new row must not take over
 
@@ -435,12 +469,10 @@ def test_track_that_left_drops_its_plays_new_track_gets_a_template_row(
 
 
 def test_other_recording_with_the_same_name_and_size_gets_its_own_row(
-    onelib, tmp_path, no_analysis, monkeypatch
+    onelib, tmp_path, synced, monkeypatch
 ):
     """Two WAV files of one length have the same size: the plays must not change tracks."""
-    source = onelib._library(tmp_path, 6)
-    stick = tmp_path / "stick"
-    _final(_sync(stick, source))
+    source, stick = synced(6)
     before = _state(stick)
 
     played_file = Path(source.tracks[1]["path"])
@@ -458,14 +490,9 @@ def test_other_recording_with_the_same_name_and_size_gets_its_own_row(
     ("mode", "changes"),
     [("xml", {"artist": "Renamed"}), ("live", {"artist": "Renamed", "title": "New Title"})],
 )
-def test_renamed_track_with_new_tags_keeps_its_row(
-    onelib, tmp_path, no_analysis, monkeypatch, mode, changes
-):
+def test_renamed_track_with_new_tags_keeps_its_row(onelib, synced, monkeypatch, mode, changes):
     """The rename is written into the file too: path, size and bytes all differ."""
-    source = onelib._library(tmp_path, 6)
-    source.mode = mode
-    stick = tmp_path / "stick"
-    _final(_sync(stick, source))
+    source, stick = synced(6, mode=mode)
     before = _state(stick)
 
     track = source.tracks[1]
@@ -499,13 +526,11 @@ def test_album_of_a_renamed_artist_names_the_new_one(onelib, tmp_path, no_analys
     assert _dangling_artists(onelib, stick) == []
 
 
-def test_failed_write_keeps_the_row_and_its_plays(onelib, tmp_path, no_analysis, monkeypatch):
+def test_failed_write_keeps_the_row_and_its_plays(onelib, synced, monkeypatch):
     """A played track whose new file cannot be copied (full stick) has not left the stick."""
     from app import usb_one_library
 
-    source = onelib._library(tmp_path, 6)
-    stick = tmp_path / "stick"
-    _final(_sync(stick, source))
+    source, stick = synced(6)
     before = _state(stick)
 
     changed = next(t for t in source.tracks if t["title"] == "Track 0001")
@@ -548,14 +573,11 @@ def _with_covers(source, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("copy_new_audio", [True, False], ids=["sync", "metadata-sync"])
 def test_unreachable_pc_files_keep_what_the_stick_has(
-    onelib, tmp_path, no_analysis, monkeypatch, copy_new_audio
+    tmp_path, synced, monkeypatch, copy_new_audio
 ):
     """Music drive switched off: the files, covers and plays on the stick stay, and the
     rows still get the library's values."""
-    source = onelib._library(tmp_path, 4)
-    _with_covers(source, tmp_path)
-    stick = tmp_path / "stick"
-    _final(_sync(stick, source))
+    source, stick = synced(4, covers=True)
     before = _state(stick)
 
     (tmp_path / "music").rename(tmp_path / "drive off")
@@ -572,12 +594,8 @@ def test_unreachable_pc_files_keep_what_the_stick_has(
     assert len(before["covers"]) == 4
 
 
-def test_plays_only_of_tracks_that_left_rebuild_from_template(
-    onelib, tmp_path, no_analysis, monkeypatch
-):
-    source = onelib._library(tmp_path, 4)
-    stick = tmp_path / "stick"
-    _final(_sync(stick, source))
+def test_plays_only_of_tracks_that_left_rebuild_from_template(onelib, synced, monkeypatch):
+    source, stick = synced(4)
 
     _played(monkeypatch, {"Track 0001": 2})
     final = _final(_sync(stick, _without(onelib, source, "Track 0001")))
@@ -586,13 +604,8 @@ def test_plays_only_of_tracks_that_left_rebuild_from_template(
     assert sorted(_state(stick)["rows"]) == [1, 2, 3]
 
 
-def test_cover_of_a_track_that_left_is_not_named_any_more(
-    onelib, tmp_path, no_analysis, monkeypatch
-):
-    source = onelib._library(tmp_path, 4)
-    _with_covers(source, tmp_path)
-    stick = tmp_path / "stick"
-    _final(_sync(stick, source))
+def test_cover_of_a_track_that_left_is_not_named_any_more(onelib, tmp_path, synced, monkeypatch):
+    source, stick = synced(4, covers=True)
     assert len(_state(stick)["covers"]) == 4
 
     (tmp_path / "music" / "0" / "cover.jpg").unlink()
@@ -612,10 +625,8 @@ def test_cover_of_a_track_that_left_is_not_named_any_more(
 # ─── a stick DB the sync cannot build on ─────────────────────────────────
 
 
-def test_playlists_not_cleared_rebuilds_and_warns(onelib, tmp_path, no_analysis, monkeypatch):
-    source = onelib._library(tmp_path, 4)
-    stick = tmp_path / "stick"
-    _final(_sync(stick, source))
+def test_playlists_not_cleared_rebuilds_and_warns(synced, monkeypatch):
+    source, stick = synced(4)
 
     _played(monkeypatch, {"Track 0002": 3})
     monkeypatch.setattr(usb_history, "clear_playlists", lambda _path: False)
@@ -626,10 +637,8 @@ def test_playlists_not_cleared_rebuilds_and_warns(onelib, tmp_path, no_analysis,
     assert "3 not kept" in events[-1]["message"]
 
 
-def test_unreadable_stick_db_is_set_aside_and_said(onelib, tmp_path, no_analysis, monkeypatch):
-    source = onelib._library(tmp_path, 4)
-    stick = tmp_path / "stick"
-    _final(_sync(stick, source))
+def test_unreadable_stick_db_is_set_aside_and_said(synced, monkeypatch):
+    source, stick = synced(4)
     before = _state(stick)
     damaged = _db_path(stick).read_bytes()[:9000]
     _db_path(stick).write_bytes(damaged)
@@ -645,14 +654,10 @@ def test_unreadable_stick_db_is_set_aside_and_said(onelib, tmp_path, no_analysis
     assert _state(stick) == before
 
 
-def test_row_a_killed_sync_left_half_written_does_not_cost_the_history(
-    onelib, tmp_path, no_analysis, monkeypatch
-):
+def test_row_a_killed_sync_left_half_written_does_not_cost_the_history(synced, monkeypatch):
     import rbox
 
-    source = onelib._library(tmp_path, 4)
-    stick = tmp_path / "stick"
-    _final(_sync(stick, source))
+    source, stick = synced(4)
     before = _state(stick)
     db = rbox.OneLibrary(str(_db_path(stick)))
     with pytest.raises(Exception, match="null"):
@@ -667,13 +672,9 @@ def test_row_a_killed_sync_left_half_written_does_not_cost_the_history(
     assert _state(stick) == before
 
 
-def test_stick_written_by_rekordbox_is_rebuilt_and_said(
-    onelib, tmp_path, no_analysis, monkeypatch, caplog
-):
+def test_stick_written_by_rekordbox_is_rebuilt_and_said(synced, monkeypatch, caplog):
     """Its rows carry values this writer does not know: never built on."""
-    source = onelib._library(tmp_path, 4)
-    stick = tmp_path / "stick"
-    _final(_sync(stick, source))
+    source, stick = synced(4)
     _edit_rows(stick, master_content_id=4711, track_no=7)
     old = _db_path(stick).read_bytes()
 
@@ -690,17 +691,13 @@ def test_stick_written_by_rekordbox_is_rebuilt_and_said(
 
 
 @pytest.mark.parametrize("opened", ["before", "during"])
-def test_stick_db_open_in_another_program_is_an_error(
-    onelib, tmp_path, no_analysis, monkeypatch, opened
-):
+def test_stick_db_open_in_another_program_is_an_error(synced, monkeypatch, opened):
     """The new data would stay in the -wal file, and the sync used to end on "complete"."""
     import rbox
 
     from app.usb_one_library import OneLibraryUsbWriter
 
-    source = onelib._library(tmp_path, 4)
-    stick = tmp_path / "stick"
-    _final(_sync(stick, source))
+    source, stick = synced(4)
     before = _db_path(stick).read_bytes()
     _played(monkeypatch, {"Track 0002": 3})
 
@@ -750,10 +747,8 @@ def _dump(tool, stick: Path) -> dict:
         db.close()
 
 
-def test_real_history_rows_survive_resync(onelib, tmp_path, no_analysis, tool):
-    source = onelib._library(tmp_path, 6)
-    stick = tmp_path / "stick"
-    _final(_sync(stick, source))
+def test_real_history_rows_survive_resync(onelib, synced, tool):
+    source, stick = synced(6)
     assert _dump(tool, stick)["plays"] == []
 
     db = tool.CipherDb(_db_path(stick))

@@ -115,7 +115,7 @@ def test_the_stream_resolve_survives_a_short_limit(monkeypatch, sleeps) -> None:
         ],
     )
 
-    out = dl._resolve_stream_via_transcodings("1", None, allow_aggressive=False)
+    out = dl._resolve_stream_via_transcodings("1", None)
 
     assert out is not None and out["url"] == "https://cf-media.sndcdn.com/x.mp3"
     assert sleeps == [1.0, 1.0]

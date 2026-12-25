@@ -3,7 +3,7 @@ slug: db-write-lock-retrofit
 title: Close _db_write_lock coverage gaps on master.db write methods
 owner: tb
 created: 2026-05-19
-last_updated: 2026-12-19
+last_updated: 2026-12-24
 tags: [backend, concurrency, rbox, security, follow-up]
 related: [security-api-auth-hardening]
 ai_tasks: false
@@ -22,6 +22,7 @@ ai_tasks: false
 - 2026-10-11 — `research/exploring_` — re-audit vs PR #58: third gap class closed by callsite lock (`b018005` `AnalysisDBWriter._update_db`), batch comment per-track `db_lock` (`dc81255`); facade `_serialised` loop (`3964e50`, 2026-05-11) predates this doc, still a hand list (26 names). Still open: mytag routes unlocked (gap 2), format-swap row read outside lock (`library_format_swap.py:1147`), play-count resolve unlocked + hand-built path (`playcount_sync.py:362`), drift guard circular. Stays `exploring_`.
 - 2026-12-17 — `research/exploring_` — re-audit vs main `0f23d72` (`fix/analysis-writer-db-lock`): every `master.db` writer in `app/` under `db_lock`; gap 2 + format-swap read closed. Race test `tests/test_db_lock_concurrency.py` (real rbox on a library copy). Open: drift guard + hand list. Stays `exploring_`.
 - 2026-12-19 — `research/exploring_` — correction to the 2026-12-17 audit: `POST /api/library/load` was not harmless (XML load + edit = half library on disk). Now under `db_lock`, race-tested. Stays `exploring_`.
+- 2026-12-24 — `implement/inprogress_` — built autonomously on the user's instruction 2026-12-24 ("weiterarbeiten an der Roadmap, alles was du ohne mich machen kannst, aus jeder Phase"); Option B as confirmed by the user 2026-05-29, no approval gate passed
 
 ## AI Tasks
 
@@ -255,7 +256,12 @@ Diff spans `database.py` + `live_database.py`: one `@serialise_mutators` decorat
 
 ## Implementation Plan
 
-_(empty — fill at `implement/draftplan_`)_
+Option B, minus what `main` closed in the meantime (callsite locks, see 2026-12-17 / 2026-12-19):
+
+- `serialise_mutators` + prefix tuple in `app/database.py`; on `RekordboxDB`, `RekordboxXMLDB`, `LiveRekordboxDB`, applied at the file end where the name list was (no conflict with the open PRs #151, #152). `_invalidates_tracks` keeps its 8 names: cache, not lock.
+- Drift guard on the AST, name-independent.
+
+No separate `app/_db_lock.py` (U6R4p had one): 6 test files patch or probe `app.database._db_write_lock`; `LiveRekordboxDB` is wrapped from `database.py`, which imports it anyway.
 
 ## Review
 
@@ -263,7 +269,10 @@ _(empty — fill at `review_`)_
 
 ## Implementation Log
 
-_(empty — fill at `inprogress_`)_
+- 2026-12-24 — built. Guard run against the old name list: 15 findings, 14 of them in `LiveRekordboxDB` (track add, metadata edit, all playlist writers) — safe only as long as everyone went through the facade. After: 0.
+- Gate conditions: (1) prefixes checked against every public method of the three classes, `attach_import_anlz` stays outside on purpose (locks only its row write); (2) harness exists since 2026-12-17 (`tests/test_db_lock_concurrency.py`, race forced, not timed); (3) `RekordboxXMLDB` wrapped; (4) Option B = user, 2026-05-29.
+- Guard: `tests/test_master_db_lock_guard.py`. Write list compared with the installed rbox, so an rbox bump with a new writer fails until it is listed. Negative cases: lock released before the write, one unlocked caller of a helper, helper handed to a pool, raw rbox handle.
+- Limit: sees calls by name. A writer built from strings or raw SQL on `master.db` is not seen (none exists).
 
 ---
 

@@ -1,4 +1,5 @@
 import atexit
+import inspect
 import json
 import logging
 import os
@@ -8,6 +9,7 @@ import time
 import weakref
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import contextmanager
 from functools import lru_cache, wraps
 from pathlib import Path
@@ -87,19 +89,15 @@ def db_lock():
             db.add_track(...)
             db.add_track_to_playlist(...)
 
-    Individual mutating methods on `RekordboxDB` are already wrapped, so
-    you only need this for multi-step transactions.
+    The mutating methods of the library classes are already wrapped
+    (`serialise_mutators`), so you only need this for multi-step transactions.
     """
     with _db_write_lock:
         yield
 
 
 def _serialised(method):
-    """Decorator: serialise a method against `_db_write_lock`.
-
-    Applied below to every mutating method on `RekordboxDB` so individual
-    calls are already lock-safe without callers needing to remember.
-    """
+    """Decorator: serialise a method against `_db_write_lock`."""
 
     @wraps(method)
     def wrapper(self, *args, **kwargs):
@@ -107,6 +105,39 @@ def _serialised(method):
             return method(self, *args, **kwargs)
 
     return wrapper
+
+
+#: A public method whose name starts like this changes the library.
+_MUTATOR_PREFIXES = (
+    "add_",
+    "create_",
+    "delete_",
+    "ensure_",
+    "load_",
+    "move_",
+    "refresh_",
+    "remove_",
+    "rename_",
+    "reorder_",
+    "save",
+    "set_",
+    "unload_",
+    "update_",
+)
+
+
+def serialise_mutators(cls):
+    """Run every public mutator of ``cls`` (told by its name) under `_db_write_lock`.
+
+    Replaces a hand-kept list of names that fell behind. A writer with another name takes
+    ``db_lock()`` itself, like ``attach_import_anlz``, which holds it only around its row
+    write. ``tests/test_master_db_lock_guard.py`` finds writers by the rbox calls they
+    make, so one that does neither fails there.
+    """
+    for name, attr in list(vars(cls).items()):
+        if inspect.isfunction(attr) and name.startswith(_MUTATOR_PREFIXES):
+            setattr(cls, name, _serialised(attr))
+    return cls
 
 
 def _invalidates_tracks(method):
@@ -159,7 +190,31 @@ class LibraryNotOpen(RuntimeError):
     """Refused: the XML library file is on disk but not in memory, nothing can be added to it."""
 
 
+#: Tracks named in ``RekordboxXMLDB.load_error``; a broken export can have thousands.
+_MAX_NAMED_TRACKS = 3
+
+
+class UnreadableNumber(ValueError):
+    """An XML number that cannot be read; the text names the track, field and value."""
+
+
+def _xml_number(
+    node: ET.Element, attr: str, cast: Callable[[str], Any], *, empty_ok: bool = False
+) -> Any:
+    """``attr`` as a number, 0 when it is missing (or empty, with ``empty_ok``)."""
+    raw = node.get(attr)
+    if raw is None or (not raw and empty_ok):
+        return cast("0")
+    try:
+        return cast(raw)
+    except ValueError as e:
+        raise UnreadableNumber(f'{attr}="{raw}"') from e
+
+
 class RekordboxXMLDB:
+    #: Why the last ``load_xml`` failed, in words for the user; None = it did not, or see the log.
+    load_error: str | None = None
+
     #: What ``load_xml`` replaces, and puts back when the file fails halfway.
     _LOADED_STATE = ("_xml_path", "tracks", "playlists", "playlists_tracks", "artists", "genres")
 
@@ -283,6 +338,7 @@ class RekordboxXMLDB:
         if self._dirty and not self.flush():
             logger.warning("load_xml: unsaved changes to %s are lost", self._xml_path)
         before = {name: getattr(self, name) for name in self._LOADED_STATE}
+        self.load_error = None
         try:
             tree = ET.parse(path)
             root = tree.getroot()
@@ -292,8 +348,22 @@ class RekordboxXMLDB:
             collection = root.find("COLLECTION")
             self.tracks = {}
             if collection is not None:
+                unreadable: list[str] = []
                 for t in collection.findall("TRACK"):
-                    self._parse_track(t)
+                    try:
+                        self._parse_track(t)
+                    except UnreadableNumber as e:
+                        # Not read as 0: the next save would write the 0 over the value.
+                        unreadable.append(
+                            f'"{t.get("Name", "")}" (TrackID {t.get("TrackID")}): {e}'
+                        )
+                if unreadable:
+                    self.load_error = "Numbers that cannot be read: " + "; ".join(
+                        unreadable[:_MAX_NAMED_TRACKS]
+                    )
+                    if len(unreadable) > _MAX_NAMED_TRACKS:
+                        self.load_error += f"; {len(unreadable) - _MAX_NAMED_TRACKS} more tracks"
+                    raise UnreadableNumber(self.load_error)
 
             # PARSE PLAYLISTS (accept both schemas: with or without ROOT wrapper)
             playlists_root = root.find("PLAYLISTS")
@@ -334,24 +404,24 @@ class RekordboxXMLDB:
             "Title": node.get("Name"),
             "Artist": node.get("Artist"),
             "Album": node.get("Album"),
-            "BPM": float(node.get("AverageBpm", 0) or 0),
-            "Rating": int(node.get("Rating") or 0),
+            "BPM": _xml_number(node, "AverageBpm", float, empty_ok=True),
+            "Rating": _xml_number(node, "Rating", int, empty_ok=True),
             "ColorID": node.get("ColorID"),
             "Comment": node.get("Comments"),
             "path": self._decode_path(node.get("Location", "")),
             "Key": node.get("Tonality"),
             "Genre": node.get("Genre"),
             "Label": node.get("Label"),
-            "TotalTime": float(node.get("TotalTime", 0) or 0),
-            "Bitrate": int(node.get("BitRate") or 0),
-            "PlayCount": int(node.get("PlayCount") or 0),
+            "TotalTime": _xml_number(node, "TotalTime", float, empty_ok=True),
+            "Bitrate": _xml_number(node, "BitRate", int, empty_ok=True),
+            "PlayCount": _xml_number(node, "PlayCount", int, empty_ok=True),
             "Composer": node.get("Composer", ""),
             "Remixer": node.get("Remixer", ""),
             "Lyricist": node.get("Lyricist", ""),
             "Subtitle": node.get("Subtitle", ""),
-            "ReleaseYear": int(node.get("Year", 0) or 0),
+            "ReleaseYear": _xml_number(node, "Year", int, empty_ok=True),
             "StockDate": node.get("DateAdded", ""),
-            "SampleRate": int(node.get("SampleRate", 0) or 0),
+            "SampleRate": _xml_number(node, "SampleRate", int, empty_ok=True),
             "ISRC": node.get("ISRC", ""),
         }
 
@@ -359,9 +429,9 @@ class RekordboxXMLDB:
         for tempo in node.findall("TEMPO"):
             beat_grid.append(
                 {
-                    "time": float(tempo.get("Inizio", 0)),
-                    "bpm": float(tempo.get("Bpm", 0)),
-                    "beat": int(tempo.get("Battito", 1)),
+                    "time": _xml_number(tempo, "Inizio", float),
+                    "bpm": _xml_number(tempo, "Bpm", float),
+                    "beat": _xml_number(tempo, "Battito", int) if "Battito" in tempo.attrib else 1,
                     "metro": tempo.get("Metro", "4/4"),
                 }
             )
@@ -372,14 +442,14 @@ class RekordboxXMLDB:
             m_data = {
                 "Name": mark.get("Name", ""),
                 "Type": mark.get("Type", "0"),
-                "Start": float(mark.get("Start", 0)),
-                "Num": int(mark.get("Num", -1)),
-                "Red": int(mark.get("Red") or 0),
-                "Green": int(mark.get("Green") or 0),
-                "Blue": int(mark.get("Blue") or 0),
+                "Start": _xml_number(mark, "Start", float),
+                "Num": _xml_number(mark, "Num", int) if "Num" in mark.attrib else -1,
+                "Red": _xml_number(mark, "Red", int, empty_ok=True),
+                "Green": _xml_number(mark, "Green", int, empty_ok=True),
+                "Blue": _xml_number(mark, "Blue", int, empty_ok=True),
             }
             if mark.get("End"):
-                m_data["End"] = float(mark.get("End"))
+                m_data["End"] = _xml_number(mark, "End", float)
             position_marks.append(m_data)
         self.tracks[tid]["positionMarks"] = position_marks
 
@@ -1767,40 +1837,13 @@ for _name in (
 ):
     setattr(RekordboxDB, _name, _invalidates_tracks(getattr(RekordboxDB, _name)))
 
-# Wrap every mutating method on the facade with the module-level write
-# lock so concurrent route handlers can't race against each other.
-# Reads (tracks property, get_track_details, get_playlist_tracks, etc.)
-# are NOT wrapped — they snapshot the underlying dicts on access.
-for _name in (
-    "set_mode",
-    "load_library",
-    "unload_library",
-    "create_new_library",
-    "refresh_metadata",
-    "add_track",
-    "delete_track",
-    "rename_playlist",
-    "move_playlist",
-    "delete_playlist",
-    "reorder_playlist_track",
-    "create_folder",
-    "create_smart_playlist",
-    "update_smart_playlist",
-    "create_playlist",
-    "add_track_to_playlist",
-    "remove_track_from_playlist",
-    "save",
-    "update_tracks_metadata",
-    "update_track_comment",
-    "update_track_path",
-    "save_track_cues",
-    "save_track_beatgrid",
-    "update_content",
-    "create_artist",
-    "delete_artist",
-):
-    setattr(RekordboxDB, _name, _serialised(getattr(RekordboxDB, _name)))
-del _name
+# Lock every mutating method, so concurrent route handlers can't race against each other.
+# The live library too: routes, imports and merges also call it directly, past the facade.
+# Reads (tracks property, get_track_details, get_playlist_tracks, etc.) are NOT wrapped —
+# they snapshot the underlying dicts on access.
+for _cls in (RekordboxXMLDB, LiveRekordboxDB, RekordboxDB):
+    serialise_mutators(_cls)
+del _name, _cls
 
 
 db = RekordboxDB()

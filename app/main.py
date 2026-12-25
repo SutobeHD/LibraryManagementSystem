@@ -27,7 +27,6 @@ from fastapi import (
     Depends,
     FastAPI,
     File,
-    Form,
     HTTPException,
     Query,
     Request,
@@ -404,8 +403,14 @@ COVERS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/api/artwork", StaticFiles(directory=COVERS_DIR), name="artwork")
 
 from .quality_audit.routes import router as quality_router  # noqa: E402
+from .xml_cleaner.routes import router as xml_cleaner_router  # noqa: E402
 
 app.include_router(quality_router)
+app.include_router(xml_cleaner_router)
+
+from .track_edits.routes import router as track_edits_router  # noqa: E402
+
+app.include_router(track_edits_router)
 
 
 # --- DATA MODELS ---
@@ -687,9 +692,11 @@ class MergeReq(BaseModel):
 
 
 class RbxSyncReq(BaseModel):
-    """Tracks by id (``playlist_name`` makes them one playlist) or one library playlist/folder."""
+    """Tracks by id (``playlist_name`` makes them one playlist), one library playlist/folder,
+    or the ``whole_library`` with every playlist."""
 
     track_ids: list[str] = _Field(default_factory=list)
+    whole_library: bool = False
     filename: str | None = "rekordbox_export.xml"
     playlist_id: str | None = None
     playlist_name: str | None = None
@@ -1162,16 +1169,18 @@ def _replace_and_load_xml(src: BinaryIO, target_path: Path) -> Path | None:
     with db_lock():
         if not db.xml_db.flush():
             raise HTTPException(500, "Could not save the current library; nothing was replaced.")
-        return replace_library_xml(src, target_path, db.load_library, _STREAM_CHUNK_BYTES)
+        return replace_library_xml(
+            src,
+            target_path,
+            db.load_library,
+            _STREAM_CHUNK_BYTES,
+            lambda: db.xml_db.load_error,
+        )
 
 
-@app.post("/api/xml/clean", dependencies=[Depends(require_session)])
-async def clean_xml(
-    file: UploadFile = File(...),
-    artist_folder: str = Form("_AUTO_ARTISTS"),
-    label_folder: str = Form("_AUTO_LABELS"),
-):
-    """Load an uploaded Rekordbox XML as the XML library. Cleans nothing (see xml_upload).
+@app.post("/api/xml/import", dependencies=[Depends(require_session)])
+async def import_xml(file: UploadFile = File(...)):
+    """Load an uploaded Rekordbox XML as the XML library. Cleans nothing (see xml_cleaner).
 
     409 in live mode: there it overwrote ``rekordbox.xml`` and reloaded master.db.
     """
@@ -2052,8 +2061,7 @@ def artist_projection_status():
 # ToU guardrails (owner decision, docs/research/implement/inprogress_library-artist-hub.md):
 # the catalogue is fetched WHEN THE USER SELECTS AN ARTIST — never speculatively, never
 # for an artist nobody bound. Every fetch carries a `CallBudget` (hard per-run cap,
-# logged), the payload lands in the sidecar's TTL cache and not in a permanent mirror,
-# and the batch download does NOT inherit `sc_aggressive_mode`.
+# logged), and the payload lands in the sidecar's TTL cache, not in a permanent mirror.
 
 ARTIST_JOB_DOWNLOAD = "download_missing"
 
@@ -3021,8 +3029,6 @@ async def _run_artist_download(
     Per track it calls `sc_downloader.download_track` — the same entry point the
     single-track path uses, so the host allowlist, the size cap, the snipped / 401 / 403
     gates and the dedupe registry all still apply and none of it is reimplemented here.
-    `allow_aggressive=False` is the one deviation: `sc_aggressive_mode` is an opt-in for
-    a track the user picked by hand, and a batch must not inherit it.
 
     Sequential on purpose: parallel fan-out across an artist's catalogue is exactly the
     bulk-scraper shape the ToU guardrails rule out.
@@ -3079,7 +3085,6 @@ async def _run_artist_download(
                     duration_ms=int(track.get("duration_ms") or 0),
                     downloadable=bool(track.get("downloadable")),
                     auth_token=auth_token,
-                    allow_aggressive=False,
                     on_complete=_on_complete,
                 )
                 signalled = await loop.run_in_executor(
@@ -3574,6 +3579,21 @@ def _tag_file_paths(track_ids: list[str]) -> list[str]:
     return paths
 
 
+# A Rekordbox XML stores one star as 51 (five as 255); file tags take 0-5 stars.
+_XML_RATING_STEP = 51
+
+
+def _file_tag_values(updates: dict[str, Any]) -> dict[str, Any]:
+    """``updates`` on the scale of the tag writer: an XML rating above 5 in stars.
+
+    The writer clamps at five stars, so a raw 51 (one star) became five in the file.
+    """
+    rating = updates.get("Rating")
+    if db.mode != "xml" or not isinstance(rating, int) or rating <= 5:
+        return updates
+    return {**updates, "Rating": round(rating / _XML_RATING_STEP)}
+
+
 def _file_tag_writeback(track_ids: list[str], updates: dict[str, Any]) -> dict[str, str]:
     """Mirror ``updates`` into each track's audio file tags, after the library write.
 
@@ -3594,11 +3614,12 @@ def _file_tag_writeback(track_ids: list[str], updates: dict[str, Any]) -> dict[s
         return dict.fromkeys(track_ids, "error")
     if not enabled:
         return status
+    values = _file_tag_values(updates)
     for tid in status:
         try:
             src = (db.get_track_details(tid) or {}).get("path")
             if src and not str(src).startswith(_STREAMING_PREFIXES):
-                ok = audio_tags.write_tags(src, updates)
+                ok = audio_tags.write_tags(src, values)
                 status[tid] = "written" if ok else "failed"
         except Exception as exc:
             logger.warning(f"Tag write-back skipped for {tid}: {exc}")
@@ -4848,20 +4869,23 @@ def _rbx_export_path(filename: str | None) -> Path:
 
 @app.post("/api/rekordbox/export", dependencies=[Depends(require_session)])
 def rbx_export(r: RbxSyncReq) -> dict[str, Any]:
-    """Write tracks, or one playlist/folder with its NODE tree, as Rekordbox XML into ``EXPORT_DIR``.
+    """Write tracks, one playlist/folder with its NODE tree, or the whole library with all
+    playlists as Rekordbox XML into ``EXPORT_DIR``.
 
     Streaming tracks have no file and are left out (``skipped_streaming``). 400 on a bad
-    name, on ``playlist_id`` together with ``track_ids``, or when nothing exportable is
-    left; 404 for an unknown ``playlist_id``. Right after a live-library load it waits
+    name, on more than one of ``whole_library`` / ``playlist_id`` / ``track_ids``, or when
+    nothing exportable is left; 404 for an unknown ``playlist_id``. Right after a live-library load it waits
     for the beat grids (``BEATGRID_WAIT_TIMEOUT_S``), then 503 rather than writing
     tracks without TEMPO.
     """
     output_path = _rbx_export_path(r.filename)
     name = (r.playlist_name or "").strip() or None
-    if r.playlist_id and r.track_ids:
-        raise HTTPException(400, "Send either track_ids or playlist_id, not both.")
+    if sum(map(bool, (r.whole_library, r.playlist_id, r.track_ids))) > 1:
+        raise HTTPException(400, "Send only one of whole_library, playlist_id and track_ids.")
     try:
-        if r.playlist_id:
+        if r.whole_library:
+            result = RekordboxBridge.export_library(output_path)
+        elif r.playlist_id:
             result = RekordboxBridge.export_playlist(r.playlist_id, output_path, name)
         else:
             result = RekordboxBridge.export_collection(r.track_ids, output_path, name)
@@ -4884,6 +4908,7 @@ def rbx_export(r: RbxSyncReq) -> dict[str, Any]:
         "exported": result.exported,
         "skipped_streaming": result.skipped_streaming,
         "playlist": result.playlist,
+        "playlists": result.playlists,
     }
 
 
@@ -5314,6 +5339,18 @@ async def slice_endpoint(r: SliceReq):
 
 @app.post("/api/audio/render", dependencies=[Depends(require_session)])
 async def render(r: ExportRequest):
+    """Render an edit to ``exports/`` and add the file to the library.
+
+    ``track_id`` is null when no library row was written; ``library_note`` then says why.
+    The file is there either way.
+    """
+    await asyncio.to_thread(_reject_while_rekordbox_runs, "exporting edits")
+
+    def _row_refusal() -> str | None:
+        if _rekordbox_blocks_writes():
+            return "Rekordbox was started during the export."
+        return None
+
     try:
         # SECURITY: Validate source path
         validate_audio_path(r.source_path)
@@ -5332,12 +5369,21 @@ async def render(r: ExportRequest):
         if not safe_name.endswith((".wav", ".mp3", ".flac")):
             safe_name += ".wav"
 
-        tid = await asyncio.to_thread(
-            AudioEngine.render_segment, r.source_path, r.cuts, safe_name, r.fade_in, r.fade_out
+        edit = await asyncio.to_thread(
+            AudioEngine.render_segment,
+            r.source_path,
+            r.cuts,
+            safe_name,
+            r.fade_in,
+            r.fade_out,
+            row_refusal=_row_refusal,
         )
         return {
             "status": "success",
-            "track_id": tid,
+            "track_id": edit.track_id,
+            "library_note": safe_error_message_str(edit.library_note)
+            if edit.library_note
+            else None,
             "filename": safe_name,
             "download_url": f"/exports/{safe_name}",
         }
@@ -6728,14 +6774,22 @@ def _is_rekordbox_running() -> bool:
         return False
 
 
+def _rekordbox_blocks_writes() -> bool:
+    """True while Rekordbox runs on the live library; XML mode never scans processes.
+
+    ``getattr``: test stubs for ``db`` carry no ``mode``.
+    """
+    return getattr(db, "mode", None) == "live" and _is_rekordbox_running()
+
+
 def _reject_while_rekordbox_runs(action: str) -> None:
     """409 while Rekordbox runs on the live library; XML mode returns without a process scan.
 
     Rekordbox keeps master.db open and overwrites or corrupts rows written behind its back.
     Call it first in the handler, outside any ``try``: a catch-all ``except Exception``
-    would turn the 409 into a 500. ``getattr``: test stubs for ``db`` carry no ``mode``.
+    would turn the 409 into a 500.
     """
-    if getattr(db, "mode", None) == "live" and _is_rekordbox_running():
+    if _rekordbox_blocks_writes():
         raise HTTPException(409, f"Rekordbox is running. Close it before {action}.")
 
 

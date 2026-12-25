@@ -26,6 +26,10 @@ export const BACKEND_HEALTH_TIMEOUT_MS = 2000;
 // before we declare the render hung.
 export const RENDER_API_TIMEOUT_MS = 180000;
 
+// Toast time for "file saved, but not in the library: <reason>" - longer than the
+// default because the reason has to be read.
+export const LIBRARY_NOTE_TOAST_MS = 10000;
+
 // Delay before we revoke a generated blob: URL after triggering a download.
 // Browsers occasionally fetch the same URL twice (preview + download), so
 // holding it for a few seconds avoids a "Network error" on the second hit.
@@ -52,11 +56,19 @@ export const AUDIO_IMPORT_TIMEOUT_MS = 0;
 // the backend; the import_tracker snapshot is cheap (in-memory dict copy).
 export const IMPORT_TASK_POLL_INTERVAL_MS = 1000;
 
-// Axios timeout for loading a Rekordbox XML as the library (/api/xml/clean:
-// upload + parse). A whole-library export (4960 tracks with beat grids, 265 MB)
+// Axios timeout for sending a Rekordbox XML (/api/xml/import: upload + load;
+// /api/xml/clean/upload: upload only). A whole-library export (4960 tracks with beat grids, 265 MB)
 // took 36-38 s on the PC; the 10 s default reported a failure while the backend
 // went on and loaded the file.
 export const XML_IMPORT_TIMEOUT_MS = 300_000;
+
+// XML Cleaner: poll cadence of the scan / write job (a 265 MB library reads in
+// 6 s), polls that may fail in a row before the view gives up, wait after a
+// click before the numbers of the copy are asked again, rows per page.
+export const XML_CLEAN_POLL_MS = 400;
+export const XML_CLEAN_MAX_POLL_FAILURES = 5;
+export const XML_CLEAN_PREVIEW_DELAY_MS = 250;
+export const XML_CLEAN_PAGE_SIZE = 100;
 
 // Poll cadence for a running artist-merge job (POST /api/artists/merge/apply →
 // job_id, then GET /api/artists/merge/status). Slower than the import poll: a
