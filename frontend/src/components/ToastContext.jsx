@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo, useRef } from 'react';
 import { X, CheckCircle, AlertCircle, Info } from 'lucide-react';
 
 const ToastContext = createContext(null);
@@ -11,6 +11,9 @@ export const useToast = () => {
 
 export const ToastProvider = ({ children }) => {
     const [toasts, setToasts] = useState([]);
+    // A counter, not Date.now(): two toasts of the same millisecond shared an id, so the
+    // shorter timer removed both.
+    const nextId = useRef(0);
 
     const removeToast = useCallback((id) => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -18,7 +21,7 @@ export const ToastProvider = ({ children }) => {
 
     const addToast = useCallback(
         (message, type = 'info', duration = 3000) => {
-            const id = Date.now().toString();
+            const id = String(nextId.current++);
             setToasts((prev) => [...prev, { id, message, type }]);
             setTimeout(() => removeToast(id), duration);
         },

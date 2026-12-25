@@ -148,6 +148,14 @@ FEATURE_KEYS = {
     "parent",
     "todo",
     "notes",
+    "user_part",
+    "user_only",
+}
+# Who has to act on an open feature: derived from `user_part` / `user_only`.
+USER_SHARES: dict[str, str] = {
+    "claude": "Claude allein",
+    "together": "gemeinsam",
+    "user": "nur du",
 }
 
 # Roadmap: versions in docs/features/_roadmap.toml, in file order.
@@ -182,6 +190,7 @@ DECISION_KEYS = {
     "datum",
     "feature",
     "erklaerung",
+    "mehrfach",
 }
 DECISION_STATUSES: dict[str, str] = {"offen": "Offen", "beantwortet": "Beantwortet"}
 
@@ -211,6 +220,8 @@ class Feature:
     parent: str = ""
     todo: list[str] = field(default_factory=list)
     notes: str = ""
+    user_part: str = ""
+    user_only: bool = False
     source: str = ""
     # derived
     phase: str = ""
@@ -221,6 +232,13 @@ class Feature:
     children: list[str] = field(default_factory=list)
     shares: list[str] = field(default_factory=list)
     activity: list[dict] = field(default_factory=list)
+
+    @property
+    def user_share(self) -> str:
+        """Key of USER_SHARES: who has to act until the feature is done."""
+        if self.user_only:
+            return "user"
+        return "together" if self.user_part else "claude"
 
 
 @dataclass
@@ -277,7 +295,9 @@ def _as_list(value: object) -> list[str]:
     return [str(v) for v in value]  # type: ignore[union-attr]
 
 
-def load_registry() -> Registry:
+def load_registry(decisions_text: str | None = None) -> Registry:
+    """The whole registry. `decisions_text` replaces the content of _decisions.toml: the way to
+    validate an edit before it is written."""
     errors: list[str] = []
     warnings: list[str] = []
     meta: dict = {}
@@ -338,6 +358,16 @@ def load_registry() -> Registry:
                 errors.append(f"{rel} {fid}: tested {tested!r} must be YYYY-MM-DD or YYYY-MM")
             elif tested and test != "getestet":
                 warnings.append(f'{rel} {fid}: tested date without test = "getestet"')
+            user_part = raw.get("user_part", "")
+            if "user_part" in raw and not (isinstance(user_part, str) and user_part.strip()):
+                errors.append(f"{rel} {fid}: user_part must be a non-empty string")
+                user_part = ""
+            user_only = raw.get("user_only", False)
+            if not isinstance(user_only, bool):
+                errors.append(f"{rel} {fid}: user_only {user_only!r} must be true or false")
+                user_only = False
+            elif user_only and not user_part:
+                errors.append(f"{rel} {fid}: user_only needs user_part (what the user has to do)")
             pr = raw.get("pr")
             feat = Feature(
                 id=fid,
@@ -359,6 +389,8 @@ def load_registry() -> Registry:
                 parent=raw.get("parent", ""),
                 todo=_as_list(raw.get("todo")),
                 notes=raw.get("notes", ""),
+                user_part=user_part.strip(),
+                user_only=user_only,
                 source=rel,
             )
             features[fid] = feat
@@ -375,24 +407,27 @@ def load_registry() -> Registry:
     reg = Registry(meta=meta, areas=areas, features=features, errors=errors, warnings=warnings)
     _link(reg)
     _load_roadmap(reg)
-    reg.decisions, decision_errors = load_decisions(feature_ids=set(features))
+    reg.decisions, decision_errors = load_decisions(feature_ids=set(features), text=decisions_text)
     reg.errors.extend(decision_errors)
     return reg
 
 
 def load_decisions(
-    path: Path | None = None, feature_ids: set[str] | None = None
+    path: Path | None = None, feature_ids: set[str] | None = None, text: str | None = None
 ) -> tuple[list[dict], list[str]]:
-    """User decisions, open ones first (file order kept inside each group) + validation errors."""
+    """User decisions, open ones first (file order kept inside each group) + validation errors.
+
+    `text`: check this content instead of what is on disk at `path`.
+    """
     path = path or DECISIONS_FILE
-    if not path.exists():
+    if text is None and not path.exists():
         return [], []
     try:
         rel = path.relative_to(REPO).as_posix()
     except ValueError:
         rel = path.name
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        data = tomllib.loads(path.read_text(encoding="utf-8") if text is None else text)
     except tomllib.TOMLDecodeError as e:
         return [], [f"{rel}: TOML parse error: {e}"]
     errors: list[str] = []
@@ -427,6 +462,10 @@ def load_decisions(
         if not isinstance(optionen, list) or not all(isinstance(o, str) for o in optionen):
             errors.append(f"{rel} {did}: optionen must be a list of strings")
             optionen = []
+        mehrfach = raw.get("mehrfach", False)
+        if not isinstance(mehrfach, bool):
+            errors.append(f"{rel} {did}: mehrfach {mehrfach!r} must be true or false")
+            mehrfach = False
         feature = str(raw.get("feature", ""))
         if feature and feature_ids is not None and feature not in feature_ids:
             errors.append(f"{rel} {did}: feature -> unknown id {feature!r}")
@@ -436,6 +475,7 @@ def load_decisions(
                 "frage": frage,
                 "erklaerung": str(raw.get("erklaerung", "")).strip(),
                 "optionen": optionen,
+                "mehrfach": mehrfach,
                 "empfehlung": str(raw.get("empfehlung", "")).strip(),
                 "status": status,
                 "antwort": antwort,
@@ -849,6 +889,7 @@ class Site:
     unmapped: list[str] = field(default_factory=list)
     stale: bool = False
     parked: bool = False
+    answers: int = 0  # decisions answered in this worktree (dev dashboard), not committed
 
     def label(self) -> str:
         bits = [self.name]
@@ -856,7 +897,7 @@ class Site:
             bits.append(f"PR#{self.pr}")
         if self.current:
             bits.append("(dieser Checkout)")
-        elif self.worktree:
+        elif self.worktree and not self.name.endswith(f"[{self.worktree}]"):
             bits.append(f"[{self.worktree}]")
         return " ".join(bits)
 
@@ -874,6 +915,17 @@ def _worktrees() -> list[dict]:
         key, _, val = line.partition(" ")
         cur[key] = val or True
     return items
+
+
+def _uncommitted_answers(worktree: Path, dirty: set[str]) -> int:
+    rel = DECISIONS_FILE.relative_to(REPO).as_posix()
+    if rel not in dirty:
+        return 0
+    try:
+        diff = _git("diff", "-U0", "HEAD", "--", rel, cwd=worktree)
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        return 0
+    return len(re.findall(r"""^\+status\s*=\s*["']beantwortet["']""", diff, re.M))
 
 
 def _dirty_files(path: Path) -> set[str]:
@@ -992,9 +1044,14 @@ def collect_sites(
                 site = Site(f"detached@{head[:7]}", head, "detached")
                 with contextlib.suppress(RuntimeError):
                     site.last = _git("log", "-1", "--format=%cs", head).strip()
+                # Several worktrees can sit detached on one commit: each stays its own site.
+                for tag in (rel, path.as_posix()):
+                    if site.name in sites:
+                        site.name = f"detached@{head[:7]} [{tag}]"
             sites[site.name] = site
         site.worktree = rel
         site.dirty = dirty
+        site.answers = _uncommitted_answers(path, dirty)
         site.current = path.resolve() == current_top
 
     ordered = list(sites.values())
@@ -1141,6 +1198,17 @@ def _site_line(s: Site, reg: Registry, limit: int = 6) -> str:
     return f"  {s.label()} ({', '.join(extra)}) -> {shown or '(keine kartierten Features)'}"
 
 
+def _answers_line(sites: list[Site]) -> str:
+    """Answers the user clicked in the dev dashboard that no session has committed yet."""
+    hits = [f"{s.worktree or s.name} ({s.answers})" for s in sites if s.answers]
+    if not hits:
+        return ""
+    return (
+        f"Antworten des Users, noch in keinem Commit: {', '.join(hits)} -> git diff "
+        "docs/features/_decisions.toml dort, per PR übernehmen (.claude/commands/devboard.md)"
+    )
+
+
 def cmd_brief(reg: Registry, sites: list[Site], overlaps: dict[str, list[str]]) -> None:
     print(f"Feature-Map ({len(reg.features)} Features, docs/features/): {_fmt_counts(reg)}")
     print(f"Phasen: {_fmt_phases(reg)}")
@@ -1159,6 +1227,8 @@ def cmd_brief(reg: Registry, sites: list[Site], overlaps: dict[str, list[str]]) 
             f"Liegengeblieben (>{days} Tage): {len(stale)} Branches, "
             f"geparkt (Backups): {len(parked)} - Details: --active"
         )
+    if answers := _answers_line(sites):
+        print(answers)
     if overlaps:
         items = [f"{fid} <- {' + '.join(names)}" for fid, names in list(overlaps.items())[:6]]
         print("Überschneidungen: " + "; ".join(items))
@@ -1173,6 +1243,8 @@ def cmd_brief(reg: Registry, sites: list[Site], overlaps: dict[str, list[str]]) 
 
 
 def cmd_active(reg: Registry, sites: list[Site], overlaps: dict[str, list[str]]) -> None:
+    if answers := _answers_line(sites):
+        print(f"{answers}\n")
     for title, group in (
         ("Aktive Baustellen", [s for s in sites if not s.stale]),
         ("Liegengeblieben", [s for s in sites if s.stale and not s.parked]),
@@ -1315,6 +1387,8 @@ def _feature_block(reg: Registry, f: Feature) -> None:
         print(f"  {f.desc}")
     if reg.releases:
         print(f"  Version:  {_release_of(reg, f)}")
+    if f.user_part:
+        print(f"  Dein Teil: {f.user_part}{' (nur du)' if f.user_only else ''}")
     if f.paths:
         print(f"  Dateien:  {', '.join(f.paths)}")
     if f.routes:
@@ -1431,9 +1505,9 @@ def cmd_list(
         print()
 
 
-def cmd_check(reg: Registry, tracked: list[str]) -> int:
+def check_errors(reg: Registry, tracked: list[str]) -> list[str]:
+    """Every error --check fails on."""
     errors = list(reg.errors)
-    warnings = list(reg.warnings)
     tracked_set = set(tracked)
     for f in reg.features.values():
         for p in f.paths:
@@ -1441,6 +1515,12 @@ def cmd_check(reg: Registry, tracked: list[str]) -> int:
                 errors.append(
                     f"{f.source} {f.id}: path {p!r} matches no tracked file (status {f.status})"
                 )
+    return errors
+
+
+def cmd_check(reg: Registry, tracked: list[str]) -> int:
+    errors = check_errors(reg, tracked)
+    warnings = list(reg.warnings)
     for w in warnings:
         print(f"warn: {w}")
     for e in errors:
@@ -1560,7 +1640,7 @@ def build_model(
             f.id: {
                 k: v
                 for k, v in f.__dict__.items()
-                if v not in ("", None, [])
+                if v not in ("", None, [], False)
                 or k in ("id", "name", "status", "phase", "area", "group")
             }
             for f in reg.features.values()
