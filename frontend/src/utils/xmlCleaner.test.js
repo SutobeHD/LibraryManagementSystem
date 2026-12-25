@@ -104,11 +104,22 @@ test('the result table tells a chosen rest from one nobody can fix', () => {
             [
                 'bad_number',
                 1,
-                true,
+                false,
                 'value not clear, left as it is; while it is there, the file may not load as a library',
             ],
         ]
     );
+});
+
+test('a broken number in the copy is never an all-clear, whoever left it', () => {
+    const row = (v) => checkRows({ bad_number: { before: 3, left_out: 0, ...v } })[0];
+    const warning = 'while it is there, the file may not load as a library';
+    const chosen = row({ after: 1, after_fixable: 1, left_out: 1 });
+    assert.deepEqual([chosen.clean, chosen.why], [false, `left as you chose; ${warning}`]);
+    const both = row({ after: 2, after_fixable: 1, left_out: 1 });
+    assert.equal(both.why, `value not clear, left as it is; left as you chose; ${warning}`);
+    const none = row({ after: 0, after_fixable: 0 });
+    assert.deepEqual([none.clean, none.why], [true, '']);
 });
 
 test('no text promises artist or label folders', () => {

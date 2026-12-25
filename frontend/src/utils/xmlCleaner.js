@@ -150,7 +150,22 @@ export function copyLine(n) {
     return parts.join(' · ');
 }
 
-/** Rows of the final table: what was found, what the copy still has and why. */
+/** Why a finding is still in the copy. */
+function whyLeft(kind, { after, after_fixable: fixable, left_out: leftOut }) {
+    if (!after) return '';
+    const chosen = leftOut > 0 && fixable > 0;
+    if (kind !== 'bad_number') return chosen ? 'left as you chose' : 'nothing to take a value from';
+    const reasons = [
+        after > fixable && 'value not clear, left as it is',
+        chosen && 'left as you chose',
+    ].filter(Boolean);
+    return [...reasons, 'while it is there, the file may not load as a library'].join('; ');
+}
+
+/**
+ * Rows of the final table: what was found, what the copy still has and why. A broken number is
+ * never "clean": XML Import refuses the whole file because of one.
+ */
 export function checkRows(check) {
     return Object.entries(check)
         .filter(([, v]) => v.before > 0 || v.after > 0)
@@ -159,15 +174,8 @@ export function checkRows(check) {
             label: KIND_TEXT[kind]?.label || kind,
             before: v.before,
             after: v.after,
-            clean: v.after_fixable <= v.left_out,
-            why:
-                v.after === 0
-                    ? ''
-                    : v.left_out && v.after_fixable
-                      ? 'left as you chose'
-                      : kind === 'bad_number'
-                        ? 'value not clear, left as it is; while it is there, the file may not load as a library'
-                        : 'nothing to take a value from',
+            clean: kind === 'bad_number' ? v.after === 0 : v.after_fixable <= v.left_out,
+            why: whyLeft(kind, v),
         }));
 }
 

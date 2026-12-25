@@ -319,6 +319,22 @@ def test_excluded_rows_stay(tmp_path: Path) -> None:
     assert (left[defects.MISSING_FILE]["after"], left[defects.MISSING_FILE]["left_out"]) == (1, 1)
 
 
+def test_a_kind_nobody_picked_is_still_in_the_result(
+    tmp_path: Path, audio_file: Callable[[str], str]
+) -> None:
+    track = f'<TRACK TrackID="1" Name=" x" TotalTime="1,234" Location="{audio_file("x.mp3")}"/>'
+    path = _small(tmp_path, track)
+    src, report = _scan(path, audio=False)
+    assert report.fixable(defects.BAD_NUMBER) == 0  # so the page has no check box for it
+    copy, _ = _write(src, report, {})
+    left = writer.remaining(report, {}, copy, files.Disk())
+    assert left == {
+        defects.ILLEGAL_CHAR: {"before": 0, "after": 0, "after_fixable": 0, "left_out": 0},
+        defects.BAD_NUMBER: {"before": 1, "after": 1, "after_fixable": 0, "left_out": 0},
+        defects.PADDED_TEXT: {"before": 1, "after": 1, "after_fixable": 1, "left_out": 1},
+    }
+
+
 def test_user_decides_which_twin_stays(tmp_path: Path) -> None:
     src, report = _scan(fx.build(tmp_path))
     _, index = _write(

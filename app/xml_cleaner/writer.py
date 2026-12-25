@@ -623,19 +623,27 @@ def write_copy(
 def remaining(
     report: Report, choices: Choices, copy: Path, disk: files.Disk
 ) -> dict[str, dict[str, int]]:
-    """Second look at the finished copy: per picked kind found before, left now, left on purpose."""
+    """Second look at the finished copy: found before, left now, left on purpose.
+
+    Every kind that was found is in it, picked or not: a kind nobody can fix has no check
+    box, and the user must still see that it is in the copy.
+    """
     again = defects.analyse(read_index(copy), type(report.repairs)(), disk)
     result: dict[str, dict[str, int]] = {}
     for kind in (defects.ILLEGAL_CHAR, *defects.KINDS[1:]):
-        if kind != defects.ILLEGAL_CHAR and kind not in choices:
+        picked = kind == defects.ILLEGAL_CHAR or kind in choices
+        if kind in defects.INFO_KINDS or not (picked or report.count(kind)):
             continue
-        spared = len(choices[kind].exclude) if kind in choices else 0
         after, fixable = again.count(kind), again.fixable(kind)
         if kind == defects.TWIN_AUDIO:
             # Comparing the sound again would take minutes: are two of a group still listed?
             listed = Counter(f.path for f in again.files)
             groups = [{report.files[i].path for i in g.members} for g in report.items[kind]]
             after = fixable = sum(1 for g in groups if sum(listed[p] for p in g) > 1)
+        if not picked:
+            spared = fixable
+        else:
+            spared = len(choices[kind].exclude) if kind in choices else 0
         result[kind] = {
             "before": report.count(kind),
             "after": after,

@@ -2051,7 +2051,7 @@ Write the clean copy: the user's picks -> ``Outcome`` -> byte edits -> new file 
 - `make_edits()` — Every byte range that changes, in file order, without overlaps.
 - `check_copy()` — Read ``copy`` back and compare it with the plan, value by value.
 - `write_copy()` — Write and check the clean copy in ``folder``.
-- `remaining()` — Second look at the finished copy: per picked kind found before, left now, left on purpose.
+- `remaining()` — Second look at the finished copy: found before, left now, left on purpose.
 
 ### `app/xml_generator.py`
 
@@ -3021,6 +3021,8 @@ Texts and picks of the XML Cleaner (backend: app/xml_cleaner).
 - `isPicked()`
 - `showBlanks()` — export function toFixes(picks) { const fixes = {}; for (const [kind, pick] of Object.entries(picks)…
 - `copyLine()` — export const amount = (n, one, many = `${one}s`) => `${number(n)} ${Number(n) === 1 ?
+- `checkRows()` — function whyLeft(kind, { after, after_fixable: fixable, left_out: leftOut }) { if (!after) return '…
+- `formatSize()`
 
 ### `frontend/src/utils/xmlCleaner.test.js`
 
@@ -8035,6 +8037,7 @@ XML Cleaner: what the report finds, and what the clean copy holds.
 - `test_nothing_picked_keeps_every_byte()`
 - `test_one_fix_changes_one_value()`
 - `test_excluded_rows_stay()`
+- `test_a_kind_nobody_picked_is_still_in_the_result()`
 - `test_user_decides_which_twin_stays()`
 - `test_twin_cue_points_move_without_replacing_any()`
 - `test_self_closing_twin_is_opened_for_cues()`

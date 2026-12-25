@@ -17,3 +17,6 @@
   - Fixed: an XML that cannot be loaded because of an unreadable number now
     says which track and which value ("TotalTime="1,234""), and the cleaner
     warns about it where it leaves such a number alone.
+  - Fixed: the result table lists every kind that was found, also those you
+    did not tick or nobody can fix. With a broken number left in the copy the
+    headline no longer says "Clean copy written and checked".
