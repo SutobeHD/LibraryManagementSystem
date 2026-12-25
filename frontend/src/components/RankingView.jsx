@@ -173,6 +173,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     const runRef = React.useRef(0);
     const [saveGate] = useState(createSaveGate);
     const shownTrackRef = React.useRef(null);
+    const unsureFieldsRef = React.useRef([]); // sent for this track in a save that failed
     const [genres, setGenres] = useState([]);
     const [isPlaying, setIsPlaying] = useState(true); // Auto-play default
     const isMountedRef = React.useRef(true);
@@ -284,6 +285,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     const loadTrack = (track) => {
         if (!track) return;
         shownTrackRef.current = track;
+        unsureFieldsRef.current = [];
         setSaveError(null);
         setCurrentTrack(track);
         const form = formOf(track);
@@ -400,12 +402,11 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         setIsSaving(true);
         setSaveError(null);
         const run = runRef.current;
-        const fields = changedFields(currentTrack, {
-            Rating: rating,
-            ColorID: colorId,
-            Comment: comment,
-            Genre: genre,
-        });
+        const fields = changedFields(
+            currentTrack,
+            { Rating: rating, ColorID: colorId, Comment: comment, Genre: genre },
+            unsureFieldsRef.current
+        );
         const myTagIds = myTagSupported ? changedMyTags(storedMyTagIds, trackMyTagIds) : null;
         const result = await saveGate.run(() =>
             saveRankedTrack(api.post, { track: currentTrack, fields, myTagIds })
@@ -425,6 +426,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         if (run !== runRef.current) return;
         setIsSaving(false);
         if (!result.advance) {
+            unsureFieldsRef.current = Object.keys(fields);
             setSaveError(result.error);
             return;
         }

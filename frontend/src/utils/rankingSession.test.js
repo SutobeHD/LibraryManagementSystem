@@ -57,6 +57,12 @@ test('only what the user changed is sent, the rating in rekordbox units', async 
     assert.deepEqual(changedFields(track, { ...form, Comment: '' }), { Rating: 4, Comment: '' });
 });
 
+test('after a save that may have landed, going back to the old value is sent too', () => {
+    const track = { ID: '1', Rating: 3, Comment: 'old' };
+    assert.deepEqual(changedFields(track, formOf(track)), {});
+    assert.deepEqual(changedFields(track, formOf(track), ['Rating']), { Rating: 3 });
+});
+
 test('a save without changes sends nothing, or only the My Tags', async () => {
     const { post, calls } = fakePost({ '/api/track/1/mytags': refused(500, 'No') });
     const none = await saveRankedTrack(post, { track: { ID: '1' }, fields: {} });

@@ -38,10 +38,16 @@ export const formOf = (track) => ({
     Genre: track.Genre || '',
 });
 
-/** What the user changed on the track; the rest is not sent, it may be out of date here. */
-export const changedFields = (track, fields) => {
+/**
+ * What the user changed on the track; the rest is not sent, it may be out of date here.
+ * `unsure` names fields of a save that failed: it may have landed all the same, so they
+ * are sent even when the user went back to the old value.
+ */
+export const changedFields = (track, fields, unsure = []) => {
     const stored = formOf(track);
-    return Object.fromEntries(Object.entries(fields).filter(([key, v]) => v !== stored[key]));
+    return Object.fromEntries(
+        Object.entries(fields).filter(([key, v]) => v !== stored[key] || unsure.includes(key))
+    );
 };
 
 /**
