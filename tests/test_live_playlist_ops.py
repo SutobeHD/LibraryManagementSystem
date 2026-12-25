@@ -167,8 +167,8 @@ class TestFacade:
 
     def test_removal_stays_serialised(self) -> None:
         assert hasattr(RekordboxDB.remove_track_from_playlist, "__wrapped__"), (
-            "remove_track_from_playlist writes to master.db — it must stay in the "
-            "auto-serialised list so it holds _db_write_lock"
+            "remove_track_from_playlist writes to master.db — its name must "
+            "keep a prefix serialise_mutators wraps, so it holds _db_write_lock"
         )
 
     def test_lookup_passthroughs_exist(self) -> None:
