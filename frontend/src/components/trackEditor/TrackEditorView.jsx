@@ -164,6 +164,15 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
     const libraryMode = libraryStatus?.mode;
     const libraryKey = libraryStatus?.loaded ? String(libraryMode || 'loaded') : '';
 
+    // Opened before a library was there: ask again once it is.
+    const failedRef = useRef(false);
+    useEffect(() => {
+        failedRef.current = status === 'error';
+    }, [status]);
+    useEffect(() => {
+        if (libraryKey && failedRef.current) reload();
+    }, [libraryKey, reload]);
+
     const markers = useMemo(
         () => (edits?.cues?.state === 'ok' ? buildMarkers(edits.cues.items) : []),
         [edits]

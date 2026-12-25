@@ -18,6 +18,7 @@ const FRAME_PX = 1;
 const SCROLLBAR_PX = 17;
 const MIN_WAVE_PX = 80;
 const RESIZE_SETTLE_MS = 80;
+const JUMP_S = 0.25;
 const NOOP = () => {};
 
 const latestRef = (ref, value) => {
@@ -65,7 +66,7 @@ const TrackWaveform = forwardRef(function TrackWaveform(
     const loopInRef = useRef(null);
     const loopOutRef = useRef(null);
     const isLoopingRef = useRef(false);
-    const onPlayPauseRef = useRef(onPlaying);
+    const onPlayPauseRef = useRef(null);
     const followRef = useRef(follow);
     const zoomRef = useRef(zoom);
     const callbacksRef = useRef({});
@@ -94,7 +95,11 @@ const TrackWaveform = forwardRef(function TrackWaveform(
         latestRef(beatsRef, beats);
         latestRef(isQuantizedRef, quantize);
         latestRef(followRef, follow);
-        latestRef(onPlayPauseRef, onPlaying);
+        latestRef(onPlayPauseRef, (now) => {
+            // An autoplay starts before the volume effect below has run.
+            if (now) wavesurfer.current?.setVolume(volume);
+            onPlaying(now);
+        });
         latestRef(callbacksRef, { onReady, onFollowOff });
     });
 
@@ -206,12 +211,19 @@ const TrackWaveform = forwardRef(function TrackWaveform(
             frame.style.left = `${(scrollEl.scrollLeft / scrollEl.scrollWidth) * 100}%`;
             frame.style.width = `${Math.min(1, share) * 100}%`;
         };
+        let last = ws.getCurrentTime();
         const stops = [
             ws.on('audioprocess', (time) => {
+                last = time;
                 if (followRef.current) centre(time);
             }),
             // Every jump, also one on the paused overview, which the hook leaves out.
             ws.on('seeking', (time) => {
+                // The WebAudio player never reports a seek as finished, so wavesurfer can
+                // repeat the event on every frame of the playback that follows.
+                const jumped = !ws.isPlaying() || Math.abs(time - last) > JUMP_S;
+                last = time;
+                if (!jumped) return;
                 playhead.setTime(time);
                 if (overview.getDuration() > 0) overview.seekTo(Math.min(1, time / total));
                 const x = xOf(time) - scrollEl.scrollLeft;

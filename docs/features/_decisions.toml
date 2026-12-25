@@ -222,7 +222,7 @@ optionen = [
   "C: Doch im Studio - dann kommt dessen Cue-/Loop-/Grid-Teil zurück nach 0.4",
 ]
 empfehlung = "A - der volle Waveform-Editor ist schon im Code, die Panels sind auf dem alten Branch dort schon eingehängt (ausgeschaltet), und 0.4 hängt dann nicht am Studio. Er ist seit Langem ungenutzt und muss vorher geprüft werden."
-antwort = "Eigene Seite Track-Editor für Cues, Loops und Beatgrid. Bauweise am selben Tag bestätigt ('Ja, so bauen' zum gezeigten Entwurf): Die Seite wird neu aus den getesteten Teilen gebaut. Der alte volle Waveform-Editor wird nicht wieder eingeschaltet und am Ende aus dem Code entfernt - im Test auf einer Library-Kopie kamen gespeicherte Cues nach dem Neuladen nicht zurück, Rekordbox-Cues fehlten und ein Schnitt lud die Waveform endlos neu. Änderungen bleiben zuerst in der App; nach Rekordbox und auf den Stick kommen sie mit rekordbox-cue-beatgrid-write."
+antwort = "Eigene Seite Track-Editor für Cues, Loops und Beatgrid. Bauweise am selben Tag bestätigt ('Ja, so bauen' zum gezeigten Entwurf): Die Seite wird neu aus den getesteten Teilen gebaut. Der alte volle Waveform-Editor wird nicht wieder eingeschaltet und am Ende aus dem Code entfernt - im Test auf einer Library-Kopie kamen gespeicherte Cues nach dem Neuladen nicht zurück, Rekordbox-Cues fehlten und ein Schnitt lud die Waveform endlos neu. Änderungen bleiben zuerst in der App; nach Rekordbox und auf den Stick kommen sie mit rekordbox-cue-beatgrid-write. Stand 2026-12-25: Die Seite zum Ansehen und Anhören ist gebaut (feat/track-editor-page), Bearbeiten folgt."
 status = "beantwortet"
 datum = "2026-12-23"
 feature = "track-editor-panels"

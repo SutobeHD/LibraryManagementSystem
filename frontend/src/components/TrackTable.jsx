@@ -615,7 +615,7 @@ const TrackRow = memo(function TrackRow({
             onClick={() => actions.select(t, rowKey)}
             onDoubleClick={() => actions.activate(t)}
             onContextMenu={(e) => actions.openMenu(e, t)}
-            className={`tt-row group transition-colors cursor-pointer text-[12px] hover:bg-mx-hover ${selected ? 'tt-selected' : ''} ${marked ? 'bg-mx-selected [&>td:first-child]:shadow-[inset_3px_0_0_var(--amber)]' : ''}`}
+            className={`tt-row group transition-colors cursor-pointer text-[12px] hover:bg-mx-hover ${selected ? 'tt-selected' : ''} ${marked ? '!bg-mx-selected [&>td:first-child]:shadow-[inset_3px_0_0_var(--amber)]' : ''}`}
             aria-current={marked || undefined}
             style={ROW_STYLE}
             draggable={canReorder}
