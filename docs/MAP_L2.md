@@ -7705,6 +7705,8 @@ Plays a player recorded on the stick -> play counts of the library.
 - `routes()`
 - `test_routes_diff_apply_diff()`
 - `test_resolve_is_refused_while_rekordbox_runs_and_without_a_live_library()`
+- `test_xml_library_shows_the_plays_of_its_own_tracks()` — The real XML library: its rows carry the id under another name than live rows.
+- `test_library_row_without_an_id_gets_no_plays()`
 - `test_history_route_lists_the_sessions()`
 - `test_no_history_and_no_xml()`
 - `test_one_library_rows_are_read_from_a_copy()`

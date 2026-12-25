@@ -6,5 +6,7 @@
     new plays, a session found in both files counts once. Reading changes
     nothing on the stick. Tracks that are not in the library are listed and
     not counted.
+  - Fixed: with an XML library the comparison found none of its tracks, so it
+    showed no play counts at all.
   - Changed: the play counts in the stick's `rekordbox.xml` are only used when
     the stick has no recorded session.

@@ -486,6 +486,66 @@ def test_resolve_is_refused_while_rekordbox_runs_and_without_a_live_library(
     assert routes.stored["101"] == 5
 
 
+def test_xml_library_shows_the_plays_of_its_own_tracks(stick, routes, tmp_path, monkeypatch):
+    """The real XML library: its rows carry the id under another name than live rows."""
+    from xml.sax.saxutils import quoteattr
+
+    from app import main
+    from app.database import RekordboxDB
+    from app.xml_generator import location_for_path
+
+    def load(*numbers: int) -> None:
+        rows = "".join(
+            f'<TRACK TrackID="{100 + n}" Name={quoteattr(TITLES[n])} Artist="Artist" PlayCount="5"'
+            f" Location={quoteattr(location_for_path(routes.tracks[str(100 + n)]['path']))}/>"
+            for n in numbers
+        )
+        path = tmp_path / "library.xml"
+        path.write_text(
+            f"<DJ_PLAYLISTS><COLLECTION>{rows}</COLLECTION></DJ_PLAYLISTS>", encoding="utf-8"
+        )
+        assert library.xml_db.load_xml(str(path))
+
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    library = RekordboxDB()
+    library.mode, library.loaded = "xml", True
+    monkeypatch.setattr(main, "db", library)
+    _write_pdb(stick, ("HISTORY 001", [A, B, B, C]))
+
+    def rows(data: dict) -> list[tuple]:
+        return [
+            (r["track_id"], r["title"], r["pc_count"], r["new_plays"], r["resolved_count"])
+            for r in data["auto"]
+        ]
+
+    load(A, B, C, D)
+    data = _diff(stick)
+    assert (data["source"], data["can_apply"], data["history"]["new_plays"]) == (
+        "history",
+        False,
+        4,
+    )
+    assert rows(data) == [
+        ("101", TITLES[A], 5, 1, 6),
+        ("102", TITLES[B], 5, 2, 7),
+        ("103", TITLES[C], 5, 1, 6),
+    ]
+
+    load(A, C, D)
+    data = _diff(stick)
+    assert rows(data) == [("101", TITLES[A], 5, 1, 6), ("103", TITLES[C], 5, 1, 6)]
+    assert data["history"]["new_plays"] == 2
+    assert data["history"]["unmatched"] == [{"path": _file(B), "title": TITLES[B], "plays": 2}]
+
+
+def test_library_row_without_an_id_gets_no_plays(stick, library):
+    library.tracks.pop("102")
+    no_id = {"Title": "No Id", "Artist": "Somebody", "path": "", "PlayCount": 0}
+    rows = [*library.tracks.values(), no_id]
+    known = uph.library_tracks(SimpleNamespace(get_all_tracks=lambda: rows))
+    assert [t["track_id"] for t in known] == ["101", "103", "104"]
+
+
 def test_history_route_lists_the_sessions(stick, routes):
     url = "/api/usb/history"
     assert _call("POST", url, json={"drive": str(stick)}).status_code == 404

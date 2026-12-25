@@ -414,17 +414,21 @@ def _records(meta: dict, library_id: str) -> list[dict]:
 
 
 def library_tracks(library: Any) -> list[dict]:
-    """The library's tracks the way the play-count diff compares them."""
+    """The library's tracks the way the play-count diff compares them.
+
+    A row without an id is left out: the plays of an unmatched file have no id either.
+    """
     return [
         {
-            # live cache rows carry "ID", XML rows "TrackID"
-            "track_id": str(t.get("TrackID") or t.get("ID") or t.get("track_id") or ""),
+            "track_id": tid,
             "title": t.get("Name") or t.get("Title") or t.get("title") or "",
             "artist": t.get("Artist") or t.get("artist") or "",
             "play_count": int(t.get("PlayCount") or t.get("play_count") or 0),
             "last_played": float(t.get("last_played") or 0.0),
         }
         for t in library.get_all_tracks()
+        # live cache rows carry "ID", rows of an XML library "id"
+        if (tid := str(t.get("ID") or t.get("id") or t.get("TrackID") or ""))
     ]
 
 
