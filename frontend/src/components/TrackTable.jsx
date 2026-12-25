@@ -17,6 +17,7 @@ import { dateAdded, formatOf, mytagList, sortTracks } from '../utils/trackSort';
 import { useContextMenu } from './shared/ContextMenu';
 import { MENU_ACTIONS } from './shared/menuActions';
 import { columnMenuItems, trackMenuItems } from './shared/viewMenus';
+import { openTrackEditor } from './trackEditor/openTrackEditor';
 
 // `defaultHidden` columns stay off until switched on in the header's right-click menu,
 // so a fresh install keeps the table narrow enough for the percentage columns.
@@ -189,6 +190,8 @@ const TrackTable = ({
     tracks = [],
     onSelectTrack,
     onEditTrack,
+    // "Im Studio öffnen" where onEditTrack opens something else (the Track-Editor page).
+    onOpenStudio,
     onPlay,
     onReorder,
     onRemove,
@@ -205,6 +208,9 @@ const TrackTable = ({
     // percentage columns — Title, Artist — to nothing there.
     columnsStorageKey = 'track_table_columns',
     defaultColumnIds,
+    minWidth = 800,
+    // Track the embedding view has open: its row is marked and kept in sight.
+    markedId,
 }) => {
     const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
     const [selectedKey, setSelectedKey] = useState(null);
@@ -415,7 +421,8 @@ const TrackTable = ({
         trackMenuItems(track, {
             ...MENU_ACTIONS,
             play: onPlay,
-            edit: onEditTrack,
+            edit: onOpenStudio || onEditTrack,
+            openInTrackEditor: (t) => openTrackEditor(t, { tracks: sortedTracks, playlistId }),
             editMeta: (t) => editTrackMeta(t, rowActions.patched),
             analyze: (t) => analyzeTrack(t, rowActions.patched),
             openSoundCloud,
@@ -433,6 +440,25 @@ const TrackTable = ({
         resetKey: playlistId,
     });
 
+    const markedIndex = useMemo(
+        () =>
+            markedId
+                ? sortedTracks.findIndex((t) => String(trackIdOf(t)) === String(markedId))
+                : -1,
+        [markedId, sortedTracks]
+    );
+    useEffect(() => {
+        const box = scrollRef.current;
+        const rowHeight = bodyRef.current?.rows[0]?.offsetHeight;
+        if (markedIndex < 0 || !box || !rowHeight) return;
+        const headHeight = box.querySelector('thead')?.offsetHeight ?? 0;
+        const top = markedIndex * rowHeight;
+        const viewHeight = box.clientHeight - headHeight;
+        if (top < box.scrollTop || top + rowHeight > box.scrollTop + viewHeight) {
+            box.scrollTop = Math.max(0, top - (viewHeight - rowHeight) / 2);
+        }
+    }, [markedIndex, markedId, scrollRef, bodyRef]);
+
     const canReorder = !!onReorder;
     const canRemove = !!onRemove;
     const rows = [];
@@ -447,6 +473,7 @@ const TrackTable = ({
                 index={index}
                 rowKey={key}
                 selected={selectedKey === key}
+                marked={index === markedIndex}
                 visible={visible}
                 customColumns={customColumns}
                 canReorder={canReorder}
@@ -466,7 +493,7 @@ const TrackTable = ({
         >
             <table
                 className="w-full text-left border-collapse table-fixed"
-                style={{ minWidth: Math.max(800, minTableWidth) }}
+                style={{ minWidth: Math.max(minWidth, minTableWidth) }}
             >
                 <thead
                     className="tt-head sticky top-0 z-10 select-none"
@@ -576,6 +603,7 @@ const TrackRow = memo(function TrackRow({
     index,
     rowKey,
     selected,
+    marked,
     visible,
     customColumns,
     canReorder,
@@ -587,7 +615,8 @@ const TrackRow = memo(function TrackRow({
             onClick={() => actions.select(t, rowKey)}
             onDoubleClick={() => actions.activate(t)}
             onContextMenu={(e) => actions.openMenu(e, t)}
-            className={`tt-row group transition-colors cursor-pointer text-[12px] hover:bg-mx-hover ${selected ? 'tt-selected' : ''}`}
+            className={`tt-row group transition-colors cursor-pointer text-[12px] hover:bg-mx-hover ${selected ? 'tt-selected' : ''} ${marked ? 'bg-mx-selected [&>td:first-child]:shadow-[inset_3px_0_0_var(--amber)]' : ''}`}
+            aria-current={marked || undefined}
             style={ROW_STYLE}
             draggable={canReorder}
             onDragStart={(e) => actions.dragStart(e, t, index)}

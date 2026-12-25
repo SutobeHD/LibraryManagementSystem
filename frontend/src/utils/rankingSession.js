@@ -132,3 +132,13 @@ export const saveRankedTrack = async (post, { track, fields, myTagIds = null }) 
         : null;
     return { advance: true, error: null, warning };
 };
+
+/**
+ * What the Space key does in the Ranking view: 'save' (and next track), 'swallow' for
+ * the auto-repeat of a held key (it would save track after track), or 'ignore' while
+ * the kept-mounted view is hidden or shows no track.
+ */
+export const spaceAction = ({ active, hasTrack, repeat }) => {
+    if (!active || !hasTrack) return 'ignore';
+    return repeat ? 'swallow' : 'save';
+};

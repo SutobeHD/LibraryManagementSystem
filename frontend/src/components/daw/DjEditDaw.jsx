@@ -37,6 +37,7 @@ import useDawShortcuts from './useDawShortcuts';
 import useTrackLoader from './useTrackLoader';
 import { usePlayheadClock } from './usePlayheadClock';
 import { log } from '../../utils/log';
+import { onOtherSoundStart } from '../../utils/soundEvents';
 
 const DawScrollbar = lazy(() => import('./DawScrollbar'));
 
@@ -217,6 +218,12 @@ const DjEditDaw = ({ track: initialTrack, active = true }) => {
         DawEngine.stopPlayback();
         finishPlayback();
     }, [playheadStore, finishPlayback]);
+
+    // The Track-Editor started: one sound at a time.
+    useEffect(() => {
+        if (!state.isPlaying) return undefined;
+        return onOtherSoundStart('studio', handleStop);
+    }, [state.isPlaying, handleStop]);
 
     const handleJumpTo = useCallback(
         (time) => {

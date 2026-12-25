@@ -198,6 +198,13 @@
 | `frontend/src/components/shared/menuActions.js` | Side effects shared by context-menu items: clipboard, Explorer, external links. |
 | `frontend/src/components/shared/seededWaveform.js` | seededWaveform — deterministic pseudo-waveform generator + painter. |
 | `frontend/src/components/shared/viewMenus.js` | Item builders for every right-click menu in the app (shared/ContextMenu.jsx renders |
+| `frontend/src/components/trackEditor/cueMarkers.js` | Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a |
+| `frontend/src/components/trackEditor/editorKeys.js` | Key matching of the Track-Editor page. |
+| `frontend/src/components/trackEditor/editorModel.js` | Pure helpers of the Track-Editor page: times, list order, grid and status texts. |
+| `frontend/src/components/trackEditor/openTrackEditor.js` | Window event that opens a track on the Track-Editor page. |
+| `frontend/src/components/trackEditor/trackEditor.test.js` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/useTrackEditorKeys.js` | Keyboard of the Track-Editor page. |
+| `frontend/src/components/trackEditor/useTrackEdits.js` | Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the backend stil… |
 | `frontend/src/components/usePhraseBatch.js` | usePhraseBatch — start + poll a phrase-cue batch job. |
 | `frontend/src/components/waveform/computeBeats.js` | Builds the beat array used for grid rendering + snap-to-grid. |
 | `frontend/src/components/waveform/persistence.js` | localStorage auto-save (cuts + cues, keyed by track.id) |
@@ -239,6 +246,7 @@
 | `frontend/src/utils/renamePattern.js` | Smart-rename preview: mirror of `app/smart_rename.py:build_name`. |
 | `frontend/src/utils/renamePattern.test.js` | Same cases as tests/test_smart_rename.py: the preview must name files like the backend. |
 | `frontend/src/utils/settingsEvents.js` | settingsEvents — app-wide notice that /api/settings was saved. |
+| `frontend/src/utils/soundEvents.js` | One sound at a time: a view that starts to play says so, the others pause. |
 | `frontend/src/utils/theme.js` | theme — UI skin selection (per device, localStorage). |
 | `frontend/src/utils/trackSearch.js` | Token search for the Collection / playlist views. |
 | `frontend/src/utils/trackSearch.test.js` | *(no module docstring)* |
@@ -322,6 +330,12 @@
 | `frontend/src/components/shared/ContextMenu.jsx` | App-wide right-click menu. |
 | `frontend/src/components/shared/GlobalContextMenu.jsx` | Two jobs: |
 | `frontend/src/components/shared/WaveformMiniCanvas.jsx` | WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared across WaveformOverview (DAW mini-m… |
+| `frontend/src/components/trackEditor/CueList.jsx` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/CuePads.jsx` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/EditorTrackList.jsx` | Track list of the page: the Collection, one playlist, or the list a track was opened from elsewhere (`opened`… |
+| `frontend/src/components/trackEditor/TrackEditorView.jsx` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/TrackWaveform.jsx` | Detail container border; the scrollbar is measured once it is there. |
+| `frontend/src/components/trackEditor/TransportBar.jsx` | Subscribes on its own: the page does not re-render with the playhead. |
 | `frontend/src/components/usb/MetadataSyncPanel.jsx` | MetadataSyncPanel — collapsible per-device metadata sync controls. |
 | `frontend/src/components/usb/PlayCountSync.jsx` | PlayCountSync — collapsible section inside UsbView. |
 | `frontend/src/components/usb/UsbControls.jsx` | UsbControls — shared helpers used across the USB sub-components. |

@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { HOT_CUE_COLORS } from '../../audio/dawState/helpers.js';
+import { announceSoundStart, onOtherSoundStart } from '../../utils/soundEvents.js';
+import computeBeats from '../waveform/computeBeats.js';
+import { buildMarkers, cueColor, namesThatFit } from './cueMarkers.js';
+import { editorKeyAction, focusIsElsewhere, stepTime } from './editorKeys.js';
+import {
+    cueNotice,
+    flattenPlaylists,
+    formatClock,
+    gridEntries,
+    gridNotice,
+    needsPoll,
+    neighbourIndex,
+    sourceLabel,
+} from './editorModel.js';
+import { isEditorList, onOpenTrackEditor, openTrackEditor } from './openTrackEditor.js';
+
+const key = (over) => ({ key: '', code: '', ...over });
+
+test('keys: letters by key, digits by code, modifiers are left alone', () => {
+    assert.deepEqual(editorKeyAction(key({ code: 'Space', key: ' ' })), { type: 'toggle' });
+    assert.deepEqual(editorKeyAction(key({ code: 'Space', key: ' ', repeat: true })), {
+        type: 'none',
+    });
+    assert.deepEqual(editorKeyAction(key({ key: 'ArrowLeft', code: 'ArrowLeft' })), {
+        type: 'step',
+        dir: -1,
+        unit: 'beat',
+    });
+    assert.deepEqual(editorKeyAction(key({ key: 'ArrowRight', shiftKey: true })), {
+        type: 'step',
+        dir: 1,
+        unit: 'bar',
+    });
+    assert.deepEqual(editorKeyAction(key({ key: '1', code: 'Digit1' })), { type: 'jump', slot: 0 });
+    assert.deepEqual(editorKeyAction(key({ key: '8', code: 'Digit8' })), { type: 'jump', slot: 7 });
+    assert.equal(editorKeyAction(key({ key: '9', code: 'Digit9' })), null);
+    // Shift+1 on a German keyboard types "!".
+    assert.equal(editorKeyAction(key({ key: '!', code: 'Digit1', shiftKey: true })), null);
+    assert.deepEqual(editorKeyAction(key({ key: 'Q', code: 'KeyQ' })), { type: 'quantize' });
+    assert.deepEqual(editorKeyAction(key({ key: 'PageUp' })), { type: 'track', dir: -1 });
+    // "+" sits on BracketRight there, "-" on Slash.
+    assert.deepEqual(editorKeyAction(key({ key: '+', code: 'BracketRight' })), {
+        type: 'zoom',
+        dir: 1,
+    });
+    assert.deepEqual(editorKeyAction(key({ key: '-', code: 'Slash' })), { type: 'zoom', dir: -1 });
+    assert.equal(editorKeyAction(key({ key: 'q', ctrlKey: true })), null);
+    assert.equal(editorKeyAction(key({ key: 'z', code: 'KeyY' })), null);
+});
+
+test('keys: a text field, menu or dialog keeps them, the page and the nav do not', () => {
+    const body = { tagName: 'BODY' };
+    const inPage = { tagName: 'BUTTON' };
+    const root = { contains: (el) => el === inPage };
+    const outside = (hit) => ({ tagName: 'BUTTON', closest: () => (hit ? {} : null) });
+    assert.equal(focusIsElsewhere(null, root, body), false);
+    assert.equal(focusIsElsewhere(body, root, body), false);
+    assert.equal(focusIsElsewhere(inPage, root, body), false);
+    assert.equal(focusIsElsewhere(outside(false), root, body), false);
+    assert.equal(focusIsElsewhere(outside(true), root, body), true);
+    for (const tagName of ['INPUT', 'TEXTAREA', 'SELECT']) {
+        assert.equal(focusIsElsewhere({ tagName }, root, body), true);
+    }
+});
+
+test('steps: next / previous beat and bar, fixed steps without a grid', () => {
+    const grid = Array.from({ length: 16 }, (_, i) => ({
+        time: 0.1 + i * 0.5,
+        bpm: 120,
+        beat: (i % 4) + 1,
+    }));
+    const beats = computeBeats(grid, 120, 8);
+    const step = (time, dir, unit, playing) =>
+        Number(stepTime({ time, dir, unit, beats, duration: 8, playing }).toFixed(3));
+    assert.equal(step(0.1, 1, 'beat'), 0.6);
+    assert.equal(step(0.6, -1, 'beat'), 0.1);
+    assert.equal(step(0.6, 1, 'bar'), 2.1);
+    assert.equal(step(2.6, -1, 'bar'), 2.1);
+    assert.equal(step(2.1, -1, 'bar'), 0.1);
+    assert.equal(step(0.1, -1, 'beat'), 0);
+    // Parked just after a beat goes back to it; while playing to the one before.
+    assert.equal(step(1.15, -1, 'beat'), 1.1);
+    assert.equal(step(1.15, -1, 'beat', true), 0.6);
+
+    const free = (time, dir, unit) =>
+        Number(stepTime({ time, dir, unit, beats: [], duration: 8 }).toFixed(3));
+    assert.equal(free(1, 1, 'beat'), 1.01);
+    assert.equal(free(1, -1, 'bar'), 0);
+    assert.equal(free(7.8, 1, 'bar'), 8);
+});
+
+const CUES = [
+    { id: 3, slot: -1, in_ms: 9000, out_ms: 11000, name: '', rgb: null },
+    { id: 2, slot: 1, in_ms: 4000, out_ms: null, name: 'Drop', rgb: null },
+    { id: 1, slot: 0, in_ms: 1000, out_ms: 3000, name: ' Intro ', rgb: [1, 2, 3] },
+];
+
+test('markers: kinds, seconds, order and colours', () => {
+    const markers = buildMarkers(CUES);
+    assert.deepEqual(
+        markers.map((m) => [m.id, m.kind, m.letter, m.name, m.start, m.end]),
+        [
+            ['1', 'hot', 'A', 'Intro', 1, 3],
+            ['2', 'hot', 'B', 'Drop', 4, null],
+            ['3', 'memory', '', '', 9, 11],
+        ]
+    );
+    assert.equal(markers[0].color, 'rgb(1, 2, 3)');
+    const b = HOT_CUE_COLORS[1];
+    assert.equal(markers[1].color, `rgb(${b.red}, ${b.green}, ${b.blue})`);
+    assert.equal(cueColor({ slot: -1, rgb: null }), 'rgb(255, 255, 255)');
+    assert.deepEqual(buildMarkers(null), []);
+});
+
+test('markers: overlapping flags keep the letter only', () => {
+    const markers = buildMarkers(CUES);
+    assert.deepEqual([...namesThatFit(markers, 100)], ['1', '2']);
+    // 3 s apart at 10 px/s = 30 px: "Intro" no longer fits, the last flag always does.
+    assert.deepEqual([...namesThatFit(markers, 10)], ['2']);
+});
+
+test('previous / next follow the shown order', () => {
+    const list = [{ id: 'a' }, { ID: 'b' }, { id: 'a' }, { id: 'c' }];
+    assert.equal(neighbourIndex(list, 'b', 1), 2);
+    assert.equal(neighbourIndex(list, 'b', -1), 0);
+    assert.equal(neighbourIndex(list, 'a', -1), -1);
+    assert.equal(neighbourIndex(list, 'c', 1), -1);
+    // The second "a" of a playlist goes on to "c", not back to "b".
+    assert.equal(neighbourIndex(list, 'a', 1, 2), 3);
+    assert.equal(neighbourIndex(list, 'a', 1, 1), 1);
+    assert.equal(neighbourIndex(list, 'x', 1), -1);
+    assert.equal(neighbourIndex([], 'a', 1), -1);
+});
+
+test('playlist picker keeps folders as headings', () => {
+    const tree = [
+        { ID: 1, Name: 'Folder', Type: '0', Children: [{ ID: 2, Name: 'In', Type: '1' }] },
+        { ID: 3, Name: 'Smart', Type: '4', Children: [] },
+    ];
+    assert.deepEqual(flattenPlaylists(tree), [
+        { id: '1', name: 'Folder', depth: 0, folder: true },
+        { id: '2', name: 'In', depth: 1, folder: false },
+        { id: '3', name: 'Smart', depth: 0, folder: false },
+    ]);
+});
+
+test('a grid is only drawn when one was read', () => {
+    const ok = { state: 'ok', items: [{ time_ms: 500, bpm_x100: 12800, beat: 1 }] };
+    assert.deepEqual(gridEntries(ok), [{ time: 0.5, bpm: 128, beat: 1 }]);
+    for (const state of ['none', 'loading', 'error']) {
+        assert.deepEqual(gridEntries({ ...ok, state }), []);
+    }
+    assert.equal(gridNotice(ok), '');
+    assert.equal(gridNotice({ state: 'ok', items: [] }), 'No beatgrid');
+    assert.equal(gridNotice({ state: 'none' }), 'No beatgrid');
+    assert.equal(gridNotice({ state: 'loading' }), 'Beatgrid loading...');
+    assert.equal(gridNotice({ state: 'error' }), 'Beatgrid could not be read');
+});
+
+test('status texts', () => {
+    assert.equal(formatClock(28.171), '00:28.171');
+    assert.equal(formatClock(347.82), '05:47.820');
+    assert.equal(formatClock(59.9999), '01:00.000');
+    assert.equal(formatClock(undefined), '00:00.000');
+    const edits = { cues: { state: 'ok', source: 'rekordbox', cue_source: 'mirror' } };
+    assert.equal(sourceLabel(edits, 'live'), 'From Rekordbox');
+    assert.equal(sourceLabel(edits, 'xml'), 'From Rekordbox XML');
+    assert.equal(sourceLabel({ cues: { source: 'app' } }, 'live'), 'Edited in this app');
+    assert.equal(cueNotice({ state: 'error' }, 'No cues'), 'Cues could not be read');
+    assert.equal(cueNotice({ state: 'ok' }, 'No cues'), 'No cues');
+    assert.equal(needsPoll({ cues: { state: 'ok' }, grid: { state: 'loading' } }), true);
+    assert.equal(needsPoll(edits), false);
+});
+
+test('window events: open a track with its list; other views pause', () => {
+    const before = globalThis.window;
+    globalThis.window = new EventTarget();
+    try {
+        const seen = [];
+        const stop = onOpenTrackEditor((d) => seen.push(d));
+        const tracks = [{ id: 'a' }];
+        openTrackEditor(tracks[0], { tracks, playlistId: '7' });
+        openTrackEditor(null);
+        stop();
+        openTrackEditor(tracks[0]);
+        assert.deepEqual(seen, [{ track: tracks[0], tracks, playlistId: '7' }]);
+        assert.equal(isEditorList('track-editor:collection'), true);
+        assert.equal(isEditorList(7), false);
+        assert.equal(isEditorList(null), false);
+
+        const paused = [];
+        const stops = ['ranking', 'studio'].map((o) => onOtherSoundStart(o, () => paused.push(o)));
+        announceSoundStart('track-editor');
+        announceSoundStart('ranking');
+        stops.forEach((s) => s());
+        announceSoundStart('track-editor');
+        assert.deepEqual(paused, ['ranking', 'studio', 'studio']);
+    } finally {
+        globalThis.window = before;
+    }
+});

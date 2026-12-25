@@ -42,6 +42,7 @@ import {
     User,
     Tag,
     Disc,
+    Flag,
     RefreshCw,
     TrendingDown,
     PlayCircle,
@@ -68,6 +69,7 @@ import { HEARTBEAT_INTERVAL_MS, LIBRARY_STATUS_INTERVAL_MS } from './config/cons
 // const WaveformEditor = lazy(() => import('./components/WaveformEditor')); // Replaced by DjEditDaw
 const DjEditDaw = lazy(() => import('./components/daw/DjEditDaw'));
 const SettingsView = lazy(() => import('./components/SettingsView'));
+const TrackEditorView = lazy(() => import('./components/trackEditor/TrackEditorView'));
 const RankingView = lazy(() => import('./components/RankingView'));
 const XmlImportView = lazy(() => import('./components/XmlImportView'));
 const MetadataView = lazy(() => import('./components/MetadataView'));
@@ -90,6 +92,7 @@ import { waitForBackend } from './api/backendRestart';
 import { connectTaskPolling } from './hooks/useTaskPolling';
 import useBackendLifecycle from './hooks/useBackendLifecycle';
 import { openRememberedMode } from './utils/rememberedMode';
+import { onOpenTrackEditor } from './components/trackEditor/openTrackEditor';
 
 // Error Boundary Configuration
 class ErrorBoundary extends Component {
@@ -160,6 +163,7 @@ const buildWorkspaces = (libraryStatus) => [
         label: 'Editor',
         items: [
             { tab: 'editor', label: 'Studio', icon: Activity },
+            { tab: 'track-editor', label: 'Track-Editor', icon: Flag },
             ...(libraryStatus?.mode === 'xml'
                 ? [{ tab: 'xml', label: 'XML Automator', icon: FileCode }]
                 : []),
@@ -213,6 +217,7 @@ const TAB_WORKSPACE = {
     import: 'import',
     ranking: 'ranking',
     editor: 'editor',
+    'track-editor': 'editor',
     xml: 'editor',
     usb: 'usb',
     'usb-settings': 'usb',
@@ -241,12 +246,20 @@ const viewOfTab = (tab) =>
  * Views holding state the backend cannot hand back: the library browse
  * position, artist-hub drafts, the DAW project (DawEngine is disposed on
  * unmount), the staged import queue, the ranking session (queue position +
- * unsaved edits) and the SoundCloud playlist list (a live SC fetch, no backend
+ * unsaved edits), the open track of the Track-Editor and the SoundCloud playlist list (a live SC fetch, no backend
  * cache). They mount on first visit, then stay mounted but hidden while another
  * tab is active. Every other view mounts only while its tab is active, so boot
  * loads a single view chunk and a view's effects and pollers stop on tab leave.
  */
-const KEEP_ALIVE_VIEWS = new Set(['library', 'artists', 'editor', 'import', 'ranking', 'sc-sync']);
+const KEEP_ALIVE_VIEWS = new Set([
+    'library',
+    'artists',
+    'editor',
+    'track-editor',
+    'import',
+    'ranking',
+    'sc-sync',
+]);
 
 const IS_TAURI =
     typeof window !== 'undefined' &&
@@ -781,6 +794,8 @@ const App = () => {
     const [activeWorkspace, setActiveWorkspace] = useState('library');
     const [activeTrack, setActiveTrack] = useState(null);
     const [playerTrack, setPlayerTrack] = useState(null);
+    // Own state: activeTrack changes on every row click.
+    const [editorTrack, setEditorTrack] = useState(null);
     const [libraryStatus, setLibraryStatus] = useState({
         loaded: false,
         mode: 'live',
@@ -1073,6 +1088,18 @@ const App = () => {
     const handleTrackSelect = useCallback((track) => {
         setActiveTrack(track);
     }, []);
+    // Fired by the track menus; without clearing it the Player would restart on leaving.
+    useEffect(
+        () =>
+            onOpenTrackEditor((request) => {
+                setEditorTrack(request);
+                setPlayerTrack(null);
+                setActiveTab('track-editor');
+            }),
+        []
+    );
+    const clearPlayerTrack = useCallback(() => setPlayerTrack(null), []);
+
     const handleTrackEdit = useCallback((track) => {
         setActiveTrack(track);
         setActiveTab('editor');
@@ -1239,6 +1266,17 @@ const App = () => {
                             <DjEditDaw track={activeTrack} active={activeView === 'editor'} />
                         </ViewPane>
                     )}
+                    {isKeptMounted('track-editor') && (
+                        <ViewPane key="eb-track-editor" active={activeView === 'track-editor'}>
+                            <TrackEditorView
+                                request={editorTrack}
+                                active={activeView === 'track-editor'}
+                                libraryStatus={libraryStatus}
+                                onOpenStudio={handleTrackEdit}
+                                onTakeOver={clearPlayerTrack}
+                            />
+                        </ViewPane>
+                    )}
                     {isKeptMounted('sc-sync') && (
                         <ViewPane key="eb-sc-sync" active={activeView === 'sc-sync'}>
                             <SoundCloudSyncView />
@@ -1300,8 +1338,8 @@ const App = () => {
                 </div>
             </main>
 
-            {/* Hide Player in Editor and Ranking modes */}
-            {!['editor', 'ranking'].includes(activeTab) && (
+            {/* Hide Player in the Editor workspace's wave views and in Ranking */}
+            {!['editor', 'track-editor', 'ranking'].includes(activeTab) && (
                 <Player track={playerTrack} onClose={() => setPlayerTrack(null)} />
             )}
 

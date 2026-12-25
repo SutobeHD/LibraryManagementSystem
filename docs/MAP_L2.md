@@ -2704,7 +2704,7 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 - `trackIdOf()`
 - `trackPathOf()`
 - `artistTitle()`
-- `trackMenuItems()` — ── Library: track rows (TrackTable) ───────────────────────────────────────── a: { play?, edit, edi…
+- `trackMenuItems()` — ── Library: track rows (TrackTable) ───────────────────────────────────────── a: { play?, openInTra…
 - `isRootNode()` — export function columnMenuItems(columns, visible, toggle) { return columns .filter((c) => !c.fixed)…
 - `playlistMenuItems()` — a: { select, editSmart, rename, duplicate, exportXml, remove, createFolder(node), createPlaylist(no…
 - `catalogViewMenuItems()` — ── Library: label / album cards (MetadataView) ────────────────────────────── export function catal…
@@ -2718,6 +2718,55 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 - `importFileMenuItems()` — export function formatConverterFileMenuItems(file, a) { const path = file.source || ''; return norm…
 - `xmlImportMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
 - `xmlCleanMenuItems()` — XML Cleaner, page or one finding.
+
+### `frontend/src/components/trackEditor/cueMarkers.js`
+
+Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a
+
+- `MEMORY_COLOR()` — Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a small triangl…
+- `slotLetter()`
+- `buildMarkers()` — export function cueColor(cue) { if (Array.isArray(cue.rgb)) return css(cue.rgb); if (cue.slot < 0) …
+- `namesThatFit()` — Ids of the hot cues whose name fits before the next flag at `pxPerSec`.
+- `drawMarkers()` — Draws the markers on the regions plugin of a wave that is `ready` (before that a region lands at 0).
+
+### `frontend/src/components/trackEditor/editorKeys.js`
+
+Key matching of the Track-Editor page.
+
+- `editorKeyAction()` — keydown event -> action, or null for a key the page leaves alone.
+- `focusIsElsewhere()` — Whether the focus belongs to something else: a text field, or an element outside the page (a dialog…
+
+### `frontend/src/components/trackEditor/editorModel.js`
+
+Pure helpers of the Track-Editor page: times, list order, grid and status texts.
+
+- `neighbourIndex()` — Pure helpers of the Track-Editor page: times, list order, grid and status texts.
+- `gridEntries()` — export function flattenPlaylists(nodes, depth = 0) { return (nodes || []).flatMap((n) => { const fo…
+- `cueNotice()` — export function gridNotice(grid) { switch (grid?.state) { case 'ok': return grid.items?.length ?
+- `needsPoll()` — export function sourceLabel(edits, libraryMode) { if (!edits) return ''; const { cues, grid } = edi…
+
+### `frontend/src/components/trackEditor/openTrackEditor.js`
+
+Window event that opens a track on the Track-Editor page.
+
+- `OPEN_TRACK_EDITOR_EVENT()` — Window event that opens a track on the Track-Editor page.
+- `openTrackEditor()` — export const EDITOR_LIST_PREFIX = 'track-editor:'; export const isEditorList = (playlistId) => Stri…
+
+### `frontend/src/components/trackEditor/trackEditor.test.js`
+
+*(no module docstring)*
+
+### `frontend/src/components/trackEditor/useTrackEditorKeys.js`
+
+Keyboard of the Track-Editor page.
+
+- `useTrackEditorKeys()` — Keyboard of the Track-Editor page.
+
+### `frontend/src/components/trackEditor/useTrackEdits.js`
+
+Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the backend still loads them.
+
+- `useTrackEdits()` — Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the ba…
 
 ### `frontend/src/components/usePhraseBatch.js`
 
@@ -2836,6 +2885,9 @@ Frontend-wide constants.
 - `METADATA_FIXER_REVIEW_GATE_TRACKS()` — "I reviewed N tracks" confirmation above this many tracks.
 - `USB_METADATA_SYNC_TIMEOUT_MS()` — Axios timeout for the USB metadata sync (POST /api/usb/sync sync_type=metadata).
 - `METADATA_SYNC_CONFLICT_ROWS()` — Conflict rows the metadata sync result lists before "+ N more".
+- `TRACK_EDITOR_ZOOM_STEPS()` — Track-Editor page: zoom steps of the wave (px per second) and how often it asks again while the bac…
+- `TRACK_EDITOR_ZOOM_DEFAULT()`
+- `TRACK_EDITOR_POLL_MS()`
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -3001,6 +3053,7 @@ Ranking mode without the DOM: what the view shows for a queue, and what a save d
 - `queueProgress()` — export const rankingScreen = (sourceState, index, total) => { if (sourceState !== 'ready') return s…
 - `createSaveGate()` — export const changedMyTags = (stored, current) => { if (!stored || !current) return null; const bef…
 - `saveRankedTrack()` — Writes one ranked track.
+- `spaceAction()` — What the Space key does in the Ranking view: 'save' (and next track), 'swallow' for the auto-repeat…
 
 ### `frontend/src/utils/rankingSession.test.js`
 
@@ -3032,6 +3085,13 @@ Same cases as tests/test_smart_rename.py: the preview must name files like the b
 ### `frontend/src/utils/settingsEvents.js`
 
 settingsEvents — app-wide notice that /api/settings was saved.
+
+### `frontend/src/utils/soundEvents.js`
+
+One sound at a time: a view that starts to play says so, the others pause.
+
+- `SOUND_STARTED_EVENT()` — One sound at a time: a view that starts to play says so, the others pause.
+- `announceSoundStart()`
 
 ### `frontend/src/utils/theme.js`
 
@@ -3436,6 +3496,33 @@ Two jobs:
 ### `frontend/src/components/shared/WaveformMiniCanvas.jsx`
 
 WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared across WaveformOverview (DAW mini-map), track row previews, and a…
+
+### `frontend/src/components/trackEditor/CueList.jsx`
+
+*(no module docstring)*
+
+### `frontend/src/components/trackEditor/CuePads.jsx`
+
+*(no module docstring)*
+
+### `frontend/src/components/trackEditor/EditorTrackList.jsx`
+
+Track list of the page: the Collection, one playlist, or the list a track was opened from elsewhere (`opened`: `{ tracks, playlistId }`).
+
+- `COLLECTION()`
+- `OPENED()`
+
+### `frontend/src/components/trackEditor/TrackEditorView.jsx`
+
+*(no module docstring)*
+
+### `frontend/src/components/trackEditor/TrackWaveform.jsx`
+
+Detail container border; the scrollbar is measured once it is there.
+
+### `frontend/src/components/trackEditor/TransportBar.jsx`
+
+Subscribes on its own: the page does not re-render with the playhead.
 
 ### `frontend/src/components/usb/MetadataSyncPanel.jsx`
 

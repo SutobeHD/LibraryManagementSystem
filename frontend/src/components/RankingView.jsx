@@ -43,7 +43,9 @@ import {
     rankingQueue,
     rankingScreen,
     saveRankedTrack,
+    spaceAction,
 } from '../utils/rankingSession';
+import { onOtherSoundStart } from '../utils/soundEvents';
 
 const TagSection = ({ title, children }) => (
     <div>
@@ -205,15 +207,18 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     useHotkeys(
         'space',
         (e) => {
-            if (!currentTrack) return;
+            const action = spaceAction({ active, hasTrack: !!currentTrack, repeat: e.repeat });
+            if (action === 'ignore') return;
             e.preventDefault();
-            // Auto-repeat of a held key would save track after track.
-            if (!e.repeat) saveAndNext();
+            if (action === 'save') saveAndNext();
         },
         // The view stays mounted while another tab is open; space is not ours then.
         { enabled: active },
-        [currentTrack, rating, colorId, comment, genre, trackMyTagIds, currentIndex, queue]
+        [active, currentTrack, rating, colorId, comment, genre, trackMyTagIds, currentIndex, queue]
     );
+
+    // The Track-Editor started: one sound at a time.
+    useEffect(() => onOtherSoundStart('ranking', () => setIsPlaying(false)), []);
 
     useEffect(() => {
         if (!libraryStatus?.loaded) return;
