@@ -27,7 +27,6 @@ from fastapi import (
     Depends,
     FastAPI,
     File,
-    Form,
     HTTPException,
     Query,
     Request,
@@ -171,6 +170,14 @@ from .usb_manager import (
     UsbProfileManager,
     UsbSyncEngine,
     refuse_reason_for_format,
+)
+from .usb_play_history import (
+    PlayHistoryError,
+    add_new_plays,
+    library_tracks,
+    new_plays,
+    read_stick_plays,
+    stick_root,
 )
 from .xml_upload import InvalidLibraryXml, replace_library_xml
 
@@ -397,8 +404,14 @@ COVERS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/api/artwork", StaticFiles(directory=COVERS_DIR), name="artwork")
 
 from .quality_audit.routes import router as quality_router  # noqa: E402
+from .xml_cleaner.routes import router as xml_cleaner_router  # noqa: E402
 
 app.include_router(quality_router)
+app.include_router(xml_cleaner_router)
+
+from .track_edits.routes import router as track_edits_router  # noqa: E402
+
+app.include_router(track_edits_router)
 
 
 # --- DATA MODELS ---
@@ -680,9 +693,11 @@ class MergeReq(BaseModel):
 
 
 class RbxSyncReq(BaseModel):
-    """Tracks by id (``playlist_name`` makes them one playlist) or one library playlist/folder."""
+    """Tracks by id (``playlist_name`` makes them one playlist), one library playlist/folder,
+    or the ``whole_library`` with every playlist."""
 
     track_ids: list[str] = _Field(default_factory=list)
+    whole_library: bool = False
     filename: str | None = "rekordbox_export.xml"
     playlist_id: str | None = None
     playlist_name: str | None = None
@@ -1155,16 +1170,18 @@ def _replace_and_load_xml(src: BinaryIO, target_path: Path) -> Path | None:
     with db_lock():
         if not db.xml_db.flush():
             raise HTTPException(500, "Could not save the current library; nothing was replaced.")
-        return replace_library_xml(src, target_path, db.load_library, _STREAM_CHUNK_BYTES)
+        return replace_library_xml(
+            src,
+            target_path,
+            db.load_library,
+            _STREAM_CHUNK_BYTES,
+            lambda: db.xml_db.load_error,
+        )
 
 
-@app.post("/api/xml/clean", dependencies=[Depends(require_session)])
-async def clean_xml(
-    file: UploadFile = File(...),
-    artist_folder: str = Form("_AUTO_ARTISTS"),
-    label_folder: str = Form("_AUTO_LABELS"),
-):
-    """Load an uploaded Rekordbox XML as the XML library. Cleans nothing (see xml_upload).
+@app.post("/api/xml/import", dependencies=[Depends(require_session)])
+async def import_xml(file: UploadFile = File(...)):
+    """Load an uploaded Rekordbox XML as the XML library. Cleans nothing (see xml_cleaner).
 
     409 in live mode: there it overwrote ``rekordbox.xml`` and reloaded master.db.
     """
@@ -2045,8 +2062,7 @@ def artist_projection_status():
 # ToU guardrails (owner decision, docs/research/implement/inprogress_library-artist-hub.md):
 # the catalogue is fetched WHEN THE USER SELECTS AN ARTIST — never speculatively, never
 # for an artist nobody bound. Every fetch carries a `CallBudget` (hard per-run cap,
-# logged), the payload lands in the sidecar's TTL cache and not in a permanent mirror,
-# and the batch download does NOT inherit `sc_aggressive_mode`.
+# logged), and the payload lands in the sidecar's TTL cache, not in a permanent mirror.
 
 ARTIST_JOB_DOWNLOAD = "download_missing"
 
@@ -3014,8 +3030,6 @@ async def _run_artist_download(
     Per track it calls `sc_downloader.download_track` — the same entry point the
     single-track path uses, so the host allowlist, the size cap, the snipped / 401 / 403
     gates and the dedupe registry all still apply and none of it is reimplemented here.
-    `allow_aggressive=False` is the one deviation: `sc_aggressive_mode` is an opt-in for
-    a track the user picked by hand, and a batch must not inherit it.
 
     Sequential on purpose: parallel fan-out across an artist's catalogue is exactly the
     bulk-scraper shape the ToU guardrails rule out.
@@ -3072,7 +3086,6 @@ async def _run_artist_download(
                     duration_ms=int(track.get("duration_ms") or 0),
                     downloadable=bool(track.get("downloadable")),
                     auth_token=auth_token,
-                    allow_aggressive=False,
                     on_complete=_on_complete,
                 )
                 signalled = await loop.run_in_executor(
@@ -3567,6 +3580,21 @@ def _tag_file_paths(track_ids: list[str]) -> list[str]:
     return paths
 
 
+# A Rekordbox XML stores one star as 51 (five as 255); file tags take 0-5 stars.
+_XML_RATING_STEP = 51
+
+
+def _file_tag_values(updates: dict[str, Any]) -> dict[str, Any]:
+    """``updates`` on the scale of the tag writer: an XML rating above 5 in stars.
+
+    The writer clamps at five stars, so a raw 51 (one star) became five in the file.
+    """
+    rating = updates.get("Rating")
+    if db.mode != "xml" or not isinstance(rating, int) or rating <= 5:
+        return updates
+    return {**updates, "Rating": round(rating / _XML_RATING_STEP)}
+
+
 def _file_tag_writeback(track_ids: list[str], updates: dict[str, Any]) -> dict[str, str]:
     """Mirror ``updates`` into each track's audio file tags, after the library write.
 
@@ -3587,11 +3615,12 @@ def _file_tag_writeback(track_ids: list[str], updates: dict[str, Any]) -> dict[s
         return dict.fromkeys(track_ids, "error")
     if not enabled:
         return status
+    values = _file_tag_values(updates)
     for tid in status:
         try:
             src = (db.get_track_details(tid) or {}).get("path")
             if src and not str(src).startswith(_STREAMING_PREFIXES):
-                ok = audio_tags.write_tags(src, updates)
+                ok = audio_tags.write_tags(src, values)
                 status[tid] = "written" if ok else "failed"
         except Exception as exc:
             logger.warning(f"Tag write-back skipped for {tid}: {exc}")
@@ -3920,45 +3949,27 @@ class UsbHistoryReq(BaseModel):
 @app.post("/api/usb/history", dependencies=[Depends(require_session)])
 def read_usb_history(r: UsbHistoryReq):
     """
-    Read CDJ-written history (history_entries / history_contents) from a USB stick
-    after a gig. Returns the played tracks per session so the user can review what
-    was played, in what order.
+    Sessions a player recorded on the stick (exportLibrary.db and export.pdb), with the
+    played tracks in order. Reads only; `date` is null when the player stored none.
     """
-    try:
-        from pathlib import Path as _P
-
-        import rbox
-
-        usb = _P(r.drive)
-        if len(r.drive) == 2 and r.drive[1] == ":":
-            usb = _P(r.drive + "\\")
-        db_path = usb / "PIONEER" / "rekordbox" / "exportLibrary.db"
-        if not db_path.exists():
-            raise HTTPException(404, f"No exportLibrary.db on {usb}")
-        ol = rbox.OneLibrary(str(db_path))
-        sessions = []
-        for h in ol.get_histories():
-            children = ol.get_history_contents(h.id) if hasattr(ol, "get_history_contents") else []
-            sessions.append(
-                {
-                    "id": str(h.id),
-                    "name": getattr(h, "name", ""),
-                    "date": getattr(h, "date_created", ""),
-                    "tracks": [
-                        {
-                            "content_id": str(getattr(c, "content_id", c)),
-                            "seq": getattr(c, "seq", 0),
-                        }
-                        for c in children
-                    ],
-                }
-            )
-        return {"sessions": sessions}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"USB history read failed: {e}")
-        raise HTTPException(500, safe_error_message(e))
+    root = stick_root(r.drive)
+    stick = read_stick_plays(root)
+    if not stick.read and not stick.warnings:
+        raise HTTPException(404, f"No exportLibrary.db or export.pdb on {root}")
+    return {
+        "sessions": [
+            {
+                "name": s.name,
+                "date": s.date,
+                "sources": list(s.sources),
+                "tracks": [
+                    {"seq": n, "path": p.path, "title": p.title} for n, p in enumerate(s.plays, 1)
+                ],
+            }
+            for s in stick.sessions
+        ],
+        "warnings": stick.warnings,
+    }
 
 
 @app.post("/api/playlists/folder/create", dependencies=[Depends(require_session)])
@@ -4860,20 +4871,23 @@ def _rbx_export_path(filename: str | None) -> Path:
 
 @app.post("/api/rekordbox/export", dependencies=[Depends(require_session)])
 def rbx_export(r: RbxSyncReq) -> dict[str, Any]:
-    """Write tracks, or one playlist/folder with its NODE tree, as Rekordbox XML into ``EXPORT_DIR``.
+    """Write tracks, one playlist/folder with its NODE tree, or the whole library with all
+    playlists as Rekordbox XML into ``EXPORT_DIR``.
 
     Streaming tracks have no file and are left out (``skipped_streaming``). 400 on a bad
-    name, on ``playlist_id`` together with ``track_ids``, or when nothing exportable is
-    left; 404 for an unknown ``playlist_id``. Right after a live-library load it waits
+    name, on more than one of ``whole_library`` / ``playlist_id`` / ``track_ids``, or when
+    nothing exportable is left; 404 for an unknown ``playlist_id``. Right after a live-library load it waits
     for the beat grids (``BEATGRID_WAIT_TIMEOUT_S``), then 503 rather than writing
     tracks without TEMPO.
     """
     output_path = _rbx_export_path(r.filename)
     name = (r.playlist_name or "").strip() or None
-    if r.playlist_id and r.track_ids:
-        raise HTTPException(400, "Send either track_ids or playlist_id, not both.")
+    if sum(map(bool, (r.whole_library, r.playlist_id, r.track_ids))) > 1:
+        raise HTTPException(400, "Send only one of whole_library, playlist_id and track_ids.")
     try:
-        if r.playlist_id:
+        if r.whole_library:
+            result = RekordboxBridge.export_library(output_path)
+        elif r.playlist_id:
             result = RekordboxBridge.export_playlist(r.playlist_id, output_path, name)
         else:
             result = RekordboxBridge.export_collection(r.track_ids, output_path, name)
@@ -4896,6 +4910,7 @@ def rbx_export(r: RbxSyncReq) -> dict[str, Any]:
         "exported": result.exported,
         "skipped_streaming": result.skipped_streaming,
         "playlist": result.playlist,
+        "playlists": result.playlists,
     }
 
 
@@ -5326,6 +5341,18 @@ async def slice_endpoint(r: SliceReq):
 
 @app.post("/api/audio/render", dependencies=[Depends(require_session)])
 async def render(r: ExportRequest):
+    """Render an edit to ``exports/`` and add the file to the library.
+
+    ``track_id`` is null when no library row was written; ``library_note`` then says why.
+    The file is there either way.
+    """
+    await asyncio.to_thread(_reject_while_rekordbox_runs, "exporting edits")
+
+    def _row_refusal() -> str | None:
+        if _rekordbox_blocks_writes():
+            return "Rekordbox was started during the export."
+        return None
+
     try:
         # SECURITY: Validate source path
         validate_audio_path(r.source_path)
@@ -5344,12 +5371,21 @@ async def render(r: ExportRequest):
         if not safe_name.endswith((".wav", ".mp3", ".flac")):
             safe_name += ".wav"
 
-        tid = await asyncio.to_thread(
-            AudioEngine.render_segment, r.source_path, r.cuts, safe_name, r.fade_in, r.fade_out
+        edit = await asyncio.to_thread(
+            AudioEngine.render_segment,
+            r.source_path,
+            r.cuts,
+            safe_name,
+            r.fade_in,
+            r.fade_out,
+            row_refusal=_row_refusal,
         )
         return {
             "status": "success",
-            "track_id": tid,
+            "track_id": edit.track_id,
+            "library_note": safe_error_message_str(edit.library_note)
+            if edit.library_note
+            else None,
             "filename": safe_name,
             "download_url": f"/exports/{safe_name}",
         }
@@ -6740,14 +6776,22 @@ def _is_rekordbox_running() -> bool:
         return False
 
 
+def _rekordbox_blocks_writes() -> bool:
+    """True while Rekordbox runs on the live library; XML mode never scans processes.
+
+    ``getattr``: test stubs for ``db`` carry no ``mode``.
+    """
+    return getattr(db, "mode", None) == "live" and _is_rekordbox_running()
+
+
 def _reject_while_rekordbox_runs(action: str) -> None:
     """409 while Rekordbox runs on the live library; XML mode returns without a process scan.
 
     Rekordbox keeps master.db open and overwrites or corrupts rows written behind its back.
     Call it first in the handler, outside any ``try``: a catch-all ``except Exception``
-    would turn the 409 into a 500. ``getattr``: test stubs for ``db`` carry no ``mode``.
+    would turn the 409 into a 500.
     """
-    if getattr(db, "mode", None) == "live" and _is_rekordbox_running():
+    if _rekordbox_blocks_writes():
         raise HTTPException(409, f"Rekordbox is running. Close it before {action}.")
 
 
@@ -7781,55 +7825,55 @@ class PlayCountResolveItem(BaseModel):
 
 
 class PlayCountResolveRequest(BaseModel):
-    resolutions: list[PlayCountResolveItem]
+    resolutions: list[PlayCountResolveItem] = []
     usb_root: str
-    usb_xml_path: str
+    usb_xml_path: str = ""
+    # Add the new plays of the stick's own history; the server reads them again.
+    history: bool = False
 
 
 @app.get("/api/usb/playcount/diff")
-async def usb_playcount_diff(usb_root: str, usb_xml_path: str):
+def usb_playcount_diff(usb_root: str, usb_xml_path: str = ""):
     """
-    Compare play counts between the PC Rekordbox library and a USB drive.
+    Plays on a USB drive against the play counts of the PC library.
 
-    Query params:
-      usb_root     — absolute path to USB root (e.g. "E:\\")
-      usb_xml_path — path to the Rekordbox XML on the USB drive
+    `source` "history": a player recorded sessions on the stick. `auto` holds one row per
+    track played since the last sync (PC count + new plays), `history` the sessions.
+    `source` "xml": no session on the stick, but the XML this app writes: the three-way
+    diff of both counts. `source` "none": neither.
 
     Returns:
-      {status, data: {auto: [...], conflicts: [...], last_sync_ts: float}}
+      {status, data: {source, auto: [...], conflicts: [...], last_sync_ts, history,
+       warnings: [...], can_apply}}
     """
     logger.info("[USB-PC] playcount diff: usb_root=%s xml=%s", usb_root, usb_xml_path)
+    if not db.loaded:
+        raise HTTPException(status_code=400, detail="Library not loaded")
     try:
-        # Load last-sync metadata
-        meta = load_usb_sync_meta(usb_root)
-        last_sync_ts = float(meta.get("last_sync_ts", 0.0))
-
-        # Read USB tracks from XML
-        usb_tracks = read_usb_xml_playcounts(usb_xml_path)
-        if not usb_tracks:
-            logger.warning("[USB-PC] no tracks found in USB XML: %s", usb_xml_path)
-
-        # Read PC tracks from live DB
-        if not db.loaded:
-            raise HTTPException(status_code=400, detail="Library not loaded")
-
-        pc_tracks_raw = db.get_all_tracks()
-        pc_tracks = []
-        for t in pc_tracks_raw:
-            pc_tracks.append(
-                {
-                    # live cache rows carry "ID", XML rows "TrackID"
-                    "track_id": str(t.get("TrackID") or t.get("ID") or t.get("track_id") or ""),
-                    "title": t.get("Name") or t.get("Title") or t.get("title") or "",
-                    "artist": t.get("Artist") or t.get("artist") or "",
-                    "play_count": int(t.get("PlayCount") or t.get("play_count") or 0),
-                    "last_played": float(t.get("last_played") or 0.0),
-                }
-            )
-
-        result = diff_playcounts(pc_tracks, usb_tracks, last_sync_ts)
-        result["last_sync_ts"] = last_sync_ts
-        return {"status": "ok", "data": result}
+        root = stick_root(usb_root)
+        stick = read_stick_plays(root)
+        live = _live_master_db_path() is not None
+        if stick.sessions:
+            plays = new_plays(root, db, stick)
+            result = {
+                "source": "history",
+                "auto": list(plays.tracks.values()),
+                "conflicts": [],
+                "last_sync_ts": plays.last_sync_ts,
+                "history": plays.as_diff(),
+                "can_apply": live,
+            }
+        else:
+            last_sync_ts = float(load_usb_sync_meta(usb_root).get("last_sync_ts", 0.0))
+            usb_tracks = read_usb_xml_playcounts(usb_xml_path) if usb_xml_path else []
+            result = {
+                **diff_playcounts(library_tracks(db), usb_tracks, last_sync_ts),
+                "source": "xml" if usb_tracks else "none",
+                "last_sync_ts": last_sync_ts,
+                "history": None,
+                "can_apply": True,
+            }
+        return {"status": "ok", "data": {**result, "warnings": stick.warnings}}
     except HTTPException:
         raise
     except Exception as exc:
@@ -7847,10 +7891,16 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
     Live mode: 409 while Rekordbox runs. XML library: no master.db, so only the USB XML
     is patched and ``pc_db_skipped`` is true.
 
-    Request body: {resolutions: [...], usb_root, usb_xml_path}
+    ``history: true`` ignores ``resolutions``: the new plays of the stick's history are
+    read again and added to master.db (``new_plays`` in the result). On the stick only
+    the app's own sync file changes. 409 without a live library.
+
+    Request body: {resolutions: [...], usb_root, usb_xml_path, history}
     Returns: {status, data: {committed, usb_updated, pc_db_skipped, errors}}
     """
     _reject_while_rekordbox_runs("syncing play counts")
+    if body.history:
+        master_db = _require_live_master_db("Counting plays")
     live_db_path = _live_master_db_path()
     pc_db_path = str(live_db_path) if live_db_path is not None else None
     logger.info(
@@ -7860,14 +7910,19 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
     )
     try:
         resolutions_dicts = [r.model_dump() for r in body.resolutions]
-        result = await asyncio.get_event_loop().run_in_executor(
-            None,
-            lambda: resolve_playcounts(resolutions_dicts, pc_db_path, body.usb_xml_path),
-        )
+
+        def _resolve() -> dict:
+            if body.history:
+                return add_new_plays(stick_root(body.usb_root), db, master_db)
+            return resolve_playcounts(resolutions_dicts, pc_db_path, body.usb_xml_path)
+
+        result = await asyncio.get_event_loop().run_in_executor(None, _resolve)
         # The next diff reads the library cache, not master.db.
         for tid, count in result.get("pc_counts", {}).items():
             if tid in db.tracks:
                 db.tracks[tid]["PlayCount"] = count
+        if body.history:
+            return {"status": "ok", "data": result}
 
         # Update sync metadata timestamp
         meta = load_usb_sync_meta(body.usb_root)
@@ -7881,6 +7936,8 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
         return {"status": "ok", "data": result}
     except HTTPException:
         raise
+    except PlayHistoryError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except Exception as exc:
         logger.error("[USB-PC] playcount resolve error: %s", exc, exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))

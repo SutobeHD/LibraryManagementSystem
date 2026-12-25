@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read or plant player history in a test stick's exportLibrary.db (Windows dev tool).
+"""Read or plant player history in a test stick's exportLibrary.db or export.pdb (dev tool).
 
 rbox 0.1.7 cannot create `history` rows (`create_history` fails on every call),
 so a test stick gets them the way a player writes them: straight into the
@@ -10,6 +10,11 @@ stick.
 
     python scripts/dev/stick_history.py dump   <db>
     python scripts/dev/stick_history.py inject <db> [--lists 3] [--plays 8] [--seed 7]
+    python scripts/dev/stick_history.py grow   <db> [--plays 8] [--seed 7]
+
+`grow` adds plays to the last list, like a set that went on. An `export.pdb` as <db>
+gets the rows a Device-Library player writes: tables 0x11 (list id, name) and 0x12
+(track id, list id, position). That works on every system and needs no Rekordbox.
 
 `inject` writes what a OneLibrary player records per session (schema of the
 template, app/templates/exportLibrary_template.db):
@@ -32,6 +37,7 @@ import importlib.util
 import json
 import random
 import re
+import struct
 import sys
 from pathlib import Path
 
@@ -179,18 +185,121 @@ def inject(db: CipherDb, lists: int, plays: int, seed: int) -> dict:
     return {"lists": lists, "plays": planted}
 
 
+def grow(db: CipherDb, plays: int, seed: int) -> dict:
+    """Add `plays` plays to the last list."""
+    ids = sorted(int(r[0] or 0) for r in db.query("SELECT content_id FROM content"))
+    hid = int(db.query("SELECT max(history_id) FROM history WHERE attribute = 0")[0][0] or 0)
+    if not ids or not hid:
+        raise RuntimeError("no content rows or no list")
+    top = int(
+        db.query(
+            f"SELECT coalesce(max(sequenceNo), 0) FROM history_content WHERE history_id={hid}"
+        )[0][0]
+        or 0
+    )
+    played = random.Random(seed).choices(ids, k=plays)
+    for seq, cid in enumerate(played, start=top + 1):
+        db.query(
+            "INSERT INTO history_content (history_id, content_id, sequenceNo) "
+            f"VALUES ({hid}, {cid}, {seq})"
+        )
+    return {"list": hid, "plays": plays}
+
+
+def _pdb_history(data: bytes) -> tuple[list[tuple[str, list[int]]], list[int]]:
+    """`(lists with their track ids in order, all track ids)` of an export.pdb."""
+    from app import usb_play_history as reader
+
+    names = {
+        struct.unpack_from("<I", data, pos)[0]: reader._pdb_string(data, pos + 4)
+        for pos in reader._pdb_rows(data, reader.T_HIST_PL)
+    }
+    plays: dict[int, list[tuple[int, int]]] = {}
+    for pos in reader._pdb_rows(data, reader.T_HIST_E):
+        track_id, list_id, index = struct.unpack_from("<III", data, pos)
+        plays.setdefault(list_id, []).append((index, track_id))
+    ids = [
+        struct.unpack_from("<I", data, pos + 0x48)[0]
+        for pos in reader._pdb_rows(data, reader.T_TRACKS)
+    ]
+    return [(n, [t for _i, t in sorted(plays.get(i, []))]) for i, n in sorted(names.items())], ids
+
+
+def plant_pdb(path: Path, lists: list[tuple[str, list[int]]]) -> None:
+    """Make `lists` (name, track ids in play order) the history of an export.pdb.
+
+    New data pages go to the end of the file; the index page and the descriptor of
+    tables 0x11 / 0x12 then point at them.
+    """
+    from app import usb_pdb
+
+    data = bytearray(path.read_bytes())
+    size = usb_pdb.PDB_PAGE_SIZE
+    rows = {
+        usb_pdb.T_HIST_PL: [
+            struct.pack("<I", n) + usb_pdb.encode_devicesql_string(name)
+            for n, (name, _ids) in enumerate(lists, 1)
+        ],
+        usb_pdb.T_HIST_E: [
+            struct.pack("<III", track_id, n, index)
+            for n, (_name, ids) in enumerate(lists, 1)
+            for index, track_id in enumerate(ids, 1)
+        ],
+    }
+    for i in range(struct.unpack_from("<I", data, 8)[0]):
+        at = 0x1C + 16 * i
+        table, empty, index_page, _last = struct.unpack_from("<IIII", data, at)
+        if table not in rows:
+            continue
+        pages = usb_pdb.PdbBuilder._pages_for_rows(rows[table], table)
+        first = len(data) // size
+        for n, page in enumerate(pages):
+            page.page_index = first + n
+            page.next_page = first + n + 1 if n + 1 < len(pages) else empty
+            data += page.build()
+        struct.pack_into("<I", data, index_page * size + 0x0C, first if pages else empty)
+        struct.pack_into("<I", data, at + 12, first + len(pages) - 1 if pages else index_page)
+    struct.pack_into("<I", data, 0x0C, len(data) // size)
+    path.write_bytes(data)
+
+
+def _pdb_command(args: argparse.Namespace) -> dict:
+    lists, ids = _pdb_history(args.db.read_bytes())
+    rng = random.Random(args.seed)
+    if args.command == "inject":
+        if not ids:
+            raise RuntimeError("no track rows")
+        for _ in range(args.lists):
+            played = rng.sample(ids, min(args.plays - 1, len(ids)))
+            lists.append((f"HISTORY {len(lists) + 1:03d}", [*played, played[0]]))
+        plant_pdb(args.db, lists)
+    elif args.command == "grow":
+        if not lists:
+            raise RuntimeError("no list")
+        lists[-1][1].extend(rng.choices(ids, k=args.plays))
+        plant_pdb(args.db, lists)
+    return {"tracks": len(ids), "lists": [{"name": n, "track_ids": t} for n, t in lists]}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
-    ap.add_argument("command", choices=("dump", "inject"))
+    ap.add_argument("command", choices=("dump", "inject", "grow"))
     ap.add_argument("db", type=Path)
     ap.add_argument("--lists", type=int, default=3)
     ap.add_argument("--plays", type=int, default=8, help="plays per list, one of them a replay")
     ap.add_argument("--seed", type=int, default=7)
     args = ap.parse_args(argv)
+    if args.db.suffix.lower() == ".pdb":
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        json.dump(_pdb_command(args), sys.stdout, indent=1, ensure_ascii=False)
+        print()
+        return 0
     db = CipherDb(args.db)
     try:
         if args.command == "inject":
             result = inject(db, args.lists, args.plays, args.seed)
+        elif args.command == "grow":
+            result = grow(db, args.plays, args.seed)
         else:
             result = dump(db)
     finally:

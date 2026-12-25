@@ -70,7 +70,7 @@ Render a discovery view of all repo-local Claude Code capabilities.
 - scripts/regen_maps.py — regenerate docs/MAP.md + MAP_L2.md (slash: /regen-maps)
 - scripts/pipeline_status.py — research pipeline state + open gates (slash: /pipeline)
 - scripts/pipeline_dashboard.py — local web dashboard for the pipeline (slash: /dashboard)
-- scripts/dev_dashboard.py — live dev dashboard on 127.0.0.1:8765 (slash: /devboard)
+- scripts/dev_dashboard.py — live dev dashboard on 127.0.0.1, first free port from 8765; decisions answered by click (slash: /devboard)
 ```
 
 Keep it terse. The point is fast discovery, not exhaustive docs.

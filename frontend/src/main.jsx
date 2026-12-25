@@ -69,7 +69,7 @@ import { HEARTBEAT_INTERVAL_MS, LIBRARY_STATUS_INTERVAL_MS } from './config/cons
 const DjEditDaw = lazy(() => import('./components/daw/DjEditDaw'));
 const SettingsView = lazy(() => import('./components/SettingsView'));
 const RankingView = lazy(() => import('./components/RankingView'));
-const XmlCleanView = lazy(() => import('./components/XmlCleanView'));
+const XmlImportView = lazy(() => import('./components/XmlImportView'));
 const MetadataView = lazy(() => import('./components/MetadataView'));
 const ArtistHubView = lazy(() => import('./components/ArtistHubView'));
 const ImportView = lazy(() => import('./components/ImportView'));
@@ -475,31 +475,29 @@ const TopBar = ({
  * stay fully immersive.
  */
 const WorkspaceNav = ({ items, activeTab, setActiveTab, rightSlot }) => (
-    <div className="flex items-stretch h-7 bg-mx-shell/40 border-b border-line-subtle shrink-0 px-2 gap-1 select-none">
-        {items.map((it) => {
-            const Icon = it.icon;
-            const active = activeTab === it.tab;
-            return (
-                <button
-                    key={it.tab}
-                    onClick={() => setActiveTab(it.tab)}
-                    className={`flex items-center gap-1.5 px-2.5 my-0.5 rounded-sm text-[10px] whitespace-nowrap transition-colors ${
-                        active
-                            ? 'bg-mx-selected text-ink-primary font-medium'
-                            : 'text-ink-secondary hover:text-ink-primary hover:bg-mx-hover'
-                    }`}
-                >
-                    <Icon size={12} className={active ? 'text-amber2' : 'opacity-70'} />
-                    {it.label}
-                </button>
-            );
-        })}
-        {rightSlot && (
-            <>
-                <div className="flex-1 min-w-[8px]" />
-                <div className="flex items-center pr-0.5">{rightSlot}</div>
-            </>
-        )}
+    <div className="flex items-stretch min-h-7 bg-mx-shell/40 border-b border-line-subtle shrink-0 px-2 gap-1 select-none">
+        {/* Wraps: the 12 Utilities tabs are 1124 px wide, the last one was out of reach at 1024. */}
+        <div className="flex flex-wrap grow min-w-0 gap-x-1">
+            {items.map((it) => {
+                const Icon = it.icon;
+                const active = activeTab === it.tab;
+                return (
+                    <button
+                        key={it.tab}
+                        onClick={() => setActiveTab(it.tab)}
+                        className={`flex items-center gap-1.5 h-[23px] px-2.5 my-0.5 rounded-sm text-[10px] whitespace-nowrap transition-colors ${
+                            active
+                                ? 'bg-mx-selected text-ink-primary font-medium'
+                                : 'text-ink-secondary hover:text-ink-primary hover:bg-mx-hover'
+                        }`}
+                    >
+                        <Icon size={12} className={active ? 'text-amber2' : 'opacity-70'} />
+                        {it.label}
+                    </button>
+                );
+            })}
+        </div>
+        {rightSlot && <div className="flex items-center pl-1 pr-0.5">{rightSlot}</div>}
     </div>
 );
 
@@ -907,7 +905,7 @@ const App = () => {
             }
 
             if (submode === 'import') {
-                // Hand off to XmlCleanView — its existing drop-zone handles the upload.
+                // Hand off to XmlImportView — its existing drop-zone handles the upload.
                 setAppMode('xml');
                 setActiveTab('xml');
                 // Don't show the loading splash — the user is about to drop a file.
@@ -1177,7 +1175,7 @@ const App = () => {
                 onUnloadLibrary={handleUnloadLibrary}
             />
 
-            <main className="flex-1 min-h-0 overflow-hidden relative z-10 bg-mx-deepest flex flex-col">
+            <main className="flex-1 min-h-0 overflow-clip relative z-10 bg-mx-deepest flex flex-col">
                 {currentWorkspace.items.length > 1 && (
                     <WorkspaceNav
                         items={currentWorkspace.items}
@@ -1229,6 +1227,7 @@ const App = () => {
                     {isKeptMounted('ranking') && (
                         <ViewPane key="eb-ranking" active={activeView === 'ranking'}>
                             <RankingView
+                                active={activeView === 'ranking'}
                                 libraryStatus={libraryStatus}
                                 onSelectTrack={handleTrackSelect}
                                 onEditTrack={handleTrackEdit}
@@ -1249,7 +1248,7 @@ const App = () => {
                     {/* Everything else mounts only while its tab is active. */}
                     {activeTab === 'xml' && (
                         <ViewPane key="eb-xml">
-                            <XmlCleanView libraryStatus={libraryStatus} />
+                            <XmlImportView />
                         </ViewPane>
                     )}
                     {activeTab === 'insights' && (

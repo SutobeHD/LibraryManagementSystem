@@ -47,6 +47,16 @@ GUARDED: list[tuple[str, str, dict[str, Any] | None]] = [
     ("POST", "/api/rekordbox/import", {"xml_path": "C:/nowhere/rb.xml"}),
     ("POST", "/api/library/scan-folder", {"path": "C:/nowhere"}),
     ("POST", "/api/library/import-paths", {"paths": ["C:/nowhere/a.mp3"]}),
+    (
+        "POST",
+        "/api/audio/render",
+        {
+            "source_path": "C:/nowhere/a.mp3",
+            "filename": "a",
+            "cuts": [{"start": 0, "end": 1}],
+            "output_name": "a.mp3",
+        },
+    ),
     ("POST", "/api/tools/duplicates/merge", {"keep_id": "1", "remove_ids": ["2"]}),
     ("POST", "/api/tools/duplicates/merge-all", None),
     ("POST", "/api/duplicates/merge", {"keep_path": "C:/a.mp3", "remove_paths": ["C:/b.mp3"]}),
@@ -112,6 +122,8 @@ def tripwires(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     ):
         monkeypatch.setattr(owner, attr, _wire(f"{owner.__name__}.{attr}"))
     monkeypatch.setattr(main, "_sc_access_token", lambda: None)  # no keyring, no network
+    # An XML library passes the guard, so the play-count route would write under usb_root.
+    monkeypatch.setattr(main, "save_usb_sync_meta", lambda _root, _meta: None)
     return hit
 
 
