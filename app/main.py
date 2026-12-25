@@ -95,6 +95,7 @@ KEYRING_SC_TOKEN = "sc_token"
 from . import (
     audio_tags,
     download_registry,
+    duplicate_live_merge,
     folder_watcher,
     playable_audio,
     terminate_worker_processes,
@@ -3751,8 +3752,8 @@ _LIVE_DELETE_REFUSED = (
     "Remove the track in Rekordbox."
 )
 _LIVE_MERGE_REFUSED = (
-    "Merging duplicates is not supported for the Rekordbox library yet: it cannot "
-    "remove a track. Remove the duplicates in Rekordbox."
+    "This merge removes tracks, which the Rekordbox library does not support. "
+    "Merge them in Utilities > Duplicates: the duplicates stay there, marked."
 )
 
 
@@ -3760,8 +3761,9 @@ def _reject_track_delete_in_live_mode(detail: str = _LIVE_DELETE_REFUSED) -> Non
     """409 in live mode: rbox 0.1.7 has no way to delete a djmdContent row.
 
     The old live path dropped the track from the in-memory cache only and reported
-    success; the track was back after the next restart. The duplicate merges removed
-    nothing and answered ok (one of them first added the master to playlists).
+    success; the track was back after the next restart. ``/api/tools/duplicates/*``
+    removed nothing and answered ok. The merge that deletes nothing is
+    ``POST /api/duplicates/merge`` (app/duplicate_live_merge.py).
     """
     if getattr(db, "mode", None) == "live":
         raise HTTPException(409, detail)
@@ -8449,6 +8451,13 @@ class DuplicateMergeRequest(BaseModel):
     merge_play_counts: bool = True
 
 
+class DuplicateMergeUndoRequest(BaseModel):
+    """Undo one live merge; ``skip_changed`` leaves what was edited since as it is."""
+
+    run_id: str
+    skip_changed: bool = False
+
+
 # Name kept: the remix-detector research doc builds on it.
 _fingerprint_python_fallback = fingerprint_pcm_md5
 
@@ -8611,14 +8620,42 @@ def _dup_member_info(path: str, index: Mapping[str, list[Mapping[str, Any]]]) ->
     return track_meta
 
 
+def _dup_library_index() -> dict[str, list[Mapping[str, Any]]]:
+    if not db.loaded:
+        return {}
+    try:
+        return _dup_location_index(db.get_all_tracks() or [])
+    except Exception as exc:
+        logger.warning("[DUP] library index failed, groups stay unenriched: %s", exc)
+        return {}
+
+
+def _dup_job_with_current_plays(job: Mapping[str, Any]) -> dict[str, Any]:
+    """The job with today's play counts: a merge or its undo changes them after the scan.
+
+    A track that left the library keeps the count of the scan.
+    """
+    index = _dup_library_index() if job.get("groups") else {}
+    if not index:
+        return dict(job)
+
+    def current(member: Mapping[str, Any]) -> dict[str, Any]:
+        rows = index.get(_dup_location_key(member["path"]))
+        if not rows:
+            return dict(member)
+        return {**member, "play_count": int(rows[0].get("PlayCount") or 0)}
+
+    return {
+        **job,
+        "groups": [
+            {**g, "duplicates": [current(m) for m in g["duplicates"]]} for g in job["groups"]
+        ],
+    }
+
+
 def _enrich_duplicate_groups(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Scan groups -> UI groups: ``members`` become ``duplicates`` with library metadata."""
-    index: dict[str, list[Mapping[str, Any]]] = {}
-    if groups and db.loaded:
-        try:
-            index = _dup_location_index(db.get_all_tracks() or [])
-        except Exception as exc:
-            logger.warning("[DUP] library index failed, groups stay unenriched: %s", exc)
+    index = _dup_library_index() if groups else {}
     return [
         {
             **{k: v for k, v in group.items() if k != "members"},
@@ -8797,6 +8834,7 @@ async def duplicates_latest():
     if not _dup_jobs:
         return {"status": "ok", "data": None}
     job_id, job = max(_dup_jobs.items(), key=lambda kv: kv[1].get("start_time") or 0)
+    job = await asyncio.to_thread(_dup_job_with_current_plays, job)
     return {"status": "ok", "data": {"job_id": job_id, **job}}
 
 
@@ -8817,29 +8855,69 @@ async def duplicates_results(job_id: str):
     if not job_id or job_id not in _dup_jobs:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
 
-    job = _dup_jobs[job_id]
+    job = await asyncio.to_thread(_dup_job_with_current_plays, _dup_jobs[job_id])
     return {"status": "ok", "data": job}
+
+
+def _dup_merge_ids(body: DuplicateMergeRequest) -> tuple[str, list[str]]:
+    """``(kept id, duplicate ids)`` for the request's paths. Caller holds ``db_lock``.
+
+    Every library entry at each path; a second row at the kept track's own path is a
+    duplicate too.
+    """
+    if not body.keep_path:
+        raise HTTPException(status_code=400, detail="keep_path is required")
+    if not body.remove_paths:
+        raise HTTPException(status_code=400, detail="remove_paths must be non-empty")
+    if not db.loaded:
+        raise HTTPException(status_code=400, detail="Library not loaded")
+    index = _dup_location_index(db.get_all_tracks() or [])
+    masters = index.get(_dup_location_key(body.keep_path))
+    master_id = merge_track_id(masters[0]) if masters else ""
+    if not master_id:
+        raise HTTPException(status_code=404, detail=f"Master track not found: {body.keep_path}")
+    return master_id, [
+        merge_track_id(t)
+        for path in [body.keep_path, *body.remove_paths]
+        for t in index.get(_dup_location_key(path), [])
+    ]
+
+
+def _live_merge_answer(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Run one live merge call; its refusals become 404 / 409, a failed write 500."""
+    try:
+        return {"status": "ok", "data": call()}
+    except duplicate_live_merge.UndoConflict as exc:
+        detail = {"message": str(exc), "conflicts": exc.conflicts, "can_skip": exc.can_skip}
+        raise HTTPException(409, detail) from exc
+    except duplicate_live_merge.MergeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except duplicate_live_merge.WriteFailed as exc:
+        raise HTTPException(500, str(exc)) from exc
 
 
 @app.post("/api/duplicates/merge", dependencies=[Depends(require_session)])
 def duplicates_merge(body: DuplicateMergeRequest):
     """
-    Merge duplicate tracks: keep one master, remove duplicates from the library.
+    Merge duplicate tracks: keep one master, fold the others into it.
+
+    XML library: the duplicates leave the library. Live library: they stay, marked in
+    their comment, and the merge can be undone (app/duplicate_live_merge.py). No audio
+    file is deleted or changed in either mode.
 
     If merge_play_counts is True, the master's play count is set to the sum
     of all merged tracks' play counts.
 
-    The actual file deletion is NOT performed (non-destructive) — only the
-    library entries are removed.  The caller can delete files separately.
-
-    Sync handler (FastAPI threadpool): db deletes + save block, and holding
-    the write lock must not stall the event loop.
+    Sync handler (FastAPI threadpool): the writes block, and holding the write
+    lock must not stall the event loop.
 
     Request body: {keep_path, remove_paths, merge_play_counts}
-    Returns: {status, data: {removed, merged_play_count}}
+    Returns: {status, data: {removed, merged_play_count, playlist_entries_moved}}; live
+    adds {run_id, marked, entries_dropped, plays_added, duplicates: [{..., stays}]}
     """
     _reject_while_rekordbox_runs("merging duplicates")
-    _reject_track_delete_in_live_mode(_LIVE_MERGE_REFUSED)
     logger.info(
         "[DUP] merge: keep=%s remove=%d paths merge_pc=%s",
         body.keep_path,
@@ -8847,31 +8925,24 @@ def duplicates_merge(body: DuplicateMergeRequest):
         body.merge_play_counts,
     )
     try:
-        if not body.keep_path or not isinstance(body.keep_path, str):
-            raise HTTPException(status_code=400, detail="keep_path is required")
-        if not isinstance(body.remove_paths, list) or len(body.remove_paths) == 0:
-            raise HTTPException(status_code=400, detail="remove_paths must be non-empty")
-        if not db.loaded:
-            raise HTTPException(status_code=400, detail="Library not loaded")
-
-        # One lock span: the location index is a snapshot, the deletes must
+        # One lock span: the location index is a snapshot, the writes must
         # act on that same library state.
         with db_lock():
-            index = _dup_location_index(db.get_all_tracks() or [])
-
-            masters = index.get(_dup_location_key(body.keep_path))
-            master_id = merge_track_id(masters[0]) if masters else ""
-            if not master_id:
-                raise HTTPException(
-                    status_code=404, detail=f"Master track not found: {body.keep_path}"
+            master_id, remove_ids = _dup_merge_ids(body)
+            if getattr(db, "mode", None) == "live":
+                answer = _live_merge_answer(
+                    lambda: duplicate_live_merge.merge(
+                        db, master_id, remove_ids, body.merge_play_counts
+                    )
                 )
-            # Every library entry at each path; a second row at the master's own
-            # path is a duplicate too.
-            remove_ids = [
-                merge_track_id(t)
-                for path in [body.keep_path, *body.remove_paths]
-                for t in index.get(_dup_location_key(path), [])
-            ]
+                done = answer["data"]
+                done.update(
+                    removed=0,
+                    marked=len(done["duplicates"]),
+                    merged_play_count=done["play_count"],
+                    playlist_entries_moved=done["entries_moved"],
+                )
+                return answer
             result = merge_tracks(db, master_id, remove_ids, body.merge_play_counts)
             db.save()
 
@@ -8894,6 +8965,35 @@ def duplicates_merge(body: DuplicateMergeRequest):
     except Exception as exc:
         logger.error("[DUP] merge error: %s", exc, exc_info=True)
         raise HTTPException(status_code=500, detail=safe_error_message(exc))
+
+
+@app.post("/api/duplicates/merge/preview", dependencies=[Depends(require_session)])
+def duplicates_merge_preview(body: DuplicateMergeRequest):
+    """What a live merge would move and what stays on the duplicates. Writes nothing."""
+    with db_lock():
+        master_id, remove_ids = _dup_merge_ids(body)
+        return _live_merge_answer(
+            lambda: duplicate_live_merge.preview(db, master_id, remove_ids, body.merge_play_counts)
+        )
+
+
+@app.get("/api/duplicates/merges")
+def duplicates_merges():
+    """``{mode, merges}``: the library mode and the live merges that can still be undone."""
+    mode = getattr(db, "mode", None)
+    if mode != "live" or not db.loaded:
+        return {"status": "ok", "data": {"mode": mode, "merges": []}}
+    return _live_merge_answer(
+        lambda: {"mode": mode, "merges": duplicate_live_merge.list_merges(db)}
+    )
+
+
+@app.post("/api/duplicates/merge/undo", dependencies=[Depends(require_session)])
+def duplicates_merge_undo(body: DuplicateMergeUndoRequest):
+    """Put playlists, play count and comments back. 409 ``{message, conflicts, can_skip}``
+    when something changed since the merge."""
+    _reject_while_rekordbox_runs("undoing a merge")
+    return _live_merge_answer(lambda: duplicate_live_merge.undo(db, body.run_id, body.skip_changed))
 
 
 if __name__ == "__main__":
