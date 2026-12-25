@@ -2757,7 +2757,7 @@ Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
 - `formatDuration()`
 - `mergeConfirmText()` — const mergedMembers = (group, keepPath, removePaths, maxRows) => { const members = (group?.duplicat…
 - `liveMergeConfirmText()` — const staysText = (s = {}) => [ s.my_tags?.length && `My Tags ${names(s.my_tags)}`, s.rating && `ra…
-- `mergesOfGroup()` — export const mergeSummary = ({ entries_moved = 0, entries_dropped = 0, plays_added = 0 }) => [ `${c…
+- `playsByPath()` — export const mergeSummary = ({ entries_moved = 0, entries_dropped = 0, plays_added = 0 }) => [ `${c…
 
 ### `frontend/src/utils/duplicateMaster.test.js`
 
@@ -5291,6 +5291,7 @@ Duplicate scan routes: start returns at once, one scan at a time, cancel, latest
 - `test_scan_runs_in_background_409_while_running_then_cancel()`
 - `test_scan_without_duplicates_is_done_with_no_groups()`
 - `test_scan_done_groups_carry_classes()`
+- `test_finished_scan_serves_the_librarys_current_play_counts()`
 - `test_latest_without_scans_is_null()`
 - `test_old_finished_jobs_are_pruned()`
 - `test_scan_task_ending_without_status_does_not_block_next_scan()`

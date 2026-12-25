@@ -205,6 +205,12 @@ const pathKey = (path) => (path || '').replaceAll('/', '\\').toLowerCase();
 
 export const samePath = (a, b) => pathKey(a) === pathKey(b);
 
+/** `{path: play count}` of all scan groups (GET /api/duplicates/results reads today's counts). */
+export const playsByPath = (groups) =>
+    Object.fromEntries(
+        (groups || []).flatMap((g) => (g.duplicates || []).map((t) => [t.path, t.play_count ?? 0]))
+    );
+
 /** The merges (GET /api/duplicates/merges) that folded a track of this group into another. */
 export const mergesOfGroup = (group, merges) => {
     const paths = new Set((group?.duplicates || []).map((t) => pathKey(t.path)));

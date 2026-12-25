@@ -63,6 +63,7 @@ import {
     mergeConfirmText,
     mergesOfGroup,
     mergeSummary,
+    playsByPath,
     samePath,
 } from '../utils/duplicateMaster';
 import { announceLibraryTracksChanged } from '../utils/libraryEvents';
@@ -297,9 +298,10 @@ const TrackCard = ({
  *   group           — {master, match_class, confidence, similarity, duplicates: [{path,...}]}
  *   mode            — library mode ('live' / 'xml'; null until known: no merge yet)
  *   merges          — live merges of this group's tracks (GET /api/duplicates/merges)
+ *   plays           — {path: play count} read after a merge or an undo; else the scan's
  *   onMergeSuccess  — called when a merge or an undo changed the library
  */
-const GroupDetail = ({ group, mode, merges, onMergeSuccess }) => {
+const GroupDetail = ({ group, mode, merges, plays, onMergeSuccess }) => {
     const live = mode === 'live';
     const members = useMemo(() => group.duplicates || [], [group]);
     const isMerged = useCallback(
@@ -489,7 +491,10 @@ const GroupDetail = ({ group, mode, merges, onMergeSuccess }) => {
                     return (
                         <TrackCard
                             key={track.path || i}
-                            track={track}
+                            track={{
+                                ...track,
+                                play_count: plays[track.path] ?? track.play_count,
+                            }}
                             isMaster={isMaster}
                             willRemove={willRemove}
                             live={live}
@@ -679,6 +684,8 @@ const DuplicateView = () => {
     const [classFilter, setClassFilter] = useState('all');
     const [selectedGroupIdx, setSelectedGroupIdx] = useState(0);
     const [library, setLibrary] = useState({ mode: null, merges: [] });
+    // Kept apart from `groups`: new groups would reset the kept track and the ticks.
+    const [plays, setPlays] = useState({});
     const menu = useContextMenu();
     const pollRef = useRef(null);
     // Bumped to orphan an in-flight poll (new scan, unmount): its answer is dropped.
@@ -711,6 +718,7 @@ const DuplicateView = () => {
         if (data.status === 'done') {
             const g = data.groups || [];
             setGroups(g);
+            setPlays({});
             setFinishedAt(data.finished_time || null);
             setClassFilter('all');
             setSelectedGroupIdx(0);
@@ -898,6 +906,18 @@ const DuplicateView = () => {
     useEffect(() => {
         loadMerges();
     }, [loadMerges]);
+
+    // A merge or an undo changes play counts: the cards show the library's, not the scan's.
+    const refreshAfterMerge = useCallback(async () => {
+        loadMerges();
+        if (!jobId) return;
+        try {
+            const res = await api.get('/api/duplicates/results', { params: { job_id: jobId } });
+            setPlays(playsByPath(res.data?.data?.groups));
+        } catch (e) {
+            log('error', 'play counts not refreshed', e);
+        }
+    }, [jobId, loadMerges]);
 
     const classCounts = useMemo(() => {
         const counts = { exact: 0, encode: 0, partial: 0 };
@@ -1136,7 +1156,8 @@ const DuplicateView = () => {
                                 group={selectedGroup}
                                 mode={library.mode}
                                 merges={selectedMerges}
-                                onMergeSuccess={loadMerges}
+                                plays={plays}
+                                onMergeSuccess={refreshAfterMerge}
                             />
                         )}
                     </div>

@@ -10,6 +10,7 @@ import {
     mergeConfirmText,
     mergesOfGroup,
     mergeSummary,
+    playsByPath,
 } from './duplicateMaster.js';
 
 test('autoMasterPath keeps the scan reference over a higher library bitrate', () => {
@@ -248,4 +249,18 @@ test('mergesOfGroup finds a group by its merged tracks, whatever the path spelli
     assert.deepEqual(mergesOfGroup({ duplicates: [{ path: 'C:/m/Song.aiff' }] }, [merge]), []);
     assert.deepEqual(mergesOfGroup(songGroup, null), []);
     assert.equal(mergeSummary(merge), '1 playlist entry moved, 1 play added');
+});
+
+test('playsByPath maps every track of every group to its play count', () => {
+    const groups = [
+        {
+            duplicates: [
+                { path: 'C:/m/a.mp3', play_count: 3 },
+                { path: 'C:/m/a.flac', play_count: 1 },
+            ],
+        },
+        { duplicates: [{ path: 'C:/m/b.mp3' }] },
+    ];
+    assert.deepEqual(playsByPath(groups), { 'C:/m/a.mp3': 3, 'C:/m/a.flac': 1, 'C:/m/b.mp3': 0 });
+    assert.deepEqual(playsByPath(undefined), {});
 });

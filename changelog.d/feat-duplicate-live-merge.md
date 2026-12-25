@@ -12,3 +12,5 @@
     first and kept. Two merges that added plays to the same track are undone
     newest first. Before the first merge of a session the app saves a copy
     of `master.db` (`master.db.dupmergebak-...`, the last 3 are kept).
+  - Fixed: the "Plays" value on the cards of a group follows a merge and its
+    undo. Before, it kept the number from the scan.

@@ -8563,14 +8563,42 @@ def _dup_member_info(path: str, index: Mapping[str, list[Mapping[str, Any]]]) ->
     return track_meta
 
 
+def _dup_library_index() -> dict[str, list[Mapping[str, Any]]]:
+    if not db.loaded:
+        return {}
+    try:
+        return _dup_location_index(db.get_all_tracks() or [])
+    except Exception as exc:
+        logger.warning("[DUP] library index failed, groups stay unenriched: %s", exc)
+        return {}
+
+
+def _dup_job_with_current_plays(job: Mapping[str, Any]) -> dict[str, Any]:
+    """The job with today's play counts: a merge or its undo changes them after the scan.
+
+    A track that left the library keeps the count of the scan.
+    """
+    index = _dup_library_index() if job.get("groups") else {}
+    if not index:
+        return dict(job)
+
+    def current(member: Mapping[str, Any]) -> dict[str, Any]:
+        rows = index.get(_dup_location_key(member["path"]))
+        if not rows:
+            return dict(member)
+        return {**member, "play_count": int(rows[0].get("PlayCount") or 0)}
+
+    return {
+        **job,
+        "groups": [
+            {**g, "duplicates": [current(m) for m in g["duplicates"]]} for g in job["groups"]
+        ],
+    }
+
+
 def _enrich_duplicate_groups(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Scan groups -> UI groups: ``members`` become ``duplicates`` with library metadata."""
-    index: dict[str, list[Mapping[str, Any]]] = {}
-    if groups and db.loaded:
-        try:
-            index = _dup_location_index(db.get_all_tracks() or [])
-        except Exception as exc:
-            logger.warning("[DUP] library index failed, groups stay unenriched: %s", exc)
+    index = _dup_library_index() if groups else {}
     return [
         {
             **{k: v for k, v in group.items() if k != "members"},
@@ -8749,6 +8777,7 @@ async def duplicates_latest():
     if not _dup_jobs:
         return {"status": "ok", "data": None}
     job_id, job = max(_dup_jobs.items(), key=lambda kv: kv[1].get("start_time") or 0)
+    job = await asyncio.to_thread(_dup_job_with_current_plays, job)
     return {"status": "ok", "data": {"job_id": job_id, **job}}
 
 
@@ -8769,7 +8798,7 @@ async def duplicates_results(job_id: str):
     if not job_id or job_id not in _dup_jobs:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
 
-    job = _dup_jobs[job_id]
+    job = await asyncio.to_thread(_dup_job_with_current_plays, _dup_jobs[job_id])
     return {"status": "ok", "data": job}
 
 
