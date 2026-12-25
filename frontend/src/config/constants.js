@@ -26,6 +26,10 @@ export const BACKEND_HEALTH_TIMEOUT_MS = 2000;
 // before we declare the render hung.
 export const RENDER_API_TIMEOUT_MS = 180000;
 
+// Toast time for "file saved, but not in the library: <reason>" - longer than the
+// default because the reason has to be read.
+export const LIBRARY_NOTE_TOAST_MS = 10000;
+
 // Delay before we revoke a generated blob: URL after triggering a download.
 // Browsers occasionally fetch the same URL twice (preview + download), so
 // holding it for a few seconds avoids a "Network error" on the second hit.

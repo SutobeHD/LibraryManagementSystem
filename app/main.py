@@ -5349,6 +5349,18 @@ async def slice_endpoint(r: SliceReq):
 
 @app.post("/api/audio/render", dependencies=[Depends(require_session)])
 async def render(r: ExportRequest):
+    """Render an edit to ``exports/`` and add the file to the library.
+
+    ``track_id`` is null when no library row was written; ``library_note`` then says why.
+    The file is there either way.
+    """
+    await asyncio.to_thread(_reject_while_rekordbox_runs, "exporting edits")
+
+    def _row_refusal() -> str | None:
+        if _rekordbox_blocks_writes():
+            return "Rekordbox was started during the export."
+        return None
+
     try:
         # SECURITY: Validate source path
         validate_audio_path(r.source_path)
@@ -5367,12 +5379,21 @@ async def render(r: ExportRequest):
         if not safe_name.endswith((".wav", ".mp3", ".flac")):
             safe_name += ".wav"
 
-        tid = await asyncio.to_thread(
-            AudioEngine.render_segment, r.source_path, r.cuts, safe_name, r.fade_in, r.fade_out
+        edit = await asyncio.to_thread(
+            AudioEngine.render_segment,
+            r.source_path,
+            r.cuts,
+            safe_name,
+            r.fade_in,
+            r.fade_out,
+            row_refusal=_row_refusal,
         )
         return {
             "status": "success",
-            "track_id": tid,
+            "track_id": edit.track_id,
+            "library_note": safe_error_message_str(edit.library_note)
+            if edit.library_note
+            else None,
             "filename": safe_name,
             "download_url": f"/exports/{safe_name}",
         }
@@ -6763,14 +6784,22 @@ def _is_rekordbox_running() -> bool:
         return False
 
 
+def _rekordbox_blocks_writes() -> bool:
+    """True while Rekordbox runs on the live library; XML mode never scans processes.
+
+    ``getattr``: test stubs for ``db`` carry no ``mode``.
+    """
+    return getattr(db, "mode", None) == "live" and _is_rekordbox_running()
+
+
 def _reject_while_rekordbox_runs(action: str) -> None:
     """409 while Rekordbox runs on the live library; XML mode returns without a process scan.
 
     Rekordbox keeps master.db open and overwrites or corrupts rows written behind its back.
     Call it first in the handler, outside any ``try``: a catch-all ``except Exception``
-    would turn the 409 into a 500. ``getattr``: test stubs for ``db`` carry no ``mode``.
+    would turn the 409 into a 500.
     """
-    if getattr(db, "mode", None) == "live" and _is_rekordbox_running():
+    if _rekordbox_blocks_writes():
         raise HTTPException(409, f"Rekordbox is running. Close it before {action}.")
 
 
