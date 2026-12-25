@@ -126,7 +126,8 @@ class RbxExportResult:
     path: str
     exported: int  # tracks in COLLECTION
     skipped_streaming: int  # streaming tracks left out (no local file)
-    playlist: str | None  # top NODE under ROOT; None = ROOT only
+    playlist: str | None  # the one top NODE under ROOT; None = ROOT only or whole library
+    playlists: int  # playlists in the file, folders not counted
 
 
 class _ExportTracks:
@@ -174,6 +175,10 @@ def _xml_node(
         if idx is not None:
             entries.append(idx)
     return XmlPlaylist(label, entries)
+
+
+def _count_playlists(nodes: list[XmlPlaylist | XmlFolder]) -> int:
+    return sum(_count_playlists(n.children) if isinstance(n, XmlFolder) else 1 for n in nodes)
 
 
 def _await_beatgrids(tracks: list[dict[str, Any]]) -> None:
@@ -243,7 +248,8 @@ def _write(
         path=path,
         exported=len(tracks.data) - skipped,
         skipped_streaming=skipped,
-        playlist=nodes[0].name if nodes else None,
+        playlist=nodes[0].name if len(nodes) == 1 else None,
+        playlists=_count_playlists(nodes),
     )
 
 
@@ -255,13 +261,25 @@ class RekordboxBridge:
         """Selected tracks as Rekordbox XML. ValueError when no exportable track is left.
 
         With ``playlist_name`` the tracks also form that playlist, in ``track_ids`` order;
-        without it PLAYLISTS holds ROOT alone (the whole-library push has no playlist).
+        without it PLAYLISTS holds ROOT alone.
         """
         tracks = _ExportTracks()
         order = [idx for tid in track_ids if (idx := tracks.add(tid)) is not None]
         nodes: list[XmlPlaylist | XmlFolder] = (
             [XmlPlaylist(playlist_name, order)] if playlist_name else []
         )
+        return _write(tracks, nodes, output_path)
+
+    @staticmethod
+    def export_library(output_path: Path) -> RbxExportResult:
+        """Every library track plus the whole playlist tree as Rekordbox XML.
+
+        ValueError when no exportable track is left.
+        """
+        tracks = _ExportTracks()
+        for t in db.get_all_tracks():
+            tracks.add(t.get("ID") or t.get("id") or t.get("TrackID"), t)
+        nodes = [_xml_node(n, tracks) for n in db.get_playlist_tree() or []]
         return _write(tracks, nodes, output_path)
 
     @staticmethod

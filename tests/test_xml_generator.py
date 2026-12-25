@@ -406,6 +406,9 @@ class _Library:
     def wait_for_beatgrids(self, timeout: float | None = None) -> bool:
         return True
 
+    def get_all_tracks(self) -> list[dict[str, Any]]:
+        return list(_LIB_TRACKS.values())
+
     def get_playlist_tree(self) -> list[dict[str, Any]]:
         return _LIB_TREE
 
@@ -503,6 +506,26 @@ def test_route_exports_a_folder_as_nested_nodes(export_dir, auth_token):
     )
 
 
+def test_route_whole_library_has_every_track_and_playlist(export_dir, auth_token):
+    """The push sent all track ids: 5000 tracks arrived, none of the 338 playlists."""
+    r = _export({"whole_library": True}, auth_token)
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert (body["exported"], body["skipped_streaming"]) == (3, 1)
+    assert (body["playlist"], body["playlists"]) == (None, 3)
+    root = ET.parse(export_dir / "rekordbox_export.xml").getroot()
+    collection = root.find("COLLECTION").findall("TRACK")
+    assert [t.get("TrackID") for t in collection] == ["11", "12", "14"]
+    top = _root_node(root)
+    assert top.get("Count") == "2"
+    sets, only_sc = top.findall("NODE")
+    peak, old = sets.findall("NODE")
+    assert (peak.get("Name"), _keys(peak)) == ("Peak", ["12", "11", "12"])
+    assert [_keys(n) for n in old.findall("NODE")] == [["14", "11"]]
+    assert (only_sc.get("Name"), only_sc.get("Entries")) == ("Only SC", "0")
+
+
 def test_route_playlist_name_overrides_the_library_name(export_dir, auth_token):
     r = _export({"playlist_id": "p2", "playlist_name": "  Friday  "}, auth_token)
 
@@ -535,6 +558,8 @@ def test_route_track_ids_without_a_name_keep_root_alone(export_dir, auth_token):
     [
         ({"playlist_id": "missing"}, 404),
         ({"playlist_id": "p1", "track_ids": ["11"]}, 400),
+        ({"whole_library": True, "playlist_id": "p1"}, 400),
+        ({"whole_library": True, "track_ids": ["11"]}, 400),
         ({"playlist_id": "p3"}, 400),  # only a streaming track
         ({"track_ids": ["13"]}, 400),
         ({"track_ids": []}, 400),

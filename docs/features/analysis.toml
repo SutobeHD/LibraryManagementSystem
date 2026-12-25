@@ -119,6 +119,7 @@ status = "partial"
 test = "testen"
 research = "external-track-match-unified-module"
 desc = "Version-Tag parsen, Titel-Stem, Fuzzy-Score, Fingerprint-Hülle, Adapter-Registry - gemeinsamer Kern für 4 Features."
+user_part = "200 vorgeschlagene Titel-Paare bestätigen"
 paths = ["app/external_track_match.py", "tests/test_external_track_match.py", "tests/fixtures/external_track_match/"]
 related = ["variant-detector", "extended-remix-finder", "quality-upgrade-finder", "unified-downloader", "artist-catalogue-diff"]
 todo = ["T-2: >= 200 Titel in tests/fixtures/external_track_match/titles_corpus.json labeln (Owner, >= 15 je Label); bis dahin überspringt der Recall-Test", "parse_version_tag('X (Remixer Club Mix)') liefert extended statt club (Plan-Tabelle: club mix -> club) - mit dem Korpus prüfen"]
@@ -159,6 +160,7 @@ research = "analysis-genre-definition-schema"
 branch = "claude/genre-definitions-auto-detection-mqrblm"
 pr = 55
 desc = "Deklarative Genre/Style-Definitionen als Daten, Erkennung aus Audio-Features mit Confidence."
+user_part = "Genre-Definitionen festlegen"
 related = ["genre-normalization", "ranking-genre-tree", "recommender-similar-tracks", "genre-atlas"]
 todo = ["Idea-Verifier", "OQ5 Regeln vs ML (essentia/sklearn)", "Ground-Truth + Metrik", "ANALYSIS_VERSION-Bump erzwingt Re-Analyse"]
 notes = "Ersetzt hint_genre() (if/elif mit 10 Labels). Draft-PR, nur Docs."
