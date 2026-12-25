@@ -257,6 +257,7 @@ desc = "Überwachte Ordner automatisch importieren, einmaliger Scan."
 paths = ["app/folder_watcher.py"]
 routes = ["/api/library/folder-watcher", "/api/library/scan-folder"]
 depends_on = ["import-manager"]
+todo = ["Import aus überwachtem Ordner und Ordner-Scan im Live-Modus bis Completed prüfen (Rekordbox zu), dazu Banner und Library-Ansicht im UI"]
 notes = "Fix 2026-12-25 (PR #151): jeder Import aus überwachtem Ordner oder Ordner-Scan ist ein Task in /api/import/tasks (Quelle watch-folder / scan-folder, Completed/Failed), damit zeigt die Library-Ansicht die Tracks ohne Neuladen; echte Importe 2026-12-25 im XML-Modus mit erzeugten AIFFs: 2 aus dem überwachten Ordner + 1 aus dem Scan Completed und in /api/library/tracks, kaputte MP3 Failed. Offen: Live-Modus (Rekordbox lief, Import wird dann abgelehnt und steht als Failed da) und UI. | Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
