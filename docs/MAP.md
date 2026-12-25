@@ -97,6 +97,10 @@
 | `app/soundcloud_downloader.py` | SoundCloud Downloader — Dedup-aware download pipeline with two acquisition paths. |
 | `app/tag_backups.py` | tag_backups — exact copy of an audio file before the app first rewrites its tags. |
 | `app/templates/build_template.py` | Build a clean exportLibrary_template.db from any Rekordbox-exported USB stick. |
+| `app/track_edits/__init__.py` | track_edits — the Track-Editor's own store for edited cues, loops and beat grids. |
+| `app/track_edits/model.py` | track_edits.model — one shape for cues and beat grids, whatever library they come from. |
+| `app/track_edits/routes.py` | ``/api/track-edits`` — read and save cue / loop / beat grid edits of one track. |
+| `app/track_edits/schema.py` | track_edits.schema — sidecar DB for cue / loop / beat grid edits. |
 | `app/track_fields.py` | Track-metadata field policy: which keys a library backend stores, and their value rules. |
 | `app/usb_artwork.py` | USB artwork extraction + bucketed write to PIONEER/Artwork/. |
 | `app/usb_history.py` | Play history a player recorded on a stick, kept across a re-sync. |
@@ -415,6 +419,7 @@
 | `tests/test_database_save_cache.py` | Perf contracts of `app/database.py`: cached settings read + coalesced XML saves. |
 | `tests/test_db_lock_concurrency.py` | Library writers serialise on ``db_lock``: a track edit vs an analysis write or a library load. |
 | `tests/test_db_taste.py` | taste-vector store tests (recommender-taste-llm-audio T1 — app/db_taste.py). |
+| `tests/test_decision_answers.py` | scripts/decision_answers.py: answers from the dev dashboard land in _decisions.toml and |
 | `tests/test_dev_dashboard.py` | Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadmap summary, |
 | `tests/test_download_names_route.py` | ``POST /api/soundcloud/downloads/{sc_track_id}/names`` (artist hub T-31, Threat T18). |
 | `tests/test_download_registry.py` | Tests for app/download_registry.py — SoundCloud download dedup/history DB. |
@@ -520,6 +525,7 @@
 | `tests/test_track_batch_tags.py` | PATCH /api/tracks/batch writes the audio-file tags like the single-track edit. |
 | `tests/test_track_batch_writes.py` | Track edits are all or nothing and name an unknown id (PC test 2026-11-22). |
 | `tests/test_track_delete_routes.py` | Deleting a track (PC test 2026-11-22). |
+| `tests/test_track_edits.py` | Track-Editor store: the one cue / grid shape, saving, conflicts, failures, auth. |
 | `tests/test_track_metadata_fields.py` | Track-metadata writes refuse fields and values the backend cannot store (issue K8). |
 | `tests/test_usb_artwork.py` | Cover art for the USB stick, with the real Pillow (B8, 0.1 core-loop test). |
 | `tests/test_usb_artwork_resync.py` | Cover files follow their slot across re-syncs (PC test 2026-11-22). |
@@ -560,6 +566,7 @@
 | `scripts/changelog_assemble.py` | Fold changelog fragments from changelog.d/ into the [Unreleased] section of CHANGELOG.md. |
 | `scripts/check_attr_defined.py` | Fail if mypy reports any `attr-defined` error in app/. |
 | `scripts/compare_rekordbox.py` | compare_rekordbox.py — A/B accuracy harness: our engine vs Rekordbox. |
+| `scripts/decision_answers.py` | Record the user's answer to one open decision in docs/features/_decisions.toml. |
 | `scripts/dev/phrase_spike.py` | phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write. |
 | `scripts/dev/rbox_artist_merge_probe.py` | Probe rbox's artist/playlist write semantics against a COPY of a master.db. |
 | `scripts/dev/rescan_unreadable.py` | Re-scan only the rows marked unreadable in an audio_report.json. |

@@ -31,6 +31,16 @@ BEATGRID_WAIT_TIMEOUT_S = 90.0
 
 
 class LiveRekordboxDB:
+    # What the last load could not read. Without it a failed read looks like a track
+    # that has no cues / no grid (app/track_edits must not save over that).
+    # Class-level defaults: tests build this with __new__, skipping __init__.
+    cue_source: str | None = None  # CUE_SOURCE_*, None = never loaded
+    cue_failed_ids: frozenset[str] = frozenset()  # mirror rows that do not parse
+    grid_failed_ids: frozenset[str] = frozenset()
+    CUE_SOURCE_DJMD = "djmdCue"
+    CUE_SOURCE_MIRROR = "mirror"
+    CUE_SOURCE_FAILED = "failed"
+
     def __init__(self, db_path: str):
         self.db_path = Path(db_path)
         self._local = threading.local()
@@ -389,10 +399,13 @@ class LiveRekordboxDB:
         track short. Hence the warning rather than a quiet fallback.
         """
         logger.info("Loading Cues (Hot Cues & Memory Points)...")
+        self.cue_source = self.CUE_SOURCE_FAILED
+        self.cue_failed_ids = frozenset()
 
         try:
             count = self._load_cues_from_djmd()
             source = "djmdCue"
+            self.cue_source = self.CUE_SOURCE_DJMD
         except Exception as exc:
             logger.warning(
                 "djmdCue unreadable (%s: %s) — falling back to the djmdContentCue "
@@ -403,6 +416,7 @@ class LiveRekordboxDB:
             try:
                 count = self._load_cues_from_content_cue()
                 source = "djmdContentCue mirror"
+                self.cue_source = self.CUE_SOURCE_MIRROR
             except Exception as exc2:
                 logger.error("Cue load failed on both sources: %s: %s", type(exc2).__name__, exc2)
                 return
@@ -441,6 +455,7 @@ class LiveRekordboxDB:
     def _load_cues_from_content_cue(self) -> int:
         """Fallback: Rekordbox's per-track JSON mirror of djmdCue."""
         count = 0
+        failed: set[str] = set()
         for row in self.db.get_content_cues():
             blob = getattr(row, "cues", None)
             if not blob:
@@ -449,11 +464,14 @@ class LiveRekordboxDB:
                 entries = json.loads(blob)
             except (ValueError, TypeError) as exc:
                 logger.debug("contentCue row %s unparsable: %s", getattr(row, "id", "?"), exc)
+                failed.add(str(getattr(row, "content_id", "")))
                 continue
             if not isinstance(entries, list):
+                failed.add(str(getattr(row, "content_id", "")))
                 continue
             for e in entries:
                 if not isinstance(e, dict):
+                    failed.add(str(getattr(row, "content_id", "")))
                     continue
                 entry = self._cue_dict(
                     e.get("ID"),
@@ -468,6 +486,7 @@ class LiveRekordboxDB:
                 count += self._attach_cue(
                     e.get("ContentID") or getattr(row, "content_id", ""), entry
                 )
+        self.cue_failed_ids = frozenset(failed)
         return count
 
     def _load_beatgrids_from_anlz(self):
@@ -493,10 +512,15 @@ class LiveRekordboxDB:
             "Beatgrid loader: scanning %d tracks (subprocess-isolated)...",
             len(track_ids),
         )
+        # All failed until the batch says otherwise, so a crash below cannot pass for
+        # "no grid". Only read once wait_for_beatgrids() is True.
+        self.grid_failed_ids = frozenset(track_ids)
+        failed: frozenset[str] = self.grid_failed_ids
         parser = SafeAnlzParser()
         start = time.monotonic()
         try:
             beatgrids = parser.load_all_beatgrids(str(self.db_path), track_ids)
+            failed = frozenset(getattr(parser, "failed_ids", ()))
         except Exception as e:
             logger.error("ANLZ batch loader failed: %s", e, exc_info=True)
             beatgrids = {}
@@ -509,6 +533,7 @@ class LiveRekordboxDB:
             if track is not None and entries:
                 track["beatGrid"] = entries
                 applied += 1
+        self.grid_failed_ids = failed
 
         elapsed = time.monotonic() - start
         logger.info(

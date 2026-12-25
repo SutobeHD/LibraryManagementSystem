@@ -6,22 +6,29 @@ One local page that shows where the project stands and what is moving right now.
 polls /api/state every 15 s and redraws in place, without a reload.
 
 Usage:
-    python scripts/dev_dashboard.py                       # serve http://127.0.0.1:8765/
-    python scripts/dev_dashboard.py --port 8766 --open    # other port, open the browser
+    python scripts/dev_dashboard.py                       # first free port of 8765-8775
+    python scripts/dev_dashboard.py --port 8790 --open    # exactly this port, open the browser
     python scripts/dev_dashboard.py --html tmp/dev-dashboard.html   # static snapshot, no server
     python scripts/dev_dashboard.py --projects-dir <dir>  # Claude Code project dir (journals)
 
 Sections:
-1. Roadmap - per version the stacked bar of `feature_map.py --roadmap` (same functions).
+1. Roadmap - per version the stacked bar of `feature_map.py --roadmap` (same functions) and who
+   has to act on its open features: Claude allein / gemeinsam / nur du (`user_part`, `user_only`).
 2. Laufende Arbeit - open PRs with CI per job, branches + worktrees (feature_map sites),
    orchestration workflow runs read from their journal.jsonl (last 3 days).
 3. Verlauf - merged PRs, commits per day on main, growth of tested features.
-4. Wartet auf dich - docs/features/_decisions.toml, open questions first.
+4. Wartet auf dich - docs/features/_decisions.toml, open questions first, answered by a click.
 5. Recherche-Pipeline - research docs by state + open approval gates (pipeline_status.py).
 
 Design:
 - Stdlib only. Imports scripts/feature_map.py and scripts/pipeline_status.py, never the app.
-  Read-only: writes nothing but the --html file (and feature_map's own cache in the git dir).
+  Writes: the --html file, feature_map's own cache in the git dir, and on a click
+  docs/features/_decisions.toml (scripts/decision_answers.py). Never a git commit: an answer
+  stays "gespeichert, noch nicht übernommen" on the page while it differs from HEAD.
+- POST /api/answer needs the per-process token from /api/state (a foreign page cannot read it),
+  an own Origin and a JSON body. A static snapshot has no token, so it shows no buttons.
+- Without --port a busy port is skipped (8765 to 8775); with --port it is an error. Busy also
+  means: something answers there on another bind address. Windows would allow a bind on top.
 - Binds 127.0.0.1 only; a request with a foreign Host header gets 403 (DNS rebinding).
 - Cached sources: gh and branches/worktrees (`git status` in every worktree, the slowest part)
   at most once per 60 s; registry, commits, journals and research docs at most once per 10 s.
@@ -46,6 +53,7 @@ import glob
 import json
 import os
 import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -63,11 +71,14 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import decision_answers as da
 import feature_map as fm
 import pipeline_status as ps
 
 REPO = fm.REPO
 DEFAULT_PORT = 8765
+PORT_TRIES = 11  # 8765 to 8775
+MAX_BODY = 64 * 1024
 POLL_SECONDS = 15
 GH_TTL = 60.0
 LOCAL_TTL = 10.0
@@ -256,6 +267,10 @@ class Source:
                 self.at = self.clock()
                 self.ms = round((time.perf_counter() - t0) * 1000)
                 self.calls += 1
+
+    def refresh(self) -> None:
+        """Compute now, after a change this process made itself."""
+        self._refresh(only_if_cold=False)
 
     def get(self) -> Any:
         with self._lock:
@@ -491,6 +506,15 @@ def commits_per_day(
 # ───────────────────────────────────────────────────────────────────────────
 
 
+OPEN_PHASES = frozenset(fm.PHASES) - {"getestet", "verworfen"}
+
+
+def who_counts(feats: Iterable[fm.Feature]) -> list[dict]:
+    """Open features per USER_SHARES key: what Claude does alone and what needs the user."""
+    counts = Counter(f.user_share for f in feats if f.phase in OPEN_PHASES)
+    return [{"id": k, "label": v, "n": counts[k]} for k, v in fm.USER_SHARES.items()]
+
+
 def feature_row(f: fm.Feature) -> dict:
     return {
         "id": f.id,
@@ -503,6 +527,9 @@ def feature_row(f: fm.Feature) -> dict:
         "pr": f.pr,
         "branch": f.branch,
         "todo": list(f.todo),
+        "open": f.phase in OPEN_PHASES,
+        "who": f.user_share,
+        "user_part": f.user_part,
         "area": f.area,
         "group": f.group,
     }
@@ -542,6 +569,7 @@ def roadmap_state(reg: fm.Registry) -> dict:
                 ],
                 "by_branch": [{"key": k, "features": v} for k, v in s["by_branch"].items()],
                 "unbuilt": list(s["unbuilt"]),
+                "who": who_counts(feats),
                 "features": [feature_row(f) for f in feats],
             }
         )
@@ -557,13 +585,30 @@ def roadmap_state(reg: fm.Registry) -> dict:
     }
 
 
-def decisions_state(reg: fm.Registry, path: Path | None = None) -> dict:
+def head_text(path: Path, runner: Runner) -> str | None:
+    """Content of a repo file in HEAD; None when git cannot say (no git, file not in HEAD)."""
+    try:
+        rel = path.relative_to(REPO).as_posix()
+    except ValueError:
+        return None
+    rc, out, _ = runner(["git", "show", f"HEAD:./{rel}"], GIT_TIMEOUT)
+    return out if rc == 0 else None
+
+
+def decisions_state(reg: fm.Registry, path: Path | None = None, head: str | None = None) -> dict:
+    """`head`: the file in HEAD, to mark answers that are not committed yet (None = unknown)."""
     path = path or fm.DECISIONS_FILE
     items, errors = fm.load_decisions(path, feature_ids=set(reg.features))
+    text = ""
+    with contextlib.suppress(OSError, UnicodeDecodeError):
+        text = path.read_text(encoding="utf-8")
+    pending = da.pending_answers(text, head) if head is not None else {}
     for d in items:
         f = reg.features.get(d["feature"]) if d["feature"] else None
         d["feature_name"] = f.name if f else ""
         d["feature_phase"] = f.phase if f else ""
+        d["pending"] = d["id"] in pending
+        d["undo"] = pending.get(d["id"], False)
     try:
         rel = path.relative_to(REPO).as_posix()
     except ValueError:
@@ -572,6 +617,8 @@ def decisions_state(reg: fm.Registry, path: Path | None = None) -> dict:
         "file": rel,
         "open": [d for d in items if d["status"] == "offen"],
         "answered": [d for d in items if d["status"] != "offen"],
+        "changed": head is not None and text != head.replace("\r\n", "\n"),
+        "head_known": head is not None,
         "errors": errors,
     }
 
@@ -609,13 +656,15 @@ def tested_growth(features: Iterable[fm.Feature], today: date | None = None) -> 
     }
 
 
-def registry_state(reg: fm.Registry, today: date | None = None) -> dict:
+def registry_state(
+    reg: fm.Registry, today: date | None = None, decisions_head: str | None = None
+) -> dict:
     counts: Counter[str] = Counter(f.phase for f in reg.features.values())
     return {
         "title": str(reg.meta.get("title", "")),
         "base": str(reg.meta.get("base", "main")),
         "roadmap": roadmap_state(reg),
-        "decisions": decisions_state(reg),
+        "decisions": decisions_state(reg, head=decisions_head),
         "tested": tested_growth(reg.features.values(), today),
         "phases": [
             {"id": k, "label": v[0], "hint": v[1], "n": counts.get(k, 0)}
@@ -1127,6 +1176,7 @@ def kpis(s: dict) -> dict:
             "runs_running": sum(1 for r in runs if r["status"] == "running"),
         },
         "decisions_open": len(dec.get("open") or []),
+        "decisions_pending": sum(1 for d in dec.get("answered") or [] if d.get("pending")),
         "gates": len(pipe.get("gates") or []),
     }
 
@@ -1147,9 +1197,7 @@ class Dashboard:
         self.sources: dict[str, Source] = {
             "prs": Source("prs", GH_TTL, lambda: open_prs(self.runner), clock),
             "merged": Source("merged", GH_TTL, lambda: merged_prs(self.runner), clock),
-            "registry": Source(
-                "registry", LOCAL_TTL, lambda: registry_state(fm.load_registry()), clock
-            ),
+            "registry": Source("registry", LOCAL_TTL, self._registry, clock),
             "sites": Source("sites", SITES_TTL, self._sites, clock),
             "commits": Source("commits", LOCAL_TTL, lambda: commits_per_day(self.runner), clock),
             "runs": Source(
@@ -1157,6 +1205,25 @@ class Dashboard:
             ),
             "pipeline": Source("pipeline", LOCAL_TTL, self._pipeline, clock),
         }
+
+    def _registry(self) -> dict:
+        head = head_text(fm.DECISIONS_FILE, self.runner)
+        return registry_state(fm.load_registry(), decisions_head=head)
+
+    def answer(self, payload: object) -> dict:
+        """Record ({id, optionen, text}) or take back ({id, undo: true}) one answer."""
+        if not isinstance(payload, dict) or not isinstance(payload.get("id"), str):
+            raise da.AnswerError(400, "Ungültige Anfrage: id fehlt.")
+        did, path = payload["id"], fm.DECISIONS_FILE
+        antwort = ""
+        if payload.get("undo") is True:
+            da.undo_answer(path, did, head_text(path, self.runner))
+        else:
+            antwort = da.record_answer(
+                path, did, payload.get("optionen", []), payload.get("text", "")
+            )
+        self.sources["registry"].refresh()
+        return {"ok": True, "id": did, "antwort": antwort}
 
     def _sites(self) -> dict:
         prs = self.sources["prs"].get() if "prs" in self.sources else None
@@ -1236,7 +1303,13 @@ class DashboardServer(ThreadingHTTPServer):
     def __init__(self, addr: tuple[str, int], board: Dashboard) -> None:
         super().__init__(addr, Handler)
         self.board = board
+        self.token = secrets.token_urlsafe(32)
         self.page = render_page(None).encode("utf-8")
+
+    @property
+    def own_hosts(self) -> set[str]:
+        port = self.server_address[1]
+        return {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     def server_bind(self) -> None:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):  # Windows only: no later bind on top of us
@@ -1250,8 +1323,37 @@ class Handler(BaseHTTPRequestHandler):
 
     def _host_ok(self) -> bool:
         host = (self.headers.get("Host") or "").strip().lower()
-        port = self.server.server_address[1]
-        return host in {f"127.0.0.1:{port}", f"localhost:{port}", "127.0.0.1", "localhost"}
+        return host in self.server.own_hosts | {"127.0.0.1", "localhost"}
+
+    def _post_refusal(self) -> str:
+        """Why this POST is not from our own page; "" = it is."""
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin not in {f"http://{h}" for h in self.server.own_hosts}:
+            return "Anfrage kommt nicht von dieser Seite."
+        if (self.headers.get("Sec-Fetch-Site") or "same-origin").strip().lower() != "same-origin":
+            return "Anfrage kommt nicht von dieser Seite."
+        token = (self.headers.get("X-Dashboard-Token") or "").encode("utf-8", "replace")
+        if not secrets.compare_digest(token, self.server.token.encode("ascii")):
+            return "Die Seite gehört zu einem älteren Server-Start, bitte neu laden."
+        return ""
+
+    def _send_json(self, code: int, data: dict) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8", "replace")
+        self._send(code, body, "application/json; charset=utf-8")
+
+    def _read_body(self) -> bytes:
+        try:
+            length = int(self.headers.get("Content-Length") or "")
+        except ValueError as e:
+            raise da.AnswerError(411, "Content-Length fehlt.") from e
+        self.connection.settimeout(10)
+        try:
+            body = self.rfile.read(max(0, min(length, 16 * MAX_BODY)))
+        except OSError as e:
+            raise da.AnswerError(408, "Anfrage unvollständig.") from e
+        if not 0 <= length <= MAX_BODY:
+            raise da.AnswerError(413, "Anfrage zu groß.")
+        return body
 
     def _send(self, code: int, body: bytes, ctype: str) -> None:
         with contextlib.suppress(ConnectionError):
@@ -1260,11 +1362,32 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Referrer-Policy", "same-origin")
             self.send_header("Content-Security-Policy", CSP)
             self.end_headers()
             if body:
                 self.wfile.write(body)
+
+    def do_POST(self) -> None:
+        try:
+            body = self._read_body()  # first: closing with unread data resets the connection
+            if not self._host_ok():
+                raise da.AnswerError(403, "forbidden: open http://127.0.0.1 directly")
+            if urlsplit(self.path).path != "/api/answer":
+                raise da.AnswerError(404, "not found")
+            if refusal := self._post_refusal():
+                raise da.AnswerError(403, refusal)
+            if self.headers.get_content_type() != "application/json":
+                raise da.AnswerError(415, "Nur application/json.")
+            try:
+                payload = json.loads(body)
+            except ValueError as e:
+                raise da.AnswerError(400, "Ungültiges JSON.") from e
+            self._send_json(200, self.server.board.answer(payload))
+        except da.AnswerError as e:
+            self._send_json(e.code, {"error": str(e)})
+        except Exception as e:  # report, never drop the connection without an answer
+            self._send_json(500, {"error": f"{type(e).__name__}: {_clip(str(e), 300)}"})
 
     def do_GET(self) -> None:
         if not self._host_ok():
@@ -1277,7 +1400,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, self.server.page, "text/html; charset=utf-8")
         elif path == "/api/state":
             try:
-                body = json.dumps(self.server.board.state(), ensure_ascii=False).encode("utf-8")
+                state = {**self.server.board.state(), "answer_token": self.server.token}
+                body = json.dumps(state, ensure_ascii=False).encode("utf-8")
             except Exception as e:  # report, never drop the connection without an answer
                 err = json.dumps({"error": f"{type(e).__name__}: {_clip(str(e), 300)}"})
                 self._send(500, err.encode("utf-8"), "application/json; charset=utf-8")
@@ -1292,6 +1416,31 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
+def port_in_use(port: int) -> bool:
+    """Something answers on 127.0.0.1:<port>, also when it listens on 0.0.0.0. Windows lets us
+    bind 127.0.0.1 on top of such a server and would take its page away."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+def open_server(port: int | None, board: Dashboard) -> DashboardServer:
+    """The server on `port`, or without one on the first free default port. OSError = none."""
+    candidates = [port] if port is not None else range(DEFAULT_PORT, DEFAULT_PORT + PORT_TRIES)
+    last = OSError("kein Port")
+    for p in candidates:
+        if p and port_in_use(p):
+            last = OSError(f"Port {p} ist belegt")
+            continue
+        try:
+            return DashboardServer(("127.0.0.1", p), board)
+        except (OSError, OverflowError) as e:
+            last = OSError(f"Port {p}: {e}")
+    raise last
+
+
 def main(argv: list[str] | None = None) -> int:
     with contextlib.suppress(AttributeError):
         sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
@@ -1300,7 +1449,12 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    ap.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port (default {DEFAULT_PORT})")
+    ap.add_argument(
+        "--port",
+        type=int,
+        help=f"exactly this port (default: first free one from {DEFAULT_PORT} "
+        f"to {DEFAULT_PORT + PORT_TRIES - 1})",
+    )
     ap.add_argument("--open", action="store_true", help="open the page in the default browser")
     ap.add_argument("--html", metavar="FILE", help="write a static snapshot to FILE and exit")
     ap.add_argument(
@@ -1327,10 +1481,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        server = DashboardServer(("127.0.0.1", args.port), board)
+        server = open_server(args.port, board)
     except OSError as e:
+        wanted = args.port if args.port is not None else f"{DEFAULT_PORT} und die nächsten"
         print(
-            f"Port {args.port} nicht verfügbar ({e}) - anderen mit --port <n> wählen.",
+            f"Port {wanted} nicht verfügbar ({e}) - anderen mit --port <n> wählen.",
             file=sys.stderr,
         )
         return 1
@@ -1532,6 +1687,11 @@ code.br { display: inline-block; max-width: 250px; overflow: hidden; text-overfl
 .xhair { stroke: var(--ink-2); stroke-width: 1; pointer-events: none; }
 .tv { margin-top: 2px; }
 .tl { max-height: 640px; overflow-y: auto; padding-right: 4px; }
+.who { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 6px 0 4px; font-size: 12.5px; }
+.who .chip b { font-variant-numeric: tabular-nums; }
+.chip.who-user { border-color: var(--amber); background: var(--amber-bg); }
+.chip.who-together { border-color: rgb(74 158 232 / .55); background: rgb(74 158 232 / .12); }
+.upart { display: block; font-size: 12.5px; color: var(--amber-2); }
 .tl-day { position: relative; padding: 0 0 8px 16px; border-left: 1px solid var(--line-2); margin-left: 4px; }
 .tl-day::before { content: ""; position: absolute; left: -5px; top: 5px; width: 9px; height: 9px; border-radius: 50%;
   background: var(--panel); border: 2px solid var(--amber); }
@@ -1550,6 +1710,24 @@ code.br { display: inline-block; max-width: 250px; overflow: hidden; text-overfl
 .exp { color: var(--ink-2); font-size: 12.5px; margin: 0 0 6px; }
 .opts { margin: 4px 0 6px; padding: 0; list-style: none; font-size: 13px; }
 .opts li { padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; margin: 3px 0; background: var(--panel); }
+.opt { display: block; width: 100%; text-align: left; font: inherit; font-size: 13px; color: var(--ink); cursor: pointer;
+  padding: 5px 10px; margin: 4px 0; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); }
+.opt:hover { background: var(--hover); border-color: var(--amber-line); }
+.opt[aria-pressed="true"] { border-color: var(--amber); background: var(--selected); }
+.opt[aria-pressed]::before { content: "☐ "; }
+.opt[aria-pressed="true"]::before { content: "☑ "; }
+.opt:disabled { opacity: .6; cursor: progress; }
+.btn:focus-visible, .opt:focus-visible, .own:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.own { display: block; width: 100%; min-height: 34px; margin: 8px 0 6px; padding: 6px 10px; resize: vertical; font: inherit;
+  font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-2); border-radius: 6px; }
+.own::placeholder { color: var(--ink-3); }
+.dec-err { margin: 6px 0 0; font-size: 12.5px; color: var(--bad); overflow-wrap: anywhere; }
+.dec-err:empty { display: none; }
+.pend { border: 1px solid rgb(250 178 25 / .5); background: rgb(250 178 25 / .08); border-radius: 8px; padding: 10px 14px;
+  margin: 6px 0 10px; font-size: 13px; }
+.pend ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.pend li { padding: 6px 0; border-top: 1px solid var(--line-2); }
+.ans { white-space: pre-line; overflow-wrap: anywhere; }
 .rec { font-size: 13px; padding: 6px 10px; border-radius: 6px; background: var(--amber-bg); border: 1px solid var(--amber-line); }
 .rec b { display: block; color: var(--amber); font-size: 11.5px; }
 .df { margin-top: 8px; font-size: 12px; }
@@ -1642,7 +1820,7 @@ _BODY = r"""
   </section>
 
   <section class="sec" id="wartet">
-    <div class="sec-h"><h2>Wartet auf dich</h2><span class="sec-sub">offene Entscheidungen zuerst</span> <span class="n hot" id="wartet-n"></span></div>
+    <div class="sec-h"><h2>Wartet auf dich</h2><span class="sec-sub">Antwort anklicken oder schreiben</span> <span class="n hot" id="wartet-n"></span></div>
     <div id="wartet-body"><p class="loading">lädt …</p></div>
   </section>
 
@@ -1651,7 +1829,7 @@ _BODY = r"""
     <div id="pipeline-body"><p class="loading">lädt …</p></div>
   </section>
 
-  <footer>Lokal: <code>python scripts/dev_dashboard.py</code> · nur 127.0.0.1 · liest Registry, git, gh und Workflow-Journale, schreibt nur den feature_map-Cache im git-Verzeichnis.</footer>
+  <footer>Lokal: <code>python scripts/dev_dashboard.py</code> · nur 127.0.0.1 · liest Registry, git, gh und Workflow-Journale, schreibt den feature_map-Cache im git-Verzeichnis und deine Antworten in <code>docs/features/_decisions.toml</code>, nie einen Commit.</footer>
 </main>
 <div class="tip" id="tip" role="tooltip" hidden></div>
 """
@@ -1731,12 +1909,13 @@ document.addEventListener("toggle", (e) => {
 }, true);
 function put(id, html) {
   const el = $(id);
-  if (!el || lastHtml[id] === html) return;
+  if (!el || lastHtml[id] === html) return false;
   lastHtml[id] = html;
   el.innerHTML = html;
   el.querySelectorAll("details[data-key]").forEach((d) => {
     if (opened.has(d.dataset.key)) d.open = opened.get(d.dataset.key);
   });
+  return true;
 }
 const setText = (id, text) => { const el = $(id); if (el && el.textContent !== String(text)) el.textContent = text; };
 
@@ -1769,7 +1948,7 @@ function kpisHTML(s) {
   out.push(kpi("#laeufe", "Agents laufen", n(a.running), `${n(a.runs_running)} von ${n(a.runs)} ${s1(a.runs, "Lauf", "Läufen")} aktiv`));
   const wait = (k.decisions_open || 0) + (k.gates || 0);
   out.push(kpi("#wartet", "Wartet auf dich", n(wait),
-    `${n(k.decisions_open)} ${s1(k.decisions_open, "Entscheidung", "Entscheidungen")} · ${n(k.gates)} Approval-${s1(k.gates, "Gate", "Gates")}`,
+    `${n(k.decisions_open)} ${s1(k.decisions_open, "Entscheidung", "Entscheidungen")} · ${n(k.gates)} Approval-${s1(k.gates, "Gate", "Gates")}${k.decisions_pending ? ` · <span class="warn-t">${n(k.decisions_pending)} noch nicht übernommen</span>` : ""}`,
     wait ? "hot" : ""));
   return out.join("");
 }
@@ -1782,13 +1961,28 @@ function segbar(r) {
   });
   return `<div class="segbar">${parts.join("")}</div>`;
 }
-function featureItem(f) {
-  const bits = [`<span class="fname">${esc(f.name)}</span>`, `<code>${esc(f.id)}</code>`];
+function featureItem(f, withPhase) {
+  const bits = [withPhase === true ? `<span title="${esc(f.phase_label)}">${dot(phColor(f.phase))}</span><span class="fname">${esc(f.name)}</span>` : `<span class="fname">${esc(f.name)}</span>`, `<code>${esc(f.id)}</code>`];
   if (f.status === "unmerged") bits.push(chip(f.pr ? prLink(f.pr) : esc(f.branch || "Branch"), "br", "Code liegt auf einem Branch"));
   else if (f.status === "partial") bits.push(chip("Teilweise", "muted", "auf main, mit Lücken"));
   if (f.phase === "getestet" && f.tested) bits.push(`<span class="date">${esc(f.tested)}</span>`);
   const todo = f.todo && f.todo.length ? `<ul class="todo">${f.todo.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : "";
-  return `<li>${bits.join(" ")}${todo}</li>`;
+  const part = f.open && f.user_part ? `<span class="upart">${f.who === "user" ? "Nur du" : "Du"}: ${esc(f.user_part)}</span>` : "";
+  return `<li>${bits.join(" ")}${part}${todo}</li>`;
+}
+const WHO_TITLE = { claude: "Claude erledigt das ohne dich", together: "Claude baut, ein Schritt kommt von dir", user: "kann niemand außer dir" };
+function whoHTML(r) {
+  const open = r.who.reduce((a, w) => a + w.n, 0);
+  if (!open) return "";
+  const own = new Set(r.features.map((f) => f.id));
+  const asks = ((S.decisions || {}).open || []).filter((d) => own.has(d.feature)).length;
+  return `<div class="who"><span class="muted">${n(open)} offen:</span>${r.who.map((w) => chip(`<b>${n(w.n)}</b> ${esc(w.label)}`, w.n ? `who-${esc(w.id)}` : "muted", WHO_TITLE[w.id])).join("")}${asks ? `<a class="warn-t" href="#wartet">${n(asks)} ${s1(asks, "Entscheidung wartet", "Entscheidungen warten")} auf dich</a>` : ""}</div>`;
+}
+function whoList(r) {
+  const block = (head, fs) => `<div class="fgroup"><div class="fgh">${head} <span class="n">${n(fs.length)}</span></div><ul class="flist">${fs.map((f) => featureItem(f, true)).join("")}</ul></div>`;
+  const parts = r.who.filter((w) => w.n).map((w) => block(chip(esc(w.label), `who-${esc(w.id)}`, WHO_TITLE[w.id]), r.features.filter((f) => f.open && f.who === w.id)));
+  const done = r.features.filter((f) => !f.open);
+  return parts.join("") + (done.length ? `<details data-key="done-${esc(r.id)}"><summary>${done.every((f) => f.phase === "getestet") ? "Getestet" : "Getestet oder verworfen"} (${n(done.length)})</summary>${featureList(done)}</details>` : "");
 }
 function featureList(list) {
   const groups = [];
@@ -1797,7 +1991,7 @@ function featureList(list) {
     if (!(f.phase in idx)) { idx[f.phase] = groups.length; groups.push([f.phase, f.phase_label, []]); }
     groups[idx[f.phase]][2].push(f);
   }
-  return groups.map(([ph, label, fs]) => `<div class="fgroup"><div class="fgh">${dot(phColor(ph))}${esc(label)} <span class="n">${n(fs.length)}</span></div><ul class="flist">${fs.map(featureItem).join("")}</ul></div>`).join("");
+  return groups.map(([ph, label, fs]) => `<div class="fgroup"><div class="fgh">${dot(phColor(ph))}${esc(label)} <span class="n">${n(fs.length)}</span></div><ul class="flist">${fs.map((f) => featureItem(f)).join("")}</ul></div>`).join("");
 }
 function releaseHTML(r) {
   const later = r.stage === "later";
@@ -1814,9 +2008,9 @@ function releaseHTML(r) {
     if (bits.length) need = `<p class="need"><b>Bis testbar:</b> ${bits.join("; ")}</p>`;
   }
   const body = r.total
-    ? `<details class="feats" data-key="rel-${esc(r.id)}"><summary>Features anzeigen (${n(r.total)}) \u2013 nach Phase, mit offenen Punkten</summary>${featureList(r.features)}</details>`
+    ? `<details class="feats" data-key="rel-${esc(r.id)}"><summary>Features anzeigen (${n(r.total)}) \u2013 wer dran ist, mit offenen Punkten</summary>${whoList(r)}</details>`
     : `<p class="hint">Meilenstein ohne eigene Features: erreicht, wenn alle Versionen davor erreicht sind.</p>`;
-  return `<article class="rel${r.current ? " is-cur" : ""}"><div class="rel-head">${head.join("")}</div>${r.total ? segbar(r) : ""}${r.goal ? `<p class="goal">${esc(r.goal)}</p>` : ""}<div class="pcs">${pcs}${branch}</div>${need}${body}</article>`;
+  return `<article class="rel${r.current ? " is-cur" : ""}"><div class="rel-head">${head.join("")}</div>${r.total ? segbar(r) : ""}${r.goal ? `<p class="goal">${esc(r.goal)}</p>` : ""}${whoHTML(r)}<div class="pcs">${pcs}${branch}</div>${need}${body}</article>`;
 }
 function roadmapHTML(s) {
   const r = s.roadmap;
@@ -2066,11 +2260,94 @@ function renderCharts() {
 }
 
 /* ── Wartet auf dich ── */
+const canAnswer = () => !!(S && S.answer_token);
 function decCard(x) {
-  const opts = x.optionen.length ? `<ul class="opts">${x.optionen.map((o) => `<li>${esc(o)}</li>`).join("")}</ul>` : "";
+  let opts = "", form = "";
+  if (canAnswer()) {
+    const multi = x.mehrfach;
+    opts = x.optionen.length ? `<div class="opts" role="group" aria-label="${multi ? "Mehrere Antworten möglich" : "Antwort wählen"}">${multi ? `<span class="muted">Mehrere möglich:</span>` : ""}${x.optionen.map((o) => `<button type="button" class="opt" data-act="${multi ? "toggle" : "pick"}" data-value="${esc(o)}"${multi ? ` aria-pressed="false"` : ""}>${esc(o)}</button>`).join("")}</div>` : "";
+    const hint = x.optionen.length ? "Eigene Antwort oder Anmerkung zur Option (optional)" : "Deine Antwort";
+    form = `<textarea class="own" rows="1" maxlength="2000" aria-label="${hint}" placeholder="${hint}"></textarea><button type="button" class="btn" data-act="save">${multi ? "Auswahl speichern" : x.optionen.length ? "Eigene Antwort speichern" : "Antwort speichern"}</button><p class="dec-err" role="alert"></p>`;
+  } else if (x.optionen.length) opts = `<ul class="opts">${x.optionen.map((o) => `<li>${esc(o)}</li>`).join("")}</ul>`;
   const feat = x.feature ? `<div class="df">Feature: ${chip(`${dot(phColor(x.feature_phase))}${esc(x.feature_name || x.feature)}`, "f", x.feature)} <code>${esc(x.feature)}</code></div>` : "";
-  return `<article class="dec"><div class="dec-h">${chip("offen", "warn")}<span class="date">${esc(fmtDay(x.datum) || x.datum)}</span><code>${esc(x.id)}</code></div><h4>${esc(x.frage)}</h4>${x.erklaerung ? `<p class="exp">${esc(x.erklaerung)}</p>` : ""}${opts}${x.empfehlung ? `<div class="rec"><b>Empfehlung</b>${esc(x.empfehlung)}</div>` : ""}${feat}</article>`;
+  const rec = x.empfehlung ? `<div class="rec"><b>Empfehlung</b>${esc(x.empfehlung)}</div>` : "";
+  return `<article class="dec" data-dec="${esc(x.id)}"><div class="dec-h">${chip("offen", "warn")}<span class="date">${esc(fmtDay(x.datum) || x.datum)}</span><code>${esc(x.id)}</code></div><h4>${esc(x.frage)}</h4>${x.erklaerung ? `<p class="exp">${esc(x.erklaerung)}</p>` : ""}${rec}${opts}${form}${feat}</article>`;
 }
+function pendingHTML(d) {
+  if (!d.head_known) return note(`Ob Antworten schon in git sind, ist gerade nicht lesbar (<code>git show HEAD:${esc(d.file)}</code>).`);
+  if (!d.changed) return "";
+  const list = d.answered.filter((x) => x.pending);
+  const what = list.length
+    ? `${n(list.length)} ${s1(list.length, "Antwort steht", "Antworten stehen")} nur in der Datei`
+    : "Geändert ist die Datei";
+  const items = list.map((x) => `<li data-dec="${esc(x.id)}"><b>${esc(x.frage)}</b><div class="ans">${esc(x.antwort)}</div>${x.undo && canAnswer() ? `<button type="button" class="btn" data-act="undo">Zurücknehmen</button><p class="dec-err" role="alert"></p>` : ""}</li>`).join("");
+  return `<div class="pend" role="status"><b class="warn-t">gespeichert, noch nicht übernommen</b> \u2013 ${what} <code>${esc(d.file)}</code> in diesem Checkout, noch in keinem Commit. Eine Claude-Sitzung muss sie übernehmen.${items ? `<ul>${items}</ul>` : ""}</div>`;
+}
+
+/* Typed text and ticked options of a card survive a redraw; an error stays until the next try. */
+const drafts = new Map();
+const draftOf = (id) => { if (!drafts.has(id)) drafts.set(id, { text: "", picks: new Set(), err: "", busy: false }); return drafts.get(id); };
+function applyDrafts() {
+  $("wartet-body").querySelectorAll("[data-dec]").forEach((card) => {
+    const d = drafts.get(card.dataset.dec);
+    if (!d) return;
+    const own = card.querySelector(".own"), err = card.querySelector(".dec-err");
+    if (own && own.value !== d.text) own.value = d.text;
+    if (err) err.textContent = d.err;
+    const buttons = [...card.querySelectorAll("button")];
+    // An option reworded in the file has no button any more: its tick could not be taken back.
+    const shown = new Set(buttons.filter((b) => b.dataset.act === "toggle").map((b) => b.dataset.value));
+    d.picks.forEach((v) => { if (!shown.has(v)) d.picks.delete(v); });
+    buttons.forEach((b) => {
+      b.disabled = d.busy;
+      if (b.dataset.act === "toggle") b.setAttribute("aria-pressed", String(d.picks.has(b.dataset.value)));
+    });
+  });
+}
+function putDecisions(html) {
+  const a = document.activeElement;
+  const card = a && a.classList && a.classList.contains("own") ? a.closest("[data-dec]") : null;
+  const at = card ? [card.dataset.dec, a.selectionStart, a.selectionEnd] : null;
+  if (!put("wartet-body", html)) return;
+  applyDrafts();
+  if (!at) return;
+  const own = [...$("wartet-body").querySelectorAll(".own")].find((e) => e.closest("[data-dec]").dataset.dec === at[0]);
+  if (own) { own.focus({ preventScroll: true }); own.setSelectionRange(at[1], at[2]); }
+}
+async function sendAnswer(id, body) {
+  const d = draftOf(id);
+  if (d.busy) return;
+  d.busy = true; d.err = "";
+  applyDrafts();
+  try {
+    const r = await fetch("/api/answer", { method: "POST", cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-Dashboard-Token": (S && S.answer_token) || "" },
+      body: JSON.stringify({ id, ...body }) });
+    const res = await r.json();
+    if (!r.ok) throw new Error(res.error || `HTTP ${r.status}`);
+    drafts.delete(id);
+    reload();
+  } catch (e) {
+    d.err = `Nicht gespeichert: ${(e && e.message) || e}`;
+    d.busy = false;
+    applyDrafts();
+  }
+}
+$("wartet-body").addEventListener("input", (e) => {
+  const card = e.target.closest("[data-dec]");
+  if (card && e.target.classList.contains("own")) draftOf(card.dataset.dec).text = e.target.value;
+});
+$("wartet-body").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act]");
+  const card = b && b.closest("[data-dec]");
+  if (!card) return;
+  const id = card.dataset.dec, act = b.dataset.act, d = draftOf(id);
+  if (act === "toggle") {
+    if (!d.picks.delete(b.dataset.value)) d.picks.add(b.dataset.value);
+    applyDrafts();
+  } else if (act === "undo") sendAnswer(id, { undo: true });
+  else sendAnswer(id, { optionen: act === "pick" ? [b.dataset.value] : [...d.picks], text: d.text });
+});
 function decisionsHTML(s) {
   const d = s.decisions;
   if (!d) return srcNote("registry", "Registry") || note("Keine Registry-Daten.");
@@ -2079,11 +2356,12 @@ function decisionsHTML(s) {
   const errs = d.errors.length ? `<div class="errbox"><b>${n(d.errors.length)} ${s1(d.errors.length, "Fehler", "Fehler")} in <code>${esc(d.file)}</code></b><ul>${d.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>` : "";
   const gates = k.gates ? note(`Dazu ${n(k.gates)} Approval-${s1(k.gates, "Gate", "Gates")} in der <a href="#pipeline">Recherche-Pipeline</a>.`) : "";
   const open = d.open.length ? `<div class="decs">${d.open.map(decCard).join("")}</div>` : note("Keine offenen Entscheidungen.", "ok");
-  const done = d.answered.length
-    ? `<h3 class="sub">Beantwortet <span class="n">${n(d.answered.length)}</span></h3><div class="scroll"><table class="tbl"><thead><tr><th>Frage</th><th>Antwort</th><th class="num">Datum</th></tr></thead><tbody>${d.answered.map((x) => `<tr><td>${esc(x.frage)}${x.feature ? `<span class="sub-t"><code>${esc(x.feature)}</code></span>` : ""}</td><td>${esc(x.antwort)}</td><td class="num">${esc(fmtDay(x.datum) || x.datum)}</td></tr>`).join("")}</tbody></table></div>`
+  const settled = d.answered.filter((x) => !x.pending);
+  const done = settled.length
+    ? `<h3 class="sub">Beantwortet <span class="n">${n(settled.length)}</span></h3><div class="scroll"><table class="tbl"><thead><tr><th>Frage</th><th>Antwort</th><th class="num">Datum</th></tr></thead><tbody>${settled.map((x) => `<tr><td>${esc(x.frage)}${x.feature ? `<span class="sub-t"><code>${esc(x.feature)}</code></span>` : ""}</td><td class="ans">${esc(x.antwort)}</td><td class="num">${esc(fmtDay(x.datum) || x.datum)}</td></tr>`).join("")}</tbody></table></div>`
     : "";
-  const src = `<p class="hint">Quelle <code>${esc(d.file)}</code> · beantworten: <code>status = "beantwortet"</code>, <code>antwort</code> und <code>datum</code> setzen.</p>`;
-  return errs + gates + open + done + src;
+  const src = `<p class="hint">Quelle <code>${esc(d.file)}</code> · ${canAnswer() ? "ein Klick auf eine Option speichert sofort dorthin, ohne Commit" : "beantworten geht nur auf der laufenden Seite, nicht im Schnappschuss"}.</p>`;
+  return errs + pendingHTML(d) + gates + open + done + src;
 }
 
 /* ── Recherche-Pipeline ── */
@@ -2122,7 +2400,7 @@ function render(s) {
   put("runs-body", runsHTML(s));
   put("merged-body", mergedHTML(s));
   renderCharts();
-  put("wartet-body", decisionsHTML(s));
+  putDecisions(decisionsHTML(s));
   put("pipeline-body", pipelineHTML(s));
   const k = s.kpis || {};
   setText("nav-arbeit", (k.prs && k.prs.open) || "");
@@ -2172,7 +2450,7 @@ document.addEventListener("scroll", () => { if (tipFor) hideTip(); }, { passive:
 let resizeTimer = 0;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderCharts, 150); });
 
-let timer = 0, nextAt = 0, lastFetch = 0, failing = "", busy = false;
+let timer = 0, nextAt = 0, lastFetch = 0, failing = "", busy = false, again = false;
 function tick() {
   if (STATIC) return;
   const left = Math.max(0, Math.round((nextAt - Date.now()) / 1000));
@@ -2203,11 +2481,15 @@ async function load() {
   } finally {
     busy = false;
     $("refresh").disabled = false;
-    nextAt = Date.now() + POLL_MS;
-    timer = setTimeout(load, POLL_MS);
+    const wait = again ? 0 : POLL_MS;
+    again = false;
+    nextAt = Date.now() + wait;
+    timer = setTimeout(load, wait);
     tick();
   }
 }
+// After an own change: the answer of a poll already on its way would be the old state.
+function reload() { if (busy) again = true; else load(); }
 if (STATIC) {
   render(STATIC);
   setText("status", `Schnappschuss vom ${new Date(STATIC.generated).toLocaleString("de-DE")} \u2013 statisch, ohne Aktualisierung`);
