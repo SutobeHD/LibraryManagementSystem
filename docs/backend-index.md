@@ -375,7 +375,7 @@ Writes Rekordbox-compatible binary ANLZ files (.DAT, .EXT, .2EX). All output is 
 
 | Function | Description |
 |----------|-------------|
-| `write_anlz_files(anlz_dir, track_path, analysis_result)` | Main entry point — writes all 3 files from `run_full_analysis()` output. Returns `{"dat": path, "ext": path, "2ex": path}` |
+| `write_anlz_files(anlz_dir, track_path, analysis_result)` | Main entry point — writes all 3 files from `run_full_analysis()` output, all swapped in together (temp file + `os.replace`) or none. Existing files go to `.bak-YYYYmmdd-HHMMSS[-NNNNNN]` first (oldest + newest 3 are kept); no backup = no write. Returns `{"dat": path, "ext": path, "2ex": path}`; raises `AnlzBackupError` / `OSError` with the old files intact |
 | `build_dat(track_path, beats, pvbr, pwav, pwv2)` | Build .DAT bytes: PPTH + PVBR + PQTZ + PWAV + PWV2 + PCOB×2 |
 | `build_ext(track_path, beats, pwv3, pwv5, pwv4)` | Build .EXT bytes: PPTH + PWV3 + PCOB×2 + PCO2×2 + PWV5 + PWV4 |
 | `build_2ex(track_path, pwv7, pwv6)` | Build .2EX bytes: PPTH + PWV7 + PWV6 + PWVC |
@@ -396,10 +396,10 @@ Non-destructive in-place patch of an **existing** ANLZ. Walks the flat PMAI tag 
 
 | Function | Signature | Notes |
 |----------|-----------|-------|
-| `patch_memory_cues` | `(anlz_dir, memory_cues, *, backup=True) -> dict` | Replace memory cues in the dir's `.DAT` (+ `.EXT` if present). Returns `{dat, ext, backups, base}`. Raises `FileNotFoundError` if no `.DAT` (track not analysed) |
+| `patch_memory_cues` | `(anlz_dir, memory_cues, *, backup=True) -> dict` | Replace memory cues in the dir's `.DAT` (+ `.EXT` if present). Returns `{dat, ext, backups, base}`. Raises `FileNotFoundError` if no `.DAT` (track not analysed), `AnlzBackupError` / `OSError` with both files unchanged when the backup or the write fails |
 | `read_beats_from_anlz` | `(anlz_dir) -> list[float]` | Read beat timestamps (s) from the `.DAT` PQTZ tag — rbox MasterDb has no beat-grid getter. `[]` if no `.DAT`/PQTZ |
 | `_walk_tags` | `(data) -> (tags, end)` | Walk the tag chain past the PMAI header; stops (not raises) on a malformed length so the remainder is carried verbatim |
-| `_patch_one_file` | `(path, memory_cues, include_pco2) -> bool` | Rewrite one `.DAT`/`.EXT`; `include_pco2=True` for `.EXT` only. Appends a memory PCOB/PCO2 if the file lacks one |
+| `_patched_bytes` | `(path, memory_cues, include_pco2) -> bytes \| None` | New content of one `.DAT`/`.EXT`; `include_pco2=True` for `.EXT` only. Appends a memory PCOB/PCO2 if the file lacks one; `None` = not a PMAI file |
 
 ---
 

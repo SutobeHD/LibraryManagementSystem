@@ -292,7 +292,7 @@ class AnalysisDBWriter:
         )
 
         # 6. Write ANLZ binary files. Without a .DAT (beat grid) master.db must not say
-        # "analysed"; write_anlz_files swallows each file's failure on its own.
+        # "analysed"; write_anlz_files leaves out a file it could not build.
         anlz_paths = self._write_anlz(track_id, file_path, analysis, recorded_dat)
         if "dat" not in anlz_paths:
             return {
