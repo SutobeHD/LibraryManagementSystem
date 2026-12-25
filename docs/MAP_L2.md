@@ -5237,6 +5237,25 @@ taste-vector store tests (recommender-taste-llm-audio T1 — app/db_taste.py).
 - `test_empty_profile_id_rejected()`
 - `test_list_and_delete_profile()`
 
+### `tests/test_decision_answers.py`
+
+scripts/decision_answers.py: answers from the dev dashboard land in _decisions.toml and
+
+- `sample()`
+- `test_single_answer_changes_only_its_own_lines()`
+- `test_multi_answer_keeps_the_option_order_and_takes_a_note()`
+- `test_free_text_round_trips_and_leaves_the_rest()`
+- `test_crlf_file_stays_crlf()`
+- `test_bad_answers_are_refused_and_write_nothing()`
+- `test_an_answered_decision_is_not_overwritten()`
+- `test_a_layout_the_line_edit_cannot_handle_is_refused()`
+- `test_a_file_that_changed_meanwhile_is_kept()`
+- `test_undo_restores_head_and_only_while_uncommitted()`
+- `test_the_real_check_accepts_a_copy_and_rejects_a_broken_registry()`
+- `test_user_part_and_user_only()`
+- `test_brief_names_worktrees_with_uncommitted_answers()`
+- `test_two_detached_worktrees_on_one_commit_both_keep_their_answers()` — Real git: the second worktree must not replace the first one in collect_sites().
+
 ### `tests/test_dev_dashboard.py`
 
 Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadmap summary,
@@ -5254,6 +5273,7 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `test_decisions_toml_parse_error_and_missing_file()`
 - `test_repo_decisions_file_is_valid_and_open_first()`
 - `test_roadmap_state_fixture_bar_phases_and_order()`
+- `test_roadmap_counts_who_has_to_act_on_open_features_only()`
 - `test_roadmap_state_matches_feature_map_on_the_real_registry()`
 - `test_tested_growth_cumulates_and_counts_month_dates()`
 - `test_pipeline_state_groups_docs_gates_and_unknown_states()`
@@ -5274,8 +5294,19 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `test_server_serves_page_and_state_and_rejects_foreign_hosts()`
 - `test_second_server_on_a_listening_port_fails()`
 - `test_page_polls_once_per_interval_even_when_the_tab_flickers()`
+- `Live` — A served dashboard whose registry source reads a temp copy of the decisions file.
+- `  Live.post()`
+- `  Live.decisions()`
+- `live()`
+- `test_answer_is_written_shown_as_pending_and_can_be_taken_back()`
+- `test_foreign_posts_are_refused()`
+- `test_bad_answers_get_an_error_and_write_nothing()`
+- `test_answer_token_is_only_in_the_live_state()`
+- `test_head_text_asks_git_and_survives_its_failure()`
+- `test_busy_default_port_is_skipped_and_an_explicit_one_is_an_error()`
 - `test_render_page_embeds_state_without_breaking_the_script_block()`
 - `test_page_escapes_hostile_text_in_every_section()`
+- `test_clicks_on_the_page_send_the_answer()`
 
 ### `tests/test_download_names_route.py`
 
@@ -8270,6 +8301,21 @@ compare_rekordbox.py — A/B accuracy harness: our engine vs Rekordbox.
 - `compare_track()` — Read RB analysis for one track and re-run ours; return a comparison row.
 - `main()`
 
+### `scripts/decision_answers.py`
+
+Record the user's answer to one open decision in docs/features/_decisions.toml.
+
+- `AnswerError` — Refused answer; `code` is the HTTP status, the message is shown on the page.
+- `toml_string()`
+- `parse_entries()`
+- `set_answer()` — `text` with the decision `did` answered; nothing else changes.
+- `restore_block()` — `text` with the block of `did` as it is in `head`.
+- `compose_answer()` — The `antwort` value from the clicked options and the free text.
+- `check_text()` — Same verdict as `feature_map.py --check`, with `text` as _decisions.toml.
+- `record_answer()` — Write the answer to the open decision `did`; returns the stored `antwort`.
+- `undo_answer()` — Take an answer back that is not in HEAD yet.
+- `pending_answers()` — Answered decisions that differ from HEAD: id -> can be taken back (HEAD has it open).
+
 ### `scripts/dev/phrase_spike.py`
 
 phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write.
@@ -9092,6 +9138,7 @@ Live development dashboard: roadmap, running work, history, open decisions, rese
 - `run_cmd()` — (returncode, stdout, stderr).
 - `default_projects_dir()` — Claude Code's project dir of the main checkout (where workflow journals land).
 - `Source` — One data source, computed at most once per `ttl` seconds.
+- `  Source.refresh()` — Compute now, after a change this process made itself.
 - `  Source.get()`
 - `  Source.status()`
 - `gh_json()`
@@ -9102,9 +9149,11 @@ Live development dashboard: roadmap, running work, history, open decisions, rese
 - `merged_prs()`
 - `main_ref()` — origin/<base> unless the local <base> contains it (or is the only one).
 - `commits_per_day()`
+- `who_counts()` — Open features per USER_SHARES key: what Claude does alone and what needs the user.
 - `feature_row()`
 - `roadmap_state()` — Per release the numbers of `feature_map.py --roadmap` plus the feature lists.
-- `decisions_state()`
+- `head_text()` — Content of a repo file in HEAD; None when git cannot say (no git, file not in HEAD).
+- `decisions_state()` — `head`: the file in HEAD, to mark answers that are not committed yet (None = unknown).
 - `tested_growth()` — Cumulative count of tested features by their `tested` date (YYYY-MM counts on the 1st).
 - `registry_state()`
 - `site_row()`
@@ -9119,13 +9168,18 @@ Live development dashboard: roadmap, running work, history, open decisions, rese
 - `pipeline_state()`
 - `kpis()`
 - `Dashboard` — The cached data sources and the /api/state assembly.
+- `  Dashboard.answer()` — Record ({id, optionen, text}) or take back ({id, undo: true}) one answer.
 - `  Dashboard.state()`
 - `render_page()` — The page; with `state` a static snapshot (embedded data, no polling).
 - `DashboardServer`
+- `  DashboardServer.own_hosts()`
 - `  DashboardServer.server_bind()`
 - `Handler`
+- `  Handler.do_POST()`
 - `  Handler.do_GET()`
 - `  Handler.log_message()`
+- `port_in_use()` — Something answers on 127.0.0.1:<port>, also when it listens on 0.0.0.0.
+- `open_server()` — The server on `port`, or without one on the first free default port.
 - `main()`
 
 ### `scripts/feature_map.py`
@@ -9134,13 +9188,14 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 
 - `phase_of()`
 - `Feature`
+- `  Feature.user_share()` — Key of USER_SHARES: who has to act until the feature is done.
 - `Area`
 - `Release`
 - `  Release.label()`
 - `Registry`
 - `  Registry.release()`
 - `  Registry.unplanned()`
-- `load_registry()`
+- `load_registry()` — The whole registry.
 - `load_decisions()` — User decisions, open ones first (file order kept inside each group) + validation errors.
 - `release_summary()` — Progress of one release: phase counts, merge blockers, unbuilt features, state.
 - `current_release()` — First non-'later' release that is not reached yet.
@@ -9160,6 +9215,7 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `cmd_roadmap()`
 - `cmd_who()`
 - `cmd_list()`
+- `check_errors()` — Every error --check fails on.
 - `cmd_check()`
 - `set_test_tag()` — Rewrite the `test`/`tested` lines of one `[[feature]]` block.
 - `cmd_mark()`
