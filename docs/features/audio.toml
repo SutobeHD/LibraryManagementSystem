@@ -209,6 +209,7 @@ name = "Cue/Loop/Beatgrid/Meta-Panels"
 status = "in_progress"
 research = "waveform-editor-extensions"
 branch = "feat/track-editor-page"
+pr = 173
 desc = "Cue-, Loop-, Beatgrid- und Metadaten-Panels, 3-Schritt-Undo, Cue-Vorhören."
 paths = ["app/track_edits/__init__.py", "app/track_edits/model.py", "app/track_edits/routes.py", "app/track_edits/schema.py", "tests/test_track_edits.py", "frontend/src/components/trackEditor/", "frontend/src/utils/soundEvents.js"]
 routes = ["/api/track-edits", "/api/track-edits/{tid}", "/api/track-edits/{tid}/cues", "/api/track-edits/{tid}/grid", "/api/track-edits/{tid}/{part}"]
