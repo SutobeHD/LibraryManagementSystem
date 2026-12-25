@@ -55,6 +55,7 @@
 | `app/genre_atlas.py` | Genre suggestions from the genre-atlas snapshot (read-only, explainable). |
 | `app/import_tracker.py` | Per-file import-progress tracker — gives the frontend a live transparent |
 | `app/library_artwork.py` | Library artwork path -> image file on disk. |
+| `app/library_files.py` | What keeps an XML library file from getting lost when it is written or replaced. |
 | `app/library_format_swap.py` | Library-wide audio format conversion engine. |
 | `app/library_source.py` | LibrarySource — uniform abstraction over Live (master.db) and XML modes. |
 | `app/librosa_loader.py` | The only place in ``app/`` that imports librosa: call ``load_librosa()``. |
@@ -532,6 +533,7 @@
 | `tests/test_xml_clean_offloop.py` | POST /api/xml/clean: upload copy + full library reload run off the event loop. |
 | `tests/test_xml_generator.py` | Tests for app/xml_generator.py — Rekordbox collection XML export. |
 | `tests/test_xml_library_load.py` | Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``). |
+| `tests/test_xml_library_safe.py` | The XML library file is never lost: forbidden characters, crashes, other programs, /new. |
 | `tests/test_xml_upload.py` | POST /api/xml/clean: refuse a live library, never lose the previous XML library. |
 
 ## scripts/ — Dev/Build Utilities

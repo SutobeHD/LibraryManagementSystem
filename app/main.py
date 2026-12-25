@@ -119,6 +119,7 @@ from .duplicate_merge import merge_tracks
 from .duplicate_merge import track_id as merge_track_id
 from .genre_atlas import get_atlas, library_spelling
 from .library_artwork import COVERS_DIR, ArtworkPathError, resolve_artwork_path
+from .library_files import LibraryFileExists, notices_after
 from .metadata_fixer import schema as fixer_log
 from .metadata_fixer import service as fixer_service
 from .phrase_generator import (
@@ -4807,6 +4808,31 @@ class LoadLibReq(BaseModel):
     path: str | None = None
 
 
+def _xml_load_failure(xml_path: str, reason: str, cause: str) -> dict[str, Any]:
+    """Load answer for an XML file: only ``reason`` "missing" means a new one may be created."""
+    path = Path(xml_path)
+    message = (
+        f"There is no library file {path.name}."
+        if reason == "missing"
+        else f"The library file {path.name} could not be read: {safe_error_message_str(cause)}. "
+        "Nothing was changed."
+    )
+    return {
+        "status": "error",
+        "reason": reason,
+        "message": message,
+        "file": str(path.absolute()),
+        "tracks": len(db.tracks),
+        "path": str(db.xml_db.xml_path),
+    }
+
+
+@app.get("/api/library/notices", dependencies=[Depends(require_session)])
+def get_library_notices(after: int = 0) -> dict[str, list[dict[str, Any]]]:
+    """What saves of the XML library did unasked (file changed outside, save failed)."""
+    return {"notices": notices_after(after)}
+
+
 @app.post("/api/library/load", dependencies=[Depends(require_session)])
 def load_lib(r: LoadLibReq = Body(default=None)):
     """Load or reload the library: master.db in live mode, else ``path`` or the open XML file.
@@ -4822,6 +4848,8 @@ def load_lib(r: LoadLibReq = Body(default=None)):
             if db.mode != "live":
                 xml_path = requested_path or str(db.xml_db.xml_path)
             success = db.load_library(xml_path)
+            if not success and xml_path and db.xml_db.load_failure:
+                return _xml_load_failure(xml_path, *db.xml_db.load_failure)
             return {
                 "status": "success" if success else "error",
                 "message": "Library loaded" if success else "Failed to load library",
@@ -5833,19 +5861,37 @@ def select_db_dialog():
 
 class NewLibReq(BaseModel):
     path: str | None = None
+    replace: bool = False
 
 
 @app.post("/api/library/new", dependencies=[Depends(require_session)])
 def create_new_lib(r: NewLibReq = Body(default=None)):
+    """Start an empty XML library. 409 ``file_exists`` for a file with content unless ``replace``.
+
+    With ``replace`` the old file is kept as a dated copy (``backup``) first.
+    """
     path = r.path if r else None
     try:
-        db.create_new_library(path)
+        kept = db.create_new_library(path, replace=bool(r and r.replace))
         return {
             "status": "success",
             "message": "New empty library created.",
+            "backup": str(kept.absolute()) if kept else None,
             "path": str(db.xml_db.xml_path),
             "mode": db.mode,
         }
+    except LibraryFileExists as e:
+        logger.warning("POST /api/library/new refused: %s", e)
+        return JSONResponse(
+            status_code=409,
+            content={
+                "status": "error",
+                "reason": "file_exists",
+                "message": str(e),
+                "detail": str(e),
+                "file": str(e.path.absolute()),
+            },
+        )
     except Exception as e:
         logger.error(f"Failed to create new library: {e}")
         return {"status": "error", "message": safe_error_message(e)}
