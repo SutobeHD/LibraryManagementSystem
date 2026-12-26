@@ -8,14 +8,18 @@ import assert from 'node:assert/strict';
 
 import {
     spaceAction,
+    changedFields,
     changedMyTags,
     createSaveGate,
     emptyQueueText,
+    followRow,
+    formOf,
     queueProgress,
     rankingQueue,
     rankingScreen,
     saveRankedTrack,
 } from './rankingSession.js';
+import { refreshTrack } from './trackRefresh.js';
 
 const FIELDS = { Rating: 4, ColorID: 3, Comment: 'Raw', Genre: 'Techno' };
 const refused = (status, detail) =>
@@ -42,6 +46,51 @@ test('a saved track advances without a warning', async () => {
     const out = await saveRankedTrack(post, { track: { ID: 'a/1' }, fields: FIELDS });
     assert.deepEqual(out, { advance: true, error: null, warning: null });
     assert.deepEqual(calls, [['/api/track/a%2F1', FIELDS]]);
+});
+
+test('only what the user changed is sent, the rating in rekordbox units', async () => {
+    const track = { ID: '1', Rating: 3, ratingStep: 51, Comment: 'old', Genre: null };
+    const { post, calls } = fakePost();
+    const form = { ...formOf(track), Rating: 4 };
+    assert.deepEqual(changedFields(track, form), { Rating: 4 });
+    await saveRankedTrack(post, { track, fields: changedFields(track, form) });
+    assert.deepEqual(calls, [['/api/track/1', { Rating: 204 }]]);
+    assert.deepEqual(changedFields(track, { ...form, Comment: '' }), { Rating: 4, Comment: '' });
+});
+
+test('after a save that may have landed, going back to the old value is sent too', () => {
+    const track = { ID: '1', Rating: 3, Comment: 'old' };
+    assert.deepEqual(changedFields(track, formOf(track)), {});
+    assert.deepEqual(changedFields(track, formOf(track), ['Rating']), { Rating: 3 });
+});
+
+test('a save without changes sends nothing, or only the My Tags', async () => {
+    const { post, calls } = fakePost({ '/api/track/1/mytags': refused(500, 'No') });
+    const none = await saveRankedTrack(post, { track: { ID: '1' }, fields: {} });
+    assert.deepEqual(none, { advance: true, error: null, warning: null });
+    assert.equal(calls.length, 0);
+    const out = await saveRankedTrack(post, { track: { ID: '1' }, fields: {}, myTagIds: ['7'] });
+    assert.deepEqual(
+        calls.map(([url]) => url),
+        ['/api/track/1/mytags']
+    );
+    assert.equal(out.warning, 'My Tags were not saved: No');
+});
+
+test('a batch comment on the open track survives the next save', () => {
+    const before = { ID: '1', Rating: 2, Comment: 'old', Genre: 'Techno', path: 'C:/a.mp3' };
+    const after = refreshTrack(before, [{ id: '1', Comment: 'batch' }]);
+    const follow = (form) =>
+        Object.fromEntries(
+            Object.entries(form).map(([key, v]) => [key, followRow(key, v, before, after)])
+        );
+    // Genre edited but not saved, comment untouched: the save must not write 'old' back.
+    const form = follow({ ...formOf(before), Genre: 'House' });
+    assert.deepEqual(form, { Rating: 2, ColorID: 0, Comment: 'batch', Genre: 'House' });
+    assert.deepEqual(changedFields(after, form), { Genre: 'House' });
+    // An own unsaved comment stays and is what the save writes.
+    const own = follow({ ...formOf(before), Comment: 'mine' });
+    assert.deepEqual(changedFields(after, own), { Comment: 'mine' });
 });
 
 test('a refused save stays, names the reason and does not try the My Tags', async () => {
@@ -92,8 +141,14 @@ test('a My Tag failure advances but does not claim everything was saved', async 
     assert.equal(out.advance, true);
     assert.equal(
         out.warning,
-        'Rating, color, comment and genre saved. My Tags were not saved: Could not update MyTags'
+        'Saved: rating, color, comment, genre. My Tags were not saved: Could not update MyTags'
     );
+    const one = await saveRankedTrack(post, {
+        track: { ID: '1' },
+        fields: { Rating: 4 },
+        myTagIds: ['7'],
+    });
+    assert.match(one.warning, /^Saved: rating\. My Tags/, 'only what was sent is named');
 });
 
 test('My Tags that timed out are reported as unknown', async () => {

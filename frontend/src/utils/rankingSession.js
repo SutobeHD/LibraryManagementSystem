@@ -30,6 +30,33 @@ export const rankingQueue = (rows, mode) => {
     return tracks;
 };
 
+/** The values the edit fields show for a row of `rankingQueue`. */
+export const formOf = (track) => ({
+    Rating: track.Rating || 0,
+    ColorID: track.ColorID || 0,
+    Comment: track.Comment || '',
+    Genre: track.Genre || '',
+});
+
+/**
+ * What the user changed on the track; the rest is not sent, it may be out of date here.
+ * `unsure` names fields of a save that failed: it may have landed all the same, so they
+ * are sent even when the user went back to the old value.
+ */
+export const changedFields = (track, fields, unsure = []) => {
+    const stored = formOf(track);
+    return Object.fromEntries(
+        Object.entries(fields).filter(([key, v]) => v !== stored[key] || unsure.includes(key))
+    );
+};
+
+/**
+ * The value of one edit field after a batch turned the open row `before` into `after`:
+ * an edit that is not saved yet stays, an untouched field takes the new value.
+ */
+export const followRow = (key, value, before, after) =>
+    value === formOf(before)[key] ? formOf(after)[key] : value;
+
 /** Why the queue is empty: the source has no tracks, or the setting hides all of them. */
 export const emptyQueueText = (sourceTotal, mode) => {
     if (sourceTotal === 0) return 'This source has no tracks.';
@@ -85,6 +112,8 @@ const SAVE_TIMEOUT =
     'The app did not answer in time; the track may or may not be saved. Save again to be sure.';
 const MY_TAGS_TIMEOUT = 'The app did not answer in time; My Tags may or may not be saved.';
 
+const FIELD_NAMES = { Rating: 'rating', ColorID: 'color', Comment: 'comment', Genre: 'genre' };
+
 const reasonOf = (error) => {
     const detail = error?.response?.data?.detail;
     if (typeof detail === 'string' && detail.trim()) return detail.trim();
@@ -100,17 +129,20 @@ const reasonOf = (error) => {
  *
  * @param {(url: string, body: object) => Promise<{data: object}>} post
  * @param {{track: object, fields: object, myTagIds?: string[]|null}} edit `track` is a
- *   row of `rankingQueue`, `fields.Rating` is in stars
+ *   row of `rankingQueue`, `fields` are its `changedFields` (nothing is sent when there are
+ *   none), `fields.Rating` is in stars
  * @returns {Promise<{advance: boolean, error: string|null, warning: string|null}>}
  */
 export const saveRankedTrack = async (post, { track, fields, myTagIds = null }) => {
     const stay = (error) => ({ advance: false, error, warning: null });
     if (!track.ID) return stay('Not saved: The track has no library id.');
     const url = `/api/track/${encodeURIComponent(track.ID)}`;
-    const body = { ...fields, Rating: fields.Rating * (track.ratingStep ?? 1) };
+    const body = { ...fields };
+    if ('Rating' in body) body.Rating *= track.ratingStep ?? 1;
+    const writes = Object.keys(body).length > 0;
     let answer;
     try {
-        answer = (await post(url, body))?.data;
+        if (writes) answer = (await post(url, body))?.data;
     } catch (error) {
         return stay(timedOut(error) ? SAVE_TIMEOUT : `Not saved: ${reasonOf(error)}`);
     }
@@ -127,9 +159,9 @@ export const saveRankedTrack = async (post, { track, fields, myTagIds = null }) 
             );
         }
     }
-    const warning = missing.length
-        ? `Rating, color, comment and genre saved. ${missing.join(' ')}`
-        : null;
+    const names = Object.keys(body).map((key) => FIELD_NAMES[key] ?? key);
+    const saved = writes ? [`Saved: ${names.join(', ')}.`] : [];
+    const warning = missing.length ? [...saved, ...missing].join(' ') : null;
     return { advance: true, error: null, warning };
 };
 

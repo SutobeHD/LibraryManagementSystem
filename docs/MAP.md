@@ -44,6 +44,7 @@
 | `app/auth_db.py` | auth_db — sidecar-local store for per-device paired tokens (Phase-2 auth). |
 | `app/batch_worker.py` | Batch comment edits over the live library (``POST /api/tools/batch-comment``). |
 | `app/config.py` | *(no module docstring)* |
+| `app/data_dir.py` | The app's own per-user data folder, in one place. |
 | `app/database.py` | *(no module docstring)* |
 | `app/db_taste.py` | db_taste — sidecar store for per-user taste vectors (recommender-taste-llm M1, T1). |
 | `app/download_registry.py` | Download Registry — SQLite-based deduplication & analysis history log. |
@@ -54,6 +55,7 @@
 | `app/ffmpeg_resolver.py` | Per-encoder FFmpeg binary resolution with cached ``-encoders`` probing. |
 | `app/folder_watcher.py` | FolderWatcher — auto-import audio files from user-configured folders. |
 | `app/genre_atlas.py` | Genre suggestions from the genre-atlas snapshot (read-only, explainable). |
+| `app/import_convert.py` | Convert on import: one file through the Format-Converter's encode path, then the import. |
 | `app/import_tracker.py` | Per-file import-progress tracker — gives the frontend a live transparent |
 | `app/library_artwork.py` | Library artwork path -> image file on disk. |
 | `app/library_files.py` | What keeps an XML library file from getting lost when it is written or replaced. |
@@ -87,11 +89,14 @@
 | `app/quality_audit/tiers.py` | Paper tier, spectral tier, final tier, flags and the re-format plan action. |
 | `app/rate_limit.py` | In-process token-bucket rate limiter for the FastAPI sidecar. |
 | `app/rbep_parser.py` | RBEP Parser — Parses Rekordbox Editor Project (.rbep) files. |
+| `app/recommender.py` | Rules-based "next track" ranking over the local library (feature ``recommender-rules-baseline``). |
+| `app/recommender_routes.py` | ``GET /api/recommend/local`` — which library track fits after this one. |
 | `app/rekordbox_bridge.py` | *(no module docstring)* |
 | `app/rekordbox_export.py` | *(no module docstring)* |
 | `app/security_compare.py` | Constant-time equality helper for tokens, secrets, HMAC outputs. |
 | `app/services.py` | *(no module docstring)* |
 | `app/sidecar.py` | Legacy ``app_data.json`` store — READ-ONLY, kept only for a one-shot import. |
+| `app/smart_list_rules.py` | Rules of Rekordbox's intelligent playlists: model, codec and converter. |
 | `app/smart_playlist_engine.py` | Smart-Playlist evaluator. |
 | `app/smart_rename.py` | Smart-rename: audio files on disk from a token pattern, library row follows the file. |
 | `app/soundcloud_api.py` | SoundCloud API client — playlists, likes, per-artist catalogue, and track search. |
@@ -194,6 +199,8 @@
 | `frontend/src/components/format-swap/exportCopies.test.js` | node:test — `node --test frontend/src/components/format-swap/exportCopies.test.js` |
 | `frontend/src/components/format-swap/rollbackCopy.js` | The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback). |
 | `frontend/src/components/format-swap/rollbackCopy.test.js` | node:test — `node --test frontend/src/components/format-swap/rollbackCopy.test.js` |
+| `frontend/src/components/import/importTasks.js` | File rows of the import view against the backend's GET /api/import/tasks snapshot. |
+| `frontend/src/components/import/importTasks.test.js` | node --test frontend/src/components/import/importTasks.test.js The import view's rows against GET /api/import… |
 | `frontend/src/components/metadataFixer/fixerModel.js` | fixerModel — the pure half of the metadata-fixer view (no React, no axios), so the selection rules are testab… |
 | `frontend/src/components/metadataFixer/fixerModel.test.js` | node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixe… |
 | `frontend/src/components/shared/contextMenuModel.js` | Pure helpers of the app-wide context-menu system (no React, no DOM globals at import), |
@@ -220,7 +227,10 @@
 | `frontend/src/config/constants.js` | Frontend-wide constants. |
 | `frontend/src/config/tagTaxonomy.js` | Tag chips for the Ranking view. |
 | `frontend/src/config/tagTaxonomy.test.js` | node --test frontend/src/config/tagTaxonomy.test.js Pure module, imports carry extensions — no resolver neede… |
+| `frontend/src/hooks/useAnnounceImports.js` | useAnnounceImports — tells the kept-alive views that a background task brought tracks into the library (utils… |
+| `frontend/src/hooks/useAnnounceImports.test.js` | node --test frontend/src/hooks/useAnnounceImports.test.js When a finished import makes the Library view re-re… |
 | `frontend/src/hooks/useLibraryNotices.js` | Shows what the backend did to the XML library file on its own: another program had replaced it (a dated copy … |
+| `frontend/src/hooks/useLoadedRow.js` | The track row whose audio a player has loaded. |
 | `frontend/src/hooks/useTaskPolling.js` | useTaskPolling — one shared poller per endpoint for background-task status. |
 | `frontend/src/hooks/useTaskPolling.test.js` | node:test for the shared task-polling store (refcount, back-off, pause, kick). |
 | `frontend/src/hooks/useVirtualRows.js` | Row windowing for long tables: only the rows in (and near) the viewport are mounted; spacers above and below … |
@@ -236,7 +246,7 @@
 | `frontend/src/utils/insightsStats.test.js` | 30 rare keys first in track order, the common key last: the grid used to show |
 | `frontend/src/utils/labelPlaylists.js` | Toast for a `POST /api/library/smart-playlists` answer (`app/services.py` `_generate_label_playlists`): one l… |
 | `frontend/src/utils/labelPlaylists.test.js` | Answer shapes of POST /api/library/smart-playlists (app/services.py). |
-| `frontend/src/utils/libraryEvents.js` | Window event for library rows a Utilities tool changed behind other views. |
+| `frontend/src/utils/libraryEvents.js` | Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views. |
 | `frontend/src/utils/libraryEvents.test.js` | The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: r… |
 | `frontend/src/utils/log.js` | Dev-only logging utility. |
 | `frontend/src/utils/openExternal.js` | Open a web link outside the app: the system browser in Tauri, a new tab in the browser. |
@@ -251,9 +261,13 @@
 | `frontend/src/utils/renamePattern.test.js` | Same cases as tests/test_smart_rename.py: the preview must name files like the backend. |
 | `frontend/src/utils/renderOutcome.js` | What POST /api/audio/render answered, in words for the user. |
 | `frontend/src/utils/renderOutcome.test.js` | *(no module docstring)* |
+| `frontend/src/utils/rowOverrides.js` | Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id -> {base, fields, merged} map… |
+| `frontend/src/utils/rowOverrides.test.js` | rowOverrides: an edit made in the table survives a batch rename / comment of the same row, a reload of the li… |
 | `frontend/src/utils/settingsEvents.js` | settingsEvents — app-wide notice that /api/settings was saved. |
 | `frontend/src/utils/soundEvents.js` | One sound at a time: a view that starts to play says so, the others pause. |
 | `frontend/src/utils/theme.js` | theme — UI skin selection (per device, localStorage). |
+| `frontend/src/utils/trackRefresh.js` | Brings track rows a view already holds up to date after a batch changed them (utils/libraryEvents.js), withou… |
+| `frontend/src/utils/trackRefresh.test.js` | trackRefresh: rows a view holds take the new path / comment after a batch, keep their order, and a refreshed … |
 | `frontend/src/utils/trackSearch.js` | Token search for the Collection / playlist views. |
 | `frontend/src/utils/trackSearch.test.js` | *(no module docstring)* |
 | `frontend/src/utils/trackSort.js` | Sort helpers for TrackTable. |
@@ -395,6 +409,7 @@
 | `tests/test_analysis_engine_depth.py` | run_full_analysis depth switch ("rekordbox" | "high"). |
 | `tests/test_analysis_extras.py` | Tests for app/analysis_extras.py: E1-E8 on synthetic signals, the A1 tier rule and the |
 | `tests/test_analyze_db_routes.py` | POST /api/track/{tid}/analyze-full and POST /api/library/analyze-batch. |
+| `tests/test_anlz_backup.py` | Backups and atomic writes of ANLZ files (app/anlz_writer.py, app/anlz_cue_patch.py). |
 | `tests/test_anlz_cue_layout.py` | Byte-layout regression tests for the ANLZ cue + VBR tags. |
 | `tests/test_anlz_cue_patch.py` | Round-trip tests for app/anlz_cue_patch.py. |
 | `tests/test_anlz_path_resolution.py` | Pure-Python ANLZ path resolution in `app.anlz_safe`. |
@@ -437,6 +452,7 @@
 | `tests/test_clean_titles.py` | Clean titles: drop the artist from titles that repeat it, preview first. |
 | `tests/test_compare_rekordbox.py` | Unit tests for the pure comparison helpers in scripts/compare_rekordbox.py. |
 | `tests/test_cue_beatgrid_persistence.py` | Round-trip tests for the cue / beatgrid sidecar persistence. |
+| `tests/test_data_dir.py` | ``app/data_dir.py``: one data folder for all stores, moved by ``LMS_DATA_DIR``. |
 | `tests/test_database.py` | Tests for `app/database.py`. |
 | `tests/test_database_save_cache.py` | Perf contracts of `app/database.py`: cached settings read + coalesced XML saves. |
 | `tests/test_db_lock_concurrency.py` | Library writers serialise on ``db_lock``: a track edit vs an analysis write or a library load. |
@@ -458,6 +474,7 @@
 | `tests/test_genre_atlas_routes.py` | Route tests for the genre-atlas hints (app/main.py). |
 | `tests/test_genre_hint_accuracy.py` | The accuracy measurement counts what it claims to count (scripts/genre_hint_accuracy.py). |
 | `tests/test_import_auto_export.py` | Import -> auto-export XML (``ImportManager.process_import`` -> ``export_collection``). |
+| `tests/test_import_convert.py` | Convert on import (``app/import_convert.py``) + the converter helpers it reuses. |
 | `tests/test_import_dedup.py` | Import dedup — ``/api/library/import-paths``, ``/api/library/scan-folder`` and |
 | `tests/test_import_tracker.py` | Tests for app/import_tracker.py — live import-progress tracker. |
 | `tests/test_library_analysis.py` | Tests for scripts/library_analysis.py on a synthetic atlas and a handful of tracks. |
@@ -509,6 +526,9 @@
 | `tests/test_rate_limit.py` | Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter. |
 | `tests/test_rbep_parser.py` | Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser. |
 | `tests/test_rbep_project_save.py` | The DJ-Edit DAW saves its .rbep projects through POST /api/projects/rbep/{name}. |
+| `tests/test_recommender_determinism.py` | Same library, seed and options: same rows in the same order. |
+| `tests/test_recommender_routes.py` | ``GET /api/recommend/local``: auth, errors, parameters, answer, library modes, event log. |
+| `tests/test_recommender_unit.py` | Scoring rules of ``app/recommender.py``: key, BPM, genre, MyTag, energy, reasons, seeds. |
 | `tests/test_rekordbox_bridge.py` | Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library. |
 | `tests/test_rekordbox_running_guard.py` | Live master.db writers refuse while Rekordbox runs (B13); playlist create + XML export. |
 | `tests/test_rekordbox_smart_list_rules.py` | Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes. |
@@ -524,6 +544,7 @@
 | `tests/test_services.py` | Tests for `app/services.py`. |
 | `tests/test_settings_caps.py` | Tests for `SetReq` payload caps + `SettingsManager.load` sanitizer. |
 | `tests/test_shutdown_flush.py` | Shutdown paths flush coalesced XML saves before os._exit / os.execv. |
+| `tests/test_smart_list_rules.py` | Rule model + codec of Rekordbox's intelligent playlists (app/smart_list_rules.py). |
 | `tests/test_smart_playlist_engine.py` | Tests for app/smart_playlist_engine.py — the smart-playlist rule evaluator. |
 | `tests/test_smart_rename.py` | Smart-rename: the library row follows the file, names match the preview. |
 | `tests/test_soundcloud_api.py` | Tests for `app/soundcloud_api.py`. |
@@ -594,6 +615,7 @@
 | `scripts/decision_answers.py` | Record the user's answer to one open decision in docs/features/_decisions.toml. |
 | `scripts/dev/phrase_spike.py` | phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write. |
 | `scripts/dev/rbox_artist_merge_probe.py` | Probe rbox's artist/playlist write semantics against a COPY of a master.db. |
+| `scripts/dev/recommender_bench.py` | Measure the local recommender on a synthetic library (default 50 000 tracks). |
 | `scripts/dev/rescan_unreadable.py` | Re-scan only the rows marked unreadable in an audio_report.json. |
 | `scripts/dev/safe_format_swap.py` | safe_format_swap.py -- defensive m4a -> AIFF swap for ONE Rekordbox playlist. |
 | `scripts/dev/scan_audio_quality.py` | Scan an audio library with ffprobe, aggregate codec/bitrate/sample-rate. |

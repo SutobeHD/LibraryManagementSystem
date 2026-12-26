@@ -15,11 +15,13 @@ References:
   - Reverse-engineered from real Rekordbox 7.x ANLZ files
 """
 
-import glob
 import logging
 import os
+import re
 import shutil
 import struct
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -815,54 +817,203 @@ def build_2ex(
 # ---------------------------------------------------------------------------
 
 _DEFAULT_BACKUP_KEEP = 3
+_ANLZ_EXTS = ("DAT", "EXT", "2EX")
+
+# `<file>.bak-YYYYmmdd-HHMMSS`, plus `-NNNNNN` when that second is already taken. The
+# plain form is the older one; both sort correctly together as strings.
+_BACKUP_NAME = re.compile(r"(?P<file>.+)\.bak-(?P<stamp>(?P<second>\d{8}-\d{6})(?:-(?P<n>\d{6}))?)")
+
+# os.replace attempts. On Windows a scanner or a reader can hold the target for a moment.
+_REPLACE_ATTEMPTS = 5
+_REPLACE_BACKOFF_S = 0.05
+
+# Held across read -> backup -> swap, so two writers in this process can neither pick the
+# same backup name nor share a temp file.
+_anlz_files_lock = threading.RLock()
+
+
+class AnlzBackupError(OSError):
+    """The backup of an existing ANLZ file failed; the file was not touched."""
+
+
+def _list_backups(anlz_dir: str | Path) -> dict[str, list[tuple[str, Path]]]:
+    """``{file name: [(stamp, backup path), ...]}``, oldest first. Foreign names are left out."""
+    found: dict[str, list[tuple[str, Path]]] = {}
+    for path in Path(anlz_dir).iterdir():
+        if match := _BACKUP_NAME.fullmatch(path.name):
+            found.setdefault(match["file"], []).append((match["stamp"], path))
+    for entries in found.values():
+        entries.sort()
+    return found
+
+
+def _next_backup_stamp(taken: list[str]) -> str:
+    """The current second, or a stamp right behind the newest of ``taken``.
+
+    Never sorts before an existing backup, also when the clock was set back (DST ends,
+    wrong PC clock): otherwise a later backup would pass as the oldest one and the real
+    original would be pruned.
+    """
+    now = datetime.now().strftime("%Y%m%d-%H%M%S")
+    newest = max(taken, default="")
+    if now > newest:
+        return now
+    second, count = newest[:15], newest[16:]
+    return f"{second}-{int(count or 0) + 1:06d}"
+
+
+def _tmp_path(target: Path) -> Path:
+    return target.with_name(target.name + ".tmp")
+
+
+def _write_tmp(target: Path, data: bytes) -> Path:
+    """Write ``data`` beside ``target`` and flush it to the disk; removed again on error."""
+    tmp = _tmp_path(target)
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        _unlink_quietly(tmp)
+        raise
+    return tmp
+
+
+def _unlink_quietly(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as e:
+        logger.warning("ANLZ cleanup of %s failed: %s", path, e)
+
+
+def _swap_in(tmp: Path, target: Path) -> None:
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            os.replace(tmp, target)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(_REPLACE_BACKOFF_S * 2**attempt)
+
+
+def _copy_to_backup(src: Path, dst: Path) -> None:
+    """Exact copy of ``src`` (bytes and mtime) under a name that must still be free."""
+    tmp = _write_tmp(src, src.read_bytes())
+    try:
+        shutil.copystat(src, tmp)
+        if dst.exists():
+            raise FileExistsError(f"backup {dst.name} already exists")
+        os.rename(tmp, dst)
+    finally:
+        _unlink_quietly(tmp)
 
 
 def _backup_existing_anlz(anlz_dir: str, basename: str) -> list[str]:
     """
-    Move existing .DAT/.EXT/.2EX to timestamped .bak files.
+    Copy existing .DAT/.EXT/.2EX to timestamped .bak files, all under one stamp.
 
     Protects user-edited cues from being silently overwritten by a fresh
     analysis. Caller can roll back from these backups if needed.
-    Returns list of backup paths created.
+    Returns list of backup paths created. Raises AnlzBackupError when one copy
+    fails; the copies already made by this call are removed again then.
     """
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    created: list[str] = []
-    for ext in ("DAT", "EXT", "2EX"):
-        src = str(Path(anlz_dir) / f"{basename}.{ext}")
-        if not Path(src).exists():
-            continue
-        dst = src + f".bak-{timestamp}"
-        try:
-            shutil.copy2(src, dst)
+    created: list[Path] = []
+    src = Path(anlz_dir)
+    try:
+        sources = [Path(anlz_dir) / f"{basename}.{ext}" for ext in _ANLZ_EXTS]
+        existing = _list_backups(anlz_dir)
+        stamp = _next_backup_stamp([s for p in sources for s, _ in existing.get(p.name, [])])
+        for src in sources:
+            if not src.exists():
+                continue
+            dst = src.with_name(f"{src.name}.bak-{stamp}")
+            _copy_to_backup(src, dst)
             created.append(dst)
-        except OSError as e:
-            logger.warning(f"Backup failed for {src}: {e}")
-    return created
+    except OSError as e:
+        for path in created:
+            _unlink_quietly(path)
+        logger.error("ANLZ backup failed for %s, nothing is written: %s", src, e)
+        raise AnlzBackupError(f"Backup of {src.name} failed, nothing was changed: {e}") from e
+    return [str(path) for path in created]
 
 
 def _prune_anlz_backups(anlz_dir: str, keep: int = _DEFAULT_BACKUP_KEEP) -> int:
     """
-    Keep only the N most recent backups per ANLZ basename.
-    Returns the number of files removed.
+    Keep the oldest backup of each ANLZ file (the state before our first write)
+    plus the `keep` most recent ones. Returns the number of files removed.
     """
-    pattern = str(Path(anlz_dir) / "*.bak-*")
-    backups = glob.glob(pattern)
-    by_prefix: dict[str, list[str]] = {}
-    for path in backups:
-        prefix = path.rsplit(".bak-", 1)[0]
-        by_prefix.setdefault(prefix, []).append(path)
-
     removed = 0
-    for files in by_prefix.values():
-        # Most recent first (timestamp is sortable lexicographically)
-        files.sort(reverse=True)
-        for stale in files[keep:]:
+    for entries in _list_backups(anlz_dir).values():
+        later = entries[1:]
+        for _, stale in later[: max(len(later) - keep, 0)]:
             try:
-                os.unlink(stale)
+                stale.unlink()
                 removed += 1
             except OSError as e:
                 logger.warning("ANLZ backup prune failed for %s: %s", stale, e)
     return removed
+
+
+def _replace_all(files: dict[Path, bytes]) -> None:
+    """Swap every file in, or leave all of them as they were and raise OSError.
+
+    All temp files are on the disk before the first swap, so a full disk or a crash
+    while writing cannot hurt an existing file.
+    """
+    done: list[Path] = []
+    before: dict[Path, bytes | None] = {}
+    try:
+        for target, data in files.items():
+            before[target] = target.read_bytes() if target.exists() else None
+            if before[target] is not None and not os.access(target, os.W_OK):
+                raise PermissionError(f"ANLZ file is read-only: {target}")
+            _write_tmp(target, data)
+        for target in files:
+            _swap_in(_tmp_path(target), target)
+            done.append(target)
+    except OSError:
+        for target in done:
+            _put_back(target, before[target])
+        raise
+    finally:
+        for target in files:
+            _unlink_quietly(_tmp_path(target))
+
+
+def _put_back(target: Path, data: bytes | None) -> None:
+    try:
+        if data is None:
+            target.unlink(missing_ok=True)
+        else:
+            _swap_in(_write_tmp(target, data), target)
+    except OSError as e:
+        logger.error("ANLZ rollback of %s failed, its backup holds the old state: %s", target, e)
+
+
+def _drop_if_unchanged(backup: Path) -> None:
+    """Remove a backup its file still equals: retries of a failing write must not push
+    the useful backups out of the newest ones."""
+    try:
+        if backup.read_bytes() == Path(str(backup).rsplit(".bak-", 1)[0]).read_bytes():
+            backup.unlink()
+    except OSError as e:
+        logger.warning("ANLZ backup %s kept after a failed write: %s", backup, e)
+
+
+def _backup_and_replace(anlz_dir: str, basename: str, files: dict[Path, bytes]) -> list[str]:
+    """Back up the track's ANLZ files, swap `files` in, then prune. Returns the backup paths."""
+    with _anlz_files_lock:
+        backups = _backup_existing_anlz(anlz_dir, basename)
+        try:
+            _replace_all(files)
+        except OSError:
+            for path in backups:
+                _drop_if_unchanged(Path(path))
+            raise
+        _prune_anlz_backups(anlz_dir)
+    return backups
 
 
 def write_anlz_files(
@@ -880,18 +1031,17 @@ def write_anlz_files(
         track_path: Original audio file path (stored in PPTH tag)
         analysis_result: Full output from AnalysisEngine.analyze_sync() or run_full_analysis()
         filename_base: Base filename without extension (default: ANLZ0000)
+        backup_existing: Copy existing files to `.bak-*` first; no backup, no write
 
     Returns:
-        Dict with paths of written files: {"dat": path, "ext": path, "2ex": path}
+        Dict with paths of written files: {"dat": path, "ext": path, "2ex": path}.
+        A file whose content could not be built is logged and missing from it.
+
+    Raises:
+        AnlzBackupError: A backup failed; no file was changed.
+        OSError: Writing failed; every file is back in its old state.
     """
     os.makedirs(anlz_dir, exist_ok=True)
-
-    # Backup existing files before overwrite (safe-by-default)
-    if backup_existing:
-        backups = _backup_existing_anlz(anlz_dir, filename_base)
-        if backups:
-            logger.info(f"Backed up {len(backups)} existing ANLZ file(s) before write")
-        _prune_anlz_backups(anlz_dir)
 
     beats = analysis_result.get("beats", [])
     waveform = analysis_result.get("waveform", {})
@@ -902,11 +1052,11 @@ def write_anlz_files(
     memory_cues = analysis_result.get("memory_cues", [])
     bpm = float(analysis_result.get("bpm", 0.0))
 
-    paths = {}
+    built: dict[str, bytes] = {}
 
     # --- .DAT ---
     try:
-        dat_data = build_dat(
+        built["dat"] = build_dat(
             track_path=track_path,
             beats=beats,
             pvbr=pvbr,
@@ -915,17 +1065,12 @@ def write_anlz_files(
             hot_cues=hot_cues,
             memory_cues=memory_cues,
         )
-        dat_path = str(Path(anlz_dir) / f"{filename_base}.DAT")
-        with open(dat_path, "wb") as f:
-            f.write(dat_data)
-        paths["dat"] = dat_path
-        logger.info(f"Wrote .DAT: {dat_path} ({len(dat_data)} bytes)")
     except Exception as e:
-        logger.error(f"Failed to write .DAT: {e}", exc_info=True)
+        logger.error(f"Failed to build .DAT: {e}", exc_info=True)
 
     # --- .EXT ---
     try:
-        ext_data = build_ext(
+        built["ext"] = build_ext(
             track_path=track_path,
             beats=beats,
             pwv3=waveform.get("pwv3", []),
@@ -937,30 +1082,30 @@ def write_anlz_files(
             memory_cues=memory_cues,
             bpm=bpm,
         )
-        ext_path = str(Path(anlz_dir) / f"{filename_base}.EXT")
-        with open(ext_path, "wb") as f:
-            f.write(ext_data)
-        paths["ext"] = ext_path
-        logger.info(f"Wrote .EXT: {ext_path} ({len(ext_data)} bytes)")
     except Exception as e:
-        logger.error(f"Failed to write .EXT: {e}", exc_info=True)
+        logger.error(f"Failed to build .EXT: {e}", exc_info=True)
 
     # --- .2EX ---
     try:
         pwv7 = waveform.get("pwv7", [])
         pwv6 = waveform.get("pwv6", [])
         if pwv7 and pwv6:
-            ex2_data = build_2ex(
+            built["2ex"] = build_2ex(
                 track_path=track_path,
                 pwv7=pwv7,
                 pwv6=pwv6,
             )
-            ex2_path = str(Path(anlz_dir) / f"{filename_base}.2EX")
-            with open(ex2_path, "wb") as f:
-                f.write(ex2_data)
-            paths["2ex"] = ex2_path
-            logger.info(f"Wrote .2EX: {ex2_path} ({len(ex2_data)} bytes)")
     except Exception as e:
-        logger.error(f"Failed to write .2EX: {e}", exc_info=True)
+        logger.error(f"Failed to build .2EX: {e}", exc_info=True)
 
-    return paths
+    files = {Path(anlz_dir) / f"{filename_base}.{key.upper()}": data for key, data in built.items()}
+    if files and backup_existing:
+        backups = _backup_and_replace(anlz_dir, filename_base, files)
+        if backups:
+            logger.info(f"Backed up {len(backups)} existing ANLZ file(s) before write")
+    elif files:
+        with _anlz_files_lock:
+            _replace_all(files)
+    for path, data in files.items():
+        logger.info(f"Wrote {path.suffix}: {path} ({len(data)} bytes)")
+    return dict(zip(built, map(str, files), strict=True))

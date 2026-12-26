@@ -27,6 +27,7 @@ from fastapi import (
     Depends,
     FastAPI,
     File,
+    Form,
     HTTPException,
     Query,
     Request,
@@ -97,6 +98,7 @@ from . import (
     download_registry,
     duplicate_live_merge,
     folder_watcher,
+    import_convert,
     playable_audio,
     terminate_worker_processes,
 )
@@ -405,9 +407,11 @@ COVERS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/api/artwork", StaticFiles(directory=COVERS_DIR), name="artwork")
 
 from .quality_audit.routes import router as quality_router  # noqa: E402
+from .recommender_routes import router as recommender_router  # noqa: E402
 from .xml_cleaner.routes import router as xml_cleaner_router  # noqa: E402
 
 app.include_router(quality_router)
+app.include_router(recommender_router)
 app.include_router(xml_cleaner_router)
 
 from .track_edits.routes import router as track_edits_router  # noqa: E402
@@ -1278,6 +1282,14 @@ def _library_genre_names() -> list[str]:
     return names
 
 
+def _library_genre_counts(exclude_tid: str) -> dict[str, int]:
+    """Tracks per atlas genre in the active library, without the track that is asked about."""
+    tracks = list(db.tracks.items())  # snapshot: a reload may swap or grow the dict meanwhile
+    return get_atlas().library_counts(
+        _track_text(t, "Genre") for tid, t in tracks if str(tid) != str(exclude_tid)
+    )
+
+
 @app.get("/api/genre-atlas/suggest")
 def genre_atlas_suggest(
     title: _GenreHintStr = None,
@@ -1289,7 +1301,10 @@ def genre_atlas_suggest(
     bpm: _Annotated[float | None, Query(gt=0, lt=GENRE_HINT_MAX_BPM)] = None,
     limit: _GenreHintLimit = 8,
 ) -> dict[str, Any]:
-    """Ranked genre candidates (with reasons) for free-form track metadata."""
+    """Ranked genre candidates (with reasons) for free-form track metadata.
+
+    Independent of the library: the text may describe a library track, which must not count.
+    """
     result = get_atlas().suggest(
         title=title,
         artist=artist,
@@ -1324,6 +1339,7 @@ def track_genre_suggestions(tid: str, limit: _GenreHintLimit = 8) -> dict[str, A
         label=_track_text(track, "Label"),
         bpm=_track_bpm(track),
         limit=limit,
+        library_counts=_library_genre_counts(tid),
     )
     library_genres = _library_genre_names()
     for cand in result["candidates"]:
@@ -4023,6 +4039,8 @@ def batch_comment(r: BatchCommentReq) -> dict[str, Any]:
     second backend — printing a fresh ``LMS_TOKEN=`` line that the route then logged,
     overwriting the session-token file, and dying on the taken port 8000.
 
+    ``changes`` lists ``{id, Comment}`` per changed track, so open views follow.
+
     Plain ``def`` on purpose: FastAPI runs it in the threadpool, off the event loop.
     """
     from .batch_worker import UnknownPlaylistError, apply_batch_comment
@@ -4034,7 +4052,10 @@ def batch_comment(r: BatchCommentReq) -> dict[str, Any]:
     # Live mode is guaranteed above, so active_db is the live backend.
     live = db.active_db
 
+    changes: list[dict[str, str]] = []
+
     def _refresh_cache(tid: str, comment: str) -> None:
+        changes.append({"id": tid, "Comment": comment})
         if tid in live.tracks:
             live.tracks[tid]["Comment"] = comment
 
@@ -4051,7 +4072,7 @@ def batch_comment(r: BatchCommentReq) -> dict[str, Any]:
         raise HTTPException(404, "Playlist not found") from e
     finally:
         logger.info("[BATCH-COMMENT] %s in %.1fs", outcome, time.monotonic() - started)
-    return {"status": "success", "count": count}
+    return {"status": "success", "count": count, "changes": changes}
 
 
 @app.post("/api/library/clean-titles", dependencies=[Depends(require_session)])
@@ -4754,14 +4775,15 @@ def get_lib_status():
 def get_library_quality_stats(background_tasks: BackgroundTasks) -> dict[str, int]:
     """Lossless/lossy track counts of the loaded library, by file extension.
 
-    A file made from a lossy one (an AIFF converted from an MP3) counts as lossy,
-    ``.m4a`` even when it holds ALAC. Streaming entries and unknown extensions
-    count as neither.
+    Only rows whose file exists count; ``missing`` = rows with a known extension
+    whose file is gone. A file made from a lossy one (an AIFF converted from an MP3)
+    counts as lossy, ``.m4a`` even when it holds ALAC. Streaming entries and unknown
+    extensions count as neither.
     """
     from app.library_format_swap import LOSSLESS_SOURCE_EXTS, LOSSY_SOURCE_EXTS
     from app.quality_audit import origins, scanner, store
 
-    lossless = lossy = 0
+    lossless = lossy = missing = 0
     if db.loaded:
         tracks = db.get_all_tracks()
         from_lossy = scanner.library_origins(tracks)
@@ -4771,11 +4793,15 @@ def get_library_quality_stats(background_tasks: BackgroundTasks) -> dict[str, in
             if not p or p.startswith(_STREAMING_PREFIXES):
                 continue
             ext = Path(p).suffix.lower()
-            if ext in LOSSLESS_SOURCE_EXTS and store.path_key(p) not in from_lossy:
+            if ext not in LOSSLESS_SOURCE_EXTS and ext not in LOSSY_SOURCE_EXTS:
+                continue
+            if not os.path.isfile(p):
+                missing += 1
+            elif ext in LOSSLESS_SOURCE_EXTS and store.path_key(p) not in from_lossy:
                 lossless += 1
-            elif ext in LOSSLESS_SOURCE_EXTS or ext in LOSSY_SOURCE_EXTS:
+            else:
                 lossy += 1
-    return {"lossless": lossless, "lossy": lossy, "total": lossless + lossy}
+    return {"lossless": lossless, "lossy": lossy, "total": lossless + lossy, "missing": missing}
 
 
 @app.post("/api/library/mode", dependencies=[Depends(require_session)])
@@ -5008,6 +5034,8 @@ class ImportPathsReq(BaseModel):
     paths: list[str]
     group_into_playlist: bool = False
     playlist_name: str | None = None
+    # Import panel "Convert on import" (None = import the files as they are).
+    convert: import_convert.ImportConvertOptions | None = None
 
 
 @app.post("/api/library/scan-folder", dependencies=[Depends(require_session)])
@@ -5026,21 +5054,22 @@ async def scan_folder(r: PathRequest):
     if not scan_path.exists() or not scan_path.is_dir():
         raise HTTPException(status_code=404, detail=f"Directory not found: {path_str}")
 
+    from . import import_tracker
+
     def _scan():
         _resolve_cached.cache_clear()
         imported = 0
         skipped = 0
         for audio_file in scan_path.rglob("*"):
-            if (
-                not audio_file.is_file()
-                or audio_file.suffix.lower() not in folder_watcher.AUDIO_EXTENSIONS
+            if not audio_file.is_file() or not folder_watcher.is_importable(
+                audio_file, dropped=scan_path
             ):
                 continue
             try:
                 if _is_known_audio_path(audio_file):
                     skipped += 1
                     continue
-                result = ImportManager.process_import(audio_file)
+                result = import_tracker.run(audio_file, "scan-folder", ImportManager.process_import)
                 if result:
                     imported += 1
                 else:
@@ -5078,6 +5107,17 @@ async def import_paths(r: ImportPathsReq):
     raw = r.paths
     if not raw:
         raise HTTPException(status_code=400, detail="'paths' must be a non-empty list")
+    job = (
+        await asyncio.to_thread(
+            import_convert.prepare,
+            r.convert,
+            SettingsManager.load(),
+            _validate_export_dir,
+            db.import_refusal,
+        )
+        if r.convert
+        else None
+    )
 
     group_into_playlist = r.group_into_playlist
     explicit_pl_name = (r.playlist_name or "").strip()
@@ -5122,7 +5162,7 @@ async def import_paths(r: ImportPathsReq):
                 if folder_for_pl is None:
                     folder_for_pl = t
                 for f in t.rglob("*"):
-                    if f.is_file() and f.suffix.lower() in folder_watcher.AUDIO_EXTENSIONS:
+                    if f.is_file() and folder_watcher.is_importable(f, dropped=t):
                         tid = import_tracker.register(str(f), source="drag-drop")
                         queued.append((f, tid))
             elif t.is_file():
@@ -5143,13 +5183,14 @@ async def import_paths(r: ImportPathsReq):
 
     def _process_one(f: Path, tid: str) -> None:
         local_id: str | None = None
-        if _is_known_audio_path(f):
-            local_id = _track_id_for_path(f)
+        known = _known_import_path(f, job)
+        if known is not None:
+            local_id = _track_id_for_path(known)
             import_tracker.update(
                 tid,
                 status="Skipped",
                 progress=100,
-                error="Already in library",
+                error="Already in library" + (f" as {known.name}" if known != f else ""),
                 local_track_id=local_id,
             )
             counters["skipped"] += 1
@@ -5158,8 +5199,7 @@ async def import_paths(r: ImportPathsReq):
             return
         threading.current_thread()._lms_import_tid = tid  # type: ignore[attr-defined]  # deliberate per-thread tag; threading.Thread has no slot for it
         try:
-            import_tracker.update(tid, status="Analyzing", progress=20)
-            result = ImportManager.process_import(f)
+            result = _import_one(f, tid, job, progress=20)
             import_tracker.update(tid, status="Importing", progress=60)
             local_id_raw, analysis = result if isinstance(result, tuple) else (result, {})
             local_id = str(local_id_raw) if local_id_raw else None
@@ -5259,6 +5299,28 @@ def clear_import_tasks():
     from . import import_tracker
 
     return {"removed": import_tracker.clear_finished()}
+
+
+@app.get("/api/import/options", dependencies=[Depends(require_session)])
+def get_import_options() -> dict[str, Any]:
+    """Convert-on-import targets (encoder availability, sample rates) + backup folder."""
+    return import_convert.options_payload(
+        SettingsManager.load(), _validate_export_dir, db.import_refusal
+    )
+
+
+class ImportBackupDirReq(BaseModel):
+    path: str = ""  # "" = default folder
+
+
+@app.post("/api/import/backup-dir", dependencies=[Depends(require_session)])
+def set_import_backup_dir(r: ImportBackupDirReq) -> dict[str, Any]:
+    """Store the 'Backup originals' folder; refused like a bad export folder."""
+    value = import_convert.validate_backup_dir(r.path, _validate_export_dir)
+    s = SettingsManager.load()
+    s[import_convert.SETTINGS_KEY] = value
+    SettingsManager.save(s)
+    return import_convert.options_payload(s, _validate_export_dir, db.import_refusal)
 
 
 @app.get("/api/artwork")
@@ -5427,7 +5489,49 @@ async def render(r: ExportRequest):
         raise HTTPException(500, safe_error_message(e))
 
 
-def _run_import_analysis(dest: Path, track_task_id: str) -> None:
+def _known_import_path(path: Path, job: import_convert.ImportConvertJob | None) -> Path | None:
+    """``path`` when the library has it, else the file an earlier convert on import made
+    of this very file (recorded, a shared name is no proof): dropping a folder again must
+    not convert the originals left there once more."""
+    if _is_known_audio_path(path):
+        return path
+    if job is None:
+        return None
+    converted = import_convert.converted_before(path, job.options.target)
+    return converted if converted is not None and _is_known_audio_path(converted) else None
+
+
+def _import_one(
+    path: Path, task_id: str, job: import_convert.ImportConvertJob | None, progress: int
+) -> Any:
+    """``ImportManager.process_import(path)``; converted first when the import panel
+    asked for it (``job``). Tracker stages: Converting -> Analyzing."""
+    from . import import_tracker
+
+    path = path.absolute()  # an upload sits in "./music": task, note and backup list name files
+
+    def _analyse(p: Path) -> Any:
+        import_tracker.update(task_id, status="Analyzing", progress=progress)
+        if p == path:
+            return ImportManager.process_import(p)
+        return ImportManager.process_import(p, tag_backup=False)  # the app's own new file
+
+    if job is None:
+        return _analyse(path)
+    import_tracker.update(task_id, status="Converting", progress=max(progress - 10, 5))
+    conv = import_convert.convert_and_import(path, job, _analyse, _is_known_audio_path)
+    import_tracker.update(
+        task_id,
+        converted_path=str(conv.path) if conv.converted else None,
+        backup_path=str(conv.backup) if conv.backup else None,
+        note=conv.note or None,
+    )
+    return conv.imported
+
+
+def _run_import_analysis(
+    dest: Path, track_task_id: str, job: import_convert.ImportConvertJob | None = None
+) -> None:
     """Worker: heavy analysis pipeline for one uploaded file. Runs in a daemon
     thread; reports progress + final status into the import_tracker so the
     frontend can pick it up via /api/import/tasks."""
@@ -5435,8 +5539,7 @@ def _run_import_analysis(dest: Path, track_task_id: str) -> None:
 
     threading.current_thread()._lms_import_tid = track_task_id  # type: ignore[attr-defined]  # deliberate per-thread tag; threading.Thread has no slot for it
     try:
-        import_tracker.update(track_task_id, status="Analyzing", progress=30)
-        tid, analysis = ImportManager.process_import(dest)
+        tid, analysis = _import_one(dest, track_task_id, job, progress=30)
         import_tracker.update(
             track_task_id,
             status="Completed",
@@ -5455,7 +5558,11 @@ def _run_import_analysis(dest: Path, track_task_id: str) -> None:
 
 
 @app.post("/api/audio/import", dependencies=[Depends(require_session)])
-def import_audio(files: list[UploadFile] = File(...), wait: bool = False):
+def import_audio(
+    files: list[UploadFile] = File(...),
+    wait: bool = False,
+    convert: str | None = Form(None),
+):
     """Batch audio upload + analysis + library insertion.
 
     Default (wait=False, async):
@@ -5466,9 +5573,22 @@ def import_audio(files: list[UploadFile] = File(...), wait: bool = False):
 
     Synchronous (wait=true): kept for CLI / test usage — blocks until every
         file has been analysed and returns the full result objects.
+
+    ``convert``: JSON of the import panel's "Convert on import" block
+    (``import_convert.ImportConvertOptions``); the uploaded copy is converted first.
     """
     _reject_while_rekordbox_runs("importing tracks")
     from . import import_tracker
+
+    job = None
+    if convert:
+        try:
+            options = import_convert.ImportConvertOptions.model_validate_json(convert)
+        except ValueError as e:
+            raise HTTPException(422, f"convert: {e}") from e
+        job = import_convert.prepare(
+            options, SettingsManager.load(), _validate_export_dir, db.import_refusal, upload=True
+        )
 
     results = []
     for file in files:
@@ -5509,8 +5629,7 @@ def import_audio(files: list[UploadFile] = File(...), wait: bool = False):
                 # CLI / test that still expects {id, bpm, totalTime} keeps working.
                 threading.current_thread()._lms_import_tid = track_task_id  # type: ignore[attr-defined]  # deliberate per-thread tag; threading.Thread has no slot for it
                 try:
-                    import_tracker.update(track_task_id, status="Analyzing", progress=30)
-                    tid, analysis = ImportManager.process_import(dest)
+                    tid, analysis = _import_one(dest, track_task_id, job, progress=30)
                 finally:
                     with contextlib.suppress(AttributeError):
                         del threading.current_thread()._lms_import_tid  # type: ignore[attr-defined]  # deliberate per-thread tag; threading.Thread has no slot for it
@@ -5538,7 +5657,7 @@ def import_audio(files: list[UploadFile] = File(...), wait: bool = False):
                 # return the task_id so the frontend can poll /api/import/tasks.
                 threading.Thread(
                     target=_run_import_analysis,
-                    args=(dest, track_task_id),
+                    args=(dest, track_task_id, job),
                     daemon=True,
                     name=f"import-{track_task_id}",
                 ).start()
@@ -5735,6 +5854,29 @@ def _graceful_shutdown():
     os._exit(0)
 
 
+def _start_folder_watcher() -> None:
+    """Auto-import audio files dropped into user-configured folders. Each import is a
+    task in the import tracker, so the UI shows it and the Library view lists the track."""
+    from . import import_tracker
+
+    try:
+        watcher = folder_watcher.init_watcher(
+            import_callback=lambda p: import_tracker.run(
+                p, "watch-folder", ImportManager.process_import
+            ),
+            is_known_callback=lambda p: _is_known_audio_path(p) or import_convert.is_converting(p),
+        )
+        cfg = SettingsManager.load()
+        scan_folders = cfg.get("scan_folders") or []
+        if scan_folders:
+            watcher.start(scan_folders)
+            logger.info("FolderWatcher started for %d folder(s).", len(scan_folders))
+        else:
+            logger.info("FolderWatcher initialised — no folders configured.")
+    except Exception as e:
+        logger.error(f"FolderWatcher startup failed: {e}", exc_info=True)
+
+
 async def _on_startup():
     logger.info("Backend started. Binding to 127.0.0.1:8000 only.")
 
@@ -5769,25 +5911,7 @@ async def _on_startup():
     except Exception as e:
         logger.error(f"Failed to auto-load library on startup: {e}")
 
-    # Folder watcher: auto-import audio files dropped into user-configured folders.
-    try:
-
-        def _import_one(path: Path):
-            return ImportManager.process_import(path)
-
-        watcher = folder_watcher.init_watcher(
-            import_callback=_import_one,
-            is_known_callback=_is_known_audio_path,
-        )
-        cfg = SettingsManager.load()
-        scan_folders = cfg.get("scan_folders") or []
-        if scan_folders:
-            watcher.start(scan_folders)
-            logger.info("FolderWatcher started for %d folder(s).", len(scan_folders))
-        else:
-            logger.info("FolderWatcher initialised — no folders configured.")
-    except Exception as e:
-        logger.error(f"FolderWatcher startup failed: {e}", exc_info=True)
+    _start_folder_watcher()
 
     # Artist background sync: a poll loop, not a job. `create_task` returns immediately
     # and the loop sleeps first, so nothing here delays boot; the pass itself is gated on

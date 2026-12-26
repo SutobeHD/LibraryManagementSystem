@@ -20,6 +20,8 @@ import {
     Volume2,
 } from 'lucide-react';
 import WaveformEditor from './WaveformEditor';
+import { onLibraryTracksChanged } from '../utils/libraryEvents';
+import { isSameSelection, refreshTrack, refreshTracks } from '../utils/trackRefresh';
 import { useContextMenu } from './shared/ContextMenu';
 import { MENU_ACTIONS } from './shared/menuActions';
 import { rankingSourceMenuItems } from './shared/viewMenus';
@@ -36,9 +38,12 @@ import {
 } from '../config/tagTaxonomy';
 import {
     SERVICE_MARK,
+    changedFields,
     changedMyTags,
     createSaveGate,
     emptyQueueText,
+    followRow,
+    formOf,
     queueProgress,
     rankingQueue,
     rankingScreen,
@@ -153,7 +158,13 @@ const SAVE_WARNING_TOAST = { ...SAVE_TOAST, icon: '⚠️', duration: 6000 };
 const RankingView = ({ libraryStatus, appMode, active = true }) => {
     const [tree, setTree] = useState([]);
     const [selectedPlaylist, setSelectedPlaylist] = useState(null);
-    const [queue, setQueue] = useState([]);
+    const [queue, setQueueState] = useState([]);
+    // The rows as they are now, for a save that ends after a batch changed them.
+    const queueRef = React.useRef(queue);
+    const setQueue = (rows) => {
+        queueRef.current = rows;
+        setQueueState(rows);
+    };
     const [currentIndex, setCurrentIndex] = useState(0);
     const [currentTrack, setCurrentTrack] = useState(null);
     const [sourceState, setSourceState] = useState('loading'); // 'loading' | 'ready' | 'failed'
@@ -164,6 +175,8 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     const runRef = React.useRef(0);
     const [saveGate] = useState(createSaveGate);
     const shownTrackRef = React.useRef(null);
+    // Track ID -> fields sent in a save that failed; Skip and Previous keep them.
+    const unsureFieldsRef = React.useRef(new Map());
     const [genres, setGenres] = useState([]);
     const [isPlaying, setIsPlaying] = useState(true); // Auto-play default
     const isMountedRef = React.useRef(true);
@@ -280,10 +293,11 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         shownTrackRef.current = track;
         setSaveError(null);
         setCurrentTrack(track);
-        setRating(track.Rating || 0);
-        setColorId(track.ColorID || 0);
-        setComment(track.Comment || '');
-        setGenre(track.Genre || '');
+        const form = formOf(track);
+        setRating(form.Rating);
+        setColorId(form.ColorID);
+        setComment(form.Comment);
+        setGenre(form.Genre);
         setIsPlaying(true);
         setTrackMyTagIds(null);
         setStoredMyTagIds(null);
@@ -291,7 +305,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         if (myTagSupported && track.ID) {
             api.get(`/api/track/${encodeURIComponent(track.ID)}/mytags`)
                 .then((res) => {
-                    if (shownTrackRef.current !== track) return;
+                    if (!isSameSelection(shownTrackRef.current, track)) return;
                     const ids = (res.data || []).map((t) => String(t.id));
                     setTrackMyTagIds(ids);
                     setStoredMyTagIds(ids);
@@ -299,6 +313,25 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
                 .catch((err) => console.error('[RankingView] Failed to load MyTags:', err));
         }
     };
+
+    // Smart Rename / Batch Comment: the queue is read once per source, so its rows would keep
+    // the old path (no audio) and the old comment, which the next save would write back.
+    useEffect(
+        () =>
+            onLibraryTracksChanged((changes) => {
+                setQueue(refreshTracks(queueRef.current, changes));
+                const before = shownTrackRef.current;
+                const after = refreshTrack(before, changes);
+                if (after === before) return;
+                shownTrackRef.current = after;
+                setCurrentTrack(after);
+                setRating((value) => followRow('Rating', value, before, after));
+                setColorId((value) => followRow('ColorID', value, before, after));
+                setComment((value) => followRow('Comment', value, before, after));
+                setGenre((value) => followRow('Genre', value, before, after));
+            }),
+        []
+    );
 
     // Pull the global MyTag list once when entering live mode.
     useEffect(() => {
@@ -355,6 +388,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     const startRun = () => {
         runRef.current += 1;
         shownTrackRef.current = null;
+        unsureFieldsRef.current.clear();
         setIsSaving(false);
         setSaveError(null);
         setIsPlaying(false);
@@ -374,13 +408,14 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         setIsSaving(true);
         setSaveError(null);
         const run = runRef.current;
-        const fields = { Rating: rating, ColorID: colorId, Comment: comment, Genre: genre };
+        const fields = changedFields(
+            currentTrack,
+            { Rating: rating, ColorID: colorId, Comment: comment, Genre: genre },
+            unsureFieldsRef.current.get(currentTrack.ID)
+        );
+        const myTagIds = myTagSupported ? changedMyTags(storedMyTagIds, trackMyTagIds) : null;
         const result = await saveGate.run(() =>
-            saveRankedTrack(api.post, {
-                track: currentTrack,
-                fields,
-                myTagIds: myTagSupported ? changedMyTags(storedMyTagIds, trackMyTagIds) : null,
-            })
+            saveRankedTrack(api.post, { track: currentTrack, fields, myTagIds })
         );
 
         if (result.error) {
@@ -389,17 +424,23 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         } else if (result.warning) {
             console.warn('[RankingView] Save incomplete:', result.warning);
             toast(result.warning, SAVE_WARNING_TOAST);
-        } else {
+        } else if (myTagIds || Object.keys(fields).length > 0) {
             toast.success('Saved', SAVE_TOAST);
+        } else {
+            toast('No changes to save', SAVE_TOAST);
         }
         if (run !== runRef.current) return;
         setIsSaving(false);
         if (!result.advance) {
+            unsureFieldsRef.current.set(currentTrack.ID, Object.keys(fields));
             setSaveError(result.error);
             return;
         }
+        unsureFieldsRef.current.delete(currentTrack.ID);
         // Going back, or meeting the track twice in the list, must show what was saved.
-        const saved = queue.map((t) => (t.ID === currentTrack.ID ? { ...t, ...fields } : t));
+        const saved = queueRef.current.map((t) =>
+            t.ID === currentTrack.ID ? { ...t, ...fields } : t
+        );
         setQueue(saved);
         showTrack(saved, currentIndex + 1);
     };

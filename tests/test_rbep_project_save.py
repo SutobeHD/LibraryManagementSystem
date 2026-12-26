@@ -57,6 +57,7 @@ def _save(
 
 @pytest.fixture
 def prj_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.delenv("LMS_DATA_DIR")
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
     monkeypatch.setattr(rbep_parser, "LEGACY_PRJ_DIR", tmp_path / "legacy")
     return tmp_path / "appdata" / "MusicLibraryManager" / "edit-projects"
@@ -80,6 +81,7 @@ def test_projects_live_in_app_data_not_in_the_code_tree(
     # The code tree of the installed sidecar is a temp dir that is unpacked on every start
     # and deleted on exit: a project saved there was gone after the next restart.
     code_tree = Path(rbep_parser.__file__).resolve().parent.parent
+    monkeypatch.delenv("LMS_DATA_DIR")
     monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
     folder = rbep_parser.projects_dir()
 

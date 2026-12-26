@@ -89,8 +89,9 @@ optionen = [
 ]
 mehrfach = true
 empfehlung = "A zuerst, Details und die Wahl der SQLCipher-Bindung am Approval-Gate des Research-Docs."
-status = "offen"
-datum = "2026-12-01"
+antwort = "B: kompletter Ersatz für Lesen und Schreiben"
+status = "beantwortet"
+datum = "2026-12-26"
 feature = "rbox-upgrade"
 
 [[decision]]
@@ -99,8 +100,9 @@ frage = "Smart Playlists wie Rekordbox: Speicherweg freigeben, sobald die Recher
 erklaerung = "Beschluss 2026-12-01: genau wie Rekordbox speichern; auf dem Stick gibt es keine intelligenten Listen (statisch exportiert). Research-Doc smart-playlists-rekordbox-format läuft - die Entscheidung kommt am Approval-Gate."
 optionen = []
 empfehlung = "Approval Summary des Research-Docs lesen, dann /approve oder /reject."
-status = "offen"
-datum = "2026-12-01"
+antwort = "/approve"
+status = "beantwortet"
+datum = "2026-12-26"
 feature = "smart-playlists"
 
 [[decision]]
@@ -153,8 +155,9 @@ optionen = [
   "B: abwarten, bis Rekordbox sie neu analysiert",
 ]
 empfehlung = "A, vorher an 3 Zeilen im echten Rekordbox prüfen, dass 12 richtig angezeigt wird."
-status = "offen"
-datum = "2026-12-01"
+antwort = "A: einmalige Migration 6 -> 12 mit Backup und Dry-Run"
+status = "beantwortet"
+datum = "2026-12-26"
 feature = "format-converter-filetype-fix"
 
 [[decision]]
@@ -163,8 +166,9 @@ frage = "Hardware-Test: rahmenloses Fenster mit echter Maus (30 s)"
 erklaerung = "Fenster an der Top-Bar und an der Leiste im Select-Mode ziehen; Doppelklick maximiert und stellt wieder her."
 optionen = []
 empfehlung = "Einmal kurz in der installierten App machen und Ergebnis sagen."
-status = "offen"
-datum = "2026-12-01"
+antwort = "ist gut so"
+status = "beantwortet"
+datum = "2026-12-26"
 feature = "frameless-window"
 
 [[decision]]
@@ -206,8 +210,9 @@ optionen = [
   "B: Automatisch speichern, bevor etwas anderes geladen wird",
 ]
 empfehlung = "A - der Dialog ist klein, verliert nie Arbeit und überschreibt kein Projekt ungefragt."
-status = "offen"
-datum = "2026-12-23"
+antwort = "A: Rückfrage-Dialog (Speichern / Verwerfen / Abbrechen)"
+status = "beantwortet"
+datum = "2026-12-26"
 feature = "daw-unsaved-changes-guard"
 
 # ── Beantwortet ───────────────────────────────────────────────────────────
