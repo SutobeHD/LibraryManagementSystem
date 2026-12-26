@@ -17,7 +17,8 @@ Sections:
 2. Laufende Arbeit - open PRs with CI per job, branches + worktrees (feature_map sites),
    orchestration workflow runs read from their journal.jsonl (last 3 days).
 3. Verlauf - merged PRs, commits per day on main, growth of tested features.
-4. Wartet auf dich - docs/features/_decisions.toml, open questions first, answered by a click.
+4. Wartet auf dich - docs/features/_decisions.toml: every open question with buttons, plans at the
+   approval gate first (links + summary of the plan), then the ones set aside ("Später").
 5. Recherche-Pipeline - research docs by state + open approval gates (pipeline_status.py).
 
 Design:
@@ -27,6 +28,8 @@ Design:
   stays "gespeichert, noch nicht übernommen" on the page while it differs from HEAD.
 - POST /api/answer needs the per-process token from /api/state (a foreign page cannot read it),
   an own Origin and a JSON body. A static snapshot has no token, so it shows no buttons.
+- "Waiting" counts the open questions plus the plans at the gate that no question covers yet:
+  a plan with a question is one thing to decide, not two. Set aside does not count.
 - Without --port a busy port is skipped (8765 to 8775); with --port it is an error. Busy also
   means: something answers there on another bind address. Windows would allow a bind on top.
 - Binds 127.0.0.1 only; a request with a foreign Host header gets 403 (DNS rebinding).
@@ -67,7 +70,7 @@ from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -97,6 +100,10 @@ SNAPSHOT_SLACK_S = 2.0
 # A run without end snapshot and without a running agent for this long is shown as orphaned.
 STALE_RUN_HOURS = 6.0
 
+# What a plan at the approval gate links to: the doc on GitHub, its mockup on GitHub Pages.
+PLAN_URL = "https://github.com/SutobeHD/LibraryManagementSystem/blob/main/"
+MOCKUP_URL = "https://sutobehd.github.io/LibraryManagementSystem/research/mockups/"
+SUMMARY_MAX = 6000  # characters of a plan's "## Approval Summary" sent to the page
 PR_URL_RE = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/pull/(\d+)/?$")
 _META_DESC_RE = re.compile(r"""description:\s*(['"])((?:\\.|(?!\1).)*)\1""")
 _META_PHASES_RE = re.compile(r"phases:\s*\[(.*?)\]", re.S)
@@ -595,6 +602,35 @@ def head_text(path: Path, runner: Runner) -> str | None:
     return out if rc == 0 else None
 
 
+def approval_summary(text: str) -> str:
+    """The lines of a plan's `## Approval Summary`, without `>` marker lines, cut at a line end."""
+    m = re.search(r"^## Approval Summary\b.*\n((?:(?!## ).*(?:\n|$))*)", text, re.M)
+    if not m:
+        return ""
+    lines = [ln.rstrip() for ln in m.group(1).splitlines() if not ln.lstrip().startswith(">")]
+    out = "\n".join(lines).strip()
+    if len(out) > SUMMARY_MAX:
+        cut = out[:SUMMARY_MAX]
+        out = (cut.rpartition("\n")[0] or cut).rstrip() + "\n\n… (gekürzt)"
+    return out
+
+
+def plan_info(slug: str, plans: dict[str, dict], research: dict[str, tuple[str, str]]) -> dict:
+    """Links and summary of the plan a gate question is about; "" for what does not exist."""
+    info = {"plan_url": "", "mockup_url": "", "summary": ""}
+    rel = research[slug][1] if slug in research else ""
+    if slug in plans:
+        path = plans[slug]["path"]
+        rel = path.relative_to(fm.REPO).as_posix()
+        with contextlib.suppress(OSError, UnicodeDecodeError):
+            info["summary"] = approval_summary(path.read_text(encoding="utf-8"))
+    if rel:
+        info["plan_url"] = PLAN_URL + quote(rel)
+        if (fm.RESEARCH_DIR / "mockups" / f"{slug}.html").is_file():
+            info["mockup_url"] = f"{MOCKUP_URL}{quote(slug)}.html"
+    return info
+
+
 def decisions_state(reg: fm.Registry, path: Path | None = None, head: str | None = None) -> dict:
     """`head`: the file in HEAD, to mark answers that are not committed yet (None = unknown)."""
     path = path or fm.DECISIONS_FILE
@@ -603,7 +639,12 @@ def decisions_state(reg: fm.Registry, path: Path | None = None, head: str | None
     with contextlib.suppress(OSError, UnicodeDecodeError):
         text = path.read_text(encoding="utf-8")
     pending = da.pending_answers(text, head) if head is not None else {}
+    plans, research = fm.gate_plans(), fm._research_index()
     for d in items:
+        d["mehrfach"] = bool(d["mehrfach"] and d["optionen"])
+        d["optionen"] = fm.question_options(d["optionen"], d["empfehlung"])
+        if d["gate"]:
+            d.update(plan_info(d["gate"], plans, research))
         f = reg.features.get(d["feature"]) if d["feature"] else None
         d["feature_name"] = f.name if f else ""
         d["feature_phase"] = f.phase if f else ""
@@ -613,10 +654,17 @@ def decisions_state(reg: fm.Registry, path: Path | None = None, head: str | None
         rel = path.relative_to(REPO).as_posix()
     except ValueError:
         rel = path.name
+    names = {f.research: f.name for f in reg.features.values() if f.research}
     return {
         "file": rel,
         "open": [d for d in items if d["status"] == "offen"],
-        "answered": [d for d in items if d["status"] != "offen"],
+        "later": [d for d in items if d["status"] == "zurueckgestellt"],
+        "answered": [d for d in items if d["status"] not in fm.WAITING_STATUSES],
+        # Plans at the gate without a question: only possible between two commits.
+        "unasked": [
+            {"slug": g, "name": names.get(g, ""), **plan_info(g, plans, research)}
+            for g in fm.unasked_gates(items, plans)
+        ],
         "changed": head is not None and text != head.replace("\r\n", "\n"),
         "head_known": head is not None,
         "errors": errors,
@@ -660,6 +708,7 @@ def registry_state(
     reg: fm.Registry, today: date | None = None, decisions_head: str | None = None
 ) -> dict:
     counts: Counter[str] = Counter(f.phase for f in reg.features.values())
+    errors = reg.errors + reg.question_errors
     return {
         "title": str(reg.meta.get("title", "")),
         "base": str(reg.meta.get("base", "main")),
@@ -672,8 +721,8 @@ def registry_state(
         ],
         "feature_count": len(reg.features),
         "research": {f.research: f.id for f in reg.features.values() if f.research},
-        "errors": reg.errors[:20],
-        "error_count": len(reg.errors),
+        "errors": errors[:20],
+        "error_count": len(errors),
         "warning_count": len(reg.warnings),
     }
 
@@ -1146,7 +1195,6 @@ def kpis(s: dict) -> dict:
     prs = s.get("prs") or []
     runs = s.get("runs") or []
     dec = s.get("decisions") or {}
-    pipe = s.get("pipeline") or {}
     return {
         "release": (
             {
@@ -1176,8 +1224,12 @@ def kpis(s: dict) -> dict:
             "runs_running": sum(1 for r in runs if r["status"] == "running"),
         },
         "decisions_open": len(dec.get("open") or []),
-        "decisions_pending": sum(1 for d in dec.get("answered") or [] if d.get("pending")),
-        "gates": len(pipe.get("gates") or []),
+        "decisions_later": len(dec.get("later") or []),
+        "decisions_pending": sum(
+            1 for key in ("answered", "later") for d in dec.get(key) or [] if d.get("pending")
+        ),
+        # Only plans without a question: the others already count as an open question.
+        "gates_unasked": len(dec.get("unasked") or []),
     }
 
 
@@ -1211,13 +1263,16 @@ class Dashboard:
         return registry_state(fm.load_registry(), decisions_head=head)
 
     def answer(self, payload: object) -> dict:
-        """Record ({id, optionen, text}) or take back ({id, undo: true}) one answer."""
+        """Record ({id, optionen, text}), set aside ({id, later: true}) or take back
+        ({id, undo: true}) the answer to one question."""
         if not isinstance(payload, dict) or not isinstance(payload.get("id"), str):
             raise da.AnswerError(400, "Ungültige Anfrage: id fehlt.")
         did, path = payload["id"], fm.DECISIONS_FILE
         antwort = ""
         if payload.get("undo") is True:
             da.undo_answer(path, did, head_text(path, self.runner))
+        elif payload.get("later") is True:
+            da.postpone(path, did)
         else:
             antwort = da.record_answer(
                 path, did, payload.get("optionen", []), payload.get("text", "")
@@ -1703,21 +1758,36 @@ code.br { display: inline-block; max-width: 250px; overflow: hidden; text-overfl
 /* decisions */
 .decs { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px; }
 .dec { background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--amber); border-radius: 10px;
-  padding: 10px 14px 12px; min-width: 0; }
+  padding: 10px 14px 12px; min-width: 0; scroll-margin-top: 104px; }
+.dec:target { border-color: var(--amber); }
 .dec-h { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; }
 .dec-h .date { margin-right: auto; }
 .dec h4 { margin: 6px 0 4px; font-size: 14.5px; font-weight: 650; line-height: 1.35; }
 .exp { color: var(--ink-2); font-size: 12.5px; margin: 0 0 6px; }
 .opts { margin: 4px 0 6px; padding: 0; list-style: none; font-size: 13px; }
 .opts li { padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; margin: 3px 0; background: var(--panel); }
-.opt { display: block; width: 100%; text-align: left; font: inherit; font-size: 13px; color: var(--ink); cursor: pointer;
-  padding: 5px 10px; margin: 4px 0; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); }
+div.opts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
+.opts-n { flex-basis: 100%; }
+.opt { max-width: 100%; text-align: left; font: inherit; font-size: 13px; color: var(--ink); cursor: pointer;
+  padding: 5px 10px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); }
 .opt:hover { background: var(--hover); border-color: var(--amber-line); }
 .opt[aria-pressed="true"] { border-color: var(--amber); background: var(--selected); }
 .opt[aria-pressed]::before { content: "☐ "; }
 .opt[aria-pressed="true"]::before { content: "☑ "; }
 .opt:disabled { opacity: .6; cursor: progress; }
 .btn:focus-visible, .opt:focus-visible, .own:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.btn.later { background: none; border-color: transparent; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+.btn.later:hover { color: var(--ink); border-color: var(--line-2); }
+.dec details { margin: 6px 0; font-size: 12.5px; }
+.links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0; font-size: 13px; }
+.sum { margin: 6px 0; padding: 6px 10px; max-height: 420px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel); overflow-wrap: anywhere; }
+.sum ul { margin: 4px 0; padding-left: 18px; }
+.sum li { margin: 4px 0; }
+.sum p { margin: 4px 0; }
+.later-g { margin: 12px 0 0; }
+.later-g > .decs { margin-top: 8px; }
+.later-g .dec { border-left-color: var(--line-3); }
 .own { display: block; width: 100%; min-height: 34px; margin: 8px 0 6px; padding: 6px 10px; resize: vertical; font: inherit;
   font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-2); border-radius: 6px; }
 .own::placeholder { color: var(--ink-3); }
@@ -1820,12 +1890,12 @@ _BODY = r"""
   </section>
 
   <section class="sec" id="wartet">
-    <div class="sec-h"><h2>Wartet auf dich</h2><span class="sec-sub">Antwort anklicken oder schreiben</span> <span class="n hot" id="wartet-n"></span></div>
+    <div class="sec-h"><h2>Wartet auf dich</h2><span class="sec-sub">ein Klick auf eine Antwort genügt</span> <span class="n hot" id="wartet-n"></span></div>
     <div id="wartet-body"><p class="loading">lädt …</p></div>
   </section>
 
   <section class="sec" id="pipeline">
-    <div class="sec-h"><h2>Recherche-Pipeline</h2><span class="sec-sub"><code>docs/research/</code> nach Zustand, offene Approval-Gates</span></div>
+    <div class="sec-h"><h2>Recherche-Pipeline</h2><span class="sec-sub"><code>docs/research/</code> nach Zustand, Pläne vor der Freigabe zuerst</span></div>
     <div id="pipeline-body"><p class="loading">lädt …</p></div>
   </section>
 
@@ -1868,7 +1938,7 @@ const WDM = { weekday: "short", day: "2-digit", month: "2-digit" };
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const n = (v) => Number(v || 0).toLocaleString("de-DE");
 const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
-const ghUrl = (u) => (/^https:\/\/github\.com\//.test(u || "") ? u : "");
+const ghUrl = (u) => (/^https:\/\/(github\.com|sutobehd\.github\.io)\//.test(u || "") ? u : "");
 const s1 = (count, one, many) => (count === 1 ? one : many);
 function day(s) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ""); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
 function fmtDay(s, o) { const d = day(s); return d ? d.toLocaleDateString("de-DE", o || { day: "2-digit", month: "2-digit", year: "numeric" }) : ""; }
@@ -1932,6 +2002,7 @@ function sourcesHTML(s) {
 }
 const kpi = (href, label, value, sub, cls = "") =>
   `<a class="kpi ${cls}" href="${href}"><span class="kpi-l">${esc(label)}</span><span class="kpi-v">${value}</span><span class="kpi-s">${sub}</span></a>`;
+const waiting = (k) => (k.decisions_open || 0) + (k.gates_unasked || 0);
 function kpisHTML(s) {
   const k = s.kpis || {};
   const out = [];
@@ -1946,9 +2017,9 @@ function kpisHTML(s) {
   out.push(kpi("#prs", "Offene PRs", n(p.open), `${n(p.ci_fail)} CI rot · ${n(p.ci_pending)} CI läuft · ${n(p.conflicts)} Konflikt`));
   const a = k.agents || {};
   out.push(kpi("#laeufe", "Agents laufen", n(a.running), `${n(a.runs_running)} von ${n(a.runs)} ${s1(a.runs, "Lauf", "Läufen")} aktiv`));
-  const wait = (k.decisions_open || 0) + (k.gates || 0);
+  const wait = waiting(k);
   out.push(kpi("#wartet", "Wartet auf dich", n(wait),
-    `${n(k.decisions_open)} ${s1(k.decisions_open, "Entscheidung", "Entscheidungen")} · ${n(k.gates)} Approval-${s1(k.gates, "Gate", "Gates")}${k.decisions_pending ? ` · <span class="warn-t">${n(k.decisions_pending)} noch nicht übernommen</span>` : ""}`,
+    `${n(k.decisions_open)} ${s1(k.decisions_open, "Frage", "Fragen")}${k.gates_unasked ? ` · ${n(k.gates_unasked)} ${s1(k.gates_unasked, "Plan", "Pläne")} ohne Frage` : ""}${k.decisions_later ? ` · ${n(k.decisions_later)} zurückgestellt` : ""}${k.decisions_pending ? ` · <span class="warn-t">${n(k.decisions_pending)} noch nicht übernommen</span>` : ""}`,
     wait ? "hot" : ""));
   return out.join("");
 }
@@ -2261,27 +2332,67 @@ function renderCharts() {
 
 /* ── Wartet auf dich ── */
 const canAnswer = () => !!(S && S.answer_token);
+/* A plan's summary: escaped first, then only bullets (one nested level), **bold** and `code`. */
+function mdInline(text) {
+  const codes = [];
+  return esc(text.replace(/\u0000/g, ""))
+    .replace(/`([^`]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`)
+    .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+    .replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);
+}
+function mdHTML(text) {
+  const out = [];  // { p } or { li, sub: [] }
+  let last = null, gap = false;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) { gap = true; continue; }
+    const m = /^(\s*)([-*]|\d+\.)\s+(.*)$/.exec(line);
+    const top = out[out.length - 1];
+    if (m) {
+      last = { t: (/\d/.test(m[2]) ? `${m[2]} ` : "") + m[3], sub: [] };
+      if (m[1].length > 1 && top && top.sub) top.sub.push(last); else out.push(last);
+    } else if (last && (!gap || /^\s/.test(line))) last.t += ` ${line.trim()}`;
+    else { last = { t: line.trim() }; out.push(last); }
+    gap = false;
+  }
+  let html = "", list = false;
+  for (const x of out) {
+    if (!!x.sub !== list) { html += list ? "</ul>" : "<ul>"; list = !list; }
+    html += x.sub ? `<li>${mdInline(x.t)}${x.sub.length ? `<ul>${x.sub.map((y) => `<li>${mdInline(y.t)}</li>`).join("")}</ul>` : ""}</li>` : `<p>${mdInline(x.t)}</p>`;
+  }
+  return html + (list ? "</ul>" : "");
+}
+function planHTML(x, key) {
+  const links = [x.mockup_url && link(x.mockup_url, "Entwurf ansehen"), x.plan_url && link(x.plan_url, "Ganzer Plan")].filter(Boolean).join("");
+  return (links ? `<div class="links">${links}</div>` : "")
+    + (x.summary ? `<details data-key="plan-${esc(key)}"><summary>Zusammenfassung des Plans</summary><div class="sum">${mdHTML(x.summary)}</div></details>` : "");
+}
+const optButton = (o, multi) => `<button type="button" class="opt" data-act="${multi ? "toggle" : "pick"}" data-value="${esc(o)}"${multi ? ` aria-pressed="false"` : ""}>${esc(o)}</button>`;
 function decCard(x) {
+  const multi = x.mehrfach, aside = x.status === "zurueckgestellt";
   let opts = "", form = "";
   if (canAnswer()) {
-    const multi = x.mehrfach;
-    opts = x.optionen.length ? `<div class="opts" role="group" aria-label="${multi ? "Mehrere Antworten möglich" : "Antwort wählen"}">${multi ? `<span class="muted">Mehrere möglich:</span>` : ""}${x.optionen.map((o) => `<button type="button" class="opt" data-act="${multi ? "toggle" : "pick"}" data-value="${esc(o)}"${multi ? ` aria-pressed="false"` : ""}>${esc(o)}</button>`).join("")}</div>` : "";
-    const hint = x.optionen.length ? "Eigene Antwort oder Anmerkung zur Option (optional)" : "Deine Antwort";
-    form = `<textarea class="own" rows="1" maxlength="2000" aria-label="${hint}" placeholder="${hint}"></textarea><button type="button" class="btn" data-act="save">${multi ? "Auswahl speichern" : x.optionen.length ? "Eigene Antwort speichern" : "Antwort speichern"}</button><p class="dec-err" role="alert"></p>`;
-  } else if (x.optionen.length) opts = `<ul class="opts">${x.optionen.map((o) => `<li>${esc(o)}</li>`).join("")}</ul>`;
+    const save = multi ? `<button type="button" class="btn" data-act="save">Auswahl speichern</button>` : "";
+    const later = aside ? "" : `<button type="button" class="btn later" data-act="later" title="Frage zurückstellen, du kannst sie jederzeit beantworten">Später</button>`;
+    opts = `<div class="opts" role="group" aria-label="${multi ? "Mehrere Antworten möglich" : "Antwort wählen"}">${multi ? `<span class="muted opts-n">Mehrere möglich:</span>` : ""}${x.optionen.map((o) => optButton(o, multi)).join("")}${save}${later}</div>`;
+    const hint = multi ? "Wird mit „Auswahl speichern“ mitgespeichert" : "Wird mit deinem Klick auf eine Antwort mitgespeichert";
+    const own = multi ? "" : `<button type="button" class="btn" data-act="save">Nur diesen Text speichern</button>`;
+    form = `<p class="dec-err" role="alert"></p><details data-key="note-${esc(x.id)}"><summary>Etwas dazu schreiben (optional)</summary><textarea class="own" rows="2" maxlength="2000" aria-label="Anmerkung oder eigene Antwort" placeholder="${hint}"></textarea>${own}</details>`;
+  } else opts = `<ul class="opts">${x.optionen.map((o) => `<li>${esc(o)}</li>`).join("")}</ul>`;
   const feat = x.feature ? `<div class="df">Feature: ${chip(`${dot(phColor(x.feature_phase))}${esc(x.feature_name || x.feature)}`, "f", x.feature)} <code>${esc(x.feature)}</code></div>` : "";
   const rec = x.empfehlung ? `<div class="rec"><b>Empfehlung</b>${esc(x.empfehlung)}</div>` : "";
-  return `<article class="dec" data-dec="${esc(x.id)}"><div class="dec-h">${chip("offen", "warn")}<span class="date">${esc(fmtDay(x.datum) || x.datum)}</span><code>${esc(x.id)}</code></div><h4>${esc(x.frage)}</h4>${x.erklaerung ? `<p class="exp">${esc(x.erklaerung)}</p>` : ""}${rec}${opts}${form}${feat}</article>`;
+  const state = x.gate ? chip("Freigabe", "warn", "Dieser Plan wird erst gebaut, wenn du ihn freigibst") : aside ? chip("zurückgestellt", "muted") : chip("offen", "warn");
+  return `<article class="dec" id="frage-${esc(x.id)}" data-dec="${esc(x.id)}"><div class="dec-h">${state}<span class="date">${esc(fmtDay(x.datum) || x.datum)}</span><code>${esc(x.id)}</code></div><h4>${esc(x.frage)}</h4>${x.erklaerung ? `<p class="exp">${esc(x.erklaerung)}</p>` : ""}${x.gate ? planHTML(x, x.id) : ""}${rec}${opts}${form}${feat}</article>`;
 }
+const unaskedCard = (g) => `<article class="dec"><div class="dec-h">${chip("Freigabe", "warn")}<code>${esc(g.slug)}</code></div><h4>Plan wartet auf deine Freigabe: ${esc(g.name || g.slug)}</h4><p class="exp">Die Frage zum Anklicken fehlt noch. Claude muss sie erst nachtragen.</p>${planHTML(g, `gate-${g.slug}`)}</article>`;
 function pendingHTML(d) {
   if (!d.head_known) return note(`Ob Antworten schon in git sind, ist gerade nicht lesbar (<code>git show HEAD:${esc(d.file)}</code>).`);
   if (!d.changed) return "";
-  const list = d.answered.filter((x) => x.pending);
+  const list = [...d.answered, ...d.later].filter((x) => x.pending);
   const what = list.length
-    ? `${n(list.length)} ${s1(list.length, "Antwort steht", "Antworten stehen")} nur in der Datei`
+    ? `${n(list.length)} ${s1(list.length, "Eintrag steht", "Einträge stehen")} nur in der Datei`
     : "Geändert ist die Datei";
-  const items = list.map((x) => `<li data-dec="${esc(x.id)}"><b>${esc(x.frage)}</b><div class="ans">${esc(x.antwort)}</div>${x.undo && canAnswer() ? `<button type="button" class="btn" data-act="undo">Zurücknehmen</button><p class="dec-err" role="alert"></p>` : ""}</li>`).join("");
-  return `<div class="pend" role="status"><b class="warn-t">gespeichert, noch nicht übernommen</b> \u2013 ${what} <code>${esc(d.file)}</code> in diesem Checkout, noch in keinem Commit. Eine Claude-Sitzung muss sie übernehmen.${items ? `<ul>${items}</ul>` : ""}</div>`;
+  const items = list.map((x) => `<li data-dec="${esc(x.id)}"><b>${esc(x.frage)}</b><div class="ans">${x.status === "zurueckgestellt" ? "Später (zurückgestellt)" : esc(x.antwort)}</div>${x.undo && canAnswer() ? `<button type="button" class="btn" data-act="undo">Zurücknehmen</button><p class="dec-err" role="alert"></p>` : ""}</li>`).join("");
+  return `<div class="pend" role="status"><b class="warn-t">gespeichert, noch nicht übernommen</b> \u2013 ${what} <code>${esc(d.file)}</code> in diesem Checkout, noch in keinem Commit. Eine Claude-Sitzung muss das übernehmen.${items ? `<ul>${items}</ul>` : ""}</div>`;
 }
 
 /* Typed text and ticked options of a card survive a redraw; an error stays until the next try. */
@@ -2293,6 +2404,9 @@ function applyDrafts() {
     if (!d) return;
     const own = card.querySelector(".own"), err = card.querySelector(".dec-err");
     if (own && own.value !== d.text) own.value = d.text;
+    // A draft is never hidden, unless the user closed its field.
+    const box = own && d.text ? own.closest("details") : null;
+    if (box && !opened.has(box.dataset.key)) box.open = true;
     if (err) err.textContent = d.err;
     const buttons = [...card.querySelectorAll("button")];
     // An option reworded in the file has no button any more: its tick could not be taken back.
@@ -2304,15 +2418,23 @@ function applyDrafts() {
     });
   });
 }
+/* Which control of the section this is, the same before and after a redraw. */
+function controlKey(e) {
+  if (!e || !e.classList || !e.closest || !e.closest("#wartet-body")) return "";
+  const card = e.closest("[data-dec]"), d = e.dataset || {};
+  const what = e.classList.contains("own") ? "own" : d.act ? `${d.act} ${d.value || ""}` : e.tagName === "SUMMARY" ? `s ${e.parentNode.dataset.key || ""}` : "";
+  return what && `${card ? card.dataset.dec : ""} ${what}`;
+}
 function putDecisions(html) {
-  const a = document.activeElement;
-  const card = a && a.classList && a.classList.contains("own") ? a.closest("[data-dec]") : null;
-  const at = card ? [card.dataset.dec, a.selectionStart, a.selectionEnd] : null;
+  const a = document.activeElement, key = controlKey(a);
+  const at = key && a.classList.contains("own") ? [a.selectionStart, a.selectionEnd] : null;
   if (!put("wartet-body", html)) return;
   applyDrafts();
-  if (!at) return;
-  const own = [...$("wartet-body").querySelectorAll(".own")].find((e) => e.closest("[data-dec]").dataset.dec === at[0]);
-  if (own) { own.focus({ preventScroll: true }); own.setSelectionRange(at[1], at[2]); }
+  if (!key) return;
+  const e = [...$("wartet-body").querySelectorAll(".own, [data-act], summary")].find((x) => controlKey(x) === key);
+  if (!e) return;
+  e.focus({ preventScroll: true });
+  if (at) e.setSelectionRange(at[0], at[1]);
 }
 async function sendAnswer(id, body) {
   const d = draftOf(id);
@@ -2325,7 +2447,9 @@ async function sendAnswer(id, body) {
       body: JSON.stringify({ id, ...body }) });
     const res = await r.json();
     if (!r.ok) throw new Error(res.error || `HTTP ${r.status}`);
-    drafts.delete(id);
+    // "Später" keeps what was typed or ticked: the card is still there to be answered.
+    if (body.later) { d.busy = false; applyDrafts(); }
+    else { drafts.delete(id); opened.delete(`note-${id}`); }
     reload();
   } catch (e) {
     d.err = `Nicht gespeichert: ${(e && e.message) || e}`;
@@ -2346,22 +2470,24 @@ $("wartet-body").addEventListener("click", (e) => {
     if (!d.picks.delete(b.dataset.value)) d.picks.add(b.dataset.value);
     applyDrafts();
   } else if (act === "undo") sendAnswer(id, { undo: true });
+  else if (act === "later") sendAnswer(id, { later: true });
   else sendAnswer(id, { optionen: act === "pick" ? [b.dataset.value] : [...d.picks], text: d.text });
 });
 function decisionsHTML(s) {
   const d = s.decisions;
   if (!d) return srcNote("registry", "Registry") || note("Keine Registry-Daten.");
   const k = s.kpis || {};
-  setText("wartet-n", (k.decisions_open || 0) + (k.gates || 0) || "");
+  setText("wartet-n", waiting(k) || "");
   const errs = d.errors.length ? `<div class="errbox"><b>${n(d.errors.length)} ${s1(d.errors.length, "Fehler", "Fehler")} in <code>${esc(d.file)}</code></b><ul>${d.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>` : "";
-  const gates = k.gates ? note(`Dazu ${n(k.gates)} Approval-${s1(k.gates, "Gate", "Gates")} in der <a href="#pipeline">Recherche-Pipeline</a>.`) : "";
-  const open = d.open.length ? `<div class="decs">${d.open.map(decCard).join("")}</div>` : note("Keine offenen Entscheidungen.", "ok");
+  const cards = d.unasked.map(unaskedCard).join("") + d.open.map(decCard).join("");
+  const open = cards ? `<div class="decs">${cards}</div>` : note("Keine offenen Fragen.", "ok");
+  const later = d.later.length ? `<details class="later-g" data-key="later"><summary>Zurückgestellt (${n(d.later.length)})</summary><div class="decs">${d.later.map(decCard).join("")}</div></details>` : "";
   const settled = d.answered.filter((x) => !x.pending);
   const done = settled.length
     ? `<h3 class="sub">Beantwortet <span class="n">${n(settled.length)}</span></h3><div class="scroll"><table class="tbl"><thead><tr><th>Frage</th><th>Antwort</th><th class="num">Datum</th></tr></thead><tbody>${settled.map((x) => `<tr><td>${esc(x.frage)}${x.feature ? `<span class="sub-t"><code>${esc(x.feature)}</code></span>` : ""}</td><td class="ans">${esc(x.antwort)}</td><td class="num">${esc(fmtDay(x.datum) || x.datum)}</td></tr>`).join("")}</tbody></table></div>`
     : "";
-  const src = `<p class="hint">Quelle <code>${esc(d.file)}</code> · ${canAnswer() ? "ein Klick auf eine Option speichert sofort dorthin, ohne Commit" : "beantworten geht nur auf der laufenden Seite, nicht im Schnappschuss"}.</p>`;
-  return errs + pendingHTML(d) + gates + open + done + src;
+  const src = `<p class="hint">Quelle <code>${esc(d.file)}</code> · ${canAnswer() ? "ein Klick auf eine Antwort oder „Später“ speichert sofort dorthin, ohne Commit" : "beantworten geht nur auf der laufenden Seite, nicht im Schnappschuss"}.</p>`;
+  return errs + pendingHTML(d) + open + later + done + src;
 }
 
 /* ── Recherche-Pipeline ── */
@@ -2370,14 +2496,30 @@ function stateTile(l) {
   const docs = l.docs.map((d) => `<li title="${esc(d.path)}">${esc(d.slug)}${d.age != null ? ` <span class="muted">· ${n(d.age)} T</span>` : ""}</li>`).join("");
   return `<div class="${cls}"><div class="st-h"><span>${esc(l.label)}</span><code>${esc(l.state)}_</code></div><div class="st-n">${n(l.count)}</div>${docs ? `<ul class="st-docs">${docs}</ul>` : ""}</div>`;
 }
+function gateAnswerHTML(slug) {
+  const d = S.decisions;
+  if (!d) return "";
+  const q = [...d.open, ...d.later].find((x) => x.gate === slug);
+  if (q) return `<a href="#frage-${esc(encodeURIComponent(q.id))}">Zur Frage</a>`;
+  if (d.unasked.some((g) => g.slug === slug)) return `<a href="#wartet">Die Frage dazu fehlt noch</a>`;
+  const done = d.answered.find((x) => x.gate === slug);
+  return done ? `Deine Antwort: <b>${esc(done.antwort)}</b>` : "";
+}
+/* A question that was set aside sits in a closed group: open it before the jump. */
+$("pipeline-body").addEventListener("click", (e) => {
+  const a = e.target.closest('a[href^="#frage-"]');
+  const card = a && $(decodeURIComponent(a.getAttribute("href").slice(1)));
+  const box = card && card.closest("details");
+  if (box) box.open = true;
+});
 function pipelineHTML(s) {
   const p = s.pipeline;
   const err = srcNote("pipeline", "Research-Docs");
   if (!p) return err || note("Keine Daten.");
   setText("nav-pipeline", p.gates.length || "");
   const gates = p.gates.length
-    ? `<div class="gates">${p.gates.map((g) => `<div class="gate"><div>${chip(esc(`${g.label}-Gate`), "warn")}<b class="gs">${esc(g.slug)}</b></div><div class="hint">wartet${g.age == null ? "" : ` seit ${n(g.age)} ${s1(g.age, "Tag", "Tagen")}`}${g.feature ? ` · Feature <code>${esc(g.feature)}</code>` : ""} · <code>${esc(g.path)}</code></div><div class="cmds"><code>/approve ${esc(g.slug)}</code><code>/reject ${esc(g.slug)} "&lt;Grund&gt;"</code></div></div>`).join("")}</div>`
-    : note("Kein Approval-Gate offen \u2013 nichts wartet auf dich.", "ok");
+    ? `<div class="gates">${p.gates.map((g) => `<div class="gate"><div>${chip("Freigabe", "warn")}<b class="gs">${esc(g.slug)}</b></div><div class="hint">wartet${g.age == null ? "" : ` seit ${n(g.age)} ${s1(g.age, "Tag", "Tagen")}`}${g.feature ? ` · Feature <code>${esc(g.feature)}</code>` : ""} · <code>${esc(g.path)}</code></div><div class="cmds">${gateAnswerHTML(g.slug)}</div></div>`).join("")}</div>`
+    : note("Kein Plan wartet auf eine Freigabe.", "ok");
   const labelOf = {};
   p.stages.forEach((st) => st.lanes.forEach((l) => { labelOf[l.state] = l.label; }));
   const moved = p.last_move ? `${esc(fmtDay(p.last_move))} (vor ${n(p.last_move_days)} ${s1(p.last_move_days, "Tag", "Tagen")})` : "\u2013";
@@ -2404,7 +2546,7 @@ function render(s) {
   put("pipeline-body", pipelineHTML(s));
   const k = s.kpis || {};
   setText("nav-arbeit", (k.prs && k.prs.open) || "");
-  setText("nav-wartet", (k.decisions_open || 0) + (k.gates || 0) || "");
+  setText("nav-wartet", waiting(k) || "");
 }
 
 const tipEl = $("tip");

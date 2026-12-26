@@ -5456,12 +5456,17 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `  Live.decisions()`
 - `live()`
 - `test_answer_is_written_shown_as_pending_and_can_be_taken_back()`
+- `test_later_sets_a_question_aside_until_it_is_answered_or_taken_back()`
+- `test_a_question_without_options_gets_some_that_the_server_takes()`
+- `test_a_plan_at_the_gate_counts_once()`
+- `test_approval_summary_is_one_section_and_capped()`
 - `test_foreign_posts_are_refused()`
 - `test_bad_answers_get_an_error_and_write_nothing()`
 - `test_answer_token_is_only_in_the_live_state()`
 - `test_head_text_asks_git_and_survives_its_failure()`
 - `test_busy_default_port_is_skipped_and_an_explicit_one_is_an_error()`
 - `test_render_page_embeds_state_without_breaking_the_script_block()`
+- `test_gate_question_shows_plan_links_and_escaped_summary()`
 - `test_page_escapes_hostile_text_in_every_section()`
 - `test_clicks_on_the_page_send_the_answer()`
 
@@ -9485,6 +9490,8 @@ Live development dashboard: roadmap, running work, history, open decisions, rese
 - `feature_row()`
 - `roadmap_state()` — Per release the numbers of `feature_map.py --roadmap` plus the feature lists.
 - `head_text()` — Content of a repo file in HEAD; None when git cannot say (no git, file not in HEAD).
+- `approval_summary()` — The lines of a plan's `## Approval Summary`, without `>` marker lines, cut at a line end.
+- `plan_info()` — Links and summary of the plan a gate question is about; "" for what does not exist.
 - `decisions_state()` — `head`: the file in HEAD, to mark answers that are not committed yet (None = unknown).
 - `tested_growth()` — Cumulative count of tested features by their `tested` date (YYYY-MM counts on the 1st).
 - `registry_state()`
@@ -9500,7 +9507,7 @@ Live development dashboard: roadmap, running work, history, open decisions, rese
 - `pipeline_state()`
 - `kpis()`
 - `Dashboard` — The cached data sources and the /api/state assembly.
-- `  Dashboard.answer()` — Record ({id, optionen, text}) or take back ({id, undo: true}) one answer.
+- `  Dashboard.answer()` — Record ({id, optionen, text}), set aside ({id, later: true}) or take back
 - `  Dashboard.state()`
 - `render_page()` — The page; with `state` a static snapshot (embedded data, no polling).
 - `DashboardServer`
