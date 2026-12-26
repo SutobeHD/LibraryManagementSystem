@@ -42,6 +42,6 @@ test('only a finished batch is not offered', () => {
 });
 
 test('the total adds the snapshots up', () => {
-    assert.match(snapshotTotal([batch(), batch()]), /take 10 MB;/);
+    assert.match(snapshotTotal([batch(), batch()]), /take 10.0 MB;/);
     assert.equal(snapshotTotal([]), '');
 });
