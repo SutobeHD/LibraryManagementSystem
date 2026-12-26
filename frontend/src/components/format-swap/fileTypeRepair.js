@@ -10,13 +10,33 @@ const tracks = (n) => `${count(n)} ${n === 1 ? 'track' : 'tracks'}`;
 
 export const isJobRunning = (job) => !!job && !job.finished;
 
+/**
+ * What a poll answer means for the card. A finished job is kept even when the reload of the
+ * counts fails, or the card would show "Repairing" for good. No job = the server restarted.
+ */
+export const afterPoll = (polled) => ({
+    job: polled.job ?? null,
+    reload: !isJobRunning(polled.job),
+});
+
 /** The card is only there while something can be repaired, undone or is running. */
 export const isCardVisible = (scan, job) =>
     isJobRunning(job) ||
     (!!scan?.available && (scan.to_repair > 0 || scan.last_batch?.can_undo === true));
 
-export const introText = (toRepair) => {
-    if (!toRepair) return 'All AIFF tracks have the right type code.';
+/** `other` = tracks with another code that does not fit the file; they are never changed. */
+export const introText = (toRepair, other = 0) => {
+    const intro = oldCodeText(toRepair);
+    if (!other) return intro;
+    const rest =
+        other === 1
+            ? '1 track has another type code that does not match its file.'
+            : `${count(other)} tracks have another type code that does not match their file.`;
+    return `${intro} ${rest} This repair leaves ${other === 1 ? 'it' : 'them'} as is.`;
+};
+
+const oldCodeText = (toRepair) => {
+    if (!toRepair) return 'No AIFF track has the old type code.';
     const what =
         toRepair === 1
             ? '1 AIFF track is stored with an old type code.'

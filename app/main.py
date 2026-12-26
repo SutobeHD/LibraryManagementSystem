@@ -4453,10 +4453,11 @@ def file_type_repair_scan():
     if path is None:
         return {"available": False}
     try:
+        live = _require_live_db()
         return {
             "available": True,
-            **filetype_repair.scan(_require_live_db()),
-            "last_batch": filetype_repair.last_batch(str(path)),
+            **filetype_repair.scan(live),
+            "last_batch": filetype_repair.last_batch(live, str(path)),
             "job": filetype_repair.current_job(),
         }
     except HTTPException:

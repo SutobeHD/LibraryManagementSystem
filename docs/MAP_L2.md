@@ -2752,11 +2752,9 @@ node:test — `node --test frontend/src/components/format-swap/exportCopies.test
 Texts and decisions of FileTypeRepairCard (AIFF rows stored with FileType 6 instead of 12).
 
 - `isJobRunning()`
-- `repairButtons()` — export const isCardVisible = (scan, job) => isJobRunning(job) || (!!scan?.available && (scan.to_rep…
-- `repairConfirm()`
-- `undoConfirm()`
-- `progressText()`
-- `resultLine()` — The one line that sums up a finished run.
+- `afterPoll()` — What a poll answer means for the card.
+- `introText()` — export const isCardVisible = (scan, job) => isJobRunning(job) || (!!scan?.available && (scan.to_rep…
+- `resultLine()` — export const repairButtons = (toRepair, trialCount) => { if (!toRepair) return []; const all = { li…
 
 ### `frontend/src/components/format-swap/fileTypeRepair.test.js`
 
@@ -5868,6 +5866,8 @@ One-time repair of AIFF rows with FileType 6 (app/filetype_repair.py) and its ro
 - `test_scan_counts_only_aiff_rows_with_the_old_code()`
 - `test_scan_names_at_most_twenty_samples()`
 - `test_repair_changes_exactly_the_right_rows()`
+- `test_every_row_is_read_and_written_under_the_database_lock()`
+- `test_the_run_pauses_between_rows_without_the_database_lock()` — rbox holds the GIL per write: without the pause the rest of the app stands still.
 - `test_limit_repairs_the_first_rows_and_names_them()`
 - `test_backup_and_undo_list_exist_before_the_first_write()`
 - `test_failed_backup_writes_nothing()`
@@ -5884,6 +5884,7 @@ One-time repair of AIFF rows with FileType 6 (app/filetype_repair.py) and its ro
 - `test_failed_undo_row_can_be_undone_again()`
 - `test_undo_covers_a_run_that_crashed()` — Rows are saved in blocks: a written row can still say ``planned``.
 - `test_undo_of_a_run_that_crashed_before_its_first_write()`
+- `test_undo_of_a_crashed_run_leaves_the_rows_of_a_later_run_alone()`
 - `test_batch_of_another_library_is_not_offered()`
 - `test_broken_undo_list_does_not_hide_the_older_batch()`
 - `test_rollback_list_of_the_converter_ignores_repair_batches()`

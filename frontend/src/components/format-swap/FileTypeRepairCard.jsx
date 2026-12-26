@@ -20,6 +20,7 @@ import { useTaskPolling } from '../../hooks/useTaskPolling';
 import { confirmModal } from '../ConfirmModal';
 import { useToast } from '../ToastContext';
 import {
+    afterPoll,
     introText,
     isCardVisible,
     isJobRunning,
@@ -63,9 +64,9 @@ const FileTypeRepairCard = ({ busy }) => {
     });
     useEffect(() => {
         if (!polled) return;
-        if (isJobRunning(polled.job)) setJob(polled.job);
-        // Finished, or gone because the server restarted: ask for the new counts.
-        else load();
+        const next = afterPoll(polled);
+        setJob(next.job);
+        if (next.reload) load();
     }, [polled, load]);
 
     const start = async (question, url, body) => {
@@ -103,7 +104,7 @@ const FileTypeRepairCard = ({ busy }) => {
             </h2>
             {!running && (
                 <p className="text-tiny text-ink-secondary leading-relaxed">
-                    {introText(scan.to_repair)}
+                    {introText(scan.to_repair, scan.other_mismatches)}
                 </p>
             )}
             {running && (

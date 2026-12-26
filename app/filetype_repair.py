@@ -5,14 +5,16 @@ back. Only ``djmdContent.FileType`` is set; rbox itself stamps ``updated_at`` an
 ``rb_local_usn`` of the row and the ``localUpdateCount`` counter in ``agentRegistry``.
 
 One rbox row write costs about 0.1 s (2868 rows took minutes on a library copy), so a run
-is a background job. Everything that may refuse it (another run, no rows, snapshot,
+is a background job. rbox holds the GIL for that whole time, so the run sleeps
+``ROW_PAUSE_S`` between rows: without it every request of the app waits. Everything that may refuse it (another run, no rows, snapshot,
 manifest) happens before the first write and before ``start_*`` returns.
 
 Safety net per run: a ``master.db`` snapshot next to the library
 (``phrase_db_writer.backup_master_db``, the newest ``SNAPSHOT_KEEP`` stay) and a manifest
 ``format-swap-backups/file-type-repair/<batch id>.json`` with each row's old code. The
 manifest is saved every ``SAVE_EVERY`` rows: after a crash a row may still say ``planned``
-although it was written, so undo looks at planned rows too.
+although it was written, so undo and the count for the UI compare planned rows with the
+library.
 """
 
 from __future__ import annotations
@@ -47,6 +49,9 @@ PROBLEM_LIMIT = 50
 #: Changed tracks the job answer names, so the user finds the trial tracks in Rekordbox.
 NAME_LIMIT = 5
 SAVE_EVERY = 25
+#: Free time for the rest of the app after each row write. Simulated with 112 ms writes that
+#: hold the GIL: 8 parallel requests took 11 s without a pause and 0.01 s with this one.
+ROW_PAUSE_S = 0.05
 # A virus scanner or indexer can hold the just written file open for a moment on Windows.
 _REPLACE_ATTEMPTS = 10
 _REPLACE_RETRY_S = 0.1
@@ -121,6 +126,11 @@ def _rows(live: Any) -> Iterator[Any]:
     for row in live.db.get_contents():
         if not getattr(row, "rb_local_deleted", False):
             yield row
+
+
+def _codes(live: Any) -> dict[str, int]:
+    with db_lock():
+        return {str(row.id): _code(row) for row in live.db.get_contents()}
 
 
 def _describe(live: Any, row: Any) -> dict[str, Any]:
@@ -207,7 +217,10 @@ def _save(manifest: dict[str, Any]) -> None:
 
 def _load(path: Path) -> dict[str, Any]:
     manifest = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(manifest, dict) or not isinstance(manifest.get("rows"), list):
+    rows = manifest.get("rows") if isinstance(manifest, dict) else None
+    if not isinstance(rows, list) or not all(
+        isinstance(r, dict) and {"id", "old", "state"} <= r.keys() for r in rows
+    ):
         raise ValueError(f"not a repair manifest: {path.name}")
     return manifest
 
@@ -216,43 +229,57 @@ def _same_library(manifest: dict[str, Any], db_path: str) -> bool:
     return os.path.normcase(str(manifest.get("db_path"))) == os.path.normcase(db_path)
 
 
+def _manifests(db_path: str) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Batch id and manifest of each run on this library, newest first."""
+    for path in sorted(_manifest_dir().glob("*.json"), reverse=True):
+        try:
+            manifest = _load(path)
+        except (OSError, ValueError) as exc:
+            logger.warning("op=filetype_repair manifest=%s unreadable err=%s", path.name, exc)
+            continue
+        if _same_library(manifest, db_path):
+            yield path.stem, manifest
+
+
 def _undoable(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     return [r for r in manifest["rows"] if r["state"] in _UNDOABLE]
 
 
-def _drop_unwritten(live: Any, manifest: dict[str, Any]) -> None:
-    """Take rows a crashed run never reached off the undo list (planned, still the old code)."""
-    planned = [r for r in manifest["rows"] if r["state"] == _PLANNED]
-    if not planned:
-        return
-    with db_lock():
-        codes = {str(row.id): _code(row) for row in live.db.get_contents()}
-    for row in planned:
-        if codes.get(row["id"]) == row["old"]:
+def _drop_unwritten(manifest: dict[str, Any], codes: dict[str, int], newer: set[str]) -> None:
+    """Take rows a crashed run never reached off the undo list.
+
+    ``newer`` = the rows of all later runs. A later run only lists rows that still had the
+    old code, so this run did not write them, whatever code they carry now.
+    """
+    for row in manifest["rows"]:
+        if row["state"] == _PLANNED and (row["id"] in newer or codes.get(row["id"]) == row["old"]):
             row["state"] = _NOT_REACHED
 
 
-def last_batch(db_path: str) -> dict[str, Any] | None:
+def _has_planned(manifest: dict[str, Any]) -> bool:
+    return any(r["state"] == _PLANNED for r in manifest["rows"])
+
+
+def last_batch(live: Any, db_path: str) -> dict[str, Any] | None:
     """The newest batch of this library that can be undone, else its newest one."""
     newest: dict[str, Any] | None = None
-    for path in sorted(_manifest_dir().glob("*.json"), reverse=True):
-        try:
-            manifest = _load(path)
-            if not _same_library(manifest, db_path):
-                continue
-            left = len(_undoable(manifest))
-            undone = sum(r["state"] == _UNDONE for r in manifest["rows"])
-            batch = {
-                "id": path.stem,
-                "created_at": manifest["created_at"],
-                "count": left or undone,
-                "can_undo": left > 0,
-                "undone": undone > 0 and not left,
-            }
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            logger.warning("op=filetype_repair manifest=%s unreadable err=%s", path.name, exc)
-            continue
-        if batch["can_undo"]:
+    codes: dict[str, int] | None = None
+    newer: set[str] = set()
+    for batch_id, manifest in _manifests(db_path):
+        if _has_planned(manifest):
+            codes = codes if codes is not None else _codes(live)
+            _drop_unwritten(manifest, codes, newer)
+        newer.update(r["id"] for r in manifest["rows"])
+        left = len(_undoable(manifest))
+        undone = sum(r["state"] == _UNDONE for r in manifest["rows"])
+        batch = {
+            "id": batch_id,
+            "created_at": manifest.get("created_at", ""),
+            "count": left or undone,
+            "can_undo": left > 0,
+            "undone": undone > 0 and not left,
+        }
+        if left:
             return batch
         newest = newest or batch
     return newest
@@ -323,6 +350,8 @@ def _write_rows(
     outcome: dict[str, str] = {}
     for n, row in enumerate(rows):
         cid = row["id"]
+        if n:
+            time.sleep(ROW_PAUSE_S)  # outside db_lock, so a waiting request gets both
         if n and n % lfs.WATCHDOG_INTERVAL == 0 and lfs._check_rekordbox_running():
             job.aborted = True
             break
@@ -378,8 +407,7 @@ def _check_result(
     """Correct ``outcome`` with what the library really holds now."""
     written, failed = states
     try:
-        with db_lock():
-            found = {str(r.id): _code(r) for r in live.db.get_contents()}
+        found = _codes(live)
     except Exception as exc:  # rbox raises its own type
         logger.error("op=filetype_repair re-read failed err=%s", exc)
         job.error = "The result could not be read back from the library."
@@ -509,7 +537,14 @@ def start_undo(live: Any, db_path: str, batch_id: str) -> dict[str, Any]:
             raise RepairError("The undo list of this repair cannot be read.") from exc
         if not _same_library(manifest, db_path):
             raise RepairError("This repair belongs to another library.")
-        _drop_unwritten(live, manifest)
+        if _has_planned(manifest):
+            newer = {
+                row["id"]
+                for later, other in _manifests(db_path)
+                if later > batch_id
+                for row in other["rows"]
+            }
+            _drop_unwritten(manifest, _codes(live), newer)
         rows = _undoable(manifest)
         if not rows:
             _save_or_refuse(manifest)

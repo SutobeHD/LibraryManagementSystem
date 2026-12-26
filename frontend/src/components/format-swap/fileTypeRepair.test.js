@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+    afterPoll,
     introText,
     isCardVisible,
     progressText,
@@ -43,7 +44,23 @@ test('the intro names the number, also for one track and for none', () => {
         '2,868 AIFF tracks are stored with an old type code. Rekordbox uses 12 for AIFF, earlier versions of this app wrote 6.'
     );
     assert.match(introText(1), /^1 AIFF track is stored/);
-    assert.equal(introText(0), 'All AIFF tracks have the right type code.');
+    assert.equal(introText(0), 'No AIFF track has the old type code.');
+});
+
+test('the intro names tracks with another wrong code and claims nothing about them', () => {
+    assert.equal(
+        introText(0, 2),
+        'No AIFF track has the old type code. 2 tracks have another type code that does not match their file. This repair leaves them as is.'
+    );
+    assert.match(introText(5, 1), /1 track has another type code .* leaves it as is\.$/);
+    assert.doesNotMatch(introText(0, 2), /All AIFF/);
+});
+
+test('a finished job is kept from the poll, also when the reload after it fails', () => {
+    const running = { ...JOB, finished: false };
+    assert.deepEqual(afterPoll({ job: running }), { job: running, reload: false });
+    assert.deepEqual(afterPoll({ job: JOB }), { job: JOB, reload: true });
+    assert.deepEqual(afterPoll({ job: null }), { job: null, reload: true });
 });
 
 test('a trial button only when it is less than all', () => {

@@ -19,9 +19,9 @@ from typing import Any
 import httpx
 import pytest
 
+from app import database, main
 from app import filetype_repair as repair
 from app import library_format_swap as lfs
-from app import main
 from app import phrase_db_writer as snapshots
 
 URL = "/api/library/format-swap/file-type-repair"
@@ -45,17 +45,24 @@ class FakeDb:
         self.fail_on: dict[str, str] = {}
         self.before_write: Callable[[str], None] | None = None
         self.ignore_write: set[str] = set()
+        self.unlocked: list[str] = []
+
+    def _note_lock(self, call: str) -> None:
+        if not database._db_write_lock._is_owned():
+            self.unlocked.append(call)
 
     def get_contents(self) -> list[SimpleNamespace]:
         return [copy.copy(r) for r in self.rows.values()]
 
     def get_content_by_id(self, cid: str) -> SimpleNamespace | None:
+        self._note_lock(f"read {cid}")
         if self.before_write:
             self.before_write(cid)
         row = self.rows.get(cid)
         return copy.copy(row) if row else None
 
     def update_content(self, row: SimpleNamespace) -> None:
+        self._note_lock(f"write {row.id}")
         if row.id in self.fail_on:
             raise RuntimeError(self.fail_on[row.id])
         self.writes.append(row.id)
@@ -205,6 +212,31 @@ def test_repair_changes_exactly_the_right_rows(env: SimpleNamespace) -> None:
     manifest = _manifest(env, job["batch_id"])
     assert manifest["state"] == "finished"
     assert manifest["rows"] == [{"id": i, "old": 6, "state": "changed"} for i in OLD_ROWS]
+
+
+def test_every_row_is_read_and_written_under_the_database_lock(env: SimpleNamespace) -> None:
+    _undo(env, _repair(env)["batch_id"])
+
+    assert len(env.fake.writes) == 8
+    assert env.fake.unlocked == []
+
+
+def test_the_run_pauses_between_rows_without_the_database_lock(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """rbox holds the GIL per write: without the pause the rest of the app stands still."""
+    pauses: list[tuple[float, int, bool]] = []
+
+    def sleep(seconds: float) -> None:
+        locked = database._db_write_lock._is_owned()
+        pauses.append((seconds, len(env.fake.writes), locked))
+
+    monkeypatch.setattr(repair, "time", SimpleNamespace(sleep=sleep))
+
+    _repair(env)
+
+    assert repair.ROW_PAUSE_S > 0
+    assert pauses == [(repair.ROW_PAUSE_S, n, False) for n in (1, 2, 3)]
 
 
 def test_limit_repairs_the_first_rows_and_names_them(env: SimpleNamespace) -> None:
@@ -376,7 +408,7 @@ def test_second_start_and_running_conversion_are_refused(env: SimpleNamespace) -
     _wait()
 
     with lfs._engine_lock, pytest.raises(repair.RepairError, match="format conversion"):
-        repair.start_undo(env.live, env.db, repair.last_batch(env.db)["id"])
+        repair.start_undo(env.live, env.db, repair.last_batch(env.live, env.db)["id"])
 
 
 # ── Undo ──────────────────────────────────────────────────────────────────
@@ -384,7 +416,7 @@ def test_second_start_and_running_conversion_are_refused(env: SimpleNamespace) -
 
 def test_undo_restores_every_row_once(env: SimpleNamespace) -> None:
     batch = _repair(env)["batch_id"]
-    assert repair.last_batch(env.db) == {
+    assert repair.last_batch(env.live, env.db) == {
         "id": batch,
         "created_at": _manifest(env, batch)["created_at"],
         "count": 4,
@@ -397,7 +429,7 @@ def test_undo_restores_every_row_once(env: SimpleNamespace) -> None:
     assert (job["kind"], job["changed"], job["skipped"], job["failed"]) == ("undo", 4, 0, 0)
     assert env.fake.codes() == START_CODES
     assert len(_snapshots(env)) == 2
-    last = repair.last_batch(env.db)
+    last = repair.last_batch(env.live, env.db)
     assert (last["can_undo"], last["undone"]) == (False, True)
     writes = len(env.fake.writes)
     with pytest.raises(repair.RepairError, match="already undone"):
@@ -420,7 +452,7 @@ def test_failed_undo_row_can_be_undone_again(env: SimpleNamespace) -> None:
     batch = _repair(env)["batch_id"]
     env.fake.fail_on["2"] = "locked"
     assert _undo(env, batch)["failed"] == 1
-    assert repair.last_batch(env.db)["count"] == 1
+    assert repair.last_batch(env.live, env.db)["count"] == 1
 
     env.fake.fail_on.clear()
 
@@ -437,13 +469,14 @@ def test_undo_covers_a_run_that_crashed(env: SimpleNamespace) -> None:
         row["state"] = "planned"
     (env.dir / f"{batch}.json").write_text(json.dumps(manifest), encoding="utf-8")
     env.fake.rows["3"].file_type = 6  # the crash came before this one
+    assert repair.last_batch(env.live, env.db)["count"] == 2
 
     job = _undo(env, batch)
 
     # The row the run never reached is not worked on and not reported as skipped.
     assert (job["total"], job["changed"], job["skipped"]) == (2, 2, 0)
     assert env.fake.codes() == START_CODES
-    assert repair.last_batch(env.db)["undone"] is True
+    assert repair.last_batch(env.live, env.db)["undone"] is True
 
 
 def test_undo_of_a_run_that_crashed_before_its_first_write(env: SimpleNamespace) -> None:
@@ -457,14 +490,33 @@ def test_undo_of_a_run_that_crashed_before_its_first_write(env: SimpleNamespace)
     with pytest.raises(repair.RepairError, match="already undone"):
         repair.start_undo(env.live, env.db, batch)
 
-    assert repair.last_batch(env.db)["can_undo"] is False
+    assert repair.last_batch(env.live, env.db)["can_undo"] is False
+
+
+def test_undo_of_a_crashed_run_leaves_the_rows_of_a_later_run_alone(env: SimpleNamespace) -> None:
+    crashed = _repair(env)["batch_id"]
+    manifest = _manifest(env, crashed)
+    for row in manifest["rows"]:
+        row["state"] = "planned"
+        if row["id"] != "1":  # the crash came after row 1
+            env.fake.rows[row["id"]].file_type = 6
+    (env.dir / f"{crashed}.json").write_text(json.dumps(manifest), encoding="utf-8")
+    later = _repair(env)
+    assert later["changed"] == 3
+
+    job = _undo(env, crashed)
+
+    assert (job["total"], job["changed"]) == (1, 1)
+    assert env.fake.codes() == {**START_CODES, "2": 12, "3": 12, "4": 12}
+    last = repair.last_batch(env.live, env.db)
+    assert (last["id"], last["count"]) == (later["batch_id"], 3)
 
 
 def test_batch_of_another_library_is_not_offered(env: SimpleNamespace, tmp_path: Path) -> None:
     batch = _repair(env)["batch_id"]
     other = str(tmp_path / "other" / "master.db")
 
-    assert repair.last_batch(other) is None
+    assert repair.last_batch(env.live, other) is None
     with pytest.raises(repair.RepairError, match="another library"):
         repair.start_undo(env.live, other, batch)
 
@@ -473,7 +525,7 @@ def test_broken_undo_list_does_not_hide_the_older_batch(env: SimpleNamespace) ->
     batch = _repair(env)["batch_id"]
     (env.dir / "99990101-000000-000000.json").write_text("[]", encoding="utf-8")
 
-    assert repair.last_batch(env.db)["id"] == batch
+    assert repair.last_batch(env.live, env.db)["id"] == batch
 
 
 def test_rollback_list_of_the_converter_ignores_repair_batches(env: SimpleNamespace) -> None:
