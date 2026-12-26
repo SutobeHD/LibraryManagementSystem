@@ -605,6 +605,7 @@
 | `scripts/dev/bench_track_vectors.py` | Speed of the sound vectors on synthetic audio (about half a minute). |
 | `scripts/dev/phrase_spike.py` | phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write. |
 | `scripts/dev/rbox_artist_merge_probe.py` | Probe rbox's artist/playlist write semantics against a COPY of a master.db. |
+| `scripts/dev/recall_track_vectors.py` | Do the sound vectors recognise a song? |
 | `scripts/dev/recommender_bench.py` | Measure the local recommender on a synthetic library (default 50 000 tracks). |
 | `scripts/dev/rescan_unreadable.py` | Re-scan only the rows marked unreadable in an audio_report.json. |
 | `scripts/dev/safe_format_swap.py` | safe_format_swap.py -- defensive m4a -> AIFF swap for ONE Rekordbox playlist. |

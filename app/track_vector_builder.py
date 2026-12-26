@@ -13,8 +13,9 @@ dynamics   4     LUFS, crest factor dB, spread of the frame level dB, mean rise 
                  mel spectrum per frame dB (how busy the attacks are)
 =========  ====  ==================================================================
 
-The numbers are RAW (Hz, dB): the reader has to standardise every column over the library
-before it takes a cosine, otherwise the Hz values decide everything.
+The numbers are RAW (Hz, dB). One cosine over all 46 columns needs every column
+standardised over the library first, otherwise the Hz values decide everything. For one
+cosine per slice it made no clear difference (``scripts/dev/recall_track_vectors.py``).
 
 Only audible frames count, so a silent lead-in or tail changes nothing. The timbre slices
 look below ``MAX_HZ`` only: lossy encoders cut the top away, and the MP3 of a track should

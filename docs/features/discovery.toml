@@ -29,11 +29,11 @@ status = "in_progress"
 research = "recommender-similar-tracks"
 branch = "feat/similar-track-vectors"
 desc = "Offline-Ähnlichkeit über 46-dim-Vektor (4 Slice-BLOBs) in track_vectors.db."
-paths = ["app/track_vector_builder.py", "app/track_vector_store.py", "app/recommender_similar.py", "tests/test_track_vectors.py", "scripts/dev/bench_track_vectors.py"]
+paths = ["app/track_vector_builder.py", "app/track_vector_store.py", "app/recommender_similar.py", "tests/test_track_vectors.py", "scripts/dev/bench_track_vectors.py", "scripts/dev/recall_track_vectors.py"]
 depends_on = ["analysis-engine"]
 related = ["recommender-rules-baseline", "recommender-taste", "genre-definition-schema"]
-todo = ["T-4 recommender_similar.py (Spalten standardisieren, Join über Pfad)", "T-5 Route GET /api/similar/local", "T-6 Backfill für schon analysierte Tracks (44,1 kHz dekodieren, Zeilen fehlender Dateien löschen)", "T-7 Perf-Test", "T-8 Kontextmenü + Panel", "T-9/T-10 Eval + Gewichte"]
-notes = "3/12. Vektor entsteht bei jeder neuen Analyse, Ergebnis der Analyse byte-gleich (3 synthetische Dateien). 43 echte Songs: zweiter Ausschnitt desselben Songs 33x nächster Nachbar (Zufall 1x). 1,9 s je 5-min-Track, 50k Zeilen laden 0,39 s. Noch nichts sichtbar."
+todo = ["T-4 recommender_similar.py (Join über Pfad; Spalten standardisieren? bei Kosinus je Slice kein klarer Unterschied, messen)", "T-5 Route GET /api/similar/local", "T-6 Backfill für schon analysierte Tracks und für einmal gescheiterte Vektoren (erzwungene Neuanalyse nimmt den Cache und holt nichts nach; 44,1 kHz dekodieren, Zeilen fehlender Dateien löschen)", "T-7 Perf-Test", "T-8 Kontextmenü + Panel", "T-9/T-10 Eval + Gewichte"]
+notes = "3/12. Vektor entsteht bei jeder neuen Analyse, Ergebnis der Analyse byte-gleich (3 synthetische Dateien). 344 echte Songs in 43er-Gruppen (recall_track_vectors.py): zweiter Ausschnitt desselben Songs 212x nächster Nachbar mit einem Kosinus, 196x mit Kosinus je Slice (Zufall 8x). 1,9 s je 5-min-Track, 50k Zeilen laden 0,39 s. Noch nichts sichtbar."
 
 [[feature]]
 id = "recommender-taste"

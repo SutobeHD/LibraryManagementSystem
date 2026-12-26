@@ -334,6 +334,20 @@ def test_partial_and_uncached_runs_store_nothing(analyse, tmp_path):
     assert tvs.bulk_load().paths == []
 
 
+def test_a_cached_result_brings_no_vector_until_a_deeper_run(analyse, tmp_path):
+    """The gap the backfill has to close: a repeated analysis never adds a missing vector."""
+    from app.analysis_engine import run_full_analysis
+
+    p = tmp_path / "a.wav"
+    sf.write(p, _song(6.0), SR)
+    analyse(p, depth="rekordbox")
+    tvs.delete(p)
+    assert run_full_analysis(str(p), depth="rekordbox")["cache_hit"] is True
+    assert tvs.get(p) is None
+    assert run_full_analysis(str(p), depth="high")["cache_hit"] is False
+    assert tvs.get(p) is not None
+
+
 @pytest.mark.parametrize("broken", ["compute", "store"])
 def test_a_failing_vector_never_changes_the_analysis(
     analyse, tmp_path, monkeypatch, caplog, broken

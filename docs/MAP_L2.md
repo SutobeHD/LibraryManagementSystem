@@ -8300,6 +8300,7 @@ Sound vectors for "similar tracks": builder, store and the hook in run_full_anal
 - `analyse()`
 - `test_analysis_stores_the_vector_and_mono_equals_stereo()`
 - `test_partial_and_uncached_runs_store_nothing()`
+- `test_a_cached_result_brings_no_vector_until_a_deeper_run()` — The gap the backfill has to close: a repeated analysis never adds a missing vector.
 - `test_a_failing_vector_never_changes_the_analysis()`
 - `test_an_unloadable_vector_module_never_breaks_the_analysis()`
 - `test_a_file_that_became_silent_loses_its_old_vector()`
@@ -9121,6 +9122,12 @@ phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write.
 ### `scripts/dev/rbox_artist_merge_probe.py`
 
 Probe rbox's artist/playlist write semantics against a COPY of a master.db.
+
+- `main()`
+
+### `scripts/dev/recall_track_vectors.py`
+
+Do the sound vectors recognise a song?
 
 - `main()`
 
