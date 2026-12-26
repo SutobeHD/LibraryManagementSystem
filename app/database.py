@@ -1,5 +1,6 @@
 import atexit
 import inspect
+import itertools
 import json
 import logging
 import os
@@ -9,12 +10,14 @@ import time
 import weakref
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from datetime import date
 from functools import lru_cache, wraps
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from .library_files import (
     FileState,
@@ -66,6 +69,238 @@ def _int_attr(value: Any) -> str:
         return str(int(value or 0))
     except (TypeError, ValueError):
         return "0"
+
+
+def _text_attr(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+def _number_attr(value: Any) -> str:
+    return str(value or 0)
+
+
+def _date_attr(value: Any) -> str:
+    """Rekordbox's ``YYYY-MM-DD``; a text that does not start with a date stays as it is."""
+    text = _text_attr(value).strip()
+    return text[:10] if re.match(r"\d{4}-\d{2}-\d{2}", text) else text
+
+
+# A Location Rekordbox can read: the prefix, then printable ASCII with "%" only as an escape.
+_READABLE_LOCATION = re.compile(r"file://localhost/(?:[!-$&-\[\]-~]|%[0-9A-Fa-f]{2})*")
+_WINDOWS_PATH = re.compile(r"[A-Za-z]:\\|\\\\")
+# What makes it unreadable: a "%" that starts no escape, and everything that needs one.
+_UNREADABLE_CHAR = re.compile(r"%(?![0-9A-Fa-f]{2})|[^!-\[\]-~]")
+
+
+def _location_attr(path: Any) -> str:
+    """``Location`` for ``path``, encoded like ``xml_generator.location_for_path``.
+
+    Unlike there, a share keeps its second slash (``file://localhost//nas/music/a.mp3``) and
+    a relative path stays relative instead of pointing into the app's working folder.
+    """
+    text = _text_attr(path)
+    if text.startswith(("file://", "http")):
+        return quote_xml_illegal(text.replace(os.sep, "/").replace(" ", "%20"))
+    if os.name == "nt" or _WINDOWS_PATH.match(text):  # on POSIX "\\" can be part of a name
+        text = text.replace("\\", "/")
+    encoded = quote(text, safe=":/", errors="replace")
+    if text.startswith("//"):
+        return "file://localhost//" + encoded.lstrip("/")
+    if ":" in text or text.startswith("/"):
+        return "file://localhost/" + encoded.lstrip("/")
+    return encoded
+
+
+def _readable_location(raw: str, path: str) -> str:
+    """``Location`` of a track whose path the app did not change; ``raw`` is the file's text.
+
+    Only what Rekordbox cannot read is escaped. A text without ``file://localhost/`` in front
+    is built from ``path`` instead, except the address of another service.
+    """
+    if not raw or _READABLE_LOCATION.fullmatch(raw):
+        return raw
+    prefix = "file://localhost/"
+    if raw.startswith(prefix):
+        rest = raw.removeprefix(prefix)
+        if _WINDOWS_PATH.match(rest):
+            rest = rest.replace("\\", "/")
+        return prefix + _UNREADABLE_CHAR.sub(lambda m: quote(m[0], errors="replace"), rest)
+    if "://" in raw and not raw.startswith("file://"):
+        return _UNREADABLE_CHAR.sub(lambda m: quote(m[0], errors="replace"), raw)
+    # "\ufffd": the escapes were not UTF-8, only the old text still names the file.
+    return raw if "\ufffd" in path else _location_attr(path)
+
+
+#: Attributes of a ``TRACK`` besides its id: name in the file, key in the track dict, value ->
+#: text. The first group is written for every new track, the second when there is a value.
+_ALWAYS_WRITTEN: tuple[tuple[str, str, Callable[[Any], str]], ...] = (
+    ("Name", "Title", _text_attr),
+    ("Artist", "Artist", _text_attr),
+    ("Album", "Album", _text_attr),
+    ("AverageBpm", "BPM", _number_attr),
+    ("Location", "path", _location_attr),
+    ("Tonality", "Key", _text_attr),
+    ("Genre", "Genre", _text_attr),
+    ("Label", "Label", _text_attr),
+    ("TotalTime", "TotalTime", _number_attr),
+    ("Comments", "Comment", _text_attr),
+    ("Rating", "Rating", _int_attr),
+)
+_WRITTEN_WITH_VALUE: tuple[tuple[str, str, Callable[[Any], str]], ...] = (
+    ("ColorID", "ColorID", _int_attr),
+    ("BitRate", "Bitrate", _int_attr),
+    ("SampleRate", "SampleRate", _int_attr),
+    ("PlayCount", "PlayCount", _int_attr),
+    ("Year", "ReleaseYear", _int_attr),
+    ("DateAdded", "StockDate", _date_attr),
+    ("Composer", "Composer", _text_attr),
+    ("Remixer", "Remixer", _text_attr),
+    ("Lyricist", "Lyricist", _text_attr),
+    ("Subtitle", "Subtitle", _text_attr),
+    ("ISRC", "ISRC", _text_attr),
+)
+_KNOWN_ATTRS = frozenset(
+    {"TrackID", *(name for name, _, _ in (*_ALWAYS_WRITTEN, *_WRITTEN_WITH_VALUE))}
+)
+# ``Colour`` of Rekordbox's XML format for the ColorID 1-8 (pink ... purple).
+_COLOURS = {
+    "1": "0xFF007F",
+    "2": "0xFF0000",
+    "3": "0xFFA500",
+    "4": "0xFFFF00",
+    "5": "0x00FF00",
+    "6": "0x25FDE9",
+    "7": "0x0000FF",
+    "8": "0x660099",
+}
+
+
+#: Attributes of a ``TEMPO`` and a ``POSITION_MARK``: name in the file, key in the dict, value
+#: when the app gives none. None = the attribute is left out.
+_TEMPO_ATTRS: tuple[tuple[str, str, Any], ...] = (
+    ("Inizio", "time", 0),
+    ("Bpm", "bpm", 0),
+    ("Battito", "beat", 1),
+    ("Metro", "metro", "4/4"),
+)
+_TEMPO_NAMES = frozenset(name for name, _, _ in _TEMPO_ATTRS)
+_MARK_COLOURS = ("Red", "Green", "Blue")
+_MARK_ATTRS: tuple[tuple[str, str, Any], ...] = (
+    ("Name", "Name", ""),
+    ("Type", "Type", "0"),
+    ("Start", "Start", 0),
+    ("Num", "Num", -1),
+    *((name, name, None) for name in _MARK_COLOURS),
+    ("End", "End", None),
+)
+_MARK_NAMES = frozenset(name for name, _, _ in _MARK_ATTRS)
+#: Attributes of a playlist ``NODE`` the save makes itself.
+_NODE_NAMES = frozenset({"Name", "Type", "Count", "Entries", "KeyType"})
+
+
+class _FileItem(dict):
+    """Track, beat, cue or playlist dict that remembers its XML element, for the next save.
+
+    Attributes, not keys: the routes hand whole track dicts to the UI.
+    """
+
+    __slots__ = ("file_attrs", "file_values")
+
+    #: The attributes as they stand in the file.
+    file_attrs: dict[str, str]
+    #: What the app read from them. A key with another value now was changed by the app.
+    file_values: dict[str, Any]
+
+    @classmethod
+    def of(cls, values: dict[str, Any], node: ET.Element) -> "_FileItem":
+        item = cls(values)
+        item.file_attrs = node.attrib
+        item.file_values = values
+        return item
+
+
+def _unknown_attrs(item: dict[str, Any], known: frozenset[str]) -> dict[str, str]:
+    """The attributes of ``item``'s element in the file that the app does not know."""
+    if not isinstance(item, _FileItem):
+        return {}
+    return {name: text for name, text in item.file_attrs.items() if name not in known}
+
+
+def _tempo_attrs(beat: dict[str, Any]) -> dict[str, str]:
+    if isinstance(beat, _FileItem):
+        return _child_attrs(beat, _TEMPO_ATTRS, _TEMPO_NAMES)
+    out = {name: str(beat.get(key, default)) for name, key, default in _TEMPO_ATTRS}
+    out["Metro"] = beat.get("metro", "4/4")  # no str(): a wrong type refuses the save
+    return out
+
+
+def _mark_attrs(mark: dict[str, Any]) -> dict[str, str]:
+    out = _child_attrs(mark, _MARK_ATTRS, _MARK_NAMES)
+    if not isinstance(mark, _FileItem) and any(name in out for name in _MARK_COLOURS):
+        for name in _MARK_COLOURS:
+            out.setdefault(name, "0")
+    return out
+
+
+def _child_attrs(
+    item: dict[str, Any], fields: tuple[tuple[str, str, Any], ...], known: frozenset[str]
+) -> dict[str, str]:
+    """Like ``_track_attrs``: what the app did not change goes back as the file had it."""
+    out: dict[str, str] = {}
+    for name, key, default in fields:
+        value = item.get(key)
+        if isinstance(item, _FileItem) and value == item.file_values.get(key):
+            if name in item.file_attrs:
+                out[name] = item.file_attrs[name]
+            continue
+        value = default if value is None else value
+        if value is not None:
+            out[name] = str(value)
+    return {**out, **_unknown_attrs(item, known)}
+
+
+def _track_attrs(tid: str, track: dict[str, Any]) -> dict[str, str]:
+    """The attributes of a track's ``TRACK`` element.
+
+    What the app did not change goes back as the file had it: attributes the app does not
+    know, the notation of a number ("120.00"), and nothing for an attribute that was not
+    there. A changed or new value is written from the track dict.
+    """
+    out = {"TrackID": str(tid)}
+    if not isinstance(track, _FileItem):
+        for name, key, to_text in _ALWAYS_WRITTEN:
+            out[name] = to_text(track.get(key))
+        for name, key, to_text in _WRITTEN_WITH_VALUE:
+            if track.get(key):
+                out[name] = to_text(track[key])
+        return out
+    attrs, values = track.file_attrs, track.file_values
+    changed = set()
+    for name, key, to_text in (*_ALWAYS_WRITTEN, *_WRITTEN_WITH_VALUE):
+        value = track.get(key)
+        if value != values[key]:
+            changed.add(name)
+            out[name] = to_text(value)
+        elif name in attrs:
+            out[name] = attrs[name]
+    if "Location" in out and "Location" not in changed:
+        out["Location"] = _readable_location(out["Location"], track["path"])
+    out.update(_unknown_attrs(track, _KNOWN_ATTRS))
+    if "ColorID" in changed and "Colour" in out:  # one colour, two notations
+        colour = _COLOURS.get(out["ColorID"])
+        if colour:
+            out["Colour"] = colour
+        else:
+            del out["Colour"]
+    return out
+
+
+def _free_track_ids(root: ET.Element) -> Iterator[str]:
+    """Ids no track and no playlist entry of the file uses, also no entry without a track."""
+    used = {t.get("TrackID") for t in root.iterfind("COLLECTION/TRACK")}
+    used.update(t.get("Key") for t in root.iterfind("PLAYLISTS//TRACK"))
+    numbers = [int(i) for i in used if i and re.fullmatch(r"[0-9]{1,18}", i)]
+    return map(str, itertools.count(max(numbers, default=0) + 1))
 
 
 def _write_atomically(
@@ -244,7 +479,18 @@ class RekordboxXMLDB:
         "playlists_tracks",
         "artists",
         "genres",
+        "_root_attrs",
+        "_other_sections",
+        "_root_node_attrs",
     )
+    #: ``DJ_PLAYLISTS`` attributes and the elements beside COLLECTION and PLAYLISTS
+    #: (``PRODUCT``) of the loaded file; the save writes them back.
+    _root_attrs: Mapping[str, str] = MappingProxyType({})
+    _other_sections: tuple[ET.Element, ...] = ()
+    #: Attributes of the ``ROOT`` playlist node the app does not know.
+    _root_node_attrs: Mapping[str, str] = MappingProxyType({})
+    #: Path -> track, built for the first playlist that names tracks by path; load only.
+    _by_path: dict[str, dict[str, Any]] | None = None
 
     #: Why the last ``load_xml`` failed: ("missing" | "unreadable", cause). None = it did not.
     load_failure: tuple[str, str] | None = None
@@ -386,15 +632,27 @@ class RekordboxXMLDB:
                 raise ValueError(f"not a Rekordbox library (root element <{root.tag}>)")
             self._xml_path = Path(path)
             self._file_state = state
+            self._root_attrs = dict(root.attrib)
+            self._other_sections = tuple(
+                e for e in root if e.tag not in ("COLLECTION", "PLAYLISTS")
+            )
+            for section in self._other_sections:
+                section.tail = None
 
             # PARSE COLLECTION
             collection = root.find("COLLECTION")
             self.tracks = {}
+            renumbered = 0
             if collection is not None:
                 unreadable: list[str] = []
+                free_ids = _free_track_ids(root)
                 for t in collection.findall("TRACK"):
+                    tid = t.get("TrackID")
+                    if not tid or tid in self.tracks:
+                        tid = next(free_ids)
+                        renumbered += 1
                     try:
-                        self._parse_track(t)
+                        self._parse_track(t, tid)
                     except UnreadableNumber as e:
                         # Not read as 0: the next save would write the 0 over the value.
                         unreadable.append(
@@ -411,6 +669,7 @@ class RekordboxXMLDB:
             # PARSE PLAYLISTS (accept both schemas: with or without ROOT wrapper)
             playlists_root = root.find("PLAYLISTS")
             self.playlists = []
+            self._root_node_attrs = {}
             # Keyed by position + name: entries of the library before this one would join
             # a playlist of the same name here.
             self.playlists_tracks = defaultdict(list)
@@ -418,6 +677,9 @@ class RekordboxXMLDB:
                 top_nodes = playlists_root.findall("NODE")
                 # Standard Rekordbox-XML: single ROOT wrapper of Type=0 carrying all top-level playlists
                 if len(top_nodes) == 1 and top_nodes[0].get("Type") == "0":
+                    self._root_node_attrs = {
+                        k: v for k, v in top_nodes[0].attrib.items() if k not in _NODE_NAMES
+                    }
                     self.playlists = self._parse_playlist_node(top_nodes[0], parent_id="ROOT")
                 else:
                     # Flat fallback: NODEs directly under PLAYLISTS are the top-level playlists
@@ -427,6 +689,14 @@ class RekordboxXMLDB:
             self._extract_metadata()
             self.loaded = True
             self._discard_pending()
+            if renumbered:
+                logger.warning("load_xml: %d track(s) got a new TrackID", renumbered)
+                add_notice(
+                    "track_ids",
+                    f"{renumbered} track(s) in {self._xml_path.name} had no TrackID or one that "
+                    "another track already uses. They got a new number, all tracks are kept.",
+                    self._xml_path,
+                )
             logger.info(
                 f"Loaded XML: {len(self.tracks)} tracks, {len(self.playlists)} playlist nodes"
             )
@@ -438,48 +708,51 @@ class RekordboxXMLDB:
             self.load_failure = (reason, str(e))
             logger.error(f"Failed to load XML: {e}")
             return False
+        finally:
+            self._by_path = None  # it would keep every track of this library alive
 
-    def _parse_track(self, node):
-        tid = node.get("TrackID")
-        if not tid:
-            return
-
-        self.tracks[tid] = {
-            "id": tid,
-            "Title": node.get("Name"),
-            "Artist": node.get("Artist"),
-            "Album": node.get("Album"),
-            "BPM": _xml_number(node, "AverageBpm", float, empty_ok=True),
-            "Rating": _xml_number(node, "Rating", int, empty_ok=True),
-            "ColorID": node.get("ColorID"),
-            "Comment": node.get("Comments"),
-            "path": self._decode_path(node.get("Location", "")),
-            "Key": node.get("Tonality"),
-            "Genre": node.get("Genre"),
-            "Label": node.get("Label"),
-            "TotalTime": _xml_number(node, "TotalTime", float, empty_ok=True),
-            "Bitrate": _xml_number(node, "BitRate", int, empty_ok=True),
-            "PlayCount": _xml_number(node, "PlayCount", int, empty_ok=True),
-            "Composer": node.get("Composer", ""),
-            "Remixer": node.get("Remixer", ""),
-            "Lyricist": node.get("Lyricist", ""),
-            "Subtitle": node.get("Subtitle", ""),
-            "ReleaseYear": _xml_number(node, "Year", int, empty_ok=True),
-            "StockDate": node.get("DateAdded", ""),
-            "SampleRate": _xml_number(node, "SampleRate", int, empty_ok=True),
-            "ISRC": node.get("ISRC", ""),
-        }
+    def _parse_track(self, node: ET.Element, tid: str) -> None:
+        track = _FileItem.of(
+            {
+                "id": tid,
+                "Title": node.get("Name"),
+                "Artist": node.get("Artist"),
+                "Album": node.get("Album"),
+                "BPM": _xml_number(node, "AverageBpm", float, empty_ok=True),
+                "Rating": _xml_number(node, "Rating", int, empty_ok=True),
+                "ColorID": node.get("ColorID"),
+                "Comment": node.get("Comments"),
+                "path": self._decode_path(node.get("Location", "")),
+                "Key": node.get("Tonality"),
+                "Genre": node.get("Genre"),
+                "Label": node.get("Label"),
+                "TotalTime": _xml_number(node, "TotalTime", float, empty_ok=True),
+                "Bitrate": _xml_number(node, "BitRate", int, empty_ok=True),
+                "PlayCount": _xml_number(node, "PlayCount", int, empty_ok=True),
+                "Composer": node.get("Composer", ""),
+                "Remixer": node.get("Remixer", ""),
+                "Lyricist": node.get("Lyricist", ""),
+                "Subtitle": node.get("Subtitle", ""),
+                "ReleaseYear": _xml_number(node, "Year", int, empty_ok=True),
+                "StockDate": node.get("DateAdded", ""),
+                "SampleRate": _xml_number(node, "SampleRate", int, empty_ok=True),
+                "ISRC": node.get("ISRC", ""),
+            },
+            node,
+        )
+        self.tracks[tid] = track
 
         beat_grid = []
         for tempo in node.findall("TEMPO"):
-            beat_grid.append(
-                {
-                    "time": _xml_number(tempo, "Inizio", float),
-                    "bpm": _xml_number(tempo, "Bpm", float),
-                    "beat": _xml_number(tempo, "Battito", int) if "Battito" in tempo.attrib else 1,
-                    "metro": tempo.get("Metro", "4/4"),
-                }
-            )
+            beat = {
+                "time": _xml_number(tempo, "Inizio", float),
+                "bpm": _xml_number(tempo, "Bpm", float),
+                "beat": _xml_number(tempo, "Battito", int) if "Battito" in tempo.attrib else 1,
+                "metro": tempo.get("Metro", "4/4"),
+            }
+            # Only where the dict loses something: a grid can have a TEMPO per beat.
+            known = tempo.attrib.keys() == _TEMPO_NAMES
+            beat_grid.append(beat if known else _FileItem.of(beat, tempo))
         self.tracks[tid]["beatGrid"] = beat_grid
 
         position_marks = []
@@ -489,27 +762,33 @@ class RekordboxXMLDB:
                 "Type": mark.get("Type", "0"),
                 "Start": _xml_number(mark, "Start", float),
                 "Num": _xml_number(mark, "Num", int) if "Num" in mark.attrib else -1,
-                "Red": _xml_number(mark, "Red", int, empty_ok=True),
-                "Green": _xml_number(mark, "Green", int, empty_ok=True),
-                "Blue": _xml_number(mark, "Blue", int, empty_ok=True),
             }
+            for name in _MARK_COLOURS:
+                if name in mark.attrib:
+                    m_data[name] = _xml_number(mark, name, int, empty_ok=True)
             if mark.get("End"):
                 m_data["End"] = _xml_number(mark, "End", float)
-            position_marks.append(m_data)
+            position_marks.append(_FileItem.of(m_data, mark))
         self.tracks[tid]["positionMarks"] = position_marks
 
     def _decode_path(self, location: str) -> str:
         if not location:
             return ""
         try:
-            decoded = unquote(location)
-            if decoded.startswith("file://localhost/"):
-                decoded = decoded.replace("file://localhost/", "")
-            elif decoded.startswith("file://"):
-                decoded = decoded.replace("file://", "")
+            path = location
+            if path.startswith("file://localhost/"):
+                path = path.removeprefix("file://localhost/")
+                if os.name == "nt" and path.startswith("/"):
+                    path = "/" + path  # file://localhost//nas/music/a.mp3
+            elif path.startswith("file://"):
+                path = path.removeprefix("file://")
+                host = path.partition("/")[0]
+                if host and ":" not in host:
+                    path = "//" + path  # file://nas/music/a.mp3
+            decoded = unquote(path)
 
-            if os.name == "nt" and decoded.startswith("/") and ":" in decoded[0:10]:
-                decoded = decoded.lstrip("/")
+            if os.name == "nt" and re.match(r"/+[A-Za-z][\w+.-]*:", decoded):
+                decoded = decoded.lstrip("/")  # a drive or "soundcloud:"
             elif os.name != "nt" and not decoded.startswith("/") and ":" not in decoded[0:3]:
                 # Writers (xml_generator.location_for_path, Rekordbox) drop the root
                 # slash after "localhost/"; on POSIX the path must get it back.
@@ -532,13 +811,16 @@ class RekordboxXMLDB:
             child_name = child.get("Name")
             child_type = child.get("Type")
             my_id = f"{parent_id}_{i}_{child_name}"
-            node_data = {
-                "ID": my_id,
-                "Name": child_name,
-                "ParentID": parent_id,
-                "Type": child_type,
-                "Seq": seq_start + i,
-            }
+            node_data = _FileItem.of(
+                {
+                    "ID": my_id,
+                    "Name": child_name,
+                    "ParentID": parent_id,
+                    "Type": child_type,
+                    "Seq": seq_start + i,
+                },
+                child,
+            )
             if child_type == "1":
                 self._cache_playlist_tracks(my_id, child)
                 node_data["Count"] = len(self.playlists_tracks[my_id])
@@ -560,12 +842,21 @@ class RekordboxXMLDB:
     def _cache_playlist_tracks(self, pid, node):
         if not hasattr(self, "playlists_tracks"):
             self.playlists_tracks = defaultdict(list)
-        existing_keys = {t["id"] for t in self.playlists_tracks[pid]}
+        by_location = node.get("KeyType") == "1"
         for t in node.findall("TRACK"):
             key = t.get("Key")
-            if key in self.tracks and key not in existing_keys:
-                self.playlists_tracks[pid].append(self.tracks[key])
-                existing_keys.add(key)
+            track = self._track_at(key) if by_location else self.tracks.get(key)
+            if track is not None:
+                self.playlists_tracks[pid].append(track)
+
+    def _track_at(self, location: str | None) -> dict[str, Any] | None:
+        """The track a playlist entry of ``KeyType="1"`` names by its ``Location``."""
+        if self._by_path is None:
+            self._by_path = {}
+            for track in self.tracks.values():
+                self._by_path.setdefault(os.path.normcase(track["path"]), track)
+        path = self._decode_path(location or "")
+        return self._by_path.get(os.path.normcase(path)) if path else None
 
     def get_playlist_tracks(self, pid):
         return self.playlists_tracks.get(str(pid), [])
@@ -710,6 +1001,8 @@ class RekordboxXMLDB:
         self._require_open()
         tid = track_data.get("TrackID") or str(int(time.time() * 1000))
         track_data["id"] = tid
+        if not track_data.get("StockDate"):
+            track_data["StockDate"] = track_data.get("DateAdded") or date.today().isoformat()
         self.tracks[tid] = track_data
         self._mark_dirty()
         self.get_all_labels.cache_clear()
@@ -794,18 +1087,20 @@ class RekordboxXMLDB:
         return tree
 
     def remove_track_from_playlist(self, pid, tid):
-        """Remove track tid from playlist pid (does not delete from collection)."""
+        """Remove track tid from playlist pid (does not delete from collection).
+
+        One entry per call, the first: a playlist can hold a track twice. Same as live mode.
+        """
         pid = str(pid)
         tid = str(tid)
         if pid not in self.playlists_tracks:
             return False
-        before = len(self.playlists_tracks[pid])
-        self.playlists_tracks[pid] = [
-            t for t in self.playlists_tracks[pid] if str(t.get("id") or t.get("TrackID")) != tid
-        ]
-        if len(self.playlists_tracks[pid]) < before:
-            self._mark_dirty()
-            return True
+        tracks = self.playlists_tracks[pid]
+        for i, t in enumerate(tracks):
+            if str(t.get("id") or t.get("TrackID")) == tid:
+                del tracks[i]
+                self._mark_dirty()
+                return True
         return False
 
     def reorder_playlist_track(self, pid, tid, new_index):
@@ -1058,6 +1353,9 @@ class RekordboxXMLDB:
         self.playlists_tracks = defaultdict(list)
         self.artists = []
         self.genres = []
+        self._root_attrs = {}
+        self._other_sections = ()
+        self._root_node_attrs = {}
         self.loaded = True
         error = self._write_xml()
         if error is not None:
@@ -1072,52 +1370,22 @@ class RekordboxXMLDB:
             if self._file_not_open():
                 logger.error("save_xml: %s was never loaded, not overwriting it", self._xml_path)
                 return "the file is not open"
-            root = ET.Element("DJ_PLAYLISTS", Version="1.0.0")
+            root = ET.Element("DJ_PLAYLISTS", {"Version": "1.0.0", **self._root_attrs})
+            root.extend(self._other_sections)
             collection = ET.SubElement(root, "COLLECTION", Entries=str(len(self.tracks)))
             for tid, track in self.tracks.items():
-                t_node = ET.SubElement(collection, "TRACK")
-                t_node.set("TrackID", str(tid))
-                t_node.set("Name", track.get("Title") or "")
-                t_node.set("Artist", track.get("Artist") or "")
-                t_node.set("Album", track.get("Album") or "")
-                t_node.set("AverageBpm", str(track.get("BPM") or 0))
-                p = track.get("path", "")
-                safe_path = p.replace(os.sep, "/").replace(" ", "%20")
-                if not safe_path.startswith("file://") and not safe_path.startswith("http"):
-                    if ":" in safe_path or safe_path.startswith("/"):
-                        safe_path = "file://localhost/" + safe_path.lstrip("/")
-                t_node.set("Location", quote_xml_illegal(safe_path))
-                t_node.set("Tonality", track.get("Key") or "")
-                t_node.set("Genre", track.get("Genre") or "")
-                t_node.set("Label", track.get("Label") or "")
-                t_node.set("TotalTime", str(track.get("TotalTime") or 0))
-                t_node.set("Comments", track.get("Comment") or "")
-                t_node.set("Rating", _int_attr(track.get("Rating")))
-                if track.get("ColorID") not in (None, ""):
-                    t_node.set("ColorID", _int_attr(track.get("ColorID")))
+                t_node = ET.SubElement(collection, "TRACK", _track_attrs(tid, track))
                 for beat in track.get("beatGrid", []):
-                    tempo = ET.SubElement(t_node, "TEMPO")
-                    tempo.set("Inizio", str(beat.get("time", 0)))
-                    tempo.set("Bpm", str(beat.get("bpm", 0)))
-                    tempo.set("Battito", str(beat.get("beat", 1)))
-                    tempo.set("Metro", beat.get("metro", "4/4"))
+                    ET.SubElement(t_node, "TEMPO", _tempo_attrs(beat))
                 for mark in track.get("positionMarks", []):
-                    pm = ET.SubElement(t_node, "POSITION_MARK")
-                    pm.set("Name", str(mark.get("Name") or ""))
-                    pm.set("Type", str(mark.get("Type", "0")))
-                    pm.set("Start", str(mark.get("Start", 0)))
-                    pm.set("Num", str(mark.get("Num", -1)))
-                    pm.set("Red", str(mark.get("Red", 0)))
-                    pm.set("Green", str(mark.get("Green", 0)))
-                    pm.set("Blue", str(mark.get("Blue", 0)))
-                    if mark.get("End"):
-                        pm.set("End", str(mark["End"]))
+                    ET.SubElement(t_node, "POSITION_MARK", _mark_attrs(mark))
             playlists_root = ET.SubElement(root, "PLAYLISTS")
             # Wrap in a top-level ROOT NODE (Type=0) so the Rekordbox XML schema
             # — and our own _recursive_playlist_parse — can walk the tree.
             playlists_root_node = ET.SubElement(
                 playlists_root,
                 "NODE",
+                dict(self._root_node_attrs),
                 Name="ROOT",
                 Type="0",
                 Count=str(len([p for p in self.playlists if p.get("ParentID") == "ROOT"])),
@@ -1142,7 +1410,13 @@ class RekordboxXMLDB:
                 children = [p for p in self.playlists if p["ParentID"] == pid]
                 for child in sorted(children, key=lambda x: x.get("Seq", 0)):
                     ctype = child.get("Type", "1")
-                    node = ET.SubElement(parent_node, "NODE", Name=child["Name"], Type=ctype)
+                    node = ET.SubElement(
+                        parent_node,
+                        "NODE",
+                        _unknown_attrs(child, _NODE_NAMES),
+                        Name=child["Name"],
+                        Type=ctype,
+                    )
                     if ctype == "0":
                         # Folder
                         node.set(
@@ -1168,6 +1442,7 @@ class RekordboxXMLDB:
                     else:
                         # Normal playlist (Type=1)
                         tracks_in_pl = self.playlists_tracks.get(child["ID"], [])
+                        node.set("KeyType", "0")  # entries by TrackID
                         node.set("Entries", str(len(tracks_in_pl)))
                         for t in tracks_in_pl:
                             ET.SubElement(node, "TRACK", Key=str(t["id"]))
@@ -1373,6 +1648,9 @@ class RekordboxDB:
         self.xml_db.tracks = {}
         self.xml_db.playlists = []
         self.xml_db.playlists_tracks = defaultdict(list)
+        self.xml_db._root_attrs = {}
+        self.xml_db._other_sections = ()
+        self.xml_db._root_node_attrs = {}
         self.xml_db.loaded = False
         self.xml_db._discard_pending()
         if self.live_db:

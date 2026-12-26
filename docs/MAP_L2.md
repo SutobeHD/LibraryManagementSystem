@@ -8972,6 +8972,31 @@ Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``).
 - `test_unload_leaves_no_playlist_an_edit_could_change()`
 - `test_imports_without_a_library_file_start_one()`
 
+### `tests/test_xml_library_roundtrip.py`
+
+Saving an XML library loses nothing (``RekordboxXMLDB.load_xml`` / ``_write_xml``).
+
+- `test_an_edited_title_changes_only_the_title()`
+- `test_the_second_save_writes_the_same_bytes_and_a_load_the_same_library()`
+- `test_an_attribute_the_file_lacks_is_not_invented()`
+- `test_values_the_app_changed_win()`
+- `test_a_new_colour_replaces_both_notations()`
+- `test_a_new_track_gets_what_the_import_knows()`
+- `test_an_imported_file_gets_the_day_of_the_import()` — Through ``process_import``: its track data names no date.
+- `test_a_date_the_new_track_brings_is_kept()`
+- `test_cues_and_beats_stay_as_the_file_had_them()`
+- `test_an_edited_or_new_cue_is_written_with_what_the_app_knows()`
+- `test_importing_the_same_xml_finds_no_changed_cue()` — The import compares its cue dicts with those of the library.
+- `test_unknown_attributes_of_playlist_nodes_stay()`
+- `test_the_file_attributes_are_not_in_the_track_dict()` — The routes send whole track dicts to the UI.
+- `test_product_and_root_attributes_stay_and_leave_with_the_library()`
+- `test_a_path_survives_save_and_load()`
+- `test_locations_of_older_versions_and_rekordbox_load()`
+- `test_only_a_location_rekordbox_cannot_read_is_rewritten()`
+- `test_a_playlist_that_names_its_tracks_by_path_is_filled()`
+- `test_repeated_entries_stay_and_edits_take_one()`
+- `test_tracks_that_share_an_id_are_all_kept()`
+
 ### `tests/test_xml_library_safe.py`
 
 The XML library file is never lost: forbidden characters, crashes, other programs, /new.
