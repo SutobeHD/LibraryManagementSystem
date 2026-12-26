@@ -240,7 +240,7 @@ Our files: writer `app/anlz_writer.py`; DSP `app/analysis_engine.py:1090-1280` (
 | 28 | Silence line | 1px baseline | none in `WaveformMiniCanvas` | Add |
 | 29 | Cue/phrase overlays | DOM overlays, phrase colours | partial (`WaveformOverlays.jsx`) | Not compared in depth |
 
-## 9. Input for waveform-overhaul (`docs/research/research/ideagate_waveform-overhaul.md` on `claude/keen-galileo-61576d`)
+## 9. Input for waveform-overhaul (`docs/research/research/evaluated_waveform-overhaul.md`)
 
 Doc states: 1 render style (wavesurfer bars) + 4 colour modes; 3 bands hardcoded; 200/2500 Hz at `analysis_engine.py:879-915` (stale lines; now 1094+); CDJ formats byte-locked (non-goal).
 
