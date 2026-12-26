@@ -3004,7 +3004,7 @@ Frontend-wide constants.
 - `LIBRARY_NOTICE_SEEN_KEY()`
 - `FILE_TYPE_REPAIR_TRIAL_COUNT()` — AIFF type code repair (Format Converter): tracks of a trial run, and the axios timeout of a start r…
 - `FILE_TYPE_REPAIR_START_TIMEOUT_MS()`
-- `FILE_TYPE_REPAIR_SECONDS_PER_TRACK()` — Measured on a library copy: 2868 tracks took 321 s.
+- `FILE_TYPE_REPAIR_SECONDS_PER_TRACK()` — Measured on a library copy with the app in use meanwhile: 2868 tracks took 699 s.
 
 ### `frontend/src/config/tagTaxonomy.js`
 
