@@ -1391,6 +1391,17 @@ playcount_sync.py — USB Play-Count Sync Engine
 - `resolve_playcounts()` — Commit resolved play counts to both the PC Rekordbox DB and the USB XML.
 - `read_usb_xml_playcounts()` — Parse a Rekordbox-format XML file on the USB drive and return play-count data.
 
+### `app/playlist_tree.py`
+
+Shape rules of the playlist tree, shared by the live and the XML backend.
+
+- `is_root()` — True for the library root ("ROOT", rbox's "root", or no parent at all).
+- `is_folder()` — True when ``node`` may hold other nodes.
+- `build_tree()` — Nest the flat list under ``Children``: ``(root nodes, stray nodes)``.
+- `shown_parent()` — The parent id ``node`` is shown under: ``ROOT`` for a stray, else its ParentID.
+- `descendants()` — ``pid`` and every node below it.
+- `move_refusal()` — Why ``pid`` cannot be moved into ``parent_id``, None when it can.
+
 ### `app/popularity_engine.py`
 
 Popularity sidecar engine — SoundCloud-only at M1 (underground-mainstream T1-T3).
@@ -3184,6 +3195,17 @@ Open a web link outside the app: the system browser in Tauri, a new tab in the b
 ### `frontend/src/utils/openExternal.test.js`
 
 node:test — `node --test frontend/src/utils/openExternal.test.js`
+
+### `frontend/src/utils/playlistTree.js`
+
+Rules for dragging in the playlist tree.
+
+- `findParentId()` — export const isInSubtree = (tree, ancestorId, id) => { const top = findNode(tree, ancestorId); retu…
+- `canDrop()` — export const dropPosition = (target, position) => position === 'inside' && target.Type !== '0' ?
+
+### `frontend/src/utils/playlistTree.test.js`
+
+Which drops the playlist tree accepts, and when an answer counts as done.
 
 ### `frontend/src/utils/pollUntil.js`
 
@@ -7070,6 +7092,26 @@ Track-list routes answer light rows by default (app/main.py ``_track_list_respon
 - `test_smart_evaluate_light_false_is_the_full_rows()`
 - `test_metadata_track_lists_are_light_by_default()`
 - `test_artist_local_tracks_are_light_by_default()`
+
+### `tests/test_playlist_tree_guard.py`
+
+Moving a node in the playlist tree must never make it disappear.
+
+- `test_healthy_tree_is_nested_and_sorted()`
+- `test_ring_is_shown_once_at_top_level_whatever_the_list_order()`
+- `test_folder_that_is_its_own_parent_and_missing_parent()`
+- `test_node_below_a_playlist_is_shown_at_top_level()`
+- `test_deep_tree_and_long_ring_do_not_recurse()`
+- `backend()`
+- `test_bad_move_is_refused_and_writes_nothing()`
+- `test_bad_move_by_parent_id_alone_is_refused()`
+- `test_good_move_still_works()`
+- `test_broken_library_shows_every_node_once_and_can_be_repaired()`
+- `test_drop_next_to_a_stray_goes_to_the_level_it_is_shown_on()`
+- `test_deleting_a_folder_clears_everything_below_it()`
+- `test_deleting_a_folder_in_a_ring_ends()`
+- `test_live_tracks_of_a_folder_in_a_ring_return()`
+- `test_live_generic_root_is_still_unwrapped_next_to_strays()`
 
 ### `tests/test_popularity_engine.py`
 

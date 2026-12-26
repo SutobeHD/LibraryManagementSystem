@@ -68,14 +68,14 @@ id = "playlist-tree-crud"
 group = "Playlists"
 name = "Playlist-Baum"
 status = "shipped"
-test = "getestet"
-tested = "2026-11-22"
+test = "testen"
 desc = "Ordner/Playlists anlegen, umbenennen, per Drag verschieben, duplizieren, löschen."
-paths = ["frontend/src/components/PlaylistBrowser.jsx"]
+paths = ["frontend/src/components/PlaylistBrowser.jsx", "app/playlist_tree.py", "frontend/src/utils/playlistTree.js", "frontend/src/utils/playlistTree.test.js", "tests/test_playlist_tree_guard.py"]
 routes = ["/api/playlists/tree", "/api/playlists/create", "/api/playlists/rename", "/api/playlists/move", "/api/playlists/delete"]
 depends_on = ["live-master-db"]
 related = ["standalone-library-mode"]
-notes = "PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): Anlegen, Umbenennen, Duplizieren, in leeren Ordner ziehen, zurück nach ROOT, Löschen; jeder Schritt in master.db der Kopie nachgelesen (B11). Live-move_playlist war in leere Ordner und zurück nach ROOT kaputt (rbox: parent_id=None = Eltern behalten, seq ist ein Wert <= Anzahl). Fix auf fix/kernloop-0.1-bugs (B11): ROOT als \"root\", seq=None zum Anhängen, vor/nach per seq-Wert, Baum-Cache danach frisch aus master.db. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): B11 (Verschieben in leeren Ordner / zurück nach ROOT) in PR #82 gefixt - neu prüfen. /api/playlists/create gab den ganzen Knoten als id zurück (Duplizieren kopierte keine Tracks) und success auch ohne neue Playlist: jetzt id-String bzw. 500."
+todo = ["Duplizieren zählt Tracks nicht mit, die add-track mit status error ablehnt; /api/playlists/remove-track antwortet auch dann success, wenn nichts entfernt wurde"]
+notes = "Baum-Schutz 2026-12-26 (Kopie der Library, 338 Knoten + 5 neue, über die Routen mit echtem rbox): Ordner in eigenen Unterordner (direkt, 2 Ebenen, neben das eigene Kind) und Playlist in Playlist werden abgelehnt, Baum bleibt 343 (main: 339 bzw. 338 nach Reload). Schon vorhandener Ring: alle 343 Knoten genau einmal sichtbar, Tracks des Ordners kommen (main hing > 4 s), zurück nach ROOT repariert ihn, auch nach Reload. Ordner löschen: 338, keine toten IDs im Cache. XML-Modus nur per Test. UI (Drag, Fehler-Toast) noch nicht gesehen, daher testen. PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): Anlegen, Umbenennen, Duplizieren, in leeren Ordner ziehen, zurück nach ROOT, Löschen; jeder Schritt in master.db der Kopie nachgelesen (B11). Live-move_playlist war in leere Ordner und zurück nach ROOT kaputt (rbox: parent_id=None = Eltern behalten, seq ist ein Wert <= Anzahl). Fix auf fix/kernloop-0.1-bugs (B11): ROOT als \"root\", seq=None zum Anhängen, vor/nach per seq-Wert, Baum-Cache danach frisch aus master.db. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): B11 (Verschieben in leeren Ordner / zurück nach ROOT) in PR #82 gefixt - neu prüfen. /api/playlists/create gab den ganzen Knoten als id zurück (Duplizieren kopierte keine Tracks) und success auch ohne neue Playlist: jetzt id-String bzw. 500."
 
 [[feature]]
 id = "playlist-track-ops"

@@ -76,6 +76,7 @@
 | `app/phrase_generator.py` | phrase_generator.py — Phrase & Auto-Cue Generator |
 | `app/playable_audio.py` | Browser-playable view of AIFF files: a virtual WAV computed from the source. |
 | `app/playcount_sync.py` | playcount_sync.py — USB Play-Count Sync Engine |
+| `app/playlist_tree.py` | Shape rules of the playlist tree, shared by the live and the XML backend. |
 | `app/popularity_engine.py` | Popularity sidecar engine — SoundCloud-only at M1 (underground-mainstream T1-T3). |
 | `app/pyrekordbox_compat.py` | Importing pyrekordbox without letting it reconfigure our logging. |
 | `app/quality_audit/__init__.py` | quality_audit — honest A-D quality map of the library (feature ``quality-tiers-audit``). |
@@ -244,6 +245,8 @@
 | `frontend/src/utils/log.js` | Dev-only logging utility. |
 | `frontend/src/utils/openExternal.js` | Open a web link outside the app: the system browser in Tauri, a new tab in the browser. |
 | `frontend/src/utils/openExternal.test.js` | node:test — `node --test frontend/src/utils/openExternal.test.js` |
+| `frontend/src/utils/playlistTree.js` | Rules for dragging in the playlist tree. |
+| `frontend/src/utils/playlistTree.test.js` | Which drops the playlist tree accepts, and when an answer counts as done. |
 | `frontend/src/utils/pollUntil.js` | Ask `check` again until it gives a truthy result or `timeoutMs` has passed. |
 | `frontend/src/utils/pollUntil.test.js` | pollUntil: the boot read of the remembered library mode waits with it until the backend answers (the desktop … |
 | `frontend/src/utils/rankingSession.js` | Ranking mode without the DOM: what the view shows for a queue, and what a save did (stay on the track or go o… |
@@ -505,6 +508,7 @@
 | `tests/test_playable_audio.py` | AIFF served as a virtual WAV (app/playable_audio.py + both stream routes). |
 | `tests/test_playcount_sync.py` | Tests for app/playcount_sync.py — USB <-> PC play-count sync engine. |
 | `tests/test_playlist_tracks_light.py` | Track-list routes answer light rows by default (app/main.py ``_track_list_response``). |
+| `tests/test_playlist_tree_guard.py` | Moving a node in the playlist tree must never make it disappear. |
 | `tests/test_popularity_engine.py` | PopularityStore tests (underground-mainstream-classifier T1-T3). |
 | `tests/test_quality_audit.py` | Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable scan, routes. |
 | `tests/test_quality_origins.py` | Lossy origins: a converted lossy file is never rated lossless (app/quality_audit/origins.py). |
