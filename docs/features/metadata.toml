@@ -134,7 +134,7 @@ desc = "Bericht über Genre-Schreibweisen, Synonyme und eigene Namen; Zusammenf�
 user_part = "Plan freigeben (approvalgate_) + 3 Entscheidungen: Datei-Tags, Importe, Mehrfach-Genres"
 related = ["genre-definition-schema", "ranking-genre-tree", "sc-collection-sync", "unified-downloader", "genre-atlas"]
 todo = ["Freigabe durch den User", "Task 1: Report bauen und an der Library zählen, wie viele der ~37 Genres reine Schreibvarianten / Freitext sind (nicht gemessen)", "Probe: trifft rbox update_content_genre exakt nach Groß/Klein?"]
-notes = "Plan 2026-12-26, nur Doku, kein Code. Gemessen am mitgelieferten Atlas (keine Library-Daten): 42 von 1002 Schlüsseln mehrdeutig (Acid), difflib >= 0.85 findet 244 von 262 künstlichen Tippfehlern, 5 echte Genre-Paare liegen darüber (nie vorschlagen); rapidfuzz nicht nötig. Zählung auf der Library-Kopie nicht gelaufen (Befehl verweigert). Fünf Genre-Baustellen parallel - vor neuer Genre-Arbeit hier abstimmen."
+notes = "Plan 2026-12-26, nur Doku, kein Code. Gemessen am mitgelieferten Atlas (keine Library-Daten): 42 von 1002 Schlüsseln mehrdeutig (Acid), difflib >= 0.85 findet 244 von 262 künstlichen Tippfehlern, 5 echte Genre-Paare liegen darüber (nie vorschlagen); rapidfuzz nicht nötig. Review PR #186: Mehrfach-Genres zuerst geprüft (80 Atlas-Paare wie Acid;Techno wären sonst vorausgewählt), eigener Schlüssel für nicht-lateinische Namen, Vorschau-Route für Smartlisten bei jeder Auswahl. Zählung auf der Library-Kopie nicht gelaufen (Befehl verweigert). Fünf Genre-Baustellen parallel - vor neuer Genre-Arbeit hier abstimmen."
 
 [[feature]]
 id = "genre-atlas"
