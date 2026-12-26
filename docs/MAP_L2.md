@@ -2984,6 +2984,12 @@ Shows what the backend did to the XML library file on its own: another program h
 
 - `useLibraryNotices()` — Shows what the backend did to the XML library file on its own: another program had replaced it (a d…
 
+### `frontend/src/hooks/useLoadedRow.js`
+
+The track row whose audio a player has loaded.
+
+- `useLoadedRow()` — The track row whose audio a player has loaded.
+
 ### `frontend/src/hooks/useTaskPolling.js`
 
 useTaskPolling — one shared poller per endpoint for background-task status.
@@ -3088,8 +3094,8 @@ Answer shapes of POST /api/library/smart-playlists (app/services.py).
 Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views.
 
 - `LIBRARY_TRACKS_CHANGED_EVENT()` — Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind oth…
-- `announceLibraryTracksChanged()` — Tells every listener that library rows changed (file path, comment) or were added.
-- `onLibraryTracksChanged()` — Calls `handler` on every announcement; returns the function that stops it.
+- `announceLibraryTracksChanged()` — Tells every listener that library rows changed or were added.
+- `onLibraryTracksChanged()` — Calls `handler(changes)` on every announcement; `changes` is an empty list when the announcer did n…
 - `reloadOnLibraryTracksChanged()` — Re-reads the one item a view has open (the Artist Hub's artist page) on every announcement, and not…
 
 ### `frontend/src/utils/libraryEvents.test.js`
@@ -3127,9 +3133,12 @@ pollUntil: the boot read of the remembered library mode waits with it until the 
 
 Ranking mode without the DOM: what the view shows for a queue, and what a save did (stay on the track or go on).
 
-- `emptyQueueText()` — export const rankingQueue = (rows, mode) => { const tracks = rows.map((row) => (row.ID ?
-- `queueProgress()` — export const rankingScreen = (sourceState, index, total) => { if (sourceState !== 'ready') return s…
-- `createSaveGate()` — export const changedMyTags = (stored, current) => { if (!stored || !current) return null; const bef…
+- `formOf()` — export const rankingQueue = (rows, mode) => { const tracks = rows.map((row) => (row.ID ?
+- `changedFields()` — What the user changed on the track; the rest is not sent, it may be out of date here.
+- `followRow()` — The value of one edit field after a batch turned the open row `before` into `after`: an edit that i…
+- `rankingScreen()` — export const emptyQueueText = (sourceTotal, mode) => { if (sourceTotal === 0) return 'This source h…
+- `changedMyTags()` — export const queueProgress = (index, total) => { if (total <= 0) return { label: '0 tracks', percen…
+- `createSaveGate()` — One save at a time, across source changes: a save outlives the queue it started in.
 - `saveRankedTrack()` — Writes one ranked track.
 
 ### `frontend/src/utils/rankingSession.test.js`
@@ -3169,6 +3178,19 @@ What POST /api/audio/render answered, in words for the user.
 
 *(no module docstring)*
 
+### `frontend/src/utils/rowOverrides.js`
+
+Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id -> {base, fields, merged} map instead of writes into the `t…
+
+- `trackIdOf()`
+- `baseOf()`
+- `withOverride()`
+- `rollBackOverride()` — export function keepOverrides(map, tracks) { if (map.size === 0) return map; const present = new Se…
+
+### `frontend/src/utils/rowOverrides.test.js`
+
+rowOverrides: an edit made in the table survives a batch rename / comment of the same row, a reload of the list still drops it.
+
 ### `frontend/src/utils/settingsEvents.js`
 
 settingsEvents — app-wide notice that /api/settings was saved.
@@ -3184,6 +3206,17 @@ theme — UI skin selection (per device, localStorage).
 - `getStoredTheme()`
 - `applyTheme()`
 - `setTheme()`
+
+### `frontend/src/utils/trackRefresh.js`
+
+Brings track rows a view already holds up to date after a batch changed them (utils/libraryEvents.js), without reading the library again.
+
+- `refreshTracks()` — export const refreshTrack = (track, changes) => { if (!track || !changes?.length) return track; ret…
+- `isSameSelection()` — True when `next` is the selected track `prev` itself or came out of it through refreshTrack: the sa…
+
+### `frontend/src/utils/trackRefresh.test.js`
+
+trackRefresh: rows a view holds take the new path / comment after a batch, keep their order, and a refreshed row can be told from a new sel…
 
 ### `frontend/src/utils/trackSearch.js`
 
