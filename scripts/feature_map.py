@@ -204,7 +204,9 @@ DECISION_STATUSES: dict[str, str] = {
 WAITING_STATUSES = ("offen", "zurueckgestellt")
 MIN_OPTIONS = 2
 GATE_STATE = "approvalgate"
-APPROVAL = "Freigeben"  # how the answer that approves a plan starts
+# How an answer at the gate starts -> the only state it moves the plan to. Any other answer
+# ("Überarbeiten: ...") may have caused any move.
+ANSWER_MOVES_TO = {"freigeben": "accepted", "/approve": "accepted", "nicht bauen": "abandoned"}
 
 
 # ───────────────────────────────────────────────────────────────────────────
@@ -467,19 +469,24 @@ def gate_plans() -> dict[str, dict]:
     return out
 
 
+def _moves_to(antwort: str) -> str:
+    said = antwort.strip().casefold()
+    return next((state for start, state in ANSWER_MOVES_TO.items() if said.startswith(start)), "")
+
+
 def _answered_since(answers: list[tuple[str, str]], stays: list[tuple[str, str, str]]) -> bool:
     """Is one of the (datum, antwort) in `answers` meant for the current stay at the gate?
 
     Dates have no time. When the plan left the gate and came back on one day, an answer from that
     day may be the one that sent it away. So each departure uses up the oldest answer from its
-    stay. An approval sends no plan to rework: it is only used up by a move to `accepted_`.
+    stay that can have caused it: an approval or a "Nicht bauen" sends no plan to rework.
     A date may be YYYY-MM: compare only as far as it goes.
     """
     unused = sorted(answers, key=lambda a: a[0])
     for arrived, left, state in stays[:-1]:
         for a in unused:
             day, antwort = a
-            if state != "accepted" and antwort.strip().startswith(APPROVAL):
+            if _moves_to(antwort) not in ("", state):
                 continue
             if arrived[: len(day)] <= day <= left[: len(day)]:
                 unused.remove(a)

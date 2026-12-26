@@ -367,8 +367,14 @@ TWO_DAYS = ["2026-11-01", "2026-12-09 rework", "2026-12-09", f"{GATE_DAY} rework
         # ... and so does an approval, even when no answer sent the plan to rework.
         (["2026-11-01", f"{GATE_DAY} rework", GATE_DAY], [f"{GATE_DAY} Freigeben"], True),
         (["2026-11-01", f"{GATE_DAY} rework", GATE_DAY], [f"{GATE_DAY} Freigeben - ok"], True),
-        # An approval that was carried out is used up when the plan comes back.
+        (["2026-11-01", f"{GATE_DAY} rework", GATE_DAY], [f"{GATE_DAY} freigeben"], True),
+        (["2026-11-01", f"{GATE_DAY} rework", GATE_DAY], [f"{GATE_DAY} /approve"], True),
+        # "Nicht bauen" drops a plan, it never sends it to rework either.
+        (["2026-11-01", f"{GATE_DAY} rework", GATE_DAY], [f"{GATE_DAY} Nicht bauen"], True),
+        # An answer that was carried out is used up when the plan comes back.
         (["2026-11-01", f"{GATE_DAY} accepted", GATE_DAY], [f"{GATE_DAY} Freigeben"], False),
+        (["2026-11-01", f"{GATE_DAY} accepted", GATE_DAY], [f"{GATE_DAY} /approve"], False),
+        (["2026-11-01", f"{GATE_DAY} abandoned", GATE_DAY], [f"{GATE_DAY} Nicht bauen"], False),
         # Reworked on two days running: each answer sent the plan away once.
         (TWO_DAYS, ["2026-12-09", GATE_DAY], False),
         (TWO_DAYS, ["2026-12-09", GATE_DAY, GATE_DAY], True),
