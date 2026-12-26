@@ -44,6 +44,7 @@
 | `app/auth_db.py` | auth_db — sidecar-local store for per-device paired tokens (Phase-2 auth). |
 | `app/batch_worker.py` | Batch comment edits over the live library (``POST /api/tools/batch-comment``). |
 | `app/config.py` | *(no module docstring)* |
+| `app/data_dir.py` | The app's own per-user data folder, in one place. |
 | `app/database.py` | *(no module docstring)* |
 | `app/db_taste.py` | db_taste — sidecar store for per-user taste vectors (recommender-taste-llm M1, T1). |
 | `app/download_registry.py` | Download Registry — SQLite-based deduplication & analysis history log. |
@@ -95,11 +96,14 @@
 | `app/quality_audit/tiers.py` | Paper tier, spectral tier, final tier, flags and the re-format plan action. |
 | `app/rate_limit.py` | In-process token-bucket rate limiter for the FastAPI sidecar. |
 | `app/rbep_parser.py` | RBEP Parser — Parses Rekordbox Editor Project (.rbep) files. |
+| `app/recommender.py` | Rules-based "next track" ranking over the local library (feature ``recommender-rules-baseline``). |
+| `app/recommender_routes.py` | ``GET /api/recommend/local`` — which library track fits after this one. |
 | `app/rekordbox_bridge.py` | *(no module docstring)* |
 | `app/rekordbox_export.py` | *(no module docstring)* |
 | `app/security_compare.py` | Constant-time equality helper for tokens, secrets, HMAC outputs. |
 | `app/services.py` | *(no module docstring)* |
 | `app/sidecar.py` | Legacy ``app_data.json`` store — READ-ONLY, kept only for a one-shot import. |
+| `app/smart_list_rules.py` | Rules of Rekordbox's intelligent playlists: model, codec and converter. |
 | `app/smart_playlist_engine.py` | Smart-Playlist evaluator. |
 | `app/smart_rename.py` | Smart-rename: audio files on disk from a token pattern, library row follows the file. |
 | `app/soundcloud_api.py` | SoundCloud API client — playlists, likes, per-artist catalogue, and track search. |
@@ -441,6 +445,7 @@
 | `tests/test_clean_titles.py` | Clean titles: drop the artist from titles that repeat it, preview first. |
 | `tests/test_compare_rekordbox.py` | Unit tests for the pure comparison helpers in scripts/compare_rekordbox.py. |
 | `tests/test_cue_beatgrid_persistence.py` | Round-trip tests for the cue / beatgrid sidecar persistence. |
+| `tests/test_data_dir.py` | ``app/data_dir.py``: one data folder for all stores, moved by ``LMS_DATA_DIR``. |
 | `tests/test_database.py` | Tests for `app/database.py`. |
 | `tests/test_database_save_cache.py` | Perf contracts of `app/database.py`: cached settings read + coalesced XML saves. |
 | `tests/test_db_lock_concurrency.py` | Library writers serialise on ``db_lock``: a track edit vs an analysis write or a library load. |
@@ -516,6 +521,9 @@
 | `tests/test_rate_limit.py` | Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter. |
 | `tests/test_rbep_parser.py` | Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser. |
 | `tests/test_rbep_project_save.py` | The DJ-Edit DAW saves its .rbep projects through POST /api/projects/rbep/{name}. |
+| `tests/test_recommender_determinism.py` | Same library, seed and options: same rows in the same order. |
+| `tests/test_recommender_routes.py` | ``GET /api/recommend/local``: auth, errors, parameters, answer, library modes, event log. |
+| `tests/test_recommender_unit.py` | Scoring rules of ``app/recommender.py``: key, BPM, genre, MyTag, energy, reasons, seeds. |
 | `tests/test_rekordbox_bridge.py` | Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library. |
 | `tests/test_rekordbox_running_guard.py` | Live master.db writers refuse while Rekordbox runs (B13); playlist create + XML export. |
 | `tests/test_rekordbox_smart_list_rules.py` | Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes. |
@@ -531,6 +539,7 @@
 | `tests/test_services.py` | Tests for `app/services.py`. |
 | `tests/test_settings_caps.py` | Tests for `SetReq` payload caps + `SettingsManager.load` sanitizer. |
 | `tests/test_shutdown_flush.py` | Shutdown paths flush coalesced XML saves before os._exit / os.execv. |
+| `tests/test_smart_list_rules.py` | Rule model + codec of Rekordbox's intelligent playlists (app/smart_list_rules.py). |
 | `tests/test_smart_playlist_engine.py` | Tests for app/smart_playlist_engine.py — the smart-playlist rule evaluator. |
 | `tests/test_smart_rename.py` | Smart-rename: the library row follows the file, names match the preview. |
 | `tests/test_soundcloud_api.py` | Tests for `app/soundcloud_api.py`. |
@@ -602,6 +611,7 @@
 | `scripts/dev/extended_finder_survey.py` | How many tracks of a library already have a longer version in it, and how fast is that? |
 | `scripts/dev/phrase_spike.py` | phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write. |
 | `scripts/dev/rbox_artist_merge_probe.py` | Probe rbox's artist/playlist write semantics against a COPY of a master.db. |
+| `scripts/dev/recommender_bench.py` | Measure the local recommender on a synthetic library (default 50 000 tracks). |
 | `scripts/dev/rescan_unreadable.py` | Re-scan only the rows marked unreadable in an audio_report.json. |
 | `scripts/dev/safe_format_swap.py` | safe_format_swap.py -- defensive m4a -> AIFF swap for ONE Rekordbox playlist. |
 | `scripts/dev/scan_audio_quality.py` | Scan an audio library with ffprobe, aggregate codec/bitrate/sample-rate. |

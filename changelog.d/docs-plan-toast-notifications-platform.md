@@ -1,0 +1,2 @@
+- Platform:
+  - Fixed: the recommendation log follows the common data folder setting like every other store.
