@@ -749,7 +749,7 @@ Each finding re-checked before fixing; all three hold.
   - Between two merges of this plan (Task 4 → Task 10), today's editor cannot save an existing smart playlist (error message, nothing changes); those PRs merge back-to-back.
   - The one-command restore brings back the automatic library backup and also undoes every other Rekordbox library change made after that backup.
   - What Rekordbox's "Update automatically" box does is not documented; the app keeps its value and a check with Rekordbox records the effect.
-- **Defaults you accept with `/approve`:** until the own writer exists, saving re-creates a list (see Risks); checks with Rekordbox before three merges, done safely: PC offline, Rekordbox on a copy if it allows that, otherwise a script backs up your Rekordbox folder first and restores it afterwards — about 2–3 hours in all (30–60 minutes per check); rest: Implementation Plan → Gate decisions.
+- **Defaults you accept with the "Freigeben" button:** until the own writer exists, saving re-creates a list (see Risks); checks with Rekordbox before three merges, done safely: PC offline, Rekordbox on a copy if it allows that, otherwise a script backs up your Rekordbox folder first and restores it afterwards — about 2–3 hours in all (30–60 minutes per check); rest: Implementation Plan → Gate decisions.
 - **Scope:** 27 code / test files + 8 docs · 12 tasks · effort L · risk medium.
 - **Rollback:** revert the task PR; saved lists stay valid Rekordbox lists; one command restores the automatic library backup (undoes later library changes too, see Risks).
 - **Mockup:** see `## Mockup`.

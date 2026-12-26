@@ -172,7 +172,7 @@ Apply Agent K's output to the doc (and write the mockup HTML if UI).
 
 ## Hard limits
 
-- **Docs + mockup HTML only.** Never touch `app/`, `frontend/`, `src-tauri/`, `tests/`. The **only** non-doc file you may write is a self-contained static `docs/research/mockups/<slug>.html` in Phase 6 — and only for UI features.
+- **Docs + mockup HTML only.** Never touch `app/`, `frontend/`, `src-tauri/`, `tests/`. Only **two** non-doc files may be written: a self-contained static `docs/research/mockups/<slug>.html` in Phase 6 (UI features only), and `docs/features/_decisions.toml` when the plan moves to `approvalgate_` (add the `gate` question of this plan, change nothing else in it). Without that question `feature_map.py --check` fails in CI for everybody.
 - **One doc per run.**
 - **Never edit `## Original Idea`.**
 - **Never advance past `approvalgate_`.** That is the single user gate — the user passes it with `/approve` (→ `accepted_`) or sends it back with `/reject` (→ `rework_`).

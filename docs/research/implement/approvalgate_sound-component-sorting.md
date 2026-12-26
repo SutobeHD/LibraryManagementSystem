@@ -1178,7 +1178,7 @@ All four round-6 reasons fixed in substance; the new numbers match `derived_eval
 - **What you'll notice:** optional columns grouped by part; right-click → "Nach Ähnlichkeit sortieren"; filters like "Intro ≥ 16 Takte" or "Intro passt zum Outro"; a scan panel in Settings (structure ≈ 1 min, audio ≈ 15-20 min). Rekordbox, music files and USB exports are never changed; nothing new is installed.
 - **Changed in this revision:** ≈ 16 more values (incl. a coarse clap emphasis — not the dropped on-beat hats) and 3 more similarity kinds, ≤ 33 ms extra per track. Outro length is "grob", break share hidden.
 - **Not in this plan:** melody and your own sound classes.
-- **Decided 2026-11-22:** all eight gate decisions at their defaults. Still yours: `/approve` and the example tracks.
+- **Decided 2026-11-22:** all eight gate decisions at their defaults. Still yours: the approval ("Freigeben" button) and the example tracks.
 - **Scope:** 22 new files (11 tests), 9 edited code / test files plus docs · 16 build + 3 measure-only tasks · effort L · risk low-medium.
 - **Rollback:** remove columns, menu entries, filters, scan panel; drop one table.
 - **Mockup:** see `## Mockup` below.

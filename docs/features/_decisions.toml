@@ -25,7 +25,7 @@
 [[decision]]
 id = "plan-eigene-db-schicht"
 frage = "Plan freigeben: eigene Datenbank-Schicht statt rbox"
-erklaerung = "Eigener Code liest und schreibt deine Rekordbox-Bibliothek und die Stick-Datenbank und kann zusätzlich, was rbox nicht kann: Tracks löschen, My Tags, Cues, Smartlists, Verlauf, Play Counts. Du merkst zuerst nichts davon: Umgestellt wird erst, wenn Rekordbox eine damit geänderte Kopie sauber geöffnet hat. 20 Schritte, Aufwand sehr groß, Risiko mittel: ein Schaden könnte erst Wochen später auffallen, dafür gibt es laufend Sicherungskopien und einen Befehl zum Zurückspielen. Von dir gebraucht: etwa 7 Testrunden mit Rekordbox, je 30-60 Minuten, offline. Neue Abhängigkeit: sqlcipher3."
+erklaerung = "Eigener Code liest und schreibt deine Rekordbox-Bibliothek und die Stick-Datenbank und kann zusätzlich, was rbox nicht kann: Tracks löschen, My Tags, Cues, Smartlists, Verlauf, Play Counts. Du merkst zuerst nichts davon: Umgestellt wird erst, wenn Rekordbox eine damit geänderte Kopie sauber geöffnet hat. 20 Schritte, Aufwand sehr groß, Risiko mittel: ein Schaden könnte erst Wochen später auffallen, dafür gibt es laufend Sicherungskopien und einen Befehl zum Zurückspielen (das macht auch alle späteren Änderungen an der Bibliothek rückgängig). Ein Fehler in der Buchführung könnte über Rekordbox Cloud Library Sync auch deine anderen Geräte erreichen. Von dir gebraucht: etwa 7 Testrunden, je 30-60 Minuten, die mit Rekordbox offline, und einmal zwei Schlüssel als GitHub-Secrets eintragen. Neue Abhängigkeit: sqlcipher3."
 optionen = [
   "Freigeben",
   "Überarbeiten: kleiner anfangen",
@@ -148,7 +148,7 @@ feature = "rbox-upgrade"
 [[decision]]
 id = "smart-playlists-wie-rekordbox"
 frage = "Plan freigeben: Smart Playlists wie in Rekordbox speichern"
-erklaerung = "Beschluss 2026-12-01: genau wie Rekordbox speichern; auf dem Stick gibt es keine intelligenten Listen (statisch exportiert). Der Plan ist fertig: Die App speichert intelligente Playlists so wie Rekordbox, beide zeigen dieselben Listen. 12 Schritte, Aufwand groß, Risiko mittel. Von dir gebraucht: drei Prüfungen mit Rekordbox, je 30-60 Minuten, offline."
+erklaerung = "Beschluss 2026-12-01: genau wie Rekordbox speichern; auf dem Stick gibt es keine intelligenten Listen (statisch exportiert). Der Plan ist fertig: Die App speichert intelligente Playlists so wie Rekordbox, beide zeigen dieselben Listen. Die erste Prüfung mit Rekordbox entscheidet: Lehnt es das Format ab, bleibt vorerst alles wie heute (Regeln der App-Listen sind nach einem Neustart weg, Listen aus Rekordbox nur lesbar). Bis zum eigenen Datenbank-Code wird eine Liste bei jeder Änderung neu angelegt (Cloud-Sync sieht: gelöscht + neu). 12 Schritte, Aufwand groß, Risiko mittel. Von dir gebraucht: drei Prüfungen mit Rekordbox, je 30-60 Minuten, offline."
 optionen = [
   "Freigeben",
   "Überarbeiten: Risiko senken",
@@ -263,8 +263,14 @@ frage = "Hardware-Test am CDJ-3000 (vielleicht Freitag)"
 erklaerung = "Checkliste: python scripts/validate_real_world.py checklist - Tempo/Länge, Cover/Waveform, Grid auf dem Kick, Cues, Sync-Drift, Stick mit mehr als 16 Tracks."
 optionen = [
   "Alles ok",
-  "Etwas stimmt nicht",
+  "Tempo oder Länge falsch",
+  "Cover oder Waveform fehlt",
+  "Grid daneben",
+  "Cues falsch",
+  "Sync driftet",
+  "Probleme ab 16 Tracks",
 ]
+mehrfach = true
 empfehlung = "Stick aus der App bauen und die Checkliste am Player abhaken."
 status = "offen"
 datum = "2026-12-01"
