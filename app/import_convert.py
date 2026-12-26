@@ -457,6 +457,15 @@ def _back_up_original(
             logger.warning("op=import_convert manifest_failed dir=%s err=%s", folder, e)
 
 
+def _source_keys(src: Path) -> list[str]:
+    """Store keys of ``src``: as spelled, then resolved. The folder watcher sees resolved
+    paths, and for a mapped network drive that is a UNC path, not ``Z:``."""
+    keys = [store.path_key(str(src.absolute()))]
+    with contextlib.suppress(OSError, RuntimeError):
+        keys.append(store.path_key(str(src.resolve())))
+    return list(dict.fromkeys(keys))
+
+
 def _remember(
     src: Path, dst: Path, target: str, imported: Any, lossy: origins.Origin | None
 ) -> None:
@@ -467,7 +476,8 @@ def _remember(
     if digest is None:
         return
     try:
-        store.put_conversion(store.path_key(str(src.absolute())), target, str(dst), digest)
+        for key in _source_keys(src):
+            store.put_conversion(key, target, str(dst), digest)
     except (sqlite3.Error, OSError) as e:
         logger.warning("op=import_convert source_not_recorded src=%s err=%s", src.name, e)
 
@@ -490,6 +500,29 @@ def converted_before(src: Path, target: str) -> Path | None:
     if src.exists() and origins.audio_digest(str(src)) != digest:
         return None
     return Path(converted)
+
+
+def converted_in_library(src: Path, in_library: Callable[[Path], bool]) -> Path | None:
+    """The file of the library an earlier import made of ``src``, whatever the target.
+
+    For the ways in without an import panel (folder watcher, folder scan): with "Backup
+    originals" off the original stays where it is and is no new track. Other audio under the
+    same path, or a converted track that has left the library: None. A digest is only
+    computed for a ``src`` that has a record.
+    """
+    try:
+        rows = [row for key in _source_keys(src) for row in store.get_conversions(key)]
+    except (sqlite3.Error, OSError) as e:
+        logger.warning("op=import_convert record_not_readable src=%s err=%s", src.name, e)
+        return None
+    if not rows:
+        return None
+    digest = origins.audio_digest(str(src))
+    for converted, source_digest in rows:
+        if digest == source_digest and in_library(Path(converted)):
+            logger.info("op=import_convert original_skipped src=%s track=%s", src, converted)
+            return Path(converted)
+    return None
 
 
 def convert_and_import(

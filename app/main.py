@@ -5044,7 +5044,9 @@ async def scan_folder(r: PathRequest):
             ):
                 continue
             try:
-                if _is_known_audio_path(audio_file):
+                if _is_known_audio_path(audio_file) or import_convert.converted_in_library(
+                    audio_file, _is_known_audio_path
+                ):
                     skipped += 1
                     continue
                 result = import_tracker.run(audio_file, "scan-folder", ImportManager.process_import)
@@ -5835,14 +5837,24 @@ def _graceful_shutdown():
 def _start_folder_watcher() -> None:
     """Auto-import audio files dropped into user-configured folders. Each import is a
     task in the import tracker, so the UI shows it and the Library view lists the track."""
-    from . import import_tracker
+    from . import import_refusals, import_tracker
+
+    def _import(path: Path) -> Any:
+        return import_tracker.run(path, "watch-folder", ImportManager.process_import)
+
+    def _is_known(path: Path) -> bool:
+        # is_converting first: once it says no, the row and the record are written.
+        return (
+            import_convert.is_converting(path)
+            or _is_known_audio_path(path)
+            or import_convert.converted_in_library(path, _is_known_audio_path) is not None
+            or import_refusals.still_refused(path, db.import_refusal)
+        )
 
     try:
         watcher = folder_watcher.init_watcher(
-            import_callback=lambda p: import_tracker.run(
-                p, "watch-folder", ImportManager.process_import
-            ),
-            is_known_callback=lambda p: _is_known_audio_path(p) or import_convert.is_converting(p),
+            import_callback=lambda p: import_refusals.attempt(p, _import, db.import_refusal),
+            is_known_callback=_is_known,
         )
         cfg = SettingsManager.load()
         scan_folders = cfg.get("scan_folders") or []
