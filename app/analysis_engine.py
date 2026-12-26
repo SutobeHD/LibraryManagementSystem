@@ -22,6 +22,7 @@ Dependencies: librosa, scipy, numpy (required)
 Optional:     madmom (better beats), essentia (better key)
 """
 
+import bisect
 import contextlib
 import logging
 import os
@@ -1120,7 +1121,7 @@ def detect_beats_madmom(
                 )
 
             # Downbeat detection
-            downbeat_idx = _detect_downbeat(y, sr, beat_times)
+            downbeat_idx = _detect_downbeat(y, sr, beat_times, encoder_delay, first_signal_t)
             if downbeat_idx > 0:
                 for i in range(len(beats)):
                     beats[i]["beat_number"] = ((i - downbeat_idx) % 4) + 1
@@ -1296,10 +1297,12 @@ def detect_beats(
         )
 
     # 12. Downbeat detection
-    downbeat_idx = _detect_downbeat(y, sr, beat_times)
-    if downbeat_idx > 0:
-        for i in range(len(beats)):
-            beats[i]["beat_number"] = ((i - downbeat_idx) % 4) + 1
+    # Same beats as in `beats`: the loop above leaves out those before 0 s.
+    downbeat_idx = _detect_downbeat(
+        y, sr, beat_times[beat_times >= 0], encoder_delay, first_signal_t
+    )
+    for i in range(len(beats)):
+        beats[i]["beat_number"] = ((i - downbeat_idx) % 4) + 1
 
     kept_confidences = [b["confidence"] for b in beats]
     mean_conf = float(np.mean(kept_confidences)) if kept_confidences else 0.0
@@ -1339,46 +1342,72 @@ def find_first_signal_onset(y: np.ndarray, sr: int) -> float:
     return float(first_idx * hop) / float(sr)
 
 
-def _detect_downbeat(y: np.ndarray, sr: int, beat_times: np.ndarray) -> int:
+# Weight of "the bar starts with the first sound" against the two votes from the audio
+# (each sums to 1).
+_DOWNBEAT_START_WEIGHT = 0.5
+
+
+def _beat_mel_features(y: np.ndarray, sr: int, beat_times: np.ndarray) -> np.ndarray:
+    """Mean log10 mel spectrum (40 bands up to 16 kHz, 10 ms frames) of every beat, beats x bands."""
+    hop = max(1, round(sr * 0.01))
+    mel = librosa.feature.melspectrogram(
+        y=y, sr=sr, n_fft=2048, hop_length=hop, n_mels=40, fmax=min(16000.0, sr / 2.0)
+    )
+    log_mel = np.log10(mel + 1e-6).T
+    edges_s = np.append(beat_times, beat_times[-1] + np.median(np.diff(beat_times)))
+    edges = np.clip((edges_s * sr / hop).astype(int), 0, len(log_mel) - 1)
+    starts, ends = edges[:-1], np.maximum(edges[1:], edges[:-1] + 1)
+    total = np.vstack([np.zeros(log_mel.shape[1]), np.cumsum(log_mel, axis=0, dtype=np.float64)])
+    return (total[ends] - total[starts]) / (ends - starts)[:, None]
+
+
+def _phase_shares(strength: np.ndarray) -> np.ndarray:
+    """Mean strength per bar position (beat index % 4), scaled to sum 1; all 0 without any strength."""
+    means = np.array([strength[p::4].mean() if len(strength) > p else 0.0 for p in range(4)])
+    total = float(means.sum())
+    return means / total if total > 0 else np.zeros(4)
+
+
+def _detect_downbeat(
+    y: np.ndarray,
+    sr: int,
+    beat_times: np.ndarray,
+    encoder_delay: float = 0.0,
+    first_signal_t: float = 0.0,
+) -> int:
     """
-    Downbeat (beat 1) detection by analyzing low-frequency energy.
-    The kick drum is loudest on beat 1 in 4/4 time.
+    Index (0-3) of the first beat 1 in ``beat_times``, voted over the whole track.
+
+    Three votes, each shared out over the four bar positions:
+        - sound change: distance between the mean spectrum of the next four beats and
+          the previous four (chords, bass lines and new parts start on a 1),
+        - bass entry: rise of the lowest mel bands from one beat to the next,
+        - start of the audio: Rekordbox counts from a 1 at the first sound. Our first
+          beat can be a few beats later, so the position is counted back to there.
+
+    ``beat_times`` already contain ``encoder_delay``, ``y`` does not; the lookup takes it
+    off again. ``first_signal_t`` is a time in ``y``. Fewer than eight beats: 0.
     """
     if len(beat_times) < 8:
         return 0
 
-    # Low-pass at 150 Hz to isolate kick drum energy
-    sos = signal.butter(4, 150.0, btype="low", fs=sr, output="sos")
-    y_low = signal.sosfilt(sos, y)
+    audio_times = np.maximum(np.asarray(beat_times, dtype=np.float64) - encoder_delay, 0.0)
+    feats = _beat_mel_features(y, sr, audio_times)
 
-    hop = int(sr * 0.02)  # 20ms analysis window
-    energies = []
-    for t in beat_times[:16]:
-        sample = int(t * sr)
-        start = max(0, sample - hop)
-        end = min(len(y_low), sample + hop)
-        if end > start:
-            rms = np.sqrt(np.mean(y_low[start:end] ** 2))
-            energies.append(rms)
-        else:
-            energies.append(0.0)
+    n, w = len(feats), 4
+    csum = np.vstack([np.zeros(feats.shape[1]), np.cumsum(feats, axis=0)])
+    i = np.arange(w, n - w + 1)
+    change = np.zeros(n)
+    change[i] = np.sum(((csum[i + w] - 2.0 * csum[i] + csum[i - w]) / w) ** 2, axis=1)
 
-    if not energies:
-        return 0
+    low = feats[:, :4].mean(axis=1)
+    bass_rise = np.maximum(np.diff(low, prepend=low[0]), 0.0) ** 2
 
-    # Group by beat position (0,1,2,3) and find highest average energy
-    group_energy = [0.0] * 4
-    group_count = [0] * 4
-    for i, e in enumerate(energies):
-        pos = i % 4
-        group_energy[pos] += e
-        group_count[pos] += 1
-
-    for i in range(4):
-        if group_count[i] > 0:
-            group_energy[i] /= group_count[i]
-
-    return int(np.argmax(group_energy))
+    votes = _phase_shares(change) + _phase_shares(bass_rise)
+    period = float(np.median(np.diff(audio_times)))
+    if period > 0:
+        votes[round((first_signal_t - audio_times[0]) / period) % 4] += _DOWNBEAT_START_WEIGHT
+    return int(np.argmax(votes))
 
 
 # =========================================================================== #
@@ -1773,12 +1802,23 @@ _PHRASE_LABELS = {
 }
 
 
-def detect_phrases(y: np.ndarray, sr: int, bpm: float, duration: float) -> list[dict[str, Any]]:
+def _first_downbeat_s(beats: list[dict[str, Any]]) -> float:
+    """Time of the first beat 1 in seconds; the first beat without one, 0 without beats."""
+    if not beats:
+        return 0.0
+    first = next((b for b in beats if b.get("beat_number") == 1), beats[0])
+    return max(0.0, first["time_ms"] / 1000.0)
+
+
+def detect_phrases(
+    y: np.ndarray, sr: int, bpm: float, duration: float, start_s: float = 0.0
+) -> list[dict[str, Any]]:
     """
     Adaptive song-structure detection (Energy + MFCC timbre changes).
 
     Strategy:
-        1. Slice track into 8-bar windows (aligned to BPM grid).
+        1. Slice track into 8-bar windows, counted from ``start_s`` (first beat 1).
+           What lies before it belongs to the first phrase, which still starts at 0.
         2. Per-window features: RMS energy, MFCC mean (timbre signature).
         3. Adaptive thresholds via per-track energy percentiles (NOT hardcoded).
         4. Drop detection: high MFCC distance + large energy jump.
@@ -1796,7 +1836,7 @@ def detect_phrases(y: np.ndarray, sr: int, bpm: float, duration: float) -> list[
         if phrase_duration <= 0:
             return []
 
-        n_phrases = int(duration / phrase_duration)
+        n_phrases = int((duration - start_s) / phrase_duration)
         if n_phrases < 2:
             return []
 
@@ -1804,8 +1844,8 @@ def detect_phrases(y: np.ndarray, sr: int, bpm: float, duration: float) -> list[
         phrase_energies: list[float] = []
         phrase_mfccs: list[np.ndarray] = []
         for i in range(n_phrases):
-            start_sample = int(i * phrase_duration * sr)
-            end_sample = int((i + 1) * phrase_duration * sr)
+            start_sample = int((start_s + i * phrase_duration) * sr)
+            end_sample = int((start_s + (i + 1) * phrase_duration) * sr)
             end_sample = min(end_sample, len(y))
             if end_sample <= start_sample:
                 phrase_energies.append(0.0)
@@ -1849,8 +1889,8 @@ def detect_phrases(y: np.ndarray, sr: int, bpm: float, duration: float) -> list[
         # -- Classification ----------------------------------------------
         phrases = []
         for i in range(n_phrases):
-            start_time = round(i * phrase_duration, 3)
-            end_time = round(min((i + 1) * phrase_duration, duration), 3)
+            start_time = round(start_s + i * phrase_duration, 3) if i > 0 else 0.0
+            end_time = round(min(start_s + (i + 1) * phrase_duration, duration), 3)
             e = norm_energies[i]
             mfcc_jump = mfcc_distances[i]
             energy_jump = (norm_energies[i] - norm_energies[i - 1]) if i > 0 else 0.0
@@ -1944,6 +1984,18 @@ _CUE_COLOR_BY_LABEL = {
 _DEFAULT_CUE_COLOR = {"id": 0, "rgb": (0xFF, 0xFF, 0xFF)}
 
 
+def _bar_starts_ms(beats: list[dict[str, Any]]) -> list[int]:
+    """Sorted times of every beat 1; of all beats when none is numbered 1."""
+    ones = [b["time_ms"] for b in beats if b.get("beat_number") == 1]
+    return sorted(ones or [b["time_ms"] for b in beats])
+
+
+def _nearest_ms(times_ms: list[int], t_ms: int) -> int:
+    """Entry of the sorted ``times_ms`` closest to ``t_ms`` (``t_ms`` itself for an empty list)."""
+    idx = bisect.bisect_left(times_ms, t_ms)
+    return min(times_ms[max(0, idx - 1) : idx + 1], key=lambda x: abs(x - t_ms), default=t_ms)
+
+
 def generate_hot_cues(
     phrases: list[dict[str, Any]],
     beats: list[dict[str, Any]],
@@ -1958,7 +2010,7 @@ def generate_hot_cues(
     Strategy:
         - Cue A always at first beat (track start anchor)
         - Remaining slots: highest-impact phrase transitions (Drop > Chorus > Bridge > ...)
-        - Snapped to nearest beat for clean grid alignment
+        - Snapped to the nearest beat 1, where a phrase starts
 
     Each cue dict matches the format expected by the ANLZ PCOB writer:
         {
@@ -1973,25 +2025,10 @@ def generate_hot_cues(
     """
     cues: list[dict[str, Any]] = []
 
-    # Build a sorted list of beat times (ms) for snapping
-    beat_times_ms = sorted(b["time_ms"] for b in beats) if beats else []
-
-    def snap_to_beat(t_ms: int) -> int:
-        if not beat_times_ms:
-            return t_ms
-        # Binary-search nearest beat
-        import bisect
-
-        idx = bisect.bisect_left(beat_times_ms, t_ms)
-        candidates = []
-        if idx > 0:
-            candidates.append(beat_times_ms[idx - 1])
-        if idx < len(beat_times_ms):
-            candidates.append(beat_times_ms[idx])
-        return min(candidates, key=lambda x: abs(x - t_ms)) if candidates else t_ms
+    bar_starts_ms = _bar_starts_ms(beats)
 
     # -- Cue A: Track Start (first beat or t=0) ---------------------------
-    start_ms = beat_times_ms[0] if beat_times_ms else 0
+    start_ms = min((b["time_ms"] for b in beats), default=0)
     cues.append(
         {
             "type": "hot_cue",
@@ -2040,7 +2077,7 @@ def generate_hot_cues(
     for slot, (_score, p) in enumerate(selected, start=1):
         label = p.get("label", "Verse")
         color = _CUE_COLOR_BY_LABEL.get(label, _DEFAULT_CUE_COLOR)
-        time_ms = snap_to_beat(int(p.get("start_ms", 0)))
+        time_ms = _nearest_ms(bar_starts_ms, int(p.get("start_ms", 0)))
         cues.append(
             {
                 "type": "hot_cue",
@@ -2075,16 +2112,7 @@ def generate_memory_cues(
 
     beat_times_ms = sorted(b["time_ms"] for b in beats)
 
-    def snap(t_ms: int) -> int:
-        import bisect
-
-        idx = bisect.bisect_left(beat_times_ms, t_ms)
-        candidates = []
-        if idx > 0:
-            candidates.append(beat_times_ms[idx - 1])
-        if idx < len(beat_times_ms):
-            candidates.append(beat_times_ms[idx])
-        return min(candidates, key=lambda x: abs(x - t_ms)) if candidates else t_ms
+    bar_starts_ms = _bar_starts_ms(beats)
 
     # Always-keep labels (DJ-relevant transitions)
     always_keep = {"Drop", "Chorus", "Bridge", "Outro", "Up", "Down"}
@@ -2119,7 +2147,7 @@ def generate_memory_cues(
                 "type": "memory_cue",
                 "number": len(cues),
                 "name": label,
-                "time_ms": snap(start_ms),
+                "time_ms": _nearest_ms(bar_starts_ms, start_ms),
                 "color_id": color["id"],
                 "color_rgb": color["rgb"],
                 "loop_len_ms": 0,
@@ -3040,7 +3068,9 @@ def run_full_analysis(
         emit("waveform", 80)
 
         emit("phrases", 82)
-        phrase_result = detect_phrases(y, sr, beat_result["bpm"], duration)
+        phrase_result = detect_phrases(
+            y, sr, beat_result["bpm"], duration, _first_downbeat_s(beat_result["beats"])
+        )
         emit("phrases", 88)
 
         emit("tempo_grid", 89)

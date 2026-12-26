@@ -181,6 +181,44 @@ def test_rb_beats_read_through_pyrekordbox(monkeypatch):
         ],
     )
     assert cmp._read_rb_beats_ms("x.DAT") == [500.0, 968.75]
+    assert cmp._read_rb_beats("x.DAT") == [(500.0, 1), (968.75, 2)]
+
+
+# --- downbeat_metrics ------------------------------------------------------
+
+
+def _grid(n, first_number=1, beat_ms=500.0, first_ms=0.0):
+    return [(first_ms + i * beat_ms, (first_number - 1 + i) % 4 + 1) for i in range(n)]
+
+
+def test_downbeat_same_numbers():
+    m = cmp.downbeat_metrics(_grid(40), _grid(40, first_ms=12.0))
+    assert m == {"same_share": 1.0, "same": True, "first_is_one": True, "compared": 40}
+
+
+def test_downbeat_our_grid_starts_later_with_the_right_number():
+    m = cmp.downbeat_metrics(_grid(40), _grid(37, first_number=4, first_ms=1500.0))
+    assert m == {"same_share": 1.0, "same": True, "first_is_one": False, "compared": 37}
+
+
+def test_downbeat_shifted_by_two():
+    m = cmp.downbeat_metrics(_grid(40), _grid(40, first_number=3))
+    assert (m["same_share"], m["same"], m["first_is_one"]) == (0.0, False, True)
+
+
+def test_downbeat_off_beat_grid_never_agrees():
+    assert cmp.downbeat_metrics(_grid(40), _grid(40, first_ms=250.0))["same_share"] == 0.0
+
+
+def test_downbeat_half_tempo_is_not_the_same():
+    m = cmp.downbeat_metrics(_grid(40), _grid(20, beat_ms=1000.0))
+    assert m["same"] is False
+
+
+def test_downbeat_nothing_to_compare():
+    for rb, ours in (([], _grid(8)), (_grid(8), []), (_grid(8), _grid(8, first_ms=60000.0))):
+        m = cmp.downbeat_metrics(rb, ours)
+        assert m == {"same_share": None, "same": None, "first_is_one": None, "compared": 0}
 
 
 def test_default_master_db_found_under_appdata(tmp_path):

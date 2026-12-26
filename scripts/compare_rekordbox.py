@@ -11,6 +11,9 @@ BPM, musical key, and beat grid. This is the "verify what's better" tool:
     classified, so a "miss" that is actually harmonically compatible is not
     counted as a hard error).
   * Beat grid: first-downbeat offset + mean nearest-beat error (ms).
+  * Downbeat: share of beats that carry the same number (1-4) as in Rekordbox.
+    A track counts as right when that is more than half of them. Half/double
+    tempo cannot agree by definition, so those tracks are counted separately.
   * Phrases (PSSI): count + nearest-boundary offset — Rekordbox phrases are a
     reference, not ground truth, so treat these as a comparison, not a score.
 
@@ -25,7 +28,7 @@ Usage:
     python scripts/compare_rekordbox.py --db ... --seed 1 -n 10   # reproducible sample
 
 The pure comparison helpers (parse_camelot / key_relation / bpm_relation /
-beatgrid_metrics) carry no I/O and are unit-tested in
+beatgrid_metrics / downbeat_metrics) carry no I/O and are unit-tested in
 tests/test_compare_rekordbox.py.
 """
 
@@ -37,6 +40,7 @@ import os
 import random
 import statistics
 import sys
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -186,13 +190,54 @@ def beatgrid_metrics(rb_beats_ms: list[float], our_beats_ms: list[float]) -> dic
     }
 
 
+def downbeat_metrics(
+    rb_beats: list[tuple[float, int]], our_beats: list[tuple[float, int]]
+) -> dict[str, float | int | bool | None]:
+    """Compare the beat numbers of two grids, each a list of (time in ms, number 1-4).
+
+    A Rekordbox beat is compared when it lies inside our grid; it agrees when our
+    nearest beat is less than a quarter beat away and has the same number.
+
+    Returns:
+      same_share    — agreeing / compared beats, None when nothing can be compared
+      same          — same_share > 0.5: the track has the right "1"
+      first_is_one  — the same verdict for the plain rule "our first beat is the 1"
+      compared      — beats compared
+    """
+    nothing = {"same_share": None, "same": None, "first_is_one": None, "compared": 0}
+    if len(rb_beats) < 2 or not our_beats:
+        return nothing
+    rb = sorted(rb_beats)
+    ours = sorted(our_beats)
+    tolerance = statistics.median(b[0] - a[0] for a, b in pairwise(rb)) / 4.0
+    compared = same = first_rule = 0
+    j = 0
+    for t, number in rb:
+        if t < ours[0][0] - tolerance or t > ours[-1][0] + tolerance:
+            continue
+        while j + 1 < len(ours) and abs(ours[j + 1][0] - t) <= abs(ours[j][0] - t):
+            j += 1
+        compared += 1
+        if abs(ours[j][0] - t) < tolerance:
+            same += ours[j][1] == number
+            first_rule += j % 4 + 1 == number
+    if not compared:
+        return nothing
+    return {
+        "same_share": round(same / compared, 3),
+        "same": same / compared > 0.5,
+        "first_is_one": first_rule / compared > 0.5,
+        "compared": compared,
+    }
+
+
 # --------------------------------------------------------------------------- #
 # Rekordbox-side reading (needs `rbox` + a real library — run locally)
 # --------------------------------------------------------------------------- #
 
 
-def _read_rb_beats_ms(dat_path: str) -> list[float]:
-    """Read beat times (ms) from a Rekordbox ANLZ .DAT PQTZ tag.
+def _read_rb_beats(dat_path: str) -> list[tuple[float, int]]:
+    """Read (time in ms, beat number 1-4) from a Rekordbox ANLZ .DAT PQTZ tag.
 
     Goes through the app's pyrekordbox reader: `rbox.Anlz` reports no PQTZ for
     a Rekordbox 6.8.4 library (0 grids over 40 real files), which made every
@@ -201,7 +246,12 @@ def _read_rb_beats_ms(dat_path: str) -> list[float]:
     from app.anlz_safe import _pqtz_entries_from_dat
 
     entries = _pqtz_entries_from_dat(dat_path) or []
-    return [e["time"] * 1000.0 for e in entries]
+    return [(e["time"] * 1000.0, int(e["beat"])) for e in entries]
+
+
+def _read_rb_beats_ms(dat_path: str) -> list[float]:
+    """Beat times (ms) only."""
+    return [t for t, _ in _read_rb_beats(dat_path)]
 
 
 _FLAT_TO_SHARP = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
@@ -294,12 +344,12 @@ def compare_track(
         key_names = _rb_key_names(db)
     rb_camelot = rb_key_name_to_camelot(key_names.get(rb_key_id)) if rb_key_id else ""
 
-    rb_beats: list[float] = []
+    rb_beats: list[tuple[float, int]] = []
     try:
         paths = db.get_content_anlz_paths(tid)
         dat = paths.get("DAT") if paths else None
         if dat and Path(str(dat)).exists():
-            rb_beats = _read_rb_beats_ms(str(dat))
+            rb_beats = _read_rb_beats(str(dat))
     except Exception as e:
         rb_beats = []
         print(f"  [warn] {tid}: RB beatgrid read failed: {e}", file=sys.stderr)
@@ -310,7 +360,7 @@ def compare_track(
 
     our_bpm = float(ours["bpm"])
     our_camelot = ours.get("camelot", "")
-    our_beats = [float(b["time_ms"]) for b in ours.get("beats", [])]
+    our_beats = [(float(b["time_ms"]), int(b["beat_number"])) for b in ours.get("beats", [])]
 
     bpm_rel, bpm_err = bpm_relation(rb_bpm, our_bpm, tol_pct=tol_pct)
     return {
@@ -324,7 +374,8 @@ def compare_track(
         "rb_camelot": rb_camelot,
         "our_camelot": our_camelot,
         "key_relation": key_relation(rb_camelot, our_camelot),
-        "beatgrid": beatgrid_metrics(rb_beats, our_beats),
+        "beatgrid": beatgrid_metrics([t for t, _ in rb_beats], [t for t, _ in our_beats]),
+        "downbeat": downbeat_metrics(rb_beats, our_beats),
         "rb_beats": len(rb_beats),
         "our_beats": len(our_beats),
     }
@@ -343,7 +394,8 @@ def _print_report(rows: list[dict[str, Any]]) -> None:
             f"BPM rb={r['rb_bpm']:<6} ours={r['our_bpm']:<6} {r['bpm_relation']:<6} "
             f"({r['bpm_pct_err']}%)  "
             f"KEY rb={r['rb_camelot']:<3} ours={r['our_camelot']:<3} {r['key_relation']:<8} "
-            f"GRID off={bg['first_offset_ms']}ms mean={bg['mean_abs_err_ms']}ms"
+            f"GRID off={bg['first_offset_ms']}ms mean={bg['mean_abs_err_ms']}ms "
+            f"ONE same={r['downbeat']['same_share']}"
         )
     if not ok:
         print("\nNo successful comparisons.")
@@ -359,6 +411,17 @@ def _print_report(rows: list[dict[str, Any]]) -> None:
     print(f"  BPM Acc-2 (octave-tol.) : {bpm_match + bpm_octave}/{len(ok)}  (+half/double/third)")
     print(f"  KEY exact              : {key_exact}/{len(ok)}")
     print(f"  KEY harmonic-compatible: {key_compatible}/{len(ok)}  (exact+relative+fifth)")
+    ones = [r for r in ok if r["downbeat"]["same"] is not None]
+    if ones:
+        same_tempo = [r for r in ones if r["bpm_relation"] == "match"]
+        for label, key in (
+            ("downbeat (same number) ", "same"),
+            ("  rule: first beat = 1 ", "first_is_one"),
+        ):
+            print(
+                f"  {label}: {sum(r['downbeat'][key] for r in ones)}/{len(ones)} tracks, "
+                f"{sum(r['downbeat'][key] for r in same_tempo)}/{len(same_tempo)} at the same tempo"
+            )
     if grid:
         print(
             f"  beatgrid mean err     : {round(sum(grid) / len(grid), 1)} ms (avg of per-track means)"
