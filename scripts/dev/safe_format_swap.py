@@ -50,7 +50,8 @@ SCRIPT_DIR = Path(__file__).parent
 BACKUP_DIR = SCRIPT_DIR / "backups"
 
 FILE_TYPE_M4A = 4
-FILE_TYPE_AIFF_FALLBACK = 6
+# Fixed, not read from existing rows: earlier builds of the app stored a wrong 6 there.
+FILE_TYPE_AIFF = 12
 # FFmpeg's AAC decoder ALREADY discards the priming samples reported by the
 # iTunSMPB / edit-list / start_pad container info. Adding our own -ss skip
 # on top of that produces a double-skip and shifts the beatgrid by ~44 ms
@@ -105,22 +106,6 @@ def backup_master_db(timestamp: str) -> dict[str, str]:
             shutil.copy2(src, dst)
             backups[str(src)] = str(dst)
     return backups
-
-
-def detect_aiff_filetype(db: "rbox.MasterDb") -> int:
-    """Look up the FileType integer Rekordbox uses for existing AIFF rows."""
-    for c in db.get_contents():
-        try:
-            fp = (c.folder_path or "").lower()
-        except Exception:
-            continue
-        if fp.endswith(".aiff") or fp.endswith(".aif"):
-            print(f"INFO: detected FileType={c.file_type} for existing AIFF rows.")
-            return int(c.file_type)
-    print(
-        f"WARN: no existing AIFF tracks in DB -- using fallback FileType={FILE_TYPE_AIFF_FALLBACK}."
-    )
-    return FILE_TYPE_AIFF_FALLBACK
 
 
 def find_playlist(db: "rbox.MasterDb", name: str):
@@ -181,7 +166,7 @@ def execute(playlist_name: str | None, dry_run: bool, limit: int | None = None,
         check_rekordbox_running()
 
     db = rbox.MasterDb(str(REKORDBOX_DB))
-    aiff_file_type = detect_aiff_filetype(db)
+    aiff_file_type = FILE_TYPE_AIFF
 
     if all_m4a:
         # Whole-library scan: every undeleted m4a row.
