@@ -229,7 +229,9 @@ def _unknown_attrs(item: dict[str, Any], known: frozenset[str]) -> dict[str, str
 def _tempo_attrs(beat: dict[str, Any]) -> dict[str, str]:
     if isinstance(beat, _FileItem):
         return _child_attrs(beat, _TEMPO_ATTRS, _TEMPO_NAMES)
-    return {name: str(beat.get(key, default)) for name, key, default in _TEMPO_ATTRS}
+    out = {name: str(beat.get(key, default)) for name, key, default in _TEMPO_ATTRS}
+    out["Metro"] = beat.get("metro", "4/4")  # no str(): a wrong type refuses the save
+    return out
 
 
 def _mark_attrs(mark: dict[str, Any]) -> dict[str, str]:
