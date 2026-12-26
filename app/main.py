@@ -5062,7 +5062,7 @@ async def scan_folder(r: PathRequest):
                 continue
             try:
                 if _is_known_audio_path(audio_file) or import_convert.converted_in_library(
-                    audio_file, _is_known_audio_path
+                    audio_file, _converted_lookup
                 ):
                     skipped += 1
                     continue
@@ -5494,8 +5494,7 @@ def _known_import_path(path: Path, job: import_convert.ImportConvertJob | None) 
         return path
     if job is None:
         return None
-    converted = import_convert.converted_before(path, job.options.target)
-    return converted if converted is not None and _is_known_audio_path(converted) else None
+    return import_convert.converted_before(path, job.options.target, _converted_lookup)
 
 
 def _import_one(
@@ -5759,6 +5758,15 @@ def _is_known_audio_path(path: Path) -> bool:
     return _resolve_cached(str(path)) in _track_paths_snapshot()
 
 
+def _path_of_track(track_id: str) -> Path | None:
+    t = getattr(db, "tracks", {}).get(track_id)
+    p = t.get("path") if isinstance(t, dict) else None
+    return Path(p) if p else None
+
+
+_converted_lookup = import_convert.LibraryLookup(path_of=_path_of_track, id_of=_track_id_for_path)
+
+
 @app.get("/api/library/folder-watcher/status")
 def folder_watcher_status():
     watcher = folder_watcher.get_watcher()
@@ -5864,7 +5872,7 @@ def _start_folder_watcher() -> None:
         return (
             import_convert.is_converting(path)
             or _is_known_audio_path(path)
-            or import_convert.converted_in_library(path, _is_known_audio_path) is not None
+            or import_convert.converted_in_library(path, _converted_lookup) is not None
             or import_refusals.still_refused(path, db.import_refusal)
         )
 

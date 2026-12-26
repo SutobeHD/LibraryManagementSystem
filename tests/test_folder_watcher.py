@@ -302,11 +302,14 @@ def test_store_of_an_older_app_gets_the_table(refusal_store, tmp_path):
     store.close()
     with contextlib.closing(sqlite3.connect(refusal_store)) as con:
         con.execute("DROP TABLE refusals")
+        con.execute("ALTER TABLE conversions DROP COLUMN track_id")
         con.commit()
     store.put_refusal("k", (3, 4), "format", "why")
     row = store.get_refusal("k")
     assert row is not None and (row["size"], row["mtime_ns"], row["reason"]) == (3, 4, "why")
-    assert store.get_conversions("k") == [(str(song), "d1")]
+    assert store.get_conversions("k") == [(str(song), "d1", None)]
+    store.put_conversion("k", "aiff", str(song), "d1", "7")
+    assert store.get_conversion("k", "aiff") == (str(song), "d1", "7")
 
 
 def test_analysis_of_a_text_file_gives_the_message_that_is_recognised(tmp_path):

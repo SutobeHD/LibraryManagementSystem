@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS conversions (
     converted  TEXT NOT NULL,
     digest     TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    track_id   TEXT,
     PRIMARY KEY (source, target)
 );
 CREATE TABLE IF NOT EXISTS refusals (
@@ -154,11 +155,13 @@ def _connect() -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.executescript(_SCHEMA)
     # schema 1 -> 2: rows carry the track ID. 2 -> 3: origins,
-    # 3 -> 4: conversions, both created above. refusals came without a new version:
-    # an older app does not look at the table.
+    # 3 -> 4: conversions, both created above. refusals and the track ID in conversions
+    # came without a new version: an older app does not look at them.
     for table in TABLES:
         if "track_id" not in _columns(conn, table):
             conn.execute(_SQL[table]["add_track_id"])
+    if "track_id" not in _columns(conn, "conversions"):
+        conn.execute("ALTER TABLE conversions ADD COLUMN track_id TEXT")
     conn.execute(
         "INSERT INTO meta(key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE "
         "SET value = excluded.value WHERE CAST(value AS INTEGER) < CAST(excluded.value AS INTEGER)",
@@ -412,45 +415,59 @@ def drop_origin(key: str) -> None:
         conn.commit()
 
 
-def put_conversion(source_key: str, target: str, converted: str, digest: str) -> None:
-    """Convert on import made ``converted`` of the source; ``digest`` = the source's audio."""
+def put_conversion(
+    source_key: str, target: str, converted: str, digest: str, track_id: str | None = None
+) -> None:
+    """Convert on import made ``converted`` (track ``track_id``) of the source; ``digest`` =
+    the source's audio."""
     with _lock:
         conn = _connect()
         conn.execute(
-            "INSERT OR REPLACE INTO conversions(source, target, converted, digest, created_at) "
-            "VALUES (?,?,?,?,?)",
-            (source_key, target, converted, digest, _now()),
+            "INSERT OR REPLACE INTO conversions"
+            "(source, target, converted, digest, created_at, track_id) VALUES (?,?,?,?,?,?)",
+            (source_key, target, converted, digest, _now(), track_id),
         )
         conn.commit()
 
 
-def get_conversion(source_key: str, target: str) -> tuple[str, str] | None:
-    """``(converted path, digest of the source's audio)`` of the last conversion."""
+def set_conversion_track(converted: str, track_id: str) -> None:
+    """The library lists the file ``converted`` as the track ``track_id``."""
+    with _lock:
+        conn = _connect()
+        conn.execute(
+            "UPDATE conversions SET track_id = ? WHERE converted = ?", (track_id, converted)
+        )
+        conn.commit()
+
+
+def get_conversion(source_key: str, target: str) -> tuple[str, str, str | None] | None:
+    """``(converted path, digest of the source's audio, track ID)`` of the last conversion."""
     with _lock:
         r = (
             _connect()
             .execute(
-                "SELECT converted, digest FROM conversions WHERE source = ? AND target = ?",
+                "SELECT converted, digest, track_id FROM conversions "
+                "WHERE source = ? AND target = ?",
                 (source_key, target),
             )
             .fetchone()
         )
-    return None if r is None else (r["converted"], r["digest"])
+    return None if r is None else (r["converted"], r["digest"], r["track_id"])
 
 
-def get_conversions(source_key: str) -> list[tuple[str, str]]:
-    """``(converted path, digest of the source's audio)`` per target, newest first."""
+def get_conversions(source_key: str) -> list[tuple[str, str, str | None]]:
+    """``(converted path, digest of the source's audio, track ID)`` per target, newest first."""
     with _lock:
         rows = (
             _connect()
             .execute(
-                "SELECT converted, digest FROM conversions WHERE source = ? "
+                "SELECT converted, digest, track_id FROM conversions WHERE source = ? "
                 "ORDER BY created_at DESC, target",
                 (source_key,),
             )
             .fetchall()
         )
-    return [(r["converted"], r["digest"]) for r in rows]
+    return [(r["converted"], r["digest"], r["track_id"]) for r in rows]
 
 
 def put_refusal(key: str, signature: tuple[int, int], kind: str, reason: str) -> None:

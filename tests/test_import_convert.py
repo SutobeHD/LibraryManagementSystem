@@ -31,6 +31,7 @@ from app import (
     import_refusals,
     import_tracker,
     main,
+    smart_rename,
 )
 from app import import_convert as ic
 from app import library_format_swap as lfs
@@ -40,6 +41,9 @@ from app.quality_audit import origins, store
 
 _REAL_CHECK_OUTPUT = lfs._check_output
 _REAL_CONVERT = ic.convert_and_import
+
+#: A library that has every file, for tests that only look at the record.
+_HAS_ALL = ic.LibraryLookup(path_of=lambda _tid: None, id_of=lambda _p: "1")
 
 
 def _sha(path: Path) -> str:
@@ -449,13 +453,13 @@ class TestConvertAndImport:
     def test_converted_before_needs_the_same_audio_and_target(
         self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
     ) -> None:
-        assert ic.converted_before(original, "aiff") is None
+        assert ic.converted_before(original, "aiff", _HAS_ALL) is None
         res = ic.convert_and_import(original, _job(tmp_path, backup=False), lambda p: "1")
-        assert ic.converted_before(original, "aiff") == res.path
-        assert ic.converted_before(original, "mp3") is None
-        assert ic.converted_before(original.with_suffix(".wav"), "aiff") is None
+        assert ic.converted_before(original, "aiff", _HAS_ALL) == res.path
+        assert ic.converted_before(original, "mp3", _HAS_ALL) is None
+        assert ic.converted_before(original.with_suffix(".wav"), "aiff", _HAS_ALL) is None
         original.write_bytes(b"another song" * 900)
-        assert ic.converted_before(original, "aiff") is None
+        assert ic.converted_before(original, "aiff", _HAS_ALL) is None
 
     def test_failed_import_with_a_row_is_still_recorded(
         self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
@@ -465,7 +469,7 @@ class TestConvertAndImport:
 
         with pytest.raises(ValueError, match="analysis"):
             ic.convert_and_import(original, _job(tmp_path), _fails, lambda _p: True)
-        assert ic.converted_before(original, "aiff") == original.with_suffix(".aiff")
+        assert ic.converted_before(original, "aiff", _HAS_ALL) == original.with_suffix(".aiff")
 
     def test_parallel_uploads_of_one_stem_get_two_files(
         self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
@@ -832,6 +836,22 @@ class TestRoutes:
             ("Already in library as a.aiff", "7")
         ]
 
+    def test_dropping_the_original_again_finds_the_renamed_track(
+        self, route_env: SimpleNamespace, left_over: Path, auth_token: dict[str, str]
+    ) -> None:
+        _rename(route_env.library, "c1", "New name")
+        body = {"paths": [str(left_over)], "convert": {"target": "aiff", "backup_originals": False}}
+        r = _request("POST", "/api/library/import-paths", auth_token, json=body)
+        assert r.status_code == 200, r.text
+        _join("drop-import")
+        (task,) = import_tracker.get_all().values()
+        assert (task["status"], task["error"], task["local_track_id"]) == (
+            "Skipped",
+            "Already in library as New name.aiff",
+            "c1",
+        )
+        assert route_env.seen == []
+
     @pytest.mark.parametrize("backup", [True, False])
     def test_two_songs_with_one_stem_are_both_imported(
         self,
@@ -1122,6 +1142,20 @@ def left_over(route_env: SimpleNamespace, original: Path) -> Path:
     return original
 
 
+def _rename(library: SimpleNamespace, tid: str, stem: str) -> Path:
+    """Smart Rename on the stub library; returns the new file."""
+
+    def _update(track_id: str, path: str) -> bool:
+        library.tracks[track_id]["path"] = Path(path).as_posix()
+        return True
+
+    db = SimpleNamespace(get_track_details=library.tracks.get, update_track_path=_update)
+    done = smart_rename.rename_tracks(db, [tid], stem)
+    assert done["errors"] == [], done
+    main._resolve_cached.cache_clear()
+    return Path(done["success"][0]["path"])
+
+
 class TestLeftOverOriginal:
     def test_is_never_imported_a_second_time(
         self, route_env: SimpleNamespace, left_over: Path, look_through: Any
@@ -1141,6 +1175,42 @@ class TestLeftOverOriginal:
     ) -> None:
         del route_env.library.tracks["c1"]
         left_over.with_suffix(".aiff").unlink()
+        assert look_through(left_over.parent) == [("Song.flac", "Completed")]
+
+    def test_stays_known_after_the_converted_track_was_renamed(
+        self, route_env: SimpleNamespace, left_over: Path, look_through: Any
+    ) -> None:
+        assert _rename(route_env.library, "c1", "New name").name == "New name.aiff"
+        for _start in range(2):
+            assert look_through(left_over.parent) == []
+        assert list(route_env.library.tracks) == ["c1"]
+
+    def test_stays_known_after_a_relocate_or_a_format_change(
+        self, route_env: SimpleNamespace, left_over: Path, look_through: Any
+    ) -> None:
+        """Both keep the row's ID; the old path may go to another track."""
+        moved = left_over.parent.parent / "elsewhere" / "Song.mp3"
+        moved.parent.mkdir()
+        left_over.with_suffix(".aiff").rename(moved)
+        route_env.library.tracks["c1"]["path"] = moved.as_posix()
+        assert look_through(left_over.parent) == []
+
+    def test_record_without_a_track_id_learns_it(
+        self, route_env: SimpleNamespace, left_over: Path, look_through: Any
+    ) -> None:
+        """Written before records had the ID; or the track was removed and imported again."""
+        for unknown in (None, "gone"):
+            path = route_env.library.tracks["c1"]["path"]
+            ic._remember(left_over, Path(path), "aiff", unknown, None)
+            assert look_through(left_over.parent) == []
+            _rename(route_env.library, "c1", f"After {unknown}")
+            assert look_through(left_over.parent) == []
+
+    def test_renamed_converted_track_that_was_removed_counts_no_more(
+        self, route_env: SimpleNamespace, left_over: Path, look_through: Any
+    ) -> None:
+        _rename(route_env.library, "c1", "New name").unlink()
+        del route_env.library.tracks["c1"]
         assert look_through(left_over.parent) == [("Song.flac", "Completed")]
 
     def test_only_a_recorded_source_is_read(
