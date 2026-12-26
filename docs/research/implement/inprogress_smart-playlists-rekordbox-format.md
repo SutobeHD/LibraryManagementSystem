@@ -3,7 +3,7 @@ slug: smart-playlists-rekordbox-format
 title: Smart playlists stored exactly like Rekordbox — SmartList in master.db, static on the USB stick
 owner: tb
 created: 2026-12-02
-last_updated: 2026-12-17
+last_updated: 2026-12-26
 tags: []
 related: []
 supersedes: []
@@ -32,6 +32,8 @@ superseded_by: []
 - 2026-12-15 — `implement/approvalgate_` — plan reviewed (P+T+M+B+X+V; Plan-Reviewer round 2 PASS 2026-12-12) + mockup/summary ready (K run explicitly: UI wireframe, 5 screens, rendered headless + fact-checked vs Findings, 1 fix — Sync-Manager file sits on the stick), awaiting approval
 - 2026-12-17 — `implement/approvalgate_` — PR #140 review round 1 (3 major, all fixed — `## Review`): owner checks get a sandbox (Step 8.0, Task 12, TM14) + real time (≈ 2–3 h); `AutomaticUpdate` = Rekordbox's "Update automatically" box, kept as data (Findings 2026-12-17, Steps 1 / 4b / 5 / 7 / 8b, TM15, T1 / T4 / T7 fixtures); Approval Summary risks + mockup `Id="0"`; still awaiting approval
 - 2026-12-17 — `implement/approvalgate_` — cross-doc fix from `own-rekordbox-db-layer` PR #142 review round 1: own layer's backend switch is tri-state (stored `auto`, flip in code) → Step 3 own path keys on the resolved backend `active_backend()`, not the stored setting; no other change; still awaiting approval
+- 2026-12-26 — `implement/accepted_` — approved by user: `/approve` as the answer to decision `smart-playlists-wie-rekordbox` on the user's overview page, 2026-12-26 00:53 (as stated in the build task sheet; the answer reaches `docs/features/_decisions.toml` with another branch); gate decisions 1–5 = defaults
+- 2026-12-26 — `implement/inprogress_` — build started: Task 1 on `feat/smart-list-rules`
 
 ## Original Idea (verbatim — never edit)
 
