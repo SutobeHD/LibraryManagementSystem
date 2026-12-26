@@ -88,6 +88,8 @@
 | `app/quality_audit/tiers.py` | Paper tier, spectral tier, final tier, flags and the re-format plan action. |
 | `app/rate_limit.py` | In-process token-bucket rate limiter for the FastAPI sidecar. |
 | `app/rbep_parser.py` | RBEP Parser — Parses Rekordbox Editor Project (.rbep) files. |
+| `app/recommender.py` | Rules-based "next track" ranking over the local library (feature ``recommender-rules-baseline``). |
+| `app/recommender_routes.py` | ``GET /api/recommend/local`` — which library track fits after this one. |
 | `app/rekordbox_bridge.py` | *(no module docstring)* |
 | `app/rekordbox_export.py` | *(no module docstring)* |
 | `app/security_compare.py` | Constant-time equality helper for tokens, secrets, HMAC outputs. |
@@ -508,6 +510,9 @@
 | `tests/test_rate_limit.py` | Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter. |
 | `tests/test_rbep_parser.py` | Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser. |
 | `tests/test_rbep_project_save.py` | The DJ-Edit DAW saves its .rbep projects through POST /api/projects/rbep/{name}. |
+| `tests/test_recommender_determinism.py` | Same library, seed and options: same rows in the same order. |
+| `tests/test_recommender_routes.py` | ``GET /api/recommend/local``: auth, errors, parameters, answer, library modes, event log. |
+| `tests/test_recommender_unit.py` | Scoring rules of ``app/recommender.py``: key, BPM, genre, MyTag, energy, reasons, seeds. |
 | `tests/test_rekordbox_bridge.py` | Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library. |
 | `tests/test_rekordbox_running_guard.py` | Live master.db writers refuse while Rekordbox runs (B13); playlist create + XML export. |
 | `tests/test_rekordbox_smart_list_rules.py` | Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes. |
@@ -594,6 +599,7 @@
 | `scripts/decision_answers.py` | Record the user's answer to one open decision in docs/features/_decisions.toml. |
 | `scripts/dev/phrase_spike.py` | phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write. |
 | `scripts/dev/rbox_artist_merge_probe.py` | Probe rbox's artist/playlist write semantics against a COPY of a master.db. |
+| `scripts/dev/recommender_bench.py` | Measure the local recommender on a synthetic library (default 50 000 tracks). |
 | `scripts/dev/rescan_unreadable.py` | Re-scan only the rows marked unreadable in an audio_report.json. |
 | `scripts/dev/safe_format_swap.py` | safe_format_swap.py -- defensive m4a -> AIFF swap for ONE Rekordbox playlist. |
 | `scripts/dev/scan_audio_quality.py` | Scan an audio library with ffprobe, aggregate codec/bitrate/sample-rate. |

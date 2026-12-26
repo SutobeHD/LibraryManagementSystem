@@ -685,6 +685,21 @@ Per-track tag taxonomy (orthogonal to genres). Stored in `master.db.djmdMyTag` +
 
 ---
 
+## Recommender (`app/recommender.py`, `app/recommender_routes.py`)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/recommend/local` | Library tracks that mix after `track_id`, best first. Session token needed. `limit` 1-50 (20), `bpm_tol` 0.01-0.15 (0.06), `key_strict`, `weights_preset` `key_first` / `bpm_first`, `log_events`. 404 unknown seed, 422 seed without BPM or key |
+
+- Score = weighted sum of key (Camelot table), BPM (bell curve, 0 beyond 1.5 x `bpm_tol`), genre, shared MyTags and energy. Energy has no data source yet and counts 0. Half and double tempo do not match.
+- A row needs two rules that contribute at least 0.05; each is one line in `reasons`. Ties: smaller BPM difference, then track id.
+- `key_strict` is no filter: only the same key scores; other keys can still appear through BPM + genre or tags.
+- Left out: the seed and its copies with the same title and artist. Other recordings with several copies are listed once, as the best placed copy. Streaming tracks follow `hide_streaming`.
+- One line per answer goes to `recommendations.log.jsonl` in the user data folder; at 100 MB it is renamed to `.jsonl.1`.
+- Speed: `python scripts/dev/recommender_bench.py [tracks] [seeds]`.
+
+---
+
 ## Authentication (`app/auth.py`)
 
 Phase-1 Bearer-token gate for every mutation route. Token rotates only on sidecar process restart.

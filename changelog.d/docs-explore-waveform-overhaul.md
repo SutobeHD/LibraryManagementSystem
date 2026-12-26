@@ -1,0 +1,2 @@
+- Docs:
+  - Changed: waveform-overhaul research is evaluated: open questions answered with today's code and measurements on a library copy; recommendation is one renderer with three bands read from the Rekordbox analysis files, more bands only after a mockup
