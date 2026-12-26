@@ -1194,6 +1194,11 @@ def test_approval_summary_is_one_section_and_capped() -> None:
     assert dd.approval_summary("## Approval Summary") == ""
     text = "## Approval Summary (TL;DR)\n> no\n- a\n  - b\n### c\n## Next\n- d\n"
     assert dd.approval_summary(text) == "- a\n  - b\n### c"
+    for ref in ("`## Mockup`.", "see `## Mockup`.", "see `## Mockup` below."):
+        text = f"## Approval Summary\n- **Risk:** low\n- **Mockup:** {ref}\n\n## Mockup\nx\n"
+        assert dd.approval_summary(text) == "- **Risk:** low"
+    own = "- **Mockup:** five screens, see `## Mockup`."
+    assert dd.approval_summary(f"## Approval Summary\n{own}\n") == own  # says something itself
     long = dd.approval_summary("## Approval Summary\n" + "- zeile\n" * 2000)
     assert len(long) < dd.SUMMARY_MAX + 50 and long.endswith("- zeile\n\n… (gekürzt)")
 
@@ -1364,14 +1369,16 @@ def test_gate_question_shows_plan_links_and_escaped_summary(
     path = tmp_path / "_decisions.toml"
     aside = GATE_QUESTION.replace("plan-a", "aside").replace('gate = "aside"\n', "")
     aside = aside.replace('"offen"', '"zurueckgestellt"')
-    # Rejected, reworked and approved: two answers for one plan, the old one first in the file.
+    # Rejected, reworked and approved, the last two on one day: the last in the file counts.
     _plan(tmp_path, "plan-c")
     answered = "".join(
-        GATE_QUESTION.replace('id = "plan-a"', f'id = "c{day}"')
+        GATE_QUESTION.replace('id = "plan-a"', f'id = "c{i}"')
         .replace('gate = "plan-a"', 'gate = "plan-c"')
         .replace('"offen"', f'"beantwortet"\nantwort = "{antwort}"')
         .replace("2026-12-02", f"2026-12-{day}")
-        for day, antwort in (("02", "Überarbeiten: anders"), ("05", "Freigeben"))
+        for i, (day, antwort) in enumerate(
+            (("02", "Überarbeiten: a"), ("05", "Überarbeiten: b"), ("05", "Freigeben"))
+        )
     )
     path.write_text(DECISIONS + GATE_QUESTION + aside + answered, encoding="utf-8")
     board = _stub_board()
@@ -1579,12 +1586,15 @@ function card(id, buttons) {
 }
 const one = card("one", [["pick", "A: so"], ["later", ""], ["undo", ""], ["save", ""]]);
 const many = card("many", [["toggle", "A"], ["toggle", "B"], ["toggle", "C"], ["save", ""]]);
+// "many" was set aside and is not committed: it is also an entry of the "gespeichert" block.
+const entry = card("many", [["undo", ""]]);
+entry.querySelector = (s) => (s === ".own" ? null : entry.err);
 const focused = [];
 const anchor = (href) => ({ tagName: "A", dataset: {}, classList: { contains: () => false },
   closest: (s) => (s === "[data-dec]" ? one : {}), getAttribute: () => href, focus() { focused.push(href); } });
 const links = [anchor("/mockup"), anchor("/plan")];
 el("wartet-body").querySelectorAll = (s) =>
-  (s === "[data-dec]" ? [one, many] : s.split(", ").includes("a") ? links : []);
+  (s === "[data-dec]" ? [entry, one, many] : s.split(", ").includes("a") ? links : []);
 const document = {
   hidden: false, getElementById: el, addEventListener() {}, createElement: () => el("_new"),
   body: { classList: { add() {}, remove() {} } },
@@ -1619,7 +1629,8 @@ const click = async (c, key) => { on["wartet-body:click"]({ target: c.buttons[ke
   on["wartet-body:input"]({ target: many.own });
   refuse = true;
   await click(many, "save");
-  const failed = { err: many.err.textContent, text: many.own.value, disabled: many.buttons.save.disabled };
+  const failed = { err: many.err.textContent, text: many.own.value, disabled: many.buttons.save.disabled,
+    entry: [entry.err.textContent, entry.buttons.undo.disabled] };
   refuse = false;
   await click(many, "save");
   await click(one, "A: so");
@@ -1678,6 +1689,7 @@ def test_clicks_on_the_page_send_the_answer(tmp_path: Path) -> None:
         "err": "Nicht gespeichert: nein",
         "text": "bald",
         "disabled": False,
+        "entry": ["Nicht gespeichert: nein", False],
     }
     bodies = [s["body"] for s in out["sent"]]
     multi = {"id": "many", "optionen": ["C", "A"], "text": "bald"}

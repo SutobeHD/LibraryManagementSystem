@@ -602,12 +602,23 @@ def head_text(path: Path, runner: Runner) -> str | None:
     return out if rc == 0 else None
 
 
+# "- **Mockup:** see `## Mockup` below." points to a section the page does not show.
+MOCKUP_REF_RE = re.compile(
+    r"\s*(?:[-*]\s+)?(?:\*\*)?Mockup:?(?:\*\*)?:?\s*(?:see\s+)?`?## Mockup`?(?:\s+below)?\.?", re.I
+)
+
+
 def approval_summary(text: str) -> str:
-    """The lines of a plan's `## Approval Summary`, without `>` marker lines, cut at a line end."""
+    """The lines of a plan's `## Approval Summary`, cut at a line end; without `>` marker lines
+    and the pointer to the `## Mockup` section (the page has its own link)."""
     m = re.search(r"^## Approval Summary\b.*\n((?:(?!## ).*(?:\n|$))*)", text, re.M)
     if not m:
         return ""
-    lines = [ln.rstrip() for ln in m.group(1).splitlines() if not ln.lstrip().startswith(">")]
+    lines = [
+        ln.rstrip()
+        for ln in m.group(1).splitlines()
+        if not ln.lstrip().startswith(">") and not MOCKUP_REF_RE.fullmatch(ln.rstrip())
+    ]
     out = "\n".join(lines).strip()
     if len(out) > SUMMARY_MAX:
         cut = out[:SUMMARY_MAX]
@@ -2410,8 +2421,11 @@ function applyDrafts() {
     if (err) err.textContent = d.err;
     const buttons = [...card.querySelectorAll("button")];
     // An option reworded in the file has no button any more: its tick could not be taken back.
-    const shown = new Set(buttons.filter((b) => b.dataset.act === "toggle").map((b) => b.dataset.value));
-    d.picks.forEach((v) => { if (!shown.has(v)) d.picks.delete(v); });
+    // Only the question itself says so: its entry in the "gespeichert" block has no options at all.
+    if (own) {
+      const shown = new Set(buttons.filter((b) => b.dataset.act === "toggle").map((b) => b.dataset.value));
+      d.picks.forEach((v) => { if (!shown.has(v)) d.picks.delete(v); });
+    }
     buttons.forEach((b) => {
       b.disabled = d.busy;
       if (b.dataset.act === "toggle") b.setAttribute("aria-pressed", String(d.picks.has(b.dataset.value)));
@@ -2503,9 +2517,10 @@ function gateAnswerHTML(slug) {
   const q = [...d.open, ...d.later].find((x) => x.gate === slug);
   if (q) return `<a href="#frage-${esc(encodeURIComponent(q.id))}">Zur Frage</a>`;
   if (d.unasked.some((g) => g.slug === slug)) return `<a href="#wartet">Die Frage dazu fehlt noch</a>`;
-  // A plan that came back has several answers: the latest counts, a fresh click before a committed one.
+  // A plan that came back has several answers: the latest counts, a fresh click before a committed
+  // one, then the last in the file (as in feature_map.py check_questions).
   const rank = (x) => `${x.datum} ${x.pending ? 1 : 0}`;
-  const done = d.answered.filter((x) => x.gate === slug).reduce((a, x) => (a && rank(a) >= rank(x) ? a : x), null);
+  const done = d.answered.filter((x) => x.gate === slug).reduce((a, x) => (a && rank(a) > rank(x) ? a : x), null);
   return done ? `Deine Antwort: <b>${esc(done.antwort)}</b>` : "";
 }
 /* A question that was set aside sits in a closed group: open it before the jump. */
