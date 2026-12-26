@@ -34,7 +34,7 @@ superseded_by: []
 
 - **Registry:** `quality-tiers-audit` (partial) — paper-only count 2026-10-24 (A 301 / B 4240 / C 35 / D 126), tiers + thresholds user-confirmed (memory "Quality Tiers").
 - **Dev scripts on `main`:** `scripts/dev/scan_audio_quality.py` + `rescan_unreadable.py` — ffprobe-only bucket scan, no spectrum, no tiers. Kept; "retry unreadable" idea ported as `retry_failed` scan.
-- **Active research:** [accepted_library-quality-upgrade-finder](accepted_library-quality-upgrade-finder.md) — plans `app/quality_engine.py` (`POST /api/quality/probe`, librosa, "highest bin > -60 dBFS" cutoff). Not built. This doc delivers the measurement it needs; upgrade-finder consumes the store instead of re-measuring (registry note).
+- **Active research:** [inprogress_library-quality-upgrade-finder](inprogress_library-quality-upgrade-finder.md) — plans `app/quality_engine.py` (`POST /api/quality/probe`, librosa, "highest bin > -60 dBFS" cutoff). Not built. This doc delivers the measurement it needs; upgrade-finder consumes the store instead of re-measuring (registry note).
 - **External precedent:** Spek / Fakin' The Funk / LAC — spectrogram + lowpass-shelf reading by eye. Same signal, automated.
 
 ## Problem
