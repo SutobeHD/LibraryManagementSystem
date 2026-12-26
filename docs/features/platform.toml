@@ -182,10 +182,11 @@ name = "Config / Plattform-Pfade"
 status = "partial"
 test = "getestet"
 tested = "2026-11-14"
-desc = "REKORDBOX_ROOT, FFMPEG_BIN, export/log/temp/music-Ordner; Auth-Dateien über platformdirs."
-paths = ["app/config.py"]
+desc = "REKORDBOX_ROOT, FFMPEG_BIN, export/log/temp/music-Ordner; eigener Datenordner der App (Token, Datenbanken, Caches) an einer Stelle, für Testläufe per LMS_DATA_DIR umleitbar."
+paths = ["app/config.py", "app/data_dir.py", "tests/test_data_dir.py"]
 related = ["linux-dj-workflow"]
-notes = "REKORDBOX_ROOT nur über %APPDATA%; relative ./exports hängen vom cwd ab. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+todo = ["src-tauri/src/main.rs session_token_file_path kennt LMS_DATA_DIR nicht (nur Debug-Build mit fremd gestartetem Backend betroffen)", "Weder LMS_DATA_DIR noch APPDATA leiten um: ~/.cache/rb_editor_pro (Analyse-, Wellenform-, Popularity-Cache), ~/Music/LMS Import Originals, Schlüsselbund, cwd-Dateien (settings.json, logs, music, app_data)"]
+notes = "2026-12-26: ein Helfer app/data_dir.py statt elf eigener platformdirs-Aufrufe; ohne LMS_DATA_DIR alle Pfade wie vorher, mit der Variable alle Ablagen im Zielordner (Tests je Aufrufer + Kindprozess mit app.main, Standardordner bleibt leer). Vite /dev-token liest dieselbe Variable. REKORDBOX_ROOT nur über %APPDATA%; relative ./exports hängen vom cwd ab. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
 id = "docker-deploy"

@@ -504,6 +504,14 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 
 *(no module docstring)*
 
+### `app/data_dir.py`
+
+The app's own per-user data folder, in one place.
+
+- `DataDirError` — ``LMS_DATA_DIR`` is set to something that cannot be the data folder.
+- `app_data_dir()` — ``LMS_DATA_DIR`` when set, else the per-user data folder (Windows: ``%LOCALAPPDATA%``).
+- `app_cache_dir()` — ``Cache`` below ``LMS_DATA_DIR`` when set, else the per-user cache folder.
+
 ### `app/database.py`
 
 *(no module docstring)*
@@ -5372,6 +5380,23 @@ Round-trip tests for the cue / beatgrid sidecar persistence.
 - `  TestEndpointsNoLongerFiveHundred.test_cue_save_route()`
 - `  TestEndpointsNoLongerFiveHundred.test_grid_save_route()`
 - `  TestEndpointsNoLongerFiveHundred.test_cue_save_still_requires_auth()`
+
+### `tests/test_data_dir.py`
+
+``app/data_dir.py``: one data folder for all stores, moved by ``LMS_DATA_DIR``.
+
+- `host()` — Fake default folders ``Local`` / ``Caches`` / ``Roaming``, ``LMS_DATA_DIR`` unset.
+- `test_default_is_the_per_user_data_folder()`
+- `test_default_is_appdata_and_the_data_folder_without_it()`
+- `test_default_of_the_anlz_cache()`
+- `test_default_is_what_platformdirs_answers()`
+- `test_the_variable_moves_every_store()`
+- `test_the_variable_moves_the_anlz_cache()`
+- `test_the_quality_db_pin_wins()`
+- `test_a_bad_value_is_an_error()`
+- `test_only_data_dir_asks_platformdirs()` — A direct call would write to the real folder in a run on a copy.
+- `test_a_backend_with_the_variable_leaves_the_default_folder_alone()`
+- `test_a_backend_with_a_bad_value_does_not_start()`
 
 ### `tests/test_database.py`
 

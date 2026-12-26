@@ -258,6 +258,8 @@ Marker convention in the route tables below:
 | `MUSIC_DIR` | `./music` | Default music library root |
 | `DB_KEY` | env: `REKORDBOX_DB_KEY` | Rekordbox SQLite encryption key |
 
+App data folder (`app/data_dir.py`, the only module that asks `platformdirs`): `app_data_dir(prefer_appdata=False)` and `app_cache_dir()`. `LMS_DATA_DIR` moves both; a value that is no usable absolute folder raises `DataDirError` at start. Which files: `docs/e2e-testing.md`, "Backend on a copy of the library".
+
 `validate_audio_path(path_str)` in `main.py` — validates any file path against `ALLOWED_AUDIO_ROOTS` before I/O. Raises `ValueError` on sandbox violation.
 
 ---
@@ -693,7 +695,7 @@ Phase-1 Bearer-token gate for every mutation route. Token rotates only on sideca
 |--------|---------|-------------|
 | `SESSION_TOKEN` | `str` | Boot-time token (`secrets.token_urlsafe(32)`). Empty in worker subprocesses (rate-limit pool, anlz worker) — only the main process generates + emits the banner. |
 | `require_session(authorization)` | `None` | FastAPI dependency. Parses `Authorization: Bearer <token>`, compares against `SESSION_TOKEN` via `safe_compare`. Raises `HTTPException(401, "Unauthorized")` on any failure (missing header, wrong scheme, length mismatch, value mismatch). **Never logs the token at any level.** |
-| `_token_file_path()` | `Path` | Resolves `<user_data_dir>/MusicLibraryManager/.session-token` cross-platform via `platformdirs`. Browser-dev path reads from this; Tauri reads from stdout instead. |
+| `_token_file_path()` | `Path` | `.session-token` in `app_data_dir()` (`app/data_dir.py`). Browser-dev path reads from this; Tauri reads from stdout instead. |
 | `_write_token_file(token)` | `Path` | Persist token to user-data dir; best-effort `chmod 0o600` on POSIX. |
 | `_emit_boot_banner(token)` | `None` | Write `LMS_TOKEN=<value>\n` to stdout once at import time. Tauri Rust supervisor's stdout reader matches the prefix, stores the value in a `Mutex<String>`, and drops the line from the forwarded log stream. |
 

@@ -33,11 +33,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from platformdirs import user_data_dir
+from app.data_dir import app_data_dir
 
 logger = logging.getLogger("ARTIST_STORE")
 
-_APP_DIRNAME = "MusicLibraryManager"
 _DB_FILENAME = "artists.db"
 
 SCHEMA_VERSION = 3
@@ -80,7 +79,7 @@ _initialised = False
 
 
 def _db_path() -> Path:
-    base = Path(user_data_dir(_APP_DIRNAME, appauthor=False, roaming=False))
+    base = app_data_dir()
     return base / _DB_FILENAME
 
 
