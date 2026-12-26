@@ -52,7 +52,7 @@ tested = "2026-11-22"
 desc = "react-hot-toast global + eigener ToastContext/useToast."
 paths = ["frontend/src/components/ToastContext.jsx"]
 todo = ["Fehler-Toast im PC-Test nicht beobachtet", "Texte gemischt Deutsch/Englisch"]
-notes = "PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): Erfolgs-Toasts bei Playlist-, Ordner-, Track-Aktionen. Zwei Systeme parallel (31 Dateien hot-toast, 6 useToast)."
+notes = "PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): Erfolgs-Toasts bei Playlist-, Ordner-, Track-Aktionen. Zwei Systeme parallel (Zählung 2026-12-26 auf ccf09a5: 267 Aufrufe in 41 Dateien hot-toast, 79 in 9 Dateien useToast)."
 
 [[feature]]
 id = "toast-notification-ux"
@@ -61,11 +61,12 @@ parent = "toast-notifications"
 name = "Toast-UX überarbeiten"
 status = "research"
 research = "toast-notification-ux"
-branch = "claude/intelligent-volhard-08ac03"
-desc = "Limit/Dedup, Position oben rechts, eckiges amber-Styling statt grüner Pille."
-user_part = "Einen Entwurf auswählen"
-todo = ["Stage-1-Draft", "klickbares Mockup"]
-notes = "Doc nur auf Branch (Port auf 485cbfe). Klein genug zum direkten Umsetzen."
+branch = "docs/plan-toast-notifications"
+desc = "Ein Toast-Host: gleiche Meldung = ein Kasten mit Zähler, max. 3 sichtbar, oben rechts, Fehler mit Details; danach stille Fehler, Ladefehler in Listen, Job-Ende im Import-Banner, Undo."
+paths = ["docs/research/mockups/toast-notification-ux.html"]
+user_part = "Plan freigeben: Ecke, Fehlerdauer, Job-Zentrale ja/nein, Sprache, nur Task 1 oder alle sechs"
+todo = ["Freigabe (approvalgate), dann Task 1: ToastHost + Regeln", "9 stille Fehlschläge nach einem Klick und ~27 Ladefehler, die wie leere Listen aussehen (Liste im Plan F4)", "6 Langläufer ohne Endmeldung bei verlassener Ansicht, Import-Banner verschwindet auch bei Fehlern kommentarlos (Plan F5)", "USB Sync all: 10-s-Client-Limit meldet Fehlschlag, während das Backend weiterläuft (gelesen, nicht ausgeführt; USB-Branches)"]
+notes = "Plan 2026-12-26: 346 Toast-Aufrufe in 50 Dateien, nur 20 mit id. Store-Messung (react-hot-toast 2.6.0 in Node): 25x gleiche Meldung = 20 Kästen, mit Prototyp-Regel 1 Kasten mit Zähler 25; ein stehender Fehler wird heute nach 20 weiteren Meldungen verdrängt, mit Deckel 8 nicht. Nichts gebaut, Mockup nicht im Browser geprüft."
 
 [[feature]]
 id = "confirm-prompt-modals"

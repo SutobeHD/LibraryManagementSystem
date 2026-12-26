@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Messages (toasts): one place, one look, fixed rules - wireframe</title>
+<style>
+  /* Colours, radii and fonts copied from frontend/src/index.css (Melodex, dark) */
+  :root {
+    --mx-deepest:#0D0F14; --mx-shell:#13161D; --mx-panel:#1A1E27; --mx-surface:#1E2230; --mx-card:#222736;
+    --mx-hover:#272C3A; --mx-selected:#2A3045; --mx-input:#181B24;
+    --line-subtle:#2A2F3E; --line-default:#353C50; --line-interactive:#404760;
+    --ink-primary:#F0F2F7; --ink-secondary:#9BA3B8; --ink-muted:#8A93A8;
+    --amber:#E8A42A; --amber-dim:#7A5215; --amber-bg:rgba(232,164,42,.08);
+    --ok:#3DD68C; --bad:#E85C4A; --info:#4A9EE8;
+    --font-ui:'DM Sans',Inter,system-ui,'Segoe UI',Roboto,sans-serif;
+    --font-mono:'JetBrains Mono',ui-monospace,Consolas,monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--mx-deepest); color:var(--ink-primary); font-family:var(--font-ui); font-size:14px; line-height:1.45; }
+  .frame { max-width:1240px; margin:0 auto; padding:26px 22px 60px; }
+  h1 { margin:0; font-size:22px; }
+  .sub { margin:6px 0 0; font-size:13px; color:var(--ink-secondary); max-width:100ch; }
+  .screen { margin-top:36px; }
+  h2 { font-size:16px; margin:0 0 4px; }
+  h2 .num { font-family:var(--font-mono); font-size:11px; color:var(--amber); border:1px solid var(--amber-dim); background:var(--amber-bg); border-radius:2px; padding:1px 6px; margin-right:8px; vertical-align:2px; }
+  .caption { font-size:12.5px; color:var(--ink-secondary); margin:0 0 12px; max-width:105ch; }
+  .two { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); gap:18px; align-items:start; }
+  .tag { font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:var(--ink-muted); margin:0 0 6px; }
+
+  /* app window */
+  .app { position:relative; border:1px solid var(--line-default); border-radius:8px; overflow:hidden; background:var(--mx-deepest); }
+  .bar { height:40px; display:flex; align-items:center; background:var(--mx-shell); border-bottom:1px solid var(--line-subtle); padding-left:12px; font-size:12px; color:var(--ink-secondary); }
+  .bar .win { margin-left:auto; display:flex; height:100%; }
+  .bar .win span { width:44px; display:grid; place-items:center; color:var(--ink-secondary); }
+  .view { padding:14px; min-height:300px; }
+  .row { height:36px; display:flex; align-items:center; gap:14px; border-bottom:1px solid var(--line-subtle); font-size:12.5px; color:var(--ink-secondary); }
+  .row b { color:var(--ink-primary); font-weight:500; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .mono { font-family:var(--font-mono); font-size:11.5px; }
+
+  /* old boxes */
+  .old { position:absolute; top:10px; left:50%; transform:translateX(-50%); display:flex; flex-direction:column; gap:6px; }
+  .old div { background:var(--mx-panel); border:1px solid var(--line-subtle); border-radius:6px; padding:7px 14px; font-size:13px; white-space:nowrap; }
+  .old i { color:var(--ok); font-style:normal; margin-right:8px; }
+  .old2 { position:absolute; right:14px; bottom:14px; background:rgba(239,68,68,.12); border:1px solid rgba(239,68,68,.3); color:#f87171; border-radius:12px; padding:10px 14px; font-size:13px; }
+
+  /* new boxes */
+  .stack { position:absolute; top:48px; right:12px; width:min(360px,calc(100% - 24px)); display:flex; flex-direction:column; gap:8px; }
+  .stack.bottom { top:auto; bottom:12px; }
+  .toast { background:var(--mx-panel); border:1px solid var(--line-default); border-left:3px solid var(--c); border-radius:4px; padding:9px 10px 9px 12px; font-size:13px; box-shadow:0 6px 18px rgba(0,0,0,.45); }
+  .toast .line { display:flex; gap:9px; align-items:flex-start; }
+  .toast .ic { color:var(--c); font-family:var(--font-mono); width:14px; flex:none; text-align:center; }
+  .toast .txt { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .toast .cnt { font-family:var(--font-mono); font-size:11px; color:var(--c); border:1px solid var(--line-default); border-radius:2px; padding:0 5px; }
+  .toast button.x { background:none; border:0; color:var(--ink-secondary); cursor:pointer; font-size:14px; line-height:1; padding:3px 4px; }
+  .ok { --c:var(--ok); } .info { --c:var(--info); } .warn { --c:var(--amber); } .bad { --c:var(--bad); } .load { --c:var(--ink-secondary); }
+  .toast .acts { display:flex; gap:8px; margin:8px 0 0 23px; }
+  .btn { background:var(--mx-card); color:var(--ink-primary); border:1px solid var(--line-interactive); border-radius:4px; font:inherit; font-size:12px; padding:4px 10px; cursor:pointer; }
+  .btn:hover { background:var(--mx-hover); } .btn:focus-visible, .x:focus-visible, summary:focus-visible { outline:2px solid var(--amber); outline-offset:1px; }
+  .toast details { margin:6px 0 0 23px; font-size:12px; color:var(--ink-secondary); } .toast summary { cursor:pointer; }
+  .toast pre { margin:6px 0 0; padding:8px; background:var(--mx-input); border:1px solid var(--line-subtle); border-radius:4px; font-family:var(--font-mono); font-size:11px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .more { align-self:flex-end; background:var(--mx-card); border:1px solid var(--line-default); border-radius:4px; font:inherit; font-size:12px; color:var(--ink-secondary); padding:3px 10px; cursor:pointer; }
+
+  .static { position:static; width:auto; }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; } th,td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line-subtle); vertical-align:middle; } th { font-size:11px; color:var(--ink-muted); font-weight:600; } .wrap { overflow-x:auto; }
+  .fail { display:flex; align-items:center; gap:12px; border:1px solid var(--line-default); border-left:3px solid var(--bad); border-radius:4px; padding:10px 12px; font-size:13px; background:var(--mx-panel); }
+  .banner { border:1px solid var(--amber-dim); background:var(--mx-panel); border-radius:6px; padding:10px 14px; font-size:13px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  .banner .track { flex:1; min-width:120px; height:4px; background:var(--mx-input); border-radius:2px; overflow:hidden; } .banner .track i { display:block; height:100%; width:62%; background:var(--amber); }
+  .try { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <h1>Messages: one place, one look, fixed rules</h1>
+  <p class="sub">Wireframe for the plan "toast-notification-ux". Example data, no real library. Everything is visible without clicking; only section 6 reacts to clicks.</p>
+
+  <section class="screen">
+    <h2><span class="num">1</span>Five clicks on "Save profile"</h2>
+    <p class="caption">Today every click adds a box (up to 20), and some screens use a second system in the other corner. New: one box that counts.</p>
+    <div class="two">
+      <div><p class="tag">Today</p>
+        <div class="app"><div class="bar">Music Library Manager<span class="win"><span>&#8211;</span><span>&#9633;</span><span>&#10005;</span></span></div>
+          <div class="view"></div>
+          <div class="old"><div><i>&#10003;</i>Profile saved</div><div><i>&#10003;</i>Profile saved</div><div><i>&#10003;</i>Profile saved</div><div><i>&#10003;</i>Profile saved</div><div><i>&#10003;</i>Profile saved</div></div>
+          <div class="old2">Failed to load tracks</div></div></div>
+      <div><p class="tag">New</p>
+        <div class="app"><div class="bar">Music Library Manager<span class="win"><span>&#8211;</span><span>&#9633;</span><span>&#10005;</span></span></div>
+          <div class="view"></div>
+          <div class="stack"><div class="toast ok"><div class="line"><span class="ic">&#10003;</span><span class="txt">Profile saved</span><span class="cnt">&times; 5</span><button class="x" aria-label="Close">&#10005;</button></div></div></div></div></div>
+    </div>
+  </section>
+
+  <section class="screen">
+    <h2><span class="num">2</span>The levels</h2>
+    <p class="caption">Colour only on the left edge and the icon. The time stops while the mouse or the keyboard focus is on a box.</p>
+    <div class="wrap"><table>
+      <tr><th style="min-width:300px">Box</th><th>Stays</th><th>Used for</th></tr>
+      <tr><td><div class="toast ok"><div class="line"><span class="ic">&#10003;</span><span class="txt">Playlist created</span></div></div></td><td>3 s</td><td>Done, nothing to do</td></tr>
+      <tr><td><div class="toast info"><div class="line"><span class="ic">i</span><span class="txt">Nothing left to measure</span></div></div></td><td>5 s</td><td>Good to know</td></tr>
+      <tr><td><div class="toast warn"><div class="line"><span class="ic">!</span><span class="txt">Renamed 118 files, 2 skipped</span></div></div></td><td>8 s</td><td>Done, with exceptions</td></tr>
+      <tr><td><div class="toast bad"><div class="line"><span class="ic">&#10005;</span><span class="txt">Select at least one playlist to sync</span></div></div></td><td>8 s</td><td>You can fix it right now</td></tr>
+      <tr><td><div class="toast bad"><div class="line"><span class="ic">&#10005;</span><span class="txt">USB sync failed</span></div><div class="acts"><button class="btn">Retry</button></div></div></td><td>Until closed</td><td>Serious, or with a button</td></tr>
+      <tr><td><div class="toast load"><div class="line"><span class="ic">&#8635;</span><span class="txt">Analysing "Example Track"</span></div></div></td><td>Until done</td><td>Work up to about a minute; the same box turns green or red</td></tr>
+    </table></div>
+  </section>
+
+  <section class="screen">
+    <h2><span class="num">3</span>Many messages and error details</h2>
+    <p class="caption">At most three boxes. Errors come first and are never pushed out. "Details" opens inside the box and can be copied.</p>
+    <div class="app"><div class="bar">Music Library Manager<span class="win"><span>&#8211;</span><span>&#9633;</span><span>&#10005;</span></span></div>
+      <div class="view" style="min-height:440px">
+        <div class="row"><b>Example Track 1</b><span class="mono">174.0</span><span class="mono">8A</span></div><div class="row"><b>Example Track 2</b><span class="mono">128.0</span><span class="mono">4A</span></div><div class="row"><b>Example Track 3</b><span class="mono">140.0</span><span class="mono">11B</span></div></div>
+      <div class="stack">
+        <div class="toast bad"><div class="line"><span class="ic">&#10005;</span><span class="txt">Could not unload the library</span><button class="x" aria-label="Close">&#10005;</button></div>
+          <details open><summary>Details</summary><pre>14:32:07  POST /api/library/unload
+Status 500
+The database is locked by another task.</pre></details>
+          <div class="acts"><button class="btn">Copy</button><button class="btn">Retry</button></div></div>
+        <div class="toast ok"><div class="line"><span class="ic">&#10003;</span><span class="txt">2 duplicates merged</span><button class="x" aria-label="Close">&#10005;</button></div><div class="acts"><button class="btn">Undo</button></div></div>
+        <div class="toast ok"><div class="line"><span class="ic">&#10003;</span><span class="txt">Playlist created</span><button class="x" aria-label="Close">&#10005;</button></div></div>
+        <button class="more">4 more</button>
+      </div></div>
+  </section>
+
+  <section class="screen">
+    <h2><span class="num">4</span>A list that failed to load</h2>
+    <p class="caption">Today some lists simply look empty. New: a line where the list would be. No box, so a stopped backend does not flood the screen.</p>
+    <div class="two">
+      <div><p class="tag">Today</p><div class="app"><div class="view" style="min-height:90px;color:var(--ink-secondary)">No USB devices found</div></div></div>
+      <div><p class="tag">New</p><div class="app"><div class="view" style="min-height:90px"><div class="fail"><span style="flex:1">Could not search for USB devices</span><button class="btn">Retry</button></div></div></div></div>
+    </div>
+  </section>
+
+  <section class="screen">
+    <h2><span class="num">5</span>Long jobs: the bar at the bottom also shows the end</h2>
+    <p class="caption">No separate job centre. The import bar that already exists stays after the end until you close it, and other long jobs report there too.</p>
+    <div class="two">
+      <div><p class="tag">Running (as today)</p><div class="banner"><span>Importing 31 of 50</span><span class="track"><i></i></span><button class="btn">Open</button></div></div>
+      <div><p class="tag">Finished (new)</p><div class="banner"><span style="flex:1">Import finished: 48 added, <span style="color:var(--bad)">2 failed</span></span><button class="btn">Show failed</button><button class="btn">Close</button></div></div>
+    </div>
+  </section>
+
+  <section class="screen">
+    <h2><span class="num">6</span>Try it</h2>
+    <p class="caption">Click a button several times. Switch the corner to compare.</p>
+    <div class="try">
+      <button class="btn" data-l="ok" data-t="Profile saved">Save profile</button>
+      <button class="btn" data-l="info" data-t="Building label playlists">Info</button>
+      <button class="btn" data-l="warn" data-t="Renamed 118 files, 2 skipped">Warning</button>
+      <button class="btn" data-l="bad" data-t="Select at least one playlist to sync">Error</button>
+      <button class="btn" data-l="bad" data-s="1" data-t="USB sync failed">Serious error</button>
+      <button class="btn" data-n="1">Different message each time</button>
+      <button class="btn" id="corner">Corner: top right</button>
+    </div>
+    <div class="app"><div class="bar">Music Library Manager<span class="win"><span>&#8211;</span><span>&#9633;</span><span>&#10005;</span></span></div><div class="view" style="min-height:360px"></div><div class="stack" id="live" aria-live="polite"></div></div>
+  </section>
+</div>
+<script>
+  // Optional demo of the rules: merge equal texts, errors first, three visible, cap 8, pause on hover.
+  const live = document.getElementById('live'), MS = { ok: 3000, info: 5000, warn: 8000, bad: 8000 }, IC = { ok: '\u2713', info: 'i', warn: '!', bad: '\u2715' };
+  let list = [], all = false, hover = false, n = 0;
+  function add(l, t, sticky) {
+    const old = list.find((x) => x.l === l && x.t === t);
+    list = list.filter((x) => x !== old);
+    list.unshift({ l, t, sticky, c: old ? old.c + 1 : 1, left: MS[l] });
+    if (list.length > 8) { const i = list.map((x) => x.l !== 'bad').lastIndexOf(true); list.splice(i < 0 ? list.length - 1 : i, 1); }
+    draw();
+  }
+  function el(tag, cls, text) { const e = document.createElement(tag); e.className = cls; if (text) e.textContent = text; return e; }
+  function draw() {
+    live.replaceChildren();
+    const s = [...list.filter((x) => x.l === 'bad'), ...list.filter((x) => x.l !== 'bad')];
+    (all ? s : s.slice(0, 3)).forEach((x) => {
+      const b = el('div', 'toast ' + x.l), r = el('div', 'line'), c = el('button', 'x', '\u2715');
+      c.setAttribute('aria-label', 'Close'); c.onclick = () => { list = list.filter((y) => y !== x); draw(); };
+      r.append(el('span', 'ic', IC[x.l]), el('span', 'txt', x.t)); if (x.c > 1) r.append(el('span', 'cnt', '\u00d7 ' + x.c));
+      r.append(c); b.append(r); live.append(b);
+    });
+    if (s.length > 3) { const m = el('button', 'more', all ? 'Show less' : s.length - 3 + ' more'); m.onclick = () => { all = !all; draw(); }; live.append(m); } else all = false;
+  }
+  live.onmouseenter = () => { hover = true; }; live.onmouseleave = () => { hover = false; };
+  setInterval(() => {
+    if (hover || live.contains(document.activeElement)) return;
+    const before = list.length; list.forEach((x) => { if (!x.sticky) x.left -= 200; }); list = list.filter((x) => x.left > 0);
+    if (list.length !== before) draw();
+  }, 200);
+  document.querySelectorAll('.try [data-t]').forEach((b) => { b.onclick = () => add(b.dataset.l, b.dataset.t, !!b.dataset.s); });
+  document.querySelector('[data-n]').onclick = () => add('ok', 'Track ' + ++n + ' added', false);
+  document.getElementById('corner').onclick = (e) => { e.target.textContent = 'Corner: ' + (live.classList.toggle('bottom') ? 'bottom' : 'top') + ' right'; };
+</script>
+</body>
+</html>

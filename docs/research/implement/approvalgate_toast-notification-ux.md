@@ -4,7 +4,7 @@ title: Toast-Notification UX — Limit, Position & Styling
 owner: tb
 created: 2026-06-09
 last_updated: 2026-12-26
-tags: []
+tags: [frontend, ux, notifications]
 related: []
 supersedes: []
 superseded_by: []
@@ -25,6 +25,9 @@ superseded_by: []
 - 2026-10-11 — `research/drafting_` — ported from `origin/claude/intelligent-volhard-08ac03@a74fada` on 2026-10-11 (branch never merged, doc existed only there). Content verbatim; state unchanged — Stage 1 sections still template, no Idea Verification yet.
 - 2026-12-26 — `research/exploring_` — Stage 1 filled from a count over 181 frontend files at `origin/main` ccf09a5 (346 toast calls, 324 catch handlers); idea check PASS
 - 2026-12-26 — `research/evaluated_` — six findings (store measured in Node, 9 silent user actions, 12 long jobs, sources fetched); Recommendation = Option B, one host on react-hot-toast, no job centre
+- 2026-12-26 — `implement/draftplan_` — plan written: rule set, 8 steps, 6 tasks; task 1 alone covers the Original Idea
+- 2026-12-26 — `implement/review_` — self-review PASS (no separate reviewer agent)
+- 2026-12-26 — `implement/approvalgate_` — Approval Summary + mockup ready; five decisions for the user
 
 ## Original Idea (verbatim — never edit)
 
@@ -287,173 +290,184 @@ Views outside `KEEP_ALIVE_VIEWS` (`frontend/src/main.jsx:256`) unmount on leavin
 
 ## Implementation Plan
 
-Stage 3 Planner-Agent. Concrete enough that someone else executes without re-deriving.
-
 ### Scope
-- **In:** …
-- **Out:** …
+- **In:** one host + rule set (task 1); error details + the silent user actions (2); retry line for lists (3); job end in the import banner (4); undo buttons (5); one language (6).
+- **Out:** track editor + waveform files, USB sync all 10 s limit, new backend routes, message history, uncaught-error toast.
+
+### Rule set
+| Level | Colour | Stays | Use |
+|---|---|---|---|
+| success | `--ok` | 3 s | done, nothing to do |
+| info | `--info` | 5 s | something started / nothing to do |
+| warning | `--amber` | 8 s | done with exceptions |
+| error, plain | `--bad` | 8 s | user can fix it now |
+| error with details or button | `--bad` | until closed | server / file error, retry, restart |
+| loading | spinner | until resolved, same id | work ≤ 1 min; longer → banner |
+
+- Explicit `duration` at a call wins.
+- Position: top right, 48 px from the top (40 px bar + 8), 12 px from the right; newest on top; width 360 px.
+- Equal = same level + same plain text, still visible → one box, "× N", time restarts. Boxes with own `id` keep today's update behaviour, never merged.
+- Visible 3; open errors + loading first; rest behind "N more" (click = show all).
+- Store cap 8: oldest success / info / warning goes first, never error / loading (else pushed out at 20, F2). 8+ errors: oldest error without button goes.
+- Hover or keyboard focus pauses the time. Every box has a close X.
+- Undo only with a real backend undo; then 10 s.
+- Role: `status`; errors `alert`.
 
 ### Step-by-step
-1. …
+1. `toastRules.js`: pure `collapse`, `capStore`, `splitVisible`, `durationFor` + node tests.
+2. `ToastHost.jsx` on `useToaster()`; replaces `<Toaster>` in `main.jsx`; times + limits in `constants.js`.
+3. `ToastContext.jsx`: keep `useToast()` + `addToast(message, type, duration)`; forward to react-hot-toast; add `warning`; drop own host + state.
+4. `notifyError(title, err)`: short line + fold-out (time, method + path without query, status, detail) + copy. Use it in `main.jsx` (3 places), `UsbView`, `XmlCleanView`, `ImportView`.
+5. `LoadFailed.jsx`: inline "Could not load … [Retry]"; into the group B views.
+6. `jobEnd.js` + `ImportProgressBanner`: running line as today, then end line "12 imported, 2 failed" until closed. Pollers of format converter, phrase batch, duplicate scan, quality scan, metadata fixer, XML cleaner move above the views.
+7. Undo button for the five routes of F6.
+8. Texts in the chosen language.
 
 ### Files touched
-Path + role (read / edit / new):
-- `<path>` — <role> — <why>
+- `frontend/src/utils/toastRules.js` + `toastRules.test.js` — new — rules
+- `frontend/src/components/ToastHost.jsx` — new — display
+- `frontend/src/components/ToastContext.jsx` — edit — forward
+- `frontend/src/main.jsx` — edit — host swap (task 1), 3 catches (task 2)
+- `frontend/src/config/constants.js` — edit — times, limits
+- `frontend/src/utils/notifyError.js` + test — new — task 2
+- `frontend/src/components/UsbView.jsx`, `XmlCleanView.jsx`, `ImportView.jsx` — edit — task 2
+- `frontend/src/components/LoadFailed.jsx` — new — task 3, plus ~14 views (some rows of group B still to be read)
+- `frontend/src/utils/jobEnd.js` + test — new; `ImportProgressBanner.jsx` + six views / hooks — edit — task 4
 
 ### Testing
-High-level (see `## Test Plan` for concrete pytest/cargo cases):
-- …
+- Rules in `node:test`; look, hover, keyboard, window buttons on the PC.
 
 ### Risks & rollback
-- …
+- Hidden view-header button for some seconds → PC check in Library, USB, SoundCloud; 360 px, X.
+- `main.jsx` also changed by PR 173 / 174 → smallest edit, merge main first.
+- Rollback: revert the task's PR; no data, no settings changed.
 
 ## Threat Model
 
-Stage 3 Threat-Modeller-Agent. Required when feature touches: auth, `require_session`, filesystem (paths in / out), `master.db` writes, network, secrets, user-supplied paths. Otherwise: **"N/A — no security surface."**
+Small surface: error details show server answers.
 
 ### Assets
-- … (data, secrets, attacker goal)
+- session token, SoundCloud token
 
 ### Trust boundaries
-- … (which layer trusts which input)
+- backend / remote error text → screen + clipboard
 
 ### Threats (STRIDE-light)
 | ID | Threat | Mitigation in plan | Test covers |
 |---|---|---|---|
-| T1 | … | step N / file X | test_… |
+| T1 | token in details or clipboard (axios error carries headers) | step 4: fixed list of fields, never `config` / `headers`; path without query | T6 |
+| T2 | HTML in an error text | React text nodes only | T6 |
 
 ### Residual risk
-- ≤60 words — what cannot be eliminated, why acceptable.
+- Backend detail may contain a local file path; own PC, wanted for diagnosis.
 
 ## Migration Path
 
-Stage 3 Migration-Path-Agent. Required when feature changes: DB schema, file layout, settings/config shape, IPC contract, on-disk caches, USB export bytes. Otherwise: **"N/A — no migration."**
-
-### Before → After
-- Data shape today: …
-- Data shape after: …
-- Existing-data handling: in-place migrate / lazy on read / one-shot backfill
-
-### Backfill / forward-compat
-- Migration script: `<file>` (or "no script — schema-additive")
-- Old client reads new data: yes/no — how degraded
-- Rollback: restore via `<backup>` / re-run reverse migration `<file>`
-
-### User-visible behavior during migration
-- … (downtime, progress UI, can app start before complete?)
+**N/A — no migration.** No settings, no stored data. `useToast()` and `toast.*` calls stay valid.
 
 ## Performance Budget
 
-Stage 3 Perf-Budget-Agent. Numbers, not "fast". If feature has no perceptible runtime cost: **"N/A — analysis-only / one-shot."**
-
 | Path | Budget | Measured today | Source |
 |---|---|---|---|
-| <e.g. POST /api/duplicates/scan> | p95 ≤ 800ms / 50MB peak | … | `tests/perf/…` or "untested" |
+| Re-render of `App` / track list per toast | 0 | not measured; `useToast` value is memoised (`ToastContext.jsx:35-41`) | T8 |
+| Store entries | ≤ 8 | 20 (hot), no limit (own) | F2 |
 
 ### Worst-case scenario
-- Input shape: <e.g. 50k tracks, 200 dupes>
-- Expected impact: …
-- Mitigation if exceeded: …
+- Input: backend down, 40 different errors in a burst.
+- Impact: 3 boxes + "N more".
+- Mitigation if exceeded: group B never uses toasts.
 
 ## API / UX Surface
 
-Stage 3 Planner-Agent. What is added / changed at every layer the user / frontend touches.
-
 ### Backend (FastAPI)
-- New routes: `<METHOD> <path>` — auth: `require_session`? rate-limited? lock?
-- Changed routes: `<METHOD> <path>` — what changed in request/response shape
+- none
 
 ### Frontend (React)
-- New components / hooks / IPC calls (axios + invoke):
-- Changed components: …
+- New: `ToastHost`, `toastRules`, `notifyError`, `LoadFailed`, `jobEnd`.
+- Changed: `ToastContext` (+ `warning`), `ImportProgressBanner` (end line), views of tasks 2-5.
+- Call options new: `level`, `details`, `action`.
 
 ### Tauri (Rust commands)
-- New `#[tauri::command]`s: …
-- Changed signatures: …
+- none
 
 ### CLI / sidecar logs
-- New stdout markers (e.g. `LMS_TOKEN=`-style): …
+- none
 
 ## Telemetry
 
-Stage 3 Planner-Agent. How we know it works after ship. ≤80 words. Otherwise: **"N/A — no runtime behavior to observe."**
-
-- Log markers (`logger.info("op=… …")`): …
-- Counters / timing: …
-- Health-endpoint surface: …
-- User-visible status (toast, statusline, dashboard tile): …
+- Existing console / log lines at each catch stay.
+- `notifyError` logs once per shown error (title + status).
+- No counters sent anywhere.
 
 ## Test Plan
 
-Stage 3 Test-Plan-Agent. Concrete test cases, one row per. Must cover Threat Model + Migration + Perf budgets.
-
 | ID | Layer | Test file | Case | Covers (Threat / OQ / Step) |
 |---|---|---|---|---|
-| T1 | py | `tests/test_<area>.py::test_<case>` | … | Threat T1 |
-| T2 | rust | `src-tauri/src/audio/.../tests` | … | Step 3 |
-| T3 | js | `frontend/src/**/*.test.js` | … | OQ 2 |
-| T4 | integration | `tests/test_<integration>.py` | end-to-end happy path | full flow |
-| T5 | perf | `tests/perf/<file>.py` (new) | p95 budget vs target | Perf table row N |
+| T1 | js | `frontend/src/utils/toastRules.test.js` | 25 equal texts → 1 entry, count 25; other level or own id not merged | Step 1, OQ 1 |
+| T2 | js | same | 40 different texts → 8 entries, sticky error + loading kept | Step 1, Perf 2 |
+| T3 | js | same | 3 visible, errors first, "N more" = rest | Step 1 |
+| T4 | js | same | time per level; explicit duration wins; button → no end | Step 1 |
+| T5 | js | `frontend/src/components/toastContext.test.js` | `addToast(text, type, ms)` forwards level + time; `warning` exists | Step 3 |
+| T6 | js | `frontend/src/utils/notifyError.test.js` | details without headers, token, query; HTML stays text | Step 4, T1, T2 |
+| T7 | js | `frontend/src/utils/jobEnd.test.js` | running → done / partly failed / failed / lost job | Step 6 |
+| T8 | PC | manual | "Profile saved" × 25; window buttons free; hover + Tab pause; no list re-render (React profiler) | Step 2, Perf 1 |
+| T9 | PC | manual | six silent actions with stopped backend show an error; list shows retry | Step 4, 5 |
+| T10 | PC | manual | start converter, leave the view → end line appears; undo works on a library copy; no mixed language | Step 6, 7, 8 |
 
 ## Task Queue
 
-<!--
-Small, individually-committable implementation tasks. Written by research-plan (Stage 3),
-approved by the user at the Approval Gate. research-implement works ONE task per branch:
-routine/<slug>-task-<N>. 1 task = 1 feature = 1 PR. Tick - [x] when the PR is merged.
-Keep tasks small — a task too big to review in one PR must be split.
-Each task should map back to a Step in ## Implementation Plan and have ≥1 row in ## Test Plan.
--->
-
-- [ ] <task — small, single-purpose, independently testable> — covers Step N, tests T<m>, T<n>
+- [ ] Task 1 (first step): one toast host with merge, limit, times, top right; `useToast` forwards — covers Step 1, 2, 3, tests T1, T2, T3, T4, T5, T8
+- [ ] Task 2: error details + the six silent user actions outside the editor — covers Step 4, tests T6, T9
+- [ ] Task 3: "Could not load — Retry" in lists — covers Step 5, tests T9
+- [ ] Task 4: job end in the import banner (split per job source if the PR grows) — covers Step 6, tests T7, T10
+- [ ] Task 5: undo button on the five undoable actions — covers Step 7, tests T10
+- [ ] Task 6: one language for all messages — covers Step 8, tests T10
 
 ## Review
 
-Stage 3 Reviewer-Agent (`review_`). Unchecked box or rework reason → `rework_`.
+Self-review 2026-12-26 by the worker that wrote the plan; no separate reviewer agent ran.
 
-- [ ] Plan addresses all goals
-- [ ] Plan matches `## Original Idea` — no scope-creep
-- [ ] Open questions answered or deferred
-- [ ] Prior Art referenced — no duplicated past work
-- [ ] Threat Model present + each threat has a test (or N/A justified)
-- [ ] Migration Path present + rollback documented (or N/A justified)
-- [ ] Performance Budget set + worst-case scenario documented (or N/A justified)
-- [ ] API / UX Surface enumerated for every layer touched
-- [ ] Telemetry defined for shipped behavior (or N/A justified)
-- [ ] Test Plan covers every Threat + every Step + every Perf row
-- [ ] Task Queue items are small + independently committable + reference Steps + Tests
-- [ ] Dependencies audited — new libs have Schicht-A entries
-- [ ] Risk mitigations defined
-- [ ] Rollback path clear
-- [ ] Affected docs identified (`architecture.md`, `FILE_MAP.md`, indexes, `CHANGELOG.md`)
+- [x] Plan addresses all goals
+- [x] Plan matches `## Original Idea` — tasks 2-6 go beyond it (asked for in the task of 2026-12-26), each can be dropped alone
+- [x] Open questions answered or deferred
+- [x] Prior Art referenced — no duplicated past work
+- [x] Threat Model present + each threat has a test (or N/A justified)
+- [x] Migration Path present + rollback documented (or N/A justified)
+- [x] Performance Budget set + worst-case scenario documented (or N/A justified)
+- [x] API / UX Surface enumerated for every layer touched
+- [x] Telemetry defined for shipped behavior (or N/A justified)
+- [x] Test Plan covers every Threat + every Step + every Perf row
+- [x] Task Queue items are small + independently committable + reference Steps + Tests (task 4 = largest, split allowed)
+- [x] Dependencies audited — no new libs
+- [x] Risk mitigations defined
+- [x] Rollback path clear
+- [x] Affected docs identified: `docs/features/shell.toml`, maps, `changelog.d/`
 
 **Rework reasons:**
-- …
+- none
 
 ## Approval Summary
 
-Stage 3 Mockup+Summary-Agent (after Plan-Reviewer PASS). **Plain user-facing English — NOT Caveman.** This block is what the user reads to decide yes/no. ≤200 words. No `file:line` jargon — describe effects, not internals.
-
-- **What it does:** 1–2 sentences, plain language. What the feature gives the user.
-- **What you'll notice:** bullet list of user-visible effects (new button, faster scan, new export option, …).
-- **Scope:** N files touched · N tasks · effort S/M/L · risk low/med/high.
-- **Rollback:** one line — how it's undone if you dislike it after merge.
+- **What it does:** all short messages come from one place with one look and fixed rules. Clicking "Save" 25 times gives one box with "× 25" instead of 20 boxes.
+- **What you'll notice:**
+  - Messages sit top right under the window buttons, square, at most three at once.
+  - Errors stay longer; serious ones stay until you close them and can show and copy details.
+  - Later steps: failed clicks no longer stay silent, a list that failed to load says so, long jobs tell you how they ended even if you left the page, undo where the app can really undo.
+- **Your decisions (recommendation):**
+  1. Corner: top right (yes) or bottom right.
+  2. Errors: 8 seconds, serious ones until closed (yes).
+  3. Separate job centre: no, extend the import bar.
+  4. Language: English everywhere (yes) or German.
+  5. How far: task 1 only, or all six (all, one by one).
+- **What can go wrong:** a box can cover a button at the top right for some seconds.
+- **Scope:** first step about 6 files, small, low risk. All six tasks: about 30 files, medium.
+- **Rollback:** each step is undone on its own; no data is changed.
 - **Mockup:** see `## Mockup` below.
 
 ## Mockup
 
-Stage 3 Mockup+Summary-Agent. Adaptive to feature type — decide from `## API / UX Surface`:
-
-- **UI feature** (has frontend components): write a self-contained static wireframe to `docs/research/mockups/<slug>.html` (inline CSS, no build step, no external assets — open in a browser locally). Fill the **UI** block below. Leave the **Backend** block empty/removed.
-- **Backend / DSP / USB / DB feature** (no visible UI): fill the **Backend** block with a concrete example — sample API request/response, CLI/log output, or before→after data (metadata tags, USB tree, DB rows). Show the shape the user will actually see. Leave the **UI** block empty/removed.
-
 ### UI — mockup file
-- `docs/research/mockups/<slug>.html` — <one-line layout + key-interaction description>
-
-### Backend — concrete example
-```text
-<sample response / CLI output / before→after — the user-visible shape>
-```
+- [`docs/research/mockups/toast-notification-ux.html`](../mockups/toast-notification-ux.html) — today vs new, the five levels, stack of three with "N more", error with fold-out details, list that failed to load, import bar with end line; a small try-out area (click = message, corner top / bottom right). Texts in English. Not opened in a browser by the author.
 
 ---
 
@@ -511,8 +525,8 @@ Required by `archived/*`. Stage 4 Doc-Sync-Agent populates the checklist; user s
 
 ## Links
 
-- Code: <file:line or PR>
-- External docs: <url>
-- Related research: <slugs>
-- Supersedes: <slug or none>
-- Superseded by: <slug or none>
+- Code: `frontend/src/main.jsx:1347`, `frontend/src/components/ToastContext.jsx`, `frontend/src/components/ImportProgressBanner.jsx`
+- External docs: see Findings F3
+- Related research: drafting_performance-overhaul
+- Supersedes: none
+- Superseded by: none
