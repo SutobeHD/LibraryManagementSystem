@@ -1,0 +1,117 @@
+{
+  "about": [
+    "Rule strings of Rekordbox intelligent playlists (djmdPlaylist.SmartList) for tests/test_smart_list_rules.py.",
+    "origin real = byte for byte from a public source. library-condition = operators, numbers and attributes documented as copied from a real library in tests/test_rekordbox_smart_list_rules.py; texts and My Tag ids replaced, NODE ids made up. synthetic = written for the tests, never seen in a Rekordbox library.",
+    "raw = positions of the conditions the model must keep without interpreting them."
+  ],
+  "rows": [
+    {
+      "name": "date added in the last 12 months",
+      "origin": "real",
+      "source": "pyrekordbox issue #131",
+      "xml": "<NODE Id=\"-172839171\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"stockDate\" Operator=\"6\" ValueUnit=\"month\" ValueLeft=\"12\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "artist is",
+      "origin": "library-condition",
+      "xml": "<NODE Id=\"100000001\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"artist\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-1\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "genre does not contain, twice",
+      "origin": "library-condition",
+      "xml": "<NODE Id=\"100000002\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"9\" ValueUnit=\"\" ValueLeft=\"text-2\" ValueRight=\"\"/><CONDITION PropertyName=\"genre\" Operator=\"9\" ValueUnit=\"\" ValueLeft=\"text-3\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "bpm greater",
+      "origin": "library-condition",
+      "xml": "<NODE Id=\"100000003\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"bpm\" Operator=\"3\" ValueUnit=\"0\" ValueLeft=\"15900\" ValueRight=\"0\"/></NODE>"
+    },
+    {
+      "name": "bpm less",
+      "origin": "library-condition",
+      "xml": "<NODE Id=\"100000004\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"bpm\" Operator=\"4\" ValueUnit=\"0\" ValueLeft=\"14100\" ValueRight=\"0\"/></NODE>"
+    },
+    {
+      "name": "genre is empty",
+      "origin": "library-condition",
+      "xml": "<NODE Id=\"-100000005\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "no stars and longer than 2 minutes",
+      "origin": "library-condition",
+      "xml": "<NODE Id=\"-100000006\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"rating\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"\" ValueRight=\"\"/><CONDITION PropertyName=\"duration\" Operator=\"3\" ValueUnit=\"\" ValueLeft=\"120\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "colour is purple",
+      "origin": "library-condition",
+      "xml": "<NODE Id=\"-100000007\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"grouping\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"8\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "genre is, tag not set",
+      "origin": "library-condition",
+      "xml": "<NODE Id=\"-100000008\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-4\" ValueRight=\"\"/><CONDITION PropertyName=\"myTag\" Operator=\"9\" ValueUnit=\"\" ValueLeft=\"20417356\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "tag set, negative id",
+      "origin": "library-condition",
+      "xml": "<NODE Id=\"100000009\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"-412207318\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "box ticked, all",
+      "origin": "synthetic",
+      "xml": "<NODE Id=\"200000001\" LogicalOperator=\"1\" AutomaticUpdate=\"1\"><CONDITION PropertyName=\"genre\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"text-5\" ValueRight=\"\"/><CONDITION PropertyName=\"bpm\" Operator=\"5\" ValueUnit=\"0\" ValueLeft=\"12000\" ValueRight=\"12850\"/></NODE>"
+    },
+    {
+      "name": "box ticked, any",
+      "origin": "synthetic",
+      "xml": "<NODE Id=\"-200000002\" LogicalOperator=\"2\" AutomaticUpdate=\"1\"><CONDITION PropertyName=\"rating\" Operator=\"5\" ValueUnit=\"\" ValueLeft=\"3\" ValueRight=\"5\"/><CONDITION PropertyName=\"rating\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"4\" ValueRight=\"0\"/></NODE>"
+    },
+    {
+      "name": "umlaut",
+      "origin": "synthetic",
+      "xml": "<NODE Id=\"200000003\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"artist\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"Müßige Töne\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "ampersand",
+      "origin": "synthetic",
+      "xml": "<NODE Id=\"200000004\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"label\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-6 &amp; text-7\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "quote sign",
+      "origin": "synthetic",
+      "xml": "<NODE Id=\"200000005\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"name\" Operator=\"10\" ValueUnit=\"\" ValueLeft=\"&quot;text-8&quot; it's\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "angle brackets",
+      "origin": "synthetic",
+      "xml": "<NODE Id=\"200000006\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"comments\" Operator=\"11\" ValueUnit=\"\" ValueLeft=\"&lt;text-9&gt;\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "absolute dates",
+      "origin": "synthetic",
+      "xml": "<NODE Id=\"200000007\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"dateReleased\" Operator=\"5\" ValueUnit=\"\" ValueLeft=\"2025-01-31\" ValueRight=\"2026-02-28\"/><CONDITION PropertyName=\"dateCreated\" Operator=\"3\" ValueUnit=\"\" ValueLeft=\"2024-02-29\" ValueRight=\"\"/><CONDITION PropertyName=\"stockDate\" Operator=\"7\" ValueUnit=\"day\" ValueLeft=\"90\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "every other property",
+      "origin": "synthetic",
+      "xml": "<NODE Id=\"200000008\" LogicalOperator=\"2\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"album\" Operator=\"2\" ValueUnit=\"\" ValueLeft=\"text-10\" ValueRight=\"\"/><CONDITION PropertyName=\"albumArtist\" Operator=\"2\" ValueUnit=\"\" ValueLeft=\"text-10\" ValueRight=\"\"/><CONDITION PropertyName=\"producer\" Operator=\"2\" ValueUnit=\"\" ValueLeft=\"text-10\" ValueRight=\"\"/><CONDITION PropertyName=\"mixName\" Operator=\"2\" ValueUnit=\"\" ValueLeft=\"text-10\" ValueRight=\"\"/><CONDITION PropertyName=\"remixedBy\" Operator=\"2\" ValueUnit=\"\" ValueLeft=\"text-10\" ValueRight=\"\"/><CONDITION PropertyName=\"key\" Operator=\"2\" ValueUnit=\"\" ValueLeft=\"text-10\" ValueRight=\"\"/><CONDITION PropertyName=\"originalArtist\" Operator=\"2\" ValueUnit=\"\" ValueLeft=\"text-10\" ValueRight=\"\"/><CONDITION PropertyName=\"fileName\" Operator=\"2\" ValueUnit=\"\" ValueLeft=\"text-10\" ValueRight=\"\"/><CONDITION PropertyName=\"year\" Operator=\"5\" ValueUnit=\"\" ValueLeft=\"1990\" ValueRight=\"1999\"/><CONDITION PropertyName=\"counter\" Operator=\"4\" ValueUnit=\"\" ValueLeft=\"3\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "unknown property",
+      "origin": "synthetic",
+      "raw": [
+        0
+      ],
+      "xml": "<NODE Id=\"200000009\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"futureThing\" Operator=\"3\" ValueUnit=\"unit\" ValueLeft=\"1\" ValueRight=\"2\"/><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-11\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "operator the property does not have",
+      "origin": "synthetic",
+      "raw": [
+        0,
+        1
+      ],
+      "xml": "<NODE Id=\"200000010\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"myTag\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"20417356\" ValueRight=\"\"/><CONDITION PropertyName=\"genre\" Operator=\"12\" ValueUnit=\"\" ValueLeft=\"text-12\" ValueRight=\"\"/></NODE>"
+    }
+  ]
+}

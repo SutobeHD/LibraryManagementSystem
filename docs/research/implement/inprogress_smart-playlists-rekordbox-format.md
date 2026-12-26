@@ -772,11 +772,22 @@ Stage 4. One row per task PR. `research-implement` appends; user notes merge aft
 
 | Task | Branch | PR | CI | Std Rev | Sec Rev | Test Cov | Doc Sync | Merged |
 |---|---|---|---|---|---|---|---|---|
+| 1 | `feat/smart-list-rules` | #PRNUM | pending | pending | pending | pending | pending | — |
 | … | `routine/<slug>-task-N` | #… | pass/fail | pass/fail | pass/fail | pass/fail | pass/fail | YYYY-MM-DD |
 
 ## Implementation Log
 
 Stage 4 Code-Agent + Approach-Probe. Dated entries. What built / surprised / changed-from-plan.
+
+### 2026-12-26 — Implementation (task 1)
+- Built: `app/smart_list_rules.py` (model, `parse`, `serialize`, codecs, JSON, `from_app_criteria`), `tests/test_smart_list_rules.py` (T1–T9 + 2000 seeded random rules + 3000 damaged ones; 161 pass), `tests/fixtures/rekordbox_smart_lists.json` (20 rules). 18 deliberate faults in the module, each one turns tests red. No caller yet, no behavior change.
+- Surprised: `rating` with stars carries the filler `0` in the unused right value, "no stars" an empty string; both now come from `make_condition`. No plan / real-row contradiction found.
+- Deviation from plan — **fixture without the 38 real rows**: reading them needs a `master.db` copy opened by an agent, which was denied → fallback of Step 1 (review round 1, reason 6): #131 sample (byte-real) + 9 rules rebuilt from the conditions in `tests/test_rekordbox_smart_list_rules.py` + 10 synthetic. The 38 join later; T14 (Task 2) needs them. T1 therefore proves the shape on 1 byte-real row, not on 39.
+- Deviation — My Tag ids in the fixture are made up too (same length), NODE ids of the 9 rebuilt rules as well (the source file does not hold them).
+- Deviation — stricter than T6: any `<!` / `<?`, missing or extra attributes, text between elements and line breaks inside a value are refused, because they could not be written back unchanged.
+- Deviation — `raw` also covers a known property with an unreadable value (e.g. `ValueUnit="week"`); it is decided by content, never by the client's claim. Task 4b must compare raw rows with the stored rule (TM4), `from_json` does not.
+- Converter: unit never stored on an old date condition → read as days, fractions cut off, ratings between two stars rounded — one report line each; `<` / `>` ratings move to the side that keeps the same tracks.
+- Unproven, marked so in the code: escaped characters, absolute dates, `<NODE …></NODE>` for an empty rule, `Id="0"`, effect of `AutomaticUpdate="1"`.
 
 ### YYYY-MM-DD — Approach Probe (task N)
 - Sketches considered: A (…), B (…), C (…)
