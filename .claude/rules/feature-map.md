@@ -113,7 +113,7 @@ The user answers by click on the dev dashboard (`/devboard`) and must never have
 - `status`: `offen` → `beantwortet` (with `antwort` + `datum`), or `zurueckgestellt` ("Später": set aside by the user, no `antwort`, still answerable, does not count as waiting). Never answer or set aside for the user.
 - An answer to a `gate` question is carried out as `/devboard` → "Take over clicked answers" says.
 
-`--check` **fails** when: an open or set-aside question has fewer than 2 different options; two waiting questions share a `gate`; `gate` names no research doc; an open or set-aside question's plan is not in `approvalgate_`; a plan sits in `approvalgate_` without a question (an answer dated before the plan last reached the gate does not count, nor does the same-day answer that sent it to rework; more notes at the gate change nothing). It **warns** when a gate question is answered but the plan is still in `approvalgate_`.
+`--check` **fails** when: an open or set-aside question has fewer than 2 different options; two waiting questions share a `gate`; `gate` names no research doc; an open or set-aside question's plan is not in `approvalgate_`; a plan sits in `approvalgate_` without a question (an answer dated before the plan last reached the gate does not count, nor does the same-day answer that sent it to rework: each departure uses up the oldest answer of its stay, one that starts with "Freigeben" only on a move to `accepted_`; more notes at the gate change nothing). It **warns** when a gate question is answered but the plan is still in `approvalgate_`.
 
 ## Commands
 
