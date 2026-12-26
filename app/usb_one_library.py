@@ -24,7 +24,8 @@ import shutil
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Collection, Generator, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -701,6 +702,210 @@ class FolderNames:
         return cur / dest.name
 
 
+@dataclass
+class _NameClaim:
+    """One audio file of the library that asks for a stick path others ask for too."""
+
+    ids: list[str]
+    source: str
+    order: tuple[int, int, str]
+    planned: bool
+    #: 3 decided for the plain name in this sync, 2 the last sync put it at exactly this
+    #: path, 1 it had the plain name in another folder, 0 unknown, -1 has its own suffix.
+    rank: int = 0
+    token: str = ""
+
+
+class TrackNames:
+    """Which track keeps the plain file name when several ask for one stick path.
+
+    `Contents/<artist>/<title>/<file>` says nothing about the track, so two versions
+    with the same artist, title and file name (another master, another length) shared
+    one file: the last copy won and both rows played it. One of them keeps the plain
+    name, every other one gets ` (<token>)` before the extension. The token is the track
+    id, or in a library without stable ids (XML) a hash of the PC path.
+
+    `settle()` looks at the whole library, not only at this sync's playlists: a file of
+    the same size at the plain path passes for already copied, so a track must not move
+    in where the other one lies. The plain name stays with the track that has it, told
+    by the paths of the last sync (`usb_history.load_stick_tracks`) and by comparing the
+    file on the stick with the PC files. Only when nothing is there yet the lowest id of
+    this sync takes it. A track that has its suffix keeps it, even alone.
+
+    A track nobody shares a path with gets exactly the path it asked for. Both writers,
+    the relocation pass and the metadata sync of one sync share one instance; what it
+    decided once stays.
+    """
+
+    def __init__(
+        self, contents: Path, *, library_id: str = "", stable_ids: bool = True, path_limit: int = 0
+    ) -> None:
+        self.contents = Path(contents)
+        self.library_id = library_id
+        self.stable_ids = stable_ids
+        #: Longest whole path (FAT32), 0 = only the 255 characters of one name.
+        self.path_limit = path_limit
+        # (track id, key of the asked path) -> its path; only where paths are shared.
+        self._dests: dict[tuple[str, str], Path] = {}
+        self._shared: set[str] = set()
+
+    def dest(self, track_id: Any, raw: Path) -> Path:
+        """The path of this track, `raw` when it shares it with nobody."""
+        return self._dests.get((str(track_id), usb_history.path_key(str(raw))), raw)
+
+    def is_shared(self, track_id: Any) -> bool:
+        """True when the file name alone does not tell this track from another one."""
+        return str(track_id) in self._shared
+
+    def settle(
+        self, tracks: Iterable[tuple[Any, str, Path]], planned: Collection[str] | None = None
+    ) -> None:
+        """Decide for `(track id, PC file, asked path)` of every library track.
+
+        `planned`: the ids this sync writes, None for all of them.
+        """
+        groups: dict[str, list[tuple[str, str, Path]]] = {}
+        for tid, source, raw in tracks:
+            if source and self.contents in Path(raw).parents:
+                key = usb_history.path_key(str(raw))
+                groups.setdefault(key, []).append((str(tid), str(source), Path(raw)))
+        last: dict[str, str] = {}
+        if self.stable_ids and self.library_id:
+            last = usb_history.load_stick_tracks(self.contents.parent / "PIONEER", self.library_id)
+        on_disk = self.contents.is_dir()
+        for key, members in groups.items():
+            if all((tid, key) in self._dests for tid, _s, _r in members):
+                continue
+            raw = members[0][2]
+            by_file: dict[str, list[tuple[str, str]]] = {}
+            for tid, source, _raw in members:
+                file_key = source if len(members) == 1 else self._file_key(source)
+                by_file.setdefault(file_key, []).append((tid, source))
+            alone = len(by_file) == 1
+            claims = [
+                self._claim(file_key, own, key, raw, planned, last, on_disk, alone)
+                for file_key, own in by_file.items()
+            ]
+            if alone and claims[0].rank >= 0:
+                continue
+            owner = self._owner(claims, raw) if not alone else None
+            raw_of = {tid: r for tid, _s, r in members}
+            for claim in sorted(claims, key=lambda c: c.order):
+                token, n = claim.token, 1
+                while claim is not owner and self._taken(
+                    self._suffixed(raw, token), groups, claim.ids
+                ):
+                    n += 1
+                    token = f"{claim.token}-{n}"
+                for tid in claim.ids:
+                    own_raw = raw_of[tid]
+                    self._dests.setdefault(
+                        (tid, key), own_raw if claim is owner else self._suffixed(own_raw, token)
+                    )
+                    self._shared.add(tid)
+
+    @staticmethod
+    def _file_key(source: str) -> str:
+        """One key per PC file: two library entries of it share one file on the stick."""
+        try:
+            return os.path.normcase(str(Path(source).resolve(strict=False)))
+        except (OSError, ValueError):
+            return os.path.normcase(source)
+
+    def _taken(self, dest: Path, groups: dict[str, Any], ids: list[str]) -> bool:
+        key = usb_history.path_key(str(dest))
+        return key in groups or any(
+            tid not in ids and usb_history.path_key(str(other)) == key
+            for (tid, _k), other in self._dests.items()
+        )
+
+    def _claim(
+        self,
+        file_key: str,
+        own: list[tuple[str, str]],
+        key: str,
+        raw: Path,
+        planned: Collection[str] | None,
+        last: dict[str, str],
+        on_disk: bool,
+        alone: bool,
+    ) -> _NameClaim:
+        orders = sorted((0, int(t), t) if t.isdecimal() else (1, 0, t) for t, _s in own)
+        ids = [t for _n, _i, t in orders]
+        if self.stable_ids:
+            tokens = ids
+            order = orders[0]
+        else:
+            path = self._file_key(own[0][1]).replace("\\", "/")
+            tokens = [hashlib.sha1(path.encode(), usedforsecurity=False).hexdigest()[:8]]
+            order = (1, 0, file_key)
+        claim = _NameClaim(
+            ids=ids,
+            source=own[0][1],
+            order=order,
+            planned=planned is None or any(t in planned for t in ids),
+            token=tokens[0],
+        )
+        plain = usb_history.path_key(raw.name)
+        full = usb_history.path_key("/" + raw.relative_to(self.contents.parent).as_posix())
+        known = False
+        for tid in ids:
+            fixed = self._dests.get((tid, key))
+            before = str(fixed) if fixed is not None else last.get(tid, "")
+            if not before:
+                continue
+            before = usb_history.path_key(before)
+            if before.rsplit("/", 1)[-1] == plain:
+                exact = 3 if fixed is not None else 2 if before == full else 1
+                claim.rank = max(claim.rank, exact)
+                known = True
+                continue
+            for token in tokens:
+                name = usb_history.path_key(self._suffixed(raw, token).name)
+                if before.rsplit("/", 1)[-1] == name and claim.rank <= 0:
+                    claim.rank, claim.token, known = -1, token, True
+        # No path remembered (XML library, rekordbox.xml only): ask the stick itself.
+        if not known and on_disk and (claim.planned or not alone):
+            for token in tokens:
+                if _exists_safe(self._suffixed(raw, token)):
+                    claim.rank, claim.token = -1, token
+                    break
+        return claim
+
+    def _owner(self, claims: list[_NameClaim], raw: Path) -> _NameClaim | None:
+        """Who keeps the plain name; None when a file of unknown origin lies there."""
+        waiting = sorted(
+            (c for c in claims if c.rank >= 0),
+            key=lambda c: (-c.rank, not c.planned, not _exists_safe(Path(c.source)), c.order),
+        )
+        if not waiting:
+            return None
+        there = _existing_ci(self.contents, raw)
+        if waiting[0].rank == 3 or there is None:
+            return waiting[0]
+        content = _content_fingerprint(there)
+        for claim in waiting:
+            if content is not None and _content_fingerprint(Path(claim.source)) == content:
+                return claim
+        # Edited on the PC since: whoever had the name, or the only one without a suffix.
+        had_it = [c for c in waiting if c.rank > 0] or waiting
+        return had_it[0] if len(had_it) == 1 else None
+
+    def _suffixed(self, raw: Path, token: str) -> Path:
+        """`raw` with ` (<token>)` before the extension; a long name is cut, not the token."""
+        tail = f" ({token}){raw.suffix}"
+        room = 255 - len(tail.encode("utf-16-le")) // 2
+        if self.path_limit:
+            room = min(room, self.path_limit - len(str(raw.parent)) - 1 - len(tail))
+        stem = raw.stem
+        while stem and len(stem.encode("utf-16-le")) // 2 > room:
+            stem = stem[:-1]
+        if not stem:
+            digest = hashlib.sha1(raw.name.encode(), usedforsecurity=False).hexdigest()[:8]
+            return self.contents / f"track_{digest}{tail}"
+        return raw.with_name(stem + tail)
+
+
 def relocate_audio_files(
     usb_root: str | Path,
     planned: Iterable[tuple[Path | None, Path]],
@@ -790,6 +995,7 @@ class OneLibraryUsbWriter:
         dest_resolver: Callable[[str, str, str], Path] | None = None,
         folder_names: FolderNames | None = None,
         library_id: str = "",
+        track_names: TrackNames | None = None,
     ):
         """
         dest_resolver(artist, album, filename) -> absolute Path on the USB.
@@ -805,6 +1011,9 @@ class OneLibraryUsbWriter:
         library_id: the library the track ids belong to (`usb_metadata_sync.
         library_key`). With it the stick remembers each track's path, so a renamed
         track keeps its row and its plays (`usb_history.save_stick_tracks`).
+
+        track_names: who keeps the plain name among tracks with the same path, shared
+        with the legacy writer like `folder_names`.
         """
         if len(usb_root) == 2 and usb_root[1] == ":":
             usb_root = usb_root + "\\"
@@ -824,6 +1033,8 @@ class OneLibraryUsbWriter:
         self._library_id = library_id
         self._shared_names = folder_names
         self._names = folder_names or FolderNames(self.music_dir)
+        self._shared_track_names = track_names
+        self._track_names = track_names or TrackNames(self.music_dir, library_id=library_id)
         # Metadata sync: source track id -> {suffix: {tag key: bytes}} the stick keeps
         # from its previous ANLZ files (categories not synced, see usb_metadata_sync).
         self.anlz_keep: dict[str, dict[str, dict[Any, bytes]]] = {}
@@ -933,8 +1144,14 @@ class OneLibraryUsbWriter:
         self.ensure_structure()
         if self._shared_names is None:
             self._names = FolderNames(self.music_dir)
+        if self._shared_track_names is None:
+            self._track_names = TrackNames(
+                self.music_dir,
+                library_id=self._library_id,
+                stable_ids=getattr(source, "mode", "") != "xml",
+            )
 
-        all_tracks = list(source.iter_tracks())
+        library = all_tracks = list(source.iter_tracks())
 
         # Restrict to the playlists the user checked in the UI. Without this
         # the OneLibrary placeholder slots get overwritten with the first N
@@ -958,6 +1175,17 @@ class OneLibraryUsbWriter:
                 len(all_tracks),
                 before,
                 len(playlist_filter),
+            )
+
+        # Two tracks of the library with one path on the stick: each gets its own file.
+        if audio_copy:
+            self._track_names.settle(
+                (
+                    (t.get("id"), t["path"], self._asked_dest(t, Path(t["path"])))
+                    for t in library
+                    if t.get("path")
+                ),
+                planned={str(t.get("id")) for t in all_tracks},
             )
 
         # Another program with the database open would keep reading the old pages,
@@ -2310,7 +2538,11 @@ class OneLibraryUsbWriter:
         return self._names.apply(self._raw_dest(track, src_path))
 
     def _raw_dest(self, track: dict, src_path: Path) -> Path:
-        """The destination as the resolver spells it, before folder-name settling."""
+        """This track's own destination, before folder-name settling."""
+        return self._track_names.dest(track.get("id"), self._asked_dest(track, src_path))
+
+    def _asked_dest(self, track: dict, src_path: Path) -> Path:
+        """The destination as the resolver spells it; same-named tracks ask for one path."""
         if self._dest_resolver is not None:
             return self._dest_resolver(
                 track.get("artist") or "",
