@@ -523,7 +523,7 @@ def test_a_schema_1_store_is_migrated_and_its_rows_follow_a_rename(
     con = sqlite3.connect(qstore)
     version = con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
     con.close()
-    assert version == str(store.SCHEMA_VERSION) == "4"
+    assert version == str(store.SCHEMA_VERSION) == "5"
 
 
 def test_a_row_moves_only_to_a_track_it_clearly_belongs_to(
