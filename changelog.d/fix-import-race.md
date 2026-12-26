@@ -1,0 +1,3 @@
+- Import:
+  - Fixed: A file is no longer left out because another import (watched folder, SoundCloud download, drop) adds a track at the same moment.
+  - Fixed: A dropped file whose library check fails ends as "Failed" with the reason instead of staying "Queued".

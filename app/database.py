@@ -1279,7 +1279,7 @@ class RekordboxDB:
             return p.startswith(_STREAMING_PREFIXES)
 
         if isinstance(tracks_source, dict):
-            return {tid: t for tid, t in tracks_source.items() if not is_streaming(t)}
+            return {tid: t for tid, t in list(tracks_source.items()) if not is_streaming(t)}
         elif isinstance(tracks_source, list):
             return [t for t in tracks_source if not is_streaming(t)]
         return tracks_source

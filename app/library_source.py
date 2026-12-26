@@ -79,7 +79,7 @@ class XmlLibrarySource(LibrarySource):
         self.db = xml_db
 
     def iter_tracks(self) -> Iterable[dict]:
-        for tid, t in self.db.tracks.items():
+        for tid, t in list(self.db.tracks.items()):
             yield self._normalize(tid, t)
 
     def get_track(self, tid) -> dict | None:
@@ -139,7 +139,7 @@ class LiveLibrarySource(LibrarySource):
         self.live_db = live_db
 
     def iter_tracks(self) -> Iterable[dict]:
-        for tid, t in self.live_db.tracks.items():
+        for tid, t in list(self.live_db.tracks.items()):
             yield self._normalize(str(tid), t)
 
     def get_track(self, tid) -> dict | None:

@@ -307,7 +307,9 @@ def validate_audio_path(path_str: str) -> Path:
     # the parent dirs of imported tracks to ALLOWED_AUDIO_ROOTS at import time.
     if not is_allowed:
         known_paths = (
-            {t.get("path", "") for t in db.tracks.values()} if hasattr(db, "tracks") else set()
+            {t.get("path", "") for t in list(db.tracks.values())}
+            if hasattr(db, "tracks")
+            else set()
         )
         if str(file_path) not in known_paths and path_str not in known_paths:
             logger.warning(f"SECURITY: Blocked access to path outside allowed roots: {file_path}")
@@ -1474,7 +1476,7 @@ def get_lost_tracks() -> Response:
         logger.warning(f"Could not load playcount threshold from settings: {e}")
 
     tracks = []
-    for t in db.tracks.values():
+    for t in list(db.tracks.values()):
         try:
             pc = int(t.get("PlayCount", 0))
             if pc <= threshold:
@@ -4272,7 +4274,9 @@ def _scope_to_dict(s: _FormatSwapScope) -> dict[str, Any]:
         if not any(requested.is_relative_to(root) for root in ALLOWED_AUDIO_ROOTS):
             # Permit if every existing track under that prefix is db-known.
             known_paths = (
-                {t.get("path", "") for t in db.tracks.values()} if hasattr(db, "tracks") else set()
+                {t.get("path", "") for t in list(db.tracks.values())}
+                if hasattr(db, "tracks")
+                else set()
             )
             requested_norm = str(requested).replace("\\", "/").lower()
             if not any(
@@ -5180,9 +5184,17 @@ async def import_paths(r: ImportPathsReq):
 
     def _process_one(f: Path, tid: str) -> None:
         local_id: str | None = None
-        known = _known_import_path(f, job)
+        try:
+            known = _known_import_path(f, job)
+            if known is not None:
+                local_id = _track_id_for_path(known)
+        except Exception as exc:  # without a final status the task stays "Queued" for ever
+            logger.warning("[Drop] Library check failed for %s: %s", f, exc)
+            reason = str(exc) or type(exc).__name__
+            import_tracker.update(tid, status="Failed", progress=100, error=reason)
+            counters["skipped"] += 1
+            return
         if known is not None:
-            local_id = _track_id_for_path(known)
             import_tracker.update(
                 tid,
                 status="Skipped",
@@ -5731,10 +5743,12 @@ def _resolve_cached(p: str) -> str:
 # The helpers read the LIVE db.tracks on every call, never a per-batch
 # snapshot: a track another writer adds mid-batch (folder watcher, an
 # overlapping scan) must still count as known, or it is imported twice.
+# They loop over a list() of it: resolve() lets other threads run, and a row
+# added meanwhile ended the loop with "dictionary changed size during iteration".
 def _track_paths_snapshot() -> set[str]:
     """Resolved-path set of every track currently in the library."""
     paths: set[str] = set()
-    for t in getattr(db, "tracks", {}).values():
+    for t in list(getattr(db, "tracks", {}).values()):
         p = t.get("path") if isinstance(t, dict) else None
         if not p:
             continue
@@ -5748,7 +5762,7 @@ def _track_id_for_path(path: Path) -> str | None:
     First match wins when two tracks share a resolved path.
     """
     target = _resolve_cached(str(path))
-    for tid, t in getattr(db, "tracks", {}).items():
+    for tid, t in list(getattr(db, "tracks", {}).items()):
         p = t.get("path") if isinstance(t, dict) else None
         if p and _resolve_cached(str(p)) == target:
             return str(tid)
@@ -6920,7 +6934,9 @@ def get_analyze_capabilities():
     total_count = 0
     if hasattr(db, "tracks"):
         total_count = len(db.tracks)
-        unanalyzed_count = len([t for t in db.tracks.values() if not t.get("BPM") or t["BPM"] <= 0])
+        unanalyzed_count = len(
+            [t for t in list(db.tracks.values()) if not t.get("BPM") or t["BPM"] <= 0]
+        )
 
     return {
         "status": "ok",
