@@ -103,6 +103,189 @@ feature = "genre-normalization"
 gate = "metadata-genre-normalization"
 
 [[decision]]
+id = "label-album-zusammenfuehren"
+frage = "Was soll der Zusammenführen-Knopf bei Labels und Alben tun?"
+erklaerung = "Der Knopf soll zwei Schreibweisen desselben Labels oder Albums zu einem Eintrag machen. Heute schließt sich nur das Fenster, in der Liste ändert sich nichts. Richtig gebaut bleibt ein Eintrag mit den Tracks von beiden, und du kannst es in der App wieder trennen. Rekordbox und deine Musikdateien bleiben unverändert."
+optionen = [
+  "Richtig zusammenführen, nur in der App",
+  "Knopf bei Labels und Alben ausblenden",
+]
+empfehlung = "Richtig zusammenführen, nur in der App - der Knopf tut dann, was er verspricht, ohne Risiko für Rekordbox."
+status = "offen"
+datum = "2026-12-26"
+feature = "metadata-merge-consolidation"
+
+[[decision]]
+id = "duplikate-moegliche"
+frage = "Was soll mit Tracks passieren, die nur vielleicht doppelt sind?"
+erklaerung = "Die Duplikat-Suche hat eine Gruppe \"Possible\": gekürzte, verlängerte oder neu gemischte Fassungen, die ähnlich klingen. Beim Nachprüfen von 12 waren nur 2 wirklich Kopien. Heute kannst du sie einzeln ankreuzen und zusammenführen, aber in der Ansicht nicht anhören. Dieselbe Aufnahme in einem anderen Dateiformat gehört nicht dazu, sie gilt schon als sichere Kopie."
+optionen = [
+  "Erst anhören, dann einzeln entscheiden",
+  "Nur anzeigen, nicht zusammenführen",
+  "So lassen wie heute",
+]
+empfehlung = "Erst anhören, dann einzeln entscheiden - dafür kommt ein kleiner Player in die Ansicht. So geht keine eigene Fassung verloren."
+status = "offen"
+datum = "2026-12-26"
+feature = "duplicate-finder"
+
+[[decision]]
+id = "soundcloud-anmeldung-installiert"
+frage = "Woher bekommt die installierte App ihre Zugangsdaten für SoundCloud?"
+erklaerung = "Für die Anmeldung braucht die App einen eigenen Zugang bei SoundCloud, das ist nicht dein Passwort. Heute kennt ihn nur der Start aus dem Projektordner, in der installierten App geht die Anmeldung deshalb nicht. Fest eingebaut könnte ihn jeder auslesen, der die App bekommt."
+optionen = [
+  "Einmal in den Einstellungen eintragen",
+  "Fest in die App einbauen",
+  "Nur aus dem Projektordner starten",
+]
+empfehlung = "Einmal in den Einstellungen eintragen - die App legt sie im Windows-Passwortspeicher ab, und niemand sonst bekommt sie."
+status = "offen"
+datum = "2026-12-26"
+feature = "cross-platform-release"
+
+[[decision]]
+id = "installierte-app-testen"
+frage = "Darf Claude die fertige App auf diesem PC einmal installieren und wieder entfernen?"
+erklaerung = "Das Installationspaket wurde noch nie ausprobiert, wir kennen nur den Start aus dem Projektordner. Der Test zeigt, ob die App installiert startet, Tracks analysiert und sich sauber entfernen lässt. Vorher werden die Einstellungen der App gesichert, geprüft wird nur mit einer Kopie deiner Sammlung. Kurz erscheinen dabei Fenster und ein Eintrag im Startmenü."
+optionen = [
+  "Ja, wenn ich nicht am PC bin",
+  "Ja, jederzeit",
+  "Nein, ich installiere selbst",
+  "Erst vor einer Weitergabe",
+]
+empfehlung = "Ja, wenn ich nicht am PC bin - dann stören dich die Fenster nicht."
+status = "offen"
+datum = "2026-12-26"
+feature = "tauri-sidecar-supervisor"
+
+[[decision]]
+id = "rekordbox-runde"
+frage = "Wann machen wir die gemeinsame Prüfrunde im echten Rekordbox?"
+erklaerung = "Ein paar Dinge zeigt nur das echte Rekordbox: Tempo-Marker, Hot Cues I bis P, die bereinigte XML-Kopie, das Zusammenführen doppelter Tracks samt Rückgängig und der Abgleich mit dem Stick bei geschlossenem Rekordbox. Claude bereitet alles vor und sagt dir jeden Klick. Gearbeitet wird möglichst an einer Kopie deiner Sammlung."
+optionen = [
+  "An einem Termin, alles am Stück",
+  "In kleinen Portionen nebenbei",
+  "Erst, wenn die eigene Datenbank-Schicht steht",
+]
+empfehlung = "An einem Termin, alles am Stück - alles muss nur einmal vorbereitet werden. Der XML-Import hat unten eine eigene Karte und passt in dieselbe Runde."
+status = "offen"
+datum = "2026-12-26"
+feature = "hot-cue-16-limits"
+
+[[decision]]
+id = "fertige-teile-abnehmen"
+frage = "Welche fertigen Teile nimmst du ab?"
+erklaerung = "Beide Teile sind gebaut und auf dem PC geprüft, es fehlt nur dein Ja. Der Stick-Abgleich gleicht Bewertungen und andere Angaben zwischen PC und Stick ab; offen ist ein Lauf mit geschlossenem Rekordbox. Arbeitest du mit einer XML-Sammlung statt mit Rekordbox, macht er heute aus jeder Bewertung 5 Sterne, das wird noch behoben. Die Duplikat-Suche erkennt gleiche Aufnahmen am Klang; doppelte Einträge löschen kann sie noch nicht."
+optionen = [
+  "Stick-Abgleich abnehmen",
+  "Duplikat-Suche abnehmen",
+  "Noch nichts, ich probiere erst selbst",
+]
+mehrfach = true
+empfehlung = "Stick-Abgleich abnehmen und Duplikat-Suche abnehmen - was offen ist, bleibt als Aufgabe stehen."
+status = "offen"
+datum = "2026-12-26"
+feature = "usb-metadata-sync"
+
+[[decision]]
+id = "war-cry-grid"
+frage = "Bei \"War Cry\": Liegt das Raster von Rekordbox richtig auf dem Kick?"
+erklaerung = "Bei diesem Track sitzt das Raster der App einen halben Schlag neben dem von Rekordbox. Nur Hören zeigt, wer recht hat. Spiel ihn in Rekordbox mit eingeschaltetem Metronom ab und achte darauf, ob der Klick auf dem Kick liegt."
+optionen = [
+  "Klick liegt auf dem Kick, Rekordbox stimmt",
+  "Klick liegt dazwischen, die App stimmt",
+  "Kann ich nicht sagen",
+]
+empfehlung = "In Rekordbox eine Stelle mit klarem Kick anhören, das dauert nur kurz. Mit \"Kann ich nicht sagen\" lassen wir den Track so."
+status = "offen"
+datum = "2026-12-26"
+feature = "analysis-engine"
+
+[[decision]]
+id = "empfehlungen-lernen"
+frage = "Darf die App für bessere Empfehlungen ein großes Zusatzpaket mitbringen?"
+erklaerung = "Die App schlägt dir Tracks vor, die zu deinem Geschmack passen. Das geht auch ohne Zusatzpaket mit den Klangwerten, die sie selbst misst. Ein fertig gelerntes Klangmodell trifft vielleicht besser, macht die App aber deutlich größer und die Analyse langsamer. Geplant ist das erst nach Version 1.0."
+optionen = [
+  "Erst ohne, dann vergleichen",
+  "Ja, großes Paket erlauben",
+  "Keine lernenden Empfehlungen",
+]
+empfehlung = "Erst ohne, dann vergleichen - das Paket kommt nur, wenn die eigenen Klangwerte nicht reichen."
+status = "offen"
+datum = "2026-12-26"
+feature = "recommender-taste"
+
+[[decision]]
+id = "versionen-erkennen"
+frage = "Wie soll die App Original, Extended, Remix und Dub desselben Tracks zusammenfinden?"
+erklaerung = "Sie kann Fassungen am Titel erkennen und als Gruppe zeigen. Zusätzlich könnte sie den Klang in einer Musikdatenbank im Internet nachschlagen und so auch falsch benannte Tracks finden. Das braucht ein weiteres Programm und schickt einen Klang-Fingerabdruck ins Netz, nie die Musik. In deiner Sammlung gibt es bisher nur wenige solcher Gruppen."
+optionen = [
+  "Nur am Titel erkennen",
+  "Zusätzlich im Internet nachschlagen",
+  "Gar nicht, Funktion streichen",
+]
+empfehlung = "Nur am Titel erkennen - reicht für die wenigen Fälle und bleibt ganz auf deinem PC."
+status = "offen"
+datum = "2026-12-26"
+feature = "variant-detector"
+
+[[decision]]
+id = "bekanntheit-quelle"
+frage = "Woher soll die Anzeige \"Underground oder Mainstream\" ihre Zahlen nehmen?"
+erklaerung = "Die Anzeige soll zeigen, wie bekannt ein Track ist; gebaut ist bisher nur der Speicher dafür. Du wolltest SoundCloud und Spotify nebeneinander sehen, mit mehr Gewicht auf SoundCloud. Für Spotify müsstest du einen eigenen Entwickler-Zugang anlegen und eintragen."
+optionen = [
+  "Erst nur SoundCloud, Spotify später",
+  "SoundCloud und Spotify, ich lege Zugang an",
+  "Anzeige streichen",
+]
+empfehlung = "Erst nur SoundCloud, Spotify später - das geht ohne neuen Zugang, Spotify lässt sich ergänzen."
+status = "offen"
+datum = "2026-12-26"
+feature = "popularity-classifier"
+
+[[decision]]
+id = "handy-bewerten"
+frage = "Willst du Tracks später auch am Handy bewerten?"
+erklaerung = "Eine Seite fürs Handy, auf der du Tracks bewertest, einfärbst und mit Tags versiehst, aber nicht anhörst. Sie läuft nur, solange die App am PC offen ist und das Handy im selben WLAN hängt; verbunden wird per QR-Code. Dafür muss sich die App für dein Heimnetz öffnen. Geplant ist das erst nach Version 1.0."
+optionen = [
+  "Ja, nach Version 1.0",
+  "Ja, aber nur mit Anhören",
+  "Nein, streichen",
+]
+empfehlung = "Ja, nach Version 1.0 - bis dahin bleibt die App nur auf deinem PC erreichbar."
+status = "offen"
+datum = "2026-12-26"
+feature = "mobile-companion"
+
+[[decision]]
+id = "titel-testliste"
+frage = "Prüfst du eine Liste von Tracktiteln, damit wir die Versions-Erkennung messen können?"
+erklaerung = "Die App liest aus dem Titel, ob ein Track ein Remix, Extended oder Club Mix ist. Um zu messen, wie oft sie etwas übersieht, muss ein Mensch die richtige Antwort bestätigen. Claude schlägt sie vor, du klickst nur Ja oder Nein. Die Funktion läuft auch ohne diese Messung."
+optionen = [
+  "Ja, 50 Titel reichen",
+  "Ja, die volle Liste mit 200",
+  "Nein, ohne Messung weiter",
+]
+empfehlung = "Ja, 50 Titel reichen - das zeigt grobe Fehler. Für Dub, Instrumental und Acapella hat deine Sammlung ohnehin keine Beispiele."
+status = "offen"
+datum = "2026-12-26"
+feature = "external-track-match"
+
+[[decision]]
+id = "alte-rust-zwischenablage"
+frage = "Darf der alte, beiseitegelegte Programmstand vom Juni gelöscht werden?"
+erklaerung = "Im Juni wurde angefangene Arbeit am Audio-Teil beiseitegelegt und nie wieder angefasst. Claude hat sie mit der heutigen App verglichen: Der Code steckt in gleicher oder neuerer Form längst drin. Nur alte, ausführlichere Planungstexte zum Format-Umwandler gibt es allein dort, und der ist fertig gebaut. An der App ändert sich nichts, gelöscht ist aber endgültig."
+optionen = [
+  "Löschen",
+  "Planungstexte aufheben, Rest löschen",
+  "Alles behalten",
+]
+empfehlung = "Löschen - es fehlt nichts, was die App noch braucht."
+status = "offen"
+datum = "2026-12-26"
+feature = "rust-audio-wip-stash"
+
+[[decision]]
 id = "artist-hub-abnahme"
 frage = "Artist Hub abnehmen (Owner-Sign-off)?"
 erklaerung = "Du willst ihn selbst ausprobieren - er muss funktionieren. PC-Test 2026-11-29/30 ist grün; nach deinem Sign-off wird das Research-Doc implemented_."

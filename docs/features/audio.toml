@@ -99,7 +99,7 @@ desc = "DAW und Waveform-Editor laden das Grid des geladenen Tracks (GET /api/tr
 paths = ["frontend/src/audio/beatGrid.js", "frontend/src/audio/beatGrid.test.js"]
 depends_on = ["cues-beatgrid-io", "wavesurfer-waveform-editor"]
 related = ["dj-edit-daw", "daw-timeline-canvas", "daw-cue-loop-grid-edit", "rbep-projects"]
-todo = ["Ranking: Wellenform + Grid zusammen sichtbar prüfen, an einem AIFF- und einem Nicht-AIFF-Track (AIFF kommt inzwischen als WAV aus /api/stream)"]
+todo = ["Ranking: Wellenform + Grid zusammen sichtbar prüfen, an einem AIFF- und einem Nicht-AIFF-Track (AIFF kommt inzwischen als WAV aus /api/stream)", "Grid-Sichtprüfung gehört in den UI-Check des Track-Editors (Claude 2026-12-26)"]
 notes = "PR #77 am 2026-12-01 in main gemergt (5cead65). Der Waveform-Editor (0.4) ist heute nur im Ranking (0.2) eingebaut und holt dort das Grid; die DAW nutzt denselben Grid-Lader, das Studio selbst steht seit 2026-12-23 unter 'Nach 1.0' (deshalb dj-edit-daw nur noch unter related). 2026-11-08 nach Merge mit #64/#72 in der App geprüft: Editor lädt Grid per /api/track/{id}/beatgrid (155 BPM, Grid-Linien), Ranking holt das Grid pro Track (200). Backend-Fix im selben Branch: get_track_beatgrid las 'BeatGrid' statt 'beatGrid', Route lieferte immer []. DAW zeichnet konstante BPM ab dem ersten Downbeat; Tempowechsel stehen nur in Tempo-Map/.rbep. Ranking-simpleMode zeichnet keine Beat-Linien, Grid wirkt dort nur auf Snap."
 
 [[feature]]
@@ -199,6 +199,7 @@ name = "Non-Destructive Editor (alt)"
 status = "partial"
 desc = "Regionen, Envelopes/Fades, Palette-Clipboard, TimelineState."
 paths = ["frontend/src/components/editor/", "frontend/src/audio/TimelineState.js"]
+todo = ["Alten Editor mit dem letzten Schritt des Track-Editors entfernen (Claude 2026-12-26)"]
 notes = "Verwaist, nirgends gemountet (nur EditorBrowser wird genutzt). EditorBrowser-Cover gefixt 2026-11-25: URL war /api/artwork/<Pfad> (Mount, 404), jetzt /api/artwork?path= wie TrackTable/Player - PC-Test: neue URL liefert das Library-Cover byte-gleich. EditorBrowser hängt nur am WaveformEditor, im Ranking (simpleMode) nicht aufrufbar."
 
 # ── Track-Editor ──────────────────────────────────────────────────────────
@@ -228,6 +229,7 @@ status = "partial"
 desc = "symphonia-Decode + memmap2 + cpal/ringbuf-Output, IPC load_audio."
 paths = ["src-tauri/src/audio/engine.rs", "src-tauri/src/audio/playback.rs", "src-tauri/src/audio/commands.rs", "src-tauri/src/audio/mod.rs"]
 related = ["browser-audio-player", "audio-output-device-picker"]
+todo = ["Vorerst nicht entfernen, Entscheidung zusammen mit dem Studio-Plan (Claude 2026-12-26)"]
 notes = "Frontend ruft load_audio nie auf; kein Pause/Seek über IPC; kein Resampling. architecture.md beschreibt es falsch als aktiv."
 
 [[feature]]
@@ -248,6 +250,7 @@ status = "partial"
 desc = "RustFFT 3-Band-Waveform + BPM-Schätzung, IPC get_3band_waveform."
 paths = ["src-tauri/src/audio/analysis.rs"]
 related = ["multiband-waveform-data"]
+todo = ["Vorerst nicht entfernen, Entscheidung zusammen mit dem Studio-Plan (Claude 2026-12-26)"]
 notes = "Kein Aufrufer im Frontend; detect_key liefert leer."
 
 [[feature]]
@@ -258,6 +261,7 @@ status = "partial"
 desc = "render_project mit Fades + lofty-Tag-Kopie, IPC start_project_export."
 paths = ["src-tauri/src/audio/export.rs", "src-tauri/src/audio/metadata.rs"]
 related = ["daw-export"]
+todo = ["Vorerst nicht entfernen, Entscheidung zusammen mit dem Studio-Plan (Claude 2026-12-26)"]
 notes = "Kein Aufrufer; niemand hört auf export-progress."
 
 [[feature]]
@@ -268,6 +272,7 @@ status = "partial"
 desc = "Chromaprint-artig: 11 kHz Mel -> u32-Hashes, Hamming-Ähnlichkeit."
 paths = ["src-tauri/src/audio/fingerprint.rs"]
 related = ["duplicate-finder", "external-track-match"]
+todo = ["Vorerst nicht entfernen, Entscheidung zusammen mit dem Studio-Plan (Claude 2026-12-26)"]
 notes = "Bewertet 2026-12-02 für den Duplikat-Finder (Research library-duplicate-fingerprint): getreuer numpy-Port auf 29 Kontroll-Kopien 25/36 verwandte Paare, 0 falsch-positiv, aber alle 20-s-Kürzungen verpasst (Ähnlichkeit 0,487 = Zufall, keine Offsetsuche) und 60-90-s-Schnitt 0,66; braucht tauri::Window, aus dem Sidecar nicht aufrufbar. Duplikat-Finder nimmt deshalb den Python-HK-Hash (app/audio_fingerprint.py, 36/36). fingerprint_track/batch nie aufgerufen."
 
 [[feature]]
