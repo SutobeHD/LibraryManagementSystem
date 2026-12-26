@@ -3,7 +3,7 @@
  * stored with FileType 6 (Rekordbox uses 12).
  *
  * Backend: app/filetype_repair.py, /api/library/format-swap/file-type-repair. A run is a
- * background job (about 0.1 s per track); a reload picks a running one up again.
+ * background job (about 0.2 s per track); a reload picks a running one up again.
  * The card is absent without anything to repair or undo, and for an XML library.
  *
  * Props: busy (a format conversion runs).

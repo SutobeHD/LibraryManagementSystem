@@ -391,7 +391,7 @@ routes = ["/api/library/format-swap/file-type-repair"]
 user_part = "An 3 umgestellten Zeilen in Rekordbox prüfen, dass der Dateityp stimmt"
 related = ["rekordbox-write-backups", "rekordbox-running-guard"]
 todo = ["Format Converter: 3 Tracks zur Probe reparieren, im echten Rekordbox ansehen, dann alle"]
-notes = "Lauf über die Routen auf Library-Kopie (5075 Tracks) 2026-12-26: 2868 Rows in 321 s, danach 2917 mit 12 und 0 offen; geändert nur FileType + rbox-Stempel (updated_at, rb_local_usn); Undo des ganzen Laufs: wieder 2868/49. Probe mit 3 und Undo ok; hart beendeter Lauf (427 geschrieben) per Undo ganz zurück. Karte nicht im Browser angesehen. Entschieden 2026-12-26 (Nutzer): einmalige Migration 6 -> 12 mit Backup und Dry-Run. Der Converter überspringt diese Zeilen als schon-AIFF. Tests nur an Library-Kopien."
+notes = "Review-Fixes 2026-12-26: 50 ms Pause je Row (rbox hält den GIL), hart beendeter Lauf zählt und setzt nur eigene Rows zurück. Lauf über die Routen auf Library-Kopie (5075 Tracks) 2026-12-26: 2868 Rows in 699 s bei laufenden Anfragen (GET settings Median 3 ms, max 0,54 s; Scan max 2,5 s), ohne Pause vorher 321 s; danach 2917 mit 12 und 0 offen; alle 48 Tabellen verglichen: geändert nur FileType + rbox-Stempel (updated_at, rb_local_usn, agentRegistry localUpdateCount), integrity_check + cipher_integrity_check ok. Probe mit 3 und Undo ok; hart beendeter Lauf (200 geschrieben) meldet 200, danach Lauf B mit 5, Undo des ersten lässt B stehen. Karte nicht im Browser angesehen. Entschieden 2026-12-26 (Nutzer): einmalige Migration 6 -> 12 mit Backup und Dry-Run. Der Converter überspringt diese Zeilen als schon-AIFF. Tests nur an Library-Kopien."
 
 [[feature]]
 id = "format-converter-mp3-cbr"
