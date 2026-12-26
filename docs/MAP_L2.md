@@ -1889,6 +1889,7 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbSyncEngine.calculate_diff()` — What a sync would change on the stick.
 - `  UsbSyncEngine.sync_collection()`
 - `  UsbSyncEngine.sync_playlists()`
+- `  UsbSyncEngine.settle_track_names()` — `TrackNames.settle` for LibrarySource track dicts, the whole library at once.
 - `  UsbSyncEngine.sync_metadata()` — Metadata-only sync, no audio copied: modes, direction and categories.
 - `UsbActions` — High-level USB operations.
 - `  UsbActions.eject()` — Safely eject a USB drive on Windows with timeout/verification (Req 23).
@@ -1981,6 +1982,10 @@ USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/export
 - `FolderNames` — One spelling per case-folded folder under `Contents/`, for one stick and one sync.
 - `  FolderNames.settle()`
 - `  FolderNames.apply()`
+- `TrackNames` — Which track keeps the plain file name when several ask for one stick path.
+- `  TrackNames.dest()` — The path of this track, `raw` when it shares it with nobody.
+- `  TrackNames.is_shared()` — True when the file name alone does not tell this track from another one.
+- `  TrackNames.settle()` — Decide for `(track id, PC file, asked path)` of every library track.
 - `relocate_audio_files()` — Move audio already on the stick to its new destination instead of re-copying it.
 - `OneLibraryUsbWriter` — Writes the modern Library One DB (exportLibrary.db) plus ANLZ sidecars
 - `  OneLibraryUsbWriter.ensure_structure()`
@@ -8479,6 +8484,34 @@ Re-syncing a stick that already holds an export (PC test 2026-11-22).
 - `test_diff_after_a_playlist_sync_is_empty_for_that_selection()`
 - `test_files_already_on_the_stick_are_not_counted_as_copied()`
 - `test_diff_counts_the_folders_above_the_selection()`
+
+### `tests/test_usb_same_name.py`
+
+Tracks with the same artist, title and file name are separate files on the stick.
+
+- `Lab` — A library, a stick folder and the count of files a sync copied.
+- `  Lab.add()`
+- `  Lab.source()`
+- `  Lab.master_db()`
+- `  Lab.engine()`
+- `  Lab.sync()` — One sync with a fresh engine; how many files it copied.
+- `  Lab.row_files()` — Track id -> the file its exportLibrary.db row plays.
+- `  Lab.xml_files()` — Track id -> the file its rekordbox.xml entry plays.
+- `  Lab.audio()`
+- `  Lab.check()` — Every row and every XML entry plays the bytes of its own PC file.
+- `lab()`
+- `test_two_tracks_get_two_files_and_a_second_sync_copies_nothing()`
+- `test_names_that_differ_only_in_case()`
+- `test_one_leaves_the_playlist_and_comes_back()`
+- `test_the_second_one_joins_later()` — The higher id is on the stick alone first: it keeps the plain name.
+- `test_long_names_keep_their_suffix_on_fat32()`
+- `test_the_same_source_file_twice_stays_one_file()`
+- `test_a_stick_from_before_the_fix_is_healed()`
+- `test_an_artist_rename_moves_both_files()` — The relocation pass takes each track's own file along, not the other one's.
+- `test_a_metadata_sync_keeps_each_row_on_its_file()`
+- `test_tracks_nobody_shares_a_path_with_keep_it()`
+- `test_a_suffix_never_lands_on_a_third_track()` — A PC file that is itself called `song (2).mp3` keeps its name.
+- `test_the_suffix_survives_the_name_limit()`
 
 ### `tests/test_usb_settings_seed.py`
 

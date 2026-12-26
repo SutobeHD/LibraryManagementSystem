@@ -55,14 +55,14 @@ group = "Export-Formate"
 name = "USB-Sync & Diff"
 status = "shipped"
 test = "getestet"
-tested = "2026-11-23"
+tested = "2026-12-26"
 desc = "Collection/Playlists auf den Stick, Diff-Vorschau, Lock-File, atomare Kopie, Legacy rekordbox.xml."
 paths = ["app/usb_manager.py", "frontend/src/components/usb/UsbSyncPanel.jsx", "tests/test_usb_*.py"]
 routes = ["/api/usb/sync", "/api/usb/sync/all", "/api/usb/diff"]
 depends_on = ["usb-profiles", "usb-onelibrary-export"]
 related = ["performance-overhaul"]
 todo = ["App-Start ohne Stick: POST /api/usb/initialize für fehlendes E:\\ läuft wiederholt in 500 (WinError 3) - fehlendes Laufwerk sauber als 'nicht verbunden' melden"]
-notes = "PC-Test 2026-11-22: erster Sync 38 Tracks/680 MB in 10 s, alle sha256 gleich, FAT32-Pfadlimit behandelt; Re-Syncs kopieren 0 Audio. Blockierender POST mit Fake-Progress (offen). Scan/Diff-N+1 seit PR #70 (in #60) behoben. Altfund: exportLibrary.db wird mit plain sqlite3 gelesen, Stick-Seite der Diff leer, Datei bei jedem Sync-Start gelöscht. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): B7 (.lms_anlz im Musikordner, Rekordbox-Analyse ignoriert) in PR #82 gefixt - neu prüfen. Re-Sync gefixt (fix/usb-resync, 2026-11-23): keine sqlite3-Probe der SQLCipher-DB mehr, gesperrte DB -> klarer Fehler, jede fehlgeschlagene Stufe -> Sync meldet 'Sync incomplete'. PC-Test mit Stick-Ordner: Sync A 38/38, Sync A+B 41/41 in exportLibrary.db und export.pdb, Diff danach 0. Diff liest den Stick per rbox und vergleicht die gewählten Playlists samt Ordnern."
+notes = "Gleichnamige Tracks (fix/usb-same-name-tracks, 2026-12-26): Artist, Titel und Dateiname gleich -> zwei Dateien, eine behält den Namen, die andere bekommt ` (<Track-ID>)` (XML: Hash des PC-Pfads); `TrackNames` in usb_one_library.py, gilt für beide Writer, Verschieben und Metadaten-Sync. PC-Test (Library-Kopie, Stick-Ordner): 12 Tracks aus 6 Gruppen, 12 von 12 sha256 gleich der eigenen Quelle, 2. Sync und andere Reihenfolge 0 Kopien; alter Stick vorher 2 von 4 richtig, nach einem Sync 4 von 4 mit 2 Kopien; 5075 Tracks prüfen 0,6 s, Pfade ohne Kollision unverändert. PC-Test 2026-11-22: erster Sync 38 Tracks/680 MB in 10 s, alle sha256 gleich, FAT32-Pfadlimit behandelt; Re-Syncs kopieren 0 Audio. Blockierender POST mit Fake-Progress (offen). Scan/Diff-N+1 seit PR #70 (in #60) behoben. Altfund: exportLibrary.db wird mit plain sqlite3 gelesen, Stick-Seite der Diff leer, Datei bei jedem Sync-Start gelöscht. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): B7 (.lms_anlz im Musikordner, Rekordbox-Analyse ignoriert) in PR #82 gefixt - neu prüfen. Re-Sync gefixt (fix/usb-resync, 2026-11-23): keine sqlite3-Probe der SQLCipher-DB mehr, gesperrte DB -> klarer Fehler, jede fehlgeschlagene Stufe -> Sync meldet 'Sync incomplete'. PC-Test mit Stick-Ordner: Sync A 38/38, Sync A+B 41/41 in exportLibrary.db und export.pdb, Diff danach 0. Diff liest den Stick per rbox und vergleicht die gewählten Playlists samt Ordnern."
 
 [[feature]]
 id = "usb-onelibrary-export"
@@ -171,10 +171,10 @@ status = "shipped"
 test = "getestet"
 tested = "2026-11-29"
 desc = "Nach Artist-Rename die Datei auf dem Stick verschieben (Case-Rename in 2 Schritten, Content-Hash als Beweis)."
-paths = ["tests/test_usb_relocate.py"]
+paths = ["tests/test_usb_relocate.py", "tests/test_usb_same_name.py"]
 depends_on = ["usb-onelibrary-export"]
 related = ["artist-merge"]
-notes = "PC-Test 2026-11-29 (Library-Kopie, Stick-Ordner in %TEMP%, 40 Tracks/1,38 GB): nach Artist-, Titel-, Groß/Klein-Ordner- und Groß/Klein-Dateinamen-Änderung 12 Dateien verschoben, 0 Bytes kopiert, alle 40 mit gleicher Datei-ID/mtime/sha256, Platz -0,27 MB (Sync 1: -1618 MB); exportLibrary.db, export.pdb, rekordbox.xml je 40 Pfade, 0 fehlend, alte Ordner weg, nicht leerer Variantenordner bleibt, keine Temp-Reste; 3. Sync verschiebt/kopiert nichts. Gefixt (perf/playlist-tracks-light): Legacy-Pass nahm FileNameL statt des echten Dateinamens - bei Groß/Klein-Abweichung benannten die zwei Pässe die Datei hin und her (exportLibrary.db/export.pdb zeigten dann 2 falsche Schreibweisen), bei '(1)'-Abweichung (4 von 4930 Zeilen der echten Library) lag eine zweite Kopie für rekordbox.xml auf dem Stick."
+notes = "Gleichnamige Tracks (fix/usb-same-name-tracks, 2026-12-26): nach Artist-Rename nimmt jeder Track seine eigene Datei samt Suffix mit, 0 Kopien, nichts gelöscht - nur mit Testdaten geprüft (tests/test_usb_same_name.py). PC-Test 2026-11-29 (Library-Kopie, Stick-Ordner in %TEMP%, 40 Tracks/1,38 GB): nach Artist-, Titel-, Groß/Klein-Ordner- und Groß/Klein-Dateinamen-Änderung 12 Dateien verschoben, 0 Bytes kopiert, alle 40 mit gleicher Datei-ID/mtime/sha256, Platz -0,27 MB (Sync 1: -1618 MB); exportLibrary.db, export.pdb, rekordbox.xml je 40 Pfade, 0 fehlend, alte Ordner weg, nicht leerer Variantenordner bleibt, keine Temp-Reste; 3. Sync verschiebt/kopiert nichts. Gefixt (perf/playlist-tracks-light): Legacy-Pass nahm FileNameL statt des echten Dateinamens - bei Groß/Klein-Abweichung benannten die zwei Pässe die Datei hin und her (exportLibrary.db/export.pdb zeigten dann 2 falsche Schreibweisen), bei '(1)'-Abweichung (4 von 4930 Zeilen der echten Library) lag eine zweite Kopie für rekordbox.xml auf dem Stick."
 
 # ── Sync & Extras ─────────────────────────────────────────────────────────
 
