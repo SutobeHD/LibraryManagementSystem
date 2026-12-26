@@ -28,6 +28,7 @@ from app import (
     library_artwork,
     librosa_loader,
     rbep_parser,
+    recommender,
 )
 from app.artist_store import schema as artist_schema
 from app.metadata_fixer import schema as fixer_schema
@@ -45,6 +46,7 @@ LOCAL: dict[str, tuple[Callable[[], Path], str]] = {
     "metadata_fixer": (fixer_schema._db_path, "metadata_fixer_log.db"),
     "quality_audit": (quality_store.db_path, "quality_audit.db"),
     "track_edits": (edits_schema._db_path, "track_edits.db"),
+    "recommender": (recommender.log_path, "recommendations.log.jsonl"),
 }
 
 
@@ -233,13 +235,14 @@ fake = sys.argv[1]
 platformdirs.user_data_dir = lambda app, **_: str(Path(fake) / "Local" / app)
 platformdirs.user_cache_dir = lambda app, **_: str(Path(fake) / "Caches" / app)
 import app.main
-from app import auth_db, library_artwork
+from app import auth_db, library_artwork, recommender
 from app.artist_store import schema as artists
 from app.metadata_fixer import schema as fixer
 from app.quality_audit import store as quality
 from app.track_edits import schema as edits
 for module in (auth_db, artists, fixer, quality, edits):
     module._connect()
+recommender.log_event("1", "local", "default", [], 0.0)
 print("@@RESULT@@" + json.dumps(str(library_artwork.COVERS_DIR)))
 """
 
