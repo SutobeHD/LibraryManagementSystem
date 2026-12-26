@@ -9,9 +9,11 @@ from __future__ import annotations
 import ast
 import contextlib
 import hashlib
+import io
 import json
 import os
 import random
+import re
 import stat
 import subprocess
 import sys
@@ -128,8 +130,11 @@ def do_backup(roots: rb.Roots) -> str:
     return stamp
 
 
-def change_live(roots: rb.Roots) -> None:
-    """What a session leaves behind: changed, added and deleted files, a new folder."""
+def change_live(roots: rb.Roots, in_session: bool = True) -> None:
+    """What a session leaves behind: changed, added and deleted files, a new folder.
+
+    `in_session=False`: the same changes, but from normal work with no session open.
+    """
     db = roots.pioneer / "rekordbox"
     put(db, "master.db", b"changed by the session")
     put(db, "share/neu/neu.dat", b"added")
@@ -137,6 +142,9 @@ def change_live(roots: rb.Roots) -> None:
         os.unlink(db / f"share/PIONEER/USBANLZ/{i:03d}/{i:04d}/ANLZ0000.DAT")
     os.rmdir(rb._at(rb._x(db), "share/leer/ganz leer"))
     put(roots.pioneer / "rekordbox6", "neu.settings", b"<x/>")
+    if in_session:
+        for stamp in (p.name.removeprefix("real-") for p in roots.store.glob("real-*")):
+            rb.mark_session(roots, stamp, open=True)
 
 
 def run(monkeypatch: pytest.MonkeyPatch, roots: rb.Roots, *argv: str) -> int:
@@ -226,9 +234,131 @@ def test_restore_brings_back_missing_and_removes_new_folders(roots, monkeypatch)
     stamp = do_backup(roots)
     put(roots.pioneer / "rekordboxAgent", "new.json", b"{}")
     os.rename(roots.pioneer / "rekordbox", roots.pioneer.parent / "lost")
+    rb.mark_session(roots, stamp, open=True)
     assert run(monkeypatch, roots, "restore", stamp) == rb.EXIT_OK
     assert digest_tree(roots) == before
     assert not (roots.pioneer / "rekordboxAgent").exists()
+
+
+def set_aside(roots: rb.Roots) -> list[str]:
+    return [n for n in os.listdir(roots.pioneer) if rb.REPLACED in n]
+
+
+@pytest.mark.parametrize("why", ["closed", "newer backup", "forgotten"])
+def test_restore_of_an_old_stamp_asks_first(roots, monkeypatch, capsys, why) -> None:
+    """A wrong but valid stamp must not replace weeks of work without a word."""
+    if why == "forgotten":
+        monkeypatch.setattr(rb, "_now", lambda: "20260101-000000")
+    before = digest_tree(roots)
+    old = do_backup(roots)
+    if why == "closed":
+        rb.mark_session(roots, old, open=True)
+        assert run(monkeypatch, roots, "verify", old) == rb.EXIT_OK
+    change_live(roots, in_session=why != "closed")
+    if why == "newer backup":
+        rb.mark_session(roots, old, open=False)
+        monkeypatch.setattr(rb, "_now", lambda: "20990101-000000")
+        do_backup(roots)
+        rb.mark_session(roots, old, open=True)
+    work = digest_tree(roots)
+    capsys.readouterr()
+
+    answers(monkeypatch, "n")
+    assert run(monkeypatch, roots, "restore", old) == rb.EXIT_REFUSED
+    out = capsys.readouterr().out
+    assert "ACHTUNG" in out and "nichts zurückgespielt" in out
+    assert digest_tree(roots) == work
+    assert set_aside(roots) == [] and rb.interrupted_restores(roots) == []
+
+    answers(monkeypatch, "j")
+    assert run(monkeypatch, roots, "restore", old) == rb.EXIT_OK
+    assert "Zurück zum Stand vor dem Zurückspielen" in capsys.readouterr().out
+    assert digest_tree(roots) == before
+
+    # The way back of the guide: rename the live folder away and the kept one into its place.
+    for kept in set_aside(roots):
+        name = kept.split(".")[0]
+        os.rename(roots.pioneer / name, roots.pioneer / f"{name}.alt")
+        os.rename(roots.pioneer / kept, roots.pioneer / name)
+    assert digest_tree(roots) == work
+
+
+def test_restore_checks_the_new_folder_before_the_swap(roots, monkeypatch, capsys) -> None:
+    stamp = do_backup(roots)
+    change_live(roots)
+    live = digest_tree(roots)
+    real = rb.copy_file
+
+    def bad_disk(src: str, dst: str) -> tuple[int, str]:
+        result = real(src, dst)
+        if dst.endswith("master.db"):
+            Path(dst).write_bytes(b"not what was read")
+        return result
+
+    monkeypatch.setattr(rb, "copy_file", bad_disk)
+    assert run(monkeypatch, roots, "restore", stamp) == rb.EXIT_REFUSED
+    assert "stimmt nicht" in capsys.readouterr().out
+    assert digest_tree(roots) == live
+    assert set_aside(roots) == []
+
+
+@pytest.mark.parametrize(("attribute", "value"), [("rekordbox", "rekordbox.exe"), ("up", "WLAN")])
+def test_restore_looks_again_right_before_the_swap(
+    roots, world, monkeypatch, capsys, attribute, value
+) -> None:
+    """Copying takes minutes: Rekordbox can be opened or the network come up in between."""
+    stamp = do_backup(roots)
+    change_live(roots)
+    live = digest_tree(roots)
+    real = rb._prepare
+
+    def meanwhile(*args) -> None:
+        real(*args)
+        setattr(world, attribute, [value])
+
+    monkeypatch.setattr(rb, "_prepare", meanwhile)
+    assert run(monkeypatch, roots, "restore", stamp) == rb.EXIT_REFUSED
+    assert value in capsys.readouterr().out
+    assert digest_tree(roots) == live
+    assert set_aside(roots) == []
+
+
+@pytest.mark.parametrize("text", ["{broken", "[1]", "[]", '{"open": true, "online": 5}'])
+def test_unreadable_session_stops_restore_before_the_swap(roots, monkeypatch, capsys, text) -> None:
+    stamp = do_backup(roots)
+    change_live(roots)
+    live = digest_tree(roots)
+    roots.session(stamp).write_text(text, encoding="utf-8")
+    for command in ("restore", "verify"):
+        assert run(monkeypatch, roots, command, stamp) == rb.EXIT_REFUSED
+        assert "ist unlesbar" in capsys.readouterr().out
+    assert digest_tree(roots) == live
+    assert set_aside(roots) == [] and rb.interrupted_restores(roots) == []
+
+
+@pytest.mark.skipif(not WINDOWS, reason="hidden is a file attribute on Windows only")
+def test_hidden_files_stay_hidden_but_not_in_the_sandbox_copy(roots, monkeypatch) -> None:
+    db = roots.pioneer / "rekordbox"
+
+    def hidden(base: Path) -> list[bool]:
+        paths = (base / "masterPlaylists6.xml", base / "share" / "leer", base / "master.db")
+        return [bool(os.lstat(p).st_file_attributes & 0x2) for p in paths]
+
+    for path in (db / "masterPlaylists6.xml", db / "share" / "leer"):
+        rb._set_attributes(str(path), ~0, 0x2)
+    assert hidden(db) == [True, True, False]
+    stamp = do_backup(roots)
+    assert hidden(roots.backup(stamp) / "rekordbox") == [True, True, False]
+    change_live(roots)
+    # A restore that was stopped: its hidden file is damaged and has to be written again.
+    half = roots.pioneer / f"rekordbox{rb.NEW}{stamp}"
+    rb._set_attributes(put(half, "masterPlaylists6.xml", b"half"), ~0, 0x2)
+    assert run(monkeypatch, roots, "restore", stamp) == rb.EXIT_OK
+    assert hidden(db) == [True, True, False]
+
+    # rbox and Rekordbox cannot overwrite a hidden file the plain way.
+    rb.refresh_env(roots, rb.load_verified(roots, stamp))
+    assert hidden(roots.env_roaming / "Pioneer" / "rekordbox") == [False, False, False]
 
 
 # --- a restore that dies or meets a used file ------------------------------------------
@@ -446,6 +576,28 @@ def test_offline_check_and_watch(roots, world, monkeypatch, capsys) -> None:
     assert run(monkeypatch, roots, "offline-check", "--watch", stamp) == rb.EXIT_DIFFERENCE
 
 
+def test_watch_ends_with_the_session(roots, world, monkeypatch, capsys) -> None:
+    """Going online after "Gleich" is allowed, even with the watch window still open."""
+    stamp = do_backup(roots)
+    asked = []
+
+    def finish_and_work_on(_prompt: str = "") -> str:
+        assert not asked, "a closed session must not wait for Rekordbox to close"
+        asked.append(1)
+        assert run(monkeypatch, roots, "verify", stamp) == rb.EXIT_OK
+        world.up, world.rekordbox = ["WLAN"], ["rekordbox.exe"]
+        time.sleep(0.3)
+        return ""
+
+    monkeypatch.setattr("builtins.input", finish_and_work_on)
+    assert run(monkeypatch, roots, "offline-check", "--watch", stamp) == rb.EXIT_OK
+    out = capsys.readouterr().out
+    assert "ACHTUNG" not in out and "Sitzung ist beendet" in out
+    assert "online" not in rb.read_session(roots, stamp)
+    world.up, world.rekordbox = [], []
+    assert run(monkeypatch, roots, "verify", stamp) == rb.EXIT_OK
+
+
 def test_a_watch_that_cannot_read_the_network_is_not_a_pass(roots, monkeypatch) -> None:
     stamp = do_backup(roots)
     replies: list[object] = [[], OSError(5, "no answer")]
@@ -543,6 +695,30 @@ def test_second_window_is_refused(roots, monkeypatch, capsys) -> None:
     assert "anderen Fenster" in capsys.readouterr().out
 
 
+def test_file_names_the_output_cannot_show(roots, monkeypatch) -> None:
+    """`verify STEMPEL > datei.txt` writes cp1252, which has no note sign."""
+    stamp = do_backup(roots)
+    put(roots.pioneer / "rekordbox", "share/♫ ünï.dat", b"new")
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252", newline=""))
+    assert run(monkeypatch, roots, "verify", stamp) == rb.EXIT_DIFFERENCE
+    sys.stdout.flush()
+    out = raw.getvalue().decode("cp1252")
+    assert "\\u266b ünï.dat" in out and "NICHT gleich" in out
+
+
+def test_every_command_of_the_guide_is_a_full_line_that_exists() -> None:
+    guide = (ROOT / "docs" / "rekordbox-sandbox.md").read_text("utf-8")
+    start = ".\\.venv\\Scripts\\python.exe scripts\\rb_sandbox.py "
+    lines = [line.strip().removeprefix(start) for line in guide.splitlines() if start in line]
+    used = set()
+    for line in lines:
+        args = rb.build_parser().parse_args(line.replace("$stempel", "20260101-000000").split())
+        used.add(args.command)
+    assert used == {"offline-check", "backup", "probe", "restore", "verify"}
+    assert "`rb_sandbox " not in guide  # a short form that no window knows
+
+
 # --- links and library location --------------------------------------------------------
 
 
@@ -627,6 +803,28 @@ def fake_rekordbox(roots, world, monkeypatch):
     return calls
 
 
+def assert_app_uses_the_copy(roots: rb.Roots, out: str) -> None:
+    """The lines printed after a passed probe send the app, too, to the copy."""
+    env = dict(re.findall(r"\$env:(\w+) = '([^']+)'", out))
+    code = (
+        "from app.config import REKORDBOX_ROOT; from app.data_dir import app_data_dir;"
+        "print(REKORDBOX_ROOT); print(app_data_dir())"
+    )
+    child = subprocess.run(
+        [sys.executable, "-c", code],
+        env={**os.environ, "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8", **env},
+        cwd=roots.local,  # app.config creates its work folders in the current one
+        capture_output=True,
+        encoding="utf-8",
+        timeout=60,
+        check=True,
+    )
+    library, data = (Path(line) for line in child.stdout.splitlines()[-2:])
+    assert library == roots.env_roaming / "Pioneer" / "rekordbox"
+    # src-tauri/src/main.rs looks for the session token below LOCALAPPDATA.
+    assert data == Path(env["LOCALAPPDATA"]) / "MusicLibraryManager"
+
+
 def test_probe_pass(roots, monkeypatch, capsys, fake_rekordbox) -> None:
     before = digest_tree(roots)
     stamp = do_backup(roots)
@@ -635,7 +833,9 @@ def test_probe_pass(roots, monkeypatch, capsys, fake_rekordbox) -> None:
         assert run(monkeypatch, roots, "probe", stamp) == rb.EXIT_OK
         assert not (roots.env_roaming / "Pioneer/rekordbox/share/alt").exists()
     assert fake_rekordbox["marker"] == f"LMS SANDBOX {stamp}"
-    assert "$env:APPDATA" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "npm.cmd 'run tauri dev'" in out and "rekordbox.exe" in out
+    assert_app_uses_the_copy(roots, out)
     assert rb.read_session(roots, stamp)["probe"] == "pass"
     assert digest_tree(roots) == before
     assert run(monkeypatch, roots, "verify", stamp) == rb.EXIT_OK
@@ -670,7 +870,7 @@ def test_probe_refuses_old_backup_and_foreign_settings(roots, monkeypatch, capsy
     monkeypatch.setattr(rb, "require_db_in", lambda *_: (_ for _ in ()).throw(rb.Refusal("x")))
     monkeypatch.setattr(rb, "start_rekordbox", lambda _r: pytest.fail("must not start"))
     assert run(monkeypatch, roots, "probe", stamp) == rb.EXIT_REFUSED
-    change_live(roots)
+    change_live(roots, in_session=False)
     assert run(monkeypatch, roots, "probe", stamp) == rb.EXIT_REFUSED
     assert "neues backup" in capsys.readouterr().out
 

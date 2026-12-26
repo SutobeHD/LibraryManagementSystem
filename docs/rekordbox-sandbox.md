@@ -14,13 +14,33 @@ prüfen.
   Platz, sagt das Skript, wie viel.
 - Plane 30 bis 60 Minuten ein. Sichern, Prüfen und Zurückspielen lesen jede Datei und können
   jeweils mehrere Minuten ohne neue Ausgabe laufen.
-- Öffne ein PowerShell-Fenster im Ordner des Projekts. Alle Befehle beginnen mit:
+- Die Library-Manager-App musst du aus diesem Projektordner schon einmal mit Internet gestartet
+  haben. Der erste Start lädt Teile nach, das geht offline nicht.
 
-  ```powershell
-  .\.venv\Scripts\python.exe scripts\rb_sandbox.py
-  ```
+### Ein PowerShell-Fenster öffnen
 
-  Unten steht dafür kurz `rb_sandbox`.
+1. Öffne im Explorer den Projektordner. Das ist der Ordner, in dem `package.json` und die
+   Ordner `scripts` und `.venv` liegen (`.venv` kann ausgeblendet sein).
+2. Klick oben in die Adressleiste, tipp `powershell` und drück Enter. Es öffnet sich ein
+   Fenster, das schon im richtigen Ordner steht.
+3. Kopier die Zeilen aus dieser Anleitung einzeln hinein (Rechtsklick fügt ein) und drück Enter.
+
+`$stempel` steht in den Zeilen für den Zeitstempel deiner Sicherung. Du gibst ihn in jedem
+neuen Fenster einmal ein, mit deinen eigenen Zahlen:
+
+```powershell
+$stempel = "20261231-235959"
+```
+
+Nennt das Skript einen kurzen Befehl wie `restore 20261231-235959`, ist die ganze Zeile aus
+dem passenden Schritt unten gemeint.
+
+### Ein Programm im Task-Manager beenden
+
+Rekordbox lässt manchmal Helfer laufen, vor allem `rekordboxAgent`. Meldet das Skript „Es
+laufen noch Programme“ oder „Es laufen noch Helfer“: Drück Strg + Umschalt + Esc, öffne
+„Details“, klick das genannte Programm an und wähl „Task beenden“. Mach das nur mit
+Programmen, die das Skript nennt, und erst wenn Rekordbox und die App normal geschlossen sind.
 
 ## Reihenfolge
 
@@ -30,33 +50,89 @@ Jede Sitzung beginnt wieder bei Schritt 1 und bekommt eine neue Sicherung.
    der Uhr) und die Library-Manager-App. Schalte WLAN aus und zieh das Netzwerkkabel. Bleibt
    ein Adapter an, etwa von einem VPN oder einer virtuellen Maschine, nennt ihn das Skript:
    Schalte ihn unter „Netzwerkverbindungen“ aus. Das Skript schaltet selbst nichts um.
-2. **`rb_sandbox offline-check`** sagt, ob alles aus ist.
-3. **`rb_sandbox backup`** sichert und prüft jede Datei. Am Ende steht ein Zeitstempel wie
-   `20261231-235959`. Schreib ihn auf, alle weiteren Befehle brauchen ihn.
-4. **`rb_sandbox probe STEMPEL`** legt in einer Kopie eine leere Playlist
-   `LMS SANDBOX STEMPEL` an und startet Rekordbox damit. Schau nach, ob du diese Playlist
-   siehst, leg eine zweite an, schließ Rekordbox und beantworte die Frage im Fenster.
-   - *Probe bestanden:* Rekordbox arbeitet auf der Kopie. Das Skript zeigt drei Zeilen, mit
-     denen du Rekordbox für die eigentliche Prüfung wieder auf der Kopie startest.
-   - *Probe nicht bestanden:* Rekordbox hat deine echte Bibliothek geöffnet. Mach dort nichts
-     weiter, führe `restore STEMPEL` aus und lies unten „Der Weg Tausch“.
-5. **Deine Prüfung.** Lass daneben in einem zweiten Fenster
-   `rb_sandbox offline-check --watch STEMPEL` laufen. Es meldet sich, wenn das Netzwerk angeht.
-6. **`rb_sandbox restore STEMPEL`** brauchst du nur, wenn die echte Bibliothek verändert wurde.
-7. **`rb_sandbox verify STEMPEL`** vergleicht alles mit der Sicherung. Erst wenn dort
-   „Gleich“ steht, darfst du wieder online gehen. Vorher könnte Rekordbox die Teständerungen in
-   die Cloud hochladen.
+2. **Nachsehen, ob alles aus ist.**
+
+   ```powershell
+   .\.venv\Scripts\python.exe scripts\rb_sandbox.py offline-check
+   ```
+
+3. **Sichern.** Das kopiert und prüft jede Datei.
+
+   ```powershell
+   .\.venv\Scripts\python.exe scripts\rb_sandbox.py backup
+   ```
+
+   Am Ende steht ein Zeitstempel wie `20261231-235959`. Schreib ihn auf und gib die Zeile
+   `$stempel = "..."` von oben mit deinen Zahlen ein.
+4. **Probe: Arbeitet Rekordbox auf der Kopie?**
+
+   ```powershell
+   .\.venv\Scripts\python.exe scripts\rb_sandbox.py probe $stempel
+   ```
+
+   Das Skript legt in einer Kopie eine leere Playlist `LMS SANDBOX ...` mit deinem Zeitstempel
+   an und startet Rekordbox. Halte diese Reihenfolge ein:
+
+   1. Klick in Rekordbox noch nichts an. Schau nur, ob links diese Playlist steht.
+   2. Beantworte zuerst die Frage im PowerShell-Fenster mit `j` oder `n`.
+   3. Nach `j`: Leg in Rekordbox eine neue leere Playlist an und schließ Rekordbox.
+      Nach `n`: Das ist deine echte Bibliothek. Ändere nichts und schließ Rekordbox.
+
+   Danach steht das Ergebnis da:
+
+   - *Probe bestanden:* Rekordbox arbeitet auf der Kopie. Weiter mit Schritt 5.
+   - *Probe nicht bestanden:* Mach nichts weiter in Rekordbox. Führ Schritt 6 aus und lies
+     unten „Der Weg Tausch“.
+5. **Deine Prüfung.** Du brauchst zwei weitere PowerShell-Fenster.
+   - *Zweites Fenster, der Netzwerk-Wächter:* Gib `$stempel = "..."` ein und dann die Zeile
+     unten. Er meldet sich, wenn das Netzwerk angeht. Lass ihn laufen, solange du prüfst.
+
+     ```powershell
+     .\.venv\Scripts\python.exe scripts\rb_sandbox.py offline-check --watch $stempel
+     ```
+
+   - *Drittes Fenster, Rekordbox und die App:* Gib hier die Zeilen ein, die das Skript nach der
+     bestandenen Probe zeigt: zuerst die drei mit `$env:`, dann die für die App und die für
+     Rekordbox. **Starte auch die Library-Manager-App nur mit dieser Zeile, nie über ihr
+     Symbol oder wie sonst.** Sonst schreibt sie in deine echte Bibliothek, während Rekordbox
+     die Kopie zeigt.
+   - Schau in beiden Programmen zuerst nach der Playlist `LMS SANDBOX ...`. Fehlt sie in
+     einem, arbeitet dieses auf deiner echten Bibliothek: Ändere nichts und schließ es.
+   - Solange die App in die Bibliothek schreibt, muss Rekordbox zu sein. Leg also erst in der App
+     an, was du prüfen willst, und öffne dann Rekordbox.
+   - *Zum Schluss:* Schließ Rekordbox und die App. **Drück dann im zweiten Fenster Enter**, damit
+     der Wächter aufhört. Das muss sein, bevor du wieder online gehst.
+6. **Zurückspielen** brauchst du nur, wenn die echte Bibliothek verändert wurde: nach einer nicht
+   bestandenen Probe, auf dem Weg „Tausch“ oder wenn Schritt 7 „NICHT gleich“ meldet. Nimm dafür
+   das erste Fenster.
+
+   ```powershell
+   .\.venv\Scripts\python.exe scripts\rb_sandbox.py restore $stempel
+   ```
+
+   Fragt das Skript „Wirklich auf diesen alten Stand zurück?“, passt der Zeitstempel nicht zu
+   einer laufenden Prüfung. Antworte `n` und prüf die Zahlen. Mit `j` fehlt danach alles, was du
+   seit dieser Sicherung in Rekordbox gemacht hast.
+7. **Vergleichen.** Auch das im ersten Fenster.
+
+   ```powershell
+   .\.venv\Scripts\python.exe scripts\rb_sandbox.py verify $stempel
+   ```
+
+   Erst wenn dort „Gleich“ steht und keine weitere Warnung, darfst du wieder online gehen.
+   Vorher könnte Rekordbox die Teständerungen in die Cloud hochladen.
 
 ## Der Weg „Tausch“
 
 Er gilt, wenn die Probe nicht bestanden ist. Dann öffnet Rekordbox immer deine echte
 Bibliothek, und die Sicherung schützt sie:
 
-1. Alles schließen, offline gehen, `rb_sandbox backup`. Direkt nach der Probe und ihrem
-   `restore` gilt die Sicherung von dort weiter.
-2. In einem zweiten Fenster `rb_sandbox offline-check --watch STEMPEL` starten.
-3. Rekordbox ganz normal öffnen und prüfen. Danach Rekordbox und die App schließen.
-4. `rb_sandbox restore STEMPEL` ist hier Pflicht, danach `rb_sandbox verify STEMPEL`. Erst bei
+1. Schritt 1 bis 3 von oben: alles schließen, offline gehen, sichern. Direkt nach der Probe und
+   ihrem Zurückspielen gilt die Sicherung von dort weiter.
+2. Starte in einem zweiten Fenster den Netzwerk-Wächter wie in Schritt 5.
+3. Öffne die App und Rekordbox ganz normal und prüf. Schließ danach beide.
+4. Drück im zweiten Fenster Enter, damit der Wächter aufhört.
+5. Zurückspielen (Schritt 6) ist hier Pflicht, danach vergleichen (Schritt 7). Erst bei
    „Gleich“ wieder online gehen.
 
 ## Was die Meldungen bedeuten
@@ -65,11 +141,13 @@ Bibliothek, und die Sicherung schützt sie:
 |---|---|---|
 | `ABGEBROCHEN: ...` | Das Skript hat vorher angehalten. | Tu, was im Satz dahinter steht, und starte den Befehl erneut. |
 | `Der PC ist online (...)` | Der genannte Adapter ist an. | Adapter ausschalten. |
-| `NICHT gleich` | Die echten Ordner weichen von der Sicherung ab. | Offline bleiben, `restore STEMPEL`. |
+| `Es laufen noch Programme (...)` | Rekordbox, ein Helfer davon oder die App ist noch offen. | Normal schließen. Bleibt etwas übrig: „Ein Programm im Task-Manager beenden“ oben. |
+| `Wirklich auf diesen alten Stand zurück?` | Der Zeitstempel gehört nicht zu einer laufenden Prüfung, oder es gibt eine neuere Sicherung. | `n`, dann den Zeitstempel prüfen. |
+| `NICHT gleich` | Die echten Ordner weichen von der Sicherung ab. | Offline bleiben, `restore`. |
 | `Die Sitzung zählt nicht` | Netzwerk war an, oder außerhalb der gesicherten Ordner hat sich etwas geändert. | Offline bleiben und die Ausgabe an Claude schicken. |
-| Rekordbox will sich offline nicht öffnen | Ohne Internet geht die Prüfung auf diesem PC nicht. | Nicht online gehen. Rekordbox schließen, `restore STEMPEL`, dann `verify STEMPEL`. |
-| `wird noch von einem Programm benutzt` | Ein Ordner ließ sich nicht tauschen, es ist alles wie vorher. | Programm oder Explorer-Fenster schließen, `restore STEMPEL` erneut. |
-| `Ein Zurückspielen wurde unterbrochen` | Ein früheres `restore` lief nicht zu Ende. | `restore` mit dem genannten Stempel starten. |
+| Rekordbox will sich offline nicht öffnen | Ohne Internet geht die Prüfung auf diesem PC nicht. | Nicht online gehen. Rekordbox schließen, `restore`, dann `verify`. |
+| `wird noch von einem Programm benutzt` | Ein Ordner ließ sich nicht tauschen, es ist alles wie vorher. | Programm oder Explorer-Fenster schließen, `restore` erneut. |
+| `Ein Zurückspielen wurde unterbrochen` | Ein früheres `restore` lief nicht zu Ende. | `restore` mit dem genannten Stempel starten. Hast du seitdem schon wieder normal mit Rekordbox gearbeitet: nicht starten, Meldung an Claude schicken. |
 | `Die Sicherung ... ist beschädigt` | Mindestens eine Datei der Sicherung hat sich geändert. Deine Rekordbox-Ordner wurden nicht angefasst. | Nichts löschen, Meldung an Claude schicken. |
 | `Rekordbox benutzt eine Datenbank an einem anderen Ort` | Deine Bibliothek liegt nicht im üblichen Ordner. | Keine Prüfung starten, Meldung an Claude schicken. |
 | `Verknüpfungen, die NICHT gesichert sind` | In den Ordnern liegen Verweise auf andere Orte. | Keine Prüfung starten, Meldung an Claude schicken. |
@@ -84,6 +162,25 @@ nach dem Neustart denselben Befehl noch einmal aus, er macht dort weiter.
   Rekordbox auf der Kopie arbeitet mit deinen echten Musikdateien.
 - Sicherungen und Kopie liegen in `%LOCALAPPDATA%\MusicLibraryManager\rb-sandbox`.
 - `restore` löscht den ersetzten Ordner nicht, sondern benennt ihn um, zum Beispiel in
-  `rekordbox.lms-replaced-20261231-235959`.
-- Das Skript löscht keine Sicherung. Wenn alles wieder läuft, kannst du alte Sicherungen
-  (`real-...`), abgebrochene (`....partial`) und die umbenannten Ordner selbst löschen.
+  `rekordbox.lms-replaced-20261231-235959`. Das ist der Stand von vor dem Zurückspielen.
+- Das Skript löscht keine Sicherung. Alte Sicherungen (`real-...`), abgebrochene
+  (`....partial`) und die umbenannten Ordner kannst du selbst löschen. Öffne aber vorher
+  Rekordbox und schau, ob deine neuesten Playlists und Titel da sind. Fehlt etwas, lösch
+  nichts und lies den nächsten Abschnitt.
+
+## Zurück zum Stand vor dem Zurückspielen
+
+Hast du mit dem falschen Zeitstempel zurückgespielt und dir fehlt jetzt Arbeit? Sie liegt noch in
+den umbenannten Ordnern:
+
+1. Schließ Rekordbox und die App, auch die Helfer.
+2. Tipp in die Adressleiste des Explorers `%APPDATA%\Pioneer` und drück Enter.
+3. Such die Ordner mit `.lms-replaced-` und dem Zeitpunkt, zu dem du zurückgespielt hast. Es
+   können ein, zwei oder drei sein.
+4. Für jeden davon, zum Beispiel `rekordbox.lms-replaced-20261231-235959`:
+   - Benenne den Ordner ohne Zusatz um, hier `rekordbox` in `rekordbox.alt`
+     (falls es ihn gibt).
+   - Entfern beim anderen den Zusatz, hier bleibt `rekordbox` übrig.
+5. Öffne Rekordbox und schau nach. Lösch die Ordner mit `.alt` erst, wenn alles da ist.
+
+Bist du unsicher, ändere nichts und schick Claude ein Foto des Ordners.

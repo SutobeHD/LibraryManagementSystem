@@ -7207,6 +7207,12 @@ scripts/rb_sandbox.py on made-up Pioneer trees (plan Step 8.0, T57 + T58, TM14).
 - `test_damaged_backup_is_refused()`
 - `test_manifest_with_unsafe_path_is_refused()`
 - `test_restore_brings_back_missing_and_removes_new_folders()`
+- `set_aside()`
+- `test_restore_of_an_old_stamp_asks_first()` — A wrong but valid stamp must not replace weeks of work without a word.
+- `test_restore_checks_the_new_folder_before_the_swap()`
+- `test_restore_looks_again_right_before_the_swap()` — Copying takes minutes: Rekordbox can be opened or the network come up in between.
+- `test_unreadable_session_stops_restore_before_the_swap()`
+- `test_hidden_files_stay_hidden_but_not_in_the_sandbox_copy()`
 - `test_killed_restore_recovers_on_second_run()`
 - `test_other_stamp_after_interrupted_restore_leaves_no_dead_end()`
 - `test_failed_swap_is_undone()`
@@ -7214,6 +7220,7 @@ scripts/rb_sandbox.py on made-up Pioneer trees (plan Step 8.0, T57 + T58, TM14).
 - `test_backup_refuses_exclusively_locked_file()`
 - `test_refuses_online_running_real_path_and_flags_outside_changes()`
 - `test_offline_check_and_watch()`
+- `test_watch_ends_with_the_session()` — Going online after "Gleich" is allowed, even with the watch window still open.
 - `test_a_watch_that_cannot_read_the_network_is_not_a_pass()`
 - `test_adapters_up_ignores_loopback()`
 - `test_only_a_strict_stamp_is_accepted()`
@@ -7221,12 +7228,15 @@ scripts/rb_sandbox.py on made-up Pioneer trees (plan Step 8.0, T57 + T58, TM14).
 - `test_deletes_only_inside_the_sandbox_copy()` — No code path removes a backup or a replaced folder (T57).
 - `test_no_space_changes_nothing()`
 - `test_second_window_is_refused()`
+- `test_file_names_the_output_cannot_show()` — `verify STEMPEL > datei.txt` writes cp1252, which has no note sign.
+- `test_every_command_of_the_guide_is_a_full_line_that_exists()`
 - `make_link()`
 - `test_links_are_reported_and_not_followed()`
 - `test_linked_rekordbox_folder_is_refused()`
 - `test_library_at_another_place_is_refused()`
 - `test_backup_after_unfinished_session_asks()`
 - `fake_rekordbox()` — `opens` = the folder our stand-in for Rekordbox writes to.
+- `assert_app_uses_the_copy()` — The lines printed after a passed probe send the app, too, to the copy.
 - `test_probe_pass()`
 - `test_probe_fail_when_the_real_library_opens()`
 - `test_probe_needs_a_change_in_the_copy()`
@@ -10171,7 +10181,9 @@ rb_sandbox.py - lets the owner check app changes in the real Rekordbox without r
 - `  Tree.size()`
 - `  Tree.state()`
 - `scan_tree()` — All files, folders and links below `root`, relative with "/".
-- `copy_file()` — Copy one file to disk (flushed) with its times and read-only flag.
+- `copy_hidden()` — Give a file or folder the hidden + system flags of the original.
+- `make_writable()` — Windows refuses to overwrite read-only and also hidden files.
+- `copy_file()` — Copy one file to disk (flushed) with times and attributes.
 - `Folder` — One backed-up folder as the manifest knows it.
 - `Manifest`
 - `  Manifest.file_count()`
@@ -10196,6 +10208,7 @@ rb_sandbox.py - lets the owner check app changes in the real Rekordbox without r
 - `require_db_in()`
 - `backup()` — Full verified copy of the Rekordbox folders.
 - `Swap`
+- `confirm_restore()` — A wrong but valid stamp would replace weeks of work: ask before going back that far.
 - `restore()` — Put the Rekordbox folders back.
 - `verify()` — Real folders against the backup.
 - `refresh_env()` — Make the sandbox copy equal to the backup, then point its settings at the copy.

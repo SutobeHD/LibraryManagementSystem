@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import io
 import json
 import logging
 import os
@@ -44,7 +45,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
@@ -76,8 +77,13 @@ START_WAIT_SECONDS = 120.0
 # A virus scanner may hold a fresh file for a moment: retry before giving up.
 RENAME_TRIES = 10
 RENAME_PAUSE_SECONDS = 0.5
+# A session takes an hour or two: an older one was forgotten, not interrupted.
+SESSION_MAX_AGE = timedelta(days=1)
 CONFIG_SUFFIXES = {".settings", ".json", ".xml"}
 CONFIG_MAX_BYTES = 5 << 20
+# Windows file attributes: hidden + system are the ones shutil.copystat leaves out.
+HIDDEN_SYSTEM = 0x2 | 0x4
+SETTABLE_ATTRIBUTES = 0x1 | HIDDEN_SYSTEM | 0x20 | 0x100 | 0x1000 | 0x2000
 
 REKORDBOX_HELPERS = ("edb_streamd", "rbhttpserver")
 APP_PROGRAMS = ("music library manager", "library-management-system", "rb_backend")
@@ -287,16 +293,25 @@ def require_offline_and_closed() -> None:
 
 
 class NetworkWatch(threading.Thread):
-    """Checks the adapters every few seconds; one hit makes the session invalid."""
+    """Checks the adapters every few seconds; one hit makes the session invalid.
+
+    Stops by itself once verify, restore or a new backup has closed the session: going online
+    is allowed from then on and must not spoil the finished session.
+    """
 
     def __init__(self, roots: Roots, stamp: str) -> None:
         super().__init__(daemon=True)
         self._roots, self._stamp = roots, stamp
         self._done = threading.Event()
         self.seen: set[str] = set()
+        self.ended = False
 
     def check(self) -> None:
         new = set(adapters_up()) - self.seen
+        if read_session(self._roots, self._stamp).get("open") is False:
+            self.ended = True
+            self._done.set()
+            return
         if not new:
             return
         self.seen |= new
@@ -311,10 +326,12 @@ class NetworkWatch(threading.Thread):
         while not self._done.wait(WATCH_SECONDS):
             try:
                 self.check()
-            except OSError as e:
+            except (OSError, Refusal) as e:
                 # A watch that died silently would look like "offline the whole time".
-                logger.error("op=sandbox_offline_check failed errno=%s", e.errno)
+                logger.error("op=sandbox_offline_check failed error=%s", type(e).__name__)
                 self.seen.add("Netzwerk nicht lesbar")
+        if self.ended:
+            print("\nDie Sitzung ist beendet, ich achte nicht mehr auf das Netzwerk.")
 
     def __enter__(self) -> NetworkWatch:
         self.check()
@@ -324,7 +341,8 @@ class NetworkWatch(threading.Thread):
     def __exit__(self, *_exc: object) -> None:
         self._done.set()
         self.join()
-        self.check()
+        if not self.ended:
+            self.check()
         if self.seen:
             mark_session(self._roots, self._stamp, online=sorted(self.seen))
 
@@ -374,10 +392,40 @@ def _hash(path: str) -> tuple[int, str]:
     return found
 
 
-def copy_file(src: str, dst: str) -> tuple[int, str]:
-    """Copy one file to disk (flushed) with its times and read-only flag. Returns size, sha256."""
+def _set_attributes(path: str, keep: int, add: int) -> None:
+    """Windows file attributes := (current & keep) | add. Elsewhere there are none."""
+    if os.name != "nt":
+        return
+    import ctypes
+
+    have = os.lstat(path).st_file_attributes & SETTABLE_ATTRIBUTES
+    if (want := have & keep | add) == have:
+        return
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    # 0x80 = "no attribute at all"; a plain 0 would leave them as they are.
+    if not kernel32.SetFileAttributesW(ctypes.c_wchar_p(path), ctypes.c_uint32(want or 0x80)):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
+def copy_hidden(src: str, dst: str) -> None:
+    """Give a file or folder the hidden + system flags of the original."""
+    flags = getattr(os.lstat(src), "st_file_attributes", 0) & HIDDEN_SYSTEM
+    _set_attributes(dst, ~HIDDEN_SYSTEM, flags)
+
+
+def make_writable(path: str) -> None:
+    """Windows refuses to overwrite read-only and also hidden files."""
+    os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    _set_attributes(path, ~HIDDEN_SYSTEM, 0)
+
+
+def copy_file(src: str, dst: str, hidden: bool = True) -> tuple[int, str]:
+    """Copy one file to disk (flushed) with times and attributes. Returns size, sha256.
+
+    `hidden=False`: hidden files become visible, so that rbox and Rekordbox can write them.
+    """
     if os.path.lexists(dst):
-        os.chmod(dst, stat.S_IWRITE | stat.S_IREAD)
+        make_writable(dst)
     digest, size = hashlib.sha256(), 0
     with open(src, "rb") as fin, open(dst, "wb") as fout:
         while block := fin.read(BLOCK):
@@ -387,6 +435,8 @@ def copy_file(src: str, dst: str) -> tuple[int, str]:
         fout.flush()
         os.fsync(fout.fileno())
     shutil.copystat(src, dst)
+    if hidden:
+        copy_hidden(src, dst)
     return size, digest.hexdigest()
 
 
@@ -519,7 +569,18 @@ def _write_atomic(path: Path, text: str) -> None:
         f.write(text)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(part, path)
+    _retry(lambda: os.replace(part, path))
+
+
+def _retry(action: Callable[[], Any]) -> Any:
+    """Another process (virus scanner, the watch window) may hold a file for a moment."""
+    for attempt in range(1, RENAME_TRIES + 1):
+        try:
+            return action()
+        except PermissionError:
+            if attempt == RENAME_TRIES:
+                raise
+            time.sleep(RENAME_PAUSE_SECONDS)
 
 
 def read_session(roots: Roots, stamp: str) -> dict[str, Any]:
@@ -527,7 +588,10 @@ def read_session(roots: Roots, stamp: str) -> dict[str, Any]:
     if not path.is_file():
         return {}
     try:
-        return dict(json.loads(path.read_text(encoding="utf-8")))
+        data = json.loads(_retry(lambda: path.read_text(encoding="utf-8")))
+        if not isinstance(data, dict) or not isinstance(data.get("online", []), list):
+            raise ValueError("unknown session layout")
+        return data
     except ValueError as e:
         raise Refusal(f"{path} ist unlesbar: benenne die Datei um und starte erneut.") from e
 
@@ -745,6 +809,8 @@ def _copy_tree(src: Path, dst: Path, tree: Tree) -> Folder:
                 f"{src.name}/{rel} ist von einem anderen Programm gesperrt: beende es und starte "
                 "backup erneut."
             ) from e
+    for rel in ("", *tree.dirs):
+        copy_hidden(_at(source, rel), _at(target, rel))
     return Folder(files, sorted(tree.dirs), sorted(tree.links))
 
 
@@ -756,6 +822,38 @@ class Swap:
     target: Path
     new: Path | None  # None = the folder did not exist in the backup
     replaced: Path
+
+
+def _wrong_stamp_reason(roots: Roots, stamp: str) -> str | None:
+    """Why this backup may be the wrong one to go back to. None = it is the open session's."""
+    finished = (p.name.removeprefix("real-") for p in roots.store.glob("real-*"))
+    newer = [s for s in finished if STAMP_RE.fullmatch(s) and s > stamp]
+    if newer:
+        return f"Es gibt eine neuere Sicherung ({max(newer)})."
+    if read_session(roots, stamp).get("open") is not True:
+        return f"Für {stamp} ist keine Prüfung offen."
+    if datetime.now() - datetime.strptime(stamp, "%Y%m%d-%H%M%S") > SESSION_MAX_AGE:
+        return "Diese Sicherung ist älter als einen Tag."
+    return None
+
+
+def confirm_restore(roots: Roots, stamp: str) -> None:
+    """A wrong but valid stamp would replace weeks of work: ask before going back that far."""
+    for leftover, started in interrupted_restores(roots):
+        live = roots.pioneer / leftover.split(".", 1)[0]
+        if started == stamp and not os.path.lexists(_x(live)):
+            return  # killed between the two renames: there is only one way, forward
+    if (reason := _wrong_stamp_reason(roots, stamp)) is None:
+        return
+    when = datetime.strptime(stamp, "%Y%m%d-%H%M%S").strftime("%d.%m.%Y um %H:%M")
+    print(f"ACHTUNG: {reason}")
+    print(f"Zurückspielen bringt deine Rekordbox-Bibliothek auf den Stand vom {when} Uhr.")
+    print("Alles, was du danach in Rekordbox gemacht hast, fehlt dann.")
+    if not _ask_yes_no("Wirklich auf diesen alten Stand zurück?"):
+        raise Refusal(
+            "Es wurde nichts zurückgespielt: nimm den Zeitstempel der Prüfung, die du gerade "
+            "beenden willst."
+        )
 
 
 def restore(roots: Roots, stamp: str) -> int:
@@ -774,6 +872,10 @@ def restore(roots: Roots, stamp: str) -> int:
             if compare_folder(roots.pioneer / name, want, exact=False):
                 new = roots.pioneer / f"{name}{NEW}{stamp}" if want else None
                 swaps.append(Swap(roots.pioneer / name, new, _free(roots, name, REPLACED, now)))
+        # Also proves that the session file is readable, before anything is touched.
+        read_session(roots, stamp)
+        if swaps:
+            confirm_restore(roots, stamp)
         _prepare(roots, manifest, swaps)
         if swaps:
             # Copying took a while: look again right before the live folders are touched.
@@ -795,7 +897,10 @@ def restore(roots: Roots, stamp: str) -> int:
     how = "Zurückgespielt und geprüft" if swaps else "Es war schon alles gleich"
     print(f"{how}: {manifest.file_count} Dateien wie in der Sicherung.")
     kept = [str(s.replaced) for s in swaps if os.path.lexists(_x(s.replaced))]
-    _show("Aufgehoben (kannst du später selbst löschen)", kept)
+    _show("Aufgehoben, der Stand von vor dem Zurückspielen", kept)
+    if kept:
+        print("Lösche das erst, wenn dir in Rekordbox nichts fehlt. Der Weg dorthin zurück steht")
+        print('in der Anleitung unter "Zurück zum Stand vor dem Zurückspielen".')
     missing_links = [r for r in manifest.links if not _is_link(_at(_x(roots.pioneer), r))]
     if missing_links:
         _show("Verknüpfungen, die du aus dem aufgehobenen Ordner neu anlegen musst", missing_links)
@@ -843,6 +948,8 @@ def _prepare(roots: Roots, manifest: Manifest, swaps: list[Swap]) -> None:
             os.makedirs(_at(base, rel), exist_ok=True)
         for rel in rels:
             copy_file(_at(source, rel), _at(base, rel))
+        for rel in ("", *want.dirs):
+            copy_hidden(_at(source, rel), _at(base, rel))
         if compare_folder(swap.new, want, exact=False):
             raise Refusal(
                 f"Die neue Kopie {swap.new} stimmt nicht: benenne sie um und starte restore erneut."
@@ -850,14 +957,7 @@ def _prepare(roots: Roots, manifest: Manifest, swaps: list[Swap]) -> None:
 
 
 def _rename(src: str, dst: str) -> None:
-    for attempt in range(1, RENAME_TRIES + 1):
-        try:
-            os.rename(src, dst)
-            return
-        except PermissionError:
-            if attempt == RENAME_TRIES:
-                raise
-            time.sleep(RENAME_PAUSE_SECONDS)
+    _retry(lambda: os.rename(src, dst))
 
 
 def _swap_all(swaps: list[Swap], stamp: str) -> None:
@@ -920,7 +1020,7 @@ def _report_session(outside: list[str], online: list[str]) -> int:
     if outside:
         _show("Außerhalb der gesicherten Ordner geändert", outside)
     if online:
-        print(f"Während der Sitzung war das Netzwerk an: {', '.join(online)}.")
+        print(f"Während der Sitzung war das Netzwerk an: {', '.join(map(str, online))}.")
     if outside or online:
         print("Die Sitzung zählt nicht: bleib offline und schick Claude vom Handy ein Foto davon.")
         return EXIT_DIFFERENCE
@@ -980,7 +1080,7 @@ def refresh_env(roots: Roots, manifest: Manifest) -> None:
     for folder, name, _want, stale in plan:
         source = _x(roots.backup(manifest.stamp) / name)
         for rel in stale:
-            copy_file(_at(source, rel), _at(_x(folder), rel))
+            copy_file(_at(source, rel), _at(_x(folder), rel), False)
     redirect_settings(roots)
 
 
@@ -1014,7 +1114,7 @@ def redirect_settings(roots: Roots) -> None:
                 continue
             changed = pattern.sub(lambda m: swap[m.group(1).lower()], text)
             if changed != text:
-                os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+                make_writable(str(path))
                 path.write_bytes(changed.encode("utf-8"))
     require_db_in(
         roots.env_roaming / "Pioneer",
@@ -1160,11 +1260,26 @@ def probe(roots: Roots, stamp: str) -> int:
     code = _report_session(outside, sorted(watch.seen))
     if code == EXIT_OK:
         print("Probe bestanden: Rekordbox arbeitet auf der Kopie, die echte Bibliothek ist gleich.")
-        print("Für die Sitzung in einem NEUEN PowerShell-Fenster eingeben:")
-        print(f"  $env:APPDATA = {_ps(roots.env_roaming)}")
-        print(f"  $env:LOCALAPPDATA = {_ps(roots.env_local)}")
-        print(f"  & {_ps(find_rekordbox(roots))}")
+        _show_session_lines(roots, marker)
     return code
+
+
+def _show_session_lines(roots: Roots, marker: str) -> None:
+    """How to start Rekordbox AND the app on the copy: both take the library from APPDATA.
+
+    LMS_DATA_DIR: the app's own data does not follow LOCALAPPDATA, but its window looks for
+    the session token there, so both have to name the same folder.
+    """
+    print("Für die Prüfung ein NEUES PowerShell-Fenster öffnen und dort zuerst eingeben:")
+    print(f"  $env:APPDATA = {_ps(roots.env_roaming)}")
+    print(f"  $env:LOCALAPPDATA = {_ps(roots.env_local)}")
+    print(f"  $env:LMS_DATA_DIR = {_ps(roots.env_local / 'MusicLibraryManager')}")
+    print("Die Library-Manager-App NUR aus diesem Fenster starten, nie über ihr Symbol:")
+    print(f"  Start-Process npm.cmd 'run tauri dev' -WorkingDirectory {_ps(ROOT)}")
+    print("Rekordbox ebenso:")
+    print(f"  & {_ps(find_rekordbox(roots))}")
+    print(f'In beiden muss die Playlist "{marker}" zu sehen sein. Fehlt sie, arbeitet das')
+    print("Programm auf deiner ECHTEN Bibliothek: ändere nichts und schließe es.")
 
 
 def _ps(path: Path) -> str:
@@ -1188,9 +1303,12 @@ def offline_check(roots: Roots, watch: str | None) -> int:
         print("Ich achte auf das Netzwerk. Lass dieses Fenster offen, solange du prüfst.")
         while True:
             input("Fertig und Rekordbox geschlossen? Dann Enter drücken. ")
-            if not (running := rekordbox_programs()):
+            if guard.ended or not (running := rekordbox_programs()):
                 break
             print(f"Läuft noch: {', '.join(running)}. Bitte zuerst beenden.")
+    if guard.ended:
+        print("Hier ist nichts mehr zu tun. Es gilt, was verify oder restore gemeldet hat.")
+        return EXIT_DIFFERENCE if guard.seen else EXIT_OK
     if guard.seen:
         print(f"Die Sitzung ist ungültig: bleib offline und starte restore {watch}.")
         return EXIT_DIFFERENCE
@@ -1206,7 +1324,8 @@ Reihenfolge:
   1. offline-check       Netzwerk aus, Rekordbox und App zu?
   2. backup              sichert die Rekordbox-Ordner und nennt den Zeitstempel
   3. probe STEMPEL       startet Rekordbox auf einer Kopie
-  4. deine Prüfung       daneben offen: offline-check --watch STEMPEL
+  4. deine Prüfung       Rekordbox und App nur mit den Zeilen starten, die probe zeigt;
+                         daneben offen: offline-check --watch STEMPEL, am Ende Enter
   5. restore STEMPEL     nur wenn auf der echten Bibliothek geprüft wurde
   6. verify STEMPEL      alles wie vorher? Erst danach wieder online gehen
 """
@@ -1245,7 +1364,15 @@ def _start_log() -> None:
     logger.setLevel(logging.INFO)
 
 
+def _print_any_name() -> None:
+    """File names may hold characters the output (a file, a pipe) cannot show: escape them."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _print_any_name()
     args = build_parser().parse_args(argv)
     if not is_windows():
         print("ABGEBROCHEN: Das Skript läuft nur unter Windows, starte es auf dem Rekordbox-PC.")
