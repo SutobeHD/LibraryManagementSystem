@@ -11,7 +11,9 @@ Design:
   the edited one must hold exactly the new values. Anything the line edit cannot handle
   (multi-line strings, odd layouts) is refused, never half-written.
 - Before writing, the whole registry is loaded with the new text and must pass the same checks
-  as `feature_map.py --check`.
+  as `feature_map.py --check`, except the rules on options and approval gates
+  (`Registry.question_errors`): no click of the user can break those or repair them.
+- "Später" is an edit like an answer: status `zurueckgestellt`, no `antwort`, answerable later.
 - An answer is an uncommitted change until a session commits it. Undo is possible exactly that
   long: it puts the block back as it is in HEAD.
 """
@@ -97,12 +99,21 @@ def _verified(new: str, before: list[dict], index: int, expected: dict) -> str:
 
 def set_answer(text: str, did: str, antwort: str, today: str) -> str:
     """`text` with the decision `did` answered; nothing else changes."""
+    return _set_status(text, did, "beantwortet", antwort, today)
+
+
+def set_later(text: str, did: str, today: str) -> str:
+    """`text` with the decision `did` set aside; nothing else changes."""
+    return _set_status(text, did, "zurueckgestellt", "", today)
+
+
+def _set_status(text: str, did: str, status: str, antwort: str, today: str) -> str:
     entries = parse_entries(text)
     index = _index(entries, did)
     lines = text.split("\n")
     start, end = _block(lines, entries, index)
     values = {
-        "status": '"beantwortet"',
+        "status": toml_string(status),
         "antwort": toml_string(antwort),
         "datum": f'"{today}"',
     }
@@ -117,10 +128,12 @@ def set_answer(text: str, did: str, antwort: str, today: str) -> str:
         if value:
             at[key.group(1)] = i
             lines[i] = line[: key.end()] + values[key.group(1)] + value.group(2) + cr
-    if "antwort" not in at and "status" in at:
+    if antwort and "antwort" not in at and "status" in at:
         cr = "\r" if lines[at["status"]].endswith("\r") else ""
         lines.insert(at["status"], f"antwort = {values['antwort']}{cr}")
-    expected = {**entries[index], "status": "beantwortet", "antwort": antwort, "datum": today}
+    expected = {**entries[index], "status": status, "datum": today}
+    if antwort or "antwort" in entries[index]:
+        expected["antwort"] = antwort
     return _verified("\n".join(lines), entries, index, expected)
 
 
@@ -138,7 +151,7 @@ def restore_block(text: str, head: str, did: str) -> str:
 
 def compose_answer(entry: dict, options: object, text: object) -> str:
     """The `antwort` value from the clicked options and the free text."""
-    known = [o for o in entry.get("optionen", []) if isinstance(o, str)]
+    known = fm.question_options(entry.get("optionen"), entry.get("empfehlung"))
     if not isinstance(options, list) or not all(isinstance(o, str) for o in options):
         raise AnswerError(400, "optionen muss eine Liste von Texten sein.")
     if not isinstance(text, str):
@@ -146,7 +159,7 @@ def compose_answer(entry: dict, options: object, text: object) -> str:
     if unknown := [o for o in options if o not in known]:
         raise AnswerError(409, f"Diese Option gibt es nicht (mehr): {unknown[0][:120]}")
     picked = [o for o in known if o in options]
-    if len(picked) > 1 and entry.get("mehrfach") is not True:
+    if len(picked) > 1 and not (entry.get("mehrfach") is True and entry.get("optionen")):
         raise AnswerError(400, "Bei dieser Entscheidung ist nur eine Option möglich.")
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     if len(text) > MAX_TEXT:
@@ -161,7 +174,8 @@ def compose_answer(entry: dict, options: object, text: object) -> str:
 
 
 def check_text(text: str) -> None:
-    """Same verdict as `feature_map.py --check`, with `text` as _decisions.toml."""
+    """Verdict of `feature_map.py --check` with `text` as _decisions.toml, without the rules on
+    options and gates: those are for the session that writes the question, not for the answer."""
     errors = fm.check_errors(fm.load_registry(decisions_text=text), fm.tracked_files())
     if errors:
         shown = " · ".join(errors[:5])
@@ -205,48 +219,71 @@ def record_answer(
     today: str | None = None,
     check: Callable[[str], None] = check_text,
 ) -> str:
-    """Write the answer to the open decision `did`; returns the stored `antwort`."""
+    """Write the answer to the waiting decision `did`; returns the stored `antwort`."""
     with _write_lock:
         raw = _read(path)
         old = _decode(raw, path)
-        entries = parse_entries(old)
-        entry = entries[_index(entries, did)]
-        if entry.get("status") != "offen":
-            raise AnswerError(409, "Diese Entscheidung ist schon beantwortet.")
-        antwort = compose_answer(entry, options, text)
+        antwort = compose_answer(_waiting(old, did), options, text)
         new = set_answer(old, did, antwort, today or date.today().isoformat())
         check(new)
         _write(path, raw, new)
         return antwort
 
 
+def postpone(
+    path: Path, did: str, today: str | None = None, check: Callable[[str], None] = check_text
+) -> None:
+    """Set the open decision `did` aside ("Später")."""
+    with _write_lock:
+        raw = _read(path)
+        old = _decode(raw, path)
+        if _waiting(old, did).get("status") != "offen":
+            raise AnswerError(409, "Diese Frage ist schon zurückgestellt.")
+        new = set_later(old, did, today or date.today().isoformat())
+        check(new)
+        _write(path, raw, new)
+
+
+def _waiting(text: str, did: str) -> dict:
+    entries = parse_entries(text)
+    entry = entries[_index(entries, did)]
+    if entry.get("status") not in fm.WAITING_STATUSES:
+        raise AnswerError(409, "Diese Entscheidung ist schon beantwortet.")
+    return entry
+
+
 def undo_answer(
     path: Path, did: str, head: str | None, check: Callable[[str], None] = check_text
 ) -> None:
-    """Take an answer back that is not in HEAD yet."""
+    """Take an answer or a "Später" back that is not in HEAD yet."""
     if head is None:
         raise AnswerError(409, "Der Stand in git ist nicht lesbar, Zurücknehmen geht gerade nicht.")
     with _write_lock:
         raw = _read(path)
         old = _decode(raw, path)
         entry = next((e for e in parse_entries(head) if e.get("id") == did), None)
-        if entry is None or entry.get("status") != "offen":
+        if entry is None or entry.get("status") not in fm.WAITING_STATUSES:
             raise AnswerError(409, "Diese Antwort ist schon übernommen oder steht nicht in git.")
         new = restore_block(old, head, did)
         if new == old:
-            raise AnswerError(409, "Diese Entscheidung ist noch offen.")
+            raise AnswerError(409, "Hier gibt es nichts zurückzunehmen.")
         check(new)
         _write(path, raw, new)
 
 
 def pending_answers(text: str, head: str) -> dict[str, bool]:
-    """Answered decisions that differ from HEAD: id -> can be taken back (HEAD has it open)."""
+    """Decisions answered or set aside since HEAD: id -> can be taken back (HEAD has it open)."""
     try:
         now, before = parse_entries(text), {e.get("id"): e for e in parse_entries(head)}
     except AnswerError:
         return {}
     return {
-        str(e["id"]): (before.get(e["id"]) or {}).get("status") == "offen"
+        str(e["id"]): was.get("status") in fm.WAITING_STATUSES
         for e in now
-        if e.get("status") == "beantwortet" and "id" in e and before.get(e["id"]) != e
+        if "id" in e
+        and (was := before.get(e["id"]) or {}) != e
+        and (
+            e.get("status") == "beantwortet"
+            or (e.get("status") == "zurueckgestellt" and was.get("status") != "zurueckgestellt")
+        )
     }

@@ -5,18 +5,70 @@
 #   id          kebab-case, eindeutig
 #   frage       die Frage in einem Satz
 #   erklaerung  optional: Hintergrund, damit die Frage ohne Vorwissen verständlich ist
-#   optionen    Liste der Wahlmöglichkeiten (leer bei Aufgaben wie Hardware-Tests)
+#   optionen    Antworten zum Anklicken, kurz, das Ergebnis zuerst. Pflicht, solange die Frage wartet:
+#               mindestens 2, auch bei Aufgaben wie Hardware-Tests - der User soll nie tippen müssen
 #   mehrfach    optional: true = mehrere Optionen zugleich wählbar
 #   empfehlung  was Claude empfiehlt
-#   status      "offen" | "beantwortet"
+#   status      "offen" | "zurueckgestellt" (User hat "Später" geklickt, weiter beantwortbar) | "beantwortet"
 #   antwort     Antwort des Users (Pflicht bei "beantwortet")
-#   datum       YYYY-MM-DD: gestellt (offen) bzw. beantwortet
+#   datum       YYYY-MM-DD: gestellt (offen), zurückgestellt bzw. beantwortet
 #   feature     optional: Feature-id aus docs/features/*.toml
+#   gate        optional: Slug eines Plans. Die Frage ist die Freigabe für
+#               docs/research/implement/approvalgate_<slug>.md und kommt im selben Commit wie der Umzug
+#               dorthin dazu; kommt ein Plan nach einer Überarbeitung zurück, braucht er eine neue Frage
 #
 # Antwort eintragen: im Dev-Dashboard anklicken (schreibt status, antwort und datum hierher, ohne Commit)
 # oder von Hand; committet wird im selben Commit wie die Umsetzung.
 
 # ── Offen ─────────────────────────────────────────────────────────────────
+
+[[decision]]
+id = "plan-eigene-db-schicht"
+frage = "Plan freigeben: eigene Datenbank-Schicht statt rbox"
+erklaerung = "Eigener Code liest und schreibt deine Rekordbox-Bibliothek und die Stick-Datenbank und kann zusätzlich, was rbox nicht kann: Tracks löschen, My Tags, Cues, Smartlists, Verlauf, Play Counts. Du merkst zuerst nichts davon: Umgestellt wird erst, wenn Rekordbox eine damit geänderte Kopie sauber geöffnet hat. 20 Schritte, Aufwand sehr groß, Risiko mittel: ein Schaden könnte erst Wochen später auffallen, dafür gibt es laufend Sicherungskopien und einen Befehl zum Zurückspielen. Von dir gebraucht: etwa 7 Testrunden mit Rekordbox, je 30-60 Minuten, offline. Neue Abhängigkeit: sqlcipher3."
+optionen = [
+  "Freigeben",
+  "Überarbeiten: kleiner anfangen",
+  "Überarbeiten: weniger Testrunden für mich",
+  "Nicht bauen",
+]
+empfehlung = "Freigeben - der Plan ist der komplette Ersatz für Lesen und Schreiben."
+status = "offen"
+datum = "2026-12-26"
+feature = "own-rekordbox-db-layer"
+gate = "own-rekordbox-db-layer"
+
+[[decision]]
+id = "plan-klangbausteine"
+frage = "Plan freigeben: nach Klangbausteinen sortieren und suchen"
+erklaerung = "Tracks nach ihren Bestandteilen sortieren und filtern: Bass (Tiefe, rollend oder Offbeat), ähnliche Kick, Hats, Groove oder Gesamtklang, dazu Songaufbau (Intro-Länge, großer Drop). Neue Spalten sind optional; dazu Rechtsklick 'Nach Ähnlichkeit sortieren' und Filter wie 'Intro ab 16 Takte'. Rekordbox, Musikdateien und USB-Export werden nie verändert, es wird nichts Neues installiert. 16 Bau- und 3 Messschritte, Aufwand groß, Risiko gering bis mittel. Von dir gebraucht: ein paar Beispiel-Tracks."
+optionen = [
+  "Freigeben",
+  "Überarbeiten: kleiner anfangen",
+  "Überarbeiten: anders aussehen",
+  "Nicht bauen",
+]
+empfehlung = "Freigeben - rührt keine Daten an und lässt sich komplett wieder entfernen."
+status = "offen"
+datum = "2026-12-26"
+feature = "sound-component-sorting"
+gate = "sound-component-sorting"
+
+[[decision]]
+id = "plan-recording-booth"
+frage = "Plan freigeben: Recording Booth (Sets samt Reglerbewegungen aufnehmen)"
+erklaerung = "Nimmt deine Sets verlustfrei auf und protokolliert dazu jede Bewegung am Controller (Fader, EQ, Stems, GROOVE CIRCUIT, Effekte, Pads, Jogs). Zuerst für den DDJ-GRV6, FLX4 und 400 folgen. Größte Unbekannte: Windows lässt meist nur ein Programm an den MIDI-Anschluss, darum sind die ersten 3 Schritte kurze Tests an deinem GRV6. Klappen sie, kommt am Ende ein Video dazu, das deine Reglerbewegungen zeigt. Titelnamen kommen erst nach der Aufnahme aus dem Rekordbox-Verlauf. Bibliothek, master.db und USB-Export bleiben unberührt. 16 Schritte, Aufwand groß, Risiko mittel."
+optionen = [
+  "Freigeben",
+  "Überarbeiten: ohne Video",
+  "Überarbeiten: kleiner anfangen",
+  "Nicht bauen",
+]
+empfehlung = "Freigeben, sobald du den GRV6 für die drei kurzen Tests anschließen kannst, sonst Später."
+status = "offen"
+datum = "2026-12-26"
+feature = "recording-booth"
+gate = "recording-booth"
 
 [[decision]]
 id = "xml-cleaner-ziel"
@@ -95,13 +147,19 @@ feature = "rbox-upgrade"
 
 [[decision]]
 id = "smart-playlists-wie-rekordbox"
-frage = "Smart Playlists wie Rekordbox: Speicherweg freigeben, sobald die Recherche fertig ist"
-erklaerung = "Beschluss 2026-12-01: genau wie Rekordbox speichern; auf dem Stick gibt es keine intelligenten Listen (statisch exportiert). Research-Doc smart-playlists-rekordbox-format läuft - die Entscheidung kommt am Approval-Gate."
-optionen = []
-empfehlung = "Approval Summary des Research-Docs lesen, dann /approve oder /reject."
+frage = "Plan freigeben: Smart Playlists wie in Rekordbox speichern"
+erklaerung = "Beschluss 2026-12-01: genau wie Rekordbox speichern; auf dem Stick gibt es keine intelligenten Listen (statisch exportiert). Der Plan ist fertig: Die App speichert intelligente Playlists so wie Rekordbox, beide zeigen dieselben Listen. 12 Schritte, Aufwand groß, Risiko mittel. Von dir gebraucht: drei Prüfungen mit Rekordbox, je 30-60 Minuten, offline."
+optionen = [
+  "Freigeben",
+  "Überarbeiten: Risiko senken",
+  "Überarbeiten: anders aussehen",
+  "Nicht bauen",
+]
+empfehlung = "Zusammenfassung des Plans lesen, vor allem die Risiken, dann freigeben oder überarbeiten lassen."
 status = "offen"
 datum = "2026-12-01"
 feature = "smart-playlists"
+gate = "smart-playlists-rekordbox-format"
 
 [[decision]]
 id = "artist-hub-abnahme"
@@ -161,7 +219,11 @@ feature = "format-converter-filetype-fix"
 id = "hw-frameless-drag"
 frage = "Hardware-Test: rahmenloses Fenster mit echter Maus (30 s)"
 erklaerung = "Fenster an der Top-Bar und an der Leiste im Select-Mode ziehen; Doppelklick maximiert und stellt wieder her."
-optionen = []
+optionen = [
+  "Geht: Ziehen und Doppelklick",
+  "Ziehen klappt nicht",
+  "Doppelklick klappt nicht",
+]
 empfehlung = "Einmal kurz in der installierten App machen und Ergebnis sagen."
 status = "offen"
 datum = "2026-12-01"
@@ -171,7 +233,10 @@ feature = "frameless-window"
 id = "hw-usb-stick"
 frage = "Hardware-Test: echten USB-Stick einstecken"
 erklaerung = "Danach darf der Agent Export und Sync am echten Stick testen. Vor Formatieren oder Zurücksetzen fragt er."
-optionen = []
+optionen = [
+  "Stick steckt jetzt",
+  "Habe gerade keinen freien Stick",
+]
 empfehlung = "Leeren oder Test-Stick nehmen und Bescheid geben, sobald er steckt."
 status = "offen"
 datum = "2026-12-01"
@@ -181,7 +246,12 @@ feature = "usb-sync-engine"
 id = "hw-xml-import-rekordbox"
 frage = "Hardware-Test: exportierte XML in echtes Rekordbox importieren"
 erklaerung = "Prüft Cues, Loops, Ratings und Playlists aus dem XML-Export im echten Rekordbox."
-optionen = []
+optionen = [
+  "Passt alles",
+  "Cues oder Loops stimmen nicht",
+  "Playlists oder Bewertungen stimmen nicht",
+  "Import klappt nicht",
+]
 empfehlung = "Kleine Playlist exportieren, in Rekordbox importieren, Cues an 2-3 Tracks vergleichen."
 status = "offen"
 datum = "2026-12-01"
@@ -191,7 +261,10 @@ feature = "rekordbox-xml-bridge"
 id = "hw-cdj-test"
 frage = "Hardware-Test am CDJ-3000 (vielleicht Freitag)"
 erklaerung = "Checkliste: python scripts/validate_real_world.py checklist - Tempo/Länge, Cover/Waveform, Grid auf dem Kick, Cues, Sync-Drift, Stick mit mehr als 16 Tracks."
-optionen = []
+optionen = [
+  "Alles ok",
+  "Etwas stimmt nicht",
+]
 empfehlung = "Stick aus der App bauen und die Checkliste am Player abhaken."
 status = "offen"
 datum = "2026-12-01"

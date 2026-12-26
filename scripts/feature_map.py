@@ -31,8 +31,9 @@ Design:
   TOMLs other branches edit. A version is "testbar" once all its features are
   on main and "erreicht" once all are tested.
 - Decisions: docs/features/_decisions.toml lists questions waiting on the user
-  (offen / beantwortet); --check validates it, the dev dashboard
-  (scripts/dev_dashboard.py) shows it.
+  (offen / zurueckgestellt / beantwortet); --check validates it, the dev dashboard
+  (scripts/dev_dashboard.py) shows it and takes the answer as a click. So every waiting
+  question needs options, and every plan at the approval gate needs a question (`gate`).
 - Stacked branches: a commit is attributed to the most established branch that
   contains it (open PR first, then fewest commits ahead), so a branch forked
   from PR #58 shows only its own work, not all of #58.
@@ -57,6 +58,7 @@ from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path
 
+import pipeline_status as ps
 import tomllib
 
 REPO = Path(__file__).resolve().parent.parent
@@ -191,8 +193,17 @@ DECISION_KEYS = {
     "feature",
     "erklaerung",
     "mehrfach",
+    "gate",
 }
-DECISION_STATUSES: dict[str, str] = {"offen": "Offen", "beantwortet": "Beantwortet"}
+DECISION_STATUSES: dict[str, str] = {
+    "offen": "Offen",
+    "zurueckgestellt": "Zurückgestellt",
+    "beantwortet": "Beantwortet",
+}
+# Not answered yet. "zurueckgestellt" = the user clicked "Später": answerable, but not asked now.
+WAITING_STATUSES = ("offen", "zurueckgestellt")
+MIN_OPTIONS = 2
+GATE_STATE = "approvalgate"
 
 
 # ───────────────────────────────────────────────────────────────────────────
@@ -275,6 +286,9 @@ class Registry:
     releases: list[Release] = field(default_factory=list)
     unversioned_areas: list[str] = field(default_factory=list)
     decisions: list[dict] = field(default_factory=list)
+    # Missing options and gate rules. Apart from `errors`, because --check fails on them but a
+    # click on the dev dashboard must be storable all the same.
+    question_errors: list[str] = field(default_factory=list)
 
     def release(self, rid: str) -> Release | None:
         return next((r for r in self.releases if r.id == rid), None)
@@ -409,13 +423,97 @@ def load_registry(decisions_text: str | None = None) -> Registry:
     _load_roadmap(reg)
     reg.decisions, decision_errors = load_decisions(feature_ids=set(features), text=decisions_text)
     reg.errors.extend(decision_errors)
+    reg.question_errors, question_warnings = check_questions(reg.decisions)
+    reg.warnings.extend(question_warnings)
     return reg
+
+
+def question_options(optionen: object, empfehlung: object) -> list[str]:
+    """The answers to click for one question; a question without its own gets a yes and a no."""
+    own = [o for o in optionen if isinstance(o, str)] if isinstance(optionen, list) else []
+    if own:
+        return own
+    return ["Ja, wie empfohlen" if str(empfehlung or "").strip() else "Ja", "Nein"]
+
+
+def gate_plans() -> dict[str, dict]:
+    """slug -> {path, since} of every plan waiting for its sign-off. `since` = last lifecycle
+    date, the day it (last) reached the gate; "" when the doc has none."""
+    out: dict[str, dict] = {}
+    for p in sorted((RESEARCH_DIR / "implement").glob(f"{GATE_STATE}_*.md")):
+        m = RESEARCH_FILE_RE.match(p.name)
+        if m:
+            since = ps.last_lifecycle_date(p)
+            out[m.group(2)] = {"path": p, "since": since.isoformat() if since else ""}
+    return out
+
+
+def unasked_gates(decisions: list[dict], plans: dict[str, dict]) -> list[str]:
+    """Plans at the gate no question covers. An answer from before the plan (last) reached the
+    gate does not cover it: a reworked plan needs a new question."""
+
+    def covers(d: dict, since: str) -> bool:
+        if d["status"] in WAITING_STATUSES:
+            return True
+        # A date may be YYYY-MM: compare only as far as it goes.
+        return d["status"] == "beantwortet" and d["datum"] >= since[: len(d["datum"])]
+
+    return [
+        slug
+        for slug, plan in plans.items()
+        if not any(d["gate"] == slug and covers(d, plan["since"]) for d in decisions)
+    ]
+
+
+def check_questions(decisions: list[dict]) -> tuple[list[str], list[str]]:
+    """(errors, warnings): can the user answer every question and every plan by a click?"""
+    rel = DECISIONS_FILE.name
+    errors: list[str] = []
+    warnings: list[str] = []
+    for d in decisions:
+        if d["status"] in WAITING_STATUSES and len(d["optionen"]) < MIN_OPTIONS:
+            errors.append(
+                f"{rel} {d['id']}: {len(d['optionen'])} optionen, an open question needs at least "
+                f"{MIN_OPTIONS} to click"
+            )
+    research = _research_index()
+    if not research:  # checkout without docs/research: nothing to compare with
+        return errors, warnings
+    plans = gate_plans()
+    for d in decisions:
+        slug = d["gate"]
+        if not slug:
+            continue
+        waiting = d["status"] in WAITING_STATUSES
+        if slug not in research and slug not in plans:
+            errors.append(f"{rel} {d['id']}: gate {slug!r} is no research doc")
+        elif waiting and slug not in plans:
+            errors.append(
+                f"{rel} {d['id']}: gate {slug!r} is not in {GATE_STATE}_ (now "
+                f"{research[slug][0]}_), so the question is stale"
+            )
+    unasked = unasked_gates(decisions, plans)
+    for slug in unasked:
+        errors.append(
+            f"{rel}: plan {slug!r} is in {GATE_STATE}_ without a question: add a [[decision]] "
+            f'with gate = "{slug}" and optionen (an answer from before '
+            f"{plans[slug]['since'] or 'the gate'} does not count)"
+        )
+    for slug in plans:
+        mine = [d for d in decisions if d["gate"] == slug]
+        if slug not in unasked and all(d["status"] == "beantwortet" for d in mine):
+            warnings.append(
+                f"{rel} {mine[-1]['id']}: answered, but plan {slug!r} is still in {GATE_STATE}_ "
+                "(answer not carried out yet)"
+            )
+    return errors, warnings
 
 
 def load_decisions(
     path: Path | None = None, feature_ids: set[str] | None = None, text: str | None = None
 ) -> tuple[list[dict], list[str]]:
-    """User decisions, open ones first (file order kept inside each group) + validation errors.
+    """User decisions + validation errors. Order: open, set aside, answered; plan sign-offs lead
+    the first two groups, file order inside.
 
     `text`: check this content instead of what is on disk at `path`.
     """
@@ -481,9 +579,13 @@ def load_decisions(
                 "antwort": antwort,
                 "datum": datum,
                 "feature": feature,
+                "gate": str(raw.get("gate", "")).strip(),
             }
         )
-    items.sort(key=lambda d: d["status"] != "offen")
+    rank = {s: i for i, s in enumerate(WAITING_STATUSES)}
+    items.sort(
+        key=lambda d: (rank.get(d["status"], len(rank)), d["status"] in rank and not d["gate"])
+    )
     return items, errors
 
 
@@ -925,7 +1027,9 @@ def _uncommitted_answers(worktree: Path, dirty: set[str]) -> int:
         diff = _git("diff", "-U0", "HEAD", "--", rel, cwd=worktree)
     except (RuntimeError, OSError, subprocess.SubprocessError):
         return 0
-    return len(re.findall(r"""^\+status\s*=\s*["']beantwortet["']""", diff, re.M))
+    return len(
+        re.findall(r"""^\+status\s*=\s*["'](?:beantwortet|zurueckgestellt)["']""", diff, re.M)
+    )
 
 
 def _dirty_files(path: Path) -> set[str]:
@@ -1506,7 +1610,8 @@ def cmd_list(
 
 
 def check_errors(reg: Registry, tracked: list[str]) -> list[str]:
-    """Every error --check fails on."""
+    """Every error a changed _decisions.toml may not have. --check fails on these and on
+    `reg.question_errors`."""
     errors = list(reg.errors)
     tracked_set = set(tracked)
     for f in reg.features.values():
@@ -1519,7 +1624,7 @@ def check_errors(reg: Registry, tracked: list[str]) -> list[str]:
 
 
 def cmd_check(reg: Registry, tracked: list[str]) -> int:
-    errors = check_errors(reg, tracked)
+    errors = [*check_errors(reg, tracked), *reg.question_errors]
     warnings = list(reg.warnings)
     for w in warnings:
         print(f"warn: {w}")

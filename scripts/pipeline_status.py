@@ -39,7 +39,15 @@ RESEARCH_DIR = REPO_ROOT / "docs" / "research"
 # State order per stage (pipeline order).
 STAGE_STATES: dict[str, list[str]] = {
     "research": ["idea", "drafting", "exploring", "evaluated", "parked"],
-    "implement": ["draftplan", "review", "approvalgate", "rework", "accepted", "inprogress", "blocked"],
+    "implement": [
+        "draftplan",
+        "review",
+        "approvalgate",
+        "rework",
+        "accepted",
+        "inprogress",
+        "blocked",
+    ],
     "archived": ["implemented", "superseded", "abandoned"],
 }
 
@@ -101,7 +109,7 @@ class Doc:
         return (date.today() - self.last_lifecycle).days
 
 
-def _last_lifecycle_date(path: Path) -> date | None:
+def last_lifecycle_date(path: Path) -> date | None:
     """Return the date of the last line under the doc's ## Lifecycle heading."""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -171,7 +179,7 @@ def scan() -> list[Doc]:
                     state=state,
                     slug=slug,
                     path=path,
-                    last_lifecycle=_last_lifecycle_date(path),
+                    last_lifecycle=last_lifecycle_date(path),
                 )
             )
     return docs
@@ -292,7 +300,7 @@ def print_gates(docs: list[Doc]) -> None:
         label = GATE_STATES[d.state]
         print(
             f"  {label.upper()}  {d.state}_  {d.slug}  ({_age_str(d)})"
-            f"  ->  /approve {d.slug}   |   /reject {d.slug} \"<reason>\""
+            f'  ->  /approve {d.slug}   |   /reject {d.slug} "<reason>"'
         )
 
 

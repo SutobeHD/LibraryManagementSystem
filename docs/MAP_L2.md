@@ -5400,6 +5400,15 @@ scripts/decision_answers.py: answers from the dev dashboard land in _decisions.t
 - `test_a_file_that_changed_meanwhile_is_kept()`
 - `test_undo_restores_head_and_only_while_uncommitted()`
 - `test_the_real_check_accepts_a_copy_and_rejects_a_broken_registry()`
+- `test_later_changes_only_its_own_lines_and_can_be_answered()`
+- `test_later_keeps_an_empty_antwort_and_undo_restores_head()`
+- `test_an_answer_to_a_committed_later_goes_back_to_later()`
+- `test_a_question_without_options_gets_ready_ones()`
+- `gates()`
+- `test_check_enforces_options_and_gate_questions()`
+- `test_gate_rules_need_the_research_docs()`
+- `test_every_click_is_storable_whatever_the_gate_rules_say()`
+- `test_waiting_questions_come_first_and_sign_offs_lead()`
 - `test_user_part_and_user_only()`
 - `test_brief_names_worktrees_with_uncommitted_answers()`
 - `test_two_detached_worktrees_on_one_commit_both_keep_their_answers()` — Real git: the second worktree must not replace the first one in collect_sites().
@@ -8628,12 +8637,14 @@ Record the user's answer to one open decision in docs/features/_decisions.toml.
 - `toml_string()`
 - `parse_entries()`
 - `set_answer()` — `text` with the decision `did` answered; nothing else changes.
+- `set_later()` — `text` with the decision `did` set aside; nothing else changes.
 - `restore_block()` — `text` with the block of `did` as it is in `head`.
 - `compose_answer()` — The `antwort` value from the clicked options and the free text.
-- `check_text()` — Same verdict as `feature_map.py --check`, with `text` as _decisions.toml.
-- `record_answer()` — Write the answer to the open decision `did`; returns the stored `antwort`.
-- `undo_answer()` — Take an answer back that is not in HEAD yet.
-- `pending_answers()` — Answered decisions that differ from HEAD: id -> can be taken back (HEAD has it open).
+- `check_text()` — Verdict of `feature_map.py --check` with `text` as _decisions.toml, without the rules on
+- `record_answer()` — Write the answer to the waiting decision `did`; returns the stored `antwort`.
+- `postpone()` — Set the open decision `did` aside ("Später").
+- `undo_answer()` — Take an answer or a "Später" back that is not in HEAD yet.
+- `pending_answers()` — Decisions answered or set aside since HEAD: id -> can be taken back (HEAD has it open).
 
 ### `scripts/dev/phrase_spike.py`
 
@@ -9517,7 +9528,11 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `  Registry.release()`
 - `  Registry.unplanned()`
 - `load_registry()` — The whole registry.
-- `load_decisions()` — User decisions, open ones first (file order kept inside each group) + validation errors.
+- `question_options()` — The answers to click for one question; a question without its own gets a yes and a no.
+- `gate_plans()` — slug -> {path, since} of every plan waiting for its sign-off.
+- `unasked_gates()` — Plans at the gate no question covers.
+- `check_questions()` — (errors, warnings): can the user answer every question and every plan by a click?
+- `load_decisions()` — User decisions + validation errors.
 - `release_summary()` — Progress of one release: phase counts, merge blockers, unbuilt features, state.
 - `current_release()` — First non-'later' release that is not reached yet.
 - `path_matches()`
@@ -9536,7 +9551,7 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `cmd_roadmap()`
 - `cmd_who()`
 - `cmd_list()`
-- `check_errors()` — Every error --check fails on.
+- `check_errors()` — Every error a changed _decisions.toml may not have.
 - `cmd_check()`
 - `set_test_tag()` — Rewrite the `test`/`tested` lines of one `[[feature]]` block.
 - `cmd_mark()`
@@ -9650,6 +9665,7 @@ Show the research pipeline state at a glance.
 
 - `Doc`
 - `  Doc.age_days()`
+- `last_lifecycle_date()` — Return the date of the last line under the doc's ## Lifecycle heading.
 - `scan()` — Walk the three stage folders, parse each <state>_<slug>.md doc.
 - `compute_trends()` — Aggregate avg-days-per-state + throughput across the whole pipeline.
 - `fetch_routine_prs()` — Open PRs from routine/* branches.

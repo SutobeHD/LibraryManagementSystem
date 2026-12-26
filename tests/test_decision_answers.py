@@ -195,6 +195,181 @@ def test_the_real_check_accepts_a_copy_and_rejects_a_broken_registry(tmp_path: P
     assert fm.DECISIONS_FILE.read_bytes() == raw
 
 
+# ── "Später" and ready-made answers ────────────────────────────────────────
+
+
+def test_later_changes_only_its_own_lines_and_can_be_answered(sample: Path) -> None:
+    da.postpone(sample, "single", TODAY, _ok)
+    later = SAMPLE.replace(
+        'status = "offen"   # Kommentar hinter dem Status\ndatum = 2026-12-01\n',
+        f'status = "zurueckgestellt"   # Kommentar hinter dem Status\ndatum = "{TODAY}"\n',
+    )
+    assert sample.read_bytes().decode() == later
+    assert da.pending_answers(later, SAMPLE) == {"single": True}
+    with pytest.raises(da.AnswerError) as e:
+        da.postpone(sample, "single", TODAY, _ok)
+    assert e.value.code == 409 and sample.read_bytes().decode() == later
+
+    da.record_answer(sample, "single", ["A: so"], "", "2026-12-24", _ok)
+    entry = _entry(sample, "single")
+    assert (entry["status"], entry["antwort"], entry["datum"]) == (
+        "beantwortet",
+        "A: so",
+        "2026-12-24",
+    )
+    with pytest.raises(da.AnswerError):
+        da.postpone(sample, "single", TODAY, _ok)  # answered: "Später" comes too late
+    da.undo_answer(sample, "single", SAMPLE, _ok)
+    assert sample.read_bytes() == SAMPLE.encode()
+
+
+def test_later_keeps_an_empty_antwort_and_undo_restores_head(sample: Path) -> None:
+    da.postpone(sample, "multi", TODAY, _ok)
+    assert _entry(sample, "multi")["antwort"] == ""
+    da.undo_answer(sample, "multi", SAMPLE, _ok)
+    assert sample.read_bytes() == SAMPLE.encode()
+
+
+def test_an_answer_to_a_committed_later_goes_back_to_later(sample: Path) -> None:
+    head = da.set_later(SAMPLE, "task", TODAY)
+    sample.write_bytes(head.encode())
+    assert da.pending_answers(head, head) == {}
+    with pytest.raises(da.AnswerError) as e:
+        da.undo_answer(sample, "task", head, _ok)  # nothing changed since the commit
+    assert e.value.code == 409
+    da.record_answer(sample, "task", ["Nein"], "", TODAY, _ok)
+    assert da.pending_answers(sample.read_text(encoding="utf-8"), head) == {"task": True}
+    da.undo_answer(sample, "task", head, _ok)
+    assert sample.read_bytes().decode() == head
+    # A reworded question is the edit of a session, not a click.
+    assert da.pending_answers(head.replace("Drei?", "Drei!"), head) == {}
+
+
+def test_a_question_without_options_gets_ready_ones(sample: Path) -> None:
+    assert fm.question_options(["A"], "x") == ["A"]
+    assert fm.question_options([], "so machen") == ["Ja, wie empfohlen", "Nein"]
+    assert fm.question_options(None, "") == ["Ja", "Nein"]
+    with pytest.raises(da.AnswerError) as e:
+        da.record_answer(sample, "task", ["Ja, wie empfohlen"], "", TODAY, _ok)
+    assert e.value.code == 409  # it has no recommendation
+    assert da.record_answer(sample, "task", ["Ja"], "bald", TODAY, _ok) == "Ja - Anmerkung: bald"
+    with pytest.raises(da.AnswerError) as e:
+        da.compose_answer({"mehrfach": True, "optionen": []}, ["Ja", "Nein"], "")
+    assert e.value.code == 400
+
+
+# ── approval gates: every plan has a question, every question has options ───
+
+GATE_DAY = "2026-12-10"
+
+
+def _question(did: str, status: str = "offen", datum: str = GATE_DAY, **keys: str) -> str:
+    lines = [f'id = "{did}"', 'frage = "?"', f'status = "{status}"', f'datum = "{datum}"']
+    if status == "beantwortet":
+        lines.append('antwort = "Freigeben"')
+    options = keys.pop("optionen", '["Freigeben", "Nicht bauen"]')
+    lines.append(f"optionen = {options}")
+    lines += [f'{k} = "{v}"' for k, v in keys.items()]
+    return "[[decision]]\n" + "\n".join(lines) + "\n"
+
+
+def _plan(root: Path, name: str, *days: str) -> None:
+    folder = root / "research" / ("research" if name.startswith("exploring") else "implement")
+    folder.mkdir(parents=True, exist_ok=True)
+    life = "".join(f"- {d} — `implement/approvalgate_` — x\n" for d in days)
+    (folder / f"{name}.md").write_text(f"# T\n\n## Lifecycle\n\n{life}", encoding="utf-8")
+
+
+@pytest.fixture
+def gates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    _load(tmp_path, monkeypatch, "")
+    _plan(tmp_path, "approvalgate_plan", "2026-11-01", GATE_DAY)
+    _plan(tmp_path, "exploring_early", "2026-11-01")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("text", "error", "warning"),
+    [
+        (_question("q", gate="plan"), "", ""),
+        (_question("q", "zurueckgestellt", gate="plan"), "", ""),
+        (_question("q", "beantwortet", gate="plan"), "", "not carried out yet"),
+        (_question("q", "beantwortet", "2026-12", gate="plan"), "", "not carried out yet"),
+        ("", "'plan' is in approvalgate_ without a question", ""),
+        # Reworked and back at the gate: the old answer does not count, a new question does.
+        (_question("q", "beantwortet", "2026-12-09", gate="plan"), "without a question", ""),
+        (
+            _question("q", "beantwortet", "2026-11-01", gate="plan") + _question("r", gate="plan"),
+            "",
+            "",
+        ),
+        (_question("q", gate="plan") + _question("r", gate="nope"), "'nope' is no research", ""),
+        (_question("q", gate="plan") + _question("r", gate="early"), "question is stale", ""),
+        (
+            _question("q", gate="plan") + _question("r", "zurueckgestellt", gate="early"),
+            "question is stale",
+            "",
+        ),
+        (_question("q", gate="plan") + _question("r", "beantwortet", gate="early"), "", ""),
+        (_question("q", gate="plan", optionen="[]"), "0 optionen", ""),
+        (_question("q", "zurueckgestellt", gate="plan", optionen='["A"]'), "1 optionen", ""),
+        (_question("q", "beantwortet", gate="plan", optionen="[]"), "", "not carried out yet"),
+    ],
+)
+def test_check_enforces_options_and_gate_questions(
+    gates: Path, capsys: pytest.CaptureFixture[str], text: str, error: str, warning: str
+) -> None:
+    reg = fm.load_registry(decisions_text=text)
+    assert reg.errors == []
+    assert len(reg.question_errors) == (1 if error else 0)
+    assert error in "".join(reg.question_errors)
+    assert len(reg.warnings) == (1 if warning else 0) and warning in "".join(reg.warnings)
+    assert fm.cmd_check(reg, []) == (1 if error else 0)
+    out = capsys.readouterr().out
+    assert ("ERROR: " in out) is bool(error) and ("warn: " in out) is bool(warning)
+
+
+def test_gate_rules_need_the_research_docs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _load(tmp_path, monkeypatch, "")  # no research folder at all
+    reg = fm.load_registry(decisions_text=_question("q", gate="plan"))
+    assert reg.question_errors == [] and reg.warnings == []
+
+
+def test_every_click_is_storable_whatever_the_gate_rules_say(
+    gates: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fm, "tracked_files", list)
+    # A plan without a question, a stale one, an unknown one and one without options.
+    _plan(gates, "approvalgate_forgotten", GATE_DAY)
+    head = (
+        _question("q", gate="plan")
+        + _question("stale", gate="early")
+        + _question("lost", gate="nope")
+        + _question("bare", optionen="[]")
+    )
+    assert len(fm.load_registry(decisions_text=head).question_errors) == 4
+    path = gates / "_decisions.toml"
+    path.write_bytes(head.encode())
+    for did, option in (("q", "Freigeben"), ("stale", "Freigeben"), ("bare", "Nein")):
+        da.postpone(path, did, TODAY)
+        assert da.record_answer(path, did, [option], "", TODAY) == option
+        da.undo_answer(path, did, head)
+        assert path.read_bytes() == head.encode()
+
+
+def test_waiting_questions_come_first_and_sign_offs_lead(gates: Path) -> None:
+    text = (
+        _question("done", "beantwortet")
+        + _question("later", "zurueckgestellt")
+        + _question("later-gate", "zurueckgestellt", gate="plan")
+        + _question("open")
+        + _question("open-gate", gate="plan")
+    )
+    items, errors = fm.load_decisions(text=text)
+    assert errors == []
+    assert [d["id"] for d in items] == ["open-gate", "open", "later-gate", "later", "done"]
+
+
 # ── user_part / user_only in the registry ──────────────────────────────────
 
 
@@ -244,6 +419,8 @@ def test_brief_names_worktrees_with_uncommitted_answers(monkeypatch: pytest.Monk
     changed = {"docs/features/_decisions.toml"}
     assert fm._uncommitted_answers(ROOT, changed) == 1
     assert fm._uncommitted_answers(ROOT, {"README.md"}) == 0
+    monkeypatch.setattr(fm, "_git", lambda *_a, **_k: '+status = "zurueckgestellt"\n')
+    assert fm._uncommitted_answers(ROOT, changed) == 1
     site = fm.Site("detached@abc", "abc", "detached", worktree="wt/board", answers=2)
     assert "wt/board (2)" in fm._answers_line([site])
     assert fm._answers_line([fm.Site("x", "y", "branch")]) == ""
