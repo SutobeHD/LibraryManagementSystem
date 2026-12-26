@@ -18,11 +18,13 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Generator
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager, suppress
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path, PureWindowsPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 if TYPE_CHECKING:
     from .usb_metadata_sync import WriteStart
@@ -78,6 +80,13 @@ class StickNotConnectedError(Exception):
         super().__init__(
             f"Stick '{label}' is not connected. Plug it in and scan again. Nothing was changed."
         )
+
+
+class DuplicateStickIdError(Exception):
+    """Two connected volumes share a serial (one is an image of the other): no way to pick."""
+
+    def __init__(self) -> None:
+        super().__init__("Two connected sticks have the same ID, unplug one. Nothing was changed.")
 
 
 # STORAGE_BUS_TYPE (winioctl.h) -> the names PowerShell's Get-Disk prints.
@@ -332,6 +341,8 @@ class UsbDetector:
     _scan_lock = threading.Lock()
     _SCAN_TTL_SEC = 3.0
     _PROBE_TIMEOUT_SEC = 4.0
+    # Probes that outlived their scan. Guarded by _scan_lock.
+    _hung_probes: ClassVar[dict[str, Future]] = {}
 
     # 32-byte device-identification blob accepted by CDJ-2000NXS2 / CDJ-3000.
     # Some firmware revisions check for this file before mounting the stick as
@@ -510,18 +521,34 @@ class UsbDetector:
         return cls.scan()
 
     @classmethod
+    def find_connected(cls, device_id: str) -> dict | None:
+        """The one device with this id in a fresh scan, None when absent.
+
+        The id comes from the volume serial, which an image copy shares. Raises
+        DuplicateStickIdError then: the first hit could be the stick nobody picked.
+        """
+        hits = [d for d in cls.rescan() if d["device_id"] == device_id]
+        if len(hits) > 1:
+            logger.warning(
+                "usb scan: id %s is on several drives: %s", device_id, [d["drive"] for d in hits]
+            )
+            raise DuplicateStickIdError
+        return hits[0] if hits else None
+
+    @classmethod
     def _scan_uncached(cls) -> list[dict]:
-        """Probe every removable drive, each under a per-drive timeout.
+        """Probe every removable drive; the whole scan ends after ``_PROBE_TIMEOUT_SEC``.
 
         Drives are probed in parallel worker threads so one unresponsive
         drive (empty card-reader slot, stale network/USB mount) is skipped
-        after ``_PROBE_TIMEOUT_SEC`` instead of stalling the whole scan —
-        the root cause of the USB view appearing to "load forever".
+        instead of stalling the scan — the root cause of the USB view
+        appearing to "load forever". Its thread is left behind, and the drive is
+        skipped until that probe ends: no pile of threads, no two probes at once.
         """
-        from concurrent.futures import ThreadPoolExecutor
-        from concurrent.futures import TimeoutError as FutureTimeout
-
-        drives = cls._get_removable_drives()
+        cls._hung_probes = {d: f for d, f in cls._hung_probes.items() if not f.done()}
+        if cls._hung_probes:
+            logger.warning("usb scan: still unresponsive, skipped: %s", list(cls._hung_probes))
+        drives = [d for d in cls._get_removable_drives() if d not in cls._hung_probes]
         if not drives:
             logger.info("Scan complete. Found 0 total devices.")
             return []
@@ -531,14 +558,18 @@ class UsbDetector:
         # PowerShell cost ~4 s per scan, with or without a stick.
         bus_types: dict[str, str] = {}
         devices = []
-        with ThreadPoolExecutor(max_workers=min(8, len(drives))) as pool:
+        # No `with`: leaving that block waits for the hung threads too.
+        pool = ThreadPoolExecutor(max_workers=len(drives), thread_name_prefix="usb-probe")
+        try:
             futures = {pool.submit(cls._probe_drive, d, bus_types): d for d in drives}
+            deadline = time.monotonic() + cls._PROBE_TIMEOUT_SEC
             for fut, drive in futures.items():
                 try:
-                    info = fut.result(timeout=cls._PROBE_TIMEOUT_SEC)
+                    info = fut.result(timeout=max(0.0, deadline - time.monotonic()))
                     if info:
                         devices.append(info)
                 except FutureTimeout:
+                    cls._hung_probes[drive] = fut
                     logger.warning(
                         "usb scan: probe for %s exceeded %ss — skipping (unresponsive drive)",
                         drive,
@@ -546,6 +577,8 @@ class UsbDetector:
                     )
                 except Exception as e:
                     logger.warning("usb scan: probe for %s failed: %s", drive, e)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
         logger.info(f"Scan complete. Found {len(devices)} total devices.")
         return devices
@@ -743,19 +776,21 @@ class UsbProfileManager:
     def resolve_connected(cls, device_id: str) -> dict | None:
         """Stored profile with the drive and filesystem its stick has right now.
 
-        Every action on a stick goes through here. Windows hands a free letter to the
-        next stick, so the stored letter may belong to another one: only a fresh scan
+        Reset, sync, sync preview, settings read and settings write go through here;
+        UsbActions.update_all (Sync All) does not yet and still uses the stored letter.
+        Windows hands a free letter to the next stick, so the stored letter may belong to another one: only a fresh scan
         that finds this ``device_id`` makes a letter usable. A drive whose probe timed
         out is not in the scan and counts as absent. The filesystem has to be fresh
         too: UsbSyncEngine picks the path-length limit from it.
 
         A profile on a folder never shows up in a scan and is returned as stored.
-        None for an unknown id; raises StickNotConnectedError for an absent stick.
+        None for an unknown id; raises StickNotConnectedError for an absent stick and
+        DuplicateStickIdError when two connected sticks have this id.
         """
         profile = cls.get_profile(device_id)
         if not profile:
             return None
-        dev = next((d for d in UsbDetector.rescan() if d["device_id"] == device_id), None)
+        dev = UsbDetector.find_connected(device_id)
         if dev and dev.get("drive"):
             updates = {
                 key: dev[key]

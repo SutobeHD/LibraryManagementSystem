@@ -20,6 +20,7 @@ import pytest
 
 from app import main, usb_manager
 from app.usb_manager import (
+    DuplicateStickIdError,
     StickNotConnectedError,
     UsbDetector,
     UsbProfileManager,
@@ -215,20 +216,76 @@ def test_rescan_does_not_take_over_a_scan_that_was_already_running(monkeypatch) 
     running.join(5)
 
 
+def _probes(monkeypatch, tmp_path: Path, probe, drives: list[str], timeout: float) -> None:
+    """Real `_scan_uncached` over made-up drives, `probe(drive)` in place of the real one."""
+    monkeypatch.setattr(usb_manager, "PROFILES_FILE", tmp_path / "usb_profiles.json")
+    monkeypatch.setattr(UsbDetector, "_get_removable_drives", staticmethod(lambda: drives))
+    monkeypatch.setattr(UsbDetector, "_probe_drive", classmethod(lambda cls, d, _bus: probe(d)))
+    monkeypatch.setattr(UsbDetector, "_PROBE_TIMEOUT_SEC", timeout)
+    monkeypatch.setattr(UsbDetector, "_scan_cache", None)
+    monkeypatch.setattr(UsbDetector, "_hung_probes", {})
+
+
 def test_a_probe_that_times_out_counts_as_not_connected(tmp_path: Path, monkeypatch) -> None:
-    def hangs(cls, _drive: str, _bus: dict) -> dict:
+    def hangs(_drive: str) -> dict:
         time.sleep(0.3)
         return _dev("A", tmp_path)
 
-    monkeypatch.setattr(usb_manager, "PROFILES_FILE", tmp_path / "usb_profiles.json")
-    monkeypatch.setattr(UsbDetector, "_get_removable_drives", staticmethod(lambda: ["Q:\\"]))
-    monkeypatch.setattr(UsbDetector, "_probe_drive", classmethod(hangs))
-    monkeypatch.setattr(UsbDetector, "_PROBE_TIMEOUT_SEC", 0.05)
-    monkeypatch.setattr(UsbDetector, "_scan_cache", None)
+    _probes(monkeypatch, tmp_path, hangs, ["Q:\\"], timeout=0.05)
     UsbProfileManager.save_profile({"device_id": "A", "drive": "Q:"})
 
     with pytest.raises(StickNotConnectedError):
         UsbProfileManager.resolve_connected("A")
+
+
+def test_hanging_drives_do_not_hold_up_the_picked_stick(tmp_path: Path, monkeypatch) -> None:
+    release, probed = threading.Event(), []
+    hanging = [f"hang{i}" for i in range(10)]
+
+    def probe(drive: str) -> dict:
+        probed.append(drive)
+        if drive in hanging:
+            release.wait(20)
+        return _dev(drive, tmp_path / drive)
+
+    _probes(monkeypatch, tmp_path, probe, [*hanging, "A"], timeout=0.5)
+    UsbProfileManager.save_profile({"device_id": "A", "drive": "Q:"})
+    try:
+        start = time.monotonic()
+        assert UsbProfileManager.resolve_connected("A")["drive"] == str(tmp_path / "A")
+        assert time.monotonic() - start < 3
+        # A drive whose probe still runs is not probed a second time.
+        UsbDetector.rescan()
+        assert sorted(probed) == sorted([*hanging, "A", "A"])
+    finally:
+        release.set()
+    for hung in list(UsbDetector._hung_probes.values()):
+        hung.result(5)
+    assert len(UsbDetector.rescan()) == 11
+
+
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("action", ACTIONS)
+def test_two_sticks_with_the_same_id_are_both_left_alone(
+    action: str, known: bool, scan: list[dict], roots, tmp_path: Path, auth_token
+) -> None:
+    """F holds the picked stick, E an image of it: same volume serial, same id."""
+    clone, picked = _stick(tmp_path / "E", "clone"), _stick(tmp_path / "F", "picked")
+    if known:
+        UsbProfileManager.save_profile({"device_id": "A", "drive": str(picked)})
+    stored = UsbProfileManager.get_profile("A")
+    scan.extend([_dev("A", clone), _dev("A", picked)])
+    before = _tree(clone), _tree(picked)
+
+    r = _call(auth_token, action, "A")
+
+    creates = action.startswith("sync") or action == "diff"
+    assert r.status_code == (409 if known or creates else 404), r.text
+    if r.status_code == 409:
+        assert r.json()["detail"] == str(DuplicateStickIdError())
+    assert (_tree(clone), _tree(picked)) == before
+    assert _Engine.used == []
+    assert UsbProfileManager.get_profile("A") == stored
 
 
 @pytest.mark.parametrize("action", ["reset", "sync playlists", "diff", "mysettings read"])

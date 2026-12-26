@@ -24,6 +24,7 @@ import { Save, RotateCcw, Sliders, HardDrive, Info, Loader2, AlertTriangle } fro
 import api from '../api/api';
 import { useToast } from './ToastContext';
 import { confirmModal } from './ConfirmModal';
+import { USB_STICK_READ_TIMEOUT_MS, USB_STICK_WRITE_TIMEOUT_MS } from '../config/constants';
 
 // Logical tabs — each spans one or more Pioneer .DAT files. "Player" merges
 // MYSETTING (core) + MYSETTING2 (the NXS2-era "extended" fields); Pioneer only
@@ -119,8 +120,13 @@ export default function UsbSettingsView() {
         (async () => {
             setLoading(true);
             setReadError('');
+            // The previous stick's values must not be savable to this one while it is read.
+            setValues({});
+            setDirty(false);
             try {
-                const res = await api.get(`/api/usb/mysettings/${selectedDeviceId}`);
+                const res = await api.get(`/api/usb/mysettings/${selectedDeviceId}`, {
+                    timeout: USB_STICK_READ_TIMEOUT_MS,
+                });
                 if (cancelled) return;
                 setValues(res.data?.values || {});
                 setDirty(false);
@@ -128,9 +134,6 @@ export default function UsbSettingsView() {
             } catch (exc) {
                 log('error', 'values load failed', exc);
                 if (cancelled) return;
-                // No values of the previous stick, no factory defaults posing as this one's.
-                setValues({});
-                setDirty(false);
                 setReadError(exc.response?.data?.detail || 'Failed to read settings from stick');
             } finally {
                 if (!cancelled) setLoading(false);
@@ -153,10 +156,11 @@ export default function UsbSettingsView() {
         if (!selectedDeviceId) return;
         setSaving(true);
         try {
-            const res = await api.post('/api/usb/mysettings', {
-                device_id: selectedDeviceId,
-                values,
-            });
+            const res = await api.post(
+                '/api/usb/mysettings',
+                { device_id: selectedDeviceId, values },
+                { timeout: USB_STICK_WRITE_TIMEOUT_MS }
+            );
             log('info', 'saved', res.data);
             toast.success('Settings saved to stick');
             setDirty(false);
@@ -288,6 +292,7 @@ export default function UsbSettingsView() {
                     <label className="mx-caption">Device</label>
                     <select
                         value={selectedDeviceId}
+                        disabled={saving}
                         onChange={async (e) => {
                             const nextValue = e.target.value;
                             if (dirty) {
@@ -374,7 +379,7 @@ export default function UsbSettingsView() {
             <div className="px-6 py-3 border-t border-line-subtle flex-shrink-0 flex items-center justify-between bg-mx-panel">
                 <button
                     onClick={handleResetDefaults}
-                    disabled={Boolean(readError)}
+                    disabled={loading || Boolean(readError)}
                     className="flex items-center gap-2 px-3 py-2 rounded-mx-sm text-tiny font-semibold border border-line-subtle text-ink-secondary hover:bg-mx-hover disabled:opacity-40 disabled:cursor-not-allowed transition-all"
                 >
                     <RotateCcw size={12} /> Reset to Defaults
@@ -383,7 +388,7 @@ export default function UsbSettingsView() {
                     {dirty && <span className="text-tiny text-amber-400">Unsaved changes</span>}
                     <button
                         onClick={handleSave}
-                        disabled={!dirty || saving}
+                        disabled={!dirty || saving || loading}
                         className="flex items-center gap-2 px-4 py-2 rounded-mx-sm text-tiny font-semibold bg-amber2 text-black hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
                     >
                         {saving ? (

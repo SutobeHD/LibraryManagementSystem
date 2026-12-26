@@ -168,6 +168,7 @@ from .track_fields import (
     normalise_track_updates,
 )
 from .usb_manager import (
+    DuplicateStickIdError,
     StickNotConnectedError,
     UsbActions,
     UsbDetector,
@@ -6171,10 +6172,10 @@ def usb_get_diff(device_id: str):
 
 
 def _connected_profile(device_id: str) -> dict:
-    """Stored profile on its live drive. 404 unknown profile, 409 stick not connected."""
+    """Stored profile on its live drive. 404 unknown profile, 409 stick absent or its id not unique."""
     try:
         profile = UsbProfileManager.resolve_connected(device_id)
-    except StickNotConnectedError as e:
+    except (StickNotConnectedError, DuplicateStickIdError) as e:
         raise HTTPException(409, str(e)) from None
     if not profile:
         raise HTTPException(404, "Profile not found")
@@ -6185,7 +6186,10 @@ def _get_or_create_profile(device_id: str) -> dict:
     """Like `_connected_profile`, but a connected stick without a profile gets one."""
     if UsbProfileManager.get_profile(device_id):
         return _connected_profile(device_id)
-    dev = next((d for d in UsbDetector.rescan() if d["device_id"] == device_id), None)
+    try:
+        dev = UsbDetector.find_connected(device_id)
+    except DuplicateStickIdError as e:
+        raise HTTPException(409, str(e)) from None
     if not dev:
         raise HTTPException(404, "Device not connected — cannot create profile")
     return UsbProfileManager.save_profile(

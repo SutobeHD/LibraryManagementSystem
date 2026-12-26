@@ -1871,12 +1871,14 @@ Play history a player recorded on a stick, kept across a re-sync.
 USB Device Manager for Rekordbox Editor Pro.
 
 - `StickNotConnectedError` — The profile's stick is not in a fresh scan; its stored drive letter must not be used.
+- `DuplicateStickIdError` — Two connected volumes share a serial (one is an image of the other): no way to pick.
 - `refuse_reason_for_format()` — Why ``drive`` must not be formatted, or None if it may be.
 - `locked_sync()` — Req 24: Prevent concurrent access via explicit lock file.
 - `UsbDetector` — Scans Windows drives for Rekordbox-formatted USB devices.
 - `  UsbDetector.is_rekordbox_usb()` — Check if a drive has a PIONEER/rekordbox structure.
 - `  UsbDetector.scan()` — Scan all removable drives and return Rekordbox USB info.
 - `  UsbDetector.rescan()` — Scan without the cache.
+- `  UsbDetector.find_connected()` — The one device with this id in a fresh scan, None when absent.
 - `  UsbDetector.initialize_usb()` — Creates the PIONEER/rekordbox directory structure on the drive.
 - `UsbProfileManager` — Manages per-device sync profiles stored on disk.
 - `  UsbProfileManager.get_profiles()`
@@ -2939,6 +2941,8 @@ Frontend-wide constants.
 - `METADATA_FIXER_MAX_POLL_FAILURES()`
 - `METADATA_FIXER_REVIEW_GATE_TRACKS()` — "I reviewed N tracks" confirmation above this many tracks.
 - `USB_METADATA_SYNC_TIMEOUT_MS()` — Axios timeout for the USB metadata sync (POST /api/usb/sync sync_type=metadata).
+- `USB_STICK_READ_TIMEOUT_MS()` — Axios timeouts for calls that first scan every drive for the picked stick (up to 4 s, twice when a …
+- `USB_STICK_WRITE_TIMEOUT_MS()`
 - `METADATA_SYNC_CONFLICT_ROWS()` — Conflict rows the metadata sync result lists before "+ N more".
 - `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
 - `LIBRARY_NOTICE_TOAST_MS()`
@@ -8508,6 +8512,8 @@ USB actions only touch the stick the user picked, never the one that got its old
 - `test_reset_does_not_trust_a_cached_scan()` — Sticks swapped within the 3 s the scan is cached.
 - `test_rescan_does_not_take_over_a_scan_that_was_already_running()`
 - `test_a_probe_that_times_out_counts_as_not_connected()`
+- `test_hanging_drives_do_not_hold_up_the_picked_stick()`
+- `test_two_sticks_with_the_same_id_are_both_left_alone()` — F holds the picked stick, E an image of it: same volume serial, same id.
 - `test_a_profile_on_a_folder_works_without_a_scan_hit()`
 - `test_unknown_device_is_still_404()`
 - `test_only_sync_and_preview_create_a_profile()`

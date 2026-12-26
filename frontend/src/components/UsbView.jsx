@@ -20,6 +20,7 @@ import { HardDrive, RefreshCw, ArrowUpDown } from 'lucide-react';
 import api from '../api/api';
 import toast from 'react-hot-toast';
 import { confirmModal } from './ConfirmModal';
+import { USB_STICK_READ_TIMEOUT_MS, USB_STICK_WRITE_TIMEOUT_MS } from '../config/constants';
 import { promptModal } from './PromptModal';
 
 import { getDescendantIds } from './usb/UsbControls';
@@ -259,7 +260,9 @@ const UsbView = () => {
     const loadDiff = async () => {
         if (!sel?.device_id) return;
         try {
-            const res = await api.get(`/api/usb/diff/${sel.device_id}`);
+            const res = await api.get(`/api/usb/diff/${sel.device_id}`, {
+                timeout: USB_STICK_READ_TIMEOUT_MS,
+            });
             setDiff(res.data);
         } catch (e) {
             toast.error('Preview failed: ' + (e.response?.data?.detail || e.message));
@@ -302,7 +305,11 @@ const UsbView = () => {
         )
             return;
         try {
-            const res = await api.post('/api/usb/reset', { device_id: sel.device_id });
+            const res = await api.post(
+                '/api/usb/reset',
+                { device_id: sel.device_id },
+                { timeout: USB_STICK_WRITE_TIMEOUT_MS }
+            );
             res.data.status === 'success'
                 ? toast.success(res.data.message)
                 : toast.error(res.data.message);
