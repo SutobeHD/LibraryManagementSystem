@@ -3,7 +3,7 @@ slug: library-extended-remix-finder
 title: Find Extended / Club / Long versions of every track in library
 owner: tb
 created: 2026-05-15
-last_updated: 2026-05-17
+last_updated: 2026-12-26
 tags: [remix, extended-mix, soundcloud, beatport, discovery, dj-workflow]
 related: [analysis-remix-detector, library-quality-upgrade-finder, external-track-match-unified-module]
 ---
@@ -31,6 +31,7 @@ related: [analysis-remix-detector, library-quality-upgrade-finder, external-trac
 - 2026-05-29 — `implement/review_` — Reviewer PASS (all 15 checklist items ticked)
 - 2026-05-29 — `implement/plangate_` — awaiting GATE C
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED by user; ready for `inprogress_` once sister `external-track-match` ships
+- 2026-12-26 — `implement/inprogress_` — build started on `feat/extended-remix-finder` (T-01..T-04 skeleton, T-07, T-08; no UI in this step)
 
 ---
 
