@@ -30,7 +30,7 @@ paths = ["app/track_vector_builder.py", "app/track_vector_store.py", "app/recomm
 depends_on = ["analysis-engine"]
 related = ["recommender-rules-baseline", "recommender-taste", "genre-definition-schema"]
 todo = ["T-4 recommender_similar.py (Spalten standardisieren, Join über Pfad)", "T-5 Route GET /api/similar/local", "T-6 Backfill für schon analysierte Tracks (44,1 kHz dekodieren, Zeilen fehlender Dateien löschen)", "T-7 Perf-Test", "T-8 Kontextmenü + Panel", "T-9/T-10 Eval + Gewichte", "UI-Prüfer/Skripte müssen LMS_TRACK_VECTORS_DB setzen"]
-notes = "3/12. @@REG@@"
+notes = "3/12. Vektor entsteht bei jeder neuen Analyse, Ergebnis der Analyse byte-gleich (3 synthetische Dateien). 43 echte Songs: zweiter Ausschnitt desselben Songs 33x nächster Nachbar (Zufall 1x). 1,9 s je 5-min-Track, 50k Zeilen laden 0,39 s. Noch nichts sichtbar."
 
 [[feature]]
 id = "recommender-taste"

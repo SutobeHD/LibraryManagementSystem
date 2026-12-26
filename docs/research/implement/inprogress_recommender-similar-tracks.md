@@ -426,7 +426,8 @@ If `recommender-taste-llm-audio` later picks Option B, this doc upgrades by chan
 - Built `app/track_vector_builder.py`, `app/track_vector_store.py`, the hook in `run_full_analysis`, `tests/test_track_vectors.py` (one file instead of two), `scripts/dev/bench_track_vectors.py`.
 - Analysis result: main's `analysis_engine.py` and this branch give byte-identical JSON on 3 synthetic 40 s files (stereo 44.1 kHz WAV, 48 kHz FLAC, mono WAV; 569-577 kB each).
 - Surprise: SQLite's busy timeout does not cover the switch to WAL. With 4 processes x 4 threads meeting at a new file, 6 of 12 rounds failed with "database is locked"; with the retry 0 of 12.
-@@NUM@@
+- Speed (`bench_track_vectors.py`, PC busy with other work, best run): 1.9 s for a 5-minute track (+90 MB), 18 s for a 60-minute mix (+151 MB on 606 MB of audio), `put` 11 ms, `bulk_load` of 50,000 rows 0.39 s, file 12 MB. The load is over the planned 30 ms cold budget: T-4 keeps the matrices in memory.
+- Plausibility on real audio (43 random songs, read only, seconds 60-120 against 150-210 of the same song): the other excerpt of the song is the nearest of 43 for 33 songs, in the top 3 for 36 (chance: 1 and 3). Same slices without standardising: 22 and 26. This shows that the vector holds the sound of a song; whether neighbours *sound alike to a DJ* is T-9.
 
 ---
 
@@ -553,7 +554,7 @@ GATE C checklist: confirm OQ3/4/5/11 defaults locked pre-T1.
 - The features are not "already computed": MFCC, chroma, bandwidth and flatness are never returned, and at the default depth `mood` / `stereo` are None. The builder computes them from the 44.1 kHz mono signal; only `lufs` and `channels` come from the analysis. T-6 must therefore decode at 44.1 kHz, not 22.05 kHz.
 - `chroma_stft` with fixed tuning instead of `chroma_cqt`: can be computed block by block (a 60-minute mix needs +151 MB on 606 MB of audio).
 - `dynamics` = LUFS, crest factor, level spread, mean mel rise. `tempo_variability` is dropped (the beat grid of a steady track is uniform now, the value would be 0 almost always); BPM and key come from the library at query time.
-- Stored values are raw (dB, Hz). T-4 must standardise each column over the library before the cosine, otherwise the Hz columns decide alone.
+- Stored values are raw (dB, Hz). T-4 must standardise each column over the library before the cosine: in the plausibility check below that found 33 of 43 songs instead of 22.
 - No vector (and no substitute values) for silence, less than 3 s of audible sound, NaN/inf samples or unmeasured loudness. A mono file gets +3.01 LU so that it lands on its dual-mono stereo twin.
 - A cache hit returns before the hook: tracks analysed before this change get their vector from T-6 or a forced re-analysis.
 - `bulk_load` returns `VectorTable(paths, slices)`, not a bare dict: the rows need their paths. No index on `vector_version`: the full table is read anyway.
