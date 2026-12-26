@@ -3,7 +3,7 @@ slug: toast-notification-ux
 title: Toast-Notification UX — Limit, Position & Styling
 owner: tb
 created: 2026-06-09
-last_updated: 2026-06-09
+last_updated: 2026-12-26
 tags: []
 related: []
 supersedes: []
@@ -23,6 +23,7 @@ superseded_by: []
 - 2026-06-09 — `research/idea_` — created from template
 - 2026-06-09 — `research/drafting_` — promoted; Original Idea user-reviewed, ready for `research-draft` (Scout + Prior-Art + Risk-Surface + Worker → Verifier)
 - 2026-10-11 — `research/drafting_` — ported from `origin/claude/intelligent-volhard-08ac03@a74fada` on 2026-10-11 (branch never merged, doc existed only there). Content verbatim; state unchanged — Stage 1 sections still template, no Idea Verification yet.
+- 2026-12-26 — `research/exploring_` — Stage 1 filled from a count over 181 frontend files at `origin/main` ccf09a5 (346 toast calls, 324 catch handlers); idea check PASS
 
 ## Original Idea (verbatim — never edit)
 
@@ -40,67 +41,73 @@ Toast-Notifications überarbeiten. Problem: gleicher Button mehrfach geklickt er
 
 ## Prior Art
 
-Stage 1 Prior-Art-Agent. Adjacent shipped / explored / abandoned work. ≤120 words. Link by slug (relative path).
-
-- **Shipped:** [implemented_<slug>_<date>](../archived/implemented_<slug>_<date>.md) — what it covers, what it doesn't
-- **Active research:** [<state>_<slug>](../research/<state>_<slug>.md) — overlap, conflict?
-- **Superseded / abandoned:** [<archived>](../archived/…) — why it didn't ship; lessons
-- **External precedent:** rekordbox/serato/traktor/library-manager behavior — cite source
-
-If no prior art: **"None — greenfield."**
+- **Shipped:** design commit `69a80d4` already made the react-hot-toast box square and panel-coloured (`frontend/src/main.jsx:1352-1360`) → part 3 of the idea is half done.
+- **Shipped:** `useLibraryNotices` = good pattern: fixed id per notice + long duration (`frontend/src/hooks/useLibraryNotices.js`, `frontend/src/config/constants.js:242`).
+- **Shipped:** `ImportProgressBanner` on every screen = seed of a job display (`frontend/src/components/ImportProgressBanner.jsx`).
+- **Active research:** [drafting_performance-overhaul](../research/drafting_performance-overhaul.md) — no conflict; toasts must not re-render the lists.
+- **Superseded / abandoned:** none found.
+- **External precedent:** sonner, Carbon, React Spectrum, NN/G, WCAG 2.2 → see Findings. rekordbox / serato / traktor behaviour: not checked, no source.
 
 ## Problem
 
-Stage 1 Worker. ≤60 words (soft). What / why / cost-of-not-doing.
+- Same button N times → N boxes, up to 20 stacked. "Profile saved" still does it (`frontend/src/components/UsbView.jsx:175`).
+- Two toast systems, two corners, two looks, different times.
+- Errors gone after 3-4 s; no details, no copy.
+- Some failures show nothing; some long jobs end without a word.
+- Not doing it: user repeats clicks, misses failures, trusts empty lists.
 
 ## Goals / Non-goals
 
 **Goals**
-- …
+- G1 identical message = one box with a counter; hard limit on visible boxes (idea 1)
+- G2 one place: top right, below the window buttons (idea 2)
+- G3 one look: square, app colours (idea 3)
+- G4 one rule set: duration per level, error details, undo, job end
+- G5 list of silent failures + jobs without visible end, sorted by harm
 
 **Non-goals**
-- …
+- OS notifications, sound
+- history / inbox of old messages
+- track editor + waveform messages (own branches: `feat/track-editor-page`)
+- new toast library
+- backend error texts themselves
 
 ## Constraints
 
-Stage 1 Worker + Risk-Surface-Agent. External facts bounding solution. Cite source per bullet.
-
-- **External APIs / rate limits:** …
-- **Data shape (`master.db`, ANLZ, USB PDB):** … (cite `file:line` invariant if applicable)
-- **Schicht-A pinning / library version:** … (cite `requirements.txt:N` or `Cargo.toml:N`)
-- **Perf / capacity:** … (latency budget, memory ceiling)
-- **Legal / compliance:** … (license, GDPR, region)
-- **Concurrency invariants:** `_db_write_lock`, `validate_audio_path`, `SafeAnlzParser` if relevant
+- **Library version:** `react-hot-toast` 2.6.0 stays; limit of 20 is hard-coded in its store and no `<Toaster>` prop reaches it (source read; types `dist/index.d.ts:41` list none).
+- **Window buttons:** frameless window, bar `h-10` = 40 px with min / max / close top right (`frontend/src/main.jsx:352`, `:377`) → top-right boxes must start below it.
+- **Layers:** confirm dialog `z-[300]` (`frontend/src/components/ConfirmModal.jsx:90`), import banner `z-[80]`, toasts 9999.
+- **Call sites:** 346 toast calls in 50 files → rules must work without touching each call.
+- **Render cost:** toast state must stay out of `App`; an earlier version re-rendered the whole TrackTable twice per toast (`frontend/src/components/ToastContext.jsx:36-37`).
+- **Accessibility:** WCAG 2.2 SC 2.2.1 (time limits) + 4.1.3 (status messages).
+- **master.db / ANLZ / USB / locks:** not touched.
 
 ## Dependencies
 
-Stage 1 Risk-Surface-Agent. New libs / external services / hardware required. Each row sized for a Schicht-A audit decision.
-
-| Dep | Kind | Version | License | Schicht-A audit needed? | Why |
-|---|---|---|---|---|---|
-| <name> | py / npm / cargo / system | X.Y.Z | MIT/BSD/… | yes/no | <one-line reason> |
-
-If none: **"None — uses existing stack only."**
+**None — uses existing stack only.** (`react-hot-toast` 2.6.0, `lucide-react`.)
 
 ## Open Questions
 
-Stage 1 Worker. Numbered. Each resolvable (yes/no or X vs Y), not philosophy. Each becomes a parallel research agent in Stage 2.
-
-1. …
+1. Is the pile-up limited today, and does an important message survive a flood? (measure)
+2. Can one rule set reach all 346 calls without editing them?
+3. Which durations / stack size do sources and other libraries use?
+4. Which failures are silent, and which of them hurt?
+5. Which long jobs end invisibly; does that need a job centre?
+6. Where does an undo button have a real backend undo behind it?
 
 ## Research Plan
 
-Stage 1 Worker. ≤120 words (soft). Which aspects Stage 2 researches in parallel — one bullet per agent. Drives the autonomous explore stage; phrase each bullet so two parallel agents (codebase + web) could split it.
-
-- Agent 1 (codebase + web): …
-- Agent 2 (codebase + web): …
+- Codebase: AST count over `frontend/src` (toast calls, dialogs, catch handlers, mutations, intervals); read every silent catch around a user action.
+- Codebase: read each long job from start to end message, also with the view closed.
+- Measurement: react-hot-toast 2.6.0 store in Node: 25 repeats with / without id, sticky error + flood, prototype of the collapse rule.
+- Web: WCAG understanding pages, NN/G, Carbon, React Spectrum, sonner source, react-hot-toast docs.
 
 ## Idea Verification
 
-Stage 1 Verifier. Dated entries, append-only. PASS / FAIL + ≤40-word reason (checked vs `## Original Idea` + `## Prior Art`).
-
-### YYYY-MM-DD — <PASS|FAIL>
-- …
+### 2026-12-26 — PASS
+- Checked by the same worker that wrote the draft, not by a separate agent.
+- Idea 1 + 2 open in today's code. Idea 3: main box already square; second host still rounded + green tint (`ToastContext.jsx:49-51`).
+- Rule set, silent failures, job end = extension asked for in the 2026-12-26 task, not in the Original Idea → kept as separate, optional tasks.
 
 ---
 
