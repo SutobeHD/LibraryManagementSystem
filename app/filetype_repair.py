@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import threading
+import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from dataclasses import asdict, dataclass, field
@@ -46,6 +47,9 @@ PROBLEM_LIMIT = 50
 #: Changed tracks the job answer names, so the user finds the trial tracks in Rekordbox.
 NAME_LIMIT = 5
 SAVE_EVERY = 25
+# A virus scanner or indexer can hold the just written file open for a moment on Windows.
+_REPLACE_ATTEMPTS = 10
+_REPLACE_RETRY_S = 0.1
 
 _BATCH_ID_FORMAT = "%Y%m%d-%H%M%S-%f"
 _BATCH_ID_RE = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9]{6}")
@@ -191,7 +195,14 @@ def _save(manifest: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    for attempt in range(1, _REPLACE_ATTEMPTS + 1):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_ATTEMPTS:
+                raise
+            time.sleep(_REPLACE_RETRY_S)
 
 
 def _load(path: Path) -> dict[str, Any]:

@@ -265,6 +265,26 @@ def test_failed_undo_list_writes_nothing(
     assert env.fake.writes == []
 
 
+def test_undo_list_is_saved_again_when_a_scanner_holds_it(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, tries = Path.replace, []
+
+    def held_twice(self: Path, target: Any) -> Path:
+        tries.append(self)
+        if len(tries) <= 2:
+            raise PermissionError("held open")
+        return real(self, target)
+
+    monkeypatch.setattr(repair, "_REPLACE_RETRY_S", 0)
+    monkeypatch.setattr(Path, "replace", held_twice)
+
+    job = _repair(env)
+
+    assert job["changed"] == 4
+    assert _manifest(env, job["batch_id"])["state"] == "finished"
+
+
 def test_one_failing_row_does_not_stop_the_others(env: SimpleNamespace) -> None:
     env.fake.fail_on["2"] = "constraint"
 
