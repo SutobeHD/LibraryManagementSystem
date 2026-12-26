@@ -10,6 +10,10 @@ scenes (labels, clubs, platforms with SoundCloud permalinks and the genres they 
 reasons that produced it (scene, tag, genre name, BPM window), so the UI can show why. Nothing is
 written anywhere: the user picks a suggestion and saves it through the normal track update route.
 
+Candidates with the same score are ordered by how often their genre occurs in the user's own library
+(``library_counts``), then by the distance of the BPM to the middle of the typical window, then by
+id. The library changes the order only, never a score, and the reasons say so.
+
 Matching uses the canonical key of the genre-normalization research (NFKC, casefold, ``&``/``+``
 to ``and``, every non-alphanumeric run to one space), so "Drum & Bass", "drum n bass" and
 "DRUM-AND-BASS" compare equal without storing variants.
@@ -21,6 +25,8 @@ import json
 import logging
 import re
 import unicodedata
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -81,8 +87,8 @@ def _remove(haystack: str, term: str) -> str:
 
 @dataclass
 class Reason:
-    source: str  # scene | tag | genre | bpm
-    field: str  # soundcloud | label | artist | title | genre | comment | bpm
+    source: str  # scene | tag | genre | bpm | library
+    field: str  # soundcloud | label | artist | title | genre | comment | bpm | library
     ref: str | None  # scene / tag / genre id
     text: str
 
@@ -109,6 +115,16 @@ class GenreAtlas:
         self._genre_terms = self._terms(self.genres.values())
         self._tag_terms = self._terms(self.tags.values())
         self._scene_terms = self._terms(self.scenes.values())
+        # Genre ids per canonical genre name, and per name or alias (as library_spelling() matches).
+        self._ids_by_name: dict[str, list[str]] = {}
+        self._ids_by_term: dict[str, list[str]] = {}
+        for gid, g in self.genres.items():
+            name = normalize_key(g.get("name"))
+            for key in {name, *(normalize_key(a) for a in g.get("aliases") or [])} - {""}:
+                self._ids_by_term.setdefault(key, []).append(gid)
+            if name:
+                self._ids_by_name.setdefault(name, []).append(gid)
+        self._ids_by_spelling: dict[str, list[str]] = {}  # raw library genre -> ids, filled lazily
         self._scene_by_sc = {
             str(s["soundcloud"]).lower(): s for s in self.scenes.values() if s.get("soundcloud")
         }
@@ -158,6 +174,25 @@ class GenreAtlas:
             },
         }
 
+    def library_counts(self, genres: Iterable[str | None]) -> dict[str, int]:
+        """Tracks per atlas genre id, given the genre tag of every library track.
+
+        A tag counts for every genre whose name or alias has the same canonical key, the rule
+        ``library_spelling()`` uses. Only the spelling -> ids lookup is cached: the tags are
+        counted on every call, so an edited or reloaded library needs no invalidation.
+        """
+        out: dict[str, int] = {}
+        for raw, n in Counter(genres).items():
+            if not raw:
+                continue
+            ids = self._ids_by_spelling.get(raw)
+            if ids is None:
+                ids = self._ids_by_term.get(normalize_key(raw), [])
+                self._ids_by_spelling[raw] = ids
+            for gid in ids:
+                out[gid] = out.get(gid, 0) + n
+        return out
+
     def suggest(
         self,
         *,
@@ -169,8 +204,13 @@ class GenreAtlas:
         soundcloud: str | None = None,
         bpm: float | None = None,
         limit: int = 8,
+        library_counts: Mapping[str, int] | None = None,
     ) -> dict[str, Any]:
-        """Ranked candidate genres with reasons. Pure function of the inputs; never writes."""
+        """Ranked candidate genres with reasons. Pure function of the inputs; never writes.
+
+        ``library_counts`` (genre id -> tracks, see ``library_counts()``) orders candidates with
+        the same score. The caller leaves out the track it asks about.
+        """
         cands: dict[str, Candidate] = {}
         matched_scenes: dict[str, dict[str, Any]] = {}
         matched_tags: dict[str, dict[str, Any]] = {}
@@ -238,6 +278,17 @@ class GenreAtlas:
                             Reason("tag", fname, tid, f'"{orig}" in {fname} ({t["name"]})'),
                             (t.get("resolution") or {}).get(gid),
                         )
+                # The label can also be a genre of exactly this name ("Trance"). If its tags do
+                # not resolve to that genre, the name counts as in step 4, which no longer sees it.
+                offered = {g for tid, _ in owners for g in self.tags[tid].get("resolves_to") or []}
+                for gid in self._ids_by_name.get(term, []):
+                    if gid not in offered and fname in W_GENRE:
+                        add(
+                            gid,
+                            W_GENRE[fname],
+                            0,
+                            Reason("genre", fname, gid, f"{self.genres[gid]['name']} in {fname}"),
+                        )
                 fields[fname] = _remove(fields[fname], term)
 
         # 4. Genre names / aliases (after tag terms were consumed).
@@ -287,7 +338,9 @@ class GenreAtlas:
                     c.score *= factor
                     c.reasons.append(Reason("bpm", "bpm", c.genre_id, text))
 
-        ranked = sorted(cands.values(), key=lambda c: (-c.score, c.genre_id))[: max(1, limit)]
+        bpm_only = bool(cands) and all(r.source == "bpm" for c in cands.values() for r in c.reasons)
+        library_order = self._explain_library_order(cands.values(), library_counts or {})
+        ranked = self._ranked(cands.values(), library_counts or {}, bpm_val)[: max(1, limit)]
         total = sum(c.score for c in ranked) or 1.0
         out: list[dict[str, Any]] = []
         for c in ranked:
@@ -321,9 +374,44 @@ class GenreAtlas:
                     for t in matched_tags.values()
                 ],
             },
-            "bpm_only": bool(out) and all(r["source"] == "bpm" for c in out for r in c["reasons"]),
+            "bpm_only": bpm_only,
+            "library_order": library_order,
             "atlas": self.info(),
         }
+
+    def _ranked(
+        self, cands: Iterable[Candidate], counts: Mapping[str, int], bpm: float
+    ) -> list[Candidate]:
+        """Best score first; ties by library count, distance to the typical BPM, genre id."""
+
+        def distance(c: Candidate) -> float:
+            typ = (self.genres[c.genre_id].get("bpm") or {}).get("typical") or []
+            return abs(bpm - (typ[0] + typ[1]) / 2) if bpm > 0 and len(typ) == 2 else float("inf")
+
+        return sorted(
+            cands,
+            key=lambda c: (-c.score, -counts.get(c.genre_id, 0), distance(c), c.genre_id),
+        )
+
+    def _explain_library_order(self, cands: Iterable[Candidate], counts: Mapping[str, int]) -> bool:
+        """Add a reason wherever the library, not the score, decides the order of a tie."""
+        ties: dict[float, list[Candidate]] = {}
+        for c in cands:
+            ties.setdefault(c.score, []).append(c)
+        used = False
+        for tie in ties.values():
+            if len({counts.get(c.genre_id, 0) for c in tie}) < 2:
+                continue
+            used = True
+            for c in tie:
+                n = counts.get(c.genre_id, 0)
+                text = (
+                    "Same score as others, ordered by your own library: "
+                    f"{n or 'no'} other track{'' if n == 1 else 's'} tagged "
+                    f"{self.genres[c.genre_id]['name']}"
+                )
+                c.reasons.append(Reason("library", "library", c.genre_id, text))
+        return used
 
     @staticmethod
     def _bpm_factor(genre: dict[str, Any], bpm: float) -> tuple[float | None, str]:
