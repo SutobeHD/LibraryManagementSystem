@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -146,6 +147,66 @@ def test_a_bad_value_is_an_error(host: Path, monkeypatch: pytest.MonkeyPatch, ba
         with pytest.raises(data_dir.DataDirError, match="LMS_DATA_DIR"):
             resolve()
     assert blocker.read_text(encoding="utf-8") == "x"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows strips the space")
+def test_a_trailing_space_is_an_error_that_names_the_variable(tmp_path: Path) -> None:
+    """cmd: ``set LMS_DATA_DIR=C:\\x && python ...``. mkdir strips the space, open does not."""
+    value = f"{tmp_path / 'data'} "
+    proc, cwd = _run_plain_child(tmp_path, "import app.auth", {**os.environ, "LMS_DATA_DIR": value})
+
+    assert proc.returncode != 0
+    assert "DataDirError: LMS_DATA_DIR=" in proc.stderr
+    assert list(cwd.iterdir()) == []
+
+
+def test_a_folder_without_write_permission_is_an_error(
+    host: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    locked = host / "locked"
+    locked.mkdir()
+    monkeypatch.setenv("LMS_DATA_DIR", str(locked))
+
+    def _icacls(*args: str) -> None:
+        subprocess.run(["icacls", str(locked), *args], check=True, capture_output=True, timeout=30)
+
+    if sys.platform == "win32":
+        _icacls("/deny", "*S-1-1-0:(WD)")  # everyone: no new files
+    elif os.geteuid() == 0:
+        pytest.skip("root writes everywhere")
+    else:
+        locked.chmod(0o500)
+    try:
+        with pytest.raises(data_dir.DataDirError, match="LMS_DATA_DIR"):
+            data_dir.app_data_dir()
+    finally:
+        if sys.platform == "win32":
+            _icacls("/remove:d", "*S-1-1-0")
+        else:
+            locked.chmod(0o700)
+    assert data_dir.app_data_dir() == locked  # a failure is not remembered
+    assert list(locked.iterdir()) == []
+
+
+def test_the_guide_names_every_file_in_the_working_directory() -> None:
+    """A run on a copy writes these next to the code; the guide has to say so."""
+    names = set()
+    for path in (ROOT / "app").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not (isinstance(node, ast.Call) and node.args):
+                continue
+            func, arg = node.func, node.args[0]
+            called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if called != "Path" and not called.endswith("FileHandler"):
+                continue
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                name = arg.value.removeprefix("./")
+                if re.fullmatch(r"\w[\w.-]*", name):  # no drive, home or absolute path
+                    names.add(name)
+    guide = (ROOT / "docs" / "e2e-testing.md").read_text(encoding="utf-8")
+    line = next(ln for ln in guide.splitlines() if ln.startswith("- Files in the working dir"))
+    assert {"settings.json", "usb_sync.log", "logs"} <= names
+    assert sorted(n for n in names if f"`{n}`" not in line and f"`{n}/" not in line) == []
 
 
 def test_only_data_dir_asks_platformdirs() -> None:

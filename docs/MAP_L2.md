@@ -5457,6 +5457,9 @@ Round-trip tests for the cue / beatgrid sidecar persistence.
 - `test_the_variable_moves_the_anlz_cache()`
 - `test_the_quality_db_pin_wins()`
 - `test_a_bad_value_is_an_error()`
+- `test_a_trailing_space_is_an_error_that_names_the_variable()` — cmd: ``set LMS_DATA_DIR=C:\x && python ...``.
+- `test_a_folder_without_write_permission_is_an_error()`
+- `test_the_guide_names_every_file_in_the_working_directory()` — A run on a copy writes these next to the code; the guide has to say so.
 - `test_only_data_dir_asks_platformdirs()` — A direct call would write to the real folder in a run on a copy.
 - `test_a_backend_with_the_variable_leaves_the_default_folder_alone()`
 - `test_a_backend_with_a_bad_value_does_not_start()`

@@ -1,2 +1,2 @@
 - Platform:
-  - Added: `LMS_DATA_DIR` moves the app's own data folder (session token, databases, caches) for a run on a copy of the library; a value that cannot be used stops the start. Without it every path is unchanged, and a default that is not absolute stops the start instead of writing into the working directory (`app/data_dir.py`).
+  - Added: `LMS_DATA_DIR` moves the app's own data folder (session token, databases, caches) for a run on a copy of the library; a value that cannot be used (relative, a file, not writable, a trailing space on Windows) stops the start. Without it every path is unchanged, and a default that is not absolute stops the start instead of writing into the working directory (`app/data_dir.py`).

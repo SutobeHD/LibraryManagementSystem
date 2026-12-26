@@ -14,6 +14,8 @@ library".
 from __future__ import annotations
 
 import os
+import uuid
+from functools import lru_cache
 from pathlib import Path
 
 from platformdirs import user_cache_dir, user_data_dir
@@ -29,6 +31,18 @@ class DataDirError(RuntimeError):
     """
 
 
+@lru_cache(maxsize=8)
+def _check_writable(path: Path) -> None:
+    """Create and remove a file in ``path``; ``OSError`` when that fails. Once per folder.
+
+    ``mkdir`` alone is no proof: Windows strips a trailing space from the last part, so
+    ``C:\\x `` "exists" while every file below it is not found.
+    """
+    probe = path / f".write-test-{uuid.uuid4().hex}"
+    probe.touch(exist_ok=False)
+    probe.unlink()
+
+
 def _override() -> Path | None:
     """The folder named by ``LMS_DATA_DIR``, created when missing; None when unset."""
     raw = os.environ.get(ENV_DATA_DIR)
@@ -39,6 +53,7 @@ def _override() -> Path | None:
         raise DataDirError(f"{ENV_DATA_DIR} must be an absolute path, got {raw!r}")
     try:
         path.mkdir(parents=True, exist_ok=True)
+        _check_writable(path)
     except (OSError, ValueError) as exc:
         raise DataDirError(f"{ENV_DATA_DIR}={raw!r} is not a usable folder: {exc}") from exc
     return path
