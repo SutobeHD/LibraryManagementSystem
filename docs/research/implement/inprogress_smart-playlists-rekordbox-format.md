@@ -33,6 +33,7 @@ superseded_by: []
 - 2026-12-17 — `implement/approvalgate_` — PR #140 review round 1 (3 major, all fixed — `## Review`): owner checks get a sandbox (Step 8.0, Task 12, TM14) + real time (≈ 2–3 h); `AutomaticUpdate` = Rekordbox's "Update automatically" box, kept as data (Findings 2026-12-17, Steps 1 / 4b / 5 / 7 / 8b, TM15, T1 / T4 / T7 fixtures); Approval Summary risks + mockup `Id="0"`; still awaiting approval
 - 2026-12-17 — `implement/approvalgate_` — cross-doc fix from `own-rekordbox-db-layer` PR #142 review round 1: own layer's backend switch is tri-state (stored `auto`, flip in code) → Step 3 own path keys on the resolved backend `active_backend()`, not the stored setting; no other change; still awaiting approval
 - 2026-12-26 — `implement/accepted_` — approved by user (answer "/approve" to `smart-playlists-wie-rekordbox` on the overview page)
+- 2026-12-26 — `implement/inprogress_` — build started: Task 1 on `feat/smart-list-rules`
 
 ## Original Idea (verbatim — never edit)
 
@@ -771,11 +772,23 @@ Stage 4. One row per task PR. `research-implement` appends; user notes merge aft
 
 | Task | Branch | PR | CI | Std Rev | Sec Rev | Test Cov | Doc Sync | Merged |
 |---|---|---|---|---|---|---|---|---|
+| 1 | `feat/smart-list-rules` | #177 | pending | pending | pending | pending | pending | — |
 | … | `routine/<slug>-task-N` | #… | pass/fail | pass/fail | pass/fail | pass/fail | pass/fail | YYYY-MM-DD |
 
 ## Implementation Log
 
 Stage 4 Code-Agent + Approach-Probe. Dated entries. What built / surprised / changed-from-plan.
+
+### 2026-12-26 — Implementation (task 1)
+- Built: `app/smart_list_rules.py` (model, `parse`, `serialize`, codecs, JSON, `from_app_criteria`), `tests/test_smart_list_rules.py` (T1–T9 + 2000 seeded random rules + 3000 damaged ones; 161 pass; 231 after the review fixes below), `tests/fixtures/rekordbox_smart_lists.json` (20 rules, now 49). 18 deliberate faults in the module, each one turns tests red. No caller yet, no behavior change.
+- Surprised: `rating` with stars carries the filler `0` in the unused right value, "no stars" an empty string; both now come from `make_condition`. No plan / real-row contradiction found.
+- Fixture = the plan's Step 1 since the PR #177 review: the 38 real rules (72 conditions) from `GET /api/playlists/tree`, run in-process on a library copy, + the #131 sample + 10 synthetic (first version: 9 rebuilt rules instead of the 38). Replaced: artist / genre texts, My Tag ids, NODE ids (ids keep sign + length). The 38 originals also came back byte-identical before anonymising (38/38, no `raw`).
+- Deviation — My Tag ids in the fixture are made up too (the plan keeps them), NODE ids as well: task sheet, public repo. No real text holds an umlaut, `&` or quote sign → those stay synthetic, their spelling in Rekordbox stays unproven.
+- Real rows vs plan: "no stars" exists in two spellings, `""` + `""` (2 rows) and `"0"` + filler `"0"` (1 row). Both are read as no stars and written back as stored; new conditions use the plan's `""`.
+- Deviation — stricter than T6: any `<!` / `<?`, missing or extra attributes, namespace declarations, a byte order mark, text between elements (also U+00A0 / U+2028) and line breaks inside a value are refused, because they could not be written back unchanged.
+- Deviation — `raw` also covers a known property with an unreadable value (e.g. `ValueUnit="week"`); it is decided by content, never by the client's claim. Task 4b must compare raw rows with the stored rule (TM4), `from_json` does not.
+- Converter: unit never stored on an old date condition → read as days; `is` ratings between two stars rounded; BPM beyond 2 decimals and fractions of a second rounded (`<` / `from` up, `>` / `to` down = same tracks, `is` nearest); fraction of year / play count / rating cut off, because the old engine cut it before comparing — one report line per condition. `<` / `>` ratings on the 0-255 scale move to the star that keeps the same tracks (no line).
+- Unproven, marked so in the code: escaped characters, absolute dates, `<NODE …></NODE>` for an empty rule, `Id="0"`, effect of `AutomaticUpdate="1"`.
 
 ### YYYY-MM-DD — Approach Probe (task N)
 - Sketches considered: A (…), B (…), C (…)
