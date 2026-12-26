@@ -1859,6 +1859,8 @@ Play history a player recorded on a stick, kept across a re-sync.
 - `read_stick_history()` — History lists, plays and content rows of the stick DB, or None.
 - `plan_slots()` — Give each track the stick row that already holds its file.
 - `set_aside()` — Move the stick DB to `folder` before the template replaces it; the new name, or "".
+- `foreign_library()` — True when Rekordbox or another program wrote the library on the stick.
+- `back_up()` — Copy the stick's library to `PIONEER/.lms-backup-<n>/`; the folder's name.
 - `carried()` — Plays whose content row a track keeps.
 - `clear_playlists()` — Delete every playlist of the stick DB so the sync can write them anew.
 - `drop_entries()` — Delete the plays of tracks that leave the stick; return the counts.
@@ -8093,6 +8095,21 @@ Per-track fields of a stick export (PC test 2026-11-22).
 - `test_export_pdb_rows_carry_the_same_fields()`
 - `test_file_type_codes()`
 - `test_audio_format_of_an_unreadable_file()`
+
+### `tests/test_usb_foreign_backup.py`
+
+A library Rekordbox exported is copied on the stick before the first sync replaces it.
+
+- `test_rekordbox_library_without_plays_is_copied_before_the_sync()`
+- `test_frames_in_the_wal_file_are_part_of_the_copy()`
+- `test_stick_with_export_pdb_only_is_copied()`
+- `test_every_foreign_library_gets_its_own_backup()`
+- `test_unreadable_library_without_our_files_is_copied_not_moved()`
+- `test_our_own_stick_is_never_copied()`
+- `test_our_stick_without_its_database_is_not_foreign()`
+- `test_failed_copy_stops_the_sync_and_leaves_the_stick_as_it_was()`
+- `test_too_little_free_space_is_told_before_the_first_byte()`
+- `test_half_copy_of_a_killed_sync_goes_numbers_are_not_reused()`
 
 ### `tests/test_usb_history.py`
 
