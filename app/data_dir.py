@@ -3,8 +3,9 @@
 ``LMS_DATA_DIR`` moves it, for a run on a copy of the library. ``APPDATA`` /
 ``LOCALAPPDATA`` alone do not: on Windows ``platformdirs`` asks the system for the
 folder and ignores both. A value that cannot be used is an error, never a silent
-fall back to the real folder. ``app/auth.py`` resolves the folder while it is
-imported, so the backend does not start with a bad value.
+fall back to the real folder; so is a default that is not absolute, which would put the
+token and the databases into the working directory. ``app/auth.py`` resolves the folder
+while it is imported, so the backend does not start in either case.
 
 What the variable does not move: ``docs/e2e-testing.md``, "Backend on a copy of the
 library".
@@ -22,7 +23,7 @@ ENV_DATA_DIR = "LMS_DATA_DIR"
 
 
 class DataDirError(RuntimeError):
-    """``LMS_DATA_DIR`` is set to something that cannot be the data folder.
+    """No usable data folder: a bad ``LMS_DATA_DIR``, or a default that is not absolute.
 
     Not an ``OSError``: callers that go on without a cache folder catch those.
     """
@@ -43,6 +44,20 @@ def _override() -> Path | None:
     return path
 
 
+def _absolute(path: Path) -> Path:
+    """``path``; an error when it is relative.
+
+    Windows answers an empty folder name when ``USERPROFILE`` points to a folder without
+    ``AppData/Local``; elsewhere a relative ``HOME`` or ``XDG_*`` does the same.
+    """
+    if not path.is_absolute():
+        raise DataDirError(
+            f"the per-user data folder resolves to the relative path {str(path)!r}: "
+            f"set {ENV_DATA_DIR} to an absolute path"
+        )
+    return path
+
+
 def app_data_dir(*, prefer_appdata: bool = False) -> Path:
     """``LMS_DATA_DIR`` when set, else the per-user data folder (Windows: ``%LOCALAPPDATA%``).
 
@@ -54,8 +69,8 @@ def app_data_dir(*, prefer_appdata: bool = False) -> Path:
         return override
     app_data = os.environ.get("APPDATA") if prefer_appdata else None
     if app_data:
-        return Path(app_data) / APP_DIRNAME
-    return Path(user_data_dir(APP_DIRNAME, appauthor=False, roaming=False))
+        return _absolute(Path(app_data) / APP_DIRNAME)
+    return _absolute(Path(user_data_dir(APP_DIRNAME, appauthor=False, roaming=False)))
 
 
 def app_cache_dir() -> Path:
@@ -63,4 +78,4 @@ def app_cache_dir() -> Path:
     override = _override()
     if override is not None:
         return override / "Cache"
-    return Path(user_cache_dir(APP_DIRNAME, appauthor=False))
+    return _absolute(Path(user_cache_dir(APP_DIRNAME, appauthor=False)))

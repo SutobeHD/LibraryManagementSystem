@@ -508,7 +508,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 
 The app's own per-user data folder, in one place.
 
-- `DataDirError` — ``LMS_DATA_DIR`` is set to something that cannot be the data folder.
+- `DataDirError` — No usable data folder: a bad ``LMS_DATA_DIR``, or a default that is not absolute.
 - `app_data_dir()` — ``LMS_DATA_DIR`` when set, else the per-user data folder (Windows: ``%LOCALAPPDATA%``).
 - `app_cache_dir()` — ``Cache`` below ``LMS_DATA_DIR`` when set, else the per-user cache folder.
 
@@ -5430,6 +5430,9 @@ Round-trip tests for the cue / beatgrid sidecar persistence.
 - `test_only_data_dir_asks_platformdirs()` — A direct call would write to the real folder in a run on a copy.
 - `test_a_backend_with_the_variable_leaves_the_default_folder_alone()`
 - `test_a_backend_with_a_bad_value_does_not_start()`
+- `test_a_relative_default_is_an_error()`
+- `test_a_child_without_a_user_folder_stops()` — Windows: ``USERPROFILE`` without ``AppData/Local``.
+- `test_a_child_of_a_test_stays_in_the_sandbox()` — What conftest sets is enough for a child, also for one that drops the variable.
 
 ### `tests/test_database.py`
 

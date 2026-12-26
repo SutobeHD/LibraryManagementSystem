@@ -223,3 +223,74 @@ def test_a_backend_with_a_bad_value_does_not_start(tmp_path: Path) -> None:
     assert proc.returncode != 0
     assert "LMS_DATA_DIR must be an absolute path" in proc.stderr
     assert list(fake.rglob("*")) == []
+
+
+@pytest.mark.parametrize("bad", ["", ".", "rel/folder"])
+def test_a_relative_default_is_an_error(
+    host: Path, monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    for name in ("user_data_dir", "user_cache_dir"):
+        monkeypatch.setattr(data_dir, name, lambda app, **_: os.path.join(bad, app))
+    for resolve in (data_dir.app_data_dir, data_dir.app_cache_dir):
+        with pytest.raises(data_dir.DataDirError, match="set LMS_DATA_DIR"):
+            resolve()
+    monkeypatch.setenv("APPDATA", bad or ".")
+    with pytest.raises(data_dir.DataDirError, match="set LMS_DATA_DIR"):
+        data_dir.app_data_dir(prefer_appdata=True)
+
+
+def _run_plain_child(
+    tmp_path: Path, code: str, env: dict[str, str]
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run ``code`` with the real platformdirs resolver; the second result is its cwd."""
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=cwd,
+        env={**env, "PYTHONPATH": str(ROOT)},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    return proc, cwd
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["import app.auth", "from app.data_dir import app_cache_dir; app_cache_dir()"],
+    ids=["data", "cache"],
+)
+def test_a_child_without_a_user_folder_stops(tmp_path: Path, code: str) -> None:
+    """Windows: ``USERPROFILE`` without ``AppData/Local``. Elsewhere: a relative ``HOME``."""
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("XDG_", "LMS_"))}
+    env["USERPROFILE"] = str(profile)
+    env["HOME"] = "profile"
+    proc, cwd = _run_plain_child(tmp_path, code, env)
+
+    assert proc.returncode != 0
+    assert "DataDirError" in proc.stderr and "set LMS_DATA_DIR" in proc.stderr
+    assert list(cwd.iterdir()) == []
+
+
+@pytest.mark.parametrize("inherited", [True, False], ids=["variable", "home-only"])
+def test_a_child_of_a_test_stays_in_the_sandbox(tmp_path: Path, inherited: bool) -> None:
+    """What conftest sets is enough for a child, also for one that drops the variable."""
+    code = "import app.auth; print('@@RESULT@@' + str(app.auth._token_file_path()))"
+    env = dict(os.environ)
+    if not inherited:
+        del env["LMS_DATA_DIR"]
+    proc, cwd = _run_plain_child(tmp_path, code, env)
+
+    # stdout carries the token banner: never echo it.
+    lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("@@RESULT@@")]
+    assert proc.returncode == 0 and lines, proc.stderr[-2000:]
+    token_file = Path(lines[-1][len("@@RESULT@@") :])
+    sandbox = Path(os.environ["HOME"]).parent
+    assert token_file.is_absolute() and token_file.is_file()
+    assert token_file.resolve().is_relative_to(sandbox.resolve())
+    assert list(cwd.iterdir()) == []

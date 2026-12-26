@@ -67,6 +67,9 @@ def _isolate_host_dirs() -> Path:
         "XDG_CACHE_HOME": home / ".cache",
         "XDG_STATE_HOME": home / ".local" / "state",
     }
+    # A child process has the system's resolver, which follows USERPROFILE. Without this
+    # folder it answers a relative path, that is the child's working directory.
+    (home / "AppData" / "Local").mkdir(parents=True, exist_ok=True)
     for key, path in dirs.items():
         path.mkdir(parents=True, exist_ok=True)
         os.environ[key] = str(path)

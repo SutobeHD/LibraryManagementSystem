@@ -90,6 +90,16 @@ await driver.executeScript("return window.localStorage.getItem('app-state')");
 
 A test run needs **both** variables. On Windows the app's own data folder does not follow `APPDATA` / `LOCALAPPDATA`: with those alone the run overwrites the session token of the running app and writes into its databases.
 
+What Windows answers without `LMS_DATA_DIR` (measured, `platformdirs` 4.2.2):
+
+| Set for the process | App's data folder |
+|---|---|
+| only `APPDATA` / `LOCALAPPDATA` | the real one |
+| `USERPROFILE`, a folder that contains `AppData/Local` | `AppData/Local/MusicLibraryManager` below it |
+| `USERPROFILE`, a folder without `AppData/Local` | a relative path, that is the working directory: the backend refuses to start |
+
+Use `LMS_DATA_DIR`: it does not depend on any of this. pytest needs nothing, `tests/conftest.py` sets it for the tests and their child processes.
+
 | Variable | Moves |
 |---|---|
 | `LMS_DATA_DIR` (absolute, created when missing) | `.session-token`, `auth.db`, `artists.db`, `metadata_fixer_log.db`, `quality_audit.db` (`LMS_QUALITY_DB` wins), `track_edits.db`, `Cache/anlz/`; also `fingerprints.db`, `covers/`, `edit-projects/`, `numba/`, which follow `APPDATA` without it |
@@ -102,7 +112,7 @@ C="$(pwd -W)/tmp/copy"   # tmp/copy/Pioneer/rekordbox/master.db, share/, ...
 APPDATA="$C" LMS_DATA_DIR="$C/MusicLibraryManager" python -m app.main
 ```
 
-A relative or empty value, a file, or a folder that cannot be created stops the start. Set the variable in the shell, not in `.env`: that file is read after the token has been written.
+A relative or empty value, a file, or a folder that cannot be created stops the start; so does a default folder that is not absolute, with an error that names `LMS_DATA_DIR`. Set the variable in the shell, not in `.env`: that file is read after the token has been written.
 
 **Neither variable moves these:**
 - Files in the working directory: `settings.json`, `logs/`, `exports/`, `temp_uploads/`, `music/` (with `download_registry.db`), `app_data/track_vectors.db`, `rekordbox.xml`. Start from a worktree, not from the checkout the real app runs in.
