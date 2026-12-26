@@ -26,13 +26,13 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from platformdirs import user_data_dir
+
+from app.data_dir import app_data_dir
 
 from .track_vector_builder import SLICE_DIMS, VECTOR_VERSION
 
 logger = logging.getLogger(__name__)
 
-_APP_DIRNAME = "MusicLibraryManager"
 _DB_FILENAME = "track_vectors.db"
 ENV_DB_PATH = "LMS_TRACK_VECTORS_DB"
 _BUSY_TIMEOUT_S = 10.0
@@ -67,7 +67,7 @@ def db_path() -> Path:
     pinned = os.environ.get(ENV_DB_PATH)
     if pinned:
         return Path(pinned)
-    return Path(user_data_dir(_APP_DIRNAME, appauthor=False, roaming=False)) / _DB_FILENAME
+    return app_data_dir() / _DB_FILENAME
 
 
 def path_key(path: str | Path) -> str:

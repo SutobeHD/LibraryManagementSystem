@@ -8,15 +8,18 @@ desc = "Nächster Track, ähnliche Tracks, Geschmacksprofil, bessere Versionen f
 id = "recommender-rules-baseline"
 group = "Recommender"
 name = "Recommender Regel-Baseline"
-status = "planned"
+status = "partial"
+test = "testen"
 research = "recommender-rules-baseline"
+branch = "feat/recommend-local-rules"
 desc = "Deterministischer 'next track'-Score aus Camelot, BPM, Genre, MyTag, Energy."
 user_part = "OK für neue Pakete"
-paths = ["app/recommender.py", "tests/test_recommender_unit.py"]
+paths = ["app/recommender.py", "app/recommender_routes.py", "scripts/dev/recommender_bench.py", "tests/test_recommender_unit.py", "tests/test_recommender_determinism.py", "tests/test_recommender_routes.py"]
+routes = ["/api/recommend/local"]
 depends_on = ["analysis-engine"]
 related = ["recommender-similar-tracks", "recommender-taste"]
-todo = ["T-2 pytest-benchmark-Dep (Confirm)", "T-3 recommender.py", "T-5 GET /api/recommend/local", "T-6 SC-Related-Route"]
-notes = "Defaults bestätigt: M1 nur Backend, key_first, relative=0.7. 0/11."
+todo = ["T-2/T-8 pytest-benchmark-Dep (Confirm)", "T-6 SC-Related-Route", "Oberfläche (M2)", "Energy ohne Datenquelle: brightness steht nicht in der Bibliothek, Regel zählt 0", "Status-Tags (BadFormat, Bad Quality) zählen wie Musik-Tags", "50k Tracks: Ziel 100 ms nicht belegt, Merkmale zwischenspeichern", "Kopien mit anders geschriebenem Titel ('Daydream' / 'B1. Daydream') gelten als eigene Aufnahme"]
+notes = "26.12.2026 Bibliothekskopie: je Aufnahme (Titel + Artist) eine Zeile, 600 Seeds ohne Doppel, je 20 Zeilen. Bibliothekskopie (5075 Tracks), 20 Seeds über die Route: je 20 Treffer, jede Zeile min. 2 Gründe, Wiederholung 20/20 gleich, Median 30 ms, P95 117/204 ms (2 Läufe, PC belastet); 300/300 Seeds mit min. 5 Treffern. 50k synthetisch bei belastetem PC: Rangfolge Median 109 / P95 175 ms, Merkmale +240 ms. Nur Backend, key_first, relative=0.7."
 
 [[feature]]
 id = "recommender-similar-tracks"
@@ -29,7 +32,7 @@ desc = "Offline-Ähnlichkeit über 46-dim-Vektor (4 Slice-BLOBs) in track_vector
 paths = ["app/track_vector_builder.py", "app/track_vector_store.py", "app/recommender_similar.py", "tests/test_track_vectors.py", "scripts/dev/bench_track_vectors.py"]
 depends_on = ["analysis-engine"]
 related = ["recommender-rules-baseline", "recommender-taste", "genre-definition-schema"]
-todo = ["T-4 recommender_similar.py (Spalten standardisieren, Join über Pfad)", "T-5 Route GET /api/similar/local", "T-6 Backfill für schon analysierte Tracks (44,1 kHz dekodieren, Zeilen fehlender Dateien löschen)", "T-7 Perf-Test", "T-8 Kontextmenü + Panel", "T-9/T-10 Eval + Gewichte", "UI-Prüfer/Skripte müssen LMS_TRACK_VECTORS_DB setzen"]
+todo = ["T-4 recommender_similar.py (Spalten standardisieren, Join über Pfad)", "T-5 Route GET /api/similar/local", "T-6 Backfill für schon analysierte Tracks (44,1 kHz dekodieren, Zeilen fehlender Dateien löschen)", "T-7 Perf-Test", "T-8 Kontextmenü + Panel", "T-9/T-10 Eval + Gewichte"]
 notes = "3/12. Vektor entsteht bei jeder neuen Analyse, Ergebnis der Analyse byte-gleich (3 synthetische Dateien). 43 echte Songs: zweiter Ausschnitt desselben Songs 33x nächster Nachbar (Zufall 1x). 1,9 s je 5-min-Track, 50k Zeilen laden 0,39 s. Noch nichts sichtbar."
 
 [[feature]]

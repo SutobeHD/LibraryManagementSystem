@@ -258,6 +258,8 @@ Marker convention in the route tables below:
 | `MUSIC_DIR` | `./music` | Default music library root |
 | `DB_KEY` | env: `REKORDBOX_DB_KEY` | Rekordbox SQLite encryption key |
 
+App data folder (`app/data_dir.py`, the only module that asks `platformdirs`): `app_data_dir(prefer_appdata=False)` and `app_cache_dir()`. `LMS_DATA_DIR` moves both; a value that is no usable absolute folder raises `DataDirError` at start. Which files: `docs/e2e-testing.md`, "Backend on a copy of the library".
+
 `validate_audio_path(path_str)` in `main.py` — validates any file path against `ALLOWED_AUDIO_ROOTS` before I/O. Raises `ValueError` on sandbox violation.
 
 ---
@@ -685,6 +687,21 @@ Per-track tag taxonomy (orthogonal to genres). Stored in `master.db.djmdMyTag` +
 
 ---
 
+## Recommender (`app/recommender.py`, `app/recommender_routes.py`)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/recommend/local` | Library tracks that mix after `track_id`, best first. Session token needed. `limit` 1-50 (20), `bpm_tol` 0.01-0.15 (0.06), `key_strict`, `weights_preset` `key_first` / `bpm_first`, `log_events`. 404 unknown seed, 422 seed without BPM or key |
+
+- Score = weighted sum of key (Camelot table), BPM (bell curve, 0 beyond 1.5 x `bpm_tol`), genre, shared MyTags and energy. Energy has no data source yet and counts 0. Half and double tempo do not match.
+- A row needs two rules that contribute at least 0.05; each is one line in `reasons`. Ties: smaller BPM difference, then track id.
+- `key_strict` is no filter: only the same key scores; other keys can still appear through BPM + genre or tags.
+- Left out: the seed and its copies with the same title and artist. Other recordings with several copies are listed once, as the best placed copy. Streaming tracks follow `hide_streaming`.
+- One line per answer goes to `recommendations.log.jsonl` in the user data folder; at 100 MB it is renamed to `.jsonl.1`.
+- Speed: `python scripts/dev/recommender_bench.py [tracks] [seeds]`.
+
+---
+
 ## Authentication (`app/auth.py`)
 
 Phase-1 Bearer-token gate for every mutation route. Token rotates only on sidecar process restart.
@@ -693,7 +710,7 @@ Phase-1 Bearer-token gate for every mutation route. Token rotates only on sideca
 |--------|---------|-------------|
 | `SESSION_TOKEN` | `str` | Boot-time token (`secrets.token_urlsafe(32)`). Empty in worker subprocesses (rate-limit pool, anlz worker) — only the main process generates + emits the banner. |
 | `require_session(authorization)` | `None` | FastAPI dependency. Parses `Authorization: Bearer <token>`, compares against `SESSION_TOKEN` via `safe_compare`. Raises `HTTPException(401, "Unauthorized")` on any failure (missing header, wrong scheme, length mismatch, value mismatch). **Never logs the token at any level.** |
-| `_token_file_path()` | `Path` | Resolves `<user_data_dir>/MusicLibraryManager/.session-token` cross-platform via `platformdirs`. Browser-dev path reads from this; Tauri reads from stdout instead. |
+| `_token_file_path()` | `Path` | `.session-token` in `app_data_dir()` (`app/data_dir.py`). Browser-dev path reads from this; Tauri reads from stdout instead. |
 | `_write_token_file(token)` | `Path` | Persist token to user-data dir; best-effort `chmod 0o600` on POSIX. |
 | `_emit_boot_banner(token)` | `None` | Write `LMS_TOKEN=<value>\n` to stdout once at import time. Tauri Rust supervisor's stdout reader matches the prefix, stores the value in a `Mutex<String>`, and drops the line from the forwarded log stream. |
 

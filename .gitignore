@@ -113,6 +113,8 @@ work/
 archive/
 /research/
 /experimental/
+# The app's data folder (session token, databases) when a run resolved it to the working directory.
+/MusicLibraryManager/
 
 # --- Development scripts (debug / test / utilities) ---
 debug_*.py
