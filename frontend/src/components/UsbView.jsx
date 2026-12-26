@@ -566,7 +566,9 @@ const UsbView = () => {
                                     {/* Metadata Sync — combined play count + full metadata sync */}
                                     {isConnected(sel) && (
                                         <>
+                                            {/* Keyed: a preview must never be applied to another stick */}
                                             <PlayCountSync
+                                                key={`${sel.device_id}|${stickRoot(sel)}`}
                                                 usbRoot={stickRoot(sel)}
                                                 usbXmlPath={
                                                     stickRoot(sel) &&

@@ -1,0 +1,4 @@
+- CI:
+  - Changed: The Python tests run in three parallel parts. Part 1 also checks that the parts together collect exactly the full suite.
+  - Changed: The USB sync tests build their shared first stick once per file instead of once per test, and skip the wait for the USB file system.
+  - Fixed: The GitHub Pages build no longer runs Jekyll, which stopped on `{{ }}` in the Markdown files under `docs/`.

@@ -124,9 +124,10 @@ Marker convention in the route tables below:
 | GET | `/api/library/status` | Library load state, mode (XML/live), path |
 | GET | `/api/library/quality-stats` | Lossless/lossy track counts of the loaded library by file extension (`LOSSLESS_SOURCE_EXTS` / `LOSSY_SOURCE_EXTS`, `library_format_swap`); a lossless extension whose file was made from a lossy one counts as lossy (`quality_audit.scanner.library_origins`; its new records get their digest after the response, `origins.pin`). Counts only rows whose file exists on disk. Returns `{lossless, lossy, total, missing}`, `total = lossless + lossy`, `missing` = rows with a path but no file; streaming entries and unknown extensions (e.g. `.wma`) count as neither; `.m4a` = lossy (ALAC not detected). Zeros when no library is loaded. Called by `ImportView` |
 | POST | `/api/library/mode` `[AUTH]` | Switch between XML and live (SQLite) mode |
-| POST | `/api/library/load` `[AUTH]` | Load or reload the library under `db_lock`: master.db in live mode, else `path` or the open XML. A file that fails halfway leaves the open library as it was |
+| POST | `/api/library/load` `[AUTH]` | Load or reload the library under `db_lock`: master.db in live mode, else `path` or the open XML. A file that fails halfway leaves the open library as it was; an XML that does not load answers `status: "error"` with `reason` (`missing` / `unreadable`), `message` and `file` |
 | POST | `/api/library/unload` `[AUTH]` | Unload current library |
-| POST | `/api/library/new` `[AUTH]` | Create a new empty library |
+| POST | `/api/library/new` `[AUTH]` | Create a new empty library. Body `{path?, replace?}`. 409 `reason: "file_exists"` for a file with content unless `replace`; then the old file is kept as a dated copy first (`backup`) |
+| GET | `/api/library/notices` `[AUTH]` | What the background save did to the XML file: replaced from outside (`external_change`, with `copy`) or not saved (`save_failed`). `?after=<id>` returns newer ones only |
 | POST | `/api/library/sync` `[AUTH]` | Persist current state (XML mode writes rekordbox.xml; live mode is a no-op). `status: "error"` when nothing was written, also while the file is not open |
 | POST | `/api/library/smart-playlists` `[AUTH]` `[RB]` | Generate smart playlists from rules |
 | POST | `/api/library/scan-folder` `[AUTH]` `[RB]` | Background scan of a directory; auto-imports audio files not yet in library. Body: `{ path: str }`. Dedup per file against the live `db.tracks` via `_is_known_audio_path`; `resolve()` memoised in `_resolve_cached`, cleared at batch start |
@@ -169,8 +170,8 @@ Marker convention in the route tables below:
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/tools/duplicates` | Find duplicate tracks (title + artist matching) |
-| POST | `/api/tools/duplicates/merge` `[AUTH]` `[RB]` | Merge a set of duplicate tracks |
-| POST | `/api/tools/duplicates/merge-all` `[AUTH]` `[RB]` | Auto-merge all detected duplicates |
+| POST | `/api/tools/duplicates/merge` `[AUTH]` `[RB]` | Merge a set of duplicate tracks (XML only: deletes rows; live → 409) |
+| POST | `/api/tools/duplicates/merge-all` `[AUTH]` `[RB]` | Auto-merge all detected duplicates (XML only, live → 409) |
 | POST | `/api/tools/rename` `[AUTH]` | Rename tracks (not supported in XML-only mode) |
 | POST | `/api/tools/batch-comment` `[AUTH]` | Batch update comments on multiple tracks. Body `{source_id: "LIB"\|playlist_id, action: remove\|replace\|append\|set, find?, replace?}` → `{status, count}`. Runs `batch_worker.apply_batch_comment` in-process on the live library's rbox connection (`db.active_db.db`), each track's re-read + `update_content` under `db_lock()` (per track, not per run), and refreshes the cached `Comment` of every changed track; 409 outside live mode or while Rekordbox runs, 422 for any other `action` (`Literal`), 404 for a `source_id` that is neither `LIB` nor a playlist (`UnknownPlaylistError`); elapsed time logged on every exit. Plain `def` (threadpool), off the event loop. Was hard-wired to `%APPDATA%/Pioneer/rekordbox[6]/master.db`, then a `[sys.executable, batch_worker.py]` subprocess — in the frozen build that booted a second sidecar (fresh `LMS_TOKEN=` logged, token file overwritten) |
 | POST | `/api/metadata/merge` `[AUTH]` | Merge metadata from one track into another |
@@ -224,7 +225,7 @@ Marker convention in the route tables below:
 | POST | `/api/usb/rename` `[AUTH]` | Rename a USB device profile |
 | GET | `/api/usb/settings` | Get USB sync global settings |
 | POST | `/api/usb/settings` `[AUTH]` | Update USB sync global settings |
-| POST | `/api/usb/history` `[AUTH]` | Append a sync-history entry |
+| POST | `/api/usb/history` `[AUTH]` | Sessions a player recorded on the stick, tracks in play order: `{sessions: [{name, date, sources, tracks: [{seq, path, title}]}], warnings}` (`app/usb_play_history.py`). Reads only; 404 without exportLibrary.db and export.pdb |
 | GET | `/api/usb/mysettings/schema` | Hardware-settings field schema (dropdowns/enums) |
 | GET | `/api/usb/mysettings/{device_id}` | Read CDJ/DJM settings from a USB device |
 | POST | `/api/usb/mysettings` `[AUTH]` | Write CDJ/DJM settings to a USB device: patches a valid file byte by byte; 422 for an unknown file/key/value (nothing written), 500 when a file fails |
@@ -609,8 +610,8 @@ New module for three-way play-count diffing between PC and USB.
 **API endpoints added to `app/main.py`**:
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/usb/playcount/diff` | Diff PC vs USB play counts |
-| POST | `/api/usb/playcount/resolve` `[AUTH]` `[RB]` | Commit resolved play counts: live mode → the live library's master.db (`_live_master_db_path`) under `db_lock()`, then the USB XML. XML library → USB XML only, `pc_db_skipped: true`. Writes `dj_play_count` via `update_content` (no last-played column in master.db) and updates the library cache. Returns `{committed (master.db tracks), usb_updated (USB XML tracks), pc_db_skipped, pc_counts, errors}` |
+| GET | `/api/usb/playcount/diff` | Plays since the last sync from the stick's history (`source: "history"`: `auto` rows with `pc_count`, `new_plays`, `resolved_count`; `history` = sessions, `unmatched`; `can_apply`, `warnings`); without a session the three-way diff with the stick XML (`source: "xml"`), else `"none"` |
+| POST | `/api/usb/playcount/resolve` `[AUTH]` `[RB]` | `history: true` → reads the stick's history again and adds the new plays to master.db (`new_plays` in the result; 409 without a live library). Otherwise commit resolved play counts: live mode → the live library's master.db (`_live_master_db_path`) under `db_lock()`, then the USB XML. XML library → USB XML only, `pc_db_skipped: true`. Writes `dj_play_count` via `update_content` (no last-played column in master.db) and updates the library cache. Returns `{committed (master.db tracks), usb_updated (USB XML tracks), pc_db_skipped, pc_counts, errors}` |
 
 ---
 
@@ -653,7 +654,10 @@ Background scan job (`app/duplicate_scan.py`): cached fingerprints (`app/audio_f
 | POST | `/api/duplicates/cancel` `[AUTH]` | Cancel a running scan by `job_id`: running ffmpeg decodes are killed, fingerprints finished so far stay cached (the next scan resumes). → `{cancelled, status}`; 404 unknown job |
 | GET | `/api/duplicates/latest` | Newest scan, running or finished, so the view re-attaches after a page change → `{job_id, ...job}` or `null` |
 | GET | `/api/duplicates/results` | Poll scan status/results |
-| POST | `/api/duplicates/merge` `[AUTH]` `[RB]` | Merge duplicate tracks in library |
+| POST | `/api/duplicates/merge` `[AUTH]` `[RB]` | Merge by path `{keep_path, remove_paths, merge_play_counts}`. XML: duplicates leave the library (`app/duplicate_merge.py`). Live: nothing is deleted - playlist entries + plays go to the kept track, the duplicate gets `[Duplicate]` in front of its comment (`app/duplicate_live_merge.py`: undo record + `master.db.dupmergebak-*` first, writes taken back on failure) → adds `{run_id, marked, entries_dropped, plays_added, duplicates[].stays}`; 409 for an already merged track or while Rekordbox runs |
+| POST | `/api/duplicates/merge/preview` `[AUTH]` | Live library: what that merge would move and what stays on the duplicates (My Tags, cues, rating, colour, history, smart playlists); writes nothing |
+| GET | `/api/duplicates/merges` | `{mode, merges}`: library mode + live merges that can still be undone (from `metadata_fixer_log.db`, run kind `duplicate_merge`) |
+| POST | `/api/duplicates/merge/undo` `[AUTH]` `[RB]` | Undo one live merge `{run_id, skip_changed}`. 409 `{message, conflicts, can_skip}` when rows changed since; `skip_changed` undoes the rest |
 
 ---
 

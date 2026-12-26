@@ -11,8 +11,9 @@ import time
 import wave
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import psutil
 from mutagen.flac import FLAC
@@ -21,6 +22,7 @@ from mutagen.id3 import APIC, ID3
 from .analysis_cache import DEFAULT_DEPTH, DEPTH_RANK
 from .config import EXPORT_DIR, FFMPEG_BIN, REKORDBOX_ROOT
 from .database import db, db_lock
+from .library_format_swap import file_type_for
 
 try:
     import soundfile as sf
@@ -165,6 +167,15 @@ class SystemGuard:
         return False
 
 
+class RenderedEdit(NamedTuple):
+    """What became of the library row of a rendered edit; the file itself is written."""
+
+    #: Id the library gave the new row, None when no row was written.
+    track_id: str | None
+    #: Sentence for the user when the row is missing or incomplete, else None.
+    library_note: str | None
+
+
 class AudioEngine:
     @staticmethod
     def check_ffmpeg() -> bool:
@@ -177,8 +188,20 @@ class AudioEngine:
 
     @staticmethod
     def render_segment(
-        source_path: str, cuts: list, output_filename: str, fade_in=False, fade_out=False
-    ):
+        source_path: str,
+        cuts: list,
+        output_filename: str,
+        fade_in=False,
+        fade_out=False,
+        *,
+        row_refusal: Callable[[], str | None],
+    ) -> RenderedEdit:
+        """Render ``cuts`` into ``EXPORT_DIR/output_filename`` and add it to the library.
+
+        ``row_refusal`` is asked right before the row is written (a render takes minutes,
+        Rekordbox can start meanwhile): a reason keeps the file and writes no row. A row
+        that could not be written never fails the render, ``library_note`` says so.
+        """
         if not AudioEngine.check_ffmpeg():
             raise RuntimeError(
                 "FFmpeg not installed or not found in system PATH. Please install FFmpeg."
@@ -417,8 +440,7 @@ class AudioEngine:
             else:
                 logger.info(f"Exported WAV: {final_path}")
 
-            # Generate Track Metadata for DB (optional, don't fail export if DB unavailable)
-            new_tid = f"R_{int(time.time())}"
+            # Library row (optional: the export stays a success without it)
             try:
                 orig_track = None
                 for t in db.tracks.values():
@@ -431,7 +453,8 @@ class AudioEngine:
 
                 edit_name = output_filename.rsplit(".", 1)[0]
                 track_data = {
-                    "TrackID": new_tid,
+                    # XML mode takes this id, live mode gets its own from master.db
+                    "TrackID": f"R_{int(time.time())}",
                     "Name": edit_name,
                     # Live mode reads "Title" (master.db rows were created untitled)
                     "Title": edit_name,
@@ -454,12 +477,10 @@ class AudioEngine:
                     else "0",
                 }
 
-                db.add_track(track_data)
-                db.save()
-            except Exception as db_err:
-                logger.warning(f"Could not add exported track to DB (non-fatal): {db_err}")
-
-            return new_tid
+                return AudioEngine._add_rendered_row(track_data, row_refusal)
+            except Exception as db_err:  # rbox raises its own error types
+                logger.warning("op=render_row file=%s failed: %s", final_path.name, db_err)
+                return RenderedEdit(None, f"Not added to the library: {db_err}")
         except Exception as e:
             logger.error(f"Render failed: {e}")
             raise RuntimeError(f"Render failed: {e}")
@@ -471,6 +492,86 @@ class AudioEngine:
                         os.remove(str(tf))
                 except OSError as cleanup_err:
                     logger.warning(f"Could not remove temp file {tf}: {cleanup_err}")
+
+    @staticmethod
+    def _add_rendered_row(
+        track_data: dict[str, Any], row_refusal: Callable[[], str | None]
+    ) -> RenderedEdit:
+        """Write the library row of a rendered file. Raises when no row was written.
+
+        One ``db_lock`` over check and write: waiting for another writer after the check
+        would leave Rekordbox time to start.
+        """
+        path = track_data["path"]
+        # rbox stores and looks up FolderPath with forward slashes, also on Windows
+        row_path = Path(path).as_posix()
+        with db_lock():
+            refusal = row_refusal()
+            if refusal:
+                logger.warning("op=render_row file=%s skipped: %s", Path(path).name, refusal)
+                return RenderedEdit(None, f"Not added to the library: {refusal}")
+
+            live = db.active_db if db.mode == "live" else None
+            if live is not None and live.db.get_content_by_path(row_path) is not None:
+                return RenderedEdit(
+                    None, "Not added again: the library already has a track for this file."
+                )
+            try:
+                tid = db.add_track(track_data)
+            except Exception as e:
+                # The live writer creates the row first and fills it after. rbox cannot
+                # delete a row, so a failure in between leaves one the user must know of.
+                row = live.db.get_content_by_path(row_path) if live is not None else None
+                if row is None:
+                    raise
+                logger.error("op=render_row tid=%s incomplete: %s", row.id, e)
+                return RenderedEdit(
+                    str(row.id), f"Added to the library, but its details are incomplete: {e}"
+                )
+            if not tid:
+                raise RuntimeError("the library returned no track id")
+            if not db.save():  # XML file not writable: take the row out of memory again
+                db.delete_track(tid)
+                raise RuntimeError("the library file could not be saved")
+            note = (
+                AudioEngine._row_gap_note(live, str(tid), track_data) if live is not None else None
+            )
+            return RenderedEdit(str(tid), note)
+
+    @staticmethod
+    def _row_gap_note(live: Any, tid: str, track_data: dict[str, Any]) -> str | None:
+        """Sentence for the user when length, BPM or file type did not land in master.db.
+
+        ``LiveRekordboxDB.add_track`` only logs a refused write of these columns and still
+        returns the id, so the row is read back and compared. None when all is there.
+        """
+        try:
+            row = live.db.get_content_by_id(tid)
+        except Exception as e:  # rbox raises its own error types
+            logger.error("op=render_row tid=%s read-back failed: %s", tid, e)
+            return f"Added to the library, but its details could not be checked: {e}"
+        try:
+            bpm = round(float(track_data.get("BPM") or 0) * 100)
+        except (TypeError, ValueError):
+            bpm = 0
+        wanted = {
+            "length": ("length", round(float(track_data["TotalTime"]))),
+            "BPM": ("bpm", bpm),
+            "file type": ("file_type", file_type_for(track_data["path"])),
+        }
+        # 0 = the writer had nothing to write (source without BPM, edit under a second)
+        missing = [
+            label
+            for label, (column, value) in wanted.items()
+            if value > 0 and getattr(row, column, None) != value
+        ]
+        if not missing:
+            return None
+        logger.error("op=render_row tid=%s incomplete: missing %s", tid, missing)
+        return (
+            "Added to the library, but its details are incomplete: "
+            f"{', '.join(missing)} could not be written."
+        )
 
     @staticmethod
     def slice_audio(source_path: str, start: float, end: float):

@@ -359,7 +359,7 @@ def _write_pc_playcounts(
 def resolve_playcounts(
     resolutions: list[dict],
     pc_db_path: str | None,
-    usb_xml_path: str,
+    usb_xml_path: str | None,
 ) -> dict:
     """
     Commit resolved play counts to both the PC Rekordbox DB and the USB XML.
@@ -380,7 +380,8 @@ def resolve_playcounts(
         resolutions: List of resolution dicts (see above).
         pc_db_path: Path to Rekordbox master.db, or None to skip the PC side
             (XML library: there is no master.db to write).
-        usb_xml_path: Path to the exported Rekordbox XML on the USB drive.
+        usb_xml_path: Path to the exported Rekordbox XML on the USB drive, or None to
+            leave the stick alone (plays from the player's history).
 
     Returns:
         {"committed": int (master.db tracks updated), "usb_updated": int (USB XML
@@ -444,6 +445,8 @@ def resolve_playcounts(
         committed = _write_pc_playcounts(pc_db_path, finals, errors, pc_counts)
 
     # ── 2. Patch USB XML ────────────────────────────────────────────────────
+    if usb_xml_path is None:
+        return _result(0)
     usb_path = Path(usb_xml_path)
     if not usb_path.exists():
         msg = f"USB XML not found: {usb_path}"
