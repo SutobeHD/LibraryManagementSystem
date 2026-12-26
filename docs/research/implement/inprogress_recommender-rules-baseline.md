@@ -3,7 +3,7 @@ slug: recommender-rules-baseline
 title: Deterministic rules-based track recommender (Teil 1 — baseline / Mixxx-style "next track")
 owner: unassigned
 created: 2026-05-11
-last_updated: 2026-05-17
+last_updated: 2026-12-26
 tags: [recommender, soundcloud, mixing, harmonic, baseline]
 related: [recommender-taste-llm-audio, recommender-similar-tracks]
 ai_tasks: false
@@ -27,6 +27,7 @@ ai_tasks: false
 - 2026-05-29 — `implement/review_` — Reviewer PASS (all 15 checklist items ticked); 1 open user-action (T-10 default-picks)
 - 2026-05-29 — `implement/plangate_` — awaiting GATE C
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED by user; defaults T-10 confirmed (M1 backend-only / `key_first` preset / relative=0.7 weight); ready for `inprogress_`
+- 2026-12-26 — `implement/inprogress_` — build started on `feat/recommend-local-rules`: T-1, T-3, T-4, T-5, T-7 (local mode, backend only); T-2 needs a new package (user), T-6 is a separate item
 
 ## Problem
 
