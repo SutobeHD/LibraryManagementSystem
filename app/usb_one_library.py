@@ -966,6 +966,36 @@ class OneLibraryUsbWriter:
             yield _in_use_event(self.db_path.name)
             return
 
+        # A library Rekordbox wrote is replaced as a whole below: copy it first, before
+        # anything on the stick changes (`read_stick_history` may already write to it).
+        template_rows: list = self._template_rows() if self.db_path.is_file() else []
+        backup = ""
+        try:
+            if usb_history.foreign_library(
+                self.pioneer, {int(row.master_content_id or 0) for row in template_rows}
+            ):
+                yield {
+                    "stage": "preparing",
+                    "message": "Backing up the Rekordbox library on the stick…",
+                    "progress": 2,
+                }
+                backup = usb_history.back_up(self.pioneer)
+        except OSError as exc:
+            logger.error("[OneLibrary] stick library not backed up, sync stopped: %s", exc)
+            yield {
+                "stage": "error",
+                "message": (
+                    "The Rekordbox library on this stick could not be backed up "
+                    f"({exc.strerror or exc}). Its databases and covers were left unchanged."
+                ),
+                "progress": -1,
+            }
+            return
+        if backup:
+            held = f"This stick held a Rekordbox library. A copy is in PIONEER/{backup}"
+            logger.warning("[OneLibrary] %s", held)
+            yield {"stage": "warning", "message": held, "progress": 2}
+
         # Stage 0 — play history a player recorded on this stick (app/usb_history).
         # rbox cannot write history rows, so they survive only on the stick's own
         # DB: when some of it belongs to a track that stays, the sync builds on
@@ -973,7 +1003,6 @@ class OneLibraryUsbWriter:
         history: usb_history.StickHistory | None = None
         plan: usb_history.SlotPlan | None = None
         history_counts: dict[str, int] | None = None
-        template_rows: list = []
         not_kept = ""
         try:
             history = usb_history.read_stick_history(self.db_path)
@@ -983,12 +1012,16 @@ class OneLibraryUsbWriter:
                 "exportLibrary.db on the stick could not be read: a play history in it was not kept"
             )
         if history is not None:
-            template_rows = self._template_rows()
             plan, history_counts, not_kept = self._history_plan(
                 history, all_tracks, audio_copy, source, template_rows
             )
         if not_kept:
-            aside = usb_history.set_aside(self.db_path, self.pioneer)
+            # The backup holds the file already: no second copy of it.
+            aside = (
+                f"{backup}/rekordbox/{self.db_path.name}"
+                if backup
+                else usb_history.set_aside(self.db_path, self.pioneer)
+            )
             if aside:
                 not_kept += f". The old file stays on the stick as PIONEER/{aside}"
             # Logged too: `/api/usb/sync` returns only the last event of the sync.

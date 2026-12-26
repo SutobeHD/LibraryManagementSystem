@@ -563,6 +563,7 @@
 | `tests/test_usb_copy_atomic.py` | USB audio copies must not leave a truncated file that never self-heals. |
 | `tests/test_usb_device_scan.py` | GET /api/usb/devices without a stick took 4.2-4.9 s per call (PC test 2026-11-22). |
 | `tests/test_usb_export_fields.py` | Per-track fields of a stick export (PC test 2026-11-22). |
+| `tests/test_usb_foreign_backup.py` | A library Rekordbox exported is copied on the stick before the first sync replaces it. |
 | `tests/test_usb_history.py` | Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer). |
 | `tests/test_usb_lookup_batching.py` | Batched master.db lookups in the USB scan / diff / legacy-export paths. |
 | `tests/test_usb_manager.py` | Tests for `app/usb_manager.py`. |
