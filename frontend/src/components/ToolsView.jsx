@@ -238,7 +238,9 @@ const SmartRename = () => {
             if (errors.length === 0) toast.success(`Renamed ${success.length} file(s)`);
             else toast.error(`Renamed ${success.length} file(s), ${errors.length} error(s)`);
             setReloadKey((k) => k + 1);
-            if (success.length > 0) announceLibraryTracksChanged();
+            if (success.length > 0) {
+                announceLibraryTracksChanged(success.map(({ id, path }) => ({ id, path })));
+            }
         } catch (err) {
             log.error('[ToolsView] rename request failed', err);
             toast.error(`Rename failed: ${errorDetail(err)}`);
@@ -420,7 +422,7 @@ const BatchComment = () => {
             const count = res.data?.count ?? 0;
             setLastRun({ count, what, where });
             toast.success(`Comment changed on ${count} track(s)`);
-            if (count > 0) announceLibraryTracksChanged();
+            if (count > 0) announceLibraryTracksChanged(res.data?.changes);
         } catch (err) {
             log.error('[ToolsView] batch comment failed', err);
             toast.error(`Comment edit failed: ${errorDetail(err)}`);

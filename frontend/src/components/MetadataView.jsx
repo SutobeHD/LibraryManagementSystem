@@ -7,6 +7,8 @@ import PlaylistBrowser from './PlaylistBrowser';
 import { promptModal } from './PromptModal';
 import MergeDialog from './artistHub/MergeDialog';
 import { Search, User, ArrowLeft, Tag, Disc, GitMerge, RotateCw } from 'lucide-react';
+import { onLibraryTracksChanged } from '../utils/libraryEvents';
+import { refreshTracks } from '../utils/trackRefresh';
 import { useContextMenu } from './shared/ContextMenu';
 import { MENU_ACTIONS } from './shared/menuActions';
 import { catalogItemMenuItems, catalogViewMenuItems } from './shared/viewMenus';
@@ -70,6 +72,13 @@ const MetadataView = ({
         setSearchTerm('');
         setTrackFilter('');
     }, [activeTab, libraryStatus?.loaded]);
+
+    // Smart Rename / Batch Comment change rows while a label or album list stays open here.
+    useEffect(
+        () =>
+            onLibraryTracksChanged((changes) => setTracks((rows) => refreshTracks(rows, changes))),
+        []
+    );
 
     const handleSelect = (item) => {
         setSelectedItem(item);
