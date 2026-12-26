@@ -16,6 +16,8 @@ enforced by ``test_module_has_no_db_writer_imports``.
 Matching: :func:`fuzzy_match_with_score` is the brute-force reference (one
 ``SequenceMatcher`` per candidate); :class:`LocalTrackIndex` answers the same question
 for many queries against one library snapshot, identical results, far fewer ratio calls.
+Three steps: equal normalised title, fuzzy ratio, equal :func:`title_core` (the name
+without "Artist - ", catalogue codes and promo words; needs both lengths).
 The SoundCloud sync engine delegates to both (T-10).
 
 Scope note: M1 ships the parsing/matching core + a PATH-detect fingerprint shell
@@ -33,7 +35,7 @@ import shutil
 import subprocess
 import time
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from functools import lru_cache
@@ -313,7 +315,8 @@ def parse_version_tag(title: str) -> VersionTag | None:
     m = _COMPOUND_RE.search(title)
     if m:
         kind = m.group("kind").lower()
-        label: VersionLabel = "remix" if kind == "remix" else "extended"
+        # "(X Club Mix)" is a club version like "(Club Mix)", not an extended one.
+        label: VersionLabel = "remix" if kind == "remix" else _pure_label(m.group("mod"))
         return VersionTag(
             label=label,
             remixer=m.group("remixer").strip(),
@@ -345,6 +348,305 @@ def parse_version_tag(title: str) -> VersionTag | None:
         return VersionTag(label=_pure_label(token), remixer=None, modifiers=(token.title(),))
 
     return None
+
+
+# ── Title core: the name without upload decoration ───────────────────────────────
+
+#: Highest length difference at which an equal title core counts as the same recording.
+CORE_LENGTH_TOLERANCE_S = 2.5
+#: Score of a core hit: a sure match, but not the 1.0 of an equal title.
+CORE_MATCH_SCORE = 0.9
+#: A fuzzy hit needs titles that resemble each other this much on their own. Without it
+#: the shared uploader name alone lifts two different short titles over the threshold.
+TITLE_RESEMBLANCE_MIN = 0.5
+
+_BRACKET_GROUP_RE = re.compile(r"[(\[{]([^()\[\]{}]*)[)\]}]")
+#: ``ABC001``, ``UNSR-033``, ``SK11X008``, ``ABC 001``.
+_CATALOGUE_RE = re.compile(
+    r"(?=(?:[^a-z]*[a-z]){2})[a-z][a-z0-9&.]*(?:[-_.]?(?!(?:19|20)\d\d\b)\d{2,4}|\s\d{3})[a-z]{0,2}"
+    r"|[a-z]{3,}\d"
+)
+#: Counted parts and versions look like catalogue codes but tell two recordings apart.
+_COUNTED_WORD_RE = re.compile(
+    r"(?:part|pt|vol|volume|chapter|side|track|take|mix|remix|edit|version|ver|act|phase|"
+    r"session|episode|ep|no|nr|bpm)[^a-z]*[a-z]?"
+)
+_PROMO = (
+    r"(?:free\s*(?:dl|d/l|down\s?load)s?|out\s+now|out\s+soon|buy\s*=\s*free\s*(?:dl|download)|"
+    r"forthcoming|exclusive|premiere|premier)"
+)
+_PROMO_GROUP_RE = re.compile(rf"\W*(?:\w+\s+)?{_PROMO}(?:\s+(?:on|at|via)\b.*|\W*\d*\W*)")
+#: "Premiere: ", "Some Channel Premiere | " in front of the name.
+_PROMO_LEAD_RE = re.compile(rf"[^:|()\[\]]{{0,30}}\b{_PROMO}\s*[:|]\s*")
+#: Promo wording outside brackets; "premiere" alone may be a real title word.
+_PROMO_LOOSE_RE = re.compile(r"\bfree\s*(?:dl|download)\b|(?<=\S\s)\bout\s+now\b\W*$")
+_FEAT_GROUP_RE = re.compile(r"(?:feat|ft|featuring)\b\.?\s*(.+)")
+_ORIGINAL_RE = re.compile(r"original(?:\s+(?:mix|version))?")
+_NAME_SEPARATOR_RE = re.compile(
+    r"\s+(?:[-–—|]+|//)\s*|\s*(?:[-–—|]+|//)\s+"  # noqa: RUF001 - real title separators
+)
+#: Words that say which version it is. A dash part that ends with one ("Title - Someone
+#: Remix") belongs to the title in front of it.
+_VERSION_WORDS = frozenset(
+    [
+        "acapella",
+        "bootleg",
+        "club",
+        "cut",
+        "dub",
+        "edit",
+        "extended",
+        "flip",
+        "instrumental",
+        "live",
+        "mashup",
+        "mix",
+        "original",
+        "part",
+        "pt",
+        "radio",
+        "rebuild",
+        "refix",
+        "reedit",
+        "remaster",
+        "remastered",
+        "remix",
+        "reprise",
+        "rework",
+        "rmx",
+        "session",
+        "version",
+        "vip",
+        "vol",
+        "volume",
+    ]
+)
+#: Names many different tracks share.
+_GENERIC_WORDS = frozenset(
+    [
+        "acid",
+        "beat",
+        "bonus",
+        "demo",
+        "hardgroove",
+        "hardtechno",
+        "id",
+        "ids",
+        "interlude",
+        "intro",
+        "jam",
+        "loop",
+        "new",
+        "outro",
+        "schranz",
+        "set",
+        "skit",
+        "techno",
+        "test",
+        "the",
+        "title",
+        "track",
+        "trance",
+        "unknown",
+        "unnamed",
+        "unreleased",
+        "untitled",
+        "wip",
+    ]
+)
+#: Artist-field words that say nothing about who made the track.
+_ARTIST_NOISE = frozenset(
+    [
+        "and",
+        "dj",
+        "dl",
+        "download",
+        "feat",
+        "featuring",
+        "free",
+        "ft",
+        "music",
+        "official",
+        "out",
+        "now",
+        "premiere",
+        "premier",
+        "record",
+        "recordings",
+        "records",
+        "remix",
+        "edit",
+        "the",
+        "various",
+        "artists",
+        "vs",
+        "with",
+    ]
+)
+_CORE_MIN_CHARS = 4
+
+
+@dataclass(frozen=True)
+class TitleCore:
+    """A title without upload decoration. ``key`` is empty when nothing usable is left."""
+
+    #: Accent-folded name with every version word and remixer, no spaces or punctuation.
+    key: str
+    #: Too short or too common to identify a track without its artist.
+    generic: bool
+    #: Name words found in the title but not part of the core ("Artist - ", "(feat. X)").
+    names: frozenset[str]
+    #: Catalogue codes found in the title, normalised ("abc001").
+    codes: frozenset[str]
+
+
+def _fold(text: str) -> str:
+    decomposed = unicodedata.normalize("NFD", text.lower())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+def _words(text: str) -> list[str]:
+    return _NON_WORD_RE.sub("", text.replace("_", " ")).split()
+
+
+def _name_words(text: str) -> list[str]:
+    return [w for w in re.split(r"[\W_]+", text) if len(w) > 1 and w not in _ARTIST_NOISE]
+
+
+def _catalogue_code(text: str) -> str | None:
+    text = text.strip()
+    if _CATALOGUE_RE.fullmatch(text) and not _COUNTED_WORD_RE.fullmatch(text):
+        return re.sub(r"[\W_]+", "", text)
+    return None
+
+
+@lru_cache(maxsize=65536)
+def title_core(title: str) -> TitleCore:
+    """Reduce ``title`` to the name that identifies the recording.
+
+    Removed: catalogue codes, promo wording ("[FREE DL]", "Premiere: "), "(Original Mix)",
+    "(feat. X)" and one leading "Artist - ". Version words and remixer names stay, so a
+    remix, an edit or a live take never has the core of its original.
+    """
+    names: set[str] = set()
+    codes: set[str] = set()
+
+    def drop_group(match: re.Match[str]) -> str:
+        inner = match.group(1).strip()
+        code = _catalogue_code(inner)
+        if code:
+            codes.add(code)
+            return " "
+        feat = _FEAT_GROUP_RE.fullmatch(inner)
+        if feat:
+            names.update(_name_words(feat.group(1)))
+            return " "
+        if not inner or _PROMO_GROUP_RE.fullmatch(inner) or _ORIGINAL_RE.fullmatch(inner):
+            return " "
+        return match.group(0)
+
+    text = _BRACKET_GROUP_RE.sub(drop_group, _fold(title)).strip()
+    lead = _PROMO_LEAD_RE.match(text)
+    if lead:
+        text = text[lead.end() :]
+    text = _PROMO_LOOSE_RE.sub(" ", text)
+
+    parts: list[str] = []
+    for part in _NAME_SEPARATOR_RE.split(text):
+        code = _catalogue_code(part)
+        # "Artist - Title - ABC001"; in "Artist - Ibiza99" the code is the name.
+        if code and len(parts) > 1:
+            codes.add(code)
+        elif _words(part) and not (parts and _ORIGINAL_RE.fullmatch(part.strip())):
+            parts.append(part)
+    if len(parts) > 1:
+        tail = _words(_BRACKET_GROUP_RE.sub(" ", parts[-1]))
+        while len(tail) > 1 and tail[-1].isdigit():
+            tail.pop()  # "Part 2", "Remix 2024"
+        if len(parts) > 2 or (tail and tail[-1] not in _VERSION_WORDS):
+            names.update(_name_words(parts[0]))
+            parts = parts[1:]
+
+    words = _words(" ".join(parts))
+    key = "".join(words)
+    telling = [
+        w for w in words if w not in _VERSION_WORDS and w not in _GENERIC_WORDS and not w.isdigit()
+    ]
+    return TitleCore(
+        key=key,
+        generic=len("".join(telling)) < _CORE_MIN_CHARS,
+        names=frozenset(names),
+        codes=frozenset(codes),
+    )
+
+
+@lru_cache(maxsize=65536)
+def _artist_evidence(artist: str, title: str) -> tuple[frozenset[str], frozenset[str]]:
+    """``(name words, catalogue codes)`` an artist field and its title carry together."""
+    core = title_core(title)
+    names = set(core.names)
+    codes = set(core.codes)
+    # Downloaded files often carry "Artist, ABC001" in the artist field.
+    for part in re.split(r"[,;|()\[\]]", _fold(artist)):
+        code = _catalogue_code(part)
+        if code:
+            codes.add(code)
+        else:
+            names.update(_name_words(part))
+    return frozenset(names), frozenset(codes)
+
+
+def _artists_agree(query: tuple[str, str], local: tuple[str, str]) -> bool:
+    query_names, query_codes = _artist_evidence(*query)
+    local_names, local_codes = _artist_evidence(*local)
+    return bool(query_names & local_names or query_codes & local_codes)
+
+
+def _titles_resemble(query_title: str, local_title: str) -> bool:
+    """False when only the artist part can have made a fuzzy pair look alike."""
+    if SequenceMatcher(None, query_title, local_title).ratio() >= TITLE_RESEMBLANCE_MIN:
+        return True
+    # "Artist - Name [ABC001]" against "Name", or a file split at the wrong dash.
+    short, long = sorted(("".join(_words(query_title)), "".join(_words(local_title))), key=len)
+    if len(short) >= _CORE_MIN_CHARS and short in long:
+        return True
+    query_key, local_key = title_core(query_title).key, title_core(local_title).key
+    return SequenceMatcher(None, query_key, local_key).ratio() >= TITLE_RESEMBLANCE_MIN
+
+
+def _core_match(
+    query_title: str,
+    query_artist: str,
+    query_s: float,
+    same_core: Iterable[tuple[str, Mapping[str, Any]]],
+) -> tuple[str | None, float]:
+    """Pick among the local tracks whose title core equals the query's.
+
+    Needs both lengths, at most ``CORE_LENGTH_TOLERANCE_S`` apart. Tracks whose artist or
+    catalogue code agrees win over the others, then the closest length, then dict order.
+    Without agreement a generic name never matches, nor do tracks of different artists.
+    """
+    query = (query_artist, query_title)
+    agreeing: list[tuple[float, str]] = []
+    others: list[tuple[float, str]] = []
+    other_artists: set[str] = set()
+    for tid, track in same_core:
+        local_s = _track_seconds(track)
+        gap = abs(local_s - query_s)
+        if not local_s or gap > CORE_LENGTH_TOLERANCE_S:
+            continue
+        local_artist = track.get("Artist") or ""
+        if _artists_agree(query, (local_artist, track.get("Title") or "")):
+            agreeing.append((gap, tid))
+        else:
+            others.append((gap, tid))
+            other_artists.add(_fold(local_artist).strip())
+    pool = agreeing
+    if not pool and len(other_artists) == 1 and not title_core(query_title).generic:
+        pool = others
+    if not pool:
+        return None, 0.0
+    return min(pool, key=lambda hit: hit[0])[1], CORE_MATCH_SCORE
 
 
 # ── Fuzzy matching against a local library ───────────────────────────────────────
@@ -382,7 +684,10 @@ def fuzzy_match_with_score(
 
     Brute-force reference of the SoundCloud sync matcher: combined ``artist - title``
     ``SequenceMatcher`` ratio, with an exact-normalised-title short-circuit returning
-    score ``1.0`` (first in dict order); ties go to the earlier candidate.
+    score ``1.0`` (first in dict order); ties go to the earlier candidate. A fuzzy pick
+    also needs titles that resemble each other without the artist. If both steps find
+    nothing and ``duration_s`` is known, a track with the same :func:`title_core` and
+    nearly the same length matches with ``CORE_MATCH_SCORE``, whatever ``threshold`` is.
     ``candidates`` maps id → track dict with ``Title`` / ``Artist`` (+ ``TotalTime``)
     keys.
 
@@ -409,10 +714,23 @@ def fuzzy_match_with_score(
             return tid, 1.0
 
         ratio = SequenceMatcher(None, sc_combined, local_combined).ratio()
-        if ratio > best_ratio and ratio >= threshold:
+        if (
+            ratio > best_ratio
+            and ratio >= threshold
+            and _titles_resemble(query_title.lower(), local_title)
+        ):
             best_ratio = ratio
             best_match = tid
 
+    if best_match is None and query_s:
+        key = title_core(query_title).key
+        if key:
+            same_core = (
+                (tid, track)
+                for tid, track in candidates.items()
+                if title_core(track.get("Title") or "").key == key
+            )
+            return _core_match(query_title, query_artist, query_s, same_core)
     return best_match, round(best_ratio, 3)
 
 
@@ -450,7 +768,8 @@ class LocalTrackIndex:
     Answers exactly what :func:`fuzzy_match_with_score` (default threshold) answers: the
     first track (dict order) whose normalised title equals the query title wins with
     ``1.0``; otherwise the first track with the highest
-    ``SequenceMatcher(None, query, local).ratio()`` >= ``FUZZY_MATCH_THRESHOLD``.
+    ``SequenceMatcher(None, query, local).ratio()`` >= ``FUZZY_MATCH_THRESHOLD`` and a
+    resembling title; otherwise the title-core step (a dict lookup).
 
     It just skips the ``ratio()`` calls that cannot change the answer. ``ratio`` is
     ``2*M / (len(a)+len(b))`` and the characters ``M`` in SequenceMatcher's matching blocks
@@ -473,6 +792,8 @@ class LocalTrackIndex:
         self._size = len(local_tracks)
         self._tids: list[str] = []
         self._combined: list[str] = []
+        self._titles: list[str] = []
+        self._cores: dict[str, list[str]] | None = None
         self._exact: dict[str, list[int]] = {}
         seconds: list[float] = []
         first_row: list[int] = []
@@ -488,6 +809,7 @@ class LocalTrackIndex:
                 self._exact.setdefault(norm_title, []).append(len(self._tids))
             self._tids.append(tid)
             self._combined.append(combined)
+            self._titles.append(local_title)
             seconds.append(_track_seconds(track))
             first_row.append(len(row_lengths))
             for start in range(0, len(combined), _LCS_WORD_BITS):
@@ -577,6 +899,18 @@ class LocalTrackIndex:
         local = float(self._seconds[idx])
         return not query_s or not local or abs(local - query_s) <= LENGTH_TOLERANCE_S
 
+    def _best_core_match(self, title: str, artist: str, query_s: float) -> tuple[str | None, float]:
+        """Third step; the core table is built on the first query that gets here."""
+        key = title_core(title).key if query_s else ""
+        if not key:
+            return None, 0.0
+        if self._cores is None:
+            self._cores = {}
+            for tid, local_title in zip(self._tids, self._titles, strict=True):
+                self._cores.setdefault(title_core(local_title).key, []).append(tid)
+        same_core = ((tid, self._source[tid]) for tid in self._cores.get(key, ()))
+        return _core_match(title, artist, query_s, same_core)
+
     def best_match(
         self, title: str, artist: str, duration_s: float | None = None
     ) -> tuple[str | None, float]:
@@ -611,12 +945,14 @@ class LocalTrackIndex:
             ratio = SequenceMatcher(None, sc_combined, self._combined[idx]).ratio()
             if ratio < FUZZY_MATCH_THRESHOLD:
                 continue
-            if ratio > best_ratio or (ratio == best_ratio and idx < best_idx):
+            if (ratio > best_ratio or (ratio == best_ratio and idx < best_idx)) and (
+                _titles_resemble(title.lower(), self._titles[idx])
+            ):
                 best_ratio = ratio
                 best_idx = idx
 
         if best_idx < 0:
-            return None, 0.0
+            return self._best_core_match(title, artist, query_s)
         return self._tids[best_idx], round(best_ratio, 3)
 
 

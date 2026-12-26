@@ -15,6 +15,7 @@ from __future__ import annotations
 import ast
 import json
 import random
+from difflib import SequenceMatcher
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -120,6 +121,22 @@ def test_parse_version_tag_compound_extended_remix():
     assert tag.label == "remix"
     assert tag.remixer == "Deadmau5"
     assert "Extended" in tag.modifiers
+
+
+@pytest.mark.parametrize(
+    ("title", "label"),
+    [
+        ("Strobe (Mira Club Mix)", "club"),
+        ("Strobe (Mira Dub Mix)", "dub"),
+        ("Strobe (Mira Instrumental Mix)", "instrumental"),
+        ("Strobe (Mira Extended Mix)", "extended"),
+        ("Strobe (Mira Club Remix)", "remix"),
+    ],
+)
+def test_parse_version_tag_named_mix_keeps_its_own_label(title, label):
+    tag = etm.parse_version_tag(title)
+    assert tag is not None
+    assert (tag.label, tag.remixer) == (label, "Mira")
 
 
 def test_parse_version_tag_trailing_dash():
@@ -242,6 +259,143 @@ def test_local_track_index_equals_brute_force_with_lengths():
         assert index.best_match(title, artist, seconds) == etm.fuzzy_match_with_score(
             title, artist, library, duration_s=seconds
         ), (title, artist, seconds)
+
+
+# ── title core: decorated uploads ────────────────────────────────────────────
+
+
+def _match(title, artist, library, seconds):
+    """Both matchers' common answer."""
+    want = etm.fuzzy_match_with_score(title, artist, library, duration_s=seconds)
+    assert etm.LocalTrackIndex(library).best_match(title, artist, seconds) == want
+    return want
+
+
+def _local(title="Glass Harbour", artist="Mira Voss", seconds=300):
+    return {"Title": title, "Artist": artist, "TotalTime": seconds}
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Mira Voss - Glass Harbour [ABC001]",
+        "Mira Voss - Glass Harbour [ABC 001] [FREE DL]",
+        "Mira Voss – Glass Harbour (Free Download)",  # noqa: RUF001 - real title separator
+        "Premiere: Mira Voss - Glass Harbour [XYZ-012]",
+        "Mira Voss - Glass Harbour (Original Mix) (Out Now)",
+        "Mira Voss - Glass Harbour - ABC001",
+        "Glass Harbour (feat. Someone Else) [ABC001]",
+    ],
+)
+def test_decorated_upload_hits_the_plain_local_track(title):
+    library = {"x": _local("Other Thing", "Nobody"), "t": _local()}
+    assert _match(title, "Some Label Channel", library, 301.2) == ("t", etm.CORE_MATCH_SCORE)
+
+
+def test_decorated_local_title_hits_too():
+    library = {"t": _local("Glass Harbour [FREE DL]", "Some Label Channel")}
+    assert _match("Mira Voss - Glass Harbour", "Mira Voss", library, 300)[0] == "t"
+
+
+@pytest.mark.parametrize(
+    ("title", "local_title"),
+    [
+        ("Mira Voss - Glass Harbour (Kern Remix) [ABC001]", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour [ABC001]", "Glass Harbour (Kern Remix)"),
+        ("Mira Voss - Glass Harbour (Kern Remix) [ABC001]", "Glass Harbour (Holt Remix)"),
+        ("Mira Voss - Glass Harbour (VIP) [ABC001]", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour (Extended Mix) [ABC001]", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour (Live) [ABC001]", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour - Kern Edit [ABC001]", "Glass Harbour"),
+    ],
+)
+def test_other_version_never_shares_the_core(title, local_title):
+    assert etm.title_core(title).key != etm.title_core(local_title).key
+    library = {"t": _local(local_title)}
+    assert _match(title, "Some Label Channel", library, 300) == (None, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("local_s", "query_s", "hit"),
+    [(300, 302.0, True), (300, 304.0, False), (300, None, False), (300, 0, False), (0, 300, False)],
+)
+def test_core_needs_both_lengths_and_a_small_gap(local_s, query_s, hit):
+    library = {"t": _local(seconds=local_s)}
+    title = "Premiere: Mira Voss - Glass Harbour [ABC001]"
+    assert _match(title, "Some Label Channel", library, query_s)[0] == ("t" if hit else None)
+
+
+@pytest.mark.parametrize("name", ["Intro", "Untitled", "ID", "Track 2", "Ooh"])
+def test_generic_core_needs_the_agreeing_artist(name):
+    title = f"Mira Voss - {name} [ABC001]"
+    assert etm.title_core(title).generic
+    foreign = {"t": _local(name, "Somebody Different")}
+    assert _match(title, "Some Label Channel", foreign, 300) == (None, 0.0)
+    own = {"x": foreign["t"], "t": _local(name)}
+    assert _match(title, "Some Label Channel", own, 300)[0] == "t"
+
+
+def test_two_core_candidates():
+    title = "Premiere: Mira Voss - Glass Harbour [ABC001]"
+    foreign = {"a": _local(artist="Kern"), "b": _local(artist="Holt")}
+    assert _match(title, "Some Label Channel", foreign, 300) == (None, 0.0)
+    assert _match(title, "Some Label Channel", {**foreign, "t": _local()}, 302)[0] == "t"
+    by_code = {**foreign, "t": _local(artist="Premiere, ABC001")}
+    assert _match("Glass Harbour [ABC001]", "Some Label Channel", by_code, 302)[0] == "t"
+    copies = {"far": _local(seconds=302), "near": _local(seconds=300)}
+    assert _match(title, "Some Label Channel", copies, 300)[0] == "near"
+
+
+def test_same_uploader_with_another_short_title_is_a_miss():
+    library = {"t": _local("Razor", "Klangwerk Nord")}
+    combined = SequenceMatcher(None, "klangwerk nord - plasma", "klangwerk nord - razor").ratio()
+    assert combined >= etm.FUZZY_MATCH_THRESHOLD
+    for seconds in (None, 300):
+        assert _match("Plasma", "Klangwerk Nord", library, seconds) == (None, 0.0)
+    # The same rule keeps a misspelt title.
+    assert _match("Razzor", "Klangwerk Nord", library, 300)[0] == "t"
+
+
+def test_title_core_keeps_a_name_that_looks_like_a_code():
+    assert etm.title_core("Mira Voss - Harbour99").key == "harbour99"
+    assert etm.title_core("Harbour99").key == "harbour99"
+    assert etm.title_core("[FREE DL]").key == ""
+    parts = {etm.title_core(f"Mira Voss - Glass Harbour Part {n} [ABC001]").key for n in (1, 2)}
+    assert parts == {"glassharbourpart1", "glassharbourpart2"}
+
+
+def test_index_equals_brute_force_on_decorated_titles():
+    rng = random.Random(11)
+    names = ("Glass Harbour", "Intro", "Night", "Slow Rain", "Harbour99", "Razor", "Plasma")
+    artists = ("Mira Voss", "Kern", "Holt & Kern", "Label", "", "Kern, ABC001")
+    tails = (
+        "",
+        "",
+        " (Kern Remix)",
+        " (Original Mix)",
+        " [ABC001]",
+        " [FREE DL]",
+        " (VIP)",
+        " - Live",
+    )
+
+    def title() -> str:
+        lead = rng.choice(("", "", "Mira Voss - ", "Premiere: Kern - ", "Label Premiere | "))
+        return lead + rng.choice(names) + rng.choice(tails) + rng.choice(tails)
+
+    library = {
+        str(i): _local(title(), rng.choice(artists), rng.choice((0, 200, 202, 204, 300)))
+        for i in range(120)
+    }
+    index = etm.LocalTrackIndex(library)
+    core_hits = 0
+    for _ in range(1000):
+        query = (title(), rng.choice(artists))
+        seconds = rng.choice((None, 201.0, 203.5, 299.0, 306.0))
+        got = index.best_match(*query, seconds)
+        assert got == etm.fuzzy_match_with_score(*query, library, duration_s=seconds), query
+        core_hits += got[1] == etm.CORE_MATCH_SCORE
+    assert core_hits > 10
 
 
 def test_soundcloud_engine_uses_the_module_index():

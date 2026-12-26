@@ -3,7 +3,9 @@
 ``_brute_force_reference`` is a verbatim copy of
 ``SoundCloudSyncEngine._fuzzy_match_with_score`` before the local-library index
 (2026-11-08). Every query must return the identical ``(track_id, score)`` tuple,
-including tie-breaks (first track in dict order wins). The ``slow`` benchmark pins
+including tie-breaks (first track in dict order wins). These queries carry no length, so
+the title-core step never runs here, and none is a pair only the artist makes alike;
+both rules are covered in ``test_external_track_match.py``. The ``slow`` benchmark pins
 the speed-up at 20k tracks x 500 SC tracks.
 """
 

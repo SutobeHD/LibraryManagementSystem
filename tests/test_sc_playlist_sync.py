@@ -91,8 +91,17 @@ class TestLengthVeto:
 
     def test_fuzzy_candidate_of_other_length_gives_way_to_the_right_one(self) -> None:
         engine = SoundCloudSyncEngine(_FakeDb(_LIBRARY))
-        assert engine._fuzzy_match_track("ÆSIR", "Viruks", _LIBRARY) == "elirith"
+        # Without a length the shared artist used to pull in "Elirith"; the titles alone
+        # hardly resemble each other, so that is no candidate any more.
+        assert engine._fuzzy_match_track("ÆSIR", "Viruks", _LIBRARY) == "aesir"
         assert engine._fuzzy_match_track("ÆSIR", "Viruks", _LIBRARY, 359_758) == "aesir"
+        library = {
+            "one": _track("one", "Night Drive", "Viruks", 200),
+            "two": _track("two", "Night Driving", "Viruks", 360),
+        }
+        engine = SoundCloudSyncEngine(_FakeDb(library))
+        assert engine._fuzzy_match_track("Night Drives", "Viruks", library) == "one"
+        assert engine._fuzzy_match_track("Night Drives", "Viruks", library, 359_758) == "two"
 
     def test_no_candidate_of_the_right_length_is_a_miss(self) -> None:
         library = {"elirith": _LIBRARY["elirith"]}
