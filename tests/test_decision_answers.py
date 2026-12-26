@@ -175,8 +175,10 @@ def test_undo_restores_head_and_only_while_uncommitted(sample: Path) -> None:
 def test_the_real_check_accepts_a_copy_and_rejects_a_broken_registry(tmp_path: Path) -> None:
     raw = fm.DECISIONS_FILE.read_bytes()
     path = tmp_path / "_decisions.toml"
-    extra = (
-        '\n[[decision]]\nid = "test-only"\nfrage = "?"\nstatus = "offen"\ndatum = "2026-12-01"\n'
+    # Own entries: the real ones get answered and must not decide whether this test passes.
+    extra = "".join(
+        f'\n[[decision]]\nid = "{i}"\nfrage = "?"\nstatus = "offen"\ndatum = "2026-12-01"\n'
+        for i in ("test-only", "test-only-bad-date")
     )
     path.write_bytes(raw + extra.encode("utf-8"))
     da.record_answer(path, "test-only", [], "ja", TODAY)
@@ -186,7 +188,7 @@ def test_the_real_check_accepts_a_copy_and_rejects_a_broken_registry(tmp_path: P
     # An edit that adds an error is refused and writes nothing.
     before = path.read_bytes()
     with pytest.raises(da.AnswerError) as e:
-        da.record_answer(path, "hw-usb-stick", [], "ja", "gestern")
+        da.record_answer(path, "test-only-bad-date", [], "ja", "gestern")
     assert e.value.code == 422 and "gestern" in str(e.value)
     assert path.read_bytes() == before
     assert fm.DECISIONS_FILE.read_bytes() == raw
