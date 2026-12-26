@@ -20,6 +20,7 @@ import { HardDrive, RefreshCw, ArrowUpDown } from 'lucide-react';
 import api from '../api/api';
 import toast from 'react-hot-toast';
 import { confirmModal } from './ConfirmModal';
+import { USB_STICK_READ_TIMEOUT_MS, USB_STICK_WRITE_TIMEOUT_MS } from '../config/constants';
 import { promptModal } from './PromptModal';
 
 import { getDescendantIds } from './usb/UsbControls';
@@ -259,7 +260,9 @@ const UsbView = () => {
     const loadDiff = async () => {
         if (!sel?.device_id) return;
         try {
-            const res = await api.get(`/api/usb/diff/${sel.device_id}`);
+            const res = await api.get(`/api/usb/diff/${sel.device_id}`, {
+                timeout: USB_STICK_READ_TIMEOUT_MS,
+            });
             setDiff(res.data);
         } catch (e) {
             toast.error('Preview failed: ' + (e.response?.data?.detail || e.message));
@@ -302,13 +305,17 @@ const UsbView = () => {
         )
             return;
         try {
-            const res = await api.post('/api/usb/reset', { device_id: sel.device_id });
+            const res = await api.post(
+                '/api/usb/reset',
+                { device_id: sel.device_id },
+                { timeout: USB_STICK_WRITE_TIMEOUT_MS }
+            );
             res.data.status === 'success'
                 ? toast.success(res.data.message)
                 : toast.error(res.data.message);
             scanDevices();
-        } catch {
-            toast.error('Reset failed');
+        } catch (e) {
+            toast.error('Reset failed: ' + (e.response?.data?.detail || e.message));
         }
     };
 
@@ -526,7 +533,8 @@ const UsbView = () => {
                                 onSaveProfile={saveProfile}
                             />
 
-                            {sel.is_rekordbox && (
+                            {/* An unplugged stick keeps its cards: only a scan knows is_rekordbox */}
+                            {(sel.is_rekordbox || !isConnected(sel)) && (
                                 <>
                                     {/* Playlist picker (placed before sync controls so the user
                                         sees what's getting sent before they hit "Sync Now"). */}
@@ -590,20 +598,25 @@ const UsbView = () => {
                                         onOpenFormatWizard={openFormatWizard}
                                     />
 
-                                    {/* USB Library — playlist sidebar + flat track list */}
-                                    <UsbProfileEditor
-                                        playlistTree={playlistTree}
-                                        selectedPlaylistIds={sel.sync_playlists || []}
-                                        onTogglePlaylist={togglePlaylist}
-                                        usbTracks={usbTracks}
-                                        activeLibrary={activeLibrary}
-                                        setActiveLibrary={setActiveLibrary}
-                                        loadingContents={loadingContents}
-                                        renderLibraryOnly
-                                    />
+                                    {/* Read from the stick, so nothing to show without it */}
+                                    {isConnected(sel) && (
+                                        <>
+                                            {/* USB Library — playlist sidebar + flat track list */}
+                                            <UsbProfileEditor
+                                                playlistTree={playlistTree}
+                                                selectedPlaylistIds={sel.sync_playlists || []}
+                                                onTogglePlaylist={togglePlaylist}
+                                                usbTracks={usbTracks}
+                                                activeLibrary={activeLibrary}
+                                                setActiveLibrary={setActiveLibrary}
+                                                loadingContents={loadingContents}
+                                                renderLibraryOnly
+                                            />
 
-                                    {/* Stats footer */}
-                                    <UsbStatsFooter sel={sel} />
+                                            {/* Stats footer */}
+                                            <UsbStatsFooter sel={sel} />
+                                        </>
+                                    )}
                                 </>
                             )}
                         </div>
