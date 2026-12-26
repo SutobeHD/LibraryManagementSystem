@@ -56,6 +56,8 @@ const STATUS_LABELS = {
     Downloading: 'Download',
     Resolving: 'Resolve',
     Starting: 'Queued',
+    Queued: 'Wartet',
+    Waiting: 'Wartet auf Analyse',
     Completed: 'Fertig',
     Failed: 'Fehler',
     Error: 'Fehler',
@@ -67,9 +69,14 @@ const STATUS_LABELS = {
 // recognizer runs here), hash. Without them the timeline fell back to "Queued".
 const FILE_STEPS = new Set(['Processing', 'Converting', 'Tagging', 'Hashing']);
 
+// In a queue, nothing runs yet: "Queued" for a download slot, "Waiting" (file is there)
+// for the analysis slot.
+const WAITING_STATES = new Set(['Queued', 'Waiting']);
+
 const stageIndex = (status) => {
     const i = STAGES.findIndex((s) => s.key === status);
     if (i >= 0) return i;
+    if (status === 'Waiting') return STAGES.findIndex((s) => s.key === 'Downloaded');
     if (FILE_STEPS.has(status)) return STAGES.findIndex((s) => s.key === 'Downloading');
     // Skip-states map onto the playlist-link stage so the timeline still reads
     // "this got into a playlist" without a noisy 0-fallback.
@@ -184,6 +191,8 @@ const TaskCard = ({ task, onContextMenu }) => {
                         <AlertTriangle size={18} className="text-bad" />
                     ) : isDone ? (
                         <CheckCircle size={18} className="text-ok" />
+                    ) : WAITING_STATES.has(task.status) ? (
+                        <Clock size={18} className="text-ink-muted" />
                     ) : (
                         <Loader2 size={18} className="text-amber2 animate-spin" />
                     )}

@@ -145,6 +145,7 @@ from .rbep_parser import list_projects as rbep_list_projects
 from .rbep_parser import parse_project as rbep_parse_project
 from .rbep_parser import save_project as rbep_save_project
 from .rekordbox_bridge import BeatgridsLoadingError, PlaylistNotFoundError, RekordboxBridge
+from .sc_library_link import LibraryIndex
 from .services import (
     AudioEngine,
     BeatAnalyzer,
@@ -7143,6 +7144,10 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
     # row that never reached the library, or downloads it anew when its file is gone.
     # Counted as hits, these made the UI offer a force run beside the work started.
     already = 0
+    running = 0  # of these: still being downloaded or imported by an earlier click
+    sc_order = [str(t["id"]) for t in sc_tracks if t.get("id")]
+    # A forced run downloads what the library has, too.
+    library = None if r.force else await asyncio.to_thread(LibraryIndex.from_db, db)
     for t in sc_tracks:
         sc_id = t.get("id")
         title = t.get("title", "")
@@ -7151,10 +7156,11 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
             skipped += 1
             continue
 
-        # Force re-download: wipe registry row so the gate doesn't skip us
+        # Force re-download: wipe the registry row so the gate doesn't skip us, unless
+        # the track is being downloaded or imported right now
         if r.force:
             try:
-                if download_registry.delete_entry(str(sc_id)):
+                if download_registry.delete_finished(str(sc_id)):
                     forced_reset += 1
             except Exception as e:
                 logger.debug(f"[SC-DL-PL] registry delete failed for {sc_id}: {e}")
@@ -7169,9 +7175,13 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
                 downloadable=t.get("downloadable", False),
                 auth_token=auth_token,
                 sc_playlist_title=r.playlist_title,
+                sc_order=sc_order,
+                library=library,
             )
             task_ids.append(tid)
-            already += bool((sc_downloader.get_task_status(tid) or {}).get("duplicate"))
+            task = sc_downloader.get_task_status(tid) or {}
+            already += bool(task.get("duplicate"))
+            running += bool(task.get("already_running"))
         except Exception as e:
             logger.warning(f"[SC-DL-PL] Skipped '{title}': {e}")
             skipped += 1
@@ -7180,6 +7190,7 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
         "status": "success",
         "queued": len(task_ids),
         "already_downloaded": already,
+        "already_running": running,
         "skipped": skipped,
         "force_reset": forced_reset,
         "task_ids": task_ids,

@@ -52,6 +52,9 @@ POST-DOWNLOAD PIPELINE
   2. Registry update (status = downloaded)
   3. Background: BPM/key analysis → registry update (status = analyzed)
   4. Background: Auto-import into library + auto-sort into matching SC playlist
+
+A playlist request also passes the library (sc_library_link): a track that is already
+there in good quality is linked into SC_<title> instead of downloaded.
 """
 
 import contextlib
@@ -63,9 +66,9 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 import requests
@@ -73,9 +76,11 @@ import requests
 from . import download_registry as registry
 from .config import MUSIC_DIR
 from .ffmpeg_resolver import resolve_for_encoder, resolve_for_protocols
+from .slot_queue import SlotQueue
 
 if TYPE_CHECKING:
     from .artist_store.recognizer import Recognition
+    from .sc_library_link import LibraryHit, LibraryIndex
 
 logger = logging.getLogger(__name__)
 
@@ -1309,11 +1314,18 @@ def _dedup_record(sc_track_id: str) -> dict | None:
 
 # ── Downloader ─────────────────────────────────────────────────────────────────
 
+#: At the same time, over all requests. A playlist click used to start one download and
+#: one full analysis thread per track, which froze the PC from about 50 tracks on.
+MAX_PARALLEL_DOWNLOADS = 3
+MAX_PARALLEL_ANALYSES = 1
+
 
 class SoundCloudDownloader:
     """
     Queue-based manager for SoundCloud downloads.
-    Each download runs in its own daemon thread.
+    ``MAX_PARALLEL_DOWNLOADS`` downloads and ``MAX_PARALLEL_ANALYSES`` analysis + import
+    jobs run at a time in daemon threads; the rest waits as "Queued" (for a download) or
+    "Waiting" (downloaded, for the analysis).
 
     Public API:
       download_track(...)    → task_id str  (returns immediately)
@@ -1325,6 +1337,12 @@ class SoundCloudDownloader:
     def __init__(self) -> None:
         self.tasks: dict[str, dict] = {}
         self._lock = threading.Lock()
+        self._downloads = SlotQueue("sc-dl", MAX_PARALLEL_DOWNLOADS)
+        self._analyses = SlotQueue("sc-analyze", MAX_PARALLEL_ANALYSES)
+        # Look-up, add and move of one playlist entry are one step (_auto_add_to_playlist).
+        self._playlist_lock = threading.Lock()
+        # sc id -> other playlist requests that met the track in flight: linked at its end.
+        self._followers: dict[str, list[tuple[str, Sequence[str] | None]]] = {}
 
     # ── Public entry point ─────────────────────────────────────────────────────
 
@@ -1340,6 +1358,8 @@ class SoundCloudDownloader:
         auth_token: str | None = None,
         sc_playlist_title: str | None = None,
         on_complete: Callable | None = None,
+        sc_order: Sequence[str] | None = None,
+        library: "LibraryIndex | None" = None,
     ) -> str:
         """
         Queue a track for download. Returns a task_id immediately.
@@ -1361,8 +1381,12 @@ class SoundCloudDownloader:
           auth_token        : OAuth access token (required for most downloads)
           sc_playlist_title : Optional source playlist name for auto-sort
           on_complete       : Optional callback(task_id: str, success: bool, file_path: Path | None)
+          sc_order          : The playlist request's track ids in SoundCloud's order: the
+                              track takes its place in SC_<title>. None = a single track,
+                              which goes before the waiting tracks of a playlist.
+          library           : Strict lookup; a hit is linked instead of downloaded
         """
-        task_id = f"sc_{sc_track_id}_{int(time.time())}"
+        task_id = self._new_task_id(sc_track_id)
 
         # Note: `downloadable` is kept as a signal (preferred path: original
         # uploaded file via /tracks/{id}/download), but no longer a hard gate.
@@ -1388,7 +1412,18 @@ class SoundCloudDownloader:
                     file_path=retry_file,
                     sc_playlist_title=sc_playlist_title,
                     on_complete=on_complete,
+                    sc_order=sc_order,
                 )
+            in_flight = existing.get("status") in registry.IN_FLIGHT
+            if in_flight and sc_playlist_title:
+                # Its own job links it only into the playlist it was started for.
+                with self._lock:
+                    waiting = self._followers.setdefault(str(sc_track_id), [])
+                    if all(title_ != sc_playlist_title for title_, _ in waiting):
+                        waiting.append((sc_playlist_title, sc_order))
+                # Finished meanwhile: that job may have looked before the line above.
+                existing = registry.get_record(sc_track_id) or existing
+                in_flight = existing.get("status") in registry.IN_FLIGHT
             logger.info(
                 "[SC-DL] Skipped download sc_id=%s '%s' — already in registry. "
                 "Linking to playlist if applicable.",
@@ -1418,7 +1453,7 @@ class SoundCloudDownloader:
             sorted_into_pl = False
             if sc_playlist_title and local_track_id:
                 try:
-                    self._auto_add_to_playlist(str(local_track_id), sc_playlist_title)
+                    self._auto_add_to_playlist(str(local_track_id), sc_playlist_title, sc_order)
                     sorted_into_pl = True
                 except Exception as exc:
                     logger.warning("[SC-DL] Playlist link on skip failed: %s", exc)
@@ -1434,6 +1469,8 @@ class SoundCloudDownloader:
                     "status": "Linked" if sorted_into_pl else "Skipped",
                     "progress": 100,
                     "duplicate": True,
+                    "already_running": in_flight,
+                    "note": "Läuft bereits, kein zweiter Download" if in_flight else None,
                     "error": None,
                     "start_time": time.time(),
                     "stage_history": [
@@ -1450,6 +1487,23 @@ class SoundCloudDownloader:
             if on_complete:
                 on_complete(task_id, True, None)
             return task_id
+
+        # ── Gate: Library — link a good local file instead of downloading it ──
+        if library is not None and not downloadable:
+            hit = library.find(title=title, artist=artist, duration_ms=duration_ms)
+            if hit is not None:
+                return self._link_library_track(
+                    task_id,
+                    hit,
+                    sc_track_id=sc_track_id,
+                    url=sc_permalink_url,
+                    title=title,
+                    artist=artist,
+                    duration_ms=duration_ms,
+                    sc_playlist_title=sc_playlist_title,
+                    sc_order=sc_order,
+                    on_complete=on_complete,
+                )
 
         # Register as 'downloading' immediately to block parallel duplicates
         registry.register_download(
@@ -1471,11 +1525,11 @@ class SoundCloudDownloader:
                 "title": title,
                 "artist": artist,
                 "playlist_title": sc_playlist_title or "",
-                "status": "Starting",
+                "status": "Queued",
                 "progress": 0,
                 "error": None,
                 "start_time": time.time(),
-                "stage_history": [{"stage": "Starting", "ts": time.time()}],
+                "stage_history": [{"stage": "Queued", "ts": time.time()}],
                 "local_track_id": None,
                 "bpm": None,
                 "key": None,
@@ -1484,6 +1538,8 @@ class SoundCloudDownloader:
         )
 
         def _run() -> None:
+            # The card's clock and the "abandoned task" check count work, not waiting.
+            self._update_task(task_id, start_time=time.time())
             try:
                 self._do_download(
                     task_id=task_id,
@@ -1496,6 +1552,7 @@ class SoundCloudDownloader:
                     auth_token=auth_token,
                     sc_playlist_title=sc_playlist_title,
                     on_complete=on_complete,
+                    sc_order=sc_order,
                 )
             except Exception as exc:
                 logger.error(
@@ -1509,8 +1566,85 @@ class SoundCloudDownloader:
                 if on_complete:
                     on_complete(task_id, False, None)
 
-        thread = threading.Thread(target=_run, daemon=True, name=f"sc-dl-{sc_track_id}")
-        thread.start()
+        self._downloads.submit(_run, first=sc_order is None)
+        return task_id
+
+    def _new_task_id(self, sc_track_id: str) -> str:
+        """A second click within the same second must not overwrite the running card."""
+        base = f"sc_{sc_track_id}_{int(time.time())}"
+        with self._lock:
+            task_id, n = base, 2
+            while task_id in self.tasks:
+                task_id = f"{base}_{n}"
+                n += 1
+            return task_id
+
+    def _link_library_track(
+        self,
+        task_id: str,
+        hit: "LibraryHit",
+        *,
+        sc_track_id: str,
+        url: str,
+        title: str,
+        artist: str,
+        duration_ms: int,
+        sc_playlist_title: str | None,
+        sc_order: Sequence[str] | None,
+        on_complete: Callable | None,
+    ) -> str:
+        """Use the library's own file: registry row + SC_<title> entry, no download."""
+        logger.info(
+            "[SC-DL] sc_id=%s '%s' is in the library as %s (%s, %d kbps): linked, not downloaded",
+            sc_track_id,
+            title,
+            hit.track_id,
+            hit.path.suffix.lstrip("."),
+            hit.bitrate,
+        )
+        registry.register_download(
+            sc_track_id=sc_track_id,
+            title=title,
+            artist=artist,
+            duration_ms=duration_ms,
+            sc_permalink_url=url,
+            sc_playlist_title=sc_playlist_title,
+            file_path=hit.path,
+            file_format=hit.path.suffix.lower().lstrip("."),
+            status="downloaded",
+        )
+        registry.update_analysis(
+            sc_track_id=sc_track_id, bpm=hit.bpm, key_str=hit.key, local_track_id=hit.track_id
+        )
+        if sc_playlist_title:
+            self._auto_add_to_playlist(hit.track_id, sc_playlist_title, sc_order)
+        now = time.time()
+        stages = ["Skipped", "Sorting", "Completed"] if sc_playlist_title else ["Skipped"]
+        self._set_task(
+            task_id,
+            {
+                "id": task_id,
+                "sc_track_id": sc_track_id,
+                "url": url or "",
+                "title": title,
+                "artist": artist,
+                "playlist_title": sc_playlist_title or "",
+                "status": "Linked" if sc_playlist_title else "Skipped",
+                "progress": 100,
+                "duplicate": True,
+                "library_match": True,
+                "note": "Schon in der Library, nicht geladen",
+                "error": None,
+                "start_time": now,
+                "stage_history": [{"stage": stage, "ts": now} for stage in stages],
+                "local_track_id": hit.track_id,
+                "bpm": hit.bpm,
+                "key": hit.key,
+                "file_path": str(hit.path),
+            },
+        )
+        if on_complete:
+            on_complete(task_id, True, None)
         return task_id
 
     # ── Core download logic ────────────────────────────────────────────────────
@@ -1528,6 +1662,7 @@ class SoundCloudDownloader:
         auth_token: str | None,
         sc_playlist_title: str | None,
         on_complete: Callable | None,
+        sc_order: Sequence[str] | None = None,
     ) -> None:
         """Full download + hash + registry pipeline. Runs in a background thread."""
 
@@ -1704,9 +1839,8 @@ class SoundCloudDownloader:
                 on_complete(task_id, True, final_path)
 
             # Step 6 — Trigger background analysis (must not raise) ────────────
-            self._update_task(task_id, status="Analyzing", progress=88)
             self._trigger_analysis_async(
-                sc_track_id, final_path, sc_playlist_title, task_id=task_id
+                sc_track_id, final_path, sc_playlist_title, task_id=task_id, sc_order=sc_order
             )
 
         except Exception as exc:
@@ -1776,15 +1910,21 @@ class SoundCloudDownloader:
         file_path: Path,
         sc_playlist_title: str | None,
         task_id: str | None = None,
+        sc_order: Sequence[str] | None = None,
     ) -> None:
         """
-        Spawn a daemon thread to run BPM/key analysis and auto-import.
+        Queue BPM/key analysis and auto-import ("Waiting" until a slot is free).
         Errors here must NOT bubble up — the download itself already succeeded.
         """
 
         def _analyze() -> None:
             local_track_id: str | None = None
             try:
+                if task_id and (self.get_task_status(task_id) or {}).get("import_retry"):
+                    # A retry card only: the download set these itself. Without a
+                    # format_source/-target, nothing says what SoundCloud had served.
+                    label = _format_label(file_path)
+                    self._update_task(task_id, format_result=None if label == "?" else label)
                 # Mark as analyzing in registry
                 registry.register_download(
                     sc_track_id=sc_track_id,
@@ -1858,12 +1998,16 @@ class SoundCloudDownloader:
                 if sc_playlist_title:
                     if task_id:
                         self._update_task(task_id, status="Sorting", progress=98)
-                    self._auto_add_to_playlist(local_track_id, sc_playlist_title)
+                    self._auto_add_to_playlist(local_track_id, sc_playlist_title, sc_order)
+                with self._lock:
+                    followers = self._followers.pop(str(sc_track_id), [])
+                for other_title, other_order in followers:
+                    self._auto_add_to_playlist(local_track_id, other_title, other_order)
 
                 if task_id:
                     self._update_task(task_id, status="Completed", progress=100)
 
-            except Exception as exc:
+            except BaseException as exc:  # an rbox (pyo3) panic is no Exception
                 logger.error(
                     "[SC-DL] Background analysis failed for sc_id=%s: %s",
                     sc_track_id,
@@ -1879,8 +2023,9 @@ class SoundCloudDownloader:
                         task_id, status="Analysis Failed", progress=100, error=str(exc)
                     )
 
-        thread = threading.Thread(target=_analyze, daemon=True, name=f"sc-analyze-{sc_track_id}")
-        thread.start()
+        if task_id:
+            self._update_task(task_id, status="Waiting", progress=88)
+        self._analyses.submit(_analyze)
 
     def _mark_import_failed(self, task_id: str | None, sc_track_id: str, reason: str) -> None:
         """Registry 'import_failed' (the dedup gate retries it) + a truthful task status."""
@@ -1906,10 +2051,11 @@ class SoundCloudDownloader:
         file_path: Path,
         sc_playlist_title: str | None,
         on_complete: Callable | None,
+        sc_order: Sequence[str] | None = None,
     ) -> str:
         """Analyse + import a file whose earlier import failed; nothing is downloaded."""
         logger.info("[SC-DL] Import retry sc_id=%s from %s", sc_track_id, file_path.name)
-        # Before the thread starts: a second request meanwhile sees 'analyzing' and skips.
+        # Before the job is queued: a second request meanwhile sees 'analyzing' and skips.
         registry.register_download(sc_track_id=sc_track_id, title="", artist="", status="analyzing")
         now = time.time()
         self._set_task(
@@ -1921,11 +2067,11 @@ class SoundCloudDownloader:
                 "title": title,
                 "artist": artist,
                 "playlist_title": sc_playlist_title or "",
-                "status": "Analyzing",
+                "status": "Waiting",
                 "progress": 88,
                 "error": None,
                 "start_time": now,
-                "stage_history": [{"stage": "Analyzing", "ts": now}],
+                "stage_history": [{"stage": "Waiting", "ts": now}],
                 "import_retry": True,
                 "local_track_id": None,
                 "bpm": None,
@@ -1935,7 +2081,9 @@ class SoundCloudDownloader:
         )
         if on_complete:
             on_complete(task_id, True, None)  # no new file, as for a dedup skip
-        self._trigger_analysis_async(sc_track_id, file_path, sc_playlist_title, task_id=task_id)
+        self._trigger_analysis_async(
+            sc_track_id, file_path, sc_playlist_title, task_id=task_id, sc_order=sc_order
+        )
         return task_id
 
     def _auto_import(
@@ -1982,11 +2130,23 @@ class SoundCloudDownloader:
         if target:
             logger.info("[SC-DL] ANLZ written → %s", target)
 
-    def _auto_add_to_playlist(self, local_track_id: str, sc_playlist_title: str) -> None:
+    def _auto_add_to_playlist(
+        self,
+        local_track_id: str,
+        sc_playlist_title: str,
+        sc_order: Sequence[str] | None = None,
+    ) -> None:
         """
-        Add the imported track to the matching local SC_ playlist.
+        Add the imported track to the matching local SC_ playlist, at its SoundCloud place
+        when ``sc_order`` names the playlist's order. A track already in there stays put.
         Creates the playlist if it doesn't exist (via SoundCloudSyncEngine).
         """
+        with self._playlist_lock:
+            self._add_and_place(local_track_id, sc_playlist_title, sc_order)
+
+    def _add_and_place(
+        self, local_track_id: str, sc_playlist_title: str, sc_order: Sequence[str] | None
+    ) -> None:
         try:
             from .database import db
             from .soundcloud_api import SoundCloudSyncEngine
@@ -2024,6 +2184,8 @@ class SoundCloudDownloader:
                     sc_playlist_title,
                     pid,
                 )
+                if sc_order:
+                    self._place_in_order(db, pid, str(local_track_id), sc_order)
             else:
                 logger.warning("[SC-DL] DB has no add_track_to_playlist method.")
 
@@ -2032,6 +2194,38 @@ class SoundCloudDownloader:
                 "[SC-DL] auto_add_to_playlist failed (playlist='%s'): %s",
                 sc_playlist_title,
                 exc,
+            )
+
+    def _place_in_order(
+        self, db: Any, pid: str, local_track_id: str, sc_order: Sequence[str]
+    ) -> None:
+        """Move a just added track behind its nearest SoundCloud predecessor in the list.
+
+        Downloads finish in any order. Only the new entry moves, so what the user put into
+        the list, or moved there, keeps its order. Without a predecessor it goes before
+        its nearest successor, and without that it stays at the end.
+        """
+        imported = registry.local_track_ids(sc_order)
+        rank: dict[str, int] = {}
+        for pos, sc_id in enumerate(sc_order):
+            if sc_id in imported:
+                rank.setdefault(imported[sc_id], pos)
+        mine = rank.get(local_track_id)
+        if mine is None or not hasattr(db, "reorder_playlist_track"):
+            return
+        others = [t for t in map(str, db.get_playlist_track_ids(pid)) if t != local_track_id]
+        placed = [(rank[t], index) for index, t in enumerate(others) if t in rank]
+        before = [entry for entry in placed if entry[0] < mine]
+        after = [entry for entry in placed if entry[0] > mine]
+        if before:
+            target = max(before)[1] + 1
+        elif after:
+            target = min(after)[1]
+        else:
+            return
+        if target < len(others) and not db.reorder_playlist_track(pid, local_track_id, target):
+            logger.warning(
+                "[SC-DL] Track %s stays at the end of playlist %s: move failed", local_track_id, pid
             )
 
     # ── State helpers ──────────────────────────────────────────────────────────

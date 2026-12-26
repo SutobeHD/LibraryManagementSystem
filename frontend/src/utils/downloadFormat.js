@@ -52,7 +52,9 @@ export const formatBadge = (task) => {
     const wanted = target.toUpperCase();
     const failed = target !== 'original' && result !== wanted;
     let title;
-    if (failed) title = `Konvertierung nach ${wanted} fehlgeschlagen – ${source} behalten`;
+    // An import retry: the file is known, what SoundCloud served is not.
+    if (!task.format_target) title = `Dateiformat: ${result}`;
+    else if (failed) title = `Konvertierung nach ${wanted} fehlgeschlagen – ${source} behalten`;
     else if (target === 'original') title = 'Download-Format: Original (wie von SoundCloud)';
     else title = `Download-Format: ${wanted}`;
     return { text: source === result ? result : `${source} → ${result}`, title, failed };

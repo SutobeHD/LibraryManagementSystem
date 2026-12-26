@@ -248,14 +248,14 @@ class _GateStub:
         self.calls.append(sc_id)
         skip = sc_id in self.hits
         self.tasks[f"task_{sc_id}"] = (
-            {"status": "Skipped", "duplicate": True} if skip else {"status": "Starting"}
+            {"status": "Skipped", "duplicate": True} if skip else {"status": "Queued"}
         )
         return f"task_{sc_id}"
 
     def get_task_status(self, task_id: str) -> dict[str, Any] | None:
         return self.tasks.get(task_id)
 
-    def delete_entry(self, sc_id: str) -> bool:
+    def delete_finished(self, sc_id: str) -> bool:
         self.hits.discard(sc_id)
         return True
 
@@ -278,7 +278,7 @@ class TestDownloadPlaylistRoute:
     def gate(self, monkeypatch: pytest.MonkeyPatch) -> _GateStub:
         stub = _GateStub(hits={"1"})
         monkeypatch.setattr(main, "sc_downloader", stub)
-        monkeypatch.setattr(main.download_registry, "delete_entry", stub.delete_entry)
+        monkeypatch.setattr(main.download_registry, "delete_finished", stub.delete_finished)
         return stub
 
     @staticmethod
@@ -327,8 +327,12 @@ class TestDownloadPlaylistRoute:
         assert (d["queued"], d["already_downloaded"]) == (2, 0)
         retry, fresh = (downloader.get_task_status(t) for t in d["task_ids"])
         assert (retry["import_retry"], retry["file_path"]) == (True, str(kept))
-        assert fresh["status"] == "Starting" and not fresh.get("import_retry")
+        assert fresh["status"] == "Queued" and not fresh.get("import_retry")
         assert not retry.get("duplicate") and not fresh.get("duplicate")
+
+        # A forced click now: both are at work, nothing is reset or started beside them.
+        again = self._post({"playlist_id": 5, "force": True}, auth_token)
+        assert (again["force_reset"], again["already_running"]) == (0, 2)
         rows = [download_registry.get_record(i)["status"] for i in ("1", "2")]
         assert rows == ["analyzing", "downloading"]
 

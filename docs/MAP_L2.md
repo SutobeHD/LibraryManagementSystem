@@ -640,6 +640,7 @@ Download Registry — SQLite-based deduplication & analysis history log.
 - `set_names()` — Store the names a download carries now, after the user applied or undid a suggestion.
 - `mark_failed()` — Mark a download as permanently failed.
 - `delete_entry()` — Remove a registry entry (e.g.
+- `delete_finished()` — ``delete_entry`` for a forced re-download: a row in flight stays.
 - `get_history()` — Paginated history log, newest-first.
 - `get_stats()` — Aggregate statistics for the history dashboard widget.
 - `compute_sha256()` — Stream-hash a file with SHA-256.
@@ -1609,6 +1610,17 @@ RBEP Parser — Parses Rekordbox Editor Project (.rbep) files.
 - `analysis_to_xml_track()` — Convert an AnalysisEngine result into a Rekordbox XML <TRACK> element.
 - `create_rekordbox_xml()` — Wrap track elements in the root DJ_PLAYLISTS Rekordbox XML structure and save.
 
+### `app/sc_library_link.py`
+
+Strict "is this SoundCloud track already in the library?" check for playlist downloads.
+
+- `LibraryHit` — One library track, with what the download task and the registry row show of it.
+- `  LibraryHit.lossless()`
+- `  LibraryHit.good_enough()`
+- `LibraryIndex` — The library by (title, artist).
+- `  LibraryIndex.from_db()` — Of the loaded library; empty (every lookup a miss) when none is loaded.
+- `  LibraryIndex.find()` — The library track to use instead of a download, or None: download.
+
 ### `app/security_compare.py`
 
 Constant-time equality helper for tokens, secrets, HMAC outputs.
@@ -1668,6 +1680,13 @@ Legacy ``app_data.json`` store — READ-ONLY, kept only for a one-shot import.
 
 - `SidecarStorage`
 - `  SidecarStorage.get_artist_link()` — Legacy read.
+
+### `app/slot_queue.py`
+
+A FIFO job queue with a fixed number of worker threads.
+
+- `SlotQueue` — Runs submitted jobs, at most ``limit`` at a time, in the order they came.
+- `  SlotQueue.submit()` — Queue a job and return at once.
 
 ### `app/smart_playlist_engine.py`
 
@@ -7207,6 +7226,24 @@ SoundCloud sync matcher: the indexed matcher answers exactly like the old brute 
 
 - `test_import_soundcloud_api_does_not_load_numpy()`
 - `test_index_still_matches_after_lazy_import()`
+
+### `tests/test_sc_playlist_queue.py`
+
+A playlist download: limited parallel work, no second import, SoundCloud's order.
+
+- `db()`
+- `downloader()`
+- `pipeline()` — Network, analysis and import faked with random run times; the queues are real.
+- `test_thirty_tracks_never_pass_the_limits_and_a_crash_frees_its_slot()`
+- `test_a_single_track_goes_before_the_waiting_playlist()`
+- `test_a_second_click_starts_nothing_twice_and_adds_nothing()`
+- `test_a_track_in_flight_for_one_list_lands_in_the_other_one_too()`
+- `test_force_leaves_a_row_in_flight()`
+- `test_force_drops_a_finished_row()`
+- `test_only_a_certain_match_in_good_quality_counts()`
+- `test_a_library_track_is_linked_and_not_downloaded()`
+- `test_the_users_own_entries_and_moves_keep_their_order()`
+- `test_an_import_retry_card_names_the_format_of_the_file()`
 
 ### `tests/test_sc_playlist_sync.py`
 

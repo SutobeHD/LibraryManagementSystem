@@ -1,0 +1,329 @@
+"""A playlist download: limited parallel work, no second import, SoundCloud's order.
+
+Before: 60 tracks started 60 download threads and 60 analyses at once, a track the
+library already held came in twice, the local list had the order the downloads ended in,
+and a forced second click started a second download beside the running one.
+"""
+
+from __future__ import annotations
+
+import random
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from app import database, download_registry, soundcloud_api
+from app import soundcloud_downloader as dl
+from app.sc_library_link import LibraryIndex
+from app.slot_queue import SlotQueue
+
+ENDS = {"Completed", "Import Failed", "Analysis Failed", "Failed", "Error", "Skipped", "Linked"}
+
+
+class _Db:
+    """One or more playlists; add appends, reorder counts places without the moved track."""
+
+    def __init__(self) -> None:
+        self.members: dict[str, list[str]] = {}
+        self.moves = 0
+
+    def get_playlist_track_ids(self, pid: str) -> list[str]:
+        return list(self.members[pid])
+
+    def get_playlist_tracks(self, pid: str) -> list[dict[str, Any]]:
+        return [{"id": t} for t in self.members[pid]]
+
+    def add_track_to_playlist(self, pid: str, tid: str) -> bool:
+        self.members[pid].append(tid)
+        return True
+
+    def reorder_playlist_track(self, pid: str, tid: str, index: int) -> bool:
+        self.moves += 1
+        self.members[pid].remove(tid)
+        self.members[pid].insert(index, tid)
+        return True
+
+
+@pytest.fixture
+def db(monkeypatch, tmp_path) -> _Db:
+    monkeypatch.setattr(download_registry, "_REGISTRY_DB", tmp_path / "download_registry.db")
+    download_registry.init_registry()
+    fake = _Db()
+
+    def find_or_create(_engine, name):
+        fake.members.setdefault(name, [])
+        return name
+
+    monkeypatch.setattr(database, "db", fake)
+    monkeypatch.setattr(
+        soundcloud_api.SoundCloudSyncEngine, "find_or_create_playlist", find_or_create
+    )
+    return fake
+
+
+@pytest.fixture
+def downloader(db, monkeypatch) -> dl.SoundCloudDownloader:
+    d = dl.SoundCloudDownloader()
+    monkeypatch.setattr(d, "_write_companion_anlz", lambda *_a: None)
+    return d
+
+
+def _request(d: dl.SoundCloudDownloader, sc_id: str, **kw: Any) -> str:
+    args = {
+        "sc_permalink_url": f"https://soundcloud.com/a/{sc_id}",
+        "title": f"T{sc_id}",
+        "artist": "A",
+        "downloadable": False,
+        "sc_playlist_title": "List",
+        "duration_ms": 200_000,
+    }
+    return d.download_track(sc_track_id=sc_id, **{**args, **kw})
+
+
+def _wait_all(d: dl.SoundCloudDownloader, ids: list[str], timeout: float = 20) -> list[str]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        states = [(d.get_task_status(t) or {}).get("status") for t in ids]
+        if all(s in ENDS for s in states):
+            return states
+        time.sleep(0.01)
+    raise AssertionError(states)
+
+
+class _Gauge:
+    """How many run at once, and the most there were."""
+
+    def __init__(self) -> None:
+        self.lock, self.now, self.peak = threading.Lock(), 0, 0
+
+    def __enter__(self) -> None:
+        with self.lock:
+            self.now += 1
+            self.peak = max(self.peak, self.now)
+
+    def __exit__(self, *_exc: object) -> None:
+        with self.lock:
+            self.now -= 1
+
+
+@pytest.fixture
+def pipeline(downloader, monkeypatch, tmp_path):
+    """Network, analysis and import faked with random run times; the queues are real."""
+    loads, analyses = _Gauge(), _Gauge()
+    loaded: list[str] = []
+    rng = random.Random(7)
+    downloader.go = threading.Event()  # a test may clear it to hold every download
+    downloader.go.set()
+
+    def do_download(task_id, *, sc_track_id, sc_playlist_title, sc_order=None, **_kw):
+        with loads:
+            assert downloader.go.wait(10)
+            time.sleep(rng.uniform(0.02, 0.15))
+            loaded.append(sc_track_id)
+            if sc_track_id == "bad":
+                raise OSError("connection reset")
+        file = tmp_path / f"{sc_track_id}.aiff"
+        file.write_bytes(b"FORM")
+        downloader._trigger_analysis_async(
+            sc_track_id, file, sc_playlist_title, task_id=task_id, sc_order=sc_order
+        )
+
+    class Panic(BaseException):  # as pyo3's PanicException
+        pass
+
+    def analyse(path, **_kw):
+        with analyses:
+            time.sleep(0.002)
+            if Path(path).stem == "panic":
+                raise Panic("rust")
+        return {"bpm": 120.0, "key": "1A"}
+
+    from app import analysis_engine
+
+    monkeypatch.setattr(analysis_engine, "run_full_analysis", analyse)
+    monkeypatch.setattr(downloader, "_do_download", do_download)
+    monkeypatch.setattr(
+        downloader, "_auto_import", lambda path, **_kw: (f"9{Path(path).stem}", None)
+    )
+    return loads, analyses, loaded
+
+
+def test_thirty_tracks_never_pass_the_limits_and_a_crash_frees_its_slot(
+    downloader, db, pipeline
+) -> None:
+    loads, analyses, _loaded = pipeline
+    order = [str(i) for i in range(30)]
+    order[4], order[9] = "bad", "panic"
+
+    started = time.monotonic()
+    ids = [_request(downloader, sc_id, sc_order=order) for sc_id in order]
+    assert time.monotonic() - started < 5
+    waiting = [downloader.get_task_status(t)["stage_history"][0]["stage"] for t in ids]
+    assert waiting == ["Queued"] * 30
+
+    states = _wait_all(downloader, ids)
+    assert states.count("Completed") == 28
+    assert states[4] in ENDS - {"Completed"} and states[9] == "Analysis Failed"
+    assert loads.peak == dl.MAX_PARALLEL_DOWNLOADS
+    assert analyses.peak == dl.MAX_PARALLEL_ANALYSES
+    # SoundCloud's order, whatever finished first.
+    assert db.members["List"] == [f"9{i}" for i in order if i not in ("bad", "panic")]
+
+
+def test_a_single_track_goes_before_the_waiting_playlist() -> None:
+    queue, gate, ran = SlotQueue("t", 1), threading.Event(), []
+    queue.submit(gate.wait)
+    for n in range(3):
+        queue.submit(lambda n=n: ran.append(n))
+    done = threading.Event()
+    queue.submit(lambda: ran.append("single"), first=True)
+    queue.submit(done.set)
+    gate.set()
+    assert done.wait(5)
+    assert ran == ["single", 0, 1, 2]
+
+
+def test_a_second_click_starts_nothing_twice_and_adds_nothing(downloader, db, pipeline) -> None:
+    _loads, _analyses, loaded = pipeline
+    order = [str(i) for i in range(12)]
+    downloader.go.clear()
+    ids = [_request(downloader, i, sc_order=order) for i in order]
+    # A forced second click while all of them wait or run.
+    assert not any(download_registry.delete_finished(i) for i in order)
+    ids += [_request(downloader, i, sc_order=order) for i in order]
+    assert all(downloader.get_task_status(t)["already_running"] for t in ids[12:])
+    downloader.go.set()
+    assert len(set(ids)) == len(ids)  # the running card is not overwritten
+    _wait_all(downloader, ids)
+    assert sorted(loaded) == sorted(order)
+    assert db.members["List"] == [f"9{i}" for i in order]
+
+    again = [_request(downloader, i, sc_order=order) for i in order]
+    assert _wait_all(downloader, again) == ["Linked"] * 12
+    assert db.members["List"] == [f"9{i}" for i in order]
+    assert len(loaded) == 12
+
+
+def test_a_track_in_flight_for_one_list_lands_in_the_other_one_too(
+    downloader, db, pipeline
+) -> None:
+    first = _request(downloader, "7", sc_playlist_title="One", sc_order=["7"])
+    second = _request(downloader, "7", sc_playlist_title="Two", sc_order=["7"])
+    _wait_all(downloader, [first, second])
+    assert db.members == {"One": ["97"], "Two": ["97"]}
+
+
+@pytest.mark.parametrize("status", ["downloading", "downloaded", "analyzing"])
+def test_force_leaves_a_row_in_flight(db, status) -> None:
+    download_registry.register_download(sc_track_id="1", title="t", artist="a", status=status)
+    assert download_registry.delete_finished("1") is False
+    assert download_registry.get_record("1")["status"] == status
+
+
+@pytest.mark.parametrize("status", ["analyzed", "failed", "import_failed"])
+def test_force_drops_a_finished_row(db, status) -> None:
+    download_registry.register_download(sc_track_id="1", title="t", artist="a", status=status)
+    assert download_registry.delete_finished("1") is True
+    assert download_registry.get_record("1") is None
+    assert download_registry.delete_finished("1") is False  # nothing there: nothing reset
+
+
+# ── Library link ────────────────────────────────────────────────────────────
+
+
+def _library(tmp_path: Path, **over: Any) -> LibraryIndex:
+    file = tmp_path / over.pop("name", "local.mp3")
+    file.write_bytes(b"x")
+    row = {
+        "Title": "Night  Drive",
+        "Artist": "Lena K",
+        "path": str(file),
+        "TotalTime": 200.0,
+        "Bitrate": 320,
+        "BPM": 124.0,
+        "Key": "8A",
+    }
+    return LibraryIndex({"77": {**row, **over}})
+
+
+_SC = {"title": "night drive", "artist": "LENA K", "duration_ms": 201_500}
+
+
+@pytest.mark.parametrize(
+    ("over", "asked", "hit"),
+    [
+        ({}, {}, True),
+        ({}, {"title": "Lena K \u2013 Night Drive"}, True),  # the uploader in the title
+        ({"name": "a.flac", "Bitrate": 0}, {}, True),
+        ({}, {"artist": "Lena"}, False),
+        ({}, {"title": "Night Drive (Remix)"}, False),
+        ({}, {"title": "Other - Night Drive"}, False),
+        ({}, {"duration_ms": 203_000}, False),
+        ({}, {"duration_ms": 0}, False),
+        ({"TotalTime": 0}, {}, False),
+        ({"Bitrate": 192}, {}, False),
+        ({"Bitrate": 0}, {}, False),
+        ({"path": "/gone/x.mp3"}, {}, False),
+        ({"Artist": ""}, {"artist": ""}, False),
+    ],
+)
+def test_only_a_certain_match_in_good_quality_counts(tmp_path, over, asked, hit) -> None:
+    found = _library(tmp_path, **over).find(**{**_SC, **asked})
+    assert (found is not None) is hit
+
+
+def test_a_library_track_is_linked_and_not_downloaded(downloader, db, pipeline, tmp_path) -> None:
+    _loads, _analyses, loaded = pipeline
+    library = _library(tmp_path)
+    task_id = _request(downloader, "5", sc_order=["5"], library=library, **_SC)
+    task = downloader.get_task_status(task_id)
+    assert (task["status"], task["duplicate"], task["local_track_id"]) == ("Linked", True, "77")
+    row = download_registry.get_record("5")
+    assert (row["status"], row["local_track_id"]) == ("analyzed", "77")
+    assert db.members["List"] == ["77"] and loaded == []
+
+    # A downloadable original may be better than the local file: downloaded as before.
+    other = _request(
+        downloader, "6", sc_order=["6"], library=library, **{**_SC, "downloadable": True}
+    )
+    assert _wait_all(downloader, [other]) == ["Completed"]
+    assert loaded == ["6"]
+
+
+# ── Order ───────────────────────────────────────────────────────────────────
+
+
+def test_the_users_own_entries_and_moves_keep_their_order(downloader, db) -> None:
+    order = ["s0", "s1", "s2", "s3"]
+    for n, sc_id in enumerate(order):
+        download_registry.register_download(sc_track_id=sc_id, title="t", artist="a")
+        download_registry.update_analysis(
+            sc_track_id=sc_id, bpm=1.0, key_str="", local_track_id=str(n)
+        )
+    # The user put "x" and "y" in and moved 3 to the front.
+    db.members["List"] = ["3", "x", "0", "y"]
+    downloader._auto_add_to_playlist("1", "List", order)
+    assert db.members["List"] == ["3", "x", "0", "1", "y"]
+    downloader._auto_add_to_playlist("2", "List", order)
+    assert db.members["List"] == ["3", "x", "0", "1", "2", "y"]
+    moves = db.moves
+    downloader._auto_add_to_playlist("2", "List", order)  # already in: no copy, no move
+    assert db.members["List"] == ["3", "x", "0", "1", "2", "y"] and db.moves == moves
+
+
+def test_an_import_retry_card_names_the_format_of_the_file(
+    downloader, db, pipeline, tmp_path
+) -> None:
+    file = tmp_path / "9.aif"
+    file.write_bytes(b"FORM")
+    download_registry.register_download(
+        sc_track_id="9", title="t", artist="a", file_path=file, status="import_failed"
+    )
+    task_id = _request(downloader, "9")
+    assert _wait_all(downloader, [task_id]) == ["Completed"]
+    task = downloader.get_task_status(task_id)
+    assert task["import_retry"] is True and task["format_result"] == "AIFF"
+    assert "format_source" not in task and "format_target" not in task

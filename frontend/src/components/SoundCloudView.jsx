@@ -42,6 +42,7 @@ const SoundCloudView = () => {
     // EC11: Ref-based guard prevents multiple simultaneous login requests
     // even if the user spam-clicks the button before state re-renders.
     const loginInFlightRef = React.useRef(false);
+    const startedTaskRef = React.useRef(null); // task id of the last URL download
 
     useEffect(() => {
         // Local-only auth probe — pure keyring lookup, no SC round-trip, no
@@ -79,13 +80,14 @@ const SoundCloudView = () => {
         };
     }, []);
 
-    // Clear the button spinner once no download is starting or running. A
-    // failed poll leaves `tasks` untouched, so it never freezes the spinner (EC12).
+    // Clear the button spinner once this view's own download is past the network part;
+    // a playlist's queue must not lock the button. A failed poll leaves `tasks`
+    // untouched, so it never freezes the spinner (EC12).
     useEffect(() => {
-        const active = Object.values(tasks).some(
-            (t) => t.status === 'Downloading' || t.status === 'Starting'
-        );
-        if (!active) setIsDownloading(false);
+        const own = tasks[startedTaskRef.current];
+        if (own && !['Queued', 'Resolving', 'Downloading'].includes(own.status)) {
+            setIsDownloading(false);
+        }
     }, [tasks]);
 
     const handleDownload = async () => {
@@ -95,7 +97,9 @@ const SoundCloudView = () => {
         }
         setIsDownloading(true);
         try {
-            await api.post('/api/soundcloud/download', { url });
+            const res = await api.post('/api/soundcloud/download', { url });
+            startedTaskRef.current = res.data?.task_id;
+            if (!startedTaskRef.current) setIsDownloading(false);
             toast.success('Download started!');
             setUrl('');
         } catch (err) {

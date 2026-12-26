@@ -18,16 +18,22 @@ import { useTaskPolling, IMPORT_TASKS_ENDPOINT, SC_TASKS_ENDPOINT } from '../hoo
 
 const ACTIVE_STATES = new Set([
     'Queued',
+    'Waiting',
     'Starting',
     'Resolving',
     'Downloading',
     'Downloaded',
+    'Processing',
     'Converting',
+    'Tagging',
+    'Hashing',
     'Analyzing',
     'Importing',
     'ANLZ',
     'Sorting',
 ]);
+// Of these: in a queue, no work yet.
+const WAITING_STATES = new Set(['Queued', 'Waiting']);
 const FAIL_STATES = new Set(['Failed', 'Error', 'Analysis Failed', 'Import Failed']);
 
 const ImportProgressBanner = ({ onOpenManager }) => {
@@ -48,10 +54,12 @@ const ImportProgressBanner = ({ onOpenManager }) => {
             (t) => t.status === 'Completed' || t.status === 'Linked' || t.status === 'Skipped'
         );
         const failed = all.filter((t) => FAIL_STATES.has(t.status));
-        const inflight = active[0] || null;
+        const working = active.filter((t) => !WAITING_STATES.has(t.status));
+        const inflight = working[0] || active[0] || null;
         return {
             total,
             activeCount: active.length,
+            workingCount: working.length,
             doneCount: done.length,
             failedCount: failed.length,
             inflight,
@@ -89,7 +97,10 @@ const ImportProgressBanner = ({ onOpenManager }) => {
                                 {stats.doneCount}/{stats.total}
                             </span>{' '}
                             <span className="text-ink-muted text-[11px] font-normal">
-                                ({stats.activeCount} aktiv
+                                ({stats.workingCount} aktiv
+                                {stats.activeCount > stats.workingCount
+                                    ? `, ${stats.activeCount - stats.workingCount} wartend`
+                                    : ''}
                                 {stats.failedCount ? `, ${stats.failedCount} Fehler` : ''})
                             </span>
                         </span>
