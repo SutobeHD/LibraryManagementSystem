@@ -435,9 +435,120 @@ def test_killed_restore_recovers_on_second_run(roots, monkeypatch, capsys, hook,
     assert run(monkeypatch, roots, "backup") == rb.EXIT_REFUSED
     assert f"restore {stamp}" in capsys.readouterr().out
     assert run(monkeypatch, roots, "restore", stamp) == rb.EXIT_OK
+    # The folders the killed run set aside are named too, all under one time.
+    out, kept = capsys.readouterr().out, set_aside(roots)
+    assert len(kept) == 2 and all(name in out for name in kept)
+    assert len({name.split(rb.REPLACED)[1] for name in kept}) == 1
     assert digest_tree(roots) == before
     assert rb.interrupted_restores(roots) == []
     assert run(monkeypatch, roots, "verify", stamp) == rb.EXIT_OK
+
+
+class Killed(BaseException):
+    """Ends the run like a kill: no handler of the script catches it."""
+
+
+def die_at(monkeypatch: pytest.MonkeyPatch, hook: str, at: int) -> None:
+    real, calls = getattr(rb, hook), []
+
+    def dying(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == at:
+            raise Killed
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(rb, hook, dying)
+
+
+@pytest.mark.parametrize(
+    ("agent_is_new", "at", "swapped"),
+    [
+        (False, 3, "rekordbox"),
+        (True, 2, "rekordboxAgent"),  # a folder that restore only removes
+        (True, 4, "rekordbox, rekordboxAgent"),
+    ],
+)
+def test_half_done_restore_of_an_old_stamp_is_named(
+    roots, monkeypatch, capsys, agent_is_new, at, swapped
+) -> None:
+    agent = roots.pioneer / "rekordboxAgent"
+    if agent_is_new:
+        os.rename(agent, roots.pioneer.parent / "gone")
+    before = digest_tree(roots)
+    old = do_backup(roots)
+    change_live(roots, in_session=False)
+    if agent_is_new:
+        put(agent, "new.json", b"{}")
+    with monkeypatch.context() as m:
+        answers(m, "j")
+        die_at(m, "_rename", at)
+        with pytest.raises(Killed):
+            run(m, roots, "restore", old)
+    half = digest_tree(roots)
+    capsys.readouterr()
+
+    for command in ("backup", "verify"):
+        assert run(monkeypatch, roots, command, *[old][: command == "verify"]) == rb.EXIT_REFUSED
+        assert f"restore {old} zu Ende" in capsys.readouterr().out
+
+    answers(monkeypatch, "n")
+    assert run(monkeypatch, roots, "restore", old) == rb.EXIT_REFUSED
+    out = capsys.readouterr().out
+    assert "nichts zurückgespielt" not in out
+    assert out.count("halb fertig") == 2 and out.count(f"schon getauscht: {swapped}") == 2
+    assert digest_tree(roots) == half
+
+    answers(monkeypatch, "j")
+    assert run(monkeypatch, roots, "restore", old) == rb.EXIT_OK
+    assert digest_tree(roots) == before
+    out = capsys.readouterr().out
+    assert all(name in out for name in set_aside(roots))
+    assert rb.half_done_restore(roots, old) is None
+
+
+@pytest.mark.parametrize("command", ["restore", "verify"])
+def test_restore_killed_after_the_last_swap(roots, monkeypatch, capsys, command) -> None:
+    """Swapped, but killed before the check: nothing is half done once a run has checked it."""
+    old = do_backup(roots)
+    before = digest_tree(roots)
+    change_live(roots, in_session=False)
+    with monkeypatch.context() as m:
+        answers(m, "j")
+        die_at(m, "compare_live", 1)
+        with pytest.raises(Killed):
+            run(m, roots, "restore", old)
+    assert digest_tree(roots) == before
+    capsys.readouterr()
+    assert run(monkeypatch, roots, command, old) == rb.EXIT_OK
+    out = capsys.readouterr().out
+    if command == "restore":
+        assert "Es war schon alles gleich" not in out
+        assert all(name in out for name in set_aside(roots))
+
+    # New work, wrong stamp: the finished restore must not be taken for a half done one.
+    change_live(roots, in_session=False)
+    answers(monkeypatch, "n")
+    assert run(monkeypatch, roots, "restore", old) == rb.EXIT_REFUSED
+    out = capsys.readouterr().out
+    assert "nichts zurückgespielt" in out and "halb fertig" not in out
+
+
+def test_right_stamp_without_a_watch_is_no_dead_end(roots, monkeypatch, capsys) -> None:
+    """Script and guide both say that `j` is the answer when the stamp is right."""
+    before = digest_tree(roots)
+    stamp = do_backup(roots)
+    change_live(roots, in_session=False)
+    assert run(monkeypatch, roots, "verify", stamp) == rb.EXIT_DIFFERENCE
+    answers(monkeypatch, "n")
+    assert run(monkeypatch, roots, "restore", stamp) == rb.EXIT_REFUSED
+    advice = "Stimmt er und willst du die Teständerungen loswerden"
+    out = capsys.readouterr().out
+    assert advice in out and "antworte mit j" in out
+    guide = (ROOT / "docs" / "rekordbox-sandbox.md").read_text("utf-8")
+    assert f"{advice}: `j`" in guide
+    answers(monkeypatch, "j")
+    assert run(monkeypatch, roots, "restore", stamp) == rb.EXIT_OK
+    assert digest_tree(roots) == before
 
 
 def test_other_stamp_after_interrupted_restore_leaves_no_dead_end(roots, monkeypatch) -> None:

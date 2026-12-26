@@ -7214,6 +7214,11 @@ scripts/rb_sandbox.py on made-up Pioneer trees (plan Step 8.0, T57 + T58, TM14).
 - `test_unreadable_session_stops_restore_before_the_swap()`
 - `test_hidden_files_stay_hidden_but_not_in_the_sandbox_copy()`
 - `test_killed_restore_recovers_on_second_run()`
+- `Killed` — Ends the run like a kill: no handler of the script catches it.
+- `die_at()`
+- `test_half_done_restore_of_an_old_stamp_is_named()`
+- `test_restore_killed_after_the_last_swap()` — Swapped, but killed before the check: nothing is half done once a run has checked it.
+- `test_right_stamp_without_a_watch_is_no_dead_end()` — Script and guide both say that `j` is the answer when the stamp is right.
 - `test_other_stamp_after_interrupted_restore_leaves_no_dead_end()`
 - `test_failed_swap_is_undone()`
 - `test_file_held_open_by_another_process()`
@@ -10199,12 +10204,14 @@ rb_sandbox.py - lets the owner check app changes in the real Rekordbox without r
 - `parse_stamp()`
 - `read_session()`
 - `mark_session()`
-- `close_session()`
+- `close_session()` — The real folders equal the backup again, or the user gave the session up.
 - `unfinished_sessions()` — Stamps of sessions that were started and never ended with verify or restore.
 - `locked()` — One run at a time.
 - `require_space()`
 - `load_verified()` — The manifest of a backup, after every byte of the backup was checked against it.
 - `interrupted_restores()` — (folder name, stamp) of every restore that was started and not finished.
+- `replaced_folders()` — Names of the folders a restore with this time has set aside.
+- `half_done_restore()` — Time of a restore of this stamp that replaced folders and never got to its end.
 - `require_no_interrupted_restore()`
 - `configured_db_dirs()` — Folders Rekordbox's settings name as home of master.db (they are absolute paths).
 - `require_db_in()`

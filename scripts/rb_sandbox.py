@@ -601,6 +601,9 @@ def mark_session(roots: Roots, stamp: str, **values: Any) -> None:
 
 
 def close_session(roots: Roots, stamp: str) -> None:
+    """The real folders equal the backup again, or the user gave the session up."""
+    if _swap_note(roots, stamp).is_file():
+        _write_atomic(_swap_note(roots, stamp), "")
     if read_session(roots, stamp).get("open"):
         mark_session(roots, stamp, open=False)
 
@@ -681,6 +684,29 @@ def interrupted_restores(roots: Roots) -> list[tuple[str, str]]:
         return []
     found = (OWN_FOLDER_RE.fullmatch(n) for n in sorted(os.listdir(roots.pioneer)))
     return [(m.group(0), m.group(3)) for m in found if m and m.group(2) == "new"]
+
+
+def _swap_note(roots: Roots, stamp: str) -> Path:
+    """Holds the time in the names of the folders the running restore replaces.
+
+    A file of its own: the watch window writes the session file at the same time.
+    """
+    return roots.store / f"swap-{stamp}.txt"
+
+
+def replaced_folders(roots: Roots, when: str) -> list[str]:
+    """Names of the folders a restore with this time has set aside."""
+    found = (OWN_FOLDER_RE.fullmatch(n) for n in sorted(os.listdir(roots.pioneer)))
+    return [m.group(0) for m in found if m and m.group(2) == "replaced" and m.group(3) == when]
+
+
+def half_done_restore(roots: Roots, stamp: str) -> str | None:
+    """Time of a restore of this stamp that replaced folders and never got to its end."""
+    note = _swap_note(roots, stamp)
+    if not note.is_file():
+        return None
+    when = _retry(lambda: note.read_text(encoding="ascii", errors="replace"))
+    return when if STAMP_RE.fullmatch(when) and replaced_folders(roots, when) else None
 
 
 def require_no_interrupted_restore(roots: Roots) -> None:
@@ -837,7 +863,7 @@ def _wrong_stamp_reason(roots: Roots, stamp: str) -> str | None:
     return None
 
 
-def confirm_restore(roots: Roots, stamp: str) -> None:
+def confirm_restore(roots: Roots, stamp: str, begun: str | None) -> None:
     """A wrong but valid stamp would replace weeks of work: ask before going back that far."""
     for leftover, started in interrupted_restores(roots):
         live = roots.pioneer / leftover.split(".", 1)[0]
@@ -849,11 +875,22 @@ def confirm_restore(roots: Roots, stamp: str) -> None:
     print(f"ACHTUNG: {reason}")
     print(f"Zurückspielen bringt deine Rekordbox-Bibliothek auf den Stand vom {when} Uhr.")
     print("Alles, was du danach in Rekordbox gemacht hast, fehlt dann.")
-    if not _ask_yes_no("Wirklich auf diesen alten Stand zurück?"):
+    swapped = ", ".join(n.split(".", 1)[0] for n in replaced_folders(roots, begun)) if begun else ""
+    if begun:
+        print(f"Ein Zurückspielen auf diesen Stand ist halb fertig, schon getauscht: {swapped}.")
+    if _ask_yes_no("Wirklich auf diesen alten Stand zurück?"):
+        return
+    if begun:
         raise Refusal(
-            "Es wurde nichts zurückgespielt: nimm den Zeitstempel der Prüfung, die du gerade "
-            "beenden willst."
+            f"Dieser Lauf hat nichts geändert, aber das Zurückspielen von vorher ist halb fertig "
+            f"(schon getauscht: {swapped}): öffne Rekordbox nicht, starte restore {stamp} erneut "
+            "und antworte mit j. Hast du seitdem schon normal mit Rekordbox gearbeitet, gib "
+            "stattdessen diese Meldung an Claude weiter."
         )
+    raise Refusal(
+        "Es wurde nichts zurückgespielt: prüfe den Zeitstempel. Stimmt er und willst du die "
+        f"Teständerungen loswerden, starte restore {stamp} erneut und antworte mit j."
+    )
 
 
 def restore(roots: Roots, stamp: str) -> int:
@@ -867,19 +904,26 @@ def restore(roots: Roots, stamp: str) -> int:
                 f"{roots.pioneer} ist jetzt eine Verknüpfung: gib diese Meldung an Claude weiter."
             )
         os.makedirs(_x(roots.pioneer), exist_ok=True)
-        now, swaps = _now(), []
+        # A run that died half way is continued under its own time, so that all folders it
+        # and this run set aside carry the same one.
+        begun = half_done_restore(roots, stamp)
+        now, swaps = begun or _now(), []
         for name, want in manifest.folders.items():
             if compare_folder(roots.pioneer / name, want, exact=False):
                 new = roots.pioneer / f"{name}{NEW}{stamp}" if want else None
                 swaps.append(Swap(roots.pioneer / name, new, _free(roots, name, REPLACED, now)))
+        # Folders to remove go first: until the last rename a ".lms-new-" folder is left, the
+        # sign for backup and verify that this restore is not finished.
+        swaps.sort(key=lambda s: s.new is not None)
         # Also proves that the session file is readable, before anything is touched.
         read_session(roots, stamp)
         if swaps:
-            confirm_restore(roots, stamp)
+            confirm_restore(roots, stamp, begun)
         _prepare(roots, manifest, swaps)
         if swaps:
             # Copying took a while: look again right before the live folders are touched.
             require_offline_and_closed()
+            _write_atomic(_swap_note(roots, stamp), now)
             _swap_all(swaps, stamp)
         for leftover, _ in interrupted_restores(roots):
             name = leftover.split(".", 1)[0]
@@ -894,9 +938,9 @@ def restore(roots: Roots, stamp: str) -> int:
         _show("Nach dem Zurückspielen abweichend", live)
         print(f"NICHT in Ordnung: bleib offline und starte restore {stamp} noch einmal.")
         return EXIT_DIFFERENCE
-    how = "Zurückgespielt und geprüft" if swaps else "Es war schon alles gleich"
+    how = "Zurückgespielt und geprüft" if swaps or begun else "Es war schon alles gleich"
     print(f"{how}: {manifest.file_count} Dateien wie in der Sicherung.")
-    kept = [str(s.replaced) for s in swaps if os.path.lexists(_x(s.replaced))]
+    kept = [str(roots.pioneer / n) for n in replaced_folders(roots, now)]
     _show("Aufgehoben, der Stand von vor dem Zurückspielen", kept)
     if kept:
         print("Lösche das erst, wenn dir in Rekordbox nichts fehlt. Der Weg dorthin zurück steht")
@@ -985,7 +1029,7 @@ def _swap_all(swaps: list[Swap], stamp: str) -> None:
                     f"PC neu, bleib offline und führe restore {stamp} noch einmal aus."
                 ) from undo
             raise Refusal(
-                f"{swap.target} wird noch von einem Programm benutzt, es wurde nichts geändert: "
+                f"{swap.target} wird noch von einem Programm benutzt, dieser Lauf hat nichts geändert: "
                 f"schließe es (auch Explorer-Fenster) und starte restore {stamp} erneut."
             ) from e
 
