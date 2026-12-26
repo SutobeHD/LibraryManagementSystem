@@ -609,7 +609,7 @@ def test_cancel_mid_scan_stops_quickly_and_keeps_finished_prints(tmp_path: Path)
 
     def gated(path: str, tracker: Any = None) -> afp.AudioFingerprint:
         calls.append(path)
-        if len(calls) > 8:  # both workers are mid-decode when the cancel arrives
+        if len(calls) > 8:  # from the ninth on, a decode lasts until the cancel
             cancelled.wait(60)
         return prints[path]
 
