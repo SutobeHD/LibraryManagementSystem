@@ -2796,9 +2796,12 @@ Key matching of the Track-Editor page.
 Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 
 - `neighbourIndex()` — Pure helpers of the Track-Editor page: times, list order, grid and status texts.
-- `gridEntries()` — export function flattenPlaylists(nodes, depth = 0) { return (nodes || []).flatMap((n) => { const fo…
-- `cueNotice()` — export function gridNotice(grid) { switch (grid?.state) { case 'ok': return grid.items?.length ?
-- `needsPoll()` — export function sourceLabel(edits, libraryMode) { if (!edits) return ''; const { cues, grid } = edi…
+- `openStep()` — What opening `next` changes while track `openId` is shown.
+- `libraryStep()` — export const libraryKeyOf = (status) => status?.loaded ?
+- `flattenPlaylists()` — export function refreshRows(rows, library) { const byId = new Map((library || []).map((t) => [edito…
+- `gridNotice()` — export function gridEntries(grid) { if (grid?.state !== 'ok') return []; return (grid.items || []).…
+- `sourceLabel()` — export function cueNotice(cues, none) { if (!cues || cues.state === 'loading') return 'Cues loading…
+- `needsPoll()` — export const isSettled = (state, attempt) => state.attempt === attempt && (state.status === 'error'…
 
 ### `frontend/src/components/trackEditor/openTrackEditor.js`
 
@@ -3594,7 +3597,7 @@ WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared acro
 
 ### `frontend/src/components/trackEditor/EditorTrackList.jsx`
 
-Track list of the page: the Collection, one playlist, or the list a track was opened from elsewhere (`opened`: `{ tracks, playlistId }`).
+Track list of the page: the Collection, one playlist, or the list a track was opened from elsewhere (`opened`: `{ tracks, playlistId, seria…
 
 - `COLLECTION()`
 - `OPENED()`

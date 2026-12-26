@@ -12,8 +12,13 @@ import {
     formatClock,
     gridEntries,
     gridNotice,
+    isSettled,
+    libraryKeyOf,
+    libraryStep,
     needsPoll,
     neighbourIndex,
+    openStep,
+    refreshRows,
     sourceLabel,
 } from './editorModel.js';
 import { isEditorList, onOpenTrackEditor, openTrackEditor } from './openTrackEditor.js';
@@ -134,6 +139,53 @@ test('previous / next follow the shown order', () => {
     assert.equal(neighbourIndex(list, 'a', 1, 1), 1);
     assert.equal(neighbourIndex(list, 'x', 1), -1);
     assert.equal(neighbourIndex([], 'a', 1), -1);
+});
+
+test('opening the open track again keeps its wave and only moves the row', () => {
+    const list = [{ id: 'a' }, { ID: 'b' }, { id: 'a' }];
+    assert.deepEqual(openStep('a', list[0], { list }), { load: false, row: 0 });
+    // The second "a" of a playlist, not the first one.
+    assert.deepEqual(openStep('a', list[2], { list, play: true }), { load: false, row: 2 });
+    assert.deepEqual(openStep('a', list[1], { list, play: true }), {
+        load: true,
+        row: 1,
+        autoplay: true,
+    });
+    assert.deepEqual(openStep('', { id: 'a' }), { load: true, row: -1, autoplay: false });
+});
+
+test('another library replaces what was read, the same one only refreshes it', () => {
+    const live = libraryKeyOf({ loaded: true, mode: 'live', path: '/db/master.db' });
+    const xml = libraryKeyOf({ loaded: true, mode: 'xml', path: '/a.xml' });
+    const otherXml = libraryKeyOf({ loaded: true, mode: 'xml', path: '/b.xml' });
+    assert.equal(libraryKeyOf({ loaded: false, mode: 'live' }), '');
+    assert.equal(libraryStep({ last: '', now: '' }, live), 'refresh');
+    assert.equal(libraryStep({ last: live, now: live }, ''), '');
+    assert.equal(libraryStep({ last: live, now: '' }, live), 'refresh');
+    assert.equal(libraryStep({ last: live, now: '' }, xml), 'replace');
+    assert.equal(libraryStep({ last: xml, now: xml }, otherXml), 'replace');
+    assert.equal(libraryStep({ last: xml, now: xml }, xml), '');
+});
+
+test('a refresh asks again after a settled answer', () => {
+    const edits = { cues: { state: 'ok' }, grid: { state: 'none' } };
+    assert.equal(isSettled({ status: 'ready', edits, attempt: 0 }, 0), true);
+    assert.equal(isSettled({ status: 'ready', edits, attempt: 0 }, 1), false);
+    assert.equal(isSettled({ status: 'error', edits: null, attempt: 1 }, 1), true);
+    const loading = { ...edits, grid: { state: 'loading' } };
+    assert.equal(isSettled({ status: 'ready', edits: loading, attempt: 1 }, 1), false);
+});
+
+test('an opened list takes over renamed files and keeps its order', () => {
+    const rows = [
+        { id: 'b', path: '/old.mp3', PlayedAt: 1 },
+        { id: 'gone', path: '/g.mp3' },
+    ];
+    const library = [{ id: 'a' }, { id: 'b', path: '/new.mp3' }];
+    assert.deepEqual(refreshRows(rows, library), [
+        { id: 'b', path: '/new.mp3', PlayedAt: 1 },
+        { id: 'gone', path: '/g.mp3' },
+    ]);
 });
 
 test('playlist picker keeps folders as headings', () => {

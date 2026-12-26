@@ -26,6 +26,41 @@ export function neighbourIndex(tracks, id, dir, hint = -1) {
     return next >= 0 && next < tracks.length ? next : -1;
 }
 
+/**
+ * What opening `next` changes while track `openId` is shown. The open track keeps its
+ * wave, so its sound and its Play button too: only the row in `list` moves.
+ */
+export function openStep(openId, next, { list = null, play = false } = {}) {
+    // By object, not by id: a playlist may hold the track twice.
+    const row = list ? list.indexOf(next) : -1;
+    return editorTrackId(next) === openId
+        ? { load: false, row }
+        : { load: true, row, autoplay: play };
+}
+
+/** Key of the loaded library, '' without one; a mode or XML file switch changes it. */
+export const libraryKeyOf = (status) =>
+    status?.loaded ? `${status.mode || 'loaded'}|${status.path || ''}` : '';
+
+/**
+ * What the page does when the library key goes from `seen.now` to `key`; `seen.last` is
+ * the last one that was not ''. 'replace': another library, nothing read before counts.
+ * 'refresh': the first one, or the same one loaded again. '' : nothing to do.
+ */
+export function libraryStep(seen, key) {
+    if (!key || key === seen.now) return '';
+    return seen.last && seen.last !== key ? 'replace' : 'refresh';
+}
+
+/** Rows of an opened list with their current library data; unknown rows stay. */
+export function refreshRows(rows, library) {
+    const byId = new Map((library || []).map((t) => [editorTrackId(t), t]));
+    return rows.map((t) => {
+        const now = byId.get(editorTrackId(t));
+        return now ? { ...t, ...now } : t;
+    });
+}
+
 /** Playlist tree -> picker rows `{ id, name, depth, folder }`; folders stay as headings. */
 export function flattenPlaylists(nodes, depth = 0) {
     return (nodes || []).flatMap((n) => {
@@ -75,6 +110,11 @@ export function sourceLabel(edits, libraryMode) {
         libraryMode === 'xml' || cues?.cue_source === 'xml' || cues?.base_cue_source === 'xml';
     return xml ? 'From Rekordbox XML' : 'From Rekordbox';
 }
+
+/** The answer in `state` is final and belongs to `attempt`: nothing to ask again. */
+export const isSettled = (state, attempt) =>
+    state.attempt === attempt &&
+    (state.status === 'error' || (state.status === 'ready' && !needsPoll(state.edits)));
 
 /** Still loading somewhere in the backend: ask again. */
 export const needsPoll = (edits) =>

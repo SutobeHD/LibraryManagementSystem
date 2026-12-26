@@ -104,7 +104,11 @@ const TransportBar = ({
             className="w-[74px] accent-amber2"
         />
         <span className="flex-1" />
-        <Toggle on={quantize} onClick={onQuantize} title="Clicks land on the nearest beat (Q)">
+        <Toggle
+            on={quantize}
+            onClick={onQuantize}
+            title="Clicks on the main waveform land on the nearest beat (Q)"
+        >
             Quantize
         </Toggle>
         <Toggle on={follow} onClick={onFollow} title="Keep the playhead in view while playing">

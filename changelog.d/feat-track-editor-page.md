@@ -1,4 +1,4 @@
 - Track-Editor:
   - Added: new page "Track-Editor" in the Editor workspace. It shows a library track's hot cues, memory cues, loops and beatgrid on the waveform, plays it and jumps to them by click or key (Space, arrows, 1-8, Q, + / -, Page Up / Down). The track list with playlist picker and search sits below. Read-only: cues and grid cannot be edited yet.
-  - Added: every track menu has "Im Track-Editor öffnen" and opens the page with the list and order the track was in.
+  - Added: the menu of every track table has "Im Track-Editor öffnen", which opens the page with the list and order the track was in.
   - Changed: the menu entry "Im Waveform-Editor öffnen" is now called "Im Studio öffnen", which is what it opens.

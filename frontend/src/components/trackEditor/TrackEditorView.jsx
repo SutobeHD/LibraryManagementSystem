@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Music } from 'lucide-react';
-import api from '../../api/api';
+import api, { fetchLibraryTracks } from '../../api/api';
 import { createPlayheadStore } from '../../audio/dawState/playheadStore';
 import { TRACK_EDITOR_ZOOM_DEFAULT, TRACK_EDITOR_ZOOM_STEPS } from '../../config/constants';
+import { onLibraryTracksChanged } from '../../utils/libraryEvents';
 import { announceSoundStart } from '../../utils/soundEvents';
 import CueList from './CueList';
 import CuePads from './CuePads';
@@ -13,7 +14,11 @@ import {
     editorTrackId,
     gridEntries,
     gridNotice,
+    libraryKeyOf,
+    libraryStep,
     neighbourIndex,
+    openStep,
+    refreshRows,
     sourceLabel,
 } from './editorModel';
 import EditorTrackList, { COLLECTION, OPENED } from './EditorTrackList';
@@ -121,7 +126,9 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
     const [sorted, setSorted] = useState([]);
     const [row, setRow] = useState(-1);
     const [autoplay, setAutoplay] = useState(false);
-    const [playing, setPlaying] = useState(false);
+    // Key of the wave that plays, '' while none does.
+    const [playingKey, setPlayingKey] = useState('');
+    const [seenLibrary, setSeenLibrary] = useState({ last: '', now: '' });
     // { key, duration } of the wave that is ready.
     const [audio, setAudio] = useState(null);
     const [attempt, setAttempt] = useState(0);
@@ -133,16 +140,44 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
     const rootRef = useRef(null);
     const waveRef = useRef(null);
 
-    const show = useCallback((next, { play = false, at = -1 } = {}) => {
-        setTrack(next);
-        setRow(at);
-        setAutoplay(play);
-        setPlaying(false);
-    }, []);
+    const trackId = editorTrackId(track);
+    const { status, edits, message, reload, refresh } = useTrackEdits(trackId || null, active);
+
+    const show = useCallback(
+        (next, options) => {
+            const step = openStep(trackId, next, options);
+            setRow(step.row);
+            if (!step.load) return;
+            setTrack(next);
+            setAutoplay(step.autoplay);
+            setPlayingKey('');
+        },
+        [trackId]
+    );
+    const startOver = useCallback(() => {
+        setAutoplay(false);
+        setPlayingKey('');
+        setAttempt((n) => n + 1);
+        reload();
+    }, [reload]);
+
+    const libraryMode = libraryStatus?.mode;
+    const libraryKey = libraryKeyOf(libraryStatus);
+    if (libraryKey !== seenLibrary.now) {
+        const step = libraryStep(seenLibrary, libraryKey);
+        setSeenLibrary({ last: libraryKey || seenLibrary.last, now: libraryKey });
+        if (step === 'refresh') refresh();
+        if (step === 'replace') {
+            startOver();
+            // Lists and playlist ids of the old library.
+            setOpened((last) => last && { serial: last.serial });
+            setSource(COLLECTION);
+        }
+    }
 
     if (request && request !== seenRequest) {
         setSeenRequest(request);
-        if (editorTrackId(request.track) !== editorTrackId(track)) show(request.track);
+        show(request.track, { list: request.tracks });
         if (request.tracks && !isEditorList(request.playlistId)) {
             setOpened((last) => ({
                 tracks: request.tracks,
@@ -153,25 +188,35 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
         }
     }
 
-    const trackId = editorTrackId(track);
-    const waveKey = `${trackId}:${attempt}`;
-    const { status, edits, message, reload } = useTrackEdits(trackId || null, active);
     const info = edits?.track;
+    // With the path: a renamed file needs a new wave.
+    const waveKey = `${trackId}:${attempt}:${info?.path || ''}`;
     const streaming = !!info?.streaming;
     const missing = !!info && !streaming && !info.file_exists;
     const mountWave = status === 'ready' && !streaming && !missing;
+    // A wave that is taken away falls silent without an event.
+    if (playingKey && !mountWave) setPlayingKey('');
+    const playing = playingKey === waveKey;
 
-    const libraryMode = libraryStatus?.mode;
-    const libraryKey = libraryStatus?.loaded ? String(libraryMode || 'loaded') : '';
-
-    // Opened before a library was there: ask again once it is.
-    const failedRef = useRef(false);
+    // Smart Rename, Batch Comment and merges change rows behind this page.
+    const openedSerial = opened?.tracks ? opened.serial : null;
     useEffect(() => {
-        failedRef.current = status === 'error';
-    }, [status]);
-    useEffect(() => {
-        if (libraryKey && failedRef.current) reload();
-    }, [libraryKey, reload]);
+        let current = true;
+        const stop = onLibraryTracksChanged(() => {
+            refresh();
+            if (openedSerial === null) return;
+            fetchLibraryTracks()
+                .then((res) => {
+                    if (!current) return;
+                    setOpened((last) => ({ ...last, tracks: refreshRows(last.tracks, res.data) }));
+                })
+                .catch((err) => console.error('[TrackEditor] opened list not refreshed', err));
+        });
+        return () => {
+            current = false;
+            stop();
+        };
+    }, [refresh, openedSerial]);
 
     const markers = useMemo(
         () => (edits?.cues?.state === 'ok' ? buildMarkers(edits.cues.items) : []),
@@ -195,20 +240,22 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
 
     const handlePlaying = useCallback(
         (now) => {
-            setPlaying(now);
+            setPlayingKey(now ? waveKey : '');
+            // Used up by the start; a pause must not leave it to the next track.
+            setAutoplay(false);
             if (!now) return;
             announceSoundStart('track-editor');
             onTakeOver?.();
         },
-        [onTakeOver]
+        [onTakeOver, waveKey]
     );
     const openFromList = useCallback(
         (next) => {
-            show(next);
+            show(next, { list: sorted });
             // Else the bottom Player would start its track again on leaving the page.
             onTakeOver?.();
         },
-        [show, onTakeOver]
+        [show, sorted, onTakeOver]
     );
     const handleReady = useCallback(
         (seconds) => setAudio({ key: waveKey, duration: seconds }),
@@ -219,10 +266,8 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
     const nextRow = neighbourIndex(sorted, trackId, 1, row);
     const goTo = (at) => {
         if (at < 0) return;
-        const next = sorted[at];
-        // A playlist can hold the same track twice in a row: nothing to load again.
-        if (editorTrackId(next) === trackId) setRow(at);
-        else show(next, { play: playing, at });
+        // `autoplay`: the track before this one was still loading.
+        show(sorted[at], { list: sorted, play: playing || autoplay });
     };
 
     const jump = useCallback((marker) => waveRef.current?.seek(marker.start), []);
@@ -235,12 +280,6 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
         setVolume(v);
         localStorage.setItem(VOLUME_KEY, String(v));
     };
-    const retry = () => {
-        setAutoplay(false);
-        setAttempt((n) => n + 1);
-        reload();
-    };
-
     const handleKey = (action) => {
         const wave = waveRef.current;
         switch (action.type) {
@@ -298,15 +337,15 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                 onPlaying={handlePlaying}
                 onReady={handleReady}
                 onFollowOff={() => setFollow(false)}
-                onRetry={retry}
+                onRetry={startOver}
             />
         );
     } else if (streaming) {
         wave = <WaveMessage text="Streaming track - no local file to show" />;
     } else if (missing) {
-        wave = <WaveMessage text={`File not found: ${info.path}`} onRetry={retry} />;
+        wave = <WaveMessage text={`File not found: ${info.path}`} onRetry={startOver} />;
     } else if (status === 'error') {
-        wave = <WaveMessage text={message} onRetry={retry} />;
+        wave = <WaveMessage text={message} onRetry={startOver} />;
     } else {
         wave = <WaveMessage text={message || 'Loading track...'} />;
     }

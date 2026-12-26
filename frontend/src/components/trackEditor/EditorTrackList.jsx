@@ -17,7 +17,7 @@ const INDENT = '\u00a0\u00a0';
 
 /**
  * Track list of the page: the Collection, one playlist, or the list a track was opened
- * from elsewhere (`opened`: `{ tracks, playlistId }`). `libraryKey` is '' until a library
+ * from elsewhere (`opened`: `{ tracks, playlistId, serial }`). `libraryKey` is '' until a library
  * is loaded and changes with it.
  */
 const EditorTrackList = ({
@@ -35,6 +35,13 @@ const EditorTrackList = ({
     const [query, setQuery] = useState('');
     const [version, setVersion] = useState(0);
     const deferredQuery = useDeferredValue(query);
+
+    // An old search could hide the track that was just opened with its list.
+    const [seenSerial, setSeenSerial] = useState(opened?.serial);
+    if (opened?.serial !== seenSerial) {
+        setSeenSerial(opened?.serial);
+        setQuery('');
+    }
 
     useEffect(() => onLibraryTracksChanged(() => setVersion((n) => n + 1)), []);
 
