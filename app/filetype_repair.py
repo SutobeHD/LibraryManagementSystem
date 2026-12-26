@@ -26,7 +26,7 @@ import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -184,7 +184,7 @@ def _manifest_path(batch_id: str) -> Path:
 
 def _new_batch_id() -> str:
     """Sortable UTC stamp that no manifest uses yet (the Windows clock ticks in 16 ms steps)."""
-    now = datetime.now(UTC)
+    now = datetime.now(timezone.utc)
     while _manifest_path(now.strftime(_BATCH_ID_FORMAT)).exists():
         now += timedelta(microseconds=1)
     return now.strftime(_BATCH_ID_FORMAT)
@@ -467,7 +467,7 @@ def start_repair(live: Any, db_path: str, limit: int | None = None) -> dict[str,
         snapshot = _snapshot(db_path)
         manifest: dict[str, Any] = {
             "batch_id": _new_batch_id(),
-            "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "db_path": db_path,
             "snapshot": snapshot,
             "new": NEW_CODE,
