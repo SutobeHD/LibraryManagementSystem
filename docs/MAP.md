@@ -56,6 +56,7 @@
 | `app/genre_atlas.py` | Genre suggestions from the genre-atlas snapshot (read-only, explainable). |
 | `app/import_tracker.py` | Per-file import-progress tracker — gives the frontend a live transparent |
 | `app/library_artwork.py` | Library artwork path -> image file on disk. |
+| `app/library_files.py` | What keeps an XML library file from getting lost when it is written or replaced. |
 | `app/library_format_swap.py` | Library-wide audio format conversion engine. |
 | `app/library_source.py` | LibrarySource — uniform abstraction over Live (master.db) and XML modes. |
 | `app/librosa_loader.py` | The only place in ``app/`` that imports librosa: call ``load_librosa()``. |
@@ -212,6 +213,7 @@
 | `frontend/src/config/constants.js` | Frontend-wide constants. |
 | `frontend/src/config/tagTaxonomy.js` | Tag chips for the Ranking view. |
 | `frontend/src/config/tagTaxonomy.test.js` | node --test frontend/src/config/tagTaxonomy.test.js Pure module, imports carry extensions — no resolver neede… |
+| `frontend/src/hooks/useLibraryNotices.js` | Shows what the backend did to the XML library file on its own: another program had replaced it (a dated copy … |
 | `frontend/src/hooks/useTaskPolling.js` | useTaskPolling — one shared poller per endpoint for background-task status. |
 | `frontend/src/hooks/useTaskPolling.test.js` | node:test for the shared task-polling store (refcount, back-off, pause, kick). |
 | `frontend/src/hooks/useVirtualRows.js` | Row windowing for long tables: only the rows in (and near) the viewport are mounted; spacers above and below … |
@@ -250,6 +252,8 @@
 | `frontend/src/utils/trackSort.test.js` | *(no module docstring)* |
 | `frontend/src/utils/xmlCleaner.js` | Texts and picks of the XML Cleaner (backend: app/xml_cleaner). |
 | `frontend/src/utils/xmlCleaner.test.js` | *(no module docstring)* |
+| `frontend/src/utils/xmlLibrary.js` | Opening and creating XML libraries (standalone mode) without losing one. |
+| `frontend/src/utils/xmlLibrary.test.js` | A library file is only created when the backend says it is missing, and only replaced after the user agreed. |
 | `frontend/src/components/ArtistHubView.jsx` | *(no module docstring)* |
 | `frontend/src/components/BackendExitedHint.jsx` | Toast body for a backend that ended without being asked to (hooks/useBackendLifecycle). |
 | `frontend/src/components/BatchEditBar.jsx` | *(no module docstring)* |
@@ -561,6 +565,7 @@
 | `tests/test_xml_cleaner_source.py` | XML Cleaner index: exact byte ranges, refused files, repaired characters. |
 | `tests/test_xml_generator.py` | Tests for app/xml_generator.py — Rekordbox collection XML export. |
 | `tests/test_xml_library_load.py` | Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``). |
+| `tests/test_xml_library_safe.py` | The XML library file is never lost: forbidden characters, crashes, other programs, /new. |
 | `tests/test_xml_upload.py` | POST /api/xml/import: refuse a live library, never lose the previous XML library. |
 | `tests/xml_cleaner_fixture.py` | A Rekordbox XML with every defect the XML Cleaner knows, for its tests. |
 

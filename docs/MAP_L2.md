@@ -547,6 +547,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 - `  RekordboxXMLDB.set_track_mytags()`
 - `  RekordboxXMLDB.delete_track()`
 - `  RekordboxXMLDB.save_xml()` — Write the library file now, pending debounce or not.
+- `  RekordboxXMLDB.start_empty()` — Become an empty library in ``path`` and write it; ``state`` = the file it replaces.
 - `RekordboxDB`
 - `  RekordboxDB.ensure_standalone_master_db()` — Create an empty master.db at our private location if Rekordbox isn't installed.
 - `  RekordboxDB.tracks()` — Track dict of the active backend, minus streaming tracks when hidden.
@@ -558,7 +559,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 - `  RekordboxDB.set_mode()`
 - `  RekordboxDB.load_library()`
 - `  RekordboxDB.unload_library()`
-- `  RekordboxDB.create_new_library()`
+- `  RekordboxDB.create_new_library()` — Start an empty XML library in ``path``; returns the dated copy of the file it replaced.
 - `  RekordboxDB.refresh_metadata()`
 - `  RekordboxDB.get_all_tracks()`
 - `  RekordboxDB.get_all_artists()`
@@ -785,6 +786,18 @@ Library artwork path -> image file on disk.
 - `legacy_covers_dirs()` — Folders older builds wrote imported covers to; read, never written.
 - `resolve_artwork_path()` — The image file a library artwork path points at.
 - `library_artwork_file()` — `resolve_artwork_path`, or None where the route would answer an error.
+
+### `app/library_files.py`
+
+What keeps an XML library file from getting lost when it is written or replaced.
+
+- `LibraryFileExists` — Refused: a new library would replace this file and the caller did not ask for that.
+- `LibraryNotSaved` — The library file could not be written; the file on disk is the old one.
+- `file_state()` — Identity of the file on disk, ``None`` when there is none.
+- `keep_dated_copy()` — Copy ``path`` to ``<stem>.<label>-<stamp><suffix>`` next to it; raises ``OSError``.
+- `write_clean_xml()` — Write ``tree`` as UTF-8 to ``path``, flushed to the disk, then prove it parses.
+- `add_notice()` — Tell the UI about something a save did that nobody asked for.
+- `notices_after()` — Notices newer than ``notice_id``, oldest first.
 
 ### `app/library_format_swap.py`
 
@@ -1075,6 +1088,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `set_lib_mode()`
 - `sync_lib()` — Persist the in-memory library.
 - `LoadLibReq`
+- `get_library_notices()` — What saves of the XML library did unasked (file changed outside, save failed).
 - `load_lib()` — Load or reload the library: master.db in live mode, else ``path`` or the open XML file.
 - `unload_lib()`
 - `rbx_export()` — Write tracks, one playlist/folder with its NODE tree, or the whole library with all
@@ -1105,7 +1119,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `restart()` — Re-exec a dev backend (``python -m app.main``).
 - `select_db_dialog()`
 - `NewLibReq`
-- `create_new_lib()`
+- `create_new_lib()` — Start an empty XML library.
 - `debug_load_xml()` — Debug-only: force-load a hardcoded rekordbox.xml.
 - `UsbProfileReq`
 - `UsbSyncReq`
@@ -1783,6 +1797,8 @@ Track-metadata field policy: which keys a library backend stores, and their valu
 - `UnknownTrackIds` — The update names track ids the library does not hold.
 - `TrackWriteFailed` — A library write failed partway through an update.
 - `writable_fields()` — Field keys ``backend`` (``"live"`` / ``"xml"``) persists.
+- `strip_xml_illegal()` — ``text`` without the characters XML 1.0 cannot carry.
+- `quote_xml_illegal()` — Percent-encode them instead, for a ``Location``: the reader decodes it to the same path.
 - `normalise_track_updates()` — Allowlist the keys and type-check every value.
 
 ### `app/usb_artwork.py`
@@ -2876,6 +2892,9 @@ Frontend-wide constants.
 - `METADATA_FIXER_REVIEW_GATE_TRACKS()` — "I reviewed N tracks" confirmation above this many tracks.
 - `USB_METADATA_SYNC_TIMEOUT_MS()` — Axios timeout for the USB metadata sync (POST /api/usb/sync sync_type=metadata).
 - `METADATA_SYNC_CONFLICT_ROWS()` — Conflict rows the metadata sync result lists before "+ N more".
+- `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
+- `LIBRARY_NOTICE_TOAST_MS()`
+- `LIBRARY_NOTICE_SEEN_KEY()`
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -2894,6 +2913,12 @@ Tag chips for the Ranking view.
 ### `frontend/src/config/tagTaxonomy.test.js`
 
 node --test frontend/src/config/tagTaxonomy.test.js Pure module, imports carry extensions — no resolver needed.
+
+### `frontend/src/hooks/useLibraryNotices.js`
+
+Shows what the backend did to the XML library file on its own: another program had replaced it (a dated copy was kept) or a save failed.
+
+- `useLibraryNotices()` — Shows what the backend did to the XML library file on its own: another program had replaced it (a d…
 
 ### `frontend/src/hooks/useTaskPolling.js`
 
@@ -3141,6 +3166,17 @@ Texts and picks of the XML Cleaner (backend: app/xml_cleaner).
 ### `frontend/src/utils/xmlCleaner.test.js`
 
 *(no module docstring)*
+
+### `frontend/src/utils/xmlLibrary.js`
+
+Opening and creating XML libraries (standalone mode) without losing one.
+
+- `openStandaloneLibrary()` — Opening and creating XML libraries (standalone mode) without losing one.
+- `createEmptyLibrary()` — Start an empty library.
+
+### `frontend/src/utils/xmlLibrary.test.js`
+
+A library file is only created when the backend says it is missing, and only replaced after the user agreed.
 
 ### `frontend/src/components/ArtistHubView.jsx`
 
@@ -8477,6 +8513,30 @@ Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``).
 - `test_create_playlist_route_says_why()`
 - `test_unload_leaves_no_playlist_an_edit_could_change()`
 - `test_imports_without_a_library_file_start_one()`
+
+### `tests/test_xml_library_safe.py`
+
+The XML library file is never lost: forbidden characters, crashes, other programs, /new.
+
+- `lib()`
+- `no_old_notices()`
+- `db()` — 20 tracks open from ``standalone.xml``, behind the routes.
+- `auth()`
+- `test_forbidden_characters_never_reach_the_file()`
+- `test_a_path_with_a_forbidden_character_still_finds_its_file()`
+- `test_a_file_that_does_not_parse_never_replaces_the_old_one()`
+- `test_crash_between_the_new_file_and_the_swap()`
+- `test_new_refuses_a_file_with_content()`
+- `test_new_with_replace_keeps_a_dated_copy()`
+- `test_new_creates_a_missing_or_empty_file()`
+- `test_new_that_cannot_be_written_leaves_the_library_open()`
+- `test_load_tells_missing_from_unreadable()`
+- `test_new_after_a_damaged_load_is_refused()` — The old standalone start: load failed, so create.
+- `test_foreign_version_is_kept_before_a_save()`
+- `test_same_size_and_other_mtime_counts_as_changed()`
+- `test_no_save_when_the_foreign_version_cannot_be_copied()`
+- `test_failed_swap_after_the_copy_does_not_copy_again()`
+- `test_failed_load_does_not_forget_the_file_state()`
 
 ### `tests/test_xml_upload.py`
 

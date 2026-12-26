@@ -15,6 +15,7 @@ import math
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any
+from urllib.parse import quote
 
 #: Keys ``LiveRekordboxDB.update_track_metadata`` writes to master.db.
 LIVE_WRITABLE_FIELDS: frozenset[str] = frozenset(
@@ -141,6 +142,16 @@ def _float_value(key: str, value: Any) -> float:
             if math.isfinite(number) and number >= 0:
                 return number
     raise InvalidTrackFieldValue(f"{key} must be a finite number >= 0, got {value!r}")
+
+
+def strip_xml_illegal(text: str) -> str:
+    """``text`` without the characters XML 1.0 cannot carry."""
+    return _XML_ILLEGAL.sub("", text)
+
+
+def quote_xml_illegal(location: str) -> str:
+    """Percent-encode them instead, for a ``Location``: the reader decodes it to the same path."""
+    return _XML_ILLEGAL.sub(lambda m: quote(m[0], errors="replace"), location)
 
 
 def _check_xml_text(key: str, value: str) -> None:
