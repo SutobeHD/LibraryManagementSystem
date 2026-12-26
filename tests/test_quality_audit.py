@@ -398,11 +398,9 @@ def test_scan_stops_and_resumes_without_remeasuring(
     sc.start(jobs, workers=1)
     gate.release()
     gate.release()
-    deadline = time.monotonic() + 5
-    while sc.status()["done"] < 2 and time.monotonic() < deadline:
-        time.sleep(0.01)
+    _wait_for(lambda: sc.status()["done"] == 2, "two files are measured")
     sc.stop()
-    assert sc.wait(5)
+    assert sc.wait(CHILD_LIFE_S)
     st = sc.status()
     assert st["state"] == "stopped" and st["done"] == 2 and st["measured"] == 2
     assert store.count_measurements() == 2
@@ -412,7 +410,7 @@ def test_scan_stops_and_resumes_without_remeasuring(
     for _ in range(4):
         gate.release()
     sc.start(jobs, workers=2)
-    assert sc.wait(5)
+    assert sc.wait(CHILD_LIFE_S)
     st = sc.status()
     assert st["state"] == "finished" and st["measured"] == 4
     assert store.count_measurements() == 6
@@ -429,7 +427,7 @@ def test_changed_file_is_stale_and_rescanned(
     monkeypatch.setattr(scanner, "measure_file", lambda p, listing, s=None: _fake_record(p))
     sc = scanner.QualityScanner()
     sc.start(scanner.scan_jobs(library_files), workers=2)
-    assert sc.wait(5)
+    assert sc.wait(CHILD_LIFE_S)
     Path(library_files[0]["path"]).write_bytes(b"changed and longer")
     scanner.clear_caches()
     jobs = scanner.scan_jobs(library_files)
@@ -585,11 +583,9 @@ def test_stop_with_every_worker_mid_decode_ends_stopped(
     for _ in range(40):
         sc = scanner.QualityScanner()
         sc.start(jobs, workers=4)
-        deadline = time.monotonic() + 5
-        while len(sc.status()["current"]) < 4 and time.monotonic() < deadline:
-            time.sleep(0.001)
+        _wait_for(lambda sc=sc: len(sc.status()["current"]) == 4, "all four workers measure")
         sc.stop()
-        assert sc.wait(5)
+        assert sc.wait(CHILD_LIFE_S)
         st = sc.status()
         assert st["state"] == "stopped" and st["done"] == 0
         assert not sc.is_running()
@@ -890,7 +886,7 @@ def test_tool_failure_stores_nothing_and_the_next_scan_retries(
     monkeypatch.setattr(scanner, "measure_file", measure)
     sc = scanner.QualityScanner()
     sc.start(scanner.scan_jobs(library_files), workers=2)
-    assert sc.wait(5)
+    assert sc.wait(CHILD_LIFE_S)
     st = sc.status()
     assert st["state"] == "finished" and st["failed"] == 1 and st["measured"] == 5
     assert st["last_error"] == "ToolFailure"
@@ -917,7 +913,7 @@ def test_an_id3_tag_mutagen_rejects_does_not_cost_the_measurement(
     tracks = [{"ID": "1", "Title": "v25", "path": str(f), "TotalTime": 2, "Bitrate": 320}]
     sc = scanner.QualityScanner()
     sc.start(scanner.scan_jobs(tracks), workers=1)
-    assert sc.wait(10)
+    assert sc.wait(CHILD_LIFE_S)
     st = sc.status()
     assert st["measured"] == 1 and st["failed"] == 0 and st["last_error"] is None
     assert store.count_measurements() == 1
@@ -961,7 +957,7 @@ def test_routes_scan_report_override_plan(quality_api: FastAPI) -> None:
 
             r = await c.post("/api/quality/scan", json={"track_ids": ["0", "1", "2"]})
             assert r.status_code == 200, r.text
-            assert scanner.scanner.wait(5)
+            assert scanner.scanner.wait(CHILD_LIFE_S)
             r = await c.get("/api/quality/status")
             assert r.json()["state"] == "finished" and r.json()["measured"] == 3
 
@@ -1031,7 +1027,7 @@ def test_a_renamed_file_keeps_its_measurement_and_override(
     async def run() -> None:
         async with _client(quality_api) as c:
             assert (await c.post("/api/quality/scan", json={"track_ids": ["1"]})).status_code == 200
-            assert scanner.scanner.wait(5)
+            assert scanner.scanner.wait(CHILD_LIFE_S)
             r = await c.post("/api/quality/track/1/override", json={"tier": "C", "note": "ear"})
             assert r.json()["tier"] == "C"
             old = _rename(library_files[1], "Artist - Title.mp3")
