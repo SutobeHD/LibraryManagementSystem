@@ -59,4 +59,4 @@ depends_on = ["external-track-match"]
 related = ["variant-detector", "quality-upgrade-finder", "artist-catalogue-diff"]
 todo = ["T-03 Gold-Set (10 h Labeln, Nutzer), danach T-05 Kalibrierung: Schwellen sind NICHT kalibriert", "T-09/T-10 EXT-Badge + Audit-Tab (noch keine UI)", "SoundCloud-Suche mit echtem Login prüfen", "T-06 Discogs-Abdeckung", "accept merkt nur vor, kein Download"]
 test = "testen"
-notes = "Bibliothekskopie 5075 Tracks: 34 haben schon eine längere Version (18 high, 12 medium, 4 low), nach Tags/Dateinamen gelesen 4 falsch (0/1/3). Index + alle Tracks ca. 0,3 s. SoundCloud nur mit Attrappe getestet. T-01, T-02, T-04, T-07, T-08 fertig."
+notes = "Bibliothekskopie 5075 Tracks: 34 haben schon eine längere Version (18 high, 12 medium, 4 low), nach Tags/Dateinamen gelesen 4 falsch (0/1/3). Index + alle Tracks ca. 0,3 s. Routen an der Kopie: Liste 34 in 0,37 s, Ausblenden + Zurücknehmen 34/33/34, ohne Sitzung 401, ohne Login nur Bibliothekstreffer + Hinweis. SoundCloud nur mit Attrappe getestet. T-01, T-02, T-04, T-07, T-08 fertig."

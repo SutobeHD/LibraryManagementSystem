@@ -30,6 +30,7 @@ from app import (
     rbep_parser,
 )
 from app.artist_store import schema as artist_schema
+from app.extended_finder import store as extended_store
 from app.metadata_fixer import schema as fixer_schema
 from app.quality_audit import store as quality_store
 from app.track_edits import schema as edits_schema
@@ -42,6 +43,7 @@ LOCAL: dict[str, tuple[Callable[[], Path], str]] = {
     "auth": (auth._token_file_path, ".session-token"),
     "auth_db": (auth_db._db_path, "auth.db"),
     "artist_store": (artist_schema._db_path, "artists.db"),
+    "extended_finder": (extended_store.db_path, "track_suggestions.db"),
     "metadata_fixer": (fixer_schema._db_path, "metadata_fixer_log.db"),
     "quality_audit": (quality_store.db_path, "quality_audit.db"),
     "track_edits": (edits_schema._db_path, "track_edits.db"),
@@ -235,10 +237,11 @@ platformdirs.user_cache_dir = lambda app, **_: str(Path(fake) / "Caches" / app)
 import app.main
 from app import auth_db, library_artwork
 from app.artist_store import schema as artists
+from app.extended_finder import store as extended
 from app.metadata_fixer import schema as fixer
 from app.quality_audit import store as quality
 from app.track_edits import schema as edits
-for module in (auth_db, artists, fixer, quality, edits):
+for module in (auth_db, artists, extended, fixer, quality, edits):
     module._connect()
 print("@@RESULT@@" + json.dumps(str(library_artwork.COVERS_DIR)))
 """
