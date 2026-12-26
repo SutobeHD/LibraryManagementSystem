@@ -17,6 +17,7 @@ import {
     settle,
     until,
     useCallback,
+    useEffect,
     useRef,
     useState,
 } from '../artistHub/useArtistCatalogue.test.fake-react.mjs';
@@ -32,24 +33,42 @@ import {
     files,
     hold,
     prompts,
+    questions,
     resetStubs,
     toasts,
     waveformLevel,
     writes,
 } from './dawProjectFlow.test.stubs.mjs';
 
+// `view`: whether the Studio is visible, and the row picked in another view (main.jsx).
 const useDaw = () => {
     const [state, setState] = useState(() => createInitialState());
     const dispatch = useCallback((action) => setState((s) => dawReducer(s, action)), []);
     const [activeTrack, setActiveTrack] = useState(null);
-    const { skipNextAutoLoad, loads, ...project } = useDawProject({
+    const [active, setActive] = useState(true);
+    const [row, setRow] = useState(null);
+    const { skipNextAutoLoad, loads, mayReplace, keepOpenTrack, ...project } = useDawProject({
         state,
         dispatch,
         setActiveTrack,
+        active,
     });
+    useEffect(() => {
+        if (row) {
+            project.pickTrack(row).then(() => setRow((picked) => (picked === row ? null : picked)));
+        }
+    }, [row]);
     const hasInitialized = useRef(false);
-    useTrackLoader({ activeTrack, dispatch, skipNextAutoLoad, loads, hasInitialized });
-    return { state, dispatch, setActiveTrack, ...project };
+    useTrackLoader({
+        activeTrack,
+        dispatch,
+        skipNextAutoLoad,
+        loads,
+        mayReplace,
+        keepOpenTrack,
+        hasInitialized,
+    });
+    return { state, dispatch, setActive, setRow, ...project };
 };
 
 const audioOf = (title) => `C:/Music/${title}.flac`;
@@ -57,6 +76,14 @@ const putProject = (name, content = FIXTURE) =>
     files.set(name.toLowerCase(), { name, content: content.replace(/\n/g, '\r\n') });
 const contentOf = (name) => files.get(name.toLowerCase()).content;
 const titleIn = (name) => parseRbep(contentOf(name)).tracks[0].song.title;
+
+const trackRow = (title, path = audioOf(title)) => ({
+    id: path,
+    Title: title,
+    Artist: 'Artist',
+    BPM: 120,
+    path,
+});
 
 /** The editor with what the user does in it; every step waits until the hooks are idle. */
 const openEditor = async () => {
@@ -72,10 +99,15 @@ const openEditor = async () => {
             return hook.current.state;
         },
         dispatch: (type, payload) => hook.current.dispatch({ type, payload }),
+        // Double click in the DAW browser
         loadTrack: (title, path = audioOf(title)) =>
-            step((daw) =>
-                daw.setActiveTrack({ id: path, Title: title, Artist: 'Artist', BPM: 120, path })
-            ),
+            step((daw) => daw.pickTrack(trackRow(title, path), { reload: true })),
+        // Row click in the library view; the list hands out the same object every time
+        clickRow: (row) => step((daw) => daw.setRow(row)),
+        show: (active) => step((daw) => daw.setActive(active)),
+        get asking() {
+            return hook.current.asking;
+        },
         openProject: (name) =>
             step((daw) => daw.handleOpenProject({ name, filename: `${name}.rbep` })),
         pickFile: (name, content) =>
@@ -272,7 +304,9 @@ test('a library track carries nothing of the project that was open before it', a
     daw.dispatch('SET_SNAP_DIVISION', '1/16');
     const stops = engine.stops;
 
-    await daw.loadTrack('Bbb');
+    const loading = daw.loadTrack('Bbb');
+    await answer('discard');
+    await loading;
     const stopped = engine.stops - stops;
     const untouched = await openEditor();
     await untouched.loadTrack('Bbb');
@@ -408,4 +442,272 @@ test('late waveform peaks of the track before are dropped', async () => {
     const level = waveformLevel(audioOf('Bbb'));
     assert.deepEqual(daw.state.bandPeaks.low, [{ min: -level, max: level }]);
     assert.deepEqual(daw.state.fallbackPeaks, [{ path: audioOf('Bbb') }]);
+});
+
+// ── Unsaved edits ──────────────────────────────────────────────────────────
+
+const other = FIXTURE.replace('C:/Music/test.flac', audioOf('Bbb'));
+/** Every way another track or project gets into the editor; none is awaited, a dialog may open. */
+const waysIn = {
+    'library row': (daw) => daw.clickRow(trackRow('Bbb')),
+    'DAW browser track': (daw) => daw.loadTrack('Bbb'),
+    'project from the list': (daw) => daw.openProject('Other'),
+    'project file': (daw) => daw.pickFile('Other.rbep', other),
+};
+
+/** 'Aaa' with a hot cue that is in no file. */
+const openEdited = async () => {
+    putProject('Other', other);
+    const daw = await openEditor();
+    await daw.loadTrack('Aaa');
+    addCue(daw);
+    return daw;
+};
+const addCue = (daw, index = 0) =>
+    daw.dispatch('SET_HOT_CUE', { index, cue: { name: 'A', time: 4 + index } });
+const openFile = (daw) => daw.state.trackMeta.filepath;
+const cues = (daw) => daw.state.hotCues.filter(Boolean).length;
+const question = (n = 1) => until(() => questions[n - 1], `question ${n}`);
+const answer = async (value, n = 1) => {
+    (await question(n)).answer(value);
+    await settle();
+};
+const isOpen = (daw, title) => until(() => openFile(daw) === audioOf(title), `${title} open`);
+const noLoadingToast = () =>
+    assert.deepEqual(
+        [...toasts.values()].filter(({ type }) => type === 'loading'),
+        []
+    );
+
+for (const [way, load] of Object.entries(waysIn)) {
+    test(`${way}, nothing unsaved: loads without a question`, async () => {
+        putProject('Other', other);
+        const daw = await openEditor();
+        await daw.loadTrack('Aaa');
+        await load(daw);
+        await isOpen(daw, 'Bbb');
+        assert.equal(questions.length, 0);
+    });
+
+    test(`${way}, unsaved edit, Discard: loads, nothing is written`, async () => {
+        const daw = await openEdited();
+        load(daw);
+        const asked = await question();
+        assert.deepEqual(
+            [asked.confirmLabel, asked.discardLabel, asked.cancelLabel],
+            ['Save', 'Discard', 'Cancel']
+        );
+        assert.match(asked.message, /Aaa \(Edit\)/);
+        assert.equal(daw.asking, true);
+        assert.equal(openFile(daw), audioOf('Aaa'));
+        await answer('discard');
+        await isOpen(daw, 'Bbb');
+        assert.equal(daw.asking, false);
+        assert.deepEqual(writes, []);
+        assert.equal(questions.length, 1);
+    });
+
+    test(`${way}, unsaved edit, Save: writes the edit, then loads`, async () => {
+        const daw = await openEdited();
+        load(daw);
+        await answer(true);
+        await isOpen(daw, 'Bbb');
+        assert.deepEqual(writes, [{ name: 'Aaa (Edit)', overwrite: false }]);
+        assert.equal(parseRbep(contentOf('Aaa (Edit)')).tracks[0].cuePoints.length, 1);
+        assert.equal(questions.length, 1);
+    });
+
+    test(`${way}, unsaved edit, Cancel: all stays, the same pick asks again`, async () => {
+        const daw = await openEdited();
+        const before = daw.state;
+        const again = way === 'library row' ? trackRow('Bbb') : null;
+        const pick = () => (again ? daw.clickRow(again) : load(daw));
+        pick();
+        await answer(false);
+        assert.equal(daw.state, before);
+        assert.deepEqual(writes, []);
+        noLoadingToast();
+        pick();
+        await answer('discard', 2);
+        await isOpen(daw, 'Bbb');
+    });
+
+    test(`${way}: a failed save or a cancelled name loads nothing`, async () => {
+        const daw = await openEdited();
+        const before = daw.state;
+        putProject('Aaa (Edit)', other); // the name is taken: Save asks for one
+        load(daw);
+        await answer(true);
+        (await namePrompt()).answer(null);
+        await settle();
+        assert.equal(daw.state, before);
+
+        const written = hold('save');
+        load(daw);
+        await answer(true, 2);
+        (await until(() => prompts[1], 'the second name prompt')).answer('Free');
+        await until(() => arrived('save'), 'the write');
+        written(Promise.reject(new Error('disk full')));
+        await settle();
+        assert.equal(daw.state, before);
+        assert.deepEqual(writes, []);
+        assert.equal(questions.length, 2);
+        assert.ok(toasts.has('Save failed: disk full'));
+    });
+
+    test(`${way}: edited while the new audio decodes, asks before it replaces that`, async () => {
+        putProject('Other', other);
+        const daw = await openEditor();
+        await daw.loadTrack('Aaa');
+        const decoded = hold(`audio ${audioOf('Bbb')}`);
+        load(daw);
+        await decoding('Bbb');
+        addCue(daw);
+        const before = daw.state;
+        decoded();
+        await answer(false);
+        assert.equal(daw.state, before);
+        noLoadingToast();
+        load(daw);
+        await answer('discard', 2);
+        await isOpen(daw, 'Bbb');
+    });
+}
+
+test('an edit made after Discard, while the audio decodes, is asked about again', async () => {
+    const daw = await openEdited();
+    const decoded = hold(`audio ${audioOf('Bbb')}`);
+    daw.loadTrack('Bbb');
+    await answer('discard');
+    await decoding('Bbb');
+    addCue(daw, 1);
+    decoded();
+    await answer(false, 2);
+    assert.equal(openFile(daw), audioOf('Aaa'));
+    assert.equal(cues(daw), 2);
+});
+
+test('Discard, then the load fails: the edits are still there and still asked about', async () => {
+    const daw = await openEdited();
+    engine.missing.add(audioOf('Bbb'));
+    daw.loadTrack('Bbb');
+    await answer('discard');
+    assert.equal(cues(daw), 1);
+    daw.loadTrack('Ccc');
+    await question(2);
+    assert.equal(openFile(daw), audioOf('Aaa'));
+});
+
+test('a track whose load failed can be picked again', async () => {
+    const daw = await openEdited();
+    const row = trackRow('Bbb');
+    engine.missing.add(audioOf('Bbb'));
+    daw.clickRow(row);
+    await answer('discard');
+    assert.equal(openFile(daw), audioOf('Aaa'));
+    engine.missing.clear();
+    daw.clickRow(row);
+    await answer('discard', 2);
+    await isOpen(daw, 'Bbb');
+});
+
+test('an edit made while Save writes is not lost: nothing is loaded', async () => {
+    const daw = await openEdited();
+    const written = hold('save');
+    daw.loadTrack('Bbb');
+    await answer(true);
+    await until(() => arrived('save'), 'the write');
+    addCue(daw, 1);
+    written();
+    await settle();
+    assert.equal(openFile(daw), audioOf('Aaa'));
+    assert.equal(cues(daw), 2);
+    assert.equal(daw.state.project.dirty, true);
+});
+
+test('a pick while the Studio is hidden waits for it, the latest one wins', async () => {
+    const daw = await openEdited();
+    await daw.show(false);
+    await daw.clickRow(trackRow('Bbb'));
+    await daw.clickRow(trackRow('Ccc'));
+    assert.equal(questions.length, 0);
+    assert.equal(openFile(daw), audioOf('Aaa'));
+
+    await daw.show(true);
+    await answer('discard');
+    assert.equal(openFile(daw), audioOf('Ccc'));
+    assert.equal(questions.length, 1);
+});
+
+test('a hidden pick is dropped when the open track is picked after it', async () => {
+    const daw = await openEdited();
+    await daw.show(false);
+    await daw.clickRow(trackRow('Bbb'));
+    await daw.clickRow(trackRow('Aaa'));
+    await daw.show(true);
+    assert.equal(questions.length, 0);
+    assert.equal(cues(daw), 1);
+});
+
+test('picking the track that is open changes nothing and asks nothing', async () => {
+    const daw = await openEdited();
+    const before = daw.state;
+    await daw.clickRow(trackRow('Aaa'));
+    await daw.loadTrack('Aaa');
+    assert.equal(daw.state, before);
+    assert.equal(questions.length, 0);
+});
+
+test('a second pick while the question is open: one question, the latest pick is loaded', async () => {
+    const daw = await openEdited();
+    daw.loadTrack('Bbb');
+    await question();
+    daw.loadTrack('Ccc');
+    await settle();
+    await answer('discard');
+    assert.equal(openFile(daw), audioOf('Ccc'));
+    assert.equal(questions.length, 1);
+});
+
+test('Cancel also holds against a load that is still decoding, and it can be picked again', async () => {
+    const daw = await openEditor();
+    await daw.loadTrack('Aaa');
+    const row = trackRow('Bbb');
+    const decoded = hold(`audio ${audioOf('Bbb')}`);
+    daw.clickRow(row);
+    await decoding('Bbb');
+    addCue(daw);
+    daw.loadTrack('Ccc');
+    await answer(false);
+    daw.clickRow(row); // before the first decode is through
+    await answer('discard', 2);
+    decoded();
+    await isOpen(daw, 'Bbb');
+    assert.equal(questions.length, 2);
+});
+
+test('a second save while the first one runs is the same save', async () => {
+    const daw = await openEdited();
+    const written = hold('save');
+    const first = daw.save();
+    await until(() => arrived('save'), 'the write');
+    const second = daw.save();
+    await settle();
+    written();
+    assert.deepEqual([await first, await second], [true, true]);
+    assert.deepEqual(writes, [{ name: 'Aaa (Edit)', overwrite: false }]);
+    assert.equal(prompts.length, 0);
+});
+
+test('a project picked first does not replace a later one because its file was read slower', async () => {
+    putProject('Slow', FIXTURE.replace('C:/Music/test.flac', audioOf('Aaa')));
+    putProject('Other', other);
+    const daw = await openEditor();
+    const read = hold('project Slow');
+    const slow = daw.openProject('Slow');
+    await until(() => arrived('project Slow'), 'the read of Slow');
+    await daw.openProject('Other');
+    read();
+    await slow;
+    assert.equal(openFile(daw), audioOf('Bbb'));
 });
