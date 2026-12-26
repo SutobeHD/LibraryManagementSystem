@@ -70,6 +70,9 @@ def _isolate_host_dirs() -> Path:
     for key, path in dirs.items():
         path.mkdir(parents=True, exist_ok=True)
         os.environ[key] = str(path)
+    # Analysis workers are fresh processes: they inherit this variable, but not the
+    # platformdirs patch below.
+    os.environ["LMS_TRACK_VECTORS_DB"] = str(root / "track_vectors.db")
     # Tests that need a working keyring install their own backend in-test.
     os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.fail.Keyring"
 

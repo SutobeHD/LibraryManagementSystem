@@ -3157,6 +3157,14 @@ def run_full_analysis(
             except Exception as e:
                 logger.debug(f"Cache put failed: {e}")
 
+            # Sound vector for "similar tracks": own store, never part of the result.
+            try:
+                from .track_vector_builder import store_track_vector
+
+                store_track_vector(file_path, y, sr, result)
+            except Exception as e:
+                logger.warning(f"op=vector_extraction_failed err={type(e).__name__}: {e}")
+
         emit("done", 100)
         return result
 
