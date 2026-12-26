@@ -21,13 +21,11 @@ id = "frameless-window"
 group = "Navigation & Fenster"
 name = "Rahmenloses Fenster"
 status = "shipped"
-test = "testen"
+test = "getestet"
+tested = "2026-12-26"
 desc = "decorations:false, eigene Min/Max/Close, startDragging, Doppelklick maximiert."
-user_part = "Fenster in der installierten App mit der echten Maus ziehen und per Doppelklick maximieren (30 Sekunden)"
-user_only = true
 related = ["system-lifecycle-routes"]
-todo = ["Mit echter Maus prüfen (30 s): Fenster an der Top-Bar und an der Leiste im Select-Mode ziehen; Doppelklick maximiert und stellt wieder her"]
-notes = "PC-Test 2026-11-28/29 (Release-EXE + Debug-EXE, Fensterzustand per user32 gelesen): Minimize -> IsIconic; Wiederherstellen -> altes Rect; Maximize -> IsZoomed, Rect [-8,-8,2568,1400], Inhalt 2560x1392 = Arbeitsbereich (Taskleiste frei); nochmal -> altes Rect; Close -> Shutdown + Prozess weg (2,1 s). Gefixt: (1) Auswahl-, XML- und Lade-Overlay (fixed inset-0, z-110/120) verdeckten die Top-Bar: im 'Select Mode'-Bildschirm (Erststart, nach Unload, bei jedem Release-Start ~2 s) gab es keine Fensterknöpfe und keine Zieh-Fläche (Hit-Test: alle drei Knöpfe unter dem Overlay). Die Overlays tragen jetzt eine eigene Leiste (OverlayWindowBar). (2) Doppelklick maximiert beim zweiten mousedown (detail===2, wie Tauris drag.js) statt über ein dblclick-Event, das nach startDragging am OS-Verschiebe-Loop hängt. Mit synthetischer, vertrauenswürdiger Maus (CDP) geprüft, Top-Bar und Overlay-Leiste: Einzelklick ändert nichts, Doppelklick maximiert bzw. stellt wieder her, Klick auf Minimize/Maximize wirkt, start_dragging-IPC ok. NICHT prüfbar ohne echte Maus: das Ziehen selbst (der OS-Verschiebe-Loop läuft nur bei gedrückter Taste) und der Doppelklick mit Hardware. Close ruft vorher /api/system/shutdown. Code in main.jsx + tauri.conf.json. 2026-11-07 tauri dev (PR #60): Close -> /api/system/shutdown -> Backend sauber beendet; Ziehen/Doppelklick weiter ungeprüft."
+notes = "PC-Test 2026-11-28/29 (Release-EXE + Debug-EXE, Fensterzustand per user32 gelesen): Minimize -> IsIconic; Wiederherstellen -> altes Rect; Maximize -> IsZoomed, Rect [-8,-8,2568,1400], Inhalt 2560x1392 = Arbeitsbereich (Taskleiste frei); nochmal -> altes Rect; Close -> Shutdown + Prozess weg (2,1 s). Gefixt: (1) Auswahl-, XML- und Lade-Overlay (fixed inset-0, z-110/120) verdeckten die Top-Bar: im 'Select Mode'-Bildschirm (Erststart, nach Unload, bei jedem Release-Start ~2 s) gab es keine Fensterknöpfe und keine Zieh-Fläche (Hit-Test: alle drei Knöpfe unter dem Overlay). Die Overlays tragen jetzt eine eigene Leiste (OverlayWindowBar). (2) Doppelklick maximiert beim zweiten mousedown (detail===2, wie Tauris drag.js) statt über ein dblclick-Event, das nach startDragging am OS-Verschiebe-Loop hängt. Mit synthetischer, vertrauenswürdiger Maus (CDP) geprüft, Top-Bar und Overlay-Leiste: Einzelklick ändert nichts, Doppelklick maximiert bzw. stellt wieder her, Klick auf Minimize/Maximize wirkt, start_dragging-IPC ok. NICHT prüfbar ohne echte Maus: das Ziehen selbst (der OS-Verschiebe-Loop läuft nur bei gedrückter Taste) und der Doppelklick mit Hardware. Close ruft vorher /api/system/shutdown. Code in main.jsx + tauri.conf.json. 2026-11-07 tauri dev (PR #60): Close -> /api/system/shutdown -> Backend sauber beendet; Ziehen/Doppelklick weiter ungeprüft. Antwort des Nutzers 2026-12-26 auf die Prüf-Frage (Fenster ziehen, Doppelklick): 'ist gut so'."
 
 [[feature]]
 id = "boot-splash"
@@ -54,7 +52,7 @@ tested = "2026-11-22"
 desc = "react-hot-toast global + eigener ToastContext/useToast."
 paths = ["frontend/src/components/ToastContext.jsx"]
 todo = ["Fehler-Toast im PC-Test nicht beobachtet", "Texte gemischt Deutsch/Englisch"]
-notes = "PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): Erfolgs-Toasts bei Playlist-, Ordner-, Track-Aktionen. Zwei Systeme parallel (31 Dateien hot-toast, 6 useToast)."
+notes = "PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): Erfolgs-Toasts bei Playlist-, Ordner-, Track-Aktionen. Zwei Systeme parallel (Zählung 2026-12-26 auf ccf09a5: 267 Aufrufe in 41 Dateien hot-toast, 79 in 9 Dateien useToast)."
 
 [[feature]]
 id = "toast-notification-ux"
@@ -63,11 +61,12 @@ parent = "toast-notifications"
 name = "Toast-UX überarbeiten"
 status = "research"
 research = "toast-notification-ux"
-branch = "claude/intelligent-volhard-08ac03"
-desc = "Limit/Dedup, Position oben rechts, eckiges amber-Styling statt grüner Pille."
-user_part = "Einen Entwurf auswählen"
-todo = ["Stage-1-Draft", "klickbares Mockup"]
-notes = "Doc nur auf Branch (Port auf 485cbfe). Klein genug zum direkten Umsetzen."
+branch = "docs/plan-toast-notifications"
+desc = "Ein Toast-Host: gleiche Meldung = ein Kasten mit Zähler, max. 3 sichtbar, oben rechts, Fehler mit Details; danach stille Fehler, Ladefehler in Listen, Job-Ende im Import-Banner, Undo."
+paths = ["docs/research/mockups/toast-notification-ux.html"]
+user_part = "Plan freigeben: Ecke, Fehlerdauer, Job-Zentrale ja/nein, Sprache, nur Task 1 oder alle sechs"
+todo = ["Freigabe (approvalgate), dann Task 1: ToastHost + Regeln", "11 stille Fehlschläge nach einem Klick (2 davon ohne catch: Playlist öffnen = Lade-Spinner bleibt, Label/Album anklicken = alte Trackliste bleibt) und ~27 Ladefehler, die wie leere Listen aussehen (Liste im Plan F4)", "6 Langläufer ohne Endmeldung bei verlassener Ansicht, Import-Banner verschwindet auch bei Fehlern kommentarlos (Plan F5)", "USB Sync all: 10-s-Client-Limit meldet Fehlschlag, während das Backend weiterläuft (gelesen, nicht ausgeführt; USB-Branches)"]
+notes = "Plan 2026-12-26: 346 Toast-Aufrufe in 50 Dateien, nur 20 mit id. Store-Messung (react-hot-toast 2.6.0 in Node): 25x gleiche Meldung = 20 Kästen, mit Prototyp-Regel 1 Kasten mit Zähler 25; ein stehender Fehler wird heute nach 20 weiteren Meldungen verdrängt. Deckel 8 im Host (dazu React 18.3.1, Node), danach je 40 verschiedene Meldungen: mit der ersten Regel blieb er nur bei 40 Erfolgsmeldungen einzeln; mit der Regel 'duration Infinity = angeheftet, nach Schwall neu einsetzen' blieb er bei Erfolg, Fehler und Fehler mit Details, einzeln und alle in einem Tick. Nichts gebaut, Mockup nicht im Browser geprüft."
 
 [[feature]]
 id = "confirm-prompt-modals"

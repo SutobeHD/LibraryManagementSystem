@@ -71,6 +71,177 @@ feature = "recording-booth"
 gate = "recording-booth"
 
 [[decision]]
+id = "plan-kurzmeldungen"
+frage = "Plan freigeben: alle Kurzmeldungen der App einheitlich an einer Stelle"
+erklaerung = "Heute sehen die kurzen Meldungen je nach Seite anders aus, und mancher Fehler bleibt stumm. Künftig erscheinen sie einheitlich oben rechts, höchstens drei zugleich, und Wiederholungen werden zusammengezählt. Fehler bleiben länger stehen, und lange Aufgaben melden ihr Ende. Deine Daten sind nicht betroffen, eine Meldung kann aber kurz einen Knopf oben rechts verdecken."
+optionen = [
+  "Freigeben: alles, Schritt für Schritt",
+  "Freigeben: nur der erste Schritt",
+  "Überarbeiten: anders aussehen",
+  "Nicht bauen",
+]
+empfehlung = "Freigeben: alles, Schritt für Schritt - jeder Schritt lässt sich einzeln zurücknehmen. Die Texte bleiben Englisch wie der Rest der App."
+status = "offen"
+datum = "2026-12-26"
+feature = "toast-notification-ux"
+gate = "toast-notification-ux"
+
+[[decision]]
+id = "plan-genres-aufraeumen"
+frage = "Plan freigeben: Genres aufräumen (gleiche Genres unter einem Namen)"
+erklaerung = "Eine neue Seite listet alle deine Genres und zeigt, welche Namen wohl dasselbe meinen. Zusammengelegt wird nur, was du anklickst, und jeder Lauf lässt sich zurücknehmen. Das ändert das Genre in deiner Rekordbox-Sammlung, vor betroffenen Smart Playlists warnt die Seite. Zuerst wird gezählt: Gibt es kaum doppelte Schreibweisen, hören wir dort auf."
+optionen = [
+  "Freigeben",
+  "Freigeben: neue Importe auch automatisch angleichen",
+  "Überarbeiten: nur anzeigen, nichts ändern",
+  "Nicht bauen",
+]
+empfehlung = "Freigeben - neue Importe bleiben, wie sie sind, und Tracks mit mehreren Genres werden nur aufgelistet. In die Musikdateien schreibt die App nur, wenn du das in den Einstellungen erlaubt hast."
+status = "offen"
+datum = "2026-12-26"
+feature = "genre-normalization"
+gate = "metadata-genre-normalization"
+
+[[decision]]
+id = "artist-hub-abnahme"
+frage = "Artist Hub abnehmen (Owner-Sign-off)?"
+erklaerung = "Du willst ihn selbst ausprobieren - er muss funktionieren. PC-Test 2026-11-29/30 ist grün; nach deinem Sign-off wird das Research-Doc implemented_."
+optionen = [
+  "Abnehmen",
+  "Mängelliste zurückgeben",
+]
+empfehlung = "Durchklicken: Hub, Local Tracks, Merge + Revert, Katalog, Sync-Panel - Mängel als todo zurück."
+status = "offen"
+datum = "2026-12-01"
+feature = "artist-hub"
+
+[[decision]]
+id = "hw-xml-import-rekordbox"
+frage = "Hardware-Test: exportierte XML in echtes Rekordbox importieren"
+erklaerung = "Prüft Cues, Loops, Ratings und Playlists aus dem XML-Export im echten Rekordbox."
+optionen = [
+  "Passt alles",
+  "Cues oder Loops stimmen nicht",
+  "Playlists oder Bewertungen stimmen nicht",
+  "Import klappt nicht",
+]
+empfehlung = "Kleine Playlist exportieren, in Rekordbox importieren, Cues an 2-3 Tracks vergleichen."
+status = "offen"
+datum = "2026-12-01"
+feature = "rekordbox-xml-bridge"
+
+[[decision]]
+id = "hw-cdj-test"
+frage = "Hardware-Test am CDJ-3000 (vielleicht Freitag)"
+erklaerung = "Checkliste: python scripts/validate_real_world.py checklist - Tempo/Länge, Cover/Waveform, Grid auf dem Kick, Cues, Sync-Drift, Stick mit mehr als 16 Tracks. Deine Antwort am 26.12.: 'kann ich nicht so schnell maCHEN'."
+optionen = [
+  "Alles ok",
+  "Tempo oder Länge falsch",
+  "Cover oder Waveform fehlt",
+  "Grid daneben",
+  "Cues falsch",
+  "Sync driftet",
+  "Probleme ab 16 Tracks",
+]
+mehrfach = true
+empfehlung = "Stick aus der App bauen und die Checkliste am Player abhaken."
+status = "zurueckgestellt"
+datum = "2026-12-26"
+feature = "cdj-hardware-validation"
+
+# ── Beantwortet ───────────────────────────────────────────────────────────
+
+[[decision]]
+id = "eigene-db-schicht-umfang"
+frage = "Eigener rbox-Ersatz: welcher Umfang, und darf die SQLCipher-Abhängigkeit dazukommen?"
+erklaerung = "Beschluss 2026-12-01: eigenen Ersatz für rbox schreiben (eigenes Repo optional). master.db ist mit SQLCipher verschlüsselt - jede eigene Schicht braucht eine SQLCipher-Bindung als neue Abhängigkeit. Research-Doc own-rekordbox-db-layer läuft."
+optionen = [
+  "A: nur die fehlenden Schreibwege (MyTags, Track löschen, Smart-List-Update), Lesen bleibt bei rbox",
+  "B: kompletter Ersatz für Lesen und Schreiben",
+  "C: eigenes Repo als Bibliothek, LMS nutzt es",
+]
+mehrfach = true
+empfehlung = "A zuerst, Details und die Wahl der SQLCipher-Bindung am Approval-Gate des Research-Docs."
+antwort = "B: kompletter Ersatz für Lesen und Schreiben"
+status = "beantwortet"
+datum = "2026-12-26"
+feature = "rbox-upgrade"
+
+[[decision]]
+id = "smart-playlists-wie-rekordbox"
+frage = "Plan freigeben: Smart Playlists wie in Rekordbox speichern"
+erklaerung = "Beschluss 2026-12-01: genau wie Rekordbox speichern; auf dem Stick gibt es keine intelligenten Listen (statisch exportiert). Der Plan ist fertig: Die App speichert intelligente Playlists so wie Rekordbox, beide zeigen dieselben Listen. Die erste Prüfung mit Rekordbox entscheidet: Lehnt es das Format ab, bleibt vorerst alles wie heute (Regeln der App-Listen sind nach einem Neustart weg, Listen aus Rekordbox nur lesbar). Bis zum eigenen Datenbank-Code wird eine Liste bei jeder Änderung neu angelegt (Cloud-Sync sieht: gelöscht + neu). 12 Schritte, Aufwand groß, Risiko mittel. Von dir gebraucht: drei Prüfungen mit Rekordbox, je 30-60 Minuten, offline."
+optionen = [
+  "Freigeben",
+  "Überarbeiten: Risiko senken",
+  "Überarbeiten: anders aussehen",
+  "Nicht bauen",
+]
+empfehlung = "Zusammenfassung des Plans lesen, vor allem die Risiken, dann freigeben oder überarbeiten lassen."
+antwort = "/approve"
+status = "beantwortet"
+datum = "2026-12-26"
+feature = "smart-playlists"
+gate = "smart-playlists-rekordbox-format"
+
+[[decision]]
+id = "filetype-6-migration"
+frage = "2868 alte AIFF-Zeilen tragen FileType 6 statt 12 - migrieren oder Rekordbox-Neuanalyse abwarten?"
+erklaerung = "Frühere Builds schrieben FileType 6. Der Converter überspringt diese Zeilen als schon-AIFF."
+optionen = [
+  "A: einmalige Migration 6 -> 12 mit Backup und Dry-Run",
+  "B: abwarten, bis Rekordbox sie neu analysiert",
+]
+empfehlung = "A, vorher an 3 Zeilen im echten Rekordbox prüfen, dass 12 richtig angezeigt wird."
+antwort = "A: einmalige Migration 6 -> 12 mit Backup und Dry-Run"
+status = "beantwortet"
+datum = "2026-12-26"
+feature = "format-converter-filetype-fix"
+
+[[decision]]
+id = "hw-frameless-drag"
+frage = "Hardware-Test: rahmenloses Fenster mit echter Maus (30 s)"
+erklaerung = "Fenster an der Top-Bar und an der Leiste im Select-Mode ziehen; Doppelklick maximiert und stellt wieder her."
+optionen = [
+  "Geht: Ziehen und Doppelklick",
+  "Ziehen klappt nicht",
+  "Doppelklick klappt nicht",
+]
+empfehlung = "Einmal kurz in der installierten App machen und Ergebnis sagen."
+antwort = "ist gut so"
+status = "beantwortet"
+datum = "2026-12-26"
+feature = "frameless-window"
+
+[[decision]]
+id = "hw-usb-stick"
+frage = "Hardware-Test: echten USB-Stick einstecken"
+erklaerung = "Danach darf der Agent Export und Sync am echten Stick testen. Vor Formatieren oder Zurücksetzen fragt er."
+optionen = [
+  "Stick steckt jetzt",
+  "Habe gerade keinen freien Stick",
+]
+empfehlung = "Leeren oder Test-Stick nehmen und Bescheid geben, sobald er steckt."
+antwort = "steckt jetrzt"
+status = "beantwortet"
+datum = "2026-12-26"
+feature = "usb-sync-engine"
+
+[[decision]]
+id = "daw-ungespeicherte-aenderungen"
+frage = "Studio: Was soll passieren, wenn du einen anderen Track oder ein anderes Projekt lädst und noch ungespeicherte Änderungen hast?"
+erklaerung = "Heute sind die Änderungen ohne Rückfrage weg. Der Punkt bleibt als kleiner Fix in 0.5, auch wenn das Studio selbst auf 'Nach 1.0' steht."
+optionen = [
+  "A: Rückfrage-Dialog (Speichern / Verwerfen / Abbrechen)",
+  "B: Automatisch speichern, bevor etwas anderes geladen wird",
+]
+empfehlung = "A - der Dialog ist klein, verliert nie Arbeit und überschreibt kein Projekt ungefragt."
+antwort = "A: Rückfrage-Dialog (Speichern / Verwerfen / Abbrechen)"
+status = "beantwortet"
+datum = "2026-12-26"
+feature = "daw-unsaved-changes-guard"
+
+[[decision]]
 id = "xml-cleaner-ziel"
 frage = "Welches Ziel soll der XML-Cleaner haben?"
 erklaerung = "Beschluss 2026-12-01: richtig bauen, Ziel vorher besprechen. Heute lädt der Tab die XML nur als Library; doppelte TrackIDs, Zwillinge, fehlende Dateien und Leerzeichen-Titel bleiben drin, Artist-/Label-Ordner gibt es nicht."
@@ -131,50 +302,6 @@ datum = "2026-12-17"
 feature = "sc-aggressive-mode"
 
 [[decision]]
-id = "eigene-db-schicht-umfang"
-frage = "Eigener rbox-Ersatz: welcher Umfang, und darf die SQLCipher-Abhängigkeit dazukommen?"
-erklaerung = "Beschluss 2026-12-01: eigenen Ersatz für rbox schreiben (eigenes Repo optional). master.db ist mit SQLCipher verschlüsselt - jede eigene Schicht braucht eine SQLCipher-Bindung als neue Abhängigkeit. Research-Doc own-rekordbox-db-layer läuft."
-optionen = [
-  "A: nur die fehlenden Schreibwege (MyTags, Track löschen, Smart-List-Update), Lesen bleibt bei rbox",
-  "B: kompletter Ersatz für Lesen und Schreiben",
-  "C: eigenes Repo als Bibliothek, LMS nutzt es",
-]
-mehrfach = true
-empfehlung = "A zuerst, Details und die Wahl der SQLCipher-Bindung am Approval-Gate des Research-Docs."
-status = "offen"
-datum = "2026-12-01"
-feature = "rbox-upgrade"
-
-[[decision]]
-id = "smart-playlists-wie-rekordbox"
-frage = "Plan freigeben: Smart Playlists wie in Rekordbox speichern"
-erklaerung = "Beschluss 2026-12-01: genau wie Rekordbox speichern; auf dem Stick gibt es keine intelligenten Listen (statisch exportiert). Der Plan ist fertig: Die App speichert intelligente Playlists so wie Rekordbox, beide zeigen dieselben Listen. Die erste Prüfung mit Rekordbox entscheidet: Lehnt es das Format ab, bleibt vorerst alles wie heute (Regeln der App-Listen sind nach einem Neustart weg, Listen aus Rekordbox nur lesbar). Bis zum eigenen Datenbank-Code wird eine Liste bei jeder Änderung neu angelegt (Cloud-Sync sieht: gelöscht + neu). 12 Schritte, Aufwand groß, Risiko mittel. Von dir gebraucht: drei Prüfungen mit Rekordbox, je 30-60 Minuten, offline."
-optionen = [
-  "Freigeben",
-  "Überarbeiten: Risiko senken",
-  "Überarbeiten: anders aussehen",
-  "Nicht bauen",
-]
-empfehlung = "Zusammenfassung des Plans lesen, vor allem die Risiken, dann freigeben oder überarbeiten lassen."
-status = "offen"
-datum = "2026-12-01"
-feature = "smart-playlists"
-gate = "smart-playlists-rekordbox-format"
-
-[[decision]]
-id = "artist-hub-abnahme"
-frage = "Artist Hub abnehmen (Owner-Sign-off)?"
-erklaerung = "Du willst ihn selbst ausprobieren - er muss funktionieren. PC-Test 2026-11-29/30 ist grün; nach deinem Sign-off wird das Research-Doc implemented_."
-optionen = [
-  "Abnehmen",
-  "Mängelliste zurückgeben",
-]
-empfehlung = "Durchklicken: Hub, Local Tracks, Merge + Revert, Katalog, Sync-Panel - Mängel als todo zurück."
-status = "offen"
-datum = "2026-12-01"
-feature = "artist-hub"
-
-[[decision]]
 id = "fc-zeilen-bitrate"
 frage = "Format-Converter: welche Bitrate/Bit-Tiefe/Samplerate soll die Library-Zeile nach der Konvertierung zeigen?"
 erklaerung = "Heute bleiben die alten Werte stehen: aus MP3 320 wird eine AIFF, die Zeile zeigt weiter 320 kbps. Das betrifft die Qualitätsstufen."
@@ -201,95 +328,6 @@ antwort = "Anbinden (Empfohlen): An die Import-Route anbinden, die Konvertierung
 status = "beantwortet"
 datum = "2026-12-17"
 feature = "import-quality-panel"
-
-[[decision]]
-id = "filetype-6-migration"
-frage = "2868 alte AIFF-Zeilen tragen FileType 6 statt 12 - migrieren oder Rekordbox-Neuanalyse abwarten?"
-erklaerung = "Frühere Builds schrieben FileType 6. Der Converter überspringt diese Zeilen als schon-AIFF."
-optionen = [
-  "A: einmalige Migration 6 -> 12 mit Backup und Dry-Run",
-  "B: abwarten, bis Rekordbox sie neu analysiert",
-]
-empfehlung = "A, vorher an 3 Zeilen im echten Rekordbox prüfen, dass 12 richtig angezeigt wird."
-status = "offen"
-datum = "2026-12-01"
-feature = "format-converter-filetype-fix"
-
-[[decision]]
-id = "hw-frameless-drag"
-frage = "Hardware-Test: rahmenloses Fenster mit echter Maus (30 s)"
-erklaerung = "Fenster an der Top-Bar und an der Leiste im Select-Mode ziehen; Doppelklick maximiert und stellt wieder her."
-optionen = [
-  "Geht: Ziehen und Doppelklick",
-  "Ziehen klappt nicht",
-  "Doppelklick klappt nicht",
-]
-empfehlung = "Einmal kurz in der installierten App machen und Ergebnis sagen."
-status = "offen"
-datum = "2026-12-01"
-feature = "frameless-window"
-
-[[decision]]
-id = "hw-usb-stick"
-frage = "Hardware-Test: echten USB-Stick einstecken"
-erklaerung = "Danach darf der Agent Export und Sync am echten Stick testen. Vor Formatieren oder Zurücksetzen fragt er."
-optionen = [
-  "Stick steckt jetzt",
-  "Habe gerade keinen freien Stick",
-]
-empfehlung = "Leeren oder Test-Stick nehmen und Bescheid geben, sobald er steckt."
-status = "offen"
-datum = "2026-12-01"
-feature = "usb-sync-engine"
-
-[[decision]]
-id = "hw-xml-import-rekordbox"
-frage = "Hardware-Test: exportierte XML in echtes Rekordbox importieren"
-erklaerung = "Prüft Cues, Loops, Ratings und Playlists aus dem XML-Export im echten Rekordbox."
-optionen = [
-  "Passt alles",
-  "Cues oder Loops stimmen nicht",
-  "Playlists oder Bewertungen stimmen nicht",
-  "Import klappt nicht",
-]
-empfehlung = "Kleine Playlist exportieren, in Rekordbox importieren, Cues an 2-3 Tracks vergleichen."
-status = "offen"
-datum = "2026-12-01"
-feature = "rekordbox-xml-bridge"
-
-[[decision]]
-id = "hw-cdj-test"
-frage = "Hardware-Test am CDJ-3000 (vielleicht Freitag)"
-erklaerung = "Checkliste: python scripts/validate_real_world.py checklist - Tempo/Länge, Cover/Waveform, Grid auf dem Kick, Cues, Sync-Drift, Stick mit mehr als 16 Tracks."
-optionen = [
-  "Alles ok",
-  "Tempo oder Länge falsch",
-  "Cover oder Waveform fehlt",
-  "Grid daneben",
-  "Cues falsch",
-  "Sync driftet",
-  "Probleme ab 16 Tracks",
-]
-mehrfach = true
-empfehlung = "Stick aus der App bauen und die Checkliste am Player abhaken."
-status = "offen"
-datum = "2026-12-01"
-feature = "cdj-hardware-validation"
-
-[[decision]]
-id = "daw-ungespeicherte-aenderungen"
-frage = "Studio: Was soll passieren, wenn du einen anderen Track oder ein anderes Projekt lädst und noch ungespeicherte Änderungen hast?"
-erklaerung = "Heute sind die Änderungen ohne Rückfrage weg. Der Punkt bleibt als kleiner Fix in 0.5, auch wenn das Studio selbst auf 'Nach 1.0' steht."
-optionen = [
-  "A: Rückfrage-Dialog (Speichern / Verwerfen / Abbrechen)",
-  "B: Automatisch speichern, bevor etwas anderes geladen wird",
-]
-empfehlung = "A - der Dialog ist klein, verliert nie Arbeit und überschreibt kein Projekt ungefragt."
-status = "offen"
-datum = "2026-12-23"
-feature = "daw-unsaved-changes-guard"
-
-# ── Beantwortet ───────────────────────────────────────────────────────────
 
 [[decision]]
 id = "track-editor-ort"

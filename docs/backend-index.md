@@ -101,7 +101,7 @@ Marker convention in the route tables below:
 | GET | `/api/audio/analyze/{task_id}` | Poll analysis result: `{ status, bpm, key, confidence }` |
 | POST | `/api/audio/slice` `[AUTH]` | Slice audio file at beat positions |
 | POST | `/api/audio/render` `[AUTH]` | Render audio with FFmpeg (format conversion, export) |
-| POST | `/api/audio/import` `[AUTH]` `[RB]` | Import a local audio file into the library |
+| POST | `/api/audio/import` `[AUTH]` `[RB]` | Import a local audio file into the library. Optional form field `convert` = JSON of `ImportConvertOptions` (`target`, `bitrate_kbps` 32-320, `sample_rate`, `backup_originals`): the upload is converted first (`app/import_convert.py`), the row is the new file |
 | POST | `/api/track/{tid}/analyze` `[AUTH]` | Full analysis pipeline on single track. Optional body `{ depth? }` (`rekordbox` \| `high`; null → stored setting) |
 | POST | `/api/track/{tid}/analyze-full` `[AUTH]` | Analyze + write ANLZ files + update master.db in one call. Body: `{ force: bool, depth?: 'rekordbox'|'high' }` (depth null → stored `analysis_depth`; resolved once per request before the single-flight claim). 409 when not in live mode / live library not loaded (`db.get_analysis_writer()` is None) or when Rekordbox is running. Writer errors map by `reason` (`_ANALYZE_FULL_ERRORS`): `track_not_found` → 404, `no_anlz_path` / `audio_missing` → 409, anything else → 500; fixed `detail` strings, never the writer's `error` text (can hold an absolute path). Single-flight with `analyze-batch` (`_analysis_db_run_lock`): 409 while either runs. Before 2026-10 it answered 400 in every mode (`hasattr` probe on the facade). Ok body `data` = `_public_analysis_result`: no file paths, `anlz_paths` → `anlz_files` (kinds written, e.g. `["dat", "ext"]`) |
 | POST | `/api/library/analyze-batch` `[AUTH]` | Batch analyze multiple tracks; NDJSON streaming progress. Body: `{ track_ids: [int], force: bool, depth?: 'rekordbox'|'high' }` (depth resolved once per batch). Same 409 gates as `analyze-full`, incl. the shared single-flight slot; the stream's `finally` or the response's `BackgroundTask` frees it (whichever first), so a stream that never starts cannot leak it. One line per track via `_public_analysis_result`: `track_id`, `index`, `total`, `analyzed`/`skipped`/`errors` counters, `status`, `reason`, results (`bpm`, `key`, `camelot`, …), `anlz_files`; no file paths — an error's text is the fixed per-`reason` detail of `analyze-full` |
@@ -122,7 +122,7 @@ Marker convention in the route tables below:
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/library/status` | Library load state, mode (XML/live), path |
-| GET | `/api/library/quality-stats` | Lossless/lossy track counts of the loaded library by file extension (`LOSSLESS_SOURCE_EXTS` / `LOSSY_SOURCE_EXTS`, `library_format_swap`); a lossless extension whose file was made from a lossy one counts as lossy (`quality_audit.scanner.library_origins`; its new records get their digest after the response, `origins.pin`). Returns `{lossless, lossy, total}`, `total = lossless + lossy`; streaming entries and unknown extensions (e.g. `.wma`) count as neither; `.m4a` = lossy (ALAC not detected). Zeros when no library is loaded. Called by `ImportView` |
+| GET | `/api/library/quality-stats` | Lossless/lossy track counts of the loaded library by file extension (`LOSSLESS_SOURCE_EXTS` / `LOSSY_SOURCE_EXTS`, `library_format_swap`); a lossless extension whose file was made from a lossy one counts as lossy (`quality_audit.scanner.library_origins`; its new records get their digest after the response, `origins.pin`). Counts only rows whose file exists on disk. Returns `{lossless, lossy, total, missing}`, `total = lossless + lossy`, `missing` = rows with a path but no file; streaming entries and unknown extensions (e.g. `.wma`) count as neither; `.m4a` = lossy (ALAC not detected). Zeros when no library is loaded. Called by `ImportView` |
 | POST | `/api/library/mode` `[AUTH]` | Switch between XML and live (SQLite) mode |
 | POST | `/api/library/load` `[AUTH]` | Load or reload the library under `db_lock`: master.db in live mode, else `path` or the open XML. A file that fails halfway leaves the open library as it was; an XML that does not load answers `status: "error"` with `reason` (`missing` / `unreadable`), `message` and `file` |
 | POST | `/api/library/unload` `[AUTH]` | Unload current library |
@@ -131,12 +131,14 @@ Marker convention in the route tables below:
 | POST | `/api/library/sync` `[AUTH]` | Persist current state (XML mode writes rekordbox.xml; live mode is a no-op). `status: "error"` when nothing was written, also while the file is not open |
 | POST | `/api/library/smart-playlists` `[AUTH]` `[RB]` | Generate smart playlists from rules |
 | POST | `/api/library/scan-folder` `[AUTH]` `[RB]` | Background scan of a directory; auto-imports audio files not yet in library. Body: `{ path: str }`. Dedup per file against the live `db.tracks` via `_is_known_audio_path`; `resolve()` memoised in `_resolve_cached`, cleared at batch start |
-| POST | `/api/library/import-paths` `[AUTH]` `[RB]` | Bulk-import a list of explicit file paths (files or folders). Same dedup as scan-folder: live `db.tracks` per file (a track another writer adds mid-batch is skipped, not re-imported), memo cleared at batch start |
+| POST | `/api/library/import-paths` `[AUTH]` `[RB]` | Bulk-import a list of explicit file paths (files or folders). Optional `convert` block (same fields as `/api/audio/import`): per file convert -> import -> original into the backup folder; 409 when the target has no encoder or the Rekordbox library cannot hold it; a refused backup folder answers like an export folder (403 / 409 / 422). Same dedup as scan-folder: live `db.tracks` per file (a track another writer adds mid-batch is skipped, not re-imported), memo cleared at batch start. With `convert` a source is also skipped when the library holds the file made of it earlier (record source -> converted file, `import_convert.converted_before`, never by name). Originals in a backup folder are left out unless that folder itself is dropped |
 | POST | `/api/library/clean-titles` `[AUTH]` `[RB]` | Clean track title strings (remove tags, fix encoding) |
 | GET | `/api/library/folder-watcher/status` | Report active folder-watcher state |
 | POST | `/api/library/folder-watcher/add` `[AUTH]` | Register a folder for auto-watch + auto-import |
 | POST | `/api/library/folder-watcher/remove` `[AUTH]` | Stop watching a folder |
-| GET | `/api/import/tasks` | List pending/completed import tasks |
+| GET | `/api/import/tasks` | List pending/completed import tasks. Converted files: stage `Converting`, fields `converted_path`, `backup_path`, `note` |
+| GET | `/api/import/options` `[AUTH]` | Import panel: convert targets with `available` + `reason` (no encoder / not possible in the Rekordbox library), sample rates per target, backup folder + `backup_dir_problem` |
+| POST | `/api/import/backup-dir` `[AUTH]` | Set the folder for originals of converted imports (`{path}`, empty = default `~/Music/LMS Import Originals`). Validated like export folders; returns the same payload as `/api/import/options` |
 | POST | `/api/import/tasks/clear` `[AUTH]` | Clear completed import tasks |
 | POST | `/api/debug/load_xml` `[AUTH]` | Debug endpoint: reload XML from disk |
 
@@ -255,6 +257,8 @@ Marker convention in the route tables below:
 | `TEMP_DIR` | `./temp_uploads` | Temporary file processing |
 | `MUSIC_DIR` | `./music` | Default music library root |
 | `DB_KEY` | env: `REKORDBOX_DB_KEY` | Rekordbox SQLite encryption key |
+
+App data folder (`app/data_dir.py`, the only module that asks `platformdirs`): `app_data_dir(prefer_appdata=False)` and `app_cache_dir()`. `LMS_DATA_DIR` moves both; a value that is no usable absolute folder raises `DataDirError` at start. Which files: `docs/e2e-testing.md`, "Backend on a copy of the library".
 
 `validate_audio_path(path_str)` in `main.py` — validates any file path against `ALLOWED_AUDIO_ROOTS` before I/O. Raises `ValueError` on sandbox violation.
 
@@ -376,7 +380,7 @@ Writes Rekordbox-compatible binary ANLZ files (.DAT, .EXT, .2EX). All output is 
 
 | Function | Description |
 |----------|-------------|
-| `write_anlz_files(anlz_dir, track_path, analysis_result)` | Main entry point — writes all 3 files from `run_full_analysis()` output. Returns `{"dat": path, "ext": path, "2ex": path}` |
+| `write_anlz_files(anlz_dir, track_path, analysis_result)` | Main entry point — writes all 3 files from `run_full_analysis()` output, all swapped in together (temp file + `os.replace`) or none. Existing files go to `.bak-YYYYmmdd-HHMMSS[-NNNNNN]` first (oldest + newest 3 are kept); no backup = no write. Returns `{"dat": path, "ext": path, "2ex": path}`; raises `AnlzBackupError` / `OSError` with the old files intact |
 | `build_dat(track_path, beats, pvbr, pwav, pwv2)` | Build .DAT bytes: PPTH + PVBR + PQTZ + PWAV + PWV2 + PCOB×2 |
 | `build_ext(track_path, beats, pwv3, pwv5, pwv4)` | Build .EXT bytes: PPTH + PWV3 + PCOB×2 + PCO2×2 + PWV5 + PWV4 |
 | `build_2ex(track_path, pwv7, pwv6)` | Build .2EX bytes: PPTH + PWV7 + PWV6 + PWVC |
@@ -397,10 +401,10 @@ Non-destructive in-place patch of an **existing** ANLZ. Walks the flat PMAI tag 
 
 | Function | Signature | Notes |
 |----------|-----------|-------|
-| `patch_memory_cues` | `(anlz_dir, memory_cues, *, backup=True) -> dict` | Replace memory cues in the dir's `.DAT` (+ `.EXT` if present). Returns `{dat, ext, backups, base}`. Raises `FileNotFoundError` if no `.DAT` (track not analysed) |
+| `patch_memory_cues` | `(anlz_dir, memory_cues, *, backup=True) -> dict` | Replace memory cues in the dir's `.DAT` (+ `.EXT` if present). Returns `{dat, ext, backups, base}`. Raises `FileNotFoundError` if no `.DAT` (track not analysed), `AnlzBackupError` / `OSError` with both files unchanged when the backup or the write fails |
 | `read_beats_from_anlz` | `(anlz_dir) -> list[float]` | Read beat timestamps (s) from the `.DAT` PQTZ tag — rbox MasterDb has no beat-grid getter. `[]` if no `.DAT`/PQTZ |
 | `_walk_tags` | `(data) -> (tags, end)` | Walk the tag chain past the PMAI header; stops (not raises) on a malformed length so the remainder is carried verbatim |
-| `_patch_one_file` | `(path, memory_cues, include_pco2) -> bool` | Rewrite one `.DAT`/`.EXT`; `include_pco2=True` for `.EXT` only. Appends a memory PCOB/PCO2 if the file lacks one |
+| `_patched_bytes` | `(path, memory_cues, include_pco2) -> bytes \| None` | New content of one `.DAT`/`.EXT`; `include_pco2=True` for `.EXT` only. Appends a memory PCOB/PCO2 if the file lacks one; `None` = not a PMAI file |
 
 ---
 
@@ -683,6 +687,21 @@ Per-track tag taxonomy (orthogonal to genres). Stored in `master.db.djmdMyTag` +
 
 ---
 
+## Recommender (`app/recommender.py`, `app/recommender_routes.py`)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/recommend/local` | Library tracks that mix after `track_id`, best first. Session token needed. `limit` 1-50 (20), `bpm_tol` 0.01-0.15 (0.06), `key_strict`, `weights_preset` `key_first` / `bpm_first`, `log_events`. 404 unknown seed, 422 seed without BPM or key |
+
+- Score = weighted sum of key (Camelot table), BPM (bell curve, 0 beyond 1.5 x `bpm_tol`), genre, shared MyTags and energy. Energy has no data source yet and counts 0. Half and double tempo do not match.
+- A row needs two rules that contribute at least 0.05; each is one line in `reasons`. Ties: smaller BPM difference, then track id.
+- `key_strict` is no filter: only the same key scores; other keys can still appear through BPM + genre or tags.
+- Left out: the seed and its copies with the same title and artist. Other recordings with several copies are listed once, as the best placed copy. Streaming tracks follow `hide_streaming`.
+- One line per answer goes to `recommendations.log.jsonl` in the user data folder; at 100 MB it is renamed to `.jsonl.1`.
+- Speed: `python scripts/dev/recommender_bench.py [tracks] [seeds]`.
+
+---
+
 ## Authentication (`app/auth.py`)
 
 Phase-1 Bearer-token gate for every mutation route. Token rotates only on sidecar process restart.
@@ -691,7 +710,7 @@ Phase-1 Bearer-token gate for every mutation route. Token rotates only on sideca
 |--------|---------|-------------|
 | `SESSION_TOKEN` | `str` | Boot-time token (`secrets.token_urlsafe(32)`). Empty in worker subprocesses (rate-limit pool, anlz worker) — only the main process generates + emits the banner. |
 | `require_session(authorization)` | `None` | FastAPI dependency. Parses `Authorization: Bearer <token>`, compares against `SESSION_TOKEN` via `safe_compare`. Raises `HTTPException(401, "Unauthorized")` on any failure (missing header, wrong scheme, length mismatch, value mismatch). **Never logs the token at any level.** |
-| `_token_file_path()` | `Path` | Resolves `<user_data_dir>/MusicLibraryManager/.session-token` cross-platform via `platformdirs`. Browser-dev path reads from this; Tauri reads from stdout instead. |
+| `_token_file_path()` | `Path` | `.session-token` in `app_data_dir()` (`app/data_dir.py`). Browser-dev path reads from this; Tauri reads from stdout instead. |
 | `_write_token_file(token)` | `Path` | Persist token to user-data dir; best-effort `chmod 0o600` on POSIX. |
 | `_emit_boot_banner(token)` | `None` | Write `LMS_TOKEN=<value>\n` to stdout once at import time. Tauri Rust supervisor's stdout reader matches the prefix, stores the value in a `Mutex<String>`, and drops the line from the forwarded log stream. |
 

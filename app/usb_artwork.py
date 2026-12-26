@@ -63,7 +63,7 @@ def _bucket_for(image_id: int) -> str:
 def _extract_embedded(audio_path: Path) -> bytes | None:
     """Try to pull a cover image out of an audio file's embedded tags.
 
-    Supports MP3 (APIC), FLAC (Picture block), MP4/M4A/AAC (covr atom).
+    Supports MP3, AIFF and WAV (APIC), FLAC (Picture block), MP4/M4A/AAC (covr atom).
     Returns the raw image bytes (any format) or None.
     """
     suffix = audio_path.suffix.lower()
@@ -103,17 +103,10 @@ def _extract_embedded(audio_path: Path) -> bytes | None:
             return None
 
         if suffix in (".wav", ".aiff", ".aif"):
-            # ID3 in RIFF/AIFF container — try ID3 reader
-            from mutagen.id3 import ID3
+            # ID3 chunk inside RIFF / AIFF: mutagen.id3.ID3() alone cannot open it.
+            from .audio_tags import read_artwork
 
-            try:
-                tags = ID3(str(audio_path))
-            except Exception:
-                return None
-            for tag in tags.values():
-                if tag.FrameID == "APIC" and getattr(tag, "data", None):
-                    return tag.data
-            return None
+            return read_artwork(audio_path)
 
     except Exception as exc:
         logger.debug("[artwork] embedded extraction failed for %s: %s", audio_path, exc)

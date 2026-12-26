@@ -107,9 +107,8 @@ notes = "PC-Test 2026-12-23 (feat/xml-cleaner-clean-copy, Library-Kopie, Route):
 id = "xml-cleaner"
 group = "Standalone & XML"
 name = "XML-Cleaner"
-status = "unmerged"
+status = "partial"
 test = "testen"
-branch = "feat/xml-cleaner-clean-copy"
 research = "xml-cleaner-clean-copy"
 desc = "Prüft eine Rekordbox-XML auf Defekte, zeigt die Korrekturen vorher und schreibt eine saubere Kopie; Original und offene Library bleiben unverändert."
 paths = ["app/xml_cleaner/", "app/xml_upload.py", "frontend/src/components/XmlCleanView.jsx", "frontend/src/components/XmlCleanReport.jsx", "frontend/src/components/XmlImportView.jsx", "frontend/src/utils/xmlCleaner.js", "frontend/src/utils/xmlCleaner.test.js", "tests/test_xml_cleaner_source.py", "tests/test_xml_cleaner_fixes.py", "tests/test_xml_cleaner_random.py", "tests/test_xml_cleaner_routes.py", "tests/xml_cleaner_fixture.py", "tests/test_xml_upload.py", "tests/test_xml_clean_offloop.py"]
@@ -158,12 +157,11 @@ group = "ANLZ"
 name = "Memory-Cue-Patch ins ANLZ"
 status = "partial"
 test = "getestet"
-tested = "2026-11-30"
-desc = "Ersetzt nur die Memory-Cue-Tags, Rest byte-gleich, mit Backup."
-paths = ["app/anlz_cue_patch.py"]
+tested = "2026-12-25"
+desc = "Ersetzt nur die Memory-Cue-Tags, Rest byte-gleich, mit Backup; das Original-Backup bleibt immer."
+paths = ["app/anlz_cue_patch.py", "tests/test_anlz_backup.py"]
 depends_on = ["anlz-writer"]
-todo = ["Backup-Prune keep=3: nach 4 Läufen ist das Original-ANLZ weg", "Backup-Stempel sekundengenau: 2 Läufe in 1 s überschreiben das Original-Backup", "write_bytes ohne tmp+rename: Abbruch mitten im Schreiben zerstört das ANLZ"]
-notes = "PC-Test 2026-11-30 (Kopie, 5 Tracks, 3 Läufe über den Phrase-Batch): nur Memory-PCOB/PCO2 ersetzt, DAT 6 + EXT 8 andere Tags byte-gleich zur Vorlage, 2EX/3EX unberührt, PMAI-Kopf gleich bis auf die Länge, pyrekordbox 0.4.4 parst DAT+EXT, App-Loader liest PQTZ weiter (905/809/761 Beats), Original-DAT liegt im Backup. Echte share-ANLZ haben leere Cue-Listen (Cues nur in djmdCue)."
+notes = "Backup-Test 2026-12-25 (Kopie, 5075 Tracks): POST /api/phrase/commit 5x auf 5 Tracks -> 25x 200, ältestes Backup = Original bei 10/10 DAT/EXT, 4 Backups je Datei (Original + 3 neueste); gesperrtes Backup -> 503, Dateien unverändert (5/5). 300 ANLZ-Ordner x 5 Läufe direkt: Ausgabe alt/neu byte-gleich 1060/1060, Original erhalten 586/586 (alter Code 44/586), keine .tmp-Reste. Backup fehlgeschlagen = nichts geschrieben; DAT+EXT werden per tmp+fsync+replace gemeinsam getauscht. Nicht geprüft: echter Stromausfall, volle Platte, Rekordbox selbst. PC-Test 2026-11-30 (Kopie, 5 Tracks, 3 Läufe über den Phrase-Batch): nur Memory-PCOB/PCO2 ersetzt, DAT 6 + EXT 8 andere Tags byte-gleich zur Vorlage, 2EX/3EX unberührt, PMAI-Kopf gleich bis auf die Länge, pyrekordbox 0.4.4 parst DAT+EXT, App-Loader liest PQTZ weiter (905/809/761 Beats), Original-DAT liegt im Backup. Echte share-ANLZ haben leere Cue-Listen (Cues nur in djmdCue)."
 
 # ── Cues & Phrasen ────────────────────────────────────────────────────────
 
@@ -262,10 +260,9 @@ group = "Abhängigkeiten"
 name = "rbox 0.1.7 -> 0.3.1"
 status = "idea"
 desc = "rbox-Bump: OneLibrary-Zeilen per insert_content statt Halbzeilen-Trick, evtl. export.pdb über rbox DeviceLibrary."
-user_part = "Umfang der eigenen Datenbank-Schicht festlegen"
 related = ["pyrekordbox-upgrade", "usb-onelibrary-track-limit", "usb-legacy-pdb", "own-rekordbox-db-layer"]
 todo = ["OneLibrary(path) nimmt in 0.3.1 ein Verzeichnis -> OneLibrary.from_path()", "_new_slot auf NewContent + insert_content umstellen (Halbzeilen-Trick geht in 0.3.1 nicht mehr)", "rbox.one_library -> rbox.onelib", "Live-Modus gegen echte master.db testen", "Schicht-A-Check + PyInstaller-Bundle"]
-notes = "Probe 2026-11-22 (Wegwerf-venv): insert_content geht, create_content weiter kaputt; volle Suite mit 0.3.1 nur 3 OneLibrary-Pfad-Tests rot. User: erst nach dem 16-Track-Fix, eigener PR (gemeinsames .venv der Parallel-Sitzungen)."
+notes = "Probe 2026-11-22 (Wegwerf-venv): insert_content geht, create_content weiter kaputt; volle Suite mit 0.3.1 nur 3 OneLibrary-Pfad-Tests rot. User: erst nach dem 16-Track-Fix, eigener PR (gemeinsames .venv der Parallel-Sitzungen). Umfang der eigenen Schicht entschieden 2026-12-26 (Nutzer): B = kompletter Ersatz für Lesen und Schreiben -> own-rekordbox-db-layer."
 
 [[feature]]
 id = "own-rekordbox-db-layer"
@@ -274,8 +271,9 @@ name = "Eigene Rekordbox-DB-Schicht (rbox ersetzen)"
 status = "research"
 research = "own-rekordbox-db-layer"
 desc = "Eigener Code für master.db (Rekordbox 6/7, SQLCipher) und den Stick-Export exportLibrary.db statt rbox: alle Schreibwege selbst in der Hand, selbst weiterentwickelbar."
+user_part = "Plan freigeben"
 related = ["rbox-upgrade", "pyrekordbox-upgrade", "live-master-db", "usb-onelibrary-track-limit", "phrase-db-writer", "db-write-lock-retrofit", "rekordbox-write-backups", "rekordbox-running-guard"]
-notes = "Idee User-Chat 2026-12-01 ('Airbox' = rbox). Lizenzen laut User erstmal kein Kriterium, nur notiert: rbox GPL-3.0-only, pyrekordbox MIT, App MIT."
+notes = "Idee User-Chat 2026-12-01 ('Airbox' = rbox). Lizenzen laut User erstmal kein Kriterium, nur notiert: rbox GPL-3.0-only, pyrekordbox MIT, App MIT. Umfang entschieden 2026-12-26 (Nutzer): B = kompletter Ersatz; der Plan deckt B ab, seine Freigabe steht noch aus."
 
 [[feature]]
 id = "track-lock-flag"

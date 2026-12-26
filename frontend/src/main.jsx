@@ -96,6 +96,8 @@ import { connectTaskPolling } from './hooks/useTaskPolling';
 import useBackendLifecycle from './hooks/useBackendLifecycle';
 import useLibraryNotices from './hooks/useLibraryNotices';
 import { openRememberedMode } from './utils/rememberedMode';
+import { onLibraryTracksChanged } from './utils/libraryEvents';
+import { refreshTrack } from './utils/trackRefresh';
 import { createEmptyLibrary, libraryErrorText, openStandaloneLibrary } from './utils/xmlLibrary';
 
 // Error Boundary Configuration
@@ -1101,6 +1103,16 @@ const App = () => {
         setPlayerTrack(track);
     }, []);
 
+    // Smart Rename / Batch Comment: the editor and the player keep the selected row.
+    useEffect(
+        () =>
+            onLibraryTracksChanged((changes) => {
+                setActiveTrack((track) => refreshTrack(track, changes));
+                setPlayerTrack((track) => refreshTrack(track, changes));
+            }),
+        []
+    );
+
     const workspaces = useMemo(() => buildWorkspaces(libraryStatus), [libraryStatus]);
     const currentWorkspace = workspaces.find((w) => w.id === activeWorkspace) || workspaces[0];
 
@@ -1238,6 +1250,7 @@ const App = () => {
                     {isKeptMounted('import') && (
                         <ViewPane key="eb-import" active={activeView === 'import'}>
                             <ImportView
+                                active={activeView === 'import'}
                                 onSelectTrack={handleTrackEdit}
                                 onImportComplete={checkLibraryStatus}
                                 onPlayTrack={handlePlayTrack}

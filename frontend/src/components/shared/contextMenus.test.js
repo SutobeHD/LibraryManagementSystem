@@ -442,13 +442,19 @@ test('import manager task cards', () => {
         handlers
     );
     assert.deepEqual(ids(failed), ['copy-title', 'open-url', 'copy-error']);
+    const converted = downloadTaskMenuItems(
+        { ...IMPORT_TASK, _src: 'import', converted_path: 'C:/in/strobe.mp3' },
+        handlers
+    );
     byId(local, 'copy-title').onSelect();
     byId(sc, 'copy-title').onSelect();
     byId(failed, 'open-url').onSelect();
+    byId(converted, 'reveal').onSelect();
     assert.deepEqual(calls, [
         ['copy', 'strobe.aiff'],
         ['copy', 'deadmau5 - Strobe'],
         ['openUrl', 'https://soundcloud.com/deadmau5/strobe'],
+        ['reveal', 'C:/in/strobe.mp3'],
     ]);
     // Nothing to offer → empty, so the list's own menu takes the click.
     assert.deepEqual(downloadTaskMenuItems({ _src: 'import' }, handlers), []);
