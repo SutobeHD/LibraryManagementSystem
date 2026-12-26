@@ -7288,6 +7288,8 @@ A playlist download: limited parallel work, no second import, SoundCloud's order
 - `test_force_drops_a_finished_row()`
 - `test_only_a_certain_match_in_good_quality_counts()`
 - `test_a_library_track_is_linked_and_not_downloaded()`
+- `test_linking_never_holds_up_the_request()` — 60 links in the request took about 10 s, the UI's request timeout.
+- `test_a_failed_link_is_not_shown_as_linked()`
 - `test_the_users_own_entries_and_moves_keep_their_order()`
 - `test_an_import_retry_card_names_the_format_of_the_file()`
 
