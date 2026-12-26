@@ -66,12 +66,12 @@ group = "Waveform"
 name = "Waveform-Overhaul"
 status = "research"
 research = "waveform-overhaul"
-branch = "claude/keen-galileo-61576d"
+branch = "docs/explore-waveform-overhaul"
 desc = "Mehrere Render-Styles mit festen Paletten, >3 Bänder (nur Anzeige), einstellbare Schwellen mit Presets."
-user_part = "Entwurf auswählen"
+user_part = "Stile am Mockup auswählen, 6 Bänder ja/nein, vor oder nach 1.0"
 related = ["track-editor-panels", "appearance-settings"]
-todo = ["Styles Bars/Kontur/Mirror/Dots/Stereo-Split", "Paletten je Style + Default", "hartcodierte Bandfarben an Settings binden", "Multiband ohne N WaveSurfer-Instanzen"]
-notes = "Doc nur auf Branch (Port auf 485cbfe). gallant-Backup hat WIP-Farbpresets."
+todo = ["Einstellung 'custom' (setzt auch der Knopf 'Rekordbox-Farben übernehmen') zeigt keine Bandfarben: useMultibandLayers.js kennt nur rgb und 3band, waveform_color_* liest nur die Settings-Seite", "Option B: ein Renderer, 3 Bänder aus PWV7, Stile x Paletten in Ranking und Track-Editor - erst nach Track-Editor-Seite und Ausbau des vollen Modus", "Vier verschiedene Band-Trennungen vereinheitlichen (Writer 200/2000, API 250/2500, Studio 400/2000, Rust 250/4000 Hz)", "MP3: PWV7 liegt bis 32 ms neben dem Ton, gegen den Browser-Decoder prüfen", "Mockup der Stile inkl. 6 Bänder"]
+notes = "Doc evaluated 2026-12-26, Empfehlung Option B. Gemessen an der Library-Kopie (nur gelesen): 5074 von 5075 Tracks haben eine .2EX, 5123 von 5125 PWV7 nicht leer; Lesen 0,7 ms / 128 kB statt 1,1 s / 2,6 MB JSON über /api/audio/waveform (Median 10 Tracks, 150/s). Sinnvolles Maximum 6 Bänder (Zusatzinfo 2,3 / 3,2 / 3,4 bei 3 / 6 / 8). Nichts gebaut, kein Mockup."
 
 # ── DAW-Editor ────────────────────────────────────────────────────────────
 
