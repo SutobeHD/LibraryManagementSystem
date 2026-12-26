@@ -232,6 +232,7 @@ export default function useTrackLoader({
                 console.error('[DjEditDaw] Load failed:', err);
                 if (load < loads.current.shown) toast.dismiss(toastId);
                 else toast.error(`Failed to load: ${err.message}`, { id: toastId });
+                if (isActiveTrack) keepOpenTrack(); // so picking it again tries again
             }
         };
 

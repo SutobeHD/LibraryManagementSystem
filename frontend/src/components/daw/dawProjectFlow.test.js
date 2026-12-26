@@ -598,6 +598,19 @@ test('Discard, then the load fails: the edits are still there and still asked ab
     assert.equal(openFile(daw), audioOf('Aaa'));
 });
 
+test('a track whose load failed can be picked again', async () => {
+    const daw = await openEdited();
+    const row = trackRow('Bbb');
+    engine.missing.add(audioOf('Bbb'));
+    daw.clickRow(row);
+    await answer('discard');
+    assert.equal(openFile(daw), audioOf('Aaa'));
+    engine.missing.clear();
+    daw.clickRow(row);
+    await answer('discard', 2);
+    await isOpen(daw, 'Bbb');
+});
+
 test('an edit made while Save writes is not lost: nothing is loaded', async () => {
     const daw = await openEdited();
     const written = hold('save');
