@@ -1,0 +1,302 @@
+"""A track whose PC file is out of reach keeps the file the last sync put on the stick.
+
+The normal case: a stick without a player history, whose exportLibrary.db every sync
+rebuilds from the template. The paths come from PIONEER/.lms-stick-tracks.json. Full
+writer runs against a folder stick under `tmp_path` need rbox; the relocation tests need
+nothing.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import logging
+from pathlib import Path
+
+import pytest
+
+from app import usb_history, usb_one_library
+from app.usb_one_library import relocate_audio_files
+
+
+@pytest.fixture(autouse=True)
+def _every_log_record_is_kept(caplog):
+    caplog.set_level(logging.DEBUG)
+
+
+# ─── relocation leaves the kept file alone ───────────────────────────────
+
+
+def _put(path: Path, data: bytes) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def _record(stick: Path, tracks: dict[str, str], library: str = "lib") -> None:
+    (stick / "PIONEER").mkdir(parents=True, exist_ok=True)
+    usb_history.save_stick_tracks(stick / "PIONEER", library, tracks)
+
+
+def test_file_of_an_offline_track_is_not_moved_to_its_twin(tmp_path):
+    """Two library tracks with the same bytes and file name; one music drive is off."""
+    stick = tmp_path / "stick"
+    kept = _put(stick / "Contents" / "A" / "T" / "x.mp3", b"same" * 50)
+    twin = _put(tmp_path / "pc" / "x.mp3", b"same" * 50)
+    dest = stick / "Contents" / "B" / "T" / "x.mp3"
+
+    report = relocate_audio_files(stick, [(twin, dest), (None, kept)])
+
+    assert kept.exists() and not dest.exists()
+    assert report["relocated"] == report["duplicates_removed"] == 0
+
+
+def test_later_pass_without_the_offline_track_leaves_its_file(tmp_path):
+    """The rekordbox.xml pass plans only reachable files: the recorded paths tell it."""
+    stick = tmp_path / "stick"
+    kept = _put(stick / "Contents" / "A" / "T" / "x.mp3", b"same" * 50)
+    dest = _put(stick / "Contents" / "B" / "T" / "x.mp3", b"same" * 50)
+    twin = _put(tmp_path / "pc" / "x.mp3", b"same" * 50)
+    _record(stick, {"1": "/Contents/A/T/x.mp3", "2": "/Contents/B/T/x.mp3"})
+
+    report = relocate_audio_files(stick, [(twin, dest)])
+
+    assert kept.exists() and dest.exists()
+    assert report["duplicates_removed"] == 0
+
+
+def test_renamed_artist_still_moves_the_recorded_file(tmp_path):
+    stick = tmp_path / "stick"
+    old = _put(stick / "Contents" / "Old" / "T" / "x.mp3", b"same" * 50)
+    src = _put(tmp_path / "pc" / "x.mp3", b"same" * 50)
+    dest = stick / "Contents" / "New" / "T" / "x.mp3"
+    _record(stick, {"1": "/Contents/Old/T/x.mp3"})
+
+    assert relocate_audio_files(stick, [(src, dest)])["relocated"] == 1
+    assert dest.exists() and not old.exists()
+
+
+@pytest.mark.parametrize("text", ["", "[]", '{"tracks": []}', '{"tracks": {"1": null}}'])
+def test_broken_record_does_not_stop_relocation(tmp_path, text):
+    stick = tmp_path / "stick"
+    _put(stick / "Contents" / "Old" / "T" / "x.mp3", b"same" * 50)
+    src = _put(tmp_path / "pc" / "x.mp3", b"same" * 50)
+    _put(stick / "PIONEER" / usb_history.STICK_TRACKS_NAME, text.encode())
+
+    dest = stick / "Contents" / "New" / "T" / "x.mp3"
+    assert relocate_audio_files(stick, [(src, dest)])["relocated"] == 1
+
+
+# ─── full sync on a folder stick (rbox) ──────────────────────────────────
+
+
+@pytest.fixture
+def lib(tmp_path, monkeypatch):
+    """`lib(n)`: a live library of n tracks, each with its own embedded cover."""
+    pytest.importorskip("rbox")
+    from app import anlz_sidecar
+    from tests import test_onelibrary_track_limit as helpers
+
+    def boom(*_a, **_k):
+        raise AssertionError("sync must use the sidecar, not re-analyse")
+
+    monkeypatch.setattr(anlz_sidecar, "write_companion_anlz", boom)
+
+    def make(n: int, mode: str = "live"):
+        source = helpers._library(tmp_path, n)
+        source.mode = mode
+        for i, t in enumerate(source.tracks):
+            _embed_cover(Path(t["path"]), i)
+        return source
+
+    return make
+
+
+def _embed_cover(audio: Path, i: int) -> None:
+    from mutagen.id3 import APIC, ID3
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (90, 90), (10 * i % 256, 200 - 9 * i % 200, 90)).save(out, "PNG")
+    tags = ID3()
+    tags.add(APIC(encoding=3, mime="image/png", type=3, desc="", data=out.getvalue()))
+    tags.save(str(audio))
+
+
+def _sync(stick: Path, source, library: str = "lib", **options) -> str:
+    """One normal sync; its last message."""
+    writer = usb_one_library.OneLibraryUsbWriter(str(stick), library_id=library)
+    events = list(writer.sync(source, **options))
+    assert not [e for e in events if e.get("stage") in ("error", "warning")], events
+    assert events[-1]["stage"] == "complete"
+    return events[-1]["message"]
+
+
+def _rows(stick: Path) -> dict[str, dict]:
+    """Per title: path, file fields and cover bytes; both databases must agree on the path."""
+    import gc
+
+    import rbox
+
+    from tests import test_onelibrary_track_limit as helpers
+
+    rb_dir = stick / "PIONEER" / "rekordbox"
+    db = rbox.OneLibrary(str(rb_dir / "exportLibrary.db"))
+    try:
+        images = {int(i.id): i.path or "" for i in db.get_images()}
+        rows = {}
+        for c in db.get_contents():
+            cover = images.get(int(c.image_id or 0), "")
+            rows[c.title] = {
+                "path": c.path,
+                "file": (c.file_name, int(c.file_type), c.file_size, c.sampling_rate),
+                "cover": (stick / cover.lstrip("/")).read_bytes() if cover else b"",
+            }
+    finally:
+        del db
+        gc.collect()
+    pdb = helpers._pdb_tracks(helpers._read_pdb(rb_dir / "export.pdb"))
+    assert {t["title"]: t["path"] for t in pdb.values()} == {
+        title: r["path"] for title, r in rows.items()
+    }
+    return rows
+
+
+def _hide(*tracks: dict) -> None:
+    """The music drive with these files is unplugged."""
+    for t in tracks:
+        path = Path(t["path"])
+        path.rename(path.with_name(path.name + ".off"))
+
+
+def _recorded(stick: Path) -> dict:
+    return json.loads(
+        (stick / "PIONEER" / usb_history.STICK_TRACKS_NAME).read_text(encoding="utf-8")
+    )
+
+
+def test_offline_tracks_keep_path_cover_and_file_fields_over_two_syncs(tmp_path, lib):
+    source, stick = lib(20), tmp_path / "stick"
+    _sync(stick, source)
+    first, recorded = _rows(stick), _recorded(stick)
+    assert len({r["cover"] for r in first.values()}) == 20
+
+    _hide(*source.tracks[1::2])
+    # Another order puts each track into another template slot.
+    source.tracks.reverse()
+    for options in ({}, {"copy_new_audio": False}):
+        message = _sync(stick, source, **options)
+        assert "20 tracks, 10 of them with the file already on the stick" in message
+        assert _rows(stick) == first
+        assert _recorded(stick) == recorded
+
+
+def test_offline_track_renamed_in_the_library_keeps_its_old_file(tmp_path, lib):
+    source, stick = lib(3), tmp_path / "stick"
+    _sync(stick, source)
+    first = _rows(stick)
+
+    gone, online = source.tracks[0], source.tracks[1]
+    _hide(gone)
+    # Also converted since: the row describes the file that is on the stick.
+    gone.update(artist="New Artist", title="New", path=gone["path"].replace(".mp3", ".aiff"))
+    online["artist"] = "Moved"
+    _sync(stick, source)
+    rows = _rows(stick)
+    assert rows["New"] == first["Track 0000"]
+    assert rows["Track 0001"]["path"] == "/Contents/Moved/Track 0001/track_0001.mp3"
+
+    # Drive back on: the file moves to where the new names belong.
+    gone["path"] = gone["path"].replace(".aiff", ".mp3")
+    Path(gone["path"] + ".off").rename(gone["path"])
+    _sync(stick, source)
+    assert _rows(stick)["New"]["path"] == "/Contents/New Artist/New/track_0000.mp3"
+    assert not (stick / first["Track 0000"]["path"].lstrip("/")).exists()
+
+
+def test_folder_of_an_offline_file_is_not_restyled(tmp_path, lib):
+    source, stick = lib(2), tmp_path / "stick"
+    for t in source.tracks:
+        t["artist"] = "boys noize"
+    _sync(stick, source)
+    _hide(source.tracks[0])
+    source.tracks[1]["artist"] = "Boys Noize"
+    _sync(stick, source)
+    paths = {r["path"].split("/")[2] for r in _rows(stick).values()}
+    assert paths == {"boys noize"} == {p.name for p in (stick / "Contents").iterdir()}
+
+
+def test_file_missing_on_the_stick_too_gives_an_empty_path(tmp_path, lib):
+    source, stick = lib(2), tmp_path / "stick"
+    _sync(stick, source)
+    _hide(*source.tracks)
+    (stick / _rows(stick)["Track 0000"]["path"].lstrip("/")).unlink()
+    assert "2 tracks, 1 of them" in _sync(stick, source)
+    rows = _rows(stick)
+    assert rows["Track 0000"]["path"] == ""
+    assert rows["Track 0001"]["path"].endswith("/track_0001.mp3")
+
+
+def test_paths_recorded_for_another_library_are_not_used(tmp_path, lib):
+    source, stick = lib(1), tmp_path / "stick"
+    _sync(stick, source)
+    _hide(*source.tracks)
+    assert "already on the stick" not in _sync(stick, source, library="other")
+    assert _rows(stick)["Track 0000"]["path"] == ""
+
+
+def test_recorded_paths_outside_contents_are_ignored(tmp_path, lib, caplog):
+    source, stick = lib(5), tmp_path / "stick"
+    _sync(stick, source)
+    _hide(*source.tracks)
+    _put(tmp_path / "outside.mp3", b"x")
+    _put(stick / "PIONEER" / "inside.mp3", b"x")
+    data = _recorded(stick)
+    bad = [
+        "/Contents/../../outside.mp3",
+        "/Contents/../PIONEER/inside.mp3",
+        str(tmp_path / "outside.mp3"),
+        "/Contents/a\0b.mp3",
+        "/Contents",
+    ]
+    data["tracks"] = dict(zip(data["tracks"], bad, strict=True))
+    _put(stick / "PIONEER" / usb_history.STICK_TRACKS_NAME, json.dumps(data).encode())
+
+    assert "already on the stick" not in _sync(stick, source)
+    assert {r["path"] for r in _rows(stick).values()} == {""}
+    assert "is outside Contents, ignored" in caplog.text
+
+
+def test_one_file_never_goes_to_two_tracks(tmp_path, lib):
+    source, stick = lib(4), tmp_path / "stick"
+    _sync(stick, source)
+    first = _rows(stick)
+    a, b, c, online = source.tracks
+    _hide(a, b, c)
+    # b's id names a's file; the reachable track now belongs where c's file is.
+    data = _recorded(stick)
+    data["tracks"][b["id"]] = "/Contents/x/../" + data["tracks"][a["id"]].split("/", 2)[2]
+    _put(stick / "PIONEER" / usb_history.STICK_TRACKS_NAME, json.dumps(data).encode())
+    online.update(artist=c["artist"], title=c["title"].upper())
+    other_drive = tmp_path / "other drive"
+    other_drive.mkdir()
+    online["path"] = str(Path(online["path"]).rename(other_drive / Path(c["path"]).name))
+
+    assert "4 tracks, 1 of them" in _sync(stick, source)
+    rows = _rows(stick)
+    assert rows[a["title"]]["path"] == first[a["title"]]["path"]
+    assert rows[b["title"]]["path"] == rows[c["title"]]["path"] == ""
+    assert rows[online["title"]]["path"].casefold() == first[c["title"]]["path"].casefold()
+
+
+def test_xml_library_needs_the_path_the_track_leads_to(tmp_path, lib):
+    """Ids of an XML library are not stable: id 1001 may be another song after a re-import."""
+    source, stick = lib(2, mode="xml"), tmp_path / "stick"
+    _sync(stick, source)
+    first = _rows(stick)
+    _hide(*source.tracks)
+    source.tracks[1]["title"] = "Another Song"
+    assert "2 tracks, 1 of them" in _sync(stick, source)
+    rows = _rows(stick)
+    assert rows["Track 0000"] == first["Track 0000"]
+    assert rows["Another Song"]["path"] == ""

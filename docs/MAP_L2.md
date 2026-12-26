@@ -8295,6 +8295,24 @@ MYSETTING saves round-trip every option and keep what they do not change (PC tes
 - `test_route_refuses_a_bad_value_and_writes_nothing()`
 - `test_route_writes_play_mode_continue()`
 
+### `tests/test_usb_offline_source.py`
+
+A track whose PC file is out of reach keeps the file the last sync put on the stick.
+
+- `test_file_of_an_offline_track_is_not_moved_to_its_twin()` — Two library tracks with the same bytes and file name; one music drive is off.
+- `test_later_pass_without_the_offline_track_leaves_its_file()` — The rekordbox.xml pass plans only reachable files: the recorded paths tell it.
+- `test_renamed_artist_still_moves_the_recorded_file()`
+- `test_broken_record_does_not_stop_relocation()`
+- `lib()` — `lib(n)`: a live library of n tracks, each with its own embedded cover.
+- `test_offline_tracks_keep_path_cover_and_file_fields_over_two_syncs()`
+- `test_offline_track_renamed_in_the_library_keeps_its_old_file()`
+- `test_folder_of_an_offline_file_is_not_restyled()`
+- `test_file_missing_on_the_stick_too_gives_an_empty_path()`
+- `test_paths_recorded_for_another_library_are_not_used()`
+- `test_recorded_paths_outside_contents_are_ignored()`
+- `test_one_file_never_goes_to_two_tracks()`
+- `test_xml_library_needs_the_path_the_track_leads_to()` — Ids of an XML library are not stable: id 1001 may be another song after a re-import.
+
 ### `tests/test_usb_play_history.py`
 
 Plays a player recorded on the stick -> play counts of the library.
