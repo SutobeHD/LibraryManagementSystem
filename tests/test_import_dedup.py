@@ -88,7 +88,7 @@ def library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         tracks[f"lib-{i}"] = {"path": str(tmp_path / "library" / f"track_{i:04d}.mp3")}
     for i in range(5):
         tracks[f"known-{i}"] = {"path": str(_touch(tmp_path / "known" / f"known_{i}.mp3"))}
-    lib = SimpleNamespace(tracks=tracks)
+    lib = SimpleNamespace(tracks=tracks, import_refusal=lambda _p: None)
     monkeypatch.setattr(main, "db", lib)
     return lib
 
