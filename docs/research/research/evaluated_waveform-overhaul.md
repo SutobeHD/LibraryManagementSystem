@@ -22,6 +22,7 @@ related: []
 - 2026-10-11 — `research/exploring_` — ported from `origin/claude/keen-galileo-61576d@d124ef4` on 2026-10-11 (branch never merged, doc existed only there). Legacy `ideagate_` retired by the 2026-05-31 single-gate migration; Idea Verification 2026-05-20 = PASS, so mapped to the post-Stage-1 state `exploring_` (README: `drafting_` + Idea-Verifier PASS → `exploring_`). Body verbatim — its GATE A/B/C markers are legacy template, not open gates; Findings still empty.
 - 2026-12-26 — `research/exploring_` — Stage 2: 8 Findings against `main` 5f11c89 + PR #173, measured on the library copy; Adversarial, Citation, Verification added
 - 2026-12-26 — `research/evaluated_` — verifier PASS; Recommendation = Option B (3 bands, one renderer, palettes), N bands as Option C on top
+- 2026-12-26 — `research/evaluated_` — review of PR #189: Findings 1, 2, 4, 5, 8, Options and Adversarial corrected in place before merge (mode button in Ranking, disk cache of the route, mp3 offset); Finding 9 added (re-measurement, cause of the mp3 offset). Recommendation unchanged
 
 ## Original Idea (verbatim — never edit)
 
@@ -117,12 +118,13 @@ Code refs = `main` 5f11c89. PR #173 refs = `origin/feat/track-editor-page` d3bc5
 - No Blob per band anymore. Slaves draw precomputed peaks, but still 3 extra WaveSurfer instances + RAF sync (`useMultibandLayers.js:115-186`).
 - Colours hardcoded (`useMultibandLayers.js:7-18`). No entry for `custom` → plain wave (`:95-99`). `waveform_color_*` read only by the settings page.
 - `custom` = value the "take over Rekordbox colours" button sets (`SettingsAppearance.jsx:25-31`). Button therefore turns band colours off. Bug.
+- Second half: mode button in Ranking cycles only blue/rgb/3band and saves (`WaveformEditor.jsx:174-185`). One click overwrites a stored `custom` with `blue`; the button never gets back to it.
 - **Confidence:** high (read)
 
 ### 2026-12-26 — 2. What the track editor (PR #173) and the full-mode removal settle
 - Settled: where zoom, cues, loops, grid live = editor page. Not part of this doc.
 - Settled: render contexts. Ranking (`RankingView.jsx:622-629`) and track editor. Studio after 1.0. Track-table thumbnail never existed; `WaveformMiniCanvas` only used by Studio overview.
-- Consequence: removal takes the only mode button outside Settings (`WaveformControls.jsx:162-164,194`). A style picker needs a new home.
+- Consequence: removal takes the mode button of the full toolbar (`WaveformControls.jsx:162-164,194`), which no view renders. Ranking keeps its own (`WaveformSimpleView.jsx:46-52`) = natural place for the style picker. Only the track editor has none.
 - Not settled: OQ 1-5. Editor draws one colour (`TrackWaveform.jsx:334`, `visualMode="plain"`), reads no waveform setting. It is a second consumer without bands.
 - New constraint: cues have colours. Editor cursor is white because cyan = hot cue B. Palettes must not hide markers.
 - `useMultibandLayers.js` + `WaveformCanvas.jsx` stay after the removal, so the base for a renderer stays.
@@ -136,9 +138,10 @@ Code refs = `main` 5f11c89. PR #173 refs = `origin/feat/track-editor-page` d3bc5
 - **Confidence:** high (source read); effort = estimate; overlay not run in the app
 
 ### 2026-12-26 — 4. OQ2: N bands, sane maximum
-- Rekordbox data first: 5074 of 5075 library tracks have a `.2EX` file; 5123 of 5125 `PWV7` tags non-empty. Reading: 0.7 ms, 128 kB. Route on same 10 tracks: 1.1 s, 2.6 MB JSON (both at 150/s, medians). 3 bands need no audio decode.
-- N > 3 needs own DSP. Filter bank per 5 min audio, without decode: 3 = 0.36 s, 6 = 0.74 s, 8 = 0.94 s, 12 = 1.54 s.
-- Gain shrinks: independent information (participation ratio of the band correlation matrix) 2.3 / 2.8 / 3.2 / 3.4 / 4.1 for 3 / 4 / 6 / 8 / 12 bands. Neighbour correlation 0.35 → 0.57 (6) → 0.65 (12).
+- Rekordbox data first: 5074 of 5075 library tracks have a `.2EX` file; 5123 of 5125 `PWV7` tags non-empty. Reading: 0.7 ms, 128 kB. `generate_multiband_waveform` on same 10 tracks: 1.1 s, 2.6 MB JSON (both at 150/s, medians). 3 bands need no audio decode.
+- 1.1 s = first open only: route has a disk cache per file, mtime, size, pps (`app/main.py:1013-1040`).
+- N > 3 needs own DSP. Filter bank, 5 min audio, no decode: 3 = 0.36 s, 6 = 0.74 s, 8 = 0.94 s, 12 = 1.54 s.
+- Gain shrinks: independent information (participation ratio) 2.3 / 2.8 / 3.2 / 3.4 / 4.1 for 3 / 4 / 6 / 8 / 12 bands. Neighbour correlation 0.35 → 0.57 (6) → 0.65 (12).
 - Sane maximum: 6 offered, 8 hard limit.
 - `pwv7` safe if N-band output is separate, display-only. Writer untouched.
 - **Confidence:** high for coverage; medium for N (10 tracks, statistics, no viewer test)
@@ -146,7 +149,7 @@ Code refs = `main` 5f11c89. PR #173 refs = `origin/feat/track-editor-page` d3bc5
 ### 2026-12-26 — 5. OQ3: thresholds
 - 3 bands: 200/2000 Hz, fixed. Peak envelope with these edges vs Rekordbox `PWV7`: r = 0.93 / 0.88 / 0.86 (low/mid/high, median of 10 tracks). Route's 250/2500: 0.94 / 0.87 / 0.87. Both follow Rekordbox; one split is enough.
 - With `PWV7` as source, 3-band edges cannot be edited (Rekordbox baked them in).
-- Defaults proposed: 4 = 120/500/3000; 6 = 60/150/400/1500/6000 (sub, kick, low-mid, mid, presence, air). Check: each of the 6 bands leads in 9-23 % of columns, none dead.
+- Defaults proposed: 4 = 120/500/3000; 6 = 60/150/400/1500/6000 (sub, kick, low-mid, mid, presence, air). Check: each of the 6 bands leads in 9-23 % of columns, none dead. Repeat: Finding 9.
 - 8 = 60/120/250/500/1500/4000/9000: top three bands lead 6-7 % each. Little to see.
 - Editable: only for 4/6 bands, ascending edges, 20 Hz-20 kHz, always "back to preset". Edge change = recompute, about 1-2 s per track, new cache key.
 - **Confidence:** medium (own choice, tested on 10 tracks; no perceptual standard checked)
@@ -170,11 +173,19 @@ Code refs = `main` 5f11c89. PR #173 refs = `origin/feat/track-editor-page` d3bc5
 ### 2026-12-26 — 8. Time offset: Rekordbox `PWV7` vs decoded audio
 - Method: low band (< 200 Hz) of the decoded file shifted against `PWV7` low, 1.7 ms steps, ±100 ms, best correlation. 24 local tracks, r = 0.84-0.97.
 - wav, flac, aiff, m4a (18 tracks): 0-10 ms. Below two `PWV7` columns (6.7 ms each).
-- mp3 (6 tracks): 4 tracks at 28-32 ms, 2 tracks at 5-8 ms. `PWV7` is later. Likely cause: encoder delay, trimmed by our decoder, kept by Rekordbox. Cause not proven.
-- Effect: at 100 px/s about 3 px, not visible in Ranking. In the editor at high zoom the bands would sit beside the beat grid line.
-- Rule for the renderer: mp3 needs a per-file offset, or the editor uses the band route there.
+- mp3: differs per file, 0 to 52 ms, `PWV7` later. First sample (6): 28-32 ms on 4, 5-8 ms on 2. Review sample (10): 28-32 ms on 8, 2 and 52 ms on one each. Cause: Finding 9.
+- Effect: at 100 px/s up to 5 px. In the editor at high zoom the bands would sit beside the beat grid line.
+- Rule for the renderer: mp3 offset per file, never one constant.
 - Not measured: the browser's own decoder (needs the app).
 - **Confidence:** high for the shift in librosa; low for the browser
+
+### 2026-12-26 — 9. Re-measurement in the review (random tracks, first 150 s)
+- mp3 offset has a known cause and a helper: `mp3_lead_in_s` (`app/analysis_engine.py:1486`) reads it from the Xing/LAME header: 0 / 25 / 51 ms. 16 mp3 analysed by Rekordbox: 0 ms (7), 22-24 (4), 50-52 (5); helper right within 3 ms on all 16, r >= 0.97. 12 wav/flac/aiff/m4a: 0-4 ms.
+- Exception: 5 mp3 with a `C:` path in the ANLZ (July, probably our writer before `1a6fc76`) sit at 0 ms, helper says 23-25.
+- Edges vs `PWV7` (10 tracks): 200/2000 = 0.92 / 0.88 / 0.89; with the writer's release factors 0.99 / 0.97 / 0.94.
+- 6 bands lead in 12-22 % (scaled by mean) or 9-29 % (by 99th percentile) of columns. Depends on scaling; none dead.
+- Filter bank 3 / 6 / 8 / 12 bands: 0.28 / 0.54 / 0.75 / 1.14 s. Same order as Finding 4.
+- **Confidence:** high; browser decoder still open
 
 ## Mid-Research Checkpoint
 
@@ -190,7 +201,7 @@ Code refs = `main` 5f11c89. PR #173 refs = `origin/feat/track-editor-page` d3bc5
 ### 2026-12-26
 - **Weak assumption:** `PWV7` exists because Rekordbox analysed the track. New downloads have none → route must stay as fallback.
 - **Failure mode:** fallback and `PWV7` look different (RMS vs peak, other scaling). Fallback needs the writer's envelope.
-- **Failure mode:** mp3 bands sit up to 32 ms beside the audio (Finding 8). Matters in the editor at high zoom, not in Ranking. Browser decoder may differ again.
+- **Failure mode:** mp3 bands sit 0 to 52 ms beside the audio, different per file (Finding 8). Matters in the editor at high zoom, not in Ranking. Browser decoder may differ again.
 - **Counter-example:** 6 bands add 40 % information over 3 by statistics; thin layers may still be unreadable. Only a mockup shows that.
 - **Weak assumption:** `splitChannels` overlay is read from source, not run. N canvases per tile = more memory than one mixed canvas.
 - **Scope risk:** touches files the track-editor PRs change. Start after they land.
@@ -219,7 +230,7 @@ Stage 2 verifier over the whole research body. ≤120 words. PASS → `evaluated
 ### Option A — repair only
 - Sketch: `custom` uses the 3 colour fields; Ranking + editor read the same setting; 3 slaves stay.
 - Pros: fixes the dead setting; smallest change.
-- Cons: no new styles, idea not served; 1.1 s wait and sync loop stay; editor would get 3 slaves too.
+- Cons: no new styles, idea not served; 1.1 s wait on first open (later opens: disk cache) and sync loop stay; editor would get 3 slaves too.
 - Effort: S
 - Risk: low
 - Prior-art match: rekordbox colour choice
@@ -230,7 +241,7 @@ Stage 2 verifier over the whole research body. ≤120 words. PASS → `evaluated
   - One WaveSurfer instance: `splitChannels` overlay; own canvas only for mixed colours.
   - Styles: single colour, RGB, 3Band overlaid, 3Band stacked, bars. Palette table with defaults. `custom` works.
   - Ranking + track editor; picker in Settings and at the waveform.
-- Pros: serves "more display types + fixed palettes"; no decode for analysed tracks; removes slaves.
+- Pros: serves "more display types + fixed palettes"; no decode on first open of analysed tracks; 128 kB instead of 2.6 MB on every open; removes slaves.
 - Cons: fallback look and time offset need tests (Adversarial 2026-12-26); waits for the editor PRs.
 - Effort: M (3-4 PRs)
 - Risk: medium
@@ -256,7 +267,7 @@ Stage 2 verifier over the whole research body. ≤120 words. PASS → `evaluated
 
 **Option B**, Option C later and only if a 6-band mockup convinces the user. Option A's `custom` repair can go first as an own small PR.
 
-Blocks commit: (1) track-editor PRs + full-mode removal on `main`; (2) mp3 offset (Finding 8) checked against the browser decoder; (3) user picks styles from a mockup.
+Blocks commit: (1) track-editor PRs + full-mode removal on `main`; (2) mp3 offset (Findings 8, 9) checked against the browser decoder; (3) user picks styles from a mockup.
 
 User decides: which styles (proposal: single colour, RGB, 3Band overlaid, stacked, bars); 6 bands yes/no (proposal: mockup first); before or after 1.0 (proposal: after, repair before).
 
