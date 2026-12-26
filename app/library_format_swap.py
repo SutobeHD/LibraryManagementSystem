@@ -44,6 +44,7 @@ import shutil
 import subprocess
 import threading
 import uuid
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -53,7 +54,7 @@ from typing import Any, Literal, cast
 from app import ffmpeg_resolver, import_tracker
 from app.config import FFMPEG_BIN
 from app.database import db_lock
-from app.quality_audit import origins
+from app.quality_audit import origins, probe
 
 logger = logging.getLogger("LIBRARY_FORMAT_SWAP")
 
@@ -86,8 +87,10 @@ def file_type_for(path: str | Path) -> int:
     return _FILE_TYPE_BY_SUFFIX.get(Path(path).suffix.lower(), 0)
 
 
-LOSSY_SOURCE_EXTS = frozenset({".m4a", ".mp3", ".aac", ".ogg", ".opus"})
 LOSSLESS_SOURCE_EXTS = frozenset({".aiff", ".aif", ".wav", ".flac", ".alac"})
+# Audio the library subsets and the lossless/lossy counts look at. Which of the two a
+# file is says quality_audit.probe.is_lossy_file: an .m4a / .mp4 holds AAC or ALAC.
+LIBRARY_AUDIO_EXTS = LOSSLESS_SOURCE_EXTS | {".m4a", ".mp4", ".mp3", ".aac", ".ogg", ".opus"}
 
 TargetFormat = Literal["aiff", "flac", "wav", "mp3"]
 
@@ -116,7 +119,7 @@ TARGET_CONFIG: dict[str, dict[str, Any]] = {
     "mp3": {
         "ext": ".mp3",
         # CBR at the 320k ceiling; _build_ffmpeg_cmd lowers the "-b:a" value per
-        # track for lossy sources (_mp3_kbps_for).
+        # track for lossy sources and files made from one (_lossy_kbps_for).
         "codec_args": ["-c:a", "libmp3lame", "-b:a", "320k"],
         "file_type": FILE_TYPE_MP3,
         "expansion_ratio": 0.4,
@@ -164,8 +167,6 @@ LOSSY_TARGETS = frozenset({"mp3", "aac", "ogg", "opus", "wma"})
 # libvorbis > 240 kbps mono and < 45 kbps stereo.
 _MONO_MAX_KBPS = {"ogg": 240, "opus": 256}
 _MIN_KBPS = {"ogg": 48}
-# Lossy inputs for the bitrate cap; .wma / .mp4 are lossy too but not library-swap sources.
-_LOSSY_INPUT_EXTS = LOSSY_SOURCE_EXTS | {".wma", ".mp4"}
 
 # 24-bit PCM codec per container. The aiff muxer has no pcm_s24le tag, so 24-bit
 # AIFF is big-endian. 16-bit stays pcm_s16le (AIFF-C 'sowt'): the only PCM encoder
@@ -635,11 +636,24 @@ def _convert_tmp_path(dst: Path) -> Path:
     return dst.with_name(f"{dst.stem}.lms-convert{dst.suffix}")
 
 
-def _mp3_kbps_cap(source_bps: int) -> int:
-    """Largest standard MP3 CBR rate not above the source's (2 % slack, floor 32k)."""
-    limit_kbps = source_bps / 1000 * _SOURCE_BITRATE_SLACK
-    fitting = [k for k in MP3_CBR_KBPS if k <= limit_kbps]
-    return fitting[-1] if fitting else MP3_CBR_KBPS[0]
+def _source_kbps_limit(src: Path) -> int | None:
+    """Highest kbps worth encoding ``src`` at (2 % slack); None for real lossless audio.
+
+    The lowest of the file's own bitrate, when it is lossy, and the bitrate of the lossy
+    file it was made from (``origins``): an AIFF made from an MP3 128 holds no more than
+    128. ``RuntimeError`` when a lossy file's bitrate cannot be probed rather than guess
+    high; an origin recorded without a bitrate sets no limit.
+    """
+    rates: list[float] = []
+    if probe.is_lossy_file(str(src)):
+        source_bps = _probe_bitrate_bps(src)
+        if source_bps is None:
+            raise RuntimeError("ffprobe bitrate failed (needed to cap a lossy source)")
+        rates.append(source_bps / 1000)
+    origin = origins.of_file(str(src))
+    if origin is not None and origin.kbps:
+        rates.append(origin.kbps)
+    return int(min(rates) * _SOURCE_BITRATE_SLACK) if rates else None
 
 
 def _mp3_kbps_for(src: Path, target: str) -> int | None:
@@ -647,35 +661,24 @@ def _mp3_kbps_for(src: Path, target: str) -> int | None:
 
     Lossless sources get the 320k ceiling. A lossy source keeps its own bitrate
     (rounded down to a standard rate): a 256k AAC becomes a 256k MP3, never a
-    320k one with nothing in the extra bits. Raises ``RuntimeError`` when a lossy
-    source's bitrate cannot be probed rather than guess high.
+    320k one with nothing in the extra bits; the same for a file made from one.
     """
-    if target != "mp3":
-        return None
-    if src.suffix.lower() not in LOSSY_SOURCE_EXTS:
-        return MP3_MAX_KBPS
-    source_bps = _probe_bitrate_bps(src)
-    if source_bps is None:
-        raise RuntimeError("ffprobe bitrate failed (needed to cap a lossy-source MP3)")
-    return _mp3_kbps_cap(source_bps)
+    return _lossy_kbps_for(src, target) if target == "mp3" else None
 
 
 def _lossy_kbps_for(src: Path, target: str, requested: int | None = None) -> int | None:
     """kbps for a lossy encode of ``src``; None for lossless targets.
 
-    ``requested`` (default and ceiling 320) never goes above a lossy source's own
-    rate; MP3 snaps down to its CBR steps, OGG / Opus stay inside their encoder's
-    range. Same rules as ``_mp3_kbps_for``, for every lossy target.
+    ``requested`` (default and ceiling 320) never goes above ``_source_kbps_limit``;
+    MP3 snaps down to its CBR steps, OGG / Opus stay inside their encoder's range.
     ``RuntimeError`` when a lossy source cannot be probed.
     """
     if target not in LOSSY_TARGETS:
         return None
     want = min(requested or MP3_MAX_KBPS, MP3_MAX_KBPS)
-    if src.suffix.lower() in _LOSSY_INPUT_EXTS:
-        source_bps = _probe_bitrate_bps(src)
-        if source_bps is None:
-            raise RuntimeError("ffprobe bitrate failed (needed to cap a lossy source)")
-        want = min(want, int(source_bps / 1000 * _SOURCE_BITRATE_SLACK))
+    limit = _source_kbps_limit(src)
+    if limit is not None:
+        want = min(want, limit)
     if target == "mp3":
         fitting = [k for k in MP3_CBR_KBPS if k <= want]
         return fitting[-1] if fitting else MP3_CBR_KBPS[0]
@@ -787,14 +790,8 @@ def _run_ffmpeg_convert(
     """Raises ``RuntimeError`` on failure (incl. an unprobeable lossy-source MP3 and
     a 24-bit source without a 24-bit PCM encoder). Copies the cover afterwards.
 
-    ``max_kbps`` = requested lossy bitrate (convert on import); encode-only targets
-    and a request go through ``_lossy_kbps_for``, the engine's four through
-    ``_mp3_kbps_for`` as before."""
-    mp3_kbps = (
-        _mp3_kbps_for(src, target)
-        if max_kbps is None and target in TARGET_CONFIG
-        else _lossy_kbps_for(src, target, max_kbps)
-    )
+    ``max_kbps`` = requested lossy bitrate (convert on import), see ``_lossy_kbps_for``."""
+    mp3_kbps = _lossy_kbps_for(src, target, max_kbps)
     pcm_codec = _pcm_codec_for(src, target)
     sample_fmt = _flac_sample_fmt_for(src, target)
     if pcm_codec is not None:
@@ -968,6 +965,9 @@ Manual restore - drops EVERY library change made after {timestamp}:
 """
 
 
+_SNAPSHOT_FILES = ("master.db", "master.db-wal", "master.db-shm")
+
+
 def _backup_master_db(timestamp: str) -> dict[str, str]:
     """Snapshot master.db + WAL + SHM. Returns ``{original_path: backup_path}``.
 
@@ -997,11 +997,105 @@ def _backup_master_db(timestamp: str) -> dict[str, str]:
 
 def _discard_snapshot(backup_dir: Path) -> None:
     """Remove what a failed ``_backup_master_db`` left; the folder only when empty."""
-    for name in ("master.db", "master.db-wal", "master.db-shm", "README.txt"):
+    for name in (*_SNAPSHOT_FILES, "README.txt"):
         with contextlib.suppress(OSError):
             (backup_dir / name).unlink(missing_ok=True)
     with contextlib.suppress(OSError):
         backup_dir.rmdir()
+
+
+def _write_manifest(path: Path, manifest: dict[str, Any]) -> None:
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(manifest, indent=2, default=str), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _is_there(path: Path | None) -> bool:
+    """``exists()`` that answers False for a drive or share that cannot be asked."""
+    try:
+        return path is not None and path.exists()
+    except (OSError, ValueError):
+        return False
+
+
+def _converted_path(track: dict[str, Any], original: Path, target_ext: str) -> Path | None:
+    """The converted file of a manifest entry.
+
+    A provisional entry (renamed, row update not reached) has ``new: None``; its file is
+    ``target``, or the batch's ``src.with_suffix(ext)`` in manifests written before
+    ``target`` existed.
+    """
+    new = track.get("new")
+    named = (new.get("folder_path") if isinstance(new, dict) else None) or track.get("target")
+    if named:
+        return Path(named)
+    return original.with_suffix(target_ext) if target_ext else None
+
+
+def _target_size(track: dict[str, Any]) -> Any:
+    """Size of the converted file as the batch wrote it; ``new.file_size`` in manifests
+    written before ``target_size``."""
+    size = track.get("target_size")
+    new = track.get("new")
+    return new.get("file_size") if size is None and isinstance(new, dict) else size
+
+
+def _entry_state(track: Any, target_ext: str) -> str:
+    """What became of one manifest entry: ``open``, ``rolled_back``, ``missing`` or ``void``.
+
+    The rollback's own mark counts first. Rollbacks before 2026-12-26 left none, so the
+    files tell: the ``.backup-<ts>`` is gone and the original is back under its name.
+    ``missing`` = neither is there (originals deleted, drive not connected), a rollback
+    has nothing to put back. ``void`` = the batch itself undid the track (row not written).
+    """
+    try:
+        if track.get("rolled_back_at"):
+            return "rolled_back"
+        orig = track["original"]
+        original, backup = Path(orig["folder_path"]), Path(orig["audio_backup"])
+    except (AttributeError, KeyError, TypeError):
+        return "missing"
+    if _is_there(backup):
+        return "open"
+    if not _is_there(original):
+        return "missing"
+    converted = _converted_path(track, original, target_ext)
+    if converted is None or converted == original or not _is_there(converted):
+        return "rolled_back" if track.get("new") else "void"
+    try:
+        size = orig.get("audio_size")
+        if size is not None and original.stat().st_size != size:
+            return "missing"  # another file took the original's name
+        # The batch's file beside its original: a rollback could not delete it.
+        return "rolled_back" if _not_the_batch_file(converted, _target_size(track)) else "open"
+    except OSError:
+        return "open"
+
+
+def _batch_state(manifest: dict[str, Any]) -> dict[str, Any]:
+    """``status`` of a batch (open / partly_rolled_back / rolled_back) and its counts."""
+    ext = str(TARGET_CONFIG.get(str(manifest.get("target")), {}).get("ext") or "")
+    states = Counter(_entry_state(t, ext) for t in manifest.get("tracks") or [])
+    left = states["open"] + states["missing"]
+    if not left:
+        status = "rolled_back"
+    else:
+        status = "partly_rolled_back" if states["rolled_back"] else "open"
+    return {
+        "status": status,
+        "tracks_open": left,
+        "tracks_rolled_back": states["rolled_back"],
+        "originals_missing": states["missing"],
+    }
+
+
+def _snapshot_bytes(backup_dir: Path) -> int:
+    """Size of the batch's master.db snapshot on disk."""
+    total = 0
+    for name in _SNAPSHOT_FILES:
+        with contextlib.suppress(OSError):  # not every batch has all three
+            total += (backup_dir / name).stat().st_size
+    return total
 
 
 def _not_the_batch_file(converted: Path, target_size: Any) -> str | None:
@@ -1109,13 +1203,12 @@ class FormatSwapEngine:
             return out
 
         if sub in ("all_lossy", "all_lossless"):
-            allowed = LOSSY_SOURCE_EXTS if sub == "all_lossy" else LOSSLESS_SOURCE_EXTS
+            want_lossy = sub == "all_lossy"
             for c in self._iter_live_contents():
-                fp = (getattr(c, "folder_path", "") or "").lower()
-                if not fp:
+                fp = getattr(c, "folder_path", "") or ""
+                if os.path.splitext(fp)[1].lower() not in LIBRARY_AUDIO_EXTS:
                     continue
-                # Match by extension suffix (frozenset of dotted exts)
-                if any(fp.endswith(ext) for ext in allowed):
+                if probe.is_lossy_file(fp) is want_lossy:
                     out.append(c)
             return out
 
@@ -1573,9 +1666,7 @@ class FormatSwapEngine:
         def save_manifest() -> None:
             if manifest is None:
                 return
-            tmp = manifest_path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(manifest, indent=2, default=str), encoding="utf-8")
-            tmp.replace(manifest_path)
+            _write_manifest(manifest_path, manifest)
 
         def start_manifest() -> dict[str, Any]:
             backup_dir.mkdir(parents=True, exist_ok=True)
@@ -2034,6 +2125,7 @@ class FormatSwapEngine:
         took the converted name since is not the batch's and stays (skipped).
         ``tracks_done`` counts the entries handled: Rekordbox starting
         mid-rollback stops it (``aborted``), the rest stay untouched.
+        A finished track gets ``rolled_back_at`` in the manifest (``list_manifests``).
         ``manifest_filename`` may be a basename (searched under all backup
         timestamp subdirs) or an absolute path.
         """
@@ -2089,6 +2181,12 @@ class FormatSwapEngine:
                 if done["abort"]:
                     summary["aborted"] = True
                     break
+                if done["finished"]:
+                    track.setdefault("rolled_back_at", datetime.now().isoformat(timespec="seconds"))
+            try:
+                _write_manifest(mp, manifest)
+            except OSError as e:  # the list then goes by the files on disk
+                logger.warning("rollback: state not written to %s: %s", mp.name, e)
         logger.info(
             "rollback %s: %d rows, %d files back, %d converted removed, %d skipped",
             mp.name,
@@ -2111,6 +2209,7 @@ class FormatSwapEngine:
             "target_deleted": 0,
             "skip": None,
             "abort": False,
+            "finished": False,  # original back, converted file gone
         }
         try:
             cid = str(track["id"])
@@ -2120,24 +2219,9 @@ class FormatSwapEngine:
         except (KeyError, TypeError):
             done["skip"] = "manifest entry incomplete"
             return done
-        # A provisional entry (renamed, row update not reached) has `new: None`;
-        # its converted file is `target`, or the batch's `src.with_suffix(ext)`
-        # in manifests written before `target` existed.
-        new = track.get("new")
-        if not isinstance(new, dict):
-            new = {}
-        converted_str = new.get("folder_path") or track.get("target")
-        converted: Path | None = None
-        if converted_str:
-            converted = Path(converted_str)
-        elif target_ext:
-            converted = original.with_suffix(target_ext)
+        converted = _converted_path(track, original, target_ext)
         audio_size = orig.get("audio_size")
-        # Size of the converted file as the batch wrote it; `new.file_size` in
-        # manifests written before `target_size`.
-        target_size = track.get("target_size")
-        if target_size is None:
-            target_size = new.get("file_size")
+        target_size = _target_size(track)
 
         on_original = False
         try:
@@ -2161,6 +2245,7 @@ class FormatSwapEngine:
                         converted is not None and converted != original and converted.exists()
                     )
                     if (row is None or on_original) and not leftover:
+                        done["finished"] = original.exists()
                         return done  # nothing of the batch is left
                     if not original.exists():
                         done["skip"] = f"original audio missing ({backup.name})"
@@ -2215,6 +2300,7 @@ class FormatSwapEngine:
             except OSError as e:
                 logger.warning("rollback: converted file %s not deleted: %s", converted, e)
         self._restore_origin(original, cid, track.get("origin"))
+        done["finished"] = converted is None or converted == original or not converted.exists()
         return done
 
     @staticmethod
@@ -2235,6 +2321,7 @@ class FormatSwapEngine:
 
     @staticmethod
     def list_manifests() -> list[dict[str, Any]]:
+        """Every batch, newest first, with its rollback state and snapshot size."""
         base = _backup_root()
         if not base.exists():
             return []
@@ -2258,6 +2345,8 @@ class FormatSwapEngine:
                         "tracks": len(m.get("tracks") or []),
                         "scope_kind": (m.get("scope") or {}).get("kind"),
                         "batch_id": m.get("batch_id"),
+                        **_batch_state(m),
+                        "snapshot_bytes": _snapshot_bytes(sub),
                     }
                 )
         return out

@@ -4751,15 +4751,15 @@ def get_lib_status():
 
 @app.get("/api/library/quality-stats")
 def get_library_quality_stats(background_tasks: BackgroundTasks) -> dict[str, int]:
-    """Lossless/lossy track counts of the loaded library, by file extension.
+    """Lossless/lossy track counts of the loaded library.
 
     Only rows whose file exists count; ``missing`` = rows with a known extension
     whose file is gone. A file made from a lossy one (an AIFF converted from an MP3)
-    counts as lossy, ``.m4a`` even when it holds ALAC. Streaming entries and unknown
-    extensions count as neither.
+    counts as lossy, ``.m4a`` / ``.mp4`` by the codec inside (AAC or ALAC). Streaming
+    entries and unknown extensions count as neither.
     """
-    from app.library_format_swap import LOSSLESS_SOURCE_EXTS, LOSSY_SOURCE_EXTS
-    from app.quality_audit import origins, scanner, store
+    from app.library_format_swap import LIBRARY_AUDIO_EXTS
+    from app.quality_audit import origins, probe, scanner, store
 
     lossless = lossy = missing = 0
     if db.loaded:
@@ -4770,15 +4770,14 @@ def get_library_quality_stats(background_tasks: BackgroundTasks) -> dict[str, in
             p = str(t.get("path") or t.get("Location") or "")
             if not p or p.startswith(_STREAMING_PREFIXES):
                 continue
-            ext = Path(p).suffix.lower()
-            if ext not in LOSSLESS_SOURCE_EXTS and ext not in LOSSY_SOURCE_EXTS:
+            if Path(p).suffix.lower() not in LIBRARY_AUDIO_EXTS:
                 continue
             if not os.path.isfile(p):
                 missing += 1
-            elif ext in LOSSLESS_SOURCE_EXTS and store.path_key(p) not in from_lossy:
-                lossless += 1
-            else:
+            elif store.path_key(p) in from_lossy or probe.is_lossy_file(p):
                 lossy += 1
+            else:
+                lossless += 1
     return {"lossless": lossless, "lossy": lossy, "total": lossless + lossy, "missing": missing}
 
 

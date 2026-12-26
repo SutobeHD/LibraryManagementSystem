@@ -191,6 +191,8 @@
 | `frontend/src/components/editor/useEditorPersistence.js` | useEditorPersistence - .rbep project save / list / load Talks to backend endpoints: - POST /api/projects/save… |
 | `frontend/src/components/editor/useEditorPlayback.js` | useEditorPlayback - Audio loading + playback engine + render/export Owns: - audioContextRef, sourceBufferRef,… |
 | `frontend/src/components/editor/useEditorRegions.js` | useEditorRegions - Region/palette/marker/zoom/snap/grid handlers. |
+| `frontend/src/components/format-swap/batchList.js` | Text of the "Rollback prior batch" list (GET /api/library/format-swap/manifests). |
+| `frontend/src/components/format-swap/batchList.test.js` | node:test — `node --test frontend/src/components/format-swap/batchList.test.js` |
 | `frontend/src/components/format-swap/exportCopies.js` | Texts of the export-copies section (format converter, "Advanced"). |
 | `frontend/src/components/format-swap/exportCopies.test.js` | node:test — `node --test frontend/src/components/format-swap/exportCopies.test.js` |
 | `frontend/src/components/format-swap/rollbackCopy.js` | The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback). |
@@ -459,7 +461,7 @@
 | `tests/test_library_health_routes.py` | Library-Health lists (/api/insights/low_quality|lost|no_artwork) answer light rows. |
 | `tests/test_library_measure_anlz.py` | Tests for scripts/library_measure_anlz.py on synthetic ANLZ bytes. |
 | `tests/test_library_measure_audio.py` | Tests for scripts/library_measure_audio.py: resume key / skip logic, error rows, the summary |
-| `tests/test_library_quality_stats.py` | GET /api/library/quality-stats — lossless/lossy counts by file extension (B16). |
+| `tests/test_library_quality_stats.py` | GET /api/library/quality-stats — lossless/lossy counts (B16; MP4 codecs: test_lossy_by_codec). |
 | `tests/test_library_source.py` | Tests for app/library_source.py — the Live/XML normalization layer. |
 | `tests/test_library_tracks_light.py` | GET /api/library/tracks — the optional ``light`` projection (app/main.py). |
 | `tests/test_librosa_lazy_import.py` | Booting the sidecar (``import app.main``) must not import librosa / numpy. |
@@ -471,6 +473,7 @@
 | `tests/test_live_playlist_ops.py` | Tests for the live-mode playlist primitives in `app/live_database.py`. |
 | `tests/test_live_stock_date.py` | Live StockDate: never the text "None" (B17); a NULL date falls back to created_at's day. |
 | `tests/test_logging_redaction.py` | Unit tests for `app.logging_utils.RedactingFormatter`. |
+| `tests/test_lossy_by_codec.py` | Lossy or lossless is decided by the codec in the file, and an encode never goes above |
 | `tests/test_main_route_table.py` | app/main.py defines each top-level name once, so no request model or handler is shadowed. |
 | `tests/test_main_security.py` | Regression tests for ``POST /api/file/reveal`` sandbox. |
 | `tests/test_master_db_lock_guard.py` | Every writer of Rekordbox's ``master.db`` holds ``_db_write_lock``: checked on the source. |

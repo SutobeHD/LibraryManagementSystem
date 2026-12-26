@@ -843,7 +843,7 @@ Library-wide audio format conversion engine.
 - `  FormatSwapEngine.execute()` — Run the batch.
 - `  FormatSwapEngine.export_copies()` — Copy/convert scope tracks into ``dest_dir`` — read-only wrt the
 - `  FormatSwapEngine.rollback()` — Undo one batch, track by track, from its manifest.
-- `  FormatSwapEngine.list_manifests()`
+- `  FormatSwapEngine.list_manifests()` — Every batch, newest first, with its rollback state and snapshot size.
 
 ### `app/library_source.py`
 
@@ -1111,7 +1111,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `format_swap_picker_mytags()` — MyTag list with track counts.
 - `format_swap_picker_subset_counts()` — Cheap pre-dry-run count + total source MB for a library subset.
 - `get_lib_status()`
-- `get_library_quality_stats()` — Lossless/lossy track counts of the loaded library, by file extension.
+- `get_library_quality_stats()` — Lossless/lossy track counts of the loaded library.
 - `set_lib_mode()`
 - `sync_lib()` — Persist the in-memory library.
 - `LoadLibReq`
@@ -1428,6 +1428,8 @@ File-side inputs of the quality audit: ffprobe facts, the lossy original, the PC
 - `tool_failed()` — True when ffprobe / ffmpeg did not run to its own end (see _TOOL_FAILURE_RC).
 - `is_tool_error()` — True for a probe error that says nothing about the file (tool missing / not started).
 - `is_lossless_codec()`
+- `mp4_audio_format()` — Sample entry of an MP4's first audio track ("mp4a", "alac"); None when unreadable.
+- `is_lossy_file()` — Whether ``path`` holds lossy audio; None for an extension that is no known audio.
 - `ProbeInfo` — ffprobe facts of the first audio stream (None = unknown).
 - `  ProbeInfo.to_dict()`
 - `  ProbeInfo.from_dict()`
@@ -2715,6 +2717,16 @@ useEditorPlayback - Audio loading + playback engine + render/export Owns: - audi
 useEditorRegions - Region/palette/marker/zoom/snap/grid handlers.
 
 - `useEditorRegions()`
+
+### `frontend/src/components/format-swap/batchList.js`
+
+Text of the "Rollback prior batch" list (GET /api/library/format-swap/manifests).
+
+- `batchLabel()` — export const canRollBack = (batch) => batch.status !== 'rolled_back'; const stateText = (batch) => …
+
+### `frontend/src/components/format-swap/batchList.test.js`
+
+node:test — `node --test frontend/src/components/format-swap/batchList.test.js`
 
 ### `frontend/src/components/format-swap/exportCopies.js`
 
@@ -6155,6 +6167,15 @@ Tests for app.library_format_swap.
 - `  TestSnapshotOnlyWhenSomethingConverts.test_converting_batch_snapshots_before_the_first_rename()`
 - `  TestSnapshotOnlyWhenSomethingConverts.test_failed_snapshot_stops_the_batch_before_any_rename()`
 - `  TestSnapshotOnlyWhenSomethingConverts.test_snapshot_readme_says_how_to_get_the_originals_back()`
+- `TestBatchState` — list_manifests: what became of each batch, and what its snapshot takes on disk.
+- `  TestBatchState.test_open_then_rolled_back_and_the_snapshot_stays()`
+- `  TestBatchState.test_the_mark_outlives_the_files()`
+- `  TestBatchState.test_original_deleted_by_hand_is_open_and_said()`
+- `  TestBatchState.test_converted_file_that_could_not_be_deleted_keeps_it_open()`
+- `  TestBatchState.test_refused_row_write_keeps_it_open()`
+- `  TestBatchState.test_partly_rolled_back_and_a_track_the_batch_undid()`
+- `  TestBatchState.test_damaged_entries_do_not_break_the_list()`
+- `  TestBatchState.test_unwritable_manifest_does_not_fail_the_rollback()`
 - `TestLossyOrigin` — The batch remembers what a file was made from; the quality tiers read it.
 - `  TestLossyOrigin.test_batch_records_the_origin_and_rollback_drops_it()`
 - `  TestLossyOrigin.test_lossless_source_records_none()`
@@ -6227,7 +6248,7 @@ Tests for scripts/library_measure_audio.py: resume key / skip logic, error rows,
 
 ### `tests/test_library_quality_stats.py`
 
-GET /api/library/quality-stats — lossless/lossy counts by file extension (B16).
+GET /api/library/quality-stats — lossless/lossy counts (B16; MP4 codecs: test_lossy_by_codec).
 
 - `facade()`
 - `test_counts_by_extension_without_auth()`
@@ -6439,6 +6460,22 @@ Unit tests for `app.logging_utils.RedactingFormatter`.
 - `test_uvicorn_error_traceback_is_scrubbed()`
 - `test_uvicorn_log_config_is_a_valid_dict_config()`
 - `test_sidecar_entry_point_passes_the_log_config()`
+
+### `tests/test_lossy_by_codec.py`
+
+Lossy or lossless is decided by the codec in the file, and an encode never goes above
+
+- `test_mp4_is_decided_by_its_codec()`
+- `test_unreadable_mp4_counts_as_lossy()`
+- `test_other_extensions_need_no_file()`
+- `mixed()` — AAC and ALAC in both MP4 extensions, a FLAC, an MP3 and a text file.
+- `test_library_subsets_go_by_the_codec()`
+- `test_quality_stats_go_by_the_codec()`
+- `test_real_aac_keeps_its_rate_and_alac_gets_320()`
+- `test_real_mp3_128_stays_128_through_a_lossless_file()`
+- `test_real_requested_rate_is_capped_by_the_origin_too()`
+- `test_real_export_copy_of_a_converted_file_is_capped()`
+- `test_real_file_without_a_known_origin_gets_320()`
 
 ### `tests/test_main_route_table.py`
 

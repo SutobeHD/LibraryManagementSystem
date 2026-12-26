@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from app import audio_fingerprint as afp
+from app.quality_audit.probe import is_lossy_file
 
 if TYPE_CHECKING:
     from app.quality_audit.origins import Origin
@@ -82,7 +83,6 @@ MIN_VOTES = 6
 #: Components up to this size compare every member with a reference directly.
 MAX_DIRECT_COMPONENT = 64
 
-LOSSLESS_EXT = frozenset({".aiff", ".aif", ".wav", ".flac", ".alac"})
 _HASH_MULT = np.uint32(2654435761)
 _CACHE_FLUSH_EVERY = 64
 #: How often a consumer waiting on one decode checks the cancel flag.
@@ -448,7 +448,7 @@ def _pick_reference(
 
     def lossless(x: int) -> bool:
         st = stats[x]
-        return Path(st.path).suffix.lower() in LOSSLESS_EXT and st.key not in made_from
+        return is_lossy_file(st.path) is False and st.key not in made_from
 
     def quality(x: int) -> tuple[bool, float, int]:
         kbps = stats[x].size * 8 / 1000 / length[x] if length[x] > 0 else 0.0
