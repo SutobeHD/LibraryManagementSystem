@@ -533,7 +533,8 @@ const UsbView = () => {
                                 onSaveProfile={saveProfile}
                             />
 
-                            {sel.is_rekordbox && (
+                            {/* An unplugged stick keeps its cards: only a scan knows is_rekordbox */}
+                            {(sel.is_rekordbox || !isConnected(sel)) && (
                                 <>
                                     {/* Playlist picker (placed before sync controls so the user
                                         sees what's getting sent before they hit "Sync Now"). */}
@@ -597,20 +598,25 @@ const UsbView = () => {
                                         onOpenFormatWizard={openFormatWizard}
                                     />
 
-                                    {/* USB Library — playlist sidebar + flat track list */}
-                                    <UsbProfileEditor
-                                        playlistTree={playlistTree}
-                                        selectedPlaylistIds={sel.sync_playlists || []}
-                                        onTogglePlaylist={togglePlaylist}
-                                        usbTracks={usbTracks}
-                                        activeLibrary={activeLibrary}
-                                        setActiveLibrary={setActiveLibrary}
-                                        loadingContents={loadingContents}
-                                        renderLibraryOnly
-                                    />
+                                    {/* Read from the stick, so nothing to show without it */}
+                                    {isConnected(sel) && (
+                                        <>
+                                            {/* USB Library — playlist sidebar + flat track list */}
+                                            <UsbProfileEditor
+                                                playlistTree={playlistTree}
+                                                selectedPlaylistIds={sel.sync_playlists || []}
+                                                onTogglePlaylist={togglePlaylist}
+                                                usbTracks={usbTracks}
+                                                activeLibrary={activeLibrary}
+                                                setActiveLibrary={setActiveLibrary}
+                                                loadingContents={loadingContents}
+                                                renderLibraryOnly
+                                            />
 
-                                    {/* Stats footer */}
-                                    <UsbStatsFooter sel={sel} />
+                                            {/* Stats footer */}
+                                            <UsbStatsFooter sel={sel} />
+                                        </>
+                                    )}
                                 </>
                             )}
                         </div>

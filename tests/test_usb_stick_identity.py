@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from concurrent.futures import Future
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -22,6 +23,7 @@ from app import main, usb_manager
 from app.usb_manager import (
     DuplicateStickIdError,
     StickNotConnectedError,
+    StickUnclearError,
     UsbDetector,
     UsbProfileManager,
     _is_folder_path,
@@ -262,6 +264,51 @@ def test_hanging_drives_do_not_hold_up_the_picked_stick(tmp_path: Path, monkeypa
     for hung in list(UsbDetector._hung_probes.values()):
         hung.result(5)
     assert len(UsbDetector.rescan()) == 11
+
+
+@pytest.mark.parametrize("action", ACTIONS)
+def test_a_clone_is_not_used_while_the_stored_drive_hangs(
+    action: str, scan: list[dict], roots, tmp_path: Path, monkeypatch, auth_token
+) -> None:
+    """F holds the picked stick and hangs, E is an image of it and answers."""
+    clone, picked = _stick(tmp_path / "E", "clone"), _stick(tmp_path / "F", "picked")
+    UsbProfileManager.save_profile({"device_id": "A", "label": "Club", "drive": str(picked)})
+    stored = UsbProfileManager.get_profile("A")
+    scan.append(_dev("A", clone))
+    # The probed name ends with a backslash, the stored one does not.
+    probed = str(picked) + "\\"
+    monkeypatch.setattr(UsbDetector, "_hung_probes", {probed: Future()})
+    monkeypatch.setattr(UsbDetector, "_get_removable_drives", staticmethod(lambda: [probed]))
+    before = _tree(clone), _tree(picked)
+
+    r = _call(auth_token, action, "A")
+
+    assert r.status_code == 409, r.text
+    assert "does not answer" in r.json()["detail"]
+    assert (_tree(clone), _tree(picked)) == before
+    assert _Engine.used == []
+    assert UsbProfileManager.get_profile("A") == stored
+
+
+def test_a_hanging_stored_drive_blocks_only_while_it_is_there(tmp_path: Path, monkeypatch) -> None:
+    release, drives = threading.Event(), ["E:\\", "F:\\"]
+
+    def probe(drive: str) -> dict:
+        if drive == "F:\\":
+            release.wait(20)
+        return {**_dev("A", tmp_path), "drive": drive.rstrip("\\")}
+
+    _probes(monkeypatch, tmp_path, probe, drives, timeout=0.3)
+    UsbProfileManager.save_profile({"device_id": "A", "drive": "F:"})
+    try:
+        for _ in range(2):  # the second scan skips F, its probe still runs
+            with pytest.raises(StickUnclearError):
+                UsbProfileManager.resolve_connected("A")
+        assert UsbProfileManager.get_profile("A")["drive"] == "F:"
+        drives.remove("F:\\")  # unplugged, the thread never came back
+        assert UsbProfileManager.resolve_connected("A")["drive"] == "E:"
+    finally:
+        release.set()
 
 
 @pytest.mark.parametrize("known", [True, False])

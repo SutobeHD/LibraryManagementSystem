@@ -1945,6 +1945,7 @@ Play history a player recorded on a stick, kept across a re-sync.
 USB Device Manager for Rekordbox Editor Pro.
 
 - `StickNotConnectedError` — The profile's stick is not in a fresh scan; its stored drive letter must not be used.
+- `StickUnclearError` — The stored drive hangs and another drive has the id: that one may be an image copy.
 - `DuplicateStickIdError` — Two connected volumes share a serial (one is an image of the other): no way to pick.
 - `refuse_reason_for_format()` — Why ``drive`` must not be formatted, or None if it may be.
 - `locked_sync()` — Req 24: Prevent concurrent access via explicit lock file.
@@ -1953,6 +1954,7 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbDetector.scan()` — Scan all removable drives and return Rekordbox USB info.
 - `  UsbDetector.rescan()` — Scan without the cache.
 - `  UsbDetector.find_connected()` — The one device with this id in a fresh scan, None when absent.
+- `  UsbDetector.is_hanging()` — True when the last scan got no answer from this drive (``F:`` or ``F:\``).
 - `  UsbDetector.initialize_usb()` — Creates the PIONEER/rekordbox directory structure on the drive.
 - `UsbProfileManager` — Manages per-device sync profiles stored on disk.
 - `  UsbProfileManager.get_profiles()`
@@ -8720,6 +8722,8 @@ USB actions only touch the stick the user picked, never the one that got its old
 - `test_rescan_does_not_take_over_a_scan_that_was_already_running()`
 - `test_a_probe_that_times_out_counts_as_not_connected()`
 - `test_hanging_drives_do_not_hold_up_the_picked_stick()`
+- `test_a_clone_is_not_used_while_the_stored_drive_hangs()` — F holds the picked stick and hangs, E is an image of it and answers.
+- `test_a_hanging_stored_drive_blocks_only_while_it_is_there()`
 - `test_two_sticks_with_the_same_id_are_both_left_alone()` — F holds the picked stick, E an image of it: same volume serial, same id.
 - `test_a_profile_on_a_folder_works_without_a_scan_hit()`
 - `test_unknown_device_is_still_404()`

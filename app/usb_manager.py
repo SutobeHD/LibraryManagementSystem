@@ -83,6 +83,17 @@ class StickNotConnectedError(Exception):
         )
 
 
+class StickUnclearError(StickNotConnectedError):
+    """The stored drive hangs and another drive has the id: that one may be an image copy."""
+
+    def __init__(self, label: str, stored: str, found: str) -> None:
+        Exception.__init__(
+            self,
+            f"Drive {stored} of stick '{label}' does not answer, and {found} has the same ID. "
+            f"Unplug the wrong one and scan again. Nothing was changed.",
+        )
+
+
 class DuplicateStickIdError(Exception):
     """Two connected volumes share a serial (one is an image of the other): no way to pick."""
 
@@ -537,6 +548,17 @@ class UsbDetector:
         return hits[0] if hits else None
 
     @classmethod
+    def is_hanging(cls, drive: str) -> bool:
+        """True when the last scan got no answer from this drive (``F:`` or ``F:\\``).
+
+        A drive that is gone by now does not count, even if its probe never ended.
+        """
+        wanted = drive.rstrip("\\/")
+        return any(d.rstrip("\\/") == wanted for d in cls._hung_probes) and any(
+            d.rstrip("\\/") == wanted for d in cls._get_removable_drives()
+        )
+
+    @classmethod
     def _scan_uncached(cls) -> list[dict]:
         """Probe every removable drive; the whole scan ends after ``_PROBE_TIMEOUT_SEC``.
 
@@ -785,28 +807,39 @@ class UsbProfileManager:
         too: UsbSyncEngine picks the path-length limit from it.
 
         A profile on a folder never shows up in a scan and is returned as stored.
-        None for an unknown id; raises StickNotConnectedError for an absent stick and
+        None for an unknown id; raises StickNotConnectedError for an absent stick,
+        StickUnclearError when the stored drive hangs while another one has this id, and
         DuplicateStickIdError when two connected sticks have this id.
         """
         profile = cls.get_profile(device_id)
         if not profile:
             return None
         dev = UsbDetector.find_connected(device_id)
+        label = profile.get("label") or device_id
+        stored = profile.get("drive") or ""
         if dev and dev.get("drive"):
+            if dev["drive"] != stored and UsbDetector.is_hanging(stored):
+                logger.warning(
+                    "[Profiles] %s (%s) found on %s, but its stored drive %s hangs: refused",
+                    label,
+                    device_id,
+                    dev["drive"],
+                    stored,
+                )
+                raise StickUnclearError(label, stored, dev["drive"])
             updates = {
                 key: dev[key]
                 for key in ("drive", "filesystem")
                 if dev.get(key) and dev[key] != profile.get(key)
             }
             return cls.save_profile({"device_id": device_id, **updates}) if updates else profile
-        if _is_folder_path(profile.get("drive") or ""):
+        if _is_folder_path(stored):
             return profile
-        label = profile.get("label") or device_id
         logger.warning(
             "[Profiles] %s (%s) not in the scan, stored drive %s left alone",
             label,
             device_id,
-            profile.get("drive"),
+            stored,
         )
         raise StickNotConnectedError(label)
 
