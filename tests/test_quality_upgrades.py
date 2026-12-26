@@ -92,6 +92,7 @@ def test_the_same_recording_is_recognised(track: tuple[str, str], file: tuple[st
         (("Alpha", "Tides 1"), ("Alpha", "Tides 2")),
         (("Alpha", "Tides"), ("Alpha", "Shores")),
         (("Alpha", "Tides"), ("Omega", "Tides")),
+        (("Alpha", "Tides"), ("Alphabet", "Tides")),
         (("Alpha", "Dancing with Strangers"), ("Alpha", "Dancing with Myself")),
         (("", "Tides of March"), ("Omega", "Tides of Marsh")),
         (("Alpha", ""), ("Alpha", "")),
@@ -107,6 +108,8 @@ def test_another_recording_is_not_matched(track: tuple[str, str], file: tuple[st
     [
         (("Alpha", "Endless Horizons"), ("Alpha", "Endles Horizons"), upgrade_match.DOUBT_TITLE),
         (("Paul Kalkbrenner", "Sky"), ("Paul Kalkbrener", "Sky"), upgrade_match.DOUBT_ARTIST),
+        # Two ARTIST tags in the file: Rekordbox joins them, the tag reader takes the first.
+        (("Marlo Hoff DJ Dada", "Tides"), ("Marlo Hoff", "Tides"), upgrade_match.DOUBT_ARTIST),
         (("Alpha", "Tides"), ("", "Tides"), upgrade_match.DOUBT_NO_ARTIST),
     ],
 )

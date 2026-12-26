@@ -245,7 +245,16 @@ def _similar(a: str, b: str, ratio: float) -> bool:
 
 def _any_similar(xs: Iterable[str], ys: Iterable[str]) -> bool:
     ys = list(ys)
-    return any(_similar(x, y, SIMILAR_ARTIST) for x in xs for y in ys)
+    return any(_similar(x, y, SIMILAR_ARTIST) or _leads(x, y) for x in xs for y in ys)
+
+
+def _leads(a: str, b: str) -> bool:
+    """One name starts with the other, word by word: "Alpha" and "Alpha Bo Cy".
+
+    A FLAC with one ARTIST tag per artist: Rekordbox writes them as one name with spaces,
+    ``read_tags`` reads the first.
+    """
+    return f"{a} ".startswith(f"{b} ") or f"{b} ".startswith(f"{a} ")
 
 
 def match(track: Name, file: Name) -> Match | None:
