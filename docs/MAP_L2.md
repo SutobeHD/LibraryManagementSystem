@@ -1706,6 +1706,36 @@ Legacy ``app_data.json`` store — READ-ONLY, kept only for a one-shot import.
 - `SidecarStorage`
 - `  SidecarStorage.get_artist_link()` — Legacy read.
 
+### `app/smart_list_rules.py`
+
+Rules of Rekordbox's intelligent playlists: model, codec and converter.
+
+- `SmartListError` — A rule that cannot be read, written or converted without loss.
+- `SmartListParseError` — Stored rule XML that is hostile, damaged or holds more than the model can keep.
+- `SmartListValueError` — A property, operator or value Rekordbox's rule format does not have.
+- `PropertySpec` — One property of Rekordbox's intelligent-playlist dialog.
+- `  PropertySpec.operators()`
+- `SmartCondition` — One ``<CONDITION>``; the values are Rekordbox's encoded strings.
+- `SmartRule` — A whole rule.
+- `to_signed32()` — Playlist or My Tag id -> the signed 32-bit form Rekordbox writes (OQ1, 38/38 rows).
+- `to_unsigned32()` — The other way: signed value of a rule -> id as in the database tables.
+- `encode_bpm()` — 128.5 -> "12850" (OQ1: BPM x 100).
+- `decode_bpm()` — "12850" -> 128.5.
+- `encode_time()` — 2 min 0 s -> "120" (OQ1: seconds; the dialog has a field for each).
+- `decode_time()` — "120" -> (2, 0).
+- `encode_rating()` — Stars -> value.
+- `decode_rating()` — Value -> stars; "" is no stars.
+- `encode_tag()` — My Tag 3882759978 -> "-412207318".
+- `decode_tag()` — "-412207318" -> "3882759978", the form rbox hands out.
+- `encode_date()` — Absolute date, ``YYYY-MM-DD``.
+- `decode_date()`
+- `make_condition()` — A new condition; fields left out get the filler Rekordbox writes there.
+- `parse()` — Read a stored rule.
+- `serialize()` — The rule as Rekordbox writes it, without an XML declaration.
+- `to_json()` — The rule as plain JSON data; values stay in Rekordbox's encoding.
+- `from_json()` — Validate client data into a rule.
+- `from_app_criteria()` — Convert a rule of the app's old editor (``Field`` ids) to Rekordbox's format.
+
 ### `app/smart_playlist_engine.py`
 
 Smart-Playlist evaluator.
@@ -7543,6 +7573,43 @@ Shutdown paths flush coalesced XML saves before os._exit / os.execv.
 - `test_calls_flush_and_logs_failure()`
 - `test_flush_exception_never_escapes()`
 - `test_graceful_shutdown_flushes_before_exit()`
+
+### `tests/test_smart_list_rules.py`
+
+Rule model + codec of Rekordbox's intelligent playlists (app/smart_list_rules.py).
+
+- `test_fixture_round_trip_byte_identical()`
+- `test_fixture_says_what_is_real()`
+- `test_fixture_holds_every_rule_of_the_real_library()`
+- `test_new_conditions_look_like_the_real_ones()` — make_condition fills unit and second value as Rekordbox did in all 72 conditions.
+- `test_property_table_matches_rekordbox()`
+- `test_colour_table()`
+- `test_operator_outside_the_set_is_refused()`
+- `test_value_codecs()`
+- `test_value_codecs_refuse()`
+- `test_wrong_value_formats_are_refused()`
+- `test_serialize_layout_and_defaults()`
+- `test_automatic_update_is_kept_as_stored()`
+- `test_values_escaped_and_control_chars_rejected()`
+- `test_serialize_never_writes_more_than_parse_reads()`
+- `test_parse_refuses_hostile_xml()`
+- `test_parse_refuses_values_it_could_not_write_back()`
+- `test_parse_accepts_the_limits_and_the_library_file_root()`
+- `test_parse_keeps_a_value_that_looks_like_a_declaration()`
+- `test_unknown_rows_kept_raw()`
+- `test_raw_must_be_said_and_is_not_believed()`
+- `test_from_json_refuses()`
+- `test_serialize_refuses_an_operator_that_is_no_code()`
+- `test_id_signed_int32()`
+- `test_from_app_criteria()`
+- `test_from_app_criteria_reports_what_has_no_twin()`
+- `test_from_app_criteria_fractions()`
+- `test_converted_limits_select_the_same_tracks_as_the_old_editor()`
+- `test_from_app_criteria_reports_a_number_python_cannot_print()`
+- `test_from_app_criteria_edges()`
+- `test_random_rules_round_trip()`
+- `test_random_damage_never_raises_anything_else()`
+- `test_module_imports_standard_library_only()`
 
 ### `tests/test_smart_playlist_engine.py`
 
