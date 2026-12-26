@@ -32,11 +32,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from platformdirs import user_data_dir
+from app.data_dir import app_data_dir
 
 logger = logging.getLogger("QUALITY_AUDIT")
 
-_APP_DIRNAME = "MusicLibraryManager"
 _DB_FILENAME = "quality_audit.db"
 ENV_DB_PATH = "LMS_QUALITY_DB"
 SCHEMA_VERSION = 5
@@ -147,7 +146,7 @@ def db_path() -> Path:
     pinned = os.environ.get(ENV_DB_PATH)
     if pinned:
         return Path(pinned)
-    return Path(user_data_dir(_APP_DIRNAME, appauthor=False, roaming=False)) / _DB_FILENAME
+    return app_data_dir() / _DB_FILENAME
 
 
 def path_key(path: str) -> str:

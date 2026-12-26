@@ -408,10 +408,12 @@ app.mount("/api/artwork", StaticFiles(directory=COVERS_DIR), name="artwork")
 
 from .quality_audit.routes import router as quality_router  # noqa: E402
 from .quality_audit.upgrade_routes import router as quality_upgrades_router  # noqa: E402
+from .recommender_routes import router as recommender_router  # noqa: E402
 from .xml_cleaner.routes import router as xml_cleaner_router  # noqa: E402
 
 app.include_router(quality_router)
 app.include_router(quality_upgrades_router)
+app.include_router(recommender_router)
 app.include_router(xml_cleaner_router)
 
 from .track_edits.routes import router as track_edits_router  # noqa: E402
