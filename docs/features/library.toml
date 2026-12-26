@@ -368,12 +368,14 @@ id = "format-converter-filetype-fix"
 group = "Format-Konvertierung"
 parent = "format-converter"
 name = "Pioneer-FileType-Codes"
-status = "shipped"
-test = "getestet"
-tested = "2026-11-29"
-desc = "Converter schreibt korrekte FileType-Codes (AIFF 12, WAV 11, FLAC 5)."
-todo = ["2868 alte AIFF-Rows tragen noch FileType 6 (frühere Builds); der Converter überspringt sie als schon-AIFF - Migration auf 12 oder Rekordbox-Neuanalyse abwarten (Entscheidung)"]
-notes = "PC-Test 2026-11-28 (Library-Kopie): jede Konvertierung schreibt den Pioneer-Code des Ziels - AIFF 12 (aus FileType 1/4/5/11), FLAC 5 (aus 1/4/11/12/6), WAV 11 (aus 1/4/5/12/6), MP3 1 (aus 4/5/11/12/6); nicht konvertierte Rows behalten ihren Code. Auf main seit 240f97a (Merge e9fc792)."
+status = "in_progress"
+branch = "feat/aiff-filetype-migration"
+test = "testen"
+desc = "Converter schreibt korrekte FileType-Codes (AIFF 12, WAV 11, FLAC 5); alte AIFF-Rows mit 6 lassen sich einmalig auf 12 setzen, mit Backup und Undo."
+paths = ["app/filetype_repair.py", "tests/test_filetype_repair.py", "frontend/src/components/format-swap/FileTypeRepairCard.jsx", "frontend/src/components/format-swap/fileTypeRepair.js", "frontend/src/components/format-swap/fileTypeRepair.test.js"]
+routes = ["/api/library/format-swap/file-type-repair"]
+todo = ["Format Converter: 3 Tracks zur Probe reparieren, im echten Rekordbox ansehen, dann alle"]
+notes = "Reparatur 6 -> 12, Lauf über die Routen auf Library-Kopie (5075 Tracks) 2026-12-26: 2868 Rows in 321 s, danach 2917 mit 12 und 0 offen; geändert nur FileType + rbox-Stempel (updated_at, rb_local_usn). Probe mit 3 und Undo ok; hart beendeter Lauf (427 geschrieben) per Undo ganz zurück. PC-Test 2026-11-28 (Library-Kopie): jede Konvertierung schreibt den Pioneer-Code des Ziels - AIFF 12 (aus FileType 1/4/5/11), FLAC 5 (aus 1/4/11/12/6), WAV 11 (aus 1/4/5/12/6), MP3 1 (aus 4/5/11/12/6); nicht konvertierte Rows behalten ihren Code. Auf main seit 240f97a (Merge e9fc792)."
 
 [[feature]]
 id = "format-converter-mp3-cbr"

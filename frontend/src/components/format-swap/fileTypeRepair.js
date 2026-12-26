@@ -1,6 +1,8 @@
 // Texts and decisions of FileTypeRepairCard (AIFF rows stored with FileType 6 instead of 12).
 // Data: GET /api/library/format-swap/file-type-repair and its `job`.
 
+import { FILE_TYPE_REPAIR_SECONDS_PER_TRACK } from '../../config/constants.js';
+
 const MAX_REASONS = 3;
 
 const count = (n) => Number(n || 0).toLocaleString('en-US');
@@ -43,15 +45,21 @@ const SAFETY =
     'A backup of the Rekordbox database is made first. Rekordbox must be closed. ' +
     'Only the type code changes, your audio files stay as they are.';
 
+const duration = (n) => {
+    const minutes = Math.round((n * FILE_TYPE_REPAIR_SECONDS_PER_TRACK) / 60);
+    if (minutes < 1) return '';
+    return ` This takes about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`;
+};
+
 export const repairConfirm = (n) => ({
     title: `Repair ${tracks(n)}?`,
-    message: `The type code of ${tracks(n)} is set from 6 to 12.\n\n${SAFETY}`,
+    message: `The type code of ${tracks(n)} is set from 6 to 12.${duration(n)}\n\n${SAFETY}`,
     confirmLabel: 'Repair',
 });
 
 export const undoConfirm = (n) => ({
     title: `Undo the repair of ${tracks(n)}?`,
-    message: `The type code of ${tracks(n)} is set back from 12 to 6. Tracks that changed since are left alone.\n\n${SAFETY}`,
+    message: `The type code of ${tracks(n)} is set back from 12 to 6. Tracks that changed since are left alone.${duration(n)}\n\n${SAFETY}`,
     confirmLabel: 'Undo repair',
 });
 

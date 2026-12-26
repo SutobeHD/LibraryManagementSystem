@@ -240,3 +240,5 @@ export const LIBRARY_NOTICE_SEEN_KEY = 'lms.libraryNoticeSeen';
 // of a start request. The server backs up the Rekordbox database before it answers.
 export const FILE_TYPE_REPAIR_TRIAL_COUNT = 3;
 export const FILE_TYPE_REPAIR_START_TIMEOUT_MS = 60_000;
+// Measured on a library copy: 2868 tracks took 321 s.
+export const FILE_TYPE_REPAIR_SECONDS_PER_TRACK = 0.112;

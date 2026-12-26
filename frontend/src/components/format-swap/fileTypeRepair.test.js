@@ -70,8 +70,10 @@ test('both questions name the count, the backup and the closed Rekordbox', () =>
         assert.match(q.title, /2,868 tracks/);
         assert.match(q.message, /A backup of the Rekordbox database is made first/);
         assert.match(q.message, /Rekordbox must be closed/);
+        assert.match(q.message, /takes about 5 minutes/);
         assert.doesNotMatch(q.title + q.message, /!/);
     }
+    assert.doesNotMatch(repairConfirm(3).message, /minute/);
 });
 
 test('progress counts every handled row', () => {
