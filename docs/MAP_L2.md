@@ -1607,6 +1607,42 @@ RBEP Parser — Parses Rekordbox Editor Project (.rbep) files.
 - `list_projects()` — All .rbep projects; a name in the project folder hides the same name in the legacy one.
 - `parse_project()` — Parse a listed .rbep project by name (with or without the .rbep extension).
 
+### `app/recommender.py`
+
+Rules-based "next track" ranking over the local library (feature ``recommender-rules-baseline``).
+
+- `SeedNotFound` — The seed id is not in the library.
+- `SeedNotAnalyzed` — The seed has no BPM or no readable key, so nothing can be ranked against it.
+- `to_camelot()` — Camelot code of a library key name; None when it is empty or not a key.
+- `TrackFeatures` — What the rules look at.
+- `build_features()` — Features of every library track.
+- `Contributions` — Weighted subscores of one pair; their sum is the score.
+- `Reason`
+- `ResultRow`
+- `  ResultRow.track_id()`
+- `  ResultRow.reasons()`
+- `bpm_score()`
+- `key_score()`
+- `genre_score()`
+- `mytag_score()`
+- `energy_score()`
+- `contributions()`
+- `score_pair()` — Score of ``cand`` as the track after ``seed``, with its reasons.
+- `Recommender` — Ranks one snapshot of the library.
+- `  Recommender.seed()` — The seed track; raises ``SeedNotFound`` / ``SeedNotAnalyzed``.
+- `  Recommender.local()` — Best ``limit`` library tracks after the seed, best first.
+- `log_path()`
+- `log_event()` — Append one answered request as a JSON line (track ids only, no titles).
+
+### `app/recommender_routes.py`
+
+``GET /api/recommend/local`` — which library track fits after this one.
+
+- `SeedTrack`
+- `Recommendation`
+- `RecommendResponse`
+- `recommend_local()` — Library tracks that mix well after ``track_id``, best first.
+
 ### `app/rekordbox_bridge.py`
 
 *(no module docstring)*
@@ -7236,6 +7272,77 @@ The DJ-Edit DAW saves its .rbep projects through POST /api/projects/rbep/{name}.
 - `test_a_reopened_project_is_never_served_from_the_browser_cache()`
 - `test_raw_open_stays_inside_the_project_folder()`
 
+### `tests/test_recommender_determinism.py`
+
+Same library, seed and options: same rows in the same order.
+
+- `library()`
+- `answer()`
+- `test_repeated_calls_give_one_answer()`
+- `test_order_of_the_library_does_not_matter()`
+- `test_ties_smaller_bpm_step_then_id()`
+- `test_ranker_has_no_random_source_and_no_audio_stack()`
+- `test_key_map_is_the_one_of_the_analysis()`
+
+### `tests/test_recommender_routes.py`
+
+``GET /api/recommend/local``: auth, errors, parameters, answer, library modes, event log.
+
+- `get()`
+- `row()`
+- `settings()`
+- `log_file()`
+- `lib()`
+- `result_ids()`
+- `test_requires_session()`
+- `test_answer()`
+- `test_parameters()`
+- `test_bad_parameters()`
+- `test_unknown_id_and_empty_library()`
+- `test_seed_without_analysis()`
+- `test_nothing_fits()`
+- `test_streaming_tracks_follow_the_hide_setting()`
+- `test_edits_count_at_once()`
+- `test_mytags_of_an_xml_library()`
+- `test_mytags_of_a_live_library()`
+- `test_log_one_line_per_answer()`
+- `test_log_can_be_switched_off()`
+- `test_log_rotates_once()`
+- `test_log_failure_does_not_fail_the_answer()`
+
+### `tests/test_recommender_unit.py`
+
+Scoring rules of ``app/recommender.py``: key, BPM, genre, MyTag, energy, reasons, seeds.
+
+- `track()`
+- `ids()`
+- `test_presets_are_the_approved_ones()`
+- `test_key_table()`
+- `test_key_wheel_closes_at_twelve()`
+- `test_key_strict_and_unknown()`
+- `test_key_names_of_every_notation()`
+- `test_every_engine_key_name_is_read()`
+- `test_bpm_curve()`
+- `test_bpm_is_cut_beyond_one_and_a_half_sigma()`
+- `test_half_and_double_tempo_do_not_match()`
+- `test_genre()`
+- `test_mytag_is_shared_over_the_larger_set()`
+- `test_energy()`
+- `test_full_match_scores_one_and_names_every_rule()`
+- `test_score_is_the_weighted_sum()`
+- `test_key_reason_names_the_way()`
+- `test_order_and_limit()`
+- `test_presets_change_the_order()`
+- `test_rows_have_two_reasons_above_the_threshold()`
+- `test_candidates_without_bpm_or_key()`
+- `test_seed_and_its_copies_are_left_out()`
+- `test_a_recording_is_listed_once_and_the_limit_is_still_filled()`
+- `test_key_strict_only_scores_the_same_key_but_does_not_filter()`
+- `test_untitled_tracks_are_not_copies_of_each_other()`
+- `test_seed_errors()`
+- `test_library_with_only_the_seed()`
+- `test_features_from_library_rows()`
+
 ### `tests/test_rekordbox_bridge.py`
 
 Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library.
@@ -9007,6 +9114,14 @@ phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write.
 
 Probe rbox's artist/playlist write semantics against a COPY of a master.db.
 
+- `main()`
+
+### `scripts/dev/recommender_bench.py`
+
+Measure the local recommender on a synthetic library (default 50 000 tracks).
+
+- `synthetic_library()`
+- `line()`
 - `main()`
 
 ### `scripts/dev/rescan_unreadable.py`
