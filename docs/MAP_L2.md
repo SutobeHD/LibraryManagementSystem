@@ -8407,11 +8407,11 @@ Batched master.db lookups in the USB scan / diff / legacy-export paths.
 - `  TestCalculateDiffBatching.test_one_open_and_constant_getter_calls()`
 - `  TestCalculateDiffBatching.test_local_tracks_carry_real_artist_names()`
 - `  TestCalculateDiffBatching.test_open_failure_returns_empty_without_second_open()`
-- `TestMatchUpdatesEquivalence`
-- `  TestMatchUpdatesEquivalence.test_randomised_fixture_matches_old_loop()`
-- `  TestMatchUpdatesEquivalence.test_first_usb_match_in_stick_order_wins()`
-- `  TestMatchUpdatesEquivalence.test_none_artist_on_stick_no_longer_crashes()`
-- `  TestMatchUpdatesEquivalence.test_key_computed_once_per_track()` — O(local + usb) — not O(to_add x usb).
+- `TestMatchUpdates`
+- `  TestMatchUpdates.test_randomised_fixture_matches_the_rule()`
+- `  TestMatchUpdates.test_first_usb_match_in_stick_order_wins()`
+- `  TestMatchUpdates.test_none_artist_on_stick_no_longer_crashes()`
+- `  TestMatchUpdates.test_key_computed_once_per_track()` — O(local + usb) — not O(to_add x usb).
 - `legacy_engine()`
 - `TestLegacyExportBatching`
 - `  TestLegacyExportBatching.test_constant_lookups_for_5k_tracks()`
@@ -8425,6 +8425,7 @@ Batched master.db lookups in the USB scan / diff / legacy-export paths.
 - `  FakeStickDb.get_playlists()`
 - `TestCalculateDiffEndToEnd`
 - `  TestCalculateDiffEndToEnd.test_same_artist_on_both_sides_is_unchanged()`
+- `  TestCalculateDiffEndToEnd.test_every_track_counts_once()`
 
 ### `tests/test_usb_manager.py`
 
@@ -8682,6 +8683,7 @@ Re-syncing a stick that already holds an export (PC test 2026-11-22).
 - `test_failed_onelibrary_stage_makes_the_sync_fail()`
 - `test_clean_sync_still_ends_on_complete()`
 - `test_diff_after_a_playlist_sync_is_empty_for_that_selection()`
+- `test_an_edited_track_is_one_update_after_a_sync()`
 - `test_files_already_on_the_stick_are_not_counted_as_copied()`
 - `test_diff_counts_the_folders_above_the_selection()`
 
