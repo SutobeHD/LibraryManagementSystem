@@ -10,7 +10,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Loader2, Undo2, Wrench } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, Undo2, Wrench } from 'lucide-react';
 import api from '../../api/api';
 import {
     FILE_TYPE_REPAIR_START_TIMEOUT_MS,
@@ -20,12 +20,12 @@ import { useTaskPolling } from '../../hooks/useTaskPolling';
 import { confirmModal } from '../ConfirmModal';
 import { useToast } from '../ToastContext';
 import {
+    COUNTS,
     afterPoll,
-    introText,
+    cardContent,
     isCardVisible,
     isJobRunning,
     progressText,
-    repairButtons,
     repairConfirm,
     resultLine,
     undoConfirm,
@@ -39,6 +39,7 @@ const BUTTON =
 const FileTypeRepairCard = ({ busy }) => {
     const toast = useToast();
     const [scan, setScan] = useState(null);
+    const [counts, setCounts] = useState(COUNTS.CURRENT);
     const [job, setJob] = useState(null);
     const [starting, setStarting] = useState(false);
     // State lands a render later, a second click can come before that.
@@ -46,11 +47,14 @@ const FileTypeRepairCard = ({ busy }) => {
     const running = isJobRunning(job);
 
     const load = useCallback(async () => {
+        setCounts(COUNTS.LOADING);
         try {
             const { data } = await api.get(ENDPOINT);
             setScan(data);
             setJob(data.job ?? null);
+            setCounts(COUNTS.CURRENT);
         } catch (err) {
+            setCounts(COUNTS.FAILED);
             console.warn('[FileTypeRepair] check failed', err);
         }
     }, []);
@@ -90,10 +94,16 @@ const FileTypeRepairCard = ({ busy }) => {
         }
     };
 
-    if (!isCardVisible(scan, job)) return null;
+    if (!isCardVisible(scan, job, counts)) return null;
 
-    const locked = running || starting || busy;
-    const batch = scan?.last_batch?.can_undo ? scan.last_batch : null;
+    // A start while the counts load would lose its job to their answer.
+    const locked = running || starting || busy || counts === COUNTS.LOADING;
+    const { text, repair, undo, retry } = cardContent(
+        scan,
+        job,
+        counts,
+        FILE_TYPE_REPAIR_TRIAL_COUNT
+    );
     const result = job?.finished ? resultLine(job) : null;
 
     return (
@@ -102,11 +112,7 @@ const FileTypeRepairCard = ({ busy }) => {
                 <Wrench size={14} className="text-amber2" />
                 AIFF type code
             </h2>
-            {!running && (
-                <p className="text-tiny text-ink-secondary leading-relaxed">
-                    {introText(scan.to_repair, scan.other_mismatches)}
-                </p>
-            )}
+            {text && <p className="text-tiny text-ink-secondary leading-relaxed">{text}</p>}
             {running && (
                 <p className="text-tiny text-ink-secondary flex items-center gap-1.5" role="status">
                     <Loader2 size={12} className="animate-spin text-amber2" />
@@ -124,7 +130,7 @@ const FileTypeRepairCard = ({ busy }) => {
                 </p>
             )}
             <div className="flex flex-wrap items-center gap-2">
-                {repairButtons(scan?.to_repair, FILE_TYPE_REPAIR_TRIAL_COUNT).map((b) => (
+                {repair.map((b) => (
                     <button
                         key={b.label}
                         className={BUTTON}
@@ -140,13 +146,19 @@ const FileTypeRepairCard = ({ busy }) => {
                         {b.label}
                     </button>
                 ))}
-                {batch && (
+                {retry && (
+                    <button className={BUTTON} disabled={locked} onClick={load}>
+                        <RefreshCw size={12} className="inline mr-1.5" />
+                        Count again
+                    </button>
+                )}
+                {undo && (
                     <button
                         className={BUTTON}
                         disabled={locked}
-                        title={`Set the last ${batch.count.toLocaleString('en-US')} repaired tracks back`}
+                        title={`Set the last ${undo.count.toLocaleString('en-US')} repaired tracks back`}
                         onClick={() =>
-                            start(undoConfirm(batch.count), `${ENDPOINT}/${batch.id}/undo`)
+                            start(undoConfirm(undo.count), `${ENDPOINT}/${undo.id}/undo`)
                         }
                     >
                         <Undo2 size={12} className="inline mr-1.5" />

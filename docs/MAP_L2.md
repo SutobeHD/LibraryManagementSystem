@@ -2827,8 +2827,13 @@ Texts and decisions of FileTypeRepairCard (AIFF rows stored with FileType 6 inst
 
 - `isJobRunning()`
 - `afterPoll()` — What a poll answer means for the card.
-- `introText()` — export const isCardVisible = (scan, job) => isJobRunning(job) || (!!scan?.available && (scan.to_rep…
-- `resultLine()` — export const repairButtons = (toRepair, trialCount) => { if (!toRepair) return []; const all = { li…
+- `isCardVisible()` — export const COUNTS = Object.freeze({ CURRENT: 'current', LOADING: 'loading', FAILED: 'failed' }); …
+- `repairButtons()` — export const introText = (toRepair, other = 0) => { const intro = oldCodeText(toRepair); if (!other…
+- `cardContent()` — What the card shows below its title.
+- `repairConfirm()`
+- `undoConfirm()`
+- `progressText()`
+- `resultLine()` — The one line that sums up a finished run.
 
 ### `frontend/src/components/format-swap/fileTypeRepair.test.js`
 

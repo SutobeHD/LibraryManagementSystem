@@ -19,10 +19,17 @@ export const afterPoll = (polled) => ({
     reload: !isJobRunning(polled.job),
 });
 
-/** The card is only there while something can be repaired, undone or is running. */
-export const isCardVisible = (scan, job) =>
+/** How far the counts on the card can be trusted: a run or a refused start makes them old. */
+export const COUNTS = Object.freeze({ CURRENT: 'current', LOADING: 'loading', FAILED: 'failed' });
+
+/**
+ * The card is only there while something can be repaired, undone or is running, and while the
+ * counts it once showed are not known again.
+ */
+export const isCardVisible = (scan, job, counts = COUNTS.CURRENT) =>
     isJobRunning(job) ||
-    (!!scan?.available && (scan.to_repair > 0 || scan.last_batch?.can_undo === true));
+    (!!scan?.available &&
+        (counts !== COUNTS.CURRENT || scan.to_repair > 0 || scan.last_batch?.can_undo === true));
 
 /** `other` = tracks with another code that does not fit the file; they are never changed. */
 export const introText = (toRepair, other = 0) => {
@@ -59,6 +66,36 @@ export const repairButtons = (toRepair, trialCount) => {
         label: `Repair ${trialCount} as a trial`,
     };
     return [trial, all];
+};
+
+const undoBatch = (scan, job, current) => {
+    if (current) return scan?.last_batch?.can_undo ? scan.last_batch : null;
+    // Old counts do not know the finished run yet, its own result does.
+    if (job?.finished && job.kind === 'repair' && job.batch_id && job.changed > 0) {
+        return { id: job.batch_id, count: job.changed };
+    }
+    return null;
+};
+
+/**
+ * What the card shows below its title. Counts that are not current are neither shown nor
+ * offered for repair; the finished run can still be undone.
+ * @returns {{ text: string|null, repair: object[], undo: {id: string, count: number}|null, retry: boolean }}
+ */
+export const cardContent = (scan, job, counts, trialCount) => {
+    const current = counts === COUNTS.CURRENT;
+    const failed = counts === COUNTS.FAILED;
+    let text = failed
+        ? 'The AIFF tracks could not be counted again.'
+        : 'Counting the AIFF tracks again.';
+    if (current) text = introText(scan?.to_repair, scan?.other_mismatches);
+    const running = isJobRunning(job);
+    return {
+        text: running ? null : text,
+        repair: current ? repairButtons(scan?.to_repair, trialCount) : [],
+        undo: undoBatch(scan, job, current),
+        retry: failed && !running,
+    };
 };
 
 const SAFETY =

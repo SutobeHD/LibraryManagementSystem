@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+    COUNTS,
     afterPoll,
+    cardContent,
     introText,
     isCardVisible,
     progressText,
@@ -15,6 +17,7 @@ import {
 
 const JOB = {
     kind: 'repair',
+    batch_id: 'b2',
     total: 2868,
     changed: 2868,
     skipped: 0,
@@ -61,6 +64,53 @@ test('a finished job is kept from the poll, also when the reload after it fails'
     assert.deepEqual(afterPoll({ job: running }), { job: running, reload: false });
     assert.deepEqual(afterPoll({ job: JOB }), { job: JOB, reload: true });
     assert.deepEqual(afterPoll({ job: null }), { job: null, reload: true });
+});
+
+test('counts that could not be reloaded after a run are not offered as current', () => {
+    const old = { available: true, to_repair: 5, last_batch: null };
+    const job = { ...JOB, total: 5, changed: 5 };
+    const failed = cardContent(old, job, COUNTS.FAILED, 3);
+    assert.equal(isCardVisible(old, job, COUNTS.FAILED), true);
+    assert.deepEqual(failed, {
+        text: 'The AIFF tracks could not be counted again.',
+        repair: [],
+        undo: { id: 'b2', count: 5 },
+        retry: true,
+    });
+    const loading = cardContent(old, job, COUNTS.LOADING, 3);
+    assert.deepEqual(
+        [loading.text, loading.repair, loading.undo, loading.retry],
+        ['Counting the AIFF tracks again.', [], { id: 'b2', count: 5 }, false]
+    );
+});
+
+test('old counts offer no undo that the finished run does not back', () => {
+    const old = {
+        available: true,
+        to_repair: 0,
+        last_batch: { id: 'b1', count: 5, can_undo: true },
+    };
+    const undoOf = (job) => cardContent(old, job, COUNTS.FAILED, 3).undo;
+    assert.equal(undoOf({ ...JOB, kind: 'undo', batch_id: 'b1' }), null);
+    assert.equal(undoOf({ ...JOB, changed: 0 }), null);
+    assert.equal(undoOf(null), null);
+    // A first count that fails still means no card.
+    assert.equal(isCardVisible(null, null, COUNTS.FAILED), false);
+});
+
+test('current counts decide about repair and undo, a running job hides the text', () => {
+    const scan = {
+        available: true,
+        to_repair: 5,
+        last_batch: { id: 'b3', count: 2, can_undo: true },
+    };
+    const got = cardContent(scan, JOB, COUNTS.CURRENT, 3);
+    assert.match(got.text, /^5 AIFF tracks/);
+    assert.equal(got.repair.length, 2);
+    assert.equal(got.undo.id, 'b3');
+    assert.equal(got.retry, false);
+    const running = cardContent(scan, { ...JOB, finished: false }, COUNTS.FAILED, 3);
+    assert.deepEqual([running.text, running.retry, running.undo], [null, false, null]);
 });
 
 test('a trial button only when it is less than all', () => {
