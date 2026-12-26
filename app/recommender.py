@@ -29,12 +29,12 @@ import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 from platformdirs import user_data_dir
 
-from app.analysis_engine import _CAMELOT_MAP, _OPENKEY_MAP
 from app.database import _STREAMING_PREFIXES
 
 logger = logging.getLogger("APP_MAIN")
@@ -91,16 +91,16 @@ def _key_compat(a: str, b: str) -> float:
     return {0: SAME_KEY, 1: NEIGHBOUR_KEY, 2: TWO_STEPS_KEY}.get(abs(step), 0.0)
 
 
+_CAMELOT_CODES = tuple(f"{hour}{letter}" for hour in range(1, 13) for letter in "AB")
+
 #: ``(seed, candidate) -> subscore``; pairs that clash are not listed.
 CAMELOT_DISTANCE: dict[tuple[str, str], float] = {
     (a, b): score
-    for a in _CAMELOT_MAP.values()
-    for b in _CAMELOT_MAP.values()
+    for a in _CAMELOT_CODES
+    for b in _CAMELOT_CODES
     if (score := _key_compat(a, b)) > 0
 }
 
-_CAMELOT_CODES = frozenset(_CAMELOT_MAP.values())
-_CAMELOT_BY_OPENKEY = {_OPENKEY_MAP[name]: code for name, code in _CAMELOT_MAP.items()}
 _PITCH = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 _ACCIDENTAL = {"": 0, "#": 1, "♯": 1, "b": -1, "♭": -1}
 _CLASSIC_KEY = re.compile(r"([A-Ga-g])([#♯b♭]?)\s*(maj(?:or)?|min(?:or)?|M|m)?")
@@ -116,7 +116,17 @@ def _parse_classic(text: str) -> tuple[int, bool] | None:
     return _pitch_and_mode(*match.groups()) if match else None
 
 
-_CAMELOT_BY_PITCH = {_parse_classic(name): code for name, code in _CAMELOT_MAP.items()}
+@lru_cache(maxsize=1)
+def _engine_keys() -> tuple[dict[str, str], dict[tuple[int, bool] | None, str]]:
+    """Camelot code by Open Key code and by pitch, from the key map of the analysis.
+
+    Read on first use: ``analysis_engine`` imports numpy, which must not load at boot.
+    """
+    from app.analysis_engine import _CAMELOT_MAP, _OPENKEY_MAP
+
+    by_open_key = {_OPENKEY_MAP[name]: code for name, code in _CAMELOT_MAP.items()}
+    by_pitch = {_parse_classic(name): code for name, code in _CAMELOT_MAP.items()}
+    return by_open_key, by_pitch
 
 
 def to_camelot(key: str | None) -> str | None:
@@ -130,10 +140,8 @@ def to_camelot(key: str | None) -> str | None:
     code = text.lstrip("0").upper()
     if code in _CAMELOT_CODES:
         return code
-    open_key = text.lstrip("0").lower()
-    if open_key in _CAMELOT_BY_OPENKEY:
-        return _CAMELOT_BY_OPENKEY[open_key]
-    return _CAMELOT_BY_PITCH.get(_parse_classic(text))
+    by_open_key, by_pitch = _engine_keys()
+    return by_open_key.get(text.lstrip("0").lower()) or by_pitch.get(_parse_classic(text))
 
 
 # --- Features -----------------------------------------------------------------------

@@ -6,6 +6,8 @@ import ast
 import random
 from pathlib import Path
 
+import pytest
+
 from app import analysis_engine, recommender
 from app.recommender import Recommender, TrackFeatures
 
@@ -64,5 +66,10 @@ def test_ranker_has_no_random_source_and_no_audio_stack() -> None:
     assert not imported & {"random", "secrets", "time", "librosa", "essentia", "madmom"}
 
 
-def test_key_map_is_the_one_of_the_analysis() -> None:
-    assert recommender._CAMELOT_MAP is analysis_engine._CAMELOT_MAP
+def test_key_map_is_the_one_of_the_analysis(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(analysis_engine, "_CAMELOT_MAP", {"A minor": "5B"})
+    recommender._engine_keys.cache_clear()
+    try:
+        assert recommender.to_camelot("Am") == "5B"
+    finally:
+        recommender._engine_keys.cache_clear()

@@ -603,14 +603,14 @@ Total effort: ~22h single-developer.
 Open: T-2 (new package, needs the user), T-6 (SoundCloud mode), the benchmark gate of T-8.
 
 **Measured**
-- Library copy, 5075 tracks, 20 random seeds through the route: 20 results each, every row ≥ 2 reasons, seed never in its own result, the repeat call identical 20/20. Latency median 30 ms, P95 117 ms (40 calls, PC busy with other work).
+- Library copy, 5075 tracks, 20 random seeds through the route: 20 results each, every row ≥ 2 reasons, seed never in its own result, the repeat call identical 20/20. Latency median 30 ms, P95 117 and 204 ms in two runs of 40 calls (PC busy with other work).
 - G1 on the same copy: 300 of 300 random seeds with BPM and key have ≥ 5 results.
 - G6 with `scripts/dev/recommender_bench.py`, 50k synthetic, CPU 80 % busy with other work: ranking median 109 ms, P95 175 ms; reading the library rows into features adds 240 / 344 ms. **The 100 ms target is not shown at 50k.** At 5k tracks: whole request median 22 ms, P95 37 ms.
 
 **Differs from the plan**
 - The route lives in its own router module `app/recommender_routes.py`, not in `app/main.py`.
 - Each request reads a fresh snapshot of the loaded library instead of one kept `Recommender`: an edited key or tag counts at once. Cost: the feature numbers above.
-- `_CAMELOT_MAP` is imported, so G9 is tested as "the same object as in `analysis_engine`" (the literal grep in G9 contradicts the import).
+- `_CAMELOT_MAP` is read from `analysis_engine` on first use (that module imports numpy, which must not load at app start), so G9 is tested as "a changed engine map changes the answer"; the literal grep in G9 contradicts the import.
 - Key names are normalised: one library mixes Camelot (`6A`) with classic names (`Bbm`, `F#m`).
 - The energy rule is built and tested but contributes 0: neither `master.db` nor the XML stores `brightness`. The highest score today is 0.9.
 - Genre ignores case and outer spaces; an empty genre never matches (2588 of 5075 tracks have none).

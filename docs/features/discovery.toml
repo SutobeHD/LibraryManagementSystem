@@ -19,7 +19,7 @@ routes = ["/api/recommend/local"]
 depends_on = ["analysis-engine"]
 related = ["recommender-similar-tracks", "recommender-taste"]
 todo = ["T-2/T-8 pytest-benchmark-Dep (Confirm)", "T-6 SC-Related-Route", "Oberfläche (M2)", "Energy ohne Datenquelle: brightness steht nicht in der Bibliothek, Regel zählt 0", "Status-Tags (BadFormat, Bad Quality) zählen wie Musik-Tags", "50k Tracks: Ziel 100 ms nicht belegt, Merkmale zwischenspeichern"]
-notes = "26.12.2026 Bibliothekskopie (5075 Tracks), 20 Seeds über die Route: je 20 Treffer, jede Zeile min. 2 Gründe, Wiederholung 20/20 gleich, Median 30 ms, P95 117 ms; 300/300 Seeds mit min. 5 Treffern. 50k synthetisch bei belastetem PC: Rangfolge Median 109 / P95 175 ms, Merkmale +240 ms. Nur Backend, key_first, relative=0.7."
+notes = "26.12.2026 Bibliothekskopie (5075 Tracks), 20 Seeds über die Route: je 20 Treffer, jede Zeile min. 2 Gründe, Wiederholung 20/20 gleich, Median 30 ms, P95 117/204 ms (2 Läufe, PC belastet); 300/300 Seeds mit min. 5 Treffern. 50k synthetisch bei belastetem PC: Rangfolge Median 109 / P95 175 ms, Merkmale +240 ms. Nur Backend, key_first, relative=0.7."
 
 [[feature]]
 id = "recommender-similar-tracks"
