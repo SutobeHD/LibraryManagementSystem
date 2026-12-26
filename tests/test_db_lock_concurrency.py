@@ -434,8 +434,8 @@ def test_xml_load_and_track_edit_serialise(
     monkeypatch.setattr(main, "db", facade)
     parse_track = RekordboxXMLDB._parse_track
 
-    def gated_parse_track(self: RekordboxXMLDB, node: ET.Element) -> None:
-        parse_track(self, node)
+    def gated_parse_track(self: RekordboxXMLDB, node: ET.Element, tid: str) -> None:
+        parse_track(self, node, tid)
         race.after_read("_parse_track")
 
     monkeypatch.setattr(RekordboxXMLDB, "_parse_track", gated_parse_track)
