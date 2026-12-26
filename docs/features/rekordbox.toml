@@ -228,7 +228,7 @@ desc = "Memory-Cues direkt in master.db djmdCue via pyrekordbox, mit Backup/Rest
 user_part = "Ein Blick in Rekordbox auf die Phrase-Cues"
 paths = ["app/phrase_db_writer.py", "tests/test_phrase_db_writer.py"]
 depends_on = ["pyrekordbox-upgrade"]
-todo = ["R1-Check: Phrase-Cues in Rekordbox sichtbar?", "Forward-Compat getattr(generate_unused_id/add) bei Bump", "verdrahten: braucht pyrekordbox >= 0.4 + sqlcipher3-wheels in .venv/requirements (pyrekordbox-upgrade); dann aus commit_phrase_cues/Batch mit einem Handle + einem Snapshot pro Batch, used=-IDs durchreichen", "djmdContentCue-Mirror wird nicht nachgezogen: App (rbox-Fallback auf den Mirror) zeigt die Cues nicht", "pyrekordbox-Weg wird nicht mehr ausprobiert: die eigene DB-Schicht ('kompletter Ersatz') löst ihn ab (Claude 2026-12-26)"]
+todo = ["R1-Check: Phrase-Cues in Rekordbox sichtbar?", "Forward-Compat getattr(generate_unused_id/add) bei Bump", "verdrahten: braucht pyrekordbox >= 0.4 + sqlcipher3-wheels in .venv/requirements (pyrekordbox-upgrade); dann aus commit_phrase_cues/Batch mit einem Handle + einem Snapshot pro Batch, used=-IDs durchreichen", "djmdContentCue-Mirror wird nicht nachgezogen: App (rbox-Fallback auf den Mirror) zeigt die Cues nicht", "pyrekordbox-Weg ruht: die eigene DB-Schicht soll ihn ablösen (Claude 2026-12-26); Freigabe plan-eigene-db-schicht steht aus, bei 'Nicht bauen' wieder aufnehmen"]
 notes = "PC-Test 2026-11-30 (Kopie): gepinntes pyrekordbox 0.1.7 öffnet die verschlüsselte DB nicht (KeyError 'version') und scheitert auch an der entschlüsselten Kopie am RB7-Datumsformat ('... +00:00') - nichts geschrieben. pyrekordbox 0.4.4 + sqlcipher3 (System-Python) auf der verschlüsselten Kopie: 3 P-Cues geschrieben, 2. Lauf ersetzt (837 -> 840 Zeilen), USN gestempelt, created_at im RB-Format, Restore aus dem Backup-Set -> sha256 wie vorher. djmdContentCue-Mirror bleibt unverändert. Spike ohne Aufrufer; läuft mit dem Pin auf keiner RB7-DB."
 
 # ── Format-Kopien ─────────────────────────────────────────────────────────
@@ -262,7 +262,7 @@ name = "rbox 0.1.7 -> 0.3.1"
 status = "idea"
 desc = "rbox-Bump: OneLibrary-Zeilen per insert_content statt Halbzeilen-Trick, evtl. export.pdb über rbox DeviceLibrary."
 related = ["pyrekordbox-upgrade", "usb-onelibrary-track-limit", "usb-legacy-pdb", "own-rekordbox-db-layer"]
-todo = ["OneLibrary(path) nimmt in 0.3.1 ein Verzeichnis -> OneLibrary.from_path()", "_new_slot auf NewContent + insert_content umstellen (Halbzeilen-Trick geht in 0.3.1 nicht mehr)", "rbox.one_library -> rbox.onelib", "Live-Modus gegen echte master.db testen", "Schicht-A-Check + PyInstaller-Bundle", "Wird nicht mehr ausprobiert: die eigene DB-Schicht ('kompletter Ersatz') löst rbox ab (Claude 2026-12-26)"]
+todo = ["OneLibrary(path) nimmt in 0.3.1 ein Verzeichnis -> OneLibrary.from_path()", "_new_slot auf NewContent + insert_content umstellen (Halbzeilen-Trick geht in 0.3.1 nicht mehr)", "rbox.one_library -> rbox.onelib", "Live-Modus gegen echte master.db testen", "Schicht-A-Check + PyInstaller-Bundle", "Ruht: die eigene DB-Schicht soll rbox ablösen (Claude 2026-12-26); Freigabe plan-eigene-db-schicht steht aus, bei 'Nicht bauen' wieder aufnehmen"]
 notes = "Probe 2026-11-22 (Wegwerf-venv): insert_content geht, create_content weiter kaputt; volle Suite mit 0.3.1 nur 3 OneLibrary-Pfad-Tests rot. User: erst nach dem 16-Track-Fix, eigener PR (gemeinsames .venv der Parallel-Sitzungen). Umfang der eigenen Schicht entschieden 2026-12-26 (Nutzer): B = kompletter Ersatz für Lesen und Schreiben -> own-rekordbox-db-layer."
 
 [[feature]]

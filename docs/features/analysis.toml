@@ -135,6 +135,7 @@ paths = ["app/variant_detector.py", "app/variant_schema.py", "tests/test_variant
 depends_on = ["external-track-match"]
 related = ["extended-remix-finder", "metadata-fixer", "duplicate-finder"]
 todo = ["T-1 200-Track-Korpus", "T-4 Routen", "T-5 Import-Hook + CLI", "T-7 Cluster-Panel", "M3 pyacoustid"]
+notes = "Zählung 2026-12-26 mit cluster_by_root auf der Library-Kopie (5075 Tracks): 514 Titel-Gruppen, 131 mit markierter Fassung, davon 18 mit gleichem Artist; Treffer nicht geprüft."
 
 [[feature]]
 id = "popularity-classifier"
@@ -145,8 +146,8 @@ research = "analysis-underground-mainstream-classifier"
 desc = "Popularität aus Playcounts: 2D-Display + 1D-Aggregat (SC 0.80 / Spotify 0.20), ECDF-Bänder."
 paths = ["app/popularity_engine.py", "tests/test_popularity_engine.py"]
 depends_on = ["external-track-match", "sc-api-client"]
-todo = ["T4 ECDF + Spotify-Carve-out", "T5 Aggregator", "T6 playback_count im SC-Payload", "T9 Routen", "2D-Display-UI"]
-notes = "Nur Store/CRUD (T1-T3), kein Aufrufer."
+todo = ["T4 ECDF + Spotify-Carve-out", "T5 Aggregator", "T6 playback_count im SC-Payload", "T9 Routen", "2D-Display-UI", "Plan anpassen: Spotify liefert popularity nicht mehr, 0.80/0.20 geht so nicht -> Entscheidung bekanntheit-quelle"]
+notes = "Nur Store/CRUD (T1-T3), kein Aufrufer. Spotify Web API hat popularity im Development Mode entfernt (Migration Guide Februar 2026, gelesen 2026-12-26)."
 
 # ── Genre ─────────────────────────────────────────────────────────────────
 
