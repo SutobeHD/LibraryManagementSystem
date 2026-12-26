@@ -150,10 +150,10 @@ def _encoder_or_skip(codec: str) -> str:
     return resolved.binary
 
 
-def _noise(path: Path, *codec_args: str) -> Path:
+def _noise(path: Path, *codec_args: str, rate: int = 44100) -> Path:
     """4 s of stereo noise: an encoder spends its whole bitrate on it."""
     ff = _encoder_or_skip("libmp3lame")  # a full build, it has lavfi and the others too
-    lavfi = "anoisesrc=color=pink:duration=4:sample_rate=44100:seed=1"
+    lavfi = f"anoisesrc=color=pink:duration=4:sample_rate={rate}:seed=1"
     head = [ff, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", lavfi, "-ac", "2"]
     subprocess.run([*head, *codec_args, "-y", str(path)], check=True, timeout=60)
     return path
@@ -177,7 +177,8 @@ def _only_kbps(path: Path) -> int:
 
 @pytest.mark.parametrize("ext", ["m4a", "mp4"])
 def test_real_aac_keeps_its_rate_and_alac_gets_320(tmp_path, ext):
-    aac = _noise(tmp_path / f"aac.{ext}", "-c:a", "aac", "-b:a", "256k")
+    # 48 kHz: older ffmpeg builds stop at ~221 kbps for 44.1 kHz AAC, whatever is asked.
+    aac = _noise(tmp_path / f"aac.{ext}", "-c:a", "aac", "-b:a", "256k", rate=48000)
     alac = _noise(tmp_path / f"alac.{ext}", "-c:a", "alac")
     assert (probe.is_lossy_file(str(aac)), probe.is_lossy_file(str(alac))) == (True, False)
     assert _only_kbps(_to(aac, "mp3")) == 256
