@@ -55,6 +55,7 @@
 | `app/folder_watcher.py` | FolderWatcher — auto-import audio files from user-configured folders. |
 | `app/genre_atlas.py` | Genre suggestions from the genre-atlas snapshot (read-only, explainable). |
 | `app/import_convert.py` | Convert on import: one file through the Format-Converter's encode path, then the import. |
+| `app/import_refusals.py` | Files the folder watcher need not try again: the import refused them for good. |
 | `app/import_tracker.py` | Per-file import-progress tracker — gives the frontend a live transparent |
 | `app/library_artwork.py` | Library artwork path -> image file on disk. |
 | `app/library_files.py` | What keeps an XML library file from getting lost when it is written or replaced. |
