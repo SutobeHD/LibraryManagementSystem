@@ -440,8 +440,24 @@ def test_undo_covers_a_run_that_crashed(env: SimpleNamespace) -> None:
 
     job = _undo(env, batch)
 
-    assert (job["changed"], job["skipped"]) == (2, 1)
+    # The row the run never reached is not worked on and not reported as skipped.
+    assert (job["total"], job["changed"], job["skipped"]) == (2, 2, 0)
     assert env.fake.codes() == START_CODES
+    assert repair.last_batch(env.db)["undone"] is True
+
+
+def test_undo_of_a_run_that_crashed_before_its_first_write(env: SimpleNamespace) -> None:
+    batch = _repair(env, 3)["batch_id"]
+    manifest = _manifest(env, batch)
+    for row in manifest["rows"]:
+        row["state"] = "planned"
+        env.fake.rows[row["id"]].file_type = 6
+    (env.dir / f"{batch}.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(repair.RepairError, match="already undone"):
+        repair.start_undo(env.live, env.db, batch)
+
+    assert repair.last_batch(env.db)["can_undo"] is False
 
 
 def test_batch_of_another_library_is_not_offered(env: SimpleNamespace, tmp_path: Path) -> None:

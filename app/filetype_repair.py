@@ -220,6 +220,18 @@ def _undoable(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     return [r for r in manifest["rows"] if r["state"] in _UNDOABLE]
 
 
+def _drop_unwritten(live: Any, manifest: dict[str, Any]) -> None:
+    """Take rows a crashed run never reached off the undo list (planned, still the old code)."""
+    planned = [r for r in manifest["rows"] if r["state"] == _PLANNED]
+    if not planned:
+        return
+    with db_lock():
+        codes = {str(row.id): _code(row) for row in live.db.get_contents()}
+    for row in planned:
+        if codes.get(row["id"]) == row["old"]:
+            row["state"] = _NOT_REACHED
+
+
 def last_batch(db_path: str) -> dict[str, Any] | None:
     """The newest batch of this library that can be undone, else its newest one."""
     newest: dict[str, Any] | None = None
@@ -497,8 +509,10 @@ def start_undo(live: Any, db_path: str, batch_id: str) -> dict[str, Any]:
             raise RepairError("The undo list of this repair cannot be read.") from exc
         if not _same_library(manifest, db_path):
             raise RepairError("This repair belongs to another library.")
+        _drop_unwritten(live, manifest)
         rows = _undoable(manifest)
         if not rows:
+            _save_or_refuse(manifest)
             raise RepairError("This repair is already undone.")
         manifest["undo_snapshot"] = _snapshot(db_path)
         manifest["state"] = "undoing"
