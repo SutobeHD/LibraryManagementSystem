@@ -794,7 +794,7 @@ NO token in any field. NO full track paths — only `path_sha1`.
 
 Measured (copy of master.db, 5075 tracks; PC under load):
 
-- 16 files from real music, 8 tracks: 4 originals -> 2 upgrade, 1 doubtful, 1 refused (FLAC with edge at 17 kHz). 8 WAV from MP3 128 -> 0 offered. 4 cut to 90 s -> not paired.
+- 16 files from real music, 8 tracks: 4 originals -> 2 upgrade, 1 doubtful, 1 refused (FLAC with edge at 17 kHz). 8 WAV (4 from MP3 128, 4 from tier D MP3s of the library) -> 0 offered. 4 cut to 90 s -> not paired.
 - 12 files measured 8.0 s; second scan from store 1.7 s.
 - `scripts/dev/measure_upgrade_matching.py`, 50 000 names: parse 1.6 s; pair 1.0 s for 500 tracks, 11.5 s for all 4963.
 

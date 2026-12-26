@@ -101,11 +101,12 @@ def scan_status() -> dict[str, Any]:
     return upgrades.finder.status()
 
 
-def _describe(row: dict[str, Any], tracks: dict[str, str]) -> dict[str, Any]:
+def _describe(row: dict[str, Any], tracks: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """A stored finding plus what has changed on disk and in the library since."""
     sig = probe.file_signature(row["path"])
     out = {k: v for k, v in row.items() if k not in ("path_key", "track_size", "track_mtime_ns")}
-    path = tracks.get(row["track_id"])
+    track = tracks.get(row["track_id"])
+    path = None if track is None else str(track.get("path") or "")
     out["exists"] = sig is not None
     out["changed"] = sig is not None and sig != (row["size"], row["mtime_ns"])
     out["track_in_library"] = path is not None
@@ -117,10 +118,14 @@ def _describe(row: dict[str, Any], tracks: dict[str, str]) -> dict[str, Any]:
     return out
 
 
-def _track_paths() -> dict[str, str]:
-    return {
-        str(t.get("ID") or t.get("id") or ""): str(t.get("path") or "") for t in routes._tracks()
-    }
+def _tracks_by_id() -> dict[str, dict[str, Any]]:
+    return {str(t.get("ID") or t.get("id") or ""): t for t in routes._tracks()}
+
+
+def _is_same_track(row: dict[str, Any], track: dict[str, Any]) -> bool:
+    title = track.get("Title") or track.get("Name") or ""  # like ``scanner.build_report``
+    name = upgrade_store.track_name(track.get("Artist") or "", title)
+    return upgrade_store.is_same_track(row, str(track.get("path") or ""), name)
 
 
 @router.get("")
@@ -139,7 +144,7 @@ def list_candidates(
         limit=limit,
         offset=offset,
     )
-    tracks = _track_paths() if rows else {}
+    tracks = _tracks_by_id() if rows else {}
     return {
         "total": total,
         "offset": offset,
@@ -155,9 +160,12 @@ def decide(candidate_id: int, body: DecisionIn) -> dict[str, Any]:
     if row is None:
         raise HTTPException(status_code=404, detail="candidate not found")
     if body.decision == "accept":
-        now = _describe(row, _track_paths())
+        tracks = _tracks_by_id()
+        now = _describe(row, tracks)
         if not now["track_in_library"]:
             raise HTTPException(status_code=409, detail="the track is no longer in the library")
+        if not _is_same_track(row, tracks[row["track_id"]]):
+            raise HTTPException(status_code=409, detail="the track changed, scan the folder again")
         if not now["exists"]:
             raise HTTPException(status_code=409, detail="the file is gone, scan the folder again")
         if now["changed"]:
@@ -167,4 +175,4 @@ def decide(candidate_id: int, body: DecisionIn) -> dict[str, Any]:
     decided = upgrade_store.get(candidate_id)
     if decided is None:
         raise HTTPException(status_code=404, detail="candidate not found")
-    return _describe(decided, _track_paths())
+    return _describe(decided, _tracks_by_id())

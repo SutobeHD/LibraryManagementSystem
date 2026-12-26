@@ -1600,6 +1600,8 @@ Tables of the upgrade finder in the audit's own store (``store.py``, never maste
 
 - `get_file()` — Stored measurement of a candidate file, shaped like ``store.get_measurement``.
 - `put_file()` — Store a measurement; ``versions`` = (MEASURE_VERSION, ANALYSIS_VERSION).
+- `track_name()`
+- `is_same_track()` — The finding ``old`` belongs to the track with this path and ``track_name``.
 - `save()` — Insert or refresh one finding (keys: ``track_id``, ``path_key`` and ``_WRITTEN``).
 - `drop_open()` — Remove undecided findings under ``folder`` a complete scan did not find again.
 - `find()` — Matching findings: total and one page, worst tracks and best candidates first.
@@ -7237,14 +7239,17 @@ Upgrade finder: name match, search in a folder with real audio, decisions, route
 - `stubbed()` — One D track with a better file in ``new``; files are dummies, only their stat counts.
 - `test_a_lossy_file_must_reach_higher_than_the_track()`
 - `test_a_decision_survives_a_rescan_of_the_same_finding()`
+- `test_an_accepted_file_that_was_replaced_is_open_again()`
 - `test_an_open_finding_goes_with_its_file_a_decided_one_stays()`
 - `test_a_failed_tool_keeps_the_older_finding()`
 - `test_the_track_itself_replaced_ends_the_finding()`
 - `test_accepting_one_file_reopens_the_other()`
 - `test_the_length_sorts_out_before_measuring()`
 - `test_a_link_out_of_the_folder_is_not_followed()`
+- `test_a_link_to_a_sibling_does_not_hide_it()`
 - `api()`
 - `test_routes_scan_list_decide()`
+- `test_accept_needs_the_track_the_file_was_found_for()`
 - `test_the_folder_must_lie_in_an_allowed_root()`
 - `test_one_scan_at_a_time_and_it_can_be_stopped()`
 - `test_every_route_of_the_app_needs_the_session()`

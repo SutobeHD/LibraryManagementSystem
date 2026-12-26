@@ -62,6 +62,14 @@ def _match(track: tuple[str, str], file: tuple[str, str]) -> upgrade_match.Match
         (("Alpha", "Night Drive (Extended Mix)"), ("Alpha", "Night Drive Extended Mix")),
         (("Alpha", "Night Drive (Radio Edit)"), ("Alpha", "Night Drive (Radio Mix)")),
         (("Alpha", "Night Drive (Cé Remix)"), ("Alpha", "Night_Drive (Ce Remix)")),
+        (
+            ("Alpha", "Night Drive (feat. Bo) [Extended Mix]"),
+            ("Alpha", "Night Drive ft. Bo Extended Mix"),
+        ),
+        (("Alpha", "Night Drive (Extended Mix)"), ("Alpha", "Night Drive Extended Mix ft. Bo")),
+        (("Alpha", "Night Drive"), ("Alpha", "Night Drive feat. Bo Original Mix")),
+        (("Alpha", "Night Drive (feat. Clean Bo 182)"), ("Alpha", "Night Drive ft. Clean Bo 182")),
+        (("Alpha", "Night Drive"), ("Alpha", "Night Drive (2019)")),
         (("Above & Beyond", "Sun 7"), ("Above and Beyond", "Sun 7")),
         (("Alpha", "Night Drive"), ("", "Alpha - Night Drive")),
         (("Alpha", "Night Drive"), ("01", "Alpha - Night Drive")),
@@ -90,6 +98,17 @@ def test_the_same_recording_is_recognised(track: tuple[str, str], file: tuple[st
         (("Alpha", "Tides"), ("Alpha", "Tides (2019 Remaster)")),
         (("Alpha", "Tides Part 1"), ("Alpha", "Tides Part 2")),
         (("Alpha", "Tides 1"), ("Alpha", "Tides 2")),
+        # A version behind an unbracketed or bracketed credit.
+        (("Alpha", "Night Drive"), ("", "Alpha - Night Drive ft. Bo Instrumental")),
+        (("Alpha", "Night Drive"), ("Alpha", "Night Drive feat. Bo Acapella")),
+        (("Alpha", "Night Drive"), ("Alpha", "Night Drive feat. Bo Live")),
+        (("Alpha", "Night Drive"), ("Alpha", "Night Drive feat. Bo Part 2")),
+        (("Alpha", "Night Drive ft. Bo Part 1"), ("Alpha", "Night Drive ft. Bo Part 2")),
+        (("Alpha", "Night Drive"), ("Alpha", "Night Drive ft. Bo Extended Mix")),
+        (("Alpha", "Night Drive ft. Bo"), ("Alpha", "Night Drive (feat. Bo Instrumental)")),
+        (("Alpha", "Tides"), ("Alpha", "Tides [Vocal]")),
+        (("Alpha", "Tides"), ("Alpha", "Tides (with vocals)")),
+        (("Alpha", "Tides"), ("Alpha", "Tides [Instrumentals]")),
         (("Alpha", "Tides"), ("Alpha", "Shores")),
         (("Alpha", "Tides"), ("Omega", "Tides")),
         (("Alpha", "Tides"), ("Alphabet", "Tides")),
@@ -391,6 +410,23 @@ def test_a_decision_survives_a_rescan_of_the_same_finding(stubbed: SimpleNamespa
     assert _found()[0]["state"] == "open" and _found()[0]["decided_at"] is None
 
 
+def test_an_accepted_file_that_was_replaced_is_open_again(stubbed: SimpleNamespace) -> None:
+    _search(stubbed.new, stubbed.tracks)
+    (row,) = _found()
+    upgrade_store.decide(row["id"], "accepted")
+    _search(stubbed.new, stubbed.tracks)
+    assert _found()[0]["state"] == "accepted"
+    stubbed.better.write_bytes(b"other content")
+    _search(stubbed.new, stubbed.tracks)
+    (again,) = _found()
+    assert (again["id"], again["state"], again["decided_at"]) == (row["id"], "open", None)
+    # Turned down is the recording: new tags in the file do not ask again.
+    upgrade_store.decide(row["id"], "rejected")
+    stubbed.better.write_bytes(b"other content, new tags")
+    _search(stubbed.new, stubbed.tracks)
+    assert _found()[0]["state"] == "rejected"
+
+
 def test_an_open_finding_goes_with_its_file_a_decided_one_stays(stubbed: SimpleNamespace) -> None:
     second = stubbed.new / "Alpha - Night Drive (Original Mix).wav"
     second.write_bytes(b"too")
@@ -477,6 +513,17 @@ def test_a_link_out_of_the_folder_is_not_followed(tmp_path: Path) -> None:
     assert [Path(f).name for f in files] == ["b.WAV"] and not truncated
 
 
+def test_a_link_to_a_sibling_does_not_hide_it(tmp_path: Path) -> None:
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b" / "x.wav").write_bytes(b"x")
+    try:
+        (tmp_path / "a").symlink_to(tmp_path / "b", target_is_directory=True)
+    except OSError:
+        pytest.skip("no right to create links here")
+    files, _ = upgrades.walk_audio(tmp_path, EXTENSIONS)
+    assert [Path(f).relative_to(tmp_path.resolve()).as_posix() for f in files] == ["b/x.wav"]
+
+
 # ── routes ───────────────────────────────────────────────────────────────────
 
 
@@ -538,6 +585,32 @@ def test_routes_scan_list_decide(api: FastAPI, stubbed: SimpleNamespace) -> None
         assert not (await c.get(BASE)).json()["rows"][0]["exists"]
         assert (await c.post(url, json={"decision": "accept"})).status_code == 409
         assert (await c.post(url, json={"decision": "reject"})).json()["state"] == "rejected"
+
+    _call(api, talk)
+
+
+def test_accept_needs_the_track_the_file_was_found_for(
+    api: FastAPI, stubbed: SimpleNamespace
+) -> None:
+    _search(stubbed.new, stubbed.tracks)
+    (row,) = _found()
+    url = f"{BASE}/{row['id']}/decision"
+    track = stubbed.tracks[0]
+    own_path = track["path"]
+
+    async def talk(c: httpx.AsyncClient) -> None:
+        # Moved or retagged: still the same track.
+        track["path"] = str(stubbed.root / "lib" / "moved.mp3")
+        assert (await c.post(url, json={"decision": "accept"})).status_code == 200
+        track.update(path=own_path, Title="Night Drive 2")
+        assert (await c.post(url, json={"decision": "accept"})).status_code == 200
+        assert (await c.post(url, json={"decision": "reopen"})).status_code == 200
+        # Rekordbox gave the ID to another track.
+        track.update(path=str(stubbed.root / "lib" / "9.mp3"), Artist="Omega", Title="Other")
+        r = await c.post(url, json={"decision": "accept"})
+        assert r.status_code == 409 and "track changed" in r.json()["detail"]
+        assert _found()[0]["state"] == "open"
+        assert (await c.post(url, json={"decision": "reject"})).status_code == 200
 
     _call(api, talk)
 

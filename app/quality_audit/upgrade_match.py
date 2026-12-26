@@ -32,10 +32,9 @@ DOUBT_NO_ARTIST = "no_artist"
 _DASH = r"[-–—]"  # noqa: RUF001 - en/em dashes are real separators
 _DASH_RE = re.compile(rf"\s{_DASH}\s")
 _GROUP_RE = re.compile(r"\(([^()\[\]]*)\)|\[([^()\[\]]*)\]")
-_FEAT_TAIL_RE = re.compile(r"\s(?:feat|ft|featuring)\b\.?\s.*$", re.IGNORECASE)
-_CREDIT_RE = re.compile(
-    r"^(?:feat|ft|featuring|with|w|prod|produced)\b|^(?:19|20)\d{2}$", re.IGNORECASE
-)
+_FEAT_TAIL_RE = re.compile(r"\s(?P<credit>(?:feat|ft|featuring)\b\.?\s.*)$", re.IGNORECASE)
+_CREDIT_RE = re.compile(r"^(?:feat|ft|featuring|with|w|prod|produced)\b", re.IGNORECASE)
+_YEAR_RE = re.compile(r"^(?:19|20)\d{2}$")
 #: "Title Extended Mix" without brackets, as in many file names.
 _BARE_VERSION_RE = re.compile(
     r"\s(?P<v>(?:original|extended|radio|club|dub|instrumental)\s+(?:mix|edit|version))\s*$",
@@ -90,6 +89,9 @@ _MARKERS = frozenset(
         "acapella",
         "acappella",
         "instrumental",
+        "instrumentals",
+        "vocal",
+        "vocals",
         "extended",
         "radio",
         "club",
@@ -161,7 +163,7 @@ def _clean(text: str) -> str:
 def _version(group: str, square: bool) -> tuple[str, ...] | None:
     """Comparable form of one bracket group / dash part; None when it says nothing."""
     text = _clean(group)
-    if not text or text in _NOISE or _CREDIT_RE.match(text):
+    if not text or text in _NOISE or _YEAR_RE.match(text):
         return None
     tag = parse_version_tag(f"x ({' '.join(group.split())})")
     if tag is None:
@@ -206,8 +208,21 @@ def parse(title: str, artist: str) -> Name:
             title = head[1].strip()
 
     versions: set[tuple[str, ...]] = set()
+    credited: list[str] = []
+
+    def cut_version(text: str) -> str:
+        """``text`` without a version in plain words at its end, which is noted."""
+        bare = _BARE_VERSION_RE.search(text)
+        if bare is None:
+            return text
+        add(bare.group("v"), False)
+        return text[: bare.start()]
 
     def add(group: str, square: bool) -> None:
+        if _CREDIT_RE.match(_clean(group)):
+            # Who takes part says nothing, but "feat. Bo Instrumental" names a version too.
+            credited.extend(_clean(cut_version(group)).split())
+            return
         v = _version(group, square)
         if v is not None:
             versions.add(v)
@@ -221,18 +236,19 @@ def parse(title: str, artist: str) -> Name:
     core, *tails = _DASH_RE.split(f"{text.strip()} ")
     for tail in tails:
         add(tail, False)
-    core = _FEAT_TAIL_RE.sub("", core)
-    bare = _BARE_VERSION_RE.search(core)
-    if bare:
-        add(bare.group("v"), False)
-        core = core[: bare.start()]
+    feat = _FEAT_TAIL_RE.search(core)
+    if feat:
+        add(feat.group("credit"), False)
+        core = core[: feat.start()]
+    core = cut_version(core)
     words = tuple(_clean(core).split())
+    telling = (*words, *credited)
     return Name(
         title=" ".join(core.split()) or title,
         artist=artist,
         words=words,
-        numbers=tuple(sorted(w for w in words if any(c.isdigit() for c in w))),
-        markers=frozenset(_MARKERS.intersection(words)),
+        numbers=tuple(sorted(w for w in telling if any(c.isdigit() for c in w))),
+        markers=frozenset(_MARKERS.intersection(telling)),
         versions=frozenset(versions),
         artists=_artists(artist),
     )

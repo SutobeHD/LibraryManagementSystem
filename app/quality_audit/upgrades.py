@@ -107,6 +107,16 @@ def walk_audio(
     for here, dirs, names in os.walk(root):
         if stop():
             break
+        # Noted when entered, not when listed: ``os.walk`` lists a link to a sibling
+        # without entering it, and the sibling itself must still be read.
+        try:
+            real_here = Path(here).resolve()
+        except OSError:
+            real_here = Path(here)
+        if real_here in seen:
+            dirs.clear()
+            continue
+        seen.add(real_here)
         kept = []
         for d in sorted(dirs):
             if d.startswith(".") or d.lower() in _SKIP_DIRS:
@@ -115,8 +125,7 @@ def walk_audio(
                 real = (Path(here) / d).resolve()
             except OSError:
                 continue
-            if real.is_relative_to(root) and real not in seen:
-                seen.add(real)
+            if real.is_relative_to(root):
                 kept.append(d)
         dirs[:] = kept
         for n in sorted(names):
@@ -577,7 +586,7 @@ class UpgradeScanner:
                     {
                         "track_id": t.track_id,
                         "track_path": t.path,
-                        "track_name": f"{t.artist} - {t.title}",
+                        "track_name": upgrade_store.track_name(t.artist, t.title),
                         "track_size": track_sig[0] if track_sig else None,
                         "track_mtime_ns": track_sig[1] if track_sig else None,
                         "path": path,

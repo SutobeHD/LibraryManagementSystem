@@ -4,14 +4,14 @@
 ``measurements`` because those rows belong to library tracks: the report counts them and
 ``scanner.adopt_moved`` moves them. ``upgrade_candidates`` holds what a scan found per
 track, with the user's decision. A decision outlives a rescan while the finding is the
-same; accepting records the wish only, nothing here or in ``upgrades.py`` swaps a file.
+same (an accepted file must be unchanged, too); accepting records the wish only, nothing here or in ``upgrades.py`` swaps a file.
 """
 
 from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -76,16 +76,32 @@ def _row(r: sqlite3.Row) -> dict[str, Any]:
     return out
 
 
-def _still_decided(old: sqlite3.Row, new: dict[str, Any]) -> bool:
-    """The decision was about this finding: same track, same verdict, same tier.
+def track_name(artist: str, title: str) -> str:
+    return f"{artist} - {title}"
+
+
+def is_same_track(old: Mapping[str, Any] | sqlite3.Row, path: str, name: str) -> bool:
+    """The finding ``old`` belongs to the track with this path and ``track_name``.
 
     Rekordbox gives a freed track ID to another track, so the ID alone is not the track.
     """
-    same_track = (
-        store.path_key(old["track_path"]) == store.path_key(new["track_path"])
-        or old["track_name"] == new["track_name"]
-    )
-    return same_track and (old["verdict"], old["tier"]) == (new["verdict"], new["tier"])
+    return store.path_key(old["track_path"]) == store.path_key(path) or old["track_name"] == name
+
+
+def _still_decided(old: sqlite3.Row, new: dict[str, Any]) -> bool:
+    """The decision was about this finding: same track, same verdict, same tier.
+
+    "Accepted" is a yes to that one file, so it needs the unchanged file as well.
+    """
+    if old["state"] == ACCEPTED and (old["size"], old["mtime_ns"]) != (
+        new["size"],
+        new["mtime_ns"],
+    ):
+        return False
+    return is_same_track(old, new["track_path"], new["track_name"]) and (
+        old["verdict"],
+        old["tier"],
+    ) == (new["verdict"], new["tier"])
 
 
 _WRITTEN = (
