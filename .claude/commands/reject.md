@@ -32,14 +32,16 @@ The Approval Gate is the **single** user sign-off of the multi-agent research pi
 
 6. **Bump `last_updated`** to today.
 
-7. **Commit + push:**
+7. **Close the question** in `docs/features/_decisions.toml`: the open or set-aside entry with `gate = "<slug>"` → `status = "beantwortet"`, `antwort` = what the user said (e.g. "Überarbeiten: <reason>"), `datum` = today. Already answered by click → leave it. Then `python scripts/feature_map.py --check`. When the plan returns to `approvalgate_`, it gets a new question.
+
+8. **Commit + push** (same commit):
    ```bash
-   git add <old-path> <new-path> docs/research/_INDEX.md
+   git add <old-path> <new-path> docs/research/_INDEX.md docs/features/_decisions.toml
    git commit -m "docs(research): reject <slug> → rework_"
    git push
    ```
 
-8. **Report (2 lines):** transition done (`approvalgate_` → `rework_`); `research-plan` reworks it at next cron (13:00 Berlin), then it returns to `approvalgate_`.
+9. **Report (2 lines):** transition done (`approvalgate_` → `rework_`); `research-plan` reworks it at next cron (13:00 Berlin), then it returns to `approvalgate_`.
 
 ## Deeper reject — research was wrong
 

@@ -104,6 +104,17 @@ One file maps feature ids to versions: `[[release]]` blocks in order (`id`, `sta
 
 Area files carry `[area]` (`id`, `name`, `order`, `desc`). Global settings (hubs, ignore, parked branches, stale days): `docs/features/_meta.toml`. Versions: `docs/features/_roadmap.toml`.
 
+## Questions for the user — `docs/features/_decisions.toml`
+
+The user answers by click on the dev dashboard (`/devboard`) and must never have to type.
+
+- Every open question carries at least 2 `optionen`: German, short, verb or result first. No slash commands or jargon in `frage`, `erklaerung`, `empfehlung`.
+- A plan moved to `implement/approvalgate_` gets its question **in the same commit**: `gate = "<research slug>"`, `feature` = its registry id, options like "Freigeben", "Überarbeiten: <reason>", "Nicht bauen". A plan that comes back after a rework needs a **new** question (new `id`); the old answer stays as it is.
+- `status`: `offen` → `beantwortet` (with `antwort` + `datum`), or `zurueckgestellt` ("Später": set aside by the user, no `antwort`, still answerable, does not count as waiting). Never answer or set aside for the user.
+- An answer to a `gate` question is carried out as `/devboard` → "Take over clicked answers" says.
+
+`--check` **fails** when: an open or set-aside question has fewer than 2 options; `gate` names no research doc; an open or set-aside question's plan is not in `approvalgate_`; a plan sits in `approvalgate_` without a question (an answer dated before the plan last reached the gate does not count). It **warns** when a gate question is answered but the plan is still in `approvalgate_`.
+
 ## Commands
 
 ```bash

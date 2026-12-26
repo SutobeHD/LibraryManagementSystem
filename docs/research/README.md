@@ -110,11 +110,13 @@ Two state kinds:
 
 The pipeline runs **fully autonomously** from `drafting_` to `approvalgate_` — verification agents gate every hop (Idea-Verifier, Adversarial, Citation-Verifier, Research-Verifier, Plan-Reviewer), no user stop. The user is asked exactly **once**: at `approvalgate_`, with everything needed to decide already bundled in the doc. `research-triage` reports open approvals daily so none stall silently.
 
+The commit that moves a doc to `approvalgate_` also adds its question to `docs/features/_decisions.toml` (`gate = "<slug>"` + `optionen`), so the user approves by click on the dev dashboard. Fields: `.claude/rules/feature-map.md`. `python scripts/feature_map.py --check` fails without it.
+
 | Gate | State | User reviews | Approve → | Reject → |
 |---|---|---|---|---|
 | **Approval** | `approvalgate_` | `## Approval Summary` (idea in plain words + what changes + scope/risk) + `## Mockup` (UI wireframe or backend example) | `accepted_` | `rework_` |
 
-User runs `/approve <slug>` or `/reject <slug> "<reason>"`. After `/approve`, the build runs autonomously — **nothing is re-researched**, the Task Queue is the fixed scope.
+User clicks an answer on the dev dashboard, or runs `/approve <slug>` / `/reject <slug> "<reason>"`. After `/approve`, the build runs autonomously — **nothing is re-researched**, the Task Queue is the fixed scope.
 
 **Merge is a separate, non-gate step.** When `research-implement` opens a `routine/*` PR, the interactive agent tests the branch and merges it once CI is green (the user may too). Routines **never** merge or rebase to `main`. This is landing finished, already-approved work — not a decision point.
 
@@ -188,7 +190,8 @@ Four actions, in order (consistent working tree if interrupted):
 3. **Update `_INDEX.md`** — move topic to new state's section.
 4. **Bump `last_updated`** in frontmatter (only if content touched too; not for pure rename).
 
-Work state → work state: the routine does this. `approvalgate_` → `accepted_` / `rework_`: the user does this (`/approve`, `/reject` automate steps 1–3).
+Work state → work state: the routine does this. `approvalgate_` → `accepted_` / `rework_`: the user does this (`/approve`, `/reject` automate steps 1–3 and close the question).
+Any state → `approvalgate_`: add the question with `gate` + `optionen` to `docs/features/_decisions.toml` in the same commit.
 
 ### Skipping states OK
 

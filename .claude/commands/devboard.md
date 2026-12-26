@@ -28,8 +28,13 @@ Start the local dev dashboard: one live page with the roadmap per version, open 
 - No user at the screen (agent runs): leave out `--open` so no browser window pops up, and show the page in the Browser pane instead: `preview_start {url: "<printed address>"}`.
 - Hidden on Windows: `Start-Process -WindowStyle Hidden python -ArgumentList 'scripts/dev_dashboard.py'`. Use `python.exe`, not `pythonw.exe` - the git/gh child processes need the hidden console, or console windows flash up.
 - Static snapshot to keep or share: `python scripts/dev_dashboard.py --html tmp/dev-dashboard.html`.
-- Answer a decision: the user clicks an option (or writes an own answer) under "Wartet auf dich". That sets `status = "beantwortet"`, `antwort` and `datum` in `docs/features/_decisions.toml`, validated like `python scripts/feature_map.py --check`. By hand works too. Never answer for the user.
+- Answer a decision: the user clicks an option (a note or an own answer is optional) under "Wartet auf dich". That sets `status = "beantwortet"`, `antwort` and `datum` in `docs/features/_decisions.toml`, validated like `python scripts/feature_map.py --check`. By hand works too. "Später" sets `status = "zurueckgestellt"`: still unanswered, no longer counted as waiting. Never answer for the user.
 - **Take over clicked answers**: they are uncommitted changes in the served checkout; the page shows "gespeichert, noch nicht übernommen" until they are in HEAD, and `python scripts/feature_map.py --brief` (session start) and `--active` list the worktree. Copy the diff (`git -C <served checkout> diff docs/features/_decisions.toml`) into your own branch and open a PR, best with the work it unlocks. After the merge, `git restore docs/features/_decisions.toml` in the served checkout only if its answers are all in main, then move it.
+- An answer with `gate = "<slug>"` is the sign-off of a research plan. Carry it out in the same PR:
+  - "Freigeben" → the steps of `.claude/commands/approve.md`.
+  - "Überarbeiten: <reason>" → the steps of `.claude/commands/reject.md` with that reason (plus the note, if there is one).
+  - "Nicht bauen" → `git mv` the plan to `docs/research/archived/abandoned_<slug>_<today>.md` with the reason in `## Decision / Outcome` and a Lifecycle line, update `docs/research/_INDEX.md`, set the feature to `status = "dropped"` with the reason in `notes`.
+  - "Später" (`zurueckgestellt`) → only carry the entry over, the plan stays at the gate.
 - Moving the served checkout with `git checkout --detach origin/main` keeps the answers as long as main did not change `_decisions.toml`. Otherwise git refuses and the checkout stays old: take the answers over first, never use `-f`.
 - A static snapshot (`--html`) shows the options without buttons.
 - `/dashboard` (`scripts/pipeline_dashboard.py`) also defaults to port 8765 (a busy one is an error there); this page contains its pipeline view.
