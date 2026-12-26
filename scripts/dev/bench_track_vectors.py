@@ -38,27 +38,33 @@ def main() -> None:
     parser.add_argument("--rows", type=int, default=50_000)
     rows = parser.parse_args().rows
 
-    from app import track_vector_builder as tvb
-    from app import track_vector_store as tvs
-
-    sr = tvb.SAMPLE_RATE
-    tvb.compute_track_vector(_track(0.2), sr, lufs=-10.0)  # imports and filter banks
-    for minutes in (5, 60):
-        y = _track(minutes)
-        started = time.perf_counter()
-        slices = tvb.compute_track_vector(y, sr, lufs=-10.0)
-        took = time.perf_counter() - started
-        tracemalloc.start()
-        tvb.compute_track_vector(y, sr, lufs=-10.0)
-        peak = tracemalloc.get_traced_memory()[1]
-        tracemalloc.stop()
-        print(
-            f"compute {minutes:>2} min: {took:.2f} s, "
-            f"+{peak / 2**20:.0f} MB on {y.nbytes / 2**20:.0f} MB of audio"
-        )
-
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        os.environ[tvs.ENV_DB_PATH] = str(Path(tmp) / "vectors.db")
+        # Both must be set before app code runs: the defaults lie in the user's data folder.
+        os.environ["LMS_TRACK_VECTORS_DB"] = str(Path(tmp) / "vectors.db")
+        os.environ.setdefault("NUMBA_CACHE_DIR", str(Path(tmp) / "numba"))
+        from app import track_vector_builder as tvb
+        from app import track_vector_store as tvs
+
+        sr = tvb.SAMPLE_RATE
+        tvb.compute_track_vector(_track(0.2), sr, lufs=-10.0)  # imports and filter banks
+        for minutes in (5, 60):
+            y = _track(minutes)
+            times = []
+            for _ in range(3 if minutes == 5 else 1):  # the best run: other programs only add time
+                started = time.perf_counter()
+                slices = tvb.compute_track_vector(y, sr, lufs=-10.0)
+                times.append(time.perf_counter() - started)
+            tracemalloc.start()
+            tvb.compute_track_vector(y, sr, lufs=-10.0)
+            peak = tracemalloc.get_traced_memory()[1]
+            tracemalloc.stop()
+            print(
+                f"compute {minutes:>2} min: {min(times):.2f} s, "
+                f"+{peak / 2**20:.0f} MB on {y.nbytes / 2**20:.0f} MB of audio"
+            )
+
+        for i in range(100):
+            (Path(tmp) / f"{i}.wav").touch()
         started = time.perf_counter()
         for i in range(100):
             tvs.put(Path(tmp) / f"{i}.wav", slices)

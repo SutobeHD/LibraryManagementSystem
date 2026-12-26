@@ -8030,6 +8030,7 @@ Sound vectors for "similar tracks": builder, store and the hook in run_full_anal
 - `test_dynamics_follow_the_sound()`
 - `test_silence_around_the_track_does_not_count()`
 - `test_block_size_does_not_change_the_vector()`
+- `test_a_long_mix_needs_little_extra_memory()` — Less than what the audio itself takes: no copy of the whole signal.
 - `test_a_lossy_top_cut_keeps_the_timbre()` — The band above MAX_HZ is what an MP3 loses: it must not move the timbre slices.
 - `test_nan_and_inf_samples_give_no_vector()`
 - `test_no_vector_without_enough_sound()`

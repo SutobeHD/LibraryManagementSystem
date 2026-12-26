@@ -67,8 +67,9 @@ def _db(power: np.ndarray) -> np.ndarray:
 
 def _frame_features(y: np.ndarray) -> dict[str, np.ndarray]:
     """Per-frame features of the whole track, computed block by block."""
-    import librosa
+    from .librosa_loader import load_librosa
 
+    librosa = load_librosa()
     freqs = librosa.fft_frequencies(sr=SAMPLE_RATE, n_fft=_N_FFT)
     low = freqs <= MAX_HZ
     mel_basis = librosa.filters.mel(sr=SAMPLE_RATE, n_fft=_N_FFT, fmax=MAX_HZ)
@@ -147,7 +148,7 @@ def compute_track_vector(
     mfcc = feats["mfcc"][:, audible]
     audible_level = level[audible]
     mean_level = 10.0 * np.log10(np.mean(10.0 ** (audible_level / 10.0)))
-    peak_db = 20.0 * np.log10(float(np.max(np.abs(y))))
+    peak_db = 20.0 * np.log10(max(float(y.max()), -float(y.min())))
     slices = {
         "mfcc": np.concatenate([mfcc.mean(axis=1), mfcc.std(axis=1)]),
         "chroma": feats["chroma"][:, audible].mean(axis=1),

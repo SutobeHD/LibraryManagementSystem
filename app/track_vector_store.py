@@ -122,12 +122,9 @@ def _checked_blobs(slices: Mapping[str, np.ndarray]) -> list[bytes]:
     return blobs
 
 
-def _slices(row: sqlite3.Row) -> dict[str, np.ndarray] | None:
-    """The slices of a row, None when a blob does not have its length."""
-    blobs = {name: row[f"{name}_blob"] for name in SLICE_DIMS}
-    if any(len(blobs[name]) != dim * _DTYPE.itemsize for name, dim in SLICE_DIMS.items()):
-        return None
-    return {n: np.frombuffer(b, dtype=_DTYPE).astype(np.float32) for n, b in blobs.items()}
+def _intact(row: sqlite3.Row) -> bool:
+    """Every blob has the length of its slice."""
+    return all(len(row[f"{n}_blob"]) == d * _DTYPE.itemsize for n, d in SLICE_DIMS.items())
 
 
 def put(path: str | Path, slices: Mapping[str, np.ndarray], version: int = VECTOR_VERSION) -> None:
@@ -154,9 +151,11 @@ def get(path: str | Path, version: int = VECTOR_VERSION) -> dict[str, Any] | Non
             "WHERE path = ? AND vector_version = ?",
             (path_key(path), version),
         ).fetchone()
-    slices = None if row is None else _slices(row)
-    if slices is None:
+    if row is None or not _intact(row):
         return None
+    slices = {
+        n: np.frombuffer(row[f"{n}_blob"], dtype=_DTYPE).astype(np.float32) for n in SLICE_DIMS
+    }
     return {"slices": slices, **{k: row[k] for k in ("size", "mtime_ns", "computed_at")}}
 
 
@@ -167,13 +166,15 @@ def bulk_load(version: int = VECTOR_VERSION) -> VectorTable:
             f"SELECT path, {_BLOBS} FROM track_vectors WHERE vector_version = ? ORDER BY path",
             (version,),
         ).fetchall()
-    good = [(r["path"], s) for r in rows if (s := _slices(r)) is not None]
+    good = [r for r in rows if _intact(r)]
     if len(good) < len(rows):
         logger.warning("op=vector_bulk_load damaged_rows=%d", len(rows) - len(good))
     return VectorTable(
-        paths=[p for p, _ in good],
+        paths=[r["path"] for r in good],
         slices={
-            name: np.array([s[name] for _, s in good], dtype=np.float32).reshape(-1, dim)
+            name: np.frombuffer(b"".join(r[f"{name}_blob"] for r in good), dtype=_DTYPE)
+            .astype(np.float32)
+            .reshape(-1, dim)
             for name, dim in SLICE_DIMS.items()
         },
     )

@@ -422,8 +422,11 @@ If `recommender-taste-llm-audio` later picks Option B, this doc upgrades by chan
 
 > Filled during `inprogress_`. What got built, what surprised us, what changed from the plan. Dated entries.
 
-### YYYY-MM-DD
-- …
+### 2026-12-26 — T-1, T-2, T-3
+- Built `app/track_vector_builder.py`, `app/track_vector_store.py`, the hook in `run_full_analysis`, `tests/test_track_vectors.py` (one file instead of two), `scripts/dev/bench_track_vectors.py`.
+- Analysis result: main's `analysis_engine.py` and this branch give byte-identical JSON on 3 synthetic 40 s files (stereo 44.1 kHz WAV, 48 kHz FLAC, mono WAV; 569-577 kB each).
+- Surprise: SQLite's busy timeout does not cover the switch to WAL. With 4 processes x 4 threads meeting at a new file, 6 of 12 rounds failed with "database is locked"; with the retry 0 of 12.
+@@NUM@@
 
 ---
 
@@ -524,9 +527,9 @@ No PII. No raw paths. No token.
 
 ### Task Queue
 
-- [ ] T-1 `app/track_vector_builder.py` (4 named slices + `VECTOR_VERSION=1`) — S, tests T11/T12
-- [ ] T-2 `app/track_vector_store.py` (SQLite, 4 BLOB columns) — S, tests T13/T14
-- [ ] T-3 Path-(a) hook at `analysis_engine.py:2207` (try/except non-blocking) — S, blocked by T1+T2
+- [x] T-1 `app/track_vector_builder.py` (4 named slices + `VECTOR_VERSION=1`) — S, tests T11/T12
+- [x] T-2 `app/track_vector_store.py` (SQLite, 4 BLOB columns) — S, tests T13/T14
+- [x] T-3 Path-(a) hook at `analysis_engine.py:2207` (try/except non-blocking) — S, blocked by T1+T2
 - [ ] T-4 `app/recommender_similar.py` (`find_similar`, prefilter SQL, per-slice cosine, weighted sum, top-N, reasons) — M, blocked by T2, tests T1-T8
 - [ ] T-5 `GET /api/similar/local` route (`route-architect` first!) — S, blocked by T4, tests T15
 - [ ] T-6 `POST /api/track-vectors/backfill` route + worker (single-flight, `ProcessPoolExecutor`, re-decode librosa.load) — M, tests T16
@@ -542,6 +545,18 @@ GATE C checklist: confirm OQ3/4/5/11 defaults locked pre-T1.
 ## Decision / Outcome
 
 > Required by `archived/*`. Final state of the topic.
+
+**Deviations of T-1..T-3 from the plan (2026-12-26, checked against main of that day):**
+- Hook position: the plan names `analysis_engine.py:2207` / `analyze_audio_full`; it is now in `run_full_analysis`, right after `cache.put`, inside `if use_cache and duration_cap_arg is None`. Partial runs and scripts with `use_cache=False` store nothing.
+- Key: normalised file path (plus size + mtime_ns), not `track_id INTEGER`. The analysis knows no track id, and a re-import with a new id keeps its vector (the drift found on 2026-05-28). T-4 joins on the path; rows of moved or deleted files stay until T-6 cleans them up.
+- Location: `<user data dir>/MusicLibraryManager/track_vectors.db` beside the other sidecar databases, not the working-directory-relative `app_data/`. Env pin `LMS_TRACK_VECTORS_DB` for tests and scripts. `app/db_taste.py` (no caller yet) still names the old path: change it when it is wired up.
+- The features are not "already computed": MFCC, chroma, bandwidth and flatness are never returned, and at the default depth `mood` / `stereo` are None. The builder computes them from the 44.1 kHz mono signal; only `lufs` and `channels` come from the analysis. T-6 must therefore decode at 44.1 kHz, not 22.05 kHz.
+- `chroma_stft` with fixed tuning instead of `chroma_cqt`: can be computed block by block (a 60-minute mix needs +151 MB on 606 MB of audio).
+- `dynamics` = LUFS, crest factor, level spread, mean mel rise. `tempo_variability` is dropped (the beat grid of a steady track is uniform now, the value would be 0 almost always); BPM and key come from the library at query time.
+- Stored values are raw (dB, Hz). T-4 must standardise each column over the library before the cosine, otherwise the Hz columns decide alone.
+- No vector (and no substitute values) for silence, less than 3 s of audible sound, NaN/inf samples or unmeasured loudness. A mono file gets +3.01 LU so that it lands on its dual-mono stereo twin.
+- A cache hit returns before the hook: tracks analysed before this change get their vector from T-6 or a forced re-analysis.
+- `bulk_load` returns `VectorTable(paths, slices)`, not a bare dict: the rows need their paths. No index on `vector_version`: the full table is read anyway.
 
 **Result**: `implemented` | `superseded` | `abandoned`
 **Why**: …

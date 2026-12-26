@@ -7,6 +7,7 @@ import multiprocessing
 import sqlite3
 import sys
 import threading
+import tracemalloc
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
@@ -99,6 +100,19 @@ def test_block_size_does_not_change_the_vector(monkeypatch):
     whole = _vector(y)
     monkeypatch.setattr(tvb, "_BLOCK_FRAMES", 50)
     _assert_same(_vector(y), whole, rtol=1e-4)
+
+
+def test_a_long_mix_needs_little_extra_memory():
+    """Less than what the audio itself takes: no copy of the whole signal."""
+    y = np.tile(_song(30.0), 40)
+    _vector(y[: 10 * SR])
+    tracemalloc.start()
+    try:
+        _vector(y)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 0.75 * y.nbytes
 
 
 def test_a_lossy_top_cut_keeps_the_timbre():
