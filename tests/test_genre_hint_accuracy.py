@@ -71,6 +71,18 @@ def test_my_tags_do_not_count_as_a_blind_hit(atlas):
     assert report["constant"]["strict.1"] == {"hits": 1, "genres": ["house"]}
 
 
+def test_ties_use_the_library_without_the_measured_track():
+    def genre(gid: str) -> dict:
+        bpm = {"min": 110, "typical": [120, 130], "max": 140}
+        return {"id": gid, "name": gid, "family": "electronic", "level": 1, "bpm": bpm}
+
+    tie = GenreAtlas({"genres": [genre("electro"), genre("house")]})
+    one = {"Title": "a", "Genre": "house", "BPM": 125}
+    # alone, its own tag must not lift House over the genre id order
+    assert measure(tie, [one])["overall"]["blind.strict.1"] == 0
+    assert measure(tie, [one, {**one, "Title": "b"}])["overall"]["blind.strict.1"] == 2
+
+
 def test_real_appdata_is_refused(tmp_path, monkeypatch):
     (tmp_path / "Pioneer" / "rekordbox").mkdir(parents=True)
     (tmp_path / "Pioneer" / "rekordbox" / "master.db").write_bytes(b"")
