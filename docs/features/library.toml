@@ -98,12 +98,11 @@ name = "Smart Playlists"
 status = "partial"
 test = "testen"
 desc = "Regel-Editor (BPM/Key/Genre/Rating/Datum), Auswertung, Rekordbox-Intelligent-Playlists lesen."
-user_part = "Freigabe des Speicherwegs für Smart Playlists"
 paths = ["frontend/src/components/SmartPlaylistEditor.jsx", "app/smart_playlist_engine.py", "tests/test_smart_playlist_engine.py", "tests/test_rekordbox_smart_list_rules.py"]
 routes = ["/api/playlists/smart"]
 depends_on = ["playlist-tree-crud"]
 todo = [
-  "Live-Modus: Kriterien in master.db speichern (rbox create_playlist_node attribute=4 + smart_list XML). Braucht Mapping Editor-Felder <-> Rekordbox-PropertyName (Bitrate gibt es in Rekordbox nicht) und einen Update-Weg (rbox 0.1.7 hat kein Update für smart_list) - Produktentscheidung",
+  "Live-Modus: Kriterien in master.db speichern (rbox create_playlist_node attribute=4 + smart_list XML). Braucht Mapping Editor-Felder <-> Rekordbox-PropertyName (Bitrate gibt es in Rekordbox nicht) und einen Update-Weg (rbox 0.1.7 hat kein Update für smart_list) - entschieden 2026-12-26: kommt mit smart-playlists-rekordbox-format",
   "Editor kann Rekordbox-Intelligent-Listen nicht laden/bearbeiten (Knoten tragen smart_list-XML, Editor liest SmartList-Dict); Speichern wird jetzt mit 409 abgelehnt",
   "Duplizieren einer Rekordbox-Liste legt eine App-Smartliste ohne Bedingungen an (= ganze Library)",
 ]
@@ -113,12 +112,12 @@ notes = "PC-Test 2026-11-28 (Batch 2, Library-Kopie 5042 Tracks, 38 Rekordbox-In
 id = "smart-playlists-rekordbox-format"
 group = "Playlists"
 name = "Smart Playlists im Rekordbox-Format"
-status = "research"
+status = "planned"
 research = "smart-playlists-rekordbox-format"
 parent = "smart-playlists"
 desc = "App-Smartlisten genau wie Rekordbox speichern (djmdPlaylist Attribute 4 + SmartList-XML in master.db), Rekordbox-Intelligent-Listen im Editor bearbeiten, auf den USB-Stick statisch exportieren wie Rekordbox."
 related = ["rbox-upgrade", "live-master-db", "playlist-tree-crud", "sc-collection-sync", "usb-onelibrary-track-limit"]
-notes = "Idee User-Chat 2026-12-01. Hängt am Schreibweg (rbox 0.1.7 kann SmartList nicht ändern) -> Research-Doc own-rekordbox-db-layer (seit PR #142 auf main). Lizenzen laut User erstmal kein Kriterium, nur notiert."
+notes = "Idee User-Chat 2026-12-01. Hängt am Schreibweg (rbox 0.1.7 kann SmartList nicht ändern) -> Research-Doc own-rekordbox-db-layer (seit PR #142 auf main). Lizenzen laut User erstmal kein Kriterium, nur notiert. Plan freigegeben 2026-12-26 (Nutzer, Übersichtsseite)."
 
 [[feature]]
 id = "auto-label-playlists"
