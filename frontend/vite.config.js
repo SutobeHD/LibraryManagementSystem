@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir, platform } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
@@ -21,6 +21,12 @@ import { defineConfig } from 'vite'
 // (it's never inside the repo working tree).
 
 function _sessionTokenPath() {
+  // Same rule as app/data_dir.py: the variable wins, a bad value stops the start.
+  const dataDir = process.env.LMS_DATA_DIR
+  if (dataDir !== undefined) {
+    if (!isAbsolute(dataDir)) throw new Error('LMS_DATA_DIR must be an absolute path')
+    return join(dataDir, '.session-token')
+  }
   const appName = 'MusicLibraryManager'
   if (platform() === 'win32') {
     // MUST match app/auth.py::_token_file_path — platformdirs.user_data_dir

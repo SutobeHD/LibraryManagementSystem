@@ -430,6 +430,7 @@ def test_stat_paths_skips_missing_and_duplicate_paths(tmp_path: Path) -> None:
 
 
 def test_fingerprint_db_lives_in_appdata(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("LMS_DATA_DIR")
     monkeypatch.setenv("APPDATA", str(tmp_path))
     assert ds.fingerprint_db_path() == tmp_path / "MusicLibraryManager" / "fingerprints.db"
 
