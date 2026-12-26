@@ -1,0 +1,3 @@
+- Genre suggestions:
+  - Fixed: suggestions that rest on the tempo only were listed alphabetically (128 BPM: Breakbeat first). Equal scores are now ordered by how often the genre occurs in your own library, without the track you are looking at, then by the distance to the typical tempo. The tooltip says so.
+  - Fixed: a track labelled Trance, Hard Dance or Industrial now also gets the genre of that name as a suggestion, not only the styles the label can stand for.
