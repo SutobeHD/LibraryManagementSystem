@@ -84,7 +84,8 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(data_dir, "user_cache_dir", _fake("Caches"))
     monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
     monkeypatch.delenv("LMS_DATA_DIR")
-    monkeypatch.delenv(quality_store.ENV_DB_PATH, raising=False)
+    for pinned in (quality_store.ENV_DB_PATH, extended_store.ENV_DB_PATH):
+        monkeypatch.delenv(pinned, raising=False)
     return tmp_path
 
 
@@ -243,8 +244,9 @@ from app.extended_finder import store as extended
 from app.metadata_fixer import schema as fixer
 from app.quality_audit import store as quality
 from app.track_edits import schema as edits
-for module in (auth_db, artists, extended, fixer, quality, edits):
+for module in (auth_db, artists, fixer, quality, edits):
     module._connect()
+extended.decisions()
 recommender.log_event("1", "local", "default", [], 0.0)
 print("@@RESULT@@" + json.dumps(str(library_artwork.COVERS_DIR)))
 """
@@ -255,7 +257,8 @@ def _run_child(tmp_path: Path, value: str) -> tuple[subprocess.CompletedProcess[
     fake, cwd = tmp_path / "host", tmp_path / "cwd"
     fake.mkdir()
     cwd.mkdir()
-    env = {k: v for k, v in os.environ.items() if k != quality_store.ENV_DB_PATH}
+    pinned = (quality_store.ENV_DB_PATH, extended_store.ENV_DB_PATH)
+    env = {k: v for k, v in os.environ.items() if k not in pinned}
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT), env.get("PYTHONPATH")]))
     env.update({k: str(fake) for k in ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME")})
     env["LMS_DATA_DIR"] = value
