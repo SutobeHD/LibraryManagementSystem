@@ -24,15 +24,15 @@
 
 [[decision]]
 id = "plan-eigene-db-schicht"
-frage = "Plan freigeben: eigene Datenbank-Schicht statt rbox"
-erklaerung = "Eigener Code liest und schreibt deine Rekordbox-Bibliothek und die Stick-Datenbank und kann zusätzlich, was rbox nicht kann: Tracks löschen, My Tags, Cues, Smartlists, Verlauf, Play Counts. Du merkst zuerst nichts davon: Umgestellt wird erst, wenn Rekordbox eine damit geänderte Kopie sauber geöffnet hat. 20 Schritte, Aufwand sehr groß, Risiko mittel: ein Schaden könnte erst Wochen später auffallen, dafür gibt es laufend Sicherungskopien und einen Befehl zum Zurückspielen (das macht auch alle späteren Änderungen an der Bibliothek rückgängig). Ein Fehler in der Buchführung könnte über Rekordbox Cloud Library Sync auch deine anderen Geräte erreichen. Von dir gebraucht: etwa 7 Testrunden, je 30-60 Minuten, die mit Rekordbox offline, und einmal zwei Schlüssel als GitHub-Secrets eintragen. Neue Abhängigkeit: sqlcipher3."
+frage = "Plan freigeben: eigener Baustein für die Rekordbox-Datenbank statt des fremden"
+erklaerung = "Heute liest und schreibt die App deine Rekordbox-Bibliothek und die Stick-Datenbank mit einem fremden Baustein (rbox). Ein eigener kann mehr: Tracks löschen, My Tags, Cues, Smartlists, Verlauf und Play Counts; die Knöpfe dafür kommen später. Umgestellt wird erst, wenn Rekordbox eine damit geänderte Kopie sauber geöffnet hat. Danach gibt es pro Sitzung eine kurze Pause für eine Sicherungskopie (zusammen etwa 0,8 GB). 20 Schritte, Aufwand sehr groß, Risiko mittel: Ein Schaden könnte erst Wochen später auffallen, und das Zurückspielen einer Kopie nimmt auch alle späteren Änderungen zurück. Über Cloud Library Sync könnte ein Fehler auch deine anderen Geräte erreichen. Ändert ein Rekordbox-Update später die Datenbank, kann die App sie bis zur Anpassung nur lesen oder gar nicht öffnen. Von dir gebraucht: etwa 7 Testrunden zu je 30-60 Minuten, die mit Rekordbox offline, und einmal zwei Schlüssel bei GitHub eintragen; Claude sagt dir genau, wo."
 optionen = [
   "Freigeben",
-  "Überarbeiten: kleiner anfangen",
+  "Überarbeiten: weniger Risiko",
   "Überarbeiten: weniger Testrunden für mich",
   "Nicht bauen",
 ]
-empfehlung = "Freigeben - der Plan ist der komplette Ersatz für Lesen und Schreiben."
+empfehlung = "Freigeben - das ist der komplette Ersatz, den du am 26.12. gewählt hast. Bis zur Umstellung bleibt alles, wie es ist."
 status = "offen"
 datum = "2026-12-26"
 feature = "own-rekordbox-db-layer"
@@ -41,7 +41,7 @@ gate = "own-rekordbox-db-layer"
 [[decision]]
 id = "plan-klangbausteine"
 frage = "Plan freigeben: nach Klangbausteinen sortieren und suchen"
-erklaerung = "Tracks nach ihren Bestandteilen sortieren und filtern: Bass (Tiefe, rollend oder Offbeat), ähnliche Kick, Hats, Groove oder Gesamtklang, dazu Songaufbau (Intro-Länge, großer Drop). Neue Spalten sind optional; dazu Rechtsklick 'Nach Ähnlichkeit sortieren' und Filter wie 'Intro ab 16 Takte'. Rekordbox, Musikdateien und USB-Export werden nie verändert, es wird nichts Neues installiert. 16 Bau- und 3 Messschritte, Aufwand groß, Risiko gering bis mittel. Von dir gebraucht: ein paar Beispiel-Tracks."
+erklaerung = "Tracks nach ihren Bestandteilen sortieren und filtern: Bass (Tiefe, rollend oder Offbeat), ähnliche Kick, Hats, Groove oder Gesamtklang, dazu Songaufbau (Intro-Länge, großer Drop). Neue Spalten sind optional; dazu Rechtsklick 'Nach Ähnlichkeit sortieren' und Filter wie 'Intro ab 16 Takte'. Melodien und selbst angelegte Klang-Gruppen sind nicht dabei. Einmal muss die App deine Sammlung durchhören, das dauert etwa 15-20 Minuten. Rekordbox, Musikdateien und USB-Export werden nie verändert, es wird nichts Neues installiert. 16 Bau- und 3 Messschritte, Aufwand groß, Risiko gering bis mittel. Von dir gebraucht: ein paar Beispiel-Tracks."
 optionen = [
   "Freigeben",
   "Überarbeiten: kleiner anfangen",
@@ -57,7 +57,7 @@ gate = "sound-component-sorting"
 [[decision]]
 id = "plan-recording-booth"
 frage = "Plan freigeben: Recording Booth (Sets samt Reglerbewegungen aufnehmen)"
-erklaerung = "Nimmt deine Sets verlustfrei auf und protokolliert dazu jede Bewegung am Controller (Fader, EQ, Stems, GROOVE CIRCUIT, Effekte, Pads, Jogs). Zuerst für den DDJ-GRV6, FLX4 und 400 folgen. Größte Unbekannte: Windows lässt meist nur ein Programm an den MIDI-Anschluss, darum sind die ersten 3 Schritte kurze Tests an deinem GRV6. Klappen sie, kommt am Ende ein Video dazu, das deine Reglerbewegungen zeigt. Titelnamen kommen erst nach der Aufnahme aus dem Rekordbox-Verlauf. Bibliothek, master.db und USB-Export bleiben unberührt. 16 Schritte, Aufwand groß, Risiko mittel."
+erklaerung = "Nimmt deine Sets verlustfrei auf und protokolliert dazu jede Bewegung am Controller (Fader, EQ, Stems, GROOVE CIRCUIT, Effekte, Pads, Jogs). Zuerst für den DDJ-GRV6, FLX4 und 400 folgen. Größte Unbekannte: Windows lässt meist nur ein Programm an den Controller, darum sind die ersten 3 Schritte kurze Tests an deinem GRV6. Klappen sie, kommt am Ende ein Video dazu, das deine Reglerbewegungen zeigt. Klappen sie nicht, kommen zuerst nur Ton und Protokoll; dann richtest du entweder einmal ein kleines Hilfsprogramm ein, oder das Video wartet. Titelnamen kommen erst nach der Aufnahme aus dem Rekordbox-Verlauf. Deine Bibliothek und der USB-Export bleiben unberührt. 16 Schritte, Aufwand groß, Risiko mittel."
 optionen = [
   "Freigeben",
   "Überarbeiten: ohne Video",
@@ -73,7 +73,7 @@ gate = "recording-booth"
 [[decision]]
 id = "plan-kurzmeldungen"
 frage = "Plan freigeben: alle Kurzmeldungen der App einheitlich an einer Stelle"
-erklaerung = "Heute sehen die kurzen Meldungen je nach Seite anders aus, und mancher Fehler bleibt stumm. Künftig erscheinen sie einheitlich oben rechts, höchstens drei zugleich, und Wiederholungen werden zusammengezählt. Fehler bleiben länger stehen, und lange Aufgaben melden ihr Ende. Deine Daten sind nicht betroffen, eine Meldung kann aber kurz einen Knopf oben rechts verdecken."
+erklaerung = "Heute sehen die kurzen Meldungen je nach Seite anders aus, und mancher Fehler bleibt stumm. Der erste Schritt bringt alle Meldungen an eine Stelle: oben rechts, gleiches Aussehen, höchstens drei zugleich, Wiederholungen werden gezählt, Fehler bleiben länger stehen. Die fünf Schritte danach melden auch bisher stumme Fehler, das Ende langer Aufgaben und bieten Rückgängig an, wo es geht. Deine Daten sind nicht betroffen, eine Meldung kann aber kurz einen Knopf oben rechts verdecken."
 optionen = [
   "Freigeben: alles, Schritt für Schritt",
   "Freigeben: nur der erste Schritt",
@@ -89,14 +89,14 @@ gate = "toast-notification-ux"
 [[decision]]
 id = "plan-genres-aufraeumen"
 frage = "Plan freigeben: Genres aufräumen (gleiche Genres unter einem Namen)"
-erklaerung = "Eine neue Seite listet alle deine Genres und zeigt, welche Namen wohl dasselbe meinen. Zusammengelegt wird nur, was du anklickst, und jeder Lauf lässt sich zurücknehmen. Das ändert das Genre in deiner Rekordbox-Sammlung, vor betroffenen Smart Playlists warnt die Seite. Zuerst wird gezählt: Gibt es kaum doppelte Schreibweisen, hören wir dort auf."
+erklaerung = "Eine neue Seite listet alle deine Genres und zeigt, welche Namen wohl dasselbe meinen. Zusammengelegt wird nur, was du anklickst, und jeder Lauf lässt sich zurücknehmen. Das ändert das Genre in deiner Rekordbox-Sammlung, deshalb Risiko mittel; vor betroffenen Smart Playlists warnt die Seite. Neue Importe bleiben, wie sie sind. Zuerst wird gezählt: Gibt es kaum doppelte Schreibweisen, hören wir dort auf."
 optionen = [
   "Freigeben",
-  "Freigeben: neue Importe auch automatisch angleichen",
+  "Überarbeiten: neue Importe auch automatisch angleichen",
   "Überarbeiten: nur anzeigen, nichts ändern",
   "Nicht bauen",
 ]
-empfehlung = "Freigeben - neue Importe bleiben, wie sie sind, und Tracks mit mehreren Genres werden nur aufgelistet. In die Musikdateien schreibt die App nur, wenn du das in den Einstellungen erlaubt hast."
+empfehlung = "Freigeben - Tracks mit mehreren Genres werden nur aufgelistet. In die Musikdateien schreibt die App nur, wenn du das in den Einstellungen erlaubt hast."
 status = "offen"
 datum = "2026-12-26"
 feature = "genre-normalization"
@@ -105,12 +105,13 @@ gate = "metadata-genre-normalization"
 [[decision]]
 id = "label-album-zusammenfuehren"
 frage = "Was soll der Zusammenführen-Knopf bei Labels und Alben tun?"
-erklaerung = "Der Knopf soll zwei Schreibweisen desselben Labels oder Albums zu einem Eintrag machen. Heute schließt sich nur das Fenster, in der Liste ändert sich nichts. Richtig gebaut bleibt ein Eintrag mit den Tracks von beiden, und du kannst es in der App wieder trennen. Rekordbox und deine Musikdateien bleiben unverändert."
+erklaerung = "Der Knopf soll zwei Schreibweisen desselben Labels oder Albums zu einem Eintrag machen. Heute schließt sich nur das Fenster, in der Liste ändert sich nichts. Nur in der App heißt: ein Eintrag mit den Tracks von beiden, wieder trennbar, Rekordbox zeigt weiter beide. Auch in Rekordbox heißt: Die App ändert deine echte Sammlung, und auch dort steht danach nur noch ein Name. Deine Musikdateien bleiben in beiden Fällen unverändert."
 optionen = [
-  "Richtig zusammenführen, nur in der App",
+  "Nur in der App zusammenführen",
+  "Auch in Rekordbox zusammenführen",
   "Knopf bei Labels und Alben ausblenden",
 ]
-empfehlung = "Richtig zusammenführen, nur in der App - der Knopf tut dann, was er verspricht, ohne Risiko für Rekordbox."
+empfehlung = "Nur in der App zusammenführen - der Knopf tut dann, was er verspricht, ohne Risiko für Rekordbox."
 status = "offen"
 datum = "2026-12-26"
 feature = "metadata-merge-consolidation"
@@ -146,7 +147,7 @@ feature = "cross-platform-release"
 [[decision]]
 id = "installierte-app-testen"
 frage = "Darf Claude die fertige App auf diesem PC einmal installieren und wieder entfernen?"
-erklaerung = "Das Installationspaket wurde noch nie ausprobiert, wir kennen nur den Start aus dem Projektordner. Der Test zeigt, ob die App installiert startet, Tracks analysiert und sich sauber entfernen lässt. Vorher werden die Einstellungen der App gesichert, geprüft wird nur mit einer Kopie deiner Sammlung. Kurz erscheinen dabei Fenster und ein Eintrag im Startmenü."
+erklaerung = "Das Installationspaket hat Claude noch nie ausprobiert, geprüft ist nur das fertige Programm ohne Installation. Der Test zeigt, ob die App installiert startet, Tracks analysiert und sich sauber entfernen lässt. Vorher werden die Einstellungen der App gesichert, geprüft wird nur mit einer Kopie deiner Sammlung. Kurz erscheinen dabei Fenster und ein Eintrag im Startmenü."
 optionen = [
   "Ja, wenn ich nicht am PC bin",
   "Ja, jederzeit",
@@ -161,11 +162,11 @@ feature = "tauri-sidecar-supervisor"
 [[decision]]
 id = "rekordbox-runde"
 frage = "Wann machen wir die gemeinsame Prüfrunde im echten Rekordbox?"
-erklaerung = "Ein paar Dinge zeigt nur das echte Rekordbox: Tempo-Marker, Hot Cues I bis P, die bereinigte XML-Kopie, das Zusammenführen doppelter Tracks samt Rückgängig und der Abgleich mit dem Stick bei geschlossenem Rekordbox. Claude bereitet alles vor und sagt dir jeden Klick. Gearbeitet wird möglichst an einer Kopie deiner Sammlung."
+erklaerung = "Ein paar Dinge zeigt nur das echte Rekordbox: Hot Cues I bis P, die bereinigte XML-Kopie, das Zusammenführen doppelter Tracks samt Rückgängig, die Lage der Cues nach dem Umwandeln einer MP3 und der Abgleich mit dem Stick bei geschlossenem Rekordbox. Claude bereitet alles vor, nennt dir vorher die Dauer und sagt dir jeden Klick. Gearbeitet wird möglichst an einer Kopie deiner Sammlung. Bis dahin gelten diese Punkte als ungeprüft."
 optionen = [
   "An einem Termin, alles am Stück",
   "In kleinen Portionen nebenbei",
-  "Erst, wenn die eigene Datenbank-Schicht steht",
+  "Erst, wenn der eigene Datenbank-Baustein steht",
 ]
 empfehlung = "An einem Termin, alles am Stück - alles muss nur einmal vorbereitet werden. Der XML-Import hat unten eine eigene Karte und passt in dieselbe Runde."
 status = "offen"
@@ -175,14 +176,14 @@ feature = "hot-cue-16-limits"
 [[decision]]
 id = "fertige-teile-abnehmen"
 frage = "Welche fertigen Teile nimmst du ab?"
-erklaerung = "Beide Teile sind gebaut und auf dem PC geprüft, es fehlt nur dein Ja. Der Stick-Abgleich gleicht Bewertungen und andere Angaben zwischen PC und Stick ab; offen ist ein Lauf mit geschlossenem Rekordbox. Arbeitest du mit einer XML-Sammlung statt mit Rekordbox, macht er heute aus jeder Bewertung 5 Sterne, das wird noch behoben. Die Duplikat-Suche erkennt gleiche Aufnahmen am Klang; doppelte Einträge löschen kann sie noch nicht."
+erklaerung = "Beide Teile sind gebaut und an einer Kopie deiner Sammlung geprüft. Dein Ja heißt: gilt als fertig, offene Punkte bleiben als Aufgabe stehen. Der Stick-Abgleich gleicht Bewertungen und andere Angaben zwischen PC und Stick ab. Geprüft ist er mit Ordnern statt einem echten Stick, und bei einer XML-Sammlung macht er heute aus jeder Bewertung 5 Sterne; das wird noch behoben. Die Duplikat-Suche erkennt gleiche Aufnahmen am Klang. Ihre Knöpfe zum Zusammenführen und Rückgängigmachen hat noch niemand in der Oberfläche gedrückt, und doppelte Einträge löschen kann sie noch nicht."
 optionen = [
-  "Stick-Abgleich abnehmen",
-  "Duplikat-Suche abnehmen",
+  "Beide abnehmen",
+  "Nur den Stick-Abgleich abnehmen",
+  "Nur die Duplikat-Suche abnehmen",
   "Noch nichts, ich probiere erst selbst",
 ]
-mehrfach = true
-empfehlung = "Stick-Abgleich abnehmen und Duplikat-Suche abnehmen - was offen ist, bleibt als Aufgabe stehen."
+empfehlung = "Noch nichts, ich probiere erst selbst - ein echter Stick und ein Klick auf Zusammenführen fehlen noch. Beides passt in die gemeinsame Rekordbox-Runde."
 status = "offen"
 datum = "2026-12-26"
 feature = "usb-metadata-sync"
@@ -190,7 +191,7 @@ feature = "usb-metadata-sync"
 [[decision]]
 id = "war-cry-grid"
 frage = "Bei \"War Cry\": Liegt das Raster von Rekordbox richtig auf dem Kick?"
-erklaerung = "Bei diesem Track sitzt das Raster der App einen halben Schlag neben dem von Rekordbox. Nur Hören zeigt, wer recht hat. Spiel ihn in Rekordbox mit eingeschaltetem Metronom ab und achte darauf, ob der Klick auf dem Kick liegt."
+erklaerung = "Bei diesem Track sitzt das Raster der App einen halben Schlag neben dem von Rekordbox. Nur Hören zeigt, wer recht hat. Spiel ihn in Rekordbox mit eingeschaltetem Metronom ab und achte darauf, ob der Klick auf dem Kick liegt. Stimmt Rekordbox, verbessert Claude die Erkennung der App. Stimmt die App, bleibt sie so, und das Raster in Rekordbox rückst du selbst zurecht."
 optionen = [
   "Klick liegt auf dem Kick, Rekordbox stimmt",
   "Klick liegt dazwischen, die App stimmt",
@@ -204,11 +205,11 @@ feature = "analysis-engine"
 [[decision]]
 id = "empfehlungen-lernen"
 frage = "Darf die App für bessere Empfehlungen ein großes Zusatzpaket mitbringen?"
-erklaerung = "Die App schlägt dir Tracks vor, die zu deinem Geschmack passen. Das geht auch ohne Zusatzpaket mit den Klangwerten, die sie selbst misst. Ein fertig gelerntes Klangmodell trifft vielleicht besser, macht die App aber deutlich größer und die Analyse langsamer. Geplant ist das erst nach Version 1.0."
+erklaerung = "Die App soll dir später Tracks vorschlagen, die zu deinem Geschmack passen. Das geht auch ohne Zusatzpaket mit den Klangwerten, die sie selbst misst. Ein fertig gelerntes Klangmodell trifft vielleicht besser, macht die App aber etwa 200-500 MB größer und die Analyse langsamer. Geplant ist das erst nach Version 1.0."
 optionen = [
   "Erst ohne, dann vergleichen",
   "Ja, großes Paket erlauben",
-  "Keine lernenden Empfehlungen",
+  "Keine Empfehlungen nach Geschmack",
 ]
 empfehlung = "Erst ohne, dann vergleichen - das Paket kommt nur, wenn die eigenen Klangwerte nicht reichen."
 status = "offen"
@@ -218,13 +219,13 @@ feature = "recommender-taste"
 [[decision]]
 id = "versionen-erkennen"
 frage = "Wie soll die App Original, Extended, Remix und Dub desselben Tracks zusammenfinden?"
-erklaerung = "Sie kann Fassungen am Titel erkennen und als Gruppe zeigen. Zusätzlich könnte sie den Klang in einer Musikdatenbank im Internet nachschlagen und so auch falsch benannte Tracks finden. Das braucht ein weiteres Programm und schickt einen Klang-Fingerabdruck ins Netz, nie die Musik. In deiner Sammlung gibt es bisher nur wenige solcher Gruppen."
+erklaerung = "Die App soll Fassungen am Titel erkennen und als Gruppe zeigen. In deiner Sammlung ergibt das nach einer ersten Zählung etwa 130 Gruppen mit einer Fassung wie Remix oder Extended, 18 davon mit gleichem Artist; ob sie stimmen, ist noch nicht geprüft. Zusätzlich könnte die App den Klang in einer Musikdatenbank im Internet nachschlagen und so auch falsch benannte Tracks finden. Das braucht ein weiteres Programm und schickt einen Klang-Fingerabdruck ins Netz, nie die Musik."
 optionen = [
   "Nur am Titel erkennen",
   "Zusätzlich im Internet nachschlagen",
   "Gar nicht, Funktion streichen",
 ]
-empfehlung = "Nur am Titel erkennen - reicht für die wenigen Fälle und bleibt ganz auf deinem PC."
+empfehlung = "Nur am Titel erkennen - bleibt ganz auf deinem PC. Reicht das nicht, lässt sich das Nachschlagen später ergänzen."
 status = "offen"
 datum = "2026-12-26"
 feature = "variant-detector"
@@ -232,13 +233,13 @@ feature = "variant-detector"
 [[decision]]
 id = "bekanntheit-quelle"
 frage = "Woher soll die Anzeige \"Underground oder Mainstream\" ihre Zahlen nehmen?"
-erklaerung = "Die Anzeige soll zeigen, wie bekannt ein Track ist; gebaut ist bisher nur der Speicher dafür. Du wolltest SoundCloud und Spotify nebeneinander sehen, mit mehr Gewicht auf SoundCloud. Für Spotify müsstest du einen eigenen Entwickler-Zugang anlegen und eintragen."
+erklaerung = "Die Anzeige soll zeigen, wie bekannt ein Track ist; gebaut ist bisher nur der Speicher dafür. Du wolltest SoundCloud und Spotify nebeneinander sehen, mit mehr Gewicht auf SoundCloud. Spotify gibt diesen Wert an private Zugänge seit 2026 aber nicht mehr heraus. Es bleibt also SoundCloud allein, oder Claude sucht eine zweite Quelle und fragt dich dann noch einmal."
 optionen = [
-  "Erst nur SoundCloud, Spotify später",
-  "SoundCloud und Spotify, ich lege Zugang an",
+  "Nur SoundCloud",
+  "SoundCloud, und Claude sucht eine zweite Quelle",
   "Anzeige streichen",
 ]
-empfehlung = "Erst nur SoundCloud, Spotify später - das geht ohne neuen Zugang, Spotify lässt sich ergänzen."
+empfehlung = "Nur SoundCloud - das geht ohne neuen Zugang, eine zweite Quelle lässt sich ergänzen."
 status = "offen"
 datum = "2026-12-26"
 feature = "popularity-classifier"
@@ -249,7 +250,7 @@ frage = "Willst du Tracks später auch am Handy bewerten?"
 erklaerung = "Eine Seite fürs Handy, auf der du Tracks bewertest, einfärbst und mit Tags versiehst, aber nicht anhörst. Sie läuft nur, solange die App am PC offen ist und das Handy im selben WLAN hängt; verbunden wird per QR-Code. Dafür muss sich die App für dein Heimnetz öffnen. Geplant ist das erst nach Version 1.0."
 optionen = [
   "Ja, nach Version 1.0",
-  "Ja, aber nur mit Anhören",
+  "Ja, aber Anhören muss auch gehen",
   "Nein, streichen",
 ]
 empfehlung = "Ja, nach Version 1.0 - bis dahin bleibt die App nur auf deinem PC erreichbar."
@@ -260,13 +261,13 @@ feature = "mobile-companion"
 [[decision]]
 id = "titel-testliste"
 frage = "Prüfst du eine Liste von Tracktiteln, damit wir die Versions-Erkennung messen können?"
-erklaerung = "Die App liest aus dem Titel, ob ein Track ein Remix, Extended oder Club Mix ist. Um zu messen, wie oft sie etwas übersieht, muss ein Mensch die richtige Antwort bestätigen. Claude schlägt sie vor, du klickst nur Ja oder Nein. Die Funktion läuft auch ohne diese Messung."
+erklaerung = "Die App liest aus dem Titel, ob ein Track ein Remix, Extended oder Club Mix ist. Um zu messen, wie oft sie falsch liegt, muss ein Mensch die richtige Antwort bestätigen. Claude schlägt sie vor, du bestätigst oder korrigierst sie per Klick. Die Funktion läuft auch ohne diese Messung."
 optionen = [
   "Ja, 50 Titel reichen",
   "Ja, die volle Liste mit 200",
   "Nein, ohne Messung weiter",
 ]
-empfehlung = "Ja, 50 Titel reichen - das zeigt grobe Fehler. Für Dub, Instrumental und Acapella hat deine Sammlung ohnehin keine Beispiele."
+empfehlung = "Ja, 50 Titel reichen - das zeigt grobe Fehler. Für Dub, Instrumental und Acapella hat deine Sammlung so gut wie keine Beispiele."
 status = "offen"
 datum = "2026-12-26"
 feature = "external-track-match"
@@ -274,7 +275,7 @@ feature = "external-track-match"
 [[decision]]
 id = "alte-rust-zwischenablage"
 frage = "Darf der alte, beiseitegelegte Programmstand vom Juni gelöscht werden?"
-erklaerung = "Im Juni wurde angefangene Arbeit am Audio-Teil beiseitegelegt und nie wieder angefasst. Claude hat sie mit der heutigen App verglichen: Der Code steckt in gleicher oder neuerer Form längst drin. Nur alte, ausführlichere Planungstexte zum Format-Umwandler gibt es allein dort, und der ist fertig gebaut. An der App ändert sich nichts, gelöscht ist aber endgültig."
+erklaerung = "Im Juni wurde angefangene Arbeit am Audio-Teil beiseitegelegt und nie wieder angefasst. Claude hat sie mit der heutigen App verglichen: Der Code steckt in gleicher oder neuerer Form längst drin, auch vier ältere Entwürfe für andere Teile. Nur alte, ausführlichere Planungstexte zum Format-Umwandler gibt es allein dort, und der ist fertig gebaut. An der App ändert sich nichts, gelöscht ist aber endgültig."
 optionen = [
   "Löschen",
   "Planungstexte aufheben, Rest löschen",
@@ -287,47 +288,49 @@ feature = "rust-audio-wip-stash"
 
 [[decision]]
 id = "artist-hub-abnahme"
-frage = "Artist Hub abnehmen (Owner-Sign-off)?"
-erklaerung = "Du willst ihn selbst ausprobieren - er muss funktionieren. PC-Test 2026-11-29/30 ist grün; nach deinem Sign-off wird das Research-Doc implemented_."
+frage = "Nimmst du den Artist Hub ab?"
+erklaerung = "Du wolltest ihn selbst ausprobieren, er muss funktionieren. Claude hat ihn am 29. und 30.11. auf dem PC ohne Fehler geprüft. Mit deinem Ja gilt er als fertig. Hat er Mängel, schreib sie ins Textfeld, sie werden dann behoben."
 optionen = [
   "Abnehmen",
-  "Mängelliste zurückgeben",
+  "Hat Mängel, ich schreibe sie dazu",
 ]
-empfehlung = "Durchklicken: Hub, Local Tracks, Merge + Revert, Katalog, Sync-Panel - Mängel als todo zurück."
+empfehlung = "Einmal durchklicken: Artist öffnen, eigene Tracks ansehen, zwei Artists zusammenführen und wieder trennen, Katalog und Abgleich öffnen."
 status = "offen"
 datum = "2026-12-01"
 feature = "artist-hub"
 
 [[decision]]
 id = "hw-xml-import-rekordbox"
-frage = "Hardware-Test: exportierte XML in echtes Rekordbox importieren"
-erklaerung = "Prüft Cues, Loops, Ratings und Playlists aus dem XML-Export im echten Rekordbox."
+frage = "Klappt der Import einer exportierten XML in Rekordbox?"
+erklaerung = "Nur das echte Rekordbox zeigt, ob Cues, Loops, Bewertungen und Playlists aus dem XML-Export der App richtig ankommen. Was nicht stimmt, wird danach behoben. Mehrere Antworten sind möglich."
 optionen = [
   "Passt alles",
   "Cues oder Loops stimmen nicht",
   "Playlists oder Bewertungen stimmen nicht",
   "Import klappt nicht",
 ]
-empfehlung = "Kleine Playlist exportieren, in Rekordbox importieren, Cues an 2-3 Tracks vergleichen."
+mehrfach = true
+empfehlung = "Kleine Playlist aus der App als XML exportieren, in Rekordbox importieren und die Cues an 2-3 Tracks vergleichen."
 status = "offen"
 datum = "2026-12-01"
 feature = "rekordbox-xml-bridge"
 
 [[decision]]
 id = "hw-cdj-test"
-frage = "Hardware-Test am CDJ-3000 (vielleicht Freitag)"
-erklaerung = "Checkliste: python scripts/validate_real_world.py checklist - Tempo/Länge, Cover/Waveform, Grid auf dem Kick, Cues, Sync-Drift, Stick mit mehr als 16 Tracks. Deine Antwort am 26.12.: 'kann ich nicht so schnell maCHEN'."
+frage = "Läuft ein Stick aus der App am CDJ-3000?"
+erklaerung = "Achte am Player auf Tempo und Länge, Cover und Waveform, Raster auf dem Kick, Cues, Sync über längere Zeit und einen Stick mit mehr als 16 Tracks. Mehrere Antworten sind möglich. Deine Antwort am 26.12.: 'kann ich nicht so schnell maCHEN', darum wartet die Karte hier."
 optionen = [
   "Alles ok",
+  "Stick wird nicht erkannt",
   "Tempo oder Länge falsch",
   "Cover oder Waveform fehlt",
-  "Grid daneben",
+  "Raster daneben",
   "Cues falsch",
   "Sync driftet",
   "Probleme ab 16 Tracks",
 ]
 mehrfach = true
-empfehlung = "Stick aus der App bauen und die Checkliste am Player abhaken."
+empfehlung = "Stick in der App erstellen und die Punkte am Player durchgehen. Vorher gibt dir Claude die genaue Liste."
 status = "zurueckgestellt"
 datum = "2026-12-26"
 feature = "cdj-hardware-validation"
