@@ -3,7 +3,7 @@ slug: usb-metadata-sync-modes
 title: USB metadata sync modes - smart / manual, USB is Main, category choice
 owner: claude
 created: 2026-12-11
-last_updated: 2026-12-17
+last_updated: 2026-12-23
 tags: [usb, metadata, sync, master.db, onelibrary, anlz]
 related: []
 supersedes: []
@@ -21,6 +21,7 @@ superseded_by: []
 - 2026-12-17 — `implement/inprogress_` — PR #141 review: 4 findings confirmed + fixed (T5); PC re-proof of the failing sequences open (T6), registry back to `testen`
 - 2026-12-17 — `implement/inprogress_` — PR #141 review round 2: seed race confirmed + fixed (T7); T6 still open
 - 2026-12-17 — `implement/inprogress_` — PR #141 review round 3: T6 + registry todo also cover the round-2 mid-sync edit; T6 still open
+- 2026-12-23 — `implement/inprogress_` — T6 done: PC re-proof, every step passed, no code fix; registry `getestet`; stays inprogress_ until the user signs off graduation
 
 ## Original Idea (verbatim — never edit)
 
@@ -72,6 +73,31 @@ Context (not the user's words): point 7 = metadata sync modes of the USB view (s
 - Fix: `WriteStart` = stick file sigs + `writer_fields` per track, taken before the writers (`_reset_metadata_baseline`, `_full_rewrite`); seed digests those fields. Track missing from the snapshot -> no `writer` -> next stick-writing run rewrites. Worst case one rewrite too many.
 - PC ANLZ sig stays seed-time: the writers' analysis fallback (`_anlz_sources` -> `write_companion_anlz`) creates sidecars mid-sync; a pre-sync sig would force a rewrite after every sync that analysed tracks. Cue / grid edits mid-sync still caught: category values compare both sides.
 
+### 2026-12-23 — PC re-proof (T6)
+
+Library copy (5075 tracks), folder sticks, playlist of 24 tracks (393 MB). Syncs through `POST /api/usb/sync`, edits through `PATCH /api/tracks/batch`; after each step a separate process read `master.db` (copy), `exportLibrary.db`, `export.pdb`, `rekordbox.xml`, baseline, sha256 of the stick files. "Quiet" = next run says `Nothing to write`, 0 stick files changed. Rekordbox was open on the PC: all steps, `PATCH` edits included, ran with rbox's process check switched off (library copy only); only the 409 step used the real check.
+
+| Step | Expected | Found |
+|---|---|---|
+| Normal sync | baseline written, both sides equal | baseline 24, rows 24/24/24, 0 differences; PC is Main + Smart quiet |
+| Genre + artist edit, `export.pdb` deleted -> PC is Main | all three files written | written, both edits in both DBs, renamed path exists; quiet |
+| Colour + rating edit -> PC is Main, ratings only | rating on stick, colour not | rating 1/1, stick colour 0, library 5 |
+| ... then Smart | pulls nothing, pushes colour | into library 0, to stick colour 1, 5/5/5 |
+| Stick BPM 160 -> 163 -> Smart | stick keeps it, library unchanged | 16300 kept (`export.pdb` only after next rewrite), library 16000; PC is Main restores 160 |
+| Stick rating + colour changed, other PC rating changed, baseline deleted -> Smart | no pull, UI says why | into library 0, message `2 value(s) differ with no earlier sync ...`, PC edit pushed, baseline 24 back; PC is Main settles |
+| Genre edit during audio copy of a normal sync (3 runs, after 6/6/22 files) -> PC is Main | stale stick rewritten | `exportLibrary.db` + `export.pdb` rewritten (`1 track(s) changed in the library since the last stick write`); quiet |
+| Both sides changed -> preview, Smart | preview writes nothing, newer side wins, UI says so | 3 conflicts; stick newer -> `master.db`, PC newer -> stick; message + `conflict_details` name the winner; quiet |
+| Rekordbox running (real process check) -> USB is Main / Smart pull / `PATCH` edit | 409, nothing written | 409 all three, nothing written |
+| USB is Main (process check off, copy) | row values into library, cues/grid not | 4 values / 2 tracks, cue/grid categories reported as skipped, stick unchanged except baseline; next Smart rebuilds `export.pdb`, then quiet |
+| Stick of the version before PR #141 (no baseline) -> Smart | no pull, stick value kept | into library 0, newer PC rating pushed, baseline 24; PC is Main settles |
+| Play history (3 lists, 24 plays) through Smart, PC is Main, Smart pull, normal sync | unchanged | lists, order, play counts identical 4/4 |
+| Hot cues (synthetic, library has practically none) | PC -> stick yes, stick -> PC no | pushed 1; stick change kept 1, into library 0; PC is Main restores |
+| Audio | untouched | 24/24 sha256 = source on 3 sticks |
+
+- Not covered: stick -> PC with Rekordbox really closed, real USB drive / CDJ, XML mode, memory cues + grid tags individually (2026-12-16 run had them).
+- XML mode, found in the review of PR #158 (4-track `rekordbox.xml`, older than this PR, registry todo): the raw XML rating (0/51/../255) is clamped with `min(5, ...)`, so every rated track gets 5 stars on the stick and changes between non-zero ratings compare as equal. Needs /51; the track table saves 1-5 in XML mode too, so that has to change with it.
+- New gaps (registry todo): stick `rekordbox.xml` has no Genre in live mode (0 of 24); stick BPM kept by Smart reaches `export.pdb` only with the next rewrite.
+
 ## Recommendation
 
 - Plan first, write second: `app/usb_metadata_sync.py` builds a per-track, per-category plan from PC values, stick values (`exportLibrary.db` + stick ANLZ) and a baseline (last agreed values, `PIONEER/.lms-metadata-sync.json`).
@@ -106,5 +132,5 @@ Context (not the user's words): point 7 = metadata sync modes of the USB view (s
 - [x] T3 Route options + `dry_run` (`app/main.py`), panel controls + result view
 - [x] T4 PC test on the library copy (API + read-back + UI) + registry + CHANGELOG + maps
 - [x] T5 PR #141 review fixes: writer digest + legacy file state, baseline seeded by normal sync, stick-edit time, no pull without baseline, BPM with the grid — tests: 4 regression tests in `tests/test_usb_metadata_sync_modes.py`
-- [ ] T6 PC re-proof on the library copy: the four review sequences + the round-2 mid-sync edit (genre edit after the OneLibrary writer took its track list -> next PC is Main run rewrites, the run after 'Nothing to write') (registry todo), then registry `getestet`
+- [x] T6 PC re-proof on the library copy: the four review sequences + the round-2 mid-sync edit (genre edit after the OneLibrary writer took its track list -> next PC is Main run rewrites, the run after 'Nothing to write') (registry todo), then registry `getestet`
 - [x] T7 PR #141 review round 2: seed digests the library as the writers started (`WriteStart`) — test: `test_a_library_edit_while_the_writers_run_is_no_stick_value` (normal sync + full rewrite)

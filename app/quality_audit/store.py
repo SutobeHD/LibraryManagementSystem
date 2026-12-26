@@ -12,7 +12,8 @@ the report marks it ``stale`` until the user sets it again or clears it.
 Rows also carry the track ID, so a renamed or relinked file keeps them
 (``scanner.adopt_moved`` moves them to the new path). ``origins`` is no cache: what a
 converted file was made from is recorded once and cannot be measured again
-(``origins.py``, which also moves its rows: only with the audio).
+(``origins.py``, which also moves its rows: only with the audio). ``conversions`` says which
+file convert on import made of a source (``app/import_convert.py``).
 
 One shared connection behind one lock: the scan writes ~2 rows/s, the report
 reads all rows once per refresh - contention is irrelevant at that rate.
@@ -37,7 +38,7 @@ logger = logging.getLogger("QUALITY_AUDIT")
 _APP_DIRNAME = "MusicLibraryManager"
 _DB_FILENAME = "quality_audit.db"
 ENV_DB_PATH = "LMS_QUALITY_DB"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 #: Tables whose rows follow a track to its new path (``scanner.adopt_moved``).
 TABLES = ("measurements", "overrides")
 
@@ -82,6 +83,14 @@ CREATE TABLE IF NOT EXISTS origins (
     name       TEXT NOT NULL DEFAULT '',
     digest     TEXT,
     created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS conversions (
+    source     TEXT NOT NULL,
+    target     TEXT NOT NULL,
+    converted  TEXT NOT NULL,
+    digest     TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (source, target)
 );
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
@@ -135,7 +144,8 @@ def _connect() -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.executescript(_SCHEMA)
-    # schema 1 -> 2: rows carry the track ID. 2 -> 3: origins, created above.
+    # schema 1 -> 2: rows carry the track ID. 2 -> 3: origins,
+    # 3 -> 4: conversions, both created above.
     for table in TABLES:
         if "track_id" not in _columns(conn, table):
             conn.execute(_SQL[table]["add_track_id"])
@@ -390,6 +400,32 @@ def drop_origin(key: str) -> None:
         if conn.execute("DELETE FROM origins WHERE path = ?", (key,)).rowcount:
             _bump()
         conn.commit()
+
+
+def put_conversion(source_key: str, target: str, converted: str, digest: str) -> None:
+    """Convert on import made ``converted`` of the source; ``digest`` = the source's audio."""
+    with _lock:
+        conn = _connect()
+        conn.execute(
+            "INSERT OR REPLACE INTO conversions(source, target, converted, digest, created_at) "
+            "VALUES (?,?,?,?,?)",
+            (source_key, target, converted, digest, _now()),
+        )
+        conn.commit()
+
+
+def get_conversion(source_key: str, target: str) -> tuple[str, str] | None:
+    """``(converted path, digest of the source's audio)`` of the last conversion."""
+    with _lock:
+        r = (
+            _connect()
+            .execute(
+                "SELECT converted, digest FROM conversions WHERE source = ? AND target = ?",
+                (source_key, target),
+            )
+            .fetchone()
+        )
+    return None if r is None else (r["converted"], r["digest"])
 
 
 def identities(table: str) -> dict[str, tuple[str | None, int | None, int | None]]:

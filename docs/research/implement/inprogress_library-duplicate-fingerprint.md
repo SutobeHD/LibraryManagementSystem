@@ -3,7 +3,7 @@ slug: library-duplicate-fingerprint
 title: Duplicate finder - transcoding-robust audio fingerprint, cached + cancellable scan, match classes
 owner: claude (dupfp agent)
 created: 2026-12-02
-last_updated: 2026-12-17
+last_updated: 2026-12-19
 tags: [duplicates, fingerprint, library, performance]
 related: [analysis-remix-detector, external-track-match-unified-module]
 supersedes: []
@@ -24,6 +24,7 @@ superseded_by: []
 - 2026-12-16 — implement/inprogress_ — PR #138 review: reference pool needs a copy (2-s band let another edit win, 'bass go'); stays inprogress_ until owner sign-off
 - 2026-12-17 — implement/inprogress_ — PR #138 review: an edit with its own copy won the reference again; pool split into copy families; stays inprogress_ until owner sign-off
 - 2026-12-17 — implement/inprogress_ — PR #138 review: a lossy-only edit family beat a lossless original; families ranked lossless first, then length; stays inprogress_ until owner sign-off
+- 2026-12-19 — implement/inprogress_ — live merge without delete (user decision 2026-12-17, `live-duplikat-merge`): T8-T11 on `feat/duplicate-live-merge`; stays inprogress_ until owner sign-off
 
 ## Original Idea (verbatim — never edit)
 
@@ -54,7 +55,7 @@ MD5-of-PCM fingerprint misses every lossy copy (MP3 of an AIFF, 128k re-encode, 
 - DuplicateView: classes, progress, Cancel.
 
 **Non-goals**
-- Merge behaviour. Live merge waits on user decision 5 (merge without delete vs own DB layer).
+- Deleting library rows in the live library. Decided 2026-12-17: live merge without delete (entries + plays to the kept track, duplicate marked, undo) -> T8-T11. Real delete = own DB layer (`rbox-upgrade`).
 - Remix / variant detection (remix-detector doc), AcoustID lookups (external-track-match doc).
 - New dependency (numpy, scipy, soundfile, librosa, ffmpeg resolver only).
 
@@ -190,6 +191,31 @@ None — uses existing stack only (numpy, scipy, PATH ffmpeg for decode).
 - Open (star split, also on `2d868b8`): the other family hangs as partial on the reference -> its own copy pair is lost. Its copy is not pre-ticked; a copy that does not match the reference sits in no group (synthetic noisy edit MP3 128; the real 128 encode above still matched, partial 0.46). Fix = one group per copy family -> design decision, registry todo.
 - **Confidence:** high
 
+### 2026-12-19 — live merge: what rbox 0.1.7 writes (scratch copy, row by row)
+- Every call commits; no transaction over several calls -> a merge = list of small writes, each read back, taken back in reverse on failure.
+- `create_playlist_song(pid, cid, n)`: n = 1..len+1, followers +1, double entries allowed, new row ID + UUID. Folder / smart list = "Invalid parent ID".
+- `delete_playlist_song(row)`: hard delete, followers -1. `delete_playlist_songs` not atomic (first rows gone before an unknown ID raises) -> unused.
+- `update_content`: only set columns + `rb_local_usn` + `updated_at`; `None` = column untouched -> NULL comes back as '' / 0.
+- Marker = comment prefix `[Duplicate] `, no colour: the user's 8 colour labels have own names, 2 of 38 smart lists filter on colour, none on comment / plays. 3330 comments end in the `/* My Tag */` block -> old text stays untouched behind the marker.
+- 1844 entries sit on playlist folders, 20 on deleted playlists: rbox cannot write them, they stay (`stays.playlist_folders`).
+- **Confidence:** high
+
+### 2026-12-19 — live merge: proof on a library copy (5042 tracks, 323 groups)
+- 5 real groups through the API, 20 tables dumped before / merged / undone (pyrekordbox 0.4.4 reader):
+
+| Group | Entries moved / dropped | Plays | Duplicate |
+|---|---|---|---|
+| duplicate + kept track in one playlist | 1 / 1 | 1 + 1 = 2 | marked |
+| plays on both | 1 / 0 | 1 + 1 = 2 | marked |
+| comment with My Tag block | 9 / 0 | 0 + 2 = 2 | marker in front, text unchanged |
+| two duplicates | 9 / 0 | 0 + 3 = 3 | both marked |
+| no comment | 1 / 0 | 1 + 0 | `[Duplicate]` |
+
+- Merged: only `djmdSongPlaylist` (21 new, 22 gone, 17 playlists, TrackNo without gaps) and `djmdContent` (6 comments, 4 play counts) differ; no row deleted.
+- Undone: all playlists as before (TrackNo + track), no content row differs. Not restored: row IDs of the 22 re-created entries, `rb_local_usn` / `updated_at`.
+- 0.5-4.6 s per merge (rbox ~0.2 s per write). 8 real audio files: size, mtime, sha256 unchanged.
+- **Confidence:** high
+
 ## Options Considered
 
 ### Option A — wire the Rust fingerprint
@@ -235,6 +261,11 @@ Option B. HK hash + offset search finds 36/36 related controlled pairs incl. eve
 - [x] T5 DuplicateView classes / progress / Cancel
 - [x] T6 PC proof: controlled set, whole library cold/warm, 30 groups, cancel, UI
 - [x] T7 registry, CHANGELOG, maps, PR
+- [x] T8 live merge without delete: `app/duplicate_live_merge.py` (plan, undo record, snapshot, compensated writes), live branch of `POST /api/duplicates/merge`
+- [x] T9 undo: `POST /api/duplicates/merge/undo`, `GET /api/duplicates/merges`, `POST /api/duplicates/merge/preview` (what moves, what stays)
+- [x] T10 DuplicateView live mode: dialog, merged state, Undo merge
+- [x] T11 PC proof: 5 real groups on a copy, tables before / merged / undone, rbox + pyrekordbox open (through the API; UI check still open)
+- [ ] T12 delete the duplicate row itself: own DB layer (`rbox-upgrade`)
 
 ## Implementation Log
 
@@ -253,6 +284,8 @@ Option B. HK hash + offset search finds 36/36 related controlled pairs incl. eve
 - 2026-12-16 — `f240972` copies of a file found once per component, not per pick (cubic -> quadratic in a big component); test caps relation lookups of a 300-file chain at 2 n².
 - 2026-12-17 — `b25596d` pool split into copy families, only the family of the longest pool file counts: an edit with its own copy (MP3 / exact) no longer the reference; 2 regression cases. Edit family holding the longest file: still the edit (registry todo).
 - 2026-12-17 — `bc50159` copy families ranked by a lossless file first, then the longest file: a longer lossy-only edit family no longer beats the lossless original with its copy; 2 regression cases.
+- 2026-12-19 — `c2e44c0` + `769b731` live merge: writes `_PlaylistStep` / `_ContentWrite` (read back, reversible); undo record in the shared log (`metadata_fixer_log.db`, run kind `duplicate_merge`, per library) and `master.db.dupmergebak-*` (first merge per session, 3 sets kept) before the first write; a failure at any of the 11 writes of the test merge leaves the library as it was. `/api/tools/duplicates/*` stay 409 in live mode (they delete).
+- 2026-12-19 — `fce672e` DuplicateView live mode: "Merge" ticks, dialog from the preview, merged box with Undo merge (also after rescan / restart), conflicts listed before a partial undo.
 
 ## Decision / Outcome
 
