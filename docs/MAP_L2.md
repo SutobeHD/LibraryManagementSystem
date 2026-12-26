@@ -5400,12 +5400,16 @@ scripts/decision_answers.py: answers from the dev dashboard land in _decisions.t
 - `test_a_file_that_changed_meanwhile_is_kept()`
 - `test_undo_restores_head_and_only_while_uncommitted()`
 - `test_the_real_check_accepts_a_copy_and_rejects_a_broken_registry()`
+- `test_an_old_error_does_not_block_a_click()`
 - `test_later_changes_only_its_own_lines_and_can_be_answered()`
 - `test_later_keeps_an_empty_antwort_and_undo_restores_head()`
 - `test_an_answer_to_a_committed_later_goes_back_to_later()`
 - `test_a_question_without_options_gets_ready_ones()`
 - `gates()`
 - `test_check_enforces_options_and_gate_questions()`
+- `test_which_answers_cover_a_plan_that_came_back()`
+- `test_a_doc_that_is_not_utf8_breaks_neither_check_nor_click()`
+- `test_blank_and_repeated_options_are_no_buttons()`
 - `test_gate_rules_need_the_research_docs()`
 - `test_every_click_is_storable_whatever_the_gate_rules_say()`
 - `test_waiting_questions_come_first_and_sign_offs_lead()`
@@ -5459,6 +5463,7 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `test_later_sets_a_question_aside_until_it_is_answered_or_taken_back()`
 - `test_a_question_without_options_gets_some_that_the_server_takes()`
 - `test_a_plan_at_the_gate_counts_once()`
+- `test_question_errors_reach_the_page()`
 - `test_approval_summary_is_one_section_and_capped()`
 - `test_foreign_posts_are_refused()`
 - `test_bad_answers_get_an_error_and_write_nothing()`
@@ -8645,7 +8650,7 @@ Record the user's answer to one open decision in docs/features/_decisions.toml.
 - `set_later()` — `text` with the decision `did` set aside; nothing else changes.
 - `restore_block()` — `text` with the block of `did` as it is in `head`.
 - `compose_answer()` — The `antwort` value from the clicked options and the free text.
-- `check_text()` — Verdict of `feature_map.py --check` with `text` as _decisions.toml, without the rules on
+- `check_text()` — Refuse `text` as _decisions.toml when `feature_map.py --check` finds an error in it that
 - `record_answer()` — Write the answer to the waiting decision `did`; returns the stored `antwort`.
 - `postpone()` — Set the open decision `did` aside ("Später").
 - `undo_answer()` — Take an answer or a "Später" back that is not in HEAD yet.
@@ -9536,7 +9541,7 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `  Registry.unplanned()`
 - `load_registry()` — The whole registry.
 - `question_options()` — The answers to click for one question; a question without its own gets a yes and a no.
-- `gate_plans()` — slug -> {path, since} of every plan waiting for its sign-off.
+- `gate_plans()` — slug -> {path, since, stays} of every plan waiting for its sign-off.
 - `unasked_gates()` — Plans at the gate no question covers.
 - `check_questions()` — (errors, warnings): can the user answer every question and every plan by a click?
 - `load_decisions()` — User decisions + validation errors.
@@ -9673,6 +9678,7 @@ Show the research pipeline state at a glance.
 - `Doc`
 - `  Doc.age_days()`
 - `last_lifecycle_date()` — Return the date of the last line under the doc's ## Lifecycle heading.
+- `lifecycle_transitions()` — Return [(date, state), ...] for every parseable line under ## Lifecycle.
 - `scan()` — Walk the three stage folders, parse each <state>_<slug>.md doc.
 - `compute_trends()` — Aggregate avg-days-per-state + throughput across the whole pipeline.
 - `fetch_routine_prs()` — Open PRs from routine/* branches.

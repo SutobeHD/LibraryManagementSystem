@@ -51,7 +51,7 @@ datum = "2026-12-03"
 """
 
 
-def _ok(_text: str) -> None:
+def _ok(*_texts: str) -> None:
     """Stands for a passing feature_map check."""
 
 
@@ -146,7 +146,7 @@ def test_a_layout_the_line_edit_cannot_handle_is_refused(sample: Path) -> None:
 
 
 def test_a_file_that_changed_meanwhile_is_kept(sample: Path) -> None:
-    def checkout_moves(_text: str) -> None:
+    def checkout_moves(*_text: str) -> None:
         sample.write_bytes(b"# neuer Stand\n")
 
     with pytest.raises(da.AnswerError) as e:
@@ -183,16 +183,24 @@ def test_the_real_check_accepts_a_copy_and_rejects_a_broken_registry(tmp_path: P
     assert path.read_bytes().startswith(raw)
     assert _entry(path, "test-only")["antwort"] == "ja"
 
-    broken = (
-        raw
-        + extra.replace('datum = "2026-12-01"', 'datum = "2026-12-01"\nfeature = "nope"').encode()
-    )
-    path.write_bytes(broken)
+    # An edit that adds an error is refused and writes nothing.
+    before = path.read_bytes()
     with pytest.raises(da.AnswerError) as e:
-        da.record_answer(path, "test-only", [], "ja", TODAY)
-    assert e.value.code == 422 and "nope" in str(e.value)
-    assert path.read_bytes() == broken
+        da.record_answer(path, "hw-usb-stick", [], "ja", "gestern")
+    assert e.value.code == 422 and "gestern" in str(e.value)
+    assert path.read_bytes() == before
     assert fm.DECISIONS_FILE.read_bytes() == raw
+
+
+def test_an_old_error_does_not_block_a_click(sample: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fm, "tracked_files", list)
+    head = SAMPLE.replace("datum = 2026-12-01", 'datum = "bald"')  # and feature "x" is unknown
+    sample.write_bytes(head.encode())
+    da.record_answer(sample, "task", ["Ja"], "", TODAY)  # the errors are in another entry
+    da.undo_answer(sample, "task", head)
+    da.postpone(sample, "single", TODAY)  # in the entry itself
+    da.undo_answer(sample, "single", head)  # brings back what is committed
+    assert sample.read_bytes() == head.encode()
 
 
 # ── "Später" and ready-made answers ────────────────────────────────────────
@@ -273,17 +281,19 @@ def _question(did: str, status: str = "offen", datum: str = GATE_DAY, **keys: st
     return "[[decision]]\n" + "\n".join(lines) + "\n"
 
 
-def _plan(root: Path, name: str, *days: str) -> None:
+def _plan(root: Path, name: str, *steps: str) -> None:
+    """A research doc; a step is "<day>" (at the gate) or "<day> <other state>"."""
     folder = root / "research" / ("research" if name.startswith("exploring") else "implement")
     folder.mkdir(parents=True, exist_ok=True)
-    life = "".join(f"- {d} — `implement/approvalgate_` — x\n" for d in days)
+    moves = [[*s.split(), "approvalgate"][:2] for s in steps]
+    life = "".join(f"- {day} — `implement/{state}_` — x\n" for day, state in moves)
     (folder / f"{name}.md").write_text(f"# T\n\n## Lifecycle\n\n{life}", encoding="utf-8")
 
 
 @pytest.fixture
 def gates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _load(tmp_path, monkeypatch, "")
-    _plan(tmp_path, "approvalgate_plan", "2026-11-01", GATE_DAY)
+    _plan(tmp_path, "approvalgate_plan", "2026-11-01", "2026-12-08 rework", GATE_DAY)
     _plan(tmp_path, "exploring_early", "2026-11-01")
     return tmp_path
 
@@ -311,9 +321,20 @@ def gates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             "",
         ),
         (_question("q", gate="plan") + _question("r", "beantwortet", gate="early"), "", ""),
-        (_question("q", gate="plan", optionen="[]"), "0 optionen", ""),
-        (_question("q", "zurueckgestellt", gate="plan", optionen='["A"]'), "1 optionen", ""),
+        (_question("q", gate="plan", optionen="[]"), "0 different optionen", ""),
+        (
+            _question("q", "zurueckgestellt", gate="plan", optionen='["A"]'),
+            "1 different optionen",
+            "",
+        ),
+        (_question("q", gate="plan", optionen='["Ja", "Ja "]'), "1 different optionen", ""),
+        (_question("q", gate="plan", optionen='["", " "]'), "0 different optionen", ""),
         (_question("q", "beantwortet", gate="plan", optionen="[]"), "", "not carried out yet"),
+        (
+            _question("q", gate="plan") + _question("r", "zurueckgestellt", gate="plan"),
+            "already has the waiting question 'q'",
+            "",
+        ),
     ],
 )
 def test_check_enforces_options_and_gate_questions(
@@ -327,6 +348,61 @@ def test_check_enforces_options_and_gate_questions(
     assert fm.cmd_check(reg, []) == (1 if error else 0)
     out = capsys.readouterr().out
     assert ("ERROR: " in out) is bool(error) and ("warn: " in out) is bool(warning)
+
+
+@pytest.mark.parametrize(
+    ("steps", "answers", "asked"),
+    [
+        # Rejected in the morning, back at the gate the same day: the rejection does not count.
+        (["2026-11-01", f"{GATE_DAY} rework", GATE_DAY], [GATE_DAY], False),
+        (["2026-11-01", f"{GATE_DAY} rework", GATE_DAY], ["2026-12-09"], False),
+        # ... the answer to the new question does, on that day or later.
+        (["2026-11-01", f"{GATE_DAY} rework", GATE_DAY], ["2026-12-09", GATE_DAY], True),
+        (["2026-11-01", f"{GATE_DAY} rework", GATE_DAY], [GATE_DAY, GATE_DAY], True),
+        (["2026-11-01", f"{GATE_DAY} rework", GATE_DAY], ["2026-12-11"], True),
+        # Twice on one day.
+        ([GATE_DAY, f"{GATE_DAY} rework", GATE_DAY] * 2, [GATE_DAY], False),
+        ([f"{GATE_DAY} rework", GATE_DAY] * 3, [GATE_DAY] * 2, False),
+        ([f"{GATE_DAY} rework", GATE_DAY] * 3, [GATE_DAY] * 3, True),
+        # Reworked before it ever reached the gate: nothing was answered before.
+        ([f"{GATE_DAY} rework", GATE_DAY], [GATE_DAY], True),
+        # A later note at the gate is no new arrival.
+        ([GATE_DAY, "2026-12-15"], [GATE_DAY], True),
+        # The Lifecycle does not know about the move: its last date counts.
+        ([f"{GATE_DAY} review"], [GATE_DAY], True),
+        ([f"{GATE_DAY} review"], ["2026-12-09"], False),
+        ([], ["2026-12-09"], True),
+    ],
+)
+def test_which_answers_cover_a_plan_that_came_back(
+    gates: Path, steps: list[str], answers: list[str], asked: bool
+) -> None:
+    _plan(gates, "approvalgate_plan", *steps)
+    text = "".join(
+        _question(f"q{i}", "beantwortet", day, gate="plan") for i, day in enumerate(answers)
+    )
+    reg = fm.load_registry(decisions_text=text)
+    assert ("without a question" in "".join(reg.question_errors)) is not asked
+    assert ("not carried out yet" in "".join(reg.warnings)) is asked
+
+
+def test_a_doc_that_is_not_utf8_breaks_neither_check_nor_click(
+    gates: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fm, "tracked_files", list)
+    doc = gates / "research" / "implement" / "approvalgate_plan.md"
+    doc.write_bytes(b"\xff\n" + doc.read_bytes())
+    text = _question("q", gate="plan") + _question("other")
+    assert fm.load_registry(decisions_text=text).question_errors == []
+    assert fm.gate_plans()["plan"]["since"] == GATE_DAY
+    path = gates / "_decisions.toml"
+    path.write_bytes(text.encode())
+    assert da.record_answer(path, "other", ["Freigeben"], "", TODAY) == "Freigeben"
+
+
+def test_blank_and_repeated_options_are_no_buttons() -> None:
+    assert fm.question_options(["", " "], "") == ["Ja", "Nein"]
+    assert fm.question_options(["B", "", "A", "B"], "") == ["B", "A"]
 
 
 def test_gate_rules_need_the_research_docs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

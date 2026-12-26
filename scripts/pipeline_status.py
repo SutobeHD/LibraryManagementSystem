@@ -112,7 +112,7 @@ class Doc:
 def last_lifecycle_date(path: Path) -> date | None:
     """Return the date of the last line under the doc's ## Lifecycle heading."""
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return None
     in_section = False
@@ -130,14 +130,14 @@ def last_lifecycle_date(path: Path) -> date | None:
     return found
 
 
-def _parse_lifecycle_transitions(path: Path) -> list[tuple[date, str]]:
+def lifecycle_transitions(path: Path) -> list[tuple[date, str]]:
     """Return [(date, state), ...] for every parseable line under ## Lifecycle.
 
     Lines that mention a state (`research/exploring_`, `exploring_`, etc.) are
     extracted; lines without a recognisable state are skipped. Order preserved.
     """
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return []
     in_section = False
@@ -198,7 +198,7 @@ def compute_trends(docs: list[Doc]) -> dict:
     """
     per_state_durations: dict[str, list[int]] = {}
     for doc in docs:
-        transitions = _parse_lifecycle_transitions(doc.path)
+        transitions = lifecycle_transitions(doc.path)
         # Compress consecutive same-state entries into one visit per state.
         visits: list[tuple[date, str]] = []
         for d, state in transitions:

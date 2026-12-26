@@ -431,38 +431,69 @@ def load_registry(decisions_text: str | None = None) -> Registry:
 def question_options(optionen: object, empfehlung: object) -> list[str]:
     """The answers to click for one question; a question without its own gets a yes and a no."""
     own = [o for o in optionen if isinstance(o, str)] if isinstance(optionen, list) else []
+    own = list(dict.fromkeys(o for o in own if o.strip()))
     if own:
         return own
     return ["Ja, wie empfohlen" if str(empfehlung or "").strip() else "Ja", "Nein"]
 
 
+def _gate_stays(path: Path) -> list[tuple[str, str]]:
+    """(arrived, left) of every stay of a plan at the gate, from its Lifecycle; the last one is
+    the current stay, `left` = "". A further note at the gate is no new arrival."""
+    stays: list[tuple[str, str]] = []
+    at_gate = False
+    for day, state in ps.lifecycle_transitions(path):
+        if state == GATE_STATE and not at_gate:
+            stays.append((day.isoformat(), ""))
+        elif state != GATE_STATE and at_gate:
+            stays[-1] = (stays[-1][0], day.isoformat())
+        at_gate = state == GATE_STATE
+    if not at_gate:  # only the file name says so
+        last = ps.last_lifecycle_date(path)
+        stays.append((last.isoformat() if last else "", ""))
+    return stays
+
+
 def gate_plans() -> dict[str, dict]:
-    """slug -> {path, since} of every plan waiting for its sign-off. `since` = last lifecycle
-    date, the day it (last) reached the gate; "" when the doc has none."""
+    """slug -> {path, since, stays} of every plan waiting for its sign-off. `since` = the day it
+    (last) reached the gate, "" when the doc has no date; `stays` see `_gate_stays`."""
     out: dict[str, dict] = {}
     for p in sorted((RESEARCH_DIR / "implement").glob(f"{GATE_STATE}_*.md")):
         m = RESEARCH_FILE_RE.match(p.name)
         if m:
-            since = ps.last_lifecycle_date(p)
-            out[m.group(2)] = {"path": p, "since": since.isoformat() if since else ""}
+            stays = _gate_stays(p)
+            out[m.group(2)] = {"path": p, "since": stays[-1][0], "stays": stays}
     return out
+
+
+def _answered_since(dates: list[str], stays: list[tuple[str, str]]) -> bool:
+    """Is one of the answers from `dates` meant for the current stay at the gate?
+
+    Dates have no time. When the plan left the gate and came back on one day, an answer from that
+    day may be the one that sent it away. So each such departure uses up one answer.
+    """
+    since = stays[-1][0]
+    left_today = [arrived for arrived, left in stays if left and left == since]
+    start = left_today[0] if left_today else since
+    # A date may be YYYY-MM: compare only as far as it goes.
+    if any(d > since[: len(d)] for d in dates):
+        return True
+    recent = [d for d in dates if d >= start[: len(d)]]
+    return any(d == since[: len(d)] for d in dates) and len(recent) > len(left_today)
 
 
 def unasked_gates(decisions: list[dict], plans: dict[str, dict]) -> list[str]:
     """Plans at the gate no question covers. An answer from before the plan (last) reached the
     gate does not cover it: a reworked plan needs a new question."""
-
-    def covers(d: dict, since: str) -> bool:
-        if d["status"] in WAITING_STATUSES:
-            return True
-        # A date may be YYYY-MM: compare only as far as it goes.
-        return d["status"] == "beantwortet" and d["datum"] >= since[: len(d["datum"])]
-
-    return [
-        slug
-        for slug, plan in plans.items()
-        if not any(d["gate"] == slug and covers(d, plan["since"]) for d in decisions)
-    ]
+    out: list[str] = []
+    for slug, plan in plans.items():
+        mine = [d for d in decisions if d["gate"] == slug]
+        if any(d["status"] in WAITING_STATUSES for d in mine):
+            continue
+        dates = [d["datum"] for d in mine if d["status"] == "beantwortet"]
+        if not _answered_since(dates, plan["stays"]):
+            out.append(slug)
+    return out
 
 
 def check_questions(decisions: list[dict]) -> tuple[list[str], list[str]]:
@@ -470,11 +501,20 @@ def check_questions(decisions: list[dict]) -> tuple[list[str], list[str]]:
     rel = DECISIONS_FILE.name
     errors: list[str] = []
     warnings: list[str] = []
+    asked: dict[str, str] = {}
     for d in decisions:
-        if d["status"] in WAITING_STATUSES and len(d["optionen"]) < MIN_OPTIONS:
+        if d["status"] not in WAITING_STATUSES:
+            continue
+        options = {o.strip() for o in d["optionen"]} - {""}
+        if len(options) < MIN_OPTIONS:
             errors.append(
-                f"{rel} {d['id']}: {len(d['optionen'])} optionen, an open question needs at least "
-                f"{MIN_OPTIONS} to click"
+                f"{rel} {d['id']}: {len(options)} different optionen, an open question needs at "
+                f"least {MIN_OPTIONS} to click"
+            )
+        if d["gate"] and asked.setdefault(d["gate"], d["id"]) != d["id"]:
+            errors.append(
+                f"{rel} {d['id']}: gate {d['gate']!r} already has the waiting question "
+                f"{asked[d['gate']]!r}, one is enough"
             )
     research = _research_index()
     if not research:  # checkout without docs/research: nothing to compare with
@@ -496,14 +536,15 @@ def check_questions(decisions: list[dict]) -> tuple[list[str], list[str]]:
     for slug in unasked:
         errors.append(
             f"{rel}: plan {slug!r} is in {GATE_STATE}_ without a question: add a [[decision]] "
-            f'with gate = "{slug}" and optionen (an answer from before '
-            f"{plans[slug]['since'] or 'the gate'} does not count)"
+            f'with gate = "{slug}" and optionen (it got there '
+            f"{plans[slug]['since'] or 'without a date'}, an older answer does not count)"
         )
     for slug in plans:
         mine = [d for d in decisions if d["gate"] == slug]
         if slug not in unasked and all(d["status"] == "beantwortet" for d in mine):
+            latest = max(reversed(mine), key=lambda d: d["datum"])
             warnings.append(
-                f"{rel} {mine[-1]['id']}: answered, but plan {slug!r} is still in {GATE_STATE}_ "
+                f"{rel} {latest['id']}: answered, but plan {slug!r} is still in {GATE_STATE}_ "
                 "(answer not carried out yet)"
             )
     return errors, warnings

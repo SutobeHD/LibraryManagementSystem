@@ -10,9 +10,9 @@ Design:
 - An edit is trusted only after a re-parse: every other decision must be equal to before and
   the edited one must hold exactly the new values. Anything the line edit cannot handle
   (multi-line strings, odd layouts) is refused, never half-written.
-- Before writing, the whole registry is loaded with the new text and must pass the same checks
-  as `feature_map.py --check`, except the rules on options and approval gates
-  (`Registry.question_errors`): no click of the user can break those or repair them.
+- Before writing, the whole registry is loaded with the new text and may have no error of
+  `feature_map.py --check` that was not there before. The rules on options and approval gates
+  (`Registry.question_errors`) are left out: no click can break those or repair them.
 - "Später" is an edit like an answer: status `zurueckgestellt`, no `antwort`, answerable later.
 - An answer is an uncommitted change until a session commits it. Undo is possible exactly that
   long: it puts the block back as it is in HEAD.
@@ -173,10 +173,20 @@ def compose_answer(entry: dict, options: object, text: object) -> str:
     return "; ".join(picked) + (f" - Anmerkung: {text}" if text else "")
 
 
-def check_text(text: str) -> None:
-    """Verdict of `feature_map.py --check` with `text` as _decisions.toml, without the rules on
-    options and gates: those are for the session that writes the question, not for the answer."""
-    errors = fm.check_errors(fm.load_registry(decisions_text=text), fm.tracked_files())
+def check_text(text: str, *known: str) -> None:
+    """Refuse `text` as _decisions.toml when `feature_map.py --check` finds an error in it that
+    none of the `known` versions has: an old error elsewhere must not block a click. The rules on
+    options and gates do not count: those are for the session that writes the question."""
+    tracked = fm.tracked_files()
+
+    def errors_of(content: str) -> list[str]:
+        return fm.check_errors(fm.load_registry(decisions_text=content), tracked)
+
+    errors = errors_of(text)
+    for old in known:
+        if errors:
+            had = set(errors_of(old))
+            errors = [e for e in errors if e not in had]
     if errors:
         shown = " · ".join(errors[:5])
         raise AnswerError(422, f"feature_map.py --check lehnt die Änderung ab: {shown}")
@@ -217,7 +227,7 @@ def record_answer(
     options: object,
     text: object,
     today: str | None = None,
-    check: Callable[[str], None] = check_text,
+    check: Callable[..., None] = check_text,
 ) -> str:
     """Write the answer to the waiting decision `did`; returns the stored `antwort`."""
     with _write_lock:
@@ -225,13 +235,13 @@ def record_answer(
         old = _decode(raw, path)
         antwort = compose_answer(_waiting(old, did), options, text)
         new = set_answer(old, did, antwort, today or date.today().isoformat())
-        check(new)
+        check(new, old)
         _write(path, raw, new)
         return antwort
 
 
 def postpone(
-    path: Path, did: str, today: str | None = None, check: Callable[[str], None] = check_text
+    path: Path, did: str, today: str | None = None, check: Callable[..., None] = check_text
 ) -> None:
     """Set the open decision `did` aside ("Später")."""
     with _write_lock:
@@ -240,7 +250,7 @@ def postpone(
         if _waiting(old, did).get("status") != "offen":
             raise AnswerError(409, "Diese Frage ist schon zurückgestellt.")
         new = set_later(old, did, today or date.today().isoformat())
-        check(new)
+        check(new, old)
         _write(path, raw, new)
 
 
@@ -253,7 +263,7 @@ def _waiting(text: str, did: str) -> dict:
 
 
 def undo_answer(
-    path: Path, did: str, head: str | None, check: Callable[[str], None] = check_text
+    path: Path, did: str, head: str | None, check: Callable[..., None] = check_text
 ) -> None:
     """Take an answer or a "Später" back that is not in HEAD yet."""
     if head is None:
@@ -267,7 +277,7 @@ def undo_answer(
         new = restore_block(old, head, did)
         if new == old:
             raise AnswerError(409, "Hier gibt es nichts zurückzunehmen.")
-        check(new)
+        check(new, old, head)
         _write(path, raw, new)
 
 
