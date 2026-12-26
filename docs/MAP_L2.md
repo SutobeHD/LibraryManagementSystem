@@ -690,6 +690,104 @@ Duplicate scan: fingerprint cache, candidate search, match classes, groups, job 
 - `decoder_binary()` — The configured ``ffmpeg_path`` when it exists, else the PATH ``ffmpeg``.
 - `run_scan()` — Run one scan, keeping ``job`` (the polled status dict) up to date.
 
+### `app/extended_finder/__init__.py`
+
+Finds the long version of a short edit: own library first, then SoundCloud.
+
+### `app/extended_finder/finder.py`
+
+Background SoundCloud search and the merged list of longer versions per track.
+
+- `ScanBusyError` — A search is already running.
+- `ScanJob` — Progress of one run.
+- `  ScanJob.as_dict()`
+- `search_text()` — What to type into SoundCloud's search.
+- `wants_search()` — Whole-library run: only tracks that look like a short version without a long one.
+- `soundcloud_candidate()` — One ``search_tracks`` result → candidate.
+- `Scanner` — One search run at a time, on its own thread.
+- `  Scanner.start()` — Start a run over ``track_ids``, or over every track that looks short.
+- `  Scanner.stop()` — Ask the run to end after the current search.
+- `  Scanner.wait()` — Block until the run has ended.
+- `  Scanner.job()` — The last run, or None when there is none or it has another ID.
+- `soundcloud_state()` — Can SoundCloud be asked right now?
+- `overview()` — Every track with a longer version: library hits first, then SoundCloud.
+- `calibrated()` — False until the weights come from the labelled gold set.
+
+### `app/extended_finder/library.py`
+
+Index over the own library: which tracks are longer versions of which?
+
+- `Hit` — A candidate that passed, with its score.
+- `rank()` — Best first: band, points, then the longer one.
+- `as_candidate()` — Library track → candidate.
+- `LibraryIndex` — Own tracks by title key.
+- `  LibraryIndex.longer_versions()` — Longer versions of ``track`` in the library, best first, copies collapsed.
+- `  LibraryIndex.owned()` — ID of the library track that is this very version (same title, same length).
+- `same_length()` — Both lengths known and close enough to be one version.
+
+### `app/extended_finder/routes.py`
+
+``/api/extended/*`` — longer versions of the own tracks: list, search, decide.
+
+- `TrackLine`
+- `HitRow`
+- `TrackHits`
+- `SourceState`
+- `CandidateList`
+- `JobStatus`
+- `ScanReq`
+- `DecisionReq`
+- `DecisionResult`
+- `extended_candidates()` — Tracks with a longer version.
+- `extended_scan()` — Search SoundCloud in the background.
+- `extended_stop()` — End the running search after the current track.
+- `extended_job()` — Progress of the last search.
+- `extended_dismiss()` — Hide the hit ("not this one").
+- `extended_accept()` — Mark the hit as the wanted version.
+
+### `app/extended_finder/scoring.py`
+
+Scores one candidate against one library track: same recording, only longer?
+
+- `Weights` — Points per signal, band limits and length rules (seconds).
+- `WeightsError` — ``scoring_weights.json`` cannot be used.
+- `load_weights()` — Weights from a calibration run, or the defaults when there is no file.
+- `active_weights()` — The weights in use; a broken file is logged and the defaults apply.
+- `Score` — Result for one candidate.
+- `  Score.as_dict()`
+- `seconds()` — A length in seconds, 0.0 when missing or not a usable number.
+- `clock()` — ``195`` → ``3:15``.
+- `score_candidate()` — Is ``candidate`` a longer version of ``library_track``?
+
+### `app/extended_finder/store.py`
+
+``track_suggestions.db``: search cache, SoundCloud hits and the user's decisions.
+
+- `StoreError` — The suggestion store cannot be opened, read or written.
+- `db_path()`
+- `close()` — Close the shared connection (tests, app exit).
+- `query_hash()` — Cache key of a search text.
+- `fresh_searches()` — track_id → query hash of every search whose answer still counts.
+- `searched_at()` — track_id → time of the last search.
+- `save_search()` — Replace what is known about one track at one source.
+- `candidates()` — Stored hits per track, for one track or all.
+- `decisions()` — (track_id, source, source_id) → ``dismissed`` / ``accepted``.
+- `decide()` — Remember the user's answer to one hit; ``None`` takes it back.
+
+### `app/extended_finder/titles.py`
+
+Reads a track title + artist field into the parts the finder compares.
+
+- `fold()` — Comparison spelling: no case, accents, umlaut transcription or punctuation.
+- `Reading` — One way to read the fields: these artists, this title.
+- `  Reading.bag()`
+- `TitleParts` — What a title says about the recording.
+- `  TitleParts.names()`
+- `  TitleParts.unnamed_edit()` — A remix / edit whose maker the title does not name ("(Trance Edit)").
+- `split_names()` — Artist field → folded names, without release noise ("FREE DL", "Premiere:").
+- `parse()` — Read one title.
+- `name_words()` — All single words of the given names.
+
 ### `app/external_track_match.py`
 
 external_track_match — shared title/version parsing + fuzzy-match + fingerprint.
@@ -5728,6 +5826,61 @@ The Rekordbox XML export must never write a live library's tracks without beat g
 - `test_tracks_that_carry_their_own_grid_do_not_wait()`
 - `test_xml_mode_has_nothing_to_wait_for()`
 
+### `tests/test_extended_finder.py`
+
+Extended finder: scoring, library index, store, SoundCloud run and routes.
+
+- `test_extended_of_a_radio_edit_is_high()`
+- `test_longer_file_without_a_version_name_is_medium()`
+- `test_original_mix_counts_less_than_extended()`
+- `test_other_versions_are_no_hit()`
+- `test_same_remix_longer_is_a_hit()`
+- `test_edit_without_a_maker_is_never_high()`
+- `test_umlauts_and_accents()`
+- `test_other_artist_with_the_same_title_is_no_hit()`
+- `test_unknown_artist_is_low_at_best_without_a_name()`
+- `test_artist_inside_the_title_is_recognised()`
+- `test_missing_length()`
+- `test_not_longer_or_a_set()`
+- `test_other_numbers_are_another_song()`
+- `test_version_note_in_the_artist_field()`
+- `test_upload_by_someone_else_is_not_high()`
+- `test_odd_tags_never_raise()`
+- `test_weights_file()`
+- `test_library_hit_with_copies_collapsed()`
+- `test_owned_needs_the_same_length()`
+- `cloud()` — Own store, a fake login and a fake search that records every query.
+- `test_whole_library_run_asks_only_for_short_tracks_without_a_long_one()`
+- `test_hit_is_stored_with_source_length_and_reason()`
+- `test_library_hits_come_first_and_owned_uploads_are_not_repeated()`
+- `test_answers_are_cached_also_empty_ones()`
+- `test_cache_ends_and_a_new_title_is_searched_again()`
+- `test_retagged_track_loses_its_old_hits()`
+- `test_soundcloud_trouble_ends_only_its_part()`
+- `test_one_failed_search_does_not_stop_the_run()`
+- `test_call_limit_and_going_on()`
+- `test_not_logged_in_gives_library_hits_and_a_note()`
+- `test_foreign_links_are_dropped()`
+- `test_store_from_a_newer_app_is_left_alone()`
+- `library()`
+- `test_changing_routes_need_the_session()`
+- `test_list_scan_and_job()`
+- `test_unknown_ids_are_404_and_bad_bodies_422()`
+- `test_dismiss_survives_a_new_scan_and_can_be_undone()`
+- `test_accept_only_marks()`
+- `test_second_scan_is_refused()`
+
+### `tests/test_extended_finder_gold.py`
+
+Gold set for the extended finder: the rows are valid, and no calibration without them.
+
+- `problems()` — What is wrong with one row; empty when it can be used.
+- `load_gold()`
+- `test_rows_in_the_file_are_valid()`
+- `test_calibrated_weights_need_the_full_gold_set()`
+- `test_validator_accepts_good_rows()`
+- `test_validator_rejects_bad_rows()`
+
 ### `tests/test_external_track_match.py`
 
 external_track_match unit tests (external-track-match-unified-module T-1, T-3..T-10).
@@ -8800,6 +8953,14 @@ Record the user's answer to one open decision in docs/features/_decisions.toml.
 - `record_answer()` — Write the answer to the open decision `did`; returns the stored `antwort`.
 - `undo_answer()` — Take an answer back that is not in HEAD yet.
 - `pending_answers()` — Answered decisions that differ from HEAD: id -> can be taken back (HEAD has it open).
+
+### `scripts/dev/extended_finder_survey.py`
+
+How many tracks of a library already have a longer version in it, and how fast is that?
+
+- `synthetic()` — Every fourth title comes as short and extended version.
+- `from_copy()` — Load the copy.
+- `main()`
 
 ### `scripts/dev/phrase_spike.py`
 

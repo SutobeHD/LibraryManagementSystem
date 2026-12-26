@@ -416,6 +416,10 @@ from .track_edits.routes import router as track_edits_router  # noqa: E402
 
 app.include_router(track_edits_router)
 
+from .extended_finder.routes import router as extended_router  # noqa: E402
+
+app.include_router(extended_router)
+
 
 # --- DATA MODELS ---
 class FileWriteReq(BaseModel):
