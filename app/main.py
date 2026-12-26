@@ -4442,6 +4442,70 @@ def format_swap_export(r: FormatSwapExportReq):
     }
 
 
+class FileTypeRepairReq(BaseModel):
+    limit: int | None = _Field(None, ge=1)
+
+
+@app.get("/api/library/format-swap/file-type-repair", dependencies=[Depends(require_session)])
+def file_type_repair_scan():
+    """AIFF rows with the old FileType 6, the last repair batch and the running job."""
+    from app import filetype_repair
+
+    path = _live_master_db_path()
+    if path is None:
+        return {"available": False}
+    try:
+        live = _require_live_db()
+        return {
+            "available": True,
+            **filetype_repair.scan(live),
+            "last_batch": filetype_repair.last_batch(live, str(path)),
+            "job": filetype_repair.current_job(),
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:  # rbox raises its own type
+        logger.exception("file-type scan failed: %s", exc)
+        raise HTTPException(500, "The library could not be checked for old type codes.") from exc
+
+
+@app.get("/api/library/format-swap/file-type-repair/job", dependencies=[Depends(require_session)])
+def file_type_repair_job():
+    """Progress of the running repair or undo, or the result of the last one."""
+    from app import filetype_repair
+
+    return {"job": filetype_repair.current_job()}
+
+
+@app.post("/api/library/format-swap/file-type-repair", dependencies=[Depends(require_session)])
+def file_type_repair_start(r: FileTypeRepairReq):
+    """Set FileType 12 on the AIFF rows with 6 (the first ``limit``); poll ``.../job``."""
+    _reject_while_rekordbox_runs("repairing type codes")
+    from app import filetype_repair
+
+    path = _require_live_master_db("The type code repair")
+    try:
+        return {"job": filetype_repair.start_repair(_require_live_db(), path, r.limit)}
+    except filetype_repair.RepairError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+
+
+@app.post(
+    "/api/library/format-swap/file-type-repair/{batch_id}/undo",
+    dependencies=[Depends(require_session)],
+)
+def file_type_repair_undo(batch_id: str):
+    """Set the rows of one repair batch back to their old code; poll ``.../job``."""
+    _reject_while_rekordbox_runs("undoing the type code repair")
+    from app import filetype_repair
+
+    path = _require_live_master_db("The type code repair")
+    try:
+        return {"job": filetype_repair.start_undo(_require_live_db(), path, batch_id)}
+    except filetype_repair.RepairError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+
+
 @app.get("/api/library/format-swap/capabilities", dependencies=[Depends(require_session)])
 def format_swap_capabilities(refresh: bool = False):
     """Per-target ffmpeg encoder availability. Session-gated (shells out to

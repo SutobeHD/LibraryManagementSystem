@@ -68,6 +68,10 @@ FILE_TYPE_M4A = 4
 FILE_TYPE_FLAC = 5
 FILE_TYPE_WAV = 11
 FILE_TYPE_AIFF = 12
+# Wrong code of the earlier builds; app/filetype_repair.py rewrites it.
+FILE_TYPE_AIFF_OLD = 6
+# Rows of streaming services carry these and no file extension.
+FILE_TYPES_STREAMING = frozenset({19, 25})
 
 _FILE_TYPE_BY_SUFFIX = {
     ".mp3": FILE_TYPE_MP3,

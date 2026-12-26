@@ -389,12 +389,15 @@ id = "filetype-6-migration"
 group = "Format-Konvertierung"
 parent = "format-converter-filetype-fix"
 name = "Alte AIFF-Zeilen auf FileType 12 umstellen"
-status = "planned"
-desc = "Einmalige Umstellung der 2868 AIFF-Zeilen mit altem FileType 6 auf 12, mit Vorschau und Backup."
+status = "in_progress"
+branch = "feat/aiff-filetype-migration"
+desc = "Einmalige Umstellung der AIFF-Zeilen mit altem FileType 6 auf 12 über eine Karte im Format Converter: Zählung vorab, Probe mit 3 oder alle, Backup vorher, Undo je Lauf."
+paths = ["app/filetype_repair.py", "tests/test_filetype_repair.py", "frontend/src/components/format-swap/FileTypeRepairCard.jsx", "frontend/src/components/format-swap/fileTypeRepair.js", "frontend/src/components/format-swap/fileTypeRepair.test.js"]
+routes = ["/api/library/format-swap/file-type-repair"]
 user_part = "An 3 umgestellten Zeilen in Rekordbox prüfen, dass der Dateityp stimmt"
 related = ["rekordbox-write-backups", "rekordbox-running-guard"]
-todo = ["Dry-Run mit Liste der betroffenen Zeilen", "Backup der master.db vor dem Schreiben", "Erst 3 Zeilen umstellen und in Rekordbox prüfen, dann der Rest"]
-notes = "Entschieden 2026-12-26 (Nutzer): einmalige Migration 6 -> 12 mit Backup und Dry-Run. Der Converter überspringt diese Zeilen als schon-AIFF. Tests nur an Library-Kopien."
+todo = ["Format Converter: 3 Tracks zur Probe reparieren, im echten Rekordbox ansehen, dann alle"]
+notes = "Scheitert das Neuladen nach einem Lauf, zeigt die Karte keine alten Zahlen mehr, sondern 'Count again' und das Undo des Laufs (2026-12-26 in jsdom gerendert, API gestubbt; Browser offen). Review-Fixes 2026-12-26: 50 ms Pause je Row (rbox hält den GIL), hart beendeter Lauf zählt und setzt nur eigene Rows zurück. Lauf über die Routen auf Library-Kopie (5075 Tracks) 2026-12-26: 2868 Rows in 699 s bei laufenden Anfragen (GET settings Median 3 ms, max 0,54 s; Scan max 2,5 s), ohne Pause vorher 321 s; danach 2917 mit 12 und 0 offen; alle 48 Tabellen verglichen: geändert nur FileType + rbox-Stempel (updated_at, rb_local_usn, agentRegistry localUpdateCount), integrity_check + cipher_integrity_check ok. Probe mit 3 und Undo ok; hart beendeter Lauf (200 geschrieben) meldet 200, danach Lauf B mit 5, Undo des ersten lässt B stehen. Karte nicht im Browser angesehen. Entschieden 2026-12-26 (Nutzer): einmalige Migration 6 -> 12 mit Backup und Dry-Run. Der Converter überspringt diese Zeilen als schon-AIFF. Tests nur an Library-Kopien."
 
 [[feature]]
 id = "format-converter-mp3-cbr"

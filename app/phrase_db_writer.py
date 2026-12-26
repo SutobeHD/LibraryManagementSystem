@@ -57,6 +57,7 @@ InFrame is derived as int(InMsec * 0.15) (150 frames/s — verified against real
 djmdCue rows). Memory cues are point cues: OutMsec=-1, OutFrame=0.
 """
 
+import contextlib
 import logging
 import random
 import re
@@ -141,8 +142,16 @@ def backup_master_db(db_path: str, *, marker: str = _BAK_MARKER) -> list[str]:
     for src in _snapshot_sources(db_path):
         if src.exists():
             dst = f"{src}{marker}{timestamp}"
-            shutil.copy2(str(src), dst)
             created.append(dst)
+            try:
+                shutil.copy2(str(src), dst)
+            except OSError:
+                # A half set would count as the newest generation: restore would pick
+                # it and prune would drop a good one for it.
+                for leftover in created:
+                    with contextlib.suppress(OSError):
+                        Path(leftover).unlink(missing_ok=True)
+                raise
     logger.info("backup_master_db: backed up %d file(s) marker=%s", len(created), marker)
     return created
 

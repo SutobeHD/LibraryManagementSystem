@@ -747,6 +747,20 @@ Per-encoder FFmpeg binary resolution with cached ``-encoders`` probing.
 - `resolve_for_protocols()` — First candidate whose input protocols include every name in ``required`` wins.
 - `resolve_ffprobe()` — ffprobe path, independent of discovery-candidate ffmpeg binaries.
 
+### `app/filetype_repair.py`
+
+One-time repair of AIFF rows that earlier builds stored with FileType 6 instead of 12.
+
+- `RepairError` — Refused before any write; the message is meant for the user.
+- `UnknownBatch`
+- `BackupFailed`
+- `RepairJob` — Progress and result of the running or last run.
+- `current_job()` — The running or last run of this session.
+- `scan()` — Count the AIFF rows with the old code; other suffix/code mismatches are only reported.
+- `last_batch()` — The newest batch of this library that can be undone, else its newest one.
+- `start_repair()` — Start rewriting 6 -> 12 for all (or the first ``limit``) old AIFF rows.
+- `start_undo()` — Start setting the rows of one batch back to 6, as far as they still carry 12.
+
 ### `app/folder_watcher.py`
 
 FolderWatcher — auto-import audio files from user-configured folders.
@@ -1111,6 +1125,11 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `format_swap_dry_run()` — Preview a format swap without touching disk or master.db.
 - `format_swap_execute()` — Start the format swap in a background thread; return ``batch_id`` to
 - `format_swap_export()` — Start an export-copies batch in a background thread.
+- `FileTypeRepairReq`
+- `file_type_repair_scan()` — AIFF rows with the old FileType 6, the last repair batch and the running job.
+- `file_type_repair_job()` — Progress of the running repair or undo, or the result of the last one.
+- `file_type_repair_start()` — Set FileType 12 on the AIFF rows with 6 (the first ``limit``); poll ``.../job``.
+- `file_type_repair_undo()` — Set the rows of one repair batch back to their old code; poll ``.../job``.
 - `format_swap_capabilities()` — Per-target ffmpeg encoder availability.
 - `format_swap_batch_status()` — Poll a running or finished batch.
 - `format_swap_list_manifests()` — List available rollback manifests, newest first.
@@ -2802,6 +2821,24 @@ Texts of the export-copies section (format converter, "Advanced").
 
 node:test — `node --test frontend/src/components/format-swap/exportCopies.test.js`
 
+### `frontend/src/components/format-swap/fileTypeRepair.js`
+
+Texts and decisions of FileTypeRepairCard (AIFF rows stored with FileType 6 instead of 12).
+
+- `isJobRunning()`
+- `afterPoll()` — What a poll answer means for the card.
+- `isCardVisible()` — export const COUNTS = Object.freeze({ CURRENT: 'current', LOADING: 'loading', FAILED: 'failed' }); …
+- `repairButtons()` — export const introText = (toRepair, other = 0) => { const intro = oldCodeText(toRepair); if (!other…
+- `cardContent()` — What the card shows below its title.
+- `repairConfirm()`
+- `undoConfirm()`
+- `progressText()`
+- `resultLine()` — The one line that sums up a finished run.
+
+### `frontend/src/components/format-swap/fileTypeRepair.test.js`
+
+node:test: `node --test frontend/src/components/format-swap/fileTypeRepair.test.js`
+
 ### `frontend/src/components/format-swap/rollbackCopy.js`
 
 The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback).
@@ -3014,6 +3051,9 @@ Frontend-wide constants.
 - `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
 - `LIBRARY_NOTICE_TOAST_MS()`
 - `LIBRARY_NOTICE_SEEN_KEY()`
+- `FILE_TYPE_REPAIR_TRIAL_COUNT()` — AIFF type code repair (Format Converter): tracks of a trial run, and the axios timeout of a start r…
+- `FILE_TYPE_REPAIR_START_TIMEOUT_MS()`
+- `FILE_TYPE_REPAIR_SECONDS_PER_TRACK()` — Measured on a library copy with the app in use meanwhile: 2868 tracks took 699 s.
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -3627,6 +3667,10 @@ TimelineCanvas - Main editing canvas for the non-destructive audio editor Featur
 ### `frontend/src/components/format-swap/ExportCopiesPanel.jsx`
 
 ExportCopiesPanel — the "Advanced" section of the format converter: write copies of the picked scope into a folder instead of converting th…
+
+### `frontend/src/components/format-swap/FileTypeRepairCard.jsx`
+
+FileTypeRepairCard: one-time repair of AIFF tracks that earlier versions of this app stored with FileType 6 (Rekordbox uses 12).
 
 ### `frontend/src/components/format-swap/ScopeBucketPicker.jsx`
 
@@ -5910,6 +5954,50 @@ Protocol-aware ffmpeg resolution and its use in the SoundCloud downloader (B18).
 - `test_hls_download_stops_without_a_network_ffmpeg()`
 - `test_aiff_conversion_uses_the_resolved_binary()`
 - `test_aiff_conversion_keeps_the_source_without_ffmpeg()`
+
+### `tests/test_filetype_repair.py`
+
+One-time repair of AIFF rows with FileType 6 (app/filetype_repair.py) and its routes.
+
+- `FakeDb`
+- `  FakeDb.get_contents()`
+- `  FakeDb.get_content_by_id()`
+- `  FakeDb.update_content()`
+- `  FakeDb.codes()`
+- `env()` — A live library with a fake rbox db, a real file as master.db, Rekordbox closed.
+- `test_scan_counts_only_aiff_rows_with_the_old_code()`
+- `test_scan_names_at_most_twenty_samples()`
+- `test_repair_changes_exactly_the_right_rows()`
+- `test_every_row_is_read_and_written_under_the_database_lock()`
+- `test_the_run_pauses_between_rows_without_the_database_lock()` — rbox holds the GIL per write: without the pause the rest of the app stands still.
+- `test_limit_repairs_the_first_rows_and_names_them()`
+- `test_backup_and_undo_list_exist_before_the_first_write()`
+- `test_failed_backup_writes_nothing()`
+- `test_failed_undo_list_writes_nothing()`
+- `test_undo_list_is_saved_again_when_a_scanner_holds_it()`
+- `test_one_failing_row_does_not_stop_the_others()`
+- `test_row_that_reads_back_wrong_counts_as_failed()`
+- `test_row_changed_between_scan_and_write_is_left_alone()`
+- `test_rekordbox_opened_during_the_run_stops_it()`
+- `test_nothing_to_repair_is_refused()`
+- `test_second_start_and_running_conversion_are_refused()`
+- `test_undo_restores_every_row_once()`
+- `test_undo_leaves_rows_alone_that_changed_since()`
+- `test_failed_undo_row_can_be_undone_again()`
+- `test_undo_covers_a_run_that_crashed()` — Rows are saved in blocks: a written row can still say ``planned``.
+- `test_undo_of_a_run_that_crashed_before_its_first_write()`
+- `test_undo_of_a_crashed_run_leaves_the_rows_of_a_later_run_alone()`
+- `test_batch_of_another_library_is_not_offered()`
+- `test_broken_undo_list_does_not_hide_the_older_batch()`
+- `test_rollback_list_of_the_converter_ignores_repair_batches()`
+- `test_routes_scan_repair_and_undo()`
+- `test_bad_limit_is_rejected()`
+- `test_bad_or_unknown_batch_id()`
+- `test_bad_or_unknown_batch_id_by_route()`
+- `test_rekordbox_open_is_refused()`
+- `test_xml_library()`
+- `test_routes_need_the_session_token()`
+- `test_half_written_snapshot_is_removed()` — A half set would count as the newest generation and push out a good one.
 
 ### `tests/test_folder_watcher.py`
 
@@ -9087,7 +9175,6 @@ safe_format_swap.py -- defensive m4a -> AIFF swap for ONE Rekordbox playlist.
 - `check_rekordbox_running()` — Abort if rekordbox.exe is in the Windows tasklist.
 - `kill_rekordbox_if_present()` — Proactive watchdog: if Pioneer auto-restarted Rekordbox during a long
 - `backup_master_db()` — Copy master.db and its WAL/SHM siblings.
-- `detect_aiff_filetype()` — Look up the FileType integer Rekordbox uses for existing AIFF rows.
 - `find_playlist()`
 - `probe_sample_rate()` — Return the source sample rate via ffprobe.
 - `convert_m4a_to_aiff()` — ffmpeg src -> dst.
