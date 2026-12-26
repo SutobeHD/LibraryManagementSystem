@@ -446,6 +446,24 @@ def test_offline_check_and_watch(roots, world, monkeypatch, capsys) -> None:
     assert run(monkeypatch, roots, "offline-check", "--watch", stamp) == rb.EXIT_DIFFERENCE
 
 
+def test_a_watch_that_cannot_read_the_network_is_not_a_pass(roots, monkeypatch) -> None:
+    stamp = do_backup(roots)
+    replies: list[object] = [[], OSError(5, "no answer")]
+
+    def flaky() -> list[str]:
+        reply = replies.pop(0) if replies else []
+        if isinstance(reply, OSError):
+            raise reply
+        return []
+
+    monkeypatch.setattr(rb, "adapters_up", flaky)
+    with rb.NetworkWatch(roots, stamp) as watch:
+        end = time.monotonic() + 10
+        while not watch.seen and time.monotonic() < end:
+            time.sleep(0.01)
+    assert rb.read_session(roots, stamp)["online"] == ["Netzwerk nicht lesbar"]
+
+
 def test_adapters_up_ignores_loopback(monkeypatch) -> None:
     monkeypatch.undo()
     up = {"lo": True, "Ethernet": True, "WLAN": False}

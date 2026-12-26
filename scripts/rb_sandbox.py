@@ -309,7 +309,12 @@ class NetworkWatch(threading.Thread):
 
     def run(self) -> None:
         while not self._done.wait(WATCH_SECONDS):
-            self.check()
+            try:
+                self.check()
+            except OSError as e:
+                # A watch that died silently would look like "offline the whole time".
+                logger.error("op=sandbox_offline_check failed errno=%s", e.errno)
+                self.seen.add("Netzwerk nicht lesbar")
 
     def __enter__(self) -> NetworkWatch:
         self.check()
@@ -320,6 +325,8 @@ class NetworkWatch(threading.Thread):
         self._done.set()
         self.join()
         self.check()
+        if self.seen:
+            mark_session(self._roots, self._stamp, online=sorted(self.seen))
 
 
 # --- trees, hashes, manifest -----------------------------------------------------------
@@ -915,7 +922,7 @@ def _report_session(outside: list[str], online: list[str]) -> int:
     if online:
         print(f"Während der Sitzung war das Netzwerk an: {', '.join(online)}.")
     if outside or online:
-        print("Die Sitzung zählt nicht: schick diese Ausgabe an Claude, bevor du online gehst.")
+        print("Die Sitzung zählt nicht: bleib offline und schick Claude vom Handy ein Foto davon.")
         return EXIT_DIFFERENCE
     return EXIT_OK
 

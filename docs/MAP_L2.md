@@ -7071,6 +7071,7 @@ scripts/rb_sandbox.py on made-up Pioneer trees (plan Step 8.0, T57 + T58, TM14).
 - `test_backup_refuses_exclusively_locked_file()`
 - `test_refuses_online_running_real_path_and_flags_outside_changes()`
 - `test_offline_check_and_watch()`
+- `test_a_watch_that_cannot_read_the_network_is_not_a_pass()`
 - `test_adapters_up_ignores_loopback()`
 - `test_only_a_strict_stamp_is_accepted()`
 - `test_unknown_stamp_and_other_systems()`

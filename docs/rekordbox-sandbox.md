@@ -8,8 +8,12 @@ prüfen.
 ## Bevor du anfängst
 
 - Lass dieses Fenster mit der Anleitung offen oder druck sie aus: du bist gleich offline.
+- Leg dein Handy bereit. Wenn hier „an Claude schicken“ steht, mach ein Foto der Ausgabe und
+  schick es vom Handy. Der PC bleibt dabei offline.
 - Auf der Windows-Platte muss Platz für zwei bis drei Kopien der Rekordbox-Ordner sein. Fehlt
   Platz, sagt das Skript, wie viel.
+- Plane 30 bis 60 Minuten ein. Sichern, Prüfen und Zurückspielen lesen jede Datei und können
+  jeweils mehrere Minuten ohne neue Ausgabe laufen.
 - Öffne ein PowerShell-Fenster im Ordner des Projekts. Alle Befehle beginnen mit:
 
   ```powershell
@@ -19,6 +23,8 @@ prüfen.
   Unten steht dafür kurz `rb_sandbox`.
 
 ## Reihenfolge
+
+Jede Sitzung beginnt wieder bei Schritt 1 und bekommt eine neue Sicherung.
 
 1. **Alles schließen und offline gehen.** Beende Rekordbox (auch das Symbol unten rechts neben
    der Uhr) und die Library-Manager-App. Schalte WLAN aus und zieh das Netzwerkkabel. Bleibt
@@ -33,13 +39,25 @@ prüfen.
    - *Probe bestanden:* Rekordbox arbeitet auf der Kopie. Das Skript zeigt drei Zeilen, mit
      denen du Rekordbox für die eigentliche Prüfung wieder auf der Kopie startest.
    - *Probe nicht bestanden:* Rekordbox hat deine echte Bibliothek geöffnet. Mach dort nichts
-     weiter und führe `restore STEMPEL` aus.
+     weiter, führe `restore STEMPEL` aus und lies unten „Der Weg Tausch“.
 5. **Deine Prüfung.** Lass daneben in einem zweiten Fenster
    `rb_sandbox offline-check --watch STEMPEL` laufen. Es meldet sich, wenn das Netzwerk angeht.
 6. **`rb_sandbox restore STEMPEL`** brauchst du nur, wenn die echte Bibliothek verändert wurde.
 7. **`rb_sandbox verify STEMPEL`** vergleicht alles mit der Sicherung. Erst wenn dort
    „Gleich“ steht, darfst du wieder online gehen. Vorher könnte Rekordbox die Teständerungen in
    die Cloud hochladen.
+
+## Der Weg „Tausch“
+
+Er gilt, wenn die Probe nicht bestanden ist. Dann öffnet Rekordbox immer deine echte
+Bibliothek, und die Sicherung schützt sie:
+
+1. Alles schließen, offline gehen, `rb_sandbox backup`. Direkt nach der Probe und ihrem
+   `restore` gilt die Sicherung von dort weiter.
+2. In einem zweiten Fenster `rb_sandbox offline-check --watch STEMPEL` starten.
+3. Rekordbox ganz normal öffnen und prüfen. Danach Rekordbox und die App schließen.
+4. `rb_sandbox restore STEMPEL` ist hier Pflicht, danach `rb_sandbox verify STEMPEL`. Erst bei
+   „Gleich“ wieder online gehen.
 
 ## Was die Meldungen bedeuten
 
@@ -49,6 +67,7 @@ prüfen.
 | `Der PC ist online (...)` | Der genannte Adapter ist an. | Adapter ausschalten. |
 | `NICHT gleich` | Die echten Ordner weichen von der Sicherung ab. | Offline bleiben, `restore STEMPEL`. |
 | `Die Sitzung zählt nicht` | Netzwerk war an, oder außerhalb der gesicherten Ordner hat sich etwas geändert. | Offline bleiben und die Ausgabe an Claude schicken. |
+| Rekordbox will sich offline nicht öffnen | Ohne Internet geht die Prüfung auf diesem PC nicht. | Nicht online gehen. Rekordbox schließen, `restore STEMPEL`, dann `verify STEMPEL`. |
 | `wird noch von einem Programm benutzt` | Ein Ordner ließ sich nicht tauschen, es ist alles wie vorher. | Programm oder Explorer-Fenster schließen, `restore STEMPEL` erneut. |
 | `Ein Zurückspielen wurde unterbrochen` | Ein früheres `restore` lief nicht zu Ende. | `restore` mit dem genannten Stempel starten. |
 | `Die Sicherung ... ist beschädigt` | Mindestens eine Datei der Sicherung hat sich geändert. Deine Rekordbox-Ordner wurden nicht angefasst. | Nichts löschen, Meldung an Claude schicken. |
