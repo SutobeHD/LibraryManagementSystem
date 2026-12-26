@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Play, Pause, SkipBack, SkipForward, Volume2, X } from 'lucide-react';
 import api from '../api/api';
 import { log } from '../utils/log';
+import useLoadedRow from '../hooks/useLoadedRow';
 import { useToast } from './ToastContext';
 import { waveAmps, drawSeededWave, hashSeed } from './shared/seededWaveform';
 
@@ -88,6 +89,8 @@ const mediaErrorText = (code) => {
     return 'format not supported or file unavailable';
 };
 
+const filePath = (t) => t?.path || t?.Path;
+
 const Player = ({ track, onClose }) => {
     const toast = useToast();
     const [playing, setPlaying] = useState(false);
@@ -102,6 +105,11 @@ const Player = ({ track, onClose }) => {
     const [progress, setProgress] = useState(0);
     const [duration, setDuration] = useState(0);
     const audioRef = useRef(null);
+    // The <audio> element stays on the file it opened when that is renamed meanwhile, until
+    // the old path stops answering (a later range request, a seek).
+    const [oldPathGone, setOldPathGone] = useState(false);
+    const resumeRef = useRef(null); // { track, time } while the new path loads
+    const loadedTrack = useLoadedRow(track, !oldPathGone);
 
     const isStreaming = (t) => {
         const path = t?.path || t?.Path || '';
@@ -114,15 +122,18 @@ const Player = ({ track, onClose }) => {
     };
 
     useEffect(() => {
-        if (track) {
-            setPlaying(!isStreaming(track));
+        setOldPathGone(false);
+        if (loadedTrack && resumeRef.current?.track === loadedTrack) return; // plays on
+        resumeRef.current = null;
+        if (loadedTrack) {
+            setPlaying(!isStreaming(loadedTrack));
             setProgress(0);
         }
-    }, [track]);
+    }, [loadedTrack]);
 
     useEffect(() => {
         const audio = audioRef.current;
-        if (!audio || isStreaming(track)) return;
+        if (!audio || isStreaming(loadedTrack)) return;
         if (!playing) {
             audio.pause();
             return;
@@ -134,7 +145,7 @@ const Player = ({ track, onClose }) => {
             log.warn('Play error', e);
             setPlaying(false);
         });
-    }, [playing, track]);
+    }, [playing, loadedTrack]);
 
     useEffect(() => {
         if (audioRef.current) {
@@ -155,7 +166,14 @@ const Player = ({ track, onClose }) => {
     const handleAudioError = () => {
         const err = audioRef.current?.error;
         if (!err || err.code === MediaError.MEDIA_ERR_ABORTED) return;
+        if (filePath(loadedTrack) !== filePath(track)) {
+            log.warn('[Player] the file was renamed, going on from its new path');
+            resumeRef.current = { track, time: audioRef.current.currentTime };
+            setOldPathGone(true);
+            return;
+        }
         console.error('[Player] audio load failed', err.code, err.message);
+        resumeRef.current = null;
         setPlaying(false);
         const title = track?.Title || 'Unknown Title';
         toast.error(`Cannot play "${title}": ${mediaErrorText(err.code)}`);
@@ -163,6 +181,10 @@ const Player = ({ track, onClose }) => {
 
     const handleLoadedMeta = () => {
         if (audioRef.current) {
+            if (resumeRef.current) {
+                audioRef.current.currentTime = resumeRef.current.time;
+                resumeRef.current = null;
+            }
             const d = audioRef.current.duration;
             if (Number.isFinite(d) && d > 0) setDuration(d);
             else if (track?.TotalTime) setDuration(parseFloat(track.TotalTime) || 0);
@@ -212,7 +234,7 @@ const Player = ({ track, onClose }) => {
             {!streaming && (
                 <audio
                     ref={audioRef}
-                    src={`${api.defaults.baseURL}/api/stream?path=${encodeURIComponent(track.path || track.Path)}`}
+                    src={`${api.defaults.baseURL}/api/stream?path=${encodeURIComponent(filePath(loadedTrack))}`}
                     onTimeUpdate={handleTimeUpdate}
                     onLoadedMetadata={handleLoadedMeta}
                     onDurationChange={handleLoadedMeta}
