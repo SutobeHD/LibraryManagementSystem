@@ -18,7 +18,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from app import soundcloud_api
+from app import external_track_match, soundcloud_api
 from app.soundcloud_api import SoundCloudSyncEngine, _LocalTrackIndex
 
 
@@ -357,26 +357,40 @@ class TestIndexReuse:
 
 
 @pytest.mark.slow
-def test_benchmark_20k_library_500_track_playlist() -> None:
+def test_benchmark_20k_library_500_track_playlist(
+    counting_index, monkeypatch: pytest.MonkeyPatch
+) -> None:
     library = _make_library(20_000, seed=21)
     queries = _make_queries(library, 500, seed=22)
 
-    started = time.perf_counter()
+    ratio_calls = 0
+
+    class CountingMatcher(SequenceMatcher):
+        def ratio(self) -> float:
+            nonlocal ratio_calls
+            ratio_calls += 1
+            return super().ratio()
+
+    monkeypatch.setattr(external_track_match, "SequenceMatcher", CountingMatcher)
+
+    # This thread's CPU time, not the clock: it stands still while the PC does other work.
+    started = time.thread_time()
     engine = SoundCloudSyncEngine(MagicMock())
     indexed = [engine._fuzzy_match_with_score(t, a, library) for t, a in queries]
-    indexed_s = time.perf_counter() - started
+    indexed_s = time.thread_time() - started
 
     sample = random.Random(23).sample(range(len(queries)), 6)
-    started = time.perf_counter()
+    started = time.thread_time()
     reference = {i: _brute_force_reference(*queries[i], library) for i in sample}
-    brute_force_s = (time.perf_counter() - started) / len(sample) * len(queries)
+    brute_force_s = (time.thread_time() - started) / len(sample) * len(queries)
 
     speedup = brute_force_s / indexed_s
     print(
-        f"\nsc fuzzy match 20k x 500: indexed {indexed_s:.2f}s, "
+        f"\nsc fuzzy match 20k x 500 (CPU): indexed {indexed_s:.2f}s, {ratio_calls} ratio(), "
         f"brute force ~{brute_force_s:.0f}s (extrapolated from {len(sample)}), "
         f"speed-up ~{speedup:.0f}x"
     )
     assert {i: indexed[i] for i in sample} == reference
-    assert indexed_s < 15.0
-    assert speedup >= 20.0
+    assert counting_index.builds == 1
+    assert ratio_calls <= 10 * len(queries)  # 383; brute force: 20k per query = 10M
+    assert speedup >= 20.0  # about 450; catches slow work that calls no ratio()

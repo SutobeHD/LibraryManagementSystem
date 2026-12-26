@@ -604,31 +604,32 @@ def test_run_scan_missing_decoder_fails_the_scan(tmp_path: Path) -> None:
 def test_cancel_mid_scan_stops_quickly_and_keeps_finished_prints(tmp_path: Path) -> None:
     paths = _files(tmp_path, 40)
     prints = _fake_prints(paths)
-    started = threading.Event()
+    calls: list[str] = []
+    cancelled = threading.Event()
 
-    def slow(path: str, tracker: Any = None) -> afp.AudioFingerprint:
-        started.set()
-        time.sleep(0.05)
+    def gated(path: str, tracker: Any = None) -> afp.AudioFingerprint:
+        calls.append(path)
+        if len(calls) > 8:  # both workers are mid-decode when the cancel arrives
+            cancelled.wait(60)
         return prints[path]
 
     cache = tmp_path / "fp.db"
     job: dict[str, Any] = {"status": "running"}
 
-    async def scenario() -> float:
+    async def scenario() -> None:
         task = asyncio.create_task(
-            ds.run_scan("c1", job, paths, workers=2, cache_path=cache, fingerprint_fn=slow)
+            ds.run_scan("c1", job, paths, workers=2, cache_path=cache, fingerprint_fn=gated)
         )
         while job.get("done", 0) < 6:
             await asyncio.sleep(0.01)
         assert ds.request_cancel("c1")
-        t0 = time.perf_counter()
+        cancelled.set()
         await task
-        return time.perf_counter() - t0
 
-    elapsed = asyncio.run(scenario())
+    asyncio.run(scenario())
     assert job["status"] == "cancelled"
     assert 6 <= job["done"] < 40
-    assert elapsed < 1.0
+    assert len(calls) <= 10, "no decode starts after the cancel"
     assert "groups" not in job
     assert not ds.request_cancel("c1"), "finished scans are no longer cancellable"
     cached = ds.FingerprintCache(cache).lookup(ds.stat_paths(paths))
@@ -651,12 +652,19 @@ def test_cancel_requested_while_queued_stops_before_any_decode(tmp_path: Path) -
     assert calls == []
 
 
-def _hung_decoder(release: threading.Event) -> ds.FingerprintFn:
+#: A hung decode outlasts the longest wait for its scan: a scan that waits for the decode is
+#: caught however slow the PC is.
+HANG_S = 60
+SCAN_END_S = 30
+
+
+def _hung_decoder(release: threading.Event, started: threading.Event) -> ds.FingerprintFn:
     """A decode stuck before ffmpeg runs: CreateProcess on a hung MSIX alias never returns,
     so neither ffmpeg's timeout nor ScanControl.cancel() (no process to kill) reaches it."""
 
     def hung(path: str, tracker: Any = None) -> afp.AudioFingerprint:
-        release.wait(10)
+        started.set()
+        release.wait(HANG_S)
         raise afp.FingerprintError("released", transient=True)
 
     return hung
@@ -667,10 +675,10 @@ def test_cancel_ends_the_scan_while_a_decode_hangs(
 ) -> None:
     monkeypatch.setattr(ds, "CANCEL_POLL_S", 0.02)
     paths = _files(tmp_path, 4)
-    release = threading.Event()
+    release, started = threading.Event(), threading.Event()
     job: dict[str, Any] = {"status": "running"}
 
-    async def scenario() -> float:
+    async def scenario() -> None:
         task = asyncio.create_task(
             ds.run_scan(
                 "h1",
@@ -678,25 +686,21 @@ def test_cancel_ends_the_scan_while_a_decode_hangs(
                 paths,
                 workers=2,
                 cache_path=tmp_path / "fp.db",
-                fingerprint_fn=_hung_decoder(release),
+                fingerprint_fn=_hung_decoder(release, started),
             )
         )
-        await asyncio.sleep(0.2)
+        assert await asyncio.to_thread(started.wait, SCAN_END_S)
         assert job["status"] == "running" and job["phase"] == "fingerprint"
         assert ds.request_cancel("h1")
-        t0 = time.perf_counter()
-        await asyncio.wait_for(task, timeout=3)
-        elapsed = time.perf_counter() - t0
+        await asyncio.wait_for(task, timeout=SCAN_END_S)
         release.set()  # late results land while the loop is still alive
         await asyncio.sleep(0.1)
-        return elapsed
 
     try:
-        elapsed = asyncio.run(scenario())
+        asyncio.run(scenario())
     finally:
         release.set()
     assert job["status"] == "cancelled"
-    assert elapsed < 1.0
 
 
 def test_a_decode_that_never_returns_fails_the_scan(
@@ -705,7 +709,7 @@ def test_a_decode_that_never_returns_fails_the_scan(
     monkeypatch.setattr(ds, "CANCEL_POLL_S", 0.02)
     monkeypatch.setattr(ds, "DECODE_STALL_S", 0.3)
     paths = _files(tmp_path, 4)
-    release = threading.Event()
+    release, started = threading.Event(), threading.Event()
     job: dict[str, Any] = {"status": "running"}
 
     async def scenario() -> None:
@@ -716,9 +720,9 @@ def test_a_decode_that_never_returns_fails_the_scan(
                 paths,
                 workers=2,
                 cache_path=tmp_path / "fp.db",
-                fingerprint_fn=_hung_decoder(release),
+                fingerprint_fn=_hung_decoder(release, started),
             ),
-            timeout=5,
+            timeout=SCAN_END_S,
         )
         release.set()
         await asyncio.sleep(0.1)

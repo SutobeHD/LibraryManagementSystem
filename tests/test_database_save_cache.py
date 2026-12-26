@@ -459,7 +459,11 @@ class TestCoalescedSave:
         assert not xml.pending_save
         assert 'TrackID="1"' in xml._xml_path.read_text(encoding="utf-8")
 
-    def test_exit_flush_gives_up_on_a_wedged_writer(self, make_xml) -> None:
+    def test_exit_flush_gives_up_on_a_wedged_writer(
+        self, make_xml, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A flush that ignores ``lock_timeout`` waits until the writer lets go, and then saves.
+        monkeypatch.setattr(dbmod, "_EXIT_FLUSH_LOCK_TIMEOUT_S", 600.0)
         xml = make_xml()
         xml.add_track(_track("1", "C:/Music/one.mp3", 4))
         holding, release = threading.Event(), threading.Event()
@@ -467,31 +471,32 @@ class TestCoalescedSave:
         def wedged_writer() -> None:
             with dbmod.db_lock():
                 holding.set()
-                release.wait(5.0)
+                release.wait(60.0)
 
         writer = threading.Thread(target=wedged_writer)
         writer.start()
         try:
-            assert holding.wait(5.0)
-            started = time.monotonic()
+            assert holding.wait(30.0)
             assert flush_pending_saves(lock_timeout=0.1) is False
-            assert time.monotonic() - started < 2.0
+            assert writer.is_alive(), "the flush waited for the writer"
             assert xml.pending_save
         finally:
             release.set()
-            writer.join(5.0)
+            writer.join(30.0)
         flush_pending_saves()  # other suites' libraries may be dirty too: check ours only
         assert not xml.pending_save
 
     def test_steady_mutations_are_saved_by_the_max_delay(self, make_xml, writes) -> None:
-        xml = make_xml(delay=0.5, max_delay=0.2)
-        end = time.monotonic() + 1.0
-        i = 0
-        while time.monotonic() < end:
-            xml.add_track(_track(str(i + 1), f"C:/Music/{i}.mp3", 1))
-            i += 1
-            time.sleep(0.02)
-        assert _to(writes, xml._xml_path) >= 1
+        # The debounce (60 s after the last mutation) cannot be what writes here.
+        xml = make_xml(delay=60.0, max_delay=0.2)
+        ids = itertools.count(1)
+
+        def mutate_until_written() -> bool:
+            i = next(ids)
+            xml.add_track(_track(str(i), f"C:/Music/{i}.mp3", 1))
+            return _to(writes, xml._xml_path) >= 1
+
+        assert _wait_until(mutate_until_written, timeout=30.0)
 
     def test_failed_write_stays_dirty_until_a_later_flush(
         self, make_xml, monkeypatch: pytest.MonkeyPatch

@@ -12,6 +12,7 @@ import os
 import struct
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import Tuple
 
@@ -591,35 +592,51 @@ def test_e2e_full_analysis_synth():
         os.unlink(path)
 
 
-@_requires_librosa
-def test_e2e_quick_analysis_faster():
-    from app.analysis_engine import _ensure_libs, run_full_analysis, run_quick_analysis
+#: Analysis stages only the full pass runs / both passes run.
+_FULL_ONLY_STAGES = (
+    "generate_waveform_data",
+    "detect_phrases",
+    "detect_tempo_changes",
+    "generate_pvbr",
+    "calculate_lufs",
+    "_generate_cues",
+)
+_SHARED_STAGES = ("detect_beats", "detect_key")
 
-    _ensure_libs()  # warm imports
+
+@_requires_librosa
+def test_e2e_quick_analysis_does_less_work(monkeypatch: pytest.MonkeyPatch):
+    """The quick pass runs beats and key once each and none of the full-only stages."""
+    from app import analysis_engine
+
+    calls: Counter[str] = Counter()
+
+    def counted(name: str):
+        original = getattr(analysis_engine, name)
+
+        def stage(*args, **kwargs):
+            calls[name] += 1
+            return original(*args, **kwargs)
+
+        return stage
+
+    for name in (*_FULL_ONLY_STAGES, *_SHARED_STAGES):
+        monkeypatch.setattr(analysis_engine, name, counted(name))
+
     y, sr = _synth_track(bpm=130.0, duration_s=10.0)
     path = _write_wav(y, sr)
     try:
-        import time
-
-        t0 = time.time()
-        full = run_full_analysis(path)
-        t_full = time.time() - t0
-
-        t0 = time.time()
-        quick = run_quick_analysis(path)
-        t_quick = time.time() - t0
-
+        quick = analysis_engine.run_quick_analysis(path)
+        assert quick["status"] == "ok"
         assert quick["pass"] == "quick"
         assert "waveform" not in quick
         assert "mood" not in quick
-        # Wall clock with no tolerance loses under full-suite CPU contention: the
-        # quick pass is genuinely cheaper, but a scheduler hiccup during its 2 s run
-        # is enough to invert a bare `<`. Assert the property that actually matters —
-        # quick is not dramatically slower — and let the work itself prove the rest.
-        assert t_quick < t_full * 1.5, (
-            f"quick pass took {t_quick:.2f}s against full {t_full:.2f}s — that is not a "
-            "scheduling hiccup, the quick path is doing full-pass work"
-        )
+        assert calls == dict.fromkeys(_SHARED_STAGES, 1)
+
+        # The full pass goes through every counted stage, so the zeros above mean something.
+        calls.clear()
+        assert analysis_engine.run_full_analysis(path, use_cache=False)["status"] == "ok"
+        assert set(calls) == {*_FULL_ONLY_STAGES, *_SHARED_STAGES}
     finally:
         os.unlink(path)
 
