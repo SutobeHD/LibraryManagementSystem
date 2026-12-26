@@ -49,7 +49,7 @@ def as_candidate(track: Mapping[str, Any]) -> Candidate:
         source=LIBRARY,
         source_id=str(track.get("ID") or ""),
         title=str(track.get("Title") or ""),
-        artist=str(track.get("Artist") or ""),
+        artist=titles.artist_of(track),
         duration_s=seconds(track.get("TotalTime")) or None,
         raw={"BPM": track.get("BPM")},
     )
@@ -84,7 +84,7 @@ class LibraryIndex:
             if not tid:
                 continue
             self._tracks[tid] = track
-            for key in _keys(_parse(track)):
+            for key in _keys(titles.read(track)):
                 self._by_key[key].append(tid)
 
     def _related(self, parts: titles.TitleParts) -> list[Mapping[str, Any]]:
@@ -95,7 +95,7 @@ class LibraryIndex:
         """Longer versions of ``track`` in the library, best first, copies collapsed."""
         own_id = str(track.get("ID") or "")
         hits = []
-        for other in self._related(_parse(track)):
+        for other in self._related(titles.read(track)):
             candidate = as_candidate(other)
             if candidate.source_id == own_id:
                 continue
@@ -118,19 +118,15 @@ class LibraryIndex:
             return None
         parts = titles.parse(candidate.title or "", candidate.artist or "")
         for track in self._related(parts):
-            mine = _parse(track)
+            mine = titles.read(track)
             if (
                 abs(seconds(track.get("TotalTime")) - length) <= SAME_LENGTH_S
                 and mine.variants == parts.variants
                 and mine.remixer == parts.remixer
-                and (not mine.names or bool(mine.names & parts.names))
+                and (not mine.names or titles.names_agree(mine.names, parts.names))
             ):
                 return str(track.get("ID"))
         return None
-
-
-def _parse(track: Mapping[str, Any]) -> titles.TitleParts:
-    return titles.parse(str(track.get("Title") or ""), str(track.get("Artist") or ""))
 
 
 def same_length(a: Hit, b: Hit) -> bool:

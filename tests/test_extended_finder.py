@@ -143,6 +143,30 @@ def test_unknown_artist_is_low_at_best_without_a_name() -> None:
     assert _score("Unknown", "", 380.0, mine=("Unknown", "Nova", 200.0)).band is None
 
 
+@pytest.mark.parametrize(
+    ("path", "band"),
+    [
+        ("C:\\\\Music\\\\Nova - Song.aiff", "medium"),
+        ("/music/Song - Nova; Mira.flac", "medium"),
+        ("/music/Kobalt - Song.aiff", None),
+        ("/music/Song.aiff", "low"),
+        ("/music/Nova - Other.aiff", "low"),
+        ("", "low"),
+    ],
+)
+def test_file_name_stands_in_for_a_missing_artist_tag(path: str, band: str | None) -> None:
+    tracks = [_track("1", "Song", "Nova", 200.0), {**_track("2", "Song", "", 380.0), "path": path}]
+    hits = LibraryIndex(tracks).longer_versions(tracks[0])
+    assert [h.score.band for h in hits] == ([band] if band else [])
+
+
+def test_glued_artist_names_agree() -> None:
+    mine = ("Song", "Funk Nova Mira Kobalt", 200.0)
+    assert _score("Song", "Mira Kobalt, Funk Nova", 380.0, mine=mine).band == "medium"
+    assert _score("Song", "Mira", 380.0, mine=mine).band is None
+    assert not titles.names_agree({"dimitri k"}, {"yanamast e"}), "same length is not the same name"
+
+
 def test_artist_inside_the_title_is_recognised() -> None:
     assert _score("Nova Song", "", 380.0).band == "medium"
 

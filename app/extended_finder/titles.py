@@ -13,10 +13,10 @@ Pure functions, no I/O.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Literal
+from typing import Any, Literal
 
 from app import external_track_match as etm
 
@@ -262,6 +262,42 @@ def parse(title: str, artist: str = "") -> TitleParts:
         derived=parts.derived,
         length_kind=parts.length_kind,
         variants=frozenset(parts.variants),
+    )
+
+
+def artist_of(track: Mapping[str, Any]) -> str:
+    """Artist tag of a library track; without one, the artist its file name gives.
+
+    Only "Artist - Title" and "Title - Artist" count, where one side is the title tag.
+    """
+    artist = str(track.get("Artist") or "")
+    title = str(track.get("Title") or "")
+    if artist.strip() or not title.strip():
+        return artist
+    name = re.split(r"[\\/]", str(track.get("path") or ""))[-1].rpartition(".")[0]
+    left, dash, right = name.partition(" - ")
+    if not dash:
+        return ""
+    wanted = parse(title).readings[-1].stem
+    for side, other in ((right, left), (left, right)):
+        if parse(side).readings[-1].stem == wanted:
+            return other.strip()
+    return ""
+
+
+def read(track: Mapping[str, Any]) -> TitleParts:
+    """``parse`` for a library track."""
+    return parse(str(track.get("Title") or ""), artist_of(track))
+
+
+def names_agree(a: Iterable[str], b: Iterable[str]) -> bool:
+    """One artist in common, also when a tag glues several names ("Nova Mira Kobalt")."""
+    left, right = set(a), set(b)
+    return bool(left & right) or any(
+        " " in inner and f" {inner} " in f" {outer} "
+        for x in left
+        for y in right
+        for inner, outer in ((x, y), (y, x))
     )
 
 

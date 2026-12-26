@@ -83,7 +83,7 @@ class ScanJob:
 
 def search_text(track: Mapping[str, Any]) -> str | None:
     """What to type into SoundCloud's search. None = the tags are too thin to ask."""
-    parts = titles.parse(str(track.get("Title") or ""), str(track.get("Artist") or ""))
+    parts = titles.read(track)
     reading = next((r for r in parts.readings if r.names and r.stem), None)
     if reading is None:
         return None
@@ -93,7 +93,7 @@ def search_text(track: Mapping[str, Any]) -> str | None:
 
 def wants_search(track: Mapping[str, Any], index: LibraryIndex) -> bool:
     """Whole-library run: only tracks that look like a short version without a long one."""
-    parts = titles.parse(str(track.get("Title") or ""), str(track.get("Artist") or ""))
+    parts = titles.read(track)
     length = seconds(track.get("TotalTime"))
     if parts.length_kind == "long" or parts.variants or not 0 < length < FULL_LENGTH_S:
         return False
@@ -346,7 +346,7 @@ def _track_line(track: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "id": str(track.get("ID")),
         "title": str(track.get("Title") or ""),
-        "artist": str(track.get("Artist") or ""),
+        "artist": titles.artist_of(track),
         "duration_s": seconds(track.get("TotalTime")) or None,
     }
 

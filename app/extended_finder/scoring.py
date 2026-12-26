@@ -182,7 +182,7 @@ def _artist_inside_title(bare: titles.Reading, named: titles.Reading) -> bool:
 def _pair(a: titles.Reading, b: titles.Reading, floor: float) -> _Identity | None:
     if not a.stem or not b.stem:
         return None
-    if a.names and b.names and not a.names & b.names:
+    if a.names and b.names and not titles.names_agree(a.names, b.names):
         return None
     if a.names and b.names:
         known = True
@@ -227,9 +227,7 @@ def score_candidate(
 ) -> Score:
     """Is ``candidate`` a longer version of ``library_track``? Never raises on bad tags."""
     w = weights or active_weights()
-    mine = titles.parse(
-        str(library_track.get("Title") or ""), str(library_track.get("Artist") or "")
-    )
+    mine = titles.read(library_track)
     theirs = titles.parse(candidate.title or "", candidate.artist or "")
 
     same = _identity(mine, theirs, w.min_title_ratio)
@@ -291,9 +289,8 @@ def _points(
     if mine.unnamed_edit:
         capped = True
         said.append("the title does not say who made the edit")
-    if (
-        candidate.source == SOUNDCLOUD
-        and not titles.split_names(candidate.artist or "") & mine.names
+    if candidate.source == SOUNDCLOUD and not titles.names_agree(
+        titles.split_names(candidate.artist or ""), mine.names
     ):
         capped = True
         said.append("uploaded by someone else")
