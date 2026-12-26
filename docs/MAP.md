@@ -441,6 +441,7 @@
 | `tests/test_db_taste.py` | taste-vector store tests (recommender-taste-llm-audio T1 — app/db_taste.py). |
 | `tests/test_decision_answers.py` | scripts/decision_answers.py: answers from the dev dashboard land in _decisions.toml and |
 | `tests/test_dev_dashboard.py` | Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadmap summary, |
+| `tests/test_downbeat.py` | Beat 1 of our own grid: the vote, the phrase windows and the cues that follow it. |
 | `tests/test_download_names_route.py` | ``POST /api/soundcloud/downloads/{sc_track_id}/names`` (artist hub T-31, Threat T18). |
 | `tests/test_download_registry.py` | Tests for app/download_registry.py — SoundCloud download dedup/history DB. |
 | `tests/test_duplicate_grouping.py` | Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location index. |

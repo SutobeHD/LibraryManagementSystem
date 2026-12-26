@@ -46,7 +46,8 @@ logger = logging.getLogger(__name__)
 # 8: all of the above — depth-aware entries (rekordbox / high), mood / genre_hint / stereo
 #    nullable, extras, regression BPM, comb refit, Rekordbox-faithful waveform values,
 #    per-file MP3 lead-in.
-ANALYSIS_VERSION = 8
+# 9: beat 1 voted over the whole track; phrase windows and phrase cues start on it.
+ANALYSIS_VERSION = 9
 
 USE_CONTENT_HASH = False  # opt-in: also compare a quick xxhash/md5 sample
 

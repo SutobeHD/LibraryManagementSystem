@@ -140,7 +140,7 @@ def _src(tmp_path, name="song.wav", size=2048):
 
 
 def test_version_bumped_for_depth_entries_and_regression_bpm():
-    assert ANALYSIS_VERSION == 8
+    assert ANALYSIS_VERSION == 9
     assert DEPTH_RANK == {"rekordbox": 0, "high": 1}
 
 

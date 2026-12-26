@@ -5403,6 +5403,12 @@ Unit tests for the pure comparison helpers in scripts/compare_rekordbox.py.
 - `test_rb_key_name_unknown_is_empty()`
 - `test_rb_key_names_maps_row_id_to_name()`
 - `test_rb_beats_read_through_pyrekordbox()`
+- `test_downbeat_same_numbers()`
+- `test_downbeat_our_grid_starts_later_with_the_right_number()`
+- `test_downbeat_shifted_by_two()`
+- `test_downbeat_off_beat_grid_never_agrees()`
+- `test_downbeat_half_tempo_is_not_the_same()`
+- `test_downbeat_nothing_to_compare()`
 - `test_default_master_db_found_under_appdata()`
 - `test_default_master_db_missing()`
 
@@ -5596,6 +5602,28 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `test_render_page_embeds_state_without_breaking_the_script_block()`
 - `test_page_escapes_hostile_text_in_every_section()`
 - `test_clicks_on_the_page_send_the_answer()`
+
+### `tests/test_downbeat.py`
+
+Beat 1 of our own grid: the vote, the phrase windows and the cues that follow it.
+
+- `test_vote_finds_the_beat_where_chord_and_bass_change()`
+- `test_vote_uses_the_whole_track_not_the_first_16_beats()`
+- `test_vote_follows_an_uneven_grid()`
+- `test_vote_takes_the_encoder_delay_off_the_beat_times()`
+- `test_too_few_beats_give_zero()`
+- `test_eight_beats_are_enough_and_silence_does_not_fail()`
+- `test_beats_past_the_end_of_the_audio_do_not_fail()`
+- `test_a_position_without_beats_gets_no_share()`
+- `test_without_a_clue_the_bar_starts_with_the_first_sound()`
+- `test_librosa_fallback_numbers_the_beats_by_the_vote()`
+- `test_phrases_without_start_are_unchanged()`
+- `test_phrase_windows_start_on_the_first_beat_1()`
+- `test_first_downbeat_time()`
+- `test_phrase_cues_land_on_a_beat_1()`
+- `test_cues_fall_back_to_the_nearest_beat_without_a_beat_1()`
+- `test_hot_cues_without_beats_keep_the_phrase_time()`
+- `test_full_analysis_with_a_late_first_beat_puts_phrases_and_cues_on_a_1()`
 
 ### `tests/test_download_names_route.py`
 
@@ -8894,6 +8922,7 @@ compare_rekordbox.py — A/B accuracy harness: our engine vs Rekordbox.
 - `key_relation()` — Classify the harmonic relation between two Camelot codes.
 - `bpm_relation()` — Classify our BPM vs Rekordbox's, accounting for octave (half/double) errors.
 - `beatgrid_metrics()` — Compare two beat-grids (lists of beat times in ms).
+- `downbeat_metrics()` — Compare the beat numbers of two grids, each a list of (time in ms, number 1-4).
 - `rb_key_name_to_camelot()` — Rekordbox key name ('11A', 'Am', 'Dbm', 'F#') -> Camelot code, '' when unknown.
 - `default_master_db()` — Rekordbox's own master.db path, or None.
 - `compare_track()` — Read RB analysis for one track and re-run ours; return a comparison row.
