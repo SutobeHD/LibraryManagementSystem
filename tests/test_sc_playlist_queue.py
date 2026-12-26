@@ -279,6 +279,7 @@ def test_a_library_track_is_linked_and_not_downloaded(downloader, db, pipeline, 
     _loads, _analyses, loaded = pipeline
     library = _library(tmp_path)
     task_id = _request(downloader, "5", sc_order=["5"], library=library, **_SC)
+    _wait_all(downloader, [task_id])
     task = downloader.get_task_status(task_id)
     assert (task["status"], task["duplicate"], task["local_track_id"]) == ("Linked", True, "77")
     row = download_registry.get_record("5")
@@ -291,6 +292,30 @@ def test_a_library_track_is_linked_and_not_downloaded(downloader, db, pipeline, 
     )
     assert _wait_all(downloader, [other]) == ["Completed"]
     assert loaded == ["6"]
+
+
+def test_linking_never_holds_up_the_request(
+    downloader, db, pipeline, tmp_path, monkeypatch
+) -> None:
+    """60 links in the request took about 10 s, the UI's request timeout."""
+    add, gate = db.add_track_to_playlist, threading.Event()
+    monkeypatch.setattr(db, "add_track_to_playlist", lambda *a: gate.wait(10) and add(*a))
+    library = _library(tmp_path)
+    ids = [_request(downloader, n, sc_order=["5", "6"], library=library, **_SC) for n in ("5", "6")]
+    tasks = [downloader.get_task_status(t) for t in ids]
+    assert all(t["duplicate"] and t["status"] in ("Queued", "Sorting") for t in tasks)
+    gate.set()
+    assert _wait_all(downloader, ids) == ["Linked"] * 2
+    assert db.members["List"] == ["77"]
+
+
+def test_a_failed_link_is_not_shown_as_linked(
+    downloader, db, pipeline, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(db, "add_track_to_playlist", lambda *_a: False)
+    task_id = _request(downloader, "5", library=_library(tmp_path), **_SC)
+    assert _wait_all(downloader, [task_id]) == ["Skipped"]
+    assert "SC_List" in downloader.get_task_status(task_id)["note"]
 
 
 # ── Order ───────────────────────────────────────────────────────────────────
