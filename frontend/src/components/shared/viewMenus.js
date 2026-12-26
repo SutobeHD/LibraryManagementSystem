@@ -290,7 +290,8 @@ export function rankingSourceMenuItems(source, a) {
 /** a: { copy, reveal, openUrl } */
 export function downloadTaskMenuItems(task, a) {
     const title = task.artist ? `${task.artist} - ${task.title || '?'}` : task.title || '';
-    const path = task.file_path || '';
+    // Convert on import: the track is the new file, its original may be in the backup folder.
+    const path = task.converted_path || task.file_path || '';
     const url = task._src === 'soundcloud' ? task.url || '' : '';
     return normalizeItems([
         title && {

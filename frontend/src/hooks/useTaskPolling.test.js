@@ -251,6 +251,14 @@ test('isTaskStartRequest matches task-starting mutations only', () => {
         true
     );
     assert.equal(isTaskStartRequest({ method: 'post', url: '/api/library/import-paths' }), true);
+    assert.equal(
+        isTaskStartRequest({ method: 'post', url: '/api/library/folder-watcher/add' }),
+        true
+    );
+    assert.equal(
+        isTaskStartRequest({ method: 'post', url: '/api/library/folder-watcher/remove' }),
+        false
+    );
     assert.equal(isTaskStartRequest({ method: 'get', url: '/api/soundcloud/download' }), false);
     assert.equal(isTaskStartRequest({ method: 'post', url: '/api/system/heartbeat' }), false);
     assert.equal(isTaskStartRequest(undefined), false);

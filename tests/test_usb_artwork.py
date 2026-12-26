@@ -195,3 +195,20 @@ def test_a_matching_library_cover_is_not_reencoded(
     monkeypatch.setattr(usb_artwork, "_extract_sidecar", boom)
 
     assert usb_artwork.write_artwork_pair(audio, 1, pioneer, manifest, library_image=library)
+
+
+def test_embedded_cover_of_a_wav_is_found(tmp_path: Path) -> None:
+    """The cover sits in the ID3 chunk inside the RIFF file (AIFF: same reader)."""
+    import wave
+
+    from app import audio_tags
+
+    path = tmp_path / "a.wav"
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(44100)
+        w.writeframes(bytes(2 * 4410))
+    assert usb_artwork._extract_embedded(path) is None
+    assert audio_tags.write_tags(path, {}, artwork=b"\xff\xd8cover", backup=False)
+    assert usb_artwork._extract_embedded(path) == b"\xff\xd8cover"

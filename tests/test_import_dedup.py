@@ -32,7 +32,7 @@ from typing import Any
 import httpx
 import pytest
 
-from app import import_tracker, main
+from app import folder_watcher, import_tracker, main
 from app.main import app
 
 LIBRARY_SIZE = 500
@@ -308,6 +308,79 @@ def test_scan_does_not_trust_a_resolve_memoised_before_it(
     _join_threads(f"scan-{scan.name}")
 
     assert imported == []
+
+
+def _statuses() -> dict[str, tuple[str, str]]:
+    """File name -> (source, end state) of every import task."""
+    tasks = import_tracker.get_all().values()
+    return {t["title"]: (t["source"], t["status"]) for t in tasks}
+
+
+def _fail_on(name: str) -> Callable[[Path], None]:
+    def hook(fp: Path) -> None:
+        if fp.name == name:
+            raise ValueError("cannot hold this file")
+
+    return hook
+
+
+def test_scan_imports_are_tasks(
+    tmp_path: Path,
+    library: SimpleNamespace,
+    imports: tuple[list[Path], list[Callable[[Path], None]]],
+    auth_token: dict[str, str],
+) -> None:
+    """The UI only learns from /api/import/tasks that new tracks are in the library."""
+    imports[1].append(_fail_on("bad.mp3"))
+    scan = tmp_path / "known"  # its five known files get no task
+    _touch(scan / "bad.mp3")
+    good = _touch(scan / "good.mp3")
+
+    r = _post("/api/library/scan-folder", {"path": str(scan)}, auth_token)
+    assert r.status_code == 200, r.text
+    _join_threads(f"scan-{scan.name}")
+
+    assert _statuses() == {
+        "good.mp3": ("scan-folder", "Completed"),
+        "bad.mp3": ("scan-folder", "Failed"),
+    }
+    (task,) = _tasks_by_path()[str(good)]
+    assert library.tracks[task["local_track_id"]]["path"] == str(good)
+    (bad,) = _tasks_by_path()[str(scan / "bad.mp3")]
+    assert bad["error"] == "cannot hold this file"
+
+
+def test_watched_folder_imports_are_tasks(
+    tmp_path: Path,
+    library: SimpleNamespace,
+    imports: tuple[list[Path], list[Callable[[Path], None]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The watcher as the app starts it: first scan of a folder, then a new file in it."""
+    imports[1].append(_fail_on("bad.mp3"))
+    watched = tmp_path / "known"
+    for name in ("first.mp3", "bad.mp3"):
+        _touch(watched / name)
+    monkeypatch.setattr(folder_watcher, "_instance", None)
+    monkeypatch.setattr(folder_watcher, "STABILITY_INTERVAL", 0.01)
+    monkeypatch.setattr(main.SettingsManager, "load", lambda: {"scan_folders": []})
+
+    main._start_folder_watcher()
+    watcher = folder_watcher.get_watcher()
+    assert watcher is not None
+    try:
+        watcher._initial_scan(watched)
+        assert _statuses() == {
+            "first.mp3": ("watch-folder", "Completed"),
+            "bad.mp3": ("watch-folder", "Failed"),
+        }
+        late = _touch(watched / "late.mp3")
+        watcher._run_import(str(late))
+        (task,) = _tasks_by_path()[str(late)]
+        assert (task["source"], task["status"]) == ("watch-folder", "Completed")
+        assert not hasattr(threading.current_thread(), "_lms_import_tid")
+    finally:
+        folder_watcher.shutdown_watcher()
 
 
 # ---------------------------------------------------------------------------
