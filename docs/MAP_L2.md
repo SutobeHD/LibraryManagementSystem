@@ -8996,6 +8996,12 @@ Record the user's answer to one open decision in docs/features/_decisions.toml.
 - `undo_answer()` — Take an answer back that is not in HEAD yet.
 - `pending_answers()` — Answered decisions that differ from HEAD: id -> can be taken back (HEAD has it open).
 
+### `scripts/dev/measure_upgrade_matching.py`
+
+Time the name + length matching of the upgrade finder (dev tool, < 1 minute).
+
+- `main()`
+
 ### `scripts/dev/phrase_spike.py`
 
 phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write.

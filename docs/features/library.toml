@@ -337,13 +337,14 @@ name = "Quality-Upgrade-Finder"
 status = "in_progress"
 branch = "feat/quality-upgrade-candidates"
 research = "library-quality-upgrade-finder"
-desc = "Pro Track Qualität messen (ffprobe + Spektral-Cutoff, Transcode-Erkennung), bessere Quellen vorschlagen; Swap via Format-Converter."
+desc = "Sucht für Tracks in Tier C/D in einem Ordner eine bessere Datei derselben Aufnahme, misst sie mit dem Quality-Audit und schlägt sie vor; annehmen/ablehnen merkt nur die Entscheidung. Tausch später via Format-Converter."
 user_part = "OK für das Paket-Update"
-paths = ["app/quality_engine.py", "tests/test_quality_engine.py"]
+paths = ["app/quality_audit/upgrade_match.py", "app/quality_audit/upgrade_store.py", "app/quality_audit/upgrades.py", "app/quality_audit/upgrade_routes.py", "scripts/dev/measure_upgrade_matching.py", "tests/test_quality_upgrades.py"]
+routes = ["/api/quality/upgrades"]
 depends_on = ["external-track-match", "format-converter", "quality-tiers-audit"]
-notes = "Messung (ffprobe, Spektral-Cutoff, Transcode-Erkennung, Tiers A-D) liefert seit 2026-12-02 quality-tiers-audit (app/quality_audit/, /api/quality/*, Store quality_audit.db) - Phase-1a/1b nicht neu bauen, Store + Re-Format-Plan (/api/quality/plan) konsumieren."
+notes = "T-10 2026-12-26 (nur Backend, keine Oberfläche): Suche über die App-Routen auf einer Kopie der master.db (5075 Tracks, 132 C/D als Ziel), Ordner mit 16 Dateien aus echter Musik: 4 Originale zu MP3-128-Tracks -> 2 angeboten, 1 zweifelhaft (Datei mit zwei ARTIST-Tags), 1 nicht (FLAC mit Kante bei 17 kHz = selbst fake); 8 WAV aus MP3 128 -> keine angeboten; 4 auf 90 s gekürzte -> nicht gepaart; Originale und master.db unverändert. 12 Dateien messen 8,0 s, 2. Lauf aus dem Store 1,7 s. Abgleich 50 000 Namen: 1,6 s zerlegen + 1,0 s für 500 Tracks, 11,5 s für alle 4963 (unter Last). Messung (ffprobe, Spektral-Cutoff, Transcode-Erkennung, Tiers A-D) liefert seit 2026-12-02 quality-tiers-audit (app/quality_audit/, /api/quality/*, Store quality_audit.db) - Phase-1a/1b nicht neu bauen, Store + Re-Format-Plan (/api/quality/plan) konsumieren."
 related = ["extended-remix-finder", "unified-downloader"]
-todo = ["Verdict-Heuristik auf die Tiers A-D umstellen", "librosa 0.10.1 -> 0.11.0 (CVE-Check)", "Phase-1a probe + Route", "Phase-3 Swap via format-swap trigger=quality_verdict"]
+todo = ["Oberfläche: Ordner wählen, Vorschläge mit Zweifeln zeigen, annehmen/ablehnen", "T-11 Swap angenommener Dateien via format-swap trigger=quality_verdict, davor Audio-Vergleich (Fingerprint): heute entscheiden nur Name + Länge", "Ordner außerhalb der erlaubten Wurzeln (Music, DJ Music, ...) gibt 403: Freigabe weiterer Ordner klären", "Ungemessene Tracks zählen nur nach Papier-Tier: fake 320 wird erst nach dem Quality-Scan zum Ziel", "Titel ohne lateinische Zeichen oder leer werden nie gepaart (22 von 4963)", "librosa 0.10.1 -> 0.11.0 (CVE-Check)"]
 
 [[feature]]
 id = "quality-settings-lossless-tagging"
