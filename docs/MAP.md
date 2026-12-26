@@ -569,6 +569,7 @@
 | `tests/test_usb_metadata_sync_modes.py` | USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice. |
 | `tests/test_usb_mysettings.py` | Tests for app/usb_mysettings.py — Pioneer MYSETTING file schema + I/O. |
 | `tests/test_usb_mysettings_roundtrip.py` | MYSETTING saves round-trip every option and keep what they do not change (PC test 2026-11-28). |
+| `tests/test_usb_offline_source.py` | A track whose PC file is out of reach keeps the file the last sync put on the stick. |
 | `tests/test_usb_play_history.py` | Plays a player recorded on the stick -> play counts of the library. |
 | `tests/test_usb_profile_route.py` | POST /api/usb/profiles merges a partial body into the stored profile (PC test 2026-11-22). |
 | `tests/test_usb_relocate.py` | Tests for the USB relocation pass (`app/usb_one_library.py`). |

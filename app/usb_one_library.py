@@ -18,6 +18,7 @@ import contextlib
 import errno
 import gc
 import hashlib
+import json
 import logging
 import os
 import shutil
@@ -28,7 +29,7 @@ from collections.abc import Callable, Generator, Iterable
 from pathlib import Path
 from typing import Any
 
-from . import usb_history
+from . import usb_artwork, usb_history
 
 
 def _copy_file_atomic(src: Path, dst: Path) -> None:
@@ -462,6 +463,7 @@ def _pick_candidate(
     expected: int,
     planned_dests: Counter[str],
     src: Path | None,
+    recorded: frozenset[str],
 ) -> tuple[Path | None, Path | None]:
     """The file already on the stick that `dest` should be fed from, or None.
 
@@ -477,6 +479,10 @@ def _pick_candidate(
     `Boys Noize/T/x` on a case-sensitive volume) and stays eligible — unless a second
     track plans the same folded path, which leaves nothing safe to pick.
 
+    `recorded` (`_recorded_files`) names one path per track of the last database write.
+    When `dest` is this track's recorded path, another recorded path is another track's
+    file, also when that track is not in the plan because its PC file is out of reach.
+
     Returns `(chosen, rejected)`; `rejected` names a same-name, same-size file whose
     bytes differed, for the report, and is only set when nothing was chosen.
     """
@@ -484,6 +490,8 @@ def _pick_candidate(
 
     def _claimed_by_another(p: Path) -> bool:
         folded = str(p).casefold()
+        if folded != own and own in recorded and folded in recorded:
+            return True
         return planned_dests.get(folded, 0) > (1 if folded == own else 0)
 
     cands = [
@@ -510,6 +518,7 @@ def _relocate_one(
     planned_dests: Counter[str],
     touched: set[Path],
     report: dict[str, Any],
+    recorded: frozenset[str],
 ) -> None:
     if contents not in dest.parents:
         report["skipped"] += 1
@@ -541,7 +550,7 @@ def _relocate_one(
         _reloc_detail(report, "case_rename", dest, source=str(actual))
         return
 
-    cand, rejected = _pick_candidate(index, dest, expected, planned_dests, src)
+    cand, rejected = _pick_candidate(index, dest, expected, planned_dests, src, recorded)
     if cand is None:
         report["skipped"] += 1
         if rejected is not None:
@@ -701,6 +710,22 @@ class FolderNames:
         return cur / dest.name
 
 
+def _recorded_files(root: Path) -> frozenset[str]:
+    """Case-folded files the last OneLibrary write recorded, one per track, any library."""
+    path = root / "PIONEER" / usb_history.STICK_TRACKS_NAME
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return frozenset()
+    except (OSError, ValueError) as exc:
+        logger.warning("[USB-relocate] %s not readable: %s", path.name, exc)
+        return frozenset()
+    tracks = data.get("tracks") if isinstance(data, dict) else None
+    if not isinstance(tracks, dict):
+        return frozenset()
+    return frozenset(str(root / str(p).lstrip("/")).casefold() for p in tracks.values())
+
+
 def relocate_audio_files(
     usb_root: str | Path,
     planned: Iterable[tuple[Path | None, Path]],
@@ -715,7 +740,8 @@ def relocate_audio_files(
     path change with a rename.
 
     `planned` is one `(local source, wanted USB destination)` pair per track; an
-    entry whose source is missing locally is left to the copy phase. Nothing
+    entry whose source is missing locally is left to the copy phase (its destination
+    still counts as taken: a file already there is not moved away). Nothing
     outside `contents_dir` is ever touched, and a file only becomes a candidate
     when it carries the destination's filename AND the source's exact byte size
     AND is not itself another track's planned destination.
@@ -750,10 +776,11 @@ def relocate_audio_files(
         return report
 
     planned_dests = Counter(str(d).casefold() for _, d in entries)
+    recorded = _recorded_files(root)
     touched: set[Path] = set()
     for src, dest in entries:
         try:
-            _relocate_one(contents, src, dest, index, planned_dests, touched, report)
+            _relocate_one(contents, src, dest, index, planned_dests, touched, report, recorded)
         except OSError as exc:
             report["errors"] += 1
             _reloc_detail(report, "error", dest, error=str(exc))
@@ -975,6 +1002,12 @@ class OneLibraryUsbWriter:
         history_counts: dict[str, int] | None = None
         template_rows: list = []
         not_kept = ""
+        # Read before anything on the stick changes; used on a template rebuild only.
+        known_paths = (
+            usb_history.load_stick_tracks(self.pioneer, self._library_id)
+            if self._library_id
+            else {}
+        )
         try:
             history = usb_history.read_stick_history(self.db_path)
         except usb_history.StickDbUnreadable as exc:
@@ -987,6 +1020,10 @@ class OneLibraryUsbWriter:
             plan, history_counts, not_kept = self._history_plan(
                 history, all_tracks, audio_copy, source, template_rows
             )
+        # Before the template replaces the database that says whose cover is whose.
+        kept_covers = (
+            self._kept_covers(all_tracks, known_paths) if audio_copy and plan is None else {}
+        )
         if not_kept:
             aside = usb_history.set_aside(self.db_path, self.pioneer)
             if aside:
@@ -1106,7 +1143,6 @@ class OneLibraryUsbWriter:
         skipped_overflow = 0
         # Which artwork image ids the new database points at, and from which
         # source image each was made (rewrite on change, prune the rest).
-        from . import usb_artwork
 
         art_manifest = usb_artwork.load_manifest(self.pioneer)
         art_live: set[int] = set()
@@ -1117,16 +1153,34 @@ class OneLibraryUsbWriter:
         # Stage 1b — relocation. An artist rename (merge) changes only where a
         # track belongs, so move what is already on the stick before the copy
         # phase decides it is missing and rewrites gigabytes.
+        # Track index -> file of the last sync, for a PC file out of reach (template only).
+        offline: dict[int, Path] = {}
         if audio_copy:
             raw: list[tuple[Path, Path]] = []
-            for t in all_tracks[:slot_count]:
+            online: list[int] = []  # track index per `raw` entry
+            for i, t in enumerate(all_tracks[:slot_count]):
                 p = Path(t["path"]) if t.get("path") else None
-                if p is None or not _exists_safe(p):
+                if p is None:
                     continue
-                raw.append((p, self._raw_dest(t, p)))
-            # One spelling per case-folded folder before anything moves or copies.
-            self._names.settle(d for _, d in raw)
+                if _exists_safe(p):
+                    raw.append((p, self._raw_dest(t, p)))
+                    online.append(i)
+                elif plan is None:
+                    known = self._known_stick_file(
+                        known_paths.get(str(t.get("id")), ""), t, p, source
+                    )
+                    if known is not None:
+                        offline[i] = known
+            # One spelling per case-folded folder before anything moves or copies. A
+            # folder that holds an offline track's file keeps the one it has.
+            self._names.settle([*(d for _, d in raw), *offline.values()])
             planned: list[tuple[Path | None, Path]] = [(p, self._names.apply(d)) for p, d in raw]
+            offline = self._own_files(
+                offline,
+                dict(zip(online, (d for _, d in planned), strict=True)),
+                [known_paths.get(str(t.get("id")), "") for t in all_tracks],
+            )
+            planned += [(None, d) for d in offline.values()]
             reloc = relocate_audio_files(self.usb_root, planned, contents_dir=self.music_dir)
             if any(reloc[k] for k in ("relocated", "copied", "collisions", "errors")):
                 yield {
@@ -1197,6 +1251,11 @@ class OneLibraryUsbWriter:
                     usb_rel_path = slot.path
                     audio_on_stick = self._on_stick(slot.path)
                     no_pc_file += 1
+                elif i in offline and _exists_safe(offline[i]):
+                    # The same on a template rebuild, from the paths of the last sync.
+                    audio_on_stick = offline[i]
+                    usb_rel_path = self._usb_rel(audio_on_stick)
+                    no_pc_file += 1
                 else:
                     usb_rel_path = ""
                     audio_on_stick = None
@@ -1206,7 +1265,9 @@ class OneLibraryUsbWriter:
                 slot.title_for_search = (t.get("title") or "").lower()
                 slot.subtitle = ""
                 slot.path = usb_rel_path
-                slot.file_name = src_path.name if src_path else ""
+                # Offline: the library may name another format by now (x.aiff for x.mp3).
+                named = audio_on_stick if i in offline and audio_on_stick else src_path
+                slot.file_name = named.name if named else ""
                 slot.dj_comment = t.get("comment") or ""
                 # round, not int: 127.96 * 100 is 12795.999..., which int() cuts to 127.95.
                 slot.bpmx100 = round((t.get("bpm") or 0) * 100)
@@ -1249,10 +1310,22 @@ class OneLibraryUsbWriter:
                 # slot) at the small variant. Done BEFORE update_content so the
                 # FK stays valid in case the user-data overlay shifts image_id.
                 art_id: int | None = None
-                if src_path is not None and _exists_safe(src_path):
+                art_src = src_path if _exists_safe(src_path) else None
+                if art_src is None and plan is None:
+                    # A template slot's image id may have shown another track's cover
+                    # last time: made anew, from the library or the file on the stick.
+                    art_src = audio_on_stick
+                if art_src is not None:
                     try:
                         art_id = self._write_track_artwork(
-                            db, slot, src_path, art_manifest, t.get("artwork")
+                            db,
+                            slot,
+                            art_src,
+                            art_manifest,
+                            t.get("artwork"),
+                            kept_covers.get(usb_history.path_key(usb_rel_path))
+                            if i in offline
+                            else None,
                         )
                     except Exception as exc:
                         logger.debug(
@@ -1557,6 +1630,98 @@ class OneLibraryUsbWriter:
     def _on_stick(self, usb_path: str | None) -> Path:
         """The file a DB row's path (`/Contents/...`) names on this stick."""
         return self.usb_root / (usb_path or "").lstrip("/")
+
+    def _known_stick_file(self, usb_path: str, track: dict, src_path: Path, source) -> Path | None:
+        """The file the last sync recorded for this track, when it can be used.
+
+        `usb_path` comes from a file on a removable drive: only an existing file that
+        resolves inside `Contents/` counts. Without stable track ids (an XML library
+        re-created with new ids) the id may name another song now, so there the path
+        must be the one this track's artist, title and file name lead to.
+        """
+        if not usb_path:
+            return None
+        try:
+            contents = self.music_dir.resolve()
+            found = self._on_stick(usb_path).resolve()
+            if not found.is_relative_to(contents):
+                logger.warning(
+                    "[OneLibrary] recorded path of track %s is outside Contents, ignored: %r",
+                    track.get("id"),
+                    usb_path,
+                )
+                return None
+            if not found.is_file():
+                return None
+        except (OSError, ValueError, RuntimeError) as exc:  # unreadable, NUL, symlink loop
+            logger.warning(
+                "[OneLibrary] recorded path of track %s not usable: %s", track.get("id"), exc
+            )
+            return None
+        path = self._on_stick(usb_path)
+        # Else as recorded: resolve() spells a folder ending in a dot without it on
+        # Windows, and the path would no longer match the record and the planned one.
+        if ".." in path.parts or not path.is_relative_to(self.music_dir):
+            path = self.music_dir / found.relative_to(contents)
+        if getattr(source, "mode", "") != "live":
+            wanted = self._raw_dest(track, src_path)
+            if usb_history.path_key(str(path)) != usb_history.path_key(str(wanted)):
+                return None
+        return path
+
+    def _own_files(
+        self, offline: dict[int, Path], online: dict[int, Path], recorded: list[str]
+    ) -> dict[int, Path]:
+        """`offline` without the files that belong to another track.
+
+        Both map a track index to its file on the stick, `recorded` is each track's
+        path of the last sync. Library duplicates (same artist, title and file name in
+        two PC folders) share one file: when the last sync recorded it for all of them,
+        they all keep it. Otherwise a reachable track wins, then the first one.
+        """
+
+        def recorded_there(i: int, key: str) -> bool:
+            return usb_history.path_key(recorded[i]) == key
+
+        takers: dict[str, list[int]] = {}
+        for i, path in online.items():
+            takers.setdefault(usb_history.path_key(self._usb_rel(path)), []).append(i)
+        own: dict[int, Path] = {}
+        for i, path in offline.items():
+            key = usb_history.path_key(self._usb_rel(path))
+            others = takers.setdefault(key, [])
+            if others and not all(recorded_there(j, key) for j in (i, *others)):
+                logger.warning("[OneLibrary] %s belongs to another track, not used twice", path)
+                continue
+            others.append(i)
+            own[i] = path
+        return own
+
+    def _kept_covers(
+        self, tracks: list[dict], known_paths: dict[str, str]
+    ) -> dict[str, usb_artwork.KeptCover]:
+        """Covers of the last sync by stick path key, for the tracks that may need them.
+
+        Those are the ones with the PC file out of reach and no cover in the library:
+        theirs may come from an image file in the PC folder, which is not on the stick.
+        """
+        from .library_artwork import library_artwork_file
+
+        keys = {
+            usb_history.path_key(known)
+            for t in tracks
+            if (known := known_paths.get(str(t.get("id")), ""))
+            and t.get("path")
+            and not _exists_safe(Path(t["path"]))
+            and library_artwork_file(t.get("artwork")) is None
+        }
+        images = usb_history.read_cover_images(self.db_path, keys)
+        manifest = usb_artwork.load_manifest(self.pioneer)
+        covers = {
+            key: usb_artwork.read_kept_cover(self.pioneer, image_id, path, manifest)
+            for key, (image_id, path) in images.items()
+        }
+        return {key: cover for key, cover in covers.items() if cover is not None}
 
     def _row_file_on_stick(self, row, plan: usb_history.SlotPlan) -> bool:
         """True for a row the track already had, whose audio file is on the stick."""
@@ -2250,6 +2415,7 @@ class OneLibraryUsbWriter:
         audio_path: Path,
         manifest: dict[str, str] | None = None,
         library_artwork: str | None = None,
+        kept_cover: usb_artwork.KeptCover | None = None,
     ) -> int | None:
         """Generate the bucketed artwork pair for one track and update the
         OneLibrary `image` row to point at the small JPEG.
@@ -2257,13 +2423,14 @@ class OneLibraryUsbWriter:
         `library_artwork` is the track's artwork path in the library
         (master.db ImagePath), resolved like `GET /api/artwork` does: the cover
         the app and Rekordbox show wins over the file's embedded/sidecar art.
+        `kept_cover` is the last sync's cover, used when none of them gives one: the
+        image file beside the PC file is out of reach with it.
 
         Reuses whichever image_id the placeholder slot already references
         (template-baseline images carry empty paths after anonymisation).
         Returns the image id when the track has a cover on the stick, else None.
         The legacy export.pdb reads the same image rows (`_write_pdb_from_db`).
         """
-        from . import usb_artwork
         from .library_artwork import library_artwork_file
 
         image_id = getattr(slot, "image_id", None)
@@ -2286,6 +2453,8 @@ class OneLibraryUsbWriter:
             manifest,
             library_image=library_artwork_file(library_artwork),
         )
+        if not result and kept_cover is not None and manifest is not None:
+            result = usb_artwork.write_kept_cover(kept_cover, int(image_id), self.pioneer, manifest)
         if not result:
             return None  # no cover: `_clear_image_paths` empties the row's path
 

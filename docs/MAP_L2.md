@@ -1917,6 +1917,9 @@ USB artwork extraction + bucketed write to PIONEER/Artwork/.
 - `load_manifest()` — {image id: source digest} of the artwork on the stick; empty when unreadable.
 - `save_manifest()`
 - `write_artwork_pair()` — Extract+write small/medium artwork JPEGs to the bucketed CDJ layout.
+- `KeptCover` — The two JPEGs the last sync wrote for a track, and the digest of their source.
+- `read_kept_cover()` — The cover an image row of the old stick database points at, or None.
+- `write_kept_cover()` — Write a cover of the last sync under the image id its track has now.
 - `prune_artwork()` — Delete artwork files no image row of the new database points at.
 - `usb_relative_path()` — Return the relative path string used inside the OneLibrary `image` row.
 
@@ -1932,6 +1935,7 @@ Play history a player recorded on a stick, kept across a re-sync.
 - `  StickHistory.played()` — Content rows with at least one play.
 - `SlotPlan` — Content row per track on a kept stick DB.
 - `read_stick_history()` — History lists, plays and content rows of the stick DB, or None.
+- `read_cover_images()` — Cover of the content rows at `keys` (`path_key`s): key -> (image id, image path).
 - `plan_slots()` — Give each track the stick row that already holds its file.
 - `set_aside()` — Move the stick DB to `folder` before the template replaces it; the new name, or "".
 - `carried()` — Plays whose content row a track keeps.
@@ -8546,6 +8550,27 @@ MYSETTING saves round-trip every option and keep what they do not change (PC tes
 - `stick()`
 - `test_route_refuses_a_bad_value_and_writes_nothing()`
 - `test_route_writes_play_mode_continue()`
+
+### `tests/test_usb_offline_source.py`
+
+A track whose PC file is out of reach keeps the file the last sync put on the stick.
+
+- `test_file_of_an_offline_track_is_not_moved_to_its_twin()` — Two library tracks with the same bytes and file name; one music drive is off.
+- `test_later_pass_without_the_offline_track_leaves_its_file()` — The rekordbox.xml pass plans only reachable files: the recorded paths tell it.
+- `test_renamed_artist_still_moves_the_recorded_file()`
+- `test_broken_record_does_not_stop_relocation()`
+- `lib()` — `lib(n)`: a live library of n tracks, each with its own embedded cover.
+- `test_offline_tracks_keep_path_cover_and_file_fields_over_two_syncs()`
+- `test_offline_track_renamed_in_the_library_keeps_its_old_file()`
+- `test_folder_of_an_offline_file_is_not_restyled()`
+- `test_file_missing_on_the_stick_too_gives_an_empty_path()`
+- `test_paths_recorded_for_another_library_are_not_used()`
+- `test_recorded_paths_outside_contents_are_ignored()`
+- `test_one_file_never_goes_to_two_tracks()`
+- `test_library_duplicates_share_their_file_while_offline()` — Same artist, title and file name in two PC folders: one file, two rows.
+- `test_cover_from_the_pc_folder_survives_without_the_pc_file()` — Folder.jpg is never copied to the stick: the cover of the last sync stays.
+- `test_cover_path_outside_the_artwork_folder_is_not_read()`
+- `test_xml_library_needs_the_path_the_track_leads_to()` — Ids of an XML library are not stable: id 1001 may be another song after a re-import.
 
 ### `tests/test_usb_play_history.py`
 
