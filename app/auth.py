@@ -34,20 +34,19 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import Header, HTTPException
-from platformdirs import user_data_dir
 
 from app.auth_db import paired_token_valid
+from app.data_dir import app_data_dir
 from app.security_compare import safe_compare
 
 logger = logging.getLogger("APP_AUTH")
 
-_APP_DIRNAME = "MusicLibraryManager"
 _TOKEN_FILENAME = ".session-token"
 
 
 def _token_file_path() -> Path:
     """Resolve the absolute path of the session-token file."""
-    base = Path(user_data_dir(_APP_DIRNAME, appauthor=False, roaming=False))
+    base = app_data_dir()
     return base / _TOKEN_FILENAME
 
 
