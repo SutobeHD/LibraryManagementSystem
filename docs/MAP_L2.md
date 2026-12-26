@@ -7188,6 +7188,67 @@ Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter.
 - `test_ttl_purge()`
 - `test_auth_before_ratelimit()` — Unauth + over-limit MUST surface as 401, not 429.
 
+### `tests/test_rb_sandbox.py`
+
+scripts/rb_sandbox.py on made-up Pioneer trees (plan Step 8.0, T57 + T58, TM14).
+
+- `World` — What the stubs report: network, running programs, answers of the user.
+- `world()`
+- `put()`
+- `settings_xml()`
+- `file_count()` — Analysis files in the tree; tests that prove a full round trip raise it to 300.
+- `roots()` — A Pioneer tree with umlauts, long paths, empty folders and read-only files.
+- `digest_tree()` — Independent of the script's own compare: every file, folder and hash of the 3 folders.
+- `do_backup()`
+- `change_live()` — What a session leaves behind: changed, added and deleted files, a new folder.
+- `run()`
+- `answers()`
+- `test_backup_verify_restore()`
+- `test_damaged_backup_is_refused()`
+- `test_manifest_with_unsafe_path_is_refused()`
+- `test_restore_brings_back_missing_and_removes_new_folders()`
+- `set_aside()`
+- `test_restore_of_an_old_stamp_asks_first()` — A wrong but valid stamp must not replace weeks of work without a word.
+- `test_restore_checks_the_new_folder_before_the_swap()`
+- `test_restore_looks_again_right_before_the_swap()` — Copying takes minutes: Rekordbox can be opened or the network come up in between.
+- `test_unreadable_session_stops_restore_before_the_swap()`
+- `test_hidden_files_stay_hidden_but_not_in_the_sandbox_copy()`
+- `test_killed_restore_recovers_on_second_run()`
+- `Killed` — Ends the run like a kill: no handler of the script catches it.
+- `die_at()`
+- `test_half_done_restore_of_an_old_stamp_is_named()`
+- `test_restore_killed_after_the_last_swap()` — Swapped, but killed before the check: nothing is half done once a run has checked it.
+- `test_right_stamp_without_a_watch_is_no_dead_end()` — Script and guide both say that `j` is the answer when the stamp is right.
+- `test_other_stamp_after_interrupted_restore_leaves_no_dead_end()`
+- `test_failed_swap_is_undone()`
+- `test_file_held_open_by_another_process()`
+- `test_backup_refuses_exclusively_locked_file()`
+- `test_refuses_online_running_real_path_and_flags_outside_changes()`
+- `test_offline_check_and_watch()`
+- `test_watch_ends_with_the_session()` — Going online after "Gleich" is allowed, even with the watch window still open.
+- `test_a_watch_that_cannot_read_the_network_is_not_a_pass()`
+- `test_adapters_up_ignores_loopback()`
+- `test_only_a_strict_stamp_is_accepted()`
+- `test_unknown_stamp_and_other_systems()`
+- `test_deletes_only_inside_the_sandbox_copy()` — No code path removes a backup or a replaced folder (T57).
+- `test_no_space_changes_nothing()`
+- `test_second_window_is_refused()`
+- `test_file_names_the_output_cannot_show()` — `verify STEMPEL > datei.txt` writes cp1252, which has no note sign.
+- `test_every_command_of_the_guide_is_a_full_line_that_exists()`
+- `make_link()`
+- `test_links_are_reported_and_not_followed()`
+- `test_linked_rekordbox_folder_is_refused()`
+- `test_library_at_another_place_is_refused()`
+- `test_backup_after_unfinished_session_asks()`
+- `fake_rekordbox()` — `opens` = the folder our stand-in for Rekordbox writes to.
+- `assert_app_uses_the_copy()` — The lines printed after a passed probe send the app, too, to the copy.
+- `test_probe_pass()`
+- `test_probe_fail_when_the_real_library_opens()`
+- `test_probe_needs_a_change_in_the_copy()`
+- `test_probe_refuses_old_backup_and_foreign_settings()`
+- `test_newest_rekordbox_starts_with_the_copy_as_appdata()`
+- `writable_again()` — Read-only files would keep pytest from cleaning up on Windows.
+
 ### `tests/test_rbep_parser.py`
 
 Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser.
@@ -10097,6 +10158,76 @@ Extract the deploy-ready prompt from a routine .md file.
 - `cmd_check()`
 - `cmd_print_one()`
 - `cmd_print_all()`
+- `main()`
+
+### `scripts/rb_sandbox.py`
+
+rb_sandbox.py - lets the owner check app changes in the real Rekordbox without risk.
+
+- `Refusal` — The script stops here.
+- `Roots` — Every location the script touches.
+- `  Roots.pioneer()`
+- `  Roots.local_pioneer()`
+- `  Roots.store()`
+- `  Roots.env()`
+- `  Roots.env_roaming()`
+- `  Roots.env_local()`
+- `  Roots.backup()`
+- `  Roots.session()`
+- `is_windows()`
+- `real_roots()` — The real folders of this Windows user.
+- `ensure_sandbox_path()` — Refuse every write target that is not inside the sandbox copy.
+- `adapters_up()` — Names of all network adapters that are up, loopback left out.
+- `rekordbox_programs()` — Rekordbox and its helper programs that run right now.
+- `app_programs()` — The installed app, its sidecar, or a development backend.
+- `require_offline_and_closed()`
+- `NetworkWatch` — Checks the adapters every few seconds; one hit makes the session invalid.
+- `  NetworkWatch.check()`
+- `  NetworkWatch.run()`
+- `Tree`
+- `  Tree.size()`
+- `  Tree.state()`
+- `scan_tree()` — All files, folders and links below `root`, relative with "/".
+- `copy_hidden()` — Give a file or folder the hidden + system flags of the original.
+- `make_writable()` — Windows refuses to overwrite read-only and also hidden files.
+- `copy_file()` — Copy one file to disk (flushed) with times and attributes.
+- `Folder` — One backed-up folder as the manifest knows it.
+- `Manifest`
+- `  Manifest.file_count()`
+- `  Manifest.links()`
+- `  Manifest.to_json()`
+- `  Manifest.from_json()` — Raises ValueError / KeyError / TypeError when the text is not a safe manifest.
+- `compare_folder()` — Differences between a folder on disk and the manifest; empty = byte-identical.
+- `compare_live()`
+- `outside_state()` — Sizes and times of all other files in both Pioneer trees (names only, no content).
+- `compare_outside()`
+- `parse_stamp()`
+- `read_session()`
+- `mark_session()`
+- `close_session()` — The real folders equal the backup again, or the user gave the session up.
+- `unfinished_sessions()` — Stamps of sessions that were started and never ended with verify or restore.
+- `locked()` — One run at a time.
+- `require_space()`
+- `load_verified()` — The manifest of a backup, after every byte of the backup was checked against it.
+- `interrupted_restores()` — (folder name, stamp) of every restore that was started and not finished.
+- `replaced_folders()` — Names of the folders a restore with this time has set aside.
+- `half_done_restore()` — Time of a restore of this stamp that replaced folders and never got to its end.
+- `require_no_interrupted_restore()`
+- `configured_db_dirs()` — Folders Rekordbox's settings name as home of master.db (they are absolute paths).
+- `require_db_in()`
+- `backup()` — Full verified copy of the Rekordbox folders.
+- `Swap`
+- `confirm_restore()` — A wrong but valid stamp would replace weeks of work: ask before going back that far.
+- `restore()` — Put the Rekordbox folders back.
+- `verify()` — Real folders against the backup.
+- `refresh_env()` — Make the sandbox copy equal to the backup, then point its settings at the copy.
+- `redirect_settings()` — Rekordbox stores absolute paths of its library: rewrite them inside the copy.
+- `write_marker()` — Create the empty marker playlist in the copy, never in the real master.db.
+- `find_rekordbox()` — The newest installed rekordbox.exe.
+- `start_rekordbox()`
+- `probe()` — Does Rekordbox follow APPDATA to the copy?
+- `offline_check()`
+- `build_parser()`
 - `main()`
 
 ### `scripts/regen_maps.py`
