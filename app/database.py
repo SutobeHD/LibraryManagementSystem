@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
+from . import playlist_tree
 from .library_files import (
     FileState,
     LibraryFileExists,
@@ -780,18 +781,8 @@ class RekordboxXMLDB:
         """Build hierarchical tree (same shape as LiveRekordboxDB.get_playlist_tree)."""
         if not self.playlists:
             return []
-        node_map = {r["ID"]: {**r, "Children": []} for r in self.playlists}
-        tree = []
-        for r in self.playlists:
-            pid = r.get("ParentID")
-            if pid in node_map:
-                node_map[pid]["Children"].append(node_map[r["ID"]])
-            elif str(pid).upper() == "ROOT":
-                tree.append(node_map[r["ID"]])
-        for node in node_map.values():
-            node["Children"].sort(key=lambda x: x.get("Seq", 0))
-        tree.sort(key=lambda x: x.get("Seq", 0))
-        return tree
+        tree, strays = playlist_tree.build_tree(self.playlists)
+        return tree + strays
 
     def remove_track_from_playlist(self, pid, tid):
         """Remove track tid from playlist pid (does not delete from collection)."""
@@ -839,6 +830,7 @@ class RekordboxXMLDB:
         """Move playlist node. position can be:
         - int (XML-native order)
         - "inside"/"before"/"after" with target_id (Live-DB style)
+        Returns False for a parent that is no folder or lies below the node itself.
         """
         node = self.find_playlist(pid)
         if not node:
@@ -849,20 +841,12 @@ class RekordboxXMLDB:
         elif position in ("before", "after") and target_id:
             sibling = self.find_playlist(target_id)
             if sibling:
-                new_parent_id = sibling.get("ParentID") or "ROOT"
-        # Cycle protection
-        target = (
-            self.find_playlist(new_parent_id) if new_parent_id and new_parent_id != "ROOT" else None
-        )
-        if target:
-            cur = target
-            while cur:
-                if str(cur.get("ID")) == str(pid):
-                    logger.warning("move_playlist: cycle detected")
-                    return False
-                pp = cur.get("ParentID")
-                cur = self.find_playlist(pp) if pp and pp != "ROOT" else None
-        node["ParentID"] = str(new_parent_id) if new_parent_id else "ROOT"
+                new_parent_id = playlist_tree.shown_parent(self.playlists, sibling)
+        refusal = playlist_tree.move_refusal(self.playlists, str(pid), new_parent_id)
+        if refusal:
+            logger.warning("op=move_playlist pid=%s refused: %s", pid, refusal)
+            return False
+        node["ParentID"] = "ROOT" if playlist_tree.is_root(new_parent_id) else str(new_parent_id)
         if isinstance(position, int):
             self.playlists.remove(node)
             siblings = [p for p in self.playlists if p.get("ParentID") == node["ParentID"]]
@@ -881,14 +865,7 @@ class RekordboxXMLDB:
         if not node:
             return False
 
-        def _collect_descendants(parent_id):
-            result = [parent_id]
-            for p in self.playlists:
-                if p.get("ParentID") == parent_id:
-                    result.extend(_collect_descendants(str(p.get("ID"))))
-            return result
-
-        to_delete = set(_collect_descendants(pid))
+        to_delete = playlist_tree.descendants(self.playlists, pid)
         self.playlists = [p for p in self.playlists if str(p.get("ID")) not in to_delete]
         for did in to_delete:
             self.playlists_tracks.pop(did, None)

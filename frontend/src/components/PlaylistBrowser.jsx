@@ -16,6 +16,13 @@ import api, {
 import { log } from '../utils/log';
 import { SEARCH_SYNTAX_HINT, filterTracks } from '../utils/trackSearch';
 import { labelPlaylistsSummary } from '../utils/labelPlaylists';
+import {
+    canDrop,
+    dropPosition,
+    findParentId,
+    isInSubtree,
+    requireSuccess,
+} from '../utils/playlistTree';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
 import { refreshTracks } from '../utils/trackRefresh';
 import { useToast } from './ToastContext';
@@ -105,7 +112,7 @@ const PlaylistNode = ({
         const h = rect.height;
         if (y < h * 0.25) setDragOver('top');
         else if (y > h * 0.75) setDragOver('bottom');
-        else setDragOver('center');
+        else setDragOver(isFolder ? 'center' : 'bottom');
         e.dataTransfer.dropEffect = 'move';
     };
 
@@ -120,7 +127,7 @@ const PlaylistNode = ({
             if (!data.id || data.id === node.ID) return;
             const position =
                 dragOver === 'top' ? 'before' : dragOver === 'bottom' ? 'after' : 'inside';
-            if (onMoveNode) onMoveNode(data.id, node.ID, position);
+            if (onMoveNode) onMoveNode(data.id, node.ID, dropPosition(node, position));
         } catch (err) {
             console.error('Drop failed', err);
         }
@@ -466,10 +473,13 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
             return;
         }
         try {
-            await api.post('/api/playlists/rename', { pid: renameNode.ID, name: newName });
+            requireSuccess(
+                await api.post('/api/playlists/rename', { pid: renameNode.ID, name: newName })
+            );
             loadTree();
             toast.success('Renamed successfully');
         } catch (err) {
+            loadTree();
             toast.error('Failed to rename.');
         }
         setRenameNode(null);
@@ -522,14 +532,16 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         )
             return;
         try {
-            await api.post('/api/playlists/delete', { pid: node.ID });
+            requireSuccess(await api.post('/api/playlists/delete', { pid: node.ID }));
             loadTree();
-            if (selectedPlaylist?.ID === node.ID) {
+            // Deleting a folder deletes the playlists in it, the open one too.
+            if (selectedPlaylist && isInSubtree(tree, node.ID, selectedPlaylist.ID)) {
                 setSelectedPlaylist(null);
                 setShowCollection(true);
             }
             toast.success(`"${node.Name}" deleted.`);
         } catch (err) {
+            loadTree();
             toast.error('Failed to delete.');
         }
     };
@@ -579,7 +591,9 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
 
     const handleAddToPlaylist = async (playlistId, trackId) => {
         try {
-            await api.post('/api/playlists/add-track', { pid: playlistId, track_id: trackId });
+            requireSuccess(
+                await api.post('/api/playlists/add-track', { pid: playlistId, track_id: trackId })
+            );
             toast.success('Track added to playlist!');
             if (selectedPlaylist?.ID === playlistId) handleSelect(selectedPlaylist);
         } catch (err) {
@@ -588,35 +602,19 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
     };
 
     const handleMoveNode = async (sourceId, targetId, position = 'inside') => {
+        if (!canDrop(tree, sourceId, targetId, position)) return;
         try {
-            let actualParentId = 'ROOT';
-
-            if (position === 'inside') {
-                actualParentId = targetId;
-            } else {
-                // Sibling move: inherit target's parent
-                const findParent = (nodes, tid) => {
-                    for (const n of nodes) {
-                        if (n.Children && n.Children.some((c) => c.ID === tid)) return n.ID;
-                        if (n.Children) {
-                            const found = findParent(n.Children, tid);
-                            if (found) return found;
-                        }
-                    }
-                    return 'ROOT';
-                };
-                actualParentId = findParent(tree, targetId);
-            }
-
-            await api.post('/api/playlists/move', {
+            const res = await api.post('/api/playlists/move', {
                 pid: sourceId,
-                parent_id: actualParentId,
+                parent_id: position === 'inside' ? targetId : findParentId(tree, targetId),
                 target_id: targetId,
                 position: position,
             });
+            requireSuccess(res);
             loadTree();
             toast.success('Item moved successfully!');
         } catch (err) {
+            loadTree();
             toast.error('Failed to move item.');
         }
     };
