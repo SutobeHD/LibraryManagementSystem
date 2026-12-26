@@ -767,6 +767,7 @@ Genre suggestions from the genre-atlas snapshot (read-only, explainable).
 - `GenreAtlas` — In-memory index over the atlas snapshot.
 - `  GenreAtlas.load()`
 - `  GenreAtlas.info()`
+- `  GenreAtlas.library_counts()` — Tracks per atlas genre id, given the genre tag of every library track.
 - `  GenreAtlas.suggest()` — Ranked candidate genres with reasons.
 - `get_atlas()` — Process-wide atlas instance (the snapshot is read-only at runtime).
 - `library_spelling()` — The user's own spelling of a candidate genre if the library already uses it.
@@ -5824,6 +5825,15 @@ Tests for app.genre_atlas: matching logic on a synthetic atlas + integrity of th
 - `test_snapshot_suggests_hard_house_for_daddy_trance()`
 - `test_snapshot_bare_raw_label_resolves_by_tempo()` — 'Raw' is a tag (raw techno, hard techno, rawstyle, ...), not an alias of one genre.
 - `test_snapshot_suggests_hard_bounce_for_240kmh_upload()`
+- `test_library_counts_use_the_library_spelling_rule()`
+- `test_ties_follow_the_library_then_the_bpm_distance()`
+- `test_without_a_tagged_library_only_the_bpm_distance_orders()`
+- `test_same_distance_falls_back_to_the_genre_id()`
+- `test_the_library_never_beats_a_better_score()`
+- `test_snapshot_ambiguous_label_offers_its_own_genre()`
+- `test_snapshot_longer_label_does_not_offer_the_shorter_genre()`
+- `test_snapshot_labels_without_an_own_genre_stay_as_they_are()`
+- `test_snapshot_every_label_offers_the_genre_of_the_same_name()`
 
 ### `tests/test_genre_atlas_routes.py`
 
@@ -5836,6 +5846,8 @@ Route tests for the genre-atlas hints (app/main.py).
 - `test_track_route_404_for_unknown_track()`
 - `test_track_route_fills_library_spelling()`
 - `test_track_route_library_genre_none_without_match()`
+- `test_track_route_orders_ties_by_the_library_and_follows_edits()`
+- `test_track_route_does_not_count_the_track_itself()`
 
 ### `tests/test_genre_hint_accuracy.py`
 
@@ -5845,6 +5857,7 @@ The accuracy measurement counts what it claims to count (scripts/genre_hint_accu
 - `test_strip_my_tags_keeps_the_rest_of_the_comment()`
 - `test_truth_uses_the_feature_normalisation()`
 - `test_my_tags_do_not_count_as_a_blind_hit()`
+- `test_ties_use_the_library_without_the_measured_track()`
 - `test_real_appdata_is_refused()`
 
 ### `tests/test_import_auto_export.py`
