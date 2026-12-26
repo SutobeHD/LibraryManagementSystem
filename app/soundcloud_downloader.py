@@ -1318,6 +1318,11 @@ def _dedup_record(sc_track_id: str) -> dict | None:
 #: one full analysis thread per track, which froze the PC from about 50 tracks on.
 MAX_PARALLEL_DOWNLOADS = 3
 MAX_PARALLEL_ANALYSES = 1
+#: rbox holds the GIL for a whole playlist write (0.1 to 0.9 s), and any other thread gets
+#: one step in between. So links start once a request has handed over all its tracks (no
+#: new one for LINK_SETTLE_S), and leave a gap for other requests after each write.
+LINK_SETTLE_S = 1.0
+LINK_GAP_S = 0.05
 
 
 class SoundCloudDownloader:
@@ -1340,6 +1345,7 @@ class SoundCloudDownloader:
         self._downloads = SlotQueue("sc-dl", MAX_PARALLEL_DOWNLOADS)
         self._analyses = SlotQueue("sc-analyze", MAX_PARALLEL_ANALYSES)
         self._links = SlotQueue("sc-link", 1)
+        self._last_request = 0.0  # time.monotonic() of the last download_track call
         # Look-up, add and move of one playlist entry are one step (_auto_add_to_playlist).
         self._playlist_lock = threading.Lock()
         # sc id -> other playlist requests that met the track in flight: linked at its end.
@@ -1387,6 +1393,7 @@ class SoundCloudDownloader:
                               which goes before the waiting tracks of a playlist.
           library           : Strict lookup; a hit is linked instead of downloaded
         """
+        self._last_request = time.monotonic()
         task_id = self._new_task_id(sc_track_id)
 
         # Note: `downloadable` is kept as a signal (preferred path: original
@@ -1651,11 +1658,14 @@ class SoundCloudDownloader:
     ) -> None:
         """Put a track that needs no download into SC_<title>, in the background.
 
-        About 0.13 s each in a live library: done inside the request, 60 of them passed
-        the UI's 10 s request timeout and stopped the whole backend meanwhile.
+        Done inside the request, 60 of them came near or passed the UI's 10 s request
+        timeout and stopped the whole backend meanwhile.
         """
 
         def _link() -> None:
+            time.sleep(LINK_GAP_S)
+            while time.monotonic() - self._last_request < LINK_SETTLE_S:
+                time.sleep(LINK_GAP_S)
             self._update_task(task_id, status="Sorting", progress=98)
             if self._auto_add_to_playlist(local_track_id, sc_playlist_title, sc_order):
                 self._update_task(task_id, status="Linked", progress=100)
