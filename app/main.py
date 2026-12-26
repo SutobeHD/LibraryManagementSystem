@@ -4035,6 +4035,8 @@ def batch_comment(r: BatchCommentReq) -> dict[str, Any]:
     second backend — printing a fresh ``LMS_TOKEN=`` line that the route then logged,
     overwriting the session-token file, and dying on the taken port 8000.
 
+    ``changes`` lists ``{id, Comment}`` per changed track, so open views follow.
+
     Plain ``def`` on purpose: FastAPI runs it in the threadpool, off the event loop.
     """
     from .batch_worker import UnknownPlaylistError, apply_batch_comment
@@ -4046,7 +4048,10 @@ def batch_comment(r: BatchCommentReq) -> dict[str, Any]:
     # Live mode is guaranteed above, so active_db is the live backend.
     live = db.active_db
 
+    changes: list[dict[str, str]] = []
+
     def _refresh_cache(tid: str, comment: str) -> None:
+        changes.append({"id": tid, "Comment": comment})
         if tid in live.tracks:
             live.tracks[tid]["Comment"] = comment
 
@@ -4063,7 +4068,7 @@ def batch_comment(r: BatchCommentReq) -> dict[str, Any]:
         raise HTTPException(404, "Playlist not found") from e
     finally:
         logger.info("[BATCH-COMMENT] %s in %.1fs", outcome, time.monotonic() - started)
-    return {"status": "success", "count": count}
+    return {"status": "success", "count": count, "changes": changes}
 
 
 @app.post("/api/library/clean-titles", dependencies=[Depends(require_session)])
