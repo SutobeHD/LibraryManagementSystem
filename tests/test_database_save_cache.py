@@ -29,13 +29,14 @@ from app.database import RekordboxDB, RekordboxXMLDB, flush_pending_saves
 from app.services import SettingsManager
 
 # sha256 + size of the scenario file written by app/database.py at 3dcd5bc, before
-# saves were coalesced (one full rewrite per mutation), with LF line endings.
+# saves were coalesced (one full rewrite per mutation), with LF line endings, plus the
+# KeyType="0" (12 bytes) each of the two playlists has got since: 8647 + 24.
 # ElementTree.write(path, encoding=...) writes in text mode: the one newline it emits,
 # after the XML declaration, is os.linesep. So the file is 1 byte longer on Windows
-# (8648) than on POSIX (8647). That is the writer's behaviour before and after this
+# (8672) than on POSIX (8671). That is the writer's behaviour before and after this
 # change and is deliberately not normalised: it would change the bytes on Windows.
-_PRE_CHANGE_SHA256_LF = "e5e67d33682b59ded060de13e07dc41e974930f87e560e4f978247b7794be7f5"
-_PRE_CHANGE_SIZE_LF = 8647
+_PRE_CHANGE_SHA256_LF = "5fe71d19ee0d9922c4ef59191980faf134d8bd3d76d1e6984b1f9b5b5c9c7413"
+_PRE_CHANGE_SIZE_LF = 8671
 _XML_DECLARATION = b"<?xml version='1.0' encoding='utf-8'?>"
 
 
