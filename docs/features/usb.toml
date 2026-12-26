@@ -126,7 +126,7 @@ test = "getestet"
 tested = "2026-11-22"
 desc = "USBANLZ/<bucket>/ANLZ0000.DAT/EXT/2EX pro Track, kopieren oder neu erzeugen."
 depends_on = ["anlz-writer"]
-notes = "PC-Test 2026-11-22 (Stick-Ordner statt Stick, Kopie der Library): 366 Tracks: DAT/EXT/2EX, PPTH = Stick-Pfad, Beatgrids und Cue-Anzahl gleich den Rekordbox-ANLZ, übrige Tags byte-gleich. Lebt in usb_one_library.py + anlz_sidecar.py. Quellen: 1) Rekordbox-ANLZ aus AnalysisDataPath (Live), 2) LMS-ANLZ-Cache im User-Cache-Ordner (alte .lms_anlz neben der Audiodatei nur lesend), 3) frische Analyse in den Cache - nie in den Musikordner (B7, fix/kernloop-0.1-bugs). rbxport: CDJ-3000 leitet USBANLZ-Ordner aus Hash des USB-Pfads ab (wir: aus content id) - docs/reference/rbxport/export.md §4. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): B7 (Rekordbox-ANLZ nie als Quelle) in PR #82 gefixt - neu prüfen."
+notes = "PC-Test 2026-11-22 (Stick-Ordner statt Stick, Kopie der Library): 366 Tracks: DAT/EXT/2EX, PPTH = Stick-Pfad, Beatgrids gleich den Rekordbox-ANLZ, übrige Tags byte-gleich. Korrektur 2026-12-26: die damals gemeldete gleiche Cue-Anzahl war 0 = 0, Rekordbox lässt die Cue-Listen seiner ANLZ leer; Cues kommen seit feat/usb-cues-export aus der Library (usb-export-manual-cues). Lebt in usb_one_library.py + anlz_sidecar.py. Quellen: 1) Rekordbox-ANLZ aus AnalysisDataPath (Live), 2) LMS-ANLZ-Cache im User-Cache-Ordner (alte .lms_anlz neben der Audiodatei nur lesend), 3) frische Analyse in den Cache - nie in den Musikordner (B7, fix/kernloop-0.1-bugs). rbxport: CDJ-3000 leitet USBANLZ-Ordner aus Hash des USB-Pfads ab (wir: aus content id) - docs/reference/rbxport/export.md §4. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): B7 (Rekordbox-ANLZ nie als Quelle) in PR #82 gefixt - neu prüfen."
 
 [[feature]]
 id = "usb-anlz-export-fixes"
@@ -145,10 +145,14 @@ notes = "Auf origin gepusht, in den Integrations-Branch gemergt. Kern-Loop-Test 
 id = "usb-export-manual-cues"
 group = "Export-Formate"
 name = "Manuelle Cues auf den Stick"
-status = "idea"
-desc = "Manuell gesetzte Cues/Grids/Hot-Loops übernehmen statt neu zu analysieren."
-related = ["rekordbox-cue-beatgrid-write", "usb-anlz-export-fixes"]
-notes = "Bug K5: _generate_or_copy_anlz_for liest keine position_marks. Evtl. teilweise durch usb-anlz-export-fixes (ungeprüft)."
+status = "partial"
+test = "testen"
+desc = "Hot Cues, Loops und Memory Cues der Library in die ANLZ-Dateien auf dem Stick (Live und XML)."
+paths = ["app/usb_cues.py", "tests/test_usb_cues.py"]
+depends_on = ["usb-anlz-export"]
+related = ["rekordbox-cue-beatgrid-write", "usb-anlz-export-fixes", "hot-cue-16-limits"]
+todo = ["Am CDJ prüfen: Hot Cues, Loops und Memory Cues an der richtigen Stelle", "Cue-Farben: Geräte-Palette (65 Einträge) fehlt im Repo, Hot Cues zeigen die Standardfarbe ihres Pads", "OneLibrary-Tabelle cue bleibt leer (rbox 0.1.7 kann keine Zeile anlegen)", "Pads I-P: werden bis hot-cue-16-limits zu Memory Cues"]
+notes = "PC-Test 2026-12-26 auf Kopie der Library (5075 Tracks): alle 712 Tracks mit Cues exportiert, mit pyrekordbox zurückgelesen: 815 Cues (732 Hot, 83 Memory, davon 22 Loops), Slot, ms, Loop-Ende und Name in 712/712 gleich der Datenbank; übrige Tags in DAT/EXT byte-gleich zum Export ohne Cues. Ordner-Stick mit 45 Tracks, erst ohne Cues geschrieben (alter Stand): erster Smart-Sync 47 Werte PC -> Stick, 0 Konflikte, 98 Cues; zweiter schreibt nichts; ein geänderter Cue ändert 2 von 135 ANLZ-Dateien; Cues nicht ladbar: 0 Dateien geändert. Format: docs/reference/rbxport/export.md §4.5 (DAT Hot A-C + Memory, EXT Hot D-H + PCO2 komplett); Reihenfolge nach Slot/Zeit statt nach Datenbankzeile. Stick-Tags, die der Metadaten-Sync behält, gehen vor. EXT ohne Cue-Listen (4 in der Library, keiner mit Cues) bekommt keine."
 
 [[feature]]
 id = "usb-artwork"
