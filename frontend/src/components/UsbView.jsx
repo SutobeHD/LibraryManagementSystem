@@ -307,8 +307,8 @@ const UsbView = () => {
                 ? toast.success(res.data.message)
                 : toast.error(res.data.message);
             scanDevices();
-        } catch {
-            toast.error('Reset failed');
+        } catch (e) {
+            toast.error('Reset failed: ' + (e.response?.data?.detail || e.message));
         }
     };
 

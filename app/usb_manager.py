@@ -21,7 +21,7 @@ from collections.abc import Generator
 from contextlib import contextmanager, suppress
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -61,6 +61,23 @@ def _drive_letter(drive: str) -> str | None:
         return None
     candidate = drive.strip().rstrip("\\").rstrip("/").rstrip(":")
     return candidate.upper() if re.fullmatch(r"[A-Za-z]", candidate) else None
+
+
+def _is_folder_path(drive: str) -> bool:
+    """True for a folder used as a stick (``C:\\test\\stick``, ``/media/cdj``), not a drive root.
+
+    Read with Windows rules on every OS: ``G:``, ``G:\\`` and ``G:/`` have no name part.
+    """
+    return _drive_letter(drive) is None and bool(PureWindowsPath(drive or "").name)
+
+
+class StickNotConnectedError(Exception):
+    """The profile's stick is not in a fresh scan; its stored drive letter must not be used."""
+
+    def __init__(self, label: str) -> None:
+        super().__init__(
+            f"Stick '{label}' is not connected. Plug it in and scan again. Nothing was changed."
+        )
 
 
 # STORAGE_BUS_TYPE (winioctl.h) -> the names PowerShell's Get-Disk prints.
@@ -486,6 +503,13 @@ class UsbDetector:
             return devices
 
     @classmethod
+    def rescan(cls) -> list[dict]:
+        """Scan without the cache. Waits for a running scan first, whose data may be older."""
+        with cls._scan_lock:
+            cls._scan_cache = None
+        return cls.scan()
+
+    @classmethod
     def _scan_uncached(cls) -> list[dict]:
         """Probe every removable drive, each under a per-drive timeout.
 
@@ -714,6 +738,41 @@ class UsbProfileManager:
     @classmethod
     def get_profile(cls, device_id: str) -> dict | None:
         return cls._load_all().get("profiles", {}).get(device_id)
+
+    @classmethod
+    def resolve_connected(cls, device_id: str) -> dict | None:
+        """Stored profile with the drive and filesystem its stick has right now.
+
+        Every action on a stick goes through here. Windows hands a free letter to the
+        next stick, so the stored letter may belong to another one: only a fresh scan
+        that finds this ``device_id`` makes a letter usable. A drive whose probe timed
+        out is not in the scan and counts as absent. The filesystem has to be fresh
+        too: UsbSyncEngine picks the path-length limit from it.
+
+        A profile on a folder never shows up in a scan and is returned as stored.
+        None for an unknown id; raises StickNotConnectedError for an absent stick.
+        """
+        profile = cls.get_profile(device_id)
+        if not profile:
+            return None
+        dev = next((d for d in UsbDetector.rescan() if d["device_id"] == device_id), None)
+        if dev and dev.get("drive"):
+            updates = {
+                key: dev[key]
+                for key in ("drive", "filesystem")
+                if dev.get(key) and dev[key] != profile.get(key)
+            }
+            return cls.save_profile({"device_id": device_id, **updates}) if updates else profile
+        if _is_folder_path(profile.get("drive") or ""):
+            return profile
+        label = profile.get("label") or device_id
+        logger.warning(
+            "[Profiles] %s (%s) not in the scan, stored drive %s left alone",
+            label,
+            device_id,
+            profile.get("drive"),
+        )
+        raise StickNotConnectedError(label)
 
     @classmethod
     def save_profile(cls, profile: dict) -> dict:

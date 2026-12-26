@@ -168,6 +168,7 @@ from .track_fields import (
     normalise_track_updates,
 )
 from .usb_manager import (
+    StickNotConnectedError,
     UsbActions,
     UsbDetector,
     UsbProfileManager,
@@ -6152,29 +6153,22 @@ def usb_get_diff(device_id: str):
     return diff
 
 
-def _get_or_create_profile(device_id: str) -> dict:
-    """Get existing profile or auto-create from scan data.
+def _connected_profile(device_id: str) -> dict:
+    """Stored profile on its live drive. 404 unknown profile, 409 stick not connected."""
+    try:
+        profile = UsbProfileManager.resolve_connected(device_id)
+    except StickNotConnectedError as e:
+        raise HTTPException(409, str(e)) from None
+    if not profile:
+        raise HTTPException(404, "Profile not found")
+    return profile
 
-    Refreshes `drive` and `filesystem` from the live scan on every call.
-    Drive letters can change between Windows mounts (FAT32 → exFAT
-    reformat, USB hub re-enumeration). The filesystem field MUST be
-    fresh because UsbSyncEngine uses it to pick the path-length limit:
-    stale "FAT32" on an exFAT stick truncates paths unnecessarily.
-    """
-    profile = UsbProfileManager.get_profile(device_id)
-    devices = UsbDetector.scan()
-    dev = next((d for d in devices if d["device_id"] == device_id), None)
-    if profile:
-        if dev:
-            updates = {}
-            if dev.get("drive") and dev["drive"] != profile.get("drive"):
-                updates["drive"] = dev["drive"]
-            fs = dev.get("filesystem")
-            if fs and fs != profile.get("filesystem"):
-                updates["filesystem"] = fs
-            if updates:
-                profile = UsbProfileManager.save_profile({"device_id": device_id, **updates})
-        return profile
+
+def _get_or_create_profile(device_id: str) -> dict:
+    """Like `_connected_profile`, but a connected stick without a profile gets one."""
+    if UsbProfileManager.get_profile(device_id):
+        return _connected_profile(device_id)
+    dev = next((d for d in UsbDetector.rescan() if d["device_id"] == device_id), None)
     if not dev:
         raise HTTPException(404, "Device not connected — cannot create profile")
     return UsbProfileManager.save_profile(
@@ -6272,10 +6266,7 @@ def usb_eject(r: UsbEjectReq):
 @app.post("/api/usb/reset", dependencies=[Depends(require_session)])
 def usb_reset(r: UsbResetReq):
     """Reset a USB device (wipe PIONEER folder)."""
-    profile = UsbProfileManager.get_profile(r.device_id)
-    if not profile:
-        raise HTTPException(404, "Profile not found")
-    return UsbActions.reset(profile)
+    return UsbActions.reset(_connected_profile(r.device_id))
 
 
 class UsbInitReq(BaseModel):
@@ -6317,12 +6308,7 @@ def usb_mysettings_read(device_id: str):
     pyrekordbox factory defaults for any field whose file is missing."""
     from . import usb_mysettings
 
-    profile = UsbProfileManager.get_profile(device_id)
-    if not profile:
-        raise HTTPException(404, "Profile not found")
-    drive = profile.get("drive")
-    if not drive:
-        raise HTTPException(400, "Profile has no drive letter")
+    drive = _connected_profile(device_id)["drive"]
     return {
         "status": "ok",
         "device_id": device_id,
@@ -6335,12 +6321,7 @@ def usb_mysettings_write(r: UsbMySettingsReq):
     """Persist user-edited MYSETTING values to <USB>/PIONEER/."""
     from . import usb_mysettings
 
-    profile = UsbProfileManager.get_profile(r.device_id)
-    if not profile:
-        raise HTTPException(404, "Profile not found")
-    drive = profile.get("drive")
-    if not drive:
-        raise HTTPException(400, "Profile has no drive letter")
+    drive = _connected_profile(r.device_id)["drive"]
     problems = usb_mysettings.invalid_values(Path(drive), r.values)
     if problems:
         raise HTTPException(422, "Not saved: " + "; ".join(problems))
