@@ -197,7 +197,7 @@ Genre is a free-text string per track. Same genre arrives spelled many ways (`Dr
 | Atlas names / aliases that lose letters in `normalize_key` | 0 |
 | 300 names, all pairs: vs. atlas + among themselves | 2 339 + 386 ms plain; 255 + 35 ms with `real_quick_ratio` / `quick_ratio` asked first, same hits |
 | 1 000 names, same | 8 410 + 4 276 ms plain; 643 + 340 ms with the pre-check, same hits |
-- **Library size, figures recorded by others, not re-measured:** 37 distinct genres (`docs/features/library.toml`, mytag notes, 2026-11-28, 5 042 tracks); 36 distinct, field filled 48.3 % (`docs/LIBRARY_ANALYSIS_HANDOVER.md:44`); 2 487 of 5 075 tracks carry a genre, 1 195 of them a name the atlas knows (`docs/features/metadata.toml`, genre-atlas notes, 2026-12-23). Case variants exist: exact vs. casefolded `is` = Hard Techno 312 vs 322, Trance 290 vs 291 hits (`accepted_smart-playlists-rekordbox-format.md:200`).
+- **Library size, figures recorded by others, not re-measured:** 37 distinct genres (`docs/features/library.toml`, mytag notes, 2026-11-28, 5 042 tracks); 36 distinct, field filled 48.3 % (`docs/LIBRARY_ANALYSIS_HANDOVER.md:44`); 2 487 of 5 075 tracks carry a genre, 1 195 of them a name the atlas knows (`docs/features/metadata.toml`, genre-atlas notes, 2026-12-23). Case variants exist: exact vs. casefolded `is` = Hard Techno 312 vs 322, Trance 290 vs 291 hits (`inprogress_smart-playlists-rekordbox-format.md:201`).
 - **NOT measured:** how many of the ~37 are pure spelling variants, how many free text. The command that would have copied and read the library copy was denied by the permission system; not retried another way. Task 1 delivers both numbers.
 
 ## Adversarial Findings
@@ -315,7 +315,7 @@ Lean version of "Phased B": reuse atlas key + fixer engine, no new tables, no ne
 3. **Applier knows Genre** — `RESTORE_COLUMNS` + `"Genre": "genre_id"` (`applier.py:99`); `_stored_value` resolves the id through a new facade lookup `get_genre_by_id`, twin of `app/database.py:1831`; `FixRequest.rule_id` optional (log column already nullable, `schema.py:140`).
 4. **Service** — run kind `genre_cleanup` beside `RUN_KIND` (`service.py:39`); `run_apply` / `list_runs` / `is_fixer_run` take the kind; `JOBS` shared → one job at a time. After a job: genre list rebuilt (`app/database.py:1410`).
 5. **Routes** — small router `app/genre_cleanup_routes.py` (hub file `app/main.py` gets the include only): scan, preview, apply; preview writes nothing. Revert / runs / jobs routes accept the second kind.
-6. **View** — Utilities → "Genre Cleanup", next to Name Fixer (`frontend/src/main.jsx:204`), same look as `MetadataFixerReport.jsx`. Card warning = scan value until target or ticks change, then a new preview. Confirm dialog opens only with the preview of the full request; preview failed → error toast, no apply.
+6. **View** — Utilities → "Genre Cleanup", next to Name Fixer (`frontend/src/main.jsx:206`), same look as `MetadataFixerReport.jsx`. Card warning = scan value until target or ticks change, then a new preview. Confirm dialog opens only with the preview of the full request; preview failed → error toast, no apply.
 7. **Real-library check** on a copy: apply, reload, undo, column compare; Rekordbox shows the merged genre (user).
 
 ### Files touched
@@ -379,7 +379,7 @@ Lean version of "Phased B": reuse atlas key + fixer engine, no new tables, no ne
 | Path | Budget | Measured today | Source |
 |---|---|---|---|
 | Scan, grouping part | ≤ 0.5 s @ 300 distinct genres | names vs. atlas + among themselves, with pre-check: 255 + 35 ms (643 + 340 ms @ 1 000), prototype under load. Without pre-check the budget is missed. First run (318 ms) = names vs. atlas only | Findings 2026-12-26 |
-| Scan, smart-list part | ≤ 1 s @ 38 lists, 5 000 tracks | median 2.4–7.6 ms per list evaluation | `accepted_smart-playlists-rekordbox-format.md:538` |
+| Scan, smart-list part | ≤ 1 s @ 38 lists, 5 000 tracks | median 2.4–7.6 ms per list evaluation | `inprogress_smart-playlists-rekordbox-format.md:539` |
 | Preview (smart lists for the chosen merges) | ≤ 1 s @ 38 lists, 5 000 tracks | not measured; same evaluator as the row above, two runs per list | Task 1 |
 | Apply, database only | ≤ 50 ms per track | not measured | Task 2, on a copy |
 | Apply with tags | job with progress, no fixed budget (backup copies the file) | not measured | Task 2 |
