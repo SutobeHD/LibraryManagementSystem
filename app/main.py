@@ -407,9 +407,11 @@ COVERS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/api/artwork", StaticFiles(directory=COVERS_DIR), name="artwork")
 
 from .quality_audit.routes import router as quality_router  # noqa: E402
+from .recommender_routes import router as recommender_router  # noqa: E402
 from .xml_cleaner.routes import router as xml_cleaner_router  # noqa: E402
 
 app.include_router(quality_router)
+app.include_router(recommender_router)
 app.include_router(xml_cleaner_router)
 
 from .track_edits.routes import router as track_edits_router  # noqa: E402
@@ -5061,7 +5063,9 @@ async def scan_folder(r: PathRequest):
             ):
                 continue
             try:
-                if _is_known_audio_path(audio_file):
+                if _is_known_audio_path(audio_file) or import_convert.converted_in_library(
+                    audio_file, _converted_lookup
+                ):
                     skipped += 1
                     continue
                 result = import_tracker.run(audio_file, "scan-folder", ImportManager.process_import)
@@ -5492,8 +5496,7 @@ def _known_import_path(path: Path, job: import_convert.ImportConvertJob | None) 
         return path
     if job is None:
         return None
-    converted = import_convert.converted_before(path, job.options.target)
-    return converted if converted is not None and _is_known_audio_path(converted) else None
+    return import_convert.converted_before(path, job.options.target, _converted_lookup)
 
 
 def _import_one(
@@ -5757,6 +5760,15 @@ def _is_known_audio_path(path: Path) -> bool:
     return _resolve_cached(str(path)) in _track_paths_snapshot()
 
 
+def _path_of_track(track_id: str) -> Path | None:
+    t = getattr(db, "tracks", {}).get(track_id)
+    p = t.get("path") if isinstance(t, dict) else None
+    return Path(p) if p else None
+
+
+_converted_lookup = import_convert.LibraryLookup(path_of=_path_of_track, id_of=_track_id_for_path)
+
+
 @app.get("/api/library/folder-watcher/status")
 def folder_watcher_status():
     watcher = folder_watcher.get_watcher()
@@ -5852,14 +5864,24 @@ def _graceful_shutdown():
 def _start_folder_watcher() -> None:
     """Auto-import audio files dropped into user-configured folders. Each import is a
     task in the import tracker, so the UI shows it and the Library view lists the track."""
-    from . import import_tracker
+    from . import import_refusals, import_tracker
+
+    def _import(path: Path) -> Any:
+        return import_tracker.run(path, "watch-folder", ImportManager.process_import)
+
+    def _is_known(path: Path) -> bool:
+        # is_converting first: once it says no, the row and the record are written.
+        return (
+            import_convert.is_converting(path)
+            or _is_known_audio_path(path)
+            or import_convert.converted_in_library(path, _converted_lookup) is not None
+            or import_refusals.still_refused(path, db.import_refusal)
+        )
 
     try:
         watcher = folder_watcher.init_watcher(
-            import_callback=lambda p: import_tracker.run(
-                p, "watch-folder", ImportManager.process_import
-            ),
-            is_known_callback=lambda p: _is_known_audio_path(p) or import_convert.is_converting(p),
+            import_callback=lambda p: import_refusals.attempt(p, _import, db.import_refusal),
+            is_known_callback=_is_known,
         )
         cfg = SettingsManager.load()
         scan_folders = cfg.get("scan_folders") or []
