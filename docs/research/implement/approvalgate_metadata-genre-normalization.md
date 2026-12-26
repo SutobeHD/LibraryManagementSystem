@@ -22,6 +22,8 @@ superseded_by: []
 - 2026-06-26 — `research/evaluated_` — Options + Recommendation synthesised; Research-Verifier PASS (caveats: line refs agent-read, re-verify at draftplan)
 - 2026-10-11 — `research/evaluated_` — ported from `origin/claude/genre-normalization-research-v8nsgu@7b463c3` on 2026-10-11 (branch never merged, doc existed only there). Content verbatim, state unchanged. Still open for draftplan: OQ1/3/5 decisions + `rapidfuzz` dep approval (OQ10) — not in `requirements.txt` as of 2026-10-11.
 - 2026-12-26 — `implement/draftplan_` — plan written against `origin/main` @ `ccf09a5`; OQ1–10 answered; atlas + fixer engine reused, `rapidfuzz` + seed dropped
+- 2026-12-26 — `implement/review_` — self-review; alias + `known` rules corrected after a second atlas probe → PASS
+- 2026-12-26 — `implement/approvalgate_` — summary + mockup written; waits for the user. Library variant / free-text split not measured (Task 1)
 
 ## Original Idea (verbatim — never edit)
 
@@ -87,6 +89,8 @@ Genre is a free-text string per track. Same genre arrives spelled many ways (`Dr
 | ~~sentence-embeddings~~ | py | — | — | REJECT | overkill; heavy unpinnable tree; alias map encodes the few real semantic links better |
 | Discogs Electronic styles | data asset | 2019+ dump | CC0 | no (data) | optional bundled seed vocab (119 DJ-electronic styles) |
 | ID3v1 genre table | data asset | static | public domain | no (data) | legacy numeric→string decode + flat staples |
+
+**2026-12-26:** plan adds no dependency — `rapidfuzz` and the Discogs seed are not used (OQ2, OQ10 answers).
 
 ## Open Questions
 
@@ -175,7 +179,7 @@ Genre is a free-text string per track. Same genre arrives spelled many ways (`Dr
 
 | Question | Result |
 |---|---|
-| Atlas aliases that point to more than one genre | 53 collisions (e.g. `Acid` → Acid House / Acid Techno / Acid Trance) |
+| Atlas aliases that point to more than one genre | 42 of 1 002 keys (e.g. `Acid` → Acid House / Acid Techno / Acid Trance); 23 of them are also a genre's own name (e.g. `Ambient`) |
 | Pairs of real, different genres with ratio ≥ 0.80 / 0.85 / 0.90 | 36 / 5 / 2 (e.g. `hard dance` ~ `hard trance`) |
 | Random one-letter typos (262, names ≥ 5 letters) caught at ≥ 0.80 / 0.85 / 0.90 | 262 / 244 / 190, best hit = right genre every time |
 | 40 / 300 / 1 000 distinct names vs. atlas | 42 / 318 / 1 307 ms |
@@ -288,9 +292,10 @@ Lean version of "Phased B": reuse atlas key + fixer engine, no new tables, no ne
 ### Step-by-step
 1. **Grouping, pure** — new `app/genre_cleanup.py`. Input: genre → track count, atlas, learned pairs. Per name one class, first match wins:
    - `spelling`: same `normalize_key`, or same key without spaces.
-   - `synonym`: atlas alias owned by exactly one genre, target present in the library.
-   - `learned`: pair from an earlier, non-reverted genre run.
+   - `synonym`: atlas alias owned by exactly one genre and not itself a genre name, target present in the library.
+   - `learned`: pair from an earlier, non-reverted genre run; newest pair wins, no chains.
    - `similar`: ratio ≥ 0.85, not both known to the atlas as different genres.
+   - `known`: atlas name or alias without a partner in the library. Nothing to do; checked before `several`, because 3 atlas names / aliases contain a separator themselves (`Juke / Footwork`).
    - `several`: ≥ 2 atlas names split at `;` `/` `,` `|`. No suggestion.
    - `own`: rest (free text, names the atlas lacks). No suggestion.
    Suggested spelling = most tracks; tie → atlas name. Only `spelling` + `learned` pre-ticked. Whole values only, blank ignored.
@@ -374,7 +379,7 @@ Lean version of "Phased B": reuse atlas key + fixer engine, no new tables, no ne
 ## API / UX Surface
 
 ### Backend (FastAPI)
-- `GET /api/genre-cleanup/scan` — `require_session`; read only. `{genres, tracks_with_genre, groups:[{target, members:[{name, tracks, why, ticked}], smart_lists:[{name, before, after}]}], several:[…], own:[…], write_tags}`.
+- `GET /api/genre-cleanup/scan` — `require_session`; read only. `{genres, tracks_with_genre, groups:[{target, members:[{name, tracks, why, ticked}], smart_lists:[{name, before, after}]}], several:[…], own:[…], known:[…], write_tags}`.
 - `POST /api/genre-cleanup/apply` — `require_session`, 409 while Rekordbox runs, single job. `{merges:[{from:[names], to}], reviewed}`; `reviewed` = track count shown; mismatch → 409. Returns `{job_id, total, write_tags}`.
 - Changed: `GET /api/metadata-fixer/runs?kind=` (default unchanged), `POST …/revert` accepts both kinds, `GET …/jobs/{id}` unchanged.
 
@@ -400,8 +405,8 @@ Lean version of "Phased B": reuse atlas key + fixer engine, no new tables, no ne
 | T1 | py | `tests/test_genre_cleanup.py` | `HARD TECHNO`, `Hard-Techno`, `Hardtechno` → one group, target = most tracks | Step 1, OQ1 |
 | T2 | py | same | `House` / `Tech House` / `Deep House` never grouped | H1, OQ4 |
 | T3 | py | same | no two atlas genres suggested as a pair, over all 301; `similar` not pre-ticked | H1, OQ4, OQ6 |
-| T4 | py | same | `Acid` gets no suggestion; `DnB` → library's own spelling | H2, OQ1, OQ2 |
-| T5 | py | same | `House; Disco` → `several`; `Loop Samples` → `own`; learned pair used, reverted pair not | Step 1, OQ3, OQ8 |
+| T4 | py | same | `Acid` gets no suggestion; `Ambient` stays itself; `DnB` → library's own spelling | H2, OQ1, OQ2 |
+| T5 | py | same | `House; Disco` → `several`; `Juke / Footwork` → `known`; `Loop Samples` → `own`; learned pair used, reverted pair not | Step 1, OQ3, OQ8 |
 | T6 | py | `tests/test_genre_cleanup_smart_lists.py` | case merge: hits equal; `tech-house` merge: before / after differ and are reported | Step 2, H6, OQ9 |
 | T7 | py | `tests/test_metadata_fixer_applier.py` | Genre apply → revert: `genre_id` equal to pre-image | Step 3, H5, OQ7 |
 | T8 | py | same | genre changed after scan → skipped as stale | H3 |
@@ -427,19 +432,53 @@ Lean version of "Phased B": reuse atlas key + fixer engine, no new tables, no ne
 
 ## Review
 
-Stage 3 Reviewer-Agent. _(unfilled)_
+**2026-12-26 — PASS** after one round of corrections. Self-review by the planning agent, no second reviewer.
+
+- [x] Plan addresses all goals — recall metric (≥ 90 %) only checkable after Task 1
+- [x] Plan matches `## Original Idea` — no scope-creep
+- [x] Open questions answered or deferred
+- [x] Prior Art referenced — no duplicated past work
+- [x] Threat Model present + each threat has a test
+- [x] Migration Path present + rollback documented
+- [x] Performance Budget set + worst-case scenario documented
+- [x] API / UX Surface enumerated for every layer touched
+- [x] Telemetry defined for shipped behavior
+- [x] Test Plan covers every Threat + every Step + every Perf row
+- [x] Task Queue items are small + independently committable + reference Steps + Tests
+- [x] Dependencies audited — none added
+- [x] Risk mitigations defined
+- [x] Rollback path clear
+- [x] Affected docs identified — `docs/MAP*.md`, `docs/features/metadata.toml`, one changelog fragment per task
+
+**Corrected in review (second atlas probe):**
+- Ambiguous aliases counted per key (42), not per collision (53).
+- A genre's own name now beats an alias of another genre.
+- Class `known` added; without it `Juke / Footwork` counted as several genres.
+
+**Known gap at the gate:** split of the ~37 library genres into spelling variants / free text not measured (Findings 2026-12-26). If Task 1 finds almost none, stop after Task 1.
 
 ## Approval Summary
 
-Stage 3 Mockup+Summary-Agent (plain English). _(unfilled — written after Plan-Reviewer PASS)_
+- **What it does:** A new page lists every genre in your library and shows which names look like the same genre written differently. You choose what to merge. Nothing merges by itself.
+- **What you'll notice:** "Genre Cleanup" next to Name Fixer, track counts per name, a warning when a smart playlist would change, and an undo button per run. Sticks change at their next sync.
+- **Not known yet:** You have about 37 genre names. How many are only spelling variants could not be counted. The first step delivers that number; if it is tiny, we stop there.
+- **What can go wrong:** You confirm a wrong merge (undo brings it back), or a smart playlist still looks for the old name (shown beforehand).
+- **Your decisions:**
+  1. Also change the genre inside the audio files? Recommended: follow your existing "write tags to files" setting.
+  2. Rename new imports automatically? Recommended: no, they show up in the report.
+  3. Tracks naming several genres? Recommended: list them, leave them alone.
+- **Scope:** about 11 files, 5 tasks, effort M, risk medium because the library is written.
+- **Rollback:** Undo each run on the page; no format changes.
+- **Mockup:** see below.
 
 ## Mockup
 
-Stage 3 Mockup+Summary-Agent. _(unfilled)_
+### UI — mockup file
+- `docs/research/mockups/metadata-genre-normalization.html` — groups with tick boxes, editable target name and smart-playlist warning on the left; run history with Revert on the right; names without a suggestion below. Example numbers, not the real library.
 
 ---
 
-> ⛔ APPROVAL GATE — user `/approve` or `/reject`. Single sign-off. Not reached yet (doc at `evaluated_`).
+> ⛔ APPROVAL GATE — user `/approve` (→ `accepted_`) or `/reject "<reason>"` (→ `rework_`). The single sign-off: read `## Approval Summary` + `## Mockup`. **Waiting for the user since 2026-12-26.**
 
 ## PR Log
 

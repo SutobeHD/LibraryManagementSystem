@@ -129,12 +129,12 @@ group = "Genre"
 name = "Genre-Normalisierung"
 status = "research"
 research = "metadata-genre-normalization"
-branch = "claude/genre-normalization-research-v8nsgu"
-desc = "Kanonisches Genre-Vokabular + Alias-Map + Runtime-Fuzzy statt hunderter gespeicherter Varianten."
-user_part = "Genre-Zuordnung bestätigen"
+branch = "docs/plan-genre-normalization"
+desc = "Bericht über Genre-Schreibweisen, Synonyme und eigene Namen; Zusammenführen nur per Auswahl, Undo je Lauf. Nutzt Genre-Atlas + Name-Fixer-Engine."
+user_part = "Plan freigeben (approvalgate_) + 3 Entscheidungen: Datei-Tags, Importe, Mehrfach-Genres"
 related = ["genre-definition-schema", "ranking-genre-tree", "sc-collection-sync", "unified-downloader", "genre-atlas"]
-todo = ["draftplan_ (Phased B)", "rapidfuzz Schicht-A-Audit", "Zeilen-Refs neu prüfen (Branch 124 hinter main)"]
-notes = "Doc nur auf Branch (Port auf 485cbfe). Fünf Genre-Baustellen parallel - vor neuer Genre-Arbeit hier abstimmen."
+todo = ["Freigabe durch den User", "Task 1: Report bauen und an der Library zählen, wie viele der ~37 Genres reine Schreibvarianten / Freitext sind (nicht gemessen)", "Probe: trifft rbox update_content_genre exakt nach Groß/Klein?"]
+notes = "Plan 2026-12-26, nur Doku, kein Code. Gemessen am mitgelieferten Atlas (keine Library-Daten): 42 von 1002 Schlüsseln mehrdeutig (Acid), difflib >= 0.85 findet 244 von 262 künstlichen Tippfehlern, 5 echte Genre-Paare liegen darüber (nie vorschlagen); rapidfuzz nicht nötig. Zählung auf der Library-Kopie nicht gelaufen (Befehl verweigert). Fünf Genre-Baustellen parallel - vor neuer Genre-Arbeit hier abstimmen."
 
 [[feature]]
 id = "genre-atlas"
