@@ -125,6 +125,7 @@ features = [
   "mytag-management",
   "genre-atlas-hints",
   "smart-playlists",
+  "smart-playlists-rekordbox-format",
   "auto-label-playlists",
   # Qualität + Duplikate
   "library-health-filters",
@@ -136,6 +137,7 @@ features = [
   # Format-Konvertierung
   "format-converter",
   "format-converter-filetype-fix",
+  "filetype-6-migration",
   "format-converter-mp3-cbr",
   # Metadaten bereinigen
   "metadata-fixer",

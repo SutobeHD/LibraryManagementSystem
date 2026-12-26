@@ -98,12 +98,11 @@ name = "Smart Playlists"
 status = "partial"
 test = "testen"
 desc = "Regel-Editor (BPM/Key/Genre/Rating/Datum), Auswertung, Rekordbox-Intelligent-Playlists lesen."
-user_part = "Freigabe des Speicherwegs für Smart Playlists"
 paths = ["frontend/src/components/SmartPlaylistEditor.jsx", "app/smart_playlist_engine.py", "tests/test_smart_playlist_engine.py", "tests/test_rekordbox_smart_list_rules.py"]
 routes = ["/api/playlists/smart"]
 depends_on = ["playlist-tree-crud"]
 todo = [
-  "Live-Modus: Kriterien in master.db speichern (rbox create_playlist_node attribute=4 + smart_list XML). Braucht Mapping Editor-Felder <-> Rekordbox-PropertyName (Bitrate gibt es in Rekordbox nicht) und einen Update-Weg (rbox 0.1.7 hat kein Update für smart_list) - Produktentscheidung",
+  "Live-Modus: Kriterien in master.db speichern (rbox create_playlist_node attribute=4 + smart_list XML). Braucht Mapping Editor-Felder <-> Rekordbox-PropertyName (Bitrate gibt es in Rekordbox nicht) und einen Update-Weg (rbox 0.1.7 hat kein Update für smart_list) - entschieden 2026-12-26: kommt mit smart-playlists-rekordbox-format",
   "Editor kann Rekordbox-Intelligent-Listen nicht laden/bearbeiten (Knoten tragen smart_list-XML, Editor liest SmartList-Dict); Speichern wird jetzt mit 409 abgelehnt",
   "Duplizieren einer Rekordbox-Liste legt eine App-Smartliste ohne Bedingungen an (= ganze Library)",
 ]
@@ -113,12 +112,12 @@ notes = "PC-Test 2026-11-28 (Batch 2, Library-Kopie 5042 Tracks, 38 Rekordbox-In
 id = "smart-playlists-rekordbox-format"
 group = "Playlists"
 name = "Smart Playlists im Rekordbox-Format"
-status = "research"
+status = "planned"
 research = "smart-playlists-rekordbox-format"
 parent = "smart-playlists"
 desc = "App-Smartlisten genau wie Rekordbox speichern (djmdPlaylist Attribute 4 + SmartList-XML in master.db), Rekordbox-Intelligent-Listen im Editor bearbeiten, auf den USB-Stick statisch exportieren wie Rekordbox."
 related = ["rbox-upgrade", "live-master-db", "playlist-tree-crud", "sc-collection-sync", "usb-onelibrary-track-limit"]
-notes = "Idee User-Chat 2026-12-01. Hängt am Schreibweg (rbox 0.1.7 kann SmartList nicht ändern) -> Research-Doc own-rekordbox-db-layer (seit PR #142 auf main). Lizenzen laut User erstmal kein Kriterium, nur notiert."
+notes = "Idee User-Chat 2026-12-01. Hängt am Schreibweg (rbox 0.1.7 kann SmartList nicht ändern) -> Research-Doc own-rekordbox-db-layer (seit PR #142 auf main). Lizenzen laut User erstmal kein Kriterium, nur notiert. Plan freigegeben 2026-12-26 (Nutzer, Übersichtsseite)."
 
 [[feature]]
 id = "auto-label-playlists"
@@ -359,8 +358,6 @@ name = "Format-Converter (Library-weit)"
 status = "partial"
 test = "getestet"
 tested = "2026-12-19"
-branch = "fix/format-converter-row-values"
-pr = 148
 research = "library-format-converter"
 desc = "m4a/mp3 -> AIFF/FLAC/WAV/MP3 in place, content_id bleibt (Cues/Grid/Playlists), Dry-Run, Rollback, Export-Kopien."
 paths = ["frontend/src/components/FormatConverterView.jsx", "frontend/src/components/format-swap/", "app/library_format_swap.py", "scripts/dev/safe_format_swap.py", "tests/test_library_format_swap.py"]
@@ -379,8 +376,19 @@ status = "shipped"
 test = "getestet"
 tested = "2026-11-29"
 desc = "Converter schreibt korrekte FileType-Codes (AIFF 12, WAV 11, FLAC 5)."
-todo = ["2868 alte AIFF-Rows tragen noch FileType 6 (frühere Builds); der Converter überspringt sie als schon-AIFF - Migration auf 12 oder Rekordbox-Neuanalyse abwarten (Entscheidung)"]
 notes = "PC-Test 2026-11-28 (Library-Kopie): jede Konvertierung schreibt den Pioneer-Code des Ziels - AIFF 12 (aus FileType 1/4/5/11), FLAC 5 (aus 1/4/11/12/6), WAV 11 (aus 1/4/5/12/6), MP3 1 (aus 4/5/11/12/6); nicht konvertierte Rows behalten ihren Code. Auf main seit 240f97a (Merge e9fc792)."
+
+[[feature]]
+id = "filetype-6-migration"
+group = "Format-Konvertierung"
+parent = "format-converter-filetype-fix"
+name = "Alte AIFF-Zeilen auf FileType 12 umstellen"
+status = "planned"
+desc = "Einmalige Umstellung der 2868 AIFF-Zeilen mit altem FileType 6 auf 12, mit Vorschau und Backup."
+user_part = "An 3 umgestellten Zeilen in Rekordbox prüfen, dass der Dateityp stimmt"
+related = ["rekordbox-write-backups", "rekordbox-running-guard"]
+todo = ["Dry-Run mit Liste der betroffenen Zeilen", "Backup der master.db vor dem Schreiben", "Erst 3 Zeilen umstellen und in Rekordbox prüfen, dann der Rest"]
+notes = "Entschieden 2026-12-26 (Nutzer): einmalige Migration 6 -> 12 mit Backup und Dry-Run. Der Converter überspringt diese Zeilen als schon-AIFF. Tests nur an Library-Kopien."
 
 [[feature]]
 id = "format-converter-mp3-cbr"
