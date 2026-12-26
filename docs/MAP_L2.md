@@ -2673,6 +2673,14 @@ useTrackLoader — Effect hook that hydrates DAW state when activeTrack changes.
 
 - `useTrackLoader()`
 
+### `frontend/src/components/daw/useUnsavedGuard.js`
+
+useUnsavedGuard — asks before unsaved edits are replaced by another track or project.
+
+- `trackFile()` — Library rows carry `path`, older .rbep-derived tracks one of the other names.
+- `trackId()`
+- `useUnsavedGuard()` — @param {Object} opts @param {{ current: Object }} opts.stateRef - Latest DAW state @param {boolean}…
+
 ### `frontend/src/components/downloads/recognitionCopy.js`
 
 Copy for the download recognizer (artist hub T-31): who a downloaded track is by, whether the library knows them, and which names the file …
@@ -3711,12 +3719,14 @@ In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: 
 - `files()` — In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: audio decode, wavef…
 - `writes()`
 - `prompts()`
+- `questions()`
 - `toasts()`
 - `engine()`
 - `arrived()` — export function hold(key) { let release; const gate = new Promise((resolve) => { release = resolve;…
 - `waveformLevel()` — const pass = (key) => { const point = held.get(key); if (!point) return undefined; point.arrived = …
 - `api()`
 - `promptModal()` — PromptModal
+- `confirmModal()` — ConfirmModal
 - `toast()`
 
 

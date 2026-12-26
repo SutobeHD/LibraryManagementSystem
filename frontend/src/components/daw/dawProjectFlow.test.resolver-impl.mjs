@@ -21,7 +21,7 @@ const MAPPED = [
     [/^react$/, FAKE_REACT],
     [/^react-hot-toast$/, stub('toast as default')],
     [/^\..*\/audio\/DawEngine$/, STUBS],
-    [/^\..*\/PromptModal$/, STUBS],
+    [/^\..*\/(PromptModal|ConfirmModal)$/, STUBS],
     [/^\..*\/AudioBandAnalyzer$/, stub('analyzer as default')],
     [/^\..*\/api\/api$/, stub('api as default, fetchTrackBeatGrid')],
 ];

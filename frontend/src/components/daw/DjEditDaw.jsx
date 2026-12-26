@@ -52,7 +52,7 @@ function extendedReducer(state, action) {
 
 // ─── MAIN COMPONENT ────────────────────────────────────────────────────────────
 
-const DjEditDaw = ({ track: initialTrack, active = true }) => {
+const DjEditDaw = ({ track: initialTrack, active = true, onTrackTaken }) => {
     log.info('[DjEditDaw] Mounting with track:', initialTrack);
     const [state, dispatch] = useReducer(extendedReducer, null, () => createInitialState());
 
@@ -92,11 +92,16 @@ const DjEditDaw = ({ track: initialTrack, active = true }) => {
         handleOpen,
         handleFileSelect,
         handleOpenProject,
-    } = useDawProject({ state, dispatch, setActiveTrack });
+        pickTrack,
+        mayReplace,
+        keepOpenTrack,
+        asking,
+    } = useDawProject({ state, dispatch, setActiveTrack, active });
 
-    // Sync prop changes to internal state
+    // A pick in another view. It is handed back once it is decided (loaded or refused), so
+    // picking the same row again is a new pick.
     useEffect(() => {
-        if (initialTrack) setActiveTrack(initialTrack);
+        if (initialTrack) pickTrack(initialTrack).then(() => onTrackTaken?.(initialTrack));
     }, [initialTrack]);
 
     // ── LIFECYCLE CLEANUP ──
@@ -108,7 +113,15 @@ const DjEditDaw = ({ track: initialTrack, active = true }) => {
     }, []);
 
     // ── LOAD TRACK (audio decode + tempo map + waveform peaks) ──
-    useTrackLoader({ activeTrack, dispatch, skipNextAutoLoad, loads, hasInitialized });
+    useTrackLoader({
+        activeTrack,
+        dispatch,
+        skipNextAutoLoad,
+        loads,
+        mayReplace,
+        keepOpenTrack,
+        hasInitialized,
+    });
 
     // ── LIVE PLAYHEAD (outside the reducer) ──
     // Playback ticks go to this store, not to dispatch — the memoised DAW
@@ -242,9 +255,7 @@ const DjEditDaw = ({ track: initialTrack, active = true }) => {
         [state.isPlaying, state.regions, state.sourceBuffer, playheadStore, finishPlayback]
     );
 
-    const handleLoadTrack = useCallback((track) => {
-        setActiveTrack(track);
-    }, []);
+    const handleLoadTrack = useCallback((track) => pickTrack(track, { reload: true }), [pickTrack]);
 
     const handleExport = useCallback(() => {
         if (!state.sourceBuffer || state.regions.length === 0) {
@@ -330,7 +341,13 @@ const DjEditDaw = ({ track: initialTrack, active = true }) => {
         handleOpen,
         handleJumpTo,
     });
-    useDawShortcuts({ active, handlers: keyHandlers, onShiftDown, onShiftUp, onHotcue });
+    useDawShortcuts({
+        active: active && !asking, // keys must not edit behind the "Unsaved changes" question
+        handlers: keyHandlers,
+        onShiftDown,
+        onShiftUp,
+        onHotcue,
+    });
 
     // Stable callbacks + sliced props below: inline lambdas or the whole
     // `state` object would defeat React.memo on every reducer update.
