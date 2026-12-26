@@ -43,7 +43,8 @@ import hashlib
 import json
 import logging
 import os
-from collections.abc import Callable, Generator, Iterable
+from collections import Counter
+from collections.abc import Callable, Collection, Generator, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -467,12 +468,14 @@ def match_rows(
     planned: dict[str, str],
     remembered: dict[str, str],
     name_needs_title: bool = False,
+    path_only: Collection[str] = (),
 ) -> dict[str, StickRow]:
     """PC track id -> its stick row. One row per track.
 
     Order: the path the baseline remembers (survives an artist rename on the PC),
     the path the writer would give the track now, the PC file name when exactly one
-    unclaimed row carries it (`name_needs_title`: and the track's title as well).
+    unclaimed row carries it (`name_needs_title`: and the track's title as well), but
+    never for the ids in `path_only`: another library track has the same file name.
     """
     by_path: dict[str, list[StickRow]] = {}
     by_name: dict[str, list[StickRow]] = {}
@@ -501,7 +504,7 @@ def match_rows(
     for t in tracks:
         tid = str(t["id"])
         name = Path(t.get("path") or "").name.casefold()
-        if tid in out or not name:
+        if tid in out or not name or tid in path_only:
             continue
         free = [r for r in by_name.get(name, []) if r.id not in taken]
         if name_needs_title:
@@ -959,18 +962,36 @@ class MetadataSync:
                 logger.warning("usb_metadata_sync: playlist %s unreadable: %s", pid, exc)
         return [t for t in tracks if str(t.get("id")) in wanted]
 
-    def _planned_path(self, track: dict) -> str:
+    def _planned_path(self, track: dict, shared: bool = False) -> str:
+        """Where the writers put the track; `shared`: the path without its own suffix."""
         raw = track.get("path") or ""
         if not raw:
             return ""
-        dest = self.engine._raw_dest_path(
-            track.get("artist") or "", track.get("title") or "", Path(raw).name
-        )
+        asked = (track.get("artist") or "", track.get("title") or "", Path(raw).name)
+        if shared:
+            dest = self.engine._raw_dest_path(*asked)
+        else:
+            dest = self.engine._track_dest(track["id"], *asked)
         try:
             rel = Path(dest).relative_to(self.engine.usb_root)
         except ValueError:
             return ""
         return "/" + rel.as_posix()
+
+    def _row_paths(
+        self, tracks: list[dict], rows: list[StickRow], planned: dict[str, str]
+    ) -> dict[str, str]:
+        """`planned`, but the plain path for same-named tracks that still share it.
+
+        A stick from before they got files of their own has one row per track there:
+        handed out in track order, as they were written.
+        """
+        shared = [t for t in tracks if self.engine.track_names.is_shared(t["id"])]
+        if not shared:
+            return planned
+        at_path = Counter(_fold(r.path) for r in rows)
+        plain = {str(t["id"]): self._planned_path(t, shared=True) for t in shared}
+        return planned | {tid: p for tid, p in plain.items() if at_path[_fold(p)] > 1}
 
     def _match(
         self,
@@ -980,9 +1001,14 @@ class MetadataSync:
         name_needs_title: bool = False,
     ) -> tuple[dict[str, str], dict[str, StickRow]]:
         """`(planned stick path, stick row)` per track id."""
+        ids = {str(t["id"]) for t in tracks}
+        self.engine.settle_track_names(self.source.iter_tracks(), planned=ids)
         planned = {str(t["id"]): self._planned_path(t) for t in tracks}
         remembered = {tid: e.get("path", "") for tid, e in base_tracks.items()}
-        return planned, match_rows(tracks, rows, planned, remembered, name_needs_title)
+        shared = {tid for tid in ids if self.engine.track_names.is_shared(tid)}
+        lookup = self._row_paths(tracks, rows, planned)
+        matched = match_rows(tracks, rows, lookup, remembered, name_needs_title, shared)
+        return planned, matched
 
     def match_library(self, rows: list[StickRow]) -> dict[str, StickRow]:
         """Library track id -> its stick row, for callers that need no plan.
@@ -1002,6 +1028,7 @@ class MetadataSync:
         if rest:
             taken = {r.id for r in matched.values()}
             planned = {str(t["id"]): self._planned_path(t) for t in rest}
+            planned = self._row_paths(rest, rows, planned)
             remembered = {tid: e.get("path", "") for tid, e in base_tracks.items()}
             free = [r for r in rows if r.id not in taken]
             by_path_only = [{"id": t["id"]} for t in rest]
