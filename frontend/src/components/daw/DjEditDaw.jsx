@@ -39,6 +39,7 @@ import { usePlayheadClock } from './usePlayheadClock';
 import useLoadedRow from '../../hooks/useLoadedRow';
 import { onLibraryTracksChanged } from '../../utils/libraryEvents';
 import { log } from '../../utils/log';
+import { onOtherSoundStart } from '../../utils/soundEvents';
 import { refreshTrack } from '../../utils/trackRefresh';
 
 const DawScrollbar = lazy(() => import('./DawScrollbar'));
@@ -243,6 +244,12 @@ const DjEditDaw = ({ track: initialTrack, active = true }) => {
         DawEngine.stopPlayback();
         finishPlayback();
     }, [playheadStore, finishPlayback]);
+
+    // The Track-Editor started: one sound at a time.
+    useEffect(() => {
+        if (!state.isPlaying) return undefined;
+        return onOtherSoundStart('studio', handleStop);
+    }, [state.isPlaying, handleStop]);
 
     const handleJumpTo = useCallback(
         (time) => {

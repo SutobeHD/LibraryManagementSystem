@@ -10,8 +10,12 @@ import { useContextMenu } from './shared/ContextMenu';
 import { MENU_ACTIONS } from './shared/menuActions';
 import { xmlImportMenuItems } from './shared/viewMenus';
 
-/** XML mode, "Import": loads a Rekordbox XML as the library (POST /api/xml/import). */
-const XmlImportView = () => {
+/**
+ * XML mode, "Import": loads a Rekordbox XML as the library (POST /api/xml/import).
+ * `onLibraryReplaced` runs after an import or a new empty library, so the caller reads the
+ * library status again.
+ */
+const XmlImportView = ({ onLibraryReplaced }) => {
     const [dragActive, setDragActive] = useState(false);
     const [file, setFile] = useState(null);
     const [scanning, setScanning] = useState(false);
@@ -51,6 +55,7 @@ const XmlImportView = () => {
                 onUploadProgress: (e) => e.total && setSent(Math.round((100 * e.loaded) / e.total)),
             });
             setScanResult(res.data);
+            onLibraryReplaced?.();
         } catch (err) {
             console.error('[XmlImportView] import failed', err);
             // The backend says why (live library open, unreadable XML); fall back otherwise.
@@ -184,6 +189,7 @@ const XmlImportView = () => {
                                             });
                                         }
                                         setScanResult({ tracks: 0, playlists: 0 });
+                                        onLibraryReplaced?.();
                                     } catch (err) {
                                         console.error('Create empty library failed', err);
                                         toast.error(

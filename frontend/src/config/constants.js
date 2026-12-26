@@ -236,6 +236,12 @@ export const USB_METADATA_SYNC_TIMEOUT_MS = 0;
 // Conflict rows the metadata sync result lists before "+ N more".
 export const METADATA_SYNC_CONFLICT_ROWS = 20;
 
+// Track-Editor page: zoom steps of the wave (px per second) and how often it asks
+// again while the backend still loads a track's cues or beatgrid.
+export const TRACK_EDITOR_ZOOM_STEPS = [10, 25, 50, 100, 200, 400, 800];
+export const TRACK_EDITOR_ZOOM_DEFAULT = 50;
+export const TRACK_EDITOR_POLL_MS = 3000;
+
 // XML library: poll of GET /api/library/notices (file replaced by another program,
 // save failed), how long such a toast stays, and the last notice shown in this window.
 export const LIBRARY_NOTICES_INTERVAL_MS = 5000;

@@ -2876,7 +2876,7 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 - `trackIdOf()`
 - `trackPathOf()`
 - `artistTitle()`
-- `trackMenuItems()` — ── Library: track rows (TrackTable) ───────────────────────────────────────── a: { play?, edit, edi…
+- `trackMenuItems()` — ── Library: track rows (TrackTable) ───────────────────────────────────────── a: { play?, openInTra…
 - `isRootNode()` — export function columnMenuItems(columns, visible, toggle) { return columns .filter((c) => !c.fixed)…
 - `playlistMenuItems()` — a: { select, editSmart, rename, duplicate, exportXml, remove, createFolder(node), createPlaylist(no…
 - `catalogViewMenuItems()` — ── Library: label / album cards (MetadataView) ────────────────────────────── export function catal…
@@ -2890,6 +2890,60 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 - `importFileMenuItems()` — export function formatConverterFileMenuItems(file, a) { const path = file.source || ''; return norm…
 - `xmlImportMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
 - `xmlCleanMenuItems()` — XML Cleaner, page or one finding.
+
+### `frontend/src/components/trackEditor/cueMarkers.js`
+
+Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a
+
+- `MEMORY_COLOR()` — Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a small triangl…
+- `slotLetter()`
+- `buildMarkers()` — export function cueColor(cue) { if (Array.isArray(cue.rgb)) return css(cue.rgb); if (cue.slot < 0) …
+- `namesThatFit()` — Ids of the hot cues whose name fits before the next flag at `pxPerSec`.
+- `drawMarkers()` — Draws the markers on the regions plugin of a wave that is `ready` (before that a region lands at 0).
+
+### `frontend/src/components/trackEditor/editorKeys.js`
+
+Key matching of the Track-Editor page.
+
+- `editorKeyAction()` — keydown event -> action, or null for a key the page leaves alone.
+- `focusIsElsewhere()` — Whether the focus belongs to something else: a text field, or an element outside the page (a dialog…
+
+### `frontend/src/components/trackEditor/editorModel.js`
+
+Pure helpers of the Track-Editor page: times, list order, grid and status texts.
+
+- `openIndex()` — export function formatClock(seconds) { const ms = Math.max(0, Math.round((Number(seconds) || 0) * 1…
+- `neighbourIndex()` — Index of the track `dir` (-1 / 1) steps from the open one in the shown order, or -1.
+- `openStep()` — What opening `next` changes while track `openId` is shown.
+- `libraryKeyOf()` — Key of the loaded library, '' without one.
+- `libraryStep()` — What the page does when the library key goes from `seen.now` to `key`; `seen.last` is the last one …
+- `flattenPlaylists()` — export function refreshRows(rows, library) { const byId = new Map((library || []).map((t) => [edito…
+- `gridNotice()` — export function gridEntries(grid) { if (grid?.state !== 'ok') return []; return (grid.items || []).…
+- `sourceLabel()` — export function cueNotice(cues, none) { if (!cues || cues.state === 'loading') return 'Cues loading…
+- `needsPoll()` — export const isSettled = (state, attempt) => state.attempt === attempt && (state.status === 'error'…
+
+### `frontend/src/components/trackEditor/openTrackEditor.js`
+
+Window event that opens a track on the Track-Editor page.
+
+- `OPEN_TRACK_EDITOR_EVENT()` — Window event that opens a track on the Track-Editor page.
+- `openTrackEditor()` — export const EDITOR_LIST_PREFIX = 'track-editor:'; export const isEditorList = (playlistId) => Stri…
+
+### `frontend/src/components/trackEditor/trackEditor.test.js`
+
+*(no module docstring)*
+
+### `frontend/src/components/trackEditor/useTrackEditorKeys.js`
+
+Keyboard of the Track-Editor page.
+
+- `useTrackEditorKeys()` — Keyboard of the Track-Editor page.
+
+### `frontend/src/components/trackEditor/useTrackEdits.js`
+
+Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the backend still loads them.
+
+- `useTrackEdits()` — Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the ba…
 
 ### `frontend/src/components/usePhraseBatch.js`
 
@@ -3011,6 +3065,9 @@ Frontend-wide constants.
 - `METADATA_FIXER_REVIEW_GATE_TRACKS()` — "I reviewed N tracks" confirmation above this many tracks.
 - `USB_METADATA_SYNC_TIMEOUT_MS()` — Axios timeout for the USB metadata sync (POST /api/usb/sync sync_type=metadata).
 - `METADATA_SYNC_CONFLICT_ROWS()` — Conflict rows the metadata sync result lists before "+ N more".
+- `TRACK_EDITOR_ZOOM_STEPS()` — Track-Editor page: zoom steps of the wave (px per second) and how often it asks again while the bac…
+- `TRACK_EDITOR_ZOOM_DEFAULT()`
+- `TRACK_EDITOR_POLL_MS()`
 - `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
 - `LIBRARY_NOTICE_TOAST_MS()`
 - `LIBRARY_NOTICE_SEEN_KEY()`
@@ -3206,6 +3263,7 @@ Ranking mode without the DOM: what the view shows for a queue, and what a save d
 - `changedMyTags()` — export const queueProgress = (index, total) => { if (total <= 0) return { label: '0 tracks', percen…
 - `createSaveGate()` — One save at a time, across source changes: a save outlives the queue it started in.
 - `saveRankedTrack()` — Writes one ranked track.
+- `spaceAction()` — What the Space key does in the Ranking view: 'save' (and next track), 'swallow' for the auto-repeat…
 
 ### `frontend/src/utils/rankingSession.test.js`
 
@@ -3260,6 +3318,13 @@ rowOverrides: an edit made in the table survives a batch rename / comment of the
 ### `frontend/src/utils/settingsEvents.js`
 
 settingsEvents — app-wide notice that /api/settings was saved.
+
+### `frontend/src/utils/soundEvents.js`
+
+One sound at a time: a view that starts to play says so, the others pause.
+
+- `SOUND_STARTED_EVENT()` — One sound at a time: a view that starts to play says so, the others pause.
+- `announceSoundStart()`
 
 ### `frontend/src/utils/theme.js`
 
@@ -3524,7 +3589,7 @@ Waveform editor used by Ranking mode (simpleMode): master + overview WaveSurfer,
 
 ### `frontend/src/components/XmlImportView.jsx`
 
-*(no module docstring)*
+XML mode, "Import": loads a Rekordbox XML as the library (POST /api/xml/import).
 
 ### `frontend/src/components/artistHub/ArtistDetail.jsx`
 
@@ -3687,6 +3752,33 @@ Two jobs:
 ### `frontend/src/components/shared/WaveformMiniCanvas.jsx`
 
 WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared across WaveformOverview (DAW mini-map), track row previews, and a…
+
+### `frontend/src/components/trackEditor/CueList.jsx`
+
+*(no module docstring)*
+
+### `frontend/src/components/trackEditor/CuePads.jsx`
+
+*(no module docstring)*
+
+### `frontend/src/components/trackEditor/EditorTrackList.jsx`
+
+Track list of the page: the Collection, one playlist, or the list a track was opened from elsewhere (`opened`: `{ tracks, playlistId, seria…
+
+- `COLLECTION()`
+- `OPENED()`
+
+### `frontend/src/components/trackEditor/TrackEditorView.jsx`
+
+*(no module docstring)*
+
+### `frontend/src/components/trackEditor/TrackWaveform.jsx`
+
+Detail container border; the scrollbar is measured once it is there.
+
+### `frontend/src/components/trackEditor/TransportBar.jsx`
+
+Subscribes on its own: the page does not re-render with the playhead.
 
 ### `frontend/src/components/usb/MetadataSyncPanel.jsx`
 
@@ -8964,6 +9056,7 @@ POST /api/xml/import: refuse a live library, never lose the previous XML library
 - `xml_db()` — XML library loaded from ``rekordbox.xml`` in the cwd, like the default XML mode.
 - `test_live_library_is_refused_and_no_file_written()`
 - `test_upload_becomes_the_library_and_the_old_file_is_kept()`
+- `test_status_tells_an_imported_library_from_the_one_before()` — Every import writes rekordbox.xml: mode and path stay, only ``replaced`` moves.
 - `test_bad_upload_is_400_and_changes_nothing()`
 - `test_failed_load_puts_the_old_file_back()`
 - `test_upload_that_breaks_halfway_leaves_the_old_library_open()` — The old file came back, but memory kept the upload's first track for the next save.
