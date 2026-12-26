@@ -429,12 +429,16 @@ def test_locations_of_older_versions_and_rekordbox_load(
 def test_only_a_location_rekordbox_cannot_read_is_rewritten(
     tmp_path: Path, location: str, saved: str | None
 ) -> None:
+    def decoded(library: RekordboxXMLDB) -> str:
+        # Linux reads "C:\\M" and "/C:/M" as they stand; saved, both are "C:/M".
+        return library.tracks["1"]["path"].replace("\\", "/").lstrip("/")
+
     path = _library(tmp_path, _track("1", location))
     db = _open(path)
-    before = db.tracks["1"]["path"]
+    before = decoded(db)
 
     assert [t["Location"] for t in _attrs(_saved(db))] == [location if saved is None else saved]
-    assert _open(path).tracks["1"]["path"] == before
+    assert decoded(_open(path)) == before
 
 
 # --- Playlists -------------------------------------------------------------
