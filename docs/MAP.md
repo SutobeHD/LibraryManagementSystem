@@ -500,6 +500,7 @@
 | `tests/test_quality_origins.py` | Lossy origins: a converted lossy file is never rated lossless (app/quality_audit/origins.py). |
 | `tests/test_ranking_xml_file_rating.py` | An edit of an XML library writes the rating into the audio file in stars. |
 | `tests/test_rate_limit.py` | Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter. |
+| `tests/test_rb_sandbox.py` | scripts/rb_sandbox.py on made-up Pioneer trees (plan Step 8.0, T57 + T58, TM14). |
 | `tests/test_rbep_parser.py` | Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser. |
 | `tests/test_rbep_project_save.py` | The DJ-Edit DAW saves its .rbep projects through POST /api/projects/rbep/{name}. |
 | `tests/test_rekordbox_bridge.py` | Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library. |
@@ -679,6 +680,7 @@
 | `scripts/pipeline_dashboard.py` | Local web dashboard for the research pipeline. |
 | `scripts/pipeline_status.py` | Show the research pipeline state at a glance. |
 | `scripts/print_routine.py` | Extract the deploy-ready prompt from a routine .md file. |
+| `scripts/rb_sandbox.py` | rb_sandbox.py - lets the owner check app changes in the real Rekordbox without risk. |
 | `scripts/regen_maps.py` | Auto-generate tiered code maps from the actual source tree. |
 | `scripts/screenshot.py` | *(no module docstring)* |
 | `scripts/selftest_analysis.py` | selftest_analysis.py — autonomous accuracy self-test (no Rekordbox needed). |

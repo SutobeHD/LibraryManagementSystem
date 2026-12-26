@@ -1259,7 +1259,8 @@ def main(argv: list[str] | None = None) -> int:
     except (KeyboardInterrupt, EOFError):
         print("\nABGEBROCHEN: Bleib offline, schließe Rekordbox und starte den Befehl erneut.")
     except OSError as e:
-        logger.exception("op=sandbox_%s failed", args.command)
+        # No traceback: its text would carry file names of the library into the log.
+        logger.error("op=sandbox_%s failed errno=%s", args.command, e.errno)
         print(f"ABGEBROCHEN: Windows meldet einen Dateifehler ({e}): starte den Befehl erneut.")
     return EXIT_REFUSED
 

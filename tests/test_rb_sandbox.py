@@ -18,6 +18,7 @@ import sys
 import time
 from pathlib import Path
 
+import psutil
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -57,6 +58,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> World:
     monkeypatch.setattr(rb, "RENAME_PAUSE_SECONDS", 0.01)
     monkeypatch.setattr(rb, "WATCH_SECONDS", 0.02)
     monkeypatch.setattr(rb, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(rb.os, "fsync", lambda _fd: None)  # only costs time here
     return w
 
 
@@ -73,15 +75,21 @@ def settings_xml(db_dir: Path) -> bytes:
 
 
 @pytest.fixture
-def roots(tmp_path: Path) -> rb.Roots:
-    """Some hundred files with umlauts, long paths, empty folders and read-only files."""
+def file_count() -> int:
+    """Analysis files in the tree; tests that prove a full round trip raise it to 300."""
+    return 30
+
+
+@pytest.fixture
+def roots(tmp_path: Path, file_count: int) -> rb.Roots:
+    """A Pioneer tree with umlauts, long paths, empty folders and read-only files."""
     r = rb.Roots(tmp_path / "Roaming", tmp_path / "Local", (tmp_path / "Programs",))
     rng = random.Random(7)
     db = r.pioneer / "rekordbox"
     put(db, "master.db", rng.randbytes(300_000))
     put(db, "master.db-wal", rng.randbytes(9_000))
     put(db, "masterPlaylists6.xml", b"<xml/>")
-    for i in range(300):
+    for i in range(file_count):
         put(db, f"share/PIONEER/USBANLZ/{i % 40:03d}/{i:04d}/ANLZ0000.DAT", rng.randbytes(i * 7))
     for i in range(40):
         put(db, f"share/Bücher & Größen/Straße {i} ünïcode ♫.EXT", rng.randbytes(500 + i))
@@ -125,8 +133,8 @@ def change_live(roots: rb.Roots) -> None:
     db = roots.pioneer / "rekordbox"
     put(db, "master.db", b"changed by the session")
     put(db, "share/neu/neu.dat", b"added")
-    for i in range(0, 300, 10):
-        os.unlink(db / f"share/PIONEER/USBANLZ/{i % 40:03d}/{i:04d}/ANLZ0000.DAT")
+    for i in range(0, 30, 10):
+        os.unlink(db / f"share/PIONEER/USBANLZ/{i:03d}/{i:04d}/ANLZ0000.DAT")
     os.rmdir(rb._at(rb._x(db), "share/leer/ganz leer"))
     put(roots.pioneer / "rekordbox6", "neu.settings", b"<x/>")
 
@@ -144,6 +152,7 @@ def answers(monkeypatch: pytest.MonkeyPatch, *replies: str) -> None:
 # --- T57 -------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("file_count", [300])
 def test_backup_verify_restore(roots, monkeypatch, capsys) -> None:
     before = digest_tree(roots)
     assert len(before) > 400
@@ -154,7 +163,8 @@ def test_backup_verify_restore(roots, monkeypatch, capsys) -> None:
     change_live(roots)
     changed = digest_tree(roots)
     assert run(monkeypatch, roots, "verify", stamp) == rb.EXIT_DIFFERENCE
-    assert "+ rekordbox/share/neu/neu.dat" in capsys.readouterr().out
+    assert "+ rekordbox/share/neu/neu.dat" in rb.compare_live(roots, rb.load_verified(roots, stamp))
+    assert "NICHT gleich" in capsys.readouterr().out
     assert run(monkeypatch, roots, "restore", stamp) == rb.EXIT_OK
     assert digest_tree(roots) == before
     assert run(monkeypatch, roots, "verify", stamp) == rb.EXIT_OK
@@ -224,7 +234,7 @@ def test_restore_brings_back_missing_and_removes_new_folders(roots, monkeypatch)
 # --- a restore that dies or meets a used file ------------------------------------------
 
 KILLED_RUN = """
-import sys, time
+import os, sys, time
 from pathlib import Path
 sys.path[:0] = [{root!r}, {scripts!r}]
 import rb_sandbox as rb
@@ -236,7 +246,7 @@ def stop_at(*args):
     if len(calls) == {at}:
         if {hook!r} == "copy_file":
             Path(args[1]).write_bytes(b"half a file")
-        print("READY", flush=True)
+        print("READY", os.getpid(), flush=True)
         time.sleep(600)
     return real(*args)
 setattr(rb, {hook!r}, stop_at)
@@ -245,14 +255,14 @@ rb.restore(rb.Roots(Path({roaming!r}), Path({local!r})), {stamp!r})
 
 
 @pytest.mark.parametrize(
-    ("hook", "at"),
+    ("hook", "at", "file_count"),
     [
-        ("copy_file", 1),  # nothing copied yet
-        ("copy_file", 200),  # in the middle of copying, last file half written
-        ("_rename", 1),  # copies complete, nothing swapped
-        ("_rename", 2),  # old folder moved away, new one not in place
-        ("_rename", 3),  # first folder done, second one not started
-        ("_rename", 4),  # second folder in between
+        ("copy_file", 1, 30),  # nothing copied yet
+        ("copy_file", 200, 300),  # in the middle of copying, last file half written
+        ("_rename", 1, 30),  # copies complete, nothing swapped
+        ("_rename", 2, 30),  # old folder moved away, new one not in place
+        ("_rename", 3, 30),  # first folder done, second one not started
+        ("_rename", 4, 30),  # second folder in between
     ],
 )
 def test_killed_restore_recovers_on_second_run(roots, monkeypatch, capsys, hook, at) -> None:
@@ -272,11 +282,15 @@ def test_killed_restore_recovers_on_second_run(roots, monkeypatch, capsys, hook,
     child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
     try:
         assert child.stdout is not None
-        assert any(line.strip() == "READY" for line in child.stdout)
+        ready = next(line for line in child.stdout if line.startswith("READY"))
+        # The python.exe of a venv is only a starter: kill the process that does the work.
+        worker = psutil.Process(int(ready.split()[1]))
+        worker.kill()
+        with contextlib.suppress(psutil.NoSuchProcess):
+            worker.wait(timeout=30)
     finally:
         child.kill()
-        child.wait(timeout=30)
-        child.stdout.close()
+        child.communicate(timeout=30)
 
     # Old state (live or set aside) and the backup are both complete at this point.
     old = roots.pioneer / "rekordbox"
@@ -330,6 +344,7 @@ def test_failed_swap_is_undone(roots, monkeypatch, capsys, fail_at) -> None:
 
 
 @pytest.mark.skipif(not WINDOWS, reason="only Windows refuses to move a folder in use")
+@pytest.mark.parametrize("file_count", [300])
 def test_file_held_open_by_another_process(roots, monkeypatch, capsys) -> None:
     stamp = do_backup(roots)
     before = digest_tree(roots)
@@ -433,7 +448,6 @@ def test_offline_check_and_watch(roots, world, monkeypatch, capsys) -> None:
 
 def test_adapters_up_ignores_loopback(monkeypatch) -> None:
     monkeypatch.undo()
-    psutil = pytest.importorskip("psutil")
     up = {"lo": True, "Ethernet": True, "WLAN": False}
     addresses = {"lo": "127.0.0.1", "Ethernet": "192.0.2.1", "WLAN": "192.0.2.2"}
     monkeypatch.setattr(
