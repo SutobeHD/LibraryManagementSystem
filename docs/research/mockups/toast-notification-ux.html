@@ -106,7 +106,7 @@
 
   <section class="screen">
     <h2><span class="num">3</span>Many messages and error details</h2>
-    <p class="caption">At most three boxes. Errors come first and are never pushed out. "Details" opens inside the box and can be copied.</p>
+    <p class="caption">At most three boxes, errors first. Above eight waiting messages the oldest goes, errors last. Only a pinned box such as "Backend stopped" is never pushed out. "Details" opens inside the box and can be copied.</p>
     <div class="app"><div class="bar">Music Library Manager<span class="win"><span>&#8211;</span><span>&#9633;</span><span>&#10005;</span></span></div>
       <div class="view" style="min-height:440px">
         <div class="row"><b>Example Track 1</b><span class="mono">174.0</span><span class="mono">8A</span></div><div class="row"><b>Example Track 2</b><span class="mono">128.0</span><span class="mono">4A</span></div><div class="row"><b>Example Track 3</b><span class="mono">140.0</span><span class="mono">11B</span></div></div>
@@ -163,7 +163,7 @@ The database is locked by another task.</pre></details>
     const old = list.find((x) => x.l === l && x.t === t);
     list = list.filter((x) => x !== old);
     list.unshift({ l, t, sticky, c: old ? old.c + 1 : 1, left: MS[l] });
-    if (list.length > 8) { const i = list.map((x) => x.l !== 'bad').lastIndexOf(true); list.splice(i < 0 ? list.length - 1 : i, 1); }
+    if (list.length > 8) { const at = (f) => list.map(f).lastIndexOf(true), i = at((x) => x.l !== 'bad'), j = at((x) => !x.sticky); list.splice(i >= 0 ? i : j >= 0 ? j : list.length - 1, 1); }
     draw();
   }
   function el(tag, cls, text) { const e = document.createElement(tag); e.className = cls; if (text) e.textContent = text; return e; }

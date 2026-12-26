@@ -24,10 +24,11 @@ superseded_by: []
 - 2026-06-09 — `research/drafting_` — promoted; Original Idea user-reviewed, ready for `research-draft` (Scout + Prior-Art + Risk-Surface + Worker → Verifier)
 - 2026-10-11 — `research/drafting_` — ported from `origin/claude/intelligent-volhard-08ac03@a74fada` on 2026-10-11 (branch never merged, doc existed only there). Content verbatim; state unchanged — Stage 1 sections still template, no Idea Verification yet.
 - 2026-12-26 — `research/exploring_` — Stage 1 filled from a count over 181 frontend files at `origin/main` ccf09a5 (346 toast calls, 324 catch handlers); idea check PASS
-- 2026-12-26 — `research/evaluated_` — six findings (store measured in Node, 9 silent user actions, 12 long jobs, sources fetched); Recommendation = Option B, one host on react-hot-toast, no job centre
+- 2026-12-26 — `research/evaluated_` — six findings (store measured in Node, 11 silent user actions, 12 long jobs, sources fetched); Recommendation = Option B, one host on react-hot-toast, no job centre
 - 2026-12-26 — `implement/draftplan_` — plan written: rule set, 8 steps, 6 tasks; task 1 alone covers the Original Idea
 - 2026-12-26 — `implement/review_` — self-review PASS (no separate reviewer agent)
 - 2026-12-26 — `implement/approvalgate_` — Approval Summary + mockup ready; five decisions for the user
+- 2026-12-26 — `implement/approvalgate_` — corrected after the review of PR #187: requests without any catch searched too (+2 silent clicks), pinned boxes defined and measured with 40 errors + same-tick bursts, artist links off the undo list; state unchanged
 
 ## Original Idea (verbatim — never edit)
 
@@ -141,12 +142,26 @@ react-hot-toast 2.6.0 store driven in Node (no browser):
 | sticky error, then 20 other messages | error **gone** |
 | loading box, then 20 other messages | gone; its later "done" shows as a new box |
 | prototype collapse rule, 25 × same text | 1 box, counter 25; sticky error survives |
-| collapse + cap 8, 40 different messages | sticky error survives, 8 entries |
+| collapse + cap 8, 40 different **non-error** messages, one by one | sticky error survives, 8 entries |
 
-- **Codebase:** the "Backend stopped" box is such a sticky error with a button (`frontend/src/hooks/useBackendLifecycle.jsx:75`) → a flood can remove it.
+Second run, with a host: react-hot-toast 2.6.0 + React 18.3.1 concurrent root in Node, `useToaster()` + cap 8 in an effect, sticky box (`duration: Infinity`) first, then 40 different messages:
+
+| 40 messages | first rule ("oldest error without button goes") | rule below (pinned + re-add) |
+|---|---|---|
+| errors, one by one | sticky **gone** | kept |
+| errors with details, one by one | **gone** | kept |
+| success, one by one | kept | kept |
+| errors / errors with details / success, all in one tick | **gone** | kept |
+
+- Always 8 entries afterwards; up to 20 inside the tick. One tick = store cuts at 20 before the host effect runs → no cap in the host can help, only a re-add.
+- A loading box survives one by one, not a one-tick burst.
+- Two limits left with the new rule: sticky box created in the same tick as the burst → gone (host never saw it); sticky box dismissed in the same tick as the burst → comes back once.
+
+- **Codebase:** the "Backend stopped" box is such a sticky error with a button (`frontend/src/hooks/useBackendLifecycle.jsx:75`) → a flood can remove it. Its button sits inside a JSX message function → a host cannot see it; `duration: Infinity` it can see.
+- Calls with `duration: Infinity` today: three, all meant to stay: that box, `frontend/src/api/api.js:110` (bootstrap failed), `:396` (session expired). No call uses `toast.remove`; all close with `toast.dismiss`.
 - Extra fields on a toast (`level`, `details`) reach the renderer unchanged (measured).
 - **Synthesis:** "endless" = 20 today (own host: really no limit). One host component can fix all calls at once.
-- **Confidence:** high for the store; look in the window untested
+- **Confidence:** high for the store and the cap rule; look in the window untested
 
 ### 2026-12-26 — F3 what others do (OQ 3)
 - **Web:** react-hot-toast docs: defaults success 2 s, error 4 s, loading endless; duplicates → fixed id. <https://react-hot-toast.com/docs/toast>
@@ -162,7 +177,9 @@ react-hot-toast 2.6.0 store driven in Node (no browser):
 ### 2026-12-26 — F4 silent failures (OQ 4)
 324 catch handlers: toast 139, console only 77, text in the view 42, other call 21, empty 18, rethrow 15, fallback value 9, other 3.
 
-**A — user clicked, nothing happens (code read, 9 places):**
+Handlers alone miss requests with **no** catch → second AST pass: `.then` chains without catch (15) and `await` outside a try (167; dialogs left out, the rest judged by name, unclear ones read with their caller). Two real ones, both frequent clicks: the last two rows of A. The other chains: API wrappers, clean-up, or a catch inside.
+
+**A — user clicked, failure is not shown (code read, 11 places):**
 
 | Place | What the user sees |
 |---|---|
@@ -173,10 +190,12 @@ react-hot-toast 2.6.0 store driven in Node (no browser):
 | `XmlCleanView.jsx:393` cancel job | nothing |
 | `ImportView.jsx:333` read a dropped folder | falls back to loose files |
 | `editor/useEditorRegions.js:238` save beat grid | neither success nor failure shown |
-| `WaveformEditor.jsx:181` mode switch | nothing |
+| `WaveformEditor.jsx:181` mode switch | mode changes, but is not saved and nothing says so |
 | `frontend/src/main.jsx:1335` any uncaught error | console only |
+| `PlaylistBrowser.jsx:337` open a playlist | no catch, `setLoading(false)` only on success → "Loading tracks..." stays until another load ends |
+| `MetadataView.jsx:77` click a label / album | no catch → tracks of the previous item stay under the new name |
 
-The two editor rows: listed only, other branches own them.
+The two editor rows: listed only, other branches own them. The last two rows are lists → retry line (task 3), not a toast; the uncaught-error row does not cover them (out of scope).
 
 **B — list fails to load, looks like an empty list.** Read: `LibraryView.jsx:13`; `PlaylistBrowser.jsx:284`, `:292`, `:314`; `UsbView.jsx:77`, `:87`, `:116`; `settings/SettingsUsb.jsx:42`; `settings/SettingsLibrary.jsx:28`, `:41`; `ToolsView.jsx:59`; `SoundCloudSyncView.jsx:361`; `MetadataFixerReport.jsx:280`; `FormatConverterView.jsx:189`, `:210`; `RankingView.jsx:220`, `:238`, `:255`. From the count only, not read: `RankingView.jsx:287`, `:425`; `format-swap/ScopeBucketPicker.jsx` (5); `settings/SettingsExport.jsx:39`; `settings/SettingsAudio.jsx:20`; `editor/EditorBrowser.jsx:22`; `QualityAuditView.jsx:197`; `WaveformEditor.jsx:167`, `:229`.
 
@@ -192,7 +211,7 @@ Views outside `KEEP_ALIVE_VIEWS` (`frontend/src/main.jsx:256`) unmount on leavin
 | Import, SoundCloud download | banner on every screen | banner just vanishes, also with failures (`ImportProgressBanner.jsx:66-69`) |
 | Format converter / copies | view only | **no message** (`FormatConverterView.jsx:205-235`) |
 | Phrase batch | view only | **no message**, not picked up again (`usePhraseBatch.js:64`, `:116`) |
-| Duplicate scan | view; picked up again on return (`DuplicateView.jsx:790`) | no message until return |
+| Duplicate scan | view; picked up again on return (`DuplicateView.jsx:790`) | no message, also not on return (results are shown) |
 | Quality scan | view | no end message even in the view (`QualityAuditView.jsx:209`) |
 | Metadata fixer | view | **no message** (`frontend/src/api/metadataFixer.js:63`) |
 | Artist merge / missing tracks | view (kept alive) | message comes; lost only if its component is closed, not checked (`artistHub/artistHubApi.js:120`, `artistHub/artistCatalogueApi.js:139`) |
@@ -206,9 +225,10 @@ Views outside `KEEP_ALIVE_VIEWS` (`frontend/src/main.jsx:256`) unmount on leavin
 - **Confidence:** high from code, not run
 
 ### 2026-12-26 — F6 undo (OQ 6)
-- **Codebase:** five backend undo routes: `app/main.py:1618` metadata fixer, `:1982` artist merge, `:2763` artist links, `:4568` format swap, `:9154` duplicate merge.
+- **Codebase:** four backend routes undo one action: `app/main.py:1618` metadata fixer, `:1982` artist merge, `:4568` format swap, `:9154` duplicate merge.
+- Not one of them: `:2763` artist links restore brings back **every** link hidden for the artist, not the last one → no undo button (a single-link restore = new backend route, out of scope).
 - None for delete track / playlist, rename files, batch comment → confirm dialog stays the guard.
-- **Synthesis:** undo button only on those five.
+- **Synthesis:** undo button only on those four.
 - **Confidence:** high that the routes exist; no other undo searched outside `app/`
 
 ## Adversarial Findings
@@ -279,7 +299,7 @@ Views outside `KEEP_ALIVE_VIEWS` (`frontend/src/main.jsx:256`) unmount on leavin
 
 - **Option B**, in small steps; step 1 alone solves the Original Idea.
 - Job centre: **no**. Instead the existing import banner learns to say how a job ended, and jobs report to it (task 4).
-- Undo: only on the five actions with a backend undo.
+- Undo: only on the four actions with a backend undo.
 - Group B: inline retry line, not toasts.
 - Nothing blocks step 1. `UsbView.jsx` is changed by `origin/fix/usb-stick-identity`, `ImportProgressBanner.jsx` by `origin/fix/sc-playlist-download-queue`, `main.jsx` by PR 173 + 174 → tasks 2-4 after those merges.
 - USB sync all / 10 s: belongs to the USB branches; reported, not planned here.
@@ -308,19 +328,22 @@ Views outside `KEEP_ALIVE_VIEWS` (`frontend/src/main.jsx:256`) unmount on leavin
 - Position: top right, 48 px from the top (40 px bar + 8), 12 px from the right; newest on top; width 360 px.
 - Equal = same level + same plain text, still visible → one box, "× N", time restarts. Boxes with own `id` keep today's update behaviour, never merged.
 - Visible 3; open errors + loading first; rest behind "N more" (click = show all).
-- Store cap 8: oldest success / info / warning goes first, never error / loading (else pushed out at 20, F2). 8+ errors: oldest error without button goes.
+- **Pinned** = the call itself sets `duration: Infinity` and is not a loading box. The host reads that field; no change at the three calls (F2). Never pushed out, closed only by X or `toast.dismiss`.
+- "Until closed" for errors with details or button comes from the host's own timer, not from `duration: Infinity` → such a box is not pinned (else 40 of them block the cap).
+- Store cap 8, over it goes, oldest first: success / info / warning → plain error → error with details or button. Never pinned, never loading. With 8 more important boxes open, a new message can itself be the one to go.
+- Burst above 20 in one tick: the store cuts before the host runs. Host remembers pinned boxes; one that is missing without a dismiss is added again (same id, same content). Loading boxes are not re-added (a finished one would spin forever); their "done" then shows as a new box.
 - Hover or keyboard focus pauses the time. Every box has a close X.
 - Undo only with a real backend undo; then 10 s.
 - Role: `status`; errors `alert`.
 
 ### Step-by-step
-1. `toastRules.js`: pure `collapse`, `capStore`, `splitVisible`, `durationFor` + node tests.
+1. `toastRules.js`: pure `collapse`, `isPinned`, `capStore`, `lostPinned`, `splitVisible`, `durationFor` + node tests.
 2. `ToastHost.jsx` on `useToaster()`; replaces `<Toaster>` in `main.jsx`; times + limits in `constants.js`.
 3. `ToastContext.jsx`: keep `useToast()` + `addToast(message, type, duration)`; forward to react-hot-toast; add `warning`; drop own host + state.
 4. `notifyError(title, err)`: short line + fold-out (time, method + path without query, status, detail) + copy. Use it in `main.jsx` (3 places), `UsbView`, `XmlCleanView`, `ImportView`.
-5. `LoadFailed.jsx`: inline "Could not load … [Retry]"; into the group B views.
+5. `LoadFailed.jsx`: inline "Could not load … [Retry]"; into the group B views + the two list clicks of group A. `PlaylistBrowser.jsx:337`: also `setLoading(false)` on failure; `MetadataView.jsx:77`: also clear the old tracks.
 6. `jobEnd.js` + `ImportProgressBanner`: running line as today, then end line "12 imported, 2 failed" until closed. Pollers of format converter, phrase batch, duplicate scan, quality scan, metadata fixer, XML cleaner move above the views.
-7. Undo button for the five routes of F6.
+7. Undo button for the four routes of F6.
 8. Texts in the chosen language.
 
 ### Files touched
@@ -331,7 +354,7 @@ Views outside `KEEP_ALIVE_VIEWS` (`frontend/src/main.jsx:256`) unmount on leavin
 - `frontend/src/config/constants.js` — edit — times, limits
 - `frontend/src/utils/notifyError.js` + test — new — task 2
 - `frontend/src/components/UsbView.jsx`, `XmlCleanView.jsx`, `ImportView.jsx` — edit — task 2
-- `frontend/src/components/LoadFailed.jsx` — new — task 3, plus ~14 views (some rows of group B still to be read)
+- `frontend/src/components/LoadFailed.jsx` — new — task 3, plus ~15 views incl. `PlaylistBrowser.jsx`, `MetadataView.jsx` (some rows of group B still to be read)
 - `frontend/src/utils/jobEnd.js` + test — new; `ImportProgressBanner.jsx` + six views / hooks — edit — task 4
 
 ### Testing
@@ -370,11 +393,11 @@ Small surface: error details show server answers.
 | Path | Budget | Measured today | Source |
 |---|---|---|---|
 | Re-render of `App` / track list per toast | 0 | not measured; `useToast` value is memoised (`ToastContext.jsx:35-41`) | T8 |
-| Store entries | ≤ 8 | 20 (hot), no limit (own) | F2 |
+| Store entries | ≤ 8 after the host ran (≤ 20 inside one tick) | 20 (hot), no limit (own) | F2 |
 
 ### Worst-case scenario
 - Input: backend down, 40 different errors in a burst.
-- Impact: 3 boxes + "N more".
+- Impact: 3 boxes + "N more"; the "Backend stopped" box stays (measured one by one and in one tick, F2).
 - Mitigation if exceeded: group B never uses toasts.
 
 ## API / UX Surface
@@ -404,23 +427,23 @@ Small surface: error details show server answers.
 | ID | Layer | Test file | Case | Covers (Threat / OQ / Step) |
 |---|---|---|---|---|
 | T1 | js | `frontend/src/utils/toastRules.test.js` | 25 equal texts → 1 entry, count 25; other level or own id not merged | Step 1, OQ 1 |
-| T2 | js | same | 40 different texts → 8 entries, sticky error + loading kept | Step 1, Perf 2 |
+| T2 | js | same | 40 different texts, once success, once plain errors, once errors with details → 8 entries, pinned + loading kept. Through a mounted host: the same 40 in one tick → 8 entries, pinned box back; dismissed pinned box stays away when no burst runs | Step 1, Perf 2 |
 | T3 | js | same | 3 visible, errors first, "N more" = rest | Step 1 |
 | T4 | js | same | time per level; explicit duration wins; button → no end | Step 1 |
 | T5 | js | `frontend/src/components/toastContext.test.js` | `addToast(text, type, ms)` forwards level + time; `warning` exists | Step 3 |
 | T6 | js | `frontend/src/utils/notifyError.test.js` | details without headers, token, query; HTML stays text | Step 4, T1, T2 |
 | T7 | js | `frontend/src/utils/jobEnd.test.js` | running → done / partly failed / failed / lost job | Step 6 |
 | T8 | PC | manual | "Profile saved" × 25; window buttons free; hover + Tab pause; no list re-render (React profiler) | Step 2, Perf 1 |
-| T9 | PC | manual | six silent actions with stopped backend show an error; list shows retry | Step 4, 5 |
+| T9 | PC | manual | six silent actions with stopped backend show an error; lists show retry, also after opening a playlist (no endless spinner) and a label (no old tracks) | Step 4, 5 |
 | T10 | PC | manual | start converter, leave the view → end line appears; undo works on a library copy; no mixed language | Step 6, 7, 8 |
 
 ## Task Queue
 
 - [ ] Task 1 (first step): one toast host with merge, limit, times, top right; `useToast` forwards — covers Step 1, 2, 3, tests T1, T2, T3, T4, T5, T8
 - [ ] Task 2: error details + the six silent user actions outside the editor — covers Step 4, tests T6, T9
-- [ ] Task 3: "Could not load — Retry" in lists — covers Step 5, tests T9
+- [ ] Task 3: "Could not load — Retry" in lists, incl. open playlist + click label / album (no catch today) — covers Step 5, tests T9
 - [ ] Task 4: job end in the import banner (split per job source if the PR grows) — covers Step 6, tests T7, T10
-- [ ] Task 5: undo button on the five undoable actions — covers Step 7, tests T10
+- [ ] Task 5: undo button on the four undoable actions — covers Step 7, tests T10
 - [ ] Task 6: one language for all messages — covers Step 8, tests T10
 
 ## Review
