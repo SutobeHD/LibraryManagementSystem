@@ -1178,6 +1178,17 @@ def test_a_plan_at_the_gate_counts_once(live: Live) -> None:
     assert waiting() == (2, 1)  # answered: covered until the plan has moved on
 
 
+def test_question_errors_reach_the_page(live: Live) -> None:
+    _plan(live.path.parent, "plan-b")
+    text = DECISIONS.replace('optionen = ["A: so", "B: anders"]', 'optionen = ["A: so"]')
+    live.path.write_text(text, encoding="utf-8")
+    reg = fm.load_registry()
+    state = dd.registry_state(reg)
+    shown = "\n".join(state["errors"])
+    assert "one: 1 different optionen" in shown and "plan 'plan-b' is in approvalgate_" in shown
+    assert state["error_count"] == len(reg.errors) + 2
+
+
 def test_approval_summary_is_one_section_and_capped() -> None:
     assert dd.approval_summary("# x\n## Goal\ny\n") == ""
     assert dd.approval_summary("## Approval Summary") == ""
@@ -1312,6 +1323,7 @@ vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(jsFile, "utf8"), ctx);
 const html = {};
 for (const [id, e] of Object.entries(els)) if (e.innerHTML) html[id] = e.innerHTML;
+html["wartet-sub"] = el("wartet-sub").textContent;
 console.log(JSON.stringify(html));
 """
 
@@ -1352,13 +1364,22 @@ def test_gate_question_shows_plan_links_and_escaped_summary(
     path = tmp_path / "_decisions.toml"
     aside = GATE_QUESTION.replace("plan-a", "aside").replace('gate = "aside"\n', "")
     aside = aside.replace('"offen"', '"zurueckgestellt"')
-    path.write_text(DECISIONS + GATE_QUESTION + aside, encoding="utf-8")
+    # Rejected, reworked and approved: two answers for one plan, the old one first in the file.
+    _plan(tmp_path, "plan-c")
+    answered = "".join(
+        GATE_QUESTION.replace('id = "plan-a"', f'id = "c{day}"')
+        .replace('gate = "plan-a"', 'gate = "plan-c"')
+        .replace('"offen"', f'"beantwortet"\nantwort = "{antwort}"')
+        .replace("2026-12-02", f"2026-12-{day}")
+        for day, antwort in (("02", "Überarbeiten: anders"), ("05", "Freigeben"))
+    )
+    path.write_text(DECISIONS + GATE_QUESTION + aside + answered, encoding="utf-8")
     board = _stub_board()
     registry = dd.registry_state(_registry())
     registry["decisions"] = dd.decisions_state(_registry(), path, DECISIONS)
     gates = [
         ps.Doc("implement", "approvalgate", slug, tmp_path / f"{slug}.md", date(2026, 12, 1))
-        for slug in ("plan-a", "plan-b")
+        for slug in ("plan-a", "plan-b", "plan-c")
     ]
     canned = {"registry": registry, "pipeline": dd.pipeline_state(gates, {})}
     for name, v in canned.items():
@@ -1385,7 +1406,10 @@ def test_gate_question_shows_plan_links_and_escaped_summary(
     assert '<span class="kpi-v">4</span>' in html["kpis"]
     assert 'href="#frage-plan-a">Zur Frage</a>' in html["pipeline-body"]
     assert "Die Frage dazu fehlt noch" in html["pipeline-body"]
+    assert "Deine Antwort: <b>Freigeben</b>" in html["pipeline-body"]
     assert "/approve" not in html["pipeline-body"]
+    assert ("ein Klick" in html["wartet-sub"]) is bool(token)
+    assert ("nur auf der laufenden Seite" in html["wartet-sub"]) is not bool(token)
     if token:
         assert waiting.count('data-act="later"') == 3  # not on the one already set aside
         assert waiting.count('data-act="pick"') == 6
@@ -1553,9 +1577,14 @@ function card(id, buttons) {
   }
   return c;
 }
-const one = card("one", [["pick", "A: so"], ["later", ""], ["save", ""]]);
+const one = card("one", [["pick", "A: so"], ["later", ""], ["undo", ""], ["save", ""]]);
 const many = card("many", [["toggle", "A"], ["toggle", "B"], ["toggle", "C"], ["save", ""]]);
-el("wartet-body").querySelectorAll = (s) => (s === "[data-dec]" ? [one, many] : []);
+const focused = [];
+const anchor = (href) => ({ tagName: "A", dataset: {}, classList: { contains: () => false },
+  closest: (s) => (s === "[data-dec]" ? one : {}), getAttribute: () => href, focus() { focused.push(href); } });
+const links = [anchor("/mockup"), anchor("/plan")];
+el("wartet-body").querySelectorAll = (s) =>
+  (s === "[data-dec]" ? [one, many] : s.split(", ").includes("a") ? links : []);
 const document = {
   hidden: false, getElementById: el, addEventListener() {}, createElement: () => el("_new"),
   body: { classList: { add() {}, remove() {} } },
@@ -1608,8 +1637,13 @@ const click = async (c, key) => { on["wartet-body:click"]({ target: c.buttons[ke
   on["wartet-body:input"]({ target: one.own });
   await click(one, "later");
   const kept = { text: one.own.value, disabled: one.buttons.later.disabled };
+  one.own.value = "";  // the undo redraws the card, the draft fills it again
+  await click(one, "undo");
+  const undone = { text: one.own.value, disabled: one.buttons.undo.disabled };
+  document.activeElement = links[1];
+  state.decisions.open.find((d) => d.id === "one").frage = "Neu?";  // the reload redraws
   await click(one, "A: so");
-  console.log(JSON.stringify({ html, sent, pressed, failed, kept, polled: polls - before }));
+  console.log(JSON.stringify({ html, sent, pressed, failed, kept, undone, focused, polled: polls - before }));
 })();
 """
 
@@ -1651,10 +1685,12 @@ def test_clicks_on_the_page_send_the_answer(tmp_path: Path) -> None:
     reworded = {"id": "many", "optionen": ["A"], "text": ""}
     later = {"id": "one", "later": True}
     noted = {**single, "text": "erst nächste Woche"}
-    assert bodies == [multi, multi, single, single, reworded, later, noted]
-    assert out["kept"] == {"text": "erst nächste Woche", "disabled": False}
+    undo = {"id": "one", "undo": True}
+    assert bodies == [multi, multi, single, single, reworded, later, undo, noted]
+    assert out["kept"] == out["undone"] == {"text": "erst nächste Woche", "disabled": False}
+    assert out["focused"] == ["/plan"]  # a focused link has the focus again after the redraw
     assert all(s["method"] == "POST" for s in out["sent"])
     assert all(s["headers"]["X-Dashboard-Token"] == "tok" for s in out["sent"])
     assert out["html"].count('data-act="later"') == 2
     assert out["html"].count("Auswahl speichern</button>") == 1
-    assert out["polled"] == 6  # the page reloads after each stored answer
+    assert out["polled"] == 7  # the page reloads after each stored answer

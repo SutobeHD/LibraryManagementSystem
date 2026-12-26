@@ -1890,7 +1890,7 @@ _BODY = r"""
   </section>
 
   <section class="sec" id="wartet">
-    <div class="sec-h"><h2>Wartet auf dich</h2><span class="sec-sub">ein Klick auf eine Antwort genügt</span> <span class="n hot" id="wartet-n"></span></div>
+    <div class="sec-h"><h2>Wartet auf dich</h2><span class="sec-sub" id="wartet-sub"></span> <span class="n hot" id="wartet-n"></span></div>
     <div id="wartet-body"><p class="loading">lädt …</p></div>
   </section>
 
@@ -2372,9 +2372,9 @@ function decCard(x) {
   let opts = "", form = "";
   if (canAnswer()) {
     const save = multi ? `<button type="button" class="btn" data-act="save">Auswahl speichern</button>` : "";
-    const later = aside ? "" : `<button type="button" class="btn later" data-act="later" title="Frage zurückstellen, du kannst sie jederzeit beantworten">Später</button>`;
+    const later = aside ? "" : `<button type="button" class="btn later" data-act="later" title="Frage zurückstellen, du kannst sie jederzeit beantworten. Geschriebener Text wird dabei nicht gespeichert">Später</button>`;
     opts = `<div class="opts" role="group" aria-label="${multi ? "Mehrere Antworten möglich" : "Antwort wählen"}">${multi ? `<span class="muted opts-n">Mehrere möglich:</span>` : ""}${x.optionen.map((o) => optButton(o, multi)).join("")}${save}${later}</div>`;
-    const hint = multi ? "Wird mit „Auswahl speichern“ mitgespeichert" : "Wird mit deinem Klick auf eine Antwort mitgespeichert";
+    const hint = multi ? "Wird mit „Auswahl speichern“ mitgespeichert, nicht mit „Später“" : "Wird mit deinem Klick auf eine Antwort mitgespeichert, nicht mit „Später“";
     const own = multi ? "" : `<button type="button" class="btn" data-act="save">Nur diesen Text speichern</button>`;
     form = `<p class="dec-err" role="alert"></p><details data-key="note-${esc(x.id)}"><summary>Etwas dazu schreiben (optional)</summary><textarea class="own" rows="2" maxlength="2000" aria-label="Anmerkung oder eigene Antwort" placeholder="${hint}"></textarea>${own}</details>`;
   } else opts = `<ul class="opts">${x.optionen.map((o) => `<li>${esc(o)}</li>`).join("")}</ul>`;
@@ -2422,7 +2422,7 @@ function applyDrafts() {
 function controlKey(e) {
   if (!e || !e.classList || !e.closest || !e.closest("#wartet-body")) return "";
   const card = e.closest("[data-dec]"), d = e.dataset || {};
-  const what = e.classList.contains("own") ? "own" : d.act ? `${d.act} ${d.value || ""}` : e.tagName === "SUMMARY" ? `s ${e.parentNode.dataset.key || ""}` : "";
+  const what = e.classList.contains("own") ? "own" : d.act ? `${d.act} ${d.value || ""}` : e.tagName === "SUMMARY" ? `s ${e.parentNode.dataset.key || ""}` : e.tagName === "A" ? `a ${e.getAttribute("href")}` : "";
   return what && `${card ? card.dataset.dec : ""} ${what}`;
 }
 function putDecisions(html) {
@@ -2431,7 +2431,7 @@ function putDecisions(html) {
   if (!put("wartet-body", html)) return;
   applyDrafts();
   if (!key) return;
-  const e = [...$("wartet-body").querySelectorAll(".own, [data-act], summary")].find((x) => controlKey(x) === key);
+  const e = [...$("wartet-body").querySelectorAll(".own, [data-act], summary, a")].find((x) => controlKey(x) === key);
   if (!e) return;
   e.focus({ preventScroll: true });
   if (at) e.setSelectionRange(at[0], at[1]);
@@ -2447,8 +2447,8 @@ async function sendAnswer(id, body) {
       body: JSON.stringify({ id, ...body }) });
     const res = await r.json();
     if (!r.ok) throw new Error(res.error || `HTTP ${r.status}`);
-    // "Später" keeps what was typed or ticked: the card is still there to be answered.
-    if (body.later) { d.busy = false; applyDrafts(); }
+    // "Später" and its undo keep what was typed or ticked: the card is still there to be answered.
+    if (body.later || body.undo) { d.busy = false; applyDrafts(); }
     else { drafts.delete(id); opened.delete(`note-${id}`); }
     reload();
   } catch (e) {
@@ -2478,6 +2478,7 @@ function decisionsHTML(s) {
   if (!d) return srcNote("registry", "Registry") || note("Keine Registry-Daten.");
   const k = s.kpis || {};
   setText("wartet-n", waiting(k) || "");
+  setText("wartet-sub", canAnswer() ? "ein Klick auf eine Antwort genügt" : "beantworten geht nur auf der laufenden Seite");
   const errs = d.errors.length ? `<div class="errbox"><b>${n(d.errors.length)} ${s1(d.errors.length, "Fehler", "Fehler")} in <code>${esc(d.file)}</code></b><ul>${d.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>` : "";
   const cards = d.unasked.map(unaskedCard).join("") + d.open.map(decCard).join("");
   const open = cards ? `<div class="decs">${cards}</div>` : note("Keine offenen Fragen.", "ok");
@@ -2502,7 +2503,9 @@ function gateAnswerHTML(slug) {
   const q = [...d.open, ...d.later].find((x) => x.gate === slug);
   if (q) return `<a href="#frage-${esc(encodeURIComponent(q.id))}">Zur Frage</a>`;
   if (d.unasked.some((g) => g.slug === slug)) return `<a href="#wartet">Die Frage dazu fehlt noch</a>`;
-  const done = d.answered.find((x) => x.gate === slug);
+  // A plan that came back has several answers: the latest counts, a fresh click before a committed one.
+  const rank = (x) => `${x.datum} ${x.pending ? 1 : 0}`;
+  const done = d.answered.filter((x) => x.gate === slug).reduce((a, x) => (a && rank(a) >= rank(x) ? a : x), null);
   return done ? `Deine Antwort: <b>${esc(done.antwort)}</b>` : "";
 }
 /* A question that was set aside sits in a closed group: open it before the jump. */
