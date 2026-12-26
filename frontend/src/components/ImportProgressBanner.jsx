@@ -7,9 +7,13 @@
  *   • aggregate progress bar (% of currently active tasks completed)
  *   • current track filename + per-task stage
  *   • click → Sidebar → Sync → Downloads (full Import Manager view)
+ *
+ * Mounted for the whole session, so it also tells the Library view when an import has
+ * brought new tracks (useAnnounceImports), whether the banner shows or not.
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2, X, ChevronRight } from 'lucide-react';
+import { useAnnounceImports } from '../hooks/useAnnounceImports';
 import { useTaskPolling, IMPORT_TASKS_ENDPOINT, SC_TASKS_ENDPOINT } from '../hooks/useTaskPolling';
 
 const ACTIVE_STATES = new Set([
@@ -18,6 +22,7 @@ const ACTIVE_STATES = new Set([
     'Resolving',
     'Downloading',
     'Downloaded',
+    'Converting',
     'Analyzing',
     'Importing',
     'ANLZ',
@@ -28,6 +33,8 @@ const FAIL_STATES = new Set(['Failed', 'Error', 'Analysis Failed', 'Import Faile
 const ImportProgressBanner = ({ onOpenManager }) => {
     const { data: importTasks } = useTaskPolling(IMPORT_TASKS_ENDPOINT);
     const { data: scTasks } = useTaskPolling(SC_TASKS_ENDPOINT);
+    useAnnounceImports(importTasks);
+    useAnnounceImports(scTasks);
     const [dismissed, setDismissed] = useState(false);
 
     const stats = useMemo(() => {

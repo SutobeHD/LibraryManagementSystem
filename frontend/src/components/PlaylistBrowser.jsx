@@ -304,10 +304,11 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         }
     }, [libraryStatus?.loaded, loadAllTracks]);
 
-    // Smart Rename / Batch Comment change rows while this view stays mounted but hidden:
-    // update the Collection and re-read the open playlist (a smart one may list other tracks
-    // now), or Play and the editor get the old file path. Keeps the playlist search; a late
-    // answer for a left playlist is dropped.
+    // Smart Rename / Batch Comment change rows and imports add some while this view stays
+    // mounted but hidden: update the Collection (read it again after an import) and re-read
+    // the open playlist (a smart one may list other tracks now), or Play and the editor get
+    // the old file path and new tracks are missing. Keeps the playlist search; a late answer
+    // for a left playlist is dropped.
     useEffect(() => {
         let current = true;
         const stop = onLibraryTracksChanged((changes) => {

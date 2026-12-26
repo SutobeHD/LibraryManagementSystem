@@ -547,6 +547,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 - `  RekordboxXMLDB.set_track_mytags()`
 - `  RekordboxXMLDB.delete_track()`
 - `  RekordboxXMLDB.save_xml()` — Write the library file now, pending debounce or not.
+- `  RekordboxXMLDB.start_empty()` — Become an empty library in ``path`` and write it; ``state`` = the file it replaces.
 - `RekordboxDB`
 - `  RekordboxDB.ensure_standalone_master_db()` — Create an empty master.db at our private location if Rekordbox isn't installed.
 - `  RekordboxDB.tracks()` — Track dict of the active backend, minus streaming tracks when hidden.
@@ -558,7 +559,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 - `  RekordboxDB.set_mode()`
 - `  RekordboxDB.load_library()`
 - `  RekordboxDB.unload_library()`
-- `  RekordboxDB.create_new_library()`
+- `  RekordboxDB.create_new_library()` — Start an empty XML library in ``path``; returns the dated copy of the file it replaced.
 - `  RekordboxDB.refresh_metadata()`
 - `  RekordboxDB.get_all_tracks()`
 - `  RekordboxDB.get_all_artists()`
@@ -572,7 +573,9 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 - `  RekordboxDB.get_playlist_tracks()`
 - `  RekordboxDB.get_track_details()`
 - `  RekordboxDB.wait_for_beatgrids()` — True once the active library's beat grids are in memory; False on timeout.
+- `  RekordboxDB.import_refusal()` — Why the active library cannot take the file ``path``, None when it can.
 - `  RekordboxDB.add_track()`
+- `  RekordboxDB.refresh_file_size()` — Live mode: FileSize of a row whose file the app just wrote tags into.
 - `  RekordboxDB.attach_import_anlz()` — Live mode: ANLZ into Rekordbox's share + ``AnalysisDataPath``.
 - `  RekordboxDB.delete_track()`
 - `  RekordboxDB.rename_playlist()`
@@ -639,6 +642,18 @@ Download Registry — SQLite-based deduplication & analysis history log.
 - `get_history()` — Paginated history log, newest-first.
 - `get_stats()` — Aggregate statistics for the history dashboard widget.
 - `compute_sha256()` — Stream-hash a file with SHA-256.
+
+### `app/duplicate_live_merge.py`
+
+Merge duplicates in a live Rekordbox library without deleting anything, with undo.
+
+- `MergeError` — Refused before any write; the message is meant for the user.
+- `UndoConflict` — Rows changed since the merge.
+- `WriteFailed` — A library write failed half way.
+- `preview()` — What :func:`merge` would do and what stays on the duplicates.
+- `merge()` — Fold ``remove_ids`` into ``keep_id``; the duplicates stay, marked in their comment.
+- `list_merges()` — This library's merges that are not undone, newest first.
+- `undo()` — Put playlists, play count and comments back to what they were before ``run_id``.
 
 ### `app/duplicate_merge.py`
 
@@ -727,6 +742,7 @@ Per-encoder FFmpeg binary resolution with cached ``-encoders`` probing.
 
 FolderWatcher — auto-import audio files from user-configured folders.
 
+- `is_importable()` — An audio file that can become a track: not a converter's half-written work file,
 - `FolderWatcher` — Process-wide singleton.
 - `  FolderWatcher.start()`
 - `  FolderWatcher.stop()`
@@ -754,12 +770,33 @@ Genre suggestions from the genre-atlas snapshot (read-only, explainable).
 - `get_atlas()` — Process-wide atlas instance (the snapshot is read-only at runtime).
 - `library_spelling()` — The user's own spelling of a candidate genre if the library already uses it.
 
+### `app/import_convert.py`
+
+Convert on import: one file through the Format-Converter's encode path, then the import.
+
+- `allowed_sample_rates()` — Explicit sample rates the panel may ask for with ``target``.
+- `output_sample_rate()` — The rate the encode runs at: the request, else the source's within the encoder's limits.
+- `ImportConvertOptions` — The import panel's "Convert on import" block.
+- `default_backup_dir()` — Default backup folder: inside the user's music folder, where the mock pointed.
+- `backup_dir_from()`
+- `options_payload()` — What the import panel offers: targets with availability, rates, backup folder.
+- `ImportConvertJob` — One import request's conversion: options + where the originals go.
+- `prepare()` — Checks before anything is queued; ``HTTPException`` for a request that cannot run.
+- `validate_backup_dir()` — Normalised setting value for ``raw`` ("" = default); ``HTTPException`` if refused.
+- `ConvertResult`
+- `target_path()` — Where ``src`` converted to ``target`` goes (``_claimed_target`` if that is taken).
+- `needs_conversion()` — False when ``src`` already is the target: same format and rate, bitrate not lowered.
+- `is_converting()` — ``path`` belongs to a running conversion: its import makes the library row, the
+- `converted_before()` — The file an earlier import made of ``src`` in ``target``, None when there is none.
+- `convert_and_import()` — Convert ``src`` (when needed), import the result, then move ``src`` to the backup.
+
 ### `app/import_tracker.py`
 
 Per-file import-progress tracker — gives the frontend a live transparent
 
 - `register()` — Create a task for a file we're about to import.
 - `update()`
+- `run()` — Import one file as a task of its own: ``importer(file_path)``, its result returned.
 - `get_all()` — Return a shallow copy of all current tasks (for the API).
 - `get()`
 - `clear_finished()` — Remove all Completed/Failed/Skipped rows.
@@ -773,6 +810,18 @@ Library artwork path -> image file on disk.
 - `legacy_covers_dirs()` — Folders older builds wrote imported covers to; read, never written.
 - `resolve_artwork_path()` — The image file a library artwork path points at.
 - `library_artwork_file()` — `resolve_artwork_path`, or None where the route would answer an error.
+
+### `app/library_files.py`
+
+What keeps an XML library file from getting lost when it is written or replaced.
+
+- `LibraryFileExists` — Refused: a new library would replace this file and the caller did not ask for that.
+- `LibraryNotSaved` — The library file could not be written; the file on disk is the old one.
+- `file_state()` — Identity of the file on disk, ``None`` when there is none.
+- `keep_dated_copy()` — Copy ``path`` to ``<stem>.<label>-<stamp><suffix>`` next to it; raises ``OSError``.
+- `write_clean_xml()` — Write ``tree`` as UTF-8 to ``path``, flushed to the disk, then prove it parses.
+- `add_notice()` — Tell the UI about something a save did that nobody asked for.
+- `notices_after()` — Notices newer than ``notice_id``, oldest first.
 
 ### `app/library_format_swap.py`
 
@@ -842,7 +891,9 @@ The only place in ``app/`` that imports librosa: call ``load_librosa()``.
 - `  LiveRekordboxDB.get_playlist_tree()`
 - `  LiveRekordboxDB.get_playlist_tracks()`
 - `  LiveRekordboxDB.get_track_details()`
+- `  LiveRekordboxDB.import_refusal()` — Why a file cannot become a row of the Rekordbox library, None when it can.
 - `  LiveRekordboxDB.add_track()`
+- `  LiveRekordboxDB.refresh_file_size()` — Set the row's FileSize to what ``path`` has now.
 - `  LiveRekordboxDB.attach_import_anlz()` — Write a new track's ANLZ trio into Rekordbox's share and record it in master.db.
 - `  LiveRekordboxDB.delete_track()` — Always False: rbox 0.1.7 cannot delete a djmdContent row.
 - `  LiveRekordboxDB.update_track_comment()`
@@ -1037,7 +1088,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `update_smart_pl()`
 - `evaluate_smart_pl()` — Run smart-playlist criteria → matching tracks, light unless ``light=false``.
 - `UsbHistoryReq`
-- `read_usb_history()` — Read CDJ-written history (history_entries / history_contents) from a USB stick
+- `read_usb_history()` — Sessions a player recorded on the stick (exportLibrary.db and export.pdb), with the
 - `create_folder_pl()` — Convenience: create a folder (Type=0).
 - `get_dupes()`
 - `BatchCommentReq`
@@ -1063,6 +1114,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `set_lib_mode()`
 - `sync_lib()` — Persist the in-memory library.
 - `LoadLibReq`
+- `get_library_notices()` — What saves of the XML library did unasked (file changed outside, save failed).
 - `load_lib()` — Load or reload the library: master.db in live mode, else ``path`` or the open XML file.
 - `unload_lib()`
 - `rbx_export()` — Write tracks, one playlist/folder with its NODE tree, or the whole library with all
@@ -1074,6 +1126,9 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `import_paths()` — Import a mixed list of absolute filesystem paths (files OR directories).
 - `get_import_tasks()` — Live status of every local-file import (drag-drop / folder browse).
 - `clear_import_tasks()` — Drop all completed/failed/skipped tasks from the tracker.
+- `get_import_options()` — Convert-on-import targets (encoder availability, sample rates) + backup folder.
+- `ImportBackupDirReq`
+- `set_import_backup_dir()` — Store the 'Backup originals' folder; refused like a bad export folder.
 - `get_artwork()` — Serves artwork image from absolute path or Rekordbox relative path.
 - `get_ptracks()` — Playlist rows, light unless ``light=false``, encoded off the event loop.
 - `list_projects()`
@@ -1093,7 +1148,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `restart()` — Re-exec a dev backend (``python -m app.main``).
 - `select_db_dialog()`
 - `NewLibReq`
-- `create_new_lib()`
+- `create_new_lib()` — Start an empty XML library.
 - `debug_load_xml()` — Debug-only: force-load a hardcoded rekordbox.xml.
 - `UsbProfileReq`
 - `UsbSyncReq`
@@ -1167,7 +1222,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `merge_soundcloud_playlists()` — Merge multiple SoundCloud playlists into one local playlist.
 - `PlayCountResolveItem` — A single conflict resolution for the play-count sync.
 - `PlayCountResolveRequest`
-- `usb_playcount_diff()` — Compare play counts between the PC Rekordbox library and a USB drive.
+- `usb_playcount_diff()` — Plays on a USB drive against the play counts of the PC library.
 - `usb_playcount_resolve()` — Commit resolved play counts to the PC database and the USB XML.
 - `PhraseGenerateRequest` — Request to generate phrase cues for a track.
 - `PhraseCommitRequest` — Request to commit generated cues to the DB.
@@ -1183,11 +1238,15 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `DuplicateScanRequest` — Start a background duplicate scan over provided track paths.
 - `DuplicateCancelRequest` — Cancel a running duplicate scan by job id.
 - `DuplicateMergeRequest` — Merge a set of duplicate tracks into one master.
+- `DuplicateMergeUndoRequest` — Undo one live merge; ``skip_changed`` leaves what was edited since as it is.
 - `duplicates_scan()` — Start a background duplicate scan across the provided track paths.
 - `duplicates_cancel()` — Cancel a running duplicate scan.
 - `duplicates_latest()` — The newest duplicate scan (running or finished) so a view can re-attach.
 - `duplicates_results()` — Poll for duplicate scan results.
-- `duplicates_merge()` — Merge duplicate tracks: keep one master, remove duplicates from the library.
+- `duplicates_merge()` — Merge duplicate tracks: keep one master, fold the others into it.
+- `duplicates_merge_preview()` — What a live merge would move and what stays on the duplicates.
+- `duplicates_merges()` — ``{mode, merges}``: the library mode and the live merges that can still be undone.
+- `duplicates_merge_undo()` — Put playlists, play count and comments back.
 
 ### `app/metadata_fixer/__init__.py`
 
@@ -1475,6 +1534,8 @@ Own SQLite store of the quality audit: measurements, per-track overrides, lossy 
 - `unpinned_origins()` — ``(path key, size, mtime_ns)`` of every lossy origin that has no digest yet.
 - `pin_origin()` — Add the digest to an origin still without one and still of that file version.
 - `drop_origin()`
+- `put_conversion()` — Convert on import made ``converted`` of the source; ``digest`` = the source's audio.
+- `get_conversion()` — ``(converted path, digest of the source's audio)`` of the last conversion.
 - `identities()` — ``{path key: (track_id, size, mtime_ns)}`` of every row of ``table`` (one of TABLES).
 - `stamp_track_ids()` — Give rows written before rows carried a track ID theirs: ``(key, track_id)`` pairs.
 - `move_rows()` — Re-key rows: ``(old key, new key, track_id)``.
@@ -1767,6 +1828,8 @@ Track-metadata field policy: which keys a library backend stores, and their valu
 - `UnknownTrackIds` — The update names track ids the library does not hold.
 - `TrackWriteFailed` — A library write failed partway through an update.
 - `writable_fields()` — Field keys ``backend`` (``"live"`` / ``"xml"``) persists.
+- `strip_xml_illegal()` — ``text`` without the characters XML 1.0 cannot carry.
+- `quote_xml_illegal()` — Percent-encode them instead, for a ``Location``: the reader decodes it to the same path.
 - `normalise_track_updates()` — Allowlist the keys and type-check every value.
 
 ### `app/usb_artwork.py`
@@ -1891,6 +1954,7 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `MetadataSync` — One metadata sync of one stick: plan, then the writes the plan needs.
 - `  MetadataSync.library()`
 - `  MetadataSync.source()`
+- `  MetadataSync.match_library()` — Library track id -> its stick row, for callers that need no plan.
 - `  MetadataSync.build_plan()` — The plan for `options` (default: this sync's).
 - `  MetadataSync.seed()` — Baseline after a sync that wrote every row from the library (a normal sync,
 - `  MetadataSync.run()`
@@ -1954,6 +2018,27 @@ USB export.pdb writer — legacy CDJ DeviceLibrary format.
 - `  PdbExtBuilder.add_tag_track()`
 - `  PdbExtBuilder.build()`
 - `write_export_ext_pdb()` — Write `<usb>/PIONEER/rekordbox/exportExt.pdb`.
+
+### `app/usb_play_history.py`
+
+What players recorded on a stick: played tracks per session, and which of them are new.
+
+- `PlayHistoryError` — The plays cannot be counted; the message is meant for the user.
+- `PlayedFile` — One play: the stick file, and the library track it belongs to ("" = none).
+- `  PlayedFile.key()`
+- `PlaySession` — One history list of a player, plays in order.
+- `  PlaySession.timestamp()`
+- `StickPlays` — All sessions with a play in them, and every track row of the stick.
+- `session_date()` — ISO date in a list name ("2026-12-19", "20261219"), None without a valid one.
+- `stick_root()` — `E:` means the root of the drive, not the current folder on it.
+- `read_stick_plays()` — Every session on the stick.
+- `library_tracks()` — The library's tracks the way the play-count diff compares them.
+- `NewPlays` — The stick's plays against the library: what a sync would add.
+- `  NewPlays.as_diff()` — The `history` part of the diff; `auto` carries the tracks.
+- `  NewPlays.record()` — The sync file's content once the new plays of the tracks in `written` count.
+- `  NewPlays.last_sync_ts()`
+- `new_plays()` — Compare the stick's sessions with the library and with what was counted before.
+- `add_new_plays()` — Add the stick's new plays to master.db and remember them on the stick.
 
 ### `app/variant_detector.py`
 
@@ -2651,6 +2736,16 @@ The one toast for a format-swap rollback result (POST /api/library/format-swap/r
 
 node:test — `node --test frontend/src/components/format-swap/rollbackCopy.test.js`
 
+### `frontend/src/components/import/importTasks.js`
+
+File rows of the import view against the backend's GET /api/import/tasks snapshot.
+
+- `rowFromTask()` — export const runningTaskIds = (ids, tasks) => new Set([...ids].filter((id) => !TERMINAL.has(tasks[i…
+
+### `frontend/src/components/import/importTasks.test.js`
+
+node --test frontend/src/components/import/importTasks.test.js The import view's rows against GET /api/import/tasks: when polling may stop …
+
 ### `frontend/src/components/metadataFixer/fixerModel.js`
 
 fixerModel — the pure half of the metadata-fixer view (no React, no axios), so the selection rules are testable with `node --test`.
@@ -2714,7 +2809,7 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 - `scViewMenuItems()` — ── SoundCloud downloader ──────────────────────────────────────────────────── export function scTas…
 - `usbDeviceMenuItems()` — ── USB export ─────────────────────────────────────────────────────────────── state: { connected, r…
 - `duplicateGroupMenuItems()` — export function usbViewMenuItems({ scanning, syncing, connectedProfiles }, a) { return [ { id: 'sca…
-- `duplicateTrackMenuItems()` — state: { isMaster, willRemove }.
+- `duplicateTrackMenuItems()` — state: { isMaster, willRemove, live?, merged?
 - `formatConverterMenuItems()` — export function duplicateViewMenuItems({ scanning, cancelling, canCancel }, a) { if (scanning && a.…
 - `importFileMenuItems()` — export function formatConverterFileMenuItems(file, a) { const path = file.source || ''; return norm…
 - `xmlImportMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
@@ -2794,6 +2889,8 @@ Frontend-wide constants.
 - `TOAST_DURATION_LONG_MS()` — Duration for long-form error toasts that the user needs time to read (full failure paths in DAW / e…
 - `AUDIO_IMPORT_TIMEOUT_MS()` — Axios timeout for the synchronous audio-import endpoint (/api/audio/import → full analysis pipeline…
 - `IMPORT_TASK_POLL_INTERVAL_MS()` — Poll cadence for /api/import/tasks while one or more uploaded files are still being analysed in the…
+- `IMPORT_CONVERT_DEFAULT_TARGET()` — Import panel "Convert on import" defaults: AIFF (CDJ-native lossless, the download default too) and…
+- `IMPORT_CONVERT_DEFAULT_KBPS()`
 - `XML_IMPORT_TIMEOUT_MS()` — Axios timeout for sending a Rekordbox XML (/api/xml/import: upload + load; /api/xml/clean/upload: u…
 - `XML_CLEAN_POLL_MS()` — XML Cleaner: poll cadence of the scan / write job (a 265 MB library reads in 6 s), polls that may f…
 - `XML_CLEAN_MAX_POLL_FAILURES()`
@@ -2838,6 +2935,9 @@ Frontend-wide constants.
 - `METADATA_FIXER_REVIEW_GATE_TRACKS()` — "I reviewed N tracks" confirmation above this many tracks.
 - `USB_METADATA_SYNC_TIMEOUT_MS()` — Axios timeout for the USB metadata sync (POST /api/usb/sync sync_type=metadata).
 - `METADATA_SYNC_CONFLICT_ROWS()` — Conflict rows the metadata sync result lists before "+ N more".
+- `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
+- `LIBRARY_NOTICE_TOAST_MS()`
+- `LIBRARY_NOTICE_SEEN_KEY()`
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -2856,6 +2956,23 @@ Tag chips for the Ranking view.
 ### `frontend/src/config/tagTaxonomy.test.js`
 
 node --test frontend/src/config/tagTaxonomy.test.js Pure module, imports carry extensions — no resolver needed.
+
+### `frontend/src/hooks/useAnnounceImports.js`
+
+useAnnounceImports — tells the kept-alive views that a background task brought tracks into the library (utils/libraryEvents.js), so the Lib…
+
+- `IMPORT_ANNOUNCE_MAX_WAIT_MS()`
+- `createImportWatch()` — Watches one task endpoint: call the returned function with every `{ id: task }` snapshot.
+
+### `frontend/src/hooks/useAnnounceImports.test.js`
+
+node --test frontend/src/hooks/useAnnounceImports.test.js When a finished import makes the Library view re-read its list: once per batch, n…
+
+### `frontend/src/hooks/useLibraryNotices.js`
+
+Shows what the backend did to the XML library file on its own: another program had replaced it (a dated copy was kept) or a save failed.
+
+- `useLibraryNotices()` — Shows what the backend did to the XML library file on its own: another program had replaced it (a d…
 
 ### `frontend/src/hooks/useLoadedRow.js`
 
@@ -2932,10 +3049,11 @@ node:test — `node --test frontend/src/utils/downloadFormat.test.js`
 Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
 
 - `autoMasterPath()` — Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
-- `isCopyMember()`
-- `defaultRemovePaths()` — Paths a merge removes by default when `keepPath` is kept: copies only.
+- `defaultRemovePaths()` — export const keptMasterPath = (group, merges) => { const isIn = (tracks, t) => tracks.some((m) => s…
 - `formatDuration()`
-- `mergeConfirmText()` — Title + message for the merge confirmation: every track that leaves the library with its class, con…
+- `mergeConfirmText()` — const mergedMembers = (group, keepPath, removePaths, maxRows) => { const members = (group?.duplicat…
+- `liveMergeConfirmText()` — const staysText = (s = {}) => [ s.my_tags?.length && `My Tags ${names(s.my_tags)}`, s.rating && `ra…
+- `playsByPath()` — export const mergeSummary = ({ entries_moved = 0, entries_dropped = 0, plays_added = 0 }) => [ `${c…
 
 ### `frontend/src/utils/duplicateMaster.test.js`
 
@@ -2963,10 +3081,10 @@ Answer shapes of POST /api/library/smart-playlists (app/services.py).
 
 ### `frontend/src/utils/libraryEvents.js`
 
-Window event for library rows a Utilities tool changed behind other views.
+Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views.
 
-- `LIBRARY_TRACKS_CHANGED_EVENT()` — Window event for library rows a Utilities tool changed behind other views.
-- `announceLibraryTracksChanged()` — Tells every listener that library rows changed.
+- `LIBRARY_TRACKS_CHANGED_EVENT()` — Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind oth…
+- `announceLibraryTracksChanged()` — Tells every listener that library rows changed or were added.
 - `onLibraryTracksChanged()` — Calls `handler(changes)` on every announcement; `changes` is an empty list when the announcer did n…
 - `reloadOnLibraryTracksChanged()` — Re-reads the one item a view has open (the Artist Hub's artist page) on every announcement, and not…
 
@@ -3113,6 +3231,7 @@ Sort helpers for TrackTable.
 - `dateAdded()` — "YYYY-MM-DD" a track was added, else null.
 - `SORT_VALUES()`
 - `sortTracks()` — New array sorted by one column; ties keep their incoming order.
+- `rowKeysOf()` — One stable key per row.
 
 ### `frontend/src/utils/trackSort.test.js`
 
@@ -3135,6 +3254,17 @@ Texts and picks of the XML Cleaner (backend: app/xml_cleaner).
 ### `frontend/src/utils/xmlCleaner.test.js`
 
 *(no module docstring)*
+
+### `frontend/src/utils/xmlLibrary.js`
+
+Opening and creating XML libraries (standalone mode) without losing one.
+
+- `openStandaloneLibrary()` — Opening and creating XML libraries (standalone mode) without losing one.
+- `createEmptyLibrary()` — Start an empty library.
+
+### `frontend/src/utils/xmlLibrary.test.js`
+
+A library file is only created when the backend says it is missing, and only replaced after the user agreed.
 
 ### `frontend/src/components/ArtistHubView.jsx`
 
@@ -3163,7 +3293,7 @@ Stage pipeline (in execution order) — covers BOTH SC-DL and local-import
 
 ### `frontend/src/components/DuplicateView.jsx`
 
-DuplicateView — Acoustic Duplicate Finder & Merge UI Left panel: list of duplicate groups with match class + confidence, filterable by clas…
+*(no module docstring)*
 
 ### `frontend/src/components/FormatConverterView.jsx`
 
@@ -5499,14 +5629,43 @@ Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location i
 
 ### `tests/test_duplicate_merge.py`
 
-Duplicate merges: refuse a live library, really merge an XML library.
+Duplicate merges of an XML library, and the routes that stay refused in live mode.
 
-- `test_live_library_merge_is_refused_before_any_write()`
+- `test_merge_that_deletes_rows_is_refused_for_a_live_library()`
 - `xml_library()`
 - `test_path_merge_removes_dup_moves_playlist_entries_and_sums_plays()`
 - `test_path_merge_unknown_master_is_404()`
 - `test_id_merge_counts_real_removals()`
 - `test_merge_all_keeps_playlists_and_skips_blank_or_none_titles()`
+- `live()`
+- `test_live_merge_moves_entries_and_plays_and_marks_the_duplicates()`
+- `test_live_merge_leaves_the_play_count_alone_when_asked_to()`
+- `test_live_merge_names_what_stays_on_the_duplicate()`
+- `test_undo_restores_every_playlist_the_play_count_and_the_comments()`
+- `test_undo_record_and_snapshot_exist_before_the_first_write()`
+- `test_no_backup_no_merge()`
+- `test_a_failure_half_way_leaves_the_library_as_it_was()`
+- `test_the_failure_tests_cover_every_write_of_a_merge()`
+- `test_a_merge_that_cannot_be_taken_back_says_so_and_can_be_undone_later()`
+- `test_a_failed_undo_leaves_the_merge_in_place()`
+- `test_undo_refuses_rows_changed_since_and_can_undo_the_rest()`
+- `test_undo_puts_an_entry_back_whatever_else_changed_in_the_playlist()`
+- `test_merges_that_share_playlists_are_undone_in_any_order()`
+- `test_two_merges_into_one_track_give_the_old_play_count_back()`
+- `test_two_merges_into_one_track_without_plays_are_undone_in_any_order()`
+- `test_a_later_merge_that_is_over_does_not_block_the_undo()`
+- `test_undo_waits_for_the_later_merge_of_the_kept_track()`
+- `test_a_merge_cut_off_by_a_crash_can_be_undone()`
+- `test_a_half_written_undo_record_is_no_merge()`
+- `test_a_merge_without_its_kept_track_is_over()`
+- `test_undo_refuses_when_a_duplicate_was_deleted_in_rekordbox()`
+- `test_a_merged_duplicate_is_not_merged_twice()`
+- `test_merges_of_another_library_are_not_listed()`
+- `test_unknown_tracks_are_refused()`
+- `test_live_routes_merge_list_and_undo()`
+- `test_live_routes_refuse_while_rekordbox_runs()`
+- `test_live_routes_need_the_session_token()`
+- `test_a_failed_live_merge_answers_500_in_plain_words()`
 
 ### `tests/test_duplicate_scan.py`
 
@@ -5561,6 +5720,7 @@ Duplicate scan routes: start returns at once, one scan at a time, cancel, latest
 - `test_scan_runs_in_background_409_while_running_then_cancel()`
 - `test_scan_without_duplicates_is_done_with_no_groups()`
 - `test_scan_done_groups_carry_classes()`
+- `test_finished_scan_serves_the_librarys_current_play_counts()`
 - `test_latest_without_scans_is_null()`
 - `test_old_finished_jobs_are_pruned()`
 - `test_scan_task_ending_without_status_does_not_block_next_scan()`
@@ -5636,6 +5796,8 @@ Protocol-aware ffmpeg resolution and its use in the SoundCloud downloader (B18).
 Tests for app/folder_watcher.py — auto-import folder watcher.
 
 - `test_is_audio()`
+- `test_converter_work_file_is_never_imported()` — The converter's half-written ``Song.lms-convert.aiff`` became a library row of its
+- `test_originals_backed_up_by_the_import_are_left_out()` — The user watches ~/Music, and "LMS Import Originals" lies in there.
 - `test_stable_file_is_ready()`
 - `test_growing_file_is_not_ready()` — Regression: a file still being copied (size changes every read) must
 - `test_empty_file_is_not_ready()`
@@ -5706,6 +5868,84 @@ Import -> auto-export XML (``ImportManager.process_import`` -> ``export_collecti
 - `test_import_auto_export_writes_every_beat_as_tempo()`
 - `test_beat_analyzer_and_import_share_one_conversion()`
 
+### `tests/test_import_convert.py`
+
+Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
+
+- `TestOptions`
+- `  TestOptions.test_rate_the_target_cannot_take_is_refused()`
+- `  TestOptions.test_bitrate_outside_32_to_320_is_refused()`
+- `  TestOptions.test_unknown_target_is_refused()`
+- `  TestOptions.test_output_rate()`
+- `  TestOptions.test_panel_rates_per_target()`
+- `TestLossyKbps`
+- `  TestLossyKbps.test_lossless_source_gets_the_request_snapped_to_mp3_steps()`
+- `  TestLossyKbps.test_lossy_source_is_never_inflated()`
+- `  TestLossyKbps.test_wma_source_counts_as_lossy()`
+- `  TestLossyKbps.test_unprobeable_lossy_source_fails()`
+- `  TestLossyKbps.test_request_stays_inside_the_encoder_range()`
+- `  TestLossyKbps.test_lossless_target_has_no_rate()`
+- `  TestLossyKbps.test_engine_targets_keep_the_old_rule()`
+- `TestConverterCommand`
+- `  TestConverterCommand.test_ogg_tags_are_read_from_the_stream()`
+- `  TestConverterCommand.test_alac_of_a_lossy_source_is_16_bit()`
+- `TestCheckOutputResample`
+- `  TestCheckOutputResample.test_resampled_output_is_compared_in_seconds()`
+- `TestNeedsConversion`
+- `  TestNeedsConversion.test_same_format_is_imported_as_is()`
+- `  TestNeedsConversion.test_m4a_tells_alac_from_aac_by_bit_depth()`
+- `  TestNeedsConversion.test_target_path()`
+- `fake_encode()` — Encode = write ``ENCODED`` bytes; probes answer 44.1 kHz / 900 kbps / 16 bit.
+- `original()`
+- `TestConvertAndImport`
+- `  TestConvertAndImport.test_backup_on_moves_the_original_byte_identical()`
+- `  TestConvertAndImport.test_backup_name_clash_gets_a_number()`
+- `  TestConvertAndImport.test_one_day_folder_lists_every_original()`
+- `  TestConvertAndImport.test_backup_off_never_deletes_the_users_file()`
+- `  TestConvertAndImport.test_backup_off_removes_the_apps_upload_copy()`
+- `  TestConvertAndImport.test_encode_or_check_failure_keeps_the_original()`
+- `  TestConvertAndImport.test_import_failure_removes_the_converted_file()`
+- `  TestConvertAndImport.test_import_failure_after_the_row_keeps_the_converted_file()`
+- `  TestConvertAndImport.test_existing_target_is_never_overwritten()`
+- `  TestConvertAndImport.test_target_made_by_another_program_meanwhile_is_kept()`
+- `  TestConvertAndImport.test_publish_off_windows_never_replaces_a_file()`
+- `  TestConvertAndImport.test_lossy_origin_of_the_converted_file_is_recorded()`
+- `  TestConvertAndImport.test_converted_before_needs_the_same_audio_and_target()`
+- `  TestConvertAndImport.test_failed_import_with_a_row_is_still_recorded()`
+- `  TestConvertAndImport.test_parallel_uploads_of_one_stem_get_two_files()`
+- `  TestConvertAndImport.test_running_conversion_is_known_to_the_folder_watcher()` — A watched folder reports the new file after 2.5 s, long before its row exists:
+- `  TestConvertAndImport.test_at_most_two_encodes_at_once()`
+- `  TestConvertAndImport.test_same_format_is_imported_unchanged()`
+- `  TestConvertAndImport.test_request_reaches_the_encoder()`
+- `  TestConvertAndImport.test_cross_drive_backup_copies_and_verifies()`
+- `  TestConvertAndImport.test_backup_copy_mismatch_keeps_the_original()`
+- `  TestConvertAndImport.test_locked_original_leaves_no_second_copy()`
+- `TestCarryTags`
+- `  TestCarryTags.test_tags_isrc_and_cover_reach_a_wav()`
+- `  TestCarryTags.test_untagged_file_keeps_the_name_of_its_source()`
+- `  TestCarryTags.test_fields_that_arrived_are_not_rewritten()`
+- `TestPrepare`
+- `  TestPrepare.test_missing_encoder_is_409()`
+- `  TestPrepare.test_format_the_rekordbox_library_cannot_hold_is_409()`
+- `  TestPrepare.test_refused_backup_folder_names_the_folder()`
+- `  TestPrepare.test_default_folder_is_in_the_music_folder()`
+- `route_env()` — Stub library + settings; ``convert_and_import`` records its job and imports as is.
+- `TestRoutes`
+- `  TestRoutes.test_import_paths_passes_the_options()`
+- `  TestRoutes.test_import_paths_without_convert_never_converts()`
+- `  TestRoutes.test_backup_folder_inside_a_scan_folder_is_refused()`
+- `  TestRoutes.test_leftover_work_file_in_a_dropped_folder_is_no_track()`
+- `  TestRoutes.test_dropping_a_folder_again_skips_its_converted_originals()`
+- `  TestRoutes.test_two_songs_with_one_stem_are_both_imported()` — 01.flac + 01.wav, and song.wav beside a song.aiff the library already has.
+- `  TestRoutes.test_backed_up_originals_are_no_new_tracks()`
+- `  TestRoutes.test_converted_file_gets_no_tag_backup()`
+- `  TestRoutes.test_bad_convert_options_are_422()`
+- `  TestRoutes.test_upload_passes_the_options()`
+- `  TestRoutes.test_upload_in_a_relative_music_folder_reports_full_paths()`
+- `  TestRoutes.test_upload_with_bad_convert_json_is_422()`
+- `  TestRoutes.test_options_and_backup_dir_setting()`
+- `test_real_encode_passes_the_preflight()`
+
 ### `tests/test_import_dedup.py`
 
 Import dedup — ``/api/library/import-paths``, ``/api/library/scan-folder`` and
@@ -5719,6 +5959,8 @@ Import dedup — ``/api/library/import-paths``, ``/api/library/scan-folder`` and
 - `test_scan_imports_only_unknown_files()`
 - `test_scan_skips_files_another_writer_added_mid_scan()` — Whichever file the scan imports first, the other writer adds all the
 - `test_scan_does_not_trust_a_resolve_memoised_before_it()`
+- `test_scan_imports_are_tasks()` — The UI only learns from /api/import/tasks that new tracks are in the library.
+- `test_watched_folder_imports_are_tasks()` — The watcher as the app starts it: first scan of a folder, then a new file in it.
 - `test_is_known_sees_a_track_added_after_an_earlier_call()` — The folder watcher calls ``_is_known_audio_path(path)`` between batches,
 - `test_track_id_for_path_keeps_the_first_match()`
 - `test_unresolvable_path_falls_back_to_the_raw_string()`
@@ -5737,6 +5979,7 @@ Tests for app/import_tracker.py — live import-progress tracker.
 - `test_clear_finished_removes_only_terminal()`
 - `test_prune_drops_oldest_finished_first()`
 - `test_prune_keeps_inflight_over_cap()` — Soft cap by design: active (non-terminal) tasks are never dropped, even
+- `test_undecodable_file_fails_with_a_reason()` — audioread raises NoBackendError / EOFError without a text: the task of a text file
 
 ### `tests/test_library_analysis.py`
 
@@ -6102,8 +6345,12 @@ An imported track's analysis must reach master.db (B4, 0.1 core-loop test).
 - `test_refused_analysis_write_leaves_the_cache_at_what_master_db_holds()`
 - `test_import_sets_file_type_in_the_same_write_as_bpm_and_length()`
 - `test_import_without_analysis_still_writes_the_file_type()`
-- `test_import_of_an_unknown_format_leaves_file_type_alone()`
+- `test_import_of_a_file_type_rbox_does_not_know_is_refused_before_rbox()`
+- `test_file_types_rbox_knows_are_not_refused()`
+- `test_import_writes_bitrate_sample_rate_and_bit_depth_of_the_file()`
+- `test_import_without_audio_values_leaves_the_columns_empty()`
 - `test_import_file_type_never_follows_old_library_rows()`
+- `test_file_size_follows_the_tags_the_import_writes()`
 - `test_attach_import_anlz_uses_rekordbox_share_layout()`
 - `test_attach_import_anlz_records_nothing_without_a_dat()`
 - `test_attach_import_anlz_removes_its_files_when_master_db_refuses()`
@@ -6111,6 +6358,7 @@ An imported track's analysis must reach master.db (B4, 0.1 core-loop test).
 - `test_attach_import_anlz_refuses_a_uuid_that_escapes_the_share()`
 - `test_import_puts_anlz_in_the_share_in_live_mode_never_next_to_the_audio()`
 - `test_import_never_attaches_anlz_from_an_unusable_analysis()`
+- `test_import_updates_the_file_size_only_after_a_tag_write()` — PC proof 2026-12-19: row 9479431 B, file 9489955 B with "write tags to files" on.
 
 ### `tests/test_live_mytags.py`
 
@@ -7779,6 +8027,7 @@ Cover art for the USB stick, with the real Pillow (B8, 0.1 core-loop test).
 - `test_without_a_library_cover_embedded_then_sidecar()`
 - `test_an_undecodable_library_cover_falls_through()`
 - `test_a_matching_library_cover_is_not_reencoded()`
+- `test_embedded_cover_of_a_wav_is_found()` — The cover sits in the ID3 chunk inside the RIFF file (AIFF: same reader).
 
 ### `tests/test_usb_artwork_resync.py`
 
@@ -8056,6 +8305,45 @@ MYSETTING saves round-trip every option and keep what they do not change (PC tes
 - `stick()`
 - `test_route_refuses_a_bad_value_and_writes_nothing()`
 - `test_route_writes_play_mode_continue()`
+
+### `tests/test_usb_play_history.py`
+
+Plays a player recorded on the stick -> play counts of the library.
+
+- `stick()`
+- `library()` — master.db writes land in `library.stored`; ids in `library.locked` fail.
+- `test_pdb_sessions_keep_order_and_replays()`
+- `test_pdb_history_over_many_pages()`
+- `test_pdb_deleted_entry_is_not_read()`
+- `test_empty_history()`
+- `test_damaged_pdb_is_a_warning()`
+- `test_pdb_page_chain_that_loops_ends()`
+- `test_session_date_only_from_the_name()`
+- `test_same_session_in_both_databases_counts_once()`
+- `test_other_session_under_the_same_name_is_not_merged()`
+- `test_second_sync_adds_nothing_and_a_grown_session_only_its_tail()`
+- `test_last_played_is_the_date_of_the_new_session()`
+- `test_track_not_in_the_library_is_listed_and_counts_once_it_is_back()`
+- `test_file_name_alone_does_not_hand_plays_to_another_track()` — No profile for the stick: the whole library is searched, also by file name.
+- `test_failed_track_stays_new()`
+- `test_plays_of_tracks_a_sync_took_off_the_stick()` — The sync deletes them from the kept exportLibrary.db; the rest stays counted.
+- `test_new_list_under_an_old_name_after_a_sync_emptied_the_pdb()`
+- `test_renamed_track_stays_counted()`
+- `test_unreadable_database_does_not_count_its_sessions_again()`
+- `test_two_libraries_count_the_same_stick_apart()`
+- `test_count_comes_from_master_db_not_from_the_cache()`
+- `test_write_protected_stick_changes_nothing()`
+- `test_stick_pulled_after_the_write_takes_the_counts_back()`
+- `test_damaged_sync_file_is_a_warning()`
+- `routes()`
+- `test_routes_diff_apply_diff()`
+- `test_resolve_is_refused_while_rekordbox_runs_and_without_a_live_library()`
+- `test_xml_library_shows_the_plays_of_its_own_tracks()` — The real XML library: its rows carry the id under another name than live rows.
+- `test_library_row_without_an_id_gets_no_plays()`
+- `test_history_route_lists_the_sessions()`
+- `test_no_history_and_no_xml()`
+- `test_one_library_rows_are_read_from_a_copy()`
+- `test_file_that_is_no_database_is_a_warning()`
 
 ### `tests/test_usb_profile_route.py`
 
@@ -8402,6 +8690,30 @@ Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``).
 - `test_create_playlist_route_says_why()`
 - `test_unload_leaves_no_playlist_an_edit_could_change()`
 - `test_imports_without_a_library_file_start_one()`
+
+### `tests/test_xml_library_safe.py`
+
+The XML library file is never lost: forbidden characters, crashes, other programs, /new.
+
+- `lib()`
+- `no_old_notices()`
+- `db()` — 20 tracks open from ``standalone.xml``, behind the routes.
+- `auth()`
+- `test_forbidden_characters_never_reach_the_file()`
+- `test_a_path_with_a_forbidden_character_still_finds_its_file()`
+- `test_a_file_that_does_not_parse_never_replaces_the_old_one()`
+- `test_crash_between_the_new_file_and_the_swap()`
+- `test_new_refuses_a_file_with_content()`
+- `test_new_with_replace_keeps_a_dated_copy()`
+- `test_new_creates_a_missing_or_empty_file()`
+- `test_new_that_cannot_be_written_leaves_the_library_open()`
+- `test_load_tells_missing_from_unreadable()`
+- `test_new_after_a_damaged_load_is_refused()` — The old standalone start: load failed, so create.
+- `test_foreign_version_is_kept_before_a_save()`
+- `test_same_size_and_other_mtime_counts_as_changed()`
+- `test_no_save_when_the_foreign_version_cannot_be_copied()`
+- `test_failed_swap_after_the_copy_does_not_copy_again()`
+- `test_failed_load_does_not_forget_the_file_state()`
 
 ### `tests/test_xml_upload.py`
 
@@ -9304,7 +9616,7 @@ Task 9: hybrid structure distance = 0.5 RLE-NW (t3_metrics) + 0.5 binned 8-bar e
 
 ### `scripts/dev/stick_history.py`
 
-Read or plant player history in a test stick's exportLibrary.db (Windows dev tool).
+Read or plant player history in a test stick's exportLibrary.db or export.pdb (dev tool).
 
 - `find_dll()` — Rekordbox's SQLCipher build of sqlite3.dll, newest install first.
 - `CipherDb` — Minimal SQLCipher connection through Rekordbox's sqlite3.dll.
@@ -9312,6 +9624,8 @@ Read or plant player history in a test stick's exportLibrary.db (Windows dev too
 - `  CipherDb.close()`
 - `dump()` — Raw history tables + play counts, keyed by path where a row is involved.
 - `inject()` — Plant `lists` sessions of `plays` plays each, one replay per session.
+- `grow()` — Add `plays` plays to the last list.
+- `plant_pdb()` — Make `lists` (name, track ids in play order) the history of an export.pdb.
 - `main()`
 
 ### `scripts/dev_dashboard.py`

@@ -62,7 +62,12 @@ import { PromptModalRoot, promptModal } from './components/PromptModal';
 import { AssignArtistModalRoot } from './components/artistHub/AssignArtistModal';
 import GlobalContextMenu from './components/shared/GlobalContextMenu';
 import { log } from './utils/log';
-import { HEARTBEAT_INTERVAL_MS, LIBRARY_STATUS_INTERVAL_MS } from './config/constants';
+import {
+    HEARTBEAT_INTERVAL_MS,
+    LIBRARY_NOTICE_TOAST_MS,
+    LIBRARY_STATUS_INTERVAL_MS,
+    XML_IMPORT_TIMEOUT_MS,
+} from './config/constants';
 
 // SPEED: Lazy-load heavy views — only the active view is loaded into the bundle
 // const WaveformEditor = lazy(() => import('./components/WaveformEditor')); // Replaced by DjEditDaw
@@ -89,9 +94,11 @@ import api from './api/api';
 import { waitForBackend } from './api/backendRestart';
 import { connectTaskPolling } from './hooks/useTaskPolling';
 import useBackendLifecycle from './hooks/useBackendLifecycle';
+import useLibraryNotices from './hooks/useLibraryNotices';
 import { openRememberedMode } from './utils/rememberedMode';
 import { onLibraryTracksChanged } from './utils/libraryEvents';
 import { refreshTrack } from './utils/trackRefresh';
+import { createEmptyLibrary, libraryErrorText, openStandaloneLibrary } from './utils/xmlLibrary';
 
 // Error Boundary Configuration
 class ErrorBoundary extends Component {
@@ -827,6 +834,7 @@ const App = () => {
 
     // Reload the library after a backend restart; "backend died" hint.
     useBackendLifecycle({ appMode, libraryStatus, setLibraryStatus, checkLibraryStatus });
+    useLibraryNotices(appMode === 'xml');
 
     const handleModeSelect = useCallback(async (mode) => {
         if (mode === 'xml') {
@@ -861,47 +869,61 @@ const App = () => {
                 return;
             }
 
-            if (submode === 'new-empty') {
+            const create = (body) =>
+                api.post('/api/library/new', body, { timeout: XML_IMPORT_TIMEOUT_MS });
+            const showLibrary = async () => {
                 setAppMode('xml');
                 setIsInitialLoading(true);
+                setActiveTab('lib-playlists');
+                await checkLibraryStatus();
+            };
+            const backToChoice = (title, err) => {
+                toast.error(`${title}: ${libraryErrorText(err, 'unknown error')}`, {
+                    duration: LIBRARY_NOTICE_TOAST_MS,
+                });
+                setIsInitialLoading(false);
+                setAppMode('xml-submode');
+            };
+
+            if (submode === 'new-empty') {
                 try {
-                    await api.post('/api/library/new', {});
-                    setActiveTab('lib-playlists');
-                    await checkLibraryStatus();
+                    const { created, backup } = await createEmptyLibrary({
+                        create,
+                        confirm: confirmModal,
+                    });
+                    if (!created) return;
+                    if (backup) {
+                        toast.success(`The old library is kept as ${backup}`, {
+                            duration: LIBRARY_NOTICE_TOAST_MS,
+                        });
+                    }
+                    await showLibrary();
                 } catch (e) {
                     console.error('Create empty library failed', e);
-                    toast.error('Failed to create empty library.');
+                    backToChoice('Empty library not created', e);
                 }
                 return;
             }
 
             if (submode === 'standalone') {
-                // Internal standalone XML — auto-create if missing, else open
-                const STANDALONE_PATH = 'standalone.xml';
+                // Internal standalone XML: created only when the backend says it is missing
                 setAppMode('xml');
                 setIsInitialLoading(true);
                 try {
-                    const loadRes = await api.post('/api/library/load', { path: STANDALONE_PATH });
-                    if (loadRes.data?.status !== 'success') {
-                        // Missing/invalid → create then load
-                        await api.post('/api/library/new', { path: STANDALONE_PATH });
-                        await api.post('/api/library/load', { path: STANDALONE_PATH });
-                    }
-                    setActiveTab('lib-playlists');
-                    await checkLibraryStatus();
+                    await openStandaloneLibrary({
+                        load: (path) =>
+                            api.post(
+                                '/api/library/load',
+                                { path },
+                                { timeout: XML_IMPORT_TIMEOUT_MS }
+                            ),
+                        create,
+                        path: 'standalone.xml',
+                    });
+                    await showLibrary();
                 } catch (e) {
                     console.error('Standalone init failed', e);
-                    try {
-                        await api.post('/api/library/new', { path: STANDALONE_PATH });
-                        await api.post('/api/library/load', { path: STANDALONE_PATH });
-                        setActiveTab('lib-playlists');
-                        await checkLibraryStatus();
-                    } catch (e2) {
-                        console.error('Standalone fallback create failed', e2);
-                        toast.error('Failed to init standalone XML.');
-                        setIsInitialLoading(false);
-                        setAppMode('xml-submode');
-                    }
+                    backToChoice('Standalone library not opened', e);
                 }
                 return;
             }
@@ -935,9 +957,7 @@ const App = () => {
                 try {
                     const res = await api.post('/api/library/load', { path: target });
                     if (res.data.status !== 'success') {
-                        toast.error(`Failed to load XML: ${res.data.message || 'unknown error'}`);
-                        setIsInitialLoading(false);
-                        setAppMode('xml-submode');
+                        backToChoice('Failed to load XML', res);
                         return;
                     }
                     setActiveTab('lib-playlists');
@@ -1230,6 +1250,7 @@ const App = () => {
                     {isKeptMounted('import') && (
                         <ViewPane key="eb-import" active={activeView === 'import'}>
                             <ImportView
+                                active={activeView === 'import'}
                                 onSelectTrack={handleTrackEdit}
                                 onImportComplete={checkLibraryStatus}
                                 onPlayTrack={handlePlayTrack}

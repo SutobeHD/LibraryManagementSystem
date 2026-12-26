@@ -442,13 +442,19 @@ test('import manager task cards', () => {
         handlers
     );
     assert.deepEqual(ids(failed), ['copy-title', 'open-url', 'copy-error']);
+    const converted = downloadTaskMenuItems(
+        { ...IMPORT_TASK, _src: 'import', converted_path: 'C:/in/strobe.mp3' },
+        handlers
+    );
     byId(local, 'copy-title').onSelect();
     byId(sc, 'copy-title').onSelect();
     byId(failed, 'open-url').onSelect();
+    byId(converted, 'reveal').onSelect();
     assert.deepEqual(calls, [
         ['copy', 'strobe.aiff'],
         ['copy', 'deadmau5 - Strobe'],
         ['openUrl', 'https://soundcloud.com/deadmau5/strobe'],
+        ['reveal', 'C:/in/strobe.mp3'],
     ]);
     // Nothing to offer → empty, so the list's own menu takes the click.
     assert.deepEqual(downloadTaskMenuItems({ _src: 'import' }, handlers), []);
@@ -535,6 +541,20 @@ test('duplicate finder groups, cards and empty state', () => {
     assert.equal(byId(other, 'remove-on-merge').checked, true);
     byId(other, 'remove-on-merge').onSelect();
     assert.deepEqual(calls.at(-1), ['toggleRemove']);
+    // Live library: the tick merges, nothing is removed; a merged duplicate has no tick.
+    const live = duplicateTrackMenuItems(
+        { path: 'C:/a.mp3' },
+        { isMaster: false, willRemove: true, live: true },
+        handlers
+    );
+    assert.equal(byId(live, 'remove-on-merge').label, 'Merge into the kept track');
+    const merged = duplicateTrackMenuItems(
+        { path: 'C:/a.mp3' },
+        { isMaster: false, willRemove: false, live: true, merged: true },
+        handlers
+    );
+    assert.deepEqual(ids(merged), ['keep', '|', 'reveal', 'copy-path']);
+    assert.equal(byId(merged, 'keep').disabled, true);
     const noToggle = duplicateTrackMenuItems(
         { path: 'C:/a.mp3' },
         { isMaster: false, willRemove: false },

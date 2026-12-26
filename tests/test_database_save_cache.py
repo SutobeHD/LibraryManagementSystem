@@ -193,9 +193,9 @@ def writes(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     seen: list[Path] = []
     original = dbmod._write_atomically
 
-    def spy(tree: Any, target: Path) -> None:
+    def spy(tree: Any, target: Path, *hook: Any) -> None:
         seen.append(Path(target))
-        original(tree, target)
+        original(tree, target, *hook)
 
     monkeypatch.setattr(dbmod, "_write_atomically", spy)
     return seen
@@ -439,7 +439,7 @@ class TestCoalescedSave:
         db.add_track(_track("2", "C:/Music/two.mp3", 4))
         original = dbmod._write_atomically
 
-        def refuse(tree: Any, target: Path) -> None:
+        def refuse(tree: Any, target: Path, *hook: Any) -> None:
             raise PermissionError("locked by scanner")
 
         monkeypatch.setattr(dbmod, "_write_atomically", refuse)
@@ -499,7 +499,7 @@ class TestCoalescedSave:
         xml = make_xml(delay=0.05, max_delay=0.1)
         original = dbmod._write_atomically
 
-        def refuse(tree: Any, target: Path) -> None:
+        def refuse(tree: Any, target: Path, *hook: Any) -> None:
             raise PermissionError("locked by scanner")
 
         monkeypatch.setattr(dbmod, "_write_atomically", refuse)
@@ -519,12 +519,12 @@ class TestCoalescedSave:
         original = dbmod._write_atomically
         raced: list[bool] = []
 
-        def racing_write(tree: Any, target: Path) -> None:
+        def racing_write(tree: Any, target: Path, *hook: Any) -> None:
             if not raced:  # a change lands while the first file is being written
                 raced.append(True)
                 xml.tracks["late"] = _track("99", "C:/Music/late.mp3", 1)
                 xml._mark_dirty()
-            original(tree, target)
+            original(tree, target, *hook)
 
         monkeypatch.setattr(dbmod, "_write_atomically", racing_write)
         xml.add_track(_track("1", "C:/Music/one.mp3", 4))

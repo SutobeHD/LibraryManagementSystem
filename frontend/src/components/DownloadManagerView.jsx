@@ -294,6 +294,16 @@ const TaskCard = ({ task, onContextMenu }) => {
                         </div>
                     )}
 
+                    {/* Convert on import: the new file, where its original went, why skipped */}
+                    {(task.converted_path || task.note || (isSkip && task.error)) && (
+                        <div className="mt-2 text-[10px] text-ink-muted font-mono break-all">
+                            {task.converted_path && <div>→ {task.converted_path}</div>}
+                            {task.backup_path && <div>Original: {task.backup_path}</div>}
+                            {task.note && <div>{task.note}</div>}
+                            {isSkip && task.error && <div>{task.error}</div>}
+                        </div>
+                    )}
+
                     <StagePipeline task={task} />
                 </div>
             </div>

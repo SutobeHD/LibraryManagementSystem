@@ -1,14 +1,17 @@
 /**
  * PlayCountSync — collapsible section inside UsbView.
  *
- * Shows auto-resolved count summary and a conflict table with per-track
- * strategy dropdowns. Two-step commit: "Review" → "Write Sync".
+ * With sessions a player recorded on the stick (`source: "history"`): the tracks played
+ * since the last sync, added to the PC play counts with one click.
+ * Otherwise the stick's XML (`source: "xml"`): auto-resolved count summary and a conflict
+ * table with per-track strategy dropdowns. Two-step commit: "Review" → "Write Sync".
  *
  * Props:
  *   usbRoot     — root path of the mounted USB drive (e.g. "E:\")
- *   usbXmlPath  — path to the Rekordbox XML on the USB
+ *   usbXmlPath  — path to the Rekordbox XML on the USB, used when it has no history
  */
 import { useState } from 'react';
+import toast from 'react-hot-toast';
 import {
     ArrowUpDown,
     RefreshCw,
@@ -18,12 +21,121 @@ import {
     ChevronRight,
 } from 'lucide-react';
 import api from '../../api/api';
+import { confirmModal } from '../ConfirmModal';
 
 // FastAPI's string `detail` ("Rekordbox is running. ...") beats axios' "status code 409";
 // a 422 detail is a list of objects and would not render.
 const errorText = (e, fallback) => {
     const detail = e?.response?.data?.detail;
     return (typeof detail === 'string' && detail) || e?.message || fallback;
+};
+
+const formatTs = (ts) => {
+    if (!ts || ts === 0) return 'Never';
+    return new Date(ts * 1000).toLocaleDateString();
+};
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+const HISTORY_GRID = 'grid grid-cols-[1fr_64px_64px_64px_96px] gap-1 px-3';
+
+/** Tracks played on the stick since the last sync, with the button that adds them. */
+const HistoryPlays = ({ data, busy, onApply }) => {
+    const { sessions, new_plays: newPlays, unmatched } = data.history;
+    const tracks = data.auto || [];
+
+    const newSessions = sessions.filter((s) => s.new_plays > 0).length;
+
+    return (
+        <div className="space-y-2">
+            <p className="text-[11px] text-ink-secondary">
+                {newPlays > 0
+                    ? `Played since the last sync: ${plural(newPlays, 'play')} in ${plural(newSessions, 'session')}`
+                    : `No new plays of library tracks in ${plural(sessions.length, 'session')} on the stick`}
+            </p>
+
+            {tracks.length > 0 && (
+                <div className="border border-line-subtle rounded-mx-sm overflow-hidden">
+                    <div
+                        className={`${HISTORY_GRID} py-1.5 bg-mx-base text-[10px] text-ink-muted font-semibold uppercase tracking-wider border-b border-line-subtle`}
+                    >
+                        <span>Track</span>
+                        <span className="text-right">PC</span>
+                        <span className="text-right">New</span>
+                        <span className="text-right">Total</span>
+                        <span className="text-right">Last played</span>
+                    </div>
+                    <div className="max-h-56 overflow-y-auto divide-y divide-line-subtle">
+                        {tracks.map((t) => (
+                            <div
+                                key={t.track_id}
+                                className={`${HISTORY_GRID} py-2 items-center hover:bg-mx-hover`}
+                            >
+                                <div className="min-w-0">
+                                    <p className="text-[11px] text-ink-primary truncate">
+                                        {t.title || t.track_id}
+                                    </p>
+                                    {t.artist && (
+                                        <p className="text-[10px] text-ink-muted truncate">
+                                            {t.artist}
+                                        </p>
+                                    )}
+                                </div>
+                                <span className="text-right text-[11px] font-mono text-info">
+                                    {t.pc_count}
+                                </span>
+                                <span className="text-right text-[11px] font-mono text-amber2">
+                                    +{t.new_plays}
+                                </span>
+                                <span className="text-right text-[11px] font-mono text-ok">
+                                    {t.resolved_count}
+                                </span>
+                                <span className="text-right text-[10px] font-mono text-ink-muted">
+                                    {t.resolved_last_played
+                                        ? formatTs(t.resolved_last_played)
+                                        : '—'}
+                                </span>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            {unmatched.length > 0 && (
+                <details className="text-[11px] text-ink-muted">
+                    <summary className="cursor-pointer text-amber2">
+                        {plural(unmatched.length, 'played track')} not in the PC library (not
+                        counted)
+                    </summary>
+                    <ul className="mt-1 max-h-32 overflow-y-auto">
+                        {unmatched.map((u) => (
+                            <li key={u.path} className="truncate" title={u.path}>
+                                {u.title || u.path} ({u.plays})
+                            </li>
+                        ))}
+                    </ul>
+                </details>
+            )}
+
+            {newPlays > 0 && (
+                <div className="flex items-center gap-2 pt-1">
+                    <button
+                        onClick={onApply}
+                        disabled={busy || !data.can_apply}
+                        className="btn-primary text-[11px] py-1.5 px-3 flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                        {busy && <Loader2 size={11} className="animate-spin" />}
+                        Add {plural(newPlays, 'play')} to the library
+                    </button>
+                    {!data.can_apply && (
+                        <span className="text-[10px] text-ink-muted">
+                            Needs the live Rekordbox library (mode &quot;Rekordbox Live&quot;).
+                        </span>
+                    )}
+                </div>
+            )}
+        </div>
+    );
 };
 
 const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
@@ -39,8 +151,8 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
     const log = (level, msg, data) => console[level]?.(`[PlayCountSync] ${msg}`, data ?? '');
 
     const fetchDiff = async () => {
-        if (!usbRoot || !usbXmlPath) {
-            setError('USB root or XML path not set. Select a USB device first.');
+        if (!usbRoot) {
+            setError('No stick selected. Select a USB device first.');
             return;
         }
         setLoading(true);
@@ -73,6 +185,37 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
             setLoading(false);
         }
     };
+
+    const applyHistory = async () => {
+        if (
+            diffData.warnings.length > 0 &&
+            !(await confirmModal({
+                title: 'Add plays anyway?',
+                message: diffData.warnings.join('\n'),
+                confirmLabel: 'Add plays',
+            }))
+        )
+            return;
+        setCommitting(true);
+        setError(null);
+        try {
+            const res = await api.post('/api/usb/playcount/resolve', {
+                usb_root: usbRoot,
+                history: true,
+            });
+            const done = res.data.data;
+            await fetchDiff();
+            setCommitResult(done);
+            toast.success(`${plural(done.new_plays, 'play')} added`);
+        } catch (e) {
+            log('error', 'adding plays failed', e);
+            setError(errorText(e, 'Adding the plays failed'));
+        } finally {
+            setCommitting(false);
+        }
+    };
+
+    const isHistory = diffData?.source === 'history';
 
     const setAllMax = () => {
         const next = {};
@@ -141,11 +284,6 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
         (a) => a.source === 'pc' || a.source === 'usb'
     ).length;
 
-    const formatTs = (ts) => {
-        if (!ts || ts === 0) return 'Never';
-        return new Date(ts * 1000).toLocaleDateString();
-    };
-
     return (
         <div className="mx-card rounded-mx-md mt-4">
             {/* Header toggle */}
@@ -191,9 +329,10 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
                     </div>
 
                     <p className="text-[10px] text-ink-muted">
-                        Stick counts come only from PIONEER/rekordbox.xml (PlayCount, written by
-                        this app). Plays a CDJ records go into the stick's history, which is not
-                        read yet. The PC library stores the count only, no last-played date.
+                        Reads the sessions a player recorded on the stick. Count them before the
+                        next USB sync: it rewrites the stick&apos;s Device Library and empties that
+                        history. Skip this if Rekordbox already imported the history of this stick,
+                        or those plays count twice.
                     </p>
 
                     {/* Error */}
@@ -206,9 +345,11 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
                     {/* Commit result */}
                     {commitResult && (
                         <div className="text-ok text-[11px] bg-ok/5 border border-ok/20 rounded-mx-sm px-3 py-2">
-                            {commitResult.pc_db_skipped
-                                ? `Sync written to the USB stick — ${commitResult.usb_updated ?? 0} track(s) updated. PC library is XML, so no Rekordbox database was changed.`
-                                : `Sync written — ${commitResult.committed} track(s) in the PC library, ${commitResult.usb_updated ?? 0} in the stick XML.`}
+                            {commitResult.new_plays !== undefined
+                                ? `${plural(commitResult.new_plays, 'play')} added to ${plural(commitResult.committed, 'track')} in the PC library.`
+                                : commitResult.pc_db_skipped
+                                  ? `Sync written to the USB stick — ${commitResult.usb_updated ?? 0} track(s) updated. PC library is XML, so no Rekordbox database was changed.`
+                                  : `Sync written — ${commitResult.committed} track(s) in the PC library, ${commitResult.usb_updated ?? 0} in the stick XML.`}
                             {(commitResult.errors || []).length > 0 && (
                                 <span
                                     className="text-amber2 ml-2"
@@ -220,7 +361,23 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
                         </div>
                     )}
 
-                    {diffData && (
+                    {(diffData?.warnings || []).map((w) => (
+                        <div key={w} className="text-amber2 text-[11px] flex items-center gap-2">
+                            <AlertTriangle size={12} className="shrink-0" /> {w}
+                        </div>
+                    ))}
+
+                    {isHistory && (
+                        <HistoryPlays data={diffData} busy={committing} onApply={applyHistory} />
+                    )}
+
+                    {diffData?.source === 'none' && (
+                        <p className="text-[11px] text-ink-muted">
+                            No recorded session and no play counts on this stick.
+                        </p>
+                    )}
+
+                    {diffData?.source === 'xml' && (
                         <>
                             {/* Auto-resolved summary */}
                             <div className="flex items-center gap-4 text-[11px] font-mono">
