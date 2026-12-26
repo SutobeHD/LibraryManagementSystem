@@ -1473,10 +1473,22 @@ class RekordboxDB:
         wait = getattr(self.active_db, "wait_for_beatgrids", None)
         return True if wait is None else bool(wait(timeout))
 
+    def import_refusal(self, path: str | Path) -> str | None:
+        """Why the active library cannot take the file ``path``, None when it can."""
+        refusal = getattr(self.active_db, "import_refusal", None)
+        return refusal(path) if refusal else None
+
     def add_track(self, track_data: dict[str, Any]) -> str | None:
         if hasattr(self.active_db, "add_track"):
             return self.active_db.add_track(track_data)
         return None
+
+    def refresh_file_size(self, tid: str, path: str | Path) -> None:
+        """Live mode: FileSize of a row whose file the app just wrote tags into. The XML
+        library stores no size."""
+        refresh = getattr(self.active_db, "refresh_file_size", None)
+        if refresh:
+            refresh(tid, path)
 
     def attach_import_anlz(self, tid: str, analysis_result: dict[str, Any]) -> str | None:
         """Live mode: ANLZ into Rekordbox's share + ``AnalysisDataPath``. Else None.

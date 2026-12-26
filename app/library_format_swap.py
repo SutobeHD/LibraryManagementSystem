@@ -136,14 +136,51 @@ _SAME_FORMAT_EXTS: dict[str, tuple[str, ...]] = {
     "mp3": (".mp3",),
 }
 
+# Encode-only targets for single files outside the engine (convert on import,
+# app/import_convert.py). FormatSwapEngine and the format-swap routes keep the
+# four TARGET_CONFIG targets. OGG / Opus / WMA do not play in Rekordbox or on a CDJ.
+EXTRA_ENCODE_TARGETS: dict[str, dict[str, Any]] = {
+    "alac": {"ext": ".m4a", "codec_args": ["-c:a", "alac"], "required_encoder": "alac"},
+    "aac": {
+        "ext": ".m4a",
+        "codec_args": ["-c:a", "aac", "-b:a", "256k"],
+        "required_encoder": "aac",
+    },
+    "ogg": {
+        "ext": ".ogg",
+        "codec_args": ["-c:a", "libvorbis", "-b:a", "320k"],
+        "required_encoder": "libvorbis",
+    },
+    "opus": {
+        "ext": ".opus",
+        "codec_args": ["-c:a", "libopus", "-b:a", "256k"],
+        "required_encoder": "libopus",
+    },
+    "wma": {
+        "ext": ".wma",
+        "codec_args": ["-c:a", "wmav2", "-b:a", "320k"],
+        "required_encoder": "wmav2",
+    },
+}
+ENCODE_TARGETS: dict[str, dict[str, Any]] = {**TARGET_CONFIG, **EXTRA_ENCODE_TARGETS}
+LOSSY_TARGETS = frozenset({"mp3", "aac", "ogg", "opus", "wma"})
+# Encoder limits measured 2026-12-18: libopus refuses > 256 kbps per channel,
+# libvorbis > 240 kbps mono and < 45 kbps stereo.
+_MONO_MAX_KBPS = {"ogg": 240, "opus": 256}
+_MIN_KBPS = {"ogg": 48}
+# Lossy inputs for the bitrate cap; .wma / .mp4 are lossy too but not library-swap sources.
+_LOSSY_INPUT_EXTS = LOSSY_SOURCE_EXTS | {".wma", ".mp4"}
+
 # 24-bit PCM codec per container. The aiff muxer has no pcm_s24le tag, so 24-bit
 # AIFF is big-endian. 16-bit stays pcm_s16le (AIFF-C 'sowt'): the only PCM encoder
 # of the stripped PATH ffmpeg, and what the library's AIFF files already are.
 _PCM24_CODEC = {"aiff": "pcm_s24be", "wav": "pcm_s24le"}
+# 16-bit sample format of the encoders that take several (see _flac_sample_fmt_for).
+_LOSSLESS_S16_FMT = {"flac": "s16", "alac": "s16p"}
 
 # Targets whose container carries a cover. WAV gets none (ffmpeg's wav muxer
 # refuses picture streams). Export copies stream-copy it for mp3/flac.
-_COVER_TARGETS = frozenset({"aiff", "flac", "mp3"})
+_COVER_TARGETS = frozenset({"aiff", "flac", "mp3", "alac", "aac"})
 _STREAM_COVER_TARGETS = frozenset({"mp3", "flac"})
 
 # MPEG-1 Layer III CBR rates. 320 is the format's ceiling and the top of the
@@ -385,6 +422,18 @@ def _probe_sample_rate(audio_path: Path) -> int | None:
         return None
 
 
+def _is_mono(audio_path: Path) -> bool:
+    """One-channel first audio stream; False when the probe fails."""
+    cmd = [_ffprobe_bin(), "-v", "error", "-select_streams", "a:0"]
+    cmd += ["-show_entries", "stream=channels", "-of", "default=nw=1:nk=1", str(audio_path)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    except (subprocess.SubprocessError, OSError) as e:
+        logger.debug("ffprobe channels failed for %s: %s", audio_path.name, e)
+        return False
+    return (r.stdout or "").split()[:1] == ["1"]
+
+
 def _probe_bitrate_bps(audio_path: Path) -> int | None:
     """Audio bitrate in bit/s: the first audio stream's, else the container's.
 
@@ -477,7 +526,8 @@ def _probe_row_audio(path: Path) -> dict[str, int]:
     The file's real values (user decision 2026-12-17), in Rekordbox's units: kbps cut
     off, not rounded (a 24-bit 44.1 kHz WAV is 2116), 16 bit for a lossy codec. FLAC gets
     its average bitrate, where Rekordbox itself leaves 0. ``RuntimeError`` when ffprobe
-    cannot tell: the track then fails before its original is renamed.
+    cannot tell: the converter then fails the track before its original is renamed, the
+    import (``services.py``) writes the row without these columns.
     """
     bps = _probe_bitrate_bps(path)
     rate = _probe_sample_rate(path)
@@ -500,18 +550,19 @@ def _pcm_codec_for(src: Path, target: str) -> str | None:
 
 
 def _flac_sample_fmt_for(src: Path, target: str) -> str | None:
-    """``s16`` for a FLAC encode of a lossy source, else None (the encoder keeps the depth).
+    """16 bit for a FLAC / ALAC encode of a lossy source, else None (the encoder keeps the depth).
 
-    AAC/MP3 decode to float, and ffmpeg's flac encoder turns float into a 24-bit
-    file (s32) from a source that never had a bit depth. Lossy to AIFF/WAV is
+    AAC/MP3 decode to float, and ffmpeg's flac / alac encoders turn float into a
+    24-bit file from a source that never had a bit depth. Lossy to AIFF/WAV is
     16 bit (pcm_s16le); lossy to FLAC now matches it. Lossless sources keep their
     depth (16 -> 16, 24 -> 24) — so does ALAC in an .m4a, which probes a depth.
     Only the lossless extensions skip the probe: an AAC in an .mp4 is lossy too.
     """
-    if target != "flac" or src.suffix.lower() in LOSSLESS_SOURCE_EXTS:
+    s16 = _LOSSLESS_S16_FMT.get(target)
+    if s16 is None or src.suffix.lower() in LOSSLESS_SOURCE_EXTS:
         return None
     depth = _probe_bit_depth(src)
-    return "s16" if depth is None or depth <= 16 else None
+    return s16 if depth is None or depth <= 16 else None
 
 
 def _encoder_binary(codec: str) -> str:
@@ -536,6 +587,7 @@ def _embed_cover(src: Path, dst: Path) -> bool:
     from mutagen.aiff import AIFF
     from mutagen.flac import FLAC, Picture
     from mutagen.id3 import APIC, ID3, ID3NoHeaderError
+    from mutagen.mp4 import MP4, MP4Cover
 
     from app.usb_artwork import _extract_embedded
 
@@ -567,6 +619,13 @@ def _embed_cover(src: Path, dst: Path) -> bool:
                 id3 = ID3()
             id3.add(apic)
             id3.save(str(dst))
+        elif suffix == ".m4a":
+            mp4 = MP4(str(dst))
+            if mp4.tags is None:
+                mp4.add_tags()
+            fmt = MP4Cover.FORMAT_PNG if mime == "image/png" else MP4Cover.FORMAT_JPEG
+            cast(Any, mp4.tags)["covr"] = [MP4Cover(image, imageformat=fmt)]
+            mp4.save()
         else:
             return False
     except (mutagen.MutagenError, OSError, ValueError) as e:
@@ -605,6 +664,31 @@ def _mp3_kbps_for(src: Path, target: str) -> int | None:
     return _mp3_kbps_cap(source_bps)
 
 
+def _lossy_kbps_for(src: Path, target: str, requested: int | None = None) -> int | None:
+    """kbps for a lossy encode of ``src``; None for lossless targets.
+
+    ``requested`` (default and ceiling 320) never goes above a lossy source's own
+    rate; MP3 snaps down to its CBR steps, OGG / Opus stay inside their encoder's
+    range. Same rules as ``_mp3_kbps_for``, for every lossy target.
+    ``RuntimeError`` when a lossy source cannot be probed.
+    """
+    if target not in LOSSY_TARGETS:
+        return None
+    want = min(requested or MP3_MAX_KBPS, MP3_MAX_KBPS)
+    if src.suffix.lower() in _LOSSY_INPUT_EXTS:
+        source_bps = _probe_bitrate_bps(src)
+        if source_bps is None:
+            raise RuntimeError("ffprobe bitrate failed (needed to cap a lossy source)")
+        want = min(want, int(source_bps / 1000 * _SOURCE_BITRATE_SLACK))
+    if target == "mp3":
+        fitting = [k for k in MP3_CBR_KBPS if k <= want]
+        return fitting[-1] if fitting else MP3_CBR_KBPS[0]
+    mono_max = _MONO_MAX_KBPS.get(target)
+    if mono_max is not None and want > mono_max and _is_mono(src):
+        want = mono_max
+    return max(want, _MIN_KBPS.get(target, MP3_CBR_KBPS[0]))
+
+
 def _build_ffmpeg_cmd(
     src: Path,
     dst: Path,
@@ -615,10 +699,11 @@ def _build_ffmpeg_cmd(
     pcm_codec: str | None = None,
     sample_fmt: str | None = None,
 ) -> list[str]:
-    """``mp3_kbps`` overrides the MP3 target's 320k CBR (see ``_mp3_kbps_for``);
+    """``mp3_kbps`` overrides the bitrate of the MP3 target (and of the other lossy
+    encode targets; see ``_mp3_kbps_for`` / ``_lossy_kbps_for``);
     ``pcm_codec`` the AIFF/WAV 16-bit codec (see ``_pcm_codec_for``);
-    ``sample_fmt`` pins the FLAC sample format (see ``_flac_sample_fmt_for``)."""
-    cfg = TARGET_CONFIG[target]
+    ``sample_fmt`` pins the FLAC / ALAC sample format (see ``_flac_sample_fmt_for``)."""
+    cfg = ENCODE_TARGETS[target]
     if ffmpeg_bin is None:
         resolved = ffmpeg_resolver.resolve_for_encoder(pcm_codec or str(cfg["required_encoder"]))
         ffmpeg_bin = resolved.binary or FFMPEG_BIN
@@ -632,19 +717,21 @@ def _build_ffmpeg_cmd(
         "-vn",
     ]
     codec_args = list(cfg["codec_args"])
-    if mp3_kbps is not None and target == "mp3":
+    if mp3_kbps is not None and target in LOSSY_TARGETS:
         codec_args[codec_args.index("-b:a") + 1] = f"{min(mp3_kbps, MP3_MAX_KBPS)}k"
     if pcm_codec is not None and target in _PCM24_CODEC:
         codec_args[1] = pcm_codec
-    if sample_fmt is not None and target == "flac":
+    if sample_fmt is not None and target in _LOSSLESS_S16_FMT:
         codec_args.extend(["-sample_fmt", sample_fmt])
     cmd.extend(codec_args)
+    # OGG / Opus keep their tags per stream, every other container globally.
+    tags_from = "0:s:a:0" if src.suffix.lower() in (".ogg", ".opus") else "0"
     cmd.extend(
         [
             "-ar",
             str(sample_rate),
             "-map_metadata",
-            "0",
+            tags_from,
             "-write_id3v2",
             "1",
             "-y",
@@ -699,10 +786,19 @@ def _run_ffmpeg_convert(
     sample_rate: int,
     target: str,
     ffmpeg_bin: str | None = None,
+    max_kbps: int | None = None,
 ) -> None:
     """Raises ``RuntimeError`` on failure (incl. an unprobeable lossy-source MP3 and
-    a 24-bit source without a 24-bit PCM encoder). Copies the cover afterwards."""
-    mp3_kbps = _mp3_kbps_for(src, target)
+    a 24-bit source without a 24-bit PCM encoder). Copies the cover afterwards.
+
+    ``max_kbps`` = requested lossy bitrate (convert on import); encode-only targets
+    and a request go through ``_lossy_kbps_for``, the engine's four through
+    ``_mp3_kbps_for`` as before."""
+    mp3_kbps = (
+        _mp3_kbps_for(src, target)
+        if max_kbps is None and target in TARGET_CONFIG
+        else _lossy_kbps_for(src, target, max_kbps)
+    )
     pcm_codec = _pcm_codec_for(src, target)
     sample_fmt = _flac_sample_fmt_for(src, target)
     if pcm_codec is not None:
@@ -808,26 +904,29 @@ def _probe_decoded_length(path: Path) -> DecodedLength:
     return DecodedLength(samples, rate, duration)
 
 
-def _check_output(src: Path, out: Path) -> None:
+def _check_output(src: Path, out: Path, sample_rate: int | None = None) -> None:
     """Raise ``RuntimeError`` unless ``out`` holds the whole of ``src``.
 
     Runs before the original is renamed: decoded sample count and sample rate
     against the source's decode, the output's header length against the source's
     decoded length (a truncated file, or one whose header lies, fails the track).
+    ``sample_rate`` = the rate the encode was asked for when it resamples; the
+    decoded length is then compared in seconds.
     """
     want = _probe_decoded_length(src)
     got = _probe_decoded_length(out)
-    if got.sample_rate != want.sample_rate:
-        raise RuntimeError(
-            f"output check failed: {got.sample_rate} Hz, source {want.sample_rate} Hz"
-        )
-    if abs(got.samples - want.samples) > want.sample_rate * PREFLIGHT_TOLERANCE_SEC:
-        raise RuntimeError(
-            f"output check failed: {got.samples / want.sample_rate:.1f} s long, source "
-            f"{want.samples / want.sample_rate:.1f} s "
-            f"({(got.samples - want.samples) / want.sample_rate:+.3f} s)"
-        )
+    rate = sample_rate or want.sample_rate
+    if got.sample_rate != rate:
+        expected = "source" if rate == want.sample_rate else "requested"
+        raise RuntimeError(f"output check failed: {got.sample_rate} Hz, {expected} {rate} Hz")
     want_sec = want.samples / want.sample_rate
+    # Counted in source samples: exact while the rate stays the same.
+    got_samples = got.samples * want.sample_rate / got.sample_rate
+    if abs(got_samples - want.samples) > want.sample_rate * PREFLIGHT_TOLERANCE_SEC:
+        raise RuntimeError(
+            f"output check failed: {got_samples / want.sample_rate:.1f} s long, source "
+            f"{want_sec:.1f} s ({(got_samples - want.samples) / want.sample_rate:+.3f} s)"
+        )
     if got.header_duration is None:
         raise RuntimeError("output check failed: output header has no duration")
     if abs(got.header_duration - want_sec) > PREFLIGHT_TOLERANCE_SEC:

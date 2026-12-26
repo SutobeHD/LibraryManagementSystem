@@ -55,8 +55,26 @@ DEBOUNCE_SECONDS = 2.5
 STABILITY_INTERVAL = 0.75
 
 
+# Work files of a running conversion (``library_format_swap._convert_tmp_path``).
+WORK_FILE_MARK = ".lms-convert"
+# Lies in every day folder of "Backup originals" (``import_convert._back_up_original``).
+BACKUP_LIST_NAME = "import-originals.jsonl"
+
+
 def _is_audio(path: Path) -> bool:
     return path.suffix.lower() in AUDIO_EXTENSIONS
+
+
+def is_importable(path: Path, dropped: Path | None = None) -> bool:
+    """An audio file that can become a track: not a converter's half-written work file,
+    not an original the import has backed up (its converted file is the track).
+
+    ``dropped`` = the folder the user picked: a backup folder picked itself is imported.
+    """
+    if not _is_audio(path) or path.stem.endswith(WORK_FILE_MARK):
+        return False
+    day = path.parent
+    return dropped in (day, day.parent) or not (day / BACKUP_LIST_NAME).is_file()
 
 
 class _Handler(FileSystemEventHandler):
@@ -190,7 +208,8 @@ class FolderWatcher:
             return {
                 "running": not self._stopped,
                 "folders": [
-                    {"path": p, "alive": obs.is_alive()} for p, obs in self._observers.items()  # type: ignore[attr-defined]  # watchdog Observer is a factory alias; stubs lose the concrete type
+                    {"path": p, "alive": obs.is_alive()}  # type: ignore[attr-defined]  # watchdog Observer is a factory alias; stubs lose the concrete type
+                    for p, obs in self._observers.items()
                 ],
                 "pending_imports": len(self._timers),
             }
@@ -205,7 +224,7 @@ class FolderWatcher:
             return ""
 
     def _enqueue(self, file_path: Path) -> None:
-        if not _is_audio(file_path):
+        if not is_importable(file_path):
             return
         try:
             key = str(file_path.resolve())
@@ -275,7 +294,7 @@ class FolderWatcher:
         skipped = 0
         for entry in root.rglob("*"):
             try:
-                if not entry.is_file() or not _is_audio(entry):
+                if not entry.is_file() or not is_importable(entry):
                     continue
                 if self._is_known(entry):
                     skipped += 1

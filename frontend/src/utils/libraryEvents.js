@@ -1,16 +1,18 @@
 /**
- * Window event for library rows a Utilities tool changed behind other views.
+ * Window event for library rows a Utilities tool or an import (useAnnounceImports)
+ * changed behind other views.
  * The Library view and the Artist Hub stay mounted but hidden (main.jsx
  * KEEP_ALIVE_VIEWS) and keep the lists they loaded: after Smart Rename (new file
  * path) or Batch Comment they re-read them, or Play and the editor would ask for
- * the old file.
+ * the old file; after an import the new tracks would be missing. The App re-reads the
+ * library status for the sidebar's track count (useBackendLifecycle).
  */
 
 // Same `lms:` prefix as BACKEND_RESTARTED_EVENT (api/backendRestart.js).
 export const LIBRARY_TRACKS_CHANGED_EVENT = 'lms:library-tracks-changed';
 
 /**
- * Tells every listener that library rows changed (file path, comment).
+ * Tells every listener that library rows changed (file path, comment) or were added.
  */
 export const announceLibraryTracksChanged = () => {
     window.dispatchEvent(new CustomEvent(LIBRARY_TRACKS_CHANGED_EVENT));

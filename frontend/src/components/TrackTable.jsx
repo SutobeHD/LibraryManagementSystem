@@ -13,7 +13,7 @@ import { ANALYZE_FULL_TIMEOUT_MS, TRACK_TABLE_TEXT_COL_MIN_PX } from '../config/
 import { askAnalysisDepth } from './analysisDepth';
 import { openExternal } from '../utils/openExternal';
 import { useVirtualRows } from '../hooks/useVirtualRows';
-import { dateAdded, formatOf, mytagList, sortTracks } from '../utils/trackSort';
+import { dateAdded, formatOf, mytagList, rowKeysOf, sortTracks } from '../utils/trackSort';
 import { useContextMenu } from './shared/ContextMenu';
 import { MENU_ACTIONS } from './shared/menuActions';
 import { columnMenuItems, trackMenuItems } from './shared/viewMenus';
@@ -263,6 +263,7 @@ const TrackTable = ({
     );
 
     const sortedTracks = useMemo(() => sortTracks(tracks, sortConfig), [tracks, sortConfig]);
+    const rowKeys = useMemo(() => rowKeysOf(sortedTracks), [sortedTracks]);
 
     // Report the displayed order only when it really changed — not on every render a
     // caller's inline callback or a same-content array would otherwise trigger.
@@ -438,7 +439,7 @@ const TrackTable = ({
     const rows = [];
     for (let index = start; index < end; index += 1) {
         const t = sortedTracks[index];
-        const key = t.id || index;
+        const key = rowKeys[index];
         const ov = overrides.size ? overrides.get(trackIdOf(t)) : undefined;
         rows.push(
             <TrackRow

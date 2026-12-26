@@ -166,6 +166,7 @@ LibraryManagementSystem -- ANLZ Binary File Writer
 - `build_dat()` — Build a complete .DAT ANLZ file.
 - `build_ext()` — Build a complete .EXT ANLZ file.
 - `build_2ex()` — Build a complete .2EX ANLZ file (CDJ-3000 HD waveforms).
+- `AnlzBackupError` — The backup of an existing ANLZ file failed; the file was not touched.
 - `write_anlz_files()` — Write all three ANLZ files (.DAT, .EXT, .2EX) from AnalysisEngine output.
 
 ### `app/artist_store/__init__.py`
@@ -573,7 +574,9 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 - `  RekordboxDB.get_playlist_tracks()`
 - `  RekordboxDB.get_track_details()`
 - `  RekordboxDB.wait_for_beatgrids()` — True once the active library's beat grids are in memory; False on timeout.
+- `  RekordboxDB.import_refusal()` — Why the active library cannot take the file ``path``, None when it can.
 - `  RekordboxDB.add_track()`
+- `  RekordboxDB.refresh_file_size()` — Live mode: FileSize of a row whose file the app just wrote tags into.
 - `  RekordboxDB.attach_import_anlz()` — Live mode: ANLZ into Rekordbox's share + ``AnalysisDataPath``.
 - `  RekordboxDB.delete_track()`
 - `  RekordboxDB.rename_playlist()`
@@ -736,10 +739,25 @@ Per-encoder FFmpeg binary resolution with cached ``-encoders`` probing.
 - `resolve_for_protocols()` — First candidate whose input protocols include every name in ``required`` wins.
 - `resolve_ffprobe()` — ffprobe path, independent of discovery-candidate ffmpeg binaries.
 
+### `app/filetype_repair.py`
+
+One-time repair of AIFF rows that earlier builds stored with FileType 6 instead of 12.
+
+- `RepairError` — Refused before any write; the message is meant for the user.
+- `UnknownBatch`
+- `BackupFailed`
+- `RepairJob` — Progress and result of the running or last run.
+- `current_job()` — The running or last run of this session.
+- `scan()` — Count the AIFF rows with the old code; other suffix/code mismatches are only reported.
+- `last_batch()` — The newest batch of this library that can be undone, else its newest one.
+- `start_repair()` — Start rewriting 6 -> 12 for all (or the first ``limit``) old AIFF rows.
+- `start_undo()` — Start setting the rows of one batch back to 6, as far as they still carry 12.
+
 ### `app/folder_watcher.py`
 
 FolderWatcher — auto-import audio files from user-configured folders.
 
+- `is_importable()` — An audio file that can become a track: not a converter's half-written work file,
 - `FolderWatcher` — Process-wide singleton.
 - `  FolderWatcher.start()`
 - `  FolderWatcher.stop()`
@@ -767,12 +785,33 @@ Genre suggestions from the genre-atlas snapshot (read-only, explainable).
 - `get_atlas()` — Process-wide atlas instance (the snapshot is read-only at runtime).
 - `library_spelling()` — The user's own spelling of a candidate genre if the library already uses it.
 
+### `app/import_convert.py`
+
+Convert on import: one file through the Format-Converter's encode path, then the import.
+
+- `allowed_sample_rates()` — Explicit sample rates the panel may ask for with ``target``.
+- `output_sample_rate()` — The rate the encode runs at: the request, else the source's within the encoder's limits.
+- `ImportConvertOptions` — The import panel's "Convert on import" block.
+- `default_backup_dir()` — Default backup folder: inside the user's music folder, where the mock pointed.
+- `backup_dir_from()`
+- `options_payload()` — What the import panel offers: targets with availability, rates, backup folder.
+- `ImportConvertJob` — One import request's conversion: options + where the originals go.
+- `prepare()` — Checks before anything is queued; ``HTTPException`` for a request that cannot run.
+- `validate_backup_dir()` — Normalised setting value for ``raw`` ("" = default); ``HTTPException`` if refused.
+- `ConvertResult`
+- `target_path()` — Where ``src`` converted to ``target`` goes (``_claimed_target`` if that is taken).
+- `needs_conversion()` — False when ``src`` already is the target: same format and rate, bitrate not lowered.
+- `is_converting()` — ``path`` belongs to a running conversion: its import makes the library row, the
+- `converted_before()` — The file an earlier import made of ``src`` in ``target``, None when there is none.
+- `convert_and_import()` — Convert ``src`` (when needed), import the result, then move ``src`` to the backup.
+
 ### `app/import_tracker.py`
 
 Per-file import-progress tracker — gives the frontend a live transparent
 
 - `register()` — Create a task for a file we're about to import.
 - `update()`
+- `run()` — Import one file as a task of its own: ``importer(file_path)``, its result returned.
 - `get_all()` — Return a shallow copy of all current tasks (for the API).
 - `get()`
 - `clear_finished()` — Remove all Completed/Failed/Skipped rows.
@@ -867,7 +906,9 @@ The only place in ``app/`` that imports librosa: call ``load_librosa()``.
 - `  LiveRekordboxDB.get_playlist_tree()`
 - `  LiveRekordboxDB.get_playlist_tracks()`
 - `  LiveRekordboxDB.get_track_details()`
+- `  LiveRekordboxDB.import_refusal()` — Why a file cannot become a row of the Rekordbox library, None when it can.
 - `  LiveRekordboxDB.add_track()`
+- `  LiveRekordboxDB.refresh_file_size()` — Set the row's FileSize to what ``path`` has now.
 - `  LiveRekordboxDB.attach_import_anlz()` — Write a new track's ANLZ trio into Rekordbox's share and record it in master.db.
 - `  LiveRekordboxDB.delete_track()` — Always False: rbox 0.1.7 cannot delete a djmdContent row.
 - `  LiveRekordboxDB.update_track_comment()`
@@ -1075,6 +1116,11 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `format_swap_dry_run()` — Preview a format swap without touching disk or master.db.
 - `format_swap_execute()` — Start the format swap in a background thread; return ``batch_id`` to
 - `format_swap_export()` — Start an export-copies batch in a background thread.
+- `FileTypeRepairReq`
+- `file_type_repair_scan()` — AIFF rows with the old FileType 6, the last repair batch and the running job.
+- `file_type_repair_job()` — Progress of the running repair or undo, or the result of the last one.
+- `file_type_repair_start()` — Set FileType 12 on the AIFF rows with 6 (the first ``limit``); poll ``.../job``.
+- `file_type_repair_undo()` — Set the rows of one repair batch back to their old code; poll ``.../job``.
 - `format_swap_capabilities()` — Per-target ffmpeg encoder availability.
 - `format_swap_batch_status()` — Poll a running or finished batch.
 - `format_swap_list_manifests()` — List available rollback manifests, newest first.
@@ -1100,6 +1146,9 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `import_paths()` — Import a mixed list of absolute filesystem paths (files OR directories).
 - `get_import_tasks()` — Live status of every local-file import (drag-drop / folder browse).
 - `clear_import_tasks()` — Drop all completed/failed/skipped tasks from the tracker.
+- `get_import_options()` — Convert-on-import targets (encoder availability, sample rates) + backup folder.
+- `ImportBackupDirReq`
+- `set_import_backup_dir()` — Store the 'Backup originals' folder; refused like a bad export folder.
 - `get_artwork()` — Serves artwork image from absolute path or Rekordbox relative path.
 - `get_ptracks()` — Playlist rows, light unless ``light=false``, encoded off the event loop.
 - `list_projects()`
@@ -1505,6 +1554,8 @@ Own SQLite store of the quality audit: measurements, per-track overrides, lossy 
 - `unpinned_origins()` — ``(path key, size, mtime_ns)`` of every lossy origin that has no digest yet.
 - `pin_origin()` — Add the digest to an origin still without one and still of that file version.
 - `drop_origin()`
+- `put_conversion()` — Convert on import made ``converted`` of the source; ``digest`` = the source's audio.
+- `get_conversion()` — ``(converted path, digest of the source's audio)`` of the last conversion.
 - `identities()` — ``{path key: (track_id, size, mtime_ns)}`` of every row of ``table`` (one of TABLES).
 - `stamp_track_ids()` — Give rows written before rows carried a track ID theirs: ``(key, track_id)`` pairs.
 - `move_rows()` — Re-key rows: ``(old key, new key, track_id)``.
@@ -2695,6 +2746,21 @@ Texts of the export-copies section (format converter, "Advanced").
 
 node:test — `node --test frontend/src/components/format-swap/exportCopies.test.js`
 
+### `frontend/src/components/format-swap/fileTypeRepair.js`
+
+Texts and decisions of FileTypeRepairCard (AIFF rows stored with FileType 6 instead of 12).
+
+- `isJobRunning()`
+- `repairButtons()` — export const isCardVisible = (scan, job) => isJobRunning(job) || (!!scan?.available && (scan.to_rep…
+- `repairConfirm()`
+- `undoConfirm()`
+- `progressText()`
+- `resultLine()` — The one line that sums up a finished run.
+
+### `frontend/src/components/format-swap/fileTypeRepair.test.js`
+
+node:test: `node --test frontend/src/components/format-swap/fileTypeRepair.test.js`
+
 ### `frontend/src/components/format-swap/rollbackCopy.js`
 
 The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback).
@@ -2704,6 +2770,16 @@ The one toast for a format-swap rollback result (POST /api/library/format-swap/r
 ### `frontend/src/components/format-swap/rollbackCopy.test.js`
 
 node:test — `node --test frontend/src/components/format-swap/rollbackCopy.test.js`
+
+### `frontend/src/components/import/importTasks.js`
+
+File rows of the import view against the backend's GET /api/import/tasks snapshot.
+
+- `rowFromTask()` — export const runningTaskIds = (ids, tasks) => new Set([...ids].filter((id) => !TERMINAL.has(tasks[i…
+
+### `frontend/src/components/import/importTasks.test.js`
+
+node --test frontend/src/components/import/importTasks.test.js The import view's rows against GET /api/import/tasks: when polling may stop …
 
 ### `frontend/src/components/metadataFixer/fixerModel.js`
 
@@ -2848,6 +2924,8 @@ Frontend-wide constants.
 - `TOAST_DURATION_LONG_MS()` — Duration for long-form error toasts that the user needs time to read (full failure paths in DAW / e…
 - `AUDIO_IMPORT_TIMEOUT_MS()` — Axios timeout for the synchronous audio-import endpoint (/api/audio/import → full analysis pipeline…
 - `IMPORT_TASK_POLL_INTERVAL_MS()` — Poll cadence for /api/import/tasks while one or more uploaded files are still being analysed in the…
+- `IMPORT_CONVERT_DEFAULT_TARGET()` — Import panel "Convert on import" defaults: AIFF (CDJ-native lossless, the download default too) and…
+- `IMPORT_CONVERT_DEFAULT_KBPS()`
 - `XML_IMPORT_TIMEOUT_MS()` — Axios timeout for sending a Rekordbox XML (/api/xml/import: upload + load; /api/xml/clean/upload: u…
 - `XML_CLEAN_POLL_MS()` — XML Cleaner: poll cadence of the scan / write job (a 265 MB library reads in 6 s), polls that may f…
 - `XML_CLEAN_MAX_POLL_FAILURES()`
@@ -2895,6 +2973,9 @@ Frontend-wide constants.
 - `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
 - `LIBRARY_NOTICE_TOAST_MS()`
 - `LIBRARY_NOTICE_SEEN_KEY()`
+- `FILE_TYPE_REPAIR_TRIAL_COUNT()` — AIFF type code repair (Format Converter): tracks of a trial run, and the axios timeout of a start r…
+- `FILE_TYPE_REPAIR_START_TIMEOUT_MS()`
+- `FILE_TYPE_REPAIR_SECONDS_PER_TRACK()` — Measured on a library copy: 2868 tracks took 321 s.
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -2913,6 +2994,17 @@ Tag chips for the Ranking view.
 ### `frontend/src/config/tagTaxonomy.test.js`
 
 node --test frontend/src/config/tagTaxonomy.test.js Pure module, imports carry extensions — no resolver needed.
+
+### `frontend/src/hooks/useAnnounceImports.js`
+
+useAnnounceImports — tells the kept-alive views that a background task brought tracks into the library (utils/libraryEvents.js), so the Lib…
+
+- `IMPORT_ANNOUNCE_MAX_WAIT_MS()`
+- `createImportWatch()` — Watches one task endpoint: call the returned function with every `{ id: task }` snapshot.
+
+### `frontend/src/hooks/useAnnounceImports.test.js`
+
+node --test frontend/src/hooks/useAnnounceImports.test.js When a finished import makes the Library view re-read its list: once per batch, n…
 
 ### `frontend/src/hooks/useLibraryNotices.js`
 
@@ -3021,10 +3113,10 @@ Answer shapes of POST /api/library/smart-playlists (app/services.py).
 
 ### `frontend/src/utils/libraryEvents.js`
 
-Window event for library rows a Utilities tool changed behind other views.
+Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views.
 
-- `LIBRARY_TRACKS_CHANGED_EVENT()` — Window event for library rows a Utilities tool changed behind other views.
-- `announceLibraryTracksChanged()` — Tells every listener that library rows changed (file path, comment).
+- `LIBRARY_TRACKS_CHANGED_EVENT()` — Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind oth…
+- `announceLibraryTracksChanged()` — Tells every listener that library rows changed (file path, comment) or were added.
 - `onLibraryTracksChanged()` — Calls `handler` on every announcement; returns the function that stops it.
 - `reloadOnLibraryTracksChanged()` — Re-reads the one item a view has open (the Artist Hub's artist page) on every announcement, and not…
 
@@ -3144,6 +3236,7 @@ Sort helpers for TrackTable.
 - `dateAdded()` — "YYYY-MM-DD" a track was added, else null.
 - `SORT_VALUES()`
 - `sortTracks()` — New array sorted by one column; ties keep their incoming order.
+- `rowKeysOf()` — One stable key per row.
 
 ### `frontend/src/utils/trackSort.test.js`
 
@@ -3463,6 +3556,10 @@ TimelineCanvas - Main editing canvas for the non-destructive audio editor Featur
 ### `frontend/src/components/format-swap/ExportCopiesPanel.jsx`
 
 ExportCopiesPanel — the "Advanced" section of the format converter: write copies of the picked scope into a folder instead of converting th…
+
+### `frontend/src/components/format-swap/FileTypeRepairCard.jsx`
+
+FileTypeRepairCard: one-time repair of AIFF tracks that earlier versions of this app stored with FileType 6 (Rekordbox uses 12).
 
 ### `frontend/src/components/format-swap/ScopeBucketPicker.jsx`
 
@@ -4021,6 +4118,27 @@ POST /api/track/{tid}/analyze-full and POST /api/library/analyze-batch.
 - `test_analyze_full_rejects_an_unknown_depth()`
 - `test_analyze_batch_resolves_the_stored_depth_once_per_batch()`
 - `test_analyze_batch_body_depth_overrides_the_stored_one()`
+
+### `tests/test_anlz_backup.py`
+
+Backups and atomic writes of ANLZ files (app/anlz_writer.py, app/anlz_cue_patch.py).
+
+- `clock()`
+- `anlz()` — A track folder as Rekordbox leaves it.
+- `test_original_survives_many_runs()`
+- `test_runs_in_one_second_do_not_overwrite_a_backup()`
+- `test_old_names_stay_valid_and_sort_with_new_ones()`
+- `test_clock_set_back_does_not_cost_the_original()`
+- `test_failed_backup_changes_nothing()`
+- `test_failed_write_changes_nothing()` — The disk runs full in the middle of the new content.
+- `test_refused_swap_rolls_the_first_file_back()`
+- `test_failed_first_write_leaves_no_new_file()`
+- `test_short_lock_is_ridden_out()`
+- `test_read_only_file_is_refused()`
+- `test_left_over_temp_file_is_replaced()`
+- `test_parallel_runs_keep_every_backup_distinct()`
+- `test_backup_keeps_bytes_and_mtime()`
+- `test_phrase_commit_reports_the_failed_backup()`
 
 ### `tests/test_anlz_cue_layout.py`
 
@@ -5703,11 +5821,54 @@ Protocol-aware ffmpeg resolution and its use in the SoundCloud downloader (B18).
 - `test_aiff_conversion_uses_the_resolved_binary()`
 - `test_aiff_conversion_keeps_the_source_without_ffmpeg()`
 
+### `tests/test_filetype_repair.py`
+
+One-time repair of AIFF rows with FileType 6 (app/filetype_repair.py) and its routes.
+
+- `FakeDb`
+- `  FakeDb.get_contents()`
+- `  FakeDb.get_content_by_id()`
+- `  FakeDb.update_content()`
+- `  FakeDb.codes()`
+- `env()` — A live library with a fake rbox db, a real file as master.db, Rekordbox closed.
+- `test_scan_counts_only_aiff_rows_with_the_old_code()`
+- `test_scan_names_at_most_twenty_samples()`
+- `test_repair_changes_exactly_the_right_rows()`
+- `test_limit_repairs_the_first_rows_and_names_them()`
+- `test_backup_and_undo_list_exist_before_the_first_write()`
+- `test_failed_backup_writes_nothing()`
+- `test_failed_undo_list_writes_nothing()`
+- `test_undo_list_is_saved_again_when_a_scanner_holds_it()`
+- `test_one_failing_row_does_not_stop_the_others()`
+- `test_row_that_reads_back_wrong_counts_as_failed()`
+- `test_row_changed_between_scan_and_write_is_left_alone()`
+- `test_rekordbox_opened_during_the_run_stops_it()`
+- `test_nothing_to_repair_is_refused()`
+- `test_second_start_and_running_conversion_are_refused()`
+- `test_undo_restores_every_row_once()`
+- `test_undo_leaves_rows_alone_that_changed_since()`
+- `test_failed_undo_row_can_be_undone_again()`
+- `test_undo_covers_a_run_that_crashed()` — Rows are saved in blocks: a written row can still say ``planned``.
+- `test_undo_of_a_run_that_crashed_before_its_first_write()`
+- `test_batch_of_another_library_is_not_offered()`
+- `test_broken_undo_list_does_not_hide_the_older_batch()`
+- `test_rollback_list_of_the_converter_ignores_repair_batches()`
+- `test_routes_scan_repair_and_undo()`
+- `test_bad_limit_is_rejected()`
+- `test_bad_or_unknown_batch_id()`
+- `test_bad_or_unknown_batch_id_by_route()`
+- `test_rekordbox_open_is_refused()`
+- `test_xml_library()`
+- `test_routes_need_the_session_token()`
+- `test_half_written_snapshot_is_removed()` — A half set would count as the newest generation and push out a good one.
+
 ### `tests/test_folder_watcher.py`
 
 Tests for app/folder_watcher.py — auto-import folder watcher.
 
 - `test_is_audio()`
+- `test_converter_work_file_is_never_imported()` — The converter's half-written ``Song.lms-convert.aiff`` became a library row of its
+- `test_originals_backed_up_by_the_import_are_left_out()` — The user watches ~/Music, and "LMS Import Originals" lies in there.
 - `test_stable_file_is_ready()`
 - `test_growing_file_is_not_ready()` — Regression: a file still being copied (size changes every read) must
 - `test_empty_file_is_not_ready()`
@@ -5778,6 +5939,84 @@ Import -> auto-export XML (``ImportManager.process_import`` -> ``export_collecti
 - `test_import_auto_export_writes_every_beat_as_tempo()`
 - `test_beat_analyzer_and_import_share_one_conversion()`
 
+### `tests/test_import_convert.py`
+
+Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
+
+- `TestOptions`
+- `  TestOptions.test_rate_the_target_cannot_take_is_refused()`
+- `  TestOptions.test_bitrate_outside_32_to_320_is_refused()`
+- `  TestOptions.test_unknown_target_is_refused()`
+- `  TestOptions.test_output_rate()`
+- `  TestOptions.test_panel_rates_per_target()`
+- `TestLossyKbps`
+- `  TestLossyKbps.test_lossless_source_gets_the_request_snapped_to_mp3_steps()`
+- `  TestLossyKbps.test_lossy_source_is_never_inflated()`
+- `  TestLossyKbps.test_wma_source_counts_as_lossy()`
+- `  TestLossyKbps.test_unprobeable_lossy_source_fails()`
+- `  TestLossyKbps.test_request_stays_inside_the_encoder_range()`
+- `  TestLossyKbps.test_lossless_target_has_no_rate()`
+- `  TestLossyKbps.test_engine_targets_keep_the_old_rule()`
+- `TestConverterCommand`
+- `  TestConverterCommand.test_ogg_tags_are_read_from_the_stream()`
+- `  TestConverterCommand.test_alac_of_a_lossy_source_is_16_bit()`
+- `TestCheckOutputResample`
+- `  TestCheckOutputResample.test_resampled_output_is_compared_in_seconds()`
+- `TestNeedsConversion`
+- `  TestNeedsConversion.test_same_format_is_imported_as_is()`
+- `  TestNeedsConversion.test_m4a_tells_alac_from_aac_by_bit_depth()`
+- `  TestNeedsConversion.test_target_path()`
+- `fake_encode()` — Encode = write ``ENCODED`` bytes; probes answer 44.1 kHz / 900 kbps / 16 bit.
+- `original()`
+- `TestConvertAndImport`
+- `  TestConvertAndImport.test_backup_on_moves_the_original_byte_identical()`
+- `  TestConvertAndImport.test_backup_name_clash_gets_a_number()`
+- `  TestConvertAndImport.test_one_day_folder_lists_every_original()`
+- `  TestConvertAndImport.test_backup_off_never_deletes_the_users_file()`
+- `  TestConvertAndImport.test_backup_off_removes_the_apps_upload_copy()`
+- `  TestConvertAndImport.test_encode_or_check_failure_keeps_the_original()`
+- `  TestConvertAndImport.test_import_failure_removes_the_converted_file()`
+- `  TestConvertAndImport.test_import_failure_after_the_row_keeps_the_converted_file()`
+- `  TestConvertAndImport.test_existing_target_is_never_overwritten()`
+- `  TestConvertAndImport.test_target_made_by_another_program_meanwhile_is_kept()`
+- `  TestConvertAndImport.test_publish_off_windows_never_replaces_a_file()`
+- `  TestConvertAndImport.test_lossy_origin_of_the_converted_file_is_recorded()`
+- `  TestConvertAndImport.test_converted_before_needs_the_same_audio_and_target()`
+- `  TestConvertAndImport.test_failed_import_with_a_row_is_still_recorded()`
+- `  TestConvertAndImport.test_parallel_uploads_of_one_stem_get_two_files()`
+- `  TestConvertAndImport.test_running_conversion_is_known_to_the_folder_watcher()` — A watched folder reports the new file after 2.5 s, long before its row exists:
+- `  TestConvertAndImport.test_at_most_two_encodes_at_once()`
+- `  TestConvertAndImport.test_same_format_is_imported_unchanged()`
+- `  TestConvertAndImport.test_request_reaches_the_encoder()`
+- `  TestConvertAndImport.test_cross_drive_backup_copies_and_verifies()`
+- `  TestConvertAndImport.test_backup_copy_mismatch_keeps_the_original()`
+- `  TestConvertAndImport.test_locked_original_leaves_no_second_copy()`
+- `TestCarryTags`
+- `  TestCarryTags.test_tags_isrc_and_cover_reach_a_wav()`
+- `  TestCarryTags.test_untagged_file_keeps_the_name_of_its_source()`
+- `  TestCarryTags.test_fields_that_arrived_are_not_rewritten()`
+- `TestPrepare`
+- `  TestPrepare.test_missing_encoder_is_409()`
+- `  TestPrepare.test_format_the_rekordbox_library_cannot_hold_is_409()`
+- `  TestPrepare.test_refused_backup_folder_names_the_folder()`
+- `  TestPrepare.test_default_folder_is_in_the_music_folder()`
+- `route_env()` — Stub library + settings; ``convert_and_import`` records its job and imports as is.
+- `TestRoutes`
+- `  TestRoutes.test_import_paths_passes_the_options()`
+- `  TestRoutes.test_import_paths_without_convert_never_converts()`
+- `  TestRoutes.test_backup_folder_inside_a_scan_folder_is_refused()`
+- `  TestRoutes.test_leftover_work_file_in_a_dropped_folder_is_no_track()`
+- `  TestRoutes.test_dropping_a_folder_again_skips_its_converted_originals()`
+- `  TestRoutes.test_two_songs_with_one_stem_are_both_imported()` — 01.flac + 01.wav, and song.wav beside a song.aiff the library already has.
+- `  TestRoutes.test_backed_up_originals_are_no_new_tracks()`
+- `  TestRoutes.test_converted_file_gets_no_tag_backup()`
+- `  TestRoutes.test_bad_convert_options_are_422()`
+- `  TestRoutes.test_upload_passes_the_options()`
+- `  TestRoutes.test_upload_in_a_relative_music_folder_reports_full_paths()`
+- `  TestRoutes.test_upload_with_bad_convert_json_is_422()`
+- `  TestRoutes.test_options_and_backup_dir_setting()`
+- `test_real_encode_passes_the_preflight()`
+
 ### `tests/test_import_dedup.py`
 
 Import dedup — ``/api/library/import-paths``, ``/api/library/scan-folder`` and
@@ -5791,6 +6030,8 @@ Import dedup — ``/api/library/import-paths``, ``/api/library/scan-folder`` and
 - `test_scan_imports_only_unknown_files()`
 - `test_scan_skips_files_another_writer_added_mid_scan()` — Whichever file the scan imports first, the other writer adds all the
 - `test_scan_does_not_trust_a_resolve_memoised_before_it()`
+- `test_scan_imports_are_tasks()` — The UI only learns from /api/import/tasks that new tracks are in the library.
+- `test_watched_folder_imports_are_tasks()` — The watcher as the app starts it: first scan of a folder, then a new file in it.
 - `test_is_known_sees_a_track_added_after_an_earlier_call()` — The folder watcher calls ``_is_known_audio_path(path)`` between batches,
 - `test_track_id_for_path_keeps_the_first_match()`
 - `test_unresolvable_path_falls_back_to_the_raw_string()`
@@ -5809,6 +6050,7 @@ Tests for app/import_tracker.py — live import-progress tracker.
 - `test_clear_finished_removes_only_terminal()`
 - `test_prune_drops_oldest_finished_first()`
 - `test_prune_keeps_inflight_over_cap()` — Soft cap by design: active (non-terminal) tasks are never dropped, even
+- `test_undecodable_file_fails_with_a_reason()` — audioread raises NoBackendError / EOFError without a text: the task of a text file
 
 ### `tests/test_library_analysis.py`
 
@@ -6174,8 +6416,12 @@ An imported track's analysis must reach master.db (B4, 0.1 core-loop test).
 - `test_refused_analysis_write_leaves_the_cache_at_what_master_db_holds()`
 - `test_import_sets_file_type_in_the_same_write_as_bpm_and_length()`
 - `test_import_without_analysis_still_writes_the_file_type()`
-- `test_import_of_an_unknown_format_leaves_file_type_alone()`
+- `test_import_of_a_file_type_rbox_does_not_know_is_refused_before_rbox()`
+- `test_file_types_rbox_knows_are_not_refused()`
+- `test_import_writes_bitrate_sample_rate_and_bit_depth_of_the_file()`
+- `test_import_without_audio_values_leaves_the_columns_empty()`
 - `test_import_file_type_never_follows_old_library_rows()`
+- `test_file_size_follows_the_tags_the_import_writes()`
 - `test_attach_import_anlz_uses_rekordbox_share_layout()`
 - `test_attach_import_anlz_records_nothing_without_a_dat()`
 - `test_attach_import_anlz_removes_its_files_when_master_db_refuses()`
@@ -6183,6 +6429,7 @@ An imported track's analysis must reach master.db (B4, 0.1 core-loop test).
 - `test_attach_import_anlz_refuses_a_uuid_that_escapes_the_share()`
 - `test_import_puts_anlz_in_the_share_in_live_mode_never_next_to_the_audio()`
 - `test_import_never_attaches_anlz_from_an_unusable_analysis()`
+- `test_import_updates_the_file_size_only_after_a_tag_write()` — PC proof 2026-12-19: row 9479431 B, file 9489955 B with "write tags to files" on.
 
 ### `tests/test_live_mytags.py`
 
@@ -7851,6 +8098,7 @@ Cover art for the USB stick, with the real Pillow (B8, 0.1 core-loop test).
 - `test_without_a_library_cover_embedded_then_sidecar()`
 - `test_an_undecodable_library_cover_falls_through()`
 - `test_a_matching_library_cover_is_not_reencoded()`
+- `test_embedded_cover_of_a_wav_is_found()` — The cover sits in the ID3 chunk inside the RIFF file (AIFF: same reader).
 
 ### `tests/test_usb_artwork_resync.py`
 
@@ -8660,7 +8908,6 @@ safe_format_swap.py -- defensive m4a -> AIFF swap for ONE Rekordbox playlist.
 - `check_rekordbox_running()` — Abort if rekordbox.exe is in the Windows tasklist.
 - `kill_rekordbox_if_present()` — Proactive watchdog: if Pioneer auto-restarted Rekordbox during a long
 - `backup_master_db()` — Copy master.db and its WAL/SHM siblings.
-- `detect_aiff_filetype()` — Look up the FileType integer Rekordbox uses for existing AIFF rows.
 - `find_playlist()`
 - `probe_sample_rate()` — Return the source sample rate via ffprobe.
 - `convert_m4a_to_aiff()` — ffmpeg src -> dst.

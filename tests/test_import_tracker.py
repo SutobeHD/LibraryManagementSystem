@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -124,3 +125,35 @@ def test_prune_keeps_inflight_over_cap(monkeypatch):
     for i in range(5):
         it.register(f"/m/{i}.mp3")  # all stay 'Queued'
     assert len(it._TASKS) == 5  # nothing finished → nothing to prune
+
+
+# --- failure reason ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (EOFError(), "Audio analysis failed: not an audio file, or damaged (EOFError)"),
+        (ValueError("bad header"), "Audio analysis failed: bad header"),
+    ],
+)
+def test_undecodable_file_fails_with_a_reason(tmp_path, monkeypatch, error, expected):
+    """audioread raises NoBackendError / EOFError without a text: the task of a text file
+    named broken.mp3 ended with "Audio analysis failed: " and nothing after the colon."""
+    pytest.importorskip("scipy")
+    from app import librosa_loader
+    from app.services import BeatAnalyzer
+
+    def load(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(librosa_loader, "load_librosa", lambda: SimpleNamespace(load=load))
+    monkeypatch.setattr(BeatAnalyzer, "_check_engine", classmethod(lambda cls: False))
+    broken = tmp_path / "broken.mp3"
+    broken.write_text("this is not audio")
+
+    with pytest.raises(RuntimeError):
+        it.run(broken, "watch-folder", lambda p: BeatAnalyzer.analyze(str(p)))
+
+    (task,) = it.get_all().values()
+    assert (task["status"], task["error"]) == ("Failed", expected)
