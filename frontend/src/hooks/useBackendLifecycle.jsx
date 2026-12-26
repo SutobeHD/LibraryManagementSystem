@@ -10,6 +10,7 @@ import {
     restartBackend,
 } from '../api/backendRestart';
 import BackendExitedHint from '../components/BackendExitedHint';
+import { onLibraryTracksChanged } from '../utils/libraryEvents';
 
 /**
  * Keeps the App in step with the backend process.
@@ -20,6 +21,9 @@ import BackendExitedHint from '../components/BackendExitedHint';
  *   back first.
  * - When the desktop app reports that the sidecar died (BACKEND_EXITED_EVENT), a
  *   toast that stays says so and offers the same restart as Settings > Network.
+ * - When a background import brought tracks (LIBRARY_TRACKS_CHANGED_EVENT), the status
+ *   is read again: the status poll stops once the library is loaded, so the sidebar's
+ *   track count would stay old.
  */
 export default function useBackendLifecycle({
     appMode,
@@ -58,6 +62,8 @@ export default function useBackendLifecycle({
         window.addEventListener(BACKEND_RESTARTED_EVENT, onRestarted);
         return () => window.removeEventListener(BACKEND_RESTARTED_EVENT, onRestarted);
     }, [setLibraryStatus, checkLibraryStatus]);
+
+    useEffect(() => onLibraryTracksChanged(() => checkLibraryStatus()), [checkLibraryStatus]);
 
     useEffect(() => {
         if (!isTauriWindow()) return undefined;

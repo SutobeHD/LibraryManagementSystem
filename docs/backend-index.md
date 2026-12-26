@@ -101,7 +101,7 @@ Marker convention in the route tables below:
 | GET | `/api/audio/analyze/{task_id}` | Poll analysis result: `{ status, bpm, key, confidence }` |
 | POST | `/api/audio/slice` `[AUTH]` | Slice audio file at beat positions |
 | POST | `/api/audio/render` `[AUTH]` | Render audio with FFmpeg (format conversion, export) |
-| POST | `/api/audio/import` `[AUTH]` `[RB]` | Import a local audio file into the library |
+| POST | `/api/audio/import` `[AUTH]` `[RB]` | Import a local audio file into the library. Optional form field `convert` = JSON of `ImportConvertOptions` (`target`, `bitrate_kbps` 32-320, `sample_rate`, `backup_originals`): the upload is converted first (`app/import_convert.py`), the row is the new file |
 | POST | `/api/track/{tid}/analyze` `[AUTH]` | Full analysis pipeline on single track. Optional body `{ depth? }` (`rekordbox` \| `high`; null → stored setting) |
 | POST | `/api/track/{tid}/analyze-full` `[AUTH]` | Analyze + write ANLZ files + update master.db in one call. Body: `{ force: bool, depth?: 'rekordbox'|'high' }` (depth null → stored `analysis_depth`; resolved once per request before the single-flight claim). 409 when not in live mode / live library not loaded (`db.get_analysis_writer()` is None) or when Rekordbox is running. Writer errors map by `reason` (`_ANALYZE_FULL_ERRORS`): `track_not_found` → 404, `no_anlz_path` / `audio_missing` → 409, anything else → 500; fixed `detail` strings, never the writer's `error` text (can hold an absolute path). Single-flight with `analyze-batch` (`_analysis_db_run_lock`): 409 while either runs. Before 2026-10 it answered 400 in every mode (`hasattr` probe on the facade). Ok body `data` = `_public_analysis_result`: no file paths, `anlz_paths` → `anlz_files` (kinds written, e.g. `["dat", "ext"]`) |
 | POST | `/api/library/analyze-batch` `[AUTH]` | Batch analyze multiple tracks; NDJSON streaming progress. Body: `{ track_ids: [int], force: bool, depth?: 'rekordbox'|'high' }` (depth resolved once per batch). Same 409 gates as `analyze-full`, incl. the shared single-flight slot; the stream's `finally` or the response's `BackgroundTask` frees it (whichever first), so a stream that never starts cannot leak it. One line per track via `_public_analysis_result`: `track_id`, `index`, `total`, `analyzed`/`skipped`/`errors` counters, `status`, `reason`, results (`bpm`, `key`, `camelot`, …), `anlz_files`; no file paths — an error's text is the fixed per-`reason` detail of `analyze-full` |
@@ -122,20 +122,23 @@ Marker convention in the route tables below:
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/library/status` | Library load state, mode (XML/live), path |
-| GET | `/api/library/quality-stats` | Lossless/lossy track counts of the loaded library by file extension (`LOSSLESS_SOURCE_EXTS` / `LOSSY_SOURCE_EXTS`, `library_format_swap`); a lossless extension whose file was made from a lossy one counts as lossy (`quality_audit.scanner.library_origins`; its new records get their digest after the response, `origins.pin`). Returns `{lossless, lossy, total}`, `total = lossless + lossy`; streaming entries and unknown extensions (e.g. `.wma`) count as neither; `.m4a` = lossy (ALAC not detected). Zeros when no library is loaded. Called by `ImportView` |
+| GET | `/api/library/quality-stats` | Lossless/lossy track counts of the loaded library by file extension (`LOSSLESS_SOURCE_EXTS` / `LOSSY_SOURCE_EXTS`, `library_format_swap`); a lossless extension whose file was made from a lossy one counts as lossy (`quality_audit.scanner.library_origins`; its new records get their digest after the response, `origins.pin`). Counts only rows whose file exists on disk. Returns `{lossless, lossy, total, missing}`, `total = lossless + lossy`, `missing` = rows with a path but no file; streaming entries and unknown extensions (e.g. `.wma`) count as neither; `.m4a` = lossy (ALAC not detected). Zeros when no library is loaded. Called by `ImportView` |
 | POST | `/api/library/mode` `[AUTH]` | Switch between XML and live (SQLite) mode |
-| POST | `/api/library/load` `[AUTH]` | Load or reload the library under `db_lock`: master.db in live mode, else `path` or the open XML. A file that fails halfway leaves the open library as it was |
+| POST | `/api/library/load` `[AUTH]` | Load or reload the library under `db_lock`: master.db in live mode, else `path` or the open XML. A file that fails halfway leaves the open library as it was; an XML that does not load answers `status: "error"` with `reason` (`missing` / `unreadable`), `message` and `file` |
 | POST | `/api/library/unload` `[AUTH]` | Unload current library |
-| POST | `/api/library/new` `[AUTH]` | Create a new empty library |
+| POST | `/api/library/new` `[AUTH]` | Create a new empty library. Body `{path?, replace?}`. 409 `reason: "file_exists"` for a file with content unless `replace`; then the old file is kept as a dated copy first (`backup`) |
+| GET | `/api/library/notices` `[AUTH]` | What the background save did to the XML file: replaced from outside (`external_change`, with `copy`) or not saved (`save_failed`). `?after=<id>` returns newer ones only |
 | POST | `/api/library/sync` `[AUTH]` | Persist current state (XML mode writes rekordbox.xml; live mode is a no-op). `status: "error"` when nothing was written, also while the file is not open |
 | POST | `/api/library/smart-playlists` `[AUTH]` `[RB]` | Generate smart playlists from rules |
 | POST | `/api/library/scan-folder` `[AUTH]` `[RB]` | Background scan of a directory; auto-imports audio files not yet in library. Body: `{ path: str }`. Dedup per file against the live `db.tracks` via `_is_known_audio_path`; `resolve()` memoised in `_resolve_cached`, cleared at batch start |
-| POST | `/api/library/import-paths` `[AUTH]` `[RB]` | Bulk-import a list of explicit file paths (files or folders). Same dedup as scan-folder: live `db.tracks` per file (a track another writer adds mid-batch is skipped, not re-imported), memo cleared at batch start |
+| POST | `/api/library/import-paths` `[AUTH]` `[RB]` | Bulk-import a list of explicit file paths (files or folders). Optional `convert` block (same fields as `/api/audio/import`): per file convert -> import -> original into the backup folder; 409 when the target has no encoder or the Rekordbox library cannot hold it; a refused backup folder answers like an export folder (403 / 409 / 422). Same dedup as scan-folder: live `db.tracks` per file (a track another writer adds mid-batch is skipped, not re-imported), memo cleared at batch start. With `convert` a source is also skipped when the library holds the file made of it earlier (record source -> converted file, `import_convert.converted_before`, never by name). Originals in a backup folder are left out unless that folder itself is dropped |
 | POST | `/api/library/clean-titles` `[AUTH]` `[RB]` | Clean track title strings (remove tags, fix encoding) |
 | GET | `/api/library/folder-watcher/status` | Report active folder-watcher state |
 | POST | `/api/library/folder-watcher/add` `[AUTH]` | Register a folder for auto-watch + auto-import |
 | POST | `/api/library/folder-watcher/remove` `[AUTH]` | Stop watching a folder |
-| GET | `/api/import/tasks` | List pending/completed import tasks |
+| GET | `/api/import/tasks` | List pending/completed import tasks. Converted files: stage `Converting`, fields `converted_path`, `backup_path`, `note` |
+| GET | `/api/import/options` `[AUTH]` | Import panel: convert targets with `available` + `reason` (no encoder / not possible in the Rekordbox library), sample rates per target, backup folder + `backup_dir_problem` |
+| POST | `/api/import/backup-dir` `[AUTH]` | Set the folder for originals of converted imports (`{path}`, empty = default `~/Music/LMS Import Originals`). Validated like export folders; returns the same payload as `/api/import/options` |
 | POST | `/api/import/tasks/clear` `[AUTH]` | Clear completed import tasks |
 | POST | `/api/debug/load_xml` `[AUTH]` | Debug endpoint: reload XML from disk |
 
@@ -167,8 +170,8 @@ Marker convention in the route tables below:
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/tools/duplicates` | Find duplicate tracks (title + artist matching) |
-| POST | `/api/tools/duplicates/merge` `[AUTH]` `[RB]` | Merge a set of duplicate tracks |
-| POST | `/api/tools/duplicates/merge-all` `[AUTH]` `[RB]` | Auto-merge all detected duplicates |
+| POST | `/api/tools/duplicates/merge` `[AUTH]` `[RB]` | Merge a set of duplicate tracks (XML only: deletes rows; live → 409) |
+| POST | `/api/tools/duplicates/merge-all` `[AUTH]` `[RB]` | Auto-merge all detected duplicates (XML only, live → 409) |
 | POST | `/api/tools/rename` `[AUTH]` | Rename tracks (not supported in XML-only mode) |
 | POST | `/api/tools/batch-comment` `[AUTH]` | Batch update comments on multiple tracks. Body `{source_id: "LIB"\|playlist_id, action: remove\|replace\|append\|set, find?, replace?}` → `{status, count}`. Runs `batch_worker.apply_batch_comment` in-process on the live library's rbox connection (`db.active_db.db`), each track's re-read + `update_content` under `db_lock()` (per track, not per run), and refreshes the cached `Comment` of every changed track; 409 outside live mode or while Rekordbox runs, 422 for any other `action` (`Literal`), 404 for a `source_id` that is neither `LIB` nor a playlist (`UnknownPlaylistError`); elapsed time logged on every exit. Plain `def` (threadpool), off the event loop. Was hard-wired to `%APPDATA%/Pioneer/rekordbox[6]/master.db`, then a `[sys.executable, batch_worker.py]` subprocess — in the frozen build that booted a second sidecar (fresh `LMS_TOKEN=` logged, token file overwritten) |
 | POST | `/api/metadata/merge` `[AUTH]` | Merge metadata from one track into another |
@@ -222,7 +225,7 @@ Marker convention in the route tables below:
 | POST | `/api/usb/rename` `[AUTH]` | Rename a USB device profile |
 | GET | `/api/usb/settings` | Get USB sync global settings |
 | POST | `/api/usb/settings` `[AUTH]` | Update USB sync global settings |
-| POST | `/api/usb/history` `[AUTH]` | Append a sync-history entry |
+| POST | `/api/usb/history` `[AUTH]` | Sessions a player recorded on the stick, tracks in play order: `{sessions: [{name, date, sources, tracks: [{seq, path, title}]}], warnings}` (`app/usb_play_history.py`). Reads only; 404 without exportLibrary.db and export.pdb |
 | GET | `/api/usb/mysettings/schema` | Hardware-settings field schema (dropdowns/enums) |
 | GET | `/api/usb/mysettings/{device_id}` | Read CDJ/DJM settings from a USB device |
 | POST | `/api/usb/mysettings` `[AUTH]` | Write CDJ/DJM settings to a USB device: patches a valid file byte by byte; 422 for an unknown file/key/value (nothing written), 500 when a file fails |
@@ -375,7 +378,7 @@ Writes Rekordbox-compatible binary ANLZ files (.DAT, .EXT, .2EX). All output is 
 
 | Function | Description |
 |----------|-------------|
-| `write_anlz_files(anlz_dir, track_path, analysis_result)` | Main entry point — writes all 3 files from `run_full_analysis()` output. Returns `{"dat": path, "ext": path, "2ex": path}` |
+| `write_anlz_files(anlz_dir, track_path, analysis_result)` | Main entry point — writes all 3 files from `run_full_analysis()` output, all swapped in together (temp file + `os.replace`) or none. Existing files go to `.bak-YYYYmmdd-HHMMSS[-NNNNNN]` first (oldest + newest 3 are kept); no backup = no write. Returns `{"dat": path, "ext": path, "2ex": path}`; raises `AnlzBackupError` / `OSError` with the old files intact |
 | `build_dat(track_path, beats, pvbr, pwav, pwv2)` | Build .DAT bytes: PPTH + PVBR + PQTZ + PWAV + PWV2 + PCOB×2 |
 | `build_ext(track_path, beats, pwv3, pwv5, pwv4)` | Build .EXT bytes: PPTH + PWV3 + PCOB×2 + PCO2×2 + PWV5 + PWV4 |
 | `build_2ex(track_path, pwv7, pwv6)` | Build .2EX bytes: PPTH + PWV7 + PWV6 + PWVC |
@@ -396,10 +399,10 @@ Non-destructive in-place patch of an **existing** ANLZ. Walks the flat PMAI tag 
 
 | Function | Signature | Notes |
 |----------|-----------|-------|
-| `patch_memory_cues` | `(anlz_dir, memory_cues, *, backup=True) -> dict` | Replace memory cues in the dir's `.DAT` (+ `.EXT` if present). Returns `{dat, ext, backups, base}`. Raises `FileNotFoundError` if no `.DAT` (track not analysed) |
+| `patch_memory_cues` | `(anlz_dir, memory_cues, *, backup=True) -> dict` | Replace memory cues in the dir's `.DAT` (+ `.EXT` if present). Returns `{dat, ext, backups, base}`. Raises `FileNotFoundError` if no `.DAT` (track not analysed), `AnlzBackupError` / `OSError` with both files unchanged when the backup or the write fails |
 | `read_beats_from_anlz` | `(anlz_dir) -> list[float]` | Read beat timestamps (s) from the `.DAT` PQTZ tag — rbox MasterDb has no beat-grid getter. `[]` if no `.DAT`/PQTZ |
 | `_walk_tags` | `(data) -> (tags, end)` | Walk the tag chain past the PMAI header; stops (not raises) on a malformed length so the remainder is carried verbatim |
-| `_patch_one_file` | `(path, memory_cues, include_pco2) -> bool` | Rewrite one `.DAT`/`.EXT`; `include_pco2=True` for `.EXT` only. Appends a memory PCOB/PCO2 if the file lacks one |
+| `_patched_bytes` | `(path, memory_cues, include_pco2) -> bytes \| None` | New content of one `.DAT`/`.EXT`; `include_pco2=True` for `.EXT` only. Appends a memory PCOB/PCO2 if the file lacks one; `None` = not a PMAI file |
 
 ---
 
@@ -607,8 +610,8 @@ New module for three-way play-count diffing between PC and USB.
 **API endpoints added to `app/main.py`**:
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/usb/playcount/diff` | Diff PC vs USB play counts |
-| POST | `/api/usb/playcount/resolve` `[AUTH]` `[RB]` | Commit resolved play counts: live mode → the live library's master.db (`_live_master_db_path`) under `db_lock()`, then the USB XML. XML library → USB XML only, `pc_db_skipped: true`. Writes `dj_play_count` via `update_content` (no last-played column in master.db) and updates the library cache. Returns `{committed (master.db tracks), usb_updated (USB XML tracks), pc_db_skipped, pc_counts, errors}` |
+| GET | `/api/usb/playcount/diff` | Plays since the last sync from the stick's history (`source: "history"`: `auto` rows with `pc_count`, `new_plays`, `resolved_count`; `history` = sessions, `unmatched`; `can_apply`, `warnings`); without a session the three-way diff with the stick XML (`source: "xml"`), else `"none"` |
+| POST | `/api/usb/playcount/resolve` `[AUTH]` `[RB]` | `history: true` → reads the stick's history again and adds the new plays to master.db (`new_plays` in the result; 409 without a live library). Otherwise commit resolved play counts: live mode → the live library's master.db (`_live_master_db_path`) under `db_lock()`, then the USB XML. XML library → USB XML only, `pc_db_skipped: true`. Writes `dj_play_count` via `update_content` (no last-played column in master.db) and updates the library cache. Returns `{committed (master.db tracks), usb_updated (USB XML tracks), pc_db_skipped, pc_counts, errors}` |
 
 ---
 
@@ -651,7 +654,10 @@ Background scan job (`app/duplicate_scan.py`): cached fingerprints (`app/audio_f
 | POST | `/api/duplicates/cancel` `[AUTH]` | Cancel a running scan by `job_id`: running ffmpeg decodes are killed, fingerprints finished so far stay cached (the next scan resumes). → `{cancelled, status}`; 404 unknown job |
 | GET | `/api/duplicates/latest` | Newest scan, running or finished, so the view re-attaches after a page change → `{job_id, ...job}` or `null` |
 | GET | `/api/duplicates/results` | Poll scan status/results |
-| POST | `/api/duplicates/merge` `[AUTH]` `[RB]` | Merge duplicate tracks in library |
+| POST | `/api/duplicates/merge` `[AUTH]` `[RB]` | Merge by path `{keep_path, remove_paths, merge_play_counts}`. XML: duplicates leave the library (`app/duplicate_merge.py`). Live: nothing is deleted - playlist entries + plays go to the kept track, the duplicate gets `[Duplicate]` in front of its comment (`app/duplicate_live_merge.py`: undo record + `master.db.dupmergebak-*` first, writes taken back on failure) → adds `{run_id, marked, entries_dropped, plays_added, duplicates[].stays}`; 409 for an already merged track or while Rekordbox runs |
+| POST | `/api/duplicates/merge/preview` `[AUTH]` | Live library: what that merge would move and what stays on the duplicates (My Tags, cues, rating, colour, history, smart playlists); writes nothing |
+| GET | `/api/duplicates/merges` | `{mode, merges}`: library mode + live merges that can still be undone (from `metadata_fixer_log.db`, run kind `duplicate_merge`) |
+| POST | `/api/duplicates/merge/undo` `[AUTH]` `[RB]` | Undo one live merge `{run_id, skip_changed}`. 409 `{message, conflicts, can_skip}` when rows changed since; `skip_changed` undoes the rest |
 
 ---
 

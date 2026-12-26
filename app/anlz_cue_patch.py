@@ -14,7 +14,8 @@ fed only cues. This module instead patches an *existing* ANLZ in place:
   - carry every other tag (PQTZ beat grid, PWAV/PWV* waveforms, the hot-cue
     PCOB, PSSI phrase struct, …) through byte-for-byte,
   - recompute the PMAI file length,
-  - back up the originals first (rollback safety).
+  - back up the originals first; without a backup nothing is written,
+  - swap `.DAT` and `.EXT` in together, or neither.
 
 The freshly built tags reuse `anlz_writer`'s own tag builders so the output
 format is identical to what the analysis pipeline writes. Existing memory cues
@@ -33,11 +34,12 @@ from typing import Any
 from .anlz_writer import (
     PMAI_HEADER_LEN,
     PMAI_MAGIC,
-    _backup_existing_anlz,
+    _anlz_files_lock,
+    _backup_and_replace,
     _build_file_header,
     _build_pco2,
     _build_pcob,
-    _prune_anlz_backups,
+    _replace_all,
 )
 
 logger = logging.getLogger(__name__)
@@ -88,17 +90,19 @@ def _tag_cue_type(data: bytes, start: int, total_len: int) -> int | None:
     return struct.unpack(">I", data[start + _CUE_TYPE_OFFSET : start + _CUE_TYPE_OFFSET + 4])[0]
 
 
-def _patch_one_file(path: Path, memory_cues: list[dict[str, Any]], include_pco2: bool) -> bool:
+def _patched_bytes(
+    path: Path, memory_cues: list[dict[str, Any]], include_pco2: bool
+) -> bytes | None:
     """
-    Rewrite a single `.DAT`/`.EXT` with its memory-cue tag(s) replaced.
+    The content of a single `.DAT`/`.EXT` with its memory-cue tag(s) replaced.
 
     `include_pco2` is True for `.EXT` (which carries the colour/label PCO2 list)
-    and False for `.DAT` (PCOB only). Returns True on write.
+    and False for `.DAT` (PCOB only). Returns None for a file that is no ANLZ.
     """
     data = path.read_bytes()
     if data[:4] != PMAI_MAGIC:
         logger.warning("anlz_cue_patch: %s is not a PMAI ANLZ file — skipped", path.name)
-        return False
+        return None
 
     tags, end = _walk_tags(data)
     new_pcob = _build_pcob(_MEMORY_CUE_TYPE, memory_cues)
@@ -133,12 +137,7 @@ def _patch_one_file(path: Path, memory_cues: list[dict[str, Any]], include_pco2:
 
     trailing = data[end:]
     body = bytes(out) + trailing
-    new_data = _build_file_header(PMAI_HEADER_LEN + len(body)) + body
-    path.write_bytes(new_data)
-    logger.info(
-        "anlz_cue_patch: wrote %s (%d cues, %d bytes)", path.name, len(memory_cues), len(new_data)
-    )
-    return True
+    return _build_file_header(PMAI_HEADER_LEN + len(body)) + body
 
 
 def read_beats_from_anlz(anlz_dir: str) -> list[float]:
@@ -217,6 +216,8 @@ def patch_memory_cues(
 
     Raises:
         FileNotFoundError: If the directory holds no `.DAT` (track not analysed).
+        AnlzBackupError: A backup failed; no file was changed.
+        OSError: Writing failed; `.DAT` and `.EXT` are both back in their old state.
     """
     directory = Path(anlz_dir)
     dats = sorted(directory.glob("*.DAT"))
@@ -228,15 +229,24 @@ def patch_memory_cues(
     ext_path = dat_path.with_suffix(".EXT")
 
     backups: list[str] = []
-    if backup:
-        backups = _backup_existing_anlz(str(directory), base)
-        _prune_anlz_backups(str(directory))
+    files: dict[Path, bytes] = {}
+    with _anlz_files_lock:
+        for path in (dat_path, ext_path):
+            if path == dat_path or path.exists():
+                data = _patched_bytes(path, memory_cues, include_pco2=path == ext_path)
+                if data is not None:
+                    files[path] = data
+        if backup and files:
+            backups = _backup_and_replace(str(directory), base, files)
+        else:
+            _replace_all(files)
 
-    result: dict[str, Any] = {"backups": backups, "base": base, "dat": False, "ext": False}
-    result["dat"] = _patch_one_file(dat_path, memory_cues, include_pco2=False)
-    if ext_path.exists():
-        result["ext"] = _patch_one_file(ext_path, memory_cues, include_pco2=True)
-
+    result: dict[str, Any] = {
+        "backups": backups,
+        "base": base,
+        "dat": dat_path in files,
+        "ext": ext_path in files,
+    }
     logger.info(
         "patch_memory_cues: %s base=%s dat=%s ext=%s cues=%d backups=%d",
         anlz_dir,

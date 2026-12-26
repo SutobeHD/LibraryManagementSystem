@@ -52,6 +52,8 @@ export const TASK_START_URL_PREFIXES = [
     '/api/soundcloud/sync', // + /sync-all
     '/api/audio/import',
     '/api/library/import-paths',
+    '/api/library/scan-folder',
+    '/api/library/folder-watcher/add', // the first scan of the folder
     '/api/library/format-swap/execute',
     '/api/library/format-swap/export',
 ];

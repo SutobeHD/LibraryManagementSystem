@@ -71,14 +71,13 @@ id = "standalone-library-mode"
 group = "Standalone & XML"
 name = "Standalone-XML-Modus"
 status = "partial"
-test = "getestet"
-tested = "2026-11-14"
+test = "testen"
 desc = "Library ohne Rekordbox als rekordbox.xml: neu/laden/speichern, eigene master.db anlegen."
-paths = ["app/library_source.py", "tests/test_xml_library_load.py"]
-routes = ["/api/library/new", "/api/library/sync", "/api/debug/load_xml"]
+paths = ["app/library_source.py", "app/library_files.py", "frontend/src/utils/xmlLibrary.js", "frontend/src/utils/xmlLibrary.test.js", "frontend/src/hooks/useLibraryNotices.js", "tests/test_xml_library_load.py", "tests/test_xml_library_safe.py"]
+routes = ["/api/library/new", "/api/library/notices", "/api/library/sync", "/api/debug/load_xml"]
 related = ["live-master-db"]
-todo = ["Ist die XML-Datei nicht offen (erstes Laden gescheitert, nach 'Unload'), scheitert jeder Import, aber erst nach der Analyse, und niemand holt ihn nach. Beim Ordner-Watcher steht der Grund nur im Log, er sieht die Datei erst beim nächsten Start wieder. In process_import vor der Analyse prüfen (Haken import_refusal auf feat/import-panel-convert-backup) oder vorher laden und dann anhängen", "Steuerzeichen in einem importierten Tag: add_track prüft nicht (Edits schon, track_fields), die gespeicherte XML ist danach unlesbar; der Standalone-Start (main.jsx handleXmlSubmode) antwortet auf jedes misslungene Laden mit /api/library/new auf demselben Pfad -> Library leer (nachgestellt: 21 Tracks -> 0). _write_xml bereinigen, /new darf eine vorhandene Datei nur mit Backup ersetzen", "Wird die offene XML-Datei außerhalb der App ersetzt (z. B. neuer Export auf dieselbe Datei), überschreibt der nächste Save sie ohne Rückfrage und ohne Backup mit dem Stand im Speicher (nachgestellt 2026-12-19: 25 Tracks -> 20). Vor dem Schreiben mtime + Größe mit dem Stand beim Laden vergleichen", "save_xml schreibt PlayCount/BitRate/Year/DateAdded/SampleRate nicht zurück - nach jedem Speichern weg (Byte-Hash in test_database_save_cache pinnt das Format)", "load_xml: doppelte TrackID überschreibt still den ersten Track", "Moduswechsel auf XML lädt rekordbox.xml synchron in POST /api/library/mode: 265 MB ~30 s, UI-Timeout 10 s -> 'Failed to switch to xml mode', Backend lädt weiter"]
-notes = "Fix 2026-12-19: load_xml ist alles oder nichts. Eine Datei, die mittendrin abbricht (BitRate=\"320.0\"), ließ ihre ersten Tracks im Speicher, der nächste Edit schrieb nur die zurück (20 -> 10; nach abgelehntem XML-Upload 20 -> 3 in der alten Library). Jetzt bleibt die offene Library samt loaded. Eine Datei, die da ist, aber nie geladen wurde, überschreibt kein Save mehr (_write_xml); Importe, neue Playlists und MyTags werden mit Grund abgelehnt (LibraryNotOpen, 409). Vorher blieb nach einem Start mit unlesbarer rekordbox.xml 1 von 20 Tracks übrig, sobald der Ordner-Watcher einen neuen Song importierte; jetzt 20. Ausweg: XML-Import in der App, die alte Datei bleibt als Backup. Playlist-Einträge der vorher geladenen Library landen nicht mehr in einer gleichnamigen Playlist an gleicher Stelle. Eigene master.db nutzt rbox OneLibrary.create (in 0.1.7 kaputt). Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+todo = ["Ist die XML-Datei nicht offen (erstes Laden gescheitert, nach 'Unload'), scheitert jeder Import, aber erst nach der Analyse, und niemand holt ihn nach. Beim Ordner-Watcher steht der Grund nur im Log, er sieht die Datei erst beim nächsten Start wieder. In process_import vor der Analyse prüfen (Haken import_refusal auf feat/import-panel-convert-backup) oder vorher laden und dann anhängen", "Unlesbare standalone.xml: die App meldet Pfad und Grund und bleibt auf der Auswahl, Reparatur nur von Hand oder über den XML-Import", "Datierte Kopien (backup/external) räumt niemand auf", "save_xml schreibt PlayCount/BitRate/Year/DateAdded/SampleRate nicht zurück - nach jedem Speichern weg (Byte-Hash in test_database_save_cache pinnt das Format)", "load_xml: doppelte TrackID überschreibt still den ersten Track", "Moduswechsel auf XML lädt rekordbox.xml synchron in POST /api/library/mode: 265 MB ~30 s, UI-Timeout 10 s -> 'Failed to switch to xml mode', Backend lädt weiter"]
+notes = "Fix 2026-12-25 (fix/xml-library-data-loss, Routen in-process mit künstlichen Dateien, Oberfläche noch nicht gesehen): Import mit Steuerzeichen + Standalone-Start 21 Tracks -> 0, jetzt 21 (_write_xml bereinigt alle Texte und parst die Temp-Datei vor dem Tausch; /api/library/new auf vorhandener Datei 409 file_exists, mit replace erst datierte Kopie; Laden meldet reason missing/unreadable, main.jsx legt nur bei missing an). Datei von außen ersetzt 25 -> 20 ohne Kopie, jetzt bleibt die fremde Fassung mit 25 als datierte Kopie, Hinweis über /api/library/notices. Speichern von 5000 Tracks mit je 600 Beats (182 MB): 10,8 -> 15,6 s, Bytes gleich. Fix 2026-12-19: load_xml ist alles oder nichts. Eine Datei, die mittendrin abbricht (BitRate=\"320.0\"), ließ ihre ersten Tracks im Speicher, der nächste Edit schrieb nur die zurück (20 -> 10; nach abgelehntem XML-Upload 20 -> 3 in der alten Library). Jetzt bleibt die offene Library samt loaded. Eine Datei, die da ist, aber nie geladen wurde, überschreibt kein Save mehr (_write_xml); Importe, neue Playlists und MyTags werden mit Grund abgelehnt (LibraryNotOpen, 409). Vorher blieb nach einem Start mit unlesbarer rekordbox.xml 1 von 20 Tracks übrig, sobald der Ordner-Watcher einen neuen Song importierte; jetzt 20. Ausweg: XML-Import in der App, die alte Datei bleibt als Backup. Playlist-Einträge der vorher geladenen Library landen nicht mehr in einer gleichnamigen Playlist an gleicher Stelle. Eigene master.db nutzt rbox OneLibrary.create (in 0.1.7 kaputt). Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
 id = "xml-standalone-leftovers"
@@ -108,9 +107,8 @@ notes = "PC-Test 2026-12-23 (feat/xml-cleaner-clean-copy, Library-Kopie, Route):
 id = "xml-cleaner"
 group = "Standalone & XML"
 name = "XML-Cleaner"
-status = "unmerged"
+status = "partial"
 test = "testen"
-branch = "feat/xml-cleaner-clean-copy"
 research = "xml-cleaner-clean-copy"
 desc = "Prüft eine Rekordbox-XML auf Defekte, zeigt die Korrekturen vorher und schreibt eine saubere Kopie; Original und offene Library bleiben unverändert."
 paths = ["app/xml_cleaner/", "app/xml_upload.py", "frontend/src/components/XmlCleanView.jsx", "frontend/src/components/XmlCleanReport.jsx", "frontend/src/components/XmlImportView.jsx", "frontend/src/utils/xmlCleaner.js", "frontend/src/utils/xmlCleaner.test.js", "tests/test_xml_cleaner_source.py", "tests/test_xml_cleaner_fixes.py", "tests/test_xml_cleaner_random.py", "tests/test_xml_cleaner_routes.py", "tests/xml_cleaner_fixture.py", "tests/test_xml_upload.py", "tests/test_xml_clean_offloop.py"]
@@ -159,12 +157,11 @@ group = "ANLZ"
 name = "Memory-Cue-Patch ins ANLZ"
 status = "partial"
 test = "getestet"
-tested = "2026-11-30"
-desc = "Ersetzt nur die Memory-Cue-Tags, Rest byte-gleich, mit Backup."
-paths = ["app/anlz_cue_patch.py"]
+tested = "2026-12-25"
+desc = "Ersetzt nur die Memory-Cue-Tags, Rest byte-gleich, mit Backup; das Original-Backup bleibt immer."
+paths = ["app/anlz_cue_patch.py", "tests/test_anlz_backup.py"]
 depends_on = ["anlz-writer"]
-todo = ["Backup-Prune keep=3: nach 4 Läufen ist das Original-ANLZ weg", "Backup-Stempel sekundengenau: 2 Läufe in 1 s überschreiben das Original-Backup", "write_bytes ohne tmp+rename: Abbruch mitten im Schreiben zerstört das ANLZ"]
-notes = "PC-Test 2026-11-30 (Kopie, 5 Tracks, 3 Läufe über den Phrase-Batch): nur Memory-PCOB/PCO2 ersetzt, DAT 6 + EXT 8 andere Tags byte-gleich zur Vorlage, 2EX/3EX unberührt, PMAI-Kopf gleich bis auf die Länge, pyrekordbox 0.4.4 parst DAT+EXT, App-Loader liest PQTZ weiter (905/809/761 Beats), Original-DAT liegt im Backup. Echte share-ANLZ haben leere Cue-Listen (Cues nur in djmdCue)."
+notes = "Backup-Test 2026-12-25 (Kopie, 5075 Tracks): POST /api/phrase/commit 5x auf 5 Tracks -> 25x 200, ältestes Backup = Original bei 10/10 DAT/EXT, 4 Backups je Datei (Original + 3 neueste); gesperrtes Backup -> 503, Dateien unverändert (5/5). 300 ANLZ-Ordner x 5 Läufe direkt: Ausgabe alt/neu byte-gleich 1060/1060, Original erhalten 586/586 (alter Code 44/586), keine .tmp-Reste. Backup fehlgeschlagen = nichts geschrieben; DAT+EXT werden per tmp+fsync+replace gemeinsam getauscht. Nicht geprüft: echter Stromausfall, volle Platte, Rekordbox selbst. PC-Test 2026-11-30 (Kopie, 5 Tracks, 3 Läufe über den Phrase-Batch): nur Memory-PCOB/PCO2 ersetzt, DAT 6 + EXT 8 andere Tags byte-gleich zur Vorlage, 2EX/3EX unberührt, PMAI-Kopf gleich bis auf die Länge, pyrekordbox 0.4.4 parst DAT+EXT, App-Loader liest PQTZ weiter (905/809/761 Beats), Original-DAT liegt im Backup. Echte share-ANLZ haben leere Cue-Listen (Cues nur in djmdCue)."
 
 # ── Cues & Phrasen ────────────────────────────────────────────────────────
 
@@ -263,10 +260,9 @@ group = "Abhängigkeiten"
 name = "rbox 0.1.7 -> 0.3.1"
 status = "idea"
 desc = "rbox-Bump: OneLibrary-Zeilen per insert_content statt Halbzeilen-Trick, evtl. export.pdb über rbox DeviceLibrary."
-user_part = "Umfang der eigenen Datenbank-Schicht festlegen"
 related = ["pyrekordbox-upgrade", "usb-onelibrary-track-limit", "usb-legacy-pdb", "own-rekordbox-db-layer"]
 todo = ["OneLibrary(path) nimmt in 0.3.1 ein Verzeichnis -> OneLibrary.from_path()", "_new_slot auf NewContent + insert_content umstellen (Halbzeilen-Trick geht in 0.3.1 nicht mehr)", "rbox.one_library -> rbox.onelib", "Live-Modus gegen echte master.db testen", "Schicht-A-Check + PyInstaller-Bundle"]
-notes = "Probe 2026-11-22 (Wegwerf-venv): insert_content geht, create_content weiter kaputt; volle Suite mit 0.3.1 nur 3 OneLibrary-Pfad-Tests rot. User: erst nach dem 16-Track-Fix, eigener PR (gemeinsames .venv der Parallel-Sitzungen)."
+notes = "Probe 2026-11-22 (Wegwerf-venv): insert_content geht, create_content weiter kaputt; volle Suite mit 0.3.1 nur 3 OneLibrary-Pfad-Tests rot. User: erst nach dem 16-Track-Fix, eigener PR (gemeinsames .venv der Parallel-Sitzungen). Umfang der eigenen Schicht entschieden 2026-12-26 (Nutzer): B = kompletter Ersatz für Lesen und Schreiben -> own-rekordbox-db-layer."
 
 [[feature]]
 id = "own-rekordbox-db-layer"
@@ -275,8 +271,9 @@ name = "Eigene Rekordbox-DB-Schicht (rbox ersetzen)"
 status = "research"
 research = "own-rekordbox-db-layer"
 desc = "Eigener Code für master.db (Rekordbox 6/7, SQLCipher) und den Stick-Export exportLibrary.db statt rbox: alle Schreibwege selbst in der Hand, selbst weiterentwickelbar."
+user_part = "Plan freigeben"
 related = ["rbox-upgrade", "pyrekordbox-upgrade", "live-master-db", "usb-onelibrary-track-limit", "phrase-db-writer", "db-write-lock-retrofit", "rekordbox-write-backups", "rekordbox-running-guard"]
-notes = "Idee User-Chat 2026-12-01 ('Airbox' = rbox). Lizenzen laut User erstmal kein Kriterium, nur notiert: rbox GPL-3.0-only, pyrekordbox MIT, App MIT."
+notes = "Idee User-Chat 2026-12-01 ('Airbox' = rbox). Lizenzen laut User erstmal kein Kriterium, nur notiert: rbox GPL-3.0-only, pyrekordbox MIT, App MIT. Umfang entschieden 2026-12-26 (Nutzer): B = kompletter Ersatz; der Plan deckt B ab, seine Freigabe steht noch aus."
 
 [[feature]]
 id = "track-lock-flag"

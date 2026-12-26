@@ -27,6 +27,7 @@ from fastapi import (
     Depends,
     FastAPI,
     File,
+    Form,
     HTTPException,
     Query,
     Request,
@@ -95,7 +96,9 @@ KEYRING_SC_TOKEN = "sc_token"
 from . import (
     audio_tags,
     download_registry,
+    duplicate_live_merge,
     folder_watcher,
+    import_convert,
     playable_audio,
     terminate_worker_processes,
 )
@@ -118,6 +121,7 @@ from .duplicate_merge import merge_tracks
 from .duplicate_merge import track_id as merge_track_id
 from .genre_atlas import get_atlas, library_spelling
 from .library_artwork import COVERS_DIR, ArtworkPathError, resolve_artwork_path
+from .library_files import LibraryFileExists, notices_after
 from .metadata_fixer import schema as fixer_log
 from .metadata_fixer import service as fixer_service
 from .phrase_generator import (
@@ -169,6 +173,14 @@ from .usb_manager import (
     UsbProfileManager,
     UsbSyncEngine,
     refuse_reason_for_format,
+)
+from .usb_play_history import (
+    PlayHistoryError,
+    add_new_plays,
+    library_tracks,
+    new_plays,
+    read_stick_plays,
+    stick_root,
 )
 from .xml_upload import InvalidLibraryXml, replace_library_xml
 
@@ -3755,8 +3767,8 @@ _LIVE_DELETE_REFUSED = (
     "Remove the track in Rekordbox."
 )
 _LIVE_MERGE_REFUSED = (
-    "Merging duplicates is not supported for the Rekordbox library yet: it cannot "
-    "remove a track. Remove the duplicates in Rekordbox."
+    "This merge removes tracks, which the Rekordbox library does not support. "
+    "Merge them in Utilities > Duplicates: the duplicates stay there, marked."
 )
 
 
@@ -3764,8 +3776,9 @@ def _reject_track_delete_in_live_mode(detail: str = _LIVE_DELETE_REFUSED) -> Non
     """409 in live mode: rbox 0.1.7 has no way to delete a djmdContent row.
 
     The old live path dropped the track from the in-memory cache only and reported
-    success; the track was back after the next restart. The duplicate merges removed
-    nothing and answered ok (one of them first added the master to playlists).
+    success; the track was back after the next restart. ``/api/tools/duplicates/*``
+    removed nothing and answered ok. The merge that deletes nothing is
+    ``POST /api/duplicates/merge`` (app/duplicate_live_merge.py).
     """
     if getattr(db, "mode", None) == "live":
         raise HTTPException(409, detail)
@@ -3951,45 +3964,27 @@ class UsbHistoryReq(BaseModel):
 @app.post("/api/usb/history", dependencies=[Depends(require_session)])
 def read_usb_history(r: UsbHistoryReq):
     """
-    Read CDJ-written history (history_entries / history_contents) from a USB stick
-    after a gig. Returns the played tracks per session so the user can review what
-    was played, in what order.
+    Sessions a player recorded on the stick (exportLibrary.db and export.pdb), with the
+    played tracks in order. Reads only; `date` is null when the player stored none.
     """
-    try:
-        from pathlib import Path as _P
-
-        import rbox
-
-        usb = _P(r.drive)
-        if len(r.drive) == 2 and r.drive[1] == ":":
-            usb = _P(r.drive + "\\")
-        db_path = usb / "PIONEER" / "rekordbox" / "exportLibrary.db"
-        if not db_path.exists():
-            raise HTTPException(404, f"No exportLibrary.db on {usb}")
-        ol = rbox.OneLibrary(str(db_path))
-        sessions = []
-        for h in ol.get_histories():
-            children = ol.get_history_contents(h.id) if hasattr(ol, "get_history_contents") else []
-            sessions.append(
-                {
-                    "id": str(h.id),
-                    "name": getattr(h, "name", ""),
-                    "date": getattr(h, "date_created", ""),
-                    "tracks": [
-                        {
-                            "content_id": str(getattr(c, "content_id", c)),
-                            "seq": getattr(c, "seq", 0),
-                        }
-                        for c in children
-                    ],
-                }
-            )
-        return {"sessions": sessions}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"USB history read failed: {e}")
-        raise HTTPException(500, safe_error_message(e))
+    root = stick_root(r.drive)
+    stick = read_stick_plays(root)
+    if not stick.read and not stick.warnings:
+        raise HTTPException(404, f"No exportLibrary.db or export.pdb on {root}")
+    return {
+        "sessions": [
+            {
+                "name": s.name,
+                "date": s.date,
+                "sources": list(s.sources),
+                "tracks": [
+                    {"seq": n, "path": p.path, "title": p.title} for n, p in enumerate(s.plays, 1)
+                ],
+            }
+            for s in stick.sessions
+        ],
+        "warnings": stick.warnings,
+    }
 
 
 @app.post("/api/playlists/folder/create", dependencies=[Depends(require_session)])
@@ -4770,14 +4765,15 @@ def get_lib_status():
 def get_library_quality_stats(background_tasks: BackgroundTasks) -> dict[str, int]:
     """Lossless/lossy track counts of the loaded library, by file extension.
 
-    A file made from a lossy one (an AIFF converted from an MP3) counts as lossy,
-    ``.m4a`` even when it holds ALAC. Streaming entries and unknown extensions
-    count as neither.
+    Only rows whose file exists count; ``missing`` = rows with a known extension
+    whose file is gone. A file made from a lossy one (an AIFF converted from an MP3)
+    counts as lossy, ``.m4a`` even when it holds ALAC. Streaming entries and unknown
+    extensions count as neither.
     """
     from app.library_format_swap import LOSSLESS_SOURCE_EXTS, LOSSY_SOURCE_EXTS
     from app.quality_audit import origins, scanner, store
 
-    lossless = lossy = 0
+    lossless = lossy = missing = 0
     if db.loaded:
         tracks = db.get_all_tracks()
         from_lossy = scanner.library_origins(tracks)
@@ -4787,11 +4783,15 @@ def get_library_quality_stats(background_tasks: BackgroundTasks) -> dict[str, in
             if not p or p.startswith(_STREAMING_PREFIXES):
                 continue
             ext = Path(p).suffix.lower()
-            if ext in LOSSLESS_SOURCE_EXTS and store.path_key(p) not in from_lossy:
+            if ext not in LOSSLESS_SOURCE_EXTS and ext not in LOSSY_SOURCE_EXTS:
+                continue
+            if not os.path.isfile(p):
+                missing += 1
+            elif ext in LOSSLESS_SOURCE_EXTS and store.path_key(p) not in from_lossy:
                 lossless += 1
-            elif ext in LOSSLESS_SOURCE_EXTS or ext in LOSSY_SOURCE_EXTS:
+            else:
                 lossy += 1
-    return {"lossless": lossless, "lossy": lossy, "total": lossless + lossy}
+    return {"lossless": lossless, "lossy": lossy, "total": lossless + lossy, "missing": missing}
 
 
 @app.post("/api/library/mode", dependencies=[Depends(require_session)])
@@ -4828,6 +4828,31 @@ class LoadLibReq(BaseModel):
     path: str | None = None
 
 
+def _xml_load_failure(xml_path: str, reason: str, cause: str) -> dict[str, Any]:
+    """Load answer for an XML file: only ``reason`` "missing" means a new one may be created."""
+    path = Path(xml_path)
+    message = (
+        f"There is no library file {path.name}."
+        if reason == "missing"
+        else f"The library file {path.name} could not be read: {safe_error_message_str(cause)}. "
+        "Nothing was changed."
+    )
+    return {
+        "status": "error",
+        "reason": reason,
+        "message": message,
+        "file": str(path.absolute()),
+        "tracks": len(db.tracks),
+        "path": str(db.xml_db.xml_path),
+    }
+
+
+@app.get("/api/library/notices", dependencies=[Depends(require_session)])
+def get_library_notices(after: int = 0) -> dict[str, list[dict[str, Any]]]:
+    """What saves of the XML library did unasked (file changed outside, save failed)."""
+    return {"notices": notices_after(after)}
+
+
 @app.post("/api/library/load", dependencies=[Depends(require_session)])
 def load_lib(r: LoadLibReq = Body(default=None)):
     """Load or reload the library: master.db in live mode, else ``path`` or the open XML file.
@@ -4843,6 +4868,8 @@ def load_lib(r: LoadLibReq = Body(default=None)):
             if db.mode != "live":
                 xml_path = requested_path or str(db.xml_db.xml_path)
             success = db.load_library(xml_path)
+            if not success and xml_path and db.xml_db.load_failure:
+                return _xml_load_failure(xml_path, *db.xml_db.load_failure)
             return {
                 "status": "success" if success else "error",
                 "message": "Library loaded" if success else "Failed to load library",
@@ -4997,6 +5024,8 @@ class ImportPathsReq(BaseModel):
     paths: list[str]
     group_into_playlist: bool = False
     playlist_name: str | None = None
+    # Import panel "Convert on import" (None = import the files as they are).
+    convert: import_convert.ImportConvertOptions | None = None
 
 
 @app.post("/api/library/scan-folder", dependencies=[Depends(require_session)])
@@ -5015,21 +5044,22 @@ async def scan_folder(r: PathRequest):
     if not scan_path.exists() or not scan_path.is_dir():
         raise HTTPException(status_code=404, detail=f"Directory not found: {path_str}")
 
+    from . import import_tracker
+
     def _scan():
         _resolve_cached.cache_clear()
         imported = 0
         skipped = 0
         for audio_file in scan_path.rglob("*"):
-            if (
-                not audio_file.is_file()
-                or audio_file.suffix.lower() not in folder_watcher.AUDIO_EXTENSIONS
+            if not audio_file.is_file() or not folder_watcher.is_importable(
+                audio_file, dropped=scan_path
             ):
                 continue
             try:
                 if _is_known_audio_path(audio_file):
                     skipped += 1
                     continue
-                result = ImportManager.process_import(audio_file)
+                result = import_tracker.run(audio_file, "scan-folder", ImportManager.process_import)
                 if result:
                     imported += 1
                 else:
@@ -5067,6 +5097,17 @@ async def import_paths(r: ImportPathsReq):
     raw = r.paths
     if not raw:
         raise HTTPException(status_code=400, detail="'paths' must be a non-empty list")
+    job = (
+        await asyncio.to_thread(
+            import_convert.prepare,
+            r.convert,
+            SettingsManager.load(),
+            _validate_export_dir,
+            db.import_refusal,
+        )
+        if r.convert
+        else None
+    )
 
     group_into_playlist = r.group_into_playlist
     explicit_pl_name = (r.playlist_name or "").strip()
@@ -5111,7 +5152,7 @@ async def import_paths(r: ImportPathsReq):
                 if folder_for_pl is None:
                     folder_for_pl = t
                 for f in t.rglob("*"):
-                    if f.is_file() and f.suffix.lower() in folder_watcher.AUDIO_EXTENSIONS:
+                    if f.is_file() and folder_watcher.is_importable(f, dropped=t):
                         tid = import_tracker.register(str(f), source="drag-drop")
                         queued.append((f, tid))
             elif t.is_file():
@@ -5132,13 +5173,14 @@ async def import_paths(r: ImportPathsReq):
 
     def _process_one(f: Path, tid: str) -> None:
         local_id: str | None = None
-        if _is_known_audio_path(f):
-            local_id = _track_id_for_path(f)
+        known = _known_import_path(f, job)
+        if known is not None:
+            local_id = _track_id_for_path(known)
             import_tracker.update(
                 tid,
                 status="Skipped",
                 progress=100,
-                error="Already in library",
+                error="Already in library" + (f" as {known.name}" if known != f else ""),
                 local_track_id=local_id,
             )
             counters["skipped"] += 1
@@ -5147,8 +5189,7 @@ async def import_paths(r: ImportPathsReq):
             return
         threading.current_thread()._lms_import_tid = tid  # type: ignore[attr-defined]  # deliberate per-thread tag; threading.Thread has no slot for it
         try:
-            import_tracker.update(tid, status="Analyzing", progress=20)
-            result = ImportManager.process_import(f)
+            result = _import_one(f, tid, job, progress=20)
             import_tracker.update(tid, status="Importing", progress=60)
             local_id_raw, analysis = result if isinstance(result, tuple) else (result, {})
             local_id = str(local_id_raw) if local_id_raw else None
@@ -5248,6 +5289,28 @@ def clear_import_tasks():
     from . import import_tracker
 
     return {"removed": import_tracker.clear_finished()}
+
+
+@app.get("/api/import/options", dependencies=[Depends(require_session)])
+def get_import_options() -> dict[str, Any]:
+    """Convert-on-import targets (encoder availability, sample rates) + backup folder."""
+    return import_convert.options_payload(
+        SettingsManager.load(), _validate_export_dir, db.import_refusal
+    )
+
+
+class ImportBackupDirReq(BaseModel):
+    path: str = ""  # "" = default folder
+
+
+@app.post("/api/import/backup-dir", dependencies=[Depends(require_session)])
+def set_import_backup_dir(r: ImportBackupDirReq) -> dict[str, Any]:
+    """Store the 'Backup originals' folder; refused like a bad export folder."""
+    value = import_convert.validate_backup_dir(r.path, _validate_export_dir)
+    s = SettingsManager.load()
+    s[import_convert.SETTINGS_KEY] = value
+    SettingsManager.save(s)
+    return import_convert.options_payload(s, _validate_export_dir, db.import_refusal)
 
 
 @app.get("/api/artwork")
@@ -5416,7 +5479,49 @@ async def render(r: ExportRequest):
         raise HTTPException(500, safe_error_message(e))
 
 
-def _run_import_analysis(dest: Path, track_task_id: str) -> None:
+def _known_import_path(path: Path, job: import_convert.ImportConvertJob | None) -> Path | None:
+    """``path`` when the library has it, else the file an earlier convert on import made
+    of this very file (recorded, a shared name is no proof): dropping a folder again must
+    not convert the originals left there once more."""
+    if _is_known_audio_path(path):
+        return path
+    if job is None:
+        return None
+    converted = import_convert.converted_before(path, job.options.target)
+    return converted if converted is not None and _is_known_audio_path(converted) else None
+
+
+def _import_one(
+    path: Path, task_id: str, job: import_convert.ImportConvertJob | None, progress: int
+) -> Any:
+    """``ImportManager.process_import(path)``; converted first when the import panel
+    asked for it (``job``). Tracker stages: Converting -> Analyzing."""
+    from . import import_tracker
+
+    path = path.absolute()  # an upload sits in "./music": task, note and backup list name files
+
+    def _analyse(p: Path) -> Any:
+        import_tracker.update(task_id, status="Analyzing", progress=progress)
+        if p == path:
+            return ImportManager.process_import(p)
+        return ImportManager.process_import(p, tag_backup=False)  # the app's own new file
+
+    if job is None:
+        return _analyse(path)
+    import_tracker.update(task_id, status="Converting", progress=max(progress - 10, 5))
+    conv = import_convert.convert_and_import(path, job, _analyse, _is_known_audio_path)
+    import_tracker.update(
+        task_id,
+        converted_path=str(conv.path) if conv.converted else None,
+        backup_path=str(conv.backup) if conv.backup else None,
+        note=conv.note or None,
+    )
+    return conv.imported
+
+
+def _run_import_analysis(
+    dest: Path, track_task_id: str, job: import_convert.ImportConvertJob | None = None
+) -> None:
     """Worker: heavy analysis pipeline for one uploaded file. Runs in a daemon
     thread; reports progress + final status into the import_tracker so the
     frontend can pick it up via /api/import/tasks."""
@@ -5424,8 +5529,7 @@ def _run_import_analysis(dest: Path, track_task_id: str) -> None:
 
     threading.current_thread()._lms_import_tid = track_task_id  # type: ignore[attr-defined]  # deliberate per-thread tag; threading.Thread has no slot for it
     try:
-        import_tracker.update(track_task_id, status="Analyzing", progress=30)
-        tid, analysis = ImportManager.process_import(dest)
+        tid, analysis = _import_one(dest, track_task_id, job, progress=30)
         import_tracker.update(
             track_task_id,
             status="Completed",
@@ -5444,7 +5548,11 @@ def _run_import_analysis(dest: Path, track_task_id: str) -> None:
 
 
 @app.post("/api/audio/import", dependencies=[Depends(require_session)])
-def import_audio(files: list[UploadFile] = File(...), wait: bool = False):
+def import_audio(
+    files: list[UploadFile] = File(...),
+    wait: bool = False,
+    convert: str | None = Form(None),
+):
     """Batch audio upload + analysis + library insertion.
 
     Default (wait=False, async):
@@ -5455,9 +5563,22 @@ def import_audio(files: list[UploadFile] = File(...), wait: bool = False):
 
     Synchronous (wait=true): kept for CLI / test usage — blocks until every
         file has been analysed and returns the full result objects.
+
+    ``convert``: JSON of the import panel's "Convert on import" block
+    (``import_convert.ImportConvertOptions``); the uploaded copy is converted first.
     """
     _reject_while_rekordbox_runs("importing tracks")
     from . import import_tracker
+
+    job = None
+    if convert:
+        try:
+            options = import_convert.ImportConvertOptions.model_validate_json(convert)
+        except ValueError as e:
+            raise HTTPException(422, f"convert: {e}") from e
+        job = import_convert.prepare(
+            options, SettingsManager.load(), _validate_export_dir, db.import_refusal, upload=True
+        )
 
     results = []
     for file in files:
@@ -5498,8 +5619,7 @@ def import_audio(files: list[UploadFile] = File(...), wait: bool = False):
                 # CLI / test that still expects {id, bpm, totalTime} keeps working.
                 threading.current_thread()._lms_import_tid = track_task_id  # type: ignore[attr-defined]  # deliberate per-thread tag; threading.Thread has no slot for it
                 try:
-                    import_tracker.update(track_task_id, status="Analyzing", progress=30)
-                    tid, analysis = ImportManager.process_import(dest)
+                    tid, analysis = _import_one(dest, track_task_id, job, progress=30)
                 finally:
                     with contextlib.suppress(AttributeError):
                         del threading.current_thread()._lms_import_tid  # type: ignore[attr-defined]  # deliberate per-thread tag; threading.Thread has no slot for it
@@ -5527,7 +5647,7 @@ def import_audio(files: list[UploadFile] = File(...), wait: bool = False):
                 # return the task_id so the frontend can poll /api/import/tasks.
                 threading.Thread(
                     target=_run_import_analysis,
-                    args=(dest, track_task_id),
+                    args=(dest, track_task_id, job),
                     daemon=True,
                     name=f"import-{track_task_id}",
                 ).start()
@@ -5724,6 +5844,29 @@ def _graceful_shutdown():
     os._exit(0)
 
 
+def _start_folder_watcher() -> None:
+    """Auto-import audio files dropped into user-configured folders. Each import is a
+    task in the import tracker, so the UI shows it and the Library view lists the track."""
+    from . import import_tracker
+
+    try:
+        watcher = folder_watcher.init_watcher(
+            import_callback=lambda p: import_tracker.run(
+                p, "watch-folder", ImportManager.process_import
+            ),
+            is_known_callback=lambda p: _is_known_audio_path(p) or import_convert.is_converting(p),
+        )
+        cfg = SettingsManager.load()
+        scan_folders = cfg.get("scan_folders") or []
+        if scan_folders:
+            watcher.start(scan_folders)
+            logger.info("FolderWatcher started for %d folder(s).", len(scan_folders))
+        else:
+            logger.info("FolderWatcher initialised — no folders configured.")
+    except Exception as e:
+        logger.error(f"FolderWatcher startup failed: {e}", exc_info=True)
+
+
 async def _on_startup():
     logger.info("Backend started. Binding to 127.0.0.1:8000 only.")
 
@@ -5758,25 +5901,7 @@ async def _on_startup():
     except Exception as e:
         logger.error(f"Failed to auto-load library on startup: {e}")
 
-    # Folder watcher: auto-import audio files dropped into user-configured folders.
-    try:
-
-        def _import_one(path: Path):
-            return ImportManager.process_import(path)
-
-        watcher = folder_watcher.init_watcher(
-            import_callback=_import_one,
-            is_known_callback=_is_known_audio_path,
-        )
-        cfg = SettingsManager.load()
-        scan_folders = cfg.get("scan_folders") or []
-        if scan_folders:
-            watcher.start(scan_folders)
-            logger.info("FolderWatcher started for %d folder(s).", len(scan_folders))
-        else:
-            logger.info("FolderWatcher initialised — no folders configured.")
-    except Exception as e:
-        logger.error(f"FolderWatcher startup failed: {e}", exc_info=True)
+    _start_folder_watcher()
 
     # Artist background sync: a poll loop, not a job. `create_task` returns immediately
     # and the loop sleeps first, so nothing here delays boot; the pass itself is gated on
@@ -5879,19 +6004,37 @@ def select_db_dialog():
 
 class NewLibReq(BaseModel):
     path: str | None = None
+    replace: bool = False
 
 
 @app.post("/api/library/new", dependencies=[Depends(require_session)])
 def create_new_lib(r: NewLibReq = Body(default=None)):
+    """Start an empty XML library. 409 ``file_exists`` for a file with content unless ``replace``.
+
+    With ``replace`` the old file is kept as a dated copy (``backup``) first.
+    """
     path = r.path if r else None
     try:
-        db.create_new_library(path)
+        kept = db.create_new_library(path, replace=bool(r and r.replace))
         return {
             "status": "success",
             "message": "New empty library created.",
+            "backup": str(kept.absolute()) if kept else None,
             "path": str(db.xml_db.xml_path),
             "mode": db.mode,
         }
+    except LibraryFileExists as e:
+        logger.warning("POST /api/library/new refused: %s", e)
+        return JSONResponse(
+            status_code=409,
+            content={
+                "status": "error",
+                "reason": "file_exists",
+                "message": str(e),
+                "detail": str(e),
+                "file": str(e.path.absolute()),
+            },
+        )
     except Exception as e:
         logger.error(f"Failed to create new library: {e}")
         return {"status": "error", "message": safe_error_message(e)}
@@ -7845,55 +7988,55 @@ class PlayCountResolveItem(BaseModel):
 
 
 class PlayCountResolveRequest(BaseModel):
-    resolutions: list[PlayCountResolveItem]
+    resolutions: list[PlayCountResolveItem] = []
     usb_root: str
-    usb_xml_path: str
+    usb_xml_path: str = ""
+    # Add the new plays of the stick's own history; the server reads them again.
+    history: bool = False
 
 
 @app.get("/api/usb/playcount/diff")
-async def usb_playcount_diff(usb_root: str, usb_xml_path: str):
+def usb_playcount_diff(usb_root: str, usb_xml_path: str = ""):
     """
-    Compare play counts between the PC Rekordbox library and a USB drive.
+    Plays on a USB drive against the play counts of the PC library.
 
-    Query params:
-      usb_root     — absolute path to USB root (e.g. "E:\\")
-      usb_xml_path — path to the Rekordbox XML on the USB drive
+    `source` "history": a player recorded sessions on the stick. `auto` holds one row per
+    track played since the last sync (PC count + new plays), `history` the sessions.
+    `source` "xml": no session on the stick, but the XML this app writes: the three-way
+    diff of both counts. `source` "none": neither.
 
     Returns:
-      {status, data: {auto: [...], conflicts: [...], last_sync_ts: float}}
+      {status, data: {source, auto: [...], conflicts: [...], last_sync_ts, history,
+       warnings: [...], can_apply}}
     """
     logger.info("[USB-PC] playcount diff: usb_root=%s xml=%s", usb_root, usb_xml_path)
+    if not db.loaded:
+        raise HTTPException(status_code=400, detail="Library not loaded")
     try:
-        # Load last-sync metadata
-        meta = load_usb_sync_meta(usb_root)
-        last_sync_ts = float(meta.get("last_sync_ts", 0.0))
-
-        # Read USB tracks from XML
-        usb_tracks = read_usb_xml_playcounts(usb_xml_path)
-        if not usb_tracks:
-            logger.warning("[USB-PC] no tracks found in USB XML: %s", usb_xml_path)
-
-        # Read PC tracks from live DB
-        if not db.loaded:
-            raise HTTPException(status_code=400, detail="Library not loaded")
-
-        pc_tracks_raw = db.get_all_tracks()
-        pc_tracks = []
-        for t in pc_tracks_raw:
-            pc_tracks.append(
-                {
-                    # live cache rows carry "ID", XML rows "TrackID"
-                    "track_id": str(t.get("TrackID") or t.get("ID") or t.get("track_id") or ""),
-                    "title": t.get("Name") or t.get("Title") or t.get("title") or "",
-                    "artist": t.get("Artist") or t.get("artist") or "",
-                    "play_count": int(t.get("PlayCount") or t.get("play_count") or 0),
-                    "last_played": float(t.get("last_played") or 0.0),
-                }
-            )
-
-        result = diff_playcounts(pc_tracks, usb_tracks, last_sync_ts)
-        result["last_sync_ts"] = last_sync_ts
-        return {"status": "ok", "data": result}
+        root = stick_root(usb_root)
+        stick = read_stick_plays(root)
+        live = _live_master_db_path() is not None
+        if stick.sessions:
+            plays = new_plays(root, db, stick)
+            result = {
+                "source": "history",
+                "auto": list(plays.tracks.values()),
+                "conflicts": [],
+                "last_sync_ts": plays.last_sync_ts,
+                "history": plays.as_diff(),
+                "can_apply": live,
+            }
+        else:
+            last_sync_ts = float(load_usb_sync_meta(usb_root).get("last_sync_ts", 0.0))
+            usb_tracks = read_usb_xml_playcounts(usb_xml_path) if usb_xml_path else []
+            result = {
+                **diff_playcounts(library_tracks(db), usb_tracks, last_sync_ts),
+                "source": "xml" if usb_tracks else "none",
+                "last_sync_ts": last_sync_ts,
+                "history": None,
+                "can_apply": True,
+            }
+        return {"status": "ok", "data": {**result, "warnings": stick.warnings}}
     except HTTPException:
         raise
     except Exception as exc:
@@ -7911,10 +8054,16 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
     Live mode: 409 while Rekordbox runs. XML library: no master.db, so only the USB XML
     is patched and ``pc_db_skipped`` is true.
 
-    Request body: {resolutions: [...], usb_root, usb_xml_path}
+    ``history: true`` ignores ``resolutions``: the new plays of the stick's history are
+    read again and added to master.db (``new_plays`` in the result). On the stick only
+    the app's own sync file changes. 409 without a live library.
+
+    Request body: {resolutions: [...], usb_root, usb_xml_path, history}
     Returns: {status, data: {committed, usb_updated, pc_db_skipped, errors}}
     """
     _reject_while_rekordbox_runs("syncing play counts")
+    if body.history:
+        master_db = _require_live_master_db("Counting plays")
     live_db_path = _live_master_db_path()
     pc_db_path = str(live_db_path) if live_db_path is not None else None
     logger.info(
@@ -7924,14 +8073,19 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
     )
     try:
         resolutions_dicts = [r.model_dump() for r in body.resolutions]
-        result = await asyncio.get_event_loop().run_in_executor(
-            None,
-            lambda: resolve_playcounts(resolutions_dicts, pc_db_path, body.usb_xml_path),
-        )
+
+        def _resolve() -> dict:
+            if body.history:
+                return add_new_plays(stick_root(body.usb_root), db, master_db)
+            return resolve_playcounts(resolutions_dicts, pc_db_path, body.usb_xml_path)
+
+        result = await asyncio.get_event_loop().run_in_executor(None, _resolve)
         # The next diff reads the library cache, not master.db.
         for tid, count in result.get("pc_counts", {}).items():
             if tid in db.tracks:
                 db.tracks[tid]["PlayCount"] = count
+        if body.history:
+            return {"status": "ok", "data": result}
 
         # Update sync metadata timestamp
         meta = load_usb_sync_meta(body.usb_root)
@@ -7945,6 +8099,8 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
         return {"status": "ok", "data": result}
     except HTTPException:
         raise
+    except PlayHistoryError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except Exception as exc:
         logger.error("[USB-PC] playcount resolve error: %s", exc, exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))
@@ -8458,6 +8614,13 @@ class DuplicateMergeRequest(BaseModel):
     merge_play_counts: bool = True
 
 
+class DuplicateMergeUndoRequest(BaseModel):
+    """Undo one live merge; ``skip_changed`` leaves what was edited since as it is."""
+
+    run_id: str
+    skip_changed: bool = False
+
+
 # Name kept: the remix-detector research doc builds on it.
 _fingerprint_python_fallback = fingerprint_pcm_md5
 
@@ -8620,14 +8783,42 @@ def _dup_member_info(path: str, index: Mapping[str, list[Mapping[str, Any]]]) ->
     return track_meta
 
 
+def _dup_library_index() -> dict[str, list[Mapping[str, Any]]]:
+    if not db.loaded:
+        return {}
+    try:
+        return _dup_location_index(db.get_all_tracks() or [])
+    except Exception as exc:
+        logger.warning("[DUP] library index failed, groups stay unenriched: %s", exc)
+        return {}
+
+
+def _dup_job_with_current_plays(job: Mapping[str, Any]) -> dict[str, Any]:
+    """The job with today's play counts: a merge or its undo changes them after the scan.
+
+    A track that left the library keeps the count of the scan.
+    """
+    index = _dup_library_index() if job.get("groups") else {}
+    if not index:
+        return dict(job)
+
+    def current(member: Mapping[str, Any]) -> dict[str, Any]:
+        rows = index.get(_dup_location_key(member["path"]))
+        if not rows:
+            return dict(member)
+        return {**member, "play_count": int(rows[0].get("PlayCount") or 0)}
+
+    return {
+        **job,
+        "groups": [
+            {**g, "duplicates": [current(m) for m in g["duplicates"]]} for g in job["groups"]
+        ],
+    }
+
+
 def _enrich_duplicate_groups(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Scan groups -> UI groups: ``members`` become ``duplicates`` with library metadata."""
-    index: dict[str, list[Mapping[str, Any]]] = {}
-    if groups and db.loaded:
-        try:
-            index = _dup_location_index(db.get_all_tracks() or [])
-        except Exception as exc:
-            logger.warning("[DUP] library index failed, groups stay unenriched: %s", exc)
+    index = _dup_library_index() if groups else {}
     return [
         {
             **{k: v for k, v in group.items() if k != "members"},
@@ -8806,6 +8997,7 @@ async def duplicates_latest():
     if not _dup_jobs:
         return {"status": "ok", "data": None}
     job_id, job = max(_dup_jobs.items(), key=lambda kv: kv[1].get("start_time") or 0)
+    job = await asyncio.to_thread(_dup_job_with_current_plays, job)
     return {"status": "ok", "data": {"job_id": job_id, **job}}
 
 
@@ -8826,29 +9018,69 @@ async def duplicates_results(job_id: str):
     if not job_id or job_id not in _dup_jobs:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
 
-    job = _dup_jobs[job_id]
+    job = await asyncio.to_thread(_dup_job_with_current_plays, _dup_jobs[job_id])
     return {"status": "ok", "data": job}
+
+
+def _dup_merge_ids(body: DuplicateMergeRequest) -> tuple[str, list[str]]:
+    """``(kept id, duplicate ids)`` for the request's paths. Caller holds ``db_lock``.
+
+    Every library entry at each path; a second row at the kept track's own path is a
+    duplicate too.
+    """
+    if not body.keep_path:
+        raise HTTPException(status_code=400, detail="keep_path is required")
+    if not body.remove_paths:
+        raise HTTPException(status_code=400, detail="remove_paths must be non-empty")
+    if not db.loaded:
+        raise HTTPException(status_code=400, detail="Library not loaded")
+    index = _dup_location_index(db.get_all_tracks() or [])
+    masters = index.get(_dup_location_key(body.keep_path))
+    master_id = merge_track_id(masters[0]) if masters else ""
+    if not master_id:
+        raise HTTPException(status_code=404, detail=f"Master track not found: {body.keep_path}")
+    return master_id, [
+        merge_track_id(t)
+        for path in [body.keep_path, *body.remove_paths]
+        for t in index.get(_dup_location_key(path), [])
+    ]
+
+
+def _live_merge_answer(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Run one live merge call; its refusals become 404 / 409, a failed write 500."""
+    try:
+        return {"status": "ok", "data": call()}
+    except duplicate_live_merge.UndoConflict as exc:
+        detail = {"message": str(exc), "conflicts": exc.conflicts, "can_skip": exc.can_skip}
+        raise HTTPException(409, detail) from exc
+    except duplicate_live_merge.MergeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except duplicate_live_merge.WriteFailed as exc:
+        raise HTTPException(500, str(exc)) from exc
 
 
 @app.post("/api/duplicates/merge", dependencies=[Depends(require_session)])
 def duplicates_merge(body: DuplicateMergeRequest):
     """
-    Merge duplicate tracks: keep one master, remove duplicates from the library.
+    Merge duplicate tracks: keep one master, fold the others into it.
+
+    XML library: the duplicates leave the library. Live library: they stay, marked in
+    their comment, and the merge can be undone (app/duplicate_live_merge.py). No audio
+    file is deleted or changed in either mode.
 
     If merge_play_counts is True, the master's play count is set to the sum
     of all merged tracks' play counts.
 
-    The actual file deletion is NOT performed (non-destructive) — only the
-    library entries are removed.  The caller can delete files separately.
-
-    Sync handler (FastAPI threadpool): db deletes + save block, and holding
-    the write lock must not stall the event loop.
+    Sync handler (FastAPI threadpool): the writes block, and holding the write
+    lock must not stall the event loop.
 
     Request body: {keep_path, remove_paths, merge_play_counts}
-    Returns: {status, data: {removed, merged_play_count}}
+    Returns: {status, data: {removed, merged_play_count, playlist_entries_moved}}; live
+    adds {run_id, marked, entries_dropped, plays_added, duplicates: [{..., stays}]}
     """
     _reject_while_rekordbox_runs("merging duplicates")
-    _reject_track_delete_in_live_mode(_LIVE_MERGE_REFUSED)
     logger.info(
         "[DUP] merge: keep=%s remove=%d paths merge_pc=%s",
         body.keep_path,
@@ -8856,31 +9088,24 @@ def duplicates_merge(body: DuplicateMergeRequest):
         body.merge_play_counts,
     )
     try:
-        if not body.keep_path or not isinstance(body.keep_path, str):
-            raise HTTPException(status_code=400, detail="keep_path is required")
-        if not isinstance(body.remove_paths, list) or len(body.remove_paths) == 0:
-            raise HTTPException(status_code=400, detail="remove_paths must be non-empty")
-        if not db.loaded:
-            raise HTTPException(status_code=400, detail="Library not loaded")
-
-        # One lock span: the location index is a snapshot, the deletes must
+        # One lock span: the location index is a snapshot, the writes must
         # act on that same library state.
         with db_lock():
-            index = _dup_location_index(db.get_all_tracks() or [])
-
-            masters = index.get(_dup_location_key(body.keep_path))
-            master_id = merge_track_id(masters[0]) if masters else ""
-            if not master_id:
-                raise HTTPException(
-                    status_code=404, detail=f"Master track not found: {body.keep_path}"
+            master_id, remove_ids = _dup_merge_ids(body)
+            if getattr(db, "mode", None) == "live":
+                answer = _live_merge_answer(
+                    lambda: duplicate_live_merge.merge(
+                        db, master_id, remove_ids, body.merge_play_counts
+                    )
                 )
-            # Every library entry at each path; a second row at the master's own
-            # path is a duplicate too.
-            remove_ids = [
-                merge_track_id(t)
-                for path in [body.keep_path, *body.remove_paths]
-                for t in index.get(_dup_location_key(path), [])
-            ]
+                done = answer["data"]
+                done.update(
+                    removed=0,
+                    marked=len(done["duplicates"]),
+                    merged_play_count=done["play_count"],
+                    playlist_entries_moved=done["entries_moved"],
+                )
+                return answer
             result = merge_tracks(db, master_id, remove_ids, body.merge_play_counts)
             db.save()
 
@@ -8903,6 +9128,35 @@ def duplicates_merge(body: DuplicateMergeRequest):
     except Exception as exc:
         logger.error("[DUP] merge error: %s", exc, exc_info=True)
         raise HTTPException(status_code=500, detail=safe_error_message(exc))
+
+
+@app.post("/api/duplicates/merge/preview", dependencies=[Depends(require_session)])
+def duplicates_merge_preview(body: DuplicateMergeRequest):
+    """What a live merge would move and what stays on the duplicates. Writes nothing."""
+    with db_lock():
+        master_id, remove_ids = _dup_merge_ids(body)
+        return _live_merge_answer(
+            lambda: duplicate_live_merge.preview(db, master_id, remove_ids, body.merge_play_counts)
+        )
+
+
+@app.get("/api/duplicates/merges")
+def duplicates_merges():
+    """``{mode, merges}``: the library mode and the live merges that can still be undone."""
+    mode = getattr(db, "mode", None)
+    if mode != "live" or not db.loaded:
+        return {"status": "ok", "data": {"mode": mode, "merges": []}}
+    return _live_merge_answer(
+        lambda: {"mode": mode, "merges": duplicate_live_merge.list_merges(db)}
+    )
+
+
+@app.post("/api/duplicates/merge/undo", dependencies=[Depends(require_session)])
+def duplicates_merge_undo(body: DuplicateMergeUndoRequest):
+    """Put playlists, play count and comments back. 409 ``{message, conflicts, can_skip}``
+    when something changed since the merge."""
+    _reject_while_rekordbox_runs("undoing a merge")
+    return _live_merge_answer(lambda: duplicate_live_merge.undo(db, body.run_id, body.skip_changed))
 
 
 if __name__ == "__main__":

@@ -56,6 +56,12 @@ export const AUDIO_IMPORT_TIMEOUT_MS = 0;
 // the backend; the import_tracker snapshot is cheap (in-memory dict copy).
 export const IMPORT_TASK_POLL_INTERVAL_MS = 1000;
 
+// Import panel "Convert on import" defaults: AIFF (CDJ-native lossless, the
+// download default too) and 320 kbps for lossy targets (MP3 ceiling; a lossy
+// source is never encoded above its own rate - the backend caps it).
+export const IMPORT_CONVERT_DEFAULT_TARGET = 'aiff';
+export const IMPORT_CONVERT_DEFAULT_KBPS = 320;
+
 // Axios timeout for sending a Rekordbox XML (/api/xml/import: upload + load;
 // /api/xml/clean/upload: upload only). A whole-library export (4960 tracks with beat grids, 265 MB)
 // took 36-38 s on the PC; the 10 s default reported a failure while the backend
@@ -229,3 +235,9 @@ export const USB_METADATA_SYNC_TIMEOUT_MS = 0;
 
 // Conflict rows the metadata sync result lists before "+ N more".
 export const METADATA_SYNC_CONFLICT_ROWS = 20;
+
+// XML library: poll of GET /api/library/notices (file replaced by another program,
+// save failed), how long such a toast stays, and the last notice shown in this window.
+export const LIBRARY_NOTICES_INTERVAL_MS = 5000;
+export const LIBRARY_NOTICE_TOAST_MS = 30_000;
+export const LIBRARY_NOTICE_SEEN_KEY = 'lms.libraryNoticeSeen';

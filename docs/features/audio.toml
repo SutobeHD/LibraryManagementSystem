@@ -99,7 +99,7 @@ desc = "DAW und Waveform-Editor laden das Grid des geladenen Tracks (GET /api/tr
 paths = ["frontend/src/audio/beatGrid.js", "frontend/src/audio/beatGrid.test.js"]
 depends_on = ["cues-beatgrid-io", "wavesurfer-waveform-editor"]
 related = ["dj-edit-daw", "daw-timeline-canvas", "daw-cue-loop-grid-edit", "rbep-projects"]
-todo = ["Ranking: Wellenform + Grid zusammen an einem Nicht-AIFF-Track sichtbar prüfen (AIFF bleibt leer, WebAudio dekodiert kein AIFF)"]
+todo = ["Ranking: Wellenform + Grid zusammen sichtbar prüfen, an einem AIFF- und einem Nicht-AIFF-Track (AIFF kommt inzwischen als WAV aus /api/stream)"]
 notes = "PR #77 am 2026-12-01 in main gemergt (5cead65). Der Waveform-Editor (0.4) ist heute nur im Ranking (0.2) eingebaut und holt dort das Grid; die DAW nutzt denselben Grid-Lader, das Studio selbst steht seit 2026-12-23 unter 'Nach 1.0' (deshalb dj-edit-daw nur noch unter related). 2026-11-08 nach Merge mit #64/#72 in der App geprüft: Editor lädt Grid per /api/track/{id}/beatgrid (155 BPM, Grid-Linien), Ranking holt das Grid pro Track (200). Backend-Fix im selben Branch: get_track_beatgrid las 'BeatGrid' statt 'beatGrid', Route lieferte immer []. DAW zeichnet konstante BPM ab dem ersten Downbeat; Tempowechsel stehen nur in Tempo-Map/.rbep. Ranking-simpleMode zeichnet keine Beat-Linien, Grid wirkt dort nur auf Snap."
 
 [[feature]]
@@ -186,12 +186,11 @@ id = "daw-unsaved-changes-guard"
 group = "DAW-Editor"
 parent = "dj-edit-daw"
 name = "DAW: ungespeicherte Änderungen schützen"
-status = "idea"
+status = "planned"
 desc = "Wer im Studio einen anderen Track oder ein anderes Projekt lädt, verliert heute ungespeicherte Änderungen ohne Rückfrage. Die App soll das verhindern."
-user_part = "Entscheiden: Rückfrage oder automatisch speichern"
 related = ["rbep-projects"]
-todo = ["Entscheidung offen (daw-ungespeicherte-aenderungen in _decisions.toml): Rückfrage-Dialog oder Autosave"]
-notes = "2026-12-23 aus dj-edit-daw herausgelöst: bleibt als kleiner Fix in 0.5, obwohl das Studio auf 'Nach 1.0' steht, weil sonst Arbeit verloren geht. Stand main 7d8c8c5: project.dirty gibt es (Toolbar zeigt 'Unsaved changes'), die Ladewege (useTrackLoader.js, useDawProject.js, DawBrowser.jsx) fragen es nicht ab."
+todo = ["Rückfrage-Dialog Speichern / Verwerfen / Abbrechen in allen Ladewegen (useTrackLoader.js, useDawProject.js, DawBrowser.jsx)"]
+notes = "2026-12-23 aus dj-edit-daw herausgelöst: bleibt als kleiner Fix in 0.5, obwohl das Studio auf 'Nach 1.0' steht, weil sonst Arbeit verloren geht. Stand main 7d8c8c5: project.dirty gibt es (Toolbar zeigt 'Unsaved changes'), die Ladewege (useTrackLoader.js, useDawProject.js, DawBrowser.jsx) fragen es nicht ab. Entschieden 2026-12-26 (Nutzer): Rückfrage-Dialog, kein Autosave."
 
 [[feature]]
 id = "non-destructive-editor"

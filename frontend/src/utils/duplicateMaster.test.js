@@ -2,7 +2,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { autoMasterPath, defaultRemovePaths, mergeConfirmText } from './duplicateMaster.js';
+import {
+    autoMasterPath,
+    defaultRemovePaths,
+    keptMasterPath,
+    liveMergeConfirmText,
+    mergeConfirmText,
+    mergesOfGroup,
+    mergeSummary,
+    playsByPath,
+} from './duplicateMaster.js';
 
 test('autoMasterPath keeps the scan reference over a higher library bitrate', () => {
     // Library case: the FLAC row has no bitrate, the AAC .m4a row reports 1536 kbps.
@@ -143,4 +152,115 @@ test('mergeConfirmText caps the list and warns only about possible matches', () 
         mergeConfirmText(many, 'c/0.mp3', ['c/0.mp3']).title,
         'Remove 0 tracks from the library?'
     );
+});
+
+// ── live library: nothing removed, undo possible ─────────────────────────────
+
+const songGroup = {
+    master: 'C:/m/Song.aiff',
+    duplicates: [
+        { path: 'C:/m/Song.aiff', match_class: 'reference', duration_s: 300 },
+        { path: 'C:/m/Song.mp3', match_class: 'encode', confidence: 0.98, duration_s: 300 },
+        { path: 'C:/m/Song (Edit).mp3', match_class: 'partial', confidence: 0.6, duration_s: 200 },
+    ],
+};
+
+test('live confirm text says what moves, what stays and that it can be undone', () => {
+    const { title, message } = liveMergeConfirmText(
+        songGroup,
+        'C:/m/Song.aiff',
+        ['C:/m/Song.mp3'],
+        {
+            entries_moved: 9,
+            entries_dropped: 1,
+            plays_added: 2,
+            unread: ['hot_cue_banks'],
+            duplicates: [
+                {
+                    path: 'C:/m/Song.mp3',
+                    stays: {
+                        my_tags: ['A', 'B', 'C', 'D', 'E'],
+                        rating: 5,
+                        color: 'Vocal',
+                        hot_cues: 1,
+                        memory_cues: 0,
+                        smart_playlists: ['Groove'],
+                        history: 3,
+                        playlist_folders: 2,
+                    },
+                },
+            ],
+        }
+    );
+    assert.equal(title, 'Merge 1 track into the kept one?');
+    assert.equal(
+        message,
+        [
+            'Keep: Song.aiff',
+            '',
+            'Merge into it:',
+            '• Song.mp3 — other encode 98%, 5:00',
+            '',
+            '9 playlist entries move to the kept track. 1 more just goes: the kept track is in that playlist already. 2 plays are added to it.',
+            'The duplicate stays in the library, marked [Duplicate] in its comment. Delete it yourself in Rekordbox.',
+            'No file is changed. You can undo the merge here.',
+            '',
+            'Does not move, stays on the duplicate:',
+            '• Song.mp3: My Tags A, B, C +2, rating 5, colour Vocal, 1 hot cue, smart playlists Groove, 3 history entries, 2 entries on playlist folders',
+            '',
+            'Could not be checked: hot cue banks.',
+        ].join('\n')
+    );
+    assert.doesNotMatch(message, /Remove/);
+});
+
+test('keptMasterPath skips a kept track that was merged into another one later', () => {
+    const [a, b, k] = ['C:/m/a.mp3', 'C:/m/b.mp3', 'C:/m/k.mp3'].map((path) => ({ path }));
+    const group = { duplicates: [k, a, b] };
+    const first = { kept: k, merged: [a] };
+    assert.equal(keptMasterPath(group, []), undefined);
+    assert.equal(keptMasterPath(group, [first]), k.path);
+    assert.equal(keptMasterPath(group, [{ kept: b, merged: [k] }, first]), b.path);
+});
+
+test('live confirm text warns about a possible match and leaves empty parts out', () => {
+    const { message } = liveMergeConfirmText(
+        songGroup,
+        'C:/m/Song.aiff',
+        ['C:/m/Song (Edit).mp3'],
+        { entries_moved: 0, duplicates: [{ path: 'C:/m/Song (Edit).mp3', stays: {} }] }
+    );
+    assert.match(message, /1 of them is only a possible match/);
+    assert.match(message, /\n0 playlist entries move to the kept track\.\n/);
+    assert.doesNotMatch(message, /Does not move|Could not be checked|added|just goes/);
+});
+
+test('mergesOfGroup finds a group by its merged tracks, whatever the path spelling', () => {
+    const merge = {
+        run_id: 'r1',
+        kept: { path: 'C:\\m\\Song.aiff' },
+        merged: [{ path: 'c:\\M\\song.mp3' }],
+        entries_moved: 1,
+        plays_added: 1,
+    };
+    assert.deepEqual(mergesOfGroup(songGroup, [merge]), [merge]);
+    assert.deepEqual(mergesOfGroup({ duplicates: [{ path: 'C:/m/Other.mp3' }] }, [merge]), []);
+    // only the kept track is in this group: nothing of it was merged away
+    assert.deepEqual(mergesOfGroup({ duplicates: [{ path: 'C:/m/Song.aiff' }] }, [merge]), []);
+    assert.deepEqual(mergesOfGroup(songGroup, null), []);
+    assert.equal(mergeSummary(merge), '1 playlist entry moved, 1 play added');
+});
+
+test('playsByPath maps every track of every group to its play count', () => {
+    const groups = [
+        {
+            duplicates: [
+                { path: 'C:/m/a.mp3', play_count: 3 },
+                { path: 'C:/m/a.flac', play_count: 1 },
+            ],
+        },
+        { duplicates: [{ path: 'C:/m/b.mp3' }] },
+    ];
+    assert.deepEqual(playsByPath(groups), { 'C:/m/a.mp3': 3, 'C:/m/a.flac': 1, 'C:/m/b.mp3': 0 });
+    assert.deepEqual(playsByPath(undefined), {});
 });
