@@ -1,4 +1,4 @@
-"""Rules of Rekordbox's intelligent playlists: model, codec and converter.
+"""Rules of Rekordbox's intelligent playlists: model, codec, evaluator and converter.
 
 Rekordbox keeps the rule of an intelligent playlist as one line of XML in
 ``djmdPlaylist.SmartList``::
@@ -7,9 +7,9 @@ Rekordbox keeps the rule of an intelligent playlist as one line of XML in
     PropertyName="stockDate" Operator="6" ValueUnit="month" ValueLeft="12" ValueRight=""/></NODE>
 
 (pyrekordbox issue #131, a real row; the line break is only for this comment.) This
-module reads that text into :class:`SmartRule`, writes it back in the same shape and
-converts the rules of the app's old smart-playlist editor. Standard library only, no
-I/O, no import from the rest of the app.
+module reads that text into :class:`SmartRule`, writes it back in the same shape, finds
+the tracks it matches and converts the rules of the app's old smart-playlist editor.
+Standard library only, no I/O, no import from the rest of the app.
 
 Sources, named in the comments below: "Findings" = the dated entries in
 ``docs/research/implement/inprogress_smart-playlists-rekordbox-format.md`` (38 rows of a
@@ -23,14 +23,18 @@ refused with :class:`SmartListError`, so the caller leaves the stored rule alone
 
 from __future__ import annotations
 
+import calendar
+import logging
 import math
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Literal
+
+logger = logging.getLogger(__name__)
 
 # Caps of this app, not of Rekordbox: a stored rule is a few hundred characters.
 MAX_XML_BYTES = 64 * 1024
@@ -572,6 +576,229 @@ def from_json(data: Any, automatic_update_default: str = "0") -> SmartRule:
     )
     _check_rule(rule)
     return rule
+
+
+# ── Evaluator ─────────────────────────────────────────────────────────────
+
+Track = dict[str, Any]
+TrackTest = Callable[[Track], bool]
+# PropertyName -> how to read that property off a track, in the unit the rules use
+# (rating in stars, colour as djmdColor id, My Tag as a collection of id strings).
+TrackView = Mapping[str, Callable[[Track], Any]]
+
+_ALIASES = {"title": "name", "comment": "comments"}  # spellings older app code wrote
+
+
+def _field(key: str) -> Callable[[Track], Any]:
+    return lambda track: track.get(key)
+
+
+def _file_name(track: Track) -> str:
+    return str(track.get("path") or "").replace("\\", "/").rpartition("/")[2]
+
+
+# The track dicts of LiveRekordboxDB.
+LIVE_VIEW: TrackView = {
+    "name": _field("Title"),
+    "artist": _field("Artist"),
+    "album": _field("Album"),
+    "genre": _field("Genre"),
+    "albumArtist": _field("AlbumArtist"),
+    "comments": _field("Comment"),
+    "producer": _field("Composer"),
+    "mixName": _field("MixName"),
+    "remixedBy": _field("Remixer"),
+    "label": _field("Label"),
+    "key": _field("Key"),
+    "originalArtist": _field("OriginalArtist"),
+    "fileName": _file_name,
+    "bpm": _field("BPM"),
+    "duration": _field("TotalTime"),
+    "year": _field("ReleaseYear"),
+    "counter": _field("PlayCount"),
+    "rating": _field("Rating"),
+    "stockDate": _field("StockDate"),
+    "dateCreated": _field("DateCreated"),
+    "dateReleased": _field("ReleaseDate"),
+    "myTag": _field("TagIDs"),
+    "grouping": _field("ColorID"),
+}
+
+
+def xml_view(tag_ids: Mapping[str, Collection[str]]) -> TrackView:
+    """The track dicts of the XML mode; ``tag_ids`` = track id -> ids of its My Tags.
+
+    rekordbox.xml counts a star as 51 (0-255). The numbers may still be strings there.
+    What the XML does not have (album artist, original artist, two dates) reads as empty.
+    """
+
+    def stars(track: Track) -> Any:
+        rating = _number(track.get("Rating"))
+        return track.get("Rating") if rating is None else round(rating / 51)
+
+    return {
+        **LIVE_VIEW,
+        "mixName": _field("Subtitle"),
+        "rating": stars,
+        "myTag": lambda track: tag_ids.get(str(track.get("id"))),
+    }
+
+
+def _number(value: Any, factor: int = 1) -> float | None:
+    """A number of a track or a rule; nothing counts as 0 ("rating is <empty>" = no stars)."""
+    try:
+        number = float(value or 0)
+        return number if factor == 1 else round(number * factor)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+_TEXT_TESTS: dict[int, Callable[[str, str], bool]] = {
+    IS: lambda text, wanted: text == wanted,
+    IS_NOT: lambda text, wanted: text != wanted,
+    CONTAINS: lambda text, wanted: wanted in text,
+    NOT_CONTAINS: lambda text, wanted: wanted not in text,
+    STARTS_WITH: lambda text, wanted: text.startswith(wanted),
+    ENDS_WITH: lambda text, wanted: text.endswith(wanted),
+}
+# Numbers, and days as "YYYY-MM-DD".
+_ORDER_TESTS: dict[int, Callable[[Any, Any, Any], bool]] = {
+    IS: lambda value, left, _: value == left,
+    IS_NOT: lambda value, left, _: value != left,
+    GREATER: lambda value, left, _: value > left,
+    LESS: lambda value, left, _: value < left,
+    IN_RANGE: lambda value, left, right: left <= value <= right,
+}
+
+
+def _never(_track: Track) -> bool:
+    return False
+
+
+def _text_test(cond: SmartCondition, read: Callable[[Track], Any]) -> TrackTest:
+    compare = _TEXT_TESTS.get(cond.operator)
+    if compare is None:
+        return _never
+    wanted = cond.left.casefold()  # Rekordbox ignores case, also for "is" (OQ3 + OQ9)
+    return lambda track: compare(str(read(track) or "").casefold(), wanted)
+
+
+def _number_test(cond: SmartCondition, read: Callable[[Track], Any]) -> TrackTest:
+    compare = _ORDER_TESTS.get(cond.operator)
+    left, right = _number(cond.left), _number(cond.right)
+    if compare is None or left is None or right is None:
+        return _never
+    factor = 100 if cond.property == "bpm" else 1  # rules store BPM x 100
+
+    def test(track: Track) -> bool:
+        value = _number(read(track), factor)
+        return value is not None and compare(value, left, right)
+
+    return test
+
+
+def _tag_test(cond: SmartCondition, read: Callable[[Track], Any]) -> TrackTest:
+    try:
+        tag = str(to_unsigned32(cond.left))
+    except SmartListValueError:
+        tag = cond.left  # the ids of the XML mode are no numbers
+    if cond.operator == CONTAINS:
+        return lambda track: tag in (read(track) or ())
+    if cond.operator == NOT_CONTAINS:
+        return lambda track: tag not in (read(track) or ())
+    return _never
+
+
+def _months_before(day: date, months: int) -> date:
+    """The same day ``months`` earlier, or the last one of that month (31 March -> 28 Feb)."""
+    year, month = divmod(day.year * 12 + day.month - 1 - months, 12)
+    return date(year, month + 1, min(day.day, calendar.monthrange(year, month + 1)[1]))
+
+
+def _first_day(cond: SmartCondition, today: date) -> str | None:
+    """The day "in the last ..." starts on. ``week`` / ``year``: read, never written."""
+    unit = cond.unit.lower()
+    try:
+        count = int(cond.left)
+        if unit == "month":  # by calendar, as rbox and pyrekordbox do (OQ9)
+            return _months_before(today, count).isoformat()
+        return (
+            today - timedelta(days=count * {"day": 1, "week": 7, "year": 365}[unit])
+        ).isoformat()
+    except (KeyError, ValueError, OverflowError):
+        return None
+
+
+def _date_test(cond: SmartCondition, read: Callable[[Track], Any], today: date) -> TrackTest:
+    operator, left, right = cond.operator, cond.left[:10], cond.right[:10]
+    if operator in (IN_LAST, NOT_IN_LAST):
+        first = _first_day(cond, today)
+        if first is None:
+            return _never
+        # From that day on = not before it.
+        compare = (lambda day, *_: day >= first) if operator == IN_LAST else _ORDER_TESTS[LESS]
+        left = first
+    elif operator in _ORDER_TESTS:
+        compare = _ORDER_TESTS[operator]
+    else:
+        return _never
+
+    def test(track: Track) -> bool:
+        day = str(read(track) or "")[:10]
+        return bool(day) and compare(day, left, right)  # no date: in no date list
+
+    return test
+
+
+def _condition_test(cond: SmartCondition, view: TrackView, today: date) -> TrackTest:
+    name = _ALIASES.get(cond.property, cond.property)
+    spec = PROPERTIES.get(name)
+    if spec is None:
+        logger.debug("smart list: unknown property %r matches no track", cond.property)
+        return _never
+    read = view[name]
+    if spec.kind == "text":
+        return _text_test(cond, read)
+    if spec.kind == "tag":
+        return _tag_test(cond, read)
+    if spec.kind == "date":
+        return _date_test(cond, read, today)
+    return _number_test(cond, read)
+
+
+def track_test(
+    rule: SmartRule, view: TrackView = LIVE_VIEW, today: date | None = None
+) -> TrackTest:
+    """The rule as a test for one track. A condition nobody can interpret matches none.
+
+    ``raw`` conditions are read as far as they make sense (``ValueUnit="week"``). A rule
+    without conditions matches every track; what Rekordbox shows for it is UNPROVEN.
+    """
+    day = today or date.today()
+    tests = [_condition_test(cond, view, day) for cond in rule.conditions]
+    if len(tests) == 1:
+        return tests[0]
+    # A match of ANY, a miss of ALL settles it. A plain loop: any() and all() over a
+    # generator cost a third more, and this runs once per track and list.
+    settles = rule.logical == ANY and bool(tests)
+
+    def combined(track: Track) -> bool:
+        for test in tests:
+            if test(track) is settles:
+                return settles
+        return not settles
+
+    return combined
+
+
+def evaluate(
+    rule: SmartRule,
+    tracks: Iterable[Track],
+    view: TrackView = LIVE_VIEW,
+    today: date | None = None,
+) -> list[Track]:
+    """The tracks the rule matches, in their order; the dicts themselves, no copies."""
+    return list(filter(track_test(rule, view, today), tracks))
 
 
 # ── Rules of the app's old editor ─────────────────────────────────────────

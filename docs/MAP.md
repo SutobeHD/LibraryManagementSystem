@@ -96,7 +96,7 @@
 | `app/security_compare.py` | Constant-time equality helper for tokens, secrets, HMAC outputs. |
 | `app/services.py` | *(no module docstring)* |
 | `app/sidecar.py` | Legacy ``app_data.json`` store — READ-ONLY, kept only for a one-shot import. |
-| `app/smart_list_rules.py` | Rules of Rekordbox's intelligent playlists: model, codec and converter. |
+| `app/smart_list_rules.py` | Rules of Rekordbox's intelligent playlists: model, codec, evaluator and converter. |
 | `app/smart_playlist_engine.py` | Smart-Playlist evaluator. |
 | `app/smart_rename.py` | Smart-rename: audio files on disk from a token pattern, library row follows the file. |
 | `app/soundcloud_api.py` | SoundCloud API client — playlists, likes, per-artist catalogue, and track search. |
@@ -386,6 +386,7 @@
 |------|---------|
 | `tests/__init__.py` | *(no module docstring)* |
 | `tests/conftest.py` | Pytest fixtures shared across the suite. |
+| `tests/smart_list_fixture.py` | A made-up library for the rules in ``fixtures/rekordbox_smart_lists.json``. |
 | `tests/test_analysis.py` | Regression tests for the analysis pipeline. |
 | `tests/test_analysis_api_hygiene.py` | POST /api/audio/analyze sandbox + path-free analyze-batch / analyze-full bodies. |
 | `tests/test_analysis_cache.py` | Tests for app/analysis_cache.py — persistent analysis-result cache. |
@@ -530,6 +531,8 @@
 | `tests/test_services.py` | Tests for `app/services.py`. |
 | `tests/test_settings_caps.py` | Tests for `SetReq` payload caps + `SettingsManager.load` sanitizer. |
 | `tests/test_shutdown_flush.py` | Shutdown paths flush coalesced XML saves before os._exit / os.execv. |
+| `tests/test_smart_list_eval.py` | The evaluator in ``app/smart_list_rules.py``: views, months by calendar, same members as before. |
+| `tests/test_smart_list_perf.py` | Time budgets of the smart-list evaluator (plan: "Performance Budget"). |
 | `tests/test_smart_list_rules.py` | Rule model + codec of Rekordbox's intelligent playlists (app/smart_list_rules.py). |
 | `tests/test_smart_playlist_engine.py` | Tests for app/smart_playlist_engine.py — the smart-playlist rule evaluator. |
 | `tests/test_smart_rename.py` | Smart-rename: the library row follows the file, names match the preview. |

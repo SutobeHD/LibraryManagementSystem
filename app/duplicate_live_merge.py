@@ -459,7 +459,7 @@ def _describe(live: Any, mdb: Any, plan: _Plan) -> dict[str, Any]:
     links, unread = _links(mdb, set(plan.dup_ids))
     colors = {str(c.id): c.commnt for c in mdb.get_colors()}
     smart = [
-        (str(p.name or ""), live._parse_smart_rules(p.smart_list))
+        (str(p.name or ""), live.smart_list_test(p.smart_list))
         for p in mdb.get_playlists()
         if _attribute(p) == _SMART and p.smart_list
     ]
@@ -491,10 +491,8 @@ def _describe(live: Any, mdb: Any, plan: _Plan) -> dict[str, Any]:
                     ),
                     "smart_playlists": [
                         name
-                        for name, rules in smart
-                        if rules
-                        and live._apply_smart_rules(track, rules)
-                        and not live._apply_smart_rules(keep, rules)
+                        for name, matches in smart
+                        if matches and matches(track) and not matches(keep)
                     ],
                     **{kind: found[did] for kind, found in links.items()},
                 },

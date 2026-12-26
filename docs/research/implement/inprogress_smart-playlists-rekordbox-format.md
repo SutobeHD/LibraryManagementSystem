@@ -34,6 +34,7 @@ superseded_by: []
 - 2026-12-17 — `implement/approvalgate_` — cross-doc fix from `own-rekordbox-db-layer` PR #142 review round 1: own layer's backend switch is tri-state (stored `auto`, flip in code) → Step 3 own path keys on the resolved backend `active_backend()`, not the stored setting; no other change; still awaiting approval
 - 2026-12-26 — `implement/accepted_` — approved by user (answer "/approve" to `smart-playlists-wie-rekordbox` on the overview page)
 - 2026-12-26 — `implement/inprogress_` — build started: Task 1 on `feat/smart-list-rules`
+- 2026-12-26 — `implement/inprogress_` — Task 1 merged (PR #177); Task 2 on `feat/smart-list-evaluator`
 
 ## Original Idea (verbatim — never edit)
 
@@ -666,8 +667,8 @@ Each task should map back to a Step in ## Implementation Plan and have ≥1 row 
 
 Order: 1 → 2 → 3 → 4 → 5; 6 after 2; 7 after 6; 8 after 2; 9 after 1; 10 after 5 + 9; 11 last; 12 has no dependency — merged before the first owner check (Task 4 DoD), dropped if `own-rekordbox-db-layer`'s `rbdb_tool.py sandbox` exists by then (Step 8.0 uses that). Tasks 4 → 5 → 9 → 10 merge back-to-back: until Task 10 the old editor cannot edit stored lists (error toast, no data change — `## Migration Path`). Every task updates the docs it touches (FILE_MAP / indexes / registry paths) in its own PR.
 
-- [ ] **Task 1 — Rule model + codec + converter** — new `app/smart_list_rules.py` (model incl. `automatic_update` kept as stored, `parse`, `serialize`, codecs, JSON, `from_app_criteria`), anonymised fixture + synthetic `AutomaticUpdate="1"` rows, `tests/test_smart_list_rules.py`; registry `smart-playlists-rekordbox-format` → `in_progress`. No behavior change. — covers Step 1, tests T1–T9
-- [ ] **Task 2 — One evaluator** — evaluator + XML track view in the module; live loader gains 5 fields; `_get_smart_playlist_tracks` delegates, old helpers removed; parity JSON frozen first. — covers Step 2, tests T10–T14, T53, T55
+- [x] **Task 1 — Rule model + codec + converter** — new `app/smart_list_rules.py` (model incl. `automatic_update` kept as stored, `parse`, `serialize`, codecs, JSON, `from_app_criteria`), anonymised fixture + synthetic `AutomaticUpdate="1"` rows, `tests/test_smart_list_rules.py`; registry `smart-playlists-rekordbox-format` → `in_progress`. No behavior change. — covers Step 1, tests T1–T9
+- [x] **Task 2 — One evaluator** — evaluator + XML track view in the module; live loader gains 5 fields; `_get_smart_playlist_tracks` delegates, old helpers removed; parity JSON frozen first. — covers Step 2, tests T10–T14, T53, T55
 - [ ] **Task 3 — Store seam + guards + backup + profile remap** — new `app/smart_list_store.py`, `UsbProfileManager.remap_playlist_id`; not wired to routes. — covers Step 3, tests T15–T24
 - [ ] **Task 4 — Live create persists Attribute-4 rows** — live create / evaluate via seam, `SmartRules` on tree nodes, RAM overlay removed, create route converts `criteria`, update stays 409. DoD: owner check 8a PASS in the Step 8.0 sandbox before merge, `verify` result in the PR (FAIL → doc `rework_`). — covers Steps 4a, 8a, tests T25–T27, T50
 - [ ] **Task 5 — Smart-list routes on the Rekordbox model** — `rules` on create / update (replace or in place), `criteria` refused on update, preview route, status field, update guard, 404, caps, raw-row rule, `automatic_update` kept on update. DoD: owner check 8b PASS in the Step 8.0 sandbox before merge, `verify` result in the PR. — covers Steps 4b, 8b, tests T27–T34, T51, T54
@@ -772,7 +773,8 @@ Stage 4. One row per task PR. `research-implement` appends; user notes merge aft
 
 | Task | Branch | PR | CI | Std Rev | Sec Rev | Test Cov | Doc Sync | Merged |
 |---|---|---|---|---|---|---|---|---|
-| 1 | `feat/smart-list-rules` | #177 | pending | pending | pending | pending | pending | — |
+| 1 | `feat/smart-list-rules` | #177 | pass | pending | pending | pending | pending | 2026-12-26 |
+| 2 | `feat/smart-list-evaluator` | #PRNUM | pending | pending | pending | pending | pending | — |
 | … | `routine/<slug>-task-N` | #… | pass/fail | pass/fail | pass/fail | pass/fail | pass/fail | YYYY-MM-DD |
 
 ## Implementation Log
@@ -789,6 +791,15 @@ Stage 4 Code-Agent + Approach-Probe. Dated entries. What built / surprised / cha
 - Deviation — `raw` also covers a known property with an unreadable value (e.g. `ValueUnit="week"`); it is decided by content, never by the client's claim. Task 4b must compare raw rows with the stored rule (TM4), `from_json` does not.
 - Converter: unit never stored on an old date condition → read as days; `is` ratings between two stars rounded; BPM beyond 2 decimals and fractions of a second rounded (`<` / `from` up, `>` / `to` down = same tracks, `is` nearest); fraction of year / play count / rating cut off, because the old engine cut it before comparing — one report line per condition. `<` / `>` ratings on the 0-255 scale move to the star that keeps the same tracks (no line).
 - Unproven, marked so in the code: escaped characters, absolute dates, `<NODE …></NODE>` for an empty rule, `Id="0"`, effect of `AutomaticUpdate="1"`.
+
+### 2026-12-26 — Implementation (task 2)
+- Built: evaluator (`track_test`, `evaluate`) + `LIVE_VIEW` / `xml_view` in `app/smart_list_rules.py`; live loader fills `AlbumArtist`, `OriginalArtist`, `MixName`, `ReleaseDate`, `DateCreated`; `_get_smart_playlist_tracks` delegates; `_parse_smart_rules`, `_apply_smart_rules`, `_check_condition` + tables removed from `app/live_database.py`. `xml_view` has no caller until Task 6. Tests T10–T14, T53, T55.
+- Proof, library copy (5 075 tracks): 38/38 lists same track ids, same order, 13 983 memberships, 0 differences. Its rules use artist, bpm, duration, genre, grouping, myTag, rating only → date rules + the five new fields proven on the made-up library, not on real lists.
+- Intended differences, made-up library (5 042 tracks, 49 rules, counts frozen before the change): 46 equal; "last 12 months" 2 019 → 2 059 (calendar months, 5 more days); "absolute dates" 0 → 1 489 and "every other property" 5 036 → 5 042 (properties the loader did not know matched nothing).
+- Time, all 38 lists, three runs: copy 252 / 236 / 228 ms → 65 / 54 / 48 ms, worst p95 per list 15.8 → 6.1 ms; 50 000 made-up tracks 2.64 / 2.66 / 2.70 s (over the 2 s budget) → 0.98 / 0.97 / 1.02 s. Reason: a rule is prepared once per list, not once per track.
+- Plan vs code: `app/duplicate_live_merge.py` used the removed helpers too (which lists a duplicate leaves) → moved to the same evaluator through `LiveRekordboxDB.smart_list_test`.
+- Deviation — refused rules: `parse` is stricter than the old reader (missing attributes, > 100 conditions, …); such a list is empty + one log line. None in the copy (38/38 readable).
+- Side effect: every live track row carries five more keys, all rows as JSON 3.46 → 3.99 MB on the copy.
 
 ### YYYY-MM-DD — Approach Probe (task N)
 - Sketches considered: A (…), B (…), C (…)

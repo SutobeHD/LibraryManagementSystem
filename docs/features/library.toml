@@ -113,17 +113,17 @@ id = "smart-playlists-rekordbox-format"
 group = "Playlists"
 name = "Smart Playlists im Rekordbox-Format"
 status = "in_progress"
-branch = "feat/smart-list-rules"
-pr = 177
+branch = "feat/smart-list-evaluator"
 research = "smart-playlists-rekordbox-format"
 parent = "smart-playlists"
 desc = "App-Smartlisten genau wie Rekordbox speichern (djmdPlaylist Attribute 4 + SmartList-XML in master.db), Rekordbox-Intelligent-Listen im Editor bearbeiten, auf den USB-Stick statisch exportieren wie Rekordbox."
-paths = ["app/smart_list_rules.py", "tests/test_smart_list_rules.py", "tests/fixtures/rekordbox_smart_lists.json"]
+paths = ["app/smart_list_rules.py", "tests/test_smart_list_rules.py", "tests/fixtures/rekordbox_smart_lists.json", "tests/smart_list_fixture.py", "tests/fixtures/smart_list_parity_counts.json", "tests/test_smart_list_eval.py", "tests/test_smart_list_perf.py"]
 related = ["rbox-upgrade", "live-master-db", "playlist-tree-crud", "sc-collection-sync", "usb-onelibrary-track-limit"]
 todo = [
+  "Offen aus dem Plan: Task 3-11 (Schreibweg, Editor, Exporte); XML-Modus wertet noch mit smart_playlist_engine aus (Sicht xml_view fertig, angeschlossen wird sie in Task 6)",
   "Nicht belegt: Schreibweise von Umlaut, & und Anführungszeichen in echten Regeln, absolutes Datum, leere Regel, ob Rekordbox Id=0 annimmt (User-Check 8a)",
 ]
-notes = "Task 1 2026-12-26 (feat/smart-list-rules): Regel-Modell + Codec + Konverter in app/smart_list_rules.py, noch nirgends benutzt (kein Verhalten geändert). 231 Tests, 49 Fixture-Regeln byte-gleich gelesen + geschrieben (1 öffentlich echt, die 38 der Library-Kopie mit ersetzten Texten + IDs, 10 synthetisch; die 38 Originale ebenfalls 38/38 byte-gleich), 18 von 18 absichtlichen Fehlern im Modul erkannt. Idee User-Chat 2026-12-01. Hängt am Schreibweg (rbox 0.1.7 kann SmartList nicht ändern) -> Research-Doc own-rekordbox-db-layer (seit PR #142 auf main). Lizenzen laut User erstmal kein Kriterium, nur notiert. Plan freigegeben 2026-12-26 (Nutzer, Übersichtsseite)."
+notes = "Task 2 2026-12-26 (feat/smart-list-evaluator): eine Auswertung in app/smart_list_rules.py, Live-Liste und Duplikat-Zusammenführen nutzen sie, alte Helfer in live_database.py weg. Library-Kopie (5075 Tracks): alle 38 Listen gleiche Track-IDs in gleicher Reihenfolge (13983 Einträge, 0 Unterschiede), alle 38 zusammen 228-252 ms -> 48-65 ms, 50000 erfundene Tracks 2,6-2,7 s -> 1,0 s. Neu lesbar: Album-Künstler, Original-Künstler, Mix-Name, Veröffentlichungs- und Erstelldatum; Monate zählen nach Kalender statt 30 Tage. Zählung in Rekordbox selbst nicht verglichen (User-Check 8b). Task 1 2026-12-26 (feat/smart-list-rules, PR #177): Regel-Modell + Codec + Konverter. 231 Tests, 49 Fixture-Regeln byte-gleich gelesen + geschrieben (1 öffentlich echt, die 38 der Library-Kopie mit ersetzten Texten + IDs, 10 synthetisch; die 38 Originale ebenfalls 38/38 byte-gleich), 18 von 18 absichtlichen Fehlern im Modul erkannt. Idee User-Chat 2026-12-01. Hängt am Schreibweg (rbox 0.1.7 kann SmartList nicht ändern) -> Research-Doc own-rekordbox-db-layer (seit PR #142 auf main). Lizenzen laut User erstmal kein Kriterium, nur notiert. Plan freigegeben 2026-12-26 (Nutzer, Übersichtsseite)."
 
 [[feature]]
 id = "auto-label-playlists"

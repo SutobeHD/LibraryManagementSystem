@@ -4,7 +4,6 @@ import os
 import re
 import threading
 import time
-import xml.etree.ElementTree as ET
 from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
@@ -19,6 +18,8 @@ except ImportError:
     rbox = None
 
 from .anlz_safe import SafeAnlzParser
+from .smart_list_rules import SmartListError, TrackTest, track_test
+from .smart_list_rules import parse as parse_smart_list
 from .track_fields import TrackWriteFailed, UnknownTrackIds, normalise_track_updates
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,7 @@ class LiveRekordboxDB:
         self.playlists_tracks = defaultdict(list)
         self.artists = []
         self.genres = []
+        self.album_artist_map: dict[Any, str] = {}
         self.loaded = False
         self.loading_status = "Idle"
         # Beat-grid passes requested by loads vs. passes finished; see
@@ -194,6 +196,15 @@ class LiveRekordboxDB:
         self.album_map = _safe_map("albums", self.db.get_albums)
         self.label_map = _safe_map("labels", self.db.get_labels)
         self.key_map = _safe_map("keys", self.db.get_keys)
+        try:
+            self.album_artist_map = {
+                album.id: self.artist_map.get(album.album_artist_id, "")
+                for album in self.db.get_albums()
+                if album.album_artist_id
+            }
+        except Exception as e:  # rbox raises its own type
+            logger.warning("album artists unavailable, using none: %s", e)
+            self.album_artist_map = {}
 
         # Extended metadata maps with graceful fallback. rbox versions older
         # than 0.1.5 don't expose composer/remixer/lyricist accessors at all,
@@ -323,7 +334,18 @@ class LiveRekordboxDB:
                 "StockDate": self._stock_date(item),
                 "SampleRate": int(getattr(item, "sample_rate", 0) or 0),
                 "ISRC": getattr(item, "isrc", ""),
+                **self._rule_only_fields(item),
             }
+
+    def _rule_only_fields(self, item: Any) -> dict[str, str]:
+        """What only the rules of intelligent playlists ask for."""
+        return {
+            "AlbumArtist": self.album_artist_map.get(getattr(item, "album_id", None), ""),
+            "OriginalArtist": self.artist_map.get(getattr(item, "org_artist_id", None), ""),
+            "MixName": getattr(item, "subtitle", None) or "",
+            "ReleaseDate": getattr(item, "release_date", None) or "",
+            "DateCreated": getattr(item, "date_created", None) or "",
+        }
 
     # Rekordbox POSITION_MARK convention, shared by xml_generator.py and
     # TimelineCanvas.jsx — Num -1 is a memory cue, 0-7 are hot cues A-H.
@@ -920,166 +942,19 @@ class LiveRekordboxDB:
             logger.warning("_get_smart_playlist_tracks: No xml_rules provided")
             return []
 
-        rules = self._parse_smart_rules(xml_rules)
-        if not rules:
-            logger.warning("_get_smart_playlist_tracks: Failed to parse rules")
-            return []
-
-        logger.debug(f"Filtering with rules: {rules}")
-        filtered = []
-        for _tid, track in self.tracks.items():
-            if self._apply_smart_rules(track, rules):
-                filtered.append(track)
-
+        test = self.smart_list_test(xml_rules)
+        filtered = [track for track in self.tracks.values() if test(track)] if test else []
         logger.debug(f"Dynamic filter complete. Found {len(filtered)} matches.")
         return filtered
 
-    def _parse_smart_rules(self, xml_str):
+    @staticmethod
+    def smart_list_test(xml_rules: str) -> TrackTest | None:
+        """A stored rule as a test for one of ``tracks``; None when it cannot be read."""
         try:
-            root = ET.fromstring(xml_str)
-            logical_op = int(root.get("LogicalOperator", "1"))
-            conditions = []
-            for cond in root.findall("CONDITION"):
-                # Rekordbox uses PropertyName, not RuleId in some versions/XML formats
-                rule_id = cond.get("PropertyName") or cond.get("RuleId")
-                conditions.append(
-                    {
-                        "RuleId": rule_id,
-                        "Operator": int(cond.get("Operator", "1")),
-                        "ValueLeft": cond.get("ValueLeft"),
-                        "ValueRight": cond.get("ValueRight"),
-                        "ValueUnit": cond.get("ValueUnit"),
-                    }
-                )
-            res = {"op": logical_op, "conditions": conditions}
-            # logger.info(f"Parsed smart rules: {res}")
-            return res
-        except Exception as e:
-            logger.error(f"Error parsing smart list XML: {e}")
+            return track_test(parse_smart_list(xml_rules))
+        except SmartListError as e:
+            logger.error("Intelligent playlist rule cannot be read: %s", e)
             return None
-
-    def _apply_smart_rules(self, track, rules):
-        logical_op = rules["op"]
-        conditions = rules["conditions"]
-
-        if not conditions:
-            return True
-
-        # logger.debug(f"Applying rules to track: {track.get('Title')}")
-
-        # LogicalOperator 1 = all conditions, 2 = any (Rekordbox)
-        if logical_op == 1:
-            return all(self._check_condition(track, cond) for cond in conditions)
-        else:
-            return any(self._check_condition(track, cond) for cond in conditions)
-
-    # Rekordbox intelligent-list rules (djmdPlaylist.SmartList, <CONDITION Operator=...>).
-    # Operator codes as Rekordbox writes them (same table as pyrekordbox db6/smartlist.py):
-    # 1 is, 2 is not, 3 greater, 4 less, 5 in range, 6 in the last, 7 not in the last,
-    # 8 contains, 9 does not contain, 10 starts with, 11 ends with. myTag uses 8 / 9.
-    # Measured 2026-11-28 on a 5041-track library: the older table here (1 = contains,
-    # 3 = equals, 4 = not equals) got 13 of its 38 intelligent lists wrong.
-    SMART_PROPERTIES: ClassVar[dict[str, tuple[str, str]]] = {
-        "artist": ("Artist", "text"),
-        "album": ("Album", "text"),
-        "genre": ("Genre", "text"),
-        "label": ("Label", "text"),
-        "key": ("Key", "text"),
-        "name": ("Title", "text"),
-        "comments": ("Comment", "text"),
-        "remixedBy": ("Remixer", "text"),
-        "producer": ("Composer", "text"),
-        "fileName": ("path", "file"),
-        "bpm": ("BPM", "bpm"),
-        "rating": ("Rating", "number"),
-        "grouping": ("ColorID", "number"),  # Rekordbox colour label
-        "duration": ("TotalTime", "number"),  # seconds
-        "counter": ("PlayCount", "number"),
-        "year": ("ReleaseYear", "number"),
-        "stockDate": ("StockDate", "date"),
-        "myTag": ("TagIDs", "tag"),
-        "title": ("Title", "text"),  # spellings older app code wrote
-        "comment": ("Comment", "text"),
-    }
-    _SMART_UNIT_DAYS: ClassVar[dict[str, int]] = {"day": 1, "week": 7, "month": 30, "year": 365}
-
-    def _check_condition(self, track, cond):
-        prop = self.SMART_PROPERTIES.get(cond["RuleId"])
-        if not prop:
-            logger.debug("_check_condition: unknown rule_id=%r — skipped", cond["RuleId"])
-            return False
-        field, kind = prop
-        op = cond["Operator"]
-        val_l = cond["ValueLeft"] or ""
-        val_r = cond["ValueRight"] or ""
-        value = track.get(field)
-
-        if kind == "tag":
-            # SmartList XML carries large ids as signed 32-bit ("-315944554"); rbox
-            # hands out the unsigned form ("3979022742"). Same bit pattern.
-            try:
-                n = int(val_l)
-                tag = str(n & 0xFFFFFFFF) if n < 0 else str(n)
-            except ValueError:
-                tag = val_l
-            has = tag in (value or [])
-            return has if op == 8 else (not has if op == 9 else False)
-
-        if kind in ("text", "file"):
-            text = str(value or "")
-            if kind == "file":
-                text = Path(text.replace("\\", "/")).name
-            text, needle = text.casefold(), val_l.casefold()
-            if op == 1:
-                return text == needle
-            if op == 2:
-                return text != needle
-            if op == 8:
-                return needle in text
-            if op == 9:
-                return needle not in text
-            if op == 10:
-                return text.startswith(needle)
-            if op == 11:
-                return text.endswith(needle)
-            return False
-
-        if kind == "date":
-            day = str(value or "")[:10]
-            if not day:
-                return False
-            if op in (6, 7):
-                days = self._SMART_UNIT_DAYS.get(str(cond.get("ValueUnit") or "").lower())
-                try:
-                    cutoff = date.fromordinal(date.today().toordinal() - int(val_l) * days)
-                except (TypeError, ValueError):
-                    return False
-                return (day >= cutoff.isoformat()) if op == 6 else (day < cutoff.isoformat())
-            left, right = val_l[:10], val_r[:10]
-            return {
-                1: day == left,
-                2: day != left,
-                3: day > left,
-                4: day < left,
-                5: left <= day <= right,
-            }.get(op, False)
-
-        # Numbers. An empty value counts as 0 ("rating is <empty>" = no stars).
-        try:
-            num = float(value or 0)
-            left = float(val_l or 0)
-            right = float(val_r or 0)
-        except (TypeError, ValueError):
-            return False
-        if kind == "bpm":
-            num = round(num * 100)  # rules store BPM x 100
-        return {
-            1: num == left,
-            2: num != left,
-            3: num > left,
-            4: num < left,
-            5: left <= num <= right,
-        }.get(op, False)
 
     def get_track_details(self, tid: str) -> dict[str, Any] | None:
         return self.tracks.get(tid)
