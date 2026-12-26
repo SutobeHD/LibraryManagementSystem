@@ -767,6 +767,7 @@ Genre suggestions from the genre-atlas snapshot (read-only, explainable).
 - `GenreAtlas` — In-memory index over the atlas snapshot.
 - `  GenreAtlas.load()`
 - `  GenreAtlas.info()`
+- `  GenreAtlas.library_counts()` — Tracks per atlas genre id, given the genre tag of every library track.
 - `  GenreAtlas.suggest()` — Ranked candidate genres with reasons.
 - `get_atlas()` — Process-wide atlas instance (the snapshot is read-only at runtime).
 - `library_spelling()` — The user's own spelling of a candidate genre if the library already uses it.
@@ -2987,6 +2988,12 @@ Shows what the backend did to the XML library file on its own: another program h
 
 - `useLibraryNotices()` — Shows what the backend did to the XML library file on its own: another program had replaced it (a d…
 
+### `frontend/src/hooks/useLoadedRow.js`
+
+The track row whose audio a player has loaded.
+
+- `useLoadedRow()` — The track row whose audio a player has loaded.
+
 ### `frontend/src/hooks/useTaskPolling.js`
 
 useTaskPolling — one shared poller per endpoint for background-task status.
@@ -3091,8 +3098,8 @@ Answer shapes of POST /api/library/smart-playlists (app/services.py).
 Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views.
 
 - `LIBRARY_TRACKS_CHANGED_EVENT()` — Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind oth…
-- `announceLibraryTracksChanged()` — Tells every listener that library rows changed (file path, comment) or were added.
-- `onLibraryTracksChanged()` — Calls `handler` on every announcement; returns the function that stops it.
+- `announceLibraryTracksChanged()` — Tells every listener that library rows changed or were added.
+- `onLibraryTracksChanged()` — Calls `handler(changes)` on every announcement; `changes` is an empty list when the announcer did n…
 - `reloadOnLibraryTracksChanged()` — Re-reads the one item a view has open (the Artist Hub's artist page) on every announcement, and not…
 
 ### `frontend/src/utils/libraryEvents.test.js`
@@ -3130,9 +3137,12 @@ pollUntil: the boot read of the remembered library mode waits with it until the 
 
 Ranking mode without the DOM: what the view shows for a queue, and what a save did (stay on the track or go on).
 
-- `emptyQueueText()` — export const rankingQueue = (rows, mode) => { const tracks = rows.map((row) => (row.ID ?
-- `queueProgress()` — export const rankingScreen = (sourceState, index, total) => { if (sourceState !== 'ready') return s…
-- `createSaveGate()` — export const changedMyTags = (stored, current) => { if (!stored || !current) return null; const bef…
+- `formOf()` — export const rankingQueue = (rows, mode) => { const tracks = rows.map((row) => (row.ID ?
+- `changedFields()` — What the user changed on the track; the rest is not sent, it may be out of date here.
+- `followRow()` — The value of one edit field after a batch turned the open row `before` into `after`: an edit that i…
+- `rankingScreen()` — export const emptyQueueText = (sourceTotal, mode) => { if (sourceTotal === 0) return 'This source h…
+- `changedMyTags()` — export const queueProgress = (index, total) => { if (total <= 0) return { label: '0 tracks', percen…
+- `createSaveGate()` — One save at a time, across source changes: a save outlives the queue it started in.
 - `saveRankedTrack()` — Writes one ranked track.
 
 ### `frontend/src/utils/rankingSession.test.js`
@@ -3172,6 +3182,19 @@ What POST /api/audio/render answered, in words for the user.
 
 *(no module docstring)*
 
+### `frontend/src/utils/rowOverrides.js`
+
+Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id -> {base, fields, merged} map instead of writes into the `t…
+
+- `trackIdOf()`
+- `baseOf()`
+- `withOverride()`
+- `rollBackOverride()` — export function keepOverrides(map, tracks) { if (map.size === 0) return map; const present = new Se…
+
+### `frontend/src/utils/rowOverrides.test.js`
+
+rowOverrides: an edit made in the table survives a batch rename / comment of the same row, a reload of the list still drops it.
+
 ### `frontend/src/utils/settingsEvents.js`
 
 settingsEvents — app-wide notice that /api/settings was saved.
@@ -3187,6 +3210,17 @@ theme — UI skin selection (per device, localStorage).
 - `getStoredTheme()`
 - `applyTheme()`
 - `setTheme()`
+
+### `frontend/src/utils/trackRefresh.js`
+
+Brings track rows a view already holds up to date after a batch changed them (utils/libraryEvents.js), without reading the library again.
+
+- `refreshTracks()` — export const refreshTrack = (track, changes) => { if (!track || !changes?.length) return track; ret…
+- `isSameSelection()` — True when `next` is the selected track `prev` itself or came out of it through refreshTrack: the sa…
+
+### `frontend/src/utils/trackRefresh.test.js`
+
+trackRefresh: rows a view holds take the new path / comment after a batch, keep their order, and a refreshed row can be told from a new sel…
 
 ### `frontend/src/utils/trackSearch.js`
 
@@ -5836,6 +5870,15 @@ Tests for app.genre_atlas: matching logic on a synthetic atlas + integrity of th
 - `test_snapshot_suggests_hard_house_for_daddy_trance()`
 - `test_snapshot_bare_raw_label_resolves_by_tempo()` — 'Raw' is a tag (raw techno, hard techno, rawstyle, ...), not an alias of one genre.
 - `test_snapshot_suggests_hard_bounce_for_240kmh_upload()`
+- `test_library_counts_use_the_library_spelling_rule()`
+- `test_ties_follow_the_library_then_the_bpm_distance()`
+- `test_without_a_tagged_library_only_the_bpm_distance_orders()`
+- `test_same_distance_falls_back_to_the_genre_id()`
+- `test_the_library_never_beats_a_better_score()`
+- `test_snapshot_ambiguous_label_offers_its_own_genre()`
+- `test_snapshot_longer_label_does_not_offer_the_shorter_genre()`
+- `test_snapshot_labels_without_an_own_genre_stay_as_they_are()`
+- `test_snapshot_every_label_offers_the_genre_of_the_same_name()`
 
 ### `tests/test_genre_atlas_routes.py`
 
@@ -5848,6 +5891,8 @@ Route tests for the genre-atlas hints (app/main.py).
 - `test_track_route_404_for_unknown_track()`
 - `test_track_route_fills_library_spelling()`
 - `test_track_route_library_genre_none_without_match()`
+- `test_track_route_orders_ties_by_the_library_and_follows_edits()`
+- `test_track_route_does_not_count_the_track_itself()`
 
 ### `tests/test_genre_hint_accuracy.py`
 
@@ -5857,6 +5902,7 @@ The accuracy measurement counts what it claims to count (scripts/genre_hint_accu
 - `test_strip_my_tags_keeps_the_rest_of_the_comment()`
 - `test_truth_uses_the_feature_normalisation()`
 - `test_my_tags_do_not_count_as_a_blind_hit()`
+- `test_ties_use_the_library_without_the_measured_track()`
 - `test_real_appdata_is_refused()`
 
 ### `tests/test_import_auto_export.py`
