@@ -36,7 +36,10 @@ import useDawKeyhandlers from './useDawKeyhandlers';
 import useDawShortcuts from './useDawShortcuts';
 import useTrackLoader from './useTrackLoader';
 import { usePlayheadClock } from './usePlayheadClock';
+import useLoadedRow from '../../hooks/useLoadedRow';
+import { onLibraryTracksChanged } from '../../utils/libraryEvents';
 import { log } from '../../utils/log';
+import { refreshTrack } from '../../utils/trackRefresh';
 
 const DawScrollbar = lazy(() => import('./DawScrollbar'));
 
@@ -98,11 +101,35 @@ const DjEditDaw = ({ track: initialTrack, active = true, onTrackTaken }) => {
         asking,
     } = useDawProject({ state, dispatch, setActiveTrack, active });
 
-    // A pick in another view. It is handed back once it is decided (loaded or refused), so
-    // picking the same row again is a new pick.
+    // A pick in another view. The same track with a new path (Smart Rename) is not a new
+    // selection: loading it again would throw the unsaved edit away.
+    const pickedTrack = useLoadedRow(initialTrack, true);
+    // A pick is handed back once it is decided (loaded or refused), so picking the same row
+    // again is a new pick.
     useEffect(() => {
-        if (initialTrack) pickTrack(initialTrack).then(() => onTrackTaken?.(initialTrack));
-    }, [initialTrack]);
+        if (pickedTrack) pickTrack(pickedTrack).then(() => onTrackTaken?.(pickedTrack));
+    }, [pickedTrack]);
+
+    // Smart Rename moved the open file: export and save need its new path.
+    useEffect(
+        () =>
+            onLibraryTracksChanged((changes) => {
+                const { filepath } = refreshTrack(state.trackMeta, changes);
+                if (filepath !== state.trackMeta.filepath) {
+                    dispatch({ type: 'SET_TRACK_META', payload: { filepath } });
+                }
+                // Picked, but its audio is not here (loading, or failed): from the new path.
+                const id = activeTrack?.TrackID || activeTrack?.ID || activeTrack?.id;
+                const moved = refreshTrack(activeTrack, changes);
+                if (
+                    moved?.path !== activeTrack?.path &&
+                    String(id) !== String(state.trackMeta.id)
+                ) {
+                    setActiveTrack(moved);
+                }
+            }),
+        [state.trackMeta, activeTrack]
+    );
 
     // ── LIFECYCLE CLEANUP ──
     useEffect(() => {
