@@ -2912,7 +2912,8 @@ Key matching of the Track-Editor page.
 
 Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 
-- `neighbourIndex()` — Pure helpers of the Track-Editor page: times, list order, grid and status texts.
+- `openIndex()` — export function formatClock(seconds) { const ms = Math.max(0, Math.round((Number(seconds) || 0) * 1…
+- `neighbourIndex()` — Index of the track `dir` (-1 / 1) steps from the open one in the shown order, or -1.
 - `openStep()` — What opening `next` changes while track `openId` is shown.
 - `libraryKeyOf()` — Key of the loaded library, '' without one.
 - `libraryStep()` — What the page does when the library key goes from `seen.now` to `key`; `seen.last` is the last one …

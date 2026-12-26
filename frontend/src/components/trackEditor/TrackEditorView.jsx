@@ -124,7 +124,8 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
     const [source, setSource] = useState(COLLECTION);
     const [opened, setOpened] = useState(null);
     const [sorted, setSorted] = useState([]);
-    const [row, setRow] = useState(-1);
+    // `{ item, index }` of the open row, see openIndex.
+    const [openRow, setOpenRow] = useState(null);
     const [autoplay, setAutoplay] = useState(false);
     // Key of the wave that plays, '' while none does.
     const [playingKey, setPlayingKey] = useState('');
@@ -146,7 +147,7 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
     const show = useCallback(
         (next, options) => {
             const step = openStep(trackId, next, options);
-            setRow(step.row);
+            setOpenRow(step.openRow);
             if (!step.load) return;
             setTrack(next);
             setAutoplay(step.autoplay);
@@ -262,8 +263,8 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
         [waveKey]
     );
 
-    const previousRow = neighbourIndex(sorted, trackId, -1, row);
-    const nextRow = neighbourIndex(sorted, trackId, 1, row);
+    const previousRow = neighbourIndex(sorted, trackId, -1, openRow);
+    const nextRow = neighbourIndex(sorted, trackId, 1, openRow);
     const goTo = (at) => {
         if (at < 0) return;
         // `autoplay`: the track before this one was still loading.
@@ -396,6 +397,7 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                     onSource={setSource}
                     opened={opened}
                     markedId={trackId}
+                    markedRow={openRow}
                     onOpen={openFromList}
                     onOpenStudio={onOpenStudio}
                     onSorted={setSorted}

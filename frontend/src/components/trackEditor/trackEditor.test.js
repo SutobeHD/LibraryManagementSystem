@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { HOT_CUE_COLORS } from '../../audio/dawState/helpers.js';
 import { announceSoundStart, onOtherSoundStart } from '../../utils/soundEvents.js';
+import { withOverride } from '../../utils/rowOverrides.js';
 import computeBeats from '../waveform/computeBeats.js';
 import { buildMarkers, cueColor, namesThatFit } from './cueMarkers.js';
 import { editorKeyAction, focusIsElsewhere, stepTime } from './editorKeys.js';
@@ -17,6 +18,7 @@ import {
     libraryStep,
     needsPoll,
     neighbourIndex,
+    openIndex,
     openStep,
     refreshRows,
     sourceLabel,
@@ -135,23 +137,57 @@ test('previous / next follow the shown order', () => {
     assert.equal(neighbourIndex(list, 'a', -1), -1);
     assert.equal(neighbourIndex(list, 'c', 1), -1);
     // The second "a" of a playlist goes on to "c", not back to "b".
-    assert.equal(neighbourIndex(list, 'a', 1, 2), 3);
-    assert.equal(neighbourIndex(list, 'a', 1, 1), 1);
-    assert.equal(neighbourIndex(list, 'x', 1), -1);
+    assert.equal(neighbourIndex(list, 'a', 1, { item: list[2], index: 2 }), 3);
+    assert.equal(neighbourIndex(list, 'a', 1, { item: list[1], index: 1 }), 1);
     assert.equal(neighbourIndex([], 'a', 1), -1);
+    assert.equal(neighbourIndex(list, '', 1), -1);
+});
+
+test('an open track outside the list leads into it', () => {
+    const list = [{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }];
+    const openRow = { item: { id: 'a7' }, index: 1 };
+    assert.equal(openIndex(list, 'a7', openRow), -1);
+    assert.equal(neighbourIndex(list, 'a7', 1, openRow), 0);
+    assert.equal(neighbourIndex(list, 'a7', -1, openRow), 2);
+});
+
+test('the open row of a track listed twice is the one that was opened', () => {
+    const list = [{ id: 'a' }, { id: 'b' }, { id: 'a' }, { id: 'c' }];
+    const { openRow } = openStep('', list[2], { list });
+    assert.equal(openIndex(list, 'a', openRow), 2);
+    assert.equal(openIndex(list, 'a'), 0);
+    // Previous from "c".
+    const back = neighbourIndex(list, 'c', -1, { item: list[3], index: 3 });
+    assert.equal(openIndex(list, 'a', openStep('c', list[back], { list }).openRow), 2);
+    // Sorted or searched: the same object at another place.
+    assert.equal(openIndex([list[0], list[2]], 'a', openRow), 1);
+    // Read again: new objects at the same places.
+    const fresh = list.map((t) => ({ ...t }));
+    assert.equal(openIndex(fresh, 'a', openRow), 2);
+    // Edited in place (e.g. BPM): the table hands over a copy.
+    const { merged } = withOverride(new Map(), list[2], { BPM: 128 }).get('a');
+    assert.equal(openIndex(list, 'a', openStep('', merged, { list }).openRow), 2);
 });
 
 test('opening the open track again keeps its wave and only moves the row', () => {
     const list = [{ id: 'a' }, { ID: 'b' }, { id: 'a' }];
-    assert.deepEqual(openStep('a', list[0], { list }), { load: false, row: 0 });
+    const rowAt = (index) => ({ item: list[index], index });
+    assert.deepEqual(openStep('a', list[0], { list }), { load: false, openRow: rowAt(0) });
     // The second "a" of a playlist, not the first one.
-    assert.deepEqual(openStep('a', list[2], { list, play: true }), { load: false, row: 2 });
+    assert.deepEqual(openStep('a', list[2], { list, play: true }), {
+        load: false,
+        openRow: rowAt(2),
+    });
     assert.deepEqual(openStep('a', list[1], { list, play: true }), {
         load: true,
-        row: 1,
+        openRow: rowAt(1),
         autoplay: true,
     });
-    assert.deepEqual(openStep('', { id: 'a' }), { load: true, row: -1, autoplay: false });
+    assert.deepEqual(openStep('', { id: 'a' }), {
+        load: true,
+        openRow: { item: { id: 'a' }, index: -1 },
+        autoplay: false,
+    });
 });
 
 test('another library replaces what was read, the same one only refreshes it', () => {

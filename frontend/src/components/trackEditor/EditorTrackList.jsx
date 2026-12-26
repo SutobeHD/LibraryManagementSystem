@@ -26,6 +26,7 @@ const EditorTrackList = ({
     onSource,
     opened,
     markedId,
+    markedRow,
     onOpen,
     onOpenStudio,
     onSorted,
@@ -110,12 +111,13 @@ const EditorTrackList = ({
                 defaultColumnIds={COLUMNS}
                 minWidth={MIN_WIDTH}
                 markedId={markedId}
+                markedRow={markedRow}
                 onEditTrack={onOpen}
                 onOpenStudio={onOpenStudio}
                 onSortedTracksChange={onSorted}
             />
         ),
-        [source, opened?.serial, shown, markedId, onOpen, onOpenStudio, onSorted]
+        [source, opened?.serial, shown, markedId, markedRow, onOpen, onOpenStudio, onSorted]
     );
 
     return (

@@ -1,4 +1,5 @@
 // Pure helpers of the Track-Editor page: times, list order, grid and status texts.
+import { baseOf } from '../../utils/rowOverrides.js';
 
 /** Seconds -> "05:47.820" (minutes run past 59: "72:10.000"). */
 export function formatClock(seconds) {
@@ -12,30 +13,43 @@ export function formatClock(seconds) {
 export const editorTrackId = (t) => String(t?.id || t?.ID || '');
 
 /**
- * Index of the track `dir` (-1 / 1) steps from `id` in the shown order, or -1.
- * A playlist may hold a track twice; `hint` is the row the last step landed on.
+ * Index of the open track `id` in the shown order, or -1. A playlist may hold it twice;
+ * `openRow` (`{ item, index }` of openStep) tells which one: by object, which survives
+ * sorting and searching, else by index, which survives a list that was read again.
  */
-export function neighbourIndex(tracks, id, dir, hint = -1) {
+export function openIndex(tracks, id, openRow = null) {
     if (!id || !tracks?.length) return -1;
-    const at =
-        hint >= 0 && editorTrackId(tracks[hint]) === id
-            ? hint
-            : tracks.findIndex((t) => editorTrackId(t) === id);
-    if (at < 0) return -1;
+    const at = openRow ? tracks.indexOf(openRow.item) : -1;
+    if (at >= 0 && editorTrackId(tracks[at]) === id) return at;
+    if (editorTrackId(tracks[openRow?.index]) === id) return openRow.index;
+    return tracks.findIndex((t) => editorTrackId(t) === id);
+}
+
+/**
+ * Index of the track `dir` (-1 / 1) steps from the open one in the shown order, or -1.
+ * An open track that is not in the list (another library, a search that hides it) sits
+ * outside of it: next is the first row, previous the last.
+ */
+export function neighbourIndex(tracks, id, dir, openRow = null) {
+    if (!id || !tracks?.length) return -1;
+    const at = openIndex(tracks, id, openRow);
+    if (at < 0) return dir > 0 ? 0 : tracks.length - 1;
     const next = at + dir;
     return next >= 0 && next < tracks.length ? next : -1;
 }
 
 /**
  * What opening `next` changes while track `openId` is shown. The open track keeps its
- * wave, so its sound and its Play button too: only the row in `list` moves.
+ * wave, so its sound and its Play button too: only the open row moves.
  */
 export function openStep(openId, next, { list = null, play = false } = {}) {
-    // By object, not by id: a playlist may hold the track twice.
-    const row = list ? list.indexOf(next) : -1;
+    // By object, not by id: a playlist may hold the track twice. A row edited in place is
+    // handed over as a copy, the list holds its base.
+    const item = baseOf(next);
+    const openRow = { item, index: list ? list.indexOf(item) : -1 };
     return editorTrackId(next) === openId
-        ? { load: false, row }
-        : { load: true, row, autoplay: play };
+        ? { load: false, openRow }
+        : { load: true, openRow, autoplay: play };
 }
 
 /**

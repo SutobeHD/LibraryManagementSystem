@@ -24,6 +24,7 @@ import {
 import { useContextMenu } from './shared/ContextMenu';
 import { MENU_ACTIONS } from './shared/menuActions';
 import { columnMenuItems, trackMenuItems } from './shared/viewMenus';
+import { openIndex } from './trackEditor/editorModel';
 import { openTrackEditor } from './trackEditor/openTrackEditor';
 
 // `defaultHidden` columns stay off until switched on in the header's right-click menu,
@@ -189,7 +190,9 @@ const TrackTable = ({
     defaultColumnIds,
     minWidth = 800,
     // Track the embedding view has open: its row is marked and kept in sight.
+    // `markedRow` tells which one when the list holds it twice (openIndex).
     markedId,
+    markedRow,
 }) => {
     const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
     const [selectedKey, setSelectedKey] = useState(null);
@@ -405,11 +408,8 @@ const TrackTable = ({
     });
 
     const markedIndex = useMemo(
-        () =>
-            markedId
-                ? sortedTracks.findIndex((t) => String(trackIdOf(t)) === String(markedId))
-                : -1,
-        [markedId, sortedTracks]
+        () => openIndex(sortedTracks, markedId, markedRow),
+        [markedId, markedRow, sortedTracks]
     );
     useEffect(() => {
         const box = scrollRef.current;
