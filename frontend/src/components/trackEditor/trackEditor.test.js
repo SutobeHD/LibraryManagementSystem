@@ -167,6 +167,17 @@ test('another library replaces what was read, the same one only refreshes it', (
     assert.equal(libraryStep({ last: xml, now: xml }, xml), '');
 });
 
+test('an import into the same XML file is another library', () => {
+    const status = { loaded: true, mode: 'xml', path: 'rekordbox.xml', tracks: 1 };
+    const first = libraryKeyOf({ ...status, replaced: 1 });
+    const second = libraryKeyOf({ ...status, replaced: 2 });
+    assert.equal(libraryStep({ last: first, now: first }, second), 'replace');
+    // Unload, then import.
+    assert.equal(libraryStep({ last: first, now: '' }, second), 'replace');
+    // An edit changes the counts, not the library.
+    assert.equal(libraryKeyOf({ ...status, replaced: 1, tracks: 2 }), first);
+});
+
 test('a refresh asks again after a settled answer', () => {
     const edits = { cues: { state: 'ok' }, grid: { state: 'none' } };
     assert.equal(isSettled({ status: 'ready', edits, attempt: 0 }, 0), true);

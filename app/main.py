@@ -1171,13 +1171,15 @@ def _replace_and_load_xml(src: BinaryIO, target_path: Path) -> Path | None:
     with db_lock():
         if not db.xml_db.flush():
             raise HTTPException(500, "Could not save the current library; nothing was replaced.")
-        return replace_library_xml(
+        backup = replace_library_xml(
             src,
             target_path,
             db.load_library,
             _STREAM_CHUNK_BYTES,
             lambda: db.xml_db.load_error,
         )
+        db.replaced_count += 1
+        return backup
 
 
 @app.post("/api/xml/import", dependencies=[Depends(require_session)])
@@ -4739,6 +4741,7 @@ def get_lib_status():
         "loaded": db.loaded,
         "mode": db.mode,
         "path": str(db.xml_path) if db.mode == "xml" else str(db.live_db_path),
+        "replaced": db.replaced_count,
         "tracks": len(db.active_db.tracks) if db.active_db else 0,
         "playlists": len(db.active_db.playlists) if db.active_db else 0,
         "loading_current_item": getattr(db.active_db, "loading_status", "Idle")

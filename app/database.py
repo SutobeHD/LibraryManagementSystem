@@ -1192,6 +1192,9 @@ class RekordboxDB:
     _tracks_memo: tuple[dict[Any, Any], int, int, dict[Any, Any]] | None = None
     # (settings-file stat key, hide_streaming)
     _hide_streaming_cache: tuple[tuple[Any, ...], bool] | None = None
+    # How often an import or "new library" put another library in place. Both write the same
+    # file (rekordbox.xml), so mode and path alone do not tell the old library from the new.
+    replaced_count: int = 0
 
     def __init__(self):
         # Discover Live DB path
@@ -1401,6 +1404,7 @@ class RekordboxDB:
         self.xml_db.start_empty(target, state)
         self.mode = "xml"
         self.loaded = True
+        self.replaced_count += 1
         logger.info("Created new empty library at %s (old file kept as %s)", target, kept)
         return kept
 

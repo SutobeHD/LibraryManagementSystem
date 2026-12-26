@@ -300,7 +300,7 @@
 | `frontend/src/components/WaveformEditor.jsx` | Waveform editor used by Ranking mode (simpleMode): master + overview WaveSurfer, 3-band layers. |
 | `frontend/src/components/XmlCleanReport.jsx` | *(no module docstring)* |
 | `frontend/src/components/XmlCleanView.jsx` | *(no module docstring)* |
-| `frontend/src/components/XmlImportView.jsx` | *(no module docstring)* |
+| `frontend/src/components/XmlImportView.jsx` | XML mode, "Import": loads a Rekordbox XML as the library (POST /api/xml/import). |
 | `frontend/src/components/artistHub/ArtistDetail.jsx` | *(no module docstring)* |
 | `frontend/src/components/artistHub/ArtistLinks.jsx` | *(no module docstring)* |
 | `frontend/src/components/artistHub/AssignArtistModal.jsx` | assignArtistModal — "Artist zuordnen…" from any track table in the app. |

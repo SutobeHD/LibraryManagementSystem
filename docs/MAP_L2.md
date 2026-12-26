@@ -2797,7 +2797,8 @@ Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 
 - `neighbourIndex()` — Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 - `openStep()` — What opening `next` changes while track `openId` is shown.
-- `libraryStep()` — export const libraryKeyOf = (status) => status?.loaded ?
+- `libraryKeyOf()` — Key of the loaded library, '' without one.
+- `libraryStep()` — What the page does when the library key goes from `seen.now` to `key`; `seen.last` is the last one …
 - `flattenPlaylists()` — export function refreshRows(rows, library) { const byId = new Map((library || []).map((t) => [edito…
 - `gridNotice()` — export function gridEntries(grid) { if (grid?.state !== 'ok') return []; return (grid.items || []).…
 - `sourceLabel()` — export function cueNotice(cues, none) { if (!cues || cues.state === 'loading') return 'Cues loading…
@@ -3423,7 +3424,7 @@ Waveform editor used by Ranking mode (simpleMode): master + overview WaveSurfer,
 
 ### `frontend/src/components/XmlImportView.jsx`
 
-*(no module docstring)*
+XML mode, "Import": loads a Rekordbox XML as the library (POST /api/xml/import).
 
 ### `frontend/src/components/artistHub/ArtistDetail.jsx`
 
@@ -8635,6 +8636,7 @@ POST /api/xml/import: refuse a live library, never lose the previous XML library
 - `xml_db()` — XML library loaded from ``rekordbox.xml`` in the cwd, like the default XML mode.
 - `test_live_library_is_refused_and_no_file_written()`
 - `test_upload_becomes_the_library_and_the_old_file_is_kept()`
+- `test_status_tells_an_imported_library_from_the_one_before()` — Every import writes rekordbox.xml: mode and path stay, only ``replaced`` moves.
 - `test_bad_upload_is_400_and_changes_nothing()`
 - `test_failed_load_puts_the_old_file_back()`
 - `test_upload_that_breaks_halfway_leaves_the_old_library_open()` — The old file came back, but memory kept the upload's first track for the next save.

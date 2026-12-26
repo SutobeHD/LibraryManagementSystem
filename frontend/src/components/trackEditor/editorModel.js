@@ -38,9 +38,12 @@ export function openStep(openId, next, { list = null, play = false } = {}) {
         : { load: true, row, autoplay: play };
 }
 
-/** Key of the loaded library, '' without one; a mode or XML file switch changes it. */
+/**
+ * Key of the loaded library, '' without one. A mode or XML file switch changes it, and so does
+ * an import or a new library in the same file (`replaced` of GET /api/library/status).
+ */
 export const libraryKeyOf = (status) =>
-    status?.loaded ? `${status.mode || 'loaded'}|${status.path || ''}` : '';
+    status?.loaded ? `${status.mode || 'loaded'}|${status.path || ''}|${status.replaced ?? 0}` : '';
 
 /**
  * What the page does when the library key goes from `seen.now` to `key`; `seen.last` is
