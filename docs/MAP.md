@@ -44,6 +44,7 @@
 | `app/auth_db.py` | auth_db — sidecar-local store for per-device paired tokens (Phase-2 auth). |
 | `app/batch_worker.py` | Batch comment edits over the live library (``POST /api/tools/batch-comment``). |
 | `app/config.py` | *(no module docstring)* |
+| `app/data_dir.py` | The app's own per-user data folder, in one place. |
 | `app/database.py` | *(no module docstring)* |
 | `app/db_taste.py` | db_taste — sidecar store for per-user taste vectors (recommender-taste-llm M1, T1). |
 | `app/download_registry.py` | Download Registry — SQLite-based deduplication & analysis history log. |
@@ -441,6 +442,7 @@
 | `tests/test_clean_titles.py` | Clean titles: drop the artist from titles that repeat it, preview first. |
 | `tests/test_compare_rekordbox.py` | Unit tests for the pure comparison helpers in scripts/compare_rekordbox.py. |
 | `tests/test_cue_beatgrid_persistence.py` | Round-trip tests for the cue / beatgrid sidecar persistence. |
+| `tests/test_data_dir.py` | ``app/data_dir.py``: one data folder for all stores, moved by ``LMS_DATA_DIR``. |
 | `tests/test_database.py` | Tests for `app/database.py`. |
 | `tests/test_database_save_cache.py` | Perf contracts of `app/database.py`: cached settings read + coalesced XML saves. |
 | `tests/test_db_lock_concurrency.py` | Library writers serialise on ``db_lock``: a track edit vs an analysis write or a library load. |

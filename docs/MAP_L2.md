@@ -504,6 +504,14 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 
 *(no module docstring)*
 
+### `app/data_dir.py`
+
+The app's own per-user data folder, in one place.
+
+- `DataDirError` — No usable data folder: a bad ``LMS_DATA_DIR``, or a default that is not absolute.
+- `app_data_dir()` — ``LMS_DATA_DIR`` when set, else the per-user data folder (Windows: ``%LOCALAPPDATA%``).
+- `app_cache_dir()` — ``Cache`` below ``LMS_DATA_DIR`` when set, else the per-user cache folder.
+
 ### `app/database.py`
 
 *(no module docstring)*
@@ -5511,6 +5519,29 @@ Round-trip tests for the cue / beatgrid sidecar persistence.
 - `  TestEndpointsNoLongerFiveHundred.test_grid_save_route()`
 - `  TestEndpointsNoLongerFiveHundred.test_cue_save_still_requires_auth()`
 
+### `tests/test_data_dir.py`
+
+``app/data_dir.py``: one data folder for all stores, moved by ``LMS_DATA_DIR``.
+
+- `host()` — Fake default folders ``Local`` / ``Caches`` / ``Roaming``, ``LMS_DATA_DIR`` unset.
+- `test_default_is_the_per_user_data_folder()`
+- `test_default_is_appdata_and_the_data_folder_without_it()`
+- `test_default_of_the_anlz_cache()`
+- `test_default_is_what_platformdirs_answers()`
+- `test_the_variable_moves_every_store()`
+- `test_the_variable_moves_the_anlz_cache()`
+- `test_the_quality_db_pin_wins()`
+- `test_a_bad_value_is_an_error()`
+- `test_a_trailing_space_is_an_error_that_names_the_variable()` — cmd: ``set LMS_DATA_DIR=C:\x && python ...``.
+- `test_a_folder_without_write_permission_is_an_error()`
+- `test_the_guide_names_every_file_in_the_working_directory()` — A run on a copy writes these next to the code; the guide has to say so.
+- `test_only_data_dir_asks_platformdirs()` — A direct call would write to the real folder in a run on a copy.
+- `test_a_backend_with_the_variable_leaves_the_default_folder_alone()`
+- `test_a_backend_with_a_bad_value_does_not_start()`
+- `test_a_relative_default_is_an_error()`
+- `test_a_child_without_a_user_folder_stops()` — Windows: ``USERPROFILE`` without ``AppData/Local``.
+- `test_a_child_of_a_test_stays_in_the_sandbox()` — What conftest sets is enough for a child, also for one that drops the variable.
+
 ### `tests/test_database.py`
 
 Tests for `app/database.py`.
@@ -8459,11 +8490,11 @@ Batched master.db lookups in the USB scan / diff / legacy-export paths.
 - `  TestCalculateDiffBatching.test_one_open_and_constant_getter_calls()`
 - `  TestCalculateDiffBatching.test_local_tracks_carry_real_artist_names()`
 - `  TestCalculateDiffBatching.test_open_failure_returns_empty_without_second_open()`
-- `TestMatchUpdatesEquivalence`
-- `  TestMatchUpdatesEquivalence.test_randomised_fixture_matches_old_loop()`
-- `  TestMatchUpdatesEquivalence.test_first_usb_match_in_stick_order_wins()`
-- `  TestMatchUpdatesEquivalence.test_none_artist_on_stick_no_longer_crashes()`
-- `  TestMatchUpdatesEquivalence.test_key_computed_once_per_track()` — O(local + usb) — not O(to_add x usb).
+- `TestMatchUpdates`
+- `  TestMatchUpdates.test_randomised_fixture_matches_the_rule()`
+- `  TestMatchUpdates.test_first_usb_match_in_stick_order_wins()`
+- `  TestMatchUpdates.test_none_artist_on_stick_no_longer_crashes()`
+- `  TestMatchUpdates.test_key_computed_once_per_track()` — O(local + usb) — not O(to_add x usb).
 - `legacy_engine()`
 - `TestLegacyExportBatching`
 - `  TestLegacyExportBatching.test_constant_lookups_for_5k_tracks()`
@@ -8477,6 +8508,7 @@ Batched master.db lookups in the USB scan / diff / legacy-export paths.
 - `  FakeStickDb.get_playlists()`
 - `TestCalculateDiffEndToEnd`
 - `  TestCalculateDiffEndToEnd.test_same_artist_on_both_sides_is_unchanged()`
+- `  TestCalculateDiffEndToEnd.test_every_track_counts_once()`
 
 ### `tests/test_usb_manager.py`
 
@@ -8734,6 +8766,7 @@ Re-syncing a stick that already holds an export (PC test 2026-11-22).
 - `test_failed_onelibrary_stage_makes_the_sync_fail()`
 - `test_clean_sync_still_ends_on_complete()`
 - `test_diff_after_a_playlist_sync_is_empty_for_that_selection()`
+- `test_an_edited_track_is_one_update_after_a_sync()`
 - `test_files_already_on_the_stick_are_not_counted_as_copied()`
 - `test_diff_counts_the_folders_above_the_selection()`
 
