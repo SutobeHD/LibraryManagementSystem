@@ -1869,15 +1869,18 @@ Play history a player recorded on a stick, kept across a re-sync.
 
 USB Device Manager for Rekordbox Editor Pro.
 
+- `StickNotConnectedError` — The profile's stick is not in a fresh scan; its stored drive letter must not be used.
 - `refuse_reason_for_format()` — Why ``drive`` must not be formatted, or None if it may be.
 - `locked_sync()` — Req 24: Prevent concurrent access via explicit lock file.
 - `UsbDetector` — Scans Windows drives for Rekordbox-formatted USB devices.
 - `  UsbDetector.is_rekordbox_usb()` — Check if a drive has a PIONEER/rekordbox structure.
 - `  UsbDetector.scan()` — Scan all removable drives and return Rekordbox USB info.
+- `  UsbDetector.rescan()` — Scan without the cache.
 - `  UsbDetector.initialize_usb()` — Creates the PIONEER/rekordbox directory structure on the drive.
 - `UsbProfileManager` — Manages per-device sync profiles stored on disk.
 - `  UsbProfileManager.get_profiles()`
 - `  UsbProfileManager.get_profile()`
+- `  UsbProfileManager.resolve_connected()` — Stored profile with the drive and filesystem its stick has right now.
 - `  UsbProfileManager.save_profile()`
 - `  UsbProfileManager.delete_profile()`
 - `  UsbProfileManager.prune_duplicates()` — Collapse duplicate profiles + migrate to current device IDs.
@@ -8447,6 +8450,22 @@ Settings files on an initialized stick (PC test 2026-11-22).
 - `test_seed_never_overwrites_real_files()`
 - `test_seed_keeps_a_file_it_cannot_judge()` — Non-zero bytes are somebody's settings, even when we cannot parse them.
 - `test_sync_structure_repairs_a_stick_initialized_by_the_old_code()`
+
+### `tests/test_usb_stick_identity.py`
+
+USB actions only touch the stick the user picked, never the one that got its old letter.
+
+- `scan()` — The connected devices; tests edit the list.
+- `roots()` — Temp folders count as drive roots, as `E:` would.
+- `test_absent_stick_leaves_the_stick_on_its_old_letter_alone()`
+- `test_a_stick_on_a_new_letter_is_used_there()`
+- `test_reset_does_not_trust_a_cached_scan()` — Sticks swapped within the 3 s the scan is cached.
+- `test_rescan_does_not_take_over_a_scan_that_was_already_running()`
+- `test_a_probe_that_times_out_counts_as_not_connected()`
+- `test_a_profile_on_a_folder_works_without_a_scan_hit()`
+- `test_unknown_device_is_still_404()`
+- `test_only_sync_and_preview_create_a_profile()`
+- `test_drive_roots_and_folders_are_told_apart()`
 
 ### `tests/test_validate_real_world.py`
 
