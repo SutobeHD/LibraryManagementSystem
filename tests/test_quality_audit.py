@@ -724,7 +724,8 @@ def _child_decoder(
         proc = _REAL_POPEN([sys.executable, "-c", code], **kw)
         procs.append(proc)
         if ready is not None:
-            _wait_for(ready.exists, f"{ready.name} of the stand-in decoder")
+            _wait_for(lambda: ready.exists() or proc.poll() is not None, ready.name)
+            assert ready.exists(), f"stand-in decoder died at its start, rc={proc.returncode}"
         return proc
 
     monkeypatch.setattr(

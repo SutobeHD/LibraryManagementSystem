@@ -132,24 +132,27 @@ class _CountingDigest(bytes):
         return bytes.__hash__(self)
 
 
-def _grouping_work(n: int) -> int:
-    """Digest compares + hashes to group ``n`` paths of which about a third are duplicates."""
+def _grouping_work(n: int) -> tuple[int, float]:
+    """Digest compares + hashes, and CPU seconds, to group ``n`` paths, a third duplicates."""
     rng = random.Random(7)
     pool = n * 7 // 10
     fps = {f"C:/lib/{i:05d}.mp3": _CountingDigest(_digest(rng.randrange(pool))) for i in range(n)}
     _CountingDigest.eq_calls = _CountingDigest.hash_calls = 0
-    cpu = time.thread_time()  # this thread's CPU time: stands still while the PC does other work
-    assert main._group_duplicates(fps)
-    # About 5 ms. The counters miss a quadratic loop that compares no digest.
-    assert time.thread_time() - cpu < 1.0
-    return _CountingDigest.eq_calls + _CountingDigest.hash_calls
+    started = time.thread_time()
+    groups = main._group_duplicates(fps)
+    cpu_s = time.thread_time() - started
+    assert groups
+    return _CountingDigest.eq_calls + _CountingDigest.hash_calls, cpu_s
 
 
 def test_digest_grouping_is_linear_on_5k_paths() -> None:
     # Pairwise compare would be ~n^2/2 = 12.5M __eq__ calls, and 4x the work for 2x the paths.
-    work = _grouping_work(5000)
+    work, cpu_s = _grouping_work(5000)
     assert work <= 3 * 5000
-    assert work <= 2.5 * _grouping_work(2500)
+    assert work <= 2.5 * _grouping_work(2500)[0]
+    # For a quadratic loop that compares no digest. Normal: about 5 ms of this thread's CPU
+    # time, which stands still while the PC does other work.
+    assert cpu_s < 0.25
 
 
 # --- scan worker count + end-to-end scan ---
