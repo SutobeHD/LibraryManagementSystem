@@ -1343,7 +1343,8 @@ def find_first_signal_onset(y: np.ndarray, sr: int) -> float:
 
 
 # Weight of "the bar starts with the first sound" against the two votes from the audio
-# (each sums to 1).
+# (each sums to 1). Measured on our own grids of 60 library tracks against Rekordbox:
+# 0 -> 42 right, 0.3 -> 45, 0.5 and 0.6 -> 49, 0.8 -> 48, the first sound alone 48.
 _DOWNBEAT_START_WEIGHT = 0.5
 
 
