@@ -615,7 +615,8 @@ Open: T-2 (new package, needs the user), T-6 (SoundCloud mode), the benchmark ga
 - The energy rule is built and tested but contributes 0: neither `master.db` nor the XML stores `brightness`. The highest score today is 0.9.
 - Genre ignores case and outer spaces; an empty genre never matches (2588 of 5075 tracks have none).
 - A row needs two reasons (G4), so a track that shares only the key is not listed.
-- Other copies of the seed (same title and artist) are left out. Copies with a differently written title still appear, and copies among the candidates stay.
+- Other copies of the seed (same title and artist) are left out. Other recordings are listed once, as the best placed copy: 183 recordings of the library copy exist 2-3 times, 0 repeated rows over 600 random seeds, always 20 rows. Three of the 183 differ by more than 5 s in length (`Pegassi - 227kg`: 274 / 228 s) and are still treated as one. Copies with a differently written title still appear.
+- `key_strict` is no filter: only the same key scores, other keys can still appear through BPM + genre or tags (150 of 11951 rows over 600 seeds).
 - Streaming tracks follow the setting `hide_streaming`; rows carry a `streaming` flag, plus title, artist, BPM and key.
 - Scores are rounded to 6 digits. Ties: smaller BPM difference, then track id.
 - The event log lies in the user data folder of the app, not in `app_data/`.

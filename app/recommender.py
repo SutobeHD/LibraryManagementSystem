@@ -369,25 +369,34 @@ class Recommender:
         """Best ``limit`` library tracks after the seed, best first.
 
         Ties: smaller BPM difference, then track id. The order of the library does not
-        matter. The seed is left out, and so are other copies of it (same title and artist).
+        matter. A recording (same title and artist) is listed once, as its best placed copy;
+        the seed and its copies are left out. ``key_strict`` is no filter: only the same key
+        scores, but a track in another key can still appear through its other rules.
         """
         seed = self.seed(seed_id)
         weights = WEIGHTS_PRESETS[weights_preset]
-        seed_name = _recording(seed)
         ranked = []
         for cand in self.library:
             parts = contributions(seed, cand, weights, bpm_tol, key_strict)
             if len([p for p in parts if p >= REASON_THRESHOLD]) < MIN_REASONS:
                 continue
-            if cand.id == seed.id or (seed_name and _recording(cand) == seed_name):
+            if cand.id == seed.id:
                 continue
             distance = abs(cand.bpm - seed.bpm) if cand.bpm and seed.bpm else math.inf
             ranked.append((-_total(parts), distance, cand.id, cand))
         # Ids are unique, so the comparison never reaches the track itself.
-        best = heapq.nsmallest(limit, ranked)
+        heapq.heapify(ranked)
+        best: list[TrackFeatures] = []
+        taken = {_recording(seed)}
+        while ranked and len(best) < limit:
+            cand = heapq.heappop(ranked)[-1]
+            name = _recording(cand)
+            if name is not None and name in taken:
+                continue
+            taken.add(name)
+            best.append(cand)
         return [
-            score_pair(seed, cand, weights, bpm_tol, key_strict, self.tag_names)
-            for *_, cand in best
+            score_pair(seed, cand, weights, bpm_tol, key_strict, self.tag_names) for cand in best
         ]
 
 

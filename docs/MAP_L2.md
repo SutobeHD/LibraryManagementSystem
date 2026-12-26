@@ -7223,6 +7223,8 @@ Scoring rules of ``app/recommender.py``: key, BPM, genre, MyTag, energy, reasons
 - `test_rows_have_two_reasons_above_the_threshold()`
 - `test_candidates_without_bpm_or_key()`
 - `test_seed_and_its_copies_are_left_out()`
+- `test_a_recording_is_listed_once_and_the_limit_is_still_filled()`
+- `test_key_strict_only_scores_the_same_key_but_does_not_filter()`
 - `test_untitled_tracks_are_not_copies_of_each_other()`
 - `test_seed_errors()`
 - `test_library_with_only_the_seed()`

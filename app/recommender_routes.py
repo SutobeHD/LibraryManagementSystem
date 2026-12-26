@@ -86,6 +86,9 @@ def recommend_local(
 ) -> RecommendResponse:
     """Library tracks that mix well after ``track_id``, best first. One seed per request.
 
+    ``key_strict``: only the same key scores; other keys can still appear through BPM plus
+    genre or tags. A recording that is in the library twice is listed once.
+
     404: the seed is not in the library. 422: it has no BPM or key yet.
     """
     start = time.perf_counter()

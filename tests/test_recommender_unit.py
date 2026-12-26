@@ -265,9 +265,36 @@ def test_seed_and_its_copies_are_left_out() -> None:
     assert ids(Recommender(lib)) == ["other"]
 
 
+def test_a_recording_is_listed_once_and_the_limit_is_still_filled() -> None:
+    lib = [
+        track("seed"),
+        track("b", title="Getting Down", artist="Mischluft"),
+        track("a", title="getting down ", artist="Mischluft"),
+        track("far", title="Getting Down", artist="Mischluft", bpm=129.0),
+        track("next", bpm=130.0),
+        track("last", bpm=131.0),
+    ]
+    for order in (lib, lib[::-1]):
+        assert ids(Recommender(order), limit=2) == ["a", "next"]
+        assert ids(Recommender(order)) == ["a", "next", "last"]
+
+
+def test_key_strict_only_scores_the_same_key_but_does_not_filter() -> None:
+    lib = [
+        track("seed", genre="Techno"),
+        track("genre", camelot="9A", genre="Techno"),
+        track("bpm_only", camelot="9A"),
+    ]
+    rows = Recommender(lib).local("seed", key_strict=True)
+    assert [(r.track_id, [x.split()[0] for x in r.reasons]) for r in rows] == [
+        ("genre", ["bpm", "genre:"])
+    ]
+
+
 def test_untitled_tracks_are_not_copies_of_each_other() -> None:
     lib = [track("seed", title="", artist=""), track("b", title="", artist="")]
-    assert ids(Recommender(lib)) == ["b"]
+    lib.append(track("c", title="", artist=""))
+    assert ids(Recommender(lib)) == ["b", "c"]
 
 
 def test_seed_errors() -> None:
