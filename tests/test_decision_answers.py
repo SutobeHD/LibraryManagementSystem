@@ -272,9 +272,10 @@ GATE_DAY = "2026-12-10"
 
 
 def _question(did: str, status: str = "offen", datum: str = GATE_DAY, **keys: str) -> str:
+    antwort = keys.pop("antwort", "Freigeben")
     lines = [f'id = "{did}"', 'frage = "?"', f'status = "{status}"', f'datum = "{datum}"']
     if status == "beantwortet":
-        lines.append('antwort = "Freigeben"')
+        lines.append(f'antwort = "{antwort}"')
     options = keys.pop("optionen", '["Freigeben", "Nicht bauen"]')
     lines.append(f"optionen = {options}")
     lines += [f'{k} = "{v}"' for k, v in keys.items()]
@@ -350,6 +351,9 @@ def test_check_enforces_options_and_gate_questions(
     assert ("ERROR: " in out) is bool(error) and ("warn: " in out) is bool(warning)
 
 
+TWO_DAYS = ["2026-11-01", "2026-12-09 rework", "2026-12-09", f"{GATE_DAY} rework", GATE_DAY]
+
+
 @pytest.mark.parametrize(
     ("steps", "answers", "asked"),
     [
@@ -360,6 +364,16 @@ def test_check_enforces_options_and_gate_questions(
         (["2026-11-01", f"{GATE_DAY} rework", GATE_DAY], ["2026-12-09", GATE_DAY], True),
         (["2026-11-01", f"{GATE_DAY} rework", GATE_DAY], [GATE_DAY, GATE_DAY], True),
         (["2026-11-01", f"{GATE_DAY} rework", GATE_DAY], ["2026-12-11"], True),
+        # ... and so does an approval, even when no answer sent the plan to rework.
+        (["2026-11-01", f"{GATE_DAY} rework", GATE_DAY], [f"{GATE_DAY} Freigeben"], True),
+        (["2026-11-01", f"{GATE_DAY} rework", GATE_DAY], [f"{GATE_DAY} Freigeben - ok"], True),
+        # An approval that was carried out is used up when the plan comes back.
+        (["2026-11-01", f"{GATE_DAY} accepted", GATE_DAY], [f"{GATE_DAY} Freigeben"], False),
+        # Reworked on two days running: each answer sent the plan away once.
+        (TWO_DAYS, ["2026-12-09", GATE_DAY], False),
+        (TWO_DAYS, ["2026-12-09", GATE_DAY, GATE_DAY], True),
+        (TWO_DAYS, ["2026-12-09", GATE_DAY, f"{GATE_DAY} Freigeben"], True),
+        (TWO_DAYS, ["2026-12-09", GATE_DAY, "2026-12-11"], True),
         # Twice on one day.
         ([GATE_DAY, f"{GATE_DAY} rework", GATE_DAY] * 2, [GATE_DAY], False),
         ([f"{GATE_DAY} rework", GATE_DAY] * 3, [GATE_DAY] * 2, False),
@@ -377,9 +391,11 @@ def test_check_enforces_options_and_gate_questions(
 def test_which_answers_cover_a_plan_that_came_back(
     gates: Path, steps: list[str], answers: list[str], asked: bool
 ) -> None:
+    """An answer is "<day>" (sends the plan to rework) or "<day> <text>"."""
     _plan(gates, "approvalgate_plan", *steps)
     text = "".join(
-        _question(f"q{i}", "beantwortet", day, gate="plan") for i, day in enumerate(answers)
+        _question(f"q{i}", "beantwortet", day, gate="plan", antwort=said or "Überarbeiten: a")
+        for i, (day, _, said) in enumerate(a.partition(" ") for a in answers)
     )
     reg = fm.load_registry(decisions_text=text)
     assert ("without a question" in "".join(reg.question_errors)) is not asked

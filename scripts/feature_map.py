@@ -204,6 +204,7 @@ DECISION_STATUSES: dict[str, str] = {
 WAITING_STATUSES = ("offen", "zurueckgestellt")
 MIN_OPTIONS = 2
 GATE_STATE = "approvalgate"
+APPROVAL = "Freigeben"  # how the answer that approves a plan starts
 
 
 # ───────────────────────────────────────────────────────────────────────────
@@ -437,20 +438,20 @@ def question_options(optionen: object, empfehlung: object) -> list[str]:
     return ["Ja, wie empfohlen" if str(empfehlung or "").strip() else "Ja", "Nein"]
 
 
-def _gate_stays(path: Path) -> list[tuple[str, str]]:
-    """(arrived, left) of every stay of a plan at the gate, from its Lifecycle; the last one is
-    the current stay, `left` = "". A further note at the gate is no new arrival."""
-    stays: list[tuple[str, str]] = []
+def _gate_stays(path: Path) -> list[tuple[str, str, str]]:
+    """(arrived, left, state it left to) of every stay of a plan at the gate, from its Lifecycle;
+    the last one is the current stay, `left` = "". A further note at the gate is no new arrival."""
+    stays: list[tuple[str, str, str]] = []
     at_gate = False
     for day, state in ps.lifecycle_transitions(path):
         if state == GATE_STATE and not at_gate:
-            stays.append((day.isoformat(), ""))
+            stays.append((day.isoformat(), "", ""))
         elif state != GATE_STATE and at_gate:
-            stays[-1] = (stays[-1][0], day.isoformat())
+            stays[-1] = (stays[-1][0], day.isoformat(), state)
         at_gate = state == GATE_STATE
     if not at_gate:  # only the file name says so
         last = ps.last_lifecycle_date(path)
-        stays.append((last.isoformat() if last else "", ""))
+        stays.append((last.isoformat() if last else "", "", ""))
     return stays
 
 
@@ -466,20 +467,25 @@ def gate_plans() -> dict[str, dict]:
     return out
 
 
-def _answered_since(dates: list[str], stays: list[tuple[str, str]]) -> bool:
-    """Is one of the answers from `dates` meant for the current stay at the gate?
+def _answered_since(answers: list[tuple[str, str]], stays: list[tuple[str, str, str]]) -> bool:
+    """Is one of the (datum, antwort) in `answers` meant for the current stay at the gate?
 
     Dates have no time. When the plan left the gate and came back on one day, an answer from that
-    day may be the one that sent it away. So each such departure uses up one answer.
+    day may be the one that sent it away. So each departure uses up the oldest answer from its
+    stay. An approval sends no plan to rework: it is only used up by a move to `accepted_`.
+    A date may be YYYY-MM: compare only as far as it goes.
     """
+    unused = sorted(answers, key=lambda a: a[0])
+    for arrived, left, state in stays[:-1]:
+        for a in unused:
+            day, antwort = a
+            if state != "accepted" and antwort.strip().startswith(APPROVAL):
+                continue
+            if arrived[: len(day)] <= day <= left[: len(day)]:
+                unused.remove(a)
+                break
     since = stays[-1][0]
-    left_today = [arrived for arrived, left in stays if left and left == since]
-    start = left_today[0] if left_today else since
-    # A date may be YYYY-MM: compare only as far as it goes.
-    if any(d > since[: len(d)] for d in dates):
-        return True
-    recent = [d for d in dates if d >= start[: len(d)]]
-    return any(d == since[: len(d)] for d in dates) and len(recent) > len(left_today)
+    return any(day >= since[: len(day)] for day, _ in unused)
 
 
 def unasked_gates(decisions: list[dict], plans: dict[str, dict]) -> list[str]:
@@ -490,8 +496,8 @@ def unasked_gates(decisions: list[dict], plans: dict[str, dict]) -> list[str]:
         mine = [d for d in decisions if d["gate"] == slug]
         if any(d["status"] in WAITING_STATUSES for d in mine):
             continue
-        dates = [d["datum"] for d in mine if d["status"] == "beantwortet"]
-        if not _answered_since(dates, plan["stays"]):
+        answers = [(d["datum"], d["antwort"]) for d in mine if d["status"] == "beantwortet"]
+        if not _answered_since(answers, plan["stays"]):
             out.append(slug)
     return out
 

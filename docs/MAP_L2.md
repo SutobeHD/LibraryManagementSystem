@@ -5407,7 +5407,7 @@ scripts/decision_answers.py: answers from the dev dashboard land in _decisions.t
 - `test_a_question_without_options_gets_ready_ones()`
 - `gates()`
 - `test_check_enforces_options_and_gate_questions()`
-- `test_which_answers_cover_a_plan_that_came_back()`
+- `test_which_answers_cover_a_plan_that_came_back()` — An answer is "<day>" (sends the plan to rework) or "<day> <text>".
 - `test_a_doc_that_is_not_utf8_breaks_neither_check_nor_click()`
 - `test_blank_and_repeated_options_are_no_buttons()`
 - `test_gate_rules_need_the_research_docs()`
@@ -9495,7 +9495,7 @@ Live development dashboard: roadmap, running work, history, open decisions, rese
 - `feature_row()`
 - `roadmap_state()` — Per release the numbers of `feature_map.py --roadmap` plus the feature lists.
 - `head_text()` — Content of a repo file in HEAD; None when git cannot say (no git, file not in HEAD).
-- `approval_summary()` — The lines of a plan's `## Approval Summary`, without `>` marker lines, cut at a line end.
+- `approval_summary()` — The lines of a plan's `## Approval Summary`, cut at a line end; without `>` marker lines
 - `plan_info()` — Links and summary of the plan a gate question is about; "" for what does not exist.
 - `decisions_state()` — `head`: the file in HEAD, to mark answers that are not committed yet (None = unknown).
 - `tested_growth()` — Cumulative count of tested features by their `tested` date (YYYY-MM counts on the 1st).
