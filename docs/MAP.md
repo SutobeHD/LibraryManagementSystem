@@ -54,6 +54,7 @@
 | `app/ffmpeg_resolver.py` | Per-encoder FFmpeg binary resolution with cached ``-encoders`` probing. |
 | `app/folder_watcher.py` | FolderWatcher — auto-import audio files from user-configured folders. |
 | `app/genre_atlas.py` | Genre suggestions from the genre-atlas snapshot (read-only, explainable). |
+| `app/import_convert.py` | Convert on import: one file through the Format-Converter's encode path, then the import. |
 | `app/import_tracker.py` | Per-file import-progress tracker — gives the frontend a live transparent |
 | `app/library_artwork.py` | Library artwork path -> image file on disk. |
 | `app/library_files.py` | What keeps an XML library file from getting lost when it is written or replaced. |
@@ -194,6 +195,8 @@
 | `frontend/src/components/format-swap/exportCopies.test.js` | node:test — `node --test frontend/src/components/format-swap/exportCopies.test.js` |
 | `frontend/src/components/format-swap/rollbackCopy.js` | The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback). |
 | `frontend/src/components/format-swap/rollbackCopy.test.js` | node:test — `node --test frontend/src/components/format-swap/rollbackCopy.test.js` |
+| `frontend/src/components/import/importTasks.js` | File rows of the import view against the backend's GET /api/import/tasks snapshot. |
+| `frontend/src/components/import/importTasks.test.js` | node --test frontend/src/components/import/importTasks.test.js The import view's rows against GET /api/import… |
 | `frontend/src/components/metadataFixer/fixerModel.js` | fixerModel — the pure half of the metadata-fixer view (no React, no axios), so the selection rules are testab… |
 | `frontend/src/components/metadataFixer/fixerModel.test.js` | node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixe… |
 | `frontend/src/components/shared/contextMenuModel.js` | Pure helpers of the app-wide context-menu system (no React, no DOM globals at import), |
@@ -213,6 +216,8 @@
 | `frontend/src/config/constants.js` | Frontend-wide constants. |
 | `frontend/src/config/tagTaxonomy.js` | Tag chips for the Ranking view. |
 | `frontend/src/config/tagTaxonomy.test.js` | node --test frontend/src/config/tagTaxonomy.test.js Pure module, imports carry extensions — no resolver neede… |
+| `frontend/src/hooks/useAnnounceImports.js` | useAnnounceImports — tells the kept-alive views that a background task brought tracks into the library (utils… |
+| `frontend/src/hooks/useAnnounceImports.test.js` | node --test frontend/src/hooks/useAnnounceImports.test.js When a finished import makes the Library view re-re… |
 | `frontend/src/hooks/useLibraryNotices.js` | Shows what the backend did to the XML library file on its own: another program had replaced it (a dated copy … |
 | `frontend/src/hooks/useTaskPolling.js` | useTaskPolling — one shared poller per endpoint for background-task status. |
 | `frontend/src/hooks/useTaskPolling.test.js` | node:test for the shared task-polling store (refcount, back-off, pause, kick). |
@@ -229,7 +234,7 @@
 | `frontend/src/utils/insightsStats.test.js` | 30 rare keys first in track order, the common key last: the grid used to show |
 | `frontend/src/utils/labelPlaylists.js` | Toast for a `POST /api/library/smart-playlists` answer (`app/services.py` `_generate_label_playlists`): one l… |
 | `frontend/src/utils/labelPlaylists.test.js` | Answer shapes of POST /api/library/smart-playlists (app/services.py). |
-| `frontend/src/utils/libraryEvents.js` | Window event for library rows a Utilities tool changed behind other views. |
+| `frontend/src/utils/libraryEvents.js` | Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views. |
 | `frontend/src/utils/libraryEvents.test.js` | The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: r… |
 | `frontend/src/utils/log.js` | Dev-only logging utility. |
 | `frontend/src/utils/openExternal.js` | Open a web link outside the app: the system browser in Tauri, a new tab in the browser. |
@@ -444,6 +449,7 @@
 | `tests/test_genre_atlas_routes.py` | Route tests for the genre-atlas hints (app/main.py). |
 | `tests/test_genre_hint_accuracy.py` | The accuracy measurement counts what it claims to count (scripts/genre_hint_accuracy.py). |
 | `tests/test_import_auto_export.py` | Import -> auto-export XML (``ImportManager.process_import`` -> ``export_collection``). |
+| `tests/test_import_convert.py` | Convert on import (``app/import_convert.py``) + the converter helpers it reuses. |
 | `tests/test_import_dedup.py` | Import dedup — ``/api/library/import-paths``, ``/api/library/scan-folder`` and |
 | `tests/test_import_tracker.py` | Tests for app/import_tracker.py — live import-progress tracker. |
 | `tests/test_library_analysis.py` | Tests for scripts/library_analysis.py on a synthetic atlas and a handful of tracks. |

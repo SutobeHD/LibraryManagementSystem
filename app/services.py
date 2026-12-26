@@ -987,6 +987,7 @@ class SettingsManager:
         "analysis_depth": DEFAULT_DEPTH,  # "rekordbox" | "high" — how much run_full_analysis computes
         "legacy_pdb_stub": False,  # opt-in: write header-only export.pdb for CDJ-2000nxs2 (experimental — see app/usb_pdb.py)
         "scan_folders": [],  # absolute paths watched for new audio files (FolderWatcher)
+        "import_backup_dir": "",  # 'Backup originals' folder; "" = ~/Music/LMS Import Originals
         # opt-in: refresh favourite catalogues while the app is idle (artist_store.sync)
         "artist_background_sync": False,
     }
@@ -1372,6 +1373,7 @@ class BeatAnalyzer:
         except ImportError:
             raise RuntimeError("Audio analysis dependencies missing (librosa, scipy).")
 
+        y = None
         try:
             y, sr = librosa.load(path, sr=None)
             duration = librosa.get_duration(y=y, sr=sr)
@@ -1442,8 +1444,12 @@ class BeatAnalyzer:
                 "dropTime": 0.0,
             }
         except Exception as e:
-            logger.error(f"Legacy analysis failed for {path}: {e}", exc_info=True)
-            raise RuntimeError(f"Audio analysis failed: {e!s}")
+            logger.error(f"Legacy analysis failed for {path}: {e!r}", exc_info=True)
+            reason = str(e).strip()
+            if not reason:  # audioread's NoBackendError and EOFError carry no text
+                what = "unexpected error" if y is not None else "not an audio file, or damaged"
+                reason = f"{what} ({type(e).__name__})"
+            raise RuntimeError(f"Audio analysis failed: {reason}") from e
 
     @staticmethod
     def detect_key(y, sr):
@@ -1572,7 +1578,10 @@ class BeatAnalyzer:
 class ImportManager:
     @staticmethod
     def process_import(
-        file_path: Path, analysis_result: dict | None = None, depth: str | None = None
+        file_path: Path,
+        analysis_result: dict | None = None,
+        depth: str | None = None,
+        tag_backup: bool = True,
     ):
         """Orchestrates analysis and library insertion for a new file.
 
@@ -1580,8 +1589,14 @@ class ImportManager:
         re-analysis is skipped and beatgrid/cues/waveform are taken from there.
         depth: analysis depth for this import; None = the stored setting, read
         once here (main process) and passed to the engine and the ANLZ sidecar.
+        tag_backup: False for a file the app just made itself (convert on import) -
+        a copy of it would only push real originals out of the capped backup store.
         """
         logger.info(f"Processing new import: {file_path}")
+        refusal = getattr(db, "import_refusal", None)
+        reason = refusal(file_path) if refusal else None
+        if reason:
+            raise ValueError(reason)
         depth = SettingsManager.analysis_depth(depth)
         try:
             # 1. Analyze (skip if pre-computed result provided)
@@ -1694,6 +1709,15 @@ class ImportManager:
                 year,
             )
 
+            # The file's real bitrate (kbps), sample rate and bit depth for the new row.
+            from .library_format_swap import _probe_row_audio
+
+            try:
+                audio_columns = _probe_row_audio(file_path)
+            except RuntimeError as e:
+                logger.warning("op=import_audio_columns file=%s err=%s", file_path.name, e)
+                audio_columns = {}
+
             # 3. Prepare track data
             track_data = {
                 "Title": title,
@@ -1712,6 +1736,9 @@ class ImportManager:
                 "Peak": analysis.get("peak", 0),
                 "path": str(file_path.absolute()),
                 "TotalTime": analysis["totalTime"],
+                "Bitrate": audio_columns.get("bit_rate", 0),
+                "SampleRate": audio_columns.get("sample_rate", 0),
+                "BitDepth": audio_columns.get("bit_depth", 0),
                 "beatGrid": analysis["beats"],
                 "Artwork": artwork_path,
                 "positionMarks": [],
@@ -1727,15 +1754,16 @@ class ImportManager:
                 from .services import SettingsManager as _SM
 
                 cfg = _SM.load() if hasattr(_SM, "load") else {}
-                if cfg.get("write_tags_to_files", True):
-                    audio_tags.write_tags(
-                        file_path,
-                        {
-                            "BPM": track_data.get("BPM"),
-                            "Key": track_data.get("Key"),
-                            "Comment": track_data.get("Comment"),
-                        },
-                    )
+                if cfg.get("write_tags_to_files", True) and audio_tags.write_tags(
+                    file_path,
+                    {
+                        "BPM": track_data.get("BPM"),
+                        "Key": track_data.get("Key"),
+                        "Comment": track_data.get("Comment"),
+                    },
+                    backup=tag_backup,
+                ):
+                    db.refresh_file_size(str(tid), file_path)
             except Exception as e:
                 logger.debug(f"ID3 sync after import skipped: {e}")
 

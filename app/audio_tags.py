@@ -532,15 +532,22 @@ def load_artwork(image_path: str | Path) -> bytes | None:
 # canonical-first / legacy-last fallback chains.
 _READ_KEYS = {
     "title": ["TIT2", "title", "\xa9nam", "Title", "TITLE"],
-    "artist": ["TPE1", "artist", "\xa9ART", "Artist", "ARTIST", "TPE2"],
-    "album": ["TALB", "album", "\xa9alb", "Album", "ALBUM"],
-    "albumartist": ["TPE2", "albumartist", "aART", "AlbumArtist"],
-    "genre": ["TCON", "genre", "\xa9gen", "Genre", "GENRE"],
-    "year": ["TDRC", "TYER", "date", "\xa9day", "Year", "YEAR", "DATE"],
+    "artist": ["TPE1", "artist", "\xa9ART", "Artist", "ARTIST", "TPE2", "Author"],
+    "album": ["TALB", "album", "\xa9alb", "Album", "ALBUM", "WM/AlbumTitle"],
+    "albumartist": ["TPE2", "albumartist", "aART", "AlbumArtist", "WM/AlbumArtist"],
+    "genre": ["TCON", "genre", "\xa9gen", "Genre", "GENRE", "WM/Genre"],
+    "year": ["TDRC", "TYER", "date", "\xa9day", "Year", "YEAR", "DATE", "WM/Year"],
     "comment": ["COMM::eng", "COMM", "comment", "\xa9cmt", "Comment", "COMMENT"],
-    "bpm": ["TBPM", "bpm", "tmpo", "BPM"],
-    "key": ["TKEY", "initialkey", "----:com.apple.iTunes:initialkey", "Key", "INITIALKEY"],
-    "isrc": ["TSRC", "isrc", "----:com.apple.iTunes:ISRC", "ISRC"],
+    "bpm": ["TBPM", "bpm", "tmpo", "BPM", "WM/BeatsPerMinute"],
+    "key": [
+        "TKEY",
+        "initialkey",
+        "----:com.apple.iTunes:initialkey",
+        "Key",
+        "INITIALKEY",
+        "WM/InitialKey",
+    ],
+    "isrc": ["TSRC", "isrc", "----:com.apple.iTunes:ISRC", "ISRC", "WM/ISRC"],
 }
 
 
