@@ -3,7 +3,7 @@ slug: soundcloud-collection-sync
 title: SoundCloud Collection Sync — likes + playlists mirrored into Rekordbox, incremental download, genre/sub-genre routing into the Genres tree
 owner: tb
 created: 2026-09-15
-last_updated: 2026-09-16
+last_updated: 2026-12-26
 tags: []
 related: []
 supersedes: []
@@ -23,6 +23,7 @@ superseded_by: []
 - 2026-09-15 — `research/idea_` — created from template (user idea from a voice note, interactive session; `## Original Idea` transcribed from the German voice message — user's own words, condensed)
 - 2026-09-15 — `research/drafting_` — Stage 1 filled interactively (2 read-only codebase scans + verification reads + SoundCloud OpenAPI spec; Prior Art, Problem, Goals / Non-goals, Constraints, Dependencies, 17 OQs, 5-agent Research Plan). Wave-1 codebase surface already banked in `## Findings`
 - 2026-09-16 — `research/exploring_` — Idea-Verifier PASS (4 defects fixed in place: derived-goal label, static-playlist classification in OQ7, 2 citation corrections, download-folder migration note); promoted. Ready for `research-explore`
+- 2026-12-26 — `research/exploring_` — codebase refresh against `origin/main` @ `ffcd4aa` (part 1 of Stage 2); run stopped early, open rest listed at the end of that finding
 
 ## Original Idea (verbatim — never edit)
 
@@ -161,6 +162,41 @@ Two parallel read-only scans (SoundCloud / download pipeline; Rekordbox genre / 
 - **Confidence:** high for repo `file:line` (verified by direct reads on 2026-09-15); medium for the spec extract (fetched raw `api.yaml`, not diffed against the live API).
 
 **Unverified (no user data, no live token, Linux container without the Windows-only rbox wheel):** the owner's actual `Genres` smart-list rules (OQ7); whether rbox 0.1.7 has any MyTag write method (OQ7); RB re-evaluation of rbox-written fields (OQ16); the SC `genre` / `tag_list` distribution on the owner's likes (OQ17); live payload shape of `/me/likes/tracks` ordering (OQ6).
+
+### 2026-12-26 — codebase refresh against `origin/main` @ `ffcd4aa` (part 1, run stopped early)
+
+Line numbers in `## Constraints`, `## Prior Art` and wave 1 are from 2026-09-15 and have drifted; this entry supersedes them where both name the same code. Codebase only: no web source, no SC call, no measurement in this part.
+
+**Solved since wave 1**
+- Match rule (OQ11): one shared rule. Sync engine answers through the index in `app/external_track_match.py:447` (`app/soundcloud_api.py:1727-1741`), incl. length veto. No private copy left; index built once per run (`:1695-1714`).
+- Likes endpoint: `/users/{urn}/likes/tracks` instead of deprecated `/favorites` (`app/soundcloud_api.py:949-969`). Cap still 500 by default, `_truncated` thrown away.
+- `remove_track_from_playlist` passes the row id now (`app/live_database.py:1872-1891`) -> removal is technically possible.
+- Artist-hub store is on main: `collections.kind`, `sync_state`, `projection` (`app/artist_store/schema.py:136-170`), idle report (`app/artist_store/sync.py:304`), poll loop with opt-in setting, default off (`app/main.py:3389`, `app/services.py:992`).
+- Double creation of one `SC_<title>` closed by a lock (`app/soundcloud_api.py:1680`, `:1743-1751`).
+
+**OQ answers from code**
+- **OQ4 (ledger):** extend the artist-hub store; registry stays the download ledger (`UNIQUE(sc_track_id)`, `app/download_registry.py:99`). Trap: `collection_id_for` hashes kind + *name* (`app/artist_store/schema.py:96-111`) -> two SC playlists with one title become one collection, a rename on SC makes a new one. Playlist kinds need an id from the SC id. A `members` table is still missing.
+- **OQ7, MyTag half:** no. rbox 0.1.7 `MasterDb` has only MyTag readers; confirmed 2026-12-26 by listing its methods, matches `app/live_database.py:1612-1615`. MyTag is out as automatic carrier; Genre or Comment remain.
+- **OQ12 (job):** hook into the existing idle poll, no second scheduler. Library writes also need the Rekordbox-closed guard that `/sync` has (`app/main.py:7705`); an unattended run must skip while Rekordbox runs.
+- **OQ14 (caches):** `/playlists` clears both caches first (`app/main.py:7617-7618`), `/sync`, `/sync-all`, `/preview-matches` do not -> may work on an old list. A sync run must clear them.
+
+**Still true**
+- Playlist found by name only, `SC_` prefix fixed (`app/soundcloud_api.py:1686`, `:1753-1759`).
+- Sync only adds, order = append (`app/soundcloud_api.py:1846-1867`).
+- `_normalize_track` drops `genre` + `tag_list` (`app/soundcloud_api.py:805-836`); the artist-catalogue path keeps both (`:1105-1106`). Album falls back to the playlist title (`app/soundcloud_downloader.py:1029`).
+
+**Safe direction (SC -> library), new blocker for OQ5**
+- `get_full_playlist_tracks` turns every error except an expired login into `[]` (`app/soundcloud_api.py:1007-1014`). Harmless while sync only adds. With removal it would empty the local mirror on one network error. Removal needs: complete fetch proven (no error, not truncated), only entries the sync itself added, never files or library rows.
+
+**In work elsewhere, do not plan again** (task sheets of a parallel round, not on main)
+- Missing titles in the sync result, all likes for sync, honest fetch errors: `feat/sc-sync-missing-tracks` (no branch on origin yet).
+- Decorated titles: `fix/sc-match-decorated-titles` (no branch on origin yet).
+- Download limits, strict "already in the library" check, SC order: `fix/sc-playlist-download-queue` (branch exists, no PR seen).
+
+**Left for the user after that work:** automatic re-run, known-collection memory, removal, choice of folder + name, genre routing.
+
+**Open:** OQ1-3, 13 (owner taste, recommendation missing); OQ5 default; OQ6 + OQ15 (web + call count); OQ7 smart-list half (dump of the `Genres` rules from the library copy); OQ8-10; OQ16; OQ17 (`genre` part measurable on SC-origin tracks of the copy, `tag_list` only with SC reads). Then Adversarial, Citation, Verification, Options, Recommendation -> `evaluated_`.
+- **Confidence:** high for the code statements (read directly); the parallel branches are known from their task sheets and a file list, not reviewed.
 
 ## Adversarial Findings
 
