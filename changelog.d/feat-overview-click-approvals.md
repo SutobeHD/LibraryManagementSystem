@@ -9,4 +9,6 @@
   - Changed: every open question has answers to click. Writing something is
     optional and sits in a closed part of the card.
   - Changed: `feature_map.py --check` fails when an open question has fewer than
-    two options, or when a plan at the approval gate has no question.
+    two different options, when two waiting questions belong to one plan, or
+    when a plan at the approval gate has no question. A plan that comes back
+    after a rework needs a new one, even on the same day.
