@@ -95,6 +95,7 @@ KEYRING_SC_TOKEN = "sc_token"
 from . import (
     audio_tags,
     download_registry,
+    duplicate_live_merge,
     folder_watcher,
     playable_audio,
     terminate_worker_processes,
@@ -118,6 +119,7 @@ from .duplicate_merge import merge_tracks
 from .duplicate_merge import track_id as merge_track_id
 from .genre_atlas import get_atlas, library_spelling
 from .library_artwork import COVERS_DIR, ArtworkPathError, resolve_artwork_path
+from .library_files import LibraryFileExists, notices_after
 from .metadata_fixer import schema as fixer_log
 from .metadata_fixer import service as fixer_service
 from .phrase_generator import (
@@ -169,6 +171,14 @@ from .usb_manager import (
     UsbProfileManager,
     UsbSyncEngine,
     refuse_reason_for_format,
+)
+from .usb_play_history import (
+    PlayHistoryError,
+    add_new_plays,
+    library_tracks,
+    new_plays,
+    read_stick_plays,
+    stick_root,
 )
 from .xml_upload import InvalidLibraryXml, replace_library_xml
 
@@ -3743,8 +3753,8 @@ _LIVE_DELETE_REFUSED = (
     "Remove the track in Rekordbox."
 )
 _LIVE_MERGE_REFUSED = (
-    "Merging duplicates is not supported for the Rekordbox library yet: it cannot "
-    "remove a track. Remove the duplicates in Rekordbox."
+    "This merge removes tracks, which the Rekordbox library does not support. "
+    "Merge them in Utilities > Duplicates: the duplicates stay there, marked."
 )
 
 
@@ -3752,8 +3762,9 @@ def _reject_track_delete_in_live_mode(detail: str = _LIVE_DELETE_REFUSED) -> Non
     """409 in live mode: rbox 0.1.7 has no way to delete a djmdContent row.
 
     The old live path dropped the track from the in-memory cache only and reported
-    success; the track was back after the next restart. The duplicate merges removed
-    nothing and answered ok (one of them first added the master to playlists).
+    success; the track was back after the next restart. ``/api/tools/duplicates/*``
+    removed nothing and answered ok. The merge that deletes nothing is
+    ``POST /api/duplicates/merge`` (app/duplicate_live_merge.py).
     """
     if getattr(db, "mode", None) == "live":
         raise HTTPException(409, detail)
@@ -3939,45 +3950,27 @@ class UsbHistoryReq(BaseModel):
 @app.post("/api/usb/history", dependencies=[Depends(require_session)])
 def read_usb_history(r: UsbHistoryReq):
     """
-    Read CDJ-written history (history_entries / history_contents) from a USB stick
-    after a gig. Returns the played tracks per session so the user can review what
-    was played, in what order.
+    Sessions a player recorded on the stick (exportLibrary.db and export.pdb), with the
+    played tracks in order. Reads only; `date` is null when the player stored none.
     """
-    try:
-        from pathlib import Path as _P
-
-        import rbox
-
-        usb = _P(r.drive)
-        if len(r.drive) == 2 and r.drive[1] == ":":
-            usb = _P(r.drive + "\\")
-        db_path = usb / "PIONEER" / "rekordbox" / "exportLibrary.db"
-        if not db_path.exists():
-            raise HTTPException(404, f"No exportLibrary.db on {usb}")
-        ol = rbox.OneLibrary(str(db_path))
-        sessions = []
-        for h in ol.get_histories():
-            children = ol.get_history_contents(h.id) if hasattr(ol, "get_history_contents") else []
-            sessions.append(
-                {
-                    "id": str(h.id),
-                    "name": getattr(h, "name", ""),
-                    "date": getattr(h, "date_created", ""),
-                    "tracks": [
-                        {
-                            "content_id": str(getattr(c, "content_id", c)),
-                            "seq": getattr(c, "seq", 0),
-                        }
-                        for c in children
-                    ],
-                }
-            )
-        return {"sessions": sessions}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"USB history read failed: {e}")
-        raise HTTPException(500, safe_error_message(e))
+    root = stick_root(r.drive)
+    stick = read_stick_plays(root)
+    if not stick.read and not stick.warnings:
+        raise HTTPException(404, f"No exportLibrary.db or export.pdb on {root}")
+    return {
+        "sessions": [
+            {
+                "name": s.name,
+                "date": s.date,
+                "sources": list(s.sources),
+                "tracks": [
+                    {"seq": n, "path": p.path, "title": p.title} for n, p in enumerate(s.plays, 1)
+                ],
+            }
+            for s in stick.sessions
+        ],
+        "warnings": stick.warnings,
+    }
 
 
 @app.post("/api/playlists/folder/create", dependencies=[Depends(require_session)])
@@ -4816,6 +4809,31 @@ class LoadLibReq(BaseModel):
     path: str | None = None
 
 
+def _xml_load_failure(xml_path: str, reason: str, cause: str) -> dict[str, Any]:
+    """Load answer for an XML file: only ``reason`` "missing" means a new one may be created."""
+    path = Path(xml_path)
+    message = (
+        f"There is no library file {path.name}."
+        if reason == "missing"
+        else f"The library file {path.name} could not be read: {safe_error_message_str(cause)}. "
+        "Nothing was changed."
+    )
+    return {
+        "status": "error",
+        "reason": reason,
+        "message": message,
+        "file": str(path.absolute()),
+        "tracks": len(db.tracks),
+        "path": str(db.xml_db.xml_path),
+    }
+
+
+@app.get("/api/library/notices", dependencies=[Depends(require_session)])
+def get_library_notices(after: int = 0) -> dict[str, list[dict[str, Any]]]:
+    """What saves of the XML library did unasked (file changed outside, save failed)."""
+    return {"notices": notices_after(after)}
+
+
 @app.post("/api/library/load", dependencies=[Depends(require_session)])
 def load_lib(r: LoadLibReq = Body(default=None)):
     """Load or reload the library: master.db in live mode, else ``path`` or the open XML file.
@@ -4831,6 +4849,8 @@ def load_lib(r: LoadLibReq = Body(default=None)):
             if db.mode != "live":
                 xml_path = requested_path or str(db.xml_db.xml_path)
             success = db.load_library(xml_path)
+            if not success and xml_path and db.xml_db.load_failure:
+                return _xml_load_failure(xml_path, *db.xml_db.load_failure)
             return {
                 "status": "success" if success else "error",
                 "message": "Library loaded" if success else "Failed to load library",
@@ -5349,6 +5369,18 @@ async def slice_endpoint(r: SliceReq):
 
 @app.post("/api/audio/render", dependencies=[Depends(require_session)])
 async def render(r: ExportRequest):
+    """Render an edit to ``exports/`` and add the file to the library.
+
+    ``track_id`` is null when no library row was written; ``library_note`` then says why.
+    The file is there either way.
+    """
+    await asyncio.to_thread(_reject_while_rekordbox_runs, "exporting edits")
+
+    def _row_refusal() -> str | None:
+        if _rekordbox_blocks_writes():
+            return "Rekordbox was started during the export."
+        return None
+
     try:
         # SECURITY: Validate source path
         validate_audio_path(r.source_path)
@@ -5367,12 +5399,21 @@ async def render(r: ExportRequest):
         if not safe_name.endswith((".wav", ".mp3", ".flac")):
             safe_name += ".wav"
 
-        tid = await asyncio.to_thread(
-            AudioEngine.render_segment, r.source_path, r.cuts, safe_name, r.fade_in, r.fade_out
+        edit = await asyncio.to_thread(
+            AudioEngine.render_segment,
+            r.source_path,
+            r.cuts,
+            safe_name,
+            r.fade_in,
+            r.fade_out,
+            row_refusal=_row_refusal,
         )
         return {
             "status": "success",
-            "track_id": tid,
+            "track_id": edit.track_id,
+            "library_note": safe_error_message_str(edit.library_note)
+            if edit.library_note
+            else None,
             "filename": safe_name,
             "download_url": f"/exports/{safe_name}",
         }
@@ -5846,19 +5887,37 @@ def select_db_dialog():
 
 class NewLibReq(BaseModel):
     path: str | None = None
+    replace: bool = False
 
 
 @app.post("/api/library/new", dependencies=[Depends(require_session)])
 def create_new_lib(r: NewLibReq = Body(default=None)):
+    """Start an empty XML library. 409 ``file_exists`` for a file with content unless ``replace``.
+
+    With ``replace`` the old file is kept as a dated copy (``backup``) first.
+    """
     path = r.path if r else None
     try:
-        db.create_new_library(path)
+        kept = db.create_new_library(path, replace=bool(r and r.replace))
         return {
             "status": "success",
             "message": "New empty library created.",
+            "backup": str(kept.absolute()) if kept else None,
             "path": str(db.xml_db.xml_path),
             "mode": db.mode,
         }
+    except LibraryFileExists as e:
+        logger.warning("POST /api/library/new refused: %s", e)
+        return JSONResponse(
+            status_code=409,
+            content={
+                "status": "error",
+                "reason": "file_exists",
+                "message": str(e),
+                "detail": str(e),
+                "file": str(e.path.absolute()),
+            },
+        )
     except Exception as e:
         logger.error(f"Failed to create new library: {e}")
         return {"status": "error", "message": safe_error_message(e)}
@@ -6763,14 +6822,22 @@ def _is_rekordbox_running() -> bool:
         return False
 
 
+def _rekordbox_blocks_writes() -> bool:
+    """True while Rekordbox runs on the live library; XML mode never scans processes.
+
+    ``getattr``: test stubs for ``db`` carry no ``mode``.
+    """
+    return getattr(db, "mode", None) == "live" and _is_rekordbox_running()
+
+
 def _reject_while_rekordbox_runs(action: str) -> None:
     """409 while Rekordbox runs on the live library; XML mode returns without a process scan.
 
     Rekordbox keeps master.db open and overwrites or corrupts rows written behind its back.
     Call it first in the handler, outside any ``try``: a catch-all ``except Exception``
-    would turn the 409 into a 500. ``getattr``: test stubs for ``db`` carry no ``mode``.
+    would turn the 409 into a 500.
     """
-    if getattr(db, "mode", None) == "live" and _is_rekordbox_running():
+    if _rekordbox_blocks_writes():
         raise HTTPException(409, f"Rekordbox is running. Close it before {action}.")
 
 
@@ -7804,55 +7871,55 @@ class PlayCountResolveItem(BaseModel):
 
 
 class PlayCountResolveRequest(BaseModel):
-    resolutions: list[PlayCountResolveItem]
+    resolutions: list[PlayCountResolveItem] = []
     usb_root: str
-    usb_xml_path: str
+    usb_xml_path: str = ""
+    # Add the new plays of the stick's own history; the server reads them again.
+    history: bool = False
 
 
 @app.get("/api/usb/playcount/diff")
-async def usb_playcount_diff(usb_root: str, usb_xml_path: str):
+def usb_playcount_diff(usb_root: str, usb_xml_path: str = ""):
     """
-    Compare play counts between the PC Rekordbox library and a USB drive.
+    Plays on a USB drive against the play counts of the PC library.
 
-    Query params:
-      usb_root     — absolute path to USB root (e.g. "E:\\")
-      usb_xml_path — path to the Rekordbox XML on the USB drive
+    `source` "history": a player recorded sessions on the stick. `auto` holds one row per
+    track played since the last sync (PC count + new plays), `history` the sessions.
+    `source` "xml": no session on the stick, but the XML this app writes: the three-way
+    diff of both counts. `source` "none": neither.
 
     Returns:
-      {status, data: {auto: [...], conflicts: [...], last_sync_ts: float}}
+      {status, data: {source, auto: [...], conflicts: [...], last_sync_ts, history,
+       warnings: [...], can_apply}}
     """
     logger.info("[USB-PC] playcount diff: usb_root=%s xml=%s", usb_root, usb_xml_path)
+    if not db.loaded:
+        raise HTTPException(status_code=400, detail="Library not loaded")
     try:
-        # Load last-sync metadata
-        meta = load_usb_sync_meta(usb_root)
-        last_sync_ts = float(meta.get("last_sync_ts", 0.0))
-
-        # Read USB tracks from XML
-        usb_tracks = read_usb_xml_playcounts(usb_xml_path)
-        if not usb_tracks:
-            logger.warning("[USB-PC] no tracks found in USB XML: %s", usb_xml_path)
-
-        # Read PC tracks from live DB
-        if not db.loaded:
-            raise HTTPException(status_code=400, detail="Library not loaded")
-
-        pc_tracks_raw = db.get_all_tracks()
-        pc_tracks = []
-        for t in pc_tracks_raw:
-            pc_tracks.append(
-                {
-                    # live cache rows carry "ID", XML rows "TrackID"
-                    "track_id": str(t.get("TrackID") or t.get("ID") or t.get("track_id") or ""),
-                    "title": t.get("Name") or t.get("Title") or t.get("title") or "",
-                    "artist": t.get("Artist") or t.get("artist") or "",
-                    "play_count": int(t.get("PlayCount") or t.get("play_count") or 0),
-                    "last_played": float(t.get("last_played") or 0.0),
-                }
-            )
-
-        result = diff_playcounts(pc_tracks, usb_tracks, last_sync_ts)
-        result["last_sync_ts"] = last_sync_ts
-        return {"status": "ok", "data": result}
+        root = stick_root(usb_root)
+        stick = read_stick_plays(root)
+        live = _live_master_db_path() is not None
+        if stick.sessions:
+            plays = new_plays(root, db, stick)
+            result = {
+                "source": "history",
+                "auto": list(plays.tracks.values()),
+                "conflicts": [],
+                "last_sync_ts": plays.last_sync_ts,
+                "history": plays.as_diff(),
+                "can_apply": live,
+            }
+        else:
+            last_sync_ts = float(load_usb_sync_meta(usb_root).get("last_sync_ts", 0.0))
+            usb_tracks = read_usb_xml_playcounts(usb_xml_path) if usb_xml_path else []
+            result = {
+                **diff_playcounts(library_tracks(db), usb_tracks, last_sync_ts),
+                "source": "xml" if usb_tracks else "none",
+                "last_sync_ts": last_sync_ts,
+                "history": None,
+                "can_apply": True,
+            }
+        return {"status": "ok", "data": {**result, "warnings": stick.warnings}}
     except HTTPException:
         raise
     except Exception as exc:
@@ -7870,10 +7937,16 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
     Live mode: 409 while Rekordbox runs. XML library: no master.db, so only the USB XML
     is patched and ``pc_db_skipped`` is true.
 
-    Request body: {resolutions: [...], usb_root, usb_xml_path}
+    ``history: true`` ignores ``resolutions``: the new plays of the stick's history are
+    read again and added to master.db (``new_plays`` in the result). On the stick only
+    the app's own sync file changes. 409 without a live library.
+
+    Request body: {resolutions: [...], usb_root, usb_xml_path, history}
     Returns: {status, data: {committed, usb_updated, pc_db_skipped, errors}}
     """
     _reject_while_rekordbox_runs("syncing play counts")
+    if body.history:
+        master_db = _require_live_master_db("Counting plays")
     live_db_path = _live_master_db_path()
     pc_db_path = str(live_db_path) if live_db_path is not None else None
     logger.info(
@@ -7883,14 +7956,19 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
     )
     try:
         resolutions_dicts = [r.model_dump() for r in body.resolutions]
-        result = await asyncio.get_event_loop().run_in_executor(
-            None,
-            lambda: resolve_playcounts(resolutions_dicts, pc_db_path, body.usb_xml_path),
-        )
+
+        def _resolve() -> dict:
+            if body.history:
+                return add_new_plays(stick_root(body.usb_root), db, master_db)
+            return resolve_playcounts(resolutions_dicts, pc_db_path, body.usb_xml_path)
+
+        result = await asyncio.get_event_loop().run_in_executor(None, _resolve)
         # The next diff reads the library cache, not master.db.
         for tid, count in result.get("pc_counts", {}).items():
             if tid in db.tracks:
                 db.tracks[tid]["PlayCount"] = count
+        if body.history:
+            return {"status": "ok", "data": result}
 
         # Update sync metadata timestamp
         meta = load_usb_sync_meta(body.usb_root)
@@ -7904,6 +7982,8 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
         return {"status": "ok", "data": result}
     except HTTPException:
         raise
+    except PlayHistoryError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except Exception as exc:
         logger.error("[USB-PC] playcount resolve error: %s", exc, exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))
@@ -8417,6 +8497,13 @@ class DuplicateMergeRequest(BaseModel):
     merge_play_counts: bool = True
 
 
+class DuplicateMergeUndoRequest(BaseModel):
+    """Undo one live merge; ``skip_changed`` leaves what was edited since as it is."""
+
+    run_id: str
+    skip_changed: bool = False
+
+
 # Name kept: the remix-detector research doc builds on it.
 _fingerprint_python_fallback = fingerprint_pcm_md5
 
@@ -8579,14 +8666,42 @@ def _dup_member_info(path: str, index: Mapping[str, list[Mapping[str, Any]]]) ->
     return track_meta
 
 
+def _dup_library_index() -> dict[str, list[Mapping[str, Any]]]:
+    if not db.loaded:
+        return {}
+    try:
+        return _dup_location_index(db.get_all_tracks() or [])
+    except Exception as exc:
+        logger.warning("[DUP] library index failed, groups stay unenriched: %s", exc)
+        return {}
+
+
+def _dup_job_with_current_plays(job: Mapping[str, Any]) -> dict[str, Any]:
+    """The job with today's play counts: a merge or its undo changes them after the scan.
+
+    A track that left the library keeps the count of the scan.
+    """
+    index = _dup_library_index() if job.get("groups") else {}
+    if not index:
+        return dict(job)
+
+    def current(member: Mapping[str, Any]) -> dict[str, Any]:
+        rows = index.get(_dup_location_key(member["path"]))
+        if not rows:
+            return dict(member)
+        return {**member, "play_count": int(rows[0].get("PlayCount") or 0)}
+
+    return {
+        **job,
+        "groups": [
+            {**g, "duplicates": [current(m) for m in g["duplicates"]]} for g in job["groups"]
+        ],
+    }
+
+
 def _enrich_duplicate_groups(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Scan groups -> UI groups: ``members`` become ``duplicates`` with library metadata."""
-    index: dict[str, list[Mapping[str, Any]]] = {}
-    if groups and db.loaded:
-        try:
-            index = _dup_location_index(db.get_all_tracks() or [])
-        except Exception as exc:
-            logger.warning("[DUP] library index failed, groups stay unenriched: %s", exc)
+    index = _dup_library_index() if groups else {}
     return [
         {
             **{k: v for k, v in group.items() if k != "members"},
@@ -8765,6 +8880,7 @@ async def duplicates_latest():
     if not _dup_jobs:
         return {"status": "ok", "data": None}
     job_id, job = max(_dup_jobs.items(), key=lambda kv: kv[1].get("start_time") or 0)
+    job = await asyncio.to_thread(_dup_job_with_current_plays, job)
     return {"status": "ok", "data": {"job_id": job_id, **job}}
 
 
@@ -8785,29 +8901,69 @@ async def duplicates_results(job_id: str):
     if not job_id or job_id not in _dup_jobs:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
 
-    job = _dup_jobs[job_id]
+    job = await asyncio.to_thread(_dup_job_with_current_plays, _dup_jobs[job_id])
     return {"status": "ok", "data": job}
+
+
+def _dup_merge_ids(body: DuplicateMergeRequest) -> tuple[str, list[str]]:
+    """``(kept id, duplicate ids)`` for the request's paths. Caller holds ``db_lock``.
+
+    Every library entry at each path; a second row at the kept track's own path is a
+    duplicate too.
+    """
+    if not body.keep_path:
+        raise HTTPException(status_code=400, detail="keep_path is required")
+    if not body.remove_paths:
+        raise HTTPException(status_code=400, detail="remove_paths must be non-empty")
+    if not db.loaded:
+        raise HTTPException(status_code=400, detail="Library not loaded")
+    index = _dup_location_index(db.get_all_tracks() or [])
+    masters = index.get(_dup_location_key(body.keep_path))
+    master_id = merge_track_id(masters[0]) if masters else ""
+    if not master_id:
+        raise HTTPException(status_code=404, detail=f"Master track not found: {body.keep_path}")
+    return master_id, [
+        merge_track_id(t)
+        for path in [body.keep_path, *body.remove_paths]
+        for t in index.get(_dup_location_key(path), [])
+    ]
+
+
+def _live_merge_answer(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Run one live merge call; its refusals become 404 / 409, a failed write 500."""
+    try:
+        return {"status": "ok", "data": call()}
+    except duplicate_live_merge.UndoConflict as exc:
+        detail = {"message": str(exc), "conflicts": exc.conflicts, "can_skip": exc.can_skip}
+        raise HTTPException(409, detail) from exc
+    except duplicate_live_merge.MergeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except duplicate_live_merge.WriteFailed as exc:
+        raise HTTPException(500, str(exc)) from exc
 
 
 @app.post("/api/duplicates/merge", dependencies=[Depends(require_session)])
 def duplicates_merge(body: DuplicateMergeRequest):
     """
-    Merge duplicate tracks: keep one master, remove duplicates from the library.
+    Merge duplicate tracks: keep one master, fold the others into it.
+
+    XML library: the duplicates leave the library. Live library: they stay, marked in
+    their comment, and the merge can be undone (app/duplicate_live_merge.py). No audio
+    file is deleted or changed in either mode.
 
     If merge_play_counts is True, the master's play count is set to the sum
     of all merged tracks' play counts.
 
-    The actual file deletion is NOT performed (non-destructive) — only the
-    library entries are removed.  The caller can delete files separately.
-
-    Sync handler (FastAPI threadpool): db deletes + save block, and holding
-    the write lock must not stall the event loop.
+    Sync handler (FastAPI threadpool): the writes block, and holding the write
+    lock must not stall the event loop.
 
     Request body: {keep_path, remove_paths, merge_play_counts}
-    Returns: {status, data: {removed, merged_play_count}}
+    Returns: {status, data: {removed, merged_play_count, playlist_entries_moved}}; live
+    adds {run_id, marked, entries_dropped, plays_added, duplicates: [{..., stays}]}
     """
     _reject_while_rekordbox_runs("merging duplicates")
-    _reject_track_delete_in_live_mode(_LIVE_MERGE_REFUSED)
     logger.info(
         "[DUP] merge: keep=%s remove=%d paths merge_pc=%s",
         body.keep_path,
@@ -8815,31 +8971,24 @@ def duplicates_merge(body: DuplicateMergeRequest):
         body.merge_play_counts,
     )
     try:
-        if not body.keep_path or not isinstance(body.keep_path, str):
-            raise HTTPException(status_code=400, detail="keep_path is required")
-        if not isinstance(body.remove_paths, list) or len(body.remove_paths) == 0:
-            raise HTTPException(status_code=400, detail="remove_paths must be non-empty")
-        if not db.loaded:
-            raise HTTPException(status_code=400, detail="Library not loaded")
-
-        # One lock span: the location index is a snapshot, the deletes must
+        # One lock span: the location index is a snapshot, the writes must
         # act on that same library state.
         with db_lock():
-            index = _dup_location_index(db.get_all_tracks() or [])
-
-            masters = index.get(_dup_location_key(body.keep_path))
-            master_id = merge_track_id(masters[0]) if masters else ""
-            if not master_id:
-                raise HTTPException(
-                    status_code=404, detail=f"Master track not found: {body.keep_path}"
+            master_id, remove_ids = _dup_merge_ids(body)
+            if getattr(db, "mode", None) == "live":
+                answer = _live_merge_answer(
+                    lambda: duplicate_live_merge.merge(
+                        db, master_id, remove_ids, body.merge_play_counts
+                    )
                 )
-            # Every library entry at each path; a second row at the master's own
-            # path is a duplicate too.
-            remove_ids = [
-                merge_track_id(t)
-                for path in [body.keep_path, *body.remove_paths]
-                for t in index.get(_dup_location_key(path), [])
-            ]
+                done = answer["data"]
+                done.update(
+                    removed=0,
+                    marked=len(done["duplicates"]),
+                    merged_play_count=done["play_count"],
+                    playlist_entries_moved=done["entries_moved"],
+                )
+                return answer
             result = merge_tracks(db, master_id, remove_ids, body.merge_play_counts)
             db.save()
 
@@ -8862,6 +9011,35 @@ def duplicates_merge(body: DuplicateMergeRequest):
     except Exception as exc:
         logger.error("[DUP] merge error: %s", exc, exc_info=True)
         raise HTTPException(status_code=500, detail=safe_error_message(exc))
+
+
+@app.post("/api/duplicates/merge/preview", dependencies=[Depends(require_session)])
+def duplicates_merge_preview(body: DuplicateMergeRequest):
+    """What a live merge would move and what stays on the duplicates. Writes nothing."""
+    with db_lock():
+        master_id, remove_ids = _dup_merge_ids(body)
+        return _live_merge_answer(
+            lambda: duplicate_live_merge.preview(db, master_id, remove_ids, body.merge_play_counts)
+        )
+
+
+@app.get("/api/duplicates/merges")
+def duplicates_merges():
+    """``{mode, merges}``: the library mode and the live merges that can still be undone."""
+    mode = getattr(db, "mode", None)
+    if mode != "live" or not db.loaded:
+        return {"status": "ok", "data": {"mode": mode, "merges": []}}
+    return _live_merge_answer(
+        lambda: {"mode": mode, "merges": duplicate_live_merge.list_merges(db)}
+    )
+
+
+@app.post("/api/duplicates/merge/undo", dependencies=[Depends(require_session)])
+def duplicates_merge_undo(body: DuplicateMergeUndoRequest):
+    """Put playlists, play count and comments back. 409 ``{message, conflicts, can_skip}``
+    when something changed since the merge."""
+    _reject_while_rekordbox_runs("undoing a merge")
+    return _live_merge_answer(lambda: duplicate_live_merge.undo(db, body.run_id, body.skip_changed))
 
 
 if __name__ == "__main__":

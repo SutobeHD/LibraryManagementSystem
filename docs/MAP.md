@@ -47,6 +47,7 @@
 | `app/database.py` | *(no module docstring)* |
 | `app/db_taste.py` | db_taste — sidecar store for per-user taste vectors (recommender-taste-llm M1, T1). |
 | `app/download_registry.py` | Download Registry — SQLite-based deduplication & analysis history log. |
+| `app/duplicate_live_merge.py` | Merge duplicates in a live Rekordbox library without deleting anything, with undo. |
 | `app/duplicate_merge.py` | Merge duplicate library tracks into one master track (XML library). |
 | `app/duplicate_scan.py` | Duplicate scan: fingerprint cache, candidate search, match classes, groups, job runner. |
 | `app/external_track_match.py` | external_track_match — shared title/version parsing + fuzzy-match + fingerprint. |
@@ -55,6 +56,7 @@
 | `app/genre_atlas.py` | Genre suggestions from the genre-atlas snapshot (read-only, explainable). |
 | `app/import_tracker.py` | Per-file import-progress tracker — gives the frontend a live transparent |
 | `app/library_artwork.py` | Library artwork path -> image file on disk. |
+| `app/library_files.py` | What keeps an XML library file from getting lost when it is written or replaced. |
 | `app/library_format_swap.py` | Library-wide audio format conversion engine. |
 | `app/library_source.py` | LibrarySource — uniform abstraction over Live (master.db) and XML modes. |
 | `app/librosa_loader.py` | The only place in ``app/`` that imports librosa: call ``load_librosa()``. |
@@ -109,6 +111,7 @@
 | `app/usb_mysettings.py` | USB MYSETTING / DJMMYSETTING file read/write + schema for frontend. |
 | `app/usb_one_library.py` | USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/exportLibrary.db |
 | `app/usb_pdb.py` | USB export.pdb writer — legacy CDJ DeviceLibrary format. |
+| `app/usb_play_history.py` | What players recorded on a stick: played tracks per session, and which of them are new. |
 | `app/variant_detector.py` | variant_detector — title-only variant classifier + clusterer (M1). |
 | `app/variant_schema.py` | variant_schema — DDL + idempotent migration runner for the variants sidecar. |
 | `app/xml_cleaner/__init__.py` | XML Cleaner: defect report of a Rekordbox library XML and a clean copy of it. |
@@ -217,6 +220,7 @@
 | `frontend/src/config/constants.js` | Frontend-wide constants. |
 | `frontend/src/config/tagTaxonomy.js` | Tag chips for the Ranking view. |
 | `frontend/src/config/tagTaxonomy.test.js` | node --test frontend/src/config/tagTaxonomy.test.js Pure module, imports carry extensions — no resolver neede… |
+| `frontend/src/hooks/useLibraryNotices.js` | Shows what the backend did to the XML library file on its own: another program had replaced it (a dated copy … |
 | `frontend/src/hooks/useTaskPolling.js` | useTaskPolling — one shared poller per endpoint for background-task status. |
 | `frontend/src/hooks/useTaskPolling.test.js` | node:test for the shared task-polling store (refcount, back-off, pause, kick). |
 | `frontend/src/hooks/useVirtualRows.js` | Row windowing for long tables: only the rows in (and near) the viewport are mounted; spacers above and below … |
@@ -245,6 +249,8 @@
 | `frontend/src/utils/rememberedMode.test.js` | Boot auto-open of the remembered library mode. |
 | `frontend/src/utils/renamePattern.js` | Smart-rename preview: mirror of `app/smart_rename.py:build_name`. |
 | `frontend/src/utils/renamePattern.test.js` | Same cases as tests/test_smart_rename.py: the preview must name files like the backend. |
+| `frontend/src/utils/renderOutcome.js` | What POST /api/audio/render answered, in words for the user. |
+| `frontend/src/utils/renderOutcome.test.js` | *(no module docstring)* |
 | `frontend/src/utils/settingsEvents.js` | settingsEvents — app-wide notice that /api/settings was saved. |
 | `frontend/src/utils/soundEvents.js` | One sound at a time: a view that starts to play says so, the others pause. |
 | `frontend/src/utils/theme.js` | theme — UI skin selection (per device, localStorage). |
@@ -254,12 +260,14 @@
 | `frontend/src/utils/trackSort.test.js` | *(no module docstring)* |
 | `frontend/src/utils/xmlCleaner.js` | Texts and picks of the XML Cleaner (backend: app/xml_cleaner). |
 | `frontend/src/utils/xmlCleaner.test.js` | *(no module docstring)* |
+| `frontend/src/utils/xmlLibrary.js` | Opening and creating XML libraries (standalone mode) without losing one. |
+| `frontend/src/utils/xmlLibrary.test.js` | A library file is only created when the backend says it is missing, and only replaced after the user agreed. |
 | `frontend/src/components/ArtistHubView.jsx` | *(no module docstring)* |
 | `frontend/src/components/BackendExitedHint.jsx` | Toast body for a backend that ended without being asked to (hooks/useBackendLifecycle). |
 | `frontend/src/components/BatchEditBar.jsx` | *(no module docstring)* |
 | `frontend/src/components/ConfirmModal.jsx` | Module-level subscriber registry so a single mounted <ConfirmModalRoot /> |
 | `frontend/src/components/DownloadManagerView.jsx` | Stage pipeline (in execution order) — covers BOTH SC-DL and local-import |
-| `frontend/src/components/DuplicateView.jsx` | DuplicateView — Acoustic Duplicate Finder & Merge UI Left panel: list of duplicate groups with match class + … |
+| `frontend/src/components/DuplicateView.jsx` | *(no module docstring)* |
 | `frontend/src/components/FormatConverterView.jsx` | FormatConverterView — Library-wide audio format converter UI. |
 | `frontend/src/components/GenreSuggestions.jsx` | Genre suggestions from the genre atlas for one library track. |
 | `frontend/src/components/ImportProgressBanner.jsx` | Sticky progress banner — visible on every screen while local-file or SoundCloud imports are running. |
@@ -283,7 +291,7 @@
 | `frontend/src/components/SoundCloudProgressModal.jsx` | Listen to progress events from Rust |
 | `frontend/src/components/SoundCloudSyncView.jsx` | *(no module docstring)* |
 | `frontend/src/components/SoundCloudView.jsx` | PRIVACY: do not hold the actual OAuth token in React state — the real |
-| `frontend/src/components/ToastContext.jsx` | *(no module docstring)* |
+| `frontend/src/components/ToastContext.jsx` | A counter, not Date.now(): two toasts of the same millisecond shared an id, so the |
 | `frontend/src/components/ToolsView.jsx` | ToolsView — Smart Rename and Batch Comment, one tool per Utilities tab (`util-rename` / `util-comments`; Util… |
 | `frontend/src/components/TrackTable.jsx` | TrackTable — the virtualized track list of the Library and every view that lists tracks: |
 | `frontend/src/components/UsbSettingsView.jsx` | UsbSettingsView — edit MYSETTING.DAT / MYSETTING2.DAT / DJMMYSETTING.DAT Per-stick CDJ + DJM hardware setting… |
@@ -425,6 +433,7 @@
 | `tests/test_batch_worker.py` | Tests for app/batch_worker.py — the comment transform and the batch loop. |
 | `tests/test_bpm_regression_grid.py` | BPM from a regression line through all beats, uniform grid for steady tracks (B5). |
 | `tests/test_changelog_assemble.py` | Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md. |
+| `tests/test_ci_test_parts.py` | scripts/ci_test_parts.py: the CI parts hold every test file exactly once. |
 | `tests/test_clean_titles.py` | Clean titles: drop the artist from titles that repeat it, preview first. |
 | `tests/test_compare_rekordbox.py` | Unit tests for the pure comparison helpers in scripts/compare_rekordbox.py. |
 | `tests/test_cue_beatgrid_persistence.py` | Round-trip tests for the cue / beatgrid sidecar persistence. |
@@ -437,7 +446,7 @@
 | `tests/test_download_names_route.py` | ``POST /api/soundcloud/downloads/{sc_track_id}/names`` (artist hub T-31, Threat T18). |
 | `tests/test_download_registry.py` | Tests for app/download_registry.py — SoundCloud download dedup/history DB. |
 | `tests/test_duplicate_grouping.py` | Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location index. |
-| `tests/test_duplicate_merge.py` | Duplicate merges: refuse a live library, really merge an XML library. |
+| `tests/test_duplicate_merge.py` | Duplicate merges of an XML library, and the routes that stay refused in live mode. |
 | `tests/test_duplicate_scan.py` | Duplicate scan: classes, candidates, groups, fingerprint cache, cancellable job runner. |
 | `tests/test_duplicate_scan_offloop.py` | POST /api/duplicates/scan: the path check runs off the event loop. |
 | `tests/test_duplicate_scan_routes.py` | Duplicate scan routes: start returns at once, one scan at a time, cancel, latest, results. |
@@ -553,6 +562,7 @@
 | `tests/test_usb_metadata_sync_modes.py` | USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice. |
 | `tests/test_usb_mysettings.py` | Tests for app/usb_mysettings.py — Pioneer MYSETTING file schema + I/O. |
 | `tests/test_usb_mysettings_roundtrip.py` | MYSETTING saves round-trip every option and keep what they do not change (PC test 2026-11-28). |
+| `tests/test_usb_play_history.py` | Plays a player recorded on the stick -> play counts of the library. |
 | `tests/test_usb_profile_route.py` | POST /api/usb/profiles merges a partial body into the stored profile (PC test 2026-11-22). |
 | `tests/test_usb_relocate.py` | Tests for the USB relocation pass (`app/usb_one_library.py`). |
 | `tests/test_usb_resync.py` | Re-syncing a stick that already holds an export (PC test 2026-11-22). |
@@ -569,6 +579,7 @@
 | `tests/test_xml_cleaner_source.py` | XML Cleaner index: exact byte ranges, refused files, repaired characters. |
 | `tests/test_xml_generator.py` | Tests for app/xml_generator.py — Rekordbox collection XML export. |
 | `tests/test_xml_library_load.py` | Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``). |
+| `tests/test_xml_library_safe.py` | The XML library file is never lost: forbidden characters, crashes, other programs, /new. |
 | `tests/test_xml_upload.py` | POST /api/xml/import: refuse a live library, never lose the previous XML library. |
 | `tests/xml_cleaner_fixture.py` | A Rekordbox XML with every defect the XML Cleaner knows, for its tests. |
 
@@ -578,6 +589,7 @@
 |------|---------|
 | `scripts/changelog_assemble.py` | Fold changelog fragments from changelog.d/ into the [Unreleased] section of CHANGELOG.md. |
 | `scripts/check_attr_defined.py` | Fail if mypy reports any `attr-defined` error in app/. |
+| `scripts/ci_test_parts.py` | Split the pytest files into parts for the CI matrix, and prove nothing got lost. |
 | `scripts/compare_rekordbox.py` | compare_rekordbox.py — A/B accuracy harness: our engine vs Rekordbox. |
 | `scripts/decision_answers.py` | Record the user's answer to one open decision in docs/features/_decisions.toml. |
 | `scripts/dev/phrase_spike.py` | phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write. |
@@ -664,7 +676,7 @@
 | `scripts/dev/sound_component_research/structure/t7_cluster.py` | Task 7: k-medoids / agglomerative on metric (iii) and (ii)/(i-b); do nameable families emerge? |
 | `scripts/dev/sound_component_research/structure/t8_rules.py` | Rule-based families + alternative drop definition + final column table. |
 | `scripts/dev/sound_component_research/structure/t9_hybrid.py` | Task 9: hybrid structure distance = 0.5 RLE-NW (t3_metrics) + 0.5 binned 8-bar edit distance |
-| `scripts/dev/stick_history.py` | Read or plant player history in a test stick's exportLibrary.db (Windows dev tool). |
+| `scripts/dev/stick_history.py` | Read or plant player history in a test stick's exportLibrary.db or export.pdb (dev tool). |
 | `scripts/dev_dashboard.py` | Live development dashboard: roadmap, running work, history, open decisions, research pipeline. |
 | `scripts/feature_map.py` | Feature registry plus a live overlay of which branch or worktree touches which feature. |
 | `scripts/genre_hint_accuracy.py` | Measure how well the genre-atlas hints (app/genre_atlas.py) hit the library's own genre tags. |

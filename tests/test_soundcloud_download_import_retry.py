@@ -121,11 +121,22 @@ def test_a_crashed_analysis_frees_the_track_for_a_retry(env, monkeypatch) -> Non
         raise ValueError("corrupt frame")
 
     monkeypatch.setattr(sys.modules["app.analysis_engine"], "run_full_analysis", boom)
+    row_when_shown: list[str] = []
+    update_task = downloader._update_task
+
+    def spy(task_id, **fields):
+        if fields.get("status") == "Analysis Failed":
+            row_when_shown.append(download_registry.get_record(SC_ID)["status"])
+        return update_task(task_id, **fields)
+
+    monkeypatch.setattr(downloader, "_update_task", spy)
     downloader.tasks["t1"] = {"id": "t1", "sc_track_id": SC_ID, "stage_history": []}
     downloader._trigger_analysis_async(SC_ID, audio, None, task_id="t1")
     task = _wait(downloader, "t1", {"Completed", "Import Failed", "Analysis Failed"})
 
     assert task["status"] == "Analysis Failed"
+    # Free before the failure is visible: a retry in that gap was skipped as a duplicate.
+    assert row_when_shown == ["import_failed"]
     assert download_registry.get_record(SC_ID)["status"] == "import_failed"
     assert dl._import_retry_file(download_registry.get_record(SC_ID)) == audio
     assert imports == []

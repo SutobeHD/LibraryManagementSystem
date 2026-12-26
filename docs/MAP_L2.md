@@ -547,6 +547,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 - `  RekordboxXMLDB.set_track_mytags()`
 - `  RekordboxXMLDB.delete_track()`
 - `  RekordboxXMLDB.save_xml()` — Write the library file now, pending debounce or not.
+- `  RekordboxXMLDB.start_empty()` — Become an empty library in ``path`` and write it; ``state`` = the file it replaces.
 - `RekordboxDB`
 - `  RekordboxDB.ensure_standalone_master_db()` — Create an empty master.db at our private location if Rekordbox isn't installed.
 - `  RekordboxDB.tracks()` — Track dict of the active backend, minus streaming tracks when hidden.
@@ -558,7 +559,7 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 - `  RekordboxDB.set_mode()`
 - `  RekordboxDB.load_library()`
 - `  RekordboxDB.unload_library()`
-- `  RekordboxDB.create_new_library()`
+- `  RekordboxDB.create_new_library()` — Start an empty XML library in ``path``; returns the dated copy of the file it replaced.
 - `  RekordboxDB.refresh_metadata()`
 - `  RekordboxDB.get_all_tracks()`
 - `  RekordboxDB.get_all_artists()`
@@ -639,6 +640,18 @@ Download Registry — SQLite-based deduplication & analysis history log.
 - `get_history()` — Paginated history log, newest-first.
 - `get_stats()` — Aggregate statistics for the history dashboard widget.
 - `compute_sha256()` — Stream-hash a file with SHA-256.
+
+### `app/duplicate_live_merge.py`
+
+Merge duplicates in a live Rekordbox library without deleting anything, with undo.
+
+- `MergeError` — Refused before any write; the message is meant for the user.
+- `UndoConflict` — Rows changed since the merge.
+- `WriteFailed` — A library write failed half way.
+- `preview()` — What :func:`merge` would do and what stays on the duplicates.
+- `merge()` — Fold ``remove_ids`` into ``keep_id``; the duplicates stay, marked in their comment.
+- `list_merges()` — This library's merges that are not undone, newest first.
+- `undo()` — Put playlists, play count and comments back to what they were before ``run_id``.
 
 ### `app/duplicate_merge.py`
 
@@ -773,6 +786,18 @@ Library artwork path -> image file on disk.
 - `legacy_covers_dirs()` — Folders older builds wrote imported covers to; read, never written.
 - `resolve_artwork_path()` — The image file a library artwork path points at.
 - `library_artwork_file()` — `resolve_artwork_path`, or None where the route would answer an error.
+
+### `app/library_files.py`
+
+What keeps an XML library file from getting lost when it is written or replaced.
+
+- `LibraryFileExists` — Refused: a new library would replace this file and the caller did not ask for that.
+- `LibraryNotSaved` — The library file could not be written; the file on disk is the old one.
+- `file_state()` — Identity of the file on disk, ``None`` when there is none.
+- `keep_dated_copy()` — Copy ``path`` to ``<stem>.<label>-<stamp><suffix>`` next to it; raises ``OSError``.
+- `write_clean_xml()` — Write ``tree`` as UTF-8 to ``path``, flushed to the disk, then prove it parses.
+- `add_notice()` — Tell the UI about something a save did that nobody asked for.
+- `notices_after()` — Notices newer than ``notice_id``, oldest first.
 
 ### `app/library_format_swap.py`
 
@@ -1037,7 +1062,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `update_smart_pl()`
 - `evaluate_smart_pl()` — Run smart-playlist criteria → matching tracks, light unless ``light=false``.
 - `UsbHistoryReq`
-- `read_usb_history()` — Read CDJ-written history (history_entries / history_contents) from a USB stick
+- `read_usb_history()` — Sessions a player recorded on the stick (exportLibrary.db and export.pdb), with the
 - `create_folder_pl()` — Convenience: create a folder (Type=0).
 - `get_dupes()`
 - `BatchCommentReq`
@@ -1063,6 +1088,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `set_lib_mode()`
 - `sync_lib()` — Persist the in-memory library.
 - `LoadLibReq`
+- `get_library_notices()` — What saves of the XML library did unasked (file changed outside, save failed).
 - `load_lib()` — Load or reload the library: master.db in live mode, else ``path`` or the open XML file.
 - `unload_lib()`
 - `rbx_export()` — Write tracks, one playlist/folder with its NODE tree, or the whole library with all
@@ -1082,7 +1108,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `set_sc()` — Legacy name-keyed bind — kept working, now writing to the real store.
 - `SliceReq`
 - `slice_endpoint()`
-- `render()`
+- `render()` — Render an edit to ``exports/`` and add the file to the library.
 - `import_audio()` — Batch audio upload + analysis + library insertion.
 - `get_s()`
 - `save_s()`
@@ -1093,7 +1119,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `restart()` — Re-exec a dev backend (``python -m app.main``).
 - `select_db_dialog()`
 - `NewLibReq`
-- `create_new_lib()`
+- `create_new_lib()` — Start an empty XML library.
 - `debug_load_xml()` — Debug-only: force-load a hardcoded rekordbox.xml.
 - `UsbProfileReq`
 - `UsbSyncReq`
@@ -1167,7 +1193,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `merge_soundcloud_playlists()` — Merge multiple SoundCloud playlists into one local playlist.
 - `PlayCountResolveItem` — A single conflict resolution for the play-count sync.
 - `PlayCountResolveRequest`
-- `usb_playcount_diff()` — Compare play counts between the PC Rekordbox library and a USB drive.
+- `usb_playcount_diff()` — Plays on a USB drive against the play counts of the PC library.
 - `usb_playcount_resolve()` — Commit resolved play counts to the PC database and the USB XML.
 - `PhraseGenerateRequest` — Request to generate phrase cues for a track.
 - `PhraseCommitRequest` — Request to commit generated cues to the DB.
@@ -1183,11 +1209,15 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `DuplicateScanRequest` — Start a background duplicate scan over provided track paths.
 - `DuplicateCancelRequest` — Cancel a running duplicate scan by job id.
 - `DuplicateMergeRequest` — Merge a set of duplicate tracks into one master.
+- `DuplicateMergeUndoRequest` — Undo one live merge; ``skip_changed`` leaves what was edited since as it is.
 - `duplicates_scan()` — Start a background duplicate scan across the provided track paths.
 - `duplicates_cancel()` — Cancel a running duplicate scan.
 - `duplicates_latest()` — The newest duplicate scan (running or finished) so a view can re-attach.
 - `duplicates_results()` — Poll for duplicate scan results.
-- `duplicates_merge()` — Merge duplicate tracks: keep one master, remove duplicates from the library.
+- `duplicates_merge()` — Merge duplicate tracks: keep one master, fold the others into it.
+- `duplicates_merge_preview()` — What a live merge would move and what stays on the duplicates.
+- `duplicates_merges()` — ``{mode, merges}``: the library mode and the live merges that can still be undone.
+- `duplicates_merge_undo()` — Put playlists, play count and comments back.
 
 ### `app/metadata_fixer/__init__.py`
 
@@ -1564,9 +1594,10 @@ Constant-time equality helper for tokens, secrets, HMAC outputs.
 - `  XMLProcessor.process()`
 - `SystemGuard`
 - `  SystemGuard.is_rekordbox_running()`
+- `RenderedEdit` — What became of the library row of a rendered edit; the file itself is written.
 - `AudioEngine`
 - `  AudioEngine.check_ffmpeg()`
-- `  AudioEngine.render_segment()`
+- `  AudioEngine.render_segment()` — Render ``cuts`` into ``EXPORT_DIR/output_filename`` and add it to the library.
 - `  AudioEngine.slice_audio()`
 - `  AudioEngine.generate_multiband_waveform()` — Generates 3-band waveform data for professional visualization.
 - `FileManager`
@@ -1766,6 +1797,8 @@ Track-metadata field policy: which keys a library backend stores, and their valu
 - `UnknownTrackIds` — The update names track ids the library does not hold.
 - `TrackWriteFailed` — A library write failed partway through an update.
 - `writable_fields()` — Field keys ``backend`` (``"live"`` / ``"xml"``) persists.
+- `strip_xml_illegal()` — ``text`` without the characters XML 1.0 cannot carry.
+- `quote_xml_illegal()` — Percent-encode them instead, for a ``Location``: the reader decodes it to the same path.
 - `normalise_track_updates()` — Allowlist the keys and type-check every value.
 
 ### `app/usb_artwork.py`
@@ -1890,6 +1923,7 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `MetadataSync` — One metadata sync of one stick: plan, then the writes the plan needs.
 - `  MetadataSync.library()`
 - `  MetadataSync.source()`
+- `  MetadataSync.match_library()` — Library track id -> its stick row, for callers that need no plan.
 - `  MetadataSync.build_plan()` — The plan for `options` (default: this sync's).
 - `  MetadataSync.seed()` — Baseline after a sync that wrote every row from the library (a normal sync,
 - `  MetadataSync.run()`
@@ -1953,6 +1987,27 @@ USB export.pdb writer — legacy CDJ DeviceLibrary format.
 - `  PdbExtBuilder.add_tag_track()`
 - `  PdbExtBuilder.build()`
 - `write_export_ext_pdb()` — Write `<usb>/PIONEER/rekordbox/exportExt.pdb`.
+
+### `app/usb_play_history.py`
+
+What players recorded on a stick: played tracks per session, and which of them are new.
+
+- `PlayHistoryError` — The plays cannot be counted; the message is meant for the user.
+- `PlayedFile` — One play: the stick file, and the library track it belongs to ("" = none).
+- `  PlayedFile.key()`
+- `PlaySession` — One history list of a player, plays in order.
+- `  PlaySession.timestamp()`
+- `StickPlays` — All sessions with a play in them, and every track row of the stick.
+- `session_date()` — ISO date in a list name ("2026-12-19", "20261219"), None without a valid one.
+- `stick_root()` — `E:` means the root of the drive, not the current folder on it.
+- `read_stick_plays()` — Every session on the stick.
+- `library_tracks()` — The library's tracks the way the play-count diff compares them.
+- `NewPlays` — The stick's plays against the library: what a sync would add.
+- `  NewPlays.as_diff()` — The `history` part of the diff; `auto` carries the tracks.
+- `  NewPlays.record()` — The sync file's content once the new plays of the tracks in `written` count.
+- `  NewPlays.last_sync_ts()`
+- `new_plays()` — Compare the stick's sessions with the library and with what was counted before.
+- `add_new_plays()` — Add the stick's new plays to master.db and remember them on the stick.
 
 ### `app/variant_detector.py`
 
@@ -2713,7 +2768,7 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 - `scViewMenuItems()` — ── SoundCloud downloader ──────────────────────────────────────────────────── export function scTas…
 - `usbDeviceMenuItems()` — ── USB export ─────────────────────────────────────────────────────────────── state: { connected, r…
 - `duplicateGroupMenuItems()` — export function usbViewMenuItems({ scanning, syncing, connectedProfiles }, a) { return [ { id: 'sca…
-- `duplicateTrackMenuItems()` — state: { isMaster, willRemove }.
+- `duplicateTrackMenuItems()` — state: { isMaster, willRemove, live?, merged?
 - `formatConverterMenuItems()` — export function duplicateViewMenuItems({ scanning, cancelling, canCancel }, a) { if (scanning && a.…
 - `importFileMenuItems()` — export function formatConverterFileMenuItems(file, a) { const path = file.source || ''; return norm…
 - `xmlImportMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
@@ -2837,6 +2892,7 @@ Frontend-wide constants.
 - `BACKEND_WAIT_TIMEOUT_MS()`
 - `BACKEND_HEALTH_TIMEOUT_MS()` — Axios timeout of one /api/system/health probe during that wait.
 - `RENDER_API_TIMEOUT_MS()` — Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
+- `LIBRARY_NOTE_TOAST_MS()` — Toast time for "file saved, but not in the library: <reason>" - longer than the default because the…
 - `BLOB_URL_REVOKE_DELAY_MS()` — Delay before we revoke a generated blob: URL after triggering a download.
 - `TOAST_DURATION_LONG_MS()` — Duration for long-form error toasts that the user needs time to read (full failure paths in DAW / e…
 - `AUDIO_IMPORT_TIMEOUT_MS()` — Axios timeout for the synchronous audio-import endpoint (/api/audio/import → full analysis pipeline…
@@ -2888,6 +2944,9 @@ Frontend-wide constants.
 - `TRACK_EDITOR_ZOOM_STEPS()` — Track-Editor page: zoom steps of the wave (px per second) and how often it asks again while the bac…
 - `TRACK_EDITOR_ZOOM_DEFAULT()`
 - `TRACK_EDITOR_POLL_MS()`
+- `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
+- `LIBRARY_NOTICE_TOAST_MS()`
+- `LIBRARY_NOTICE_SEEN_KEY()`
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -2906,6 +2965,12 @@ Tag chips for the Ranking view.
 ### `frontend/src/config/tagTaxonomy.test.js`
 
 node --test frontend/src/config/tagTaxonomy.test.js Pure module, imports carry extensions — no resolver needed.
+
+### `frontend/src/hooks/useLibraryNotices.js`
+
+Shows what the backend did to the XML library file on its own: another program had replaced it (a dated copy was kept) or a save failed.
+
+- `useLibraryNotices()` — Shows what the backend did to the XML library file on its own: another program had replaced it (a d…
 
 ### `frontend/src/hooks/useTaskPolling.js`
 
@@ -2976,10 +3041,11 @@ node:test — `node --test frontend/src/utils/downloadFormat.test.js`
 Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
 
 - `autoMasterPath()` — Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
-- `isCopyMember()`
-- `defaultRemovePaths()` — Paths a merge removes by default when `keepPath` is kept: copies only.
+- `defaultRemovePaths()` — export const keptMasterPath = (group, merges) => { const isIn = (tracks, t) => tracks.some((m) => s…
 - `formatDuration()`
-- `mergeConfirmText()` — Title + message for the merge confirmation: every track that leaves the library with its class, con…
+- `mergeConfirmText()` — const mergedMembers = (group, keepPath, removePaths, maxRows) => { const members = (group?.duplicat…
+- `liveMergeConfirmText()` — const staysText = (s = {}) => [ s.my_tags?.length && `My Tags ${names(s.my_tags)}`, s.rating && `ra…
+- `playsByPath()` — export const mergeSummary = ({ entries_moved = 0, entries_dropped = 0, plays_added = 0 }) => [ `${c…
 
 ### `frontend/src/utils/duplicateMaster.test.js`
 
@@ -3082,6 +3148,16 @@ Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
 
 Same cases as tests/test_smart_rename.py: the preview must name files like the backend.
 
+### `frontend/src/utils/renderOutcome.js`
+
+What POST /api/audio/render answered, in words for the user.
+
+- `libraryOutcome()` — What POST /api/audio/render answered, in words for the user.
+
+### `frontend/src/utils/renderOutcome.test.js`
+
+*(no module docstring)*
+
 ### `frontend/src/utils/settingsEvents.js`
 
 settingsEvents — app-wide notice that /api/settings was saved.
@@ -3151,6 +3227,17 @@ Texts and picks of the XML Cleaner (backend: app/xml_cleaner).
 
 *(no module docstring)*
 
+### `frontend/src/utils/xmlLibrary.js`
+
+Opening and creating XML libraries (standalone mode) without losing one.
+
+- `openStandaloneLibrary()` — Opening and creating XML libraries (standalone mode) without losing one.
+- `createEmptyLibrary()` — Start an empty library.
+
+### `frontend/src/utils/xmlLibrary.test.js`
+
+A library file is only created when the backend says it is missing, and only replaced after the user agreed.
+
 ### `frontend/src/components/ArtistHubView.jsx`
 
 *(no module docstring)*
@@ -3178,7 +3265,7 @@ Stage pipeline (in execution order) — covers BOTH SC-DL and local-import
 
 ### `frontend/src/components/DuplicateView.jsx`
 
-DuplicateView — Acoustic Duplicate Finder & Merge UI Left panel: list of duplicate groups with match class + confidence, filterable by clas…
+*(no module docstring)*
 
 ### `frontend/src/components/FormatConverterView.jsx`
 
@@ -3285,7 +3372,7 @@ PRIVACY: do not hold the actual OAuth token in React state — the real
 
 ### `frontend/src/components/ToastContext.jsx`
 
-*(no module docstring)*
+A counter, not Date.now(): two toasts of the same millisecond shared an id, so the
 
 - `useToast()`
 - `ToastProvider()`
@@ -3767,6 +3854,7 @@ Pytest fixtures shared across the suite.
 
 - `auth_token()` — Pin ``app.auth.SESSION_TOKEN`` to ``TEST_SESSION_TOKEN`` for the test.
 - `anlz_cache_sandbox()` — Point the LMS ANLZ cache at the session's temp dir, never the user's cache.
+- `no_wal_settle_wait()` — Every stick sync waits twice 0.5 s after closing its database; a temp dir needs none.
 - `empty_library()` — Swap ``app.main.db`` for a library that knows no tracks.
 - `pytest_configure()` — Register the ``no_auth`` marker so ``--strict-markers`` is happy.
 
@@ -5213,6 +5301,17 @@ Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md.
 - `test_round_trip_leaves_out_what_a_fold_cannot_reproduce()`
 - `test_repo_fragments_pass_check()` — Same as the CI step: every fragment committed in changelog.d/ is well-formed.
 
+### `tests/test_ci_test_parts.py`
+
+scripts/ci_test_parts.py: the CI parts hold every test file exactly once.
+
+- `parts()`
+- `test_every_file_is_in_exactly_one_part()`
+- `test_heavy_files_are_spread_and_a_stale_weight_loses_no_file()`
+- `test_a_lost_and_a_doubled_test_are_named()`
+- `test_check_fails_when_a_part_misses_a_file()`
+- `test_part_out_of_range_is_refused()`
+
 ### `tests/test_clean_titles.py`
 
 Clean titles: drop the artist from titles that repeat it, preview first.
@@ -5529,14 +5628,43 @@ Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location i
 
 ### `tests/test_duplicate_merge.py`
 
-Duplicate merges: refuse a live library, really merge an XML library.
+Duplicate merges of an XML library, and the routes that stay refused in live mode.
 
-- `test_live_library_merge_is_refused_before_any_write()`
+- `test_merge_that_deletes_rows_is_refused_for_a_live_library()`
 - `xml_library()`
 - `test_path_merge_removes_dup_moves_playlist_entries_and_sums_plays()`
 - `test_path_merge_unknown_master_is_404()`
 - `test_id_merge_counts_real_removals()`
 - `test_merge_all_keeps_playlists_and_skips_blank_or_none_titles()`
+- `live()`
+- `test_live_merge_moves_entries_and_plays_and_marks_the_duplicates()`
+- `test_live_merge_leaves_the_play_count_alone_when_asked_to()`
+- `test_live_merge_names_what_stays_on_the_duplicate()`
+- `test_undo_restores_every_playlist_the_play_count_and_the_comments()`
+- `test_undo_record_and_snapshot_exist_before_the_first_write()`
+- `test_no_backup_no_merge()`
+- `test_a_failure_half_way_leaves_the_library_as_it_was()`
+- `test_the_failure_tests_cover_every_write_of_a_merge()`
+- `test_a_merge_that_cannot_be_taken_back_says_so_and_can_be_undone_later()`
+- `test_a_failed_undo_leaves_the_merge_in_place()`
+- `test_undo_refuses_rows_changed_since_and_can_undo_the_rest()`
+- `test_undo_puts_an_entry_back_whatever_else_changed_in_the_playlist()`
+- `test_merges_that_share_playlists_are_undone_in_any_order()`
+- `test_two_merges_into_one_track_give_the_old_play_count_back()`
+- `test_two_merges_into_one_track_without_plays_are_undone_in_any_order()`
+- `test_a_later_merge_that_is_over_does_not_block_the_undo()`
+- `test_undo_waits_for_the_later_merge_of_the_kept_track()`
+- `test_a_merge_cut_off_by_a_crash_can_be_undone()`
+- `test_a_half_written_undo_record_is_no_merge()`
+- `test_a_merge_without_its_kept_track_is_over()`
+- `test_undo_refuses_when_a_duplicate_was_deleted_in_rekordbox()`
+- `test_a_merged_duplicate_is_not_merged_twice()`
+- `test_merges_of_another_library_are_not_listed()`
+- `test_unknown_tracks_are_refused()`
+- `test_live_routes_merge_list_and_undo()`
+- `test_live_routes_refuse_while_rekordbox_runs()`
+- `test_live_routes_need_the_session_token()`
+- `test_a_failed_live_merge_answers_500_in_plain_words()`
 
 ### `tests/test_duplicate_scan.py`
 
@@ -5591,6 +5719,7 @@ Duplicate scan routes: start returns at once, one scan at a time, cancel, latest
 - `test_scan_runs_in_background_409_while_running_then_cancel()`
 - `test_scan_without_duplicates_is_done_with_no_groups()`
 - `test_scan_done_groups_carry_classes()`
+- `test_finished_scan_serves_the_librarys_current_play_counts()`
 - `test_latest_without_scans_is_null()`
 - `test_old_finished_jobs_are_pruned()`
 - `test_scan_task_ending_without_status_does_not_block_next_scan()`
@@ -6934,6 +7063,16 @@ The library row a DAW render adds must point at the rendered file and carry its 
 
 - `library()`
 - `test_render_adds_the_edit_with_absolute_path_and_title()`
+- `source()`
+- `test_live_render_refused_while_rekordbox_runs()`
+- `test_rekordbox_started_during_the_render_keeps_the_file_and_writes_no_row()`
+- `test_live_render_answers_the_id_master_db_gave()`
+- `test_failed_row_write_answers_no_id()`
+- `test_row_created_but_not_filled_is_reported_as_incomplete()`
+- `test_refused_analysis_columns_are_reported()` — The live writer only logs this failure and still returns the id.
+- `test_second_export_to_the_same_file_adds_no_second_row()`
+- `test_unsaved_xml_library_takes_the_row_back()`
+- `test_xml_mode_never_scans_for_rekordbox()`
 
 ### `tests/test_require_session.py`
 
@@ -7893,6 +8032,8 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `test_set_aside_keeps_every_old_database_with_its_wal()`
 - `onelib()`
 - `no_analysis()`
+- `first_syncs()` — Fresh sticks written once per kind of library: (folder, source).
+- `synced()` — `synced(n)`: a library of n tracks in `tmp_path` and a stick after its first sync.
 - `test_fresh_stick_writes_no_history()`
 - `test_resync_keeps_rows_of_played_tracks()`
 - `test_track_that_left_drops_its_plays_new_track_gets_a_template_row()`
@@ -8019,7 +8160,9 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_options_parse_validates_and_drops_play_counts()`
 - `test_decision_table()`
 - `test_replace_tags_swaps_one_category_and_keeps_the_file_valid()`
-- `rig()`
+- `synced_once()`
+- `rig()` — The synced stick with its library, a fresh copy (mtimes kept) for each test.
+- `test_a_folder_left_locked_by_a_failed_test_is_replaced()`
 - `test_a_normal_sync_seeds_the_baseline_and_an_unchanged_stick_is_not_written()`
 - `test_manual_pc_main_category_choice_keeps_unticked_values_on_the_stick()`
 - `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`
@@ -8072,6 +8215,45 @@ MYSETTING saves round-trip every option and keep what they do not change (PC tes
 - `stick()`
 - `test_route_refuses_a_bad_value_and_writes_nothing()`
 - `test_route_writes_play_mode_continue()`
+
+### `tests/test_usb_play_history.py`
+
+Plays a player recorded on the stick -> play counts of the library.
+
+- `stick()`
+- `library()` — master.db writes land in `library.stored`; ids in `library.locked` fail.
+- `test_pdb_sessions_keep_order_and_replays()`
+- `test_pdb_history_over_many_pages()`
+- `test_pdb_deleted_entry_is_not_read()`
+- `test_empty_history()`
+- `test_damaged_pdb_is_a_warning()`
+- `test_pdb_page_chain_that_loops_ends()`
+- `test_session_date_only_from_the_name()`
+- `test_same_session_in_both_databases_counts_once()`
+- `test_other_session_under_the_same_name_is_not_merged()`
+- `test_second_sync_adds_nothing_and_a_grown_session_only_its_tail()`
+- `test_last_played_is_the_date_of_the_new_session()`
+- `test_track_not_in_the_library_is_listed_and_counts_once_it_is_back()`
+- `test_file_name_alone_does_not_hand_plays_to_another_track()` — No profile for the stick: the whole library is searched, also by file name.
+- `test_failed_track_stays_new()`
+- `test_plays_of_tracks_a_sync_took_off_the_stick()` — The sync deletes them from the kept exportLibrary.db; the rest stays counted.
+- `test_new_list_under_an_old_name_after_a_sync_emptied_the_pdb()`
+- `test_renamed_track_stays_counted()`
+- `test_unreadable_database_does_not_count_its_sessions_again()`
+- `test_two_libraries_count_the_same_stick_apart()`
+- `test_count_comes_from_master_db_not_from_the_cache()`
+- `test_write_protected_stick_changes_nothing()`
+- `test_stick_pulled_after_the_write_takes_the_counts_back()`
+- `test_damaged_sync_file_is_a_warning()`
+- `routes()`
+- `test_routes_diff_apply_diff()`
+- `test_resolve_is_refused_while_rekordbox_runs_and_without_a_live_library()`
+- `test_xml_library_shows_the_plays_of_its_own_tracks()` — The real XML library: its rows carry the id under another name than live rows.
+- `test_library_row_without_an_id_gets_no_plays()`
+- `test_history_route_lists_the_sessions()`
+- `test_no_history_and_no_xml()`
+- `test_one_library_rows_are_read_from_a_copy()`
+- `test_file_that_is_no_database_is_a_warning()`
 
 ### `tests/test_usb_profile_route.py`
 
@@ -8419,6 +8601,30 @@ Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``).
 - `test_unload_leaves_no_playlist_an_edit_could_change()`
 - `test_imports_without_a_library_file_start_one()`
 
+### `tests/test_xml_library_safe.py`
+
+The XML library file is never lost: forbidden characters, crashes, other programs, /new.
+
+- `lib()`
+- `no_old_notices()`
+- `db()` — 20 tracks open from ``standalone.xml``, behind the routes.
+- `auth()`
+- `test_forbidden_characters_never_reach_the_file()`
+- `test_a_path_with_a_forbidden_character_still_finds_its_file()`
+- `test_a_file_that_does_not_parse_never_replaces_the_old_one()`
+- `test_crash_between_the_new_file_and_the_swap()`
+- `test_new_refuses_a_file_with_content()`
+- `test_new_with_replace_keeps_a_dated_copy()`
+- `test_new_creates_a_missing_or_empty_file()`
+- `test_new_that_cannot_be_written_leaves_the_library_open()`
+- `test_load_tells_missing_from_unreadable()`
+- `test_new_after_a_damaged_load_is_refused()` — The old standalone start: load failed, so create.
+- `test_foreign_version_is_kept_before_a_save()`
+- `test_same_size_and_other_mtime_counts_as_changed()`
+- `test_no_save_when_the_foreign_version_cannot_be_copied()`
+- `test_failed_swap_after_the_copy_does_not_copy_again()`
+- `test_failed_load_does_not_forget_the_file_state()`
+
 ### `tests/test_xml_upload.py`
 
 POST /api/xml/import: refuse a live library, never lose the previous XML library.
@@ -8475,6 +8681,17 @@ Fold changelog fragments from changelog.d/ into the [Unreleased] section of CHAN
 
 Fail if mypy reports any `attr-defined` error in app/.
 
+- `main()`
+
+### `scripts/ci_test_parts.py`
+
+Split the pytest files into parts for the CI matrix, and prove nothing got lost.
+
+- `test_files()` — Every file pytest collects from ``tests/`` (``python_files`` in pyproject.toml).
+- `split()` — ``files`` in ``parts`` lists of about equal work, each file in exactly one.
+- `difference()` — One line per test that the parts run less or more often than the full suite.
+- `collect()` — Node ids pytest collects for ``targets``.
+- `check()` — 0 when the parts together collect exactly what ``pytest tests/`` collects.
 - `main()`
 
 ### `scripts/compare_rekordbox.py`
@@ -9309,7 +9526,7 @@ Task 9: hybrid structure distance = 0.5 RLE-NW (t3_metrics) + 0.5 binned 8-bar e
 
 ### `scripts/dev/stick_history.py`
 
-Read or plant player history in a test stick's exportLibrary.db (Windows dev tool).
+Read or plant player history in a test stick's exportLibrary.db or export.pdb (dev tool).
 
 - `find_dll()` — Rekordbox's SQLCipher build of sqlite3.dll, newest install first.
 - `CipherDb` — Minimal SQLCipher connection through Rekordbox's sqlite3.dll.
@@ -9317,6 +9534,8 @@ Read or plant player history in a test stick's exportLibrary.db (Windows dev too
 - `  CipherDb.close()`
 - `dump()` — Raw history tables + play counts, keyed by path where a row is involved.
 - `inject()` — Plant `lists` sessions of `plays` plays each, one replay per session.
+- `grow()` — Add `plays` plays to the last list.
+- `plant_pdb()` — Make `lists` (name, track ids in play order) the history of an export.pdb.
 - `main()`
 
 ### `scripts/dev_dashboard.py`

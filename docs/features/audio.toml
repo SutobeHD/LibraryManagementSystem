@@ -172,12 +172,14 @@ id = "daw-render-rekordbox-guard"
 group = "DAW-Editor"
 parent = "daw-export"
 name = "DAW-Export: Rekordbox-läuft-Prüfung"
-status = "planned"
-desc = "Der MP3-/FLAC-Export legt den fertigen Edit als Track in der Library an (WAV entsteht im Browser und legt keinen an). Läuft Rekordbox dabei, soll er wie die anderen master.db-Schreibwege mit einer klaren Meldung abbrechen, statt hinter Rekordbox' Rücken zu schreiben."
+status = "shipped"
+test = "testen"
+desc = "Der MP3-/FLAC-Export legt den fertigen Edit als Track in der Library an (WAV aus dem Studio-Dialog entsteht im Browser und legt keinen an; die Route selbst legt auch für WAV eine Zeile an). Läuft Rekordbox, bricht er vor dem Rendern mit 409 ab. Startet Rekordbox während des Exports, bleibt die Datei, die Library bleibt unberührt und der Dialog sagt es."
+paths = ["frontend/src/utils/renderOutcome.js", "frontend/src/utils/renderOutcome.test.js"]
 routes = ["/api/audio/render"]
 depends_on = ["rekordbox-running-guard"]
-todo = ["_reject_while_rekordbox_runs als Erstes in der Route POST /api/audio/render aufrufen (außerhalb des try, wie es der Docstring des Helfers verlangt)", "Test: Live-Modus + Rekordbox läuft -> 409, keine Datei gerendert, keine Zeile angelegt"]
-notes = "2026-12-23 aus daw-export herausgelöst: bleibt als kleiner Fix in 0.5, obwohl das Studio auf 'Nach 1.0' steht, weil er die echte master.db betrifft. Stand main 7d8c8c5: render() in app/main.py ruft die Prüfung nicht auf; die Zeile entsteht in AudioEngine.render_segment (app/services.py: db.add_track + db.save)."
+todo = ["Zweiter Export auf denselben Dateinamen überschreibt die Datei, die vorhandene Library-Zeile behält Länge und Werte des ersten (Live-Modus; der XML-Modus legt eine zweite Zeile mit gleichem Pfad an)", "Bricht das Füllen einer schon angelegten Live-Zeile ab, bleibt sie unvollständig stehen (rbox 0.1.7 kann keine Zeile löschen); die Antwort nennt es, nachtragen muss man selbst"]
+notes = "2026-12-24: Länge, BPM und Dateityp werden nach dem Anlegen aus master.db zurückgelesen; fehlen sie, steht es in library_note (add_track loggt diesen Fehler nur). Geprüft über die Route an einer Library-Kopie: zweites update_content verweigert -> ID plus Hinweis, Zeile ohne Länge; MP3/FLAC/WAV normal -> kein Hinweis. Schlägt nach dem Render das Kopieren oder Laden fehl, nennt der Dialog die Library-Zeile unter dem Fehler (UI nicht geprüft). Fix 2026-12-23 (fix/render-rekordbox-guard). Prüfung als erste Anweisung der Route, ein zweites Mal unter db_lock direkt vor der Zeile. track_id ist die ID, die die Library vergeben hat, sonst null; library_note nennt den Grund (vorher immer 'R_<Zeit>', auch wenn die Zeile fehlte). Geprüft über die Route an einer Library-Kopie (live, ffmpeg echt, Rekordbox-Zustand ersetzt, kein echter Prozess): WAV/MP3/FLAC je +1 Zeile (5079 -> 5082), ID in master.db wiedergefunden; gleicher Name noch einmal -> keine zweite Zeile; Rekordbox läuft -> 409, keine Datei, keine Zeile; startet während des Renders -> Datei, keine Zeile; Schreibfehler -> keine ID. XML-Modus: keine Prozesssuche. Zwei Aufrufer: ExportModal.jsx (Studio) und useWaveformInteractions.js (Standardname .wav, dort legt auch WAV eine Zeile an). Der zweite ist in der App nicht erreichbar: das Ranking nutzt den WaveformEditor nur mit simpleMode (WaveformSimpleView ohne EXPORT-Knopf, Strg+E aus). UI noch nicht geprüft."
 
 [[feature]]
 id = "daw-unsaved-changes-guard"
