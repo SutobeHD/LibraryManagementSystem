@@ -89,10 +89,10 @@ def _import_row(el: ET.Element, backend: str) -> dict[str, Any]:
             "Type": mark.get("Type", "0"),
             "Start": float(mark.get("Start") or 0),
             "Num": int(mark.get("Num") or -1),
-            "Red": int(mark.get("Red") or 0),
-            "Green": int(mark.get("Green") or 0),
-            "Blue": int(mark.get("Blue") or 0),
         }
+        for name in ("Red", "Green", "Blue"):
+            if name in mark.attrib:
+                m[name] = int(mark.get(name) or 0)
         if mark.get("End"):
             m["End"] = float(mark.get("End") or 0)
         marks.append(m)

@@ -4,6 +4,9 @@
     remixer, grouping, mix, track number, colour and attributes the app does not know
     stay as the file had them, also the `PRODUCT` entry. An existing `Colour` follows
     when you change a track's colour.
+  - Fixed: a cue without a colour is no longer saved as black, and unknown attributes of
+    cues, beats, playlists and folders stay in the file.
+  - Fixed: tracks imported or rendered in Standalone & XML mode get their date added.
   - Fixed: file paths with a `%` and paths on a network share (`\\nas\music\a.mp3`)
     survive saving and loading. Locations are written percent-encoded like Rekordbox
     writes them; files saved by older versions still load.

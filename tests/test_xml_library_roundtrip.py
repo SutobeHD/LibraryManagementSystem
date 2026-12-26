@@ -10,6 +10,7 @@ from __future__ import annotations
 import ntpath
 import posixpath
 import xml.etree.ElementTree as ET
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,7 +22,8 @@ import pytest
 pytest.importorskip("rbox", reason="pyrekordbox not installed on this platform")
 
 import app.database as dbmod
-from app.database import RekordboxXMLDB
+from app import rekordbox_bridge, services
+from app.database import RekordboxDB, RekordboxXMLDB
 
 _FULL = {
     "TrackID": "7",
@@ -196,6 +198,137 @@ def test_a_new_track_gets_what_the_import_knows(tmp_path: Path) -> None:
     assert not {"PlayCount", "Year", "Composer", "Mix"} & set(track)
 
 
+def test_an_imported_file_gets_the_day_of_the_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through ``process_import``: its track data names no date."""
+    db = RekordboxDB()
+    db.mode = "xml"
+    db.xml_db = _open(_library(tmp_path, ""))
+    monkeypatch.setattr(services, "db", db)
+    monkeypatch.setattr(rekordbox_bridge, "db", db)
+    monkeypatch.setattr(services, "REKORDBOX_ROOT", tmp_path / "Pioneer" / "rekordbox")
+    monkeypatch.setattr("app.audio_tags.read_tags", lambda p: {"title": "T"})
+    monkeypatch.setattr(services.SettingsManager, "load", lambda: {"write_tags_to_files": False})
+    monkeypatch.setattr(
+        "app.library_format_swap._probe_row_audio",
+        lambda p: {"bit_rate": 705, "sample_rate": 44100, "bit_depth": 16},
+    )
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(b"RIFF")
+    analysis = {"status": "ok", "bpm": 128.0, "key": "Am", "duration": 60.0, "beats": []}
+    days = {date.today().isoformat()}
+
+    services.ImportManager.process_import(audio, analysis_result=analysis)
+
+    days.add(date.today().isoformat())  # midnight in between
+    [track] = _attrs(_saved(db.xml_db))
+    assert track["DateAdded"] in days
+    assert (track["BitRate"], track["SampleRate"]) == ("705", "44100")
+
+
+@pytest.mark.parametrize(
+    ("given", "saved"),
+    [
+        ({"DateAdded": "2024-05-01"}, "2024-05-01"),  # a rendered edit
+        ({"StockDate": "2023-01-02", "DateAdded": "2024-05-01"}, "2023-01-02"),
+    ],
+)
+def test_a_date_the_new_track_brings_is_kept(
+    tmp_path: Path, given: dict[str, str], saved: str
+) -> None:
+    db = _open(_library(tmp_path, ""))
+    db.add_track({"TrackID": "1", "Title": "N", "path": "C:/M/n.mp3", **given})
+
+    assert [t["DateAdded"] for t in _attrs(_saved(db))] == [saved]
+
+
+# --- Cues, beats and playlist nodes ----------------------------------------
+
+_MARKS = [
+    {"Name": "", "Type": "0", "Start": "1.250", "Num": "-1"},
+    {"Name": "In", "Type": "0", "Start": "2", "Num": "0", "Red": "40", "Green": "226", "Blue": "0"},
+    {"Name": "", "Type": "4", "Start": "3.0", "End": "0.000", "Num": "-1", "Future": "x"},
+    {"Type": "0", "Start": "4.0", "End": "", "Red": ""},
+]
+_TEMPOS = [
+    {"Inizio": "0.1", "Bpm": "128.0", "Metro": "4/4", "Battito": "1"},
+    {"Inizio": "9.1", "Bpm": "130.00", "Metro": "4/4", "Battito": "2", "Future": "y"},
+    {"Inizio": "19.1", "Bpm": "131.0"},
+]
+
+
+def _marked(tmp_path: Path) -> RekordboxXMLDB:
+    inner = [_element("TEMPO", t) for t in _TEMPOS] + [_element("POSITION_MARK", m) for m in _MARKS]
+    return _open(_library(tmp_path, _element("TRACK", _FULL, "".join(inner))))
+
+
+def _children(root: ET.Element, tag: str) -> list[dict[str, str]]:
+    return [dict(e.attrib) for e in root.iter(tag)]
+
+
+def test_cues_and_beats_stay_as_the_file_had_them(tmp_path: Path) -> None:
+    db = _marked(tmp_path)
+    db.tracks["7"]["Title"] = "New"
+
+    root = _saved(db)
+
+    assert _children(root, "POSITION_MARK") == _MARKS
+    assert _children(root, "TEMPO") == _TEMPOS
+
+
+def test_an_edited_or_new_cue_is_written_with_what_the_app_knows(tmp_path: Path) -> None:
+    db = _marked(tmp_path)
+    marks = db.tracks["7"]["positionMarks"]
+    marks[0].update(Start=1.5, Red=255, Green=0, Blue=0)
+    del marks[2]["End"]
+    marks.append({"Name": "New", "Start": 5.0, "Num": 1, "Red": 9})
+    marks.append({"Name": "Bare", "Start": 6.0})
+    db.tracks["7"]["beatGrid"][1]["bpm"] = 125.0
+
+    root = _saved(db)
+
+    red = {"Red": "255", "Green": "0", "Blue": "0"}
+    loop = {k: v for k, v in _MARKS[2].items() if k != "End"}
+    assert _children(root, "POSITION_MARK") == [
+        {**_MARKS[0], "Start": "1.5", **red},
+        _MARKS[1],
+        loop,
+        _MARKS[3],
+        {"Name": "New", "Type": "0", "Start": "5.0", "Num": "1", **red, "Red": "9"},
+        {"Name": "Bare", "Type": "0", "Start": "6.0", "Num": "-1"},
+    ]
+    assert _children(root, "TEMPO") == [_TEMPOS[0], {**_TEMPOS[1], "Bpm": "125.0"}, _TEMPOS[2]]
+
+
+def test_importing_the_same_xml_finds_no_changed_cue(
+    tmp_path: Path,
+) -> None:
+    """The import compares its cue dicts with those of the library."""
+    db = _marked(tmp_path)
+    row = rekordbox_bridge._import_row(ET.parse(db._xml_path).find("COLLECTION/TRACK"), "xml")
+
+    assert row["positionMarks"] == db.tracks["7"]["positionMarks"]
+
+
+def test_unknown_attributes_of_playlist_nodes_stay(tmp_path: Path) -> None:
+    inner = _element("NODE", {"Name": "Set", "Type": "1", "Future": "p"}, '<TRACK Key="1"/>')
+    smart = _element("NODE", {"Name": "Smart", "Type": "4", "Future": "s"})
+    folder = _element("NODE", {"Name": "F", "Type": "0", "Future": "f"}, inner + smart)
+    path = _library(tmp_path, _track("1"), folder)
+    text = path.read_text("utf-8").replace('Name="ROOT"', 'Name="ROOT" Future="r"')
+    path.write_text(text, "utf-8")
+    db = _open(path)
+    assert db.rename_playlist(_pid(db, "Set"), "Renamed")
+
+    nodes = {n.get("Name"): n.get("Future") for n in _saved(db).iter("NODE")}
+
+    assert nodes == {"ROOT": "r", "F": "f", "Renamed": "p", "Smart": "s"}
+    assert "Future" not in str(db.get_playlist_tree())
+    db.start_empty(tmp_path / "new.xml", None)
+    assert [n.get("Future") for n in _saved(db).iter("NODE")] == [None]
+
+
 def test_the_file_attributes_are_not_in_the_track_dict(tmp_path: Path) -> None:
     """The routes send whole track dicts to the UI."""
     db = _open(_library(tmp_path, _element("TRACK", _FULL)))
@@ -275,14 +408,33 @@ def test_locations_of_older_versions_and_rekordbox_load(
     assert db._decode_path(location) == path
 
 
-def test_only_a_location_rekordbox_cannot_read_is_rewritten(tmp_path: Path) -> None:
-    kept = ["file://localhost/C:/M/a's%20(1)%2c.mp3", "file://localhost/C:/M/%E4.mp3", ""]
-    raw = "file://localhost/C:/M/ü 1.mp3"
-    tracks = "".join(_track(str(i), loc) for i, loc in enumerate([*kept, raw], 1))
+@pytest.mark.parametrize(
+    ("location", "saved"),
+    [
+        ("file://localhost/C:/M/a's%20(1)%2c.mp3", None),
+        ("file://localhost/C:/M/%E4.mp3", None),
+        ("", None),
+        ("https://x.y/a%20b?c=1&d", None),
+        ("file://localhost/C:/M/ü 1.mp3", "file://localhost/C:/M/%C3%BC%201.mp3"),
+        ("file://localhost/C:\\M\\a b.mp3", "file://localhost/C:/M/a%20b.mp3"),
+        ("file://localhost/C:/M/%E4 ü.mp3", "file://localhost/C:/M/%E4%20%C3%BC.mp3"),
+        ("file://localhost/C:/M/100%%20x.mp3", "file://localhost/C:/M/100%25%20x.mp3"),
+        # A path of the other system: rebuilt from the decoded path it lost its start.
+        ("file://localhost/Users/me/ü x.mp3", "file://localhost/Users/me/%C3%BC%20x.mp3"),
+        ("https://x.y/a b", "https://x.y/a%20b"),
+        ("C:/M/a b.mp3", "file://localhost/C:/M/a%20b.mp3"),
+        ("file:///C:/M/a b.mp3", "file://localhost/C:/M/a%20b.mp3"),
+    ],
+)
+def test_only_a_location_rekordbox_cannot_read_is_rewritten(
+    tmp_path: Path, location: str, saved: str | None
+) -> None:
+    path = _library(tmp_path, _track("1", location))
+    db = _open(path)
+    before = db.tracks["1"]["path"]
 
-    saved = [t["Location"] for t in _attrs(_saved(_open(_library(tmp_path, tracks))))]
-
-    assert saved == [*kept, "file://localhost/C:/M/%C3%BC%201.mp3"]
+    assert [t["Location"] for t in _attrs(_saved(db))] == [location if saved is None else saved]
+    assert _open(path).tracks["1"]["path"] == before
 
 
 # --- Playlists -------------------------------------------------------------
@@ -298,8 +450,10 @@ def test_a_playlist_that_names_its_tracks_by_path_is_filled(tmp_path: Path) -> N
     playlist = _playlist("Set", b, "file://localhost/C:/M/ü a.mp3", b, "", KeyType="1")
     path = _library(tmp_path, _track("1", a) + _track("2", b) + _track("3"), playlist)
 
-    root = _saved(_open(path))
+    db = _open(path)
+    root = _saved(db)
 
+    assert db._by_path is None, "it would keep the tracks alive after an unload"
     assert _keys(root, "Set") == ["2", "1", "2"]
     [node] = root.findall(".//NODE[@Name='Set']")
     assert (node.get("KeyType"), node.get("Entries")) == ("0", "3")
