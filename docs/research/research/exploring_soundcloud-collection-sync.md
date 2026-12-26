@@ -178,7 +178,7 @@ Line numbers in `## Constraints`, `## Prior Art` and wave 1 are from 2026-09-15 
 - **OQ4 (ledger):** extend the artist-hub store; registry stays the download ledger (`UNIQUE(sc_track_id)`, `app/download_registry.py:99`). Trap: `collection_id_for` hashes kind + *name* (`app/artist_store/schema.py:96-111`) -> two SC playlists with one title become one collection, a rename on SC makes a new one. Playlist kinds need an id from the SC id. A `members` table is still missing.
 - **OQ7, MyTag half:** no. rbox 0.1.7 `MasterDb` has only MyTag readers; confirmed 2026-12-26 by listing its methods, matches `app/live_database.py:1612-1615`. MyTag is out as automatic carrier; Genre or Comment remain.
 - **OQ12 (job):** hook into the existing idle poll, no second scheduler. Library writes also need the Rekordbox-closed guard that `/sync` has (`app/main.py:7705`); an unattended run must skip while Rekordbox runs.
-- **OQ14 (caches):** `/playlists` clears both caches first (`app/main.py:7617-7618`), `/sync`, `/sync-all`, `/preview-matches` do not -> may work on an old list. A sync run must clear them.
+- **OQ14 (caches):** done. The token-keyed `lru_cache` is gone; `cache_clear` is a no-op shim (`app/soundcloud_api.py:730-740`) that `/playlists` still calls (`app/main.py:7614-7615`). Every listing is a fresh fetch.
 
 **Still true**
 - Playlist found by name only, `SC_` prefix fixed (`app/soundcloud_api.py:1686`, `:1753-1759`).
