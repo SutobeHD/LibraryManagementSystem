@@ -5,7 +5,7 @@
  * object for that id (a reload), the server copy wins and the override is dropped; a row
  * that only took a batch change (trackRefresh.js) keeps it.
  */
-import { isRefreshOf } from './trackRefresh.js';
+import { isSameListRow } from './trackRefresh.js';
 
 const MERGED_BASE = new WeakMap();
 
@@ -42,7 +42,7 @@ export function keepOverrides(map, tracks) {
     for (const [id, { base, fields }] of gone) {
         next.delete(id);
         const row = rowOf.get(id);
-        if (!isRefreshOf(row, base)) continue;
+        if (!isSameListRow(row, base)) continue;
         // A field the batch changed as well: the batch came later.
         const kept = Object.entries(fields).filter(([k]) => row[k] === base[k]);
         next = withOverride(next, row, Object.fromEntries(kept));
@@ -56,7 +56,7 @@ export function keepOverrides(map, tracks) {
  */
 export function rollBackOverride(map, base, fields, previous) {
     const cur = map.get(trackIdOf(base));
-    if (!cur || !isRefreshOf(cur.base, base)) return map;
+    if (!cur || !isSameListRow(cur.base, base)) return map;
     const rollback = {};
     for (const k of Object.keys(fields)) {
         const now = k in cur.fields ? cur.fields[k] : cur.base[k];

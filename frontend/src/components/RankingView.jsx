@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import WaveformEditor from './WaveformEditor';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
-import { isRefreshOf, refreshTrack, refreshTracks } from '../utils/trackRefresh';
+import { isSameSelection, refreshTrack, refreshTracks } from '../utils/trackRefresh';
 import { useContextMenu } from './shared/ContextMenu';
 import { MENU_ACTIONS } from './shared/menuActions';
 import { rankingSourceMenuItems } from './shared/viewMenus';
@@ -173,7 +173,8 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     const runRef = React.useRef(0);
     const [saveGate] = useState(createSaveGate);
     const shownTrackRef = React.useRef(null);
-    const unsureFieldsRef = React.useRef([]); // sent for this track in a save that failed
+    // Track ID -> fields sent in a save that failed; Skip and Previous keep them.
+    const unsureFieldsRef = React.useRef(new Map());
     const [genres, setGenres] = useState([]);
     const [isPlaying, setIsPlaying] = useState(true); // Auto-play default
     const isMountedRef = React.useRef(true);
@@ -285,7 +286,6 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     const loadTrack = (track) => {
         if (!track) return;
         shownTrackRef.current = track;
-        unsureFieldsRef.current = [];
         setSaveError(null);
         setCurrentTrack(track);
         const form = formOf(track);
@@ -300,7 +300,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         if (myTagSupported && track.ID) {
             api.get(`/api/track/${encodeURIComponent(track.ID)}/mytags`)
                 .then((res) => {
-                    if (!isRefreshOf(shownTrackRef.current, track)) return;
+                    if (!isSameSelection(shownTrackRef.current, track)) return;
                     const ids = (res.data || []).map((t) => String(t.id));
                     setTrackMyTagIds(ids);
                     setStoredMyTagIds(ids);
@@ -383,6 +383,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     const startRun = () => {
         runRef.current += 1;
         shownTrackRef.current = null;
+        unsureFieldsRef.current.clear();
         setIsSaving(false);
         setSaveError(null);
         setIsPlaying(false);
@@ -405,7 +406,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         const fields = changedFields(
             currentTrack,
             { Rating: rating, ColorID: colorId, Comment: comment, Genre: genre },
-            unsureFieldsRef.current
+            unsureFieldsRef.current.get(currentTrack.ID)
         );
         const myTagIds = myTagSupported ? changedMyTags(storedMyTagIds, trackMyTagIds) : null;
         const result = await saveGate.run(() =>
@@ -426,10 +427,11 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         if (run !== runRef.current) return;
         setIsSaving(false);
         if (!result.advance) {
-            unsureFieldsRef.current = Object.keys(fields);
+            unsureFieldsRef.current.set(currentTrack.ID, Object.keys(fields));
             setSaveError(result.error);
             return;
         }
+        unsureFieldsRef.current.delete(currentTrack.ID);
         // Going back, or meeting the track twice in the list, must show what was saved.
         const saved = queueRef.current.map((t) =>
             t.ID === currentTrack.ID ? { ...t, ...fields } : t

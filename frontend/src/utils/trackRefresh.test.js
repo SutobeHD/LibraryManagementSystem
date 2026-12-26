@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { isRefreshOf, refreshTrack, refreshTracks } from './trackRefresh.js';
+import { isSameListRow, isSameSelection, refreshTrack, refreshTracks } from './trackRefresh.js';
 
 const queue = () => [
     { ID: '1', Title: 'A', Comment: 'a', path: 'C:/m/1.mp3' },
@@ -74,15 +74,29 @@ test('the way back (rename back, comment back) restores every value', () => {
     assert.deepEqual(back, rows);
 });
 
-test('a refreshed row is the same selection, the same track from another list is not', () => {
-    const picked = queue()[0];
-    const once = refreshTrack(picked, [{ id: '1', path: 'C:/m/A.mp3' }]);
+test('a refreshed row is the same selection, the same track from a list is not', () => {
+    const rename = [{ id: '1', path: 'C:/m/A.mp3' }];
+    const rows = queue();
+    const picked = rows[0]; // a click hands over the list's own object
+    const once = refreshTrack(picked, rename);
     const twice = refreshTrack(once, [{ id: '1', Comment: 'x' }]);
-    assert.ok(isRefreshOf(picked, picked));
-    assert.ok(isRefreshOf(twice, picked));
-    assert.ok(!isRefreshOf(picked, once), 'an older row is not a refresh');
-    const fromList = refreshTracks([picked], [{ id: '1', path: 'C:/m/A.mp3' }])[0];
-    assert.ok(!isRefreshOf(fromList, once), 'a click on the list row starts the track again');
-    assert.ok(!isRefreshOf(null, picked));
-    assert.ok(!isRefreshOf(picked, null));
+    assert.ok(isSameSelection(picked, picked));
+    assert.ok(isSameSelection(twice, picked));
+    assert.ok(!isSameSelection(picked, once), 'an older row is not a refresh');
+    const listRow = refreshTracks(rows, rename)[0];
+    // The player still holds `picked`: the click on the refreshed row must start it again.
+    assert.ok(!isSameSelection(listRow, picked), 'a click on the list row is a new selection');
+    assert.ok(!isSameSelection(listRow, once));
+    assert.ok(isSameSelection(refreshTrack(listRow, [{ id: '1', Comment: 'x' }]), listRow));
+    assert.ok(!isSameSelection(null, picked));
+    assert.ok(!isSameSelection(picked, null));
+});
+
+test('a refreshed list row still belongs to the row it was made from', () => {
+    const rows = queue();
+    const there = refreshTracks(rows, [{ id: '1', path: 'C:/m/A.mp3' }]);
+    const back = refreshTracks(there, [{ id: '1', path: 'C:/m/1.mp3' }]);
+    assert.ok(isSameListRow(back[0], rows[0]));
+    assert.ok(!isSameListRow(rows[0], there[0]));
+    assert.ok(!isSameListRow({ ...rows[0] }, rows[0]), 'a reloaded row is not');
 });

@@ -112,6 +112,8 @@ const SAVE_TIMEOUT =
     'The app did not answer in time; the track may or may not be saved. Save again to be sure.';
 const MY_TAGS_TIMEOUT = 'The app did not answer in time; My Tags may or may not be saved.';
 
+const FIELD_NAMES = { Rating: 'rating', ColorID: 'color', Comment: 'comment', Genre: 'genre' };
+
 const reasonOf = (error) => {
     const detail = error?.response?.data?.detail;
     if (typeof detail === 'string' && detail.trim()) return detail.trim();
@@ -157,7 +159,8 @@ export const saveRankedTrack = async (post, { track, fields, myTagIds = null }) 
             );
         }
     }
-    const saved = writes ? ['Rating, color, comment and genre saved.'] : [];
+    const names = Object.keys(body).map((key) => FIELD_NAMES[key] ?? key);
+    const saved = writes ? [`Saved: ${names.join(', ')}.`] : [];
     const warning = missing.length ? [...saved, ...missing].join(' ') : null;
     return { advance: true, error: null, warning };
 };

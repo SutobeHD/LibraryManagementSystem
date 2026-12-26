@@ -140,8 +140,14 @@ test('a My Tag failure advances but does not claim everything was saved', async 
     assert.equal(out.advance, true);
     assert.equal(
         out.warning,
-        'Rating, color, comment and genre saved. My Tags were not saved: Could not update MyTags'
+        'Saved: rating, color, comment, genre. My Tags were not saved: Could not update MyTags'
     );
+    const one = await saveRankedTrack(post, {
+        track: { ID: '1' },
+        fields: { Rating: 4 },
+        myTagIds: ['7'],
+    });
+    assert.match(one.warning, /^Saved: rating\. My Tags/, 'only what was sent is named');
 });
 
 test('My Tags that timed out are reported as unknown', async () => {
