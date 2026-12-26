@@ -10,9 +10,9 @@ are byte-identical to Rekordbox's export after this transform.
     the key rekordcrate/rbox unmasks with — tests/test_anlz_usb_export.py
     checks the round trip through rbox).
 
-Every other tag (PQTZ/PQT2 grid, PCOB/PCO2 cue lists, PWAV..PWV7 waveforms,
-PVBR) rides through byte-for-byte, and so does the 28-byte PMAI header except
-`len_file`. Which source the files come from is the caller's choice.
+Every other tag (PQTZ/PQT2 grid, PWAV..PWV7 waveforms, PVBR) rides through
+byte-for-byte, and so does the 28-byte PMAI header except `len_file`. The PCOB/PCO2
+cue lists do too unless the caller passes the library's cues (`app/usb_cues.py`). Which source the files come from is the caller's choice.
 """
 
 from __future__ import annotations
@@ -176,6 +176,7 @@ def export_trio(
     dst_dir: Path,
     usb_audio_path: str,
     keep_tags: dict[str, dict[TagKey, bytes]] | None = None,
+    cue_tags: dict[str, dict[TagKey, bytes]] | None = None,
 ) -> list[str]:
     """Write `src_dat` and its `.EXT`/`.2EX` siblings into `dst_dir`, transformed for USB.
 
@@ -185,7 +186,8 @@ def export_trio(
 
     `keep_tags` (suffix -> tags, see `replace_tags`): tags the stick keeps from its
     previous file instead of taking the source's. Applied while staging, so the old
-    trio is never replaced by one without them.
+    trio is never replaced by one without them. They win over `cue_tags`, the cue lists
+    built from the library (`usb_cues.build_cue_tags`): the source's own are empty.
 
     Every file is staged as `<name>.part` before any is renamed into place, so a
     full stick fails before the old trio is touched. ANLZ* files in `dst_dir`
@@ -196,12 +198,12 @@ def export_trio(
     sources = _read_source(src_dat)
     if not sources:
         return []
-    keep = keep_tags or {}
     staged = {}
     for sfx, data in sources.items():
         out = to_usb_bytes(data, usb_audio_path)
-        if keep.get(sfx):
-            out = replace_tags(out, keep[sfx])
+        swap = {**(cue_tags or {}).get(sfx, {}), **(keep_tags or {}).get(sfx, {})}
+        if swap:
+            out = replace_tags(out, swap)
         staged[f"{src_dat.stem}{sfx}"] = out
 
     parts: list[Path] = []

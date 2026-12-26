@@ -106,6 +106,7 @@
 | `app/track_edits/schema.py` | track_edits.schema — sidecar DB for cue / loop / beat grid edits. |
 | `app/track_fields.py` | Track-metadata field policy: which keys a library backend stores, and their value rules. |
 | `app/usb_artwork.py` | USB artwork extraction + bucketed write to PIONEER/Artwork/. |
+| `app/usb_cues.py` | Hot cues, loops and memory cues for the USB stick's ANLZ files. |
 | `app/usb_history.py` | Play history a player recorded on a stick, kept across a re-sync. |
 | `app/usb_manager.py` | USB Device Manager for Rekordbox Editor Pro. |
 | `app/usb_metadata_sync.py` | USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice. |
@@ -551,6 +552,7 @@
 | `tests/test_usb_artwork_resync.py` | Cover files follow their slot across re-syncs (PC test 2026-11-22). |
 | `tests/test_usb_case_folders.py` | Folders that differ only in case get one spelling per stick (PC test 2026-11-22). |
 | `tests/test_usb_copy_atomic.py` | USB audio copies must not leave a truncated file that never self-heals. |
+| `tests/test_usb_cues.py` | The library's hot cues, loops and memory cues in the stick's ANLZ files. |
 | `tests/test_usb_device_scan.py` | GET /api/usb/devices without a stick took 4.2-4.9 s per call (PC test 2026-11-22). |
 | `tests/test_usb_export_fields.py` | Per-track fields of a stick export (PC test 2026-11-22). |
 | `tests/test_usb_history.py` | Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer). |

@@ -140,11 +140,23 @@ class LiveLibrarySource(LibrarySource):
 
     def iter_tracks(self) -> Iterable[dict]:
         for tid, t in self.live_db.tracks.items():
-            yield self._normalize(str(tid), t)
+            yield self._with_cues(str(tid), t)
 
     def get_track(self, tid) -> dict | None:
         t = self.live_db.tracks.get(str(tid))
-        return self._normalize(str(tid), t) if t else None
+        return self._with_cues(str(tid), t) if t else None
+
+    def _with_cues(self, tid: str, t: dict) -> dict:
+        """The normalised track plus its cues (`usb_cues.track_cues` reads both keys).
+
+        `cues_failed`: the library could not load them, so "no cues" proves nothing.
+        """
+        failed = getattr(self.live_db, "cue_source", None) in (None, "failed")
+        return {
+            **self._normalize(tid, t),
+            "cues": t.get("Cues") or [],
+            "cues_failed": failed or tid in getattr(self.live_db, "cue_failed_ids", ()),
+        }
 
     def iter_playlists(self) -> Iterable[dict]:
         for p in self.live_db.playlists:

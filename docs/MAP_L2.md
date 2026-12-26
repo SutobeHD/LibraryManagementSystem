@@ -1846,6 +1846,17 @@ USB artwork extraction + bucketed write to PIONEER/Artwork/.
 - `prune_artwork()` — Delete artwork files no image row of the new database points at.
 - `usb_relative_path()` — Return the relative path string used inside the OneLibrary `image` row.
 
+### `app/usb_cues.py`
+
+Hot cues, loops and memory cues for the USB stick's ANLZ files.
+
+- `TrackCues` — What the library says about one track's cues.
+- `  TrackCues.sig()` — Changes with every cue edit; "" when the source says nothing about cues.
+- `build_cue_tags()` — The cue lists of both files for `anlz_writer` cue dicts; empty lists for no cues.
+- `track_cues()` — The cues of a normalised source track (`app/library_source.py`).
+- `apply_cues()` — `files` (suffix -> bytes) with their cue lists replaced by `tags`.
+- `stick_cue_tags()` — Track id -> the cue lists its ANLZ on the stick holds now.
+
 ### `app/usb_history.py`
 
 Play history a player recorded on a stick, kept across a re-sync.
@@ -8112,6 +8123,28 @@ USB audio copies must not leave a truncated file that never self-heals.
 - `  TestNeedsCopy.test_unreadable_source_errs_toward_copying()`
 - `TestEndToEndHealing`
 - `  TestEndToEndHealing.test_a_truncated_track_is_repaired_on_the_next_sync()`
+
+### `tests/test_usb_cues.py`
+
+The library's hot cues, loops and memory cues in the stick's ANLZ files.
+
+- `test_slots_loops_and_names_land_in_the_right_lists()`
+- `test_header_and_entry_fields_follow_the_documented_layout()`
+- `test_only_an_active_loop_has_the_active_status()`
+- `test_cues_without_a_pad_of_their_own_become_memory_cues()`
+- `test_a_broken_cue_is_skipped_and_never_stops_the_export()`
+- `test_the_order_of_the_library_does_not_change_the_bytes()`
+- `test_empty_lists_are_the_ones_rekordbox_writes()`
+- `test_a_live_track_carries_its_cues_and_whether_they_loaded()`
+- `test_the_failed_state_is_the_one_of_the_live_database()`
+- `test_xml_marks_give_the_same_lists_as_live_cues()`
+- `test_the_export_replaces_the_cue_lists_and_nothing_else()`
+- `test_tags_the_stick_keeps_win_over_the_library()`
+- `rig()` — Three tracks on a stick written the way it was before the cue export.
+- `test_an_old_stick_gets_the_cues_without_a_conflict()`
+- `test_one_changed_cue_rewrites_the_files_of_one_track()`
+- `test_a_failed_cue_load_clears_nothing_on_the_stick()`
+- `test_the_stick_lists_are_found_by_path_when_the_ids_are_new()`
 
 ### `tests/test_usb_device_scan.py`
 
