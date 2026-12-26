@@ -1326,6 +1326,7 @@ class LiveRekordboxDB:
             )
         except Exception as e:  # anlz_writer raises from struct / numpy / OSError
             logger.error("op=attach_import_anlz tid=%s ANLZ write failed: %s", tid, e)
+            self._discard_anlz(anlz_dir, {})  # only the dirs, if they are empty
             return None
         if "dat" not in paths:
             logger.error("op=attach_import_anlz tid=%s no .DAT written", tid)

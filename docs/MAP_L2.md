@@ -166,6 +166,7 @@ LibraryManagementSystem -- ANLZ Binary File Writer
 - `build_dat()` — Build a complete .DAT ANLZ file.
 - `build_ext()` — Build a complete .EXT ANLZ file.
 - `build_2ex()` — Build a complete .2EX ANLZ file (CDJ-3000 HD waveforms).
+- `AnlzBackupError` — The backup of an existing ANLZ file failed; the file was not touched.
 - `write_anlz_files()` — Write all three ANLZ files (.DAT, .EXT, .2EX) from AnalysisEngine output.
 
 ### `app/artist_store/__init__.py`
@@ -766,6 +767,7 @@ Genre suggestions from the genre-atlas snapshot (read-only, explainable).
 - `GenreAtlas` — In-memory index over the atlas snapshot.
 - `  GenreAtlas.load()`
 - `  GenreAtlas.info()`
+- `  GenreAtlas.library_counts()` — Tracks per atlas genre id, given the genre tag of every library track.
 - `  GenreAtlas.suggest()` — Ranked candidate genres with reasons.
 - `get_atlas()` — Process-wide atlas instance (the snapshot is read-only at runtime).
 - `library_spelling()` — The user's own spelling of a candidate genre if the library already uses it.
@@ -4110,6 +4112,27 @@ POST /api/track/{tid}/analyze-full and POST /api/library/analyze-batch.
 - `test_analyze_batch_resolves_the_stored_depth_once_per_batch()`
 - `test_analyze_batch_body_depth_overrides_the_stored_one()`
 
+### `tests/test_anlz_backup.py`
+
+Backups and atomic writes of ANLZ files (app/anlz_writer.py, app/anlz_cue_patch.py).
+
+- `clock()`
+- `anlz()` — A track folder as Rekordbox leaves it.
+- `test_original_survives_many_runs()`
+- `test_runs_in_one_second_do_not_overwrite_a_backup()`
+- `test_old_names_stay_valid_and_sort_with_new_ones()`
+- `test_clock_set_back_does_not_cost_the_original()`
+- `test_failed_backup_changes_nothing()`
+- `test_failed_write_changes_nothing()` — The disk runs full in the middle of the new content.
+- `test_refused_swap_rolls_the_first_file_back()`
+- `test_failed_first_write_leaves_no_new_file()`
+- `test_short_lock_is_ridden_out()`
+- `test_read_only_file_is_refused()`
+- `test_left_over_temp_file_is_replaced()`
+- `test_parallel_runs_keep_every_backup_distinct()`
+- `test_backup_keeps_bytes_and_mtime()`
+- `test_phrase_commit_reports_the_failed_backup()`
+
 ### `tests/test_anlz_cue_layout.py`
 
 Byte-layout regression tests for the ANLZ cue + VBR tags.
@@ -5835,6 +5858,15 @@ Tests for app.genre_atlas: matching logic on a synthetic atlas + integrity of th
 - `test_snapshot_suggests_hard_house_for_daddy_trance()`
 - `test_snapshot_bare_raw_label_resolves_by_tempo()` — 'Raw' is a tag (raw techno, hard techno, rawstyle, ...), not an alias of one genre.
 - `test_snapshot_suggests_hard_bounce_for_240kmh_upload()`
+- `test_library_counts_use_the_library_spelling_rule()`
+- `test_ties_follow_the_library_then_the_bpm_distance()`
+- `test_without_a_tagged_library_only_the_bpm_distance_orders()`
+- `test_same_distance_falls_back_to_the_genre_id()`
+- `test_the_library_never_beats_a_better_score()`
+- `test_snapshot_ambiguous_label_offers_its_own_genre()`
+- `test_snapshot_longer_label_does_not_offer_the_shorter_genre()`
+- `test_snapshot_labels_without_an_own_genre_stay_as_they_are()`
+- `test_snapshot_every_label_offers_the_genre_of_the_same_name()`
 
 ### `tests/test_genre_atlas_routes.py`
 
@@ -5847,6 +5879,8 @@ Route tests for the genre-atlas hints (app/main.py).
 - `test_track_route_404_for_unknown_track()`
 - `test_track_route_fills_library_spelling()`
 - `test_track_route_library_genre_none_without_match()`
+- `test_track_route_orders_ties_by_the_library_and_follows_edits()`
+- `test_track_route_does_not_count_the_track_itself()`
 
 ### `tests/test_genre_hint_accuracy.py`
 
@@ -5856,6 +5890,7 @@ The accuracy measurement counts what it claims to count (scripts/genre_hint_accu
 - `test_strip_my_tags_keeps_the_rest_of_the_comment()`
 - `test_truth_uses_the_feature_normalisation()`
 - `test_my_tags_do_not_count_as_a_blind_hit()`
+- `test_ties_use_the_library_without_the_measured_track()`
 - `test_real_appdata_is_refused()`
 
 ### `tests/test_import_auto_export.py`

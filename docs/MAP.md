@@ -391,6 +391,7 @@
 | `tests/test_analysis_engine_depth.py` | run_full_analysis depth switch ("rekordbox" | "high"). |
 | `tests/test_analysis_extras.py` | Tests for app/analysis_extras.py: E1-E8 on synthetic signals, the A1 tier rule and the |
 | `tests/test_analyze_db_routes.py` | POST /api/track/{tid}/analyze-full and POST /api/library/analyze-batch. |
+| `tests/test_anlz_backup.py` | Backups and atomic writes of ANLZ files (app/anlz_writer.py, app/anlz_cue_patch.py). |
 | `tests/test_anlz_cue_layout.py` | Byte-layout regression tests for the ANLZ cue + VBR tags. |
 | `tests/test_anlz_cue_patch.py` | Round-trip tests for app/anlz_cue_patch.py. |
 | `tests/test_anlz_path_resolution.py` | Pure-Python ANLZ path resolution in `app.anlz_safe`. |
