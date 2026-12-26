@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from collections.abc import Callable
 from contextlib import contextmanager
-from functools import lru_cache, wraps
+from functools import wraps
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -604,7 +604,9 @@ class RekordboxXMLDB:
             for i, (name, count) in enumerate(sorted(genre_counts.items()))
         ]
 
-    @lru_cache(maxsize=1)
+    # Computed per call, like LiveRekordboxDB. An lru_cache here kept the first
+    # rollup through track edits and through loading another XML (only add/delete
+    # cleared it), so Labels/Albums showed names no track carried any more.
     def get_all_labels(self):
         label_counts = defaultdict(int)
         for t in self.tracks.values():
@@ -617,7 +619,6 @@ class RekordboxXMLDB:
             for i, (name, count) in enumerate(sorted(label_counts.items()))
         ]
 
-    @lru_cache(maxsize=1)
     def get_all_albums(self):
         album_counts = defaultdict(int)
         for t in self.tracks.values():
@@ -712,8 +713,6 @@ class RekordboxXMLDB:
         track_data["id"] = tid
         self.tracks[tid] = track_data
         self._mark_dirty()
-        self.get_all_labels.cache_clear()
-        self.get_all_albums.cache_clear()
         logger.info(f"Added track {tid} to XML library.")
         return tid
 
@@ -988,8 +987,6 @@ class RekordboxXMLDB:
                     if str(t.get("id") or t.get("TrackID")) != tid
                 ]
             self._mark_dirty()
-            self.get_all_labels.cache_clear()
-            self.get_all_albums.cache_clear()
             logger.info(f"Deleted track {tid} from XML library.")
             return True
         return False

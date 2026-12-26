@@ -6395,6 +6395,19 @@ An imported track's analysis must reach master.db (B4, 0.1 core-loop test).
 - `test_import_never_attaches_anlz_from_an_unusable_analysis()`
 - `test_import_updates_the_file_size_only_after_a_tag_write()` — PC proof 2026-12-19: row 9479431 B, file 9489955 B with "write tags to files" on.
 
+### `tests/test_live_import_row.py`
+
+A new track must look in memory exactly as it does after the next library load.
+
+- `master()`
+- `live()`
+- `test_new_track_is_cached_the_way_a_load_reads_it()`
+- `test_smart_playlists_see_a_new_track_at_once()`
+- `test_a_stick_gets_genre_and_year_of_a_new_track()`
+- `test_stars_of_an_xml_import_reach_the_library()`
+- `test_a_refused_year_does_not_fail_the_import()`
+- `test_a_missing_or_broken_year_is_left_out()`
+
 ### `tests/test_live_mytags.py`
 
 Live MyTag writes: report failure, keep the cache equal to master.db, hold db_lock.
@@ -7281,6 +7294,16 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `  TestDownloadPlaylistRoute.test_registry_hits_are_counted_apart()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
 - `  TestDownloadPlaylistRoute.test_rows_the_gate_works_on_are_no_registry_hits()` — Never imported: the gate retries the import (file there) or downloads anew
+
+### `tests/test_security_audit_scripts.py`
+
+The Schicht-A audit entry points must run every check and report all of them.
+
+- `test_signature_check_bypasses_prefer_offline()`
+- `test_ps1_exits_only_after_the_summary()`
+- `test_npm_run_audit_runs_signatures_first_and_covers_frontend()`
+- `test_sh_runs_every_step_and_lists_every_failure()`
+- `test_sh_passes_when_every_check_is_clean()`
 
 ### `tests/test_security_compare.py`
 
@@ -8708,6 +8731,15 @@ Tests for app/xml_generator.py — Rekordbox collection XML export.
 - `test_route_track_ids_with_a_name_form_one_playlist()`
 - `test_route_track_ids_without_a_name_keep_root_alone()`
 - `test_route_refuses_without_writing()`
+
+### `tests/test_xml_label_album_rollups.py`
+
+XML mode: the Labels / Albums lists follow track edits and library reloads.
+
+- `db()`
+- `test_rollups_follow_a_metadata_edit()`
+- `test_rollups_follow_loading_another_library()`
+- `test_add_and_delete_still_update_the_rollups()`
 
 ### `tests/test_xml_library_load.py`
 
