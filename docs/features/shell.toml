@@ -61,7 +61,6 @@ parent = "toast-notifications"
 name = "Toast-UX überarbeiten"
 status = "research"
 research = "toast-notification-ux"
-branch = "docs/plan-toast-notifications"
 desc = "Ein Toast-Host: gleiche Meldung = ein Kasten mit Zähler, max. 3 sichtbar, oben rechts, Fehler mit Details; danach stille Fehler, Ladefehler in Listen, Job-Ende im Import-Banner, Undo."
 paths = ["docs/research/mockups/toast-notification-ux.html"]
 user_part = "Plan freigeben: Ecke, Fehlerdauer, Job-Zentrale ja/nein, Sprache, nur Task 1 oder alle sechs"

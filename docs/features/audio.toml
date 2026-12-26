@@ -66,7 +66,6 @@ group = "Waveform"
 name = "Waveform-Overhaul"
 status = "research"
 research = "waveform-overhaul"
-branch = "docs/explore-waveform-overhaul"
 desc = "Mehrere Render-Styles mit festen Paletten, >3 Bänder (nur Anzeige), einstellbare Schwellen mit Presets."
 user_part = "Stile am Mockup auswählen, 6 Bänder ja/nein, vor oder nach 1.0"
 related = ["track-editor-panels", "appearance-settings"]
