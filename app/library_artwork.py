@@ -13,20 +13,16 @@ import logging
 import os
 from pathlib import Path
 
-from platformdirs import user_data_dir
+from app.data_dir import app_data_dir
 
 logger = logging.getLogger(__name__)
 
 ARTWORK_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"})
-_APP_DIRNAME = "MusicLibraryManager"
 
 
 def _lms_data_dir() -> Path:
     """%APPDATA%/MusicLibraryManager; the platformdirs user-data dir without APPDATA."""
-    app_data = os.environ.get("APPDATA")
-    if app_data:
-        return Path(app_data) / _APP_DIRNAME
-    return Path(user_data_dir(_APP_DIRNAME, appauthor=False))
+    return app_data_dir(prefer_appdata=True)
 
 
 # Not the code tree: the installed sidecar is a PyInstaller onefile, its code tree

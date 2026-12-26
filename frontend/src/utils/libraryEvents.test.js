@@ -29,6 +29,17 @@ test('every subscriber hears an announcement until it stops listening', () => {
     assert.deepEqual(heard, ['a', 'b', 'b']);
 });
 
+test('a subscriber gets the changed rows, or an empty list when they are not known', () => {
+    const heard = [];
+    const stop = onLibraryTracksChanged((changes) => heard.push(changes));
+    announceLibraryTracksChanged([{ id: '1', path: 'C:/new.mp3' }]);
+    announceLibraryTracksChanged();
+    window.dispatchEvent(new Event(LIBRARY_TRACKS_CHANGED_EVENT));
+    stop();
+
+    assert.deepEqual(heard, [[{ id: '1', path: 'C:/new.mp3' }], [], []]);
+});
+
 test('the announcement is the window event the name says', () => {
     const types = [];
     const record = (e) => types.push(e.type);
