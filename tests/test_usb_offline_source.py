@@ -309,6 +309,8 @@ def test_library_duplicates_share_their_file_while_offline(tmp_path, lib):
     a, b, _other = source.tracks
     folder = tmp_path / "second folder"
     folder.mkdir()
+    # Windows creates the folder without the last dot, the record has it.
+    a["artist"] = "Artist."
     b.update(artist=a["artist"], title=a["title"], album="Twin")
     b["path"] = str(Path(b["path"]).rename(folder / Path(a["path"]).name))
     _sync(stick, source)
@@ -335,6 +337,7 @@ def test_cover_from_the_pc_folder_survives_without_the_pc_file(tmp_path, lib):
         folder.mkdir()
         t["path"] = str(audio.rename(folder / audio.name))
         Image.new("RGB", (90, 90), (80 * i, 10, 90)).save(folder / "folder.jpg")
+    source.tracks[0]["artist"] = "Artist."  # a folder Windows spells without the dot
     _sync(stick, source)
     first = _rows(stick)
     assert len({r["cover"] for r in first.values()} - {b""}) == 4

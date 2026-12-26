@@ -1658,7 +1658,11 @@ class OneLibraryUsbWriter:
                 "[OneLibrary] recorded path of track %s not usable: %s", track.get("id"), exc
             )
             return None
-        path = self.music_dir / found.relative_to(contents)
+        path = self._on_stick(usb_path)
+        # Else as recorded: resolve() spells a folder ending in a dot without it on
+        # Windows, and the path would no longer match the record and the planned one.
+        if ".." in path.parts or not path.is_relative_to(self.music_dir):
+            path = self.music_dir / found.relative_to(contents)
         if getattr(source, "mode", "") != "live":
             wanted = self._raw_dest(track, src_path)
             if usb_history.path_key(str(path)) != usb_history.path_key(str(wanted)):
