@@ -15,10 +15,15 @@ concurrency:
 
 jobs:
   python-lint-test:
-    name: Python — ruff + mypy + pytest
+    # The test files are split over the parts by scripts/ci_test_parts.py; linters and
+    # the other checks run once, in part 1.
+    name: Python ${{ matrix.part }}/${{ strategy.job-total }} — ruff + mypy + pytest
     runs-on: ubuntu-latest
-    # pytest alone needs 10-14 min on the runner; 15 min cancelled green runs.
-    timeout-minutes: 25
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v6
 
@@ -44,12 +49,15 @@ jobs:
             | pip install -r /dev/stdin
 
       - name: Lint with ruff
+        if: matrix.part == 1
         run: ruff check app/ tests/ || true   # advisory: style findings remain; promoted to strict once the cleanup follow-up lands
 
       - name: Check formatting with ruff
+        if: matrix.part == 1
         run: ruff format --check app/ tests/ || true   # paired with ruff check — strict mode arrives together
 
       - name: Type-check with mypy
+        if: matrix.part == 1
         run: mypy app/ || true   # gradual typing — non-blocking until type-hint pass completes
 
       # BLOCKING subset. `attr-defined` is the code that catches "this method
@@ -59,18 +67,31 @@ jobs:
       # mypy had flagged every one of them while this step ran with `|| true`.
       # The count is 0; anything above that fails the build.
       - name: Type-check — no missing attributes
+        if: matrix.part == 1
         run: python scripts/check_attr_defined.py
 
+      # A test that no part runs would stay red or broken unseen.
+      - name: Test parts together are the full suite
+        if: matrix.part == 1
+        run: python scripts/ci_test_parts.py --check --of ${{ strategy.job-total }}
+
       - name: Run pytest
-        run: pytest tests/ -v --tb=short   # blocking: every collected test must pass
+        # blocking: every collected test must pass
+        run: |
+          files=$(python scripts/ci_test_parts.py --part ${{ matrix.part }} --of ${{ strategy.job-total }})
+          test -n "$files" || { echo "no test files in this part"; exit 1; }
+          pytest $files -v --tb=short --durations=15
 
       - name: Check MAP.md / MAP_L2.md drift
+        if: matrix.part == 1
         run: python scripts/regen_maps.py --check   # pure AST/regex, no runtime deps — regen via scripts/regen_maps.py
 
       - name: Validate feature registry
+        if: matrix.part == 1
         run: python scripts/feature_map.py --check   # docs/features/*.toml — ids, refs, live paths; stdlib only
 
       - name: Validate changelog fragments
+        if: matrix.part == 1
         run: python scripts/changelog_assemble.py --check   # changelog.d/*.md format + CHANGELOG.md [Unreleased]; stdlib only
 
   rust-lint-test:

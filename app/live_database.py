@@ -25,12 +25,27 @@ logger = logging.getLogger(__name__)
 
 _MISSING = object()
 
+# File types rbox 0.1.7 knows. ``create_content`` with any other one (.ogg, .opus, .wma,
+# .aac, .alac) is a Rust panic that ends the whole backend process, not an exception
+# (measured 2026-12-18).
+_RBOX_FILE_TYPES = frozenset({".mp3", ".m4a", ".mp4", ".flac", ".wav", ".aif", ".aiff"})
+
 # How long a grid writer (XML export) waits for the background beat-grid loader
 # before it gives up. Measured 2026-11-25 on a 5041-track library copy: 27 s.
 BEATGRID_WAIT_TIMEOUT_S = 90.0
 
 
 class LiveRekordboxDB:
+    # What the last load could not read. Without it a failed read looks like a track
+    # that has no cues / no grid (app/track_edits must not save over that).
+    # Class-level defaults: tests build this with __new__, skipping __init__.
+    cue_source: str | None = None  # CUE_SOURCE_*, None = never loaded
+    cue_failed_ids: frozenset[str] = frozenset()  # mirror rows that do not parse
+    grid_failed_ids: frozenset[str] = frozenset()
+    CUE_SOURCE_DJMD = "djmdCue"
+    CUE_SOURCE_MIRROR = "mirror"
+    CUE_SOURCE_FAILED = "failed"
+
     def __init__(self, db_path: str):
         self.db_path = Path(db_path)
         self._local = threading.local()
@@ -390,10 +405,13 @@ class LiveRekordboxDB:
         track short. Hence the warning rather than a quiet fallback.
         """
         logger.info("Loading Cues (Hot Cues & Memory Points)...")
+        self.cue_source = self.CUE_SOURCE_FAILED
+        self.cue_failed_ids = frozenset()
 
         try:
             count = self._load_cues_from_djmd()
             source = "djmdCue"
+            self.cue_source = self.CUE_SOURCE_DJMD
         except Exception as exc:
             logger.warning(
                 "djmdCue unreadable (%s: %s) — falling back to the djmdContentCue "
@@ -404,6 +422,7 @@ class LiveRekordboxDB:
             try:
                 count = self._load_cues_from_content_cue()
                 source = "djmdContentCue mirror"
+                self.cue_source = self.CUE_SOURCE_MIRROR
             except Exception as exc2:
                 logger.error("Cue load failed on both sources: %s: %s", type(exc2).__name__, exc2)
                 return
@@ -442,6 +461,7 @@ class LiveRekordboxDB:
     def _load_cues_from_content_cue(self) -> int:
         """Fallback: Rekordbox's per-track JSON mirror of djmdCue."""
         count = 0
+        failed: set[str] = set()
         for row in self.db.get_content_cues():
             blob = getattr(row, "cues", None)
             if not blob:
@@ -450,11 +470,14 @@ class LiveRekordboxDB:
                 entries = json.loads(blob)
             except (ValueError, TypeError) as exc:
                 logger.debug("contentCue row %s unparsable: %s", getattr(row, "id", "?"), exc)
+                failed.add(str(getattr(row, "content_id", "")))
                 continue
             if not isinstance(entries, list):
+                failed.add(str(getattr(row, "content_id", "")))
                 continue
             for e in entries:
                 if not isinstance(e, dict):
+                    failed.add(str(getattr(row, "content_id", "")))
                     continue
                 entry = self._cue_dict(
                     e.get("ID"),
@@ -469,6 +492,7 @@ class LiveRekordboxDB:
                 count += self._attach_cue(
                     e.get("ContentID") or getattr(row, "content_id", ""), entry
                 )
+        self.cue_failed_ids = frozenset(failed)
         return count
 
     def _load_beatgrids_from_anlz(self):
@@ -494,10 +518,15 @@ class LiveRekordboxDB:
             "Beatgrid loader: scanning %d tracks (subprocess-isolated)...",
             len(track_ids),
         )
+        # All failed until the batch says otherwise, so a crash below cannot pass for
+        # "no grid". Only read once wait_for_beatgrids() is True.
+        self.grid_failed_ids = frozenset(track_ids)
+        failed: frozenset[str] = self.grid_failed_ids
         parser = SafeAnlzParser()
         start = time.monotonic()
         try:
             beatgrids = parser.load_all_beatgrids(str(self.db_path), track_ids)
+            failed = frozenset(getattr(parser, "failed_ids", ()))
         except Exception as e:
             logger.error("ANLZ batch loader failed: %s", e, exc_info=True)
             beatgrids = {}
@@ -510,6 +539,7 @@ class LiveRekordboxDB:
             if track is not None and entries:
                 track["beatGrid"] = entries
                 applied += 1
+        self.grid_failed_ids = failed
 
         elapsed = time.monotonic() - start
         logger.info(
@@ -1055,10 +1085,24 @@ class LiveRekordboxDB:
     def get_track_details(self, tid: str) -> dict[str, Any] | None:
         return self.tracks.get(tid)
 
+    @staticmethod
+    def import_refusal(path: str | Path) -> str | None:
+        """Why a file cannot become a row of the Rekordbox library, None when it can."""
+        suffix = Path(path).suffix.lower()
+        if suffix in _RBOX_FILE_TYPES:
+            return None
+        return (
+            f"The Rekordbox library cannot hold {suffix or 'such'} files. Switch on "
+            "'Convert on import' in the import panel, for example to AIFF."
+        )
+
     def add_track(self, track_data: dict[str, Any]) -> str | None:
         path = track_data.get("path")
         if not path:
             raise ValueError("Track path missing")
+        refusal = self.import_refusal(path)
+        if refusal:
+            raise ValueError(refusal)
 
         try:
             # 1. Create content entry in master.db
@@ -1090,6 +1134,8 @@ class LiveRekordboxDB:
                 "Album": track_data.get("Album", ""),
                 "BPM": written.get("BPM", 0.0),
                 "Key": written.get("Key", ""),
+                "Bitrate": written.get("Bitrate", 0),
+                "SampleRate": written.get("SampleRate", 0),
                 "path": path,
                 "TotalTime": written.get("TotalTime", 0.0),
                 "beatGrid": track_data.get("beatGrid", []),
@@ -1178,12 +1224,14 @@ class LiveRekordboxDB:
     def _write_import_analysis_columns(
         self, tid: str, track_data: dict[str, Any]
     ) -> dict[str, Any]:
-        """Write BPM (centi-BPM), length (whole seconds), FileType and key into a new row.
+        """Write BPM (centi-BPM), length (whole seconds), FileType, BitRate, SampleRate,
+        BitDepth and key into a new row; rbox ``create_content`` leaves all of them empty.
 
-        Returns the values that landed as cache fields (``BPM``, ``TotalTime``, ``Key``);
-        a refused write is logged and leaves them out, so the cache never shows a BPM
-        master.db does not hold. ``analysed`` / ``AnalysisDataPath`` stay untouched here:
-        they belong to ANLZ files, which ``attach_import_anlz`` writes.
+        Returns the values that landed as cache fields (``BPM``, ``TotalTime``, ``Key``,
+        ``Bitrate``, ``SampleRate``); a refused write is logged and leaves them out, so the
+        cache never shows a BPM master.db does not hold. ``analysed`` /
+        ``AnalysisDataPath`` stay untouched here: they belong to ANLZ files, which
+        ``attach_import_anlz`` writes.
 
         FileType comes from the file's extension (``library_format_swap.file_type_for``):
         rbox ``create_content`` leaves 0 for an mp3, where Rekordbox writes 1. Never
@@ -1199,6 +1247,16 @@ class LiveRekordboxDB:
             bpm, length = 0.0, 0.0
         key_name = self._import_key_name(track_data)
         file_type = file_type_for(str(track_data.get("path") or ""))
+        audio: dict[str, int] = {}
+        for field, column in (
+            ("Bitrate", "bit_rate"),
+            ("SampleRate", "sample_rate"),
+            ("BitDepth", "bit_depth"),
+        ):
+            try:
+                audio[column] = int(track_data.get(field) or 0)
+            except (TypeError, ValueError):
+                audio[column] = 0
 
         out: dict[str, Any] = {}
         try:
@@ -1212,8 +1270,12 @@ class LiveRekordboxDB:
                     item.length = max(1, round(length))
                 if file_type:
                     item.file_type = file_type
-                if bpm > 0 or length > 0 or file_type:
+                for column, value in audio.items():
+                    if value:
+                        setattr(item, column, value)
+                if bpm > 0 or length > 0 or file_type or any(audio.values()):
                     self.db.update_content(item)
+                    out["Bitrate"], out["SampleRate"] = audio["bit_rate"], audio["sample_rate"]
                     if bpm > 0:
                         out["BPM"] = round(bpm * 100) / 100.0
                     if length > 0:
@@ -1241,6 +1303,21 @@ class LiveRekordboxDB:
                 out.get("Key"),
             )
         return out
+
+    def refresh_file_size(self, tid: str, path: str | Path) -> None:
+        """Set the row's FileSize to what ``path`` has now. rbox reads the size in
+        ``create_content``; the import writes BPM and key into the file's tags after that."""
+        from .database import db_lock
+
+        try:
+            size = Path(path).stat().st_size
+            with db_lock():
+                item = self.db.get_content_by_id(str(tid))
+                if item is not None and item.file_size != size:
+                    item.file_size = size
+                    self.db.update_content(item)
+        except Exception as e:  # rbox raises its own error types
+            logger.warning("op=refresh_file_size tid=%s err=%s", tid, e)
 
     def attach_import_anlz(self, tid: str, analysis_result: dict[str, Any]) -> str | None:
         """Write a new track's ANLZ trio into Rekordbox's share and record it in master.db.
@@ -1286,6 +1363,7 @@ class LiveRekordboxDB:
             )
         except Exception as e:  # anlz_writer raises from struct / numpy / OSError
             logger.error("op=attach_import_anlz tid=%s ANLZ write failed: %s", tid, e)
+            self._discard_anlz(anlz_dir, {})  # only the dirs, if they are empty
             return None
         if "dat" not in paths:
             logger.error("op=attach_import_anlz tid=%s no .DAT written", tid)

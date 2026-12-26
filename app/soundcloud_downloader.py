@@ -1870,13 +1870,14 @@ class SoundCloudDownloader:
                     exc,
                     exc_info=True,
                 )
+                if not local_track_id:
+                    # Left at 'analyzing', every later request was skipped as a duplicate.
+                    # Before the task status: whoever sees "Analysis Failed" may retry at once.
+                    self._mark_import_failed(None, sc_track_id, f"Analyse fehlgeschlagen: {exc}")
                 if task_id:
                     self._update_task(
                         task_id, status="Analysis Failed", progress=100, error=str(exc)
                     )
-                if not local_track_id:
-                    # Left at 'analyzing', every later request was skipped as a duplicate.
-                    self._mark_import_failed(None, sc_track_id, f"Analyse fehlgeschlagen: {exc}")
 
         thread = threading.Thread(target=_analyze, daemon=True, name=f"sc-analyze-{sc_track_id}")
         thread.start()

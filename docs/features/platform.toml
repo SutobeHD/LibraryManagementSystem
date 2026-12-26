@@ -388,8 +388,8 @@ status = "shipped"
 test = "getestet"
 tested = "2026-12-02"
 desc = "Python ruff/mypy/pytest + MAP-Drift, Rust clippy/fmt/test, Frontend eslint/prettier/build."
-paths = [".github/workflows/ci.yml", "scripts/check_attr_defined.py", "tests/test_route_uniqueness.py"]
-notes = "Letzter main-Lauf rot (MAP-Drift). ruff/mypy nicht blockierend."
+paths = [".github/workflows/ci.yml", "scripts/check_attr_defined.py", "scripts/ci_test_parts.py", "tests/test_ci_test_parts.py", "tests/test_route_uniqueness.py"]
+notes = "Python-Job 706 s -> 170-238 s je Teil (CI-Läufe 51547526965 / 51551725512, 51552996854, 51830291622), kein Test weggefallen (4215 -> 4223, +8 neue). pytest in 3 Matrix-Teilen nach Dateiliste (scripts/ci_test_parts.py); Teil 1 prüft, dass die Teile zusammen genau die volle Suite sammeln. ruff/mypy nicht blockierend."
 
 [[feature]]
 id = "ci-node-test-suites"

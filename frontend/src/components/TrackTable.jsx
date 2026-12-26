@@ -13,7 +13,14 @@ import { ANALYZE_FULL_TIMEOUT_MS, TRACK_TABLE_TEXT_COL_MIN_PX } from '../config/
 import { askAnalysisDepth } from './analysisDepth';
 import { openExternal } from '../utils/openExternal';
 import { useVirtualRows } from '../hooks/useVirtualRows';
-import { dateAdded, formatOf, mytagList, sortTracks } from '../utils/trackSort';
+import { dateAdded, formatOf, mytagList, rowKeysOf, sortTracks } from '../utils/trackSort';
+import {
+    baseOf,
+    keepOverrides,
+    rollBackOverride,
+    trackIdOf,
+    withOverride,
+} from '../utils/rowOverrides';
 import { useContextMenu } from './shared/ContextMenu';
 import { MENU_ACTIONS } from './shared/menuActions';
 import { columnMenuItems, trackMenuItems } from './shared/viewMenus';
@@ -135,8 +142,6 @@ const formatTime = (seconds) => {
     return `${m}:${s.toString().padStart(2, '0')}`;
 };
 
-const trackIdOf = (t) => t.id || t.ID;
-
 // The Rekordbox skin stripes rows with :nth-child(even); an even window start keeps
 // each track's stripe while the window slides.
 const ROW_PARITY = 2;
@@ -144,32 +149,6 @@ const ROW_PARITY = 2;
 const ROW_STYLE = { borderBottom: '1px solid var(--line-subtle)' };
 const SPACER_CELL_STYLE = { padding: 0, border: 0 };
 const NO_OVERRIDES = new Map();
-
-// Local edits (rating, colour, BPM/Key) live in an id -> {base, fields, merged} map
-// instead of being written into the `tracks` prop objects. `base` is the prop object
-// the edit was made on: once the parent hands over a fresh object for that id (a
-// reload), the server copy wins and the override is dropped.
-const MERGED_BASE = new WeakMap();
-
-const baseOf = (track) => MERGED_BASE.get(track) || track;
-
-function withOverride(map, base, fields) {
-    const id = trackIdOf(base);
-    const cur = map.get(id);
-    const nextFields = { ...(cur && cur.base === base ? cur.fields : null), ...fields };
-    for (const k of Object.keys(nextFields)) {
-        if (nextFields[k] === base[k]) delete nextFields[k];
-    }
-    const next = new Map(map);
-    if (Object.keys(nextFields).length === 0) {
-        next.delete(id);
-    } else {
-        const merged = { ...base, ...nextFields };
-        MERGED_BASE.set(merged, base);
-        next.set(id, { base, fields: nextFields, merged });
-    }
-    return next;
-}
 
 const sameItems = (a, b) => {
     if (a === b) return true;
@@ -263,6 +242,7 @@ const TrackTable = ({
     );
 
     const sortedTracks = useMemo(() => sortTracks(tracks, sortConfig), [tracks, sortConfig]);
+    const rowKeys = useMemo(() => rowKeysOf(sortedTracks), [sortedTracks]);
 
     // Report the displayed order only when it really changed — not on every render a
     // caller's inline callback or a same-content array would otherwise trigger.
@@ -278,17 +258,10 @@ const TrackTable = ({
         sortedCbRef.current?.(sortedTracks);
     }, [sortedTracks, hasSortedCb]);
 
-    // Drop overrides whose prop object is gone (list reloaded or the track left it).
+    // Drop overrides whose prop object is gone (list reloaded or the track left it); a row
+    // that only took a batch rename or comment keeps its own.
     useEffect(() => {
-        setOverrides((prev) => {
-            if (prev.size === 0) return prev;
-            const present = new Set(tracks);
-            const next = new Map();
-            prev.forEach((entry, id) => {
-                if (present.has(entry.base)) next.set(id, entry);
-            });
-            return next.size === prev.size ? prev : next;
-        });
+        setOverrides((prev) => keepOverrides(prev, tracks));
     }, [tracks]);
 
     const toggleColumn = (colId) => {
@@ -332,16 +305,7 @@ const TrackTable = ({
             applyLocal(track, fields);
             api.patch('/api/tracks/batch', { track_ids: [id], updates: fields }).catch((err) => {
                 console.error(`[TrackTable] ${label} save failed`, err);
-                setOverrides((m) => {
-                    const cur = m.get(id);
-                    if (!cur || cur.base !== base) return m;
-                    const rollback = {};
-                    for (const k of Object.keys(fields)) {
-                        const now = k in cur.fields ? cur.fields[k] : base[k];
-                        if (now === fields[k]) rollback[k] = previous[k];
-                    }
-                    return Object.keys(rollback).length ? withOverride(m, base, rollback) : m;
-                });
+                setOverrides((m) => rollBackOverride(m, base, fields, previous));
                 toast.error(`${label} speichern fehlgeschlagen`);
             });
         };
@@ -438,7 +402,7 @@ const TrackTable = ({
     const rows = [];
     for (let index = start; index < end; index += 1) {
         const t = sortedTracks[index];
-        const key = t.id || index;
+        const key = rowKeys[index];
         const ov = overrides.size ? overrides.get(trackIdOf(t)) : undefined;
         rows.push(
             <TrackRow

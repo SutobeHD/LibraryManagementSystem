@@ -170,3 +170,19 @@ export function sortTracks(tracks, { key, direction } = {}) {
         .sort((a, b) => compareValues(a.value, b.value, dir))
         .map((row) => row.track);
 }
+
+/**
+ * One stable key per row. The selection hangs on it, so it follows the track, not the
+ * position: a reloaded list with new tracks in between keeps the selected track. A track
+ * that is twice in a playlist gets a counter; a row without an id falls back to its place.
+ */
+export const rowKeysOf = (tracks) => {
+    const seen = new Map();
+    return tracks.map((t, index) => {
+        const id = t.id || t.ID;
+        if (!id) return `row-${index}`;
+        const n = seen.get(id) || 0;
+        seen.set(id, n + 1);
+        return n ? `${id}#${n}` : String(id);
+    });
+};

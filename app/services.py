@@ -11,8 +11,9 @@ import time
 import wave
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import psutil
 from mutagen.flac import FLAC
@@ -21,6 +22,7 @@ from mutagen.id3 import APIC, ID3
 from .analysis_cache import DEFAULT_DEPTH, DEPTH_RANK
 from .config import EXPORT_DIR, FFMPEG_BIN, REKORDBOX_ROOT
 from .database import db, db_lock
+from .library_format_swap import file_type_for
 
 try:
     import soundfile as sf
@@ -165,6 +167,15 @@ class SystemGuard:
         return False
 
 
+class RenderedEdit(NamedTuple):
+    """What became of the library row of a rendered edit; the file itself is written."""
+
+    #: Id the library gave the new row, None when no row was written.
+    track_id: str | None
+    #: Sentence for the user when the row is missing or incomplete, else None.
+    library_note: str | None
+
+
 class AudioEngine:
     @staticmethod
     def check_ffmpeg() -> bool:
@@ -177,8 +188,20 @@ class AudioEngine:
 
     @staticmethod
     def render_segment(
-        source_path: str, cuts: list, output_filename: str, fade_in=False, fade_out=False
-    ):
+        source_path: str,
+        cuts: list,
+        output_filename: str,
+        fade_in=False,
+        fade_out=False,
+        *,
+        row_refusal: Callable[[], str | None],
+    ) -> RenderedEdit:
+        """Render ``cuts`` into ``EXPORT_DIR/output_filename`` and add it to the library.
+
+        ``row_refusal`` is asked right before the row is written (a render takes minutes,
+        Rekordbox can start meanwhile): a reason keeps the file and writes no row. A row
+        that could not be written never fails the render, ``library_note`` says so.
+        """
         if not AudioEngine.check_ffmpeg():
             raise RuntimeError(
                 "FFmpeg not installed or not found in system PATH. Please install FFmpeg."
@@ -417,8 +440,7 @@ class AudioEngine:
             else:
                 logger.info(f"Exported WAV: {final_path}")
 
-            # Generate Track Metadata for DB (optional, don't fail export if DB unavailable)
-            new_tid = f"R_{int(time.time())}"
+            # Library row (optional: the export stays a success without it)
             try:
                 orig_track = None
                 for t in db.tracks.values():
@@ -431,7 +453,8 @@ class AudioEngine:
 
                 edit_name = output_filename.rsplit(".", 1)[0]
                 track_data = {
-                    "TrackID": new_tid,
+                    # XML mode takes this id, live mode gets its own from master.db
+                    "TrackID": f"R_{int(time.time())}",
                     "Name": edit_name,
                     # Live mode reads "Title" (master.db rows were created untitled)
                     "Title": edit_name,
@@ -454,12 +477,10 @@ class AudioEngine:
                     else "0",
                 }
 
-                db.add_track(track_data)
-                db.save()
-            except Exception as db_err:
-                logger.warning(f"Could not add exported track to DB (non-fatal): {db_err}")
-
-            return new_tid
+                return AudioEngine._add_rendered_row(track_data, row_refusal)
+            except Exception as db_err:  # rbox raises its own error types
+                logger.warning("op=render_row file=%s failed: %s", final_path.name, db_err)
+                return RenderedEdit(None, f"Not added to the library: {db_err}")
         except Exception as e:
             logger.error(f"Render failed: {e}")
             raise RuntimeError(f"Render failed: {e}")
@@ -471,6 +492,86 @@ class AudioEngine:
                         os.remove(str(tf))
                 except OSError as cleanup_err:
                     logger.warning(f"Could not remove temp file {tf}: {cleanup_err}")
+
+    @staticmethod
+    def _add_rendered_row(
+        track_data: dict[str, Any], row_refusal: Callable[[], str | None]
+    ) -> RenderedEdit:
+        """Write the library row of a rendered file. Raises when no row was written.
+
+        One ``db_lock`` over check and write: waiting for another writer after the check
+        would leave Rekordbox time to start.
+        """
+        path = track_data["path"]
+        # rbox stores and looks up FolderPath with forward slashes, also on Windows
+        row_path = Path(path).as_posix()
+        with db_lock():
+            refusal = row_refusal()
+            if refusal:
+                logger.warning("op=render_row file=%s skipped: %s", Path(path).name, refusal)
+                return RenderedEdit(None, f"Not added to the library: {refusal}")
+
+            live = db.active_db if db.mode == "live" else None
+            if live is not None and live.db.get_content_by_path(row_path) is not None:
+                return RenderedEdit(
+                    None, "Not added again: the library already has a track for this file."
+                )
+            try:
+                tid = db.add_track(track_data)
+            except Exception as e:
+                # The live writer creates the row first and fills it after. rbox cannot
+                # delete a row, so a failure in between leaves one the user must know of.
+                row = live.db.get_content_by_path(row_path) if live is not None else None
+                if row is None:
+                    raise
+                logger.error("op=render_row tid=%s incomplete: %s", row.id, e)
+                return RenderedEdit(
+                    str(row.id), f"Added to the library, but its details are incomplete: {e}"
+                )
+            if not tid:
+                raise RuntimeError("the library returned no track id")
+            if not db.save():  # XML file not writable: take the row out of memory again
+                db.delete_track(tid)
+                raise RuntimeError("the library file could not be saved")
+            note = (
+                AudioEngine._row_gap_note(live, str(tid), track_data) if live is not None else None
+            )
+            return RenderedEdit(str(tid), note)
+
+    @staticmethod
+    def _row_gap_note(live: Any, tid: str, track_data: dict[str, Any]) -> str | None:
+        """Sentence for the user when length, BPM or file type did not land in master.db.
+
+        ``LiveRekordboxDB.add_track`` only logs a refused write of these columns and still
+        returns the id, so the row is read back and compared. None when all is there.
+        """
+        try:
+            row = live.db.get_content_by_id(tid)
+        except Exception as e:  # rbox raises its own error types
+            logger.error("op=render_row tid=%s read-back failed: %s", tid, e)
+            return f"Added to the library, but its details could not be checked: {e}"
+        try:
+            bpm = round(float(track_data.get("BPM") or 0) * 100)
+        except (TypeError, ValueError):
+            bpm = 0
+        wanted = {
+            "length": ("length", round(float(track_data["TotalTime"]))),
+            "BPM": ("bpm", bpm),
+            "file type": ("file_type", file_type_for(track_data["path"])),
+        }
+        # 0 = the writer had nothing to write (source without BPM, edit under a second)
+        missing = [
+            label
+            for label, (column, value) in wanted.items()
+            if value > 0 and getattr(row, column, None) != value
+        ]
+        if not missing:
+            return None
+        logger.error("op=render_row tid=%s incomplete: missing %s", tid, missing)
+        return (
+            "Added to the library, but its details are incomplete: "
+            f"{', '.join(missing)} could not be written."
+        )
 
     @staticmethod
     def slice_audio(source_path: str, start: float, end: float):
@@ -886,6 +987,7 @@ class SettingsManager:
         "analysis_depth": DEFAULT_DEPTH,  # "rekordbox" | "high" — how much run_full_analysis computes
         "legacy_pdb_stub": False,  # opt-in: write header-only export.pdb for CDJ-2000nxs2 (experimental — see app/usb_pdb.py)
         "scan_folders": [],  # absolute paths watched for new audio files (FolderWatcher)
+        "import_backup_dir": "",  # 'Backup originals' folder; "" = ~/Music/LMS Import Originals
         # opt-in: refresh favourite catalogues while the app is idle (artist_store.sync)
         "artist_background_sync": False,
     }
@@ -1271,6 +1373,7 @@ class BeatAnalyzer:
         except ImportError:
             raise RuntimeError("Audio analysis dependencies missing (librosa, scipy).")
 
+        y = None
         try:
             y, sr = librosa.load(path, sr=None)
             duration = librosa.get_duration(y=y, sr=sr)
@@ -1341,8 +1444,12 @@ class BeatAnalyzer:
                 "dropTime": 0.0,
             }
         except Exception as e:
-            logger.error(f"Legacy analysis failed for {path}: {e}", exc_info=True)
-            raise RuntimeError(f"Audio analysis failed: {e!s}")
+            logger.error(f"Legacy analysis failed for {path}: {e!r}", exc_info=True)
+            reason = str(e).strip()
+            if not reason:  # audioread's NoBackendError and EOFError carry no text
+                what = "unexpected error" if y is not None else "not an audio file, or damaged"
+                reason = f"{what} ({type(e).__name__})"
+            raise RuntimeError(f"Audio analysis failed: {reason}") from e
 
     @staticmethod
     def detect_key(y, sr):
@@ -1471,7 +1578,10 @@ class BeatAnalyzer:
 class ImportManager:
     @staticmethod
     def process_import(
-        file_path: Path, analysis_result: dict | None = None, depth: str | None = None
+        file_path: Path,
+        analysis_result: dict | None = None,
+        depth: str | None = None,
+        tag_backup: bool = True,
     ):
         """Orchestrates analysis and library insertion for a new file.
 
@@ -1479,8 +1589,14 @@ class ImportManager:
         re-analysis is skipped and beatgrid/cues/waveform are taken from there.
         depth: analysis depth for this import; None = the stored setting, read
         once here (main process) and passed to the engine and the ANLZ sidecar.
+        tag_backup: False for a file the app just made itself (convert on import) -
+        a copy of it would only push real originals out of the capped backup store.
         """
         logger.info(f"Processing new import: {file_path}")
+        refusal = getattr(db, "import_refusal", None)
+        reason = refusal(file_path) if refusal else None
+        if reason:
+            raise ValueError(reason)
         depth = SettingsManager.analysis_depth(depth)
         try:
             # 1. Analyze (skip if pre-computed result provided)
@@ -1593,6 +1709,15 @@ class ImportManager:
                 year,
             )
 
+            # The file's real bitrate (kbps), sample rate and bit depth for the new row.
+            from .library_format_swap import _probe_row_audio
+
+            try:
+                audio_columns = _probe_row_audio(file_path)
+            except RuntimeError as e:
+                logger.warning("op=import_audio_columns file=%s err=%s", file_path.name, e)
+                audio_columns = {}
+
             # 3. Prepare track data
             track_data = {
                 "Title": title,
@@ -1611,6 +1736,9 @@ class ImportManager:
                 "Peak": analysis.get("peak", 0),
                 "path": str(file_path.absolute()),
                 "TotalTime": analysis["totalTime"],
+                "Bitrate": audio_columns.get("bit_rate", 0),
+                "SampleRate": audio_columns.get("sample_rate", 0),
+                "BitDepth": audio_columns.get("bit_depth", 0),
                 "beatGrid": analysis["beats"],
                 "Artwork": artwork_path,
                 "positionMarks": [],
@@ -1626,15 +1754,16 @@ class ImportManager:
                 from .services import SettingsManager as _SM
 
                 cfg = _SM.load() if hasattr(_SM, "load") else {}
-                if cfg.get("write_tags_to_files", True):
-                    audio_tags.write_tags(
-                        file_path,
-                        {
-                            "BPM": track_data.get("BPM"),
-                            "Key": track_data.get("Key"),
-                            "Comment": track_data.get("Comment"),
-                        },
-                    )
+                if cfg.get("write_tags_to_files", True) and audio_tags.write_tags(
+                    file_path,
+                    {
+                        "BPM": track_data.get("BPM"),
+                        "Key": track_data.get("Key"),
+                        "Comment": track_data.get("Comment"),
+                    },
+                    backup=tag_backup,
+                ):
+                    db.refresh_file_size(str(tid), file_path)
             except Exception as e:
                 logger.debug(f"ID3 sync after import skipped: {e}")
 

@@ -35,8 +35,10 @@ class _DB:
         *,
         details: dict[str, Any] | None = None,
         genres: list[Any] | None = None,
+        tracks: dict[str, dict[str, Any]] | None = None,
     ) -> None:
         self._details = details
+        self.tracks = tracks or {}
         self._genres = genres or []
 
     def get_track_details(self, _tid: str) -> dict[str, Any] | None:
@@ -134,3 +136,43 @@ def test_track_route_library_genre_none_without_match(monkeypatch: pytest.Monkey
     assert all(c["library_genre"] is None for c in body["candidates"])
     # unparsable BPM is dropped, not a 500
     assert not any(r_["source"] == "bpm" for c in body["candidates"] for r_ in c["reasons"])
+
+
+def _tempo_track(tid: str, genre: str | None) -> dict[str, Any]:
+    return {"ID": tid, "Title": "Untitled", "Genre": genre, "BPM": 128.0}
+
+
+def _order(tid: str) -> tuple[list[str], bool]:
+    r = _get(f"/api/track/{tid}/genre-suggestions")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["bpm_only"] is True
+    return [c["id"] for c in body["candidates"]], body["library_order"]
+
+
+def test_track_route_orders_ties_by_the_library_and_follows_edits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked = _tempo_track("1", None)
+    tracks = {"1": asked, "2": _tempo_track("2", "HOUSE"), "3": _tempo_track("3", "Electro")}
+    tracks["4"] = _tempo_track("4", "house")
+    monkeypatch.setattr(main, "db", _DB(details=asked, tracks=tracks))
+    ids, by_library = _order("1")
+    assert ids[:2] == ["house", "electro"]
+    assert by_library is True
+
+    tracks["2"]["Genre"] = tracks["4"]["Genre"] = "Electro"  # an edit counts at once
+    assert _order("1")[0][0] == "electro"
+
+
+def test_track_route_does_not_count_the_track_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A tag the atlas does not know keeps the request tempo-only; the row in the library says
+    # House, so counting the track itself would put House first.
+    asked = _tempo_track("1", "Zzz")
+    empty = _DB(details=asked, tracks={})
+    monkeypatch.setattr(main, "db", empty)
+    without_library = _order("1")
+    assert without_library[1] is False
+    empty.tracks = {"1": _tempo_track("1", "House"), "2": _tempo_track("2", None)}
+    assert _order("1") == without_library
+    assert without_library[0][0] != "house"

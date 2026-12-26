@@ -16,8 +16,22 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
+from .library_files import (
+    FileState,
+    LibraryFileExists,
+    LibraryNotSaved,
+    add_notice,
+    file_state,
+    keep_dated_copy,
+    write_clean_xml,
+)
 from .live_database import LiveRekordboxDB
-from .track_fields import UnknownTrackIds, normalise_track_updates, writable_fields
+from .track_fields import (
+    UnknownTrackIds,
+    normalise_track_updates,
+    quote_xml_illegal,
+    writable_fields,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,18 +68,24 @@ def _int_attr(value: Any) -> str:
         return "0"
 
 
-def _write_atomically(tree: ET.ElementTree, target: Path) -> None:
+def _write_atomically(
+    tree: ET.ElementTree, target: Path, before_swap: Callable[[], None] | None = None
+) -> None:
     """Write ``tree`` beside ``target``, then swap it in: a failed write leaves the old file.
 
     ``tree.write`` used to stream straight onto the library file, so an attribute it
     could not serialise raised halfway and left the file truncated and unloadable. A
     read-only library file stays refused; ``os.replace`` alone would swap it out on POSIX.
+    ``before_swap`` runs once the new file is complete and proven to parse; what it raises
+    stops the swap.
     """
     if target.exists() and not os.access(target, os.W_OK):
         raise PermissionError(f"library file is read-only: {target}")
     tmp = target.with_name(target.name + ".tmp")
     try:
-        tree.write(str(tmp), encoding="utf-8", xml_declaration=True)
+        write_clean_xml(tree, tmp)
+        if before_swap is not None:
+            before_swap()
         for attempt in range(_REPLACE_ATTEMPTS):
             try:
                 os.replace(tmp, target)
@@ -216,10 +236,24 @@ class RekordboxXMLDB:
     load_error: str | None = None
 
     #: What ``load_xml`` replaces, and puts back when the file fails halfway.
-    _LOADED_STATE = ("_xml_path", "tracks", "playlists", "playlists_tracks", "artists", "genres")
+    _LOADED_STATE = (
+        "_xml_path",
+        "_file_state",
+        "tracks",
+        "playlists",
+        "playlists_tracks",
+        "artists",
+        "genres",
+    )
+
+    #: Why the last ``load_xml`` failed: ("missing" | "unreadable", cause). None = it did not.
+    load_failure: tuple[str, str] | None = None
 
     def __init__(self):
         self._xml_path = Path("rekordbox.xml")
+        # The library file as this app last read or wrote it; None = never.
+        self._file_state: FileState | None = None
+        self._save_failure_told = False
         self.tracks = {}  # ID -> Track Dict
         self.playlists = []  # List of playlist nodes
         self.playlists_tracks = defaultdict(list)
@@ -250,6 +284,8 @@ class RekordboxXMLDB:
         # Pending changes belong to the file they were made against.
         if self._dirty:
             self.flush()
+        if Path(value) != self._xml_path:
+            self._file_state = None
         self._xml_path = Path(value)
 
     @property
@@ -339,10 +375,17 @@ class RekordboxXMLDB:
             logger.warning("load_xml: unsaved changes to %s are lost", self._xml_path)
         before = {name: getattr(self, name) for name in self._LOADED_STATE}
         self.load_error = None
+        self.load_failure = None
         try:
+            # Before the read: a file replaced while it is read counts as changed later.
+            state = file_state(Path(path))
             tree = ET.parse(path)
             root = tree.getroot()
+            if root.tag != "DJ_PLAYLISTS":
+                # It would open as an empty library and be overwritten by the next save.
+                raise ValueError(f"not a Rekordbox library (root element <{root.tag}>)")
             self._xml_path = Path(path)
+            self._file_state = state
 
             # PARSE COLLECTION
             collection = root.find("COLLECTION")
@@ -391,6 +434,8 @@ class RekordboxXMLDB:
         except Exception as e:
             for name, value in before.items():
                 setattr(self, name, value)
+            reason = "missing" if isinstance(e, FileNotFoundError) else "unreadable"
+            self.load_failure = (reason, str(e))
             logger.error(f"Failed to load XML: {e}")
             return False
 
@@ -955,19 +1000,75 @@ class RekordboxXMLDB:
         with _db_write_lock:
             with self._flush_cv:
                 gen = self._mutation_gen
-            ok = self._write_xml()
+            error = self._write_xml()
+            ok = error is None
             if ok:
+                self._save_failure_told = False
                 with self._flush_cv:
                     if self._mutation_gen == gen:
                         self._dirty = False
                         self._flush_cv.notify_all()
+            elif not self._save_failure_told:
+                # Once per run of failures: every further edit fails the same way.
+                self._save_failure_told = True
+                add_notice(
+                    "save_failed",
+                    f"The library could not be saved ({error}). The file on disk is unchanged, "
+                    "your latest changes are only in memory.",
+                    self._xml_path,
+                )
             return ok
 
-    def _write_xml(self) -> bool:
+    def _keep_foreign_version(self) -> None:
+        """Copy the library file aside when another program wrote it since we last did.
+
+        Raises ``OSError`` when the copy fails: the save must not go on then.
+        """
+        state = file_state(self._xml_path)
+        if state is None or state == self._file_state:
+            return
+        copy = keep_dated_copy(self._xml_path, "external")
+        self._file_state = state  # kept: a retry after a failed swap needs no second copy
+        logger.warning(
+            "save_xml: %s was changed outside the app, its version is kept as %s",
+            self._xml_path,
+            copy.name,
+        )
+        add_notice(
+            "external_change",
+            f"{self._xml_path.name} was changed by another program. Your library was saved "
+            f"over it, the other version is kept as {copy.name}.",
+            self._xml_path,
+            copy,
+        )
+
+    def start_empty(self, path: Path, state: FileState | None) -> None:
+        """Become an empty library in ``path`` and write it; ``state`` = the file it replaces.
+
+        Raises ``LibraryNotSaved`` with the library before it still open.
+        """
+        before = {name: getattr(self, name) for name in (*self._LOADED_STATE, "loaded")}
+        self._xml_path = path
+        self._file_state = state
+        self.tracks = {}
+        self.playlists = []
+        self.playlists_tracks = defaultdict(list)
+        self.artists = []
+        self.genres = []
+        self.loaded = True
+        error = self._write_xml()
+        if error is not None:
+            for name, value in before.items():
+                setattr(self, name, value)
+            raise LibraryNotSaved(f"The new library could not be written: {error}")
+        self._discard_pending()
+
+    def _write_xml(self) -> str | None:
+        """Write the library file; None on success, else why the file on disk is unchanged."""
         try:
             if self._file_not_open():
                 logger.error("save_xml: %s was never loaded, not overwriting it", self._xml_path)
-                return False
+                return "the file is not open"
             root = ET.Element("DJ_PLAYLISTS", Version="1.0.0")
             collection = ET.SubElement(root, "COLLECTION", Entries=str(len(self.tracks)))
             for tid, track in self.tracks.items():
@@ -982,7 +1083,7 @@ class RekordboxXMLDB:
                 if not safe_path.startswith("file://") and not safe_path.startswith("http"):
                     if ":" in safe_path or safe_path.startswith("/"):
                         safe_path = "file://localhost/" + safe_path.lstrip("/")
-                t_node.set("Location", safe_path)
+                t_node.set("Location", quote_xml_illegal(safe_path))
                 t_node.set("Tonality", track.get("Key") or "")
                 t_node.set("Genre", track.get("Genre") or "")
                 t_node.set("Label", track.get("Label") or "")
@@ -1069,13 +1170,14 @@ class RekordboxXMLDB:
                             ET.SubElement(node, "TRACK", Key=str(t["id"]))
 
             build_xml_node(playlists_root_node, "ROOT")
-            _write_atomically(ET.ElementTree(root), self._xml_path)
+            _write_atomically(ET.ElementTree(root), self._xml_path, self._keep_foreign_version)
+            self._file_state = file_state(self._xml_path)
             self.loaded = True  # a library made by its first save: the file is ours from now on
             logger.info(f"Saved XML to {self._xml_path}")
-            return True
+            return None
         except Exception as e:
             logger.error(f"Failed to save XML: {e}", exc_info=True)
-            return False
+            return str(e) or type(e).__name__
 
 
 class RekordboxDB:
@@ -1276,21 +1378,28 @@ class RekordboxDB:
         self.loaded = False
         return True
 
-    def create_new_library(self, path: str | None = None) -> bool:
+    def create_new_library(self, path: str | None = None, replace: bool = False) -> Path | None:
+        """Start an empty XML library in ``path``; returns the dated copy of the file it replaced.
+
+        Raises ``LibraryFileExists`` for a file with content unless ``replace``, and
+        ``LibraryNotSaved`` / ``OSError`` when the copy or the new file cannot be written. The
+        open library stays open in every one of these cases.
+        """
         target = Path(path) if path else Path("rekordbox.xml")
+        if not self.xml_db.flush():
+            raise LibraryNotSaved("The open library could not be saved. Nothing was replaced.")
+        state = file_state(target)
+        kept = None
+        if state is not None and state[1] > 0:
+            if not replace:
+                raise LibraryFileExists(target)
+            kept = keep_dated_copy(target, "backup")
         target.parent.mkdir(parents=True, exist_ok=True)
-        self.xml_db.xml_path = target
-        self.xml_db.tracks = {}
-        self.xml_db.playlists = []
-        self.xml_db.playlists_tracks = defaultdict(list)
-        self.xml_db.artists = []
-        self.xml_db.genres = []
-        self.xml_db.loaded = True
+        self.xml_db.start_empty(target, state)
         self.mode = "xml"
         self.loaded = True
-        self.xml_db.save_xml()
-        logger.info(f"Created new empty library at {target}")
-        return True
+        logger.info("Created new empty library at %s (old file kept as %s)", target, kept)
+        return kept
 
     def refresh_metadata(self) -> None:
         if not self.active_db:
@@ -1361,10 +1470,22 @@ class RekordboxDB:
         wait = getattr(self.active_db, "wait_for_beatgrids", None)
         return True if wait is None else bool(wait(timeout))
 
+    def import_refusal(self, path: str | Path) -> str | None:
+        """Why the active library cannot take the file ``path``, None when it can."""
+        refusal = getattr(self.active_db, "import_refusal", None)
+        return refusal(path) if refusal else None
+
     def add_track(self, track_data: dict[str, Any]) -> str | None:
         if hasattr(self.active_db, "add_track"):
             return self.active_db.add_track(track_data)
         return None
+
+    def refresh_file_size(self, tid: str, path: str | Path) -> None:
+        """Live mode: FileSize of a row whose file the app just wrote tags into. The XML
+        library stores no size."""
+        refresh = getattr(self.active_db, "refresh_file_size", None)
+        if refresh:
+            refresh(tid, path)
 
     def attach_import_anlz(self, tid: str, analysis_result: dict[str, Any]) -> str | None:
         """Live mode: ANLZ into Rekordbox's share + ``AnalysisDataPath``. Else None.

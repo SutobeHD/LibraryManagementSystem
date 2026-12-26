@@ -173,6 +173,37 @@ def test_scan_done_groups_carry_classes(
     assert {"title", "format", "bitrate", "size_mb"} <= set(group["duplicates"][0])
 
 
+def test_finished_scan_serves_the_librarys_current_play_counts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clean_jobs: dict[str, dict[str, Any]],
+    auth_token: dict[str, str],
+) -> None:
+    # A merge adds plays after the scan: the kept track's card showed the scan's 0 for good.
+    keep, dup, gone = _paths(tmp_path, 3)
+    tracks = [{"path": keep, "PlayCount": 0}, {"path": dup, "PlayCount": 2}]
+    monkeypatch.setattr(main.db, "loaded", True, raising=False)
+    monkeypatch.setattr(main.db, "get_all_tracks", lambda: tracks, raising=False)
+    scanned = [{"path": keep}, {"path": dup}, {"path": gone, "play_count": 7}]
+    groups = main._enrich_duplicate_groups([{"master": keep, "members": scanned}])
+    clean_jobs["j"] = {"status": "done", "start_time": 1, "groups": groups}
+
+    async def plays() -> list[list[int]]:
+        async with _client(auth_token) as c:
+            answers = [
+                await c.get("/api/duplicates/results", params={"job_id": "j"}),
+                await c.get("/api/duplicates/latest"),
+            ]
+        jobs = [r.json()["data"] for r in answers]
+        return [[t["play_count"] for t in j["groups"][0]["duplicates"]] for j in jobs]
+
+    assert asyncio.run(plays()) == [[0, 2, 7]] * 2
+    tracks[0]["PlayCount"] = 2
+    assert asyncio.run(plays()) == [[2, 2, 7]] * 2
+    tracks[0]["PlayCount"] = 0  # undone
+    assert asyncio.run(plays()) == [[0, 2, 7]] * 2
+
+
 def test_latest_without_scans_is_null(
     clean_jobs: dict[str, dict[str, Any]], auth_token: dict[str, str]
 ) -> None:
