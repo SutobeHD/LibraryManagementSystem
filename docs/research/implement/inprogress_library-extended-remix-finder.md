@@ -491,8 +491,12 @@ Rationale: Pure Option A ships fastest but locks UX into single-source assumptio
 
 > Filled during `inprogress_`. What got built, what surprised us, what changed from the plan. Dated entries.
 
-### YYYY-MM-DD
-- …
+### 2026-12-26
+- Built: package `app/extended_finder/` (`titles`, `scoring`, `library`, `store`, `finder`, `routes`), mounted in `app/main.py`; 96 tests in `tests/test_extended_finder.py` + `tests/test_extended_finder_gold.py`.
+- Measured on the 5075-track library copy (`scripts/dev/extended_finder_survey.py --appdata <copy> --list`): 34 tracks already have a longer version in the library, best band high 18 / medium 12 / low 4. Read by tag, title, length and file name (not by ear): the 18 high ones are right, 1 of 12 medium is wrong ("Bongo Bong": the remix is only named in the artist tag as "Bjarki King Of The Bongo Pandemix"), 3 of 4 low are wrong (same title, one side without any artist).
+- Speed on the same copy: index 0.16-0.20 s + all tracks 0.06 s on a quiet PC, 1.8 s + 0.6 s once while other jobs ran; synthetic 5000 tracks 0.16 s + 0.05 s.
+- A whole-library SoundCloud run would ask for 2345 of 5075 tracks = 8 runs of 300 searches. No real SoundCloud search was made; the client is faked in the tests.
+- Surprise: 550 tracks have no artist tag, but the file name nearly always holds it. Reading it removed 9 of 13 wrong hits. Version notes also sit in the artist tag ("Funk Tribu, Extended Mix").
 
 ---
 
@@ -587,20 +591,33 @@ Frontend: "EXT" badge (green high / yellow medium); modal listing candidates; "L
 
 ### Task Queue (M1, ~54 hr AI + ~10 hr user labelling)
 
-- [ ] T-01 `SoundCloudPlaylistAPI.search_tracks` method (2h, critical path; unblocks all)
-- [ ] T-02 Sidecar SQLite bootstrap + schema + WAL + lock (3h)
-- [ ] T-03 Gold-set fixture skeleton + validator test (AI 1h scaffold + USER 10h labelling)
-- [ ] T-04 `score_candidate` + weights JSON loader (4h, tests bands+penalty)
+- [x] T-01 `SoundCloudPlaylistAPI.search_tracks` method (2h, critical path; unblocks all)
+- [x] T-02 Sidecar SQLite bootstrap + schema + WAL + lock (3h)
+- [ ] T-03 Gold-set fixture skeleton + validator test (AI 1h scaffold **done**, empty `tests/fixtures/extended_finder_gold.jsonl` + `tests/test_extended_finder_gold.py`; USER 10h labelling **open**)
+- [x] T-04 `score_candidate` + weights JSON loader (4h, tests bands+penalty)
 - [ ] T-05 Scoring calibration script (6h, blocked by T-03+T-04+sister-doc M1)
 - [ ] T-06 Discogs-coverage audit script (4h, blocked by T-03)
-- [ ] T-07 Orchestrator `app/extended_finder.py` (10h, blocked by T-02+T-04+sister-doc M1)
-- [ ] T-08 5 FastAPI routes + Pydantic v2 models (5h, `route-architect`)
+- [x] T-07 Orchestrator `app/extended_finder.py` (10h, blocked by T-02+T-04+sister-doc M1)
+- [x] T-08 5 FastAPI routes + Pydantic v2 models (5h, `route-architect`)
 - [ ] T-09 Frontend "EXT" badge + modal (6h)
 - [ ] T-10 Frontend "Library Audit" tab (8h, shared-IA coord)
 - [ ] T-11 Doc-sync (2h, `doc-syncer`)
 - [ ] T-12 E2E verification (3h, `e2e-tester`)
 
 ## Decision / Outcome
+
+Deviations from the plan while building (2026-12-26):
+- T-01 was already there: `app/soundcloud_api.py::search_tracks` (line 1540, from the Artist Hub). Line refs of today: `_sc_get` 516, `_fuzzy_match_with_score` 1727; `external_track_match.py`: `Candidate` 98, `ADAPTER_REGISTRY` 185, `parse_version_tag` 301.
+- Own library first. The plan only searched SoundCloud; a longer file already on disk is the best answer. It is worked out per request, not stored.
+- Package `app/extended_finder/` instead of module `app/extended_finder.py` + folder of the same name (both cannot exist).
+- `external_track_match` has no SoundCloud adapter and stays unchanged; the finder calls `search_tracks` itself and only uses `Candidate` and `normalize_title`. Own title reader `titles.py`, because `extract_title_stem` turns "Artist - Song" into "artist".
+- Knock-out rules before points: a foreign remix, live, sped up, instrumental, another artist or no gain in length is never a hit, instead of a penalty that other points can outweigh.
+- Weights are defaults in code; `scoring_weights.json` is optional (validated). `calibrated: false` is part of every list answer until the gold set is labelled.
+- Store: hits are kept without a score and scored on read (new tags or weights apply at once). User decisions are a table of their own, so a new search cannot lose them. Location: user-data dir beside `quality_audit.db`, not `app/data/`.
+- `accept` only marks a hit; no download (task of this round). The download is a later step.
+- `dismiss` / `accept` take `track_id + source + source_id` instead of `candidate_id` and can be undone; added `POST /api/extended/stop`.
+- No feature flag: nothing runs before someone calls `/scan`, and there is no UI yet.
+- One run makes at most 300 searches with 0.5 s between them, so a large library needs several runs.
 
 > Required by `archived/*`. Final state of the topic.
 

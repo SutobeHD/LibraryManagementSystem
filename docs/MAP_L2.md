@@ -786,6 +786,9 @@ Reads a track title + artist field into the parts the finder compares.
 - `  TitleParts.unnamed_edit()` — A remix / edit whose maker the title does not name ("(Trance Edit)").
 - `split_names()` — Artist field → folded names, without release noise ("FREE DL", "Premiere:").
 - `parse()` — Read one title.
+- `artist_of()` — Artist tag of a library track; without one, the artist its file name gives.
+- `read()` — ``parse`` for a library track.
+- `names_agree()` — One artist in common, also when a tag glues several names ("Nova Mira Kobalt").
 - `name_words()` — All single words of the given names.
 
 ### `app/external_track_match.py`
@@ -5873,6 +5876,8 @@ Extended finder: scoring, library index, store, SoundCloud run and routes.
 - `test_umlauts_and_accents()`
 - `test_other_artist_with_the_same_title_is_no_hit()`
 - `test_unknown_artist_is_low_at_best_without_a_name()`
+- `test_file_name_stands_in_for_a_missing_artist_tag()`
+- `test_glued_artist_names_agree()`
 - `test_artist_inside_the_title_is_recognised()`
 - `test_missing_length()`
 - `test_not_longer_or_a_set()`
