@@ -169,14 +169,18 @@ class SmartRule:
 _INT32_LIMIT = 2**31
 _UINT32_LIMIT = 2**32
 _WHOLE_NUMBER = re.compile("[0-9]{1,9}")
+_ID = re.compile("-?[0-9]{1,10}")
 
 
 def to_signed32(number: int | str) -> int:
     """Playlist or My Tag id -> the signed 32-bit form Rekordbox writes (OQ1, 38/38 rows)."""
-    try:
-        n = int(number)
-    except (TypeError, ValueError) as exc:
-        raise SmartListValueError("id is not a whole number") from exc
+    # int() alone would also take 1.7, True and "1_000".
+    if isinstance(number, str):
+        if not _ID.fullmatch(number):
+            raise SmartListValueError("id is not a whole number")
+    elif isinstance(number, bool) or not isinstance(number, int):
+        raise SmartListValueError("id is not a whole number")
+    n = int(number)
     if not -_INT32_LIMIT <= n < _UINT32_LIMIT:
         raise SmartListValueError("id does not fit into 32 bits")
     return n - _UINT32_LIMIT if n >= _INT32_LIMIT else n
@@ -191,7 +195,7 @@ def _decimal(value: Any) -> Decimal:
     """A finite number >= 0 from user input, JSON or an old rule."""
     try:
         number = Decimal(str(value).strip())
-    except InvalidOperation as exc:
+    except (InvalidOperation, ValueError) as exc:  # ValueError: int with > 4300 digits
         raise SmartListValueError("value is not a number") from exc
     if not number.is_finite() or not 0 <= number < 10**9:
         raise SmartListValueError("value is not a number in the allowed range")
@@ -228,7 +232,11 @@ def decode_time(value: str) -> tuple[int, int]:
 
 
 def encode_rating(stars: int, operator: int) -> str:
-    """Stars -> value. "No stars" is the empty string for is / is not (OQ1, a real row)."""
+    """Stars -> value. "No stars" is the empty string for is / is not.
+
+    2 of the 3 "no stars" rows of the real library; the third holds "0" with the filler
+    "0", which reads the same and is written back as it was.
+    """
     if stars not in range(6):
         raise SmartListValueError("rating must be 0 to 5 stars")
     return "" if stars == 0 and operator in (IS, IS_NOT) else str(int(stars))
@@ -290,7 +298,7 @@ def _check_value(kind: Kind, operator: int, value: str) -> None:
         if not value and operator not in (IS, IS_NOT):
             raise SmartListValueError("rating needs a number of stars")
     elif kind == "tag":
-        if not re.fullmatch("-?[0-9]{1,10}", value) or encode_tag(value) != value:
+        if encode_tag(value) != value:
             raise SmartListValueError("My Tag id must be a signed 32-bit number")
     elif kind == "colour":
         if value not in map(str, COLOURS):
@@ -315,8 +323,19 @@ def _check_condition(cond: SmartCondition) -> None:
         raise SmartListValueError("unit does not fit the operator")
 
 
+def _operator_text(operator: Any) -> str:
+    """The operator as the XML holds it; refuses what is neither a code nor stored text."""
+    if isinstance(operator, str):
+        return operator
+    # The cap is ours: str() of an int with more than 4300 digits raises a bare ValueError.
+    if isinstance(operator, bool) or not isinstance(operator, int) or abs(operator) > _INT32_LIMIT:
+        raise SmartListValueError("operator must be a number")
+    return str(operator)
+
+
 def _check_strings(cond: SmartCondition) -> None:
-    for text in (cond.property, str(cond.operator), cond.unit, cond.left, cond.right):
+    operator = _operator_text(cond.operator)
+    for text in (cond.property, operator, cond.unit, cond.left, cond.right):
         _check_text(text)
 
 
@@ -365,6 +384,12 @@ _CONDITION_ATTRS = ("PropertyName", "Operator", "ValueUnit", "ValueLeft", "Value
 _BREAK_IN_VALUE = re.compile("""=\\s*(?:"[^"]*[\\t\\r\\n]|'[^']*[\\t\\r\\n])""")
 
 
+class _RuleTree(ET.TreeBuilder):
+    def start_ns(self, prefix: str, uri: str) -> None:
+        """ElementTree hides xmlns declarations from the attribute checks."""
+        raise SmartListParseError("rule declares an XML namespace")
+
+
 def _read_xml(xml: str) -> ET.Element:
     if not isinstance(xml, str) or not xml.strip():
         raise SmartListParseError("rule is empty")
@@ -380,16 +405,19 @@ def _read_xml(xml: str) -> ET.Element:
     # and processing instructions, which the parser would drop. No real row has any.
     if "<!" in xml or "<?" in xml:
         raise SmartListParseError("rule contains a declaration or comment")
+    if xml.startswith("\ufeff"):
+        raise SmartListParseError("rule starts with a byte order mark")
     if _BREAK_IN_VALUE.search(xml):
         raise SmartListParseError("rule has a line break inside a value")
     try:
-        return ET.fromstring(xml)
+        return ET.fromstring(xml, parser=ET.XMLParser(target=_RuleTree()))
     except ET.ParseError as exc:
         raise SmartListParseError("rule is not well-formed XML") from exc
 
 
 def _has_text(text: str | None) -> bool:
-    return bool(text and text.strip())
+    # XML's own white space only: str.strip() would also drop U+00A0, U+2028 and others.
+    return bool(text and text.strip(" \t\r\n"))
 
 
 def _parse_condition(element: ET.Element) -> SmartCondition:
@@ -468,7 +496,7 @@ def serialize(rule: SmartRule, list_id: int | str | None = None) -> str:
         _check_strings(cond)
         if not cond.raw:
             _check_condition(cond)
-        values = (cond.property, str(cond.operator), cond.unit, cond.left, cond.right)
+        values = (cond.property, _operator_text(cond.operator), cond.unit, cond.left, cond.right)
         attrs = " ".join(map(_attr, _CONDITION_ATTRS, values))
         parts.append(f"<CONDITION {attrs}/>")
     parts.append("</NODE>")
@@ -509,9 +537,8 @@ def _condition_from_json(data: Any) -> SmartCondition:
     prop, operator, left = data.get("property"), data.get("operator"), data.get("left", "")
     unit, right = data.get("unit"), data.get("right")
     _check_text(prop)
-    if isinstance(operator, bool) or not isinstance(operator, (int, str)):
-        raise SmartListValueError("operator must be a number")
-    operator = _OPERATOR_BY_TEXT.get(str(operator), str(operator))
+    operator_text = _operator_text(operator)
+    operator = _OPERATOR_BY_TEXT.get(operator_text, operator_text)
     _check_text(left)
     if data.get("raw") is True:
         # Only a row that was stored like this may pass; the caller compares it (TM4).
@@ -579,35 +606,42 @@ _APP_DATE_OPS = {"3": IN_LAST, "4": NOT_IN_LAST}
 _APP_DATE_UNITS = {"1": (1, "day"), "2": (7, "day"), "3": (1, "month")}
 
 
-def _app_stars(value: Any, round_up: bool | None) -> int:
-    """Rating of an old rule -> stars.
+def _app_whole(number: Decimal, operator: int, is_right: bool) -> int:
+    """A value between two of Rekordbox's steps -> the step that selects the same tracks.
 
-    XML mode compared Rekordbox's 0-255 scale (51 per star), live mode stars. 1-5 can
-    only be stars: the scale has no step below 51. A value between two steps goes to the
-    side that keeps the same tracks (``round_up``), or to the nearest step.
+    "< x" and "from x" go up, "> x" and "to x" down. "is" / "is not" have no such step
+    and go to the nearest one.
     """
-    number = _decimal(value)
-    if number > 255:
-        raise SmartListValueError("rating is out of range")
-    stars = number if number <= 5 else number / 51
-    if round_up is None:
-        return int(stars.quantize(Decimal(1), rounding=ROUND_HALF_UP))
-    return math.ceil(stars) if round_up else math.floor(stars)
+    if operator in (IS, IS_NOT):
+        return int(number.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    round_up = operator == LESS or (operator == IN_RANGE and not is_right)
+    return math.ceil(number) if round_up else math.floor(number)
 
 
 def _app_number(kind: Kind, operator: int, value: Any, is_right: bool, notes: list[str]) -> str:
-    if kind == "bpm":
-        return encode_bpm(value)
+    """Number of an old rule -> Rekordbox's value.
+
+    app/smart_playlist_engine.py cut the fraction of year, play count and rating before
+    it compared, so "year < 1990.5" was "< 1990"; it compared BPM and time as they are.
+    """
+    number = _decimal(value)
+    if kind in ("number", "rating") and number != int(number):
+        number = Decimal(int(number))
+        notes.append("fraction cut off")
     if kind == "rating":
-        if operator in (IS, IS_NOT):
-            round_up = None
-            number = _decimal(value)
-            if number % (1 if number <= 5 else 51):
-                notes.append("rating rounded to whole stars")
-        else:  # "< x" and "from x" round up, "> x" and "to x" down
-            round_up = operator == LESS or (operator == IN_RANGE and not is_right)
-        return encode_rating(_app_stars(value, round_up), operator)
-    return str(int(_decimal(value)))
+        # XML mode compared Rekordbox's 0-255 scale (51 per star), live mode stars. 1-5
+        # can only be stars: the scale has no step below 51.
+        if number > 255:
+            raise SmartListValueError("rating is out of range")
+        stars = number if number <= 5 else number / 51
+        if operator in (IS, IS_NOT) and stars != int(stars):
+            notes.append("rating rounded to whole stars")
+        return encode_rating(_app_whole(stars, operator, is_right), operator)
+    steps = number * 100 if kind == "bpm" else number
+    whole = _app_whole(steps, operator, is_right)
+    if whole != steps:
+        notes.append("BPM rounded to 2 decimals" if kind == "bpm" else "rounded to whole seconds")
+    return str(whole)
 
 
 def _app_condition(data: Any, notes: list[str]) -> SmartCondition:
@@ -648,10 +682,6 @@ def _app_condition(data: Any, notes: list[str]) -> SmartCondition:
         raise SmartListValueError("operator does not exist for this field")
     if kind in ("text", "colour"):
         return make_condition(prop, operator, str(left))
-    if kind in ("duration", "number") and any(
-        value != "" and _decimal(value) != int(_decimal(value)) for value in (left, right)
-    ):
-        notes.append("fraction cut off")
     second = _app_number(kind, operator, right, True, notes) if operator == IN_RANGE else None
     return make_condition(prop, operator, _app_number(kind, operator, left, False, notes), second)
 
@@ -660,7 +690,8 @@ def from_app_criteria(criteria: Any) -> tuple[SmartRule, list[str]]:
     """Convert a rule of the app's old editor (``Field`` ids) to Rekordbox's format.
 
     Returns the rule and a report: one line for each condition that was dropped or
-    changed, with its position and the reason, never with its values. The old
+    changed, with its position and the reason, never with its values. A rating limit
+    moved from the 0-255 scale to the star that selects the same tracks is no change. The old
     ``AutomaticUpdate`` was a constant without a control, so it becomes "0".
     """
     if not isinstance(criteria, Mapping):
@@ -680,5 +711,6 @@ def from_app_criteria(criteria: Any) -> tuple[SmartRule, list[str]]:
             conditions.append(_app_condition(item, notes))
         except SmartListValueError as exc:
             notes = [f"dropped, {exc}"]
-        report.extend(f"condition {position}: {note}" for note in notes)
+        if notes:
+            report.append(f"condition {position}: {', '.join(dict.fromkeys(notes))}")
     return SmartRule(ALL if match_all else ANY, "0", tuple(conditions)), report

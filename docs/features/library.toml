@@ -121,10 +121,9 @@ desc = "App-Smartlisten genau wie Rekordbox speichern (djmdPlaylist Attribute 4 
 paths = ["app/smart_list_rules.py", "tests/test_smart_list_rules.py", "tests/fixtures/rekordbox_smart_lists.json"]
 related = ["rbox-upgrade", "live-master-db", "playlist-tree-crud", "sc-collection-sync", "usb-onelibrary-track-limit"]
 todo = [
-  "Fixture ohne die 38 echten Regeln der Library (master.db für Agenten gesperrt): nachtragen, spätestens für T14 in Task 2",
   "Nicht belegt: Schreibweise von Umlaut, & und Anführungszeichen in echten Regeln, absolutes Datum, leere Regel, ob Rekordbox Id=0 annimmt (User-Check 8a)",
 ]
-notes = "Task 1 2026-12-26 (feat/smart-list-rules): Regel-Modell + Codec + Konverter in app/smart_list_rules.py, noch nirgends benutzt (kein Verhalten geändert). 161 Tests, 20 Fixture-Regeln byte-gleich gelesen + geschrieben (1 echt, 9 aus einer echten Library mit ersetzten Texten, 10 synthetisch), 18 von 18 absichtlichen Fehlern im Modul erkannt. Idee User-Chat 2026-12-01. Hängt am Schreibweg (rbox 0.1.7 kann SmartList nicht ändern) -> Research-Doc own-rekordbox-db-layer (seit PR #142 auf main). Lizenzen laut User erstmal kein Kriterium, nur notiert. Plan freigegeben 2026-12-26 (Nutzer, Übersichtsseite)."
+notes = "Task 1 2026-12-26 (feat/smart-list-rules): Regel-Modell + Codec + Konverter in app/smart_list_rules.py, noch nirgends benutzt (kein Verhalten geändert). 231 Tests, 49 Fixture-Regeln byte-gleich gelesen + geschrieben (1 öffentlich echt, die 38 der Library-Kopie mit ersetzten Texten + IDs, 10 synthetisch; die 38 Originale ebenfalls 38/38 byte-gleich), 18 von 18 absichtlichen Fehlern im Modul erkannt. Idee User-Chat 2026-12-01. Hängt am Schreibweg (rbox 0.1.7 kann SmartList nicht ändern) -> Research-Doc own-rekordbox-db-layer (seit PR #142 auf main). Lizenzen laut User erstmal kein Kriterium, nur notiert. Plan freigegeben 2026-12-26 (Nutzer, Übersichtsseite)."
 
 [[feature]]
 id = "auto-label-playlists"

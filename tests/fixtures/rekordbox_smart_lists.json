@@ -1,7 +1,7 @@
 {
   "about": [
     "Rule strings of Rekordbox intelligent playlists (djmdPlaylist.SmartList) for tests/test_smart_list_rules.py.",
-    "origin real = byte for byte from a public source. library-condition = operators, numbers and attributes documented as copied from a real library in tests/test_rekordbox_smart_list_rules.py; texts and My Tag ids replaced, NODE ids made up. synthetic = written for the tests, never seen in a Rekordbox library.",
+    "origin real = byte for byte from a public source. library = the 38 intelligent playlists of a real library (GET /api/playlists/tree on a copy), sorted by form; only artist and genre texts, My Tag ids and NODE ids are replaced (same text or id -> same replacement, ids keep sign and length), everything else is byte for byte real. synthetic = written for the tests, never seen in a Rekordbox library.",
     "raw = positions of the conditions the model must keep without interpreting them."
   ],
   "rows": [
@@ -12,49 +12,194 @@
       "xml": "<NODE Id=\"-172839171\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"stockDate\" Operator=\"6\" ValueUnit=\"month\" ValueLeft=\"12\" ValueRight=\"\"/></NODE>"
     },
     {
-      "name": "artist is",
-      "origin": "library-condition",
-      "xml": "<NODE Id=\"100000001\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"artist\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-1\" ValueRight=\"\"/></NODE>"
+      "name": "library 01: artist is",
+      "origin": "library",
+      "xml": "<NODE Id=\"724175388\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"artist\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-1\" ValueRight=\"\"/></NODE>"
     },
     {
-      "name": "genre does not contain, twice",
-      "origin": "library-condition",
-      "xml": "<NODE Id=\"100000002\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"9\" ValueUnit=\"\" ValueLeft=\"text-2\" ValueRight=\"\"/><CONDITION PropertyName=\"genre\" Operator=\"9\" ValueUnit=\"\" ValueLeft=\"text-3\" ValueRight=\"\"/></NODE>"
+      "name": "library 02: artist is",
+      "origin": "library",
+      "xml": "<NODE Id=\"188660732\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"artist\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-2\" ValueRight=\"\"/></NODE>"
     },
     {
-      "name": "bpm greater",
-      "origin": "library-condition",
-      "xml": "<NODE Id=\"100000003\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"bpm\" Operator=\"3\" ValueUnit=\"0\" ValueLeft=\"15900\" ValueRight=\"0\"/></NODE>"
+      "name": "library 03: artist is",
+      "origin": "library",
+      "xml": "<NODE Id=\"-1264908906\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"artist\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-3\" ValueRight=\"\"/></NODE>"
     },
     {
-      "name": "bpm less",
-      "origin": "library-condition",
-      "xml": "<NODE Id=\"100000004\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"bpm\" Operator=\"4\" ValueUnit=\"0\" ValueLeft=\"14100\" ValueRight=\"0\"/></NODE>"
+      "name": "library 04: artist is",
+      "origin": "library",
+      "xml": "<NODE Id=\"1385429135\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"artist\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-4\" ValueRight=\"\"/></NODE>"
     },
     {
-      "name": "genre is empty",
-      "origin": "library-condition",
-      "xml": "<NODE Id=\"-100000005\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"\" ValueRight=\"\"/></NODE>"
+      "name": "library 05: artist is",
+      "origin": "library",
+      "xml": "<NODE Id=\"2044773710\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"artist\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-5\" ValueRight=\"\"/></NODE>"
     },
     {
-      "name": "no stars and longer than 2 minutes",
-      "origin": "library-condition",
-      "xml": "<NODE Id=\"-100000006\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"rating\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"\" ValueRight=\"\"/><CONDITION PropertyName=\"duration\" Operator=\"3\" ValueUnit=\"\" ValueLeft=\"120\" ValueRight=\"\"/></NODE>"
+      "name": "library 06: genre is empty",
+      "origin": "library",
+      "xml": "<NODE Id=\"-1293133509\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"\" ValueRight=\"\"/></NODE>"
     },
     {
-      "name": "colour is purple",
-      "origin": "library-condition",
-      "xml": "<NODE Id=\"-100000007\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"grouping\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"8\" ValueRight=\"\"/></NODE>"
+      "name": "library 07: genre is",
+      "origin": "library",
+      "xml": "<NODE Id=\"1353844227\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-6\" ValueRight=\"\"/></NODE>"
     },
     {
-      "name": "genre is, tag not set",
-      "origin": "library-condition",
-      "xml": "<NODE Id=\"-100000008\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-4\" ValueRight=\"\"/><CONDITION PropertyName=\"myTag\" Operator=\"9\" ValueUnit=\"\" ValueLeft=\"20417356\" ValueRight=\"\"/></NODE>"
+      "name": "library 08: genre is",
+      "origin": "library",
+      "xml": "<NODE Id=\"-1250490558\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-7\" ValueRight=\"\"/></NODE>"
     },
     {
-      "name": "tag set, negative id",
-      "origin": "library-condition",
-      "xml": "<NODE Id=\"100000009\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"-412207318\" ValueRight=\"\"/></NODE>"
+      "name": "library 09: genre is",
+      "origin": "library",
+      "xml": "<NODE Id=\"-148880157\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-8\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 10: genre is",
+      "origin": "library",
+      "xml": "<NODE Id=\"-556263158\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-9\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 11: genre is",
+      "origin": "library",
+      "xml": "<NODE Id=\"308170205\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-10\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 12: grouping is",
+      "origin": "library",
+      "xml": "<NODE Id=\"659342103\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"grouping\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"4\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 13: grouping is",
+      "origin": "library",
+      "xml": "<NODE Id=\"1150871814\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"grouping\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"8\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 14: myTag contains",
+      "origin": "library",
+      "xml": "<NODE Id=\"-1051813036\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"-576993084\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 15: myTag contains",
+      "origin": "library",
+      "xml": "<NODE Id=\"-631332821\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"1572661995\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 16: genre is, bpm >",
+      "origin": "library",
+      "xml": "<NODE Id=\"1159364790\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-8\" ValueRight=\"\"/><CONDITION PropertyName=\"bpm\" Operator=\"3\" ValueUnit=\"0\" ValueLeft=\"15900\" ValueRight=\"0\"/></NODE>"
+    },
+    {
+      "name": "library 17: genre is, bpm <",
+      "origin": "library",
+      "xml": "<NODE Id=\"1674223713\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-7\" ValueRight=\"\"/><CONDITION PropertyName=\"bpm\" Operator=\"4\" ValueUnit=\"0\" ValueLeft=\"14100\" ValueRight=\"0\"/></NODE>"
+    },
+    {
+      "name": "library 18: genre is, myTag contains",
+      "origin": "library",
+      "xml": "<NODE Id=\"2007452423\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-6\" ValueRight=\"\"/><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"-44042973\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 19: genre is, myTag contains",
+      "origin": "library",
+      "xml": "<NODE Id=\"-1344735589\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-6\" ValueRight=\"\"/><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"522157501\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 20: genre is, myTag contains",
+      "origin": "library",
+      "xml": "<NODE Id=\"-1637968904\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-7\" ValueRight=\"\"/><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"-625826610\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 21: genre is, myTag contains",
+      "origin": "library",
+      "xml": "<NODE Id=\"1532742405\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-11\" ValueRight=\"\"/><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"-735533891\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 22: genre is, myTag contains not",
+      "origin": "library",
+      "xml": "<NODE Id=\"-1762381230\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"text-10\" ValueRight=\"\"/><CONDITION PropertyName=\"myTag\" Operator=\"9\" ValueUnit=\"\" ValueLeft=\"18002204\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 23: myTag contains, bpm <",
+      "origin": "library",
+      "xml": "<NODE Id=\"1146685284\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"-1869350209\" ValueRight=\"\"/><CONDITION PropertyName=\"bpm\" Operator=\"4\" ValueUnit=\"0\" ValueLeft=\"14500\" ValueRight=\"0\"/></NODE>"
+    },
+    {
+      "name": "library 24: myTag contains, genre contains",
+      "origin": "library",
+      "xml": "<NODE Id=\"-2094622315\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"18002204\" ValueRight=\"\"/><CONDITION PropertyName=\"genre\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"text-10\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 25: myTag contains, rating is",
+      "origin": "library",
+      "xml": "<NODE Id=\"1318668199\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"1948441860\" ValueRight=\"\"/><CONDITION PropertyName=\"rating\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"1\" ValueRight=\"0\"/></NODE>"
+    },
+    {
+      "name": "library 26: rating is empty, duration >",
+      "origin": "library",
+      "xml": "<NODE Id=\"-1243960051\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"rating\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"\" ValueRight=\"\"/><CONDITION PropertyName=\"duration\" Operator=\"3\" ValueUnit=\"\" ValueLeft=\"120\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 27: rating is empty, myTag contains",
+      "origin": "library",
+      "xml": "<NODE Id=\"434816024\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"rating\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"\" ValueRight=\"\"/><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"18002204\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 28: rating is, myTag contains",
+      "origin": "library",
+      "xml": "<NODE Id=\"-963138088\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"rating\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"0\" ValueRight=\"0\"/><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"1948441860\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 29: rating is, myTag contains",
+      "origin": "library",
+      "xml": "<NODE Id=\"1084744801\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"rating\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"2\" ValueRight=\"0\"/><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"1948441860\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 30: rating is, myTag contains",
+      "origin": "library",
+      "xml": "<NODE Id=\"-381378779\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"rating\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"3\" ValueRight=\"0\"/><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"1948441860\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 31: rating is, myTag contains",
+      "origin": "library",
+      "xml": "<NODE Id=\"-1115201379\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"rating\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"4\" ValueRight=\"0\"/><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"1948441860\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 32: rating is, myTag contains",
+      "origin": "library",
+      "xml": "<NODE Id=\"-803263254\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"rating\" Operator=\"1\" ValueUnit=\"\" ValueLeft=\"5\" ValueRight=\"0\"/><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"1948441860\" ValueRight=\"\"/></NODE>"
+    },
+    {
+      "name": "library 33: myTag contains, rating range, bpm range",
+      "origin": "library",
+      "xml": "<NODE Id=\"968274827\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"1948441860\" ValueRight=\"\"/><CONDITION PropertyName=\"rating\" Operator=\"5\" ValueUnit=\"\" ValueLeft=\"4\" ValueRight=\"5\"/><CONDITION PropertyName=\"bpm\" Operator=\"5\" ValueUnit=\"0\" ValueLeft=\"12000\" ValueRight=\"13400\"/></NODE>"
+    },
+    {
+      "name": "library 34: myTag contains, rating range, bpm range",
+      "origin": "library",
+      "xml": "<NODE Id=\"-1200229245\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"1948441860\" ValueRight=\"\"/><CONDITION PropertyName=\"rating\" Operator=\"5\" ValueUnit=\"\" ValueLeft=\"4\" ValueRight=\"5\"/><CONDITION PropertyName=\"bpm\" Operator=\"5\" ValueUnit=\"0\" ValueLeft=\"13500\" ValueRight=\"14400\"/></NODE>"
+    },
+    {
+      "name": "library 35: myTag contains, rating range, bpm range",
+      "origin": "library",
+      "xml": "<NODE Id=\"-278302296\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"1948441860\" ValueRight=\"\"/><CONDITION PropertyName=\"rating\" Operator=\"5\" ValueUnit=\"\" ValueLeft=\"4\" ValueRight=\"5\"/><CONDITION PropertyName=\"bpm\" Operator=\"5\" ValueUnit=\"0\" ValueLeft=\"14500\" ValueRight=\"15500\"/></NODE>"
+    },
+    {
+      "name": "library 36: myTag contains, rating range, bpm range",
+      "origin": "library",
+      "xml": "<NODE Id=\"55609267\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"1948441860\" ValueRight=\"\"/><CONDITION PropertyName=\"rating\" Operator=\"5\" ValueUnit=\"\" ValueLeft=\"4\" ValueRight=\"5\"/><CONDITION PropertyName=\"bpm\" Operator=\"5\" ValueUnit=\"0\" ValueLeft=\"15600\" ValueRight=\"20000\"/></NODE>"
+    },
+    {
+      "name": "library 37: myTag contains, rating range, bpm >",
+      "origin": "library",
+      "xml": "<NODE Id=\"681940877\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"1948441860\" ValueRight=\"\"/><CONDITION PropertyName=\"myTag\" Operator=\"8\" ValueUnit=\"\" ValueLeft=\"590240558\" ValueRight=\"\"/><CONDITION PropertyName=\"rating\" Operator=\"5\" ValueUnit=\"\" ValueLeft=\"4\" ValueRight=\"5\"/><CONDITION PropertyName=\"bpm\" Operator=\"3\" ValueUnit=\"0\" ValueLeft=\"14900\" ValueRight=\"0\"/></NODE>"
+    },
+    {
+      "name": "library 38: genre contains not",
+      "origin": "library",
+      "xml": "<NODE Id=\"1893838475\" LogicalOperator=\"1\" AutomaticUpdate=\"0\"><CONDITION PropertyName=\"genre\" Operator=\"9\" ValueUnit=\"\" ValueLeft=\"text-12\" ValueRight=\"\"/><CONDITION PropertyName=\"genre\" Operator=\"9\" ValueUnit=\"\" ValueLeft=\"text-10\" ValueRight=\"\"/><CONDITION PropertyName=\"genre\" Operator=\"9\" ValueUnit=\"\" ValueLeft=\"text-7\" ValueRight=\"\"/><CONDITION PropertyName=\"genre\" Operator=\"9\" ValueUnit=\"\" ValueLeft=\"text-8\" ValueRight=\"\"/><CONDITION PropertyName=\"genre\" Operator=\"9\" ValueUnit=\"\" ValueLeft=\"text-6\" ValueRight=\"\"/><CONDITION PropertyName=\"genre\" Operator=\"9\" ValueUnit=\"\" ValueLeft=\"text-9\" ValueRight=\"\"/><CONDITION PropertyName=\"genre\" Operator=\"9\" ValueUnit=\"\" ValueLeft=\"text-13\" ValueRight=\"\"/></NODE>"
     },
     {
       "name": "box ticked, all",

@@ -12,12 +12,14 @@ import json
 import random
 import re
 import sys
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
 import pytest
 
 from app import smart_list_rules as sl
+from app import smart_playlist_engine
 from app.smart_list_rules import (
     SmartCondition,
     SmartListError,
@@ -59,6 +61,35 @@ VALID_OPS = {
 }
 
 
+# Labels and kinds of the dialog (plan, "OQ1 + OQ6 deepened"), written out here on purpose:
+# a swapped label would reach the editor unnoticed.
+LABELS_AND_KINDS = {
+    "name": ("Track Title", "text"),
+    "artist": ("Artist", "text"),
+    "album": ("Album", "text"),
+    "genre": ("Genre", "text"),
+    "albumArtist": ("Album artist", "text"),
+    "comments": ("Comments", "text"),
+    "producer": ("Composer", "text"),
+    "mixName": ("Mix name", "text"),
+    "remixedBy": ("Remixer", "text"),
+    "label": ("Label", "text"),
+    "key": ("Key", "text"),
+    "originalArtist": ("Original artist", "text"),
+    "fileName": ("File name", "text"),
+    "bpm": ("BPM", "bpm"),
+    "duration": ("Time", "duration"),
+    "year": ("Year", "number"),
+    "counter": ("DJ play count", "number"),
+    "rating": ("Rating", "rating"),
+    "stockDate": ("Date Added", "date"),
+    "dateCreated": ("Date Created", "date"),
+    "dateReleased": ("Release Date", "date"),
+    "myTag": ("My Tag", "tag"),
+    "grouping": ("Color", "colour"),
+}
+
+
 def _node(*conditions: str, attrs: str = 'LogicalOperator="1" AutomaticUpdate="0"') -> str:
     return f'<NODE Id="1" {attrs}>{"".join(conditions)}</NODE>'
 
@@ -74,6 +105,7 @@ def _json(*conditions: dict, **rule: object) -> dict:
     return {"logical": 1, "conditions": list(conditions), **rule}
 
 
+HUGE = 10**5000  # str() of it raises a bare ValueError
 GENRE = {"property": "genre", "operator": 1, "left": "text"}
 
 
@@ -94,9 +126,46 @@ def test_fixture_round_trip_byte_identical(row: dict) -> None:
 
 
 def test_fixture_says_what_is_real() -> None:
-    assert {row["origin"] for row in ROWS} == {"real", "library-condition", "synthetic"}
+    assert {row["origin"] for row in ROWS} == {"real", "library", "synthetic"}
     seen = {cond.property for row in ROWS for cond in parse(row["xml"]).conditions}
     assert seen >= set(VALID_OPS)
+
+
+def test_fixture_holds_every_rule_of_the_real_library() -> None:
+    rows = [row for row in ROWS if row["origin"] == "library"]
+    rules = [parse(row["xml"]) for row in rows]
+    conditions = [cond for rule in rules for cond in rule.conditions]
+    assert (len(rows), len(conditions)) == (38, 72)
+    assert {(rule.logical, rule.automatic_update) for rule in rules} == {(1, "0")}
+    assert not any(cond.raw for cond in conditions)
+    forms = Counter((cond.property, cond.operator) for cond in conditions)
+    assert forms == {
+        ("artist", 1): 5,
+        ("bpm", 3): 2,
+        ("bpm", 4): 2,
+        ("bpm", 5): 4,
+        ("duration", 3): 1,
+        ("genre", 1): 13,
+        ("genre", 8): 1,
+        ("genre", 9): 7,
+        ("grouping", 1): 2,
+        ("myTag", 8): 21,
+        ("myTag", 9): 1,
+        ("rating", 1): 8,
+        ("rating", 5): 5,
+    }
+    # public repository: no text of the owner
+    texts = {cond.left for cond in conditions if cond.property in TEXT_PROPERTIES}
+    assert all(re.fullmatch(r"text-\d+|", text) for text in texts)
+
+
+def test_new_conditions_look_like_the_real_ones() -> None:
+    """make_condition fills unit and second value as Rekordbox did in all 72 conditions."""
+    for row in ROWS:
+        if row["origin"] == "library":
+            for cond in parse(row["xml"]).conditions:
+                right = cond.right if cond.operator == sl.IN_RANGE else None
+                assert make_condition(cond.property, cond.operator, cond.left, right) == cond
 
 
 # ── T2 ────────────────────────────────────────────────────────────────────
@@ -105,13 +174,13 @@ def test_fixture_says_what_is_real() -> None:
 def test_property_table_matches_rekordbox() -> None:
     assert len(sl.PROPERTIES) == 23
     assert {name: list(spec.operators) for name, spec in sl.PROPERTIES.items()} == VALID_OPS
-    labels = {name: spec.label for name, spec in sl.PROPERTIES.items()}
-    assert labels["producer"] == "Composer"
-    assert labels["grouping"] == "Color"
-    assert labels["duration"] == "Time"
-    assert labels["counter"] == "DJ play count"
-    assert labels["stockDate"] == "Date Added"
-    assert len(set(labels.values())) == 23
+    table = {name: (spec.label, spec.kind) for name, spec in sl.PROPERTIES.items()}
+    assert table == LABELS_AND_KINDS
+
+
+def test_colour_table() -> None:
+    names = ["Pink", "Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple"]
+    assert dict(enumerate(names, 1)) == sl.COLOURS
 
 
 @pytest.mark.parametrize("prop", VALID_OPS)
@@ -138,7 +207,6 @@ def test_value_codecs() -> None:
     assert sl.encode_rating(0, sl.GREATER) == "0"
     assert sl.encode_rating(3, sl.IS) == "3"
     assert [sl.decode_rating(value) for value in ("", "0", "5")] == [0, 0, 5]
-    assert sl.COLOURS[4] == "Yellow"
     assert sl.encode_tag("3882759978") == sl.encode_tag(3882759978) == "-412207318"
     assert sl.decode_tag("-412207318") == "3882759978"
     assert sl.encode_tag(20417356) == sl.decode_tag("20417356") == "20417356"
@@ -160,9 +228,20 @@ def test_value_codecs() -> None:
         (sl.decode_rating, ("6",)),
         (sl.encode_tag, (2**32,)),
         (sl.encode_tag, ("tag",)),
+        (sl.encode_tag, (1.7,)),
+        (sl.encode_tag, (True,)),
+        (sl.encode_tag, ("1_000",)),
+        (sl.encode_tag, (" 1",)),
+        (sl.encode_tag, ("\u0661",)),
+        (sl.encode_tag, (float("inf"),)),
+        (sl.encode_tag, (None,)),
+        (sl.encode_tag, (HUGE,)),
+        (sl.decode_tag, ("1.7",)),
+        (sl.encode_bpm, (HUGE,)),
         (sl.decode_date, ("2026-02-30",)),
         (sl.decode_date, ("20260203",)),
     ],
+    ids=lambda value: getattr(value, "__name__", "args"),  # repr() of HUGE raises
 )
 def test_value_codecs_refuse(codec, args: tuple) -> None:
     with pytest.raises(SmartListError):
@@ -289,6 +368,15 @@ _OK = _xml("genre", 1, "text")
         _node(_OK.replace("/>", "><X/></CONDITION>")),
         _node(_OK, "text"),
         _node("text", _OK),
+        # not XML white space, but str.strip() takes them for it
+        _node("\u00a0", _OK),
+        _node(_OK, "\u2028"),
+        _node(_OK.replace("/>", ">\u00a0</CONDITION>")),
+        # ElementTree does not report declarations nobody uses
+        _node(_OK, attrs='LogicalOperator="1" AutomaticUpdate="0" xmlns:a="b"'),
+        _node(_OK.replace("/>", ' xmlns:a="b"/>')),
+        _node(_OK, attrs='LogicalOperator="1" AutomaticUpdate="0" xmlns=""'),
+        "\ufeff" + _node(_OK),
         _node(_OK.replace("/>", ' Extra="1"/>')),
         _node(_OK.replace(' ValueRight=""', "")),
         _node(_OK, attrs='LogicalOperator="1" AutomaticUpdate="0" Extra="1"'),
@@ -321,6 +409,11 @@ def test_parse_accepts_the_limits_and_the_library_file_root() -> None:
     assert len(parse(_node(*[_OK] * 100)).conditions) == 100
     pretty = '<SmartList LogicalOperator="2">\n  ' + _OK + "\n</SmartList>"
     assert parse(pretty) == SmartRule(2, "0", (make_condition("genre", 1, "text"),))
+
+
+def test_parse_keeps_a_value_that_looks_like_a_declaration() -> None:
+    value = "\ufeffxmlns:a=\u00a0\u2028"
+    assert parse(_node(_xml("name", 1, value))).conditions[0].left == value
 
 
 # ── T7 ────────────────────────────────────────────────────────────────────
@@ -377,6 +470,8 @@ def test_raw_must_be_said_and_is_not_believed() -> None:
         _json({**GENRE, "unit": 0, "raw": True}),
         _json({**GENRE, "operator": True}),
         _json({**GENRE, "operator": None}),
+        _json({**GENRE, "operator": HUGE}),
+        _json({**GENRE, "operator": HUGE, "raw": True}),
         _json({**GENRE, "property": None}),
         _json("genre"),
     ],
@@ -384,6 +479,13 @@ def test_raw_must_be_said_and_is_not_believed() -> None:
 def test_from_json_refuses(data) -> None:
     with pytest.raises(SmartListError):
         from_json(data)
+
+
+@pytest.mark.parametrize("operator", [None, True, 1.0, HUGE], ids=["none", "bool", "float", "huge"])
+def test_serialize_refuses_an_operator_that_is_no_code(operator) -> None:
+    for raw in (False, True):
+        with pytest.raises(SmartListError):
+            serialize(SmartRule(conditions=(SmartCondition("genre", operator, left="x", raw=raw),)))
 
 
 # ── T8 ────────────────────────────────────────────────────────────────────
@@ -487,6 +589,70 @@ def test_from_app_criteria_reports_what_has_no_twin() -> None:
     assert "Bitrate" in report[0]
     assert "relative date range" in report[1]
     assert not any("secret" in line for line in report)
+
+
+@pytest.mark.parametrize(
+    ("old", "values", "note"),
+    [
+        # "< x" and "from x" up, "> x" and "to x" down: the same tracks as before
+        (_app("13", "4", "120.5"), ("121", ""), "rounded to whole seconds"),
+        (_app("13", "3", "120.5"), ("120", ""), "rounded to whole seconds"),
+        (_app("13", "0", "120.5", "180.5"), ("121", "180"), "rounded to whole seconds"),
+        (_app("13", "1", "120.5"), ("121", ""), "rounded to whole seconds"),
+        (_app("8", "4", "128.551"), ("12856", "0"), "BPM rounded to 2 decimals"),
+        (_app("8", "3", "128.559"), ("12855", "0"), "BPM rounded to 2 decimals"),
+        (_app("8", "0", "120.001", "130.009"), ("12001", "13000"), "BPM rounded to 2 decimals"),
+        (_app("8", "1", "128.555"), ("12856", "0"), "BPM rounded to 2 decimals"),
+        # the old editor cut these before it compared: "< 1990.5" never held 1990
+        (_app("9", "4", "1990.5"), ("1990", ""), "fraction cut off"),
+        (_app("6", "0", "2.9", "7.9"), ("2", "7"), "fraction cut off"),
+        (_app("7", "4", "4.5"), ("4", "0"), "fraction cut off"),
+        (_app("7", "1", "100.5"), ("2", "0"), "fraction cut off, rating rounded to whole stars"),
+    ],
+)
+def test_from_app_criteria_fractions(old: dict, values: tuple, note: str) -> None:
+    rule, report = from_app_criteria({"conditions": [old]})
+    assert [(cond.left, cond.right) for cond in rule.conditions] == [values]
+    assert report == [f"condition 1: {note}"]
+
+
+def test_converted_limits_select_the_same_tracks_as_the_old_editor() -> None:
+    fields = {
+        "6": ("PlayCount", 1, range(12)),
+        "7": ("Rating", 51, range(0, 256, 51)),  # Rekordbox's scale in XML mode
+        "8": ("BPM", 0.01, [n / 100 for n in range(1000)]),
+        "9": ("ReleaseYear", 1, range(12)),
+        "13": ("TotalTime", 1, range(12)),
+    }
+    rng = random.Random(3)
+    for _ in range(1500):
+        field = rng.choice(list(fields))
+        name, step, values = fields[field]
+        # ratings 1-5 would be read as stars, the old engine compared them as 0-255
+        low = 60 if field == "7" else 0
+        top = 255 if field == "7" else 10
+        left, right = sorted(round(rng.uniform(low, top), rng.randrange(5)) for _ in range(2))
+        op = rng.choice(["0", "3", "4"])
+        old = {"conditions": [_app(field, op, str(left), str(right))]}
+        tracks = [{name: value} for value in values]
+        expected = [t[name] for t in smart_playlist_engine.evaluate(old, tracks)]
+        rule, _report = from_app_criteria(old)
+        cond = rule.conditions[0]
+        lo = int(cond.left)
+        steps = [(value, round(value / step)) for value in values]
+        if cond.operator == sl.IN_RANGE:
+            got = [value for value, n in steps if lo <= n <= int(cond.right)]
+        elif cond.operator == sl.GREATER:
+            got = [value for value, n in steps if n > lo]
+        else:
+            got = [value for value, n in steps if n < lo]
+        assert got == expected, old
+
+
+def test_from_app_criteria_reports_a_number_python_cannot_print() -> None:
+    rule, report = from_app_criteria({"conditions": [_app("8", "1", HUGE), _app("4", "1", "x")]})
+    assert [cond.left for cond in rule.conditions] == ["x"]
+    assert report == ["condition 1: dropped, value is not a number"]
 
 
 def test_from_app_criteria_edges() -> None:

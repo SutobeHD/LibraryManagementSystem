@@ -7427,7 +7427,10 @@ Rule model + codec of Rekordbox's intelligent playlists (app/smart_list_rules.py
 
 - `test_fixture_round_trip_byte_identical()`
 - `test_fixture_says_what_is_real()`
+- `test_fixture_holds_every_rule_of_the_real_library()`
+- `test_new_conditions_look_like_the_real_ones()` — make_condition fills unit and second value as Rekordbox did in all 72 conditions.
 - `test_property_table_matches_rekordbox()`
+- `test_colour_table()`
 - `test_operator_outside_the_set_is_refused()`
 - `test_value_codecs()`
 - `test_value_codecs_refuse()`
@@ -7439,12 +7442,17 @@ Rule model + codec of Rekordbox's intelligent playlists (app/smart_list_rules.py
 - `test_parse_refuses_hostile_xml()`
 - `test_parse_refuses_values_it_could_not_write_back()`
 - `test_parse_accepts_the_limits_and_the_library_file_root()`
+- `test_parse_keeps_a_value_that_looks_like_a_declaration()`
 - `test_unknown_rows_kept_raw()`
 - `test_raw_must_be_said_and_is_not_believed()`
 - `test_from_json_refuses()`
+- `test_serialize_refuses_an_operator_that_is_no_code()`
 - `test_id_signed_int32()`
 - `test_from_app_criteria()`
 - `test_from_app_criteria_reports_what_has_no_twin()`
+- `test_from_app_criteria_fractions()`
+- `test_converted_limits_select_the_same_tracks_as_the_old_editor()`
+- `test_from_app_criteria_reports_a_number_python_cannot_print()`
 - `test_from_app_criteria_edges()`
 - `test_random_rules_round_trip()`
 - `test_random_damage_never_raises_anything_else()`
