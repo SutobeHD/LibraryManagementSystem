@@ -145,14 +145,14 @@ def _grouping_work(n: int) -> tuple[int, float]:
     return _CountingDigest.eq_calls + _CountingDigest.hash_calls, cpu_s
 
 
-def test_digest_grouping_is_linear_on_5k_paths() -> None:
+def test_digest_grouping_is_linear() -> None:
     # Pairwise compare would be ~n^2/2 = 12.5M __eq__ calls, and 4x the work for 2x the paths.
-    work, cpu_s = _grouping_work(5000)
+    work, _ = _grouping_work(5000)
     assert work <= 3 * 5000
     assert work <= 2.5 * _grouping_work(2500)[0]
-    # For a quadratic loop that compares no digest. Normal: about 5 ms of this thread's CPU
-    # time, which stands still while the PC does other work.
-    assert cpu_s < 0.25
+    # For a quadratic loop that compares no digest (200M steps, over 2 s). Normal: 20-110 ms
+    # of this thread's CPU time, which stands still while the PC does other work.
+    assert _grouping_work(20_000)[1] < 1.0
 
 
 # --- scan worker count + end-to-end scan ---

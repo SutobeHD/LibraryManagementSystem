@@ -3866,7 +3866,7 @@ Regression tests for the analysis pipeline.
 - `test_pssi_phrase_id_helper_defaults_to_intro()`
 - `test_pqt2_compact_format()`
 - `test_e2e_full_analysis_synth()`
-- `test_e2e_quick_analysis_faster()`
+- `test_e2e_quick_analysis_does_less_work()` — The quick pass runs beats and key once each and none of the full-only stages.
 - `test_e2e_cache_hit()`
 - `test_cue_toggles_via_kwargs()` — Per-call override disables hot cues + memory cues.
 - `test_cue_toggles_via_settings()` — Setting RB_ANALYSIS_AUTO_HOT_CUES=0 disables hot cues globally.
@@ -5608,7 +5608,7 @@ Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location i
 
 - `test_grouping_equals_legacy_on_mixed_input()`
 - `test_grouping_equals_legacy_on_5k_digests()`
-- `test_digest_grouping_is_linear_on_5k_paths()`
+- `test_digest_grouping_is_linear()`
 - `test_worker_count_bounds()`
 - `test_run_duplicate_scan_end_to_end_real_decode()` — Real ffmpeg decode on the scan's thread pool, grouping + enrichment.
 - `test_scan_rates_a_converted_file_by_what_it_was_made_from()` — The library's lossy origins reach the pick of a group's best copy.
