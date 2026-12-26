@@ -1921,6 +1921,26 @@ Track-metadata field policy: which keys a library backend stores, and their valu
 - `quote_xml_illegal()` — Percent-encode them instead, for a ``Location``: the reader decodes it to the same path.
 - `normalise_track_updates()` — Allowlist the keys and type-check every value.
 
+### `app/track_vector_builder.py`
+
+Sound vector of one track: 46 raw numbers in four named slices (recommender-similar-tracks).
+
+- `VectorUnavailableError` — The audio holds nothing a vector could honestly be computed from.
+- `compute_track_vector()` — The four float32 slices of one track (``SLICE_DIMS``); ``y`` is not modified.
+- `store_track_vector()` — Compute and store the vector of a just analysed file.
+
+### `app/track_vector_store.py`
+
+Own SQLite store of the sound vectors (``track_vectors.db``), never Rekordbox's ``master.db``.
+
+- `VectorTable` — All vectors of one version: row ``i`` of every matrix belongs to ``paths[i]``.
+- `db_path()`
+- `path_key()` — Store key of a file path: one spelling per file on this OS.
+- `put()` — Store (or replace) the vector of an existing file, all four slices in one statement.
+- `get()` — ``{slices, size, mtime_ns, computed_at}`` of one file, None without a usable row.
+- `bulk_load()` — Every vector of ``version`` as one float32 matrix per slice, ordered by path.
+- `delete()` — Forget one file.
+
 ### `app/usb_artwork.py`
 
 USB artwork extraction + bucketed write to PIONEER/Artwork/.
@@ -8291,6 +8311,39 @@ Track-metadata writes refuse fields and values the backend cannot store (issue K
 - `test_track_route_400_on_an_out_of_range_value()`
 - `test_track_route_writes_the_ranking_view_fields()`
 
+### `tests/test_track_vectors.py`
+
+Sound vectors for "similar tracks": builder, store and the hook in run_full_analysis.
+
+- `vector_db()`
+- `test_four_named_float32_slices_with_plausible_values()`
+- `test_dynamics_follow_the_sound()`
+- `test_silence_around_the_track_does_not_count()`
+- `test_block_size_does_not_change_the_vector()`
+- `test_a_long_mix_needs_little_extra_memory()` — Less than what the audio itself takes: no copy of the whole signal.
+- `test_a_lossy_top_cut_keeps_the_timbre()` — The band above MAX_HZ is what an MP3 loses: it must not move the timbre slices.
+- `test_nan_and_inf_samples_give_no_vector()`
+- `test_no_vector_without_enough_sound()`
+- `test_no_vector_when_loudness_was_not_measured()`
+- `test_wrong_rate_or_shape_is_a_programming_error()`
+- `audio()`
+- `test_put_get_replace_delete()`
+- `test_store_uses_wal_and_the_pinned_file()`
+- `test_another_vector_version_is_not_served()`
+- `test_bulk_load_stacks_one_matrix_per_slice()`
+- `test_bulk_load_of_an_empty_store_keeps_the_shapes()`
+- `test_damaged_row_is_left_out()`
+- `test_put_refuses_wrong_slices()`
+- `test_parallel_writers_lose_nothing()` — Analysis = worker processes, server = threads, all on one file that is still absent.
+- `test_first_use_waits_for_a_locked_new_file()` — SQLite's busy timeout does not cover the switch to WAL: another worker's first write
+- `analyse()`
+- `test_analysis_stores_the_vector_and_mono_equals_stereo()`
+- `test_partial_and_uncached_runs_store_nothing()`
+- `test_a_cached_result_brings_no_vector_until_a_deeper_run()` — The gap the backfill has to close: a repeated analysis never adds a missing vector.
+- `test_a_failing_vector_never_changes_the_analysis()`
+- `test_an_unloadable_vector_module_never_breaks_the_analysis()`
+- `test_a_file_that_became_silent_loses_its_old_vector()`
+
 ### `tests/test_usb_artwork.py`
 
 Cover art for the USB stick, with the real Pillow (B8, 0.1 core-loop test).
@@ -9093,6 +9146,12 @@ Record the user's answer to one open decision in docs/features/_decisions.toml.
 - `undo_answer()` — Take an answer back that is not in HEAD yet.
 - `pending_answers()` — Answered decisions that differ from HEAD: id -> can be taken back (HEAD has it open).
 
+### `scripts/dev/bench_track_vectors.py`
+
+Speed of the sound vectors on synthetic audio (about half a minute).
+
+- `main()`
+
 ### `scripts/dev/phrase_spike.py`
 
 phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write.
@@ -9102,6 +9161,12 @@ phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write.
 ### `scripts/dev/rbox_artist_merge_probe.py`
 
 Probe rbox's artist/playlist write semantics against a COPY of a master.db.
+
+- `main()`
+
+### `scripts/dev/recall_track_vectors.py`
+
+Do the sound vectors recognise a song?
 
 - `main()`
 

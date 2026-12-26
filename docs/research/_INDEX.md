@@ -56,7 +56,6 @@ _(none)_
 - [accepted_downloader-unified-multi-source.md](implement/accepted_downloader-unified-multi-source.md) — Unified multi-source downloader: owner sign-off granted; integrated with parallel research (matching delegated to `external_track_match`, auth via `require_session`, `quality_engine` reuse). Ready for `inprogress_` (2026-05-21)
 - [accepted_library-extended-remix-finder.md](implement/accepted_library-extended-remix-finder.md) — Extended/Club/Long-version finder; gated on sister `external-track-match` shipping `inprogress_`; GATE C PASSED 2026-05-29 (2026-05-29)
 - [accepted_library-quality-upgrade-finder.md](implement/accepted_library-quality-upgrade-finder.md) — Quality auditor (detection-only); Phase-3 swap delegated; GATE C PASSED 2026-05-29 (2026-05-29)
-- [accepted_recommender-similar-tracks.md](implement/accepted_recommender-similar-tracks.md) — LOCAL-ONLY similar-tracks; 4 named slice BLOBs; GATE C PASSED 2026-05-29 (2026-05-29)
 
 ### inprogress
 - [inprogress_recommender-rules-baseline.md](implement/inprogress_recommender-rules-baseline.md) — Teil 1 ranking baseline, local mode: `GET /api/recommend/local` on `feat/recommend-local-rules`; open: T-2 `pytest-benchmark` (user), T-6 SoundCloud route (2026-12-26)
@@ -77,6 +76,7 @@ _(none)_
 - [inprogress_security-mobile-paired-tokens-phase2.md](implement/inprogress_security-mobile-paired-tokens-phase2.md) — Per-device QR pairing (Option A); **T1–T3 SHIPPED** (`auth_db` hashed store, `pairing_store` one-shot codes, `require_session` dual-acceptance; 31 tests green); T4–T7 (routes/Tauri/UI) `[ ]` for `research-implement` routine (2026-05-29)
 - [inprogress_quality-tiers-audit.md](implement/inprogress_quality-tiers-audit.md) — Quality audit A-D: spectral scan (resumable, own store `quality_audit.db`), tier = worse of paper + spectrum, flags converted/inflated/check, override, spectrogram, re-format plan; built autonomously on `feat/quality-audit-spectral` (2026-12-02)
 - [inprogress_db-write-lock-retrofit.md](implement/inprogress_db-write-lock-retrofit.md) — `_db_write_lock` on every writer: wrapped per class by method name instead of a hand-kept list + AST guard over all rbox write calls. Built 2026-12-24 (Option B confirmed by the user 2026-05-29); open: user sign-off for `archived/` (2026-12-24)
+- [inprogress_recommender-similar-tracks.md](implement/inprogress_recommender-similar-tracks.md) — LOCAL-ONLY similar-tracks; 4 named slice BLOBs; GATE C PASSED 2026-05-29; T-1..T-3 built (vectors, store, analysis hook), T-4..T-12 open (2026-12-26)
 
 ### blocked
 _(none)_

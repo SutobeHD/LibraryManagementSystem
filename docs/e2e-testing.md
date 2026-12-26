@@ -102,7 +102,7 @@ Use `LMS_DATA_DIR`: it does not depend on any of this. pytest needs nothing, `te
 
 | Variable | Moves |
 |---|---|
-| `LMS_DATA_DIR` (absolute, created when missing) | `.session-token`, `auth.db`, `artists.db`, `metadata_fixer_log.db`, `quality_audit.db` (`LMS_QUALITY_DB` wins), `track_edits.db`, `Cache/anlz/`; also `fingerprints.db`, `covers/`, `edit-projects/`, `numba/`, which follow `APPDATA` without it |
+| `LMS_DATA_DIR` (absolute, created when missing) | `.session-token`, `auth.db`, `artists.db`, `metadata_fixer_log.db`, `quality_audit.db` (`LMS_QUALITY_DB` wins), `track_edits.db`, `track_vectors.db` (`LMS_TRACK_VECTORS_DB` wins), `Cache/anlz/`; also `fingerprints.db`, `covers/`, `edit-projects/`, `numba/`, which follow `APPDATA` without it |
 | `APPDATA` (the copy: holds `Pioneer/` and `MusicLibraryManager/`) | Rekordbox folders (`master.db`, `share/`, ANLZ), `MusicLibraryManager/format-swap-backups/`, `MusicLibraryManager/tag-write-backups/`, `LibraryManagementSystem/rekordbox` |
 | `TMPDIR` (must exist, else Python takes the next temp folder) | Python's temp folder, asked before `TEMP` / `TMP` on every system. At start the backend deletes every `rbpro_sc_*` file in it: in the shared folder that can be a SoundCloud download the running app has not moved yet |
 
