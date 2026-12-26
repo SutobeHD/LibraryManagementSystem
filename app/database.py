@@ -246,11 +246,10 @@ def _child_attrs(
     item: dict[str, Any], fields: tuple[tuple[str, str, Any], ...], known: frozenset[str]
 ) -> dict[str, str]:
     """Like ``_track_attrs``: what the app did not change goes back as the file had it."""
-    from_file = isinstance(item, _FileItem)
     out: dict[str, str] = {}
     for name, key, default in fields:
         value = item.get(key)
-        if from_file and value == item.file_values.get(key):
+        if isinstance(item, _FileItem) and value == item.file_values.get(key):
             if name in item.file_attrs:
                 out[name] = item.file_attrs[name]
             continue
