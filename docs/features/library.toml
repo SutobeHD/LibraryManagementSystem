@@ -453,3 +453,14 @@ status = "idea"
 desc = "Playlists als M3U/M3U8 rein und raus; nicht gefundene Pfade bleiben als MISSING-Platzhalter zum späteren Relinken."
 related = ["import-manager", "missing-file-relink"]
 notes = "Vorbild Syndicate: docs/reference/syndicate/library-export.md §3-4, performance-control.md Roadmap."
+
+[[feature]]
+id = "section-pattern-playlists"
+group = "Playlists"
+name = "Nach Abschnitts-Muster sortieren + Playlists"
+status = "idea"
+desc = "Sortiert und gruppiert Tracks nach ähnlichem Abschnitts-Muster (z. B. langes Kick-Intro, Bass, Break, Melodie, Bass) und legt eine Gruppe per Klick als Playlist an."
+depends_on = ["track-section-detection", "playlist-track-ops"]
+related = ["sound-component-sorting", "smart-playlists", "library-feature-sorting", "recommender-similar-tracks"]
+todo = ["Muster-Ähnlichkeit auf Kick/Bass/Melodie-Abschnitte erweitern, Vergleich aus sound-component-sorting W9 wiederverwenden, kein zweiter Speicher", "Gruppe als normale Playlist speichern; Muster als Smart-Playlist-Regel prüfen"]
+notes = "Wunsch 2026-12-23. Überschneidung: sound-component-sorting W9 plant ähnlichen Song-Aufbau aus Rekordbox-Phrasen (wartet am Approval-Gate). Messung dort: exakt gleiche Aufbauten gibt es praktisch nicht (4636 verschiedene bei 4744 Tracks) -> unscharfer Vergleich nötig."

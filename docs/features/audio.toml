@@ -73,6 +73,17 @@ related = ["track-editor-panels", "appearance-settings"]
 todo = ["Styles Bars/Kontur/Mirror/Dots/Stereo-Split", "Paletten je Style + Default", "hartcodierte Bandfarben an Settings binden", "Multiband ohne N WaveSurfer-Instanzen"]
 notes = "Doc nur auf Branch (Port auf 485cbfe). gallant-Backup hat WIP-Farbpresets."
 
+[[feature]]
+id = "track-section-view"
+group = "Waveform"
+name = "Abschnitts-Ansicht (farbige Blöcke)"
+status = "idea"
+desc = "Zeigt jeden Track als Reihe farbiger, beschrifteter Blöcke: Kick/Bass-Teile, Teile ohne Bass, Melodie, Break klar voneinander abgegrenzt, eine feste Farbe pro Abschnittstyp."
+depends_on = ["track-section-detection"]
+related = ["waveform-overhaul", "track-editor-panels", "appearance-settings", "track-table"]
+todo = ["Ort festlegen: Spalte in der Trackliste (Aufbau vieler Tracks untereinander vergleichen), Track-Editor oder beides", "Vorbild klären: User nennt ein Deadmau5-Projekt - Screenshot/Link holen", "Farben pro Abschnittstyp, gleich wie bei section-hot-cues"]
+notes = "Wunsch 2026-12-23. Schwester-Idee section-length-waveform (Farbe nach Abschnittslänge in Takten) liegt nur uncommittet in docs/features/audio.toml im Haupt-Checkout (feat/artist-hub) - gemeinsame Spalte, zwei Farbmodi."
+
 # ── DAW-Editor ────────────────────────────────────────────────────────────
 
 [[feature]]
