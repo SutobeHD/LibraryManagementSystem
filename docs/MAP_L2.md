@@ -504,6 +504,14 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 
 *(no module docstring)*
 
+### `app/data_dir.py`
+
+The app's own per-user data folder, in one place.
+
+- `DataDirError` — No usable data folder: a bad ``LMS_DATA_DIR``, or a default that is not absolute.
+- `app_data_dir()` — ``LMS_DATA_DIR`` when set, else the per-user data folder (Windows: ``%LOCALAPPDATA%``).
+- `app_cache_dir()` — ``Cache`` below ``LMS_DATA_DIR`` when set, else the per-user cache folder.
+
 ### `app/database.py`
 
 *(no module docstring)*
@@ -5471,6 +5479,29 @@ Round-trip tests for the cue / beatgrid sidecar persistence.
 - `  TestEndpointsNoLongerFiveHundred.test_cue_save_route()`
 - `  TestEndpointsNoLongerFiveHundred.test_grid_save_route()`
 - `  TestEndpointsNoLongerFiveHundred.test_cue_save_still_requires_auth()`
+
+### `tests/test_data_dir.py`
+
+``app/data_dir.py``: one data folder for all stores, moved by ``LMS_DATA_DIR``.
+
+- `host()` — Fake default folders ``Local`` / ``Caches`` / ``Roaming``, ``LMS_DATA_DIR`` unset.
+- `test_default_is_the_per_user_data_folder()`
+- `test_default_is_appdata_and_the_data_folder_without_it()`
+- `test_default_of_the_anlz_cache()`
+- `test_default_is_what_platformdirs_answers()`
+- `test_the_variable_moves_every_store()`
+- `test_the_variable_moves_the_anlz_cache()`
+- `test_the_quality_db_pin_wins()`
+- `test_a_bad_value_is_an_error()`
+- `test_a_trailing_space_is_an_error_that_names_the_variable()` — cmd: ``set LMS_DATA_DIR=C:\x && python ...``.
+- `test_a_folder_without_write_permission_is_an_error()`
+- `test_the_guide_names_every_file_in_the_working_directory()` — A run on a copy writes these next to the code; the guide has to say so.
+- `test_only_data_dir_asks_platformdirs()` — A direct call would write to the real folder in a run on a copy.
+- `test_a_backend_with_the_variable_leaves_the_default_folder_alone()`
+- `test_a_backend_with_a_bad_value_does_not_start()`
+- `test_a_relative_default_is_an_error()`
+- `test_a_child_without_a_user_folder_stops()` — Windows: ``USERPROFILE`` without ``AppData/Local``.
+- `test_a_child_of_a_test_stays_in_the_sandbox()` — What conftest sets is enough for a child, also for one that drops the variable.
 
 ### `tests/test_database.py`
 
