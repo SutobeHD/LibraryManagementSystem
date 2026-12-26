@@ -136,6 +136,7 @@ features = [
   # Format-Konvertierung
   "format-converter",
   "format-converter-filetype-fix",
+  "filetype-6-migration",
   "format-converter-mp3-cbr",
   # Metadaten bereinigen
   "metadata-fixer",

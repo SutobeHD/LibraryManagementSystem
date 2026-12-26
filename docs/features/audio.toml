@@ -186,12 +186,11 @@ id = "daw-unsaved-changes-guard"
 group = "DAW-Editor"
 parent = "dj-edit-daw"
 name = "DAW: ungespeicherte Änderungen schützen"
-status = "idea"
+status = "planned"
 desc = "Wer im Studio einen anderen Track oder ein anderes Projekt lädt, verliert heute ungespeicherte Änderungen ohne Rückfrage. Die App soll das verhindern."
-user_part = "Entscheiden: Rückfrage oder automatisch speichern"
 related = ["rbep-projects"]
-todo = ["Entscheidung offen (daw-ungespeicherte-aenderungen in _decisions.toml): Rückfrage-Dialog oder Autosave"]
-notes = "2026-12-23 aus dj-edit-daw herausgelöst: bleibt als kleiner Fix in 0.5, obwohl das Studio auf 'Nach 1.0' steht, weil sonst Arbeit verloren geht. Stand main 7d8c8c5: project.dirty gibt es (Toolbar zeigt 'Unsaved changes'), die Ladewege (useTrackLoader.js, useDawProject.js, DawBrowser.jsx) fragen es nicht ab."
+todo = ["Rückfrage-Dialog Speichern / Verwerfen / Abbrechen in allen Ladewegen (useTrackLoader.js, useDawProject.js, DawBrowser.jsx)"]
+notes = "2026-12-23 aus dj-edit-daw herausgelöst: bleibt als kleiner Fix in 0.5, obwohl das Studio auf 'Nach 1.0' steht, weil sonst Arbeit verloren geht. Stand main 7d8c8c5: project.dirty gibt es (Toolbar zeigt 'Unsaved changes'), die Ladewege (useTrackLoader.js, useDawProject.js, DawBrowser.jsx) fragen es nicht ab. Entschieden 2026-12-26 (Nutzer): Rückfrage-Dialog, kein Autosave."
 
 [[feature]]
 id = "non-destructive-editor"

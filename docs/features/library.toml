@@ -372,8 +372,19 @@ status = "shipped"
 test = "getestet"
 tested = "2026-11-29"
 desc = "Converter schreibt korrekte FileType-Codes (AIFF 12, WAV 11, FLAC 5)."
-todo = ["2868 alte AIFF-Rows tragen noch FileType 6 (frühere Builds); der Converter überspringt sie als schon-AIFF - Migration auf 12 oder Rekordbox-Neuanalyse abwarten (Entscheidung)"]
 notes = "PC-Test 2026-11-28 (Library-Kopie): jede Konvertierung schreibt den Pioneer-Code des Ziels - AIFF 12 (aus FileType 1/4/5/11), FLAC 5 (aus 1/4/11/12/6), WAV 11 (aus 1/4/5/12/6), MP3 1 (aus 4/5/11/12/6); nicht konvertierte Rows behalten ihren Code. Auf main seit 240f97a (Merge e9fc792)."
+
+[[feature]]
+id = "filetype-6-migration"
+group = "Format-Konvertierung"
+parent = "format-converter-filetype-fix"
+name = "Alte AIFF-Zeilen auf FileType 12 umstellen"
+status = "planned"
+desc = "Einmalige Umstellung der 2868 AIFF-Zeilen mit altem FileType 6 auf 12, mit Vorschau und Backup."
+user_part = "An 3 umgestellten Zeilen in Rekordbox prüfen, dass der Dateityp stimmt"
+related = ["rekordbox-write-backups", "rekordbox-running-guard"]
+todo = ["Dry-Run mit Liste der betroffenen Zeilen", "Backup der master.db vor dem Schreiben", "Erst 3 Zeilen umstellen und in Rekordbox prüfen, dann der Rest"]
+notes = "Entschieden 2026-12-26 (Nutzer): einmalige Migration 6 -> 12 mit Backup und Dry-Run. Der Converter überspringt diese Zeilen als schon-AIFF. Tests nur an Library-Kopien."
 
 [[feature]]
 id = "format-converter-mp3-cbr"
