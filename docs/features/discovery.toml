@@ -22,8 +22,9 @@ notes = "Defaults bestätigt: M1 nur Backend, key_first, relative=0.7. 0/11."
 id = "recommender-similar-tracks"
 group = "Recommender"
 name = "Ähnliche Tracks (lokal)"
-status = "planned"
+status = "in_progress"
 research = "recommender-similar-tracks"
+branch = "feat/similar-track-vectors"
 desc = "Offline-Ähnlichkeit über 46-dim-Vektor (4 Slice-BLOBs) in track_vectors.db."
 paths = ["app/track_vector_builder.py", "app/track_vector_store.py", "app/recommender_similar.py"]
 depends_on = ["analysis-engine"]

@@ -57,7 +57,6 @@ _(none)_
 - [accepted_library-extended-remix-finder.md](implement/accepted_library-extended-remix-finder.md) — Extended/Club/Long-version finder; gated on sister `external-track-match` shipping `inprogress_`; GATE C PASSED 2026-05-29 (2026-05-29)
 - [accepted_library-quality-upgrade-finder.md](implement/accepted_library-quality-upgrade-finder.md) — Quality auditor (detection-only); Phase-3 swap delegated; GATE C PASSED 2026-05-29 (2026-05-29)
 - [accepted_recommender-rules-baseline.md](implement/accepted_recommender-rules-baseline.md) — Teil 1 ranking baseline; defaults T-10 confirmed (M1 backend / key_first / relative=0.7); GATE C PASSED 2026-05-29 (2026-05-29)
-- [accepted_recommender-similar-tracks.md](implement/accepted_recommender-similar-tracks.md) — LOCAL-ONLY similar-tracks; 4 named slice BLOBs; GATE C PASSED 2026-05-29 (2026-05-29)
 - [accepted_smart-playlists-rekordbox-format.md](implement/accepted_smart-playlists-rekordbox-format.md) — approved by user 2026-12-26 — Smart playlists in Rekordbox's own format: app lists become real Rekordbox intelligent playlists (rbox, Attribute 4 + SmartList XML; rule `Id="0"` + new internal ID per edit until `own-rekordbox-db-layer` T12, then in place), Rekordbox lists editable with their "Update automatically" box kept, every export evaluates at export time (stick = static playlist, as Rekordbox), editor with all 23 Rekordbox properties; 12 tasks, 5 gate decisions (defaults listed), owner checks in a sandbox (Step 8.0, PC offline, ≈ 2–3 h) gate the write PRs; Plan-Reviewer PASS round 2, PR #140 review round 1 fixed; mockup [`smart-playlists-rekordbox-format.html`](mockups/smart-playlists-rekordbox-format.html) (2026-12-17)
 
 ### inprogress
@@ -77,6 +76,7 @@ _(none)_
 - [inprogress_security-mobile-paired-tokens-phase2.md](implement/inprogress_security-mobile-paired-tokens-phase2.md) — Per-device QR pairing (Option A); **T1–T3 SHIPPED** (`auth_db` hashed store, `pairing_store` one-shot codes, `require_session` dual-acceptance; 31 tests green); T4–T7 (routes/Tauri/UI) `[ ]` for `research-implement` routine (2026-05-29)
 - [inprogress_quality-tiers-audit.md](implement/inprogress_quality-tiers-audit.md) — Quality audit A-D: spectral scan (resumable, own store `quality_audit.db`), tier = worse of paper + spectrum, flags converted/inflated/check, override, spectrogram, re-format plan; built autonomously on `feat/quality-audit-spectral` (2026-12-02)
 - [inprogress_db-write-lock-retrofit.md](implement/inprogress_db-write-lock-retrofit.md) — `_db_write_lock` on every writer: wrapped per class by method name instead of a hand-kept list + AST guard over all rbox write calls. Built 2026-12-24 (Option B confirmed by the user 2026-05-29); open: user sign-off for `archived/` (2026-12-24)
+- [inprogress_recommender-similar-tracks.md](implement/inprogress_recommender-similar-tracks.md) — LOCAL-ONLY similar-tracks; 4 named slice BLOBs; GATE C PASSED 2026-05-29; branch `feat/similar-track-vectors` builds T-1..T-3 (vectors, store, analysis hook), T-4..T-12 open (2026-12-26)
 
 ### blocked
 _(none)_

@@ -3,7 +3,7 @@ slug: recommender-similar-tracks
 title: Similar-tracks recommender for a given seed track
 owner: tb
 created: 2026-05-15
-last_updated: 2026-05-17
+last_updated: 2026-12-26
 ai_tasks: false
 
 tags: [recommender, local-only, audio-vectors, similarity]
@@ -33,6 +33,7 @@ related: [recommender-rules-baseline, recommender-taste-llm-audio, security-api-
 - 2026-05-29 — `implement/review_` — Reviewer PASS (all 15 checklist items ticked)
 - 2026-05-29 — `implement/plangate_` — awaiting GATE C
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED by user; ready for `inprogress_`
+- 2026-12-26 — `implement/inprogress_` — T-1..T-3 started on `feat/similar-track-vectors`
 
 ---
 
