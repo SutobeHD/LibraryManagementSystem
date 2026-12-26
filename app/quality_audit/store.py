@@ -13,7 +13,8 @@ Rows also carry the track ID, so a renamed or relinked file keeps them
 (``scanner.adopt_moved`` moves them to the new path). ``origins`` is no cache: what a
 converted file was made from is recorded once and cannot be measured again
 (``origins.py``, which also moves its rows: only with the audio). ``conversions`` says which
-file convert on import made of a source (``app/import_convert.py``).
+file convert on import made of a source (``app/import_convert.py``). ``upgrade_files`` and
+``upgrade_candidates`` belong to the search for better files (``upgrade_store.py``).
 
 One shared connection behind one lock: the scan writes ~2 rows/s, the report
 reads all rows once per refresh - contention is irrelevant at that rate.
@@ -38,7 +39,7 @@ logger = logging.getLogger("QUALITY_AUDIT")
 _APP_DIRNAME = "MusicLibraryManager"
 _DB_FILENAME = "quality_audit.db"
 ENV_DB_PATH = "LMS_QUALITY_DB"
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 #: Tables whose rows follow a track to its new path (``scanner.adopt_moved``).
 TABLES = ("measurements", "overrides")
 
@@ -91,6 +92,37 @@ CREATE TABLE IF NOT EXISTS conversions (
     digest     TEXT NOT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY (source, target)
+);
+CREATE TABLE IF NOT EXISTS upgrade_files (
+    path             TEXT PRIMARY KEY,
+    size             INTEGER NOT NULL,
+    mtime_ns         INTEGER NOT NULL,
+    measure_version  INTEGER NOT NULL,
+    analysis_version INTEGER NOT NULL,
+    record           TEXT NOT NULL,
+    measured_at      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS upgrade_candidates (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    track_id       TEXT NOT NULL,
+    track_path     TEXT NOT NULL,
+    track_name     TEXT NOT NULL,
+    track_size     INTEGER,
+    track_mtime_ns INTEGER,
+    path           TEXT NOT NULL,
+    path_key       TEXT NOT NULL,
+    size           INTEGER NOT NULL,
+    mtime_ns       INTEGER NOT NULL,
+    verdict        TEXT NOT NULL,
+    tier           TEXT NOT NULL,
+    current_tier   TEXT NOT NULL,
+    score          REAL NOT NULL,
+    delta_s        REAL NOT NULL,
+    facts          TEXT NOT NULL,
+    state          TEXT NOT NULL DEFAULT 'open',
+    found_at       TEXT NOT NULL,
+    decided_at     TEXT,
+    UNIQUE (track_id, path_key)
 );
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
@@ -145,7 +177,7 @@ def _connect() -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.executescript(_SCHEMA)
     # schema 1 -> 2: rows carry the track ID. 2 -> 3: origins,
-    # 3 -> 4: conversions, both created above.
+    # 3 -> 4: conversions, 4 -> 5: upgrade_*, all created above.
     for table in TABLES:
         if "track_id" not in _columns(conn, table):
             conn.execute(_SQL[table]["add_track_id"])

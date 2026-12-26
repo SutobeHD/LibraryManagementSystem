@@ -1564,6 +1564,62 @@ Paper tier, spectral tier, final tier, flags and the re-format plan action.
 - `plan_action()` — Re-format plan entry for a C/D track: (action, reason); None for A/B/no tier.
 - `file_ext()`
 
+### `app/quality_audit/upgrade_match.py`
+
+Is this file the same recording as that track?
+
+- `Name` — Artist + title of one recording, taken apart for comparing.
+- `  Name.blocking_key()` — Two names differing here are never the same recording.
+- `Match`
+- `parse()`
+- `match()` — The match of two names, or None when they name different recordings.
+
+### `app/quality_audit/upgrade_routes.py`
+
+``/api/quality/upgrades/*``: search a folder for better files, decide on the findings.
+
+- `ScanIn`
+- `DecisionIn`
+- `start_scan()` — Search ``folder`` for better files of the C/D tracks (background, one at a time).
+- `stop_scan()`
+- `scan_status()`
+- `list_candidates()` — Findings, worst tracks first.
+- `decide()` — Record accept / reject / reopen.
+
+### `app/quality_audit/upgrade_store.py`
+
+Tables of the upgrade finder in the audit's own store (``store.py``, never master.db).
+
+- `get_file()` — Stored measurement of a candidate file, shaped like ``store.get_measurement``.
+- `put_file()` — Store a measurement; ``versions`` = (MEASURE_VERSION, ANALYSIS_VERSION).
+- `save()` — Insert or refresh one finding (keys: ``track_id``, ``path_key`` and ``_WRITTEN``).
+- `drop_open()` — Remove undecided findings under ``folder`` a complete scan did not find again.
+- `find()` — Matching findings: total and one page, worst tracks and best candidates first.
+- `get()`
+- `counts()` — ``{verdict: {state: n}}`` over all findings.
+- `decide()` — Record the user's decision; False when the finding is gone.
+
+### `app/quality_audit/upgrades.py`
+
+Upgrade finder: better files for the C/D tracks of the library, from a folder.
+
+- `AudioFile` — A file of the folder: name from its tags, length from its header (None = unknown).
+- `Target` — A C/D track of the library.
+- `walk_audio()` — Audio files under ``folder`` and whether ``MAX_FILES`` cut the list.
+- `read_file()`
+- `weak_tracks()` — The C/D tracks, and how many library files the audit has not measured yet.
+- `pair()` — Fill ``Target.matches`` by name and header length; returns the number of pairs.
+- `set_reference_length()` — The length a candidate must have; False when nothing tells it.
+- `Judged`
+- `judge()` — Whether ``file`` is a better copy of ``target``'s recording.
+- `Request`
+- `UpgradeScanner` — One background search at a time; ``status()`` is cheap enough to poll.
+- `  UpgradeScanner.start()`
+- `  UpgradeScanner.stop()`
+- `  UpgradeScanner.wait()` — Join the scan (tests / shutdown).
+- `  UpgradeScanner.is_running()`
+- `  UpgradeScanner.status()`
+
 ### `app/rate_limit.py`
 
 In-process token-bucket rate limiter for the FastAPI sidecar.
@@ -7069,6 +7125,32 @@ Lossy origins: a converted lossy file is never rated lossless (app/quality_audit
 - `test_unreadable_lossy_source_counts_as_unknown_not_as_lossless()`
 - `test_record_without_origin_drops_an_old_one_and_never_raises()`
 - `test_limiting_kbps_lists_mp3_and_other_low_origins()`
+
+### `tests/test_quality_upgrades.py`
+
+Upgrade finder: name match, search in a folder with real audio, decisions, routes.
+
+- `test_the_same_recording_is_recognised()`
+- `test_another_recording_is_not_matched()`
+- `test_a_similar_name_is_a_doubt()`
+- `qstore()`
+- `test_only_the_really_better_file_is_offered()` — The master is an upgrade; a WAV of the MP3, another version, the file itself are not.
+- `test_a_recorded_lossy_origin_caps_the_candidate()` — A full-band WAV the converter made from an MP3 128: only the record tells.
+- `test_a_dull_rolloff_is_doubtful()` — Lossless container that fades out below 16 kHz, no hard edge: the audit does not rate it.
+- `stubbed()` — One D track with a better file in ``new``; files are dummies, only their stat counts.
+- `test_a_lossy_file_must_reach_higher_than_the_track()`
+- `test_a_decision_survives_a_rescan_of_the_same_finding()`
+- `test_an_open_finding_goes_with_its_file_a_decided_one_stays()`
+- `test_a_failed_tool_keeps_the_older_finding()`
+- `test_the_track_itself_replaced_ends_the_finding()`
+- `test_accepting_one_file_reopens_the_other()`
+- `test_the_length_sorts_out_before_measuring()`
+- `test_a_link_out_of_the_folder_is_not_followed()`
+- `api()`
+- `test_routes_scan_list_decide()`
+- `test_the_folder_must_lie_in_an_allowed_root()`
+- `test_one_scan_at_a_time_and_it_can_be_stopped()`
+- `test_every_route_of_the_app_needs_the_session()`
 
 ### `tests/test_ranking_xml_file_rating.py`
 
