@@ -33,8 +33,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
-from platformdirs import user_data_dir
-
+from app.data_dir import app_data_dir
 from app.database import _STREAMING_PREFIXES
 
 logger = logging.getLogger("APP_MAIN")
@@ -63,7 +62,6 @@ WIDER_BPM_TOL = 0.09
 
 LOG_MAX_BYTES = 100 * 1024 * 1024
 _LOG_NAME = "recommendations.log.jsonl"
-_APP_DIRNAME = "MusicLibraryManager"
 _log_lock = threading.Lock()
 
 
@@ -410,7 +408,7 @@ def _recording(track: TrackFeatures) -> tuple[str, str] | None:
 
 
 def log_path() -> Path:
-    return Path(user_data_dir(_APP_DIRNAME, appauthor=False, roaming=False)) / _LOG_NAME
+    return app_data_dir() / _LOG_NAME
 
 
 def log_event(
