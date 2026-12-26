@@ -1843,6 +1843,9 @@ USB artwork extraction + bucketed write to PIONEER/Artwork/.
 - `load_manifest()` — {image id: source digest} of the artwork on the stick; empty when unreadable.
 - `save_manifest()`
 - `write_artwork_pair()` — Extract+write small/medium artwork JPEGs to the bucketed CDJ layout.
+- `KeptCover` — The two JPEGs the last sync wrote for a track, and the digest of their source.
+- `read_kept_cover()` — The cover an image row of the old stick database points at, or None.
+- `write_kept_cover()` — Write a cover of the last sync under the image id its track has now.
 - `prune_artwork()` — Delete artwork files no image row of the new database points at.
 - `usb_relative_path()` — Return the relative path string used inside the OneLibrary `image` row.
 
@@ -1858,6 +1861,7 @@ Play history a player recorded on a stick, kept across a re-sync.
 - `  StickHistory.played()` — Content rows with at least one play.
 - `SlotPlan` — Content row per track on a kept stick DB.
 - `read_stick_history()` — History lists, plays and content rows of the stick DB, or None.
+- `read_cover_images()` — Cover of the content rows at `keys` (`path_key`s): key -> (image id, image path).
 - `plan_slots()` — Give each track the stick row that already holds its file.
 - `set_aside()` — Move the stick DB to `folder` before the template replaces it; the new name, or "".
 - `carried()` — Plays whose content row a track keeps.
@@ -8324,6 +8328,9 @@ A track whose PC file is out of reach keeps the file the last sync put on the st
 - `test_paths_recorded_for_another_library_are_not_used()`
 - `test_recorded_paths_outside_contents_are_ignored()`
 - `test_one_file_never_goes_to_two_tracks()`
+- `test_library_duplicates_share_their_file_while_offline()` — Same artist, title and file name in two PC folders: one file, two rows.
+- `test_cover_from_the_pc_folder_survives_without_the_pc_file()` — Folder.jpg is never copied to the stick: the cover of the last sync stays.
+- `test_cover_path_outside_the_artwork_folder_is_not_read()`
 - `test_xml_library_needs_the_path_the_track_leads_to()` — Ids of an XML library are not stable: id 1001 may be another song after a re-import.
 
 ### `tests/test_usb_play_history.py`

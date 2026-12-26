@@ -29,7 +29,7 @@ from collections.abc import Callable, Generator, Iterable
 from pathlib import Path
 from typing import Any
 
-from . import usb_history
+from . import usb_artwork, usb_history
 
 
 def _copy_file_atomic(src: Path, dst: Path) -> None:
@@ -1020,6 +1020,10 @@ class OneLibraryUsbWriter:
             plan, history_counts, not_kept = self._history_plan(
                 history, all_tracks, audio_copy, source, template_rows
             )
+        # Before the template replaces the database that says whose cover is whose.
+        kept_covers = (
+            self._kept_covers(all_tracks, known_paths) if audio_copy and plan is None else {}
+        )
         if not_kept:
             aside = usb_history.set_aside(self.db_path, self.pioneer)
             if aside:
@@ -1139,7 +1143,6 @@ class OneLibraryUsbWriter:
         skipped_overflow = 0
         # Which artwork image ids the new database points at, and from which
         # source image each was made (rewrite on change, prune the rest).
-        from . import usb_artwork
 
         art_manifest = usb_artwork.load_manifest(self.pioneer)
         art_live: set[int] = set()
@@ -1154,12 +1157,14 @@ class OneLibraryUsbWriter:
         offline: dict[int, Path] = {}
         if audio_copy:
             raw: list[tuple[Path, Path]] = []
+            online: list[int] = []  # track index per `raw` entry
             for i, t in enumerate(all_tracks[:slot_count]):
                 p = Path(t["path"]) if t.get("path") else None
                 if p is None:
                     continue
                 if _exists_safe(p):
                     raw.append((p, self._raw_dest(t, p)))
+                    online.append(i)
                 elif plan is None:
                     known = self._known_stick_file(
                         known_paths.get(str(t.get("id")), ""), t, p, source
@@ -1170,7 +1175,11 @@ class OneLibraryUsbWriter:
             # folder that holds an offline track's file keeps the one it has.
             self._names.settle([*(d for _, d in raw), *offline.values()])
             planned: list[tuple[Path | None, Path]] = [(p, self._names.apply(d)) for p, d in raw]
-            offline = self._unshared(offline, {usb_history.path_key(str(d)) for _, d in planned})
+            offline = self._own_files(
+                offline,
+                dict(zip(online, (d for _, d in planned), strict=True)),
+                [known_paths.get(str(t.get("id")), "") for t in all_tracks],
+            )
             planned += [(None, d) for d in offline.values()]
             reloc = relocate_audio_files(self.usb_root, planned, contents_dir=self.music_dir)
             if any(reloc[k] for k in ("relocated", "copied", "collisions", "errors")):
@@ -1309,7 +1318,14 @@ class OneLibraryUsbWriter:
                 if art_src is not None:
                     try:
                         art_id = self._write_track_artwork(
-                            db, slot, art_src, art_manifest, t.get("artwork")
+                            db,
+                            slot,
+                            art_src,
+                            art_manifest,
+                            t.get("artwork"),
+                            kept_covers.get(usb_history.path_key(usb_rel_path))
+                            if i in offline
+                            else None,
                         )
                     except Exception as exc:
                         logger.debug(
@@ -1649,19 +1665,59 @@ class OneLibraryUsbWriter:
                 return None
         return path
 
-    @staticmethod
-    def _unshared(files: dict[int, Path], taken: set[str]) -> dict[int, Path]:
-        """`files` without those another track gets: `taken` path keys, or an earlier entry."""
+    def _own_files(
+        self, offline: dict[int, Path], online: dict[int, Path], recorded: list[str]
+    ) -> dict[int, Path]:
+        """`offline` without the files that belong to another track.
+
+        Both map a track index to its file on the stick, `recorded` is each track's
+        path of the last sync. Library duplicates (same artist, title and file name in
+        two PC folders) share one file: when the last sync recorded it for all of them,
+        they all keep it. Otherwise a reachable track wins, then the first one.
+        """
+
+        def recorded_there(i: int, key: str) -> bool:
+            return usb_history.path_key(recorded[i]) == key
+
+        takers: dict[str, list[int]] = {}
+        for i, path in online.items():
+            takers.setdefault(usb_history.path_key(self._usb_rel(path)), []).append(i)
         own: dict[int, Path] = {}
-        taken = set(taken)
-        for i, path in files.items():
-            key = usb_history.path_key(str(path))
-            if key in taken:
+        for i, path in offline.items():
+            key = usb_history.path_key(self._usb_rel(path))
+            others = takers.setdefault(key, [])
+            if others and not all(recorded_there(j, key) for j in (i, *others)):
                 logger.warning("[OneLibrary] %s belongs to another track, not used twice", path)
                 continue
-            taken.add(key)
+            others.append(i)
             own[i] = path
         return own
+
+    def _kept_covers(
+        self, tracks: list[dict], known_paths: dict[str, str]
+    ) -> dict[str, usb_artwork.KeptCover]:
+        """Covers of the last sync by stick path key, for the tracks that may need them.
+
+        Those are the ones with the PC file out of reach and no cover in the library:
+        theirs may come from an image file in the PC folder, which is not on the stick.
+        """
+        from .library_artwork import library_artwork_file
+
+        keys = {
+            usb_history.path_key(known)
+            for t in tracks
+            if (known := known_paths.get(str(t.get("id")), ""))
+            and t.get("path")
+            and not _exists_safe(Path(t["path"]))
+            and library_artwork_file(t.get("artwork")) is None
+        }
+        images = usb_history.read_cover_images(self.db_path, keys)
+        manifest = usb_artwork.load_manifest(self.pioneer)
+        covers = {
+            key: usb_artwork.read_kept_cover(self.pioneer, image_id, path, manifest)
+            for key, (image_id, path) in images.items()
+        }
+        return {key: cover for key, cover in covers.items() if cover is not None}
 
     def _row_file_on_stick(self, row, plan: usb_history.SlotPlan) -> bool:
         """True for a row the track already had, whose audio file is on the stick."""
@@ -2355,6 +2411,7 @@ class OneLibraryUsbWriter:
         audio_path: Path,
         manifest: dict[str, str] | None = None,
         library_artwork: str | None = None,
+        kept_cover: usb_artwork.KeptCover | None = None,
     ) -> int | None:
         """Generate the bucketed artwork pair for one track and update the
         OneLibrary `image` row to point at the small JPEG.
@@ -2362,13 +2419,14 @@ class OneLibraryUsbWriter:
         `library_artwork` is the track's artwork path in the library
         (master.db ImagePath), resolved like `GET /api/artwork` does: the cover
         the app and Rekordbox show wins over the file's embedded/sidecar art.
+        `kept_cover` is the last sync's cover, used when none of them gives one: the
+        image file beside the PC file is out of reach with it.
 
         Reuses whichever image_id the placeholder slot already references
         (template-baseline images carry empty paths after anonymisation).
         Returns the image id when the track has a cover on the stick, else None.
         The legacy export.pdb reads the same image rows (`_write_pdb_from_db`).
         """
-        from . import usb_artwork
         from .library_artwork import library_artwork_file
 
         image_id = getattr(slot, "image_id", None)
@@ -2391,6 +2449,8 @@ class OneLibraryUsbWriter:
             manifest,
             library_image=library_artwork_file(library_artwork),
         )
+        if not result and kept_cover is not None and manifest is not None:
+            result = usb_artwork.write_kept_cover(kept_cover, int(image_id), self.pioneer, manifest)
         if not result:
             return None  # no cover: `_clear_image_paths` empties the row's path
 

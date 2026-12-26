@@ -162,6 +162,20 @@ def _rows(stick: Path) -> dict[str, dict]:
     return rows
 
 
+def _content_paths(stick: Path) -> list[str]:
+    """Path of every content row (`_rows` keeps one row per title)."""
+    import gc
+
+    import rbox
+
+    db = rbox.OneLibrary(str(stick / "PIONEER" / "rekordbox" / "exportLibrary.db"))
+    try:
+        return sorted(c.path or "" for c in db.get_contents())
+    finally:
+        del db
+        gc.collect()
+
+
 def _hide(*tracks: dict) -> None:
     """The music drive with these files is unplugged."""
     for t in tracks:
@@ -287,6 +301,72 @@ def test_one_file_never_goes_to_two_tracks(tmp_path, lib):
     assert rows[a["title"]]["path"] == first[a["title"]]["path"]
     assert rows[b["title"]]["path"] == rows[c["title"]]["path"] == ""
     assert rows[online["title"]]["path"].casefold() == first[c["title"]]["path"].casefold()
+
+
+def test_library_duplicates_share_their_file_while_offline(tmp_path, lib):
+    """Same artist, title and file name in two PC folders: one file, two rows."""
+    source, stick = lib(3), tmp_path / "stick"
+    a, b, _other = source.tracks
+    folder = tmp_path / "second folder"
+    folder.mkdir()
+    b.update(artist=a["artist"], title=a["title"], album="Twin")
+    b["path"] = str(Path(b["path"]).rename(folder / Path(a["path"]).name))
+    _sync(stick, source)
+    recorded = _recorded(stick)
+    assert recorded["tracks"][a["id"]] == recorded["tracks"][b["id"]]
+
+    for hidden, count in ((b, 1), (a, 2)):
+        _hide(hidden)
+        assert f"3 tracks, {count} of them" in _sync(stick, source)
+        assert _content_paths(stick) == sorted(recorded["tracks"].values())
+        assert _recorded(stick) == recorded
+
+
+def test_cover_from_the_pc_folder_survives_without_the_pc_file(tmp_path, lib):
+    """Folder.jpg is never copied to the stick: the cover of the last sync stays."""
+    from mutagen.id3 import ID3
+    from PIL import Image
+
+    source, stick = lib(4), tmp_path / "stick"
+    for i, t in enumerate(source.tracks[:3]):
+        ID3(t["path"]).delete(t["path"])
+        audio = Path(t["path"])
+        folder = tmp_path / f"album {i}"
+        folder.mkdir()
+        t["path"] = str(audio.rename(folder / audio.name))
+        Image.new("RGB", (90, 90), (80 * i, 10, 90)).save(folder / "folder.jpg")
+    _sync(stick, source)
+    first = _rows(stick)
+    assert len({r["cover"] for r in first.values()} - {b""}) == 4
+
+    gone = source.tracks[:2]
+    _hide(*gone)
+    for t in gone:
+        (Path(t["path"]).parent / "folder.jpg").rename(Path(t["path"]).parent / "folder.off")
+    source.tracks.reverse()  # other slots, other image ids
+    for _ in range(2):
+        _sync(stick, source)
+        assert _rows(stick) == first
+
+    # A PC file without any cover source loses its cover, as before.
+    (Path(source.tracks[1]["path"]).parent / "folder.jpg").unlink()
+    _sync(stick, source)
+    covers = {title: r["cover"] for title, r in _rows(stick).items()}
+    assert covers == {t: b"" if t == "Track 0002" else r["cover"] for t, r in first.items()}
+
+
+def test_cover_path_outside_the_artwork_folder_is_not_read(tmp_path):
+    from app import usb_artwork
+
+    pioneer = tmp_path / "PIONEER"
+    for folder in (tmp_path, pioneer / "Artwork" / "00001"):
+        _put(folder / "a1.jpg", b"small")
+        _put(folder / "a1_m.jpg", b"medium")
+
+    good = usb_artwork.read_kept_cover(pioneer, 1, "/PIONEER/Artwork/00001/a1.jpg", {"1": "d"})
+    assert good == usb_artwork.KeptCover(b"small", b"medium", "d")
+    for bad in ("/PIONEER/Artwork/../../a1.jpg", str(tmp_path / "a1.jpg"), "/PIONEER/a\0.jpg"):
+        assert usb_artwork.read_kept_cover(pioneer, 1, bad, {}) is None
 
 
 def test_xml_library_needs_the_path_the_track_leads_to(tmp_path, lib):
