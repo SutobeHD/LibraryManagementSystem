@@ -114,6 +114,8 @@
 | `app/track_edits/routes.py` | ``/api/track-edits`` — read and save cue / loop / beat grid edits of one track. |
 | `app/track_edits/schema.py` | track_edits.schema — sidecar DB for cue / loop / beat grid edits. |
 | `app/track_fields.py` | Track-metadata field policy: which keys a library backend stores, and their value rules. |
+| `app/track_vector_builder.py` | Sound vector of one track: 46 raw numbers in four named slices (recommender-similar-tracks). |
+| `app/track_vector_store.py` | Own SQLite store of the sound vectors (``track_vectors.db``), never Rekordbox's ``master.db``. |
 | `app/usb_artwork.py` | USB artwork extraction + bucketed write to PIONEER/Artwork/. |
 | `app/usb_history.py` | Play history a player recorded on a stick, kept across a re-sync. |
 | `app/usb_manager.py` | USB Device Manager for Rekordbox Editor Pro. |
@@ -562,6 +564,7 @@
 | `tests/test_track_delete_routes.py` | Deleting a track (PC test 2026-11-22). |
 | `tests/test_track_edits.py` | Track-Editor store: the one cue / grid shape, saving, conflicts, failures, auth. |
 | `tests/test_track_metadata_fields.py` | Track-metadata writes refuse fields and values the backend cannot store (issue K8). |
+| `tests/test_track_vectors.py` | Sound vectors for "similar tracks": builder, store and the hook in run_full_analysis. |
 | `tests/test_usb_artwork.py` | Cover art for the USB stick, with the real Pillow (B8, 0.1 core-loop test). |
 | `tests/test_usb_artwork_resync.py` | Cover files follow their slot across re-syncs (PC test 2026-11-22). |
 | `tests/test_usb_case_folders.py` | Folders that differ only in case get one spelling per stick (PC test 2026-11-22). |
@@ -575,10 +578,12 @@
 | `tests/test_usb_metadata_sync_modes.py` | USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice. |
 | `tests/test_usb_mysettings.py` | Tests for app/usb_mysettings.py — Pioneer MYSETTING file schema + I/O. |
 | `tests/test_usb_mysettings_roundtrip.py` | MYSETTING saves round-trip every option and keep what they do not change (PC test 2026-11-28). |
+| `tests/test_usb_offline_source.py` | A track whose PC file is out of reach keeps the file the last sync put on the stick. |
 | `tests/test_usb_play_history.py` | Plays a player recorded on the stick -> play counts of the library. |
 | `tests/test_usb_profile_route.py` | POST /api/usb/profiles merges a partial body into the stored profile (PC test 2026-11-22). |
 | `tests/test_usb_relocate.py` | Tests for the USB relocation pass (`app/usb_one_library.py`). |
 | `tests/test_usb_resync.py` | Re-syncing a stick that already holds an export (PC test 2026-11-22). |
+| `tests/test_usb_same_name.py` | Tracks with the same artist, title and file name are separate files on the stick. |
 | `tests/test_usb_settings_seed.py` | Settings files on an initialized stick (PC test 2026-11-22). |
 | `tests/test_usb_stick_identity.py` | USB actions only touch the stick the user picked, never the one that got its old letter. |
 | `tests/test_validate_real_world.py` | Unit tests for the pure helpers in scripts/validate_real_world.py. |
@@ -606,9 +611,11 @@
 | `scripts/ci_test_parts.py` | Split the pytest files into parts for the CI matrix, and prove nothing got lost. |
 | `scripts/compare_rekordbox.py` | compare_rekordbox.py — A/B accuracy harness: our engine vs Rekordbox. |
 | `scripts/decision_answers.py` | Record the user's answer to one open decision in docs/features/_decisions.toml. |
+| `scripts/dev/bench_track_vectors.py` | Speed of the sound vectors on synthetic audio (about half a minute). |
 | `scripts/dev/measure_upgrade_matching.py` | Time the name + length matching of the upgrade finder (dev tool, < 1 minute). |
 | `scripts/dev/phrase_spike.py` | phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write. |
 | `scripts/dev/rbox_artist_merge_probe.py` | Probe rbox's artist/playlist write semantics against a COPY of a master.db. |
+| `scripts/dev/recall_track_vectors.py` | Do the sound vectors recognise a song? |
 | `scripts/dev/recommender_bench.py` | Measure the local recommender on a synthetic library (default 50 000 tracks). |
 | `scripts/dev/rescan_unreadable.py` | Re-scan only the rows marked unreadable in an audio_report.json. |
 | `scripts/dev/safe_format_swap.py` | safe_format_swap.py -- defensive m4a -> AIFF swap for ONE Rekordbox playlist. |
