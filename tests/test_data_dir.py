@@ -32,6 +32,7 @@ from app import (
     track_vector_store,
 )
 from app.artist_store import schema as artist_schema
+from app.extended_finder import store as extended_store
 from app.metadata_fixer import schema as fixer_schema
 from app.quality_audit import store as quality_store
 from app.track_edits import schema as edits_schema
@@ -44,6 +45,7 @@ LOCAL: dict[str, tuple[Callable[[], Path], str]] = {
     "auth": (auth._token_file_path, ".session-token"),
     "auth_db": (auth_db._db_path, "auth.db"),
     "artist_store": (artist_schema._db_path, "artists.db"),
+    "extended_finder": (extended_store.db_path, "track_suggestions.db"),
     "metadata_fixer": (fixer_schema._db_path, "metadata_fixer_log.db"),
     "quality_audit": (quality_store.db_path, "quality_audit.db"),
     "track_edits": (edits_schema._db_path, "track_edits.db"),
@@ -84,8 +86,12 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(data_dir, "user_cache_dir", _fake("Caches"))
     monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
     monkeypatch.delenv("LMS_DATA_DIR")
-    monkeypatch.delenv(quality_store.ENV_DB_PATH, raising=False)
-    monkeypatch.delenv(track_vector_store.ENV_DB_PATH, raising=False)
+    for pinned in (
+        quality_store.ENV_DB_PATH,
+        track_vector_store.ENV_DB_PATH,
+        extended_store.ENV_DB_PATH,
+    ):
+        monkeypatch.delenv(pinned, raising=False)
     return tmp_path
 
 
@@ -240,11 +246,13 @@ platformdirs.user_cache_dir = lambda app, **_: str(Path(fake) / "Caches" / app)
 import app.main
 from app import auth_db, library_artwork, recommender, track_vector_store
 from app.artist_store import schema as artists
+from app.extended_finder import store as extended
 from app.metadata_fixer import schema as fixer
 from app.quality_audit import store as quality
 from app.track_edits import schema as edits
 for module in (auth_db, artists, fixer, quality, edits):
     module._connect()
+extended.decisions()
 recommender.log_event("1", "local", "default", [], 0.0)
 with track_vector_store._connect():
     pass
@@ -257,7 +265,11 @@ def _run_child(tmp_path: Path, value: str) -> tuple[subprocess.CompletedProcess[
     fake, cwd = tmp_path / "host", tmp_path / "cwd"
     fake.mkdir()
     cwd.mkdir()
-    pins = (quality_store.ENV_DB_PATH, track_vector_store.ENV_DB_PATH)
+    pins = (
+        quality_store.ENV_DB_PATH,
+        track_vector_store.ENV_DB_PATH,
+        extended_store.ENV_DB_PATH,
+    )
     env = {k: v for k, v in os.environ.items() if k not in pins}
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT), env.get("PYTHONPATH")]))
     env.update({k: str(fake) for k in ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME")})
