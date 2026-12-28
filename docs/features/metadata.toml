@@ -91,7 +91,8 @@ name = "Halbe Merge-Pfade konsolidieren"
 status = "partial"
 desc = "Doppelte Merge-/Smart-Playlist-Pfade aufräumen."
 related = ["artist-merge", "name-normalisation"]
-todo = ["/api/metadata/merge + GitMerge-Button vs. Artist-Merge", "gestubbter POST /api/artist/soundcloud", "Labels und Alben wirklich zusammenführen (entschieden 2026-12-28, label-album-zusammenfuehren): in der App, dort wieder trennbar; Rekordbox-Datenbank und Musikdateien bleiben unverändert"]
+todo = ["Labels und Alben wirklich zusammenführen (entschieden 2026-12-28, label-album-zusammenfuehren): in der App, dort wieder trennbar; Rekordbox-Datenbank und Musikdateien bleiben unverändert"]
+notes = "Stand 2026-12-28 (nur Code gelesen): der Merge-Knopf im Tab Artists öffnet den Artist-Merge-Dialog, /api/metadata/merge (nur Namens-Zuordnung) nutzen nur noch Labels und Albums. POST /api/artist/soundcloud speichert die Verknüpfung echt, über denselben Weg wie /api/artists/{id}/link."
 
 [[feature]]
 id = "clean-titles"

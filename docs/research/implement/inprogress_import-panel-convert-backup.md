@@ -100,6 +100,5 @@ Answer: "Anbinden (Empfohlen): An die Import-Route anbinden, die Konvertierung l
 
 ## Known gaps
 
-- Converted imports not in the origins table of PR #148 -> AIFF made from MP3 counts as lossless.
 - Backup off + watched folder -> original imported on next start.
 - OGG / Opus / WMA targets: no cover; WMA no comment.
