@@ -1,4 +1,4 @@
-// Data of the "Ähnliche Tracks" panel: the ranked list of one seed track and the sound scan
+// Data of the "Similar tracks" panel: the ranked list of one seed track and the sound scan
 // (back-fill) it depends on. The list reloads by itself when the scan has new results.
 import { useCallback, useEffect, useRef, useState } from 'react';
 

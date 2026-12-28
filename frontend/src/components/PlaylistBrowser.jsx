@@ -1014,7 +1014,7 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                                 </div>
                             </div>
 
-                            {/* Beside the "Ähnliche Tracks" panel this row moves below the
+                            {/* Beside the "Similar tracks" panel this row moves below the
                                 title and the search field gives way, the buttons do not. */}
                             <div className="flex items-center gap-2 min-w-0 ml-auto">
                                 {/* Search */}

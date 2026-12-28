@@ -1,4 +1,4 @@
-// Which track the "Ähnliche Tracks" panel belongs to (null = closed). A module store, so
+// Which track the "Similar tracks" panel belongs to (null = closed). A module store, so
 // the menu of any track table opens the one panel main.jsx mounts, without prop chains.
 import { useSyncExternalStore } from 'react';
 

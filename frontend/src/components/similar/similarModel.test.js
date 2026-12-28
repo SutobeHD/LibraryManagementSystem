@@ -3,25 +3,24 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
-    FILTER_PHRASES,
     NO_FILE_DETAIL,
-    NO_LIBRARY_DETAIL,
     NO_LIBRARY_VECTORS_DETAIL,
+    NO_MATCH_NOTE,
+    NO_OTHER_NOTE,
     NO_TRACK_VECTOR_DETAIL,
-    REKORDBOX_RUNS_DETAIL,
+    SHUTTING_DOWN_DETAIL,
     etaText,
-    failureText,
     formatBpm,
     hasNoLocalFile,
     matchPercent,
     needsReload,
     normalPlaylists,
     noteText,
-    reasonText,
     reasonsText,
     requestErrorText,
     scanView,
     seedFailure,
+    trackCount,
     viewState,
     wasAdded,
 } from './similarModel.js';
@@ -44,53 +43,42 @@ test('match and BPM are formatted for the list', () => {
     assert.equal(formatBpm(0), '-');
 });
 
-test('reasons are said in German, values unchanged', () => {
-    const cases = [
-        ['timbre', 'very similar sound (instruments and voices)', 'Klang: sehr ähnlich'],
-        ['harmony', 'similar harmonies', 'Harmonien: ähnlich'],
-        [
-            'dynamics',
-            'roughly similar loudness and dynamics',
-            'Lautheit und Dynamik: entfernt ähnlich',
-        ],
-        ['tempo', 'same tempo (128 BPM)', 'Gleiches Tempo (128 BPM)'],
-        ['tempo', 'close tempo (126 and 128 BPM)', 'Nahes Tempo (126 und 128 BPM)'],
-        ['key', 'matching key (8A and 9A)', 'Passende Tonart (8A und 9A)'],
-        ['genre', 'same genre (Drum and Bass (Liquid))', 'Gleiches Genre (Drum and Bass (Liquid))'],
-        ['tags', 'shared tags (Dark, Peak)', 'Gemeinsame Tags (Dark, Peak)'],
-        ['mood', 'same mood', 'same mood'],
-    ];
-    for (const [feature, text, german] of cases) {
-        assert.equal(reasonText({ feature, text }), german);
-    }
+test('reasons are listed as the API says them', () => {
     assert.equal(
         reasonsText([
-            { feature: 'harmony', text: 'similar harmonies' },
+            { feature: 'timbre', text: 'very similar sound (instruments and voices)' },
+            { feature: 'tempo', text: 'close tempo (126 and 128 BPM)' },
             { feature: 'key', text: 'same key (8A)' },
         ]),
-        'Harmonien: ähnlich · Gleiche Tonart (8A)'
+        'Very similar sound (instruments and voices) · Close tempo (126 and 128 BPM) · Same key (8A)'
     );
     assert.equal(reasonsText(undefined), '');
 });
 
-test('notes are said in German, an unknown sentence stays', () => {
+test('notes: no doubled "nothing found", correct singular, the rest unchanged', () => {
     assert.equal(
         noteText(
-            'No similar track found: 12 differ too much in tempo, 1 are by the same artist. ' +
+            'No similar track found: 12 differ too much in tempo, 11 have another key, ' +
+                '1 are by the same artist, 1 have too little in common. ' +
                 'Not filtered by length and key: unknown for this track. ' +
                 'Only 13 tracks have sound data, so the comparison is rough.'
         ),
-        'Von den Tracks mit Klangdaten passt keiner: 12 weichen im Tempo zu stark ab, ' +
-            '1 ist vom selben Artist. ' +
-            'Nicht gefiltert nach Länge und Tonart: bei diesem Track unbekannt. ' +
-            'Erst 13 Tracks mit Klangdaten, der Vergleich ist deshalb noch ungenau.'
+        'None of the tracks with sound data fits: 12 differ too much in tempo, ' +
+            '11 have another key, 1 is by the same artist, 1 has too little in common. ' +
+            'Not filtered by length and key: unknown for this track. ' +
+            'Only 13 tracks have sound data, so the comparison is rough.'
     );
     assert.equal(
-        noteText('No similar track found: no other track has sound data.'),
-        'Noch kein anderer Track hat Klangdaten.'
+        noteText(
+            'No similar track found: no other track has sound data. ' +
+                'Only 1 tracks have sound data, so the comparison is rough.'
+        ),
+        'No other track has sound data. Only 1 track has sound data, so the comparison is rough.'
     );
     assert.equal(noteText('Something new.'), 'Something new.');
     assert.equal(noteText(null), '');
+    assert.equal(trackCount(1), '1 track');
+    assert.equal(trackCount(0), '0 tracks');
 });
 
 test('the panel tells its states apart', () => {
@@ -109,39 +97,40 @@ test('the panel tells its states apart', () => {
     );
     assert.deepEqual(viewState({ error: httpError(404, 'Track not found in the library.') }), {
         kind: 'error',
-        text: 'Der Track steht nicht mehr in der Bibliothek.',
+        text: 'The track is no longer in the library.',
     });
 });
 
 test('failed requests read as a sentence', () => {
-    assert.match(requestErrorText({ code: 'ECONNABORTED' }, 'x'), /nicht rechtzeitig/);
-    assert.match(requestErrorText({ message: 'Network Error' }, 'x'), /nicht erreichbar/);
-    assert.match(requestErrorText(httpError(401), 'x'), /Sitzung/);
-    assert.equal(requestErrorText(httpError(500, 'boom'), 'Ging nicht.'), 'Ging nicht. (boom)');
+    assert.match(requestErrorText({ code: 'ECONNABORTED' }, 'x'), /did not answer in time/);
+    assert.match(requestErrorText({ message: 'Network Error' }, 'x'), /cannot be reached/);
+    assert.match(requestErrorText(httpError(401), 'x'), /session/);
+    assert.equal(requestErrorText(httpError(500, 'boom'), 'No scan.'), 'No scan. (boom)');
     // FastAPI's validation errors are a list, not a sentence.
-    assert.equal(requestErrorText(httpError(422, [{ loc: [] }]), 'Ging nicht.'), 'Ging nicht.');
-});
-
-test('refusals of the backend are said in German', () => {
+    assert.equal(requestErrorText(httpError(422, [{ loc: [] }]), 'No scan.'), 'No scan.');
     assert.equal(
         requestErrorText(
             httpError(409, 'Rekordbox is running. Close it before changing playlists.'),
-            'Nicht hinzugefügt.'
+            'Not added.'
         ),
-        'Nicht hinzugefügt. Rekordbox läuft gerade, bitte zuerst schließen.'
+        'Not added. Rekordbox is running. Close it before changing playlists.'
     );
-    assert.equal(
-        requestErrorText(httpError(422, 'No library is loaded.'), 'Kein Scan.'),
-        'Kein Scan. Es ist keine Bibliothek geladen.'
-    );
+});
+
+test('a scan refused while the app shuts down has its own sentence', () => {
+    const own = 'No scan. The app is shutting down. Start it again first.';
+    assert.equal(requestErrorText(httpError(503, SHUTTING_DOWN_DETAIL), 'No scan.'), own);
+    assert.equal(requestErrorText(httpError(503), 'No scan.'), own);
+    // Another reason for a 503 is not called a shutdown.
+    assert.equal(requestErrorText(httpError(503, 'Busy.'), 'No scan.'), 'No scan. Busy.');
 });
 
 test('time left', () => {
     assert.equal(etaText(null), '');
-    assert.equal(etaText(20), 'noch unter 1 Min.');
-    assert.equal(etaText(90), 'noch etwa 2 Min.');
-    assert.equal(etaText(6600), 'noch etwa 1 Std. 50 Min.');
-    assert.equal(etaText(7200), 'noch etwa 2 Std.');
+    assert.equal(etaText(20), 'less than 1 min left');
+    assert.equal(etaText(90), 'about 2 min left');
+    assert.equal(etaText(6600), 'about 1 h 50 min left');
+    assert.equal(etaText(7200), 'about 2 h left');
 });
 
 test('scan progress and its end', () => {
@@ -149,30 +138,21 @@ test('scan progress and its end', () => {
     assert.equal(scanView({ state: 'idle' }), null);
     assert.deepEqual(
         scanView({ state: 'running', done: 999, total: 1000, stored: 990, failed: 9, eta_s: 90 }),
-        { percent: 99, text: '999 von 1000 Tracks, 9 ohne Ergebnis · noch etwa 2 Min.' }
+        { percent: 99, text: '999 of 1000 tracks, 9 without a result · about 2 min left' }
     );
     assert.equal(scanView({ state: 'preparing', done: 0, total: 0 }).percent, 0);
     assert.equal(
         scanView({ state: 'finished', done: 1, total: 1, stored: 1, failed: 0 }).text,
-        'Scan fertig: 1 Track neu erfasst.'
+        'Scan finished: 1 track added.'
     );
     assert.equal(
         scanView({ state: 'cancelled', done: 3, total: 9, stored: 3 }).text,
-        'Scan angehalten: 3 Tracks neu erfasst.'
+        'Scan stopped: 3 tracks added.'
     );
     const failed = scanView({ state: 'failed', error: 'The scan process keeps crashing.' });
     assert.equal(failed.isError, true);
-    assert.equal(failed.text, 'Scan abgebrochen: der Scan-Prozess stürzt immer wieder ab.');
-    const text = (error) => scanView({ state: 'failed', error }).text;
-    assert.equal(
-        text('The scan broke off (OSError).'),
-        'Scan abgebrochen: unerwarteter Fehler (OSError).'
-    );
-    assert.equal(
-        text('The scan could not start (OSError).'),
-        'Scan abgebrochen: er konnte nicht starten (OSError).'
-    );
-    assert.equal(text(null), 'Scan abgebrochen.');
+    assert.equal(failed.text, 'The scan process keeps crashing.');
+    assert.equal(scanView({ state: 'failed', error: null }).text, 'The scan failed.');
 });
 
 // The backend only counts a track without its file; without this the panel offers the same
@@ -188,13 +168,10 @@ test('a scan of a track whose file is gone says so', () => {
         missing: 1,
         failures: [],
     };
-    assert.equal(
-        scanView(status).text,
-        'Scan fertig: 0 Tracks neu erfasst, 1 Datei nicht gefunden.'
-    );
-    assert.match(scanView({ ...status, missing: 20 }).text, /, 20 Dateien nicht gefunden\.$/);
+    assert.equal(scanView(status).text, 'Scan finished: 0 tracks added, 1 file not found.');
+    assert.match(scanView({ ...status, missing: 20 }).text, /, 20 files not found\.$/);
     const asked = { jobId: 'j1', trackIds: ['5'] };
-    assert.equal(seedFailure(status, 5, asked), 'die Datei fehlt');
+    assert.equal(seedFailure(status, 5, asked), 'the file is gone');
     assert.equal(seedFailure({ ...status, missing: 0 }, '5', asked), '');
     assert.equal(seedFailure(status, '6', asked), '');
     assert.equal(seedFailure({ ...status, job_id: 'j2' }, '5', asked), '');
@@ -213,19 +190,9 @@ test('a row that names no local file needs no request', () => {
 
 test('why the seed track got no sound data', () => {
     const status = { failures: [{ track_id: '5', title: 'X', reason: 'the file is gone' }] };
-    assert.equal(seedFailure(status, 5), 'die Datei fehlt');
+    assert.equal(seedFailure(status, 5), 'the file is gone');
     assert.equal(seedFailure(status, '6'), '');
     assert.equal(seedFailure(null, '6'), '');
-    assert.equal(failureText('only 0.4 s of audible sound'), 'nur 0.4 s hörbarer Ton');
-    assert.equal(
-        failureText('the file cannot be read (LibsndfileError)'),
-        'die Datei ist nicht lesbar (LibsndfileError)'
-    );
-    assert.equal(
-        failureText('this file makes the scan process crash'),
-        'diese Datei bringt den Scan-Prozess zum Absturz'
-    );
-    assert.equal(failureText('something else'), 'something else');
 });
 
 test('the list asks again when the scan has something new, and only then', () => {
@@ -278,9 +245,8 @@ test('the store opens, replaces and closes the panel', () => {
     closeSimilarTracks();
 });
 
-// The API answers in English. A reworded sentence there would reach the user untranslated,
-// or turn "no sound data" into a plain error without the scan button.
-test('every translated phrase still exists in the backend', () => {
+// A reworded sentence would turn "no sound data" into a plain error without the scan button.
+test('every sentence the panel looks for still exists in the backend', () => {
     const read = (name) =>
         readFileSync(new URL(`../../../../app/${name}`, import.meta.url), 'utf8');
     const similar = read('recommender_similar.py');
@@ -288,41 +254,16 @@ test('every translated phrase still exists in the backend', () => {
         NO_FILE_DETAIL,
         NO_LIBRARY_VECTORS_DETAIL,
         NO_TRACK_VECTOR_DETAIL,
-        ...FILTER_PHRASES,
-        '"very similar"',
-        '"similar"',
-        '"roughly similar"',
-        'same tempo (',
-        'close tempo (',
-        'same key (',
-        'matching key (',
-        'same genre (',
-        'shared tags (',
-        'No similar track found',
-        ': no other track has sound data',
-        'Not filtered by ',
-        ': unknown for this track.',
-        'tracks have sound data, so the comparison is rough.',
-        'The seed track has none of the weighted properties.',
+        NO_MATCH_NOTE.replace(/: $/, ''),
+        NO_OTHER_NOTE,
+        '{} differ ',
+        '{} are ',
+        '{} have ',
+        'tracks have sound data',
     ]) {
         assert.ok(similar.includes(phrase), `recommender_similar.py lost: ${phrase}`);
     }
-    const builder = read('track_vector_builder.py') + read('track_vector_backfill.py');
-    for (const phrase of [
-        'the file is gone',
-        'the file cannot be read (',
-        'audio too short',
-        's of audible sound',
-        'no sound in the file',
-        'this file makes the scan process crash',
-        'The scan process keeps crashing.',
-        'The scan broke off (',
-        'The scan could not start (',
-    ]) {
-        assert.ok(builder.includes(phrase), `the scan lost: ${phrase}`);
-    }
-    assert.ok(read('main.py').includes(REKORDBOX_RUNS_DETAIL));
-    assert.ok(read('similar_routes.py').includes(NO_LIBRARY_DETAIL));
+    assert.ok(read('similar_routes.py').includes(SHUTTING_DOWN_DETAIL));
     const streaming = read('database.py').match(/^_STREAMING_PREFIXES = \((.+)\)$/m)[1];
     for (const [, prefix] of streaming.matchAll(/"([^"]+)"/g)) {
         assert.ok(hasNoLocalFile({ path: `${prefix}1` }), `streaming prefix unknown: ${prefix}`);

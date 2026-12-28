@@ -1,6 +1,6 @@
-// "Ähnliche Tracks": the panel beside the library list, opened from the right-click menu of
+// "Similar tracks": the panel beside the library list, opened from the right-click menu of
 // any track table (similarStore.js). Lists the library tracks that sound like the seed
-// track, with the reasons; play and "Zur Playlist hinzufügen" per row. Without sound data it
+// track, with the reasons; play and "Add to Playlist" per row. Without sound data it
 // offers the scan of the library and shows its progress. Texts and states: similarModel.js.
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, AudioLines, Loader2, Play, Plus, RefreshCw, Square, X } from 'lucide-react';
@@ -20,13 +20,14 @@ import {
     reasonsText,
     requestErrorText,
     scanView,
+    trackCount,
     wasAdded,
 } from './similarModel';
 import { openSimilarTracks } from './similarStore';
 import { useSimilarTracks } from './useSimilarTracks';
 
 const SCAN_HINT =
-    'Dafür wird jeder Track einmal angehört (etwa 1,6 s pro Track). Der Scan läuft im Hintergrund, lässt sich anhalten und macht später dort weiter.';
+    'The scan listens to every track once, about 1.6 s per track. It runs in the background. You can stop it and continue later.';
 
 const Message = ({ icon: Icon, title, children, spin = false }) => (
     <div className="flex flex-col items-center text-center gap-2 px-6 py-8">
@@ -60,7 +61,7 @@ const ScanProgress = ({ scan, onStop }) => {
                         disabled={scan.state === 'stopping'}
                         className="btn-ghost flex items-center gap-1 text-[11px] disabled:opacity-50"
                     >
-                        <Square size={10} /> Anhalten
+                        <Square size={10} /> Stop
                     </button>
                 )}
             </div>
@@ -68,7 +69,7 @@ const ScanProgress = ({ scan, onStop }) => {
                 <div
                     className="mt-1.5 h-1 rounded-full bg-mx-deepest overflow-hidden"
                     role="progressbar"
-                    aria-label="Klangdaten-Scan"
+                    aria-label="Sound scan"
                     aria-valuenow={view.percent}
                     aria-valuemin={0}
                     aria-valuemax={100}
@@ -89,8 +90,8 @@ const ResultRow = ({ track, onPlay, onAdd, onMenu }) => (
         <button
             type="button"
             onClick={() => onPlay(track)}
-            title="Abspielen"
-            aria-label={`${track.title} abspielen`}
+            title="Play"
+            aria-label={`Play ${track.title}`}
             className="mt-0.5 p-1 text-ink-muted hover:text-amber2"
         >
             <Play size={12} className="fill-current" />
@@ -107,15 +108,15 @@ const ResultRow = ({ track, onPlay, onAdd, onMenu }) => (
             </p>
         </div>
         <div className="shrink-0 text-right font-mono text-[11px]">
-            <p className="text-ink-primary font-bold">{matchPercent(track.score)} %</p>
+            <p className="text-ink-primary font-bold">{matchPercent(track.score)}%</p>
             <p className="text-amber2">{formatBpm(track.bpm)}</p>
             <p className="text-ink-secondary">{track.camelot || '-'}</p>
         </div>
         <button
             type="button"
             onClick={(e) => onAdd(e, track)}
-            title="Zur Playlist hinzufügen"
-            aria-label={`${track.title} zur Playlist hinzufügen`}
+            title="Add to Playlist"
+            aria-label={`Add ${track.title} to a playlist`}
             className="mt-0.5 p-1 text-ink-muted hover:text-amber2"
         >
             <Plus size={13} />
@@ -152,7 +153,7 @@ export default function SimilarPanel({ seed, onPlayTrack, onClose, raised = fals
         } catch (e) {
             // 409: one runs already; its progress shows with the next poll.
             if (e.response?.status !== 409) {
-                toast.error(requestErrorText(e, 'Der Scan konnte nicht gestartet werden.'));
+                toast.error(requestErrorText(e, 'The scan could not be started.'));
             }
         } finally {
             setStarting(false);
@@ -165,7 +166,7 @@ export default function SimilarPanel({ seed, onPlayTrack, onClose, raised = fals
         } catch (e) {
             // 409: it ended by itself in the meantime.
             if (e.response?.status !== 409) {
-                toast.error(requestErrorText(e, 'Der Scan konnte nicht angehalten werden.'));
+                toast.error(requestErrorText(e, 'The scan could not be stopped.'));
             }
         }
     };
@@ -175,12 +176,12 @@ export default function SimilarPanel({ seed, onPlayTrack, onClose, raised = fals
             const res = await api.get(`/api/track/${encodeURIComponent(track.track_id)}`);
             onPlayTrack({ ...res.data, id: track.track_id }); // the row comes without its id
         } catch (e) {
-            toast.error(requestErrorText(e, 'Der Track konnte nicht geladen werden.'));
+            toast.error(requestErrorText(e, 'The track could not be loaded.'));
         }
     };
 
     const addToPlaylist = async (playlist, track) => {
-        const failed = `Nicht zu "${playlist.Name}" hinzugefügt.`;
+        const failed = `Not added to "${playlist.Name}".`;
         try {
             const res = await api.post('/api/playlists/add-track', {
                 pid: String(playlist.ID),
@@ -190,7 +191,7 @@ export default function SimilarPanel({ seed, onPlayTrack, onClose, raised = fals
                 toast.error(failed);
                 return;
             }
-            toast.success(`"${track.title}" zu "${playlist.Name}" hinzugefügt`);
+            toast.success(`Added "${track.title}" to "${playlist.Name}"`);
             // The library view re-reads the open playlist, which may be this one.
             announceLibraryTracksChanged([{ id: track.track_id }]);
         } catch (e) {
@@ -225,12 +226,12 @@ export default function SimilarPanel({ seed, onPlayTrack, onClose, raised = fals
 
     return (
         <aside
-            aria-label="Ähnliche Tracks"
+            aria-label="Similar tracks"
             className={`absolute right-0 top-0 w-96 flex flex-col bg-mx-panel border-l border-line-subtle z-20 ${raised ? 'bottom-20' : 'bottom-0'}`}
         >
             <header className="flex items-start gap-2 px-3 py-2 border-b border-line-subtle">
                 <div className="flex-1 min-w-0">
-                    <p className="mx-caption">Ähnliche Tracks</p>
+                    <p className="mx-caption">Similar tracks</p>
                     <p className="text-[12px] text-ink-primary truncate" title={seed.Title}>
                         {seed.Title || '-'}
                     </p>
@@ -241,8 +242,8 @@ export default function SimilarPanel({ seed, onPlayTrack, onClose, raised = fals
                 <button
                     type="button"
                     onClick={() => search()}
-                    title="Neu suchen"
-                    aria-label="Neu suchen"
+                    title="Search again"
+                    aria-label="Search again"
                     className="p-1 text-ink-muted hover:text-ink-primary"
                 >
                     <RefreshCw size={13} />
@@ -250,8 +251,8 @@ export default function SimilarPanel({ seed, onPlayTrack, onClose, raised = fals
                 <button
                     type="button"
                     onClick={onClose}
-                    title="Schließen"
-                    aria-label="Ähnliche Tracks schließen"
+                    title="Close"
+                    aria-label="Close similar tracks"
                     className="p-1 text-ink-muted hover:text-ink-primary"
                 >
                     <X size={14} />
@@ -262,26 +263,26 @@ export default function SimilarPanel({ seed, onPlayTrack, onClose, raised = fals
 
             <div className="flex-1 min-h-0 overflow-y-auto">
                 {view.kind === 'loading' && (
-                    <Message icon={Loader2} spin title="Suche ähnliche Tracks…" />
+                    <Message icon={Loader2} spin title="Searching for similar tracks…" />
                 )}
                 {view.kind === 'no-file' && (
-                    <Message icon={AlertTriangle} title="Dieser Track hat keine lokale Datei.">
-                        <Hint>Ohne Datei lässt sich sein Klang nicht vergleichen.</Hint>
+                    <Message icon={AlertTriangle} title="This track has no local file.">
+                        <Hint>Without a file its sound cannot be compared.</Hint>
                     </Message>
                 )}
                 {view.kind === 'no-library-vectors' && (
-                    <Message icon={AudioLines} title="Noch keine Klangdaten in der Bibliothek.">
+                    <Message icon={AudioLines} title="No track in the library has sound data yet.">
                         <Hint>{SCAN_HINT}</Hint>
-                        {!running && startButton('Bibliothek scannen')}
+                        {!running && startButton('Scan library')}
                     </Message>
                 )}
                 {view.kind === 'no-track-vector' && (
-                    <Message icon={AudioLines} title="Dieser Track hat noch keine Klangdaten.">
-                        {failure && <Hint>Beim letzten Scan: {failure}.</Hint>}
+                    <Message icon={AudioLines} title="This track has no sound data yet.">
+                        {failure && <Hint>Last scan: {failure}.</Hint>}
                         {!running && (
                             <>
-                                {startButton('Nur diesen Track scannen', [seedId])}
-                                {startButton('Bibliothek scannen', undefined, 'btn-secondary')}
+                                {startButton('Scan this track only', [seedId])}
+                                {startButton('Scan library', undefined, 'btn-secondary')}
                             </>
                         )}
                     </Message>
@@ -293,12 +294,12 @@ export default function SimilarPanel({ seed, onPlayTrack, onClose, raised = fals
                             onClick={() => search()}
                             className="btn-secondary text-[12px]"
                         >
-                            Erneut versuchen
+                            Try again
                         </button>
                     </Message>
                 )}
                 {view.kind === 'empty' && (
-                    <Message icon={AudioLines} title="Kein ähnlicher Track gefunden.">
+                    <Message icon={AudioLines} title="No similar track found.">
                         <Hint>{noteText(answer.note)}</Hint>
                     </Message>
                 )}
@@ -327,9 +328,9 @@ export default function SimilarPanel({ seed, onPlayTrack, onClose, raised = fals
             {answer?.unanalysed_count > 0 && !running && (
                 <footer className="flex items-center gap-2 px-3 py-2 border-t border-line-subtle">
                     <p className="flex-1 text-[11px] text-ink-muted">
-                        {answer.unanalysed_count} Tracks ohne Klangdaten fehlen im Vergleich.
+                        Not compared: {trackCount(answer.unanalysed_count)} without sound data.
                     </p>
-                    {startButton('Scannen', undefined, 'btn-secondary')}
+                    {startButton('Scan', undefined, 'btn-secondary')}
                 </footer>
             )}
             {menu.render(buildMenu)}

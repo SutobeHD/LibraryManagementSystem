@@ -1,7 +1,6 @@
-// Logic of the "Ähnliche Tracks" panel: which state it shows and every text in it. Pure, so
-// node:test covers it. The API answers in English; the sentences translated here come from
-// app/recommender_similar.py, app/track_vector_builder.py, app/track_vector_backfill.py and
-// app/main.py (similarModel.test.js fails when one of them changes there). Anything unknown is shown as the API wrote it.
+// Logic of the "Similar tracks" panel: which state it shows and every text in it. Pure, so
+// node:test covers it. Reasons, notes and failures come from the API as English sentences and
+// are only trimmed here; similarModel.test.js fails when one this file looks for changes there.
 
 /** Newly stored tracks after which a panel without results asks again during a scan. */
 export const RELOAD_EVERY_STORED = 25;
@@ -25,113 +24,36 @@ export const formatBpm = (bpm) => (Number(bpm) > 0 ? Number(bpm).toFixed(2) : '-
 
 export const etaText = (seconds) => {
     if (seconds == null || !Number.isFinite(Number(seconds))) return '';
-    if (seconds < 60) return 'noch unter 1 Min.';
+    if (seconds < 60) return 'less than 1 min left';
     const minutes = Math.round(seconds / 60);
     const h = Math.floor(minutes / 60);
     const m = minutes % 60;
-    return `noch etwa ${[h && `${h} Std.`, m && `${m} Min.`].filter(Boolean).join(' ')}`;
+    return `about ${[h && `${h} h`, m && `${m} min`].filter(Boolean).join(' ')} left`;
 };
 
-const tracks = (n) => `${n} ${n === 1 ? 'Track' : 'Tracks'}`;
+export const trackCount = (n) => `${n} ${n === 1 ? 'track' : 'tracks'}`;
 
 // ── Reasons and notes ────────────────────────────────────────────────────────
 
-const SOUND_LABEL = {
-    timbre: 'Klang',
-    harmony: 'Harmonien',
-    brightness: 'Helligkeit',
-    dynamics: 'Lautheit und Dynamik',
-};
+const capitalized = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
-const SOUND_LEVEL = [
-    ['very similar ', 'sehr ähnlich'],
-    ['roughly similar ', 'entfernt ähnlich'],
-    ['similar ', 'ähnlich'],
-];
+export const reasonsText = (reasons) =>
+    (reasons || []).map(({ text }) => capitalized(String(text || ''))).join(' · ');
 
-const REASON_START = [
-    ['same tempo', 'Gleiches Tempo'],
-    ['close tempo', 'Nahes Tempo'],
-    ['same key', 'Gleiche Tonart'],
-    ['matching key', 'Passende Tonart'],
-    ['same genre', 'Gleiches Genre'],
-    ['shared tags', 'Gemeinsame Tags'],
-];
+export const NO_MATCH_NOTE = 'No similar track found: ';
+export const NO_OTHER_NOTE = 'no other track has sound data';
 
-export const reasonText = ({ feature, text } = {}) => {
-    const raw = String(text || '');
-    if (SOUND_LABEL[feature]) {
-        const level = SOUND_LEVEL.find(([start]) => raw.startsWith(start));
-        return level ? `${SOUND_LABEL[feature]}: ${level[1]}` : raw;
-    }
-    const hit = REASON_START.find(([start]) => raw.startsWith(`${start} (`));
-    if (!hit) return raw;
-    const values = raw.slice(hit[0].length + 1);
-    // Only numbers and keys are joined by "and"; a genre may carry the word itself.
-    const isPair = feature === 'tempo' || feature === 'key';
-    return `${hit[1]} ${isPair ? values.replace(' and ', ' und ') : values}`;
-};
+// The API counts in the plural ("1 are by the same artist").
+const SINGULAR = { differ: 'differs', are: 'is', have: 'has' };
 
-export const reasonsText = (reasons) => (reasons || []).map(reasonText).join(' · ');
-
-// API words -> [one track, several tracks]
-const FILTERED = {
-    'differ too much in tempo': ['weicht im Tempo zu stark ab', 'weichen im Tempo zu stark ab'],
-    'differ too much in length': [
-        'weicht in der Länge zu stark ab',
-        'weichen in der Länge zu stark ab',
-    ],
-    'are by the same artist': ['ist vom selben Artist', 'sind vom selben Artist'],
-    'are in a playlist with this track': [
-        'steht mit diesem Track in einer Playlist',
-        'stehen mit diesem Track in einer Playlist',
-    ],
-    'have another key': ['hat eine andere Tonart', 'haben eine andere Tonart'],
-    'have too little in common': ['hat zu wenig gemeinsam', 'haben zu wenig gemeinsam'],
-};
-export const FILTER_PHRASES = Object.keys(FILTERED);
-
-const UNKNOWN_WORD = { tempo: 'Tempo', length: 'Länge', key: 'Tonart' };
-
-const filteredText = (part) => {
-    const [, n, words] = part.match(/^(\d+) (.+)$/) || [];
-    const german = FILTERED[words];
-    return german ? `${n} ${german[n === '1' ? 0 : 1]}` : part;
-};
-
-const NOTE_RULES = [
-    [
-        /No similar track found: no other track has sound data\./,
-        () => 'Noch kein anderer Track hat Klangdaten.',
-    ],
-    [
-        /No similar track found: ([^.]+)\./,
-        (_, parts) =>
-            `Von den Tracks mit Klangdaten passt keiner: ${parts
-                .split(', ')
-                .map(filteredText)
-                .join(', ')}.`,
-    ],
-    [
-        /Not filtered by ([^:]+): unknown for this track\./,
-        (_, names) =>
-            `Nicht gefiltert nach ${names
-                .split(' and ')
-                .map((name) => UNKNOWN_WORD[name] || name)
-                .join(' und ')}: bei diesem Track unbekannt.`,
-    ],
-    [
-        /Only (\d+) tracks have sound data, so the comparison is rough\./,
-        (_, n) =>
-            `Erst ${tracks(Number(n))} mit Klangdaten, der Vergleich ist deshalb noch ungenau.`,
-    ],
-    [
-        /The seed track has none of the weighted properties\./,
-        () => 'Bei diesem Track fehlen alle Angaben für den Vergleich.',
-    ],
-];
-
-export const noteText = (note) => translate(NOTE_RULES, note);
+/** The note without the "nothing found" the panel says itself, and with a correct singular. */
+export const noteText = (note) =>
+    (note || '')
+        .replace(`${NO_MATCH_NOTE}${NO_OTHER_NOTE}`, capitalized(NO_OTHER_NOTE))
+        .replace(NO_MATCH_NOTE, 'None of the tracks with sound data fits: ')
+        .replace(/\b1 (tracks )?(differ|are|have)\b/g, (_, noun, verb) =>
+            [1, noun && 'track', SINGULAR[verb]].filter(Boolean).join(' ')
+        );
 
 // ── Request errors and the panel state ───────────────────────────────────────
 
@@ -140,22 +62,22 @@ const detailOf = (error) => {
     return typeof detail === 'string' ? detail : '';
 };
 
-export const REKORDBOX_RUNS_DETAIL = 'Rekordbox is running. Close it before ';
-export const NO_LIBRARY_DETAIL = 'No library is loaded.';
+export const SHUTTING_DOWN_DETAIL = 'The app is shutting down.';
 
 /** A readable sentence for a failed request; `fallback` when nothing better is known. */
 export const requestErrorText = (error, fallback) => {
     const status = error?.response?.status;
-    if (error?.code === 'ECONNABORTED') return 'Das Backend hat nicht rechtzeitig geantwortet.';
-    if (!error?.response) return 'Das Backend ist nicht erreichbar.';
-    if (status === 401) return 'Die Sitzung ist abgelaufen. Bitte die App neu starten.';
-    if (status === 404) return 'Der Track steht nicht mehr in der Bibliothek.';
+    if (error?.code === 'ECONNABORTED') return 'The backend did not answer in time.';
+    if (!error?.response) return 'The backend cannot be reached.';
+    if (status === 401) return 'The session has expired. Restart the app.';
+    if (status === 404) return 'The track is no longer in the library.';
     const detail = detailOf(error);
-    if (detail.startsWith(REKORDBOX_RUNS_DETAIL)) {
-        return `${fallback} Rekordbox läuft gerade, bitte zuerst schließen.`;
+    if (status === 503 && (!detail || detail === SHUTTING_DOWN_DETAIL)) {
+        return `${fallback} The app is shutting down. Start it again first.`;
     }
-    if (detail === NO_LIBRARY_DETAIL) return `${fallback} Es ist keine Bibliothek geladen.`;
-    return detail ? `${fallback} (${detail})` : fallback;
+    if (!detail) return fallback;
+    // A full sentence ("Rekordbox is running. Close it before …") stands on its own.
+    return detail.endsWith('.') ? `${fallback} ${detail}` : `${fallback} (${detail})`;
 };
 
 const STREAMING_PATH = /^(soundcloud|spotify|tidal|beatport):/;
@@ -180,7 +102,7 @@ export const viewState = ({ error, data, noFile }) => {
         if (detail.startsWith(NO_TRACK_VECTOR_DETAIL)) return { kind: 'no-track-vector' };
         return {
             kind: 'error',
-            text: requestErrorText(error, 'Die Suche nach ähnlichen Tracks ist fehlgeschlagen.'),
+            text: requestErrorText(error, 'The search for similar tracks failed.'),
         };
     }
     if (!data) return { kind: 'loading' };
@@ -189,65 +111,28 @@ export const viewState = ({ error, data, noFile }) => {
 
 // ── Sound scan (POST/GET /api/track-vectors/backfill) ────────────────────────
 
-const FAILURE_REASON = [
-    [/^the file is gone$/, () => 'die Datei fehlt'],
-    [/^the file cannot be read \((.+)\)$/, (_, why) => `die Datei ist nicht lesbar (${why})`],
-    [/^audio too short$/, () => 'der Track ist zu kurz'],
-    [/^only ([\d.]+) s of audible sound$/, (_, s) => `nur ${s} s hörbarer Ton`],
-    [/^no sound in the file$/, () => 'die Datei enthält keinen Ton'],
-    [
-        /^this file makes the scan process crash$/,
-        () => 'diese Datei bringt den Scan-Prozess zum Absturz',
-    ],
-];
-
-const RUN_ERROR = [
-    [/^The scan process keeps crashing\.$/, () => 'der Scan-Prozess stürzt immer wieder ab.'],
-    [/^The scan broke off \((.+)\)\.$/, (_, why) => `unerwarteter Fehler (${why}).`],
-    [/^The scan could not start \((.+)\)\.$/, (_, why) => `er konnte nicht starten (${why}).`],
-];
-
-const translate = (rules, text) =>
-    rules.reduce((result, [pattern, german]) => result.replace(pattern, german), text || '');
-
-export const failureText = (reason) => translate(FAILURE_REASON, reason);
-
 /** Progress and result line of the scan; null when none ran since the app started. */
 export const scanView = (status) => {
     if (!status || status.state === 'idle') return null;
     const { state, done = 0, total = 0, stored = 0, failed = 0, missing = 0 } = status;
     const percent = total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0;
-    const failedText = failed ? `, ${failed} ohne Ergebnis` : '';
+    const failedText = failed ? `, ${failed} without a result` : '';
     // Tracks whose file is gone are only counted, `failures` does not list them.
-    const missingText = missing
-        ? `, ${missing} ${missing === 1 ? 'Datei' : 'Dateien'} nicht gefunden`
-        : '';
-    if (state === 'preparing') return { percent: 0, text: 'Scan wird vorbereitet…' };
-    if (state === 'stopping') return { percent, text: 'Scan wird angehalten…' };
+    const missingText = missing ? `, ${missing} ${missing === 1 ? 'file' : 'files'} not found` : '';
+    const result = `${trackCount(stored)} added${failedText}${missingText}.`;
+    if (state === 'preparing') return { percent: 0, text: 'Preparing the scan…' };
+    if (state === 'stopping') return { percent, text: 'Stopping the scan…' };
     if (state === 'running') {
         const eta = etaText(status.eta_s);
         return {
             percent,
-            text: `${done} von ${tracks(total)}${failedText}${eta ? ` · ${eta}` : ''}`,
+            text: `${done} of ${trackCount(total)}${failedText}${eta ? ` · ${eta}` : ''}`,
         };
     }
-    if (state === 'cancelled') {
-        return {
-            percent,
-            text: `Scan angehalten: ${tracks(stored)} neu erfasst${failedText}${missingText}.`,
-        };
-    }
-    if (state === 'failed') {
-        return {
-            percent,
-            text: `Scan abgebrochen${status.error ? `: ${translate(RUN_ERROR, status.error)}` : '.'}`,
-            isError: true,
-        };
-    }
-    return {
-        percent: 100,
-        text: `Scan fertig: ${tracks(stored)} neu erfasst${failedText}${missingText}.`,
-    };
+    if (state === 'cancelled') return { percent, text: `Scan stopped: ${result}` };
+    if (state === 'failed')
+        return { percent, text: status.error || 'The scan failed.', isError: true };
+    return { percent: 100, text: `Scan finished: ${result}` };
 };
 
 /**
@@ -258,10 +143,10 @@ export const scanView = (status) => {
 export const seedFailure = (status, trackId, asked) => {
     const isSeed = (id) => String(id) === String(trackId);
     const failure = (status?.failures || []).find((f) => isSeed(f.track_id));
-    if (failure) return failureText(failure.reason);
+    if (failure) return failure.reason;
     const onlySeed = asked?.trackIds?.length === 1 && isSeed(asked.trackIds[0]);
     const fileGone = onlySeed && asked.jobId === status?.job_id && status?.missing > 0;
-    return fileGone ? 'die Datei fehlt' : '';
+    return fileGone ? 'the file is gone' : '';
 };
 
 /**

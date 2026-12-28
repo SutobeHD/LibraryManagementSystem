@@ -227,10 +227,10 @@
 | `frontend/src/components/shared/menuActions.js` | Side effects shared by context-menu items: clipboard, Explorer, external links. |
 | `frontend/src/components/shared/seededWaveform.js` | seededWaveform — deterministic pseudo-waveform generator + painter. |
 | `frontend/src/components/shared/viewMenus.js` | Item builders for every right-click menu in the app (shared/ContextMenu.jsx renders |
-| `frontend/src/components/similar/similarModel.js` | Logic of the "Ähnliche Tracks" panel: which state it shows and every text in it. |
+| `frontend/src/components/similar/similarModel.js` | Logic of the "Similar tracks" panel: which state it shows and every text in it. |
 | `frontend/src/components/similar/similarModel.test.js` | *(no module docstring)* |
-| `frontend/src/components/similar/similarStore.js` | Which track the "Ähnliche Tracks" panel belongs to (null = closed). |
-| `frontend/src/components/similar/useSimilarTracks.js` | Data of the "Ähnliche Tracks" panel: the ranked list of one seed track and the sound scan |
+| `frontend/src/components/similar/similarStore.js` | Which track the "Similar tracks" panel belongs to (null = closed). |
+| `frontend/src/components/similar/useSimilarTracks.js` | Data of the "Similar tracks" panel: the ranked list of one seed track and the sound scan |
 | `frontend/src/components/trackEditor/cueMarkers.js` | Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a |
 | `frontend/src/components/trackEditor/editorKeys.js` | Key matching of the Track-Editor page. |
 | `frontend/src/components/trackEditor/editorModel.js` | Pure helpers of the Track-Editor page: times, list order, grid and status texts. |
@@ -376,7 +376,7 @@
 | `frontend/src/components/shared/ContextMenu.jsx` | App-wide right-click menu. |
 | `frontend/src/components/shared/GlobalContextMenu.jsx` | Two jobs: |
 | `frontend/src/components/shared/WaveformMiniCanvas.jsx` | WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared across WaveformOverview (DAW mini-m… |
-| `frontend/src/components/similar/SimilarPanel.jsx` | "Ähnliche Tracks": the panel beside the library list, opened from the right-click menu of |
+| `frontend/src/components/similar/SimilarPanel.jsx` | "Similar tracks": the panel beside the library list, opened from the right-click menu of |
 | `frontend/src/components/trackEditor/CueList.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/CuePads.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/EditorTrackList.jsx` | Track list of the page: the Collection, one playlist, or the list a track was opened from elsewhere (`opened`… |

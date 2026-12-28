@@ -104,7 +104,7 @@ export function trackMenuItems(track, a) {
         sep,
         a.similar && {
             id: 'similar',
-            label: 'Ähnliche Tracks',
+            label: 'Similar tracks',
             icon: AudioLines,
             disabled: id == null,
             onSelect: () => a.similar(track),
@@ -168,29 +168,29 @@ export function trackMenuItems(track, a) {
     ]);
 }
 
-// ── "Ähnliche Tracks" panel: result rows (similar/SimilarPanel) ───────────────
+// ── "Similar tracks" panel: result rows (similar/SimilarPanel) ───────────────
 
 /** a: { play?(track), similar?(track), playlists, addToPlaylist(playlist, track) } */
 export function similarRowMenuItems(track, a) {
     return normalizeItems([
-        a.play && { id: 'play', label: 'Abspielen', icon: Play, onSelect: () => a.play(track) },
+        a.play && { id: 'play', label: 'Play', icon: Play, onSelect: () => a.play(track) },
         a.similar && {
             id: 'similar',
-            label: 'Ähnliche Tracks',
+            label: 'Similar tracks',
             icon: AudioLines,
             onSelect: () => a.similar(track),
         },
         sep,
         {
             id: 'add-to-playlist',
-            label: 'Zur Playlist hinzufügen',
+            label: 'Add to Playlist',
             icon: Plus,
             tone: 'ok',
             disabled: a.playlists.length === 0,
-            title: a.playlists.length === 0 ? 'Keine Playlist vorhanden' : undefined,
+            title: a.playlists.length === 0 ? 'There is no playlist yet' : undefined,
             searchable: true,
-            searchPlaceholder: 'Suchen…',
-            emptyLabel: 'Keine Playlist gefunden',
+            searchPlaceholder: 'Search…',
+            emptyLabel: 'No playlist found',
             children: a.playlists.map((pl) => ({
                 id: `playlist-${pl.ID}`,
                 label: pl.Name,

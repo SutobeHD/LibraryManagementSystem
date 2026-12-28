@@ -210,7 +210,7 @@ test('flyouts flip by their real size, not by a minimum', () => {
     assert.equal(narrow.right, true);
 });
 
-// ── "Ähnliche Tracks" panel: result rows ─────────────────────────────────────
+// ── "Similar tracks" panel: result rows ─────────────────────────────────────
 
 test('similar track row: play, similar and add to playlist hand over the row', () => {
     const row = { track_id: '9', title: 'Ghosts' };

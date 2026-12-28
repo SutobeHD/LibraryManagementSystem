@@ -448,7 +448,7 @@ If `recommender-taste-llm-audio` later picks Option B, this doc upgrades by chan
 - Same recall check as on 2026-12-26 (344 songs, seed 2) with the default weights of the four sound parts, columns standardised over the excerpts. This is the script's own sum, not `find_similar`: negative cosines are not clipped to 0, and tempo, key, tags and genre are left out. Result: 205 first / 239 in the top 3 (60 % / 69 %). Equal weights 196 / 234, one cosine 212 / 246: the three are close, the weights do no harm here. Raw columns with these weights 167 / 208, so standardising matters.
 
 ### 2026-12-28 — T-8
-- Built `frontend/src/components/similar/` (`SimilarPanel.jsx`, `useSimilarTracks.js`, `similarModel.js` with node tests, `similarStore.js`), the entry "Ähnliche Tracks" in `trackMenuItems` and `similarRowMenuItems` in `shared/viewMenus.js`. One handler line in `TrackTable.jsx`, the mount in `main.jsx`. No new dependency, no backend change.
+- Built `frontend/src/components/similar/` (`SimilarPanel.jsx`, `useSimilarTracks.js`, `similarModel.js` with node tests, `similarStore.js`), the entry "Similar tracks" in `trackMenuItems` and `similarRowMenuItems` in `shared/viewMenus.js`. One handler line in `TrackTable.jsx`, the mount in `main.jsx`. No new dependency, no backend change.
 - Run on a copy of the real library (5,075 tracks) through the real routes, the answers fed to the panel's own functions and rendered to HTML: no sound data -> start button; scan of 13 real tracks 33 s, 0 failed, progress 0 -> 100 %; then 11 hits with reasons for the seed; a seed whose 12 candidates are all filtered out -> "no match" with the counts; unknown track -> error text. Adding a hit to a playlist: 18 -> 19 tracks; an unknown playlist answers 200 with `status: error` and is reported as a failure.
 - Surprise: `GET /api/track/{id}` returns the row without its id; the panel adds it before it hands the row to the player.
 - Surprise: hits share tags such as `BadFormat`, which say something about the file, not the sound. The ranking counts them (weight question, T-10).
@@ -602,7 +602,7 @@ GATE C checklist: confirm OQ3/4/5/11 defaults locked pre-T1.
 
 **Deviations of T-8 from the plan (2026-12-28):**
 - The panel is docked beside the view (not a dialog), mounted once in `main.jsx`, so every `TrackTable` opens the same one. It shows beside the Library and Artists views and the three Utilities tabs with a track table (Low Quality, Lost, No Cover). It is hidden everywhere else (editor, ranking, the other Utilities tabs, …) and comes back with them.
-- The texts are German, the API stays English: `similarModel.js` translates the known sentences and shows an unknown one as it is. A node test reads the backend sources and fails when a sentence changes.
+- All texts are English (user decision 2026-12-28). `similarModel.js` shows the sentences of the API and only trims them. A node test reads the backend sources and fails when a sentence it looks for changes.
 - Filters and weights are not adjustable in the panel; it uses the defaults of the route.
 
 **Result**: `implemented` | `superseded` | `abandoned`

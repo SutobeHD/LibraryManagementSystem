@@ -3161,7 +3161,7 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 - `trackPathOf()`
 - `artistTitle()`
 - `trackMenuItems()` — ── Library: track rows (TrackTable) ───────────────────────────────────────── a: { play?, openInTra…
-- `columnMenuItems()` — ── "Ähnliche Tracks" panel: result rows (similar/SimilarPanel) ─────────────── export function simi…
+- `columnMenuItems()` — ── "Similar tracks" panel: result rows (similar/SimilarPanel) ─────────────── export function simil…
 - `playlistMenuItems()` — ── Library: playlist tree (PlaylistBrowser) ───────────────────────────────── export const isRootNo…
 - `catalogViewMenuItems()` — ── Library: label / album cards (MetadataView) ────────────────────────────── export function catal…
 - `rankingSourceMenuItems()` — ── Ranking: source list ───────────────────────────────────────────────────── source: { name, folde…
@@ -3177,20 +3177,18 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 
 ### `frontend/src/components/similar/similarModel.js`
 
-Logic of the "Ähnliche Tracks" panel: which state it shows and every text in it.
+Logic of the "Similar tracks" panel: which state it shows and every text in it.
 
-- `formatBpm()` — Logic of the "Ähnliche Tracks" panel: which state it shows and every text in it.
+- `formatBpm()` — Logic of the "Similar tracks" panel: which state it shows and every text in it.
 - `etaText()`
-- `reasonText()`
+- `trackCount()`
 - `reasonsText()`
-- `FILTER_PHRASES()`
-- `noteText()`
-- `REKORDBOX_RUNS_DETAIL()`
-- `NO_LIBRARY_DETAIL()`
-- `hasNoLocalFile()` — export const requestErrorText = (error, fallback) => { const status = error?.response?.status; if (…
+- `NO_MATCH_NOTE()`
+- `NO_OTHER_NOTE()`
+- `requestErrorText()` — export const noteText = (note) => (note || '') .replace(`${NO_MATCH_NOTE}${NO_OTHER_NOTE}`, capital…
+- `hasNoLocalFile()` — True when the row itself says there is no local file, so the backend need not be asked.
 - `viewState()` — What the panel shows.
-- `failureText()`
-- `seedFailure()` — export const scanView = (status) => { if (!status || status.state === 'idle') return null; const { …
+- `seedFailure()` — ── Sound scan (POST/GET /api/track-vectors/backfill) ──────────────────────── export const scanView…
 - `needsReload()` — Whether the answer on screen is older than the scan's results: always after a run ended, and every …
 - `wasAdded()` — ── Playlists ──────────────────────────────────────────────────────────────── export const normalPl…
 
@@ -3200,7 +3198,7 @@ Logic of the "Ähnliche Tracks" panel: which state it shows and every text in it
 
 ### `frontend/src/components/similar/similarStore.js`
 
-Which track the "Ähnliche Tracks" panel belongs to (null = closed).
+Which track the "Similar tracks" panel belongs to (null = closed).
 
 - `openSimilarTracks()`
 - `closeSimilarTracks()`
@@ -3210,7 +3208,7 @@ Which track the "Ähnliche Tracks" panel belongs to (null = closed).
 
 ### `frontend/src/components/similar/useSimilarTracks.js`
 
-Data of the "Ähnliche Tracks" panel: the ranked list of one seed track and the sound scan
+Data of the "Similar tracks" panel: the ranked list of one seed track and the sound scan
 
 - `useSimilarTracks()`
 
@@ -3401,7 +3399,7 @@ Frontend-wide constants.
 - `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
 - `LIBRARY_NOTICE_TOAST_MS()`
 - `LIBRARY_NOTICE_SEEN_KEY()`
-- `SIMILAR_RESULT_LIMIT()` — "Ähnliche Tracks" panel: tracks asked for, and the wait for the ranking (the first call after a sta…
+- `SIMILAR_RESULT_LIMIT()` — "Similar tracks" panel: tracks asked for, and the wait for the ranking (the first call after a star…
 - `SIMILAR_TIMEOUT_MS()`
 - `TRACK_VECTOR_BACKFILL_ENDPOINT()` — Sound scan the panel starts and polls; `/cancel` below it stops the run.
 - `UTIL_TRACK_TABLE_TABS()` — The Utilities tabs with a track table; the panel shows beside these only.
@@ -4089,7 +4087,7 @@ WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared acro
 
 ### `frontend/src/components/similar/SimilarPanel.jsx`
 
-"Ähnliche Tracks": the panel beside the library list, opened from the right-click menu of
+"Similar tracks": the panel beside the library list, opened from the right-click menu of
 
 ### `frontend/src/components/trackEditor/CueList.jsx`
 

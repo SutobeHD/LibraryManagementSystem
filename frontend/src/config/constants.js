@@ -255,7 +255,7 @@ export const LIBRARY_NOTICES_INTERVAL_MS = 5000;
 export const LIBRARY_NOTICE_TOAST_MS = 30_000;
 export const LIBRARY_NOTICE_SEEN_KEY = 'lms.libraryNoticeSeen';
 
-// "Ähnliche Tracks" panel: tracks asked for, and the wait for the ranking (the first call
+// "Similar tracks" panel: tracks asked for, and the wait for the ranking (the first call
 // after a start reads the features of the whole library).
 export const SIMILAR_RESULT_LIMIT = 20;
 export const SIMILAR_TIMEOUT_MS = 30_000;
