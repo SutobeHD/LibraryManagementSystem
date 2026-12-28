@@ -245,23 +245,30 @@ def _take_version(words: list[str], parts: _Parts, *, anywhere: bool = False) ->
     return True
 
 
+def _is_live(folded: str, words: str, noisy: bool) -> bool:
+    """A live note. Next to release noise "live" may stand anywhere ("Official Live Video")."""
+    if _LIVE_RE.search(folded) or _LIVE_RE.search(words):
+        return True
+    return noisy and "live" in words.split()
+
+
 def _take(text: str, parts: _Parts) -> bool:
     """Sort one bracket / dash part. False = it belongs to the title."""
     folded = fold(text)
     if not folded or _FEAT_RE.match(folded):
         return True
-    for pattern, variant in (
-        (_ALTERED_RE, "altered"),
-        (_LIVE_RE, "live"),
-        (_PREVIEW_RE, "preview"),
+    words = _without_noise(folded)
+    noisy = _NOISE_PART_RE.search(folded) is not None
+    for variant, found in (
+        ("altered", _ALTERED_RE.search(folded)),
+        ("live", _is_live(folded, words, noisy)),
+        ("preview", _PREVIEW_RE.search(folded)),
     ):
-        if pattern.search(folded):
+        if found:
             parts.variants.add(variant)
             return True
-    words = _without_noise(folded)
     if not words or _NOISE_RE.match(words):
         return True
-    noisy = _NOISE_PART_RE.search(folded) is not None
     if _take_version(words.split(), parts, anywhere=noisy):
         return True
     return noisy or bool(_CATALOGUE_RE.match(words))

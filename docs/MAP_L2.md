@@ -6066,6 +6066,7 @@ Extended finder: scoring, library index, store, SoundCloud run and routes.
 - `test_other_versions_are_no_hit()`
 - `test_the_original_is_no_hit_for_a_remix()`
 - `test_noise_alone_is_the_same_song()`
+- `test_live_in_the_song_name_is_no_live_version()`
 - `test_version_word_without_brackets_on_a_long_title()`
 - `test_remixes_of_two_years_differ_and_a_year_is_no_maker()`
 - `test_same_remix_longer_is_a_hit()`

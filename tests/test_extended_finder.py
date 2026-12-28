@@ -105,6 +105,14 @@ def test_original_mix_counts_less_than_extended() -> None:
         ("Song (Live)", "live"),
         ("Song (Live at Arena)", "live"),
         ("Song (Live Version)", "live"),
+        ("Song (Live FREE DL)", "live"),
+        ("Song [Live - Free Download]", "live"),
+        ("Song - Live FREE DL", "live"),
+        ("Song (Official Live Video)", "live"),
+        ("Song (Live Premiere)", "live"),
+        ("Song (Live @ Awakenings Free DL)", "live"),
+        ("Song (Kobalt Live Free DL)", "live"),
+        ("Song (Live - Out Now)", "live"),
         ("Song (Sped Up)", "sped up"),
         ("Song (slowed + reverb)", "sped up"),
         ("Song (Nightcore)", "sped up"),
@@ -132,7 +140,14 @@ def test_other_versions_are_no_hit(title: str, part: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "own", ["Song (Kobalt Remix - Free DL)", "Song (Remix 2024)", "Song (Official Dub)"]
+    "own",
+    [
+        "Song (Kobalt Remix - Free DL)",
+        "Song (Remix 2024)",
+        "Song (Official Dub)",
+        "Song (Live FREE DL)",
+        "Song (Official Live Video)",
+    ],
 )
 def test_the_original_is_no_hit_for_a_remix(own: str) -> None:
     assert _score("Song (Extended Mix)", "Nova", 380.0, mine=(own, "Nova", 200.0)).band is None
@@ -141,6 +156,12 @@ def test_the_original_is_no_hit_for_a_remix(own: str) -> None:
 @pytest.mark.parametrize("title", ["Song [Free DL]", "Song (Official Video)", "Song (Mix 2024)"])
 def test_noise_alone_is_the_same_song(title: str) -> None:
     assert _score(title, "Nova", 380.0).band == "medium"
+
+
+def test_live_in_the_song_name_is_no_live_version() -> None:
+    mine = ("Live Forever", "Nova", 200.0)
+    for title in ("Live Forever (Official Video)", "Nova - Live Forever [Free DL]"):
+        assert _score(title, "Nova", 380.0, mine=mine).band == "medium"
 
 
 @pytest.mark.parametrize("word", ["Remix", "Live", "Dub", "VIP", "Cover", "Kobalt Edit"])
