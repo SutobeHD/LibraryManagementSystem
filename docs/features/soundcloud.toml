@@ -111,8 +111,8 @@ desc = "Likes + Playlists als Rekordbox-Playlists spiegeln, nur neue Tracks lade
 user_part = "Freigabe nach der Recherche"
 depends_on = ["artist-hub"]
 related = ["library-folder-projections", "genre-normalization", "unified-downloader", "sc-playlist-write"]
-todo = ["research-explore (17 OQs, 3 empirisch)", "Likes > 500 via /me/likes/tracks", "Removal-Policy", "Subgenre-Träger klären (Comment/MyTag)"]
-notes = "Draft-PR, nur Docs."
+todo = ["User wählt: Umfang, Ordner + Name, Likes-Form, Entfernen, Album-Fallback (Empfehlungen im Dokument)", "Plan (draftplan) erst nach den parallelen SC-Branches", "Vor dem Entfernen: Abruffehler von leerer Playlist unterscheiden (get_full_playlist_tracks liefert bei Fehlern [])", "Genre-Phase: ein nur lesender SC-Lauf mit dem Login des Users für genre/tag_list", "Subgenre-Listen brauchen MyTag-Schreiben (own-rekordbox-db-layer)"]
+notes = "Recherche fertig 2026-12-28 (evaluated_, nur Docs, kein Code). Gemessen an der Bibliothekskopie (5075 Tracks): Genres-Baum = 45 statische + 26 intelligente Listen; 8 der 26 nur über Genre füllbar, 18 brauchen MyTag, Comment nutzt keine. 3298 Tracks aus SoundCloud, 1698 ohne Genre. Genre-Vorschlag nur aus Titel + Artist: 13 von 1593 richtig, also nie ohne SC-Genre schreiben. Empfehlung: erst Spiegel, dann Entfernen mit Schutz, dann Genre. Nicht geprüft: SC-genre/tag_list der eigenen Likes, Verhalten von Rekordbox nach Neustart."
 
 [[feature]]
 id = "sc-playlist-write"

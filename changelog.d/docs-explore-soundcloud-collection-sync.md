@@ -1,0 +1,2 @@
+- Docs:
+  - Changed: soundcloud-collection-sync research is evaluated: open questions answered with today's code, SoundCloud's current API limits and measurements on a library copy; recommendation is a mirror of playlists and likes first, guarded removal second, genre routing last
