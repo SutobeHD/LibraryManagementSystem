@@ -826,6 +826,8 @@ external_track_match — shared title/version parsing + fuzzy-match + fingerprin
 - `normalize_title()` — Lowercase, accent-fold, strip non-word punctuation.
 - `extract_title_stem()` — Strip tail variant groups + optional feat.
 - `parse_version_tag()` — Parse the tail version descriptor of ``title`` → :class:`VersionTag` or ``None``.
+- `TitleCore` — A title without upload decoration.
+- `title_core()` — Reduce ``title`` to the name that identifies the recording.
 - `fuzzy_match_with_score()` — Best fuzzy match over ``candidates`` → ``(best_id_or_None, rounded_score)``.
 - `LocalTrackIndex` — Snapshot of a local library, built once per sync / preview, for track matching.
 - `  LocalTrackIndex.n_rows()`
@@ -6296,6 +6298,7 @@ external_track_match unit tests (external-track-match-unified-module T-1, T-3..T
 - `test_parse_version_tag_bootleg_synonyms_map_to_bootleg()`
 - `test_parse_version_tag_captures_year_modifier()`
 - `test_parse_version_tag_compound_extended_remix()`
+- `test_parse_version_tag_named_mix_keeps_its_own_label()`
 - `test_parse_version_tag_trailing_dash()`
 - `test_parse_version_tag_all_labels_canonical()`
 - `test_fuzzy_match_exact_normalised_title_short_circuits()`
@@ -6305,6 +6308,19 @@ external_track_match unit tests (external-track-match-unified-module T-1, T-3..T
 - `test_fuzzy_match_unknown_length_never_vetoes()`
 - `test_fuzzy_match_with_score_equivalence_to_sc_baseline()` — T13: 50 queries recorded from the SC sync engine BEFORE T-10 moved its matcher here.
 - `test_local_track_index_equals_brute_force_with_lengths()` — Small vocabulary: many same-title tracks, equal ratios and veto hits at once.
+- `test_decorated_upload_hits_the_plain_local_track()`
+- `test_decorated_local_title_hits_too()`
+- `test_other_version_never_shares_the_core()`
+- `test_core_needs_both_lengths_and_a_small_gap()`
+- `test_generic_core_needs_the_agreeing_artist()`
+- `test_two_core_candidates()`
+- `test_same_uploader_with_another_short_title_is_a_miss()`
+- `test_shared_suffix_does_not_make_two_titles_alike()`
+- `test_slip_in_the_version_word_still_matches()`
+- `test_title_core_drops_only_the_decoration()`
+- `test_title_core_keeps_a_name_that_looks_like_a_code()`
+- `test_dash_part_that_only_counts_keeps_the_name_in_front()`
+- `test_index_equals_brute_force_on_decorated_titles()`
 - `test_soundcloud_engine_uses_the_module_index()` — T-10: the SC engine keeps no matcher of its own.
 - `test_titles_corpus_header_matches_module()`
 - `test_titles_corpus_rows_are_well_formed()`
