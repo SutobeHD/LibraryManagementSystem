@@ -451,11 +451,6 @@ class TrackUpdateReq(BaseModel):
     Genre: str | None = None
 
 
-class MoveReq(BaseModel):
-    track_ids: list[str]
-    target_folder: str
-
-
 class RenameReq(BaseModel):
     track_ids: list[str]
     pattern: str
@@ -635,10 +630,6 @@ class SmartPlReq(BaseModel):
 class CleanTitlesReq(BaseModel):
     track_ids: list[str]
     dry_run: bool = False
-
-
-class DeleteTrackReq(BaseModel):
-    track_id: str
 
 
 class CreatePlReq(BaseModel):
@@ -3786,19 +3777,6 @@ def _reject_track_delete_in_live_mode(detail: str = _LIVE_DELETE_REFUSED) -> Non
     """
     if getattr(db, "mode", None) == "live":
         raise HTTPException(409, detail)
-
-
-@app.post("/api/track/delete", dependencies=[Depends(require_session)])
-def del_trk(r: DeleteTrackReq):
-    _reject_while_rekordbox_runs("deleting tracks")
-    _reject_track_delete_in_live_mode()
-    return {"status": "success" if db.delete_track(r.track_id) else "error"}
-
-
-@app.post("/api/tracks/move", dependencies=[Depends(require_session)])
-def move_t(r: MoveReq):
-    # This might need adjustment for XML mode if we edit XML
-    return {"moved": 0, "errors": ["Not supported in XML-only mode yet"]}
 
 
 @app.post("/api/tools/rename", dependencies=[Depends(require_session)])

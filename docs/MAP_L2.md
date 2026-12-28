@@ -961,7 +961,6 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `ExportRequest`
 - `BatchReq`
 - `TrackUpdateReq`
-- `MoveReq`
 - `RenameReq`
 - `ScReq`
 - `CueReq`
@@ -969,7 +968,6 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `SetReq`
 - `SmartPlReq` — `artist_threshold` is accepted for older clients and ignored — artist
 - `CleanTitlesReq`
-- `DeleteTrackReq`
 - `CreatePlReq`
 - `RenamePlReq`
 - `MovePlReq`
@@ -1089,8 +1087,6 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `system_heartbeat()` — Lightweight keep-alive ping.
 - `HealthResponse` — Liveness/readiness payload.
 - `system_health()` — Unauthenticated liveness probe.
-- `del_trk()`
-- `move_t()`
 - `ren_t()` — Bulk smart-rename audio files on disk using a token pattern.
 - `get_tree()`
 - `create_pl()` — Create a playlist (``type`` "1") or folder ("0").
@@ -8337,7 +8333,8 @@ Deleting a track (PC test 2026-11-22).
 - `recorder()`
 - `test_live_mode_refuses_with_409_and_deletes_nothing()`
 - `test_xml_mode_still_deletes()`
-- `test_post_track_delete_is_shadowed_by_the_edit_route()`
+- `test_post_track_delete_deletes_nothing()`
+- `test_tracks_move_is_gone()`
 - `test_running_rekordbox_still_wins_over_the_mode_check()`
 - `test_live_backend_delete_leaves_the_cache_alone()`
 
