@@ -40,7 +40,7 @@ _RETRIES = 0
 _SC_PATH = re.compile(r"soundcloud:tracks:\d+", re.ASCII)
 _ARTIST_SPLIT = re.compile(r"[,;/&+]|\s(?:x|vs\.?|feat\.?|ft\.?|and|und)\s", re.IGNORECASE)
 _NON_WORD = re.compile(r"[\W_]+")
-#: Artist fields hold leftovers such as "Mischluft, Extended Mix"; these words name nobody.
+#: Artist fields hold leftovers such as "Tovik, Extended Mix"; these words name nobody.
 _NO_NAME = frozenset(
     [
         "bootleg",
@@ -161,7 +161,7 @@ def _version(title: str) -> tuple[str, ...]:
         if key != ("base", "") or bracket is None:
             return (*key, *numbers)
         words = _words(bracket[1]).split()
-        if words and words[-1] in _VERSION_ENDS:  # "(Amnesia Mix)" is not the original
+        if words and words[-1] in _VERSION_ENDS:  # "(Harbour Mix)" is not the original
             own = " ".join(w for w in words if w not in _NO_NAME)
             return ("mix" if own else "base", own, *numbers)
         text = text[: bracket.start()]
