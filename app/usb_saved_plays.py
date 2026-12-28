@@ -7,11 +7,12 @@ copies the sessions that are not counted yet to `PIONEER/.lms-saved-plays.json` 
 sync touches a database. `usb_play_history.read_stick_plays` hands them out together with
 the lists of both databases, and `forget_counted` drops them once they are counted.
 
-A kept session may still be in export.pdb as well: the sync failed, or ran for another
-reason before the file was replaced. Then it is one session, and the list in export.pdb
-may have grown. After a rebuild the same list name is a new session, also when it begins
-with the same tracks. `SavedPlays.rebuilt_since` tells the two apart: every complete
-OneLibrary write leaves a new `.lms-stick-tracks.json`.
+A kept session may still be in export.pdb as well: the sync failed, or only the write of
+that file did. Then it is one session, and the list in export.pdb may have grown. After a
+rebuild the same list name is a new session, also when it begins with the same tracks.
+Afterwards the two look alike, so the sync records it at once: `close_rebuilt` compares
+export.pdb with its state before the sync. When that is not known the session stays open:
+a play too few can be corrected, one counted twice stays in the library unseen.
 
 Each play keeps the library track id its file had at that moment. A later sync may rename
 the file or take it off the stick, the id still names the track.
@@ -24,7 +25,7 @@ import json
 import logging
 import os
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -85,37 +86,18 @@ class SavedPlays:
     """Content of the file."""
 
     sessions: list[SavedSession] = field(default_factory=list)
-    #: export.pdb the open sessions were read from, and the sync that had written it
-    pdb: str = ""
-    synced: str = ""
-
-    def rebuilt_since(self, usb_root: Path) -> bool:
-        """Whether a sync has replaced the export.pdb the open sessions came from."""
-        return self.pdb != _pdb_mark(usb_root) and self.synced != _sync_mark(usb_root)
 
 
-def _written_at(path: Path) -> int:
-    """Changes with a write. FAT keeps local time, so whole quarter hours do not count:
-    summer time or a computer in another zone moves the time of an untouched file."""
-    return path.stat().st_mtime_ns % (15 * 60 * 10**9)
-
-
-def _pdb_mark(usb_root: Path) -> str:
-    """Changes with every write to export.pdb, also by a player."""
-    pdb = usb_root / "PIONEER" / "rekordbox" / "export.pdb"
+def _pdb_mark(usb_root: Path) -> str | None:
+    """Content of export.pdb as a hash, "" when it is missing, None when not readable."""
     try:
-        return f"{_written_at(pdb)}-{hashlib.sha256(pdb.read_bytes()).hexdigest()}"
-    except OSError:
+        with open(usb_root / "PIONEER" / "rekordbox" / "export.pdb", "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
+    except FileNotFoundError:
         return ""
-
-
-def _sync_mark(usb_root: Path) -> str:
-    """Changes with every complete OneLibrary write."""
-    memory = usb_root / "PIONEER" / STICK_TRACKS_NAME
-    try:
-        return f"{_written_at(memory)}-{memory.stat().st_size}"
-    except OSError:
-        return ""
+    except OSError as exc:
+        logger.warning("[Saved-plays] export.pdb not readable: %s", exc)
+        return None
 
 
 # ─── the file ────────────────────────────────────────────────────────────
@@ -137,7 +119,7 @@ def _parse(raw: bytes) -> SavedPlays:
     json.dumps(data, ensure_ascii=False).encode("utf-8")
     if _typed(data, version=int)["version"] != _VERSION:
         raise ValueError(f"version {data['version']}")
-    saved = SavedPlays(**_typed(data, sessions=list, pdb=str, synced=str))
+    saved = SavedPlays(**_typed(data, sessions=list))
     saved.sessions = [
         SavedSession(**_typed(s, name=str, plays=list, library=str, part=bool, closed=bool))
         for s in saved.sessions
@@ -273,15 +255,17 @@ def _pop_open(sessions: list[SavedSession], now: SavedSession) -> None:
         sessions[:] = [s for s in sessions if s is not longest]
 
 
-def keep_uncounted_plays(drive: str | Path) -> Iterator[dict]:
+def keep_uncounted_plays(drive: str | Path) -> Generator[dict, None, str | None]:
     """Keep the sessions of export.pdb that no count has seen; yields warnings only.
 
     To be called before a sync changes a database on the stick. No file that was there
-    before changes except this module's own.
+    before changes except this module's own. Returns the state of export.pdb, for
+    `close_rebuilt` after the sync.
     """
     from .usb_play_history import stick_root
 
     usb_root = stick_root(str(drive))
+    mark = _pdb_mark(usb_root)
     try:
         keep, rest = _uncounted_sessions(usb_root)
     except StickDbUnreadable as exc:
@@ -289,7 +273,7 @@ def keep_uncounted_plays(drive: str | Path) -> Iterator[dict]:
             "export.pdb on the stick could not be read: plays a player recorded in it "
             f"are not kept ({exc})"
         )
-        return
+        return mark
     path = usb_root / "PIONEER" / SAVED_PLAYS_NAME
     warnings: list[str] = []
     with _file_lock:
@@ -303,16 +287,13 @@ def keep_uncounted_plays(drive: str | Path) -> Iterator[dict]:
                     f"counted. The old file stays as PIONEER/{DAMAGED_NAME} ({exc})"
                 )
                 saved = SavedPlays()
-            if saved.sessions and saved.rebuilt_since(usb_root):
-                for session in saved.sessions:
-                    session.closed = True
             before = len(saved.sessions)
             for session in [*keep, *rest]:
                 _pop_open(saved.sessions, session)
-            if keep:
-                saved.sessions += keep
-                saved.pdb, saved.synced = _pdb_mark(usb_root), _sync_mark(usb_root)
-            if keep or len(saved.sessions) != before:
+            # What is still open has left export.pdb without `close_rebuilt` seeing it.
+            changed = _close(saved) or len(saved.sessions) != before
+            saved.sessions += keep
+            if keep or changed:
                 _write(usb_root, saved)
                 logger.info(
                     "[Saved-plays] %d play(s) in %d list(s) of export.pdb kept, %d list(s) in all",
@@ -331,6 +312,39 @@ def keep_uncounted_plays(drive: str | Path) -> Iterator[dict]:
             )
     for message in warnings:
         yield _warning(message)
+    return mark
+
+
+def _close(saved: SavedPlays) -> bool:
+    """Mark every session as gone from export.pdb; whether one was still open."""
+    was_open = [s for s in saved.sessions if not s.closed]
+    for session in was_open:
+        session.closed = True
+    return bool(was_open)
+
+
+# ─── after a sync ────────────────────────────────────────────────────────
+
+
+def close_rebuilt(drive: str | Path, before: str | None) -> None:
+    """Close the kept sessions if the sync replaced or removed export.pdb.
+
+    `before` is what `keep_uncounted_plays` returned. A file with a session in it never
+    equals the rebuilt one, which has none. Never raises: it runs however the sync ended.
+    """
+    from .usb_play_history import stick_root
+
+    usb_root = stick_root(str(drive))
+    now = _pdb_mark(usb_root)
+    if before is None or now is None or now == before:
+        return
+    with _file_lock:
+        try:
+            saved = load_saved_plays(usb_root)
+            if saved is not None and _close(saved):
+                _write(usb_root, saved)
+        except (OSError, SavedPlaysUnreadable) as exc:
+            logger.warning("[Saved-plays] kept sessions not marked as closed: %s", exc)
 
 
 # ─── after a count ───────────────────────────────────────────────────────

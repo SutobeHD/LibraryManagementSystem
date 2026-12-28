@@ -2347,9 +2347,9 @@ Plays of export.pdb a sync would erase, kept on the stick until they are counted
 - `SavedSession` — One list of export.pdb, plays in order.
 - `  SavedSession.keys()`
 - `SavedPlays` — Content of the file.
-- `  SavedPlays.rebuilt_since()` — Whether a sync has replaced the export.pdb the open sessions came from.
 - `load_saved_plays()` — The kept sessions, None when there is no file.
 - `keep_uncounted_plays()` — Keep the sessions of export.pdb that no count has seen; yields warnings only.
+- `close_rebuilt()` — Close the kept sessions if the sync replaced or removed export.pdb.
 - `forget_counted()` — Drop the kept sessions `(name, path keys of the plays)`, one per entry.
 
 ### `app/variant_detector.py`
@@ -9306,7 +9306,10 @@ A sync empties the history of export.pdb; plays not counted by then stay countab
 - `test_new_list_under_the_same_name_is_a_session_of_its_own()`
 - `test_nothing_is_written_without_uncounted_plays()`
 - `test_failed_sync_leaves_one_session_that_may_grow()`
-- `test_write_that_did_not_replace_the_pdb()` — `_write_pdb_from_db` only logs a failure, the rest of the sync goes on.
+- `test_write_that_did_not_replace_the_pdb()`
+- `test_neither_kept_nor_replaced()` — Full stick: the file still holds the list as an earlier sync saw it.
+- `test_pdb_that_was_not_readable_before_the_sync_closes_nothing()`
+- `test_sync_that_was_cut_off_is_closed_by_the_next()` — Stick pulled right after export.pdb was replaced: `close_rebuilt` never ran.
 - `test_pdb_that_is_no_longer_written()`
 - `test_counted_before_the_sync_is_not_kept()`
 - `test_tail_played_after_a_count_is_kept()`
@@ -9330,6 +9333,7 @@ A sync empties the history of export.pdb; plays not counted by then stay countab
 - `test_unreadable_pdb_is_said()`
 - `test_diff_route_after_a_sync()`
 - `test_real_sync_keeps_the_plays()`
+- `test_real_sync_that_cannot_replace_the_pdb()` — export.pdb open in another program: its list goes on and stays one session.
 - `test_real_sync_warns_first_when_the_plays_cannot_be_kept()`
 - `test_refused_sync_of_a_rekordbox_stick_changes_none_of_its_files()`
 

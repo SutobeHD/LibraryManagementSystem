@@ -336,7 +336,6 @@ def _add_saved(usb_root: Path, found: StickPlays) -> None:
         return
     if saved is None:
         return
-    rebuilt = saved.rebuilt_since(usb_root)
     free = list(found.sessions)
     only_saved: list[PlaySession] = []
     for entry in saved.sessions:
@@ -344,8 +343,7 @@ def _add_saved(usb_root: Path, found: StickPlays) -> None:
         for p in entry.plays:
             row_id = -len(found.saved_rows) - 1
             found.saved_rows.append(StickRow(row_id, p.path, p.file_name, p.title, {}, ""))
-        in_pdb = not (entry.closed or rebuilt)
-        twin = next((s for s in free if _holds(s, entry, in_pdb)), None)
+        twin = next((s for s in free if _holds(s, entry)), None)
         if twin is None:
             twin = PlaySession(entry.name, plays, (DEVICE_LIBRARY,), session_date(entry.name))
             only_saved.append(twin)
@@ -358,7 +356,7 @@ def _add_saved(usb_root: Path, found: StickPlays) -> None:
     found.sessions = only_saved + found.sessions
 
 
-def _holds(session: PlaySession, entry: SavedSession, in_pdb: bool) -> bool:
+def _holds(session: PlaySession, entry: SavedSession) -> bool:
     """`session` of a database is the kept list, maybe longer by now.
 
     In exportLibrary.db only when the list was there already (`entry.part`), then
@@ -368,7 +366,7 @@ def _holds(session: PlaySession, entry: SavedSession, in_pdb: bool) -> bool:
         return False
     keys, kept = [p.key for p in session.plays], entry.keys
     if keys[: len(kept)] == kept:
-        return (in_pdb and DEVICE_LIBRARY in session.sources) or (
+        return (not entry.closed and DEVICE_LIBRARY in session.sources) or (
             entry.part and ONE_LIBRARY in session.sources
         )
     left = iter(kept)

@@ -1,7 +1,7 @@
 """A sync empties the history of export.pdb; plays not counted by then stay countable.
 
 `_stick_sync` does what a sync does to these files: keep, new export.pdb with empty
-history tables, new `.lms-stick-tracks.json`. The tests at the end run the real engine.
+history tables, new `.lms-stick-tracks.json`, close. The tests at the end run the real engine.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -53,7 +54,26 @@ def _saved(stick: Path) -> list[tuple[str, int]]:
 
 
 def _keep(stick: Path) -> list[str]:
-    events = list(usb_saved_plays.keep_uncounted_plays(stick))
+    """A sync that ends before it writes."""
+    return _around(stick, lambda: None)
+
+
+def _around(stick: Path, write: Callable[[], None]) -> list[str]:
+    """`write` between the two calls of a sync; the warnings of the first."""
+    events: list[dict] = []
+
+    def keep():
+        return (yield from usb_saved_plays.keep_uncounted_plays(stick))
+
+    steps = keep()
+    while True:
+        try:
+            events.append(next(steps))
+        except StopIteration as end:
+            before = end.value
+            break
+    write()
+    usb_saved_plays.close_rebuilt(stick, before)
     assert all(e["stage"] == "warning" for e in events)
     return [e["message"] for e in events]
 
@@ -67,20 +87,16 @@ def _written(stick: Path, library, files: dict[int, str]) -> None:
             for n, path in files.items()
         ],
     )
-    memory = stick / "PIONEER" / usb_history.STICK_TRACKS_NAME
-    last = memory.stat().st_mtime_ns if memory.exists() else 0
     usb_history.save_stick_tracks(
         stick / "PIONEER",
         library_key(str(library.live_db_path)),
         {str(100 + n): path for n, path in files.items()},
     )
-    os.utime(memory, ns=(last + 10**9, last + 10**9))  # two syncs in one clock tick
 
 
 def _stick_sync(stick: Path, library, files: dict[int, str] | None = None) -> list[str]:
-    warnings = _keep(stick)
-    _written(stick, library, {n: _file(n) for n in TITLES} if files is None else files)
-    return warnings
+    files = {n: _file(n) for n in TITLES} if files is None else files
+    return _around(stick, lambda: _written(stick, library, files))
 
 
 def _play(stick: Path, *lists: tuple[str, list[int]]) -> None:
@@ -161,16 +177,62 @@ def test_failed_sync_leaves_one_session_that_may_grow(stick, library):
     assert _apply(stick, library)["new_plays"] == 0
 
 
-def test_write_that_did_not_replace_the_pdb(stick, library):
+def _sync_without_pdb(stick: Path, library) -> None:
     """`_write_pdb_from_db` only logs a failure, the rest of the sync goes on."""
+    pdb = _pdb(stick).read_bytes()
+
+    def write() -> None:
+        _written(stick, library, {n: _file(n) for n in TITLES})
+        _pdb(stick).write_bytes(pdb)
+
+    assert _around(stick, write) == []
+
+
+@pytest.mark.parametrize("then", [None, _sync_without_pdb, _stick_sync])
+def test_write_that_did_not_replace_the_pdb(stick, library, then):
     _write_pdb(stick, ("HISTORY 001", [A, B]))
-    pdb, at = _pdb(stick).read_bytes(), _pdb(stick).stat().st_mtime_ns
-    _stick_sync(stick, library)
-    _pdb(stick).write_bytes(pdb)
-    os.utime(_pdb(stick), ns=(at, at + 3600 * 10**9))  # FAT, summer time began
+    _sync_without_pdb(stick, library)
+    assert _new(stick, library) == {"Alpha": 1, "Böse Ümlaute": 1}
+    _play(stick, ("HISTORY 001", [A, B, C]))
+    if then:
+        then(stick, library)
+        assert _saved(stick) == [("HISTORY 001", 3)]
+    assert _new(stick, library) == {"Alpha": 1, "Böse Ümlaute": 1, "夜のドライブ": 1}
+    assert _apply(stick, library)["new_plays"] == 3
+    assert _apply(stick, library)["new_plays"] == 0
+
+
+def test_neither_kept_nor_replaced(stick, library, monkeypatch):
+    """Full stick: the file still holds the list as an earlier sync saw it."""
+    _write_pdb(stick, ("HISTORY 001", [A, B]))
+    _sync_without_pdb(stick, library)
+    _play(stick, ("HISTORY 001", [A, B, C]))
+    with monkeypatch.context() as patch:
+
+        def full(*_a):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        patch.setattr(usb_saved_plays, "_write", full)
+        assert "could not be kept" in _keep(stick)[0]
+    assert _new(stick, library) == {"Alpha": 1, "Böse Ümlaute": 1, "夜のドライブ": 1}
+
+
+def test_pdb_that_was_not_readable_before_the_sync_closes_nothing(stick, library):
+    _write_pdb(stick, ("HISTORY 001", [A, B]))
+    _keep(stick)
+    usb_saved_plays.close_rebuilt(stick, None)
+    assert [s.closed for s in usb_saved_plays.load_saved_plays(stick).sessions] == [False]
+
+
+def test_sync_that_was_cut_off_is_closed_by_the_next(stick, library):
+    """Stick pulled right after export.pdb was replaced: `close_rebuilt` never ran."""
+    _write_pdb(stick, ("HISTORY 001", [A, B]))
+    _keep(stick)
+    _written(stick, library, {n: _file(n) for n in TITLES})
     assert _new(stick, library) == {"Alpha": 1, "Böse Ümlaute": 1}
     _stick_sync(stick, library)
-    assert _saved(stick) == [("HISTORY 001", 2)]
+    _play(stick, ("HISTORY 001", [A, B, C]))
+    assert _new(stick, library) == {"Alpha": 2, "Böse Ümlaute": 2, "夜のドライブ": 1}
 
 
 def test_pdb_that_is_no_longer_written(stick, library):
@@ -357,7 +419,7 @@ def test_unreadable_one_library_costs_no_plays(stick, library, monkeypatch):
 def _valid(**change) -> dict:
     play = {"path": "/a.mp3", "title": "a", "file_name": "a.mp3", "track_id": ""}
     session = {"name": "S", "plays": [play], "library": "", "part": False, "closed": True}
-    return {"version": 1, "pdb": "", "synced": "", "sessions": [{**session, **change}]}
+    return {"version": 1, "sessions": [{**session, **change}]}
 
 
 BAD = {
@@ -483,6 +545,31 @@ def test_real_sync_keeps_the_plays(env, scope):
     assert (session.name, _titles(session)) == ("HISTORY 001", ["Intro", "Outro", "Intro"])
     assert [p.track_id for p in session.plays] == ["100", "101", "100"]
     _engine(env, scope)
+    assert _saved(stick) == [("HISTORY 001", 3)]
+
+
+def test_real_sync_that_cannot_replace_the_pdb(env, monkeypatch):
+    """export.pdb open in another program: its list goes on and stays one session."""
+    stick = env["stick"]
+    _engine(env)
+    ids = _pdb_titles(stick)
+    _play(stick, ("HISTORY 001", [ids["Intro"], ids["Outro"]]))
+    planted = _pdb(stick).read_bytes()
+    replace = os.replace
+
+    def locked(src, dst, **kw):
+        if Path(dst).name == "export.pdb":
+            raise PermissionError(errno.EACCES, "in use", str(dst))
+        return replace(src, dst, **kw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", locked)
+        _engine(env)
+    assert _pdb(stick).read_bytes() == planted
+    _play(stick, ("HISTORY 001", [ids["Intro"], ids["Outro"], ids["Intro"]]))
+    (session,) = uph.read_stick_plays(stick).sessions
+    assert _titles(session) == ["Intro", "Outro", "Intro"]
+    _engine(env)
     assert _saved(stick) == [("HISTORY 001", 3)]
 
 
