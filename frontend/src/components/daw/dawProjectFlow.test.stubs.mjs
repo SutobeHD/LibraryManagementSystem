@@ -7,6 +7,7 @@
 export const files = new Map(); // lower-case name (Windows) -> { name, content }
 export const writes = []; // { name, overwrite } of every save that went through
 export const prompts = []; // open name prompts; prompts[i].answer(value) closes one
+export const questions = []; // confirm dialogs, answered ones included; .answer(value) closes
 export const toasts = new Map(); // toast id -> { type, message }, as on screen
 export const engine = { stops: 0, missing: new Set() };
 
@@ -38,6 +39,7 @@ export function resetStubs() {
     for (const store of [files, toasts, engine.missing, held, buffers]) store.clear();
     writes.length = 0;
     prompts.length = 0;
+    questions.length = 0;
     engine.stops = 0;
 }
 
@@ -82,6 +84,7 @@ export const api = {
         if (url === '/api/projects/rbep/list') {
             return { data: [...files.values()].map(({ name }) => ({ name })) };
         }
+        await pass(`project ${projectName(url)}`);
         const file = files.get(projectName(url).toLowerCase());
         if (!file) throw httpError(404);
         return { data: file.content };
@@ -100,6 +103,12 @@ export const api = {
 export const promptModal = (request) =>
     new Promise((resolve) => {
         prompts.push({ ...request, answer: resolve });
+    });
+
+// ConfirmModal
+export const confirmModal = (request) =>
+    new Promise((resolve) => {
+        questions.push({ ...request, answer: resolve });
     });
 
 // react-hot-toast
