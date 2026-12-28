@@ -14,8 +14,11 @@ export const BAND_TEXT = {
     low: { label: 'Low', tip: 'Doubtful, often another track' },
 };
 
+/** `band` of a mark: 'high', 'medium', or 'confirmed' when the user confirmed a version. */
 export const extBadgeTitle = (band) =>
-    `Longer version known (${BAND_TEXT[band].label.toLowerCase()} confidence). Click to see it.`;
+    band === 'confirmed'
+        ? 'Longer version confirmed by you. Click to see it.'
+        : `Longer version known (${BAND_TEXT[band].label.toLowerCase()} confidence). Click to see it.`;
 
 /** `m:ss`, from one hour on `h:mm:ss`; a dash without a length. */
 export const lengthText = (seconds) => {
@@ -32,10 +35,13 @@ export const longerText = (seconds) =>
 
 export const hitKey = (hit) => `${hit.source}:${hit.source_id}`;
 
-/** The hits a user wants to see, in the backend's order. */
+/** A low hit the user has not confirmed. */
+export const isDoubtful = (hit) => hit.band === 'low' && hit.decision !== 'accepted';
+
+/** The hits a user wants to see, in the backend's order. A confirmed one always shows. */
 export const visibleHits = (hits, { showLow = false, showDismissed = false } = {}) =>
     (hits ?? []).filter(
-        (h) => (showLow || h.band !== 'low') && (showDismissed || h.decision !== 'dismissed')
+        (h) => (showLow || !isDoubtful(h)) && (showDismissed || h.decision !== 'dismissed')
     );
 
 /** The hit that stands for a track: the wanted one, else the surest, library first. */
@@ -75,15 +81,13 @@ export const overviewRows = (items, { band = null, showLow, showDismissed, text 
 };
 
 /**
- * Library rows for the track table, in the order of `rows`, each with its `extended` entry.
+ * The library's own row objects for the track table, in the order of `rows`: the table ties
+ * a saved edit to the object, so a copy would show the old value again (rowOverrides.js).
  * A track the library list no longer has (hidden or just removed) is left out.
  */
-export const withLibraryRows = (rows, libraryTracks) => {
+export const libraryRowsOf = (rows, libraryTracks) => {
     const byId = new Map((libraryTracks ?? []).map((t) => [String(t.id ?? t.ID), t]));
-    return rows.flatMap((row) => {
-        const track = byId.get(row.track.id);
-        return track ? [{ ...track, extended: row }] : [];
-    });
+    return rows.map((row) => byId.get(row.track.id)).filter(Boolean);
 };
 
 export const isRunning = (job) => job?.state === 'running';
@@ -97,14 +101,27 @@ export const progressOf = (job, stopping = false) => {
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** What the last search did, in one or two sentences. Empty while it runs or without one. */
+/** Tracks the last search has no answer for, as sentences. A note of the backend comes first. */
+const gapsOf = (job) => {
+    const which = (n) => (job.total === 1 ? 'this track' : plural(n, 'track'));
+    // Any other state ended the search: its note already says that SoundCloud did not answer.
+    const single = job.failed > 0 && ['ok', 'call_limit'].includes(job.soundcloud);
+    // Without such a state only tracks with too little in their tags are left out.
+    const thin = job.not_searched > 0 && job.soundcloud === 'ok';
+    return [
+        single && `SoundCloud did not answer for ${which(job.failed)}, try again later.`,
+        thin && `The tags of ${which(job.not_searched)} are too thin to search for.`,
+    ];
+};
+
+/** What the last search did, in a few sentences. Empty while it runs or without one. */
 export const jobSummary = (job) => {
     if (!job || isRunning(job)) return '';
     if (job.state === 'failed') return 'The search broke off. What was found stays.';
     const asked = plural(job.calls, 'SoundCloud search', 'SoundCloud searches');
     const found = `${plural(job.found_tracks, 'track')} with a hit`;
     const head = job.state === 'stopped' ? `Stopped at ${job.done} / ${job.total}` : 'Done';
-    return [`${head}: ${asked}, ${found}.`, job.note].filter(Boolean).join(' ');
+    return [`${head}: ${asked}, ${found}.`, job.note, ...gapsOf(job)].filter(Boolean).join(' ');
 };
 
 /** A sentence for the user from a failed request. */

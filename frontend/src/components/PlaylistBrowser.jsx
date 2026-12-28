@@ -16,7 +16,7 @@ import api, {
 import { log } from '../utils/log';
 import { SEARCH_SYNTAX_HINT, filterTracks } from '../utils/trackSearch';
 import { labelPlaylistsSummary } from '../utils/labelPlaylists';
-import { onLibraryTracksChanged } from '../utils/libraryEvents';
+import { announceLibraryTracksChanged, onLibraryTracksChanged } from '../utils/libraryEvents';
 import { refreshTracks } from '../utils/trackRefresh';
 import { useToast } from './ToastContext';
 import {
@@ -568,8 +568,8 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         try {
             await api.delete(`/api/track/${trackId}`);
             toast.success('Track removed from the library.');
-            if (selectedPlaylist) handleSelect(selectedPlaylist);
-            loadAllTracks();
+            // The listener above re-reads the Collection and the open playlist.
+            announceLibraryTracksChanged();
             loadTree();
         } catch (err) {
             console.error('[PlaylistBrowser] delete track failed', err);

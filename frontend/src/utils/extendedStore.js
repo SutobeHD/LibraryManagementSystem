@@ -1,6 +1,6 @@
 /**
  * What the app knows about longer versions, once for every view: the EXT marks (track ID →
- * 'high' | 'medium') and the SoundCloud search. The search goes on in the backend while the
+ * 'high' | 'medium' | 'confirmed') and the SoundCloud search. The search goes on in the backend while the
  * user changes views, so its progress is polled here and not in a component.
  *
  * `api`: { fetchBadges, fetchStatus, startScan, stopScan }. `timers` exists for tests.

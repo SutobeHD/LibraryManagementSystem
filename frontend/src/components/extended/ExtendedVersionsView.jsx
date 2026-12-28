@@ -20,13 +20,14 @@ import {
     extendedErrorText,
     isRunning,
     jobSummary,
+    libraryRowsOf,
     longerText,
     overviewRows,
     progressOf,
-    withLibraryRows,
 } from '../../utils/extendedVersions';
 import { onLibraryTracksChanged } from '../../utils/libraryEvents';
 import { log } from '../../utils/log';
+import { trackIdOf } from '../../utils/rowOverrides';
 import { useToast } from '../ToastContext';
 import TrackTable from '../TrackTable';
 import { BAND_STYLE } from './bandStyle';
@@ -37,8 +38,8 @@ const TABLE_COLUMNS = ['index', 'preview', 'artwork', 'Title', 'Artist', 'BPM', 
 
 const stop = (event) => event.stopPropagation();
 
-const VersionCell = ({ track }) => {
-    const { best, hits } = track.extended;
+const VersionCell = ({ track, row }) => {
+    const { best, hits } = row;
     const more = hits.length - 1;
     return (
         <button
@@ -67,12 +68,16 @@ const VersionCell = ({ track }) => {
     );
 };
 
-const VERSION_COLUMNS = [
+/** The two columns of this view. `rowOf(track)` is the overview row of a library track. */
+const versionColumns = (rowOf) => [
     {
         id: 'longer_version',
         label: 'Longer version',
         width: '340px',
-        render: (track) => <VersionCell track={track} />,
+        render: (track) => {
+            const row = rowOf(track);
+            return row && <VersionCell track={track} row={row} />;
+        },
     },
     {
         id: 'longer_by',
@@ -80,7 +85,7 @@ const VERSION_COLUMNS = [
         width: '72px',
         render: (track) => (
             <span className="font-mono text-[11px] text-emerald-400">
-                {longerText(track.extended.best.longer_by_s)}
+                {longerText(rowOf(track)?.best.longer_by_s)}
             </span>
         ),
     },
@@ -216,7 +221,11 @@ const ExtendedVersionsView = ({ libraryStatus, onSelectTrack, onEditTrack, onPla
         () => overviewRows(list?.items, { band, showLow, showDismissed, text }),
         [list, band, showLow, showDismissed, text]
     );
-    const tracks = useMemo(() => withLibraryRows(rows, library), [rows, library]);
+    const tracks = useMemo(() => libraryRowsOf(rows, library), [rows, library]);
+    const columns = useMemo(() => {
+        const byId = new Map(rows.map((row) => [row.track.id, row]));
+        return versionColumns((track) => byId.get(String(trackIdOf(track))));
+    }, [rows]);
 
     const startSearch = () =>
         extendedStore.start({}).catch((err) => {
@@ -248,6 +257,8 @@ const ExtendedVersionsView = ({ libraryStatus, onSelectTrack, onEditTrack, onPla
     }
 
     const total = counts.high + counts.medium + counts.low;
+    // Confirmed low versions are listed without "Show doubtful" too.
+    const chips = BANDS.filter((b) => b !== 'low' || showLow || counts.low > 0 || band === 'low');
     const ready = list && library;
     const error = errors.list || errors.library;
     const summary = jobSummary(job) || list?.soundcloud?.note;
@@ -280,7 +291,7 @@ const ExtendedVersionsView = ({ libraryStatus, onSelectTrack, onEditTrack, onPla
 
             <div className="flex items-center justify-between gap-3 mb-3">
                 <div className="flex flex-wrap items-center gap-1.5">
-                    {BANDS.filter((b) => showLow || b !== 'low').map((b) => (
+                    {chips.map((b) => (
                         <Chip
                             key={b}
                             active={band === b}
@@ -357,7 +368,7 @@ const ExtendedVersionsView = ({ libraryStatus, onSelectTrack, onEditTrack, onPla
                         onEditTrack={onEditTrack}
                         onPlay={onPlayTrack}
                         playlistId="EXTENDED_VERSIONS"
-                        customColumns={VERSION_COLUMNS}
+                        customColumns={columns}
                         columnsStorageKey={TABLE_COLUMNS_KEY}
                         defaultColumnIds={TABLE_COLUMNS}
                     />

@@ -261,7 +261,7 @@
 | `frontend/src/utils/downloadFormat.test.js` | node:test — `node --test frontend/src/utils/downloadFormat.test.js` |
 | `frontend/src/utils/duplicateMaster.js` | Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)"). |
 | `frontend/src/utils/duplicateMaster.test.js` | Default master of a duplicate group: the scan's reference beats the library bitrate. |
-| `frontend/src/utils/extendedStore.js` | What the app knows about longer versions, once for every view: the EXT marks (track ID → 'high' | 'medium') a… |
+| `frontend/src/utils/extendedStore.js` | What the app knows about longer versions, once for every view: the EXT marks (track ID → 'high' | 'medium' | … |
 | `frontend/src/utils/extendedStore.test.js` | node:test — `node --test frontend/src/utils/extendedStore.test.js` |
 | `frontend/src/utils/extendedVersions.js` | Pure helpers for the longer versions of a track (EXT mark, dialog, overview): which hits are shown, and every… |
 | `frontend/src/utils/extendedVersions.test.js` | node:test — `node --test frontend/src/utils/extendedVersions.test.js` |
@@ -361,7 +361,7 @@
 | `frontend/src/components/editor/Palette.jsx` | Palette - Drag & Drop clipboard for audio regions A side panel with slots for storing region copies. |
 | `frontend/src/components/editor/RegionBlock.jsx` | RegionBlock - Visual representation of an audio region on the timeline Displays the waveform, envelope overla… |
 | `frontend/src/components/editor/TimelineCanvas.jsx` | TimelineCanvas - Main editing canvas for the non-destructive audio editor Features: - Zoomable timeline with … |
-| `frontend/src/components/extended/ExtBadge.jsx` | ExtBadge — the small "EXT" mark next to a title in every track table: a longer version of this track is known. |
+| `frontend/src/components/extended/ExtBadge.jsx` | ExtBadge — the small "EXT" mark next to a title in the shared TrackTable: a longer version of this track is k… |
 | `frontend/src/components/extended/ExtendedVersionsModal.jsx` | extendedVersionsModal — the longer versions of one track, from the EXT mark, the track menu or the overview. |
 | `frontend/src/components/extended/ExtendedVersionsView.jsx` | ExtendedVersionsView — Utilities → "Longer Versions" (feature extended-remix-finder). |
 | `frontend/src/components/format-swap/ExportCopiesPanel.jsx` | ExportCopiesPanel — the "Advanced" section of the format converter: write copies of the picked scope into a f… |

@@ -626,6 +626,13 @@ def test_badges_show_the_best_band_without_dismissed_or_low(
     _call("POST", "/api/extended/dismiss", auth_token, json=body)
     assert read() == {"1": "high"} and library["queries"] == []
 
+    # A doubtful version the user confirmed counts, until it is taken back.
+    body = {"track_id": "9", "source": "library", "source_id": "10"}
+    _call("POST", "/api/extended/accept", auth_token, json=body)
+    assert read() == {"1": "high", "9": "confirmed"}
+    _call("POST", "/api/extended/accept", auth_token, json={**body, "undo": True})
+    assert read() == {"1": "high"}
+
 
 def test_status_is_the_last_job_without_its_id(library: dict, auth_token: dict) -> None:
     assert _call("GET", "/api/extended/status", auth_token).json() == {"job": None}

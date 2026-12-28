@@ -1,7 +1,7 @@
 /**
- * ExtBadge — the small "EXT" mark next to a title in every track table: a longer version
- * of this track is known. Green = sure, yellow = probable, nothing otherwise. A click opens
- * the dialog. It reads its own mark, so new marks do not render the table again.
+ * ExtBadge — the small "EXT" mark next to a title in the shared TrackTable: a longer
+ * version of this track is known. Green = sure or confirmed, yellow = probable, nothing
+ * otherwise. A click opens the dialog. It reads its own mark, so new marks do not render the table again.
  */
 import { useExtBadge } from '../../hooks/useExtendedVersions';
 import { extBadgeTitle } from '../../utils/extendedVersions';

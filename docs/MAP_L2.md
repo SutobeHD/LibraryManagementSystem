@@ -719,7 +719,7 @@ Background SoundCloud search and the merged list of longer versions per track.
 - `  Scanner.job()` — The last run, or None when there is none or it has another ID.
 - `soundcloud_state()` — Can SoundCloud be asked right now?
 - `overview()` — Every track with a longer version: library hits first, then SoundCloud.
-- `badges()` — Track ID -> best band of its hits.
+- `badges()` — Track ID -> best band of its hits, ``confirmed`` once the user accepted one.
 - `is_hit()` — Is this a longer version of the track right now?
 - `calibrated()` — False until the weights come from the labelled gold set.
 
@@ -751,7 +751,7 @@ Index over the own library: which tracks are longer versions of which?
 - `DecisionReq`
 - `DecisionResult`
 - `extended_candidates()` — Tracks with a longer version.
-- `extended_badges()` — Track ID -> ``high`` / ``medium`` for the mark in the track lists.
+- `extended_badges()` — Track ID -> ``high`` / ``medium`` / ``confirmed`` for the mark.
 - `extended_scan()` — Search SoundCloud in the background.
 - `extended_stop()` — End the running search after the current track.
 - `extended_status()` — The running or last search since the app started; ``job`` is null when there was none.
@@ -3460,7 +3460,7 @@ Default master of a duplicate group: the scan's reference beats the library bitr
 
 ### `frontend/src/utils/extendedStore.js`
 
-What the app knows about longer versions, once for every view: the EXT marks (track ID → 'high' | 'medium') and the SoundCloud search.
+What the app knows about longer versions, once for every view: the EXT marks (track ID → 'high' | 'medium' | 'confirmed') and the SoundClou…
 
 - `createExtendedStore()`
 
@@ -3473,15 +3473,14 @@ node:test — `node --test frontend/src/utils/extendedStore.test.js`
 Pure helpers for the longer versions of a track (EXT mark, dialog, overview): which hits are shown, and every text made from numbers.
 
 - `BANDS()` — Pure helpers for the longer versions of a track (EXT mark, dialog, overview): which hits are shown,…
-- `lengthText()` — export const BAND_TEXT = { high: { label: 'High', tip: 'Very likely a longer version of the same tr…
-- `longerText()`
-- `hitKey()`
+- `extBadgeTitle()` — export const BAND_TEXT = { high: { label: 'High', tip: 'Very likely a longer version of the same tr…
+- `isDoubtful()` — export const lengthText = (seconds) => { if (!Number.isFinite(seconds) || seconds <= 0) return '—';…
 - `bestHit()` — export const visibleHits = (hits, { showLow = false, showDismissed = false } = {}) => (hits ??
 - `overviewRows()` — The rows of the overview: `{ track, hits, best }`, surest first, then by artist and title.
-- `withLibraryRows()` — Library rows for the track table, in the order of `rows`, each with its `extended` entry.
+- `libraryRowsOf()` — The library's own row objects for the track table, in the order of `rows`: the table ties a saved e…
 - `isRunning()`
-- `jobSummary()` — export const progressOf = (job, stopping = false) => { const pct = job.total ?
-- `fetchAllItems()` — export const extendedErrorText = (error, fallback) => { const status = error?.response?.status; con…
+- `extendedErrorText()` — export const jobSummary = (job) => { if (!job || isRunning(job)) return ''; if (job.state === 'fail…
+- `fetchAllItems()` — Reads a paged list to its end: `fetchPage({ offset, limit })` → `{ total, items, ...
 
 ### `frontend/src/utils/extendedVersions.test.js`
 
@@ -3986,7 +3985,7 @@ TimelineCanvas - Main editing canvas for the non-destructive audio editor Featur
 
 ### `frontend/src/components/extended/ExtBadge.jsx`
 
-ExtBadge — the small "EXT" mark next to a title in every track table: a longer version of this track is known.
+ExtBadge — the small "EXT" mark next to a title in the shared TrackTable: a longer version of this track is known.
 
 ### `frontend/src/components/extended/ExtendedVersionsModal.jsx`
 

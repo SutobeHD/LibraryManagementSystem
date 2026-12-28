@@ -9,12 +9,13 @@ import {
     fetchAllItems,
     jobSummary,
     lengthText,
+    libraryRowsOf,
     longerText,
     overviewRows,
     progressOf,
     visibleHits,
-    withLibraryRows,
 } from './extendedVersions.js';
+import { keepOverrides, withOverride } from './rowOverrides.js';
 
 const hit = (id, band, extra = {}) => ({
     source: 'library',
@@ -41,6 +42,8 @@ test('low and dismissed hits show only when asked for', () => {
     assert.deepEqual(shown({ showLow: true }), ['1', '2']);
     assert.deepEqual(shown({ showDismissed: true }), ['1', '3']);
     assert.deepEqual(visibleHits(undefined), []);
+    const confirmed = hit('4', 'low', { decision: 'accepted' });
+    assert.deepEqual(visibleHits([confirmed]), [confirmed]);
 });
 
 test('the best hit: the wanted one, else the surest, a dismissed one last', () => {
@@ -73,6 +76,9 @@ test('overview: surest first, counts before the band and text filters', () => {
     assert.deepEqual(ids({ text: ' mono ' }), ['2']);
     assert.deepEqual(ids({ showLow: true }), ['3', '2', '1', '4']);
     assert.deepEqual(ids({ showDismissed: true }), ['3', '5', '2', '1']);
+    const confirmed = [item('6', 'Low Two', 'Mist', [hit('f', 'low', { decision: 'accepted' })])];
+    assert.equal(overviewRows(confirmed).rows.length, 1);
+    assert.equal(overviewRows(confirmed).counts.low, 1);
 });
 
 test('overview: an empty or missing list gives no rows', () => {
@@ -87,15 +93,29 @@ test('library rows keep the order and drop a track the library lost', () => {
         item('8', 'A', 'y', [hit('b', 'high')]),
         item('9', 'C', 'z', [hit('c', 'high')]),
     ]);
-    const joined = withLibraryRows(rows, [{ id: 7, BPM: 120 }, { ID: '8' }]);
-    assert.deepEqual(
-        joined.map((t) => [t.id ?? t.ID, t.extended.track.id]),
-        [
-            ['8', '8'],
-            [7, '7'],
-        ]
-    );
-    assert.deepEqual(withLibraryRows(rows, null), []);
+    const library = [{ id: 7, BPM: 120 }, { ID: '8' }];
+    assert.deepEqual(libraryRowsOf(rows, library), [library[1], library[0]]);
+    assert.deepEqual(libraryRowsOf(rows, null), []);
+});
+
+test('a saved edit of a row stays when the filter or the list changes', () => {
+    const items = [
+        item('1', 'Mono Lake', 'Tide', [hit('a', 'high')]),
+        item('2', 'Mono Lake', 'Rain', [hit('b', 'medium')]),
+    ];
+    const library = [
+        { id: '1', BPM: 140 },
+        { id: '2', BPM: 120 },
+    ];
+    const shown = (list, opts) => libraryRowsOf(overviewRows(list, opts).rows, library);
+    const edits = withOverride(new Map(), shown(items)[0], { BPM: 128 });
+    for (const rows of [
+        shown(items, { text: 'tide' }),
+        shown(items, { band: 'high' }),
+        shown(structuredClone(items)), // read again while a search runs
+    ]) {
+        assert.equal(keepOverrides(edits, rows).get('1')?.merged.BPM, 128);
+    }
 });
 
 test('progress and summary of a search', () => {
@@ -113,6 +133,36 @@ test('progress and summary of a search', () => {
     assert.match(jobSummary({ ...job, state: 'failed' }), /broke off/);
 });
 
+test('summary: a search without an answer is not a clean "nothing found"', () => {
+    const job = {
+        state: 'done',
+        total: 1,
+        done: 1,
+        calls: 1,
+        failed: 1,
+        not_searched: 0,
+        found_tracks: 0,
+        soundcloud: 'ok',
+        note: '',
+    };
+    const text = (extra) => jobSummary({ ...job, ...extra });
+    assert.match(text(), /hit\. SoundCloud did not answer for this track, try again later\.$/);
+    assert.match(text({ total: 40, failed: 2 }), /did not answer for 2 tracks/);
+    assert.match(
+        text({ total: 400, failed: 1, soundcloud: 'call_limit', note: 'Limit.', not_searched: 90 }),
+        /hit\. Limit\. SoundCloud did not answer for 1 track, try again later\.$/
+    );
+    // The note says it already.
+    assert.match(
+        text({ total: 40, failed: 3, soundcloud: 'unreachable', note: 'No answer.' }),
+        /hit\. No answer\.$/
+    );
+    const thin = { calls: 0, failed: 0, not_searched: 1 };
+    assert.match(text(thin), /hit\. The tags of this track are too thin to search for\.$/);
+    assert.match(text({ ...thin, total: 40 }), /The tags of 1 track are too thin/);
+    assert.match(text({ failed: 0 }), /hit\.$/);
+});
+
 test('errors: known ones get a sentence, others the fallback', () => {
     const err = (status, detail) => ({ response: { status, data: { detail } } });
     assert.match(extendedErrorText(err(503, 'suggestion_store_unavailable'), 'x'), /Restart/);
@@ -122,6 +172,7 @@ test('errors: known ones get a sentence, others the fallback', () => {
     assert.equal(extendedErrorText(err(500, 'boom'), 'x'), 'x');
     assert.equal(extendedErrorText(new Error('Network Error'), 'x'), 'x');
     assert.match(extBadgeTitle('high'), /high confidence/);
+    assert.match(extBadgeTitle('confirmed'), /confirmed by you/);
 });
 
 test('all pages are read, a track that moved between two pages is listed once', async () => {

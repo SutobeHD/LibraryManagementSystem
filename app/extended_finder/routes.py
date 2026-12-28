@@ -83,7 +83,7 @@ class LastJob(BaseModel):
 
 
 class BadgeMap(BaseModel):
-    badges: dict[str, Literal["high", "medium"]]
+    badges: dict[str, Literal["confirmed", "high", "medium"]]
 
 
 class ScanReq(BaseModel):
@@ -144,7 +144,7 @@ def extended_candidates(
 
 @router.get("/badges", response_model=BadgeMap)
 def extended_badges() -> dict[str, Any]:
-    """Track ID -> ``high`` / ``medium`` for the mark in the track lists. Dismissed hits are out."""
+    """Track ID -> ``high`` / ``medium`` / ``confirmed`` for the mark. Dismissed hits are out."""
     try:
         return {"badges": finder.badges(_tracks())}
     except store.StoreError as exc:

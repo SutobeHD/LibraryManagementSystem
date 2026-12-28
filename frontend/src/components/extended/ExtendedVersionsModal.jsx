@@ -32,6 +32,7 @@ import {
     BAND_TEXT,
     extendedErrorText,
     hitKey,
+    isDoubtful,
     isRunning,
     jobSummary,
     lengthText,
@@ -247,7 +248,7 @@ const ExtendedVersionsDialog = ({ track, onPlayTrack, onClose }) => {
 
     const all = data?.item?.hits ?? [];
     const hits = visibleHits(all, { showLow, showDismissed });
-    const lowCount = all.filter((h) => h.band === 'low').length;
+    const lowCount = all.filter(isDoubtful).length;
     const dismissedCount = all.filter((h) => h.decision === 'dismissed').length;
     const running = isRunning(job);
     const note = data?.soundcloud?.note;

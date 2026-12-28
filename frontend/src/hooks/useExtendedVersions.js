@@ -30,6 +30,6 @@ export const extendedStore = createExtendedStore({
 export const useExtendedState = () =>
     useSyncExternalStore(extendedStore.subscribe, extendedStore.getState);
 
-/** 'high' | 'medium' | null. Only the rows whose mark changed render again. */
+/** 'high' | 'medium' | 'confirmed' | null. Only the rows whose mark changed render again. */
 export const useExtBadge = (trackId) =>
     useSyncExternalStore(extendedStore.subscribe, () => extendedStore.getBadge(trackId));
