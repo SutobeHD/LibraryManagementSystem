@@ -77,6 +77,10 @@ const UsbView = () => {
             setUsbTracks(res.data.tracks || { library_one: [], library_legacy: [] });
         } catch (e) {
             console.error('Failed to load USB contents', e);
+            // The list still holds the stick shown before.
+            setUsbTracks({ library_one: [], library_legacy: [] });
+            const detail = e.response?.data?.detail;
+            if (typeof detail === 'string') toast.error(detail);
         }
         setLoadingContents(false);
     }, []);
@@ -283,13 +287,17 @@ const UsbView = () => {
         )
             return;
         try {
-            const res = await api.post('/api/usb/eject', { drive: target.drive });
+            const res = await api.post('/api/usb/eject', {
+                drive: target.drive,
+                device_id: target.device_id,
+            });
             res.data.status === 'success'
                 ? toast.success(res.data.message)
                 : toast.error(res.data.message);
             scanDevices();
-        } catch {
-            toast.error('Eject failed');
+        } catch (e) {
+            const detail = e.response?.data?.detail;
+            toast.error(typeof detail === 'string' ? detail : 'Eject failed');
         }
     };
 
@@ -562,6 +570,7 @@ const UsbView = () => {
                                             {/* Keyed: a preview must never be applied to another stick */}
                                             <PlayCountSync
                                                 key={`${sel.device_id}|${stickRoot(sel)}`}
+                                                deviceId={sel.device_id}
                                                 usbRoot={stickRoot(sel)}
                                                 usbXmlPath={
                                                     stickRoot(sel) &&
