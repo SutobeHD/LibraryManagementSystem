@@ -391,7 +391,7 @@ feature = "rekordbox-xml-bridge"
 [[decision]]
 id = "hw-cdj-test"
 frage = "Läuft ein Stick aus der App am CDJ-3000?"
-erklaerung = "Achte am Player auf Tempo und Länge, Cover und Waveform, Raster auf dem Kick, Cues, Sync über längere Zeit und einen Stick mit mehr als 16 Tracks. Mehrere Antworten sind möglich. Deine Antwort am 26.12.: 'kann ich nicht so schnell maCHEN', darum wartet die Karte hier."
+erklaerung = "Achte am Player auf Tempo und Länge, Cover und Waveform, Raster auf dem Kick, Cues, Sync über längere Zeit und einen Stick mit mehr als 16 Tracks. Mehrere Antworten sind möglich. Am 26.12. hast du geschrieben, dass du das nicht so schnell machen kannst, darum wartet die Karte hier."
 optionen = [
   "Alles ok",
   "Stick wird nicht erkannt",
