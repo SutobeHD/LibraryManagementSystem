@@ -352,6 +352,9 @@ def test_same_uploader_with_another_short_title_is_a_miss():
     assert combined >= etm.FUZZY_MATCH_THRESHOLD
     for seconds in (None, 300):
         assert _match("Plasma", "Klangwerk Nord", library, seconds) == (None, 0.0)
+    # A very short name behind "Artist - " is still the same name.
+    tiny = {"t": _local("Pt 1", "Klangwerk Nord")}
+    assert _match("Klangwerk Nord - Pt 1", "Klangwerk Nord", tiny, None)[0] == "t"
     # The same rule keeps a misspelt title.
     assert _match("Razzor", "Klangwerk Nord", library, 300)[0] == "t"
 

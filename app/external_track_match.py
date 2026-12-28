@@ -614,6 +614,11 @@ def _titles_resemble(query_title: str, local_title: str) -> bool:
     short, long = sorted(("".join(_words(query_title)), "".join(_words(local_title))), key=len)
     if len(short) >= _CORE_MIN_CHARS and short in long:
         return True
+    # "Artist - Pt 1" against "Pt 1": too short for the containment rule.
+    for whole, other in ((query_title, local_title), (local_title, query_title)):
+        last_part = _NAME_SEPARATOR_RE.split(whole)[-1]
+        if _words(last_part) and _words(last_part) == _words(other):
+            return True
     query_key, local_key = title_core(query_title).key, title_core(local_title).key
     return SequenceMatcher(None, query_key, local_key).ratio() >= TITLE_RESEMBLANCE_MIN
 
