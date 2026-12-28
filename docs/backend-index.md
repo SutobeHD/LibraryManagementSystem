@@ -713,6 +713,24 @@ Per-track tag taxonomy (orthogonal to genres). Stored in `master.db.djmdMyTag` +
 
 ---
 
+## Similar tracks (`app/recommender_similar.py`, `app/track_vector_backfill.py`, `app/similar_routes.py`)
+
+All routes need the session token.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/similar/local` | Library tracks that sound like `seed_track_id`, best first, each with `reasons`. `limit` 1-100 (20), `exclude_same_artist` (true), `exclude_same_playlist` (true), `bpm_window` 0-1 (0.06), `duration_window_pct` 0-1 (0.5), `key_strict`, `weights` (`timbre=0.6,harmony=0`). 1 switches a window off. 404 unknown seed, 422 seed without a sound vector or bad `weights` |
+| POST | `/api/track-vectors/backfill` | Start computing the missing vectors in the background, 202. Body `track_ids` (all), `workers` 1-2. 409 while one runs, 404 unknown ids, 422 empty library |
+| GET | `/api/track-vectors/backfill` | State and counts of the current or last run |
+| POST | `/api/track-vectors/backfill/cancel` | Stop after the tracks in work; the next start goes on from there. 409 when nothing runs |
+
+- Score = weighted sum (`DEFAULT_WEIGHTS`) of timbre, harmony, brightness, dynamics (cosine per slice, columns standardised over the library), tempo, key, tags and genre. A row needs two parts of at least 0.2.
+- `VectorIndex` stays in memory and is loaded again when `track_vector_store.revision()` changed.
+- The back-fill runs in at most 2 processes at low priority, about 1.6 s per track. Streaming tracks and missing files are counted, not computed. It reads audio and writes only `track_vectors.db`.
+- Speed: `python scripts/dev/bench_similar_tracks.py` (50,000 synthetic tracks, about 30 s).
+
+---
+
 ## Authentication (`app/auth.py`)
 
 Phase-1 Bearer-token gate for every mutation route. Token rotates only on sidecar process restart.

@@ -3,7 +3,7 @@ slug: recommender-similar-tracks
 title: Similar-tracks recommender for a given seed track
 owner: tb
 created: 2026-05-15
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 ai_tasks: false
 
 tags: [recommender, local-only, audio-vectors, similarity]
@@ -34,6 +34,7 @@ related: [recommender-rules-baseline, recommender-taste-llm-audio, security-api-
 - 2026-05-29 — `implement/plangate_` — awaiting GATE C
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED by user; ready for `inprogress_`
 - 2026-12-26 — `implement/inprogress_` — T-1..T-3 started on `feat/similar-track-vectors`
+- 2026-12-28 — `implement/inprogress_` — T-4..T-6 and the measuring part of T-7 built on `feat/similar-tracks-api`
 
 ---
 
@@ -436,6 +437,15 @@ If `recommender-taste-llm-audio` later picks Option B, this doc upgrades by chan
 
   This replaces a first check on one sample of 43 songs without a script (33 of 43): single groups range from 21 to 30. It shows that the vector holds the sound of a song; whether neighbours *sound alike to a DJ* is T-9.
 
+### 2026-12-28 — T-4, T-5, T-6, measuring part of T-7
+- Built `app/recommender_similar.py`, `app/track_vector_backfill.py`, `app/similar_routes.py` (two lines in `app/main.py`), three test files, `scripts/dev/bench_similar_tracks.py`. No new dependency.
+- Speed over 50,000 synthetic tracks (`bench_similar_tracks.py`, 2 BLAS threads, ranking only, without HTTP and playlist lookup): first query 492 ms (340 ms of it loading), then median 46 ms / P95 78 ms with the default filters, which reject 66 %; without filters 46 / 58 ms; worst case, every track filtered out, 94 / 108 ms. The P95 target of 100 ms holds for the default filters, not for the worst case.
+- Route on a copy of the real library (5,075 tracks, 226 playlists, 40 tracks with vectors, 20 seeds, twice each): median 13 ms, slowest 15 ms. Surprise: before that 390-490 ms, because `get_playlist_track_ids` asks rbox once per playlist and that is about ten times slower on a request thread than on the main thread. The filter now reads the members the backend holds in memory.
+- Back-fill of 40 real tracks through the routes (26 AIFF, 5 MP3, 5 M4A, 4 FLAC, 192 min of audio, 2 processes at low priority): second start 409; cancelled after 12 tracks (25 s); the next start left those 12 out and finished the other 28 in 40 s, 0 failed. Size and modification time of the audio files and the content of `master.db` unchanged.
+- That is about 1.6 s per track, so about 2 h for the 4,963 local tracks. The exit criterion "5k in under 30 min" is **not met**, see the deviation below.
+- Neighbours of 6 seeds among those 40 looked plausible by title, genre and BPM (a hard techno track at 155 BPM finds a schranz edit at 158 with timbre 0.82). Nobody has listened to them; 40 tracks are too few to judge the weights (T-9, T-10).
+- Same recall check as on 2026-12-26 (344 songs, seed 2) with the default weights of the four sound parts, columns standardised: 205 first / 239 in the top 3 (60 % / 69 %). Equal weights 196 / 234, one cosine 212 / 246: the three are close, the weights do no harm here. Raw columns with these weights 167 / 208, so standardising matters.
+
 ---
 
 ## Stage 3 Supplement (Implementation Plan extension)
@@ -538,10 +548,11 @@ No PII. No raw paths. No token.
 - [x] T-1 `app/track_vector_builder.py` (4 named slices + `VECTOR_VERSION=1`) — S, tests T11/T12
 - [x] T-2 `app/track_vector_store.py` (SQLite, 4 BLOB columns) — S, tests T13/T14
 - [x] T-3 Path-(a) hook at `analysis_engine.py:2207` (try/except non-blocking) — S, blocked by T1+T2
-- [ ] T-4 `app/recommender_similar.py` (`find_similar`, prefilter SQL, per-slice cosine, weighted sum, top-N, reasons) — M, blocked by T2, tests T1-T8
-- [ ] T-5 `GET /api/similar/local` route (`route-architect` first!) — S, blocked by T4, tests T15
-- [ ] T-6 `POST /api/track-vectors/backfill` route + worker (every track without a current vector, also those whose vector failed once; single-flight, `ProcessPoolExecutor`, re-decode librosa.load) — M, tests T16
-- [ ] T-7 `tests/test_similar_perf.py` (50k synthetic, filter-fanout ≥ 50%, cold+warm) — S, tests T9/T10
+- [x] T-4 `app/recommender_similar.py` (`find_similar`, prefilter SQL, per-slice cosine, weighted sum, top-N, reasons) — M, blocked by T2, tests T1-T8
+- [x] T-5 `GET /api/similar/local` route (`route-architect` first!) — S, blocked by T4, tests T15
+- [x] T-6 `POST /api/track-vectors/backfill` route + worker (every track without a current vector, also those whose vector failed once; single-flight, `ProcessPoolExecutor`, re-decode librosa.load) — M, tests T16
+- [x] T-7a Measure 50k synthetic vectors, filter-fanout ≥ 50%, cold+warm: `scripts/dev/bench_similar_tracks.py` — S
+- [ ] T-7b `tests/test_similar_perf.py` as an automatic limit (T9/T10): needs `pytest-benchmark`, a new dependency — S
 - [ ] T-8 Frontend `TrackTable.jsx` context-menu + `SimilarPanel.jsx` (`e2e-tester` after) — M, blocked by T5
 - [ ] T-9 Eval harness `eval/similar_tracks_2026-05.jsonl` + `scripts/dev/eval_score.py` — S, blocked by T4
 - [ ] T-10 Weight-grid sweep `scripts/dev/weight_sweep.py` (Adversarial mitigation) — S, blocked by T9
@@ -565,6 +576,20 @@ GATE C checklist: confirm OQ3/4/5/11 defaults locked pre-T1.
 - No vector (and no substitute values) for silence, less than 3 s of audible sound, NaN/inf samples or unmeasured loudness. A mono file gets +3.01 LU so that it lands on its dual-mono stereo twin.
 - A cache hit returns before the hook, and `force=True` of the analysis routes does not bypass the cache. An unchanged track analysed before this change therefore gets its vector only from T-6, from a first run at High depth, or after an `ANALYSIS_VERSION` bump. The same holds for a track whose vector failed once (locked database, out of memory): the result is cached by then, so nothing retries it before T-6.
 - `bulk_load` returns `VectorTable(paths, slices)`, not a bare dict: the rows need their paths. No index on `vector_version`: the full table is read anyway.
+
+**Deviations of T-4..T-7 from the plan (2026-12-28):**
+- One weighted sum of eight parts, each between -1 and 1 or 0 and 1: timbre 0.45, harmony 0.20, tempo 0.10, key 0.08, brightness 0.05, dynamics 0.05, tags 0.04, genre 0.03. The plan had four cosines plus bonuses on top. The values are a guess until T-10.
+- Columns are standardised over the library before the cosine of each slice (the open point of T-1..T-3).
+- A part is a reason from a subscore of 0.2, not 0.05: with standardised columns 0.05 is chance. Rows still need two reasons.
+- No SQL prefilter: BPM, artist and playlists live in the loaded library, not in `track_vectors.db`. The rows are walked from the most alike down, and the walk stops when no later row can still enter the list.
+- No 503 for an empty store. A seed without a vector gives 422 with the reason in words (no sound data yet, or no local file).
+- `bpm_window=1` and `duration_window_pct=1` switch the filter off. `results` also carry title, artist, BPM and key; the answer has a `note` when few tracks have vectors.
+- One back-fill at a time, so its status is `GET /api/track-vectors/backfill` without a job id. New: `POST /api/track-vectors/backfill/cancel`.
+- At most 2 processes at low priority, not 4: the app is used while it runs. This costs the 30-minute criterion (about 2 h for 5k). It resumes, so it can be stopped at any time.
+- `track_vectors.db` got a one-row table `track_vectors_revision`. Every write raises it, and that tells the matrices in memory when to load again, also after a write by another process.
+- The back-fill deletes rows of files that are neither in the library nor on disk (only when their drive is there). A moved or renamed file is computed again, not re-keyed.
+- No time limit per file: a decoder that hangs blocks one of the two processes until the app is closed.
+- Same artist, playlist members: a change made by another program is seen after the next library load.
 
 **Result**: `implemented` | `superseded` | `abandoned`
 **Why**: …

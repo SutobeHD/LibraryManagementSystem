@@ -26,13 +26,14 @@ group = "Recommender"
 name = "Ähnliche Tracks (lokal)"
 status = "in_progress"
 research = "recommender-similar-tracks"
-branch = "feat/similar-track-vectors"
+branch = "feat/similar-tracks-api"
 desc = "Offline-Ähnlichkeit über 46-dim-Vektor (4 Slice-BLOBs) in track_vectors.db."
-paths = ["app/track_vector_builder.py", "app/track_vector_store.py", "app/recommender_similar.py", "tests/test_track_vectors.py", "scripts/dev/bench_track_vectors.py", "scripts/dev/recall_track_vectors.py"]
+paths = ["app/track_vector_builder.py", "app/track_vector_store.py", "app/recommender_similar.py", "tests/test_track_vectors.py", "scripts/dev/bench_track_vectors.py", "scripts/dev/recall_track_vectors.py", "app/track_vector_backfill.py", "app/similar_routes.py", "tests/test_recommender_similar.py", "tests/test_track_vector_backfill.py", "tests/test_similar_routes.py", "scripts/dev/bench_similar_tracks.py"]
+routes = ["/api/similar/local", "/api/track-vectors/backfill", "/api/track-vectors/backfill/cancel"]
 depends_on = ["analysis-engine"]
 related = ["recommender-rules-baseline", "recommender-taste", "genre-definition-schema"]
-todo = ["T-4 recommender_similar.py (Join über Pfad; Spalten standardisieren? bei Kosinus je Slice kein klarer Unterschied, messen)", "T-5 Route GET /api/similar/local", "T-6 Backfill für schon analysierte Tracks und für einmal gescheiterte Vektoren (erzwungene Neuanalyse nimmt den Cache und holt nichts nach; 44,1 kHz dekodieren, Zeilen fehlender Dateien löschen)", "T-7 Perf-Test", "T-8 Kontextmenü + Panel", "T-9/T-10 Eval + Gewichte"]
-notes = "3/12. Vektor entsteht bei jeder neuen Analyse, Ergebnis der Analyse byte-gleich (3 synthetische Dateien). 344 echte Songs in 43er-Gruppen (recall_track_vectors.py): zweiter Ausschnitt desselben Songs 212x nächster Nachbar mit einem Kosinus, 196x mit Kosinus je Slice (Zufall 8x). 1,9 s je 5-min-Track, 50k Zeilen laden 0,39 s. Noch nichts sichtbar."
+todo = ["T-7b automatischer Perf-Test (pytest-benchmark = neue Dependency, Confirm)", "T-8 Kontextmenü + Panel, Backfill-Start in der Oberfläche", "T-9/T-10 Hörtest + Gewichte (jetzige Gewichte sind geschätzt)", "Backfill ~2 h für 5k Tracks, Plan-Ziel < 30 min verfehlt (nur 2 Prozesse)", "Verschobene/umbenannte Dateien werden neu berechnet statt umgeschlüsselt", "Hängender Decoder blockiert einen der 2 Prozesse (kein Zeitlimit je Datei)"]
+notes = "28.12.2026 Bibliothekskopie (5075 Tracks): Backfill 40 echte Tracks über die Route, Abbruch nach 12, Fortsetzen 28, 0 Fehler, ~1,6 s je Track; Route Median 13 ms (20 Seeds, 40 Vektoren). 50k synthetisch: kalt 492 ms, warm P95 78 ms, alles gefiltert 108 ms. Nachbarn nur nach Titel/BPM angesehen, nicht gehört. Noch keine Oberfläche. Teil 1: Vektor entsteht bei jeder neuen Analyse, Ergebnis der Analyse byte-gleich (3 synthetische Dateien). 344 echte Songs in 43er-Gruppen (recall_track_vectors.py): zweiter Ausschnitt desselben Songs 212x nächster Nachbar mit einem Kosinus, 196x mit Kosinus je Slice (Zufall 8x). 1,9 s je 5-min-Track, 50k Zeilen laden 0,39 s."
 
 [[feature]]
 id = "recommender-taste"

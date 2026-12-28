@@ -5,8 +5,8 @@
 Takes random songs of at least 3.5 minutes, computes one vector for seconds 60-120 and one
 for 150-210, and searches each first excerpt among the second excerpts of its group of 43
 songs. Prints how often the same song comes first / in the top 3, for raw and standardised
-columns and for two ways to combine the slices: one cosine over all 46 columns, or the sum
-of the four cosines per slice. Chance is 1 and 3 per group. About 1-2 s per song; nothing
+columns and for three ways to combine the slices: one cosine over all 46 columns, the sum of
+the four cosines per slice, or that sum with the default weights of ``find_similar``. Chance is 1 and 3 per group. About 1-2 s per song; nothing
 is stored, neither the library database nor the vector store is opened.
 """
 
@@ -92,32 +92,37 @@ def main() -> None:
     if len(pairs) < wanted:
         sys.exit(f"only {len(pairs)} usable songs in the folder, {wanted} needed")
 
+    from app.recommender_similar import DEFAULT_WEIGHTS
     from app.track_vector_builder import SLICE_DIMS
 
     first, second = (np.array(side) for side in zip(*pairs, strict=True))
     mean, std = second.mean(axis=0), second.std(axis=0)
     cuts = np.cumsum(list(SLICE_DIMS.values()))[:-1]
+    # The slices in the order of SLICE_DIMS.
+    weights = [DEFAULT_WEIGHTS[n] for n in ("timbre", "harmony", "brightness", "dynamics")]
     print(f"{wanted} songs in groups of {GROUP}, seed {args.seed}: same song first / in the top 3")
     for scale, a, b in (
         ("raw", first, second),
         ("standardised", (first - mean) / std, (second - mean) / std),
     ):
-        for method, parts in (
-            ("one cosine", [(a, b)]),
-            (
-                "sum of slice cosines",
-                list(zip(np.split(a, cuts, axis=1), np.split(b, cuts, axis=1), strict=True)),
-            ),
+        slices = list(zip(np.split(a, cuts, axis=1), np.split(b, cuts, axis=1), strict=True))
+        for method, parts, factors in (
+            ("one cosine", [(a, b)], [1.0]),
+            ("sum of slice cosines", slices, [1.0] * len(slices)),
+            ("weighted slice cosines", slices, weights),
         ):
             top1, top3 = [], []
             for g in range(0, wanted, GROUP):
                 rows = slice(g, g + GROUP)
-                score = sum(_cosine(pa[rows], pb[rows]) for pa, pb in parts)
+                score = sum(
+                    f * _cosine(pa[rows], pb[rows])
+                    for f, (pa, pb) in zip(factors, parts, strict=True)
+                )
                 rank = (score > np.diag(score)[:, None]).sum(axis=1)
                 top1.append(int((rank == 0).sum()))
                 top3.append(int((rank < 3).sum()))
             print(
-                f"{scale:<13}{method:<21}{sum(top1):>4} / {sum(top3):<4}"
+                f"{scale:<13}{method:<23}{sum(top1):>4} / {sum(top3):<4}"
                 f"({sum(top1) / wanted:.0%} / {sum(top3) / wanted:.0%})  per group {top1}"
             )
 
