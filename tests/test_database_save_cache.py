@@ -29,13 +29,16 @@ from app.database import RekordboxDB, RekordboxXMLDB, flush_pending_saves
 from app.services import SettingsManager
 
 # sha256 + size of the scenario file written by app/database.py at 3dcd5bc, before
-# saves were coalesced (one full rewrite per mutation), with LF line endings.
+# saves were coalesced (one full rewrite per mutation), with LF line endings, plus the
+# KeyType="0" (12 bytes) each of the two playlists has got since and the DateAdded
+# (23 bytes) of each of the three tracks, minus the Red/Green/Blue="0" (27 bytes) once
+# invented for each of the three cues without a colour: 8647 + 24 + 69 - 81.
 # ElementTree.write(path, encoding=...) writes in text mode: the one newline it emits,
 # after the XML declaration, is os.linesep. So the file is 1 byte longer on Windows
-# (8648) than on POSIX (8647). That is the writer's behaviour before and after this
+# (8660) than on POSIX (8659). That is the writer's behaviour before and after this
 # change and is deliberately not normalised: it would change the bytes on Windows.
-_PRE_CHANGE_SHA256_LF = "e5e67d33682b59ded060de13e07dc41e974930f87e560e4f978247b7794be7f5"
-_PRE_CHANGE_SIZE_LF = 8647
+_PRE_CHANGE_SHA256_LF = "3c7a10eed89a79729af9ec5dd0f18a138c7a299ab32d7bbbe6d0bd4f32b12072"
+_PRE_CHANGE_SIZE_LF = 8659
 _XML_DECLARATION = b"<?xml version='1.0' encoding='utf-8'?>"
 
 
@@ -243,6 +246,7 @@ def _track(tid: str, path: str, beats: int) -> dict[str, Any]:
         "Comment": 'quote " and ünïcödé',
         "Rating": 204,
         "ColorID": "3" if tid != "3" else "",
+        "StockDate": "2026-12-26",  # add_track sets today when there is none
         "path": path,
         "beatGrid": [
             {"time": round(i * 0.5, 3), "bpm": 120.0, "beat": (i % 4) + 1, "metro": "4/4"}
