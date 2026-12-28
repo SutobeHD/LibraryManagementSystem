@@ -1331,6 +1331,14 @@ class MetadataSync:
         eng.not_on_stick = 0
         eng.metadata_overlay = plan.overlay() if plan else {}
         eng.anlz_keep = plan.anlz_keep() if plan else {}
+        if plan is None:  # else `_match` did it
+            ids = {str(t["id"]) for t in self._sync_set()}
+            eng.settle_track_names(self.source.iter_tracks(), planned=ids)
+        waiting = eng.track_names.stay(
+            {tp.pc_id: tp.row.path for tp in plan.tracks} if plan else None
+        )
+        if waiting:
+            logger.info("op=mdsync_same_name waiting_for_own_file=%d", waiting)
         last: dict = {}
         try:
             run = (

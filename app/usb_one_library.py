@@ -756,6 +756,8 @@ class TrackNames:
         self.path_limit = path_limit
         # (track id, key of the asked path) -> its path; only where paths are shared.
         self._dests: dict[tuple[str, str], Path] = {}
+        # The same keys -> the asked path as it was spelled.
+        self._asked: dict[tuple[str, str], Path] = {}
         self._shared: set[str] = set()
 
     def dest(self, track_id: Any, raw: Path) -> Path:
@@ -808,10 +810,57 @@ class TrackNames:
                     token = f"{claim.token}-{n}"
                 for tid in claim.ids:
                     own_raw = raw_of[tid]
+                    self._asked.setdefault((tid, key), own_raw)
                     self._dests.setdefault(
                         (tid, key), own_raw if claim is owner else self._suffixed(own_raw, token)
                     )
                     self._shared.add(tid)
+
+    def stay(self, rows: dict[str, str] | None) -> int:
+        """For a sync that copies no audio: a track without a file of its own keeps the
+        one it plays now, until a normal sync gives it one. Returns how many do.
+
+        `rows`: track id -> path of its row in exportLibrary.db; a track without a row is
+        new to the stick and stays out. None when that database is gone: then the paths
+        of the last sync count, or the plain path where those tell nothing.
+        """
+        last: dict[str, str] = {}
+        if rows is None and self.stable_ids and self.library_id:
+            last = usb_history.load_stick_tracks(self.contents.parent / "PIONEER", self.library_id)
+        now: dict[tuple[str, str], Path] = {}
+        for (tid, key), raw in self._asked.items():
+            if rows is not None or last:
+                known = (last if rows is None else rows).get(tid, "")
+                path = self.contents.parent / known.lstrip("/") if known else None
+            else:
+                path = raw
+            if path is not None and path.name.casefold() == raw.name.casefold():
+                now[(tid, key)] = path
+        users = Counter(usb_history.path_key(str(p)) for p in now.values())
+        kept = 0
+        for who, path in now.items():
+            dest = self._dests[who]
+            if _exists_safe(dest) or not self._in_contents(path):
+                continue
+            # Its own file under an older artist or title: the relocation pass moves it.
+            moves = path.name.casefold() == dest.name.casefold()
+            if moves and users[usb_history.path_key(str(path))] == 1:
+                continue
+            self._dests[who] = path
+            kept += 1
+        return kept
+
+    def _in_contents(self, path: Path) -> bool:
+        """An existing file below `Contents/`; the path comes from a removable drive."""
+        try:
+            return (
+                ".." not in path.parts
+                and path.resolve().is_relative_to(self.contents.resolve())
+                and path.is_file()
+            )
+        except (OSError, ValueError, RuntimeError) as exc:  # unreadable, NUL, symlink loop
+            logger.warning("[OneLibrary] path on the stick not usable: %r (%s)", str(path), exc)
+            return False
 
     @staticmethod
     def _file_key(source: str) -> str:
@@ -1894,7 +1943,11 @@ class OneLibraryUsbWriter:
         if ".." in path.parts or not path.is_relative_to(self.music_dir):
             path = self.music_dir / found.relative_to(contents)
         if getattr(source, "mode", "") != "live":
+            # Same-named tracks: an older version wrote one file without a suffix for all
+            # of them. It counts only while the track has no file of its own.
             wanted = self._raw_dest(track, src_path)
+            if not _exists_safe(wanted):
+                wanted = self._asked_dest(track, src_path)
             if usb_history.path_key(str(path)) != usb_history.path_key(str(wanted)):
                 return None
         return path

@@ -2155,6 +2155,7 @@ USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/export
 - `  TrackNames.dest()` — The path of this track, `raw` when it shares it with nobody.
 - `  TrackNames.is_shared()` — True when the file name alone does not tell this track from another one.
 - `  TrackNames.settle()` — Decide for `(track id, PC file, asked path)` of every library track.
+- `  TrackNames.stay()` — For a sync that copies no audio: a track without a file of its own keeps the
 - `relocate_audio_files()` — Move audio already on the stick to its new destination instead of re-copying it.
 - `OneLibraryUsbWriter` — Writes the modern Library One DB (exportLibrary.db) plus ANLZ sidecars
 - `  OneLibraryUsbWriter.ensure_structure()`
@@ -8929,6 +8930,7 @@ Tracks with the same artist, title and file name are separate files on the stick
 - `  Lab.engine()`
 - `  Lab.sync()` — One sync with a fresh engine; how many files it copied.
 - `  Lab.row_files()` — Track id -> the file its exportLibrary.db row plays.
+- `  Lab.playlist()` — Track ids of the stick's playlist P, in order.
 - `  Lab.xml_files()` — Track id -> the file its rekordbox.xml entry plays.
 - `  Lab.audio()`
 - `  Lab.check()` — Every row and every XML entry plays the bytes of its own PC file.
@@ -8942,6 +8944,11 @@ Tracks with the same artist, title and file name are separate files on the stick
 - `test_a_stick_from_before_the_fix_is_healed()`
 - `test_an_artist_rename_moves_both_files()` — The relocation pass takes each track's own file along, not the other one's.
 - `test_a_metadata_sync_keeps_each_row_on_its_file()`
+- `test_a_metadata_sync_keeps_both_tracks_on_an_old_stick()` — It copies no audio: both go on sharing the file until the next normal sync.
+- `test_a_metadata_sync_leaves_a_new_namesake_out()` — It has no file on the stick and must not play the other one's.
+- `test_a_track_renamed_to_its_namesake_keeps_its_own_file()` — Two artists before, one now: a metadata sync has no way to add the suffix.
+- `test_offline_tracks_on_an_old_stick_keep_the_shared_file()`
+- `test_an_offline_track_never_takes_the_plain_file_of_its_namesake()` — An XML library may come back with the ids swapped.
 - `test_tracks_nobody_shares_a_path_with_keep_it()`
 - `test_a_suffix_never_lands_on_a_third_track()` — A PC file that is itself called `song (2).mp3` keeps its name.
 - `test_the_suffix_survives_the_name_limit()`
