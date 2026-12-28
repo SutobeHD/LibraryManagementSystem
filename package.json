@@ -15,7 +15,7 @@
     "dashboard": "python scripts/pipeline_dashboard.py",
     "build": "npm run build --prefix frontend",
     "tauri": "tauri",
-    "audit": "npm audit --audit-level=high && npm audit signatures",
+    "audit": "npm audit signatures --prefer-offline=false && npm audit signatures --prefer-offline=false --prefix frontend && npm audit --audit-level=high --prefix frontend && npm audit --audit-level=high",
     "lint:lockfile": "npx --yes lockfile-lint --path frontend/package-lock.json --type npm --validate-https --allowed-hosts npm --validate-package-names",
     "e2e:driver": "powershell -ExecutionPolicy Bypass -File tests/e2e/run-driver.ps1",
     "e2e:test": "npm test --prefix tests/e2e",
