@@ -1317,6 +1317,7 @@ class MetadataSync:
                 raise PlanError(str(exc)) from exc
             if self.options.dry_run:
                 return plan, 0, []
+            self.engine.check_stick()  # the plan takes a while; its values go to master.db
             rows, backups = self._write_pc(plan)
             return plan, rows, backups
 
@@ -1538,6 +1539,7 @@ class MetadataSync:
         from .usb_manager import locked_sync
 
         logger.warning("usb_metadata_sync: full rewrite without a plan (%s)", why)
+        self.engine.check_stick()
         try:
             self.baseline_path.unlink(missing_ok=True)
         except OSError as exc:
@@ -1546,6 +1548,7 @@ class MetadataSync:
         ok = yield from self._rewrite(library_types, None)
         if not ok:
             return
+        self.engine.check_stick()
         try:
             with locked_sync(Path(self.engine.usb_root)):
                 self.seed(before)
@@ -1673,6 +1676,7 @@ class MetadataSync:
                 f"(e.g. {', '.join(missed[:3])}).{why} Baseline not updated; run {again}."
             )
             return
+        eng.check_stick()
         try:
             baseline_written = save_baseline(self.baseline_path, baseline)
         except OSError as exc:
