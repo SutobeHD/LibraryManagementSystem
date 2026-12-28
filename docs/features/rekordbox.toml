@@ -208,14 +208,13 @@ id = "phrase-cue-generator"
 group = "Cues & Phrasen"
 name = "Phrase-Cue-Generator (Batch)"
 status = "shipped"
-test = "getestet"
-tested = "2026-11-30"
+test = "testen"
 desc = "Phrasen-/Bar-Marker als Memory-Cues; Scope Single/Playlist/Auswahl/Collection; Progress, Cancel."
-paths = ["app/phrase_generator.py", "frontend/src/components/PhraseGeneratorView.jsx", "frontend/src/components/PhraseScopePicker.jsx", "frontend/src/components/PhraseBatchProgress.jsx", "frontend/src/components/usePhraseBatch.js", "scripts/dev/phrase_spike.py", "tests/test_phrase_bars.py"]
+paths = ["app/phrase_generator.py", "frontend/src/components/PhraseGeneratorView.jsx", "frontend/src/components/PhraseScopePicker.jsx", "frontend/src/components/PhraseBatchProgress.jsx", "frontend/src/components/usePhraseBatch.js", "scripts/dev/phrase_spike.py", "tests/test_phrase_bars.py", "frontend/src/components/phraseBatchPoll.js", "frontend/src/components/phraseBatchPoll.test.js"]
 routes = ["/api/phrase"]
 depends_on = ["anlz-memory-cue-patch", "anlz-safe-reader"]
 todo = ["Idee: Phrase-Cues aus Rekordbox-PSSI statt festem Raster (trifft jede Phrase, Namen Intro/Up/Chorus)", "Batch-Option Align to downbeat (librosa, lautester der ersten 8 Beats) kann das Raster wieder vom Takt schieben - PQTZ-Taktposition ist genauer; auch nur Taktanfänge als Kandidaten würden das 16-Takt-Raster um einen Takt kippen -> Schalter streichen, immer die Taktposition aus dem Grid nehmen (Claude 2026-12-26). /api/phrase/generate (ohne UI-Aufrufer) erkennt seit 2026-12-17 nur noch mit align_downbeat=true, wie der Batch", "Phrase-Cues auf den Stick nur bei Tracks ohne eigene Cues (Claude 2026-12-26)"]
-notes = "PC-Test 2026-11-30: '16 Bars' setzte alle 4 Takte einen Cue (zählte Beats) und begann bei 42/400 Tracks mitten im Takt - gefixt. Batch 5 Tracks: vorher 45-65 Cues, 16 Beats Abstand, 2 Tracks komplett auf Taktposition 4; nachher 11-17 Cues, 64 Beats, alle Taktposition 1. UI 8 Bars 'The Beauty': 29 Cues, 19/21 PSSI-Phrasen getroffen. 400 Tracks mit PSSI: 16 Bars Präzision 0,50 / Recall 0,35, 8 Bars 0,42/0,56 (Rekordbox-Phrasen 4-16 Takte variabel). Picker zeigte jeden Track als '(untitled)' - gefixt. Schreibt nur ANLZ - die Library-Ansicht von Rekordbox liest djmdCue und zeigt die Cues nicht."
+notes = "Fix 2026-12-28 (fix/pollstop): 404 = Job verloren, Abfrage endet beim ersten Mal mit Grund im UI; andere Fehler laufen weiter. Echter Hook mit React gegen falsches Backend, 60 s: 404 40 -> 1 Abfrage, 500/Netzfehler 40 -> 40, Ansicht während des Starts verlassen 40 -> 0. Der Grund steht jetzt auch unter einem laufend abgebrochenen Batch. Im UI noch nicht geprüft. PC-Test 2026-11-30: '16 Bars' setzte alle 4 Takte einen Cue (zählte Beats) und begann bei 42/400 Tracks mitten im Takt - gefixt. Batch 5 Tracks: vorher 45-65 Cues, 16 Beats Abstand, 2 Tracks komplett auf Taktposition 4; nachher 11-17 Cues, 64 Beats, alle Taktposition 1. UI 8 Bars 'The Beauty': 29 Cues, 19/21 PSSI-Phrasen getroffen. 400 Tracks mit PSSI: 16 Bars Präzision 0,50 / Recall 0,35, 8 Bars 0,42/0,56 (Rekordbox-Phrasen 4-16 Takte variabel). Picker zeigte jeden Track als '(untitled)' - gefixt. Schreibt nur ANLZ - die Library-Ansicht von Rekordbox liest djmdCue und zeigt die Cues nicht."
 
 [[feature]]
 id = "phrase-db-writer"

@@ -210,6 +210,8 @@
 | `frontend/src/components/import/importTasks.test.js` | node --test frontend/src/components/import/importTasks.test.js The import view's rows against GET /api/import… |
 | `frontend/src/components/metadataFixer/fixerModel.js` | fixerModel — the pure half of the metadata-fixer view (no React, no axios), so the selection rules are testab… |
 | `frontend/src/components/metadataFixer/fixerModel.test.js` | node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixe… |
+| `frontend/src/components/phraseBatchPoll.js` | What a failed GET /api/phrase/batch/status means for the poll loop of usePhraseBatch. |
+| `frontend/src/components/phraseBatchPoll.test.js` | node --test frontend/src/components/phraseBatchPoll.test.js Which failed status request ends the poll of a ph… |
 | `frontend/src/components/shared/contextMenuModel.js` | Pure helpers of the app-wide context-menu system (no React, no DOM globals at import), |
 | `frontend/src/components/shared/contextMenus.test.js` | node --test frontend/src/components/shared/contextMenus.test.js The app-wide context-menu system: the item mo… |
 | `frontend/src/components/shared/menuActions.js` | Side effects shared by context-menu items: clipboard, Explorer, external links. |
@@ -248,6 +250,8 @@
 | `frontend/src/utils/labelPlaylists.test.js` | Answer shapes of POST /api/library/smart-playlists (app/services.py). |
 | `frontend/src/utils/libraryEvents.js` | Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views. |
 | `frontend/src/utils/libraryEvents.test.js` | The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: r… |
+| `frontend/src/utils/libraryStatusPoll.js` | How often the app asks GET /api/library/status while no library is loaded, and when an answer counts as news. |
+| `frontend/src/utils/libraryStatusPoll.test.js` | node --test frontend/src/utils/libraryStatusPoll.test.js The library status poll: what counts as news, how of… |
 | `frontend/src/utils/log.js` | Dev-only logging utility. |
 | `frontend/src/utils/openExternal.js` | Open a web link outside the app: the system browser in Tauri, a new tab in the browser. |
 | `frontend/src/utils/openExternal.test.js` | node:test — `node --test frontend/src/utils/openExternal.test.js` |
@@ -279,7 +283,7 @@
 | `frontend/src/components/BackendExitedHint.jsx` | Toast body for a backend that ended without being asked to (hooks/useBackendLifecycle). |
 | `frontend/src/components/BatchEditBar.jsx` | *(no module docstring)* |
 | `frontend/src/components/ConfirmModal.jsx` | Module-level subscriber registry so a single mounted <ConfirmModalRoot /> |
-| `frontend/src/components/DownloadManagerView.jsx` | Stage pipeline (in execution order) — covers BOTH SC-DL and local-import |
+| `frontend/src/components/DownloadManagerView.jsx` | *(no module docstring)* |
 | `frontend/src/components/DuplicateView.jsx` | *(no module docstring)* |
 | `frontend/src/components/FormatConverterView.jsx` | FormatConverterView — Library-wide audio format converter UI. |
 | `frontend/src/components/GenreSuggestions.jsx` | Genre suggestions from the genre atlas for one library track. |

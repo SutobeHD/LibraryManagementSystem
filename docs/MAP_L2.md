@@ -2917,7 +2917,9 @@ node:test — `node --test frontend/src/components/format-swap/rollbackCopy.test
 
 File rows of the import view against the backend's GET /api/import/tasks snapshot.
 
-- `rowFromTask()` — export const runningTaskIds = (ids, tasks) => new Set([...ids].filter((id) => !TERMINAL.has(tasks[i…
+- `LOST_TASK_TEXT()`
+- `countMissing()` — export const runningTaskIds = (ids, tasks) => new Set([...ids].filter((id) => !TERMINAL.has(tasks[i…
+- `rowFromTask()` — export const lostRow = (row) => ({ ...row, status: 'lost', error: LOST_TASK_TEXT }); // Every non-t…
 
 ### `frontend/src/components/import/importTasks.test.js`
 
@@ -2939,6 +2941,17 @@ fixerModel — the pure half of the metadata-fixer view (no React, no axios), so
 ### `frontend/src/components/metadataFixer/fixerModel.test.js`
 
 node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixer view.
+
+### `frontend/src/components/phraseBatchPoll.js`
+
+What a failed GET /api/phrase/batch/status means for the poll loop of usePhraseBatch.
+
+- `PHRASE_JOB_LOST_TEXT()` — What a failed GET /api/phrase/batch/status means for the poll loop of usePhraseBatch.
+- `isPhraseJobLost()` — True when asking again is pointless: jobs live in the backend's memory, so a 404 stays a 404.
+
+### `frontend/src/components/phraseBatchPoll.test.js`
+
+node --test frontend/src/components/phraseBatchPoll.test.js Which failed status request ends the poll of a phrase batch.
 
 ### `frontend/src/components/shared/contextMenuModel.js`
 
@@ -3056,7 +3069,8 @@ Imperative editing + hotkey wiring extracted from WaveformEditor.
 Frontend-wide constants.
 
 - `HEARTBEAT_INTERVAL_MS()` — Frontend-wide constants.
-- `LIBRARY_STATUS_INTERVAL_MS()` — Polling cadence for the library load-status check during boot.
+- `LIBRARY_STATUS_INTERVAL_MS()` — Polling cadence for the library load-status check while a load runs: the overlay should clear the m…
+- `LIBRARY_STATUS_IDLE_INTERVAL_MS()`
 - `BACKEND_WAIT_POLL_MS()` — Waiting for the backend to answer (boot read of the remembered mode, restart without the desktop su…
 - `BACKEND_WAIT_TIMEOUT_MS()`
 - `BACKEND_HEALTH_TIMEOUT_MS()` — Axios timeout of one /api/system/health probe during that wait.
@@ -3066,6 +3080,7 @@ Frontend-wide constants.
 - `TOAST_DURATION_LONG_MS()` — Duration for long-form error toasts that the user needs time to read (full failure paths in DAW / e…
 - `AUDIO_IMPORT_TIMEOUT_MS()` — Axios timeout for the synchronous audio-import endpoint (/api/audio/import → full analysis pipeline…
 - `IMPORT_TASK_POLL_INTERVAL_MS()` — Poll cadence for /api/import/tasks while one or more uploaded files are still being analysed in the…
+- `IMPORT_TASK_LOST_AFTER_POLLS()` — So many answers in a row without a task, and its row stops waiting: the tracker forgets everything …
 - `IMPORT_CONVERT_DEFAULT_TARGET()` — Import panel "Convert on import" defaults: AIFF (CDJ-native lossless, the download default too) and…
 - `IMPORT_CONVERT_DEFAULT_KBPS()`
 - `XML_IMPORT_TIMEOUT_MS()` — Axios timeout for sending a Rekordbox XML (/api/xml/import: upload + load; /api/xml/clean/upload: u…
@@ -3269,6 +3284,19 @@ Window event for library rows a Utilities tool or an import (useAnnounceImports)
 
 The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: renamed rows kept the old path,…
 
+### `frontend/src/utils/libraryStatusPoll.js`
+
+How often the app asks GET /api/library/status while no library is loaded, and when an answer counts as news.
+
+- `SAME_LOADING_TEXT_LIMIT()` — The backend keeps the last "Loading: <playlist>" text when a load fails half-way.
+- `statusPollDelay()` — export const sameStatus = (prev, next) => { if (!prev || !next) return next; const keys = Object.ke…
+- `skipStatusPoll()` — Only the slow stage rests while the window is hidden.
+- `startStatusPoll()` — Asks again and again until the returned function is called.
+
+### `frontend/src/utils/libraryStatusPoll.test.js`
+
+node --test frontend/src/utils/libraryStatusPoll.test.js The library status poll: what counts as news, how often it asks, and that it never…
+
 ### `frontend/src/utils/log.js`
 
 Dev-only logging utility.
@@ -3466,7 +3494,7 @@ Module-level subscriber registry so a single mounted <ConfirmModalRoot />
 
 ### `frontend/src/components/DownloadManagerView.jsx`
 
-Stage pipeline (in execution order) — covers BOTH SC-DL and local-import
+*(no module docstring)*
 
 ### `frontend/src/components/DuplicateView.jsx`
 
