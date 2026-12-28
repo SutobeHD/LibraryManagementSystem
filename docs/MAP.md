@@ -528,6 +528,7 @@
 | `tests/test_rekordbox_bridge.py` | Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library. |
 | `tests/test_rekordbox_running_guard.py` | Live master.db writers refuse while Rekordbox runs (B13); playlist create + XML export. |
 | `tests/test_rekordbox_smart_list_rules.py` | Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes. |
+| `tests/test_release_files.py` | Local release script and Release workflow: no stale backend, and texts that match the files. |
 | `tests/test_render_library_row.py` | The library row a DAW render adds must point at the rendered file and carry its name. |
 | `tests/test_require_session.py` | Phase-2 require_session dual-acceptance tests (T3 — app/auth.py). |
 | `tests/test_route_uniqueness.py` | Routing-table invariant: no duplicate (method, path) registrations. |

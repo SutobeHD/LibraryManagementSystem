@@ -403,12 +403,13 @@ id = "cross-platform-release"
 group = "Release & CI"
 name = "Release-Pipeline"
 status = "shipped"
+test = "testen"
 desc = "Bei Tag-Push: PyInstaller-Backend + Tauri-Bundle für Win/Mac/Linux; lokales Release-Skript."
 user_part = "Zertifikat für signierte Installer"
-paths = [".github/workflows/release.yml", "scripts/local-release.ps1"]
+paths = [".github/workflows/release.yml", "scripts/local-release.ps1", "tests/test_release_files.py"]
 depends_on = ["pyinstaller-backend-bundle"]
-todo = ["Zertifikat und Lizenzfragen erst, wenn die App weitergegeben wird (User 2026-12-01)"]
-notes = "Kein Code-Signing (SmartScreen-Warnung)."
+todo = ["Release-Workflow seit Mai 2026 nicht gelaufen", "Zertifikat und Lizenzfragen erst, wenn die App weitergegeben wird (User 2026-12-01)"]
+notes = "Lokales Skript packt kein altes Backend mehr (build/local-release-fresh-backend, 2026-12-28): Abbruch, wenn die Sidecar älter ist als app/**, backend_entry.py, backend.spec oder requirements.txt oder der neueste Installer älter als die Sidecar; -DryRun ändert nichts. Beweis: backend.spec gebaut (PyInstaller 6.11.1, 182 MB, ohne essentia), Archiv enthält genre_atlas.json und exportLibrary_template.db; Trockenlauf mit dieser Sidecar läuft durch (Exit 0), nach neuem Zeitstempel von app/main.py bei gleichem Inhalt Abbruch mit beiden Daten (Exit 1). 21 Tests, auch Release-Texte gegen Bundle-Argumente (kein AppImage, nichts signiert). Nicht geprüft: Installer-Build, echter Release, Start der gebauten Sidecar. Kein Code-Signing (SmartScreen-Warnung)."
 
 # ── Linux/macOS ───────────────────────────────────────────────────────────
 
