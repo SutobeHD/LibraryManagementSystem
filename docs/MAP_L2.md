@@ -7826,6 +7826,35 @@ Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes.
 - `test_rekordbox_property_names()`
 - `test_stock_date_in_the_last()`
 
+### `tests/test_release_files.py`
+
+Local release script and Release workflow: no stale backend, and texts that match the files.
+
+- `run_powershell()`
+- `call()`
+- `put()` — A file at ``T0 + age`` seconds.
+- `settle()` — Creating files gave the folders the current time: set them back to ``T0``.
+- `tree()` — Backend sources at T0, sidecar 100 s later, installers 200 s later.
+- `test_script_is_ascii()` — Windows PowerShell 5.1 reads a file without BOM as ANSI: a UTF-8 dash ended a string there.
+- `test_script_does_not_claim_a_signature()`
+- `test_workflow_offers_only_the_linux_files_it_builds()`
+- `test_workflow_calls_every_installer_unsigned()`
+- `test_fresh_sidecar_passes()`
+- `test_newer_source_is_refused_with_both_dates()`
+- `test_deleted_module_is_noticed()`
+- `test_bytecode_cache_does_not_count()` — Only the files in ``__pycache__`` are ignored.
+- `test_fresh_placeholder_is_refused()` — CI and dev checkouts put an empty file there so that Tauri compiles.
+- `test_missing_source_or_sidecar_is_no_pass()`
+- `test_newest_installer_is_taken_and_an_old_one_refused()`
+- `git()`
+- `release()` — Runs a copy of the script in ``tree``; returns exit code, output and the ``gh`` calls.
+- `snapshot()`
+- `test_dry_run_changes_nothing()`
+- `test_stale_sidecar_stops_before_anything_happens()`
+- `test_placeholder_sidecar_stops_before_anything_happens()`
+- `test_old_installer_is_not_published()`
+- `test_release_run_reaches_the_upload()` — git reports to stderr when the tag is new and on every push: that must not end the script.
+
 ### `tests/test_render_library_row.py`
 
 The library row a DAW render adds must point at the rendered file and carry its name.
