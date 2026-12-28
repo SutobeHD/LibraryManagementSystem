@@ -5,11 +5,14 @@ import test from 'node:test';
 import {
     FILTER_PHRASES,
     NO_FILE_DETAIL,
+    NO_LIBRARY_DETAIL,
     NO_LIBRARY_VECTORS_DETAIL,
     NO_TRACK_VECTOR_DETAIL,
+    REKORDBOX_RUNS_DETAIL,
     etaText,
     failureText,
     formatBpm,
+    hasNoLocalFile,
     matchPercent,
     needsReload,
     normalPlaylists,
@@ -119,6 +122,20 @@ test('failed requests read as a sentence', () => {
     assert.equal(requestErrorText(httpError(422, [{ loc: [] }]), 'Ging nicht.'), 'Ging nicht.');
 });
 
+test('refusals of the backend are said in German', () => {
+    assert.equal(
+        requestErrorText(
+            httpError(409, 'Rekordbox is running. Close it before changing playlists.'),
+            'Nicht hinzugefügt.'
+        ),
+        'Nicht hinzugefügt. Rekordbox läuft gerade, bitte zuerst schließen.'
+    );
+    assert.equal(
+        requestErrorText(httpError(422, 'No library is loaded.'), 'Kein Scan.'),
+        'Kein Scan. Es ist keine Bibliothek geladen.'
+    );
+});
+
 test('time left', () => {
     assert.equal(etaText(null), '');
     assert.equal(etaText(20), 'noch unter 1 Min.');
@@ -145,7 +162,53 @@ test('scan progress and its end', () => {
     );
     const failed = scanView({ state: 'failed', error: 'The scan process keeps crashing.' });
     assert.equal(failed.isError, true);
-    assert.match(failed.text, /keeps crashing/);
+    assert.equal(failed.text, 'Scan abgebrochen: der Scan-Prozess stürzt immer wieder ab.');
+    const text = (error) => scanView({ state: 'failed', error }).text;
+    assert.equal(
+        text('The scan broke off (OSError).'),
+        'Scan abgebrochen: unerwarteter Fehler (OSError).'
+    );
+    assert.equal(
+        text('The scan could not start (OSError).'),
+        'Scan abgebrochen: er konnte nicht starten (OSError).'
+    );
+    assert.equal(text(null), 'Scan abgebrochen.');
+});
+
+// The backend only counts a track without its file; without this the panel offers the same
+// scan again and never says why.
+test('a scan of a track whose file is gone says so', () => {
+    const status = {
+        state: 'finished',
+        job_id: 'j1',
+        total: 0,
+        done: 0,
+        stored: 0,
+        failed: 0,
+        missing: 1,
+        failures: [],
+    };
+    assert.equal(
+        scanView(status).text,
+        'Scan fertig: 0 Tracks neu erfasst, 1 Datei nicht gefunden.'
+    );
+    assert.match(scanView({ ...status, missing: 20 }).text, /, 20 Dateien nicht gefunden\.$/);
+    const asked = { jobId: 'j1', trackIds: ['5'] };
+    assert.equal(seedFailure(status, 5, asked), 'die Datei fehlt');
+    assert.equal(seedFailure({ ...status, missing: 0 }, '5', asked), '');
+    assert.equal(seedFailure(status, '6', asked), '');
+    assert.equal(seedFailure({ ...status, job_id: 'j2' }, '5', asked), '');
+    assert.equal(seedFailure(status, '5', { jobId: 'j1', trackIds: undefined }), '');
+    assert.equal(seedFailure(status, '5', null), '');
+});
+
+test('a row that names no local file needs no request', () => {
+    assert.equal(hasNoLocalFile({ path: '' }), true);
+    assert.equal(hasNoLocalFile({ path: 'soundcloud:tracks:1' }), true);
+    assert.equal(hasNoLocalFile({ path: 'C:/Music/a.mp3' }), false);
+    assert.equal(hasNoLocalFile({ id: '1' }), false);
+    assert.equal(hasNoLocalFile(null), false);
+    assert.deepEqual(viewState({ noFile: true, data: null, error: null }), { kind: 'no-file' });
 });
 
 test('why the seed track got no sound data', () => {
@@ -157,6 +220,10 @@ test('why the seed track got no sound data', () => {
     assert.equal(
         failureText('the file cannot be read (LibsndfileError)'),
         'die Datei ist nicht lesbar (LibsndfileError)'
+    );
+    assert.equal(
+        failureText('this file makes the scan process crash'),
+        'diese Datei bringt den Scan-Prozess zum Absturz'
     );
     assert.equal(failureText('something else'), 'something else');
 });
@@ -247,7 +314,17 @@ test('every translated phrase still exists in the backend', () => {
         'audio too short',
         's of audible sound',
         'no sound in the file',
+        'this file makes the scan process crash',
+        'The scan process keeps crashing.',
+        'The scan broke off (',
+        'The scan could not start (',
     ]) {
         assert.ok(builder.includes(phrase), `the scan lost: ${phrase}`);
+    }
+    assert.ok(read('main.py').includes(REKORDBOX_RUNS_DETAIL));
+    assert.ok(read('similar_routes.py').includes(NO_LIBRARY_DETAIL));
+    const streaming = read('database.py').match(/^_STREAMING_PREFIXES = \((.+)\)$/m)[1];
+    for (const [, prefix] of streaming.matchAll(/"([^"]+)"/g)) {
+        assert.ok(hasNoLocalFile({ path: `${prefix}1` }), `streaming prefix unknown: ${prefix}`);
     }
 });

@@ -248,3 +248,5 @@ export const SIMILAR_RESULT_LIMIT = 20;
 export const SIMILAR_TIMEOUT_MS = 30_000;
 // Sound scan the panel starts and polls; `/cancel` below it stops the run.
 export const TRACK_VECTOR_BACKFILL_ENDPOINT = '/api/track-vectors/backfill';
+// The Utilities tabs with a track table; the panel shows beside these only.
+export const UTIL_TRACK_TABLE_TABS = ['util-low_quality', 'util-lost', 'util-no_artwork'];

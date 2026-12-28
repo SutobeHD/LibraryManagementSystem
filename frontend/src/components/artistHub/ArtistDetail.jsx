@@ -310,7 +310,7 @@ export const ArtistDetailActions = ({ artist, catalogue, actions, scEnabled, dis
           : '';
 
     return (
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0 flex-wrap justify-end">
             {usable ? (
                 <Chip tone="ok" icon={Link2} title={permalink || 'Linked to a SoundCloud account'}>
                     {permalink ? permalink.replace(/^https?:\/\//, '') : 'SC linked'}

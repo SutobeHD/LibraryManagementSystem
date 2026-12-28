@@ -3047,7 +3047,10 @@ Logic of the "Ähnliche Tracks" panel: which state it shows and every text in it
 - `reasonsText()`
 - `FILTER_PHRASES()`
 - `noteText()`
-- `viewState()` — export const requestErrorText = (error, fallback) => { const status = error?.response?.status; if (…
+- `REKORDBOX_RUNS_DETAIL()`
+- `NO_LIBRARY_DETAIL()`
+- `hasNoLocalFile()` — export const requestErrorText = (error, fallback) => { const status = error?.response?.status; if (…
+- `viewState()` — What the panel shows.
 - `failureText()`
 - `seedFailure()` — export const scanView = (status) => { if (!status || status.state === 'idle') return null; const { …
 - `needsReload()` — Whether the answer on screen is older than the scan's results: always after a run ended, and every …
@@ -3199,6 +3202,7 @@ Frontend-wide constants.
 - `SIMILAR_RESULT_LIMIT()` — "Ähnliche Tracks" panel: tracks asked for, and the wait for the ranking (the first call after a sta…
 - `SIMILAR_TIMEOUT_MS()`
 - `TRACK_VECTOR_BACKFILL_ENDPOINT()` — Sound scan the panel starts and polls; `/cancel` below it stops the run.
+- `UTIL_TRACK_TABLE_TABS()` — The Utilities tabs with a track table; the panel shows beside these only.
 
 ### `frontend/src/config/tagTaxonomy.js`
 

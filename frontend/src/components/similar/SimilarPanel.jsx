@@ -20,7 +20,6 @@ import {
     reasonsText,
     requestErrorText,
     scanView,
-    seedFailure,
     wasAdded,
 } from './similarModel';
 import { openSimilarTracks } from './similarStore';
@@ -128,7 +127,7 @@ const ResultRow = ({ track, onPlay, onAdd, onMenu }) => (
 export default function SimilarPanel({ seed, onPlayTrack, onClose, raised = false }) {
     const toast = useToast();
     const seedId = String(trackIdOf(seed));
-    const { view, answer, scan, search, startScan, stopScan } = useSimilarTracks(seedId);
+    const { view, answer, scan, failure, search, startScan, stopScan } = useSimilarTracks(seed);
     const [playlists, setPlaylists] = useState([]);
     const [starting, setStarting] = useState(false);
     const menu = useContextMenu();
@@ -223,8 +222,6 @@ export default function SimilarPanel({ seed, onPlayTrack, onClose, raised = fals
             {label}
         </button>
     );
-
-    const failure = seedFailure(scan, seedId);
 
     return (
         <aside

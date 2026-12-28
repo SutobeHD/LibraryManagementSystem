@@ -68,6 +68,7 @@ import {
     HEARTBEAT_INTERVAL_MS,
     LIBRARY_NOTICE_TOAST_MS,
     LIBRARY_STATUS_INTERVAL_MS,
+    UTIL_TRACK_TABLE_TABS,
     XML_IMPORT_TIMEOUT_MS,
 } from './config/constants';
 
@@ -807,7 +808,8 @@ const App = () => {
     const activeView = viewOfTab(activeTab);
     // Beside the views with a track table; the editor and ranking have no room for it.
     const showSimilar =
-        !!similarSeed && (['library', 'artists'].includes(activeView) || /^util-/.test(activeTab));
+        !!similarSeed &&
+        (['library', 'artists'].includes(activeView) || UTIL_TRACK_TABLE_TABS.includes(activeTab));
     const [visitedViews, setVisitedViews] = useState(
         () => new Set(KEEP_ALIVE_VIEWS.has(activeView) ? [activeView] : [])
     );

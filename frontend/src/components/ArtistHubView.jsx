@@ -983,9 +983,9 @@ const ArtistHubView = ({ active, onSelectTrack, onEditTrack, onPlayTrack, librar
     return (
         <div className="h-full flex flex-col p-4">
             {/* Header — back + artist name when one is open, else refresh + search */}
-            <div className="flex justify-between items-center mb-4 gap-4">
+            <div className="flex flex-wrap justify-between items-center mb-4 gap-x-4 gap-y-2">
                 {selected ? (
-                    <div className="flex items-center gap-4 min-w-0">
+                    <div className="flex items-center gap-4 flex-1 min-w-[16rem]">
                         <button
                             onClick={() => setSelected(null)}
                             title="Back to all artists"
@@ -1012,7 +1012,7 @@ const ArtistHubView = ({ active, onSelectTrack, onEditTrack, onPlayTrack, librar
                     <div />
                 )}
 
-                <div className="flex items-center gap-3 shrink-0 flex-wrap justify-end">
+                <div className="flex items-center gap-3 min-w-0 ml-auto flex-wrap justify-end">
                     {selected && (
                         <ArtistDetailActions
                             artist={selected}

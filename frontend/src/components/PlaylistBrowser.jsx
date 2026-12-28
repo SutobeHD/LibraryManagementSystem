@@ -980,8 +980,8 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                 {selectedPlaylist || showCollection ? (
                     <div className="flex-1 overflow-y-auto flex flex-col">
                         {/* Header */}
-                        <div className="pb-head p-5 border-b border-white/5 bg-mx-shell/40 backdrop-blur-xl flex justify-between items-end shrink-0">
-                            <div className="flex items-center gap-4">
+                        <div className="pb-head p-5 border-b border-white/5 bg-mx-shell/40 backdrop-blur-xl flex flex-wrap items-end gap-x-4 gap-y-2 shrink-0">
+                            <div className="flex items-center gap-4 flex-1 min-w-[10rem]">
                                 <div
                                     className={`pb-head-icon p-2.5 rounded-xl ${showCollection ? 'bg-amber2/15' : isIntelligentSelected ? 'bg-purple-500/15' : 'bg-mx-card'}`}
                                 >
@@ -993,9 +993,11 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                                         <ListMusic size={24} className="text-amber2" />
                                     )}
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                     <h1 className="pb-head-title text-2xl font-bold text-white tracking-tight flex items-center gap-2">
-                                        {currentViewTitle}
+                                        <span className="truncate" title={currentViewTitle}>
+                                            {currentViewTitle}
+                                        </span>
                                         {isIntelligentSelected && (
                                             <span className="text-xs bg-purple-500/20 text-purple-400 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">
                                                 Intelligent
@@ -1012,9 +1014,11 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                                 </div>
                             </div>
 
-                            <div className="flex items-center gap-2">
+                            {/* Beside the "Ähnliche Tracks" panel this row moves below the
+                                title and the search field gives way, the buttons do not. */}
+                            <div className="flex items-center gap-2 min-w-0 ml-auto">
                                 {/* Search */}
-                                <div className="relative group">
+                                <div className="relative group w-48 min-w-[5rem]">
                                     <input
                                         type="text"
                                         placeholder="Search..."
@@ -1025,7 +1029,7 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                                                 ? setCollectionSearch(e.target.value)
                                                 : setPlaylistSearch(e.target.value)
                                         }
-                                        className="bg-mx-shell/60 border border-white/5 rounded-lg py-1.5 pl-3 pr-3 text-xs text-ink-primary focus:outline-none focus:border-amber2/50 w-48 transition-all"
+                                        className="bg-mx-shell/60 border border-white/5 rounded-lg py-1.5 pl-3 pr-3 text-xs text-ink-primary focus:outline-none focus:border-amber2/50 w-full transition-all"
                                     />
                                 </div>
                                 {selectedPlaylist && !isIntelligentSelected && (
@@ -1033,7 +1037,7 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                                         <button
                                             onClick={handleExportSoundCloud}
                                             disabled={scExporting || !tracks.length}
-                                            className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-500 hover:to-orange-400 rounded-lg text-xs font-bold transition-all border border-orange-400/20 shadow-lg shadow-orange-500/10 disabled:opacity-30 text-white"
+                                            className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-500 hover:to-orange-400 rounded-lg text-xs font-bold transition-all border border-orange-400/20 shadow-lg shadow-orange-500/10 disabled:opacity-30 text-white"
                                         >
                                             <Upload
                                                 size={12}
@@ -1044,7 +1048,7 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                                         <button
                                             onClick={handleCleanTitles}
                                             disabled={isProcessing || !tracks.length}
-                                            className="flex items-center gap-1.5 px-3 py-1.5 bg-mx-card hover:bg-mx-hover rounded-lg text-xs font-bold transition-all border border-white/5 disabled:opacity-30"
+                                            className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 bg-mx-card hover:bg-mx-hover rounded-lg text-xs font-bold transition-all border border-white/5 disabled:opacity-30"
                                         >
                                             <Edit2 size={12} className="text-orange-400" />
                                             Clean

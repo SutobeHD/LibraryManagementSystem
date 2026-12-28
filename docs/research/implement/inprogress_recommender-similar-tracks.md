@@ -600,7 +600,7 @@ GATE C checklist: confirm OQ3/4/5/11 defaults locked pre-T1.
 - Same artist, playlist members: a change made by another program is seen after the next library load.
 
 **Deviations of T-8 from the plan (2026-12-28):**
-- The panel is docked beside the view (not a dialog), mounted once in `main.jsx`, so every `TrackTable` opens the same one. It is hidden in the views without a track table (editor, ranking, …) and comes back with them.
+- The panel is docked beside the view (not a dialog), mounted once in `main.jsx`, so every `TrackTable` opens the same one. It shows beside the Library and Artists views and the three Utilities tabs with a track table (Low Quality, Lost, No Cover). It is hidden everywhere else (editor, ranking, the other Utilities tabs, …) and comes back with them.
 - The texts are German, the API stays English: `similarModel.js` translates the known sentences and shows an unknown one as it is. A node test reads the backend sources and fails when a sentence changes.
 - Filters and weights are not adjustable in the panel; it uses the defaults of the route.
 

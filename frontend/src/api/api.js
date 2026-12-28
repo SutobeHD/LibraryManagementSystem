@@ -413,7 +413,8 @@ api.interceptors.response.use(
 
         // EC4/EC10: Pydantic validation error — FastAPI returns 422 with field-level detail.
         // Log the structured errors so they're visible in the browser DevTools console.
-        if (status === 422) {
+        // `expectedStatuses` in the request config: the caller shows this answer as a state.
+        if (status === 422 && !originalRequest?.expectedStatuses?.includes(status)) {
             const errs = error.response.data?.errors ?? [];
             console.error(
                 `[API] Validation error on ${originalRequest?.url}:`,

@@ -1,7 +1,7 @@
 // Logic of the "Ähnliche Tracks" panel: which state it shows and every text in it. Pure, so
 // node:test covers it. The API answers in English; the sentences translated here come from
-// app/recommender_similar.py and app/track_vector_builder.py (similarModel.test.js fails
-// when one of them changes there). Anything unknown is shown as the API wrote it.
+// app/recommender_similar.py, app/track_vector_builder.py, app/track_vector_backfill.py and
+// app/main.py (similarModel.test.js fails when one of them changes there). Anything unknown is shown as the API wrote it.
 
 /** Newly stored tracks after which a panel without results asks again during a scan. */
 export const RELOAD_EVERY_STORED = 25;
@@ -131,8 +131,7 @@ const NOTE_RULES = [
     ],
 ];
 
-export const noteText = (note) =>
-    NOTE_RULES.reduce((text, [pattern, german]) => text.replace(pattern, german), note || '');
+export const noteText = (note) => translate(NOTE_RULES, note);
 
 // ── Request errors and the panel state ───────────────────────────────────────
 
@@ -140,6 +139,9 @@ const detailOf = (error) => {
     const detail = error?.response?.data?.detail;
     return typeof detail === 'string' ? detail : '';
 };
+
+export const REKORDBOX_RUNS_DETAIL = 'Rekordbox is running. Close it before ';
+export const NO_LIBRARY_DETAIL = 'No library is loaded.';
 
 /** A readable sentence for a failed request; `fallback` when nothing better is known. */
 export const requestErrorText = (error, fallback) => {
@@ -149,14 +151,28 @@ export const requestErrorText = (error, fallback) => {
     if (status === 401) return 'Die Sitzung ist abgelaufen. Bitte die App neu starten.';
     if (status === 404) return 'Der Track steht nicht mehr in der Bibliothek.';
     const detail = detailOf(error);
+    if (detail.startsWith(REKORDBOX_RUNS_DETAIL)) {
+        return `${fallback} Rekordbox läuft gerade, bitte zuerst schließen.`;
+    }
+    if (detail === NO_LIBRARY_DETAIL) return `${fallback} Es ist keine Bibliothek geladen.`;
     return detail ? `${fallback} (${detail})` : fallback;
 };
+
+const STREAMING_PATH = /^(soundcloud|spotify|tidal|beatport):/;
+
+/**
+ * True when the row itself says there is no local file, so the backend need not be asked.
+ * A row without a `path` field (a hit of this panel) says nothing.
+ */
+export const hasNoLocalFile = (track) =>
+    typeof track?.path === 'string' && (!track.path || STREAMING_PATH.test(track.path));
 
 /**
  * What the panel shows. `kind`: loading | no-file | no-library-vectors | no-track-vector |
  * error | empty | results. Answers kept from before a quiet reload win over `loading`.
  */
-export const viewState = ({ error, data }) => {
+export const viewState = ({ error, data, noFile }) => {
+    if (noFile) return { kind: 'no-file' };
     if (error) {
         const detail = detailOf(error);
         if (detail.startsWith(NO_FILE_DETAIL)) return { kind: 'no-file' };
@@ -179,17 +195,33 @@ const FAILURE_REASON = [
     [/^audio too short$/, () => 'der Track ist zu kurz'],
     [/^only ([\d.]+) s of audible sound$/, (_, s) => `nur ${s} s hörbarer Ton`],
     [/^no sound in the file$/, () => 'die Datei enthält keinen Ton'],
+    [
+        /^this file makes the scan process crash$/,
+        () => 'diese Datei bringt den Scan-Prozess zum Absturz',
+    ],
 ];
 
-export const failureText = (reason) =>
-    FAILURE_REASON.reduce((text, [pattern, german]) => text.replace(pattern, german), reason || '');
+const RUN_ERROR = [
+    [/^The scan process keeps crashing\.$/, () => 'der Scan-Prozess stürzt immer wieder ab.'],
+    [/^The scan broke off \((.+)\)\.$/, (_, why) => `unerwarteter Fehler (${why}).`],
+    [/^The scan could not start \((.+)\)\.$/, (_, why) => `er konnte nicht starten (${why}).`],
+];
+
+const translate = (rules, text) =>
+    rules.reduce((result, [pattern, german]) => result.replace(pattern, german), text || '');
+
+export const failureText = (reason) => translate(FAILURE_REASON, reason);
 
 /** Progress and result line of the scan; null when none ran since the app started. */
 export const scanView = (status) => {
     if (!status || status.state === 'idle') return null;
-    const { state, done = 0, total = 0, stored = 0, failed = 0 } = status;
+    const { state, done = 0, total = 0, stored = 0, failed = 0, missing = 0 } = status;
     const percent = total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0;
     const failedText = failed ? `, ${failed} ohne Ergebnis` : '';
+    // Tracks whose file is gone are only counted, `failures` does not list them.
+    const missingText = missing
+        ? `, ${missing} ${missing === 1 ? 'Datei' : 'Dateien'} nicht gefunden`
+        : '';
     if (state === 'preparing') return { percent: 0, text: 'Scan wird vorbereitet…' };
     if (state === 'stopping') return { percent, text: 'Scan wird angehalten…' };
     if (state === 'running') {
@@ -200,22 +232,36 @@ export const scanView = (status) => {
         };
     }
     if (state === 'cancelled') {
-        return { percent, text: `Scan angehalten: ${tracks(stored)} neu erfasst${failedText}.` };
+        return {
+            percent,
+            text: `Scan angehalten: ${tracks(stored)} neu erfasst${failedText}${missingText}.`,
+        };
     }
     if (state === 'failed') {
         return {
             percent,
-            text: `Scan abgebrochen${status.error ? `: ${status.error}` : '.'}`,
+            text: `Scan abgebrochen${status.error ? `: ${translate(RUN_ERROR, status.error)}` : '.'}`,
             isError: true,
         };
     }
-    return { percent: 100, text: `Scan fertig: ${tracks(stored)} neu erfasst${failedText}.` };
+    return {
+        percent: 100,
+        text: `Scan fertig: ${tracks(stored)} neu erfasst${failedText}${missingText}.`,
+    };
 };
 
-/** Why the last scan gave this very track no sound data; '' when it did not say. */
-export const seedFailure = (status, trackId) => {
-    const failure = (status?.failures || []).find((f) => String(f.track_id) === String(trackId));
-    return failure ? failureText(failure.reason) : '';
+/**
+ * Why the last scan gave this very track no sound data; '' when it did not say.
+ * `asked` = { jobId, trackIds } of the last scan started here: `missing` is only a count, so
+ * it names the track when the scan was for this one alone.
+ */
+export const seedFailure = (status, trackId, asked) => {
+    const isSeed = (id) => String(id) === String(trackId);
+    const failure = (status?.failures || []).find((f) => isSeed(f.track_id));
+    if (failure) return failureText(failure.reason);
+    const onlySeed = asked?.trackIds?.length === 1 && isSeed(asked.trackIds[0]);
+    const fileGone = onlySeed && asked.jobId === status?.job_id && status?.missing > 0;
+    return fileGone ? 'die Datei fehlt' : '';
 };
 
 /**

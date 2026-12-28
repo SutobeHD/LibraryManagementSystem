@@ -9,11 +9,19 @@ import {
     TRACK_VECTOR_BACKFILL_ENDPOINT,
 } from '../../config/constants';
 import { useTaskPolling } from '../../hooks/useTaskPolling';
-import { isScanRunning, needsReload, viewState } from './similarModel';
+import { trackIdOf } from '../shared/viewMenus';
+import { log } from '../../utils/log';
+import { hasNoLocalFile, isScanRunning, needsReload, seedFailure, viewState } from './similarModel';
 
 const NOTHING = { data: null, error: null, queriedAt: 0, storedAtQuery: 0 };
 
-export function useSimilarTracks(seedId) {
+// Which tracks the last scan was started for; the status does not say it. Kept outside the
+// hook, because the panel mounts anew for every seed track.
+let lastAsked = null;
+
+export function useSimilarTracks(seed) {
+    const seedId = String(trackIdOf(seed));
+    const noFile = hasNoLocalFile(seed);
     const [answer, setAnswer] = useState(NOTHING);
     const { data: scan, refresh: refreshScan } = useTaskPolling(TRACK_VECTOR_BACKFILL_ENDPOINT, {
         isActive: isScanRunning,
@@ -33,10 +41,14 @@ export function useSimilarTracks(seedId) {
                 const res = await api.get('/api/similar/local', {
                     params: { seed_track_id: seedId, limit: SIMILAR_RESULT_LIMIT },
                     timeout: SIMILAR_TIMEOUT_MS,
+                    expectedStatuses: [422], // no sound data yet: a state of the panel
                 });
                 next = { data: res.data, error: null, ...asked };
             } catch (error) {
                 next = { data: null, error, ...asked };
+                if (error.response?.status === 422 && viewState(next).kind === 'error') {
+                    log.error('similar panel: request refused', error.response.data);
+                }
             }
             if (no === requestNo.current) setAnswer(next);
         },
@@ -44,11 +56,12 @@ export function useSimilarTracks(seedId) {
     );
 
     useEffect(() => {
-        search();
+        if (noFile) setAnswer({ ...NOTHING, noFile });
+        else search();
         return () => {
             requestNo.current += 1;
         };
-    }, [search]);
+    }, [search, noFile]);
 
     const view = viewState(answer);
     const { queriedAt, storedAtQuery } = answer;
@@ -62,10 +75,11 @@ export function useSimilarTracks(seedId) {
     const startScan = useCallback(
         async (trackIds) => {
             try {
-                await api.post(
+                const res = await api.post(
                     TRACK_VECTOR_BACKFILL_ENDPOINT,
                     trackIds ? { track_ids: trackIds } : {}
                 );
+                lastAsked = { jobId: res.data.job_id, trackIds };
             } finally {
                 refreshScan();
             }
@@ -81,5 +95,7 @@ export function useSimilarTracks(seedId) {
         }
     }, [refreshScan]);
 
-    return { view, answer: answer.data, scan, search, startScan, stopScan };
+    const failure = seedFailure(scan, seedId, lastAsked);
+
+    return { view, answer: answer.data, scan, failure, search, startScan, stopScan };
 }
