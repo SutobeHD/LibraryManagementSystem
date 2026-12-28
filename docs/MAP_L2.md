@@ -3230,6 +3230,16 @@ Stale-token check of the 401 handler in api/api.js: a request sent before a back
 
 AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kick / Punch) - Mid: 400 Hz - 200…
 
+### `frontend/src/utils/analysisOutcome.js`
+
+What POST /api/track/{id}/analyze-full answered, for the track row and the toast.
+
+- `analysisOutcome()` — What POST /api/track/{id}/analyze-full answered, for the track row and the toast.
+
+### `frontend/src/utils/analysisOutcome.test.js`
+
+A library in classic notation keeps it.
+
 ### `frontend/src/utils/downloadFormat.js`
 
 SoundCloud download format (setting `sc_download_format`, Settings > Export).
@@ -4152,7 +4162,7 @@ Unit tests for AnalysisDBWriter — the values it writes into Rekordbox master.d
 - `test_key_names_match_the_minor_set_of_a_real_library()`
 - `test_key_id_to_name_unknown()`
 - `test_anlz_rel_path_follows_rekordbox_uuid_layout()`
-- `test_update_cache_bpm_key_beatgrid_shape()` — _update_cache mirrors the master.db write: BPM float, Camelot key, and a
+- `test_update_cache_bpm_key_beatgrid_shape()` — _update_cache mirrors the master.db write: BPM float, the library's key name, and a
 - `test_master_db_bpm_is_centi_bpm_int()` — master.db stores BPM as int(round(bpm*100)) — guard the scaling contract.
 - `test_update_db_writes_master_db_inside_db_write_lock()` — The analysis write is a full-row ``update_content``: re-read and write must both
 - `test_skip_check_never_calls_the_aborting_rbox_path_helpers()` — BPM from tags, no AnalysisDataPath: the old check killed the sidecar here.
@@ -4162,6 +4172,7 @@ Unit tests for AnalysisDBWriter — the values it writes into Rekordbox master.d
 - `test_track_without_an_analysis_data_path_is_refused_before_any_dsp()`
 - `test_failed_dat_write_leaves_master_db_untouched()`
 - `test_writes_into_the_recorded_dir_then_flags_the_row()`
+- `test_result_and_cache_carry_the_key_name_master_db_got()` — The row on screen takes ``library_key``; ``key`` ("Am") is not what a Camelot
 - `test_analysed_flag_fits_rbox_c_long_column()` — The old 0xFFFFFFFF raised OverflowError inside rbox, so BPM and key never landed
 - `test_refused_db_write_is_an_error_result_and_leaves_the_cache()`
 - `test_update_db_raises_for_a_missing_row()`

@@ -6,3 +6,7 @@
     the 15 minutes count from the start of its own analysis.
   - Fixed: the beat tracker and the edit preview left WAV files behind. They
     are removed now, also those of an earlier crash. Your own exports stay.
+  - Fixed: "Analysieren…" on a track that is already analysed now says that it
+    was skipped, instead of "Analyse fertig".
+  - Fixed: after an analysis the track row shows the key as your library
+    writes it (for example 2A), not in another notation (D#m).

@@ -166,9 +166,8 @@ class AnalysisDBWriter:
         """The notation the library's keys are in, detected once per writer and cached.
 
         Read from master.db through rbox, not from ``live_db.tracks``: that cache can be
-        partial, and its ``Key`` holds the Camelot code after every analysis write
-        (``_update_cache``) whatever master.db got. A failed read answers classic
-        (Rekordbox's default) and is not cached, so the next write tries again.
+        partial. A failed read answers classic (Rekordbox's default) and is not cached,
+        so the next write tries again.
         """
         if self._key_notation is None:
             try:
@@ -330,6 +329,8 @@ class AnalysisDBWriter:
             "bpm": analysis["bpm"],
             "key": analysis["key"],
             "camelot": analysis["camelot"],
+            # The track's key as the library now spells it, for the row on screen.
+            "library_key": track.get("Key", ""),
             "key_id": analysis.get("key_id", 0),
             "duration": analysis["duration"],
             "lufs": analysis.get("lufs", -100),
@@ -445,14 +446,22 @@ class AnalysisDBWriter:
         return True
 
     def _update_cache(self, track_id: str, analysis: dict[str, Any]):
-        """Update the in-memory track cache with analysis results."""
+        """Mirror the master.db write in the in-memory track cache.
+
+        The key gets the name ``_update_db`` wrote (the library's notation). An analysis
+        without a key wrote none, so the track keeps the one it has.
+        """
         tid = str(track_id)
         if tid not in self.live_db.tracks:
             return
 
         track = self.live_db.tracks[tid]
         track["BPM"] = analysis["bpm"]
-        track["Key"] = analysis.get("camelot", analysis.get("key", ""))
+        key_name = library_key_name(
+            analysis.get("key_id", 0), self.key_notation(), analysis.get("camelot")
+        )
+        if key_name:
+            track["Key"] = key_name
 
         # Store beatgrid in cache for frontend use
         beats = analysis.get("beats", [])
@@ -466,7 +475,7 @@ class AnalysisDBWriter:
                 for b in beats
             ]
 
-        logger.debug(f"Cache updated for track {tid}: BPM={track['BPM']}, Key={track['Key']}")
+        logger.debug(f"Cache updated for track {tid}: BPM={track['BPM']}, Key={track.get('Key')}")
 
     @staticmethod
     def _key_id_to_name(key_id: Any) -> str | None:

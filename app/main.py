@@ -6795,6 +6795,7 @@ _PUBLIC_ANALYSIS_FIELDS = frozenset(
         "bpm",
         "key",
         "camelot",
+        "library_key",
         "key_id",
         "duration",
         "lufs",
