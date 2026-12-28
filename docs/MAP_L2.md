@@ -1934,7 +1934,10 @@ Play history a player recorded on a stick, kept across a re-sync.
 - `read_stick_history()` — History lists, plays and content rows of the stick DB, or None.
 - `plan_slots()` — Give each track the stick row that already holds its file.
 - `set_aside()` — Move the stick DB to `folder` before the template replaces it; the new name, or "".
-- `foreign_library()` — True when Rekordbox or another program wrote the library on the stick.
+- `StickOrigin` — Who wrote the library on a stick, and why rbox could not read it ("" when it did).
+- `anlz_bucket()` — `(P<id // 256 hex>, <id hex>)`: our folders below PIONEER/USBANLZ/.
+- `foreign_library()` — Whether Rekordbox or another program wrote the library on the stick.
+- `kept_audio()` — `path_key` of each file below Contents/ that a backup on the stick needs.
 - `back_up()` — Copy the stick's library to `PIONEER/.lms-backup-<n>/`; the folder's name.
 - `carried()` — Plays whose content row a track keeps.
 - `clear_playlists()` — Delete every playlist of the stick DB so the sync can write them anew.
@@ -2055,6 +2058,9 @@ USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/export
 
 - `left_reasons()` — `rows_left` (track id -> LEFT_*) for a message, with counts when the reasons differ.
 - `FolderNames` — One spelling per case-folded folder under `Contents/`, for one stick and one sync.
+- `  FolderNames.hold()` — Files that must not move: `usb_history.path_key` of the path below Contents/.
+- `  FolderNames.is_held()`
+- `  FolderNames.stays_at()` — The track planned at `dest` uses the held file `path` instead.
 - `  FolderNames.settle()`
 - `  FolderNames.apply()`
 - `relocate_audio_files()` — Move audio already on the stick to its new destination instead of re-copying it.
@@ -8356,6 +8362,15 @@ A library Rekordbox exported is copied on the stick before the first sync replac
 - `test_stick_with_export_pdb_only_is_copied()`
 - `test_every_foreign_library_gets_its_own_backup()`
 - `test_unreadable_library_without_our_files_is_copied_not_moved()`
+- `test_rekordbox_library_with_only_template_ids_is_copied()` — The template's ids are real tracks: a Rekordbox stick can hold just those.
+- `test_every_path_in_the_backup_still_plays_after_later_syncs()`
+- `test_a_file_already_copied_to_our_folder_does_not_cost_the_old_one()`
+- `test_an_edited_file_goes_to_our_folder_next_to_the_old_one()`
+- `test_without_the_backup_folder_the_files_move_again()`
+- `test_plays_recorded_after_the_backup_stay_with_their_track()`
+- `test_both_writers_of_one_sync_use_the_files_where_they_are()`
+- `test_a_held_folder_keeps_its_spelling()`
+- `test_a_held_file_is_not_shared_by_two_tracks_of_one_destination()` — The copy of the second track would overwrite it.
 - `test_our_own_stick_is_never_copied()`
 - `test_our_stick_without_its_database_is_not_foreign()`
 - `test_failed_copy_stops_the_sync_and_leaves_the_stick_as_it_was()`

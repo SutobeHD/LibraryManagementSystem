@@ -1845,16 +1845,22 @@ class UsbSyncEngine:
         Yields one progress event only when something actually happened — the
         counts come from the pass itself, never from an assumption.
         """
+        from .usb_history import kept_audio
         from .usb_one_library import relocate_audio_files
 
         if not planned:
             return
         # `planned` carries raw destinations: settle the folder spellings over the
         # whole plan first, then move what is already on the stick.
+        # Audio a library backup on the stick needs stays where it is.
+        self.folder_names.hold(kept_audio(self.usb_root))
         self.folder_names.settle(d for _, d in planned)
         planned = [(s, self.folder_names.apply(d)) for s, d in planned]
         report = relocate_audio_files(
-            self.usb_root, planned, contents_dir=self.usb_root / "Contents"
+            self.usb_root,
+            planned,
+            contents_dir=self.usb_root / "Contents",
+            names=self.folder_names,
         )
         if any(report[k] for k in ("relocated", "copied", "collisions", "errors")):
             yield {
