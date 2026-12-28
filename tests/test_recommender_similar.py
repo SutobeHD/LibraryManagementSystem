@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import socket
 from pathlib import Path
 from typing import Any
 
@@ -76,6 +77,16 @@ def test_nearest_sound_comes_first(library):
     assert found(result) == ["n1", "n2", "n3", "n4"]
     scores = [r.score for r in result.rows]
     assert scores == sorted(scores, reverse=True) and 0 < scores[-1] < scores[0] <= 1
+
+
+def test_no_network(library, monkeypatch):
+    def refuse(*_a: Any, **_kw: Any) -> None:
+        raise AssertionError("find_similar opened a socket")
+
+    monkeypatch.setattr(socket, "socket", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    tracks, vectors = library
+    assert rs.find_similar("s", tracks, index_of(vectors), limit=4).rows
 
 
 def test_a_twin_scores_one_in_every_part(library):

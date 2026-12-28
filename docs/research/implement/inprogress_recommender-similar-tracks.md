@@ -444,7 +444,7 @@ If `recommender-taste-llm-audio` later picks Option B, this doc upgrades by chan
 - Back-fill of 40 real tracks through the routes (26 AIFF, 5 MP3, 5 M4A, 4 FLAC, 192 min of audio, 2 processes at low priority): second start 409; cancelled after 12 tracks (25 s); the next start left those 12 out and finished the other 28 in 40 s, 0 failed. Size and modification time of the audio files and the content of `master.db` unchanged.
 - That is about 1.6 s per track, so about 2 h for the 4,963 local tracks. The exit criterion "5k in under 30 min" is **not met**, see the deviation below.
 - Neighbours of 6 seeds among those 40 looked plausible by title, genre and BPM (a hard techno track at 155 BPM finds a schranz edit at 158 with timbre 0.82). Nobody has listened to them; 40 tracks are too few to judge the weights (T-9, T-10).
-- Same recall check as on 2026-12-26 (344 songs, seed 2) with the default weights of the four sound parts, columns standardised: 205 first / 239 in the top 3 (60 % / 69 %). Equal weights 196 / 234, one cosine 212 / 246: the three are close, the weights do no harm here. Raw columns with these weights 167 / 208, so standardising matters.
+- Same recall check as on 2026-12-26 (344 songs, seed 2) with the default weights of the four sound parts, columns standardised over the excerpts. This is the script's own sum, not `find_similar`: negative cosines are not clipped to 0, and tempo, key, tags and genre are left out. Result: 205 first / 239 in the top 3 (60 % / 69 %). Equal weights 196 / 234, one cosine 212 / 246: the three are close, the weights do no harm here. Raw columns with these weights 167 / 208, so standardising matters.
 
 ---
 
@@ -578,7 +578,7 @@ GATE C checklist: confirm OQ3/4/5/11 defaults locked pre-T1.
 - `bulk_load` returns `VectorTable(paths, slices)`, not a bare dict: the rows need their paths. No index on `vector_version`: the full table is read anyway.
 
 **Deviations of T-4..T-7 from the plan (2026-12-28):**
-- One weighted sum of eight parts, each between -1 and 1 or 0 and 1: timbre 0.45, harmony 0.20, tempo 0.10, key 0.08, brightness 0.05, dynamics 0.05, tags 0.04, genre 0.03. The plan had four cosines plus bonuses on top. The values are a guess until T-10.
+- One weighted sum of eight parts, each between 0 and 1 (a negative cosine counts as 0): timbre 0.45, harmony 0.20, tempo 0.10, key 0.08, brightness 0.05, dynamics 0.05, tags 0.04, genre 0.03. The plan had four cosines plus bonuses on top. The values are a guess until T-10.
 - Columns are standardised over the library before the cosine of each slice (the open point of T-1..T-3).
 - A part is a reason from a subscore of 0.2, not 0.05: with standardised columns 0.05 is chance. Rows still need two reasons.
 - No SQL prefilter: BPM, artist and playlists live in the loaded library, not in `track_vectors.db`. The rows are walked from the most alike down, and the walk stops when no later row can still enter the list.
@@ -589,6 +589,7 @@ GATE C checklist: confirm OQ3/4/5/11 defaults locked pre-T1.
 - `track_vectors.db` got a one-row table `track_vectors_revision`. Every write raises it, and that tells the matrices in memory when to load again, also after a write by another process.
 - The back-fill deletes rows of files that are neither in the library nor on disk (only when their drive is there). A moved or renamed file is computed again, not re-keyed.
 - No time limit per file: a decoder that hangs blocks one of the two processes until the app is closed.
+- T8 patches `socket.socket` inside the test instead of `--disable-socket` (that flag needs `pytest-socket`, a new dependency).
 - Same artist, playlist members: a change made by another program is seen after the next library load.
 
 **Result**: `implemented` | `superseded` | `abandoned`

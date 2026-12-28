@@ -5849,6 +5849,18 @@ def _flush_pending_db_saves() -> None:
         logger.warning("Shutdown: flushing pending library saves failed: %s", exc)
 
 
+def _end_worker_processes() -> int:
+    """End the pool workers before an exit; returns how many were running.
+
+    The sound scan is closed first: it would take its dead workers for a crash and
+    start new ones. Not loaded means it never ran.
+    """
+    scan = getattr(sys.modules.get("app.track_vector_backfill"), "backfill", None)
+    if scan is not None:
+        scan.close()
+    return terminate_worker_processes()
+
+
 def _graceful_shutdown():
     """Performs cleanup before shutting down the backend."""
     logger.info("Graceful shutdown initiated...")
@@ -5862,7 +5874,7 @@ def _graceful_shutdown():
     _flush_pending_db_saves()
     # os._exit skips the executors' teardown: end the pool workers here, or the
     # PyInstaller bootloader finds its temp dir still locked when it cleans up.
-    ended = terminate_worker_processes()
+    ended = _end_worker_processes()
     logger.info("Shutdown complete (%d worker process(es) ended).", ended)
     os._exit(0)
 
@@ -6023,7 +6035,7 @@ async def restart(request: Request):
         logger.info("Restarting backend...")
         time.sleep(0.5)
         _flush_pending_db_saves()
-        terminate_worker_processes()
+        _end_worker_processes()
         os.execv(sys.executable, _reexec_argv())
 
     threading.Thread(target=restart_proc, daemon=True).start()

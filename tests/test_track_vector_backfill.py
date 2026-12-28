@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import multiprocessing
 import os
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
@@ -241,6 +243,115 @@ def test_a_pool_that_always_dies_ends_the_run(tracks, monkeypatch):
     s = finished(run)
     assert s["state"] == "failed" and s["error"] == "The scan process keeps crashing."
     assert s["failed"] == tvf.MAX_CRASHES
+
+
+# --- exit of the app ---------------------------------------------------------
+
+
+def _log_and_wait(path: str) -> str | None:
+    """Real worker: note the call, then stay busy until the test releases it."""
+    folder = Path(path).parent
+    with (folder / "calls.log").open("a", encoding="utf-8") as f:
+        f.write(f"{Path(path).stem}\n")
+    deadline = time.monotonic() + HANG_S
+    while not (folder / "release").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return None
+
+
+@pytest.mark.parametrize("way", ["shutdown", "restart"])
+def test_exit_ends_the_run_and_starts_no_new_worker(way, tmp_path, tracks, monkeypatch, auth_token):
+    """The workers are killed while the run goes on; it must not take that for a crash."""
+    import asyncio
+
+    import httpx
+
+    from app import main
+
+    others = set(multiprocessing.active_children())
+    log = tmp_path / "calls.log"
+    pools: list[Executor] = []
+    exited = threading.Event()
+
+    def pool(workers: int) -> Executor:
+        pools.append(tvf.make_pool(workers))
+        return pools[-1]
+
+    def own_workers() -> set[Any]:
+        return set(multiprocessing.active_children()) - others
+
+    def terminate() -> int:  # the real one would also end pools of other tests
+        workers = own_workers()
+        for w in workers:
+            w.terminate()
+            w.join(HANG_S)
+        return len(workers)
+
+    run = tvf.Backfill(_log_and_wait, pool)
+    monkeypatch.setattr(tvf, "backfill", run)
+    monkeypatch.setattr(main, "terminate_worker_processes", terminate)
+    monkeypatch.setattr(main, "_flush_pending_db_saves", lambda: None)
+    monkeypatch.setattr(main, "_shutdown_event", threading.Event())
+    monkeypatch.setattr(main.folder_watcher, "shutdown_watcher", lambda: None)
+    monkeypatch.setattr(main, "_restart_refusal", lambda: None)
+    monkeypatch.setattr(main.os, "_exit", lambda _code: exited.set())
+    monkeypatch.setattr(main.os, "execv", lambda _exe, _argv: exited.set())
+
+    async def restart() -> int:
+        transport = httpx.ASGITransport(app=main.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
+            return (await c.post("/api/system/restart", headers=auth_token)).status_code
+
+    try:
+        run.start(tracks)
+        deadline = time.monotonic() + HANG_S
+        while not log.exists() or len(log.read_text().split()) < 2:
+            assert time.monotonic() < deadline, "the workers never began"
+            time.sleep(0.05)
+        if way == "shutdown":
+            main._graceful_shutdown()
+        else:
+            assert asyncio.run(restart()) == 200
+        assert exited.wait(HANG_S)
+
+        assert run.join(20), "the run went on after its workers were killed"
+        assert sorted(log.read_text().split()) == ["a", "b"]
+        assert len(pools) == 1 and not own_workers()
+        s = run.status()
+        assert (s["state"], s["done"], s["failed"]) == ("cancelled", 0, 0)
+        with pytest.raises(tvf.BackfillClosedError):
+            run.start(tracks)
+    finally:
+        (tmp_path / "release").touch()
+        run.cancel()
+        assert run.join(HANG_S)
+
+
+def test_nothing_is_submitted_once_close_has_returned(tracks):
+    """close() can come between the run's check of the stop flag and its submit."""
+    submitted: list[str] = []
+    at_close: list[int] = []
+
+    def close() -> None:
+        run.close()
+        at_close.append(len(submitted))
+
+    class Pool(CrashingPool):
+        def submit(self, fn: Any, /, path: str) -> Future:  # type: ignore[override]
+            if not submitted:
+                closer.start()
+                closer.join(0.2)
+                assert closer.is_alive(), "close() returned while a file was being handed over"
+            submitted.append(path)
+            return super().submit(fn, path)
+
+    run = tvf.Backfill(Gate(), lambda _workers: Pool(1))
+    closer = threading.Thread(target=close)
+    run.start(tracks)
+    s = finished(run)
+    closer.join(HANG_S)
+    assert at_close == [len(submitted)] == [s["done"]]
+    assert s["error"] is None
 
 
 # --- worker ------------------------------------------------------------------

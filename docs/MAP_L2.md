@@ -2015,6 +2015,7 @@ Track-metadata field policy: which keys a library backend stores, and their valu
 Sound scan: compute the missing sound vectors of the library in the background.
 
 - `BackfillBusyError` — A run is going on already.
+- `BackfillClosedError` — The app is shutting down, no run starts any more.
 - `Job`
 - `Plan` — What a start found in the library.
 - `make_plan()` — Tracks without a vector that fits their file.
@@ -2023,6 +2024,7 @@ Sound scan: compute the missing sound vectors of the library in the background.
 - `Backfill` — The one background run.
 - `  Backfill.start()` — Plan the run and begin it.
 - `  Backfill.cancel()` — Stop after the tracks in work.
+- `  Backfill.close()` — End the run for good because the app exits; call it before the workers are killed.
 - `  Backfill.join()` — Wait for the end of the run.
 - `  Backfill.status()`
 
@@ -7531,6 +7533,7 @@ Same library, seed and options: same rows in the same order.
 - `library()` — Seed ``s``; ``n1``..``n4`` drift away from it step by step among 200 unrelated tracks.
 - `found()`
 - `test_nearest_sound_comes_first()`
+- `test_no_network()`
 - `test_a_twin_scores_one_in_every_part()`
 - `test_a_large_raw_dimension_does_not_decide_alone()` — MFCC 0 is a level in the hundreds; unstandardised it hides the other 25 numbers.
 - `test_weights_change_the_order()`
@@ -8586,6 +8589,8 @@ The sound scan: plan, one run at a time, cancel, resume, crashes, a real worker 
 - `  CrashingPool.shutdown()`
 - `test_only_the_guilty_file_fails_when_a_process_dies()`
 - `test_a_pool_that_always_dies_ends_the_run()`
+- `test_exit_ends_the_run_and_starts_no_new_worker()` — The workers are killed while the run goes on; it must not take that for a crash.
+- `test_nothing_is_submitted_once_close_has_returned()` — close() can come between the run's check of the stop flag and its submit.
 - `test_worker_stores_the_vector_the_analysis_stores()`
 - `test_worker_answers_in_words_for_files_without_a_vector()`
 - `test_the_real_pool_runs_at_low_priority()`
