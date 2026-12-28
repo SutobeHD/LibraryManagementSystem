@@ -19,7 +19,7 @@ import { listen } from '@tauri-apps/api/event';
 import { useContextMenu } from './shared/ContextMenu';
 import { MENU_ACTIONS } from './shared/menuActions';
 import { scTaskMenuItems, scViewMenuItems } from './shared/viewMenus';
-import { isLoadingTask, startedTaskId } from '../utils/scDownloadTask';
+import { isLoadingTask, startedTaskId, urlAfterStart } from '../utils/scDownloadTask';
 
 const NO_TASKS = {};
 
@@ -95,7 +95,7 @@ const SoundCloudView = () => {
             const res = await api.post('/api/soundcloud/download', { url });
             setOwnTaskId(startedTaskId(res));
             toast.success('Download started!');
-            setUrl('');
+            setUrl((current) => urlAfterStart(current, url));
             await refreshTasks(); // from here on the polled task locks the button
         } catch (err) {
             // The backend says why (e.g. "URL does not point to a valid SoundCloud track.").

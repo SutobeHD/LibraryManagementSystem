@@ -3391,6 +3391,7 @@ rowOverrides: an edit made in the table survives a batch rename / comment of the
 The single-track download of the SoundCloud view: which task it is, and when it is loaded.
 
 - `startedTaskId()` — // Until the file is here.
+- `urlAfterStart()` — export const isLoadingTask = (task) => LOADING_STATES.has(task?.status);
 
 ### `frontend/src/utils/scDownloadTask.test.js`
 

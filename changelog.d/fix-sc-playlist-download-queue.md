@@ -14,6 +14,8 @@
   - Fixed: cards that only retry a failed import show the file's format.
   - Fixed: the button for a single SoundCloud link stays locked with a spinner
     until that track is loaded; a running playlist does not lock it.
+  - Fixed: a SoundCloud link entered while the previous download is being started
+    stays in the field.
   - Fixed: a track that waited long in the queue starts with a fresh SoundCloud
     login. If the login has expired, the card says so instead of the app saving a
     stream where the original was offered.

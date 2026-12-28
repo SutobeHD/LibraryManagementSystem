@@ -8,3 +8,6 @@ export const startedTaskId = (response) => response?.data?.data?.task_id ?? null
 
 /** True while a polled task waits for its download or loads; false for an unknown task. */
 export const isLoadingTask = (task) => LOADING_STATES.has(task?.status);
+
+/** URL field after a started download: empty, unless a newer URL was entered meanwhile. */
+export const urlAfterStart = (current, submitted) => (current === submitted ? '' : current);
