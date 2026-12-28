@@ -277,11 +277,11 @@ def test_nothing_to_show(lib: RekordboxDB, cloud: FakeSoundCloud) -> None:
 
 
 def test_seed_search_skips_a_label_mate(lib: RekordboxDB, cloud: FakeSoundCloud) -> None:
-    lib.xml_db.tracks["high"] = row("high", Title="High - Original Mix", Artist="Svetec")
+    lib.xml_db.tracks["high"] = row("high", Title="Moth - Original Mix", Artist="Tovik")
     cloud.answers["/tracks"] = [
-        sc(64, "Propaganda - Original Mix", "Svetec"),
-        sc(65, "Svetec - Propaganda", "Some Label"),
-        sc(66, "Svetec - High", "Some Label"),
+        sc(64, "Lanternway - Original Mix", "Tovik"),
+        sc(65, "Tovik - Lanternway", "Some Label"),
+        sc(66, "Tovik - Moth", "Some Label"),
     ]
     cloud.related(66, [sc(1)])
     assert get(track_id="high").json()["seed_sc_id"] == "soundcloud:tracks:66"
@@ -307,15 +307,15 @@ def test_owned_tracks_can_be_shown(lib: RekordboxDB, cloud: FakeSoundCloud) -> N
 
 
 def test_a_new_song_of_a_label_is_not_owned(lib: RekordboxDB, cloud: FakeSoundCloud) -> None:
-    label = "Techno Germany"
+    label = "Example Label"
     lib.xml_db.tracks["dance"] = row(
-        "dance", Title="David Strasser - Dance Or Die [TG22]", Artist=label
+        "dance", Title="Mirelle Harbour - Sing Or Hum [XX22]", Artist=label
     )
     cloud.related(
         100,
         [
-            sc(1, "David Strasser - A Brand New Song [TG99]", label),
-            sc(2, "David Strasser - Dance Or Die [TG22]", label),
+            sc(1, "Mirelle Harbour - A Brand New Song [XX99]", label),
+            sc(2, "Mirelle Harbour - Sing Or Hum [XX22]", label),
         ],
     )
     r = get(track_id="stream", hide_owned=False)
