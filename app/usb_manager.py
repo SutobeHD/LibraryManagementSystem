@@ -17,7 +17,8 @@ import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Generator
+from collections import Counter, deque
+from collections.abc import Collection, Generator, Iterable
 from contextlib import contextmanager, suppress
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
@@ -1250,30 +1251,55 @@ def _diff_name_key(track: dict) -> tuple[str, str]:
     return (_norm(track.get("Title", "")), _norm(track.get("ArtistName", "")))
 
 
-def _match_updates(
-    local_tracks: dict[str, dict],
-    local_hashes: dict[str, str],
-    usb_tracks: dict[str, dict],
-    usb_hashes: dict[str, str],
-) -> list[dict]:
-    """Local tracks with no hash match on the stick, paired with the first USB
-    track (stick order) of the same title + artist.
+def _split_unchanged(
+    local_tracks: dict[str, dict], usb_tracks: dict[str, dict]
+) -> tuple[list[dict], list[dict]]:
+    """Rows left on each side once equal `_hash` values are matched one-to-one.
 
-    One index pass over the stick instead of a scan per missing local track
-    (was O(to_add x usb_count)).
+    Several tracks can share a hash (MP3/AIFF copies of one title). n local and m
+    stick rows with one hash are min(n, m) unchanged tracks; only the surplus is left.
     """
-    usb_by_name: dict[tuple[str, str], dict] = {}
-    for usb_track in usb_tracks.values():
-        usb_by_name.setdefault(_diff_name_key(usb_track), usb_track)
-    to_update = []
-    for h, local_id in local_hashes.items():
-        if h in usb_hashes:
-            continue
-        lt = local_tracks[local_id]
-        ut = usb_by_name.get(_diff_name_key(lt))
-        if ut is not None:
-            to_update.append({"local": lt, "usb": ut})
-    return to_update
+    on_stick = Counter(t["_hash"] for t in usb_tracks.values())
+    in_library = Counter(t["_hash"] for t in local_tracks.values())
+
+    def _surplus(tracks: dict[str, dict], other: Counter[str]) -> list[dict]:
+        left = []
+        for track in tracks.values():
+            if other[track["_hash"]] > 0:
+                other[track["_hash"]] -= 1
+            else:
+                left.append(track)
+        return left
+
+    return _surplus(local_tracks, on_stick), _surplus(usb_tracks, in_library)
+
+
+def _match_updates(
+    local_left: list[dict], usb_left: list[dict]
+) -> tuple[list[dict], list[dict], list[dict]]:
+    """Pair the leftover rows of `_split_unchanged`: `(to_add, to_update, to_remove)`.
+
+    A local row takes the first stick row (stick order) of the same title + artist
+    that no other local row has taken. A pair is one update and nothing else; rows
+    without a partner are adds (local) or removals (stick). One index pass, no scan
+    per track.
+    """
+    usb_by_name: dict[tuple[str, str], deque[int]] = {}
+    for index, usb_track in enumerate(usb_left):
+        usb_by_name.setdefault(_diff_name_key(usb_track), deque()).append(index)
+    to_add: list[dict] = []
+    to_update: list[dict] = []
+    taken: set[int] = set()
+    for track in local_left:
+        candidates = usb_by_name.get(_diff_name_key(track))
+        if candidates:
+            index = candidates.popleft()
+            taken.add(index)
+            to_update.append({"local": track, "usb": usb_left[index]})
+        else:
+            to_add.append(track)
+    to_remove = [t for index, t in enumerate(usb_left) if index not in taken]
+    return to_add, to_update, to_remove
 
 
 class UsbSyncEngine:
@@ -1297,9 +1323,17 @@ class UsbSyncEngine:
         self.usb_anlz = self.usb_pioneer / "USBANLZ"
         # One spelling per case-folded Contents/ folder, shared by both writers of
         # this sync (Stenoz/STENOZ would otherwise flip between them).
-        from .usb_one_library import FolderNames
+        from .usb_metadata_sync import library_key
+        from .usb_one_library import FolderNames, TrackNames
 
         self.folder_names = FolderNames(self.usb_root / "Contents")
+        # One file per track where two ask for the same path (same artist, title and file
+        # name), shared the same way. An XML library may come back with new track ids.
+        self.track_names = TrackNames(
+            self.usb_root / "Contents",
+            library_id=library_key(self.local_path),
+            stable_ids=self.local_path.suffix.lower() != ".xml",
+        )
         # Metadata sync turns this off: rows are rewritten, no audio is copied, and a
         # track whose file is not on the stick yet is left out (counted here).
         self.copy_new_audio = True
@@ -1329,6 +1363,7 @@ class UsbSyncEngine:
             # FAT32 or unknown → conservative Windows MAX_PATH limit
             self.path_limit = 240
             self.filesystem = "FAT32"
+            self.track_names.path_limit = self.path_limit
         logger.info(
             f"UsbSyncEngine: drive={usb_drive} filesystem={self.filesystem} path_limit={self.path_limit}"
         )
@@ -1402,10 +1437,17 @@ class UsbSyncEngine:
         return tracks, playlists
 
     def _track_hash(self, row: dict) -> str:
-        """Create a deterministic hash of track metadata for comparison."""
+        """Create a deterministic hash of track metadata for comparison.
+
+        A missing value counts as empty / 0, as the stick stores it: a track without a
+        length in master.db (NULL) would otherwise stay "to update" after every sync.
+        """
         import hashlib
 
-        key = f"{row.get('Title', '')}|{row.get('ArtistName', '')}|{row.get('Duration', 0)}|{row.get('BPM', 0)}"
+        key = (
+            f"{row.get('Title') or ''}|{row.get('ArtistName') or ''}"
+            f"|{row.get('Duration') or 0}|{row.get('BPM') or 0}"
+        )
         return hashlib.md5(key.encode()).hexdigest()
 
     def _open_local_db(self) -> Any | None:
@@ -1513,12 +1555,10 @@ class UsbSyncEngine:
         del local_db
         usb_tracks, usb_pl = self._usb_library()
 
-        local_hashes = {t["_hash"]: tid for tid, t in local_tracks.items()}
-        usb_hashes = {t["_hash"]: tid for tid, t in usb_tracks.items()}
-
-        to_add = [local_tracks[local_hashes[h]] for h in local_hashes if h not in usb_hashes]
-        to_remove = [usb_tracks[usb_hashes[h]] for h in usb_hashes if h not in local_hashes]
-        to_update = _match_updates(local_tracks, local_hashes, usb_tracks, usb_hashes)
+        # Every track counts once: add + update + unchanged is the local total,
+        # remove + update + unchanged the stick's.
+        local_left, usb_left = _split_unchanged(local_tracks, usb_tracks)
+        to_add, to_update, to_remove = _match_updates(local_left, usb_left)
 
         local_names = {v.get("Name", "") for v in local_pl.values()}
         pl_to_add = [v for v in local_pl.values() if v.get("Name", "") not in usb_pl]
@@ -1529,7 +1569,7 @@ class UsbSyncEngine:
                 "to_add": len(to_add),
                 "to_remove": len(to_remove),
                 "to_update": len(to_update),
-                "unchanged": len(local_tracks) - len(to_add) - len(to_update),
+                "unchanged": len(local_tracks) - len(local_left),
             },
             "playlists": {
                 "to_add": len(pl_to_add),
@@ -1630,6 +1670,7 @@ class UsbSyncEngine:
                 dest_resolver=self._raw_dest_path,
                 folder_names=self.folder_names,
                 library_id=library_key(self.local_path),
+                track_names=self.track_names,
             )
             writer.anlz_keep = self.anlz_keep
             # `usb_write_legacy_pdb` (default True) controls whether the
@@ -1758,18 +1799,45 @@ class UsbSyncEngine:
             cleaned = f"_{cleaned}"
         return cleaned or "Unknown"
 
-    def _get_safe_dest_path(self, artist: str, title: str, filename: str) -> Path:
+    def _get_safe_dest_path(
+        self, artist: str, title: str, filename: str, track_id: Any = None
+    ) -> Path:
         """Destination of a track on the stick, folders in this stick's one spelling.
 
         Case-only variants of an artist or title folder (Stenoz / STENOZ) resolve
         to one name, so every path written into exportLibrary.db and rekordbox.xml
         matches the case on disk (`usb_one_library.FolderNames`).
         """
-        return self.folder_names.apply(self._raw_dest_path(artist, title, filename))
+        return self.folder_names.apply(self._track_dest(track_id, artist, title, filename))
+
+    def _track_dest(self, track_id: Any, artist: str, title: str, filename: str) -> Path:
+        """`_raw_dest_path`, or the track's own name where another track asks for that path."""
+        return self.track_names.dest(track_id, self._raw_dest_path(artist, title, filename))
+
+    def settle_track_names(
+        self, library: Iterable[dict], planned: Collection[str] | None = None
+    ) -> None:
+        """`TrackNames.settle` for LibrarySource track dicts, the whole library at once."""
+        self.track_names.settle(
+            (
+                (
+                    t.get("id"),
+                    t["path"],
+                    self._raw_dest_path(
+                        t.get("artist") or "", t.get("title") or "", Path(t["path"]).name
+                    ),
+                )
+                for t in library
+                if t.get("path")
+            ),
+            planned,
+        )
 
     def _raw_dest_path(self, artist: str, title: str, filename: str) -> Path:
         """
-        Build a safe destination path for a track on the USB drive.
+        Build a safe destination path for a track on the USB drive. It says nothing about
+        the track: two of the same artist, title and file name get one path
+        (`_track_dest` tells them apart).
 
         Path limits per filesystem (self.filesystem / self.path_limit):
           FAT32  → 240 chars total (conservative Windows MAX_PATH)
@@ -1853,8 +1921,8 @@ class UsbSyncEngine:
             planned.append(
                 (
                     local,
-                    self._raw_dest_path(
-                        t.get("artist", "") or "", t.get("title", "") or "", local.name
+                    self._track_dest(
+                        t.get("id"), t.get("artist", "") or "", t.get("title", "") or "", local.name
                     ),
                 )
             )
@@ -1991,9 +2059,8 @@ class UsbSyncEngine:
                     try:
                         # get_playlist_contents accepts a string ID and yields
                         # DjmdContent objects — extract .id from each.
-                        contents = db.get_playlist_contents(str(pl_id))
                         count = 0
-                        for content in contents:
+                        for content in db.get_playlist_contents(str(pl_id)):
                             target_track_ids.add(str(content.id))
                             count += 1
                         logger.info(f"Playlist {pl_id}: resolved {count} tracks for USB sync")
@@ -2012,10 +2079,9 @@ class UsbSyncEngine:
                     }
                     return
 
+            contents = list(db.get_contents())
             tracks_to_export = [
-                t
-                for t in db.get_contents()
-                if not target_track_ids or str(t.id) in target_track_ids
+                t for t in contents if not target_track_ids or str(t.id) in target_track_ids
             ]
             logger.info(
                 f"USB sync: {len(tracks_to_export)} tracks to process (filter={'playlists' if target_track_ids else 'full library'})"
@@ -2026,6 +2092,23 @@ class UsbSyncEngine:
             # One bulk query per table instead of two by-id queries per track.
             artist_name_of = _NameLookup(db, "get_artists", "get_artist_by_id")
             album_name_of = _NameLookup(db, "get_albums", "get_album_by_id")
+
+            self.track_names.settle(
+                (
+                    (
+                        t.id,
+                        t.folder_path,
+                        self._raw_dest_path(
+                            artist_name_of(getattr(t, "artist_id", None)),
+                            getattr(t, "title", "") or "",
+                            _stick_file_name(t),
+                        ),
+                    )
+                    for t in contents
+                    if getattr(t, "folder_path", "")
+                ),
+                planned={str(t.id) for t in tracks_to_export},
+            )
 
             # An artist merge only changes where a track belongs. Move what is
             # already on the stick before the copy loop calls it missing.
@@ -2046,7 +2129,8 @@ class UsbSyncEngine:
                 relocation_plan.append(
                     (
                         local_candidate,
-                        self._raw_dest_path(
+                        self._track_dest(
+                            t.id,
                             artist_name_of(getattr(t, "artist_id", None)),
                             getattr(t, "title", "") or "",
                             _stick_file_name(t),
@@ -2105,7 +2189,7 @@ class UsbSyncEngine:
                 if local_path.exists():
                     # Path is keyed on title (Pioneer-canonical), but we still
                     # surface album_name to the XML <Album> attribute below.
-                    usb_dest_path = self._get_safe_dest_path(artist_name, title, local_file)
+                    usb_dest_path = self._get_safe_dest_path(artist_name, title, local_file, t.id)
                     if not self.copy_new_audio and not usb_dest_path.exists():
                         self.not_on_stick += 1
                         continue
@@ -2306,6 +2390,8 @@ class UsbSyncEngine:
         ]
         logger.info(f"[USB-Legacy-XML] {len(tracks_to_export)} tracks to process")
 
+        self.settle_track_names(all_tracks, planned={str(t["id"]) for t in tracks_to_export})
+
         # An artist merge changes only the destination path of an already
         # exported track. Move those first, so the copy loop below sees them
         # in place instead of re-copying gigabytes of unchanged audio.
@@ -2348,7 +2434,7 @@ class UsbSyncEngine:
             if local_path.exists():
                 # Pioneer-canonical layout: <USB>/Contents/<Artist>/<Title>/<file>
                 usb_dest_path = self._get_safe_dest_path(
-                    t.get("artist", ""), t.get("title", ""), local_file
+                    t.get("artist", ""), t.get("title", ""), local_file, t["id"]
                 )
                 if not self.copy_new_audio and not usb_dest_path.exists():
                     self.not_on_stick += 1

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup: Genre Cleanup</title>
+<style>
+  :root { --deep:#0B0B0D; --panel:#151518; --sel:#222228; --line:#2A2A31; --ink:#ECECF0; --ink2:#B4B4BE; --mute:#7F7F8B;
+    --amber:#E8A42A; --amber-dim:#7A5215; --amber-bg:rgba(232,164,42,.08); --ok:#3DD68C; --info:#4A9EE8;
+    --mono:'JetBrains Mono',Consolas,monospace; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--deep); color:var(--ink); font:14px/1.45 'DM Sans',Inter,'Segoe UI',sans-serif; }
+  .frame { max-width:1240px; margin:0 auto; padding:24px 20px 48px; }
+  h1 { font-size:20px; margin:0; } h2 { font-size:12px; margin:22px 0 8px; color:var(--mute); text-transform:uppercase; letter-spacing:.07em; }
+  .sub { color:var(--mute); font-size:12.5px; margin:4px 0 18px; }
+  .tabs { display:flex; flex-wrap:wrap; gap:3px; padding:6px 8px; background:var(--panel); border:1px solid var(--line); border-radius:8px 8px 0 0; }
+  .tabs span { padding:4px 10px; font-size:12px; color:var(--ink2); border-radius:4px; }
+  .tabs .on { background:var(--sel); color:var(--amber); font-weight:600; }
+  .app { border:1px solid var(--line); border-top:0; border-radius:0 0 8px 8px; padding:14px; display:grid; grid-template-columns:minmax(0,1fr) 270px; gap:16px; }
+  .bar { display:flex; flex-wrap:wrap; align-items:center; gap:12px; font-size:12.5px; color:var(--ink2); }
+  .bar b { color:var(--ink); font-family:var(--mono); }
+  .btn { margin-left:auto; background:var(--amber); color:#14100A; font-weight:600; padding:6px 14px; border-radius:5px; font-size:12.5px; }
+  .card, .side { background:var(--panel); border:1px solid var(--line); border-radius:7px; }
+  .card { margin-top:10px; }
+  .head { display:flex; flex-wrap:wrap; align-items:center; gap:9px; padding:9px 12px; border-bottom:1px solid var(--line); font-size:12.5px; color:var(--mute); }
+  .field { background:var(--deep); border:1px solid var(--amber-dim); border-radius:4px; padding:3px 9px; color:var(--ink); min-width:170px; }
+  .row { display:grid; grid-template-columns:20px minmax(0,1fr) 80px 130px; gap:9px; align-items:center; padding:6px 12px; font-size:13px; }
+  .row + .row { border-top:1px solid var(--line); }
+  .box { width:14px; height:14px; border:1px solid var(--mute); border-radius:3px; }
+  .box.on { background:var(--amber); border-color:var(--amber); }
+  .n { font-family:var(--mono); font-size:12px; color:var(--ink2); text-align:right; }
+  .chip { font-size:11px; padding:1px 8px; border-radius:9px; border:1px solid var(--line); color:var(--ink2); justify-self:start; }
+  .chip.ok { color:var(--ok); } .chip.syn { color:var(--info); } .chip.q { color:var(--amber); }
+  .warn { margin:0 12px 10px; padding:6px 10px; font-size:12px; color:var(--amber); background:var(--amber-bg); border:1px solid var(--amber-dim); border-radius:5px; }
+  .link { color:var(--amber); font-size:12px; justify-self:start; }
+  .side { padding:12px; align-self:start; font-size:12.5px; color:var(--ink2); }
+  .side h2 { margin:0 0 8px; } .run { padding:8px 0; border-top:1px solid var(--line); }
+  .side small { color:var(--mute); display:block; }
+  .dialog { max-width:430px; background:var(--panel); border:1px solid var(--amber-dim); border-radius:8px; padding:16px; font-size:13px; color:var(--ink2); }
+  .dialog b { color:var(--ink); } .dialog .bar { margin-top:12px; }
+  @media (max-width:820px) { .app { grid-template-columns:1fr; } .row { grid-template-columns:20px minmax(0,1fr) 60px; } .row .chip, .row .link { grid-column:2; } }
+</style>
+</head>
+<body>
+<div class="frame">
+  <h1>Genre Cleanup</h1>
+  <p class="sub">Static mockup for the approval. All names and numbers are examples, not your library.</p>
+  <div class="tabs"><span>Rename</span><span>Batch Comment</span><span>Name Fixer</span><span class="on">Genre Cleanup</span></div>
+  <div class="app">
+    <div>
+      <div class="bar"><span><b>24</b> genres</span><span><b>1 830</b> tracks with a genre</span><span><b>3</b> groups to look at</span><span>Audio file tags: <b>on</b> (Settings)</span><span class="btn">Merge 41 tracks</span></div>
+
+      <h2>Same genre, different spelling</h2>
+      <div class="card">
+        <div class="head">Write as <span class="field">Hard Techno</span> most used spelling, can be changed</div>
+        <div class="row"><span></span><span>Hard Techno</span><span class="n">310</span><span class="chip">stays</span></div>
+        <div class="row"><span class="box on"></span><span>HARD TECHNO</span><span class="n">24</span><span class="chip ok">spelling</span></div>
+        <div class="row"><span class="box on"></span><span>Hardtechno</span><span class="n">17</span><span class="chip ok">spelling</span></div>
+        <div class="warn">Smart playlist "Peak time": 17 tracks now, 0 after this merge.</div>
+      </div>
+      <div class="card">
+        <div class="head">Write as <span class="field">Drum &amp; Bass</span></div>
+        <div class="row"><span></span><span>Drum &amp; Bass</span><span class="n">64</span><span class="chip">stays</span></div>
+        <div class="row"><span class="box"></span><span>DnB</span><span class="n">9</span><span class="chip syn">synonym</span></div>
+      </div>
+      <div class="card">
+        <div class="head">Write as <span class="field">Hardgroove</span></div>
+        <div class="row"><span></span><span>Hardgroove</span><span class="n">88</span><span class="chip">stays</span></div>
+        <div class="row"><span class="box"></span><span>Hardgrove</span><span class="n">2</span><span class="chip q">similar, check</span></div>
+      </div>
+
+      <h2>No suggestion</h2>
+      <div class="card">
+        <div class="row"><span></span><span>House; Disco</span><span class="n">5</span><span class="chip">several genres</span></div>
+        <div class="row"><span></span><span>Loop Samples</span><span class="n">31</span><span class="link">Merge into...</span></div>
+        <div class="row"><span></span><span>warmup stuff</span><span class="n">12</span><span class="link">Merge into...</span></div>
+      </div>
+    </div>
+    <div class="side">
+      <h2>History</h2>
+      <div class="run">Tech House, 14 tracks <span class="link">Revert</span><small>today, 14:02</small></div>
+      <div class="run">Trance, 3 tracks<small>yesterday, reverted</small></div>
+    </div>
+  </div>
+
+  <h2>Confirmation before writing</h2>
+  <p class="sub">Always counted for the final choice: ticked names, changed target, or a merge you set up yourself.</p>
+  <div class="dialog"><b>Merge 2 spellings into "Hard Techno"?</b><br>41 tracks change in the library and in their audio files. You can undo this run.
+    <br><br>1 smart playlist changes:<br>"Peak time": 17 tracks now, 0 after the merge
+    <div class="bar"><span>Cancel</span><span class="btn">Merge 41 tracks</span></div></div>
+  <br>
+  <div class="dialog"><b>Merge "warmup stuff" into <span class="field">Deep House</span></b><br><br>12 tracks change in the library and in their audio files. You can undo this run.
+    <br><br>2 smart playlists change:<br>"Warmup": 12 tracks now, 0 after the merge<br>"Deep": 140 tracks now, 152 after the merge
+    <div class="bar"><span>Cancel</span><span class="btn">Merge 12 tracks</span></div></div>
+</div>
+</body>
+</html>
