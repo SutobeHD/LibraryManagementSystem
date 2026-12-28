@@ -190,16 +190,18 @@ jobs:
         run: |
           files=$(find frontend/src -name '*.test.js' \
             ! -name 'dawReducer.test.js' ! -name 'RbepSerializer.test.js' \
-            ! -name 'useArtistCatalogue.test.js' ! -name 'dawProjectFlow.test.js')
+            ! -name 'useArtistCatalogue.test.js' ! -name 'dawProjectFlow.test.js' \
+            ! -name 'DawEngine.test.js')
           test -n "$files" || { echo "no plain node:test suites found"; exit 1; }
           echo "$files"
           node --test $files
 
-      - name: Unit tests — dawReducer + .rbep round trip (node:test)
+      - name: Unit tests — dawReducer + .rbep round trip + DawEngine (node:test)
         run: >
           node --import ./frontend/src/audio/dawState/dawReducer.test.resolver.mjs
           --test frontend/src/audio/dawState/dawReducer.test.js
           frontend/src/audio/RbepSerializer.test.js
+          frontend/src/audio/DawEngine.test.js
 
       - name: Unit tests — artist catalogue hook (node:test)
         run: >

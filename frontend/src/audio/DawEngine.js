@@ -12,13 +12,20 @@ import { log } from '../utils/log';
 // ─── ENGINE STATE ──────────────────────────────────────────────────────────────
 
 let audioContext = null;
-let isResumed = false;
 let activeSourceNodes = [];
 let playbackStartTime = 0; // audioContext.currentTime when playback started
 let playbackOffset = 0; // timeline offset where playback started (seconds)
 let _isPlaying = false;
 let _onPlaybackEnd = null;
 let animFrameId = null;
+let playRun = 0; // one number per play or stop; a start that waited too long sees it is outdated
+let endTimer = null; // the pending checkEnd timer of the running playback
+let idleTimer = null; // pending idle suspend
+let suspendPending = false; // suspend() called, audioContext.state not updated yet
+
+// An open output stream keeps the audio device busy; close it after this long without playback.
+export const IDLE_SUSPEND_MS = 8000;
+const END_CHECK_MS = 50;
 
 // Formats the webview cannot decode from the raw file; /api/audio/stream converts them.
 const BACKEND_ONLY_AUDIO_RE = /\.aiff?$/i;
@@ -33,8 +40,36 @@ export function getAudioContext() {
     if (!audioContext) {
         audioContext = new (window.AudioContext || window.webkitAudioContext)();
         log.info('[DawEngine] AudioContext created, state:', audioContext.state);
+        // After a click it starts out running, even if the track is only looked at.
+        scheduleIdleSuspend();
     }
     return audioContext;
+}
+
+function cancelIdleSuspend() {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+}
+
+/** Let the audio output sleep once nothing has played for IDLE_SUSPEND_MS. */
+function scheduleIdleSuspend() {
+    cancelIdleSuspend();
+    idleTimer = setTimeout(suspendIdleContext, IDLE_SUSPEND_MS);
+}
+
+async function suspendIdleContext() {
+    idleTimer = null;
+    const ctx = audioContext;
+    if (_isPlaying || !ctx || ctx.state !== 'running') return;
+    suspendPending = true;
+    try {
+        await ctx.suspend();
+        log.info('[DawEngine] AudioContext suspended (idle)');
+    } catch (err) {
+        console.warn('[DawEngine] Idle suspend failed:', err);
+    } finally {
+        suspendPending = false;
+    }
 }
 
 /**
@@ -42,12 +77,8 @@ export function getAudioContext() {
  * @returns {Promise<void>}
  */
 export async function resumeContext() {
-    const ctx = getAudioContext();
-    if (ctx.state === 'suspended') {
-        await ctx.resume();
-        isResumed = true;
-        log.info('[DawEngine] AudioContext resumed');
-    }
+    await ensureContext();
+    if (!_isPlaying) scheduleIdleSuspend();
 }
 
 /**
@@ -55,9 +86,11 @@ export async function resumeContext() {
  */
 async function ensureContext() {
     const ctx = getAudioContext();
-    if (ctx.state === 'suspended') {
+    cancelIdleSuspend();
+    // While a suspend() is under way the state still reads 'running'.
+    if (ctx.state !== 'running' || suspendPending) {
         await ctx.resume();
-        isResumed = true;
+        log.info('[DawEngine] AudioContext resumed');
     }
     return ctx;
 }
@@ -68,32 +101,43 @@ async function ensureContext() {
  */
 export async function dispose() {
     stopPlayback();
-    if (audioContext) {
-        if (audioContext.state !== 'closed') {
-            await audioContext.close();
-        }
-        audioContext = null;
-        isResumed = false;
+    cancelIdleSuspend();
+    clearCache();
+    const ctx = audioContext;
+    audioContext = null; // before the await: nobody may get the closing context
+    if (ctx && ctx.state !== 'closed') {
+        await ctx.close();
         log.info('[DawEngine] AudioContext closed and disposed');
     }
-    clearCache();
 }
 
 // ─── AUDIO LOADING ─────────────────────────────────────────────────────────────
 
 /**
- * Audio buffer cache. Key = filepath, Value = AudioBuffer
+ * Audio buffer cache. Key = filepath, Value = AudioBuffer.
+ * Holds one track: a decoded 6-minute track takes well over 100 MB, and the
+ * editor stays mounted for the whole session.
  */
 const bufferCache = new Map();
+let latestLoad = 0;
+
+/** Keep only this track; a load that a newer one has overtaken is not kept. */
+function cacheBuffer(filepath, audioBuffer, load) {
+    if (load !== latestLoad) return;
+    bufferCache.clear();
+    bufferCache.set(filepath, audioBuffer);
+}
 
 /**
  * Load and decode an audio file into an AudioBuffer.
- * Caches results for repeated access.
+ * Caches the latest track; going back to an earlier one decodes it again.
  *
  * @param {string} filepath - Path to audio file
  * @returns {Promise<AudioBuffer>}
  */
 export async function loadAudio(filepath) {
+    const load = ++latestLoad;
+
     // Check cache first
     if (bufferCache.has(filepath)) {
         return bufferCache.get(filepath);
@@ -150,7 +194,7 @@ export async function loadAudio(filepath) {
         const arrayBuffer = await response.arrayBuffer();
         const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
 
-        bufferCache.set(filepath, audioBuffer);
+        cacheBuffer(filepath, audioBuffer, load);
         log.debug('[DawEngine] Decoded:', filepath, `${audioBuffer.duration.toFixed(1)}s`);
 
         return audioBuffer;
@@ -166,7 +210,7 @@ export async function loadAudio(filepath) {
 
                 const arrayBuffer = await response.arrayBuffer();
                 const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
-                bufferCache.set(filepath, audioBuffer);
+                cacheBuffer(filepath, audioBuffer, load);
 
                 log.debug('[DawEngine] Decoded (Retry):', filepath);
                 return audioBuffer;
@@ -182,9 +226,10 @@ export async function loadAudio(filepath) {
 }
 
 /**
- * Clear the audio buffer cache.
+ * Clear the audio buffer cache. A load still running is not kept either.
  */
 export function clearCache() {
+    latestLoad++;
     bufferCache.clear();
 }
 
@@ -198,20 +243,29 @@ export function clearCache() {
  * @param {AudioBuffer} sourceBuffer - The decoded audio buffer for the source file
  * @param {number} fromTime - Timeline position to start playback (seconds)
  * @param {number} [toTime] - Optional end time (for loop playback)
- * @param {Function} [onEnd] - Callback when playback reaches end
+ * @param {Function} [onEnd] - Called once when playback reaches the end, also when there is
+ *   nothing to play from `fromTime` on. Not called after stopPlayback() or a newer start.
  */
 export async function playRegions(regions, sourceBuffer, fromTime, toTime = null, onEnd = null) {
+    const run = ++playRun;
+    clearTimeout(endTimer);
+    cancelIdleSuspend();
     const ctx = await ensureContext();
+    if (run !== playRun) return; // stopped or started anew while the output woke up
 
     // Stop any current playback
     stopPlayback();
-
-    if (!regions || regions.length === 0 || !sourceBuffer) return;
+    cancelIdleSuspend();
 
     _isPlaying = true;
     _onPlaybackEnd = onEnd;
     playbackStartTime = ctx.currentTime;
     playbackOffset = fromTime;
+
+    if (!regions || regions.length === 0 || !sourceBuffer) {
+        finishPlayback();
+        return;
+    }
 
     // Sort regions by timeline position
     const sorted = [...regions].sort((a, b) => a.timelineStart - b.timelineStart);
@@ -261,26 +315,33 @@ export async function playRegions(regions, sourceBuffer, fromTime, toTime = null
         lastScheduledEnd = Math.max(lastScheduledEnd, scheduleStart + playDuration);
     }
 
-    // Set up end detection
-    if (lastScheduledEnd > 0) {
-        const checkEnd = () => {
-            if (!_isPlaying) return;
-            const elapsed = ctx.currentTime - playbackStartTime;
-            if (elapsed >= lastScheduledEnd) {
-                _isPlaying = false;
-                if (_onPlaybackEnd) _onPlaybackEnd();
-            } else {
-                setTimeout(checkEnd, 50);
-            }
-        };
-        setTimeout(checkEnd, 50);
+    if (lastScheduledEnd <= 0) {
+        finishPlayback();
+        return;
     }
+
+    // Set up end detection
+    const checkEnd = () => {
+        if (ctx.currentTime - playbackStartTime >= lastScheduledEnd) finishPlayback();
+        else endTimer = setTimeout(checkEnd, END_CHECK_MS);
+    };
+    endTimer = setTimeout(checkEnd, END_CHECK_MS);
+}
+
+/** The audio ran out by itself: same clean-up as a stop, then tell the caller. */
+function finishPlayback() {
+    const onEnd = _onPlaybackEnd;
+    stopPlayback();
+    if (onEnd) onEnd();
 }
 
 /**
  * Stop all active playback.
  */
 export function stopPlayback() {
+    playRun++;
+    clearTimeout(endTimer);
+    endTimer = null;
     for (const node of activeSourceNodes) {
         try {
             node.stop();
@@ -296,6 +357,7 @@ export function stopPlayback() {
     activeSourceNodes = [];
     _isPlaying = false;
     _onPlaybackEnd = null;
+    if (audioContext) scheduleIdleSuspend();
 }
 
 /**
