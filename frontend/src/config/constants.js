@@ -248,3 +248,14 @@ export const METADATA_SYNC_CONFLICT_ROWS = 20;
 export const LIBRARY_NOTICES_INTERVAL_MS = 5000;
 export const LIBRARY_NOTICE_TOAST_MS = 30_000;
 export const LIBRARY_NOTICE_SEEN_KEY = 'lms.libraryNoticeSeen';
+
+// Longer versions (/api/extended/*, app/extended_finder/): progress poll of a running
+// SoundCloud search and failed polls in a row before it counts as broken off, list refresh
+// while it runs, most tracks per list request (PAGE_MAX in routes.py, 422 above it), and
+// the timeout of the calls that go through the whole library (0.4 s for 5000 tracks, a few
+// seconds on a busy PC).
+export const EXTENDED_POLL_MS = 1500;
+export const EXTENDED_MAX_POLL_FAILURES = 5;
+export const EXTENDED_LIST_REFRESH_MS = 10_000;
+export const EXTENDED_PAGE_MAX = 1000;
+export const EXTENDED_LIST_TIMEOUT_MS = 60_000;
