@@ -423,7 +423,10 @@ const UsbView = () => {
                 label: label || 'CDJ',
                 typed_confirmation: typed.trim(),
             });
-            toast.success(res.data?.message || 'Drive formatted.');
+            const text = res.data?.message || 'Drive formatted.';
+            // Formatted, but without the Pioneer folders: the text says what to do next.
+            if (res.data?.prepared === false) toast(text, { duration: USB_SYNC_NOTICE_TOAST_MS });
+            else toast.success(text);
             setFormatModal(null);
             setTimeout(scanDevices, 1500);
         } catch (err) {

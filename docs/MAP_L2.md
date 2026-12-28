@@ -9334,6 +9334,9 @@ What a USB sync, Sync All and Initialize report at the end is what happened.
 - `test_initialize_without_the_drive()`
 - `test_initialize_without_the_folder()`
 - `test_initialize_names_any_other_reason()`
+- `test_a_finished_format_is_reported()` — The stick is wiped and the token used: a failing skeleton step is no failed format.
+- `test_metadata_sync_keeps_the_writer_warnings()` — It ends on its own event; one stick alone and Sync All must both name them.
+- `test_a_profile_without_a_label_counts_once()`
 - `test_all_sticks_fine()`
 - `test_one_of_two_sticks_fails()`
 - `test_a_crash_of_one_stick_is_a_failure()`

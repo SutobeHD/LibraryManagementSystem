@@ -2846,11 +2846,16 @@ class UsbSyncEngine:
         category (rewrite exportLibrary.db, export.pdb and rekordbox.xml from the
         library). Covers the tracks of the stick's last sync (`sync_playlists`, else the
         whole collection) whose files are on the stick; the rest are counted, left out.
+        `warnings` of the last event holds those of the stick writers.
         """
         from .usb_metadata_sync import MetadataSync, SyncOptions
 
         types = library_types or ["library_one", "library_legacy"]
-        yield from MetadataSync(self, profile, options or SyncOptions()).run(types)
+        sync = MetadataSync(self, profile, options or SyncOptions())
+        for event in sync.run(types):
+            if event.get("stage") in ("complete", "error"):
+                event = {**event, "warnings": sync.writer_warnings}
+            yield event
 
     def _reset_metadata_baseline(self) -> "WriteStart":
         """A normal sync rewrites every row from the library: the old metadata-sync
@@ -3014,10 +3019,22 @@ class UsbActions:
 
                 # Re-create PIONEER skeleton (settings DATs).
                 drive_root = f"{drive_letter}:\\"
-                UsbDetector.initialize_usb(drive_root)
+                formatted = f"Drive {drive_letter}: formatted as {ps_fs} '{safe_label}'"
+                try:
+                    UsbDetector.initialize_usb(drive_root)
+                except Exception as exc:  # the wipe is done: no failure after it may hide that
+                    logger.error("format_drive: no Pioneer folders on %s: %s", drive_root, exc)
+                    reason = str(getattr(exc, "strerror", None) or exc or type(exc).__name__)
+                    return {
+                        "status": "success",
+                        "prepared": False,
+                        "message": f"{formatted}, but the Pioneer folders could not be created: "
+                        f"{reason.rstrip('.')}. Use Initialize.",
+                    }
                 return {
                     "status": "success",
-                    "message": f"Drive {drive_letter}: formatted as {ps_fs} '{safe_label}' and CDJ-prepared.",
+                    "prepared": True,
+                    "message": f"{formatted} and CDJ-prepared.",
                 }
 
             elif system == "Linux":
@@ -3120,11 +3137,13 @@ class UsbActions:
         total = len(connected_profiles)
         for i, profile in enumerate(connected_profiles):
             base_progress = int((i / total) * 100)
+            # Never empty: `update_all` tells the sticks apart by it.
+            name = profile.get("label") or profile["device_id"]
             yield {
                 "stage": "device",
-                "message": f"Syncing {profile.get('label', 'USB')}...",
+                "message": f"Syncing {name}...",
                 "progress": base_progress,
-                "device": profile.get("label"),
+                "device": name,
             }
 
             engine = UsbSyncEngine(local_db_path, profile["drive"])
@@ -3140,23 +3159,23 @@ class UsbActions:
                     # Assuming sync_collection exists and needs library_types
                     for event in engine.sync_collection(profile, library_types):
                         scaled = base_progress + int(event.get("progress", 0) / total)
-                        yield {**event, "progress": min(scaled, 99), "device": profile.get("label")}
+                        yield {**event, "progress": min(scaled, 99), "device": name}
                 elif sync_mode == "playlists_only":
                     pl_ids = profile.get("sync_playlists", [])
                     for event in engine.sync_playlists(profile, pl_ids, library_types):
                         scaled = base_progress + int(event.get("progress", 0) / total)
-                        yield {**event, "progress": min(scaled, 99), "device": profile.get("label")}
+                        yield {**event, "progress": min(scaled, 99), "device": name}
                 elif sync_mode == "metadata_only":
                     for event in engine.sync_metadata(profile):
                         scaled = base_progress + int(event.get("progress", 0) / total)
-                        yield {**event, "progress": min(scaled, 99), "device": profile.get("label")}
+                        yield {**event, "progress": min(scaled, 99), "device": name}
             except Exception as e:
-                logger.exception("Sync All: %s failed", profile.get("label"))
+                logger.exception("Sync All: %s failed", name)
                 yield {
                     "stage": "error",
                     "message": str(e) or type(e).__name__,
                     "progress": base_progress,
-                    "device": profile.get("label"),
+                    "device": name,
                 }
 
         yield {
@@ -3191,7 +3210,10 @@ class UsbActions:
                     runs[-1]["reason"] = UsbActions._failure(event)
             elif stage == "error":  # refused before its sync started
                 runs.append({"device": device, "reason": UsbActions._failure(event), "ran": True})
-            warnings.extend(f"{device or 'USB'}: {text}" for text in event.get("warnings") or [])
+            for text in event.get("warnings") or []:
+                line = f"{device or 'USB'}: {text}"
+                if line not in warnings:  # a failed metadata sync ends on two errors with them
+                    warnings.append(line)
             yield event
 
     @staticmethod

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -244,7 +245,86 @@ def test_initialize_names_any_other_reason(tmp_path, monkeypatch, auth_token):
     assert r.json()["detail"] == "Failed to initialize library: No space left on device"
 
 
+# --- format, then initialize -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (None, None),
+        (
+            usb_manager.NoStickToInitializeError("Z:\\"),
+            "Stick not connected (Z:). Plug it in and scan again",
+        ),
+        (OSError(28, "No space left on device"), "No space left on device"),
+        (RuntimeError("no defaults"), "no defaults"),
+    ],
+)
+def test_a_finished_format_is_reported(failure, reason, monkeypatch, auth_token):
+    """The stick is wiped and the token used: a failing skeleton step is no failed format."""
+
+    def initialize(_drive):
+        if failure:
+            raise failure
+
+    ran: list[list[str]] = []
+
+    def run(args, **_kw):
+        ran.append(args)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    monkeypatch.setattr("subprocess.run", run)
+    monkeypatch.setattr(usb_manager, "refuse_reason_for_format", lambda _drive: None)
+    monkeypatch.setattr(UsbDetector, "initialize_usb", initialize)
+    token = {"drive": "Z:", "expires_at": time.time() + 60, "used": False}
+    monkeypatch.setitem(main._format_tokens, "t", token)
+
+    body = {"drive": "Z:", "token": "t", "typed_confirmation": "FORMAT Z"}
+    r = _post(auth_token, "/api/usb/format/confirm", body)
+
+    assert r.status_code == 200, r.text
+    assert len(ran) == 1 and "Format-Volume -DriveLetter Z " in ran[0][-1]
+    assert r.json()["prepared"] is (failure is None)
+    done = "Drive Z: formatted as FAT32 'CDJ'"
+    failed = f", but the Pioneer folders could not be created: {reason}. Use Initialize."
+    assert r.json()["message"] == done + (failed if failure else " and CDJ-prepared.")
+
+
+# --- metadata sync -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_metadata_sync_keeps_the_writer_warnings(fails, scan, writers, tmp_path, auth_token):
+    """It ends on its own event; one stick alone and Sync All must both name them."""
+    writers["one"] = [_warning(NOT_KEPT), _error("disk full") if fails else ONE_DONE]
+    _plug(scan, tmp_path / "club", "CLUB", sync_mode="metadata_only", sync_playlists=["1"])
+    rekordbox = tmp_path / "club" / "PIONEER"
+    rekordbox.mkdir()
+    (rekordbox / "rekordbox.xml").write_text("<x/>", encoding="utf-8")  # no plan needed then
+
+    single = _sync(auth_token, "metadata")
+    every = _post(auth_token, "/api/usb/sync/all").json()
+
+    assert single["status"] == every["status"] == ("error" if fails else "success")
+    assert single["result"]["warnings"] == [NOT_KEPT]
+    assert every["result"]["warnings"] == [f"CLUB: {NOT_KEPT}"]
+    if not fails:
+        assert single["result"]["message"].startswith("Metadata written to exportLibrary.db")
+
+
 # --- Sync All ----------------------------------------------------------------
+
+
+def test_a_profile_without_a_label_counts_once(scan, writers, tmp_path, auth_token):
+    writers["one"] = [_warning(NOT_KEPT), _error("disk full")]
+    _plug(scan, tmp_path / "a", "STICK A")
+    UsbProfileManager.save_profile({"device_id": "STICK A", "label": None})
+
+    result = _post(auth_token, "/api/usb/sync/all").json()["result"]
+
+    assert result["message"] == "1 of 1 devices failed: STICK A: Sync incomplete — disk full"
+    assert result["warnings"] == [f"STICK A: {NOT_KEPT}"]
 
 
 def test_all_sticks_fine(scan, writers, tmp_path, auth_token):
