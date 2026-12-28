@@ -1173,10 +1173,10 @@ class UsbProfileManager:
                                 "ArtistName": track.get("Artist"),
                                 "Album": track.get("Album"),
                                 "Genre": track.get("Genre"),
-                                "Key": track.get("Tonality"),
+                                "Key": _stick_xml_key(track.get("Tonality")),
                                 "FolderPath": str(Path(path).parent).replace("\\", "/"),
                                 "FileNameL": Path(path).name,
-                                "BPM": round(float(track.get("AverageBpm", 0)) * 100),
+                                "BPM": _stick_xml_bpm_x100(track.get("AverageBpm")),
                                 "TotalTime": int(track.get("TotalTime") or 0),
                             }
                         )
@@ -1316,6 +1316,26 @@ def _stick_file_name(content: Any) -> str:
     """
     name = Path(getattr(content, "folder_path", "") or "").name
     return name or getattr(content, "file_name_l", "") or ""
+
+
+# No track is this fast: a higher AverageBpm is the raw BPM x100 of an older sync.
+_STICK_XML_MAX_BPM = 1000.0
+
+
+def _stick_xml_bpm_x100(raw: str | None) -> int:
+    """`AverageBpm` of a stick's rekordbox.xml as BPM x100, the unit of the contents view.
+
+    Syncs before 2026-12-28 wrote the raw rbox value (already x100) in live mode;
+    those files stay on the sticks until the next sync.
+    """
+    bpm = float(raw or 0)
+    return round(bpm if bpm > _STICK_XML_MAX_BPM else bpm * 100)
+
+
+def _stick_xml_key(raw: str | None) -> str:
+    """`Tonality` of a stick's rekordbox.xml, blank where an older sync wrote the key's row id."""
+    key = (raw or "").strip()
+    return "" if key.isdigit() else key
 
 
 class _NameLookup:
@@ -2242,6 +2262,7 @@ class UsbSyncEngine:
             # One bulk query per table instead of two by-id queries per track.
             artist_name_of = _NameLookup(db, "get_artists", "get_artist_by_id")
             album_name_of = _NameLookup(db, "get_albums", "get_album_by_id")
+            key_name_of = _NameLookup(db, "get_keys", "get_key_by_id")
 
             self.track_names.settle(
                 (
@@ -2415,9 +2436,9 @@ class UsbSyncEngine:
                 # some Rekordbox track names contain — they make ElementTree write
                 # invalid XML that nothing (including Rekordbox) can re-parse.
                 over = self.metadata_overlay.get(str(t.id), {})
-                # rbox `bpm` is BPM x100 and goes out as is (registry todo); the overlay
-                # (a beat grid kept on the stick) carries plain BPM.
-                bpm = round(over["bpm"] * 100) if "bpm" in over else getattr(t, "bpm", 0)
+                # rbox `bpm` is BPM x100, AverageBpm is plain BPM, and so is the overlay
+                # (a beat grid kept on the stick).
+                bpm = over["bpm"] if "bpm" in over else (getattr(t, "bpm", 0) or 0) / 100
                 ET.SubElement(
                     collection,
                     "TRACK",
@@ -2427,7 +2448,7 @@ class UsbSyncEngine:
                     Album=self._xml_safe(album_name),
                     TotalTime=str(int(getattr(t, "length", 0) or 0)),
                     AverageBpm=f"{float(bpm or 0):.2f}",
-                    Tonality=self._xml_safe(getattr(t, "key_id", "") or ""),
+                    Tonality=self._xml_safe(key_name_of(getattr(t, "key_id", None))),
                     Rating=str(over.get("rating", getattr(t, "rating", 0) or 0)),
                     Comments=self._xml_safe(over.get("comment", getattr(t, "commnt", "") or "")),
                     Location=loc_val,

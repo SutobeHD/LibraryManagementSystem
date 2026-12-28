@@ -19,3 +19,7 @@
   - Fixed: the USB Library list was shown twice for a connected stick, and once
     inside the Select Playlists box for a stick that is not plugged in. Now it is
     shown once, and only for a connected stick.
+  - Fixed: the Legacy tab of the USB Library showed a BPM 100 times too high and
+    a number instead of the key. The sync wrote both that way into the stick's
+    rekordbox.xml. It now writes the real BPM and the key name. For a stick
+    synced before, the BPM is shown right at once, the key after the next sync.

@@ -8645,6 +8645,8 @@ Batched master.db lookups in the USB scan / diff / legacy-export paths.
 - `  TestLegacyExportBatching.test_playlist_filter_still_resolves()`
 - `TestLegacyExportGolden`
 - `  TestLegacyExportGolden.test_output_matches_pre_batching_export()`
+- `  TestLegacyExportGolden.test_live_xml_has_real_bpm_and_key_names_and_the_contents_view_shows_them()` — UI check 2026-12-28: BPM 14100.0 and Key 922831886 on the stick's Legacy tab.
+- `  TestLegacyExportGolden.test_contents_view_reads_the_xml_of_an_older_sync()` — Older live syncs wrote BPM x100 and the key's row id; the file stays on the stick.
 - `FakeStickDb` — The read surface of rbox `OneLibrary` that `_usb_library` uses.
 - `  FakeStickDb.get_artists()`
 - `  FakeStickDb.get_contents()`
