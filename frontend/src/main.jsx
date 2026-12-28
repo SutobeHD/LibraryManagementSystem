@@ -98,7 +98,12 @@ import useLibraryNotices from './hooks/useLibraryNotices';
 import { openRememberedMode } from './utils/rememberedMode';
 import { onLibraryTracksChanged } from './utils/libraryEvents';
 import { refreshTrack } from './utils/trackRefresh';
-import { createEmptyLibrary, libraryErrorText, openStandaloneLibrary } from './utils/xmlLibrary';
+import {
+    createEmptyLibrary,
+    libraryErrorText,
+    openStandaloneLibrary,
+    switchToXmlMode,
+} from './utils/xmlLibrary';
 
 // Error Boundary Configuration
 class ErrorBoundary extends Component {
@@ -863,9 +868,14 @@ const App = () => {
     const handleXmlSubmode = useCallback(
         async (submode) => {
             try {
-                await api.post('/api/library/mode', { mode: 'xml' });
+                await switchToXmlMode((body) =>
+                    api.post('/api/library/mode', body, { timeout: XML_IMPORT_TIMEOUT_MS })
+                );
             } catch (e) {
                 console.error('Failed to switch to xml mode', e);
+                toast.error(`XML mode not opened: ${libraryErrorText(e, 'unknown error')}`, {
+                    duration: LIBRARY_NOTICE_TOAST_MS,
+                });
                 return;
             }
 
@@ -955,7 +965,11 @@ const App = () => {
                 setAppMode('xml');
                 setIsInitialLoading(true);
                 try {
-                    const res = await api.post('/api/library/load', { path: target });
+                    const res = await api.post(
+                        '/api/library/load',
+                        { path: target },
+                        { timeout: XML_IMPORT_TIMEOUT_MS }
+                    );
                     if (res.data.status !== 'success') {
                         backToChoice('Failed to load XML', res);
                         return;
@@ -964,9 +978,7 @@ const App = () => {
                     await checkLibraryStatus();
                 } catch (e) {
                     console.error('Defined-path load failed', e);
-                    toast.error('Failed to load XML at that path.');
-                    setIsInitialLoading(false);
-                    setAppMode('xml-submode');
+                    backToChoice('Failed to load XML', e);
                 }
             }
         },
@@ -975,7 +987,9 @@ const App = () => {
 
     const handleLoadLibrary = useCallback(async () => {
         try {
-            const res = await api.post('/api/library/load');
+            const res = await api.post('/api/library/load', null, {
+                timeout: XML_IMPORT_TIMEOUT_MS,
+            });
             if (res.data.status === 'success') {
                 checkLibraryStatus();
             } else {

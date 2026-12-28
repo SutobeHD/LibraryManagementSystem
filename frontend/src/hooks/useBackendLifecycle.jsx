@@ -10,7 +10,9 @@ import {
     restartBackend,
 } from '../api/backendRestart';
 import BackendExitedHint from '../components/BackendExitedHint';
+import { XML_IMPORT_TIMEOUT_MS } from '../config/constants';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
+import { libraryErrorText } from '../utils/xmlLibrary';
 
 /**
  * Keeps the App in step with the backend process.
@@ -45,16 +47,26 @@ export default function useBackendLifecycle({
             setLibraryStatus((prev) => ({ ...prev, loaded: false }));
             if (mode === 'live' || mode === 'xml') {
                 try {
+                    const slow = { timeout: XML_IMPORT_TIMEOUT_MS };
+                    const xmlPath = mode === 'xml' ? before?.path : null;
                     const res = await api.get('/api/library/status');
                     if (res.data?.mode !== mode) {
-                        await api.post('/api/library/mode', { mode });
+                        await api.post('/api/library/mode', { mode, load: !xmlPath }, slow);
                     }
-                    if (mode === 'xml' && before?.path) {
-                        await api.post('/api/library/load', { path: before.path });
+                    if (xmlPath) {
+                        const loaded = await api.post('/api/library/load', { path: xmlPath }, slow);
+                        if (
+                            loaded.data?.status !== 'success' &&
+                            loaded.data?.reason !== 'missing'
+                        ) {
+                            throw new Error(libraryErrorText(loaded, 'unknown error'));
+                        }
                     }
                 } catch (err) {
                     console.error('[useBackendLifecycle] library reload after restart failed', err);
-                    toast.error('Backend restarted, but the library did not reload.');
+                    toast.error(
+                        `Backend restarted, but the library did not reload: ${libraryErrorText(err, 'unknown error')}`
+                    );
                 }
             }
             checkLibraryStatus();

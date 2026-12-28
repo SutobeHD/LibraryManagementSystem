@@ -525,6 +525,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxXMLDB.xml_path()` — Library file path.
 - `  RekordboxXMLDB.xml_path()`
 - `  RekordboxXMLDB.pending_save()` — True while a mutation is in memory but not yet in the library file.
+- `  RekordboxXMLDB.import_refusal()` — Why this library cannot take the file ``path`` now, None when it can: its own
 - `  RekordboxXMLDB.flush()` — Write pending changes now.
 - `  RekordboxXMLDB.load_xml()` — Replace the library in memory with the file at ``path``.
 - `  RekordboxXMLDB.get_playlist_tracks()`
@@ -759,6 +760,7 @@ FolderWatcher — auto-import audio files from user-configured folders.
 - `  FolderWatcher.add()`
 - `  FolderWatcher.remove()`
 - `  FolderWatcher.status()`
+- `  FolderWatcher.library_opened()` — Import the files that were found while no library was open.
 - `get_watcher()`
 - `init_watcher()`
 - `shutdown_watcher()`
@@ -1130,7 +1132,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `format_swap_picker_subset_counts()` — Cheap pre-dry-run count + total source MB for a library subset.
 - `get_lib_status()`
 - `get_library_quality_stats()` — Lossless/lossy track counts of the loaded library, by file extension.
-- `set_lib_mode()`
+- `set_lib_mode()` — Switch between master.db and the XML library and load it (XML: ``rekordbox.xml``).
 - `sync_lib()` — Persist the in-memory library.
 - `LoadLibReq`
 - `get_library_notices()` — What saves of the XML library did unasked (file changed outside, save failed).
@@ -3406,7 +3408,8 @@ Texts and picks of the XML Cleaner (backend: app/xml_cleaner).
 
 Opening and creating XML libraries (standalone mode) without losing one.
 
-- `openStandaloneLibrary()` — Opening and creating XML libraries (standalone mode) without losing one.
+- `switchToXmlMode()` — Opening and creating XML libraries (standalone mode) without losing one.
+- `openStandaloneLibrary()` — Open the app's own library file, creating it only when the backend reports it missing.
 - `createEmptyLibrary()` — Start an empty library.
 
 ### `frontend/src/utils/xmlLibrary.test.js`
@@ -9058,6 +9061,29 @@ Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``).
 - `test_create_playlist_route_says_why()`
 - `test_unload_leaves_no_playlist_an_edit_could_change()`
 - `test_imports_without_a_library_file_start_one()`
+
+### `tests/test_xml_library_open.py`
+
+Opening an XML library: a mode switch that loads nothing, and songs that wait for a library.
+
+- `home()` — The backend's folder with a ``rekordbox.xml`` of two tracks in it.
+- `db()` — XML mode, nothing loaded yet.
+- `test_switch_without_load_reads_no_file()`
+- `test_switch_loads_by_default()`
+- `test_switch_says_when_the_file_was_not_loaded()`
+- `test_switch_without_load_keeps_the_open_library_and_its_edit()` — The library in memory stays bound to its own file; the edit lands there.
+- `test_nothing_is_written_after_a_switch_without_load()`
+- `no_analysis()`
+- `test_import_is_refused_before_the_analysis()`
+- `test_refusal_ends_with_the_open_library()`
+- `test_import_routes_say_it_at_once()`
+- `watched()`
+- `app()`
+- `test_song_found_without_a_library_is_imported_once_it_is_open()`
+- `test_known_gone_and_unwatched_files_are_not_imported()`
+- `test_other_failures_are_not_tried_again()`
+- `test_library_that_opens_during_the_refusal_is_not_missed()` — Refused, then opened (and announced) before the file is put on the waiting list.
+- `test_waiting_list_is_bounded_and_ends_with_stop()`
 
 ### `tests/test_xml_library_safe.py`
 

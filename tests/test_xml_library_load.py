@@ -184,7 +184,7 @@ def test_import_into_a_library_that_is_not_open_fails(
     song = tmp_path / "new song.mp3"
     song.write_bytes(b"ID3")
 
-    with pytest.raises(LibraryNotOpen):
+    with pytest.raises(ValueError, match=r"mine\.xml is not open"):
         services.ImportManager.process_import(song, analysis_result={"bpm": 128.0})
 
     assert mine.read_bytes() == before

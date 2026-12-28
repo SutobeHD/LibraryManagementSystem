@@ -309,6 +309,15 @@ class RekordboxXMLDB:
                 "could not be read). Nothing was changed."
             )
 
+    def import_refusal(self, path: str | Path) -> str | None:
+        """Why this library cannot take the file ``path`` now, None when it can: its own
+        file is not open. Asked before the analysis, which would be for nothing."""
+        try:
+            self._require_open()
+        except LibraryNotOpen as e:
+            return str(e)
+        return None
+
     def _mark_dirty(self) -> None:
         """Record a mutation and make sure the debounce flusher is running."""
         now = time.monotonic()
