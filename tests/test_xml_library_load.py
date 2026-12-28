@@ -226,3 +226,59 @@ def test_imports_without_a_library_file_start_one(mine: Path) -> None:
         assert db.save()
 
     assert [t.get("Name") for t in ET.parse(mine).iter("TRACK")] == ["First", "Second"]
+
+
+def _labelled(path: Path, tag: str, tracks: int, broken: bool = False) -> None:
+    """Write ``tracks`` tracks with label "Label<tag>" and album "Album<tag>"."""
+    root = ET.Element("DJ_PLAYLISTS", Version="1.0.0")
+    collection = ET.SubElement(root, "COLLECTION")
+    for i in range(tracks):
+        ET.SubElement(
+            collection,
+            "TRACK",
+            TrackID=f"{ord(tag)}{i}",
+            Name=f"{tag} {i}",
+            Label=f"Label{tag}",
+            Album=f"Album{tag}",
+            BitRate="bad" if broken and i == tracks - 1 else "320",
+            Location=f"file://localhost/C:/m/{tag}{i}.mp3",
+        )
+    ET.ElementTree(root).write(path, encoding="utf-8")
+
+
+def _counts(db: RekordboxDB) -> tuple[dict[str, int], dict[str, int]]:
+    labels = {row["name"]: row["track_count"] for row in main.get_labels()}
+    return labels, {row["name"]: row["track_count"] for row in db.get_all_albums()}
+
+
+def test_labels_and_albums_follow_the_open_library(
+    db: RekordboxDB, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b, broken = (tmp_path / f"{name}.xml" for name in ("a", "b", "broken"))
+    _labelled(a, "A", 4)
+    _labelled(b, "B", 3)
+    _labelled(broken, "C", 2, broken=True)
+
+    assert db.load_library(str(a))
+    assert _counts(db) == ({"LabelA": 4}, {"AlbumA": 4})
+    assert db.load_library(str(b))
+    assert _counts(db) == ({"LabelB": 3}, {"AlbumB": 3})
+
+    # A view that reads while a load runs counts the tracks read so far.
+    parse = db.xml_db._parse_track
+
+    def parse_and_read(node: ET.Element, tid: str) -> None:
+        parse(node, tid)
+        _counts(db)
+
+    monkeypatch.setattr(db.xml_db, "_parse_track", parse_and_read)
+    assert not db.load_library(str(broken))
+    assert _counts(db) == ({"LabelB": 3}, {"AlbumB": 3})
+
+    db.create_new_library(str(tmp_path / "new.xml"))
+    assert _counts(db) == ({}, {})
+
+    assert db.load_library(str(b))
+    assert _counts(db) == ({"LabelB": 3}, {"AlbumB": 3})
+    db.unload_library()
+    assert _counts(db) == ({}, {})

@@ -42,6 +42,7 @@ import {
     User,
     Tag,
     Disc,
+    Flag,
     RefreshCw,
     TrendingDown,
     PlayCircle,
@@ -73,6 +74,7 @@ import {
 // const WaveformEditor = lazy(() => import('./components/WaveformEditor')); // Replaced by DjEditDaw
 const DjEditDaw = lazy(() => import('./components/daw/DjEditDaw'));
 const SettingsView = lazy(() => import('./components/SettingsView'));
+const TrackEditorView = lazy(() => import('./components/trackEditor/TrackEditorView'));
 const RankingView = lazy(() => import('./components/RankingView'));
 const XmlImportView = lazy(() => import('./components/XmlImportView'));
 const MetadataView = lazy(() => import('./components/MetadataView'));
@@ -96,6 +98,8 @@ import { connectTaskPolling } from './hooks/useTaskPolling';
 import useBackendLifecycle from './hooks/useBackendLifecycle';
 import useLibraryNotices from './hooks/useLibraryNotices';
 import { openRememberedMode } from './utils/rememberedMode';
+import { followLibrary, libraryKeyOf } from './components/trackEditor/editorModel';
+import { onOpenTrackEditor } from './components/trackEditor/openTrackEditor';
 import { onLibraryTracksChanged } from './utils/libraryEvents';
 import { refreshTrack } from './utils/trackRefresh';
 import { createEmptyLibrary, libraryErrorText, openStandaloneLibrary } from './utils/xmlLibrary';
@@ -169,6 +173,7 @@ const buildWorkspaces = (libraryStatus) => [
         label: 'Editor',
         items: [
             { tab: 'editor', label: 'Studio', icon: Activity },
+            { tab: 'track-editor', label: 'Track-Editor', icon: Flag },
             ...(libraryStatus?.mode === 'xml'
                 ? [{ tab: 'xml', label: 'XML Automator', icon: FileCode }]
                 : []),
@@ -222,6 +227,7 @@ const TAB_WORKSPACE = {
     import: 'import',
     ranking: 'ranking',
     editor: 'editor',
+    'track-editor': 'editor',
     xml: 'editor',
     usb: 'usb',
     'usb-settings': 'usb',
@@ -250,12 +256,20 @@ const viewOfTab = (tab) =>
  * Views holding state the backend cannot hand back: the library browse
  * position, artist-hub drafts, the DAW project (DawEngine is disposed on
  * unmount), the staged import queue, the ranking session (queue position +
- * unsaved edits) and the SoundCloud playlist list (a live SC fetch, no backend
+ * unsaved edits), the open track of the Track-Editor and the SoundCloud playlist list (a live SC fetch, no backend
  * cache). They mount on first visit, then stay mounted but hidden while another
  * tab is active. Every other view mounts only while its tab is active, so boot
  * loads a single view chunk and a view's effects and pollers stop on tab leave.
  */
-const KEEP_ALIVE_VIEWS = new Set(['library', 'artists', 'editor', 'import', 'ranking', 'sc-sync']);
+const KEEP_ALIVE_VIEWS = new Set([
+    'library',
+    'artists',
+    'editor',
+    'track-editor',
+    'import',
+    'ranking',
+    'sc-sync',
+]);
 
 const IS_TAURI =
     typeof window !== 'undefined' &&
@@ -790,6 +804,8 @@ const App = () => {
     const [activeWorkspace, setActiveWorkspace] = useState('library');
     const [activeTrack, setActiveTrack] = useState(null);
     const [playerTrack, setPlayerTrack] = useState(null);
+    // Own state: activeTrack changes on every row click.
+    const [editorTrack, setEditorTrack] = useState(null);
     const [libraryStatus, setLibraryStatus] = useState({
         loaded: false,
         mode: 'live',
@@ -808,6 +824,11 @@ const App = () => {
     if (KEEP_ALIVE_VIEWS.has(activeView) && !visitedViews.has(activeView)) {
         setVisitedViews((prev) => new Set(prev).add(activeView));
     }
+    // Another library (e.g. an XML import) mounts the views that list it again: they load
+    // only once and would keep the playlists and tracks of the old one.
+    const [shownLibrary, setShownLibrary] = useState({ last: '', now: '', serial: 0 });
+    const libraryKey = libraryKeyOf(libraryStatus);
+    if (libraryKey !== shownLibrary.now) setShownLibrary(followLibrary(shownLibrary, libraryKey));
     const isKeptMounted = (view) => view === activeView || visitedViews.has(view);
 
     // The Artists tab renders ArtistHubView, not MetadataView. MetadataView stays
@@ -1095,6 +1116,18 @@ const App = () => {
     const handleTrackSelect = useCallback((track) => {
         setActiveTrack(track);
     }, []);
+    // Fired by the track menus; without clearing it the Player would restart on leaving.
+    useEffect(
+        () =>
+            onOpenTrackEditor((request) => {
+                setEditorTrack(request);
+                setPlayerTrack(null);
+                setActiveTab('track-editor');
+            }),
+        []
+    );
+    const clearPlayerTrack = useCallback(() => setPlayerTrack(null), []);
+
     const handleTrackTaken = useCallback((track) => {
         setActiveTrack((picked) => (picked === track ? null : picked));
     }, []);
@@ -1228,7 +1261,10 @@ const App = () => {
                 <div className={`flex-1 min-h-0 w-full relative ${playerTrack ? 'pb-20' : ''}`}>
                     {/* Kept-alive views: mounted on first visit, then hidden. */}
                     {isKeptMounted('library') && (
-                        <ViewPane key="eb-library" active={activeView === 'library'}>
+                        <ViewPane
+                            key={`eb-library-${shownLibrary.serial}`}
+                            active={activeView === 'library'}
+                        >
                             <MetadataView
                                 mode={metadataMode}
                                 navSlot={activeView === 'library' ? libraryNavSlot : null}
@@ -1240,7 +1276,10 @@ const App = () => {
                         </ViewPane>
                     )}
                     {isKeptMounted('artists') && (
-                        <ViewPane key="eb-artist-hub" active={activeView === 'artists'}>
+                        <ViewPane
+                            key={`eb-artist-hub-${shownLibrary.serial}`}
+                            active={activeView === 'artists'}
+                        >
                             <ArtistHubView
                                 active={activeView === 'artists'}
                                 onSelectTrack={handleTrackSelect}
@@ -1261,7 +1300,10 @@ const App = () => {
                         </ViewPane>
                     )}
                     {isKeptMounted('ranking') && (
-                        <ViewPane key="eb-ranking" active={activeView === 'ranking'}>
+                        <ViewPane
+                            key={`eb-ranking-${shownLibrary.serial}`}
+                            active={activeView === 'ranking'}
+                        >
                             <RankingView
                                 active={activeView === 'ranking'}
                                 libraryStatus={libraryStatus}
@@ -1279,6 +1321,17 @@ const App = () => {
                             />
                         </ViewPane>
                     )}
+                    {isKeptMounted('track-editor') && (
+                        <ViewPane key="eb-track-editor" active={activeView === 'track-editor'}>
+                            <TrackEditorView
+                                request={editorTrack}
+                                active={activeView === 'track-editor'}
+                                libraryStatus={libraryStatus}
+                                onOpenStudio={handleTrackEdit}
+                                onTakeOver={clearPlayerTrack}
+                            />
+                        </ViewPane>
+                    )}
                     {isKeptMounted('sc-sync') && (
                         <ViewPane key="eb-sc-sync" active={activeView === 'sc-sync'}>
                             <SoundCloudSyncView />
@@ -1288,7 +1341,7 @@ const App = () => {
                     {/* Everything else mounts only while its tab is active. */}
                     {activeTab === 'xml' && (
                         <ViewPane key="eb-xml">
-                            <XmlImportView />
+                            <XmlImportView onLibraryReplaced={checkLibraryStatus} />
                         </ViewPane>
                     )}
                     {activeTab === 'insights' && (
@@ -1340,8 +1393,8 @@ const App = () => {
                 </div>
             </main>
 
-            {/* Hide Player in Editor and Ranking modes */}
-            {!['editor', 'ranking'].includes(activeTab) && (
+            {/* Hide Player in the Editor workspace's wave views and in Ranking */}
+            {!['editor', 'track-editor', 'ranking'].includes(activeTab) && (
                 <Player track={playerTrack} onClose={() => setPlayerTrack(null)} />
             )}
 
