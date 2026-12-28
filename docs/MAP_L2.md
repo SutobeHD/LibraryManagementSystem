@@ -2993,6 +2993,7 @@ Open context menus, bottom to top (no React, no DOM globals at import, so node:t
 
 - `MENU_SELECTOR()`
 - `isInputInMenu()` — export const layerZ = (depth) => (depth > 0 ?
+- `readTextFor()` — Clipboard text for the field `el`, or null if the field is gone by the time it arrives: a permissio…
 - `menusToClose()` — The menus `event` closes, top first.
 - `createMenuStack()` — One set of listeners for all open menus: with one set per menu, closing the top one would let the s…
 - `menuStack()`

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createMenuStack, isInputInMenu, layerZ, menusToClose } from './menuStack.js';
+import { createMenuStack, isInputInMenu, layerZ, menusToClose, readTextFor } from './menuStack.js';
 
 const menu = (name, ...nodes) => ({ name, contains: (node) => nodes.includes(node) });
 const track = menu('track', 'track-row', 'search');
@@ -69,6 +69,21 @@ test('a text field in a menu is told apart from other fields and menu items', ()
     assert.equal(isInputInMenu(el('INPUT', false)), false);
     assert.equal(isInputInMenu(el('BUTTON', true)), false);
     assert.equal(isInputInMenu(null), false);
+});
+
+test('a paste whose field went away during the clipboard prompt is reported, not written', async () => {
+    const field = { isConnected: true };
+    assert.equal(await readTextFor(field, async () => 'Techno'), 'Techno');
+    assert.equal(await readTextFor(field, async () => ''), '', 'an empty clipboard is no loss');
+    const prompt = async () => {
+        field.isConnected = false; // blur closed the track menu while the prompt was open
+        return 'Techno';
+    };
+    assert.equal(await readTextFor(field, prompt), null);
+    const denied = async () => {
+        throw new Error('NotAllowedError');
+    };
+    await assert.rejects(readTextFor(field, denied), /NotAllowedError/);
 });
 
 // A window stand-in on node's own EventTarget; `target` is what the browser would report.

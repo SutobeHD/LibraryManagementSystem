@@ -3,7 +3,7 @@ import toast from 'react-hot-toast';
 import { Clipboard, Copy, Eraser, Scissors, TextSelect } from 'lucide-react';
 import { ContextMenu } from './ContextMenu';
 import { isTextInput } from './contextMenuModel';
-import { isInputInMenu, MENU_SELECTOR } from './menuStack';
+import { isInputInMenu, MENU_SELECTOR, readTextFor } from './menuStack';
 
 // Two jobs:
 //  1. Kill the WebView's own menu app-wide — "Reload", "Back", "Inspect",
@@ -139,7 +139,13 @@ const buildItems = (target) => {
                 disabled: el.readOnly,
                 onSelect: async () => {
                     try {
-                        const text = await navigator.clipboard.readText();
+                        const text = await readTextFor(el, () => navigator.clipboard.readText());
+                        if (text === null) {
+                            toast.error(
+                                'Eingabefeld wurde geschlossen — bitte noch einmal einfügen'
+                            );
+                            return;
+                        }
                         el.focus();
                         replaceSelection(el, text);
                     } catch (err) {

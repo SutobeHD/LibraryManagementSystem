@@ -17,6 +17,15 @@ export const layerZ = (depth) => (depth > 0 ? BASE_Z + depth * LAYER_Z : undefin
 export const isInputInMenu = (el) => isTextInput(el) && !!el.closest?.(MENU_SELECTOR);
 
 /**
+ * Clipboard text for the field `el`, or null if the field is gone by the time it arrives:
+ * a permission prompt can take the focus from the window, which closes the menu `el` is in.
+ */
+export async function readTextFor(el, readText) {
+    const text = await readText();
+    return el.isConnected ? text : null;
+}
+
+/**
  * The menus `event` closes, top first. `stack` = [{ contains(node) }], bottom to top.
  * Escape and a click outside the top menu take one layer. A right-click outside every menu
  * takes all: it opens another menu there. A scroll takes the menus above the scrolled one,
