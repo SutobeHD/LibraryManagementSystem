@@ -7835,6 +7835,7 @@ Preview slices in ``exports/``: they go away again, the user's own files never d
 - `test_two_slices_in_the_same_millisecond_get_two_files()`
 - `test_old_slices_go_and_everything_else_stays()`
 - `test_a_failed_slice_leaves_no_partial_file()`
+- `test_the_start_clears_what_a_crash_left_behind()`
 
 ### `tests/test_smart_list_rules.py`
 
