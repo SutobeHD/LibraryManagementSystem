@@ -2609,6 +2609,19 @@ transportReducer — playhead, BPM, zoom/scroll, snap-grid, edit-mode, project m
 
 - `transportReducer()` — transportReducer — playhead, BPM, zoom/scroll, snap-grid, edit-mode, project metadata, and audio-so…
 
+### `frontend/src/audio/trackCues.js`
+
+Cues of a library track in the Studio: from GET /api/track/{id}/cues into DAW state, and the markers Auto-Cue sets.
+
+- `hasMemoryCueAt()` — export const memoryCue = (time, name = 'Memory') => ({ name, time, ...MEMORY_CUE_RGB });
+- `trackCuesToState()` — function toCuePoint(raw) { const isSaved = raw?.HotCueNum !== undefined; const position = isSaved ?
+- `loadTrackCues()` — The cues of one track as DAW state.
+- `autoCueMarkers()` — Auto-Cue: a memory cue on the first downbeat and on every 16th bar after it, to the end of the edit.
+
+### `frontend/src/audio/trackCues.test.js`
+
+Library cues -> DAW state, and the markers of Auto-Cue.
+
 ### `frontend/src/components/analysisDepth.js`
 
 Copy for the two depth levels — shared by the Settings cards and the per-run dialog.
@@ -3915,6 +3928,7 @@ In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: 
 - `writes()`
 - `prompts()`
 - `toasts()`
+- `cues()`
 - `engine()`
 - `arrived()` — export function hold(key) { let release; const gate = new Promise((resolve) => { release = resolve;…
 - `waveformLevel()` — const pass = (key) => { const point = held.get(key); if (!point) return undefined; point.arrived = …

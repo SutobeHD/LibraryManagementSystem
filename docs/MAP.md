@@ -166,6 +166,8 @@
 | `frontend/src/audio/dawState/regions.js` | regionsReducer — region create / split / move / delete / resize / clipboard. |
 | `frontend/src/audio/dawState/selection.js` | selectionReducer — region selection set and time-range selection. |
 | `frontend/src/audio/dawState/transport.js` | transportReducer — playhead, BPM, zoom/scroll, snap-grid, edit-mode, project metadata, and audio-source actio… |
+| `frontend/src/audio/trackCues.js` | Cues of a library track in the Studio: from GET /api/track/{id}/cues into DAW state, and the markers Auto-Cue… |
+| `frontend/src/audio/trackCues.test.js` | Library cues -> DAW state, and the markers of Auto-Cue. |
 | `frontend/src/components/analysisDepth.js` | Copy for the two depth levels — shared by the Settings cards and the per-run dialog. |
 | `frontend/src/components/artistHub/artistCatalogueApi.js` | artistCatalogueApi — the SoundCloud half of the Artist Hub's HTTP surface. |
 | `frontend/src/components/artistHub/artistDiscoveryApi.js` | artistDiscoveryApi — the discovery + background-sync half of the Artist Hub's HTTP surface. |
