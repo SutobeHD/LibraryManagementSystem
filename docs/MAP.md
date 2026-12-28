@@ -88,6 +88,10 @@
 | `app/quality_audit/spectrum.py` | Spectral measurement on decoded 16-bit PCM: cutoff, lowpass step, clipping, stereo. |
 | `app/quality_audit/store.py` | Own SQLite store of the quality audit: measurements, per-track overrides, lossy origins. |
 | `app/quality_audit/tiers.py` | Paper tier, spectral tier, final tier, flags and the re-format plan action. |
+| `app/quality_audit/upgrade_match.py` | Is this file the same recording as that track? |
+| `app/quality_audit/upgrade_routes.py` | ``/api/quality/upgrades/*``: search a folder for better files, decide on the findings. |
+| `app/quality_audit/upgrade_store.py` | Tables of the upgrade finder in the audit's own store (``store.py``, never master.db). |
+| `app/quality_audit/upgrades.py` | Upgrade finder: better files for the C/D tracks of the library, from a folder. |
 | `app/rate_limit.py` | In-process token-bucket rate limiter for the FastAPI sidecar. |
 | `app/rbep_parser.py` | RBEP Parser — Parses Rekordbox Editor Project (.rbep) files. |
 | `app/recommender.py` | Rules-based "next track" ranking over the local library (feature ``recommender-rules-baseline``). |
@@ -509,6 +513,7 @@
 | `tests/test_popularity_engine.py` | PopularityStore tests (underground-mainstream-classifier T1-T3). |
 | `tests/test_quality_audit.py` | Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable scan, routes. |
 | `tests/test_quality_origins.py` | Lossy origins: a converted lossy file is never rated lossless (app/quality_audit/origins.py). |
+| `tests/test_quality_upgrades.py` | Upgrade finder: name match, search in a folder with real audio, decisions, routes. |
 | `tests/test_ranking_xml_file_rating.py` | An edit of an XML library writes the rating into the audio file in stars. |
 | `tests/test_rate_limit.py` | Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter. |
 | `tests/test_rbep_parser.py` | Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser. |
@@ -600,6 +605,7 @@
 | `scripts/ci_test_parts.py` | Split the pytest files into parts for the CI matrix, and prove nothing got lost. |
 | `scripts/compare_rekordbox.py` | compare_rekordbox.py — A/B accuracy harness: our engine vs Rekordbox. |
 | `scripts/decision_answers.py` | Record the user's answer to one open decision in docs/features/_decisions.toml. |
+| `scripts/dev/measure_upgrade_matching.py` | Time the name + length matching of the upgrade finder (dev tool, < 1 minute). |
 | `scripts/dev/phrase_spike.py` | phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write. |
 | `scripts/dev/rbox_artist_merge_probe.py` | Probe rbox's artist/playlist write semantics against a COPY of a master.db. |
 | `scripts/dev/recommender_bench.py` | Measure the local recommender on a synthetic library (default 50 000 tracks). |
