@@ -157,6 +157,38 @@ def test_region_gain_and_volume_steps_set_the_level(
     assert np.abs(out - src * factor[:, None]).max() <= 1
 
 
+@pytest.mark.parametrize("seconds", [10, 400, 600, 4 * 3600])
+def test_fades_are_linear_at_any_length(seconds: int) -> None:
+    total = seconds * SR
+    steps = np.arange(SR) / SR
+    first = timeline_render._fade(0, SR, total, True, True)
+    last = timeline_render._fade(total - SR, SR, total, True, True)
+    assert first.dtype == last.dtype == np.float32
+    assert np.allclose(first[:, 0], steps, atol=1e-6)
+    assert np.allclose(last[:, 0], 1 - steps, atol=1e-6)
+
+
+def test_fades_follow_the_edit_not_its_regions(
+    exports: Path, source: Path, auth_token: dict[str, str]
+) -> None:
+    cuts = [
+        {"start": 0.0, "end": 1.5, "timeline_start": 0.0, "duration": 1.5},
+        {"start": 3.0, "end": 4.5, "timeline_start": 2.0, "duration": 1.5},
+    ]
+    _render(source, auth_token, cuts, fade_in=True, fade_out=True)
+
+    src, out = _read(source), _read(exports / "Edit.wav")
+    assert len(out) == round(3.5 * SR)
+    ramp = np.arange(SR)[:, None] / SR
+    half = SR // 2
+    # 16-bit decode and one rounding: at most one step off
+    assert np.abs(out[:SR] - src[:SR] * ramp).max() <= 1
+    assert np.array_equal(out[SR : SR + half], src[SR : SR + half])
+    assert np.array_equal(out[2 * SR : 2 * SR + half], src[3 * SR : 3 * SR + half])
+    a = 3 * SR + half
+    assert np.abs(out[-SR:] - src[a : a + SR] * (1 - ramp)).max() <= 1
+
+
 @pytest.mark.parametrize("duration", [1.0, 4.0])
 def test_speed_changes_the_length_and_the_pitch(
     exports: Path, source: Path, auth_token: dict[str, str], duration: float

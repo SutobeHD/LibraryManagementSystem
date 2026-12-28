@@ -261,13 +261,14 @@ def _mix_block(plan: TimelinePlan, sources: dict[str, _Source], a: int, b: int) 
 
 def _fade(a: int, count: int, total: int, fade_in: bool, fade_out: bool) -> np.ndarray:
     """Linear ramp over the first and last second of the edit."""
-    at = np.arange(a, a + count, dtype=np.float32)
-    ramp = np.ones(count, dtype=np.float32)
+    # float64: float32 cannot count past frame 2^24 (380 s), the ramp would stand still
+    at = np.arange(a, a + count, dtype=np.float64)
+    ramp = np.ones(count)
     if fade_in:
         ramp *= np.clip(at / SAMPLE_RATE, 0, 1)
     if fade_out:
         ramp *= np.clip((total - at) / SAMPLE_RATE, 0, 1)
-    return ramp[:, None]
+    return ramp.astype(np.float32)[:, None]
 
 
 def publish(tmp: Path, wanted: Path, taken: Callable[[Path], bool] = lambda _p: False) -> Path:

@@ -8344,6 +8344,8 @@ MP3/FLAC exports of the Studio follow the timeline, and no export replaces a fil
 - `source()` — Six seconds at a quarter of full scale: noise left, a 441 Hz sine right.
 - `test_a_gap_is_silence_of_its_exact_length()`
 - `test_region_gain_and_volume_steps_set_the_level()`
+- `test_fades_are_linear_at_any_length()`
+- `test_fades_follow_the_edit_not_its_regions()`
 - `test_speed_changes_the_length_and_the_pitch()`
 - `test_overlapping_regions_are_summed_and_clipped()`
 - `test_a_region_past_the_end_of_the_source_is_silent_there()`
