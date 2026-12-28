@@ -2063,6 +2063,7 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbSyncEngine.calculate_diff()` — What a sync would change on the stick.
 - `  UsbSyncEngine.sync_collection()`
 - `  UsbSyncEngine.sync_playlists()`
+- `  UsbSyncEngine.settle_track_names()` — `TrackNames.settle` for LibrarySource track dicts, the whole library at once.
 - `  UsbSyncEngine.sync_metadata()` — Metadata-only sync, no audio copied: modes, direction and categories.
 - `UsbActions` — High-level USB operations.
 - `  UsbActions.eject()` — Safely eject a USB drive on Windows with timeout/verification (Req 23).
@@ -2158,6 +2159,11 @@ USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/export
 - `  FolderNames.stays_at()` — The track planned at `dest` uses the held file `path` instead.
 - `  FolderNames.settle()`
 - `  FolderNames.apply()`
+- `TrackNames` — Which track keeps the plain file name when several ask for one stick path.
+- `  TrackNames.dest()` — The path of this track, `raw` when it shares it with nobody.
+- `  TrackNames.is_shared()` — True when the file name alone does not tell this track from another one.
+- `  TrackNames.settle()` — Decide for `(track id, PC file, asked path)` of every library track.
+- `  TrackNames.stay()` — For a sync that copies no audio: a track without a file of its own keeps the
 - `relocate_audio_files()` — Move audio already on the stick to its new destination instead of re-copying it.
 - `OneLibraryUsbWriter` — Writes the modern Library One DB (exportLibrary.db) plus ANLZ sidecars
 - `  OneLibraryUsbWriter.ensure_structure()`
@@ -5711,6 +5717,19 @@ scripts/decision_answers.py: answers from the dev dashboard land in _decisions.t
 - `test_a_file_that_changed_meanwhile_is_kept()`
 - `test_undo_restores_head_and_only_while_uncommitted()`
 - `test_the_real_check_accepts_a_copy_and_rejects_a_broken_registry()`
+- `test_an_old_error_does_not_block_a_click()`
+- `test_later_changes_only_its_own_lines_and_can_be_answered()`
+- `test_later_keeps_an_empty_antwort_and_undo_restores_head()`
+- `test_an_answer_to_a_committed_later_goes_back_to_later()`
+- `test_a_question_without_options_gets_ready_ones()`
+- `gates()`
+- `test_check_enforces_options_and_gate_questions()`
+- `test_which_answers_cover_a_plan_that_came_back()` — An answer is "<day>" (sends the plan to rework) or "<day> <text>".
+- `test_a_doc_that_is_not_utf8_breaks_neither_check_nor_click()`
+- `test_blank_and_repeated_options_are_no_buttons()`
+- `test_gate_rules_need_the_research_docs()`
+- `test_every_click_is_storable_whatever_the_gate_rules_say()`
+- `test_waiting_questions_come_first_and_sign_offs_lead()`
 - `test_user_part_and_user_only()`
 - `test_brief_names_worktrees_with_uncommitted_answers()`
 - `test_two_detached_worktrees_on_one_commit_both_keep_their_answers()` — Real git: the second worktree must not replace the first one in collect_sites().
@@ -5758,13 +5777,20 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `  Live.decisions()`
 - `live()`
 - `test_answer_is_written_shown_as_pending_and_can_be_taken_back()`
+- `test_later_sets_a_question_aside_until_it_is_answered_or_taken_back()`
+- `test_a_question_without_options_gets_some_that_the_server_takes()`
+- `test_a_plan_at_the_gate_counts_once()`
+- `test_question_errors_reach_the_page()`
+- `test_approval_summary_is_one_section_and_capped()`
 - `test_foreign_posts_are_refused()`
 - `test_bad_answers_get_an_error_and_write_nothing()`
 - `test_answer_token_is_only_in_the_live_state()`
 - `test_head_text_asks_git_and_survives_its_failure()`
 - `test_busy_default_port_is_skipped_and_an_explicit_one_is_an_error()`
 - `test_render_page_embeds_state_without_breaking_the_script_block()`
+- `test_gate_question_shows_plan_links_and_escaped_summary()`
 - `test_page_escapes_hostile_text_in_every_section()`
+- `test_a_stored_answer_stays_where_its_question_was()`
 - `test_clicks_on_the_page_send_the_answer()`
 
 ### `tests/test_download_names_route.py`
@@ -8779,7 +8805,9 @@ A track whose PC file is out of reach keeps the file the last sync put on the st
 - `test_paths_recorded_for_another_library_are_not_used()`
 - `test_recorded_paths_outside_contents_are_ignored()`
 - `test_one_file_never_goes_to_two_tracks()`
-- `test_library_duplicates_share_their_file_while_offline()` — Same artist, title and file name in two PC folders: one file, two rows.
+- `test_reachable_namesake_leaves_the_file_of_the_offline_track()` — It asks for the path the offline track's file has: it gets a file of its own.
+- `test_namesakes_keep_their_own_files_while_offline()`
+- `test_one_file_for_two_namesakes_from_an_older_version()` — Older versions wrote one file for both.
 - `test_cover_from_the_pc_folder_survives_without_the_pc_file()` — Folder.jpg is never copied to the stick: the cover of the last sync stays.
 - `test_cover_path_outside_the_artwork_folder_is_not_read()`
 - `test_xml_library_needs_the_path_the_track_leads_to()` — Ids of an XML library are not stable: id 1001 may be another song after a re-import.
@@ -8923,6 +8951,40 @@ Re-syncing a stick that already holds an export (PC test 2026-11-22).
 - `test_an_edited_track_is_one_update_after_a_sync()`
 - `test_files_already_on_the_stick_are_not_counted_as_copied()`
 - `test_diff_counts_the_folders_above_the_selection()`
+
+### `tests/test_usb_same_name.py`
+
+Tracks with the same artist, title and file name are separate files on the stick.
+
+- `Lab` — A library, a stick folder and the count of files a sync copied.
+- `  Lab.add()`
+- `  Lab.source()`
+- `  Lab.master_db()`
+- `  Lab.engine()`
+- `  Lab.sync()` — One sync with a fresh engine; how many files it copied.
+- `  Lab.row_files()` — Track id -> the file its exportLibrary.db row plays.
+- `  Lab.playlist()` — Track ids of the stick's playlist P, in order.
+- `  Lab.xml_files()` — Track id -> the file its rekordbox.xml entry plays.
+- `  Lab.audio()`
+- `  Lab.check()` — Every row and every XML entry plays the bytes of its own PC file.
+- `lab()`
+- `test_two_tracks_get_two_files_and_a_second_sync_copies_nothing()`
+- `test_names_that_differ_only_in_case()`
+- `test_one_leaves_the_playlist_and_comes_back()`
+- `test_the_second_one_joins_later()` — The higher id is on the stick alone first: it keeps the plain name.
+- `test_long_names_keep_their_suffix_on_fat32()`
+- `test_the_same_source_file_twice_stays_one_file()`
+- `test_a_stick_from_before_the_fix_is_healed()`
+- `test_an_artist_rename_moves_both_files()` — The relocation pass takes each track's own file along, not the other one's.
+- `test_a_metadata_sync_keeps_each_row_on_its_file()`
+- `test_a_metadata_sync_keeps_both_tracks_on_an_old_stick()` — It copies no audio: both go on sharing the file until the next normal sync.
+- `test_a_metadata_sync_leaves_a_new_namesake_out()` — It has no file on the stick and must not play the other one's.
+- `test_a_track_renamed_to_its_namesake_keeps_its_own_file()` — Two artists before, one now: a metadata sync has no way to add the suffix.
+- `test_offline_tracks_on_an_old_stick_keep_the_shared_file()`
+- `test_an_offline_track_never_takes_the_plain_file_of_its_namesake()` — An XML library may come back with the ids swapped.
+- `test_tracks_nobody_shares_a_path_with_keep_it()`
+- `test_a_suffix_never_lands_on_a_third_track()` — A PC file that is itself called `song (2).mp3` keeps its name.
+- `test_the_suffix_survives_the_name_limit()`
 
 ### `tests/test_usb_settings_seed.py`
 
@@ -9170,6 +9232,31 @@ Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``).
 - `test_unload_leaves_no_playlist_an_edit_could_change()`
 - `test_imports_without_a_library_file_start_one()`
 
+### `tests/test_xml_library_roundtrip.py`
+
+Saving an XML library loses nothing (``RekordboxXMLDB.load_xml`` / ``_write_xml``).
+
+- `test_an_edited_title_changes_only_the_title()`
+- `test_the_second_save_writes_the_same_bytes_and_a_load_the_same_library()`
+- `test_an_attribute_the_file_lacks_is_not_invented()`
+- `test_values_the_app_changed_win()`
+- `test_a_new_colour_replaces_both_notations()`
+- `test_a_new_track_gets_what_the_import_knows()`
+- `test_an_imported_file_gets_the_day_of_the_import()` — Through ``process_import``: its track data names no date.
+- `test_a_date_the_new_track_brings_is_kept()`
+- `test_cues_and_beats_stay_as_the_file_had_them()`
+- `test_an_edited_or_new_cue_is_written_with_what_the_app_knows()`
+- `test_importing_the_same_xml_finds_no_changed_cue()` — The import compares its cue dicts with those of the library.
+- `test_unknown_attributes_of_playlist_nodes_stay()`
+- `test_the_file_attributes_are_not_in_the_track_dict()` — The routes send whole track dicts to the UI.
+- `test_product_and_root_attributes_stay_and_leave_with_the_library()`
+- `test_a_path_survives_save_and_load()`
+- `test_locations_of_older_versions_and_rekordbox_load()`
+- `test_only_a_location_rekordbox_cannot_read_is_rewritten()`
+- `test_a_playlist_that_names_its_tracks_by_path_is_filled()`
+- `test_repeated_entries_stay_and_edits_take_one()`
+- `test_tracks_that_share_an_id_are_all_kept()`
+
 ### `tests/test_xml_library_safe.py`
 
 The XML library file is never lost: forbidden characters, crashes, other programs, /new.
@@ -9284,12 +9371,14 @@ Record the user's answer to one open decision in docs/features/_decisions.toml.
 - `toml_string()`
 - `parse_entries()`
 - `set_answer()` — `text` with the decision `did` answered; nothing else changes.
+- `set_later()` — `text` with the decision `did` set aside; nothing else changes.
 - `restore_block()` — `text` with the block of `did` as it is in `head`.
 - `compose_answer()` — The `antwort` value from the clicked options and the free text.
-- `check_text()` — Same verdict as `feature_map.py --check`, with `text` as _decisions.toml.
-- `record_answer()` — Write the answer to the open decision `did`; returns the stored `antwort`.
-- `undo_answer()` — Take an answer back that is not in HEAD yet.
-- `pending_answers()` — Answered decisions that differ from HEAD: id -> can be taken back (HEAD has it open).
+- `check_text()` — Refuse `text` as _decisions.toml when `feature_map.py --check` finds an error in it that
+- `record_answer()` — Write the answer to the waiting decision `did`; returns the stored `antwort`.
+- `postpone()` — Set the open decision `did` aside ("Später").
+- `undo_answer()` — Take an answer or a "Später" back that is not in HEAD yet.
+- `pending_answers()` — Decisions answered or set aside since HEAD: id -> can be taken back (HEAD has it open).
 
 ### `scripts/dev/bench_track_vectors.py`
 
@@ -10156,6 +10245,8 @@ Live development dashboard: roadmap, running work, history, open decisions, rese
 - `feature_row()`
 - `roadmap_state()` — Per release the numbers of `feature_map.py --roadmap` plus the feature lists.
 - `head_text()` — Content of a repo file in HEAD; None when git cannot say (no git, file not in HEAD).
+- `approval_summary()` — The lines of a plan's `## Approval Summary`, cut at a line end; without `>` marker lines
+- `plan_info()` — Links and summary of the plan a gate question is about; "" for what does not exist.
 - `decisions_state()` — `head`: the file in HEAD, to mark answers that are not committed yet (None = unknown).
 - `tested_growth()` — Cumulative count of tested features by their `tested` date (YYYY-MM counts on the 1st).
 - `registry_state()`
@@ -10171,7 +10262,7 @@ Live development dashboard: roadmap, running work, history, open decisions, rese
 - `pipeline_state()`
 - `kpis()`
 - `Dashboard` — The cached data sources and the /api/state assembly.
-- `  Dashboard.answer()` — Record ({id, optionen, text}) or take back ({id, undo: true}) one answer.
+- `  Dashboard.answer()` — Record ({id, optionen, text}), set aside ({id, later: true}) or take back
 - `  Dashboard.state()`
 - `render_page()` — The page; with `state` a static snapshot (embedded data, no polling).
 - `DashboardServer`
@@ -10199,7 +10290,11 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `  Registry.release()`
 - `  Registry.unplanned()`
 - `load_registry()` — The whole registry.
-- `load_decisions()` — User decisions, open ones first (file order kept inside each group) + validation errors.
+- `question_options()` — The answers to click for one question; a question without its own gets a yes and a no.
+- `gate_plans()` — slug -> {path, since, stays} of every plan waiting for its sign-off.
+- `unasked_gates()` — Plans at the gate no question covers.
+- `check_questions()` — (errors, warnings): can the user answer every question and every plan by a click?
+- `load_decisions()` — User decisions + validation errors.
 - `release_summary()` — Progress of one release: phase counts, merge blockers, unbuilt features, state.
 - `current_release()` — First non-'later' release that is not reached yet.
 - `path_matches()`
@@ -10218,7 +10313,7 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `cmd_roadmap()`
 - `cmd_who()`
 - `cmd_list()`
-- `check_errors()` — Every error --check fails on.
+- `check_errors()` — Every error a changed _decisions.toml may not have.
 - `cmd_check()`
 - `set_test_tag()` — Rewrite the `test`/`tested` lines of one `[[feature]]` block.
 - `cmd_mark()`
@@ -10332,6 +10427,8 @@ Show the research pipeline state at a glance.
 
 - `Doc`
 - `  Doc.age_days()`
+- `last_lifecycle_date()` — Return the date of the last line under the doc's ## Lifecycle heading.
+- `lifecycle_transitions()` — Return [(date, state), ...] for every parseable line under ## Lifecycle.
 - `scan()` — Walk the three stage folders, parse each <state>_<slug>.md doc.
 - `compute_trends()` — Aggregate avg-days-per-state + throughput across the whole pipeline.
 - `fetch_routine_prs()` — Open PRs from routine/* branches.

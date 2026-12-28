@@ -165,13 +165,14 @@ Apply Agent K's output to the doc (and write the mockup HTML if UI).
 - `git mv docs/research/implement/review_<slug>.md docs/research/implement/approvalgate_<slug>.md`
 - `## Lifecycle` line: `YYYY-MM-DD — implement/approvalgate_ — plan reviewed (P+T+M+B+X+V) + mockup/summary ready, awaiting approval`
 - Move the line in `_INDEX.md` to `### approvalgate`; bump `last_updated`.
-- Stage the doc **and** any new `docs/research/mockups/<slug>.html`. Commit to `main`: `docs(research): plan <slug> → approvalgate_ (mockup + summary)` + Co-Authored-By + X-Routine trailers. `git push origin main`.
+- Add the question to `docs/features/_decisions.toml` in the same commit (a reworked plan: a new one with a new `id`): `gate = "<slug>"`, `feature` = its registry id, `frage` "Plan freigeben: …", `erklaerung` + `empfehlung` in plain German from the Approval Summary, `optionen` "Freigeben", one or two "Überarbeiten: <what>", "Nicht bauen", `status = "offen"`, `datum` = today. The user answers by click. Check: `python scripts/feature_map.py --check`.
+- Stage the doc, `docs/features/_decisions.toml` **and** any new `docs/research/mockups/<slug>.html`. Commit to `main`: `docs(research): plan <slug> → approvalgate_ (mockup + summary)` + Co-Authored-By + X-Routine trailers. `git push origin main`.
 
 **Loop guard:** count `rework_` Lifecycle lines. After **3** rework rounds, leave the doc in `rework_` with a note in `## Review` ("escalated — 3 rework rounds, needs user") and stop — do not loop forever.
 
 ## Hard limits
 
-- **Docs + mockup HTML only.** Never touch `app/`, `frontend/`, `src-tauri/`, `tests/`. The **only** non-doc file you may write is a self-contained static `docs/research/mockups/<slug>.html` in Phase 6 — and only for UI features.
+- **Docs + mockup HTML only.** Never touch `app/`, `frontend/`, `src-tauri/`, `tests/`. Only **two** non-doc files may be written: a self-contained static `docs/research/mockups/<slug>.html` in Phase 6 (UI features only), and `docs/features/_decisions.toml` when the plan moves to `approvalgate_` (add the `gate` question of this plan, change nothing else in it). Without that question `feature_map.py --check` fails in CI for everybody.
 - **One doc per run.**
 - **Never edit `## Original Idea`.**
 - **Never advance past `approvalgate_`.** That is the single user gate — the user passes it with `/approve` (→ `accepted_`) or sends it back with `/reject` (→ `rework_`).
