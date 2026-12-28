@@ -19,6 +19,7 @@ import { X, FolderOpen, Music, CheckCircle2, AlertCircle, Download, Loader2 } fr
 import * as DawEngine from '../../audio/DawEngine';
 import { timelineLength } from '../../audio/dawState/helpers';
 import api from '../../api/api';
+import { announceLibraryTracksChanged } from '../../utils/libraryEvents';
 import { log } from '../../utils/log';
 import { libraryOutcome, renderErrorText } from '../../utils/renderOutcome';
 import { saveUnderFreeName, timelineCuts, volumeSteps } from '../../utils/renderPayload';
@@ -249,6 +250,8 @@ const ExportModal = React.memo(({ state, onClose }) => {
             });
             setProgress(75);
             setLibraryResult(libraryOutcome(resp.data));
+            // The Library view stays mounted and keeps its list until it is told
+            if (resp.data?.track_id) announceLibraryTracksChanged();
 
             const dl = resp.data?.download_url;
             const realName = resp.data?.filename || outName; // "Edit (2).mp3" if taken

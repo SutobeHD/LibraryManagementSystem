@@ -297,6 +297,11 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
             .catch((err) => console.error('Failed to load all tracks', err));
     }, []);
 
+    const refreshLibrary = () => {
+        loadTree();
+        loadAllTracks();
+    };
+
     useEffect(() => {
         if (libraryStatus?.loaded) {
             loadTree();
@@ -822,7 +827,7 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                         No playlists found. Please try refreshing or check your database connection.
                     </p>
                     <button
-                        onClick={loadTree}
+                        onClick={refreshLibrary}
                         className="px-6 py-2 bg-amber2 hover:bg-amber2 rounded-full font-bold text-white transition-all shadow-lg shadow-amber2/20"
                     >
                         <RotateCw size={16} className="mr-2 inline" />
@@ -859,7 +864,7 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                         </h3>
                         <div className="flex gap-0.5">
                             <button
-                                onClick={loadTree}
+                                onClick={refreshLibrary}
                                 className="p-1.5 hover:bg-white/5 rounded text-ink-muted"
                                 title="Refresh"
                             >
