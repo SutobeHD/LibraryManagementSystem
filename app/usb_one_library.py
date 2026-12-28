@@ -475,6 +475,7 @@ def _pick_candidate(
     planned_dests: Counter[str],
     src: Path | None,
     recorded: frozenset[str],
+    names: FolderNames,
 ) -> tuple[Path | None, Path | None]:
     """The file already on the stick that `dest` should be fed from, or None.
 
@@ -493,6 +494,8 @@ def _pick_candidate(
     `recorded` (`_recorded_files`) names one path per track of the last database write.
     When `dest` is this track's recorded path, another recorded path is another track's
     file, also when that track is not in the plan because its PC file is out of reach.
+
+    A file a backup needs (`FolderNames.hold`) comes last: it cannot be moved.
 
     Returns `(chosen, rejected)`; `rejected` names a same-name, same-size file whose
     bytes differed, for the report, and is only set when nothing was chosen.
@@ -520,7 +523,7 @@ def _pick_candidate(
     if not cands:
         return None, None
     same_title = dest.parent.name.casefold()
-    cands.sort(key=lambda p: (p.parent.name.casefold() != same_title, str(p)))
+    cands.sort(key=lambda p: (names.is_held(p), p.parent.name.casefold() != same_title, str(p)))
     for p in cands:
         # An unreadable candidate counts as not proven, never as a match.
         if _same_content(p, src):
@@ -537,6 +540,7 @@ def _relocate_one(
     touched: set[Path],
     report: dict[str, Any],
     recorded: frozenset[str],
+    names: FolderNames,
 ) -> None:
     if contents not in dest.parents:
         report["skipped"] += 1
@@ -551,7 +555,14 @@ def _relocate_one(
     # `Path.__eq__` is case-insensitive on Windows, so every identity check below
     # compares strings — telling `boys noize` from `Boys Noize` is the whole job.
     actual = _existing_ci(contents, dest)
+    planned_once = planned_dests.get(usb_history.path_key(str(dest)), 0) == 1
     if actual is not None and str(actual) != str(dest):
+        if names.is_held(actual):
+            report["skipped"] += 1
+            _reloc_detail(report, "kept_for_backup", dest, source=str(actual))
+            if planned_once:
+                names.stays_at(dest, actual)
+            return
         # Only the casing differs — the bytes already sit where they belong.
         _ensure_dirs_cased(contents, dest.parent)
         recased = _existing_ci(contents, dest)
@@ -568,11 +579,20 @@ def _relocate_one(
         _reloc_detail(report, "case_rename", dest, source=str(actual))
         return
 
-    cand, rejected = _pick_candidate(index, dest, expected, planned_dests, src, recorded)
+    cand, rejected = _pick_candidate(index, dest, expected, planned_dests, src, recorded, names)
     if cand is None:
         report["skipped"] += 1
         if rejected is not None:
             _reloc_detail(report, "candidate_content_mismatch", dest, source=str(rejected))
+        return
+    if names.is_held(cand):
+        report["skipped"] += 1
+        _reloc_detail(report, "kept_for_backup", dest, source=str(cand))
+        # The track plays from there. Not when two tracks plan this destination: the
+        # copy of the second would overwrite the file.
+        if actual is None and planned_once:
+            names.stays_at(dest, cand)
+            _index_drop(index, cand)  # one track per file
         return
 
     _ensure_dirs_cased(contents, dest.parent)
@@ -668,12 +688,38 @@ class FolderNames:
     `apply()` rewrites a destination to the settled spellings; a folder no plan
     covered takes the on-disk spelling, else the asked one, and keeps it. Both
     writers of one sync share one instance, so their paths agree.
+
+    `hold()` names the files a backup on the stick needs where they are
+    (`usb_history.kept_audio`). Their folders keep the spelling on disk, and a track
+    whose audio is such a file uses it there: `apply()` then returns that path
+    (`stays_at`, set by the relocation pass).
     """
 
     def __init__(self, contents: Path) -> None:
         self.contents = Path(contents)
         # folded relative dir ("stenoz/intro") -> spelling of its last segment
         self._names: dict[str, str] = {}
+        self._held: frozenset[str] = frozenset()
+        self._held_dirs: frozenset[str] = frozenset()
+        self._stays: dict[str, Path] = {}
+
+    def hold(self, files: frozenset[str]) -> None:
+        """Files that must not move: `usb_history.path_key` of the path below Contents/."""
+        self._held = files
+        self._held_dirs = frozenset(
+            "/".join(parts[:n])
+            for parts in (name.split("/") for name in files)
+            for n in range(1, len(parts))
+        )
+
+    def is_held(self, path: Path) -> bool:
+        if not self._held or self.contents not in path.parents:
+            return False
+        return usb_history.path_key(path.relative_to(self.contents).as_posix()) in self._held
+
+    def stays_at(self, dest: Path, path: Path) -> None:
+        """The track planned at `dest` uses the held file `path` instead."""
+        self._stays[str(dest)] = path
 
     def _dirs(self, dest: Path) -> tuple[str, ...]:
         try:
@@ -716,7 +762,8 @@ class FolderNames:
                 continue
             spellings = asked[key]
             disk = self._on_disk(self._parent(key), spellings[0])
-            self._names[key] = disk if disk in spellings else spellings[0]
+            held = usb_history.path_key(key) in self._held_dirs
+            self._names[key] = disk if disk and (held or disk in spellings) else spellings[0]
 
     def apply(self, dest: Path) -> Path:
         dest = Path(dest)
@@ -731,7 +778,8 @@ class FolderNames:
                 name = self._on_disk(cur, part) or part
                 self._names[key] = name
             cur = cur / name
-        return cur / dest.name
+        settled = cur / dest.name
+        return self._stays.get(str(settled), settled)
 
 
 @dataclass
@@ -1008,6 +1056,7 @@ def relocate_audio_files(
     planned: Iterable[tuple[Path | None, Path]],
     *,
     contents_dir: str | Path | None = None,
+    names: FolderNames | None = None,
 ) -> dict[str, Any]:
     """Move audio already on the stick to its new destination instead of re-copying it.
 
@@ -1022,6 +1071,10 @@ def relocate_audio_files(
     outside `contents_dir` is ever touched, and a file only becomes a candidate
     when it carries the destination's filename AND the source's exact byte size
     AND is not itself another track's planned destination.
+
+    `names` is the sync's `FolderNames`. A file it holds for a backup is neither moved
+    nor deleted; the track gets that path instead, so ask `names.apply()` again after
+    this pass.
 
     Report keys: `relocated`, `copied` (copy-and-verify fallback), `skipped`,
     `collisions`, `errors`, `bytes_moved`, `bytes_copied`, `duplicates_removed`,
@@ -1052,12 +1105,16 @@ def relocate_audio_files(
         report["skipped"] = len(entries)
         return report
 
+    if names is None:
+        names = FolderNames(contents)
     planned_dests = Counter(usb_history.path_key(str(d)) for _, d in entries)
     recorded = _recorded_files(root)
     touched: set[Path] = set()
     for src, dest in entries:
         try:
-            _relocate_one(contents, src, dest, index, planned_dests, touched, report, recorded)
+            _relocate_one(
+                contents, src, dest, index, planned_dests, touched, report, recorded, names
+            )
         except OSError as exc:
             report["errors"] += 1
             _reloc_detail(report, "error", dest, error=str(exc))
@@ -1137,6 +1194,9 @@ class OneLibraryUsbWriter:
         # Metadata sync: source track id -> {suffix: {tag key: bytes}} the stick keeps
         # from its previous ANLZ files (categories not synced, see usb_metadata_sync).
         self.anlz_keep: dict[str, dict[str, dict[Any, bytes]]] = {}
+        # True once `sync()` knows whose library the stick holds and has copied a foreign
+        # one. Until then nothing may replace it or move its audio (UsbSyncEngine asks).
+        self.library_safe = False
 
     def ensure_structure(self):
         for d in (self.rb_dir, self.anlz_root, self.artwork_dir, self.music_dir):
@@ -1293,6 +1353,46 @@ class OneLibraryUsbWriter:
             yield _in_use_event(self.db_path.name)
             return
 
+        # A library Rekordbox wrote is replaced as a whole below: copy it first, before
+        # anything on the stick changes (`read_stick_history` may already write to it).
+        template_rows: list = self._template_rows() if self.db_path.is_file() else []
+        backup = ""
+        if template_rows:
+            # Up to 30 s for a damaged file: rbox waits that long before it gives up.
+            yield {
+                "stage": "preparing",
+                "message": "Reading the library on the stick…",
+                "progress": 2,
+            }
+        try:
+            origin = usb_history.foreign_library(
+                self.pioneer, {int(row.master_content_id or 0) for row in template_rows}
+            )
+            if origin.foreign:
+                yield {
+                    "stage": "preparing",
+                    "message": "Backing up the Rekordbox library on the stick…",
+                    "progress": 2,
+                }
+                backup = usb_history.back_up(self.pioneer)
+        except OSError as exc:
+            logger.error("[OneLibrary] stick library not backed up, sync stopped: %s", exc)
+            yield {
+                "stage": "error",
+                "message": (
+                    "The Rekordbox library on this stick could not be backed up "
+                    f"({exc.strerror or exc}). Nothing was synced."
+                ),
+                "progress": -1,
+            }
+            return
+        self.library_safe = True
+        if backup:
+            held = f"This stick held a Rekordbox library. A copy is in PIONEER/{backup}"
+            logger.warning("[OneLibrary] %s", held)
+            yield {"stage": "warning", "message": held, "progress": 2}
+        self._names.hold(usb_history.kept_audio(self.usb_root))
+
         # Stage 0 — play history a player recorded on this stick (app/usb_history).
         # rbox cannot write history rows, so they survive only on the stick's own
         # DB: when some of it belongs to a track that stays, the sync builds on
@@ -1300,7 +1400,6 @@ class OneLibraryUsbWriter:
         history: usb_history.StickHistory | None = None
         plan: usb_history.SlotPlan | None = None
         history_counts: dict[str, int] | None = None
-        template_rows: list = []
         not_kept = ""
         # Read before anything on the stick changes; used on a template rebuild only.
         known_paths = (
@@ -1309,6 +1408,8 @@ class OneLibraryUsbWriter:
             else {}
         )
         try:
+            if origin.unreadable:  # no second read: it would wait 30 s again
+                raise usb_history.StickDbUnreadable(origin.unreadable)
             history = usb_history.read_stick_history(self.db_path)
         except usb_history.StickDbUnreadable as exc:
             logger.warning("[OneLibrary] stick DB unreadable, template rebuild: %s", exc)
@@ -1316,16 +1417,22 @@ class OneLibraryUsbWriter:
                 "exportLibrary.db on the stick could not be read: a play history in it was not kept"
             )
         if history is not None:
-            template_rows = self._template_rows()
             plan, history_counts, not_kept = self._history_plan(
                 history, all_tracks, audio_copy, source, template_rows
             )
         # Before the template replaces the database that says whose cover is whose.
         kept_covers = (
-            self._kept_covers(all_tracks, known_paths) if audio_copy and plan is None else {}
+            self._kept_covers(all_tracks, known_paths)
+            if audio_copy and plan is None and not origin.unreadable
+            else {}
         )
         if not_kept:
-            aside = usb_history.set_aside(self.db_path, self.pioneer)
+            # The backup holds the file already: no second copy of it.
+            aside = (
+                f"{backup}/rekordbox/{self.db_path.name}"
+                if backup
+                else usb_history.set_aside(self.db_path, self.pioneer)
+            )
             if aside:
                 not_kept += f". The old file stays on the stick as PIONEER/{aside}"
             # Logged too: `/api/usb/sync` returns only the last event of the sync.
@@ -1481,7 +1588,9 @@ class OneLibraryUsbWriter:
                 [known_paths.get(str(t.get("id")), "") for t in all_tracks],
             )
             planned += [(None, d) for d in offline.values()]
-            reloc = relocate_audio_files(self.usb_root, planned, contents_dir=self.music_dir)
+            reloc = relocate_audio_files(
+                self.usb_root, planned, contents_dir=self.music_dir, names=self._names
+            )
             if any(reloc[k] for k in ("relocated", "copied", "collisions", "errors")):
                 yield {
                     "stage": "relocate",
@@ -2825,10 +2934,7 @@ class OneLibraryUsbWriter:
         slot reuses the folder; the export therefore removes ANLZ files it did
         not write (`anlz_usb_export.export_trio`).
         """
-        cid = max(int(content_id), 0)
-        bucket = f"P{(cid // 256):03X}".upper()
-        inner = f"{cid:08X}".upper()
-        return bucket, inner
+        return usb_history.anlz_bucket(content_id)
 
     def _generate_or_copy_anlz_for(
         self,

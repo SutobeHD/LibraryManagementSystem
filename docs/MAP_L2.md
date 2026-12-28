@@ -698,6 +698,108 @@ Duplicate scan: fingerprint cache, candidate search, match classes, groups, job 
 - `decoder_binary()` — The configured ``ffmpeg_path`` when it exists, else the PATH ``ffmpeg``.
 - `run_scan()` — Run one scan, keeping ``job`` (the polled status dict) up to date.
 
+### `app/extended_finder/__init__.py`
+
+Finds the long version of a short edit: own library first, then SoundCloud.
+
+### `app/extended_finder/finder.py`
+
+Background SoundCloud search and the merged list of longer versions per track.
+
+- `ScanBusyError` — A search is already running.
+- `ScanJob` — Progress of one run.
+- `  ScanJob.as_dict()`
+- `search_text()` — What to type into SoundCloud's search.
+- `wants_search()` — Whole-library run: only tracks that look like a short version without a long one.
+- `soundcloud_candidate()` — One ``search_tracks`` result → candidate.
+- `Scanner` — One search run at a time, on its own thread.
+- `  Scanner.start()` — Start a run over ``track_ids``, or over every track that looks short.
+- `  Scanner.stop()` — Ask the run to end after the current search.
+- `  Scanner.wait()` — Block until the run has ended.
+- `  Scanner.job()` — The last run, or None when there is none or it has another ID.
+- `soundcloud_state()` — Can SoundCloud be asked right now?
+- `overview()` — Every track with a longer version: library hits first, then SoundCloud.
+- `is_hit()` — Is this a longer version of the track right now?
+- `calibrated()` — False until the weights come from the labelled gold set.
+
+### `app/extended_finder/library.py`
+
+Index over the own library: which tracks are longer versions of which?
+
+- `Hit` — A candidate that passed, with its score.
+- `rank()` — Best first: band, points, then the longer one.
+- `as_candidate()` — Library track → candidate.
+- `LibraryIndex` — Own tracks by title key.
+- `  LibraryIndex.longer_versions()` — Longer versions of ``track`` in the library, best first, copies collapsed.
+- `  LibraryIndex.owned()` — ID of the library track that is this very version (same title, same length).
+- `same_length()` — Both lengths known and close enough to be one version.
+
+### `app/extended_finder/routes.py`
+
+``/api/extended/*`` — longer versions of the own tracks: list, search, decide.
+
+- `TrackLine`
+- `HitRow`
+- `TrackHits`
+- `SourceState`
+- `CandidateList`
+- `JobStatus`
+- `ScanReq`
+- `DecisionReq`
+- `DecisionResult`
+- `extended_candidates()` — Tracks with a longer version.
+- `extended_scan()` — Search SoundCloud in the background.
+- `extended_stop()` — End the running search after the current track.
+- `extended_job()` — Progress of the last search.
+- `extended_dismiss()` — Hide the hit ("not this one").
+- `extended_accept()` — Mark the hit as the wanted version.
+
+### `app/extended_finder/scoring.py`
+
+Scores one candidate against one library track: same recording, only longer?
+
+- `Weights` — Points per signal, band limits and length rules (seconds).
+- `WeightsError` — ``scoring_weights.json`` cannot be used.
+- `load_weights()` — Weights from a calibration run, or the defaults when there is no file.
+- `active_weights()` — The weights in use; a broken file is logged and the defaults apply.
+- `Score` — Result for one candidate.
+- `  Score.as_dict()`
+- `seconds()` — A length in seconds, 0.0 when missing or not a usable number.
+- `clock()` — ``195`` → ``3:15``.
+- `score_candidate()` — Is ``candidate`` a longer version of ``library_track``?
+
+### `app/extended_finder/store.py`
+
+``track_suggestions.db``: search cache, SoundCloud hits and the user's decisions.
+
+- `StoreError` — The suggestion store cannot be opened, read or written.
+- `db_path()`
+- `close()` — Close the shared connection (tests, app exit).
+- `query_hash()` — Cache key of a search text.
+- `fresh_searches()` — track_id → query hash of every search whose answer still counts.
+- `searched_at()` — track_id → time of the last search.
+- `save_search()` — Replace what is known about one track at one source.
+- `candidates()` — Stored hits per track, for one track or all.
+- `decisions()` — (track_id, source, source_id) → ``dismissed`` / ``accepted``.
+- `decide()` — Remember the user's answer to one hit; ``None`` takes it back.
+
+### `app/extended_finder/titles.py`
+
+Reads a track title + artist field into the parts the finder compares.
+
+- `fold()` — Comparison spelling: no case, accents, umlaut transcription or punctuation.
+- `Reading` — One way to read the fields: these artists, this title.
+- `  Reading.bag()`
+- `TitleParts` — What a title says about the recording.
+- `  TitleParts.names()`
+- `  TitleParts.unnamed_edit()` — A remix / edit whose maker the title does not name ("(Trance Edit)").
+- `split_names()` — Artist field → folded names, without release noise ("FREE DL", "Premiere:").
+- `parse()` — Read one title.
+- `artist_of()` — Artist tag of a library track; without one, the artist its file name gives.
+- `read()` — ``parse`` for a library track.
+- `names_agree()` — One artist in common, also when a tag glues several names ("Nova Mira Kobalt").
+- `name_words()` — All single words of the given names.
+
 ### `app/external_track_match.py`
 
 external_track_match — shared title/version parsing + fuzzy-match + fingerprint.
@@ -2029,6 +2131,11 @@ Play history a player recorded on a stick, kept across a re-sync.
 - `read_cover_images()` — Cover of the content rows at `keys` (`path_key`s): key -> (image id, image path).
 - `plan_slots()` — Give each track the stick row that already holds its file.
 - `set_aside()` — Move the stick DB to `folder` before the template replaces it; the new name, or "".
+- `StickOrigin` — Who wrote the library on a stick, and why rbox could not read it ("" when it did).
+- `anlz_bucket()` — `(P<id // 256 hex>, <id hex>)`: our folders below PIONEER/USBANLZ/.
+- `foreign_library()` — Whether Rekordbox or another program wrote the library on the stick.
+- `kept_audio()` — `path_key` of each file below Contents/ that a backup on the stick needs.
+- `back_up()` — Copy the stick's library to `PIONEER/.lms-backup-<n>/`; the folder's name.
 - `carried()` — Plays whose content row a track keeps.
 - `clear_playlists()` — Delete every playlist of the stick DB so the sync can write them anew.
 - `drop_entries()` — Delete the plays of tracks that leave the stick; return the counts.
@@ -2039,15 +2146,23 @@ Play history a player recorded on a stick, kept across a re-sync.
 
 USB Device Manager for Rekordbox Editor Pro.
 
+- `StickNotConnectedError` — The profile's stick is not in a fresh scan; its stored drive letter must not be used.
+- `StickUnclearError` — The stored drive hangs and another drive has the id: that one may be an image copy.
+- `DuplicateStickIdError` — Two connected volumes share a serial (one is an image of the other): no way to pick.
 - `refuse_reason_for_format()` — Why ``drive`` must not be formatted, or None if it may be.
 - `locked_sync()` — Req 24: Prevent concurrent access via explicit lock file.
 - `UsbDetector` — Scans Windows drives for Rekordbox-formatted USB devices.
 - `  UsbDetector.is_rekordbox_usb()` — Check if a drive has a PIONEER/rekordbox structure.
 - `  UsbDetector.scan()` — Scan all removable drives and return Rekordbox USB info.
+- `  UsbDetector.rescan()` — Scan without the cache.
+- `  UsbDetector.find_connected()` — The one device with this id in a fresh scan, None when absent.
+- `  UsbDetector.is_hanging()` — True when the last scan got no answer from this drive (``F:`` or ``F:\``).
 - `  UsbDetector.initialize_usb()` — Creates the PIONEER/rekordbox directory structure on the drive.
 - `UsbProfileManager` — Manages per-device sync profiles stored on disk.
 - `  UsbProfileManager.get_profiles()`
 - `  UsbProfileManager.get_profile()`
+- `  UsbProfileManager.resolve_connected()` — Stored profile with the drive and filesystem its stick has right now.
+- `  UsbProfileManager.keeps_stored_drive()` — True when a profile save must not move the stored profile to ``requested``.
 - `  UsbProfileManager.save_profile()`
 - `  UsbProfileManager.delete_profile()`
 - `  UsbProfileManager.prune_duplicates()` — Collapse duplicate profiles + migrate to current device IDs.
@@ -2149,6 +2264,9 @@ USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/export
 
 - `left_reasons()` — `rows_left` (track id -> LEFT_*) for a message, with counts when the reasons differ.
 - `FolderNames` — One spelling per case-folded folder under `Contents/`, for one stick and one sync.
+- `  FolderNames.hold()` — Files that must not move: `usb_history.path_key` of the path below Contents/.
+- `  FolderNames.is_held()`
+- `  FolderNames.stays_at()` — The track planned at `dest` uses the held file `path` instead.
 - `  FolderNames.settle()`
 - `  FolderNames.apply()`
 - `TrackNames` — Which track keeps the plain file name when several ask for one stick path.
@@ -3000,6 +3118,10 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 - `xmlImportMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
 - `xmlCleanMenuItems()` — XML Cleaner, page or one finding.
 
+### `frontend/src/components/usb/usbViewPanels.test.js`
+
+Which cards the USB view shows for a connected and for an absent stick: the real UsbView, rendered to HTML.
+
 ### `frontend/src/components/usePhraseBatch.js`
 
 usePhraseBatch — start + poll a phrase-cue batch job.
@@ -3119,6 +3241,8 @@ Frontend-wide constants.
 - `METADATA_FIXER_MAX_POLL_FAILURES()`
 - `METADATA_FIXER_REVIEW_GATE_TRACKS()` — "I reviewed N tracks" confirmation above this many tracks.
 - `USB_METADATA_SYNC_TIMEOUT_MS()` — Axios timeout for the USB metadata sync (POST /api/usb/sync sync_type=metadata).
+- `USB_STICK_READ_TIMEOUT_MS()` — Axios timeouts for calls that first scan every drive for the picked stick (up to 4 s, twice when a …
+- `USB_STICK_WRITE_TIMEOUT_MS()`
 - `METADATA_SYNC_CONFLICT_ROWS()` — Conflict rows the metadata sync result lists before "+ N more".
 - `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
 - `LIBRARY_NOTICE_TOAST_MS()`
@@ -3823,6 +3947,9 @@ UsbFormatWizard — destructive FAT32 / exFAT re-format modal.
 ### `frontend/src/components/usb/UsbProfileEditor.jsx`
 
 UsbProfileEditor — playlist selection + USB-library contents browser.
+
+- `UsbLibraryPanel()` — ──────────────────────────────────────────────────────────────────── USB Library panel — contents v…
+- `UsbPlaylistPicker()` — ──────────────────────────────────────────────────────────────────── Playlist picker — what gets sy…
 
 ### `frontend/src/components/usb/UsbSyncPanel.jsx`
 
@@ -5989,6 +6116,74 @@ The Rekordbox XML export must never write a live library's tracks without beat g
 - `test_export_answers_503_instead_of_a_file_without_grids()`
 - `test_tracks_that_carry_their_own_grid_do_not_wait()`
 - `test_xml_mode_has_nothing_to_wait_for()`
+
+### `tests/test_extended_finder.py`
+
+Extended finder: scoring, library index, store, SoundCloud run and routes.
+
+- `test_extended_of_a_radio_edit_is_high()`
+- `test_longer_file_without_a_version_name_is_medium()`
+- `test_original_mix_counts_less_than_extended()`
+- `test_other_versions_are_no_hit()`
+- `test_the_original_is_no_hit_for_a_remix()`
+- `test_noise_alone_is_the_same_song()`
+- `test_live_in_the_song_name_is_no_live_version()`
+- `test_version_word_without_brackets_on_a_long_title()`
+- `test_remixes_of_two_years_differ_and_a_year_is_no_maker()`
+- `test_same_remix_longer_is_a_hit()`
+- `test_edit_without_a_maker_is_never_high()`
+- `test_umlauts_and_accents()`
+- `test_other_artist_with_the_same_title_is_no_hit()`
+- `test_unknown_artist_is_low_at_best_without_a_name()`
+- `test_file_name_stands_in_for_a_missing_artist_tag()`
+- `test_glued_artist_names_agree()`
+- `test_artist_inside_the_title_is_recognised()`
+- `test_missing_length()`
+- `test_not_longer_or_a_set()`
+- `test_other_numbers_are_another_song()`
+- `test_the_same_number_is_the_same_song()`
+- `test_a_shared_note_does_not_make_two_songs_one()`
+- `test_release_noise_keeps_two_songs_apart_without_an_artist_tag()`
+- `test_song_behind_the_artist_name_is_found()`
+- `test_song_names_that_look_like_a_note()`
+- `test_version_note_in_the_artist_field()`
+- `test_upload_by_someone_else_is_not_high()`
+- `test_odd_tags_never_raise()`
+- `test_weights_file()`
+- `test_library_hit_with_copies_collapsed()`
+- `test_owned_needs_the_same_length()`
+- `cloud()` — Own store, a fake login and a fake search that records every query.
+- `test_whole_library_run_asks_only_for_short_tracks_without_a_long_one()`
+- `test_hit_is_stored_with_source_length_and_reason()`
+- `test_library_hits_come_first_and_owned_uploads_are_not_repeated()`
+- `test_answers_are_cached_also_empty_ones()`
+- `test_cache_ends_and_a_new_title_is_searched_again()`
+- `test_retagged_track_loses_its_old_hits()`
+- `test_soundcloud_trouble_ends_only_its_part()`
+- `test_one_failed_search_does_not_stop_the_run()`
+- `test_call_limit_and_going_on()`
+- `test_not_logged_in_gives_library_hits_and_a_note()`
+- `test_foreign_links_are_dropped()`
+- `test_store_from_a_newer_app_is_left_alone()`
+- `library()`
+- `test_changing_routes_need_the_session()`
+- `test_list_scan_and_job()`
+- `test_unknown_ids_are_404_and_bad_bodies_422()`
+- `test_dismiss_survives_a_new_scan_and_can_be_undone()`
+- `test_accept_only_marks()`
+- `test_only_a_current_hit_can_be_decided()`
+- `test_second_scan_is_refused()`
+
+### `tests/test_extended_finder_gold.py`
+
+Gold set for the extended finder: the rows are valid, and no calibration without them.
+
+- `problems()` — What is wrong with one row; empty when it can be used.
+- `load_gold()`
+- `test_rows_in_the_file_are_valid()`
+- `test_calibrated_weights_need_the_full_gold_set()`
+- `test_validator_accepts_good_rows()`
+- `test_validator_rejects_bad_rows()`
 
 ### `tests/test_external_track_match.py`
 
@@ -8564,6 +8759,33 @@ Per-track fields of a stick export (PC test 2026-11-22).
 - `test_file_type_codes()`
 - `test_audio_format_of_an_unreadable_file()`
 
+### `tests/test_usb_foreign_backup.py`
+
+A library Rekordbox exported is copied on the stick before the first sync replaces it.
+
+- `test_rekordbox_library_without_plays_is_copied_before_the_sync()`
+- `test_frames_in_the_wal_file_are_part_of_the_copy()`
+- `test_stick_with_export_pdb_only_is_copied()`
+- `test_every_foreign_library_gets_its_own_backup()`
+- `test_unreadable_library_without_our_files_is_copied_not_moved()`
+- `test_rekordbox_library_with_only_template_ids_is_copied()` — The template's ids are real tracks: a Rekordbox stick can hold just those.
+- `test_every_path_in_the_backup_still_plays_after_later_syncs()`
+- `test_a_file_already_copied_to_our_folder_does_not_cost_the_old_one()`
+- `test_an_edited_file_goes_to_our_folder_next_to_the_old_one()`
+- `test_without_the_backup_folder_the_files_move_again()`
+- `test_plays_recorded_after_the_backup_stay_with_their_track()`
+- `test_both_writers_of_one_sync_use_the_files_where_they_are()`
+- `test_a_held_folder_keeps_its_spelling()`
+- `test_a_held_file_is_not_shared_by_two_tracks_of_one_destination()` — The copy of the second track would overwrite it.
+- `test_our_own_stick_is_never_copied()`
+- `test_our_stick_without_its_database_is_not_foreign()`
+- `test_failed_copy_stops_the_sync_and_leaves_the_stick_as_it_was()`
+- `test_too_little_free_space_is_told_before_the_first_byte()`
+- `test_failed_copy_stops_the_xml_step_too()` — It would replace rekordbox.xml and move the audio the stick's database names.
+- `test_no_xml_step_before_the_origin_is_known()`
+- `test_missing_template_still_writes_the_xml_of_a_stick_without_a_library()`
+- `test_half_copy_of_a_killed_sync_goes_numbers_are_not_reused()`
+
 ### `tests/test_usb_history.py`
 
 Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer).
@@ -8639,6 +8861,8 @@ Batched master.db lookups in the USB scan / diff / legacy-export paths.
 - `  TestLegacyExportBatching.test_playlist_filter_still_resolves()`
 - `TestLegacyExportGolden`
 - `  TestLegacyExportGolden.test_output_matches_pre_batching_export()`
+- `  TestLegacyExportGolden.test_live_xml_has_real_bpm_and_key_names_and_the_contents_view_shows_them()` — UI check 2026-12-28: BPM 14100.0 and Key 922831886 on the stick's Legacy tab.
+- `  TestLegacyExportGolden.test_contents_view_reads_the_xml_of_an_older_sync()` — Older live syncs wrote BPM x100 and the key's row id; the file stays on the stick.
 - `FakeStickDb` — The read surface of rbox `OneLibrary` that `_usb_library` uses.
 - `  FakeStickDb.get_artists()`
 - `  FakeStickDb.get_contents()`
@@ -8988,6 +9212,28 @@ Settings files on an initialized stick (PC test 2026-11-22).
 - `test_seed_never_overwrites_real_files()`
 - `test_seed_keeps_a_file_it_cannot_judge()` — Non-zero bytes are somebody's settings, even when we cannot parse them.
 - `test_sync_structure_repairs_a_stick_initialized_by_the_old_code()`
+
+### `tests/test_usb_stick_identity.py`
+
+USB actions only touch the stick the user picked, never the one that got its old letter.
+
+- `scan()` — The connected devices; tests edit the list.
+- `roots()` — Temp folders count as drive roots, as `E:` would.
+- `test_absent_stick_leaves_the_stick_on_its_old_letter_alone()`
+- `test_a_stick_on_a_new_letter_is_used_there()`
+- `test_reset_does_not_trust_a_cached_scan()` — Sticks swapped within the 3 s the scan is cached.
+- `test_rescan_does_not_take_over_a_scan_that_was_already_running()`
+- `test_a_probe_that_times_out_counts_as_not_connected()`
+- `test_hanging_drives_do_not_hold_up_the_picked_stick()`
+- `test_a_clone_is_not_used_while_the_stored_drive_hangs()` — F holds the picked stick and hangs, E is an image of it and answers.
+- `test_a_profile_save_does_not_move_the_profile_to_a_clone()` — The UI posts the scanned drive with every playlist click: the clone's, here.
+- `test_a_profile_save_takes_the_new_letter_of_the_only_stick()`
+- `test_a_hanging_stored_drive_blocks_only_while_it_is_there()`
+- `test_two_sticks_with_the_same_id_are_both_left_alone()` — F holds the picked stick, E an image of it: same volume serial, same id.
+- `test_a_profile_on_a_folder_works_without_a_scan_hit()`
+- `test_unknown_device_is_still_404()`
+- `test_only_sync_and_preview_create_a_profile()`
+- `test_drive_roots_and_folders_are_told_apart()`
 
 ### `tests/test_validate_real_world.py`
 
@@ -9373,6 +9619,14 @@ Record the user's answer to one open decision in docs/features/_decisions.toml.
 
 Speed of the sound vectors on synthetic audio (about half a minute).
 
+- `main()`
+
+### `scripts/dev/extended_finder_survey.py`
+
+How many tracks of a library already have a longer version in it, and how fast is that?
+
+- `synthetic()` — Every fourth title comes as short and extended version.
+- `from_copy()` — Load the copy.
 - `main()`
 
 ### `scripts/dev/measure_upgrade_matching.py`

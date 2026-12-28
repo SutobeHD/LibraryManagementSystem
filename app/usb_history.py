@@ -39,21 +39,30 @@ rbox 0.1.7 quirks this module works around (measured on a template copy):
   handle. An exception does, through the frames of its traceback, and a kept log
   record keeps the exceptions passed to it. Functions that get a `db` log `str(exc)`.
 
+A stick Rekordbox exported itself is never built on: its library is copied to
+`PIONEER/.lms-backup-<n>/` before the sync changes anything (`foreign_library`,
+`back_up`). As long as that folder is there, the audio files the stick held at that
+moment stay where they are: the paths in the copy still name them (`kept_audio`).
+
 export.pdb history is not carried: there is no verified page layout for
 tables 11/12 in the writer (registry todo, usb-onelibrary-export).
 """
 
 from __future__ import annotations
 
+import errno
 import gc
 import json
 import logging
 import os
+import shutil
+import tempfile
+import time
 import unicodedata
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, NamedTuple
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +75,15 @@ except Exception:  # rbox missing / broken wheel: the template path never calls 
 #: Stick path per library track id as the last write of exportLibrary.db left them.
 STICK_TRACKS_NAME = ".lms-stick-tracks.json"
 _STICK_TRACKS_VERSION = 1
+
+#: Folder in PIONEER/ with the library a stick held before our first sync, plus a number.
+BACKUP_PREFIX = ".lms-backup-"
+#: In a backup folder: the files that lay in Contents/ then, as paths below Contents/.
+AUDIO_LIST_NAME = ".lms-audio.json"
+#: Free space that must be left after a backup: the sync writes its databases next.
+_BACKUP_RESERVE = 32 * 1024 * 1024
+#: Seconds between attempts to rename the finished copy (a virus scanner may hold a file).
+_RENAME_WAIT_S = 0.5
 
 #: Ids without a row before a scan by id ends (10,000 reads take 0.04 s).
 _ID_GAP = 10_000
@@ -378,6 +396,185 @@ def set_aside(db_path: Path, folder: Path) -> str:
     except OSError as exc:
         logger.warning("[USB-history] %s not set aside: %s", Path(db_path).name, exc)
     return target.name if target.exists() else ""
+
+
+class StickOrigin(NamedTuple):
+    """Who wrote the library on a stick, and why rbox could not read it ("" when it did)."""
+
+    foreign: bool
+    unreadable: str = ""
+
+
+def _anlz_path(content_id: int) -> str:
+    """Folder our writer gives a content row, as the row stores it."""
+    bucket, inner = anlz_bucket(content_id)
+    return f"/PIONEER/USBANLZ/{bucket}/{inner}/"
+
+
+def anlz_bucket(content_id: int) -> tuple[str, str]:
+    """`(P<id // 256 hex>, <id hex>)`: our folders below PIONEER/USBANLZ/."""
+    cid = max(int(content_id), 0)
+    return f"P{cid // 256:03X}", f"{cid:08X}"
+
+
+def _origin_rows(db_path: Path) -> list[tuple[int, int, str]]:
+    """`(id, master_content_id, analysis path)` of every content row.
+
+    Read from a throw-away copy on the PC: opening the file itself would already
+    change it, SQLite moves the -wal into it. Raises `StickDbUnreadable` when rbox
+    cannot read the rows, OSError when the file cannot be copied.
+    """
+    reason = ""
+    with tempfile.TemporaryDirectory(prefix="lms-stick-", ignore_cleanup_errors=True) as tmp:
+        copy = Path(tmp) / db_path.name
+        for ext in ("", "-wal"):
+            part = Path(f"{db_path}{ext}")
+            if part.exists():
+                shutil.copyfile(part, f"{copy}{ext}")
+        db = None
+        try:
+            db = rbox.OneLibrary(str(copy))
+            try:
+                rows = list(db.get_contents())
+            except Exception as exc:  # rbox OneLibraryError: one row with a NULL is enough
+                rows = [db.get_content_by_id(cid) for cid in _scan_ids(db.get_content_by_id)[0]]
+                if not rows:
+                    reason = str(exc) or type(exc).__name__
+            if not reason:
+                return [
+                    (int(r.id), int(r.master_content_id or 0), r.analysis_data_file_path or "")
+                    for r in rows
+                ]
+        except BaseException as exc:
+            if not _rbox_failure(exc):
+                raise
+            reason = str(exc) or type(exc).__name__
+        finally:
+            del db
+            gc.collect()
+    raise StickDbUnreadable(reason)
+
+
+def foreign_library(pioneer: Path, own_master_ids: Collection[int]) -> StickOrigin:
+    """Whether Rekordbox or another program wrote the library on the stick.
+
+    Told by exportLibrary.db: a row whose `master_content_id` is not one of the
+    template's (`own_master_ids`) is not ours. The template's ids are real Rekordbox
+    ids, so a Rekordbox stick can hold nothing but those: they count as ours only with
+    our path memory (`STICK_TRACKS_NAME`) next to them, or when every analysis path is
+    one our writer gives. A track whose analysis never reached the stick keeps the
+    template's path; without the path memory such a stick is copied once for nothing.
+    A stick without that file, or with one rbox cannot read, counts as foreign unless
+    the path memory is there. Changes nothing on the stick. OSError when it cannot be read.
+    """
+    db_path = Path(pioneer) / "rekordbox" / "exportLibrary.db"
+    pdb_path = db_path.with_name("export.pdb")
+    ours = (Path(pioneer) / STICK_TRACKS_NAME).exists()
+    if not db_path.is_file() or not db_path.stat().st_size:
+        return StickOrigin(not ours and pdb_path.is_file() and pdb_path.stat().st_size > 0)
+    try:
+        rows = _origin_rows(db_path)
+    except StickDbUnreadable as exc:
+        logger.info("[USB-history] stick DB not readable, origin by our own files: %s", exc)
+        return StickOrigin(not ours, str(exc) or type(exc).__name__)
+    if {master_id for _cid, master_id, _anlz in rows} - set(own_master_ids):
+        return StickOrigin(True)
+    if ours or not rows:
+        return StickOrigin(False)
+    analysed = [(cid, anlz) for cid, _master_id, anlz in rows if anlz]
+    return StickOrigin(
+        not analysed or any(not anlz.startswith(_anlz_path(cid)) for cid, anlz in analysed)
+    )
+
+
+def _library_files(pioneer: Path) -> list[Path]:
+    """The files a sync replaces or deletes. Audio is not among them, nor is USBANLZ:
+    Rekordbox names its analysis folders differently from ours."""
+    rb_dir = pioneer / "rekordbox"
+    names = ("exportLibrary.db", "exportLibrary.db-wal", "export.pdb", "exportExt.pdb")
+    files = [*(rb_dir / name for name in names), pioneer / "rekordbox.xml"]
+    files += sorted((pioneer / "Artwork").rglob("*"))
+    return [f for f in files if f.is_file()]
+
+
+def _audio_below(contents: Path) -> list[str]:
+    """Every file below Contents/, as a path relative to it."""
+    return sorted(
+        (Path(folder) / name).relative_to(contents).as_posix()
+        for folder, _dirs, names in os.walk(contents)
+        for name in names
+    )
+
+
+def kept_audio(stick: Path) -> frozenset[str]:
+    """`path_key` of each file below Contents/ that a backup on the stick needs.
+
+    The databases in a backup name the audio by its path at that time, so a sync must
+    not move or delete those files (`usb_one_library.FolderNames.hold`). Deleting the
+    backup folder ends that. With an unreadable list every file there is now counts.
+    """
+    contents = Path(stick) / "Contents"
+    kept: set[str] = set()
+    for folder in (Path(stick) / "PIONEER").glob(f"{BACKUP_PREFIX}*"):
+        if not folder.name.removeprefix(BACKUP_PREFIX).isdecimal():
+            continue
+        try:
+            files = json.loads((folder / AUDIO_LIST_NAME).read_text(encoding="utf-8"))["files"]
+            kept.update(path_key(name) for name in files)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            logger.warning("[USB-history] audio list of %s not readable: %s", folder.name, exc)
+            kept.update(path_key(name) for name in _audio_below(contents))
+    return frozenset(kept)
+
+
+def back_up(pioneer: Path) -> str:
+    """Copy the stick's library to `PIONEER/.lms-backup-<n>/`; the folder's name.
+
+    Same layout as in PIONEER/, so copying the folder's content back restores it. The
+    audio is not copied but listed (`AUDIO_LIST_NAME`): later syncs leave those files
+    where the copied databases expect them (`kept_audio`). The
+    number is one above the highest so far: no older backup is touched. The copy
+    carries `.part` in its name until it is complete. Raises OSError when it does not
+    fit or a file cannot be copied; the half copy is gone then and nothing else changed.
+    """
+    pioneer = Path(pioneer)
+    taken = [p.name.removeprefix(BACKUP_PREFIX) for p in pioneer.glob(f"{BACKUP_PREFIX}*")]
+    number = max((int(n) for n in taken if n.isdecimal()), default=0) + 1
+    target = pioneer / f"{BACKUP_PREFIX}{number}"
+    half = target.with_name(target.name + ".part")
+    if half.exists():  # a sync that was killed while copying
+        shutil.rmtree(half)
+    files = _library_files(pioneer)
+    need = sum(f.stat().st_size for f in files) + _BACKUP_RESERVE
+    free = shutil.disk_usage(pioneer).free
+    if free < need:
+        raise OSError(
+            errno.ENOSPC,
+            f"it needs {need / 1e6:.0f} MB of free space, the stick has {free / 1e6:.0f} MB",
+        )
+    try:
+        for src in files:
+            dst = half / src.relative_to(pioneer)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            if dst.stat().st_size != src.stat().st_size:
+                raise OSError(errno.EIO, f"copy of {src.name} is incomplete")
+        half.mkdir(parents=True, exist_ok=True)
+        audio = {"files": _audio_below(pioneer.parent / "Contents")}
+        (half / AUDIO_LIST_NAME).write_text(json.dumps(audio, ensure_ascii=False), encoding="utf-8")
+        for attempt in range(5):
+            try:
+                os.rename(half, target)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(_RENAME_WAIT_S)
+    finally:
+        if half.exists():
+            shutil.rmtree(half, ignore_errors=True)
+    logger.info("[USB-history] %d library file(s) copied to %s", len(files), target)
+    return target.name
 
 
 def carried(history: StickHistory, kept: set[int]) -> int:
