@@ -287,11 +287,13 @@ def test_one_file_never_goes_to_two_tracks(tmp_path, lib):
     first = _rows(stick)
     a, b, c, online = source.tracks
     _hide(a, b, c)
-    # b's id names a's file; the reachable track now belongs where c's file is.
+    # b's id names a's file. c got another artist in the library, its file still lies
+    # under the old one, and that is where the reachable track belongs now.
     data = _recorded(stick)
     data["tracks"][b["id"]] = "/Contents/x/../" + data["tracks"][a["id"]].split("/", 2)[2]
     _put(stick / "PIONEER" / usb_history.STICK_TRACKS_NAME, json.dumps(data).encode())
     online.update(artist=c["artist"], title=c["title"].upper())
+    c["artist"] = "Renamed since"
     other_drive = tmp_path / "other drive"
     other_drive.mkdir()
     online["path"] = str(Path(online["path"]).rename(other_drive / Path(c["path"]).name))
@@ -303,25 +305,86 @@ def test_one_file_never_goes_to_two_tracks(tmp_path, lib):
     assert rows[online["title"]]["path"].casefold() == first[c["title"]]["path"].casefold()
 
 
-def test_library_duplicates_share_their_file_while_offline(tmp_path, lib):
-    """Same artist, title and file name in two PC folders: one file, two rows."""
+def test_reachable_namesake_leaves_the_file_of_the_offline_track(tmp_path, lib):
+    """It asks for the path the offline track's file has: it gets a file of its own."""
     source, stick = lib(3), tmp_path / "stick"
-    a, b, _other = source.tracks
+    _sync(stick, source)
+    first = _rows(stick)
+    _a, offline, online = source.tracks
+    kept = stick / first[offline["title"]]["path"].lstrip("/")
+    before = kept.read_bytes()
+    _hide(offline)
+    online.update(artist=offline["artist"], title=offline["title"].upper())
+    other_drive = tmp_path / "other drive"
+    other_drive.mkdir()
+    online["path"] = str(Path(online["path"]).rename(other_drive / Path(offline["path"]).name))
+
+    for _ in range(2):  # the second sync finds both files where the first one left them
+        assert "3 tracks, 1 of them" in _sync(stick, source)
+        rows = _rows(stick)
+        assert rows[offline["title"]]["path"] == first[offline["title"]]["path"]
+        assert kept.read_bytes() == before
+        own = stick / rows[online["title"]]["path"].lstrip("/")
+        assert own.name == f"{kept.stem} ({online['id']}){kept.suffix}"
+        assert own.read_bytes() == Path(online["path"]).read_bytes() != before
+
+
+def _namesakes(source, tmp_path, artist="Artist.") -> tuple[dict, dict]:
+    """Two tracks with the same artist, title and file name in two PC folders."""
+    a, b = source.tracks[:2]
     folder = tmp_path / "second folder"
     folder.mkdir()
     # Windows creates the folder without the last dot, the record has it.
-    a["artist"] = "Artist."
+    a["artist"] = artist
     b.update(artist=a["artist"], title=a["title"], album="Twin")
     b["path"] = str(Path(b["path"]).rename(folder / Path(a["path"]).name))
+    return a, b
+
+
+def test_namesakes_keep_their_own_files_while_offline(tmp_path, lib):
+    source, stick = lib(3), tmp_path / "stick"
+    a, b = _namesakes(source, tmp_path)
     _sync(stick, source)
     recorded = _recorded(stick)
-    assert recorded["tracks"][a["id"]] == recorded["tracks"][b["id"]]
+    assert recorded["tracks"][a["id"]] != recorded["tracks"][b["id"]]
 
     for hidden, count in ((b, 1), (a, 2)):
         _hide(hidden)
         assert f"3 tracks, {count} of them" in _sync(stick, source)
         assert _content_paths(stick) == sorted(recorded["tracks"].values())
         assert _recorded(stick) == recorded
+
+
+@pytest.mark.parametrize("artist", ["Artist", "Artist."])
+@pytest.mark.parametrize("gone", ["the one whose file it is", "the other one"])
+def test_one_file_for_two_namesakes_from_an_older_version(tmp_path, lib, gone, artist):
+    """Older versions wrote one file for both. The offline track stays playable with it."""
+    source, stick = lib(3), tmp_path / "stick"
+    a, b = _namesakes(source, tmp_path, artist)
+    _sync(stick, source)
+    data = _recorded(stick)
+    shared, own = data["tracks"][a["id"]], data["tracks"][b["id"]]
+    (stick / own.lstrip("/")).unlink()
+    data["tracks"][b["id"]] = shared
+    _put(stick / "PIONEER" / usb_history.STICK_TRACKS_NAME, json.dumps(data).encode())
+    on_stick = stick / shared.lstrip("/")
+    before = on_stick.read_bytes()
+
+    hidden = a if gone == "the one whose file it is" else b
+    _hide(hidden)
+    assert "3 tracks, 1 of them" in _sync(stick, source)
+    now = _recorded(stick)["tracks"]
+    assert now[hidden["id"]] == shared
+    assert now[a["id"]] == shared
+    assert now[b["id"]] == (own if hidden is a else shared)
+    assert on_stick.read_bytes() == before
+
+    Path(hidden["path"] + ".off").rename(hidden["path"])  # the drive is back
+    _sync(stick, source)
+    now = _recorded(stick)["tracks"]
+    assert (now[a["id"]], now[b["id"]]) == (shared, own)
+    for t in (a, b):
+        assert (stick / now[t["id"]].lstrip("/")).read_bytes() == Path(t["path"]).read_bytes()
 
 
 def test_cover_from_the_pc_folder_survives_without_the_pc_file(tmp_path, lib):
