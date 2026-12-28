@@ -40,7 +40,7 @@ _(none)_
 _(none)_
 
 ### review
-_(none)_
+- [review_soundcloud-collection-sync.md](implement/review_soundcloud-collection-sync.md) — SoundCloud Collection Sync, plan revision 3 in review round 2 (2026-12-28)
 
 ### approvalgate ⛔ THE GATE
 - [approvalgate_toast-notification-ux.md](implement/approvalgate_toast-notification-ux.md) — ⛔ **AWAITING /approve** — One toast host: equal messages merge into one box with a counter, 3 visible, top right, errors with details; then silent failures, "could not load" lines, job end in the import bar, undo. Task 1 alone solves the idea; mockup `mockups/toast-notification-ux.html` (2026-12-26)
@@ -50,7 +50,7 @@ _(none)_
 - [approvalgate_recording-booth.md](implement/approvalgate_recording-booth.md) — ⛔ **AWAITING /approve** (re-planned) — DJ-set recorder; **lead model now DDJ-GRV6** (4-channel / STEMS-native / GROOVE CIRCUIT + Sound-Color/Beat-FX + 4 decks) after gate-reject 2026-06-02. Plan re-scoped: GRV6 outline + full control map (stem-ISO/drum/FX), spike 1c extended (EQ + stem-ISO/sound-color/GROOVE-CIRCUIT on-the-wire), 4-deck timeline, 4-channel meters; mockup rebuilt 4-channel GRV6; 16 tasks (3 spikes + 10 core + 3 video); capture unchanged (class-MIDI → `midir`); live track-id unmet (PDL=Export-only) → post-hoc reconcile (2026-06-02)
 
 ### rework
-- [rework_soundcloud-collection-sync.md](implement/rework_soundcloud-collection-sync.md) — SoundCloud Collection Sync (Option A, plan revision 2): Plan-Reviewer round 1 REWORK, 11 reasons — import finishes after the download callback, downloads on the master.db job lock, no pacing vs SoundCloud's ~100 requests / minute, unmeasured cold-refresh + owned-map budgets, new `liked_at` field (2026-12-02), backfill not revertable from the UI, merge route + same-title mirrors as second writers (2026-12-02)
+_(none)_
 
 ### accepted
 - [accepted_downloader-unified-multi-source.md](implement/accepted_downloader-unified-multi-source.md) — Unified multi-source downloader: owner sign-off granted; integrated with parallel research (matching delegated to `external_track_match`, auth via `require_session`, `quality_engine` reuse). Ready for `inprogress_` (2026-05-21)
