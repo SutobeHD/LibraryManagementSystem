@@ -3519,6 +3519,16 @@ Window event for library rows a Utilities tool or an import (useAnnounceImports)
 
 The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: renamed rows kept the old path,…
 
+### `frontend/src/utils/libraryMode.js`
+
+The mode of the loaded library for code outside React props, such as the track menu.
+
+- `setLibraryMode()`
+
+### `frontend/src/utils/libraryMode.test.js`
+
+*(no module docstring)*
+
 ### `frontend/src/utils/log.js`
 
 Dev-only logging utility.
@@ -6334,6 +6344,7 @@ Extended finder: scoring, library index, store, SoundCloud run and routes.
 - `test_changing_routes_need_the_session()`
 - `test_list_scan_and_job()`
 - `test_badges_show_the_best_band_without_dismissed_or_low()`
+- `test_xml_library_is_searched_and_a_removed_version_loses_its_mark()` — XML tracks carry `id`, not `ID`.
 - `test_status_is_the_last_job_without_its_id()`
 - `test_unknown_ids_are_404_and_bad_bodies_422()`
 - `test_dismiss_survives_a_new_scan_and_can_be_undone()`

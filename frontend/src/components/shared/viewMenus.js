@@ -49,7 +49,7 @@ export const artistTitle = (t) => `${t?.Artist || '?'} - ${t?.Title || '?'}`;
 // ── Library: track rows (TrackTable) ─────────────────────────────────────────
 
 /**
- * a: { play?, openInTrackEditor?, edit, editMeta, analyze, reveal, copy, openSoundCloud, assignArtist,
+ * a: { play?, openInTrackEditor?, edit, editMeta?, analyze, reveal, copy, openSoundCloud, assignArtist,
  *      contextActions? (array or fn(track)), playlists?, addToPlaylist?(pid, id),
  *      remove?(id), delete?(track) }
  */
@@ -73,7 +73,7 @@ export function trackMenuItems(track, a) {
             icon: Scissors,
             onSelect: () => a.edit?.(track),
         },
-        {
+        a.editMeta && {
             id: 'edit-meta',
             label: 'Metadaten (BPM/Key)',
             icon: Tag,

@@ -14,7 +14,7 @@ import requests
 
 from app import soundcloud_api as sc
 from app import soundcloud_auth as sc_auth
-from app.database import db
+from app.database import RekordboxXMLDB, db
 from app.extended_finder import finder, scoring, store, titles
 from app.extended_finder.library import LibraryIndex
 from app.external_track_match import Candidate
@@ -632,6 +632,47 @@ def test_badges_show_the_best_band_without_dismissed_or_low(
     assert read() == {"1": "high", "9": "confirmed"}
     _call("POST", "/api/extended/accept", auth_token, json={**body, "undo": True})
     assert read() == {"1": "high"}
+
+
+def test_xml_library_is_searched_and_a_removed_version_loses_its_mark(
+    cloud: dict, auth_token: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """XML tracks carry `id`, not `ID`."""
+    rows = [("1", "Alpha Song", 200), ("2", "Alpha Song (Extended Mix)", 300), ("3", "Tide", 210)]
+    tracks = "".join(
+        f'<TRACK TrackID="{i}" Name="{name}" Artist="Mira" TotalTime="{length}" '
+        f'Location="file://localhost/C:/m/{i}.mp3"/>'
+        for i, name, length in rows
+    )
+    source = tmp_path / "lib.xml"
+    source.write_text(
+        f'<DJ_PLAYLISTS Version="1.0.0"><COLLECTION Entries="3">{tracks}</COLLECTION>'
+        '<PLAYLISTS><NODE Type="0" Name="ROOT" Count="0"/></PLAYLISTS></DJ_PLAYLISTS>',
+        encoding="utf-8",
+    )
+    xml = RekordboxXMLDB()
+    assert xml.load_xml(str(source))
+    monkeypatch.setattr(type(db), "tracks", xml.tracks, raising=False)
+
+    def get(name: str) -> Any:
+        return _call("GET", f"/api/extended/{name}", auth_token).json()
+
+    [item] = get("candidates")["items"]
+    assert item["track"]["id"] == "1"
+    assert [(h["source_id"], h["band"]) for h in item["hits"]] == [("2", "high")]
+    assert get("badges") == {"badges": {"1": "high"}}
+    assert get("candidates?track_id=3")["items"][0]["hits"] == []
+
+    body = {"track_id": "1", "source": "library", "source_id": "2"}
+    assert _call("POST", "/api/extended/accept", auth_token, json=body).status_code == 200
+    assert get("badges") == {"badges": {"1": "confirmed"}}
+    scan = _call("POST", "/api/extended/scan", auth_token, json={"track_ids": ["3"]})
+    finder.scanner.wait()
+    assert scan.status_code == 200 and len(cloud["queries"]) == 1
+
+    del xml.tracks["2"]
+    assert get("badges") == {"badges": {}} and get("candidates")["total"] == 0
+    assert all("ID" not in t for t in xml.tracks.values())  # the library itself stays as it is
 
 
 def test_status_is_the_last_job_without_its_id(library: dict, auth_token: dict) -> None:

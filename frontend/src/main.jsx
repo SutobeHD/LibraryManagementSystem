@@ -104,6 +104,7 @@ import { openRememberedMode } from './utils/rememberedMode';
 import { followLibrary, libraryKeyOf } from './components/trackEditor/editorModel';
 import { onOpenTrackEditor } from './components/trackEditor/openTrackEditor';
 import { onLibraryTracksChanged } from './utils/libraryEvents';
+import { setLibraryMode } from './utils/libraryMode';
 import { refreshTrack } from './utils/trackRefresh';
 import { createEmptyLibrary, libraryErrorText, openStandaloneLibrary } from './utils/xmlLibrary';
 
@@ -857,6 +858,8 @@ const App = () => {
             console.error('Failed to check library status', e);
         }
     }, []);
+
+    useEffect(() => setLibraryMode(libraryStatus.mode), [libraryStatus.mode]);
 
     // Reload the library after a backend restart; "backend died" hint.
     useBackendLifecycle({ appMode, libraryStatus, setLibraryStatus, checkLibraryStatus });

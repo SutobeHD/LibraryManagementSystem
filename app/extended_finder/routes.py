@@ -108,7 +108,8 @@ class DecisionResult(BaseModel):
 
 
 def _tracks() -> list[dict[str, Any]]:
-    return list((db.tracks or {}).values())
+    # XML libraries key a track by `id` only; the finder reads `ID`.
+    return [t if t.get("ID") else {**t, "ID": tid} for tid, t in (db.tracks or {}).items()]
 
 
 def _require_track(track_id: str) -> None:

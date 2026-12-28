@@ -13,6 +13,7 @@ import { extendedVersionsModal } from './extended/ExtendedVersionsModal';
 import { log } from '../utils/log';
 import { ANALYZE_FULL_TIMEOUT_MS, TRACK_TABLE_TEXT_COL_MIN_PX } from '../config/constants';
 import { askAnalysisDepth } from './analysisDepth';
+import { canEditBpmKey } from '../utils/libraryMode';
 import { openExternal } from '../utils/openExternal';
 import { useVirtualRows } from '../hooks/useVirtualRows';
 import { dateAdded, formatOf, mytagList, rowKeysOf, sortTracks } from '../utils/trackSort';
@@ -392,7 +393,7 @@ const TrackTable = ({
             play: onPlay,
             edit: onOpenStudio || onEditTrack,
             openInTrackEditor: (t) => openTrackEditor(t, { tracks: sortedTracks, playlistId }),
-            editMeta: (t) => editTrackMeta(t, rowActions.patched),
+            editMeta: canEditBpmKey() ? (t) => editTrackMeta(t, rowActions.patched) : undefined,
             analyze: (t) => analyzeTrack(t, rowActions.patched),
             openSoundCloud,
             assignArtist: (t) => assignArtistModal({ track: t }),

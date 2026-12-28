@@ -284,6 +284,11 @@ test('track menu: longer versions opens for the row, greyed out without an id', 
     assert.equal(menu({ Title: 'x' }).disabled, true);
 });
 
+test('track menu: no BPM/Key entry without a handler (live library)', () => {
+    assert.equal(byId(trackMenuItems(TRACK, {}), 'edit-meta'), undefined);
+    assert.ok(byId(trackMenuItems(TRACK, { editMeta: () => {} }), 'edit-meta'));
+});
+
 test('track menu without optional handlers leaves no dangling separators', () => {
     const noop = () => {};
     const items = trackMenuItems(

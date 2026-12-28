@@ -14,7 +14,8 @@ status = "shipped"
 test = "getestet"
 tested = "2026-11-22"
 desc = "Sortierbare Track-Liste: Spalten, Camelot-Key-Farben, Cover-Thumb, Drag, Kontextmenü."
-paths = ["frontend/src/components/TrackTable.jsx"]
+paths = ["frontend/src/components/TrackTable.jsx", "frontend/src/utils/libraryMode.js", "frontend/src/utils/libraryMode.test.js"]
+todo = ["Live-Modus: BPM/Key von Hand nicht änderbar (LIVE_WRITABLE_FIELDS), Menüeintrag 'Metadaten (BPM/Key)' nur im XML-Modus"]
 routes = ["/api/file/reveal"]
 related = ["inline-rating-color", "collection-view", "list-context-menus", "perf-frontend-virtualization"]
 notes = "PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): Virtualisiert (27 DOM-Zeilen bei 5037), Sortieren BPM/Title, Kontextmenü, Cover, Key-Farben. Virtualisiert seit PR #63 (in #60, perf-frontend-virtualization). LibraryView.jsx ist ein toter Vorgänger. B17 (Date Added leer) gefixt: Spalte zeigt StockDate, fehlendes Datum ist leer statt 'None'. fix/track-table (2026-11-23, nicht im Browser geprüft): Sortierung aus feat/sortable-columns übernommen, Date Added sortierbar; Textspalten per Intl.Collator (Umlaute beim Grundbuchstaben, Zahlen numerisch, stabil); fehlendes StockDate = Tag aus created_at (live_database.py) - nach Merge neu testen."
