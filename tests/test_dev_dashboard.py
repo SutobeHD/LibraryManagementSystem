@@ -1715,7 +1715,21 @@ const click = async (c, key) => { on["wartet-body:click"]({ target: c.buttons[ke
   document.activeElement = links[1];
   state.decisions.open.find((d) => d.id === "one").frage = "Neu?";  // the reload redraws
   await click(one, "A: so");
-  console.log(JSON.stringify({ html, sent, pressed, failed, kept, undone, landed, focused, polled: polls - before }));
+  const run = { sent: [...sent], focused: [...focused], polled: polls - before };
+  // An answer that is taken back brings back the note and the ticks stored with it.
+  await click(many, "A");
+  many.own.value = "zwei";
+  on["wartet-body:input"]({ target: many.own });
+  await click(many, "save");
+  one.own.value = many.own.value = "";
+  many.buttons.A.attrs["aria-pressed"] = "false";
+  await click(entry, "undo");
+  await click(one, "undo");
+  const back = { one: one.own.value, many: many.own.value, tick: many.buttons.A.attrs["aria-pressed"],
+    disabled: [one.buttons.undo.disabled, many.buttons.save.disabled] };
+  await click(one, "save");
+  const again = sent[sent.length - 1].body;
+  console.log(JSON.stringify({ html, ...run, pressed, failed, kept, undone, landed, back, again }));
 })();
 """
 
@@ -1764,6 +1778,13 @@ def test_clicks_on_the_page_send_the_answer(tmp_path: Path) -> None:
     assert out["landed"] == {"focused": ["many"], "scrolled": [40]}
     assert out["kept"] == out["undone"] == {"text": "erst nächste Woche", "disabled": False}
     assert out["focused"] == ["/plan"]  # a focused link has the focus again after the redraw
+    note = "erst nächste Woche"
+    assert out["back"] == {"one": note, "many": "zwei", "tick": "true", "disabled": [False, False]}
+    assert out["again"] == {
+        "id": "one",
+        "optionen": [],
+        "text": note,
+    }  # not the option picked before
     assert all(s["method"] == "POST" for s in out["sent"])
     assert all(s["headers"]["X-Dashboard-Token"] == "tok" for s in out["sent"])
     assert out["html"].count('data-act="later"') == 2

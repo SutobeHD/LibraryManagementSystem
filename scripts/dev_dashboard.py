@@ -2427,6 +2427,8 @@ function pendingHTML(d) {
 
 /* Typed text and ticked options of a card survive a redraw; an error stays until the next try. */
 const drafts = new Map();
+/* What was typed and ticked for a stored answer, for the case that it is taken back. */
+const stored = new Map();
 const draftOf = (id) => { if (!drafts.has(id)) drafts.set(id, { text: "", picks: new Set(), err: "", busy: false }); return drafts.get(id); };
 function applyDrafts() {
   $("wartet-body").querySelectorAll("[data-dec]").forEach((card) => {
@@ -2500,9 +2502,14 @@ async function sendAnswer(id, body, card) {
       body: JSON.stringify({ id, ...body }) });
     const res = await r.json();
     if (!r.ok) throw new Error(res.error || `HTTP ${r.status}`);
-    // "Später" and its undo keep what was typed or ticked: the card is still there to be answered.
-    if (body.later || body.undo) { d.busy = false; applyDrafts(); }
-    else {
+    // "Später" keeps what was typed or ticked, "Zurücknehmen" brings it back: the card is there to be answered.
+    if (body.later || body.undo) {
+      const was = body.undo && stored.get(id);
+      stored.delete(id);
+      if (was) { drafts.set(id, was); opened.delete(`note-${id}`); } else d.busy = false;
+      applyDrafts();
+    } else {
+      stored.set(id, { ...d, busy: false });
       drafts.delete(id); opened.delete(`note-${id}`);
       if (card.closest(".later-g")) fromLater.add(id); else fromLater.delete(id);
     }
