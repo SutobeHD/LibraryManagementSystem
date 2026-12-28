@@ -2523,14 +2523,15 @@ Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/import``).
 - `fetchTrackBeatGrid()` — Rekordbox beat grid of one track, `[{ time (s), bpm, beat }]` — a saved editor grid wins over the l…
 - `exportRekordboxXml()` — Write Rekordbox XML into the backend's `exports/` folder (`POST /api/rekordbox/export`).
 
+### `frontend/src/api/apiSessionRestart.test.js`
+
+node --test frontend/src/api/apiSessionRestart.test.js The real axios instance of api.js against a small HTTP server whose session token ch…
+
 ### `frontend/src/api/backendRestart.js`
 
 Restart the Python backend and move the UI over to the new process.
 
-- `BACKEND_RESTARTED_EVENT()` — DOM event on window after the UI switched to a restarted backend.
 - `BACKEND_EXITED_EVENT()` — Tauri event: the sidecar ended without being asked to (src-tauri/src/main.rs).
-- `BACKEND_EXITED_TOAST_ID()` — Toast id of the "backend stopped" hint; a successful restart closes it.
-- `isTauriWindow()`
 - `waitForBackend()` — Resolves to `true` once the backend answers `/api/system/health`, `false` after BACKEND_WAIT_TIMEOU…
 - `restartBackend()` — Restart the backend; resolves to `true` once the UI talks to the new process.
 
@@ -2576,6 +2577,28 @@ scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means.
 ### `frontend/src/api/scRefreshClassification.test.js`
 
 node --test frontend/src/api/scRefreshClassification.test.js Pure predicate — no DOM, no axios, no resolver needed (the import carries its …
+
+### `frontend/src/api/sessionRecovery.js`
+
+sessionRecovery — carry on after the backend was restarted from outside the UI.
+
+- `isSessionRejection()` — export const SESSION_REJECTED_DETAIL = 'Unauthorized';
+- `createSessionRecovery()` — @param {object} deps @param {() => Promise<string>} deps.readToken - token of the running backend, …
+
+### `frontend/src/api/sessionRecovery.test.js`
+
+node --test frontend/src/api/sessionRecovery.test.js A backend restarted from outside the page must not leave the page on the old token: a …
+
+### `frontend/src/api/sessionToken.js`
+
+Where the session token of the running backend comes from, and what the UI does
+
+- `BACKEND_RESTARTED_EVENT()` — DOM event on window after the UI switched to a restarted backend.
+- `BACKEND_EXITED_TOAST_ID()` — Toast id of the "backend stopped" hint; a successful restart closes it.
+- `isTauriWindow()`
+- `invokeTauri()`
+- `readCurrentToken()` — The token of the backend that runs now, or '' while there is none yet.
+- `adoptToken()` — Use `token` from now on, lift the "session expired" latch and tell the App.
 
 ### `frontend/src/audio/AudioRegion.js`
 
