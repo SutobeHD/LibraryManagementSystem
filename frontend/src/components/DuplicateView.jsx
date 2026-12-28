@@ -26,6 +26,7 @@
  *   4. Cancel → POST /api/duplicates/cancel; finished fingerprints stay cached
  *   5. Show groups
  * On mount GET /api/duplicates/latest re-attaches to a running scan or shows the last result.
+ * A scan that was cancelled or failed brings the last finished result back (last_done_job_id).
  *
  * Design: Melodex tokens (mx-*, ink-*, amber2, bad/ok).
  */
@@ -65,6 +66,7 @@ import {
     mergeSummary,
     playsByPath,
     samePath,
+    scanEndNote,
 } from '../utils/duplicateMaster';
 import { announceLibraryTracksChanged } from '../utils/libraryEvents';
 import {
@@ -668,6 +670,24 @@ const ScanProgress = ({ progress }) => {
     );
 };
 
+/**
+ * The last finished scan with its groups, or null. `latest` is the answer of
+ * /api/duplicates/latest when the caller already has it.
+ */
+const loadLastResult = async (latest = null) => {
+    try {
+        const newest = latest ?? (await api.get('/api/duplicates/latest')).data?.data;
+        if (newest?.status === 'done') return newest;
+        const id = newest?.last_done_job_id;
+        if (!id) return null;
+        const res = await api.get('/api/duplicates/results', { params: { job_id: id } });
+        return { ...res.data?.data, job_id: id };
+    } catch (e) {
+        log('warn', 'last scan result not loaded', e);
+        return null;
+    }
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 //  Main view
 // ─────────────────────────────────────────────────────────────────────────────
@@ -699,8 +719,11 @@ const DuplicateView = () => {
         }
     }, []);
 
-    /** Apply one job snapshot; returns true once the job reached a final state. */
-    const applyJob = useCallback((data, { quiet = false } = {}) => {
+    /**
+     * Apply one job snapshot; returns true once the job reached a final state.
+     * `last`: the earlier result to show again when this job ended without one.
+     */
+    const applyJob = useCallback((data, { quiet = false, last = null } = {}) => {
         if (data.status === 'running') {
             setScanning(true);
             setScanProgress({
@@ -715,26 +738,29 @@ const DuplicateView = () => {
         setScanning(false);
         setCancelling(false);
         setScanProgress(null);
-        if (data.status === 'done') {
-            const g = data.groups || [];
+        const shown = data.status === 'done' ? data : last;
+        const g = shown?.groups || [];
+        if (shown) {
             setGroups(g);
             setPlays({});
-            setFinishedAt(data.finished_time || null);
+            setFinishedAt(shown.finished_time || null);
             setClassFilter('all');
             setSelectedGroupIdx(0);
+            // Play counts are read again by the id of the result on screen.
+            if (shown.job_id) setJobId(shown.job_id);
+        }
+        if (data.status === 'done') {
             log('info', `scan done: ${g.length} groups`);
             if (!quiet) {
                 if (g.length === 0) toast.success('No duplicates found');
                 else toast.success(`Found ${g.length} duplicate group(s)`);
             }
         } else if (data.status === 'cancelled') {
-            setScanNote(
-                `Scan cancelled after ${data.done ?? 0} of ${data.total ?? 0} files. ` +
-                    'Finished fingerprints are cached, so the next scan continues from there.'
-            );
+            setScanNote(scanEndNote(data, last));
             if (!quiet) toast('Duplicate scan cancelled');
         } else if (data.status === 'error') {
             setScanError(data.error || 'Scan error');
+            setScanNote(scanEndNote(data, last));
             log('error', 'scan job errored', data.error);
         }
         return true;
@@ -755,7 +781,12 @@ const DuplicateView = () => {
                     if (gen !== pollGenRef.current) return;
                     failures = 0;
                     const data = res.data?.data;
-                    if (data) finished = applyJob(data);
+                    if (data) {
+                        const noResult = data.status === 'cancelled' || data.status === 'error';
+                        const last = noResult ? await loadLastResult() : null;
+                        if (gen !== pollGenRef.current) return;
+                        finished = applyJob(data, { last });
+                    }
                 } catch (e) {
                     if (gen !== pollGenRef.current) return;
                     failures += 1;
@@ -764,12 +795,14 @@ const DuplicateView = () => {
                         e?.response?.status === 404 ||
                         failures >= DUPLICATE_SCAN_MAX_POLL_FAILURES
                     ) {
-                        finished = true;
-                        setScanning(false);
-                        setCancelling(false);
-                        setScanProgress(null);
-                        setScanError(
-                            'Lost the scan (the backend stopped answering or restarted). Start it again.'
+                        const last = await loadLastResult();
+                        if (gen !== pollGenRef.current) return;
+                        finished = applyJob(
+                            {
+                                status: 'error',
+                                error: 'Lost the scan (the backend stopped answering or restarted). Start it again.',
+                            },
+                            { last }
                         );
                     }
                 }
@@ -784,32 +817,33 @@ const DuplicateView = () => {
 
     // Re-attach on mount: a scan keeps running when the view is left.
     useEffect(() => {
-        let gone = false;
+        // A scan started before the answer is in, or an unmount, bumps this.
+        const gen = pollGenRef.current;
         (async () => {
             try {
                 const res = await api.get('/api/duplicates/latest');
                 const data = res.data?.data;
-                if (gone || !data) return;
+                if (gen !== pollGenRef.current || !data) return;
                 if (data.status === 'running') {
                     setJobId(data.job_id);
                     applyJob(data);
                     pollJob(data.job_id);
-                } else if (data.status === 'done') {
-                    setJobId(data.job_id);
-                    applyJob(data, { quiet: true });
+                } else {
+                    const last = await loadLastResult(data);
+                    if (gen !== pollGenRef.current || !last) return;
+                    applyJob(data, { quiet: true, last });
                 }
             } catch (e) {
                 log('warn', 'latest scan lookup failed', e);
             }
         })();
-        return () => {
-            gone = true;
-            stopPolling();
-        };
+        return stopPolling;
     }, [applyJob, pollJob, stopPolling]);
 
     // ── Scan ─────────────────────────────────────────────────────────────────
     const startScan = useCallback(async () => {
+        stopPolling();
+        const gen = pollGenRef.current;
         setScanError(null);
         setScanNote(null);
         setGroups(null);
@@ -818,10 +852,9 @@ const DuplicateView = () => {
         setScanning(true);
         setScanProgress({ phase: 'library', done: 0, total: 0, cached: 0, failed: 0 });
 
-        const fail = (msg) => {
-            setScanError(msg);
-            setScanning(false);
-            setScanProgress(null);
+        const fail = async (error) => {
+            const last = await loadLastResult();
+            if (gen === pollGenRef.current) applyJob({ status: 'error', error }, { last });
         };
 
         // Load track paths from library
@@ -836,12 +869,12 @@ const DuplicateView = () => {
             log('info', `${trackPaths.length} track paths collected`);
         } catch (e) {
             log('error', 'failed to load tracks', e);
-            fail('Failed to load library tracks');
+            await fail('Failed to load library tracks');
             return;
         }
 
         if (trackPaths.length === 0) {
-            fail('No tracks in library to scan');
+            await fail('No tracks in library to scan');
             return;
         }
 
@@ -873,9 +906,9 @@ const DuplicateView = () => {
                 }
             }
             log('error', 'scan request failed', e);
-            fail(e?.response?.data?.detail || e.message || 'Scan failed');
+            await fail(e?.response?.data?.detail || e.message || 'Scan failed');
         }
-    }, [applyJob, pollJob]);
+    }, [applyJob, pollJob, stopPolling]);
 
     const cancelScan = useCallback(async () => {
         if (!jobId) return;
