@@ -101,6 +101,21 @@ class DuplicateStickIdError(Exception):
         super().__init__("Two connected sticks have the same ID, unplug one. Nothing was changed.")
 
 
+class StickSwappedError(Exception):
+    """During a sync the drive stopped being the stick the sync was started for."""
+
+    def __init__(self, label: str) -> None:
+        super().__init__(
+            f"Stick '{label}' was removed or replaced during the sync. "
+            f"The sync was stopped; plug it in again and sync once more."
+        )
+
+
+# The XML writer: audio files between two looks at the drive's serial
+# (`UsbSyncEngine.check_stick`). The OneLibrary writer looks before each track.
+_CHECK_STICK_EVERY_FILES = 5
+
+
 # STORAGE_BUS_TYPE (winioctl.h) -> the names PowerShell's Get-Disk prints.
 _STORAGE_BUS_NAMES = {
     0: "Unknown",
@@ -427,6 +442,25 @@ class UsbDetector:
             return {"label": "Unknown", "serial": 0, "filesystem": "Unknown"}
 
     @staticmethod
+    def _device_id(drive: str, serial: int) -> str:
+        """The id profiles are stored under. `drive` as ``E:\\``; it counts without a serial."""
+        return hashlib.md5(str(serial or drive).encode()).hexdigest()[:12]
+
+    @classmethod
+    def read_device_id(cls, drive: str) -> str | None:
+        """Id of what is mounted on this drive root right now, None when nothing answers.
+
+        Reads the volume serial only: no scan, no write test, no database opened.
+        """
+        # Per thread, as in `_probe_drive`: an empty card slot must not open a dialog.
+        with suppress(Exception):
+            _windll.kernel32.SetThreadErrorMode(0x0001, None)
+        vol = cls._get_volume_info(drive)
+        if not vol["serial"] and vol["filesystem"] in ("", "Unknown"):
+            return None
+        return cls._device_id(drive, vol["serial"])
+
+    @staticmethod
     def _get_drive_size(drive: str) -> dict:
         """Get total and free space for a drive."""
         try:
@@ -536,10 +570,18 @@ class UsbDetector:
     def find_connected(cls, device_id: str) -> dict | None:
         """The one device with this id in a fresh scan, None when absent.
 
+        Raises DuplicateStickIdError, see `only_hit`.
+        """
+        return cls.only_hit(cls.rescan(), device_id)
+
+    @staticmethod
+    def only_hit(devices: list[dict], device_id: str) -> dict | None:
+        """The one device with this id among `devices`, None when absent.
+
         The id comes from the volume serial, which an image copy shares. Raises
         DuplicateStickIdError then: the first hit could be the stick nobody picked.
         """
-        hits = [d for d in cls.rescan() if d["device_id"] == device_id]
+        hits = [d for d in devices if d["device_id"] == device_id]
         if len(hits) > 1:
             logger.warning(
                 "usb scan: id %s is on several drives: %s", device_id, [d["drive"] for d in hits]
@@ -663,7 +705,7 @@ class UsbDetector:
         trimmed_drive = drive.strip(":\\")
         label = vol["label"] or f"USB Drive ({trimmed_drive})"
 
-        device_id = hashlib.md5(str(vol["serial"] or drive).encode()).hexdigest()[:12]
+        device_id = cls._device_id(drive, vol["serial"])
         db_path = Path(drive) / cls.RB_DB_PATH if is_rb else None
         has_legacy = (Path(drive) / cls.LEGACY_PDB).exists() if is_rb else False
 
@@ -799,12 +841,12 @@ class UsbProfileManager:
     def resolve_connected(cls, device_id: str) -> dict | None:
         """Stored profile with the drive and filesystem its stick has right now.
 
-        Reset, sync, sync preview, settings read and settings write go through here;
-        UsbActions.update_all (Sync All) does not yet and still uses the stored letter.
-        Windows hands a free letter to the next stick, so the stored letter may belong to another one: only a fresh scan
-        that finds this ``device_id`` makes a letter usable. A drive whose probe timed
-        out is not in the scan and counts as absent. The filesystem has to be fresh
-        too: UsbSyncEngine picks the path-length limit from it.
+        Every action on a stick picked by its id goes through here: reset, sync, Sync All,
+        sync preview, eject, play history and counts, settings read and write.
+        Windows hands a free letter to the next stick, so the stored letter may belong to
+        another one: only a fresh scan that finds this ``device_id`` makes a letter usable.
+        A drive whose probe timed out is not in the scan and counts as absent. The
+        filesystem has to be fresh too: UsbSyncEngine picks the path-length limit from it.
 
         A profile on a folder never shows up in a scan and is returned as stored.
         None for an unknown id; raises StickNotConnectedError for an absent stick,
@@ -1036,9 +1078,12 @@ class UsbProfileManager:
 
     @classmethod
     def get_usb_contents(cls, device_id: str) -> dict[str, list[dict]]:
-        """Fetches tracks from both Library One (DeviceSQL) and Library Legacy (Legacy PDB/XML)."""
-        devices = UsbDetector.scan()
-        device = next((d for d in devices if d["device_id"] == device_id), None)
+        """Fetches tracks from both Library One (DeviceSQL) and Library Legacy (Legacy PDB/XML).
+
+        Raises DuplicateStickIdError when two connected sticks have this id. Reads only, so
+        the scan of the last seconds is enough: a fresh one opens every stick's database.
+        """
+        device = UsbDetector.only_hit(UsbDetector.scan(), device_id)
         if not device:
             return {
                 "library_one": [],
@@ -1524,6 +1569,10 @@ class UsbSyncEngine:
         # take from the stick instead of the library, and ANLZ tags the stick keeps.
         self.metadata_overlay: dict[str, dict] = {}
         self.anlz_keep: dict[str, dict] = {}
+        # Profile of the stick this engine writes to, set by the callers that sync one.
+        # `check_stick` compares its id with the drive; None = no check.
+        self.expected_stick: dict | None = None
+        self._files_since_check = 0
 
         # Filesystem-aware path limit:
         # FAT32  → 260 chars total (Windows MAX_PATH), 240 conservative limit
@@ -1546,6 +1595,27 @@ class UsbSyncEngine:
         logger.info(
             f"UsbSyncEngine: drive={usb_drive} filesystem={self.filesystem} path_limit={self.path_limit}"
         )
+
+    def check_stick(self) -> None:
+        """Raises StickSwappedError when the drive no longer holds the expected stick.
+
+        Called before each step that writes: Windows gives the letter of a pulled stick
+        to the next one, and the run would go on writing there. A folder used as a stick
+        has no serial and is never asked.
+        """
+        stick = self.expected_stick
+        if not stick or not stick.get("device_id") or _is_folder_path(self.usb_drive):
+            return
+        found = UsbDetector.read_device_id(str(self.usb_root))
+        if found == stick["device_id"]:
+            return
+        logger.error(
+            "usb_manager: sync stopped, %s holds %s instead of %s",
+            self.usb_root,
+            found or "nothing readable",
+            stick["device_id"],
+        )
+        raise StickSwappedError(stick.get("label") or stick["device_id"])
 
     def _ensure_usb_structure(self):
         """Create PIONEER directory structure on USB if missing, and ensure DB integrity."""
@@ -1766,6 +1836,11 @@ class UsbSyncEngine:
         if library_types is None:
             library_types = ["library_one", "library_legacy"]
         yield {"stage": "preparing", "message": "Preparing full sync...", "progress": 0}
+        try:
+            self.check_stick()
+        except StickSwappedError as e:
+            yield {"stage": "error", "message": str(e), "progress": -1}
+            return
         self._ensure_usb_structure()
         errors: list[str] = []
 
@@ -1773,6 +1848,7 @@ class UsbSyncEngine:
             did_sync = False
 
             with locked_sync(Path(profile["drive"])):
+                self.check_stick()
                 before = self._reset_metadata_baseline() if self.copy_new_audio else None
                 if "library_one" in library_types:
                     yield {
@@ -1787,6 +1863,7 @@ class UsbSyncEngine:
 
                 # Without a backup the stick's own library stays the only one: the XML step
                 # would replace rekordbox.xml and move the audio its database names.
+                self.check_stick()
                 if self.library_at_risk:
                     logger.warning("usb_manager: XML step left out, stick library not checked")
                     if not errors:
@@ -1806,6 +1883,7 @@ class UsbSyncEngine:
                         }
                     did_sync = True
                 if before is not None and not errors:
+                    self.check_stick()
                     self._seed_metadata_baseline(profile, library_types, before)
 
             if errors:
@@ -1860,6 +1938,7 @@ class UsbSyncEngine:
                 track_names=self.track_names,
             )
             writer.anlz_keep = self.anlz_keep
+            writer.check_stick = self.check_stick
             # `usb_write_legacy_pdb` (default True) controls whether the
             # legacy export.pdb / exportExt.pdb files are written alongside
             # the modern OneLibrary DB. The PDB writer was previously
@@ -1881,7 +1960,11 @@ class UsbSyncEngine:
                 copy_new_audio=self.copy_new_audio,
             ):
                 self.rows_left = event.get("rows_left") or self.rows_left
+                # The writer reports before each of its steps, and asks before each track.
+                self.check_stick()
                 yield event
+        except StickSwappedError:
+            raise
         except Exception as e:
             logger.error(f"OneLibrary sync failed: {e}", exc_info=True)
             yield {"stage": "error", "message": f"OneLibrary: {e}", "progress": -1}
@@ -1915,6 +1998,11 @@ class UsbSyncEngine:
             logger.info(f"Mirrored sync enabled. Syncing both formats for {profile.get('drive')}")
 
         yield {"stage": "preparing", "message": "Preparing playlist sync...", "progress": 0}
+        try:
+            self.check_stick()
+        except StickSwappedError as e:
+            yield {"stage": "error", "message": str(e), "progress": -1}
+            return
         self._ensure_usb_structure()
         errors: list[str] = []
 
@@ -1926,6 +2014,7 @@ class UsbSyncEngine:
             did_sync = False
 
             with locked_sync(Path(profile["drive"])):
+                self.check_stick()
                 before = self._reset_metadata_baseline() if self.copy_new_audio else None
                 if "library_one" in library_types:
                     yield {
@@ -1939,6 +2028,7 @@ class UsbSyncEngine:
 
                 # Without a backup the stick's own library stays the only one: the XML step
                 # would replace rekordbox.xml and move the audio its database names.
+                self.check_stick()
                 if self.library_at_risk:
                     logger.warning("usb_manager: XML step left out, stick library not checked")
                     if not errors:
@@ -1958,6 +2048,7 @@ class UsbSyncEngine:
                         }
                     did_sync = True
                 if before is not None and not errors:
+                    self.check_stick()
                     self._seed_metadata_baseline(profile, library_types, before)
 
             if errors:
@@ -2151,6 +2242,9 @@ class UsbSyncEngine:
         """
         if not self.copy_new_audio:
             return False
+        if self._files_since_check % _CHECK_STICK_EVERY_FILES == 0:
+            self.check_stick()
+        self._files_since_check += 1
         copied = True
         for event in self._copy_file_stream(src, dest):
             if event.get("stage") == "copy_skip":
@@ -2530,6 +2624,7 @@ class UsbSyncEngine:
                             f"Failed to export playlist {pl_id} to XML: {type(e).__name__}: {e}"
                         )
 
+            self.check_stick()
             # Remove stale .corrupt leftover from a previous failed sync before
             # writing the new file — otherwise the reader sees the old bad file.
             corrupt_path = target.with_suffix(".xml.corrupt")
@@ -2566,6 +2661,8 @@ class UsbSyncEngine:
                 "skipped_missing": skipped_missing,
                 "skipped_streaming": skipped_streaming,
             }
+        except StickSwappedError:
+            raise
         except Exception as e:
             logger.error(f"Library Legacy sync failed: {e}")
             yield {"stage": "error", "message": f"Library Legacy sync failed: {e}", "progress": -1}
@@ -2731,6 +2828,7 @@ class UsbSyncEngine:
                     ET.SubElement(node, "TRACK", Key=str(tid))
 
         # Atomic write
+        self.check_stick()
         corrupt_path = target.with_suffix(".xml.corrupt")
         if corrupt_path.exists():
             try:
@@ -2779,7 +2877,11 @@ class UsbSyncEngine:
         from .usb_metadata_sync import MetadataSync, SyncOptions
 
         types = library_types or ["library_one", "library_legacy"]
-        yield from MetadataSync(self, profile, options or SyncOptions()).run(types)
+        try:
+            self.check_stick()
+            yield from MetadataSync(self, profile, options or SyncOptions()).run(types)
+        except StickSwappedError as e:
+            yield {"stage": "error", "message": str(e), "progress": -1}
 
     def _reset_metadata_baseline(self) -> "WriteStart":
         """A normal sync rewrites every row from the library: the old metadata-sync
@@ -3056,7 +3158,22 @@ class UsbActions:
                 "progress": base_progress,
             }
 
-            engine = UsbSyncEngine(local_db_path, profile["drive"])
+            # The stored letter may belong to another stick by now, also since the scan
+            # above: an earlier device of this loop can take minutes.
+            try:
+                live = UsbProfileManager.resolve_connected(profile["device_id"])
+                if live is None:
+                    raise LookupError("The profile was deleted. Nothing was changed.")
+            except (StickNotConnectedError, DuplicateStickIdError, LookupError) as e:
+                yield {
+                    "stage": "error",
+                    "message": f"{profile.get('label') or profile['device_id']}: {e}",
+                    "progress": base_progress,
+                }
+                continue
+            profile = live
+            engine = UsbSyncEngine(local_db_path, profile["drive"], profile.get("filesystem", ""))
+            engine.expected_stick = profile
             sync_mode = profile.get("sync_mode", "full")
             # Always sync both formats — Rekordbox auto-detect (library_one)
             # AND legacy XML (library_legacy) — regardless of saved profile.

@@ -1317,6 +1317,7 @@ class MetadataSync:
                 raise PlanError(str(exc)) from exc
             if self.options.dry_run:
                 return plan, 0, []
+            self.engine.check_stick()  # the plan takes a while; its values go to master.db
             rows, backups = self._write_pc(plan)
             return plan, rows, backups
 
@@ -1538,6 +1539,7 @@ class MetadataSync:
         from .usb_manager import locked_sync
 
         logger.warning("usb_metadata_sync: full rewrite without a plan (%s)", why)
+        self.engine.check_stick()
         try:
             self.baseline_path.unlink(missing_ok=True)
         except OSError as exc:
@@ -1546,6 +1548,7 @@ class MetadataSync:
         ok = yield from self._rewrite(library_types, None)
         if not ok:
             return
+        self.engine.check_stick()
         try:
             with locked_sync(Path(self.engine.usb_root)):
                 self.seed(before)
@@ -1566,6 +1569,8 @@ class MetadataSync:
     # ── entry ────────────────────────────────────────────────────────────
 
     def run(self, library_types: list[str]) -> Generator[dict, None, None]:
+        from .usb_manager import StickSwappedError
+
         opts = self.options
         eng = self.engine
         self.library_types = list(library_types)
@@ -1671,6 +1676,16 @@ class MetadataSync:
             yield _error(
                 f"Sync incomplete: {len(missed)} value(s) did not land on the stick "
                 f"(e.g. {', '.join(missed[:3])}).{why} Baseline not updated; run {again}."
+            )
+            return
+        try:
+            eng.check_stick()
+        except StickSwappedError as exc:
+            if not pc_rows:
+                raise
+            yield _error(
+                f"{pc_rows} track(s) updated in the library (snapshot taken), but the sync "
+                f"was not finished: {exc}"
             )
             return
         try:

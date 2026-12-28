@@ -179,6 +179,7 @@ from .usb_manager import (
 from .usb_play_history import (
     PlayHistoryError,
     add_new_plays,
+    is_root_of,
     library_tracks,
     new_plays,
     read_stick_plays,
@@ -3971,6 +3972,7 @@ def evaluate_smart_pl(pid: str, light: bool = True) -> Response:
 
 class UsbHistoryReq(BaseModel):
     drive: str  # e.g. "E:\\"
+    device_id: str | None = None  # the stick `drive` has to be, else 409
 
 
 @app.post("/api/usb/history", dependencies=[Depends(require_session)])
@@ -3980,6 +3982,7 @@ def read_usb_history(r: UsbHistoryReq):
     played tracks in order. Reads only; `date` is null when the player stored none.
     """
     root = stick_root(r.drive)
+    _require_stick_root(r.device_id, root)
     stick = read_stick_plays(root)
     if not stick.read and not stick.warnings:
         raise HTTPException(404, f"No exportLibrary.db or export.pdb on {root}")
@@ -6132,6 +6135,7 @@ class UsbSyncReq(BaseModel):
 
 class UsbEjectReq(BaseModel):
     drive: str
+    device_id: str | None = None  # the stick the user confirmed `drive` for
 
 
 class UsbResetReq(BaseModel):
@@ -6181,8 +6185,11 @@ def usb_delete_profile(device_id: str):
 
 @app.get("/api/usb/{device_id}/contents")
 def usb_get_contents(device_id: str):
-    """Get the tracks currently existing on the referenced USB stick."""
-    tracks = UsbProfileManager.get_usb_contents(device_id)
+    """Get the tracks currently existing on the referenced USB stick. 409: its id is not unique."""
+    try:
+        tracks = UsbProfileManager.get_usb_contents(device_id)
+    except DuplicateStickIdError as e:
+        raise HTTPException(409, str(e)) from None
     return {"status": "success", "tracks": tracks}
 
 
@@ -6213,6 +6220,35 @@ def _connected_profile(device_id: str) -> dict:
     if not profile:
         raise HTTPException(404, "Profile not found")
     return profile
+
+
+def _live_stick(device_id: str) -> tuple[str, str]:
+    """(drive, label) of a stick right now, with or without a profile. 409 absent or not unique."""
+    if UsbProfileManager.get_profile(device_id):
+        found = _connected_profile(device_id)
+    else:
+        try:
+            found = UsbDetector.find_connected(device_id) or {}
+        except DuplicateStickIdError as e:
+            raise HTTPException(409, str(e)) from None
+    label = found.get("label") or device_id
+    if not found.get("drive"):
+        raise HTTPException(409, str(StickNotConnectedError(label)))
+    return found["drive"], label
+
+
+def _require_stick_root(device_id: str | None, root: Path, xml_path: str = "") -> None:
+    """409 unless `root` is where this stick is mounted now; 400 for an XML outside `root`.
+
+    Without a `device_id` only the XML path is checked.
+    """
+    if device_id:
+        drive, label = _live_stick(device_id)
+        if not is_root_of(drive, root):
+            logger.warning("[USB] %s is on %s, not on %s: refused", device_id, drive, root)
+            raise HTTPException(409, str(StickNotConnectedError(label)))
+    if xml_path and not Path(xml_path).resolve().is_relative_to(root.resolve()):
+        raise HTTPException(400, "The XML file is not on this stick. Nothing was changed.")
 
 
 def _get_or_create_profile(device_id: str) -> dict:
@@ -6260,6 +6296,7 @@ def usb_sync(r: UsbSyncReq):
     # will fall back to OneLibrary writer which reads from db wrapper directly).
     db_path = getattr(db.active_db, "db_path", None) or getattr(db.active_db, "xml_path", None)
     engine = UsbSyncEngine(str(db_path), profile["drive"], profile.get("filesystem", ""))
+    engine.expected_stick = profile
     results = []
     # Always export both formats so Rekordbox + CDJs auto-detect the stick.
     # Legacy callers that passed only one type are upgraded silently — the
@@ -6313,8 +6350,18 @@ def usb_sync_all():
 
 @app.post("/api/usb/eject", dependencies=[Depends(require_session)])
 def usb_eject(r: UsbEjectReq):
-    """Safely eject a USB drive."""
-    return UsbActions.eject(r.drive)
+    """Safely eject a USB drive.
+
+    With `device_id`: 409 when that stick is absent, its id is not unique, or it is not on
+    the `drive` the user confirmed (Windows gave the letter to another stick meanwhile).
+    """
+    if not r.device_id:
+        return UsbActions.eject(r.drive)
+    drive, label = _live_stick(r.device_id)
+    if not is_root_of(drive, stick_root(r.drive)):
+        logger.warning("[USB] eject: %s is on %s, not on %s", r.device_id, drive, r.drive)
+        raise HTTPException(409, str(StickNotConnectedError(label)))
+    return UsbActions.eject(drive)
 
 
 @app.post("/api/usb/reset", dependencies=[Depends(require_session)])
@@ -8014,12 +8061,13 @@ class PlayCountResolveRequest(BaseModel):
     resolutions: list[PlayCountResolveItem] = []
     usb_root: str
     usb_xml_path: str = ""
+    device_id: str | None = None  # the stick `usb_root` has to be, else 409
     # Add the new plays of the stick's own history; the server reads them again.
     history: bool = False
 
 
 @app.get("/api/usb/playcount/diff")
-def usb_playcount_diff(usb_root: str, usb_xml_path: str = ""):
+def usb_playcount_diff(usb_root: str, usb_xml_path: str = "", device_id: str | None = None):
     """
     Plays on a USB drive against the play counts of the PC library.
 
@@ -8027,6 +8075,7 @@ def usb_playcount_diff(usb_root: str, usb_xml_path: str = ""):
     track played since the last sync (PC count + new plays), `history` the sessions.
     `source` "xml": no session on the stick, but the XML this app writes: the three-way
     diff of both counts. `source` "none": neither.
+    With `device_id`: 409 when `usb_root` is not where that stick is mounted now.
 
     Returns:
       {status, data: {source, auto: [...], conflicts: [...], last_sync_ts, history,
@@ -8035,8 +8084,9 @@ def usb_playcount_diff(usb_root: str, usb_xml_path: str = ""):
     logger.info("[USB-PC] playcount diff: usb_root=%s xml=%s", usb_root, usb_xml_path)
     if not db.loaded:
         raise HTTPException(status_code=400, detail="Library not loaded")
+    root = stick_root(usb_root)
+    _require_stick_root(device_id, root, usb_xml_path)
     try:
-        root = stick_root(usb_root)
         stick = read_stick_plays(root)
         live = _live_master_db_path() is not None
         if stick.sessions:
@@ -8081,12 +8131,17 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
     read again and added to master.db (``new_plays`` in the result). On the stick only
     the app's own sync file changes. 409 without a live library.
 
-    Request body: {resolutions: [...], usb_root, usb_xml_path, history}
+    With ``device_id``: 409 when ``usb_root`` is not where that stick is mounted now.
+
+    Request body: {resolutions: [...], usb_root, usb_xml_path, device_id, history}
     Returns: {status, data: {committed, usb_updated, pc_db_skipped, errors}}
     """
     _reject_while_rekordbox_runs("syncing play counts")
     if body.history:
         master_db = _require_live_master_db("Counting plays")
+    # In a thread: it scans the drives.
+    root = stick_root(body.usb_root)
+    await asyncio.to_thread(_require_stick_root, body.device_id, root, body.usb_xml_path)
     live_db_path = _live_master_db_path()
     pc_db_path = str(live_db_path) if live_db_path is not None else None
     logger.info(
@@ -8099,7 +8154,7 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
 
         def _resolve() -> dict:
             if body.history:
-                return add_new_plays(stick_root(body.usb_root), db, master_db)
+                return add_new_plays(root, db, master_db)
             return resolve_playcounts(resolutions_dicts, pc_db_path, body.usb_xml_path)
 
         result = await asyncio.get_event_loop().run_in_executor(None, _resolve)

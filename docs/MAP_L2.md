@@ -2149,13 +2149,16 @@ USB Device Manager for Rekordbox Editor Pro.
 - `StickNotConnectedError` — The profile's stick is not in a fresh scan; its stored drive letter must not be used.
 - `StickUnclearError` — The stored drive hangs and another drive has the id: that one may be an image copy.
 - `DuplicateStickIdError` — Two connected volumes share a serial (one is an image of the other): no way to pick.
+- `StickSwappedError` — During a sync the drive stopped being the stick the sync was started for.
 - `refuse_reason_for_format()` — Why ``drive`` must not be formatted, or None if it may be.
 - `locked_sync()` — Req 24: Prevent concurrent access via explicit lock file.
 - `UsbDetector` — Scans Windows drives for Rekordbox-formatted USB devices.
+- `  UsbDetector.read_device_id()` — Id of what is mounted on this drive root right now, None when nothing answers.
 - `  UsbDetector.is_rekordbox_usb()` — Check if a drive has a PIONEER/rekordbox structure.
 - `  UsbDetector.scan()` — Scan all removable drives and return Rekordbox USB info.
 - `  UsbDetector.rescan()` — Scan without the cache.
 - `  UsbDetector.find_connected()` — The one device with this id in a fresh scan, None when absent.
+- `  UsbDetector.only_hit()` — The one device with this id among `devices`, None when absent.
 - `  UsbDetector.is_hanging()` — True when the last scan got no answer from this drive (``F:`` or ``F:\``).
 - `  UsbDetector.initialize_usb()` — Creates the PIONEER/rekordbox directory structure on the drive.
 - `UsbProfileManager` — Manages per-device sync profiles stored on disk.
@@ -2170,6 +2173,7 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbProfileManager.save_settings()`
 - `  UsbProfileManager.get_usb_contents()` — Fetches tracks from both Library One (DeviceSQL) and Library Legacy (Legacy PDB/XML).
 - `UsbSyncEngine` — Smart sync engine that performs diff-based synchronization
+- `  UsbSyncEngine.check_stick()` — Raises StickSwappedError when the drive no longer holds the expected stick.
 - `  UsbSyncEngine.calculate_diff()` — What a sync would change on the stick.
 - `  UsbSyncEngine.sync_collection()`
 - `  UsbSyncEngine.sync_playlists()`
@@ -2326,6 +2330,7 @@ What players recorded on a stick: played tracks per session, and which of them a
 - `StickPlays` — All sessions with a play in them, and every track row of the stick.
 - `session_date()` — ISO date in a list name ("2026-12-19", "20261219"), None without a valid one.
 - `stick_root()` — `E:` means the root of the drive, not the current folder on it.
+- `is_root_of()` — `drive` (``E:``, ``E:/`` or a folder) and `usb_root` are the same place.
 - `read_stick_plays()` — Every session on the stick.
 - `library_tracks()` — The library's tracks the way the play-count diff compares them.
 - `NewPlays` — The stick's plays against the library: what a sync would add.
@@ -8917,6 +8922,35 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `test_real_history_rows_survive_resync()`
 - `test_lists_with_empty_columns_are_read()` — The history columns accept NULL, and rbox then refuses to list the table.
 
+### `tests/test_usb_identity_everywhere.py`
+
+Sync All, eject, play history, play counts and contents keep to the picked stick.
+
+- `engines()`
+- `test_sync_all_follows_a_moved_stick()` — A went from E to F, B is on E now and has no profile.
+- `test_sync_all_leaves_the_stick_on_an_old_letter_alone()` — A was there when the run started; B has its letter by the time A's turn comes.
+- `test_sync_all_touches_neither_of_two_sticks_with_one_id()`
+- `test_sync_all_goes_on_when_a_profile_is_deleted_meanwhile()`
+- `test_a_single_sync_tells_the_engine_its_stick()`
+- `ejected()` — PowerShell calls; none is run.
+- `test_eject_takes_the_stick_with_the_id()`
+- `test_eject_refuses_any_other_stick()`
+- `test_eject_without_an_id_works_as_before()`
+- `played()` — B, with one session on it, is mounted where A was when the view opened.
+- `test_plays_of_another_stick_are_refused()`
+- `test_plays_of_the_right_stick_are_counted()`
+- `test_plays_of_a_folder_stick_need_no_scan_hit()`
+- `test_an_xml_outside_the_stick_is_refused()`
+- `test_plays_use_the_profile_of_the_mounted_stick()` — Both sticks were on Q: at some time; the scan says which one is there now.
+- `test_contents_of_two_sticks_with_one_id_are_refused()`
+- `drive()`
+- `test_a_sync_stops_when_the_stick_changes()`
+- `test_a_sync_writes_no_track_after_the_swapped_one()` — A pull can break the open database: each track fails then, and none is reported.
+- `test_a_swap_during_the_last_steps_leaves_the_other_stick_alone()` — Without the old format its files are deleted; the database is opened once more.
+- `test_a_legacy_sync_stops_between_two_files()` — Only the XML writer runs, so it copies the audio itself.
+- `test_a_metadata_sync_stops_when_the_stick_changes()`
+- `test_a_sync_of_the_right_stick_and_of_a_folder()` — The stick that stays is checked and finished; a folder stick is never asked.
+
 ### `tests/test_usb_lookup_batching.py`
 
 Batched master.db lookups in the USB scan / diff / legacy-export paths.
@@ -9034,6 +9068,7 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_manual_pc_main_category_choice_keeps_unticked_values_on_the_stick()`
 - `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`
 - `test_usb_main_pull_makes_the_next_stick_sync_rebuild_export_pdb()` — A CDJ edit lands in exportLibrary.db only; USB is Main writes no stick file.
+- `test_a_swapped_stick_after_a_library_write_says_what_landed()` — The stick goes after smart mode wrote the library: the last event says both.
 - `test_stick_write_failure_after_a_library_write_says_what_landed()` — Smart writes the library first, then the stick.
 - `test_row_a_full_stick_left_behind_is_written_by_the_next_metadata_sync()` — A normal sync cannot copy a played track's changed file: the row stays, and the
 - `test_metadata_sync_reports_a_row_it_could_not_write()`
