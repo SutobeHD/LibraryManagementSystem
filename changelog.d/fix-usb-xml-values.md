@@ -1,0 +1,9 @@
+- USB sticks:
+  - Fixed: the stick's rekordbox.xml carries the star rating on the scale
+    Rekordbox reads (51 per star). It held 0-5, which Rekordbox takes for no
+    stars.
+  - Fixed: with a Rekordbox library, that file also carries the genre. Track
+    colours are written with both kinds of library.
+  - Fixed: with an XML library, every rated track had 5 stars on the stick.
+    It now gets the stars it has in the library, and a changed rating is
+    noticed by the metadata sync.

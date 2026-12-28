@@ -1338,6 +1338,30 @@ def _stick_xml_key(raw: str | None) -> str:
     return "" if key.isdigit() else key
 
 
+# ``Colour`` of Rekordbox's XML format for the ColorID 1-8 (pink ... purple). Same table as
+# `database._COLOURS` (a test compares them); this module loads app.database only where it
+# needs the open library.
+_XML_COLOURS = {
+    1: "0xFF007F",
+    2: "0xFF0000",
+    3: "0xFFA500",
+    4: "0xFFFF00",
+    5: "0x00FF00",
+    6: "0x25FDE9",
+    7: "0x0000FF",
+    8: "0x660099",
+}
+
+
+def _xml_colour_attr(color_id: Any) -> dict[str, str]:
+    """`{"Colour": "0x..."}` for a TRACK element; empty for no colour or an unknown id."""
+    try:
+        colour = _XML_COLOURS.get(int(color_id or 0))
+    except (TypeError, ValueError):
+        return {}
+    return {"Colour": colour} if colour else {}
+
+
 class _NameLookup:
     """`id -> name` for one rbox entity table, fetched with ONE bulk query.
 
@@ -2254,6 +2278,8 @@ class UsbSyncEngine:
             # We use the local master.db to generate a clean XML
             import rbox
 
+            from .xml_generator import xml_rating
+
             db = rbox.MasterDb(str(self.local_path))
 
             # Simple XML generation
@@ -2308,6 +2334,7 @@ class UsbSyncEngine:
             artist_name_of = _NameLookup(db, "get_artists", "get_artist_by_id")
             album_name_of = _NameLookup(db, "get_albums", "get_album_by_id")
             key_name_of = _NameLookup(db, "get_keys", "get_key_by_id")
+            genre_name_of = _NameLookup(db, "get_genres", "get_genre_by_id")
 
             self.track_names.settle(
                 (
@@ -2484,6 +2511,8 @@ class UsbSyncEngine:
                 # rbox `bpm` is BPM x100, AverageBpm is plain BPM, and so is the overlay
                 # (a beat grid kept on the stick).
                 bpm = over["bpm"] if "bpm" in over else (getattr(t, "bpm", 0) or 0) / 100
+                # Stars 0-5 on both sides; the XML format counts 51 per star.
+                rating = xml_rating(over.get("rating", getattr(t, "rating", 0))) or 0
                 ET.SubElement(
                     collection,
                     "TRACK",
@@ -2494,9 +2523,11 @@ class UsbSyncEngine:
                     TotalTime=str(int(getattr(t, "length", 0) or 0)),
                     AverageBpm=f"{float(bpm or 0):.2f}",
                     Tonality=self._xml_safe(key_name_of(getattr(t, "key_id", None))),
-                    Rating=str(over.get("rating", getattr(t, "rating", 0) or 0)),
+                    Genre=self._xml_safe(genre_name_of(getattr(t, "genre_id", None))),
+                    Rating=str(rating),
                     Comments=self._xml_safe(over.get("comment", getattr(t, "commnt", "") or "")),
                     Location=loc_val,
+                    **_xml_colour_attr(over.get("color_id", getattr(t, "color_id", 0))),
                 )
                 if i % 10 == 0:
                     yield {
@@ -2584,6 +2615,7 @@ class UsbSyncEngine:
 
         from .database import db as global_db
         from .library_source import from_db
+        from .xml_generator import xml_rating
 
         source = from_db(global_db)
         all_tracks = list(source.iter_tracks())
@@ -2691,9 +2723,10 @@ class UsbSyncEngine:
                 Tonality=self._xml_safe(t.get("key", "")),
                 Genre=self._xml_safe(t.get("genre", "")),
                 Label=self._xml_safe(t.get("label", "")),
-                Rating=str(t.get("rating", 0)),
+                Rating=str(xml_rating(t.get("rating")) or 0),
                 Comments=self._xml_safe(t.get("comment", "")),
                 Location=loc_val,
+                **_xml_colour_attr(t.get("color_id")),
             )
             if i % 10 == 0:
                 yield {
