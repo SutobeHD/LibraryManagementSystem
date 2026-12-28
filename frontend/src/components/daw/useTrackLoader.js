@@ -6,9 +6,9 @@
  * (preferring the backend 3-band Butterworth waveform, falling back to client-side
  * BiquadFilter LOD).
  *
- * Skips the auto-load entirely when `skipNextAutoLoad.current === true` — that
- * flag is set by useDawProject.handleFileSelect after a .rbep open so the
- * 9 parsed edit regions aren't overwritten by a single default region.
+ * Skips the auto-load entirely when `skipNextAutoLoad.current` is the active track — set by
+ * useDawProject after a .rbep open so the 9 parsed edit regions aren't overwritten by a
+ * single default region.
  */
 import { useEffect } from 'react';
 import toast from 'react-hot-toast';
@@ -21,6 +21,7 @@ import { loadTrackCues } from '../../audio/trackCues';
 import AudioBandAnalyzer from '../../utils/AudioBandAnalyzer';
 import api, { fetchTrackBeatGrid } from '../../api/api';
 import { log } from '../../utils/log';
+import { trackFile, trackId as idOfTrack } from './useUnsavedGuard';
 
 /**
  * Convert backend waveform data ({low, mid, high} float arrays 0-1)
@@ -43,20 +44,23 @@ export default function useTrackLoader({
     dispatch,
     skipNextAutoLoad,
     loads,
+    mayReplace,
+    keepOpenTrack,
     hasInitialized,
 }) {
     useEffect(() => {
-        if (!activeTrack) return;
+        if (!activeTrack) return undefined;
 
         // Skip auto-load if the track was just hydrated from a .rbep project file.
         // handleFileSelect has already loaded the audio, parsed 9 edit regions, and
         // dispatched HYDRATE — running loadTrack() here would overwrite those regions
         // with a single default full-track region, making the export equal the original.
-        if (skipNextAutoLoad.current) {
-            skipNextAutoLoad.current = false;
-            log.debug('[DjEditDaw] Skipping auto-load — regions already hydrated from .rbep');
-            return;
+        if (skipNextAutoLoad.current === activeTrack) {
+            log.debug('[DjEditDaw] Skipping auto-load — already in the editor');
+            return undefined;
         }
+
+        let isActiveTrack = true;
 
         const loadTrack = async () => {
             const load = ++loads.current.requested; // see `loads` in useDawProject
@@ -69,13 +73,13 @@ export default function useTrackLoader({
                 // (lowercase). Older .rbep paths used `FilePath`/`filepath`/
                 // `Location`. Try all four so library-list double-clicks
                 // actually load instead of silently warning.
-                const filepath = track.FilePath || track.filepath || track.Location || track.path;
+                const filepath = trackFile(track);
                 if (!filepath) {
                     console.warn('[DjEditDaw] No filepath on track:', track);
                     return;
                 }
 
-                const trackId = track.TrackID || track.ID || track.id || '';
+                const trackId = idOfTrack(track);
                 const title = track.Title || track.title || '';
 
                 // The Rekordbox grid loads while the audio decodes. The light
@@ -105,8 +109,9 @@ export default function useTrackLoader({
                         ? gridTempoMap
                         : buildTempoMap(bpm, 0, audioBuffer.duration * 1000);
 
-                if (load < loads.current.shown) {
+                if (!(await mayReplace(load, () => toast.dismiss(toastId)))) {
                     toast.dismiss(toastId);
+                    if (isActiveTrack) keepOpenTrack();
                     return;
                 }
 
@@ -234,9 +239,13 @@ export default function useTrackLoader({
                 console.error('[DjEditDaw] Load failed:', err);
                 if (load < loads.current.shown) toast.dismiss(toastId);
                 else toast.error(`Failed to load: ${err.message}`, { id: toastId });
+                if (isActiveTrack) keepOpenTrack(); // so picking it again tries again
             }
         };
 
         loadTrack();
+        return () => {
+            isActiveTrack = false;
+        };
     }, [activeTrack]);
 }
