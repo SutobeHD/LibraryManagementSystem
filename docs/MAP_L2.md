@@ -6081,6 +6081,10 @@ Extended finder: scoring, library index, store, SoundCloud run and routes.
 - `test_not_longer_or_a_set()`
 - `test_other_numbers_are_another_song()`
 - `test_the_same_number_is_the_same_song()`
+- `test_a_shared_note_does_not_make_two_songs_one()`
+- `test_release_noise_keeps_two_songs_apart_without_an_artist_tag()`
+- `test_song_behind_the_artist_name_is_found()`
+- `test_song_names_that_look_like_a_note()`
 - `test_version_note_in_the_artist_field()`
 - `test_upload_by_someone_else_is_not_high()`
 - `test_odd_tags_never_raise()`

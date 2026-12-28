@@ -280,6 +280,69 @@ def test_the_same_number_is_the_same_song() -> None:
         assert hit.band == "high"
 
 
+#: Notes behind the title, without brackets.
+TAILS = [
+    "FREE DL",
+    "*Free Download*",
+    "*OUT NOW*",
+    "Official Video",
+    "Premiere",
+    "Live",
+    "Live FREE DL",
+    "Official Live Video",
+    "sped up",
+]
+
+
+@pytest.mark.parametrize("tail", TAILS)
+def test_a_shared_note_does_not_make_two_songs_one(tail: str) -> None:
+    own = (f"Nova - Song {tail}", "Nova", 200.0)
+    other = _score(f"Nova - Other Tune (Extended Mix) {tail}", "Nova", 380.0, mine=own)
+    assert other.band is None, other
+    same = _score(f"Nova - Song (Extended Mix) {tail}", "Nova", 380.0, mine=own)
+    assert same.band == "high", same
+
+
+@pytest.mark.parametrize("tail", ["FREE DL", "*Free Download*", "Official Video"])
+def test_release_noise_keeps_two_songs_apart_without_an_artist_tag(tail: str) -> None:
+    own = (f"Nova - Song {tail}", "", 200.0)
+    assert _score(f"Nova - Other Tune (Extended Mix) {tail}", "", 380.0, mine=own).band is None
+
+
+@pytest.mark.parametrize(
+    ("title", "band"),
+    [
+        ("Nova - Song (Extended Mix) FREE DL", "high"),
+        ("Nova - Song (Extended Mix) *Free Download*", "high"),
+        ("Nova - Song (Extended Mix) Official Audio", "high"),
+        ("Nova - Song Extended Mix", "high"),
+        ("Nova - Song Extended Mix FREE DL", "high"),
+        ("Nova - Song - Extended Mix FREE DL", "high"),
+        ("Nova - Song FREE DL", "medium"),
+        ("Nova - Song Official Video", "medium"),
+        ("Nova - Song Live FREE DL", None),
+        ("Nova - Song Kobalt Remix FREE DL", None),
+        ("Nova - Other Tune Extended Mix", None),
+    ],
+)
+def test_song_behind_the_artist_name_is_found(title: str, band: str | None) -> None:
+    assert _score(title, "Nova", 380.0).band == band
+
+
+@pytest.mark.parametrize(
+    ("own", "other"),
+    [
+        ("Studio 54 FREE DL", "Area 51 FREE DL"),
+        ("1999", "2001"),
+        ("With You", "With Me"),
+    ],
+)
+def test_song_names_that_look_like_a_note(own: str, other: str) -> None:
+    mine = (f"Nova - {own}", "Nova", 200.0)
+    assert _score(f"Nova - {other}", "Nova", 380.0, mine=mine).band is None
+    assert _score(f"Nova - {own}", "Nova", 380.0, mine=mine).band == "medium"
+
+
 def test_version_note_in_the_artist_field() -> None:
     assert _score("Song", "Nova, Extended Mix", 380.0).band == "high"
     assert _score("Song", "Nova, Kobalt Rework", 380.0).band is None
