@@ -4,7 +4,11 @@
     failed silently; now the choice opens at once and an error is shown.
   - Fixed: opening a large XML file (own path, reload, Settings > Library, after
     a backend restart) no longer ends in a false error after 10 seconds, and a
-    failed switch in the settings names the reason.
+    failed switch in the settings names the reason. The load button in the top
+    bar shows that it is working and names the reason when it fails.
+  - Fixed: after a mode switch in Settings > Library the header, the Library view,
+    the artists and the ranking show the library that is open now, or none, instead
+    of the tracks of the old one.
   - Fixed: a song that cannot be imported because the library file is not open
     is refused at once with the reason instead of after a full analysis.
   - Added: songs found in a watched folder while no library is open wait and are

@@ -9,6 +9,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import api from '../../api/api';
 import toast from 'react-hot-toast';
 import { HEARTBEAT_INTERVAL_MS, XML_IMPORT_TIMEOUT_MS } from '../../config/constants';
+import { announceLibrarySwitched } from '../../utils/libraryEvents';
 import { libraryErrorText } from '../../utils/xmlLibrary';
 import { Database, Shield, Folder, Plus, X, FolderOpen } from 'lucide-react';
 import { Toggle, Section, Field } from './SettingsControls';
@@ -68,6 +69,7 @@ const SettingsLibrary = ({ settings, setSettings }) => {
                 return;
             }
             setLibStatus((prev) => ({ ...prev, mode: res.data.mode }));
+            announceLibrarySwitched(res.data.mode);
             toast.success(`Switched to ${res.data.mode.toUpperCase()} mode`, { id });
             // Switched, but the XML file was not loaded; "missing" is normal before the first one.
             if (res.data.message)

@@ -96,7 +96,7 @@ import { connectTaskPolling } from './hooks/useTaskPolling';
 import useBackendLifecycle from './hooks/useBackendLifecycle';
 import useLibraryNotices from './hooks/useLibraryNotices';
 import { openRememberedMode } from './utils/rememberedMode';
-import { onLibraryTracksChanged } from './utils/libraryEvents';
+import { onLibrarySwitched, onLibraryTracksChanged } from './utils/libraryEvents';
 import { refreshTrack } from './utils/trackRefresh';
 import {
     createEmptyLibrary,
@@ -802,6 +802,8 @@ const App = () => {
         playlists: 0,
     });
     const [isInitialLoading, setIsInitialLoading] = useState(false);
+    // Part of the key of the kept-alive views that hold rows of the open library.
+    const [libraryEpoch, setLibraryEpoch] = useState(0);
 
     // Keep-alive views visited so far (see KEEP_ALIVE_VIEWS). Updated during
     // render, not in an effect, so the first visit mounts the view in the same
@@ -840,6 +842,20 @@ const App = () => {
     // Reload the library after a backend restart; "backend died" hint.
     useBackendLifecycle({ appMode, libraryStatus, setLibraryStatus, checkLibraryStatus });
     useLibraryNotices(appMode === 'xml');
+
+    // Settings > Library switched the mode: show what is open now, which may be nothing (XML
+    // file broken or missing). The kept views start afresh: their rows, open playlist and
+    // ranking queue belong to the other library, and its track ids mean other tracks here.
+    useEffect(
+        () =>
+            onLibrarySwitched((mode) => {
+                setAppMode(mode);
+                setLibraryEpoch((n) => n + 1);
+                setLibraryStatus({ loaded: false, mode, tracks: 0, playlists: 0 });
+                checkLibraryStatus();
+            }),
+        [checkLibraryStatus]
+    );
 
     const handleModeSelect = useCallback(async (mode) => {
         if (mode === 'xml') {
@@ -986,17 +1002,21 @@ const App = () => {
     );
 
     const handleLoadLibrary = useCallback(async () => {
+        const id = toast.loading('Loading library…');
         try {
             const res = await api.post('/api/library/load', null, {
                 timeout: XML_IMPORT_TIMEOUT_MS,
             });
             if (res.data.status === 'success') {
+                toast.success('Library loaded', { id });
                 checkLibraryStatus();
             } else {
-                toast.error('Failed to load library: ' + res.data.message);
+                toast.error(`Library not loaded: ${libraryErrorText(res, 'unknown error')}`, {
+                    id,
+                });
             }
         } catch (e) {
-            toast.error('Error loading library');
+            toast.error(`Library not loaded: ${libraryErrorText(e, 'unknown error')}`, { id });
         }
     }, [checkLibraryStatus]);
 
@@ -1239,7 +1259,10 @@ const App = () => {
                 <div className={`flex-1 min-h-0 w-full relative ${playerTrack ? 'pb-20' : ''}`}>
                     {/* Kept-alive views: mounted on first visit, then hidden. */}
                     {isKeptMounted('library') && (
-                        <ViewPane key="eb-library" active={activeView === 'library'}>
+                        <ViewPane
+                            key={`eb-library-${libraryEpoch}`}
+                            active={activeView === 'library'}
+                        >
                             <MetadataView
                                 mode={metadataMode}
                                 navSlot={activeView === 'library' ? libraryNavSlot : null}
@@ -1251,7 +1274,10 @@ const App = () => {
                         </ViewPane>
                     )}
                     {isKeptMounted('artists') && (
-                        <ViewPane key="eb-artist-hub" active={activeView === 'artists'}>
+                        <ViewPane
+                            key={`eb-artist-hub-${libraryEpoch}`}
+                            active={activeView === 'artists'}
+                        >
                             <ArtistHubView
                                 active={activeView === 'artists'}
                                 onSelectTrack={handleTrackSelect}
@@ -1272,7 +1298,10 @@ const App = () => {
                         </ViewPane>
                     )}
                     {isKeptMounted('ranking') && (
-                        <ViewPane key="eb-ranking" active={activeView === 'ranking'}>
+                        <ViewPane
+                            key={`eb-ranking-${libraryEpoch}`}
+                            active={activeView === 'ranking'}
+                        >
                             <RankingView
                                 active={activeView === 'ranking'}
                                 libraryStatus={libraryStatus}
