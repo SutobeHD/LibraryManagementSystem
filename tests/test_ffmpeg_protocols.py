@@ -94,6 +94,7 @@ def test_hls_download_runs_the_resolved_binary(monkeypatch):
         "resolve_for_protocols",
         lambda req: ResolvedFfmpeg(available=True, binary="full-ffmpeg", source="winget"),
     )
+    monkeypatch.setattr(dl, "_check_hls_playlist", lambda url, _token: (url, True))
     seen = []
 
     def fake_run(cmd, **_kw):
