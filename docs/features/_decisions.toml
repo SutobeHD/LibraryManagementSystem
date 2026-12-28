@@ -112,8 +112,9 @@ optionen = [
   "Knopf bei Labels und Alben ausblenden",
 ]
 empfehlung = "Nur in der App zusammenführen - der Knopf tut dann, was er verspricht, ohne Risiko für Rekordbox."
-status = "offen"
-datum = "2026-12-26"
+antwort = "Richtig zusammenführen (im Chat geklickt, dort erklärt als: Labels und Alben werden in der App wirklich zusammengelegt und lassen sich dort wieder trennen)"
+status = "beantwortet"
+datum = "2026-12-28"
 feature = "metadata-merge-consolidation"
 
 [[decision]]
