@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+    spaceAction,
     changedFields,
     changedMyTags,
     createSaveGate,
@@ -254,4 +255,12 @@ test('ranking filter and the reason for an empty queue', () => {
     assert.equal(emptyQueueText(0, 'unrated'), 'This source has no tracks.');
     assert.match(emptyQueueText(3, 'unrated'), /^All 3 tracks are already rated\./);
     assert.match(emptyQueueText(1, 'untagged'), /^Its only track is already commented\./);
+});
+
+test('space saves only in the visible Ranking view', () => {
+    const shown = { active: true, hasTrack: true, repeat: false };
+    assert.equal(spaceAction(shown), 'save');
+    assert.equal(spaceAction({ ...shown, repeat: true }), 'swallow');
+    assert.equal(spaceAction({ ...shown, active: false }), 'ignore');
+    assert.equal(spaceAction({ ...shown, hasTrack: false }), 'ignore');
 });

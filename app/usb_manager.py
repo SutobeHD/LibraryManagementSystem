@@ -1394,6 +1394,12 @@ def _note_error(event: dict, errors: list[str], prefix: str = "") -> None:
         errors.append(prefix + str(event.get("message", "")))
 
 
+#: The OneLibrary step ended without an error of its own (template missing).
+_LIBRARY_UNCHECKED = (
+    "the library on this stick could not be checked or backed up, so nothing was synced"
+)
+
+
 def _incomplete_sync_event(errors: list[str]) -> dict:
     """Last event of a sync in which a stage failed.
 
@@ -1511,6 +1517,9 @@ class UsbSyncEngine:
         # Track id -> reason, from the OneLibrary writer: tracks whose row on the stick
         # it left as the last sync wrote it. Their new values are not on the stick.
         self.rows_left: dict[str, str] = {}
+        # The OneLibrary step ended before it knew whose library the stick holds, or
+        # could not copy a foreign one (file in use, no space, a crash, no template).
+        self.library_at_risk = False
         # Metadata sync modes (usb_metadata_sync): row values per track id the writers
         # take from the stick instead of the library, and ANLZ tags the stick keeps.
         self.metadata_overlay: dict[str, dict] = {}
@@ -1776,7 +1785,13 @@ class UsbSyncEngine:
                         yield event
                     did_sync = True
 
-                if "library_legacy" in library_types or profile.get("sync_mirrored"):
+                # Without a backup the stick's own library stays the only one: the XML step
+                # would replace rekordbox.xml and move the audio its database names.
+                if self.library_at_risk:
+                    logger.warning("usb_manager: XML step left out, stick library not checked")
+                    if not errors:
+                        errors.append(_LIBRARY_UNCHECKED)
+                elif "library_legacy" in library_types or profile.get("sync_mirrored"):
                     yield {
                         "stage": "info",
                         "message": "Writing Legacy XML (rekordbox.xml)…",
@@ -1823,6 +1838,8 @@ class UsbSyncEngine:
         selected playlists (plus the folder ancestors needed to reach them).
         """
         self.rows_left = {}
+        self.library_at_risk = False
+        writer: Any = None
         try:
             from .database import db as global_db
             from .library_source import from_db
@@ -1868,6 +1885,22 @@ class UsbSyncEngine:
         except Exception as e:
             logger.error(f"OneLibrary sync failed: {e}", exc_info=True)
             yield {"stage": "error", "message": f"OneLibrary: {e}", "progress": -1}
+        finally:
+            safe = writer is not None and writer.library_safe
+            self.library_at_risk = not safe and self._stick_has_library()
+
+    def _stick_has_library(self) -> bool:
+        """A device database lies on the stick. One that cannot be looked at counts."""
+        for name in ("exportLibrary.db", "export.pdb"):
+            try:
+                if (self.usb_rb / name).stat().st_size:
+                    return True
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                logger.warning("usb_manager: %s on the stick not readable: %s", name, exc)
+                return True
+        return False
 
     def sync_playlists(
         self,
@@ -1904,7 +1937,13 @@ class UsbSyncEngine:
                         _note_error(event, errors)
                         yield event
 
-                if "library_legacy" in library_types or profile.get("sync_mirrored"):
+                # Without a backup the stick's own library stays the only one: the XML step
+                # would replace rekordbox.xml and move the audio its database names.
+                if self.library_at_risk:
+                    logger.warning("usb_manager: XML step left out, stick library not checked")
+                    if not errors:
+                        errors.append(_LIBRARY_UNCHECKED)
+                elif "library_legacy" in library_types or profile.get("sync_mirrored"):
                     yield {
                         "stage": "info",
                         "message": "Starting Legacy XML Playlist Sync...",
@@ -2052,16 +2091,22 @@ class UsbSyncEngine:
         Yields one progress event only when something actually happened — the
         counts come from the pass itself, never from an assumption.
         """
+        from .usb_history import kept_audio
         from .usb_one_library import relocate_audio_files
 
         if not planned:
             return
         # `planned` carries raw destinations: settle the folder spellings over the
         # whole plan first, then move what is already on the stick.
+        # Audio a library backup on the stick needs stays where it is.
+        self.folder_names.hold(kept_audio(self.usb_root))
         self.folder_names.settle(d for _, d in planned)
         planned = [(s, self.folder_names.apply(d)) for s, d in planned]
         report = relocate_audio_files(
-            self.usb_root, planned, contents_dir=self.usb_root / "Contents"
+            self.usb_root,
+            planned,
+            contents_dir=self.usb_root / "Contents",
+            names=self.folder_names,
         )
         if any(report[k] for k in ("relocated", "copied", "collisions", "errors")):
             yield {
