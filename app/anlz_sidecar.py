@@ -21,18 +21,15 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from platformdirs import user_cache_dir
-
 from .analysis_cache import DEFAULT_DEPTH
+from .data_dir import app_cache_dir
 
 logger = logging.getLogger(__name__)
-
-_APP_DIRNAME = "MusicLibraryManager"
 
 
 def anlz_cache_root() -> Path:
     """Root of the LMS ANLZ cache: the per-user cache dir, outside every music folder."""
-    return Path(user_cache_dir(_APP_DIRNAME, appauthor=False)) / "anlz"
+    return app_cache_dir() / "anlz"
 
 
 def _path_key(file_path: Path) -> str:

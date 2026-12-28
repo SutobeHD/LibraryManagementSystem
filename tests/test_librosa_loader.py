@@ -104,6 +104,7 @@ def app_data(monkeypatch) -> Iterator[Path]:
     """Empty APPDATA, NUMBA_CACHE_DIR unset. Not tmp_path: too long for MAX_PATH."""
     pytest.importorskip("librosa")
     root = Path(tempfile.mkdtemp())
+    monkeypatch.delenv("LMS_DATA_DIR")
     monkeypatch.setenv("APPDATA", str(root))
     monkeypatch.setenv("NUMBA_CACHE_DIR", "recorded, so that monkeypatch restores it")
     monkeypatch.delenv("NUMBA_CACHE_DIR")

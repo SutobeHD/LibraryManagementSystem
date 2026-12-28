@@ -86,6 +86,45 @@ await driver.executeScript("return window.localStorage.getItem('app-state')");
 
 ---
 
+## Backend on a copy of the library
+
+A test run needs `APPDATA` **and** `LMS_DATA_DIR`, and `TMPDIR` next to a running app. On Windows the app's own data folder does not follow `APPDATA` / `LOCALAPPDATA`: with those alone the run overwrites the session token of the running app and writes into its databases.
+
+What Windows answers without `LMS_DATA_DIR` (measured, `platformdirs` 4.2.2):
+
+| Set for the process | App's data folder |
+|---|---|
+| only `APPDATA` / `LOCALAPPDATA` | the real one |
+| `USERPROFILE`, a folder that contains `AppData/Local` | `AppData/Local/MusicLibraryManager` below it |
+| `USERPROFILE`, a folder without `AppData/Local` | a relative path, that is the working directory: the backend refuses to start |
+
+Use `LMS_DATA_DIR`: it does not depend on any of this. pytest needs nothing, `tests/conftest.py` sets it for the tests and their child processes.
+
+| Variable | Moves |
+|---|---|
+| `LMS_DATA_DIR` (absolute, created when missing) | `.session-token`, `auth.db`, `artists.db`, `metadata_fixer_log.db`, `quality_audit.db` (`LMS_QUALITY_DB` wins), `track_edits.db`, `Cache/anlz/`; also `fingerprints.db`, `covers/`, `edit-projects/`, `numba/`, which follow `APPDATA` without it |
+| `APPDATA` (the copy: holds `Pioneer/` and `MusicLibraryManager/`) | Rekordbox folders (`master.db`, `share/`, ANLZ), `MusicLibraryManager/format-swap-backups/`, `MusicLibraryManager/tag-write-backups/`, `LibraryManagementSystem/rekordbox` |
+| `TMPDIR` (must exist, else Python takes the next temp folder) | Python's temp folder, asked before `TEMP` / `TMP` on every system. At start the backend deletes every `rbpro_sc_*` file in it: in the shared folder that can be a SoundCloud download the running app has not moved yet |
+
+From a worktree, in Git Bash (`npm run dev` needs the same `LMS_DATA_DIR`, Vite reads the token file):
+
+```bash
+C="$(pwd -W)/tmp/copy"   # tmp/copy/Pioneer/rekordbox/master.db, share/, ...
+mkdir -p "$C/temp"
+APPDATA="$C" LMS_DATA_DIR="$C/MusicLibraryManager" TMPDIR="$C/temp" python -m app.main
+```
+
+A relative or empty value, a file, or a folder that cannot be created or written to stops the start (also a trailing space, which cmd adds with `set LMS_DATA_DIR=C:\x && ...`); so does a default folder that is not absolute, with an error that names `LMS_DATA_DIR`. Set the variable in the shell, not in `.env`: that file is read after the token has been written.
+
+**None of the three moves these:**
+- Files in the working directory: `settings.json`, `metadata_mappings.json`, `usb_profiles.json`, `app_data.json`, `usb_sync.log`, `logs/`, `exports/`, `temp_uploads/`, `music/` (with `download_registry.db`), `app_data/track_vectors.db`, `PRJ/`, `rekordbox.xml`. Start from a worktree, not from the checkout the real app runs in.
+- `~/.cache/rb_editor_pro/` (analysis, waveform and popularity caches). Set `USERPROFILE` (Linux/macOS: `HOME`) too if it must stay untouched.
+- `~/Music/LMS Import Originals` (import with "backup originals"): change `import_backup_dir` in the settings.
+- The OS keyring (SoundCloud login), and the audio files themselves: a copied `master.db` still names the real ones. Set `write_tags_to_files=false` before editing metadata.
+- Tauri debug build: `src-tauri/src/main.rs` reads the token from the default folder when it did not start the backend itself.
+
+---
+
 ## Picking a channel
 
 ```
