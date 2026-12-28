@@ -151,6 +151,7 @@
 | `frontend/src/api/scRefreshClassification.test.js` | node --test frontend/src/api/scRefreshClassification.test.js Pure predicate — no DOM, no axios, no resolver n… |
 | `frontend/src/audio/AudioRegion.js` | AudioRegion - Core data structure for non-destructive audio editing Each region represents a reference to a p… |
 | `frontend/src/audio/DawEngine.js` | DawEngine — Web Audio API Playback Engine Manages AudioContext lifecycle, audio loading, and region-based pla… |
+| `frontend/src/audio/DawEngine.test.js` | DawEngine with a fake AudioContext and a clock the test moves by hand. |
 | `frontend/src/audio/DawState.js` | DawState — Central state management for the DJ Edit DAW. |
 | `frontend/src/audio/RbepSerializer.js` | RbepSerializer — .rbep XML Parser/Serializer Handles the critical Beat ↔ Seconds conversion for Rekordbox Edi… |
 | `frontend/src/audio/RbepSerializer.test.js` | .rbep round trip: parse -> DAW state -> edit with the real dawReducer -> save -> parse. |
@@ -182,6 +183,8 @@
 | `frontend/src/components/artistHub/useArtistCatalogue.js` | Move one row into the bucket its new role renders in — the optimistic half of a pin. |
 | `frontend/src/components/artistHub/useArtistCatalogue.test.js` | node --import ./frontend/src/components/artistHub/useArtistCatalogue.test.resolver.mjs \ --test frontend/src/… |
 | `frontend/src/components/artistHub/useArtistDetailActions.js` | useArtistDetailActions — the click handlers of the artist detail view. |
+| `frontend/src/components/daw/clipboardGuards.js` | Would a paste or duplicate change the timeline at all? |
+| `frontend/src/components/daw/clipboardGuards.test.js` | Run from the project root: node --test frontend/src/components/daw/clipboardGuards.test.js |
 | `frontend/src/components/daw/dawProjectFlow.test.js` | Load, rename and save in the DAW: the real useDawProject + useTrackLoader + dawReducer + .rbep serialiser, wi… |
 | `frontend/src/components/daw/projectSave.js` | DAW Save: which file in the project folder a project goes to. |
 | `frontend/src/components/daw/projectSave.test.js` | DAW Save never replaces another project on a first save. |

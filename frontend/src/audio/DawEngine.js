@@ -51,7 +51,7 @@ function cancelIdleSuspend() {
     idleTimer = null;
 }
 
-/** Let the audio output sleep once nothing has played for IDLE_SUSPEND_MS. */
+// Let the audio output sleep once nothing has played for IDLE_SUSPEND_MS.
 function scheduleIdleSuspend() {
     cancelIdleSuspend();
     idleTimer = setTimeout(suspendIdleContext, IDLE_SUSPEND_MS);
@@ -121,7 +121,7 @@ export async function dispose() {
 const bufferCache = new Map();
 let latestLoad = 0;
 
-/** Keep only this track; a load that a newer one has overtaken is not kept. */
+// Keep only this track; a load that a newer one has overtaken is not kept.
 function cacheBuffer(filepath, audioBuffer, load) {
     if (load !== latestLoad) return;
     bufferCache.clear();
@@ -328,7 +328,7 @@ export async function playRegions(regions, sourceBuffer, fromTime, toTime = null
     endTimer = setTimeout(checkEnd, END_CHECK_MS);
 }
 
-/** The audio ran out by itself: same clean-up as a stop, then tell the caller. */
+// The audio ran out by itself: same clean-up as a stop, then tell the caller.
 function finishPlayback() {
     const onEnd = _onPlaybackEnd;
     stopPlayback();
