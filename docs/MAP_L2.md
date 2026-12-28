@@ -1676,6 +1676,7 @@ Rules-based "next track" ranking over the local library (feature ``recommender-r
 - `SeedNotAnalyzed` — The seed has no BPM or no readable key, so nothing can be ranked against it.
 - `to_camelot()` — Camelot code of a library key name; None when it is empty or not a key.
 - `TrackFeatures` — What the rules look at.
+- `bpm_or_none()`
 - `build_features()` — Features of every library track.
 - `Contributions` — Weighted subscores of one pair; their sum is the score.
 - `Reason`
@@ -1692,17 +1693,32 @@ Rules-based "next track" ranking over the local library (feature ``recommender-r
 - `Recommender` — Ranks one snapshot of the library.
 - `  Recommender.seed()` — The seed track; raises ``SeedNotFound`` / ``SeedNotAnalyzed``.
 - `  Recommender.local()` — Best ``limit`` library tracks after the seed, best first.
+- `  Recommender.soundcloud()` — Ranks the related tracks SoundCloud lists for the seed, given in its order.
 - `log_path()`
 - `log_event()` — Append one answered request as a JSON line (track ids only, no titles).
 
 ### `app/recommender_routes.py`
 
-``GET /api/recommend/local`` — which library track fits after this one.
+``GET /api/recommend/local`` and ``/soundcloud`` — which track fits after this one.
 
 - `SeedTrack`
 - `Recommendation`
 - `RecommendResponse`
+- `SoundCloudRecommendation` — ``track_id`` is ``soundcloud:tracks:<id>``, ``artist`` the uploader.
+- `SoundCloudResponse`
 - `recommend_local()` — Library tracks that mix well after ``track_id``, best first.
+- `recommend_soundcloud()` — Tracks SoundCloud lists as related to ``track_id`` (a library track), best fit first.
+
+### `app/recommender_soundcloud.py`
+
+SoundCloud side of the recommender: which SoundCloud track is the seed, what does
+
+- `LibraryMatcher` — Finds the library track that is the same recording as a SoundCloud track.
+- `  LibraryMatcher.find()` — Library id for a ``SC_TRACK_FIELDS`` dict, or None.
+- `owned_ids()` — ``sc_id`` -> library id for the related tracks that are already in the library.
+- `seed_sc_id()` — SoundCloud id of a library track; None when SoundCloud has no matching track.
+- `related_tracks()` — What SoundCloud lists next to ``sc_id``, in its order.
+- `features()` — The rule inputs of a SoundCloud track.
 
 ### `app/rekordbox_bridge.py`
 
@@ -7432,6 +7448,38 @@ Same library, seed and options: same rows in the same order.
 - `test_log_can_be_switched_off()`
 - `test_log_rotates_once()`
 - `test_log_failure_does_not_fail_the_answer()`
+
+### `tests/test_recommender_soundcloud.py`
+
+``GET /api/recommend/soundcloud``: finding the seed, ranking, owned tracks, cache, errors.
+
+- `get()`
+- `row()`
+- `sc()`
+- `FakeSoundCloud` — Answers by path; a value is the track list, an HTTP status or an exception.
+- `  FakeSoundCloud.related()`
+- `cloud()`
+- `lib()`
+- `ids()`
+- `test_requires_session()`
+- `test_answer()`
+- `test_limit_counts_after_the_owned_tracks()`
+- `test_bad_parameters()`
+- `test_seed_errors_ask_nothing()`
+- `test_event_log()`
+- `test_seed_downloaded_by_this_app()`
+- `test_seed_found_by_name()`
+- `test_seed_not_on_soundcloud()`
+- `test_nothing_to_show()`
+- `test_owned_tracks_can_be_shown()`
+- `test_a_download_is_owned_while_its_track_exists()`
+- `test_same_recording()`
+- `test_answers_are_kept_for_five_minutes()`
+- `test_cache_stays_small()`
+- `test_not_connected_is_no_401()` — The app answers a 401 with its login flow; this route must never open it.
+- `test_rejected_token_is_refreshed_once()`
+- `test_failures_are_readable_and_not_kept()`
+- `test_token_refresh_failures()`
 
 ### `tests/test_recommender_unit.py`
 

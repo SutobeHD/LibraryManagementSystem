@@ -4,7 +4,8 @@ Answers "which track of my library mixes well after this one" from data the libr
 already holds: key, BPM, genre, MyTags and, where known, brightness. Every rule gives a
 subscore in ``[0, 1]``; the score is their weighted sum. No audio is opened, nothing is
 learned, nothing is random: the same library, seed and options always give the same rows
-in the same order. HTTP side: ``app/recommender_routes.py``.
+in the same order. HTTP side: ``app/recommender_routes.py``; reads from
+SoundCloud: ``app/recommender_soundcloud.py``.
 
 Rules (plan: ``docs/research/implement/inprogress_recommender-rules-baseline.md``):
 
@@ -159,7 +160,7 @@ class TrackFeatures(NamedTuple):
     streaming: bool = False
 
 
-def _bpm_or_none(value: Any) -> float | None:
+def bpm_or_none(value: Any) -> float | None:
     try:
         bpm = float(value or 0)
     except (TypeError, ValueError):
@@ -192,7 +193,7 @@ def build_features(
                 id=tid,
                 title=t.get("Title") or "",
                 artist=t.get("Artist") or "",
-                bpm=_bpm_or_none(t.get("BPM")),
+                bpm=bpm_or_none(t.get("BPM")),
                 camelot=camelot[key],
                 genre=(t.get("Genre") or "").strip(),
                 mytag_ids=frozenset(map(str, tags)) if tags else frozenset(),
@@ -396,6 +397,28 @@ class Recommender:
         return [
             score_pair(seed, cand, weights, bpm_tol, key_strict, self.tag_names) for cand in best
         ]
+
+    def soundcloud(
+        self, seed_id: str, related: list[TrackFeatures], limit: int = 20
+    ) -> list[ResultRow]:
+        """Ranks the related tracks SoundCloud lists for the seed, given in its order.
+
+        Same rules and weights as ``local``, but ``MIN_REASONS`` does not apply: most
+        SoundCloud tracks carry no BPM or key, and being listed is a reason of its own. Ties
+        keep SoundCloud's order. A recording is listed once.
+        """
+        seed = self.seed(seed_id)
+        rows = []
+        taken = {_recording(seed)}
+        for place, cand in enumerate(related, start=1):
+            name = _recording(cand)
+            if name is not None and name in taken:
+                continue
+            taken.add(name)
+            row = score_pair(seed, cand, WEIGHTS_PRESETS["key_first"], tag_names=self.tag_names)
+            row.reason_records.append(Reason("soundcloud", 0.0, f"SoundCloud related #{place}"))
+            rows.append(row)
+        return sorted(rows, key=lambda r: -r.score)[:limit]
 
 
 def _recording(track: TrackFeatures) -> tuple[str, str] | None:
