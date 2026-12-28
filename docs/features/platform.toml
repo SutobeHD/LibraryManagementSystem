@@ -205,10 +205,11 @@ group = "Performance"
 name = "Performance-Overhaul"
 status = "research"
 research = "performance-overhaul"
+branch = "docs/plan-performance-overhaul"
 desc = "Spürbare Langsamkeit beseitigen (Scroll, Tabwechsel, Playlist-Expand, USB, Start) - 48 Hotspots belegt, 17 davon am 2026-11-08 in 11 PRs (#62-#73) behoben."
 related = ["track-table", "usb-sync-engine", "workspace-topbar-nav", "multiband-waveform-data"]
-todo = ["/api/library/tracks paginieren + GZip (light=true existiert)", "/api/usb/sync als SSE + Export parallel", "load_library vom Event-Loop, 2-s-Splash weg", "Profiler-Baselines (OQ16) nachholen"]
-notes = "Code der 11 PRs liegt auf claude/dreamy-planck-w7771v (PR 60), siehe Teile unten. Virtualisierung ohne neue Dependency (hand-rolled). Research-Doc steht in drafting_ (Pipeline tot); Lifecycle-Zeile 2026-11-08 fasst den Stand zusammen."
+todo = ["Freigabe des Plans abwarten, dann Schritt 1: zweites Laden beim Start überspringen", "Schritt 2: Beatgrids kompakt im Speicher", "USB-Sync: Fortschritt anzeigen (Events gibt es schon in sync_*) und paralleles Kopieren mit echtem Stick messen, eigener Plan", "Installierte App: Start mit One-File-Sidecar messen (laut Code-Kommentar rund 8 s Entpacken)", "Renderzeit der Tabelle in WebView2 neu messen"]
+notes = "2026-12-28 an Kopie mit 5075 Tracks gemessen (Median aus 3, unter Last, ohne Browser und ohne Stick): Health 7,8 s, Listendaten 8,8 s, Beatgrids fertig 80,6 s, Speicher 1183 MB. Drei Ursachen: Programmstart, doppeltes Laden, ein Dict pro Beat. Entfallen nach Messung: Seiten, GZip, Client-Cache, Splash. Plan wartet auf Freigabe. Code der 11 PRs liegt auf claude/dreamy-planck-w7771v (PR 60), siehe Teile unten. Virtualisierung ohne neue Dependency (hand-rolled)."
 
 [[feature]]
 id = "perf-backend-quickwins"

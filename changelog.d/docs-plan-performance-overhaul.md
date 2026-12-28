@@ -1,0 +1,2 @@
+- Docs:
+  - Changed: performance-overhaul is measured on a library copy (5,075 tracks) and its plan waits for approval: load the library once per start instead of twice, keep beat grids compact in memory; pages, GZip, client cache and the splash timer dropped by measurement

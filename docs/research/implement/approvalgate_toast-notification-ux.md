@@ -49,7 +49,7 @@ Toast-Notifications überarbeiten. Problem: gleicher Button mehrfach geklickt er
 - **Shipped:** design commit `69a80d4` already made the react-hot-toast box square and panel-coloured (`frontend/src/main.jsx:1352-1360`) → part 3 of the idea is half done.
 - **Shipped:** `useLibraryNotices` = good pattern: fixed id per notice + long duration (`frontend/src/hooks/useLibraryNotices.js`, `frontend/src/config/constants.js:242`).
 - **Shipped:** `ImportProgressBanner` on every screen = seed of a job display (`frontend/src/components/ImportProgressBanner.jsx`).
-- **Active research:** [drafting_performance-overhaul](../research/drafting_performance-overhaul.md) — no conflict; toasts must not re-render the lists.
+- **Active research:** [approvalgate_performance-overhaul](approvalgate_performance-overhaul.md) — no conflict; toasts must not re-render the lists.
 - **Superseded / abandoned:** none found.
 - **External precedent:** sonner, Carbon, React Spectrum, NN/G, WCAG 2.2 → see Findings. rekordbox / serato / traktor behaviour: not checked, no source.
 
@@ -550,6 +550,6 @@ Required by `archived/*`. Stage 4 Doc-Sync-Agent populates the checklist; user s
 
 - Code: `frontend/src/main.jsx:1347`, `frontend/src/components/ToastContext.jsx`, `frontend/src/components/ImportProgressBanner.jsx`
 - External docs: see Findings F3
-- Related research: drafting_performance-overhaul
+- Related research: approvalgate_performance-overhaul
 - Supersedes: none
 - Superseded by: none

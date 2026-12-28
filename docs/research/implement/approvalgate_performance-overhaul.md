@@ -30,6 +30,9 @@ superseded_by: []
 - 2026-11-08 — `research/drafting_` — note only, state unchanged (pipeline inactive since 2026-06). 17 hotspots fixed outside the pipeline: 11 PRs (#62–#73) merged into the PR #60 integration branch `claude/dreamy-planck-w7771v`. Done: TrackTable windowing (hand-rolled, 0 deps), lazy-mount views + shared task poller, DAW playhead store, Ranking 1 decode/track, waveform off-loop + cache, stream generators sync, librosa/numpy lazy at boot, duplicate scan parallel + O(n), `hide_streaming` cache + coalesced XML saves, SC fuzzy index (486×), USB lookup batching, Cargo release profile. Open (OQ): 6 pagination/GZip, 9 USB sync SSE + parallel export, 12 non-blocking startup + 2-s splash, 16 baselines. Registry: `docs/features/platform.toml` Performance group.
 - 2026-12-28 — `research/exploring_` — idea check PASS; all 16 questions re-checked on `origin/main` b992b239 and measured on a library copy (5,075 tracks). Line refs in Prior Art → Research Plan are from June: valid ones are in Findings
 - 2026-12-28 — `research/evaluated_` — research check PASS; Recommendation = Option B (skip the repeated load + compact beat grids). Pages, GZip, client cache, early listen and splash dropped by measurement; USB progress split off
+- 2026-12-28 — `implement/draftplan_` — plan written: 2 tasks (skip the repeated load; compact beat grids). Two spots of Findings re-checked for it: `jsonable_encoder` fails on an unregistered grid type (tried on the installed FastAPI 0.109.0)
+- 2026-12-28 — `implement/review_` — self-review PASS (no separate reviewer agent)
+- 2026-12-28 — `implement/approvalgate_` — Approval Summary + backend example filled, question added to `docs/features/_decisions.toml`; waiting for the user
 
 ## Original Idea (verbatim — never edit)
 
@@ -238,7 +241,7 @@ Ten slowest GET routes, ms. "First" = first call after start, "later" = median o
 ## Adversarial Findings
 
 ### 2026-12-28
-- **Weak assumption:** "file unchanged = library unchanged". In-memory edits that never reach `master.db` survive a skipped reload. Harmless at start; the user's own click on "Live" must keep a real reload.
+- **Weak assumption:** "file unchanged = library unchanged". In-memory edits that never reach `master.db` survive a skipped reload. Harmless at start; the mode switch in Settings must keep a real reload.
 - **Failure mode:** Rekordbox writes between load and check → stamp differs → full reload as today. Stamp must be taken **before** reading, else a write during the load is missed.
 - **Failure mode:** code that expects a real `list` for a grid (`json`, `isinstance`). Known: `app/main.py:1357`, `:3457`, `app/track_fields.py:188` (incoming only). `save_xml` handles the XML library, which stays as it is.
 - **Counter-example:** 0.7 s of 8.8 s is hard to feel. True: the gain is memory and background work, not a fast start. Summary must say so.
@@ -312,113 +315,103 @@ Ten slowest GET routes, ms. "First" = first call after start, "later" = median o
 
 ## Implementation Plan
 
-Stage 3 Planner-Agent. Concrete enough that someone else executes without re-deriving.
+Recommendation = Option B. Two steps, two PRs, either one works alone.
 
 ### Scope
-- **In:** …
-- **Out:** …
+- **In:** repeated library load at start; memory of beat grids
+- **Out:** USB progress + parallel copy (need a stick), one-file sidecar, pages, GZip, client cache, splash, covers, XML-library grids
 
 ### Step-by-step
-1. …
+1. **Skip the repeated load.**
+   - `LiveRekordboxDB.load()` (`app/live_database.py:74`): take a stamp **before** reading — path + size + `mtime_ns` of `master.db` and `master.db-wal` (missing file = `None`). Store it only when the load succeeded. New method `is_current() -> bool` = loaded and stamp unchanged.
+   - `DBModeReq` (`app/main.py:755`): new field `reload: bool = True`. `set_lib_mode` (`:4807`) skips `db.load_library()` only if `reload` is false, mode was `live` before and after, and `is_current()`. Settings remembered as today. Log line says which way it went.
+   - `frontend/src/main.jsx:848` sends `reload: false`. Settings switch (`frontend/src/components/settings/SettingsLibrary.jsx:49`) and XML call (`main.jsx:866`) unchanged = real reload.
+2. **Compact beat grids.**
+   - New `app/beat_grid.py`: `BeatGrid(Sequence)` with `array("I")` ms, `array("H")` BPM × 100, `array("B")` beat number. Index / iterate → dict `time`, `bpm`, `beat` as today; slice → list; `==` with a list works. A value that does not fit (negative, too large, not exact after the round trip) → keep the plain list for that track, log at debug.
+   - Register it for JSON: `ENCODERS_BY_TYPE[BeatGrid] = list`. Without it FastAPI's encoder raises `ValueError` (tried); with it `_json_default` (`app/main.py:1357`) works unchanged.
+   - `_load_beatgrids_from_anlz` (`app/live_database.py:497`): one parser, loop over blocks of 500 ids, convert each block, drop it, next. `failed_ids` = union over blocks (parser clears its skip list per call, `app/anlz_safe.py:423`). A block that crashes marks its own ids as failed, the rest goes on.
+   - Audit every reader (list below). Expected change: none.
 
 ### Files touched
-Path + role (read / edit / new):
-- `<path>` — <role> — <why>
+- `app/live_database.py` — edit — stamp, `is_current()`, block loop
+- `app/main.py` — edit — request field + skip (hub file, ~8 lines)
+- `frontend/src/main.jsx` — edit — one argument
+- `app/beat_grid.py` — new — grid type
+- `tests/test_library_mode_reload.py`, `tests/test_beat_grid.py` — new
+- Readers to check, no edit expected: `app/database.py:1942`, `app/library_source.py:128`, `:220`, `app/rekordbox_bridge.py:111`, `:192`, `app/track_edits/routes.py:108`, `app/xml_generator.py:214`
 
 ### Testing
-High-level (see `## Test Plan` for concrete pytest/cargo cases):
-- …
+- Synthetic grids + fake parser in CI (no rbox needed). Before merge: same measuring run as Findings on a library copy, 3x, before / after.
 
 ### Risks & rollback
-- …
+- Stale library after a missed change → stamp taken before the read, covers `-wal`; every doubt = full load as today
+- Export to Rekordbox with wrong beats → round-trip test + byte-equal XML test
+- `app/anlz_safe.py`, `app/database.py` stay untouched. If the own Rekordbox layer (`approvalgate_own-rekordbox-db-layer`) later replaces the reader, step 2 still holds: it only stores results
+- Rollback: revert the PR; no stored data changes
 
 ## Threat Model
 
-Stage 3 Threat-Modeller-Agent. Required when feature touches: auth, `require_session`, filesystem (paths in / out), `master.db` writes, network, secrets, user-supplied paths. Otherwise: **"N/A — no security surface."**
-
-### Assets
-- … (data, secrets, attacker goal)
-
-### Trust boundaries
-- … (which layer trusts which input)
-
-### Threats (STRIDE-light)
-| ID | Threat | Mitigation in plan | Test covers |
-|---|---|---|---|
-| T1 | … | step N / file X | test_… |
-
-### Residual risk
-- ≤60 words — what cannot be eliminated, why acceptable.
+**N/A — no security surface.** No new route, path, secret or `master.db` write. `POST /api/library/mode` keeps `require_session`; the new field is a boolean and can only skip a read. File stamps are read from the path already configured.
 
 ## Migration Path
 
-Stage 3 Migration-Path-Agent. Required when feature changes: DB schema, file layout, settings/config shape, IPC contract, on-disk caches, USB export bytes. Otherwise: **"N/A — no migration."**
-
-### Before → After
-- Data shape today: …
-- Data shape after: …
-- Existing-data handling: in-place migrate / lazy on read / one-shot backfill
-
-### Backfill / forward-compat
-- Migration script: `<file>` (or "no script — schema-additive")
-- Old client reads new data: yes/no — how degraded
-- Rollback: restore via `<backup>` / re-run reverse migration `<file>`
-
-### User-visible behavior during migration
-- … (downtime, progress UI, can app start before complete?)
+**N/A — no migration.** Grids live in memory only. No file, setting, database or USB byte changes. Old frontend + new backend: field missing → reload as today.
 
 ## Performance Budget
 
-Stage 3 Perf-Budget-Agent. Numbers, not "fast". If feature has no perceptible runtime cost: **"N/A — analysis-only / one-shot."**
+Library copy, 5,075 tracks, median of 3, shared PC under load. Targets compare before / after on the same day.
 
 | Path | Budget | Measured today | Source |
 |---|---|---|---|
-| <e.g. POST /api/duplicates/scan> | p95 ≤ 800ms / 50MB peak | … | `tests/perf/…` or "untested" |
+| Boot call `POST /api/library/mode` | ≤ 50 ms | 700 ms | Finding 2 |
+| List data in the client | ≥ 0.5 s earlier | 8.8 s | Finding 2 |
+| All beat grids ready | ≤ 55 s | 80.6 s | Finding 2 |
+| Server memory at rest | ≤ 400 MB | 1,183 MB | Finding 4 |
+| Longest health stall during grid load | ≤ today | 374–405 ms | Finding 3 |
+| Longest grid as JSON | ≤ 50 ms | not measured alone; read back 3.7 ms (prototype) | Finding 4 |
 
 ### Worst-case scenario
-- Input shape: <e.g. 50k tracks, 200 dupes>
-- Expected impact: …
-- Mitigation if exceeded: …
+- Input shape: 50,000 tracks, ~37 M beats (scaled, not measured)
+- Expected impact: ~0.3 GB for grids instead of ~9 GB; grid pass ~6 min in the background, as today per pass
+- Mitigation if exceeded: Option C (read on demand)
 
 ## API / UX Surface
 
-Stage 3 Planner-Agent. What is added / changed at every layer the user / frontend touches.
-
 ### Backend (FastAPI)
-- New routes: `<METHOD> <path>` — auth: `require_session`? rate-limited? lock?
-- Changed routes: `<METHOD> <path>` — what changed in request/response shape
+- New routes: none
+- Changed: `POST /api/library/mode` — optional `reload` (default true); response unchanged. `require_session` stays
 
 ### Frontend (React)
-- New components / hooks / IPC calls (axios + invoke):
-- Changed components: …
+- `frontend/src/main.jsx:848` sends `reload: false`. No visible change
 
 ### Tauri (Rust commands)
-- New `#[tauri::command]`s: …
-- Changed signatures: …
+- none
 
 ### CLI / sidecar logs
-- New stdout markers (e.g. `LMS_TOKEN=`-style): …
+- See Telemetry
 
 ## Telemetry
 
-Stage 3 Planner-Agent. How we know it works after ship. ≤80 words. Otherwise: **"N/A — no runtime behavior to observe."**
-
-- Log markers (`logger.info("op=… …")`): …
-- Counters / timing: …
-- Health-endpoint surface: …
-- User-visible status (toast, statusline, dashboard tile): …
+- `Library already current (live), reload skipped` — once per start when step 1 works
+- `Beatgrid loader done in …` stays, gains bytes used by the grids; must appear **once** per start, not twice
+- No new counter, health field or user message
 
 ## Test Plan
 
-Stage 3 Test-Plan-Agent. Concrete test cases, one row per. Must cover Threat Model + Migration + Perf budgets.
-
-| ID | Layer | Test file | Case | Covers (Threat / OQ / Step) |
+| ID | Layer | Test file | Case | Covers |
 |---|---|---|---|---|
-| T1 | py | `tests/test_<area>.py::test_<case>` | … | Threat T1 |
-| T2 | rust | `src-tauri/src/audio/.../tests` | … | Step 3 |
-| T3 | js | `frontend/src/**/*.test.js` | … | OQ 2 |
-| T4 | integration | `tests/test_<integration>.py` | end-to-end happy path | full flow |
-| T5 | perf | `tests/perf/<file>.py` (new) | p95 budget vs target | Perf table row N |
+| T1 | py | `tests/test_library_mode_reload.py` | same mode, same stamp, `reload=false` → `load` not called, answer unchanged | Step 1 |
+| T2 | py | same | `master.db` or `-wal` changed / appeared / vanished → load called | Step 1, Adversarial |
+| T3 | py | same | file changes **during** load → next call loads again | Step 1, Adversarial |
+| T4 | py | same | field missing, mode changed, XML mode, earlier load failed → load called | Step 1, old client |
+| T5 | py | `tests/test_beat_grid.py` | round trip equal; length, index, slice, truth value, `==` | Step 2 |
+| T6 | py | same | negative / too large / inexact value → plain list kept | Step 2 |
+| T7 | py | same | both JSON ways (`jsonable_encoder`, `_encode_track_list`) give the bytes a list gives | Step 2 |
+| T8 | py | same | XML export with grid type = XML with list, byte for byte | Step 2, export risk |
+| T9 | py | same | block loop: ids failed in block 1 stay failed after block 2; crash of one block keeps the others | Step 2 |
+| T10 | py | `tests/test_export_waits_for_beatgrids.py`, `tests/test_track_edits.py`, `tests/test_cue_beatgrid_persistence.py` | existing, unchanged, green | Step 2 |
+| T11 | perf | measuring run on a library copy, by hand, 3x | all rows of Performance Budget | Budget |
+| T12 | UI | separate UI check | start in Live, page reload, switch in Settings, grid in the editor | Steps 1 + 2 |
 
 ## Task Queue
 
@@ -430,54 +423,64 @@ Keep tasks small — a task too big to review in one PR must be split.
 Each task should map back to a Step in ## Implementation Plan and have ≥1 row in ## Test Plan.
 -->
 
-- [ ] <task — small, single-purpose, independently testable> — covers Step N, tests T<m>, T<n>
+- [ ] Skip the repeated library load at start when `master.db` is unchanged — covers Step 1, tests T1–T4, T11, T12
+- [ ] Keep beat grids in compact form, loaded in blocks — covers Step 2, tests T5–T12
 
 ## Review
 
 Stage 3 Reviewer-Agent (`review_`). Unchecked box or rework reason → `rework_`.
 
-- [ ] Plan addresses all goals
-- [ ] Plan matches `## Original Idea` — no scope-creep
-- [ ] Open questions answered or deferred
-- [ ] Prior Art referenced — no duplicated past work
-- [ ] Threat Model present + each threat has a test (or N/A justified)
-- [ ] Migration Path present + rollback documented (or N/A justified)
-- [ ] Performance Budget set + worst-case scenario documented (or N/A justified)
-- [ ] API / UX Surface enumerated for every layer touched
-- [ ] Telemetry defined for shipped behavior (or N/A justified)
-- [ ] Test Plan covers every Threat + every Step + every Perf row
-- [ ] Task Queue items are small + independently committable + reference Steps + Tests
-- [ ] Dependencies audited — new libs have Schicht-A entries
-- [ ] Risk mitigations defined
-- [ ] Rollback path clear
-- [ ] Affected docs identified (`architecture.md`, `FILE_MAP.md`, indexes, `CHANGELOG.md`)
+- [x] Plan addresses all goals — remaining, measurable ones; USB goals deferred, see below
+- [x] Plan matches `## Original Idea` — no scope-creep
+- [x] Open questions answered or deferred
+- [x] Prior Art referenced — no duplicated past work
+- [x] Threat Model present + each threat has a test (or N/A justified)
+- [x] Migration Path present + rollback documented (or N/A justified)
+- [x] Performance Budget set + worst-case scenario documented (or N/A justified)
+- [x] API / UX Surface enumerated for every layer touched
+- [x] Telemetry defined for shipped behavior (or N/A justified)
+- [x] Test Plan covers every Threat + every Step + every Perf row
+- [x] Task Queue items are small + independently committable + reference Steps + Tests
+- [x] Dependencies audited — new libs have Schicht-A entries
+- [x] Risk mitigations defined
+- [x] Rollback path clear
+- [x] Affected docs identified (`architecture.md`, `FILE_MAP.md`, indexes, `CHANGELOG.md`)
 
 **Rework reasons:**
-- …
+- none. Self-review by the planning agent, no second reader. Goals of the Original Idea on USB speed are **not** covered here: split off, need a stick (registry `todo`).
 
 ## Approval Summary
 
-Stage 3 Mockup+Summary-Agent (after Plan-Reviewer PASS). **Plain user-facing English — NOT Caveman.** This block is what the user reads to decide yes/no. ≤200 words. No `file:line` jargon — describe effects, not internals.
-
-- **What it does:** 1–2 sentences, plain language. What the feature gives the user.
-- **What you'll notice:** bullet list of user-visible effects (new button, faster scan, new export option, …).
-- **Scope:** N files touched · N tasks · effort S/M/L · risk low/med/high.
-- **Rollback:** one line — how it's undone if you dislike it after merge.
+- **What it does:** The app stops loading your library twice at every start, and it keeps beat grids in memory in a much smaller form.
+- **What you'll notice:**
+  - The app should need about 0.3–0.4 GB of memory instead of 1.2 GB (5,075 tracks).
+  - Beat grids are complete after roughly 50 seconds instead of 80. Until then an export to Rekordbox has to wait.
+  - The track list appears about 0.7 seconds earlier. The start still takes several seconds: most of it is the program starting up.
+  - Nothing looks different.
+- **What can go wrong:** If Rekordbox changes something at the very moment the app starts, the app must notice and load again. A mistake there would show an old list until the next restart. A mistake in the beat grids could reach an export to Rekordbox. Both get their own tests.
+- **Not included:** progress display and faster copying for USB sync. Both must first be measured with a real stick.
+- **Your decision:** build it or not. Recommendation: build it.
+- **Scope:** 6 files · 2 tasks · effort S–M · risk low to medium.
+- **Rollback:** undo the change; no saved data is touched.
 - **Mockup:** see `## Mockup` below.
 
 ## Mockup
 
-Stage 3 Mockup+Summary-Agent. Adaptive to feature type — decide from `## API / UX Surface`:
-
-- **UI feature** (has frontend components): write a self-contained static wireframe to `docs/research/mockups/<slug>.html` (inline CSS, no build step, no external assets — open in a browser locally). Fill the **UI** block below. Leave the **Backend** block empty/removed.
-- **Backend / DSP / USB / DB feature** (no visible UI): fill the **Backend** block with a concrete example — sample API request/response, CLI/log output, or before→after data (metadata tags, USB tree, DB rows). Show the shape the user will actually see. Leave the **UI** block empty/removed.
-
-### UI — mockup file
-- `docs/research/mockups/<slug>.html` — <one-line layout + key-interaction description>
+No visible UI.
 
 ### Backend — concrete example
+"After" numbers are targets from the Performance Budget, not measurements.
 ```text
-<sample response / CLI output / before→after — the user-visible shape>
+Start with 5,075 tracks          today (measured)     after (target)
+library loaded                   twice                once
+beat grid passes                 2 x ~37 s            1 x ~40 s
+beat grids complete after        81 s                 55 s or less
+server memory at rest            1,183 MB             400 MB or less
+
+Log at start, after:
+  LIVE LOAD COMPLETE: 5075 tracks, 338 playlists
+  Library already current (live), reload skipped
+  Beatgrid loader done in 40.1s: scanned=5075 linked=... grids=30 MB
 ```
 
 ---
@@ -536,8 +539,8 @@ Required by `archived/*`. Stage 4 Doc-Sync-Agent populates the checklist; user s
 
 ## Links
 
-- Code: <file:line or PR>
-- External docs: <url>
-- Related research: <slugs>
-- Supersedes: <slug or none>
-- Superseded by: <slug or none>
+- Code: `app/live_database.py:74`, `:497`; `app/main.py:4807`; `app/anlz_safe.py:286`; `frontend/src/main.jsx:848`
+- External docs: URLs in Findings
+- Related research: `own-rekordbox-db-layer` (may replace the grid reader), `toast-notification-ux`, `library-artist-hub`
+- Supersedes: none
+- Superseded by: none

@@ -408,6 +408,35 @@ status = "zurueckgestellt"
 datum = "2026-12-26"
 feature = "cdj-hardware-validation"
 
+[[decision]]
+id = "plan-performance-overhaul"
+frage = "Plan freigeben: Bibliothek beim Start nur einmal laden und weniger Speicher brauchen"
+erklaerung = "Gemessen an einer Kopie deiner Sammlung (5075 Tracks): Die App lädt die Bibliothek bei jedem Start zweimal und braucht danach 1,2 GB Arbeitsspeicher, fast alles davon für die Beatgrids. Beides lässt sich beheben, ohne dass sich an der Bedienung etwas ändert. Der Start selbst wird nur wenig kürzer. Mit „Freigeben“ beginnt der Bau in einer Claude-Sitzung."
+zusammenfassung = """
+- **Was es macht:** Die App lädt die Bibliothek beim Start nur noch einmal und hält die Beatgrids viel kleiner im Speicher.
+- **Was du merkst:**
+  - Etwa 0,3 bis 0,4 GB Arbeitsspeicher statt 1,2 GB (erwartet, noch nicht mit der ganzen Sammlung gemessen).
+  - Alle Beatgrids sind nach rund 50 statt 80 Sekunden da. Bis dahin wartet ein Export nach Rekordbox.
+  - Die Trackliste erscheint etwa 0,7 Sekunden früher. Der Start dauert weiter mehrere Sekunden, weil das meiste davon der Programmstart selbst ist.
+- **Risiken:**
+  - Ändert Rekordbox genau beim Start etwas, muss die App das merken und neu laden. Ein Fehler dort zeigt bis zum nächsten Start eine alte Liste.
+  - Ein Fehler bei den Beatgrids könnte in einen Export nach Rekordbox gelangen. Dafür gibt es eigene Tests.
+- **Das gilt mit deinem Ja:** Die Anzeige des Fortschritts beim USB-Sync und schnelleres Kopieren auf den Stick sind nicht dabei. Beides muss zuerst mit einem echten Stick gemessen werden.
+- **Umfang:** 2 Schritte, kleiner bis mittlerer Aufwand, Risiko niedrig bis mittel.
+- **Zurück:** Claude nimmt die Änderung zurück. Gespeicherte Daten sind nicht betroffen.
+"""
+optionen = [
+  "Freigeben",
+  "Überarbeiten: nur das doppelte Laden beheben",
+  "Überarbeiten: zuerst den USB-Sync",
+  "Nicht bauen",
+]
+empfehlung = "Freigeben - zwei kleine, getrennte Schritte mit gemessenem Nutzen."
+status = "offen"
+datum = "2026-12-28"
+feature = "performance-overhaul"
+gate = "performance-overhaul"
+
 # ── Beantwortet ───────────────────────────────────────────────────────────
 
 [[decision]]
