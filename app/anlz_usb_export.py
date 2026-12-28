@@ -188,7 +188,8 @@ def export_trio(
     `keep_tags` (suffix -> tags, see `replace_tags`): tags the stick keeps from its
     previous file instead of taking the source's. Applied while staging, so the old
     trio is never replaced by one without them. They win over `cue_tags`, the cue lists
-    built from the library (`usb_cues.build_cue_tags`): the source's own are empty.
+    built from the library's cues (`usb_cues.track_cues`). Without either the source's
+    own lists go along: empty in Rekordbox's files, automatic cues in this app's.
 
     Every file is staged as `<name>.part` before any is renamed into place, so a
     full stick fails before the old trio is touched. ANLZ* files in `dst_dir`

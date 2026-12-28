@@ -149,13 +149,22 @@ class LiveLibrarySource(LibrarySource):
     def _with_cues(self, tid: str, t: dict) -> dict:
         """The normalised track plus its cues (`usb_cues.track_cues` reads both keys).
 
-        `cues_failed`: the library could not load them, so "no cues" proves nothing.
+        `cues_failed`: the library could not load them, so "no cues" proves nothing. In
+        the mirror fallback that includes a track without a mirror row: Rekordbox may
+        never have written it (`LiveRekordboxDB._load_cues`).
+        `cues_time`: the newest cue edit (epoch seconds), None when the library has none.
         """
-        failed = getattr(self.live_db, "cue_source", None) in (None, "failed")
+        state = getattr(self.live_db, "cue_source", None)
+        failed = state in (None, "failed") or (
+            state == "mirror"
+            and not t.get("Cues")
+            and tid not in getattr(self.live_db, "cue_mirror_ids", ())
+        )
         return {
             **self._normalize(tid, t),
             "cues": t.get("Cues") or [],
             "cues_failed": failed or tid in getattr(self.live_db, "cue_failed_ids", ()),
+            "cues_time": getattr(self.live_db, "cue_times", {}).get(tid),
         }
 
     def iter_playlists(self) -> Iterable[dict]:

@@ -7,7 +7,9 @@ track (`app/usb_cues.py`, format: docs/reference/rbxport/export.md section 4.5).
 from __future__ import annotations
 
 import gc
+import os
 import struct
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -162,7 +164,7 @@ def test_the_order_of_the_library_does_not_change_the_bytes() -> None:
 
 
 def test_empty_lists_are_the_ones_rekordbox_writes() -> None:
-    tags = _tags_of([])
+    tags = usb_cues.build_cue_tags([])
     assert tags == usb_cues.EMPTY_CUE_TAGS
     assert tags[".DAT"][HOT].hex() == "50434f42000000180000001800000001" + "00000000ffffffff"
     assert tags[".EXT"][MEM2].hex() == "50434f32000000140000001400000000" + "00000000"
@@ -171,16 +173,19 @@ def test_empty_lists_are_the_ones_rekordbox_writes() -> None:
 # ── sources ──────────────────────────────────────────────────────────────
 
 
-def _live_source(cue_source="djmd", failed=()) -> LiveLibrarySource:
+def _live_source(cue_source="djmdCue", failed=(), **extra) -> LiveLibrarySource:
     tracks = {"1": {"Title": "a", "Cues": [_live(0, 1_000)]}, "2": {"Title": "b"}}
-    db = SimpleNamespace(tracks=tracks, cue_source=cue_source, cue_failed_ids=frozenset(failed))
-    return LiveLibrarySource(db)
+    state = {"cue_source": cue_source, "cue_failed_ids": frozenset(failed), **extra}
+    return LiveLibrarySource(SimpleNamespace(tracks=tracks, **state))
 
 
 def test_a_live_track_carries_its_cues_and_whether_they_loaded() -> None:
     src = _live_source()
     assert [len(t["cues"]) for t in src.iter_tracks()] == [1, 0]
-    assert usb_cues.track_cues(src.get_track("2")).tags == usb_cues.EMPTY_CUE_TAGS
+    without = usb_cues.track_cues(src.get_track("2"))
+    assert without.known and not without.tags and without.sig == ""
+    dated = _live_source(cue_times={"2": 5.0})
+    assert [usb_cues.track_cues(t).time for t in dated.iter_tracks()] == [None, 5.0]
 
     one_failed = _live_source(failed=["1"])
     assert [t["cues_failed"] for t in one_failed.iter_tracks()] == [True, False]
@@ -196,6 +201,16 @@ def test_the_failed_state_is_the_one_of_the_live_database() -> None:
     assert not usb_cues.track_cues(
         _live_source(LiveRekordboxDB.CUE_SOURCE_FAILED).get_track("1")
     ).known
+
+
+def test_a_track_the_mirror_has_no_row_for_is_unknown_not_empty() -> None:
+    pytest.importorskip("rbox")
+    from app.live_database import LiveRekordboxDB
+
+    state = LiveRekordboxDB.CUE_SOURCE_MIRROR
+    for seen, want in ((frozenset(), [False, True]), (frozenset({"2"}), [False, False])):
+        src = _live_source(state, cue_mirror_ids=seen)
+        assert [t["cues_failed"] for t in src.iter_tracks()] == want
 
 
 def test_xml_marks_give_the_same_lists_as_live_cues() -> None:
@@ -252,6 +267,31 @@ def test_tags_the_stick_keeps_win_over_the_library(tmp_path: Path) -> None:
     got = _lists((tmp_path / "stick" / rel.lstrip("/")).read_bytes())
     assert _legacy(got[HOT]) == [(2, 1, 77, NONE)]
     assert _legacy(got[MEM]) == [(0, 1, 2_000, NONE)]
+
+
+@pytest.mark.parametrize("rekordbox_share", [True, False])
+def test_automatic_cues_of_our_analysis_ship_when_the_library_has_none(
+    tmp_path: Path, rekordbox_share
+) -> None:
+    from app import usb_metadata_sync as mds
+    from tests.test_usb_metadata_sync_modes import _trio
+
+    dat = _trio(tmp_path / "pc", hot_ms=(1_000, 2_000), mem_ms=(3_000,))
+    src = _LiveSrc(dat) if rekordbox_share else _LiveSrc(None, dat.parent)
+    writer = _writer(tmp_path)
+
+    def export(cues: list[dict]) -> tuple[list, list]:
+        track = {"id": "7", "cues": cues, "cues_failed": False}
+        rel = writer._generate_or_copy_anlz_for(track, "7", src, STICK)
+        out = tmp_path / "stick" / rel.lstrip("/")
+        # The metadata sync must see the same cues as the export writes.
+        pc = mds.load_anlz([dat], None, usb_cues.track_cues(track))
+        assert pc.digests == mds.load_anlz([out]).digests
+        lists = _lists(out.with_suffix(".EXT").read_bytes())
+        return [e[2] for e in _extended(lists[HOT2])], [e[2] for e in _extended(lists[MEM2])]
+
+    assert export([]) == ([1_000, 2_000], [3_000])
+    assert export([_live(3, 9_000)]) == ([9_000], [])  # the user's cues replace them
 
 
 # ── whole syncs (template stick, rbox) ───────────────────────────────────
@@ -369,3 +409,82 @@ def test_the_stick_lists_are_found_by_path_when_the_ids_are_new(rig, tmp_path) -
     found = usb_cues.stick_cue_tags(root, [("x", path.upper()), ("y", "/Contents/none.mp3")])
     assert set(found) == {"x"}
     assert found["x"][".DAT"] == _lists(dat.read_bytes())
+
+
+# ── cue conflicts: the library's edit time against the stick file ────────
+
+DAY_S = 86_400.0
+
+
+def _conflict(rig, tmp_path: Path, with_baseline: bool, pc_age: float, cues) -> dict:
+    """Track 0: the stick's hot cue moved a day ago, the library's cues `pc_age` s ago."""
+    from tests import test_usb_metadata_sync_modes as modes
+
+    now = time.time()
+    _set_cues(rig)
+    assert rig.sync()["stage"] == "complete"
+    stick, title = tmp_path / "stick", rig.tracks[0]["title"]
+    modes._edit_stick_cues(stick, title, modes._trio(tmp_path / "donor", hot_ms=(7_000,)))
+    for path in modes._stick_dat(stick, title).parent.iterdir():
+        os.utime(path, (now - DAY_S, now - DAY_S))
+    for path in (tmp_path / "side").glob("*/ANLZ0000.*"):  # a cue edit leaves these alone
+        os.utime(path, (now - 30 * DAY_S, now - 30 * DAY_S))
+    if not with_baseline:
+        rig.baseline.unlink()
+    rig.tracks[0].update(cues=cues, cues_time=now - pc_age)
+    return rig.meta()
+
+
+@pytest.mark.parametrize("with_baseline", [True, False])
+def test_a_later_library_cue_edit_wins_the_conflict(rig, tmp_path, with_baseline) -> None:
+    cues = [_live(0, 4_321), _live(-1, 9_000)]
+    done = _conflict(rig, tmp_path, with_baseline, 60, cues)
+    assert done["stage"] == "complete", done
+    [conflict] = done["plan"]["conflict_details"]
+    assert (conflict["category"], conflict["winner"]) == ("hot_cues", "pc")
+    assert rig.on_stick(rig.tracks[0]) == [(1, 1, 4_321, NONE), WANT[0][1]]
+    assert rig.meta()["message"].startswith("Nothing to write")
+
+
+@pytest.mark.parametrize("with_baseline", [True, False])
+def test_a_later_stick_cue_edit_stays_on_the_stick(rig, tmp_path, with_baseline) -> None:
+    cues = [_live(0, 4_321), _live(-1, 9_000)]
+    done = _conflict(rig, tmp_path, with_baseline, 2 * DAY_S, cues)
+    [conflict] = done["plan"]["conflict_details"]
+    assert (conflict["category"], conflict["winner"]) == ("hot_cues", "stick")
+    assert rig.on_stick(rig.tracks[0])[0] == (1, 1, 7_000, NONE)
+
+
+def test_a_later_deletion_in_the_library_wins_too(rig, tmp_path) -> None:
+    _conflict(rig, tmp_path, True, 60, [])
+    assert rig.on_stick(rig.tracks[0]) == []
+
+
+def test_a_library_without_cue_times_wins_only_with_cues_of_its_own() -> None:
+    from app import usb_metadata_sync as mds
+
+    pc, stick = (mds.AnlzSide(Path("x"), "", mtime, {}) for mtime in (10.0, 20.0))
+    some = usb_cues.track_cues(
+        {"id": "1", "position_marks": [{"Start": 1.0, "Num": 0, "Type": "0", "Name": ""}]}
+    )
+    assert mds._cues_newer(some, pc, stick) is None  # `decide`: the library wins
+    assert mds._cues_newer(usb_cues.TrackCues(), pc, stick) is False
+    assert mds._cues_newer(usb_cues.TrackCues(time=30.0), pc, stick) is True
+
+
+@pytest.mark.parametrize("how", ["sync", "smart"])
+def test_a_track_missing_in_the_mirror_keeps_its_cues_on_the_stick(rig, how) -> None:
+    from app.live_database import LiveRekordboxDB
+
+    _set_cues(rig)
+    rig.sync()
+    before = rig.anlz()
+    db = SimpleNamespace(tracks={}, cue_source=LiveRekordboxDB.CUE_SOURCE_MIRROR)
+    for t in rig.tracks:
+        got = LiveLibrarySource(db)._with_cues(str(t["id"]), {"Title": t["title"]})
+        t.update({k: got[k] for k in ("cues", "cues_failed", "cues_time")})
+    rig.tracks[0]["genre"] = "Changed"  # something else makes the stick be written
+    done = rig.sync() if how == "sync" else rig.meta(how)
+    assert done["stage"] == "complete", done
+    assert [rig.on_stick(t) for t in rig.tracks] == WANT
+    assert rig.anlz() == before

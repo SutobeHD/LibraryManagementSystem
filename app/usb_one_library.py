@@ -2549,7 +2549,7 @@ class OneLibraryUsbWriter:
             return {}
         found = usb_cues.stick_cue_tags(self.anlz_root, wanted)
         logger.warning(
-            "[USB-CUES] cues of %d track(s) could not be loaded from the library: "
+            "[USB-CUES] cues of %d track(s) could not be loaded or confirmed by the library: "
             "%d keep the cue lists on the stick",
             failed,
             len(found),
@@ -2577,7 +2577,8 @@ class OneLibraryUsbWriter:
         Each goes through `anlz_usb_export.export_trio`: PPTH becomes
         `usb_audio_path`, PSSI is masked, only `.DAT`/`.EXT`/`.2EX` are written
         (never `.bak-*` backups) and other ANLZ files in the bucket are removed.
-        The cue lists come from the library track (`usb_cues`), not from the source.
+        The cue lists come from the library track (`usb_cues`); a track without cues
+        there keeps the source's (automatic cues of this app's own analysis).
 
         Returns the `analysis_data_file_path` value — the `.DAT`, from which
         players derive `.EXT`/`.2EX` — or None when no source produced one.

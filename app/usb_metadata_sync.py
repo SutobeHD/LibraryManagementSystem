@@ -14,8 +14,11 @@ baseline at its end (`seed`), from the library as its writers started (`WriteSta
   has no cue writer (registry `rekordbox-cue-beatgrid-write`);
 * smart — the side that changed since the baseline wins. Both changed: conflict,
   the newer side wins — the master.db row's `updated_at` against the last time
-  something other than this app wrote the stick database (ANLZ categories: file
-  mtimes). No baseline value: conflict, the library wins only when its row is the
+  something other than this app wrote the stick database. Beat grid: the mtimes of
+  both ANLZ files. Cues: the library's newest cue edit against the mtime of the stick
+  file, because a cue edit does not touch the library's ANLZ. A library that dates no
+  cue (XML) wins a cue conflict, also over cues edited on a player.
+  No baseline value: conflict, the library wins only when its row is the
   newer one; else both sides keep their value (the stick's time covers every row,
   so it proves nothing about one value). A stick-side ANLZ change is kept on the
   stick and reported, never pulled.
@@ -416,6 +419,17 @@ def load_anlz(
                 dat, sig, mtime, {c: category_digest(files, c) for c in ANLZ_CATEGORIES}
             )
     return None
+
+
+def _cues_newer(cues: TrackCues, pc: AnlzSide, stick: AnlzSide) -> bool | None:
+    """Is the library's cue state newer than the stick's? None: the library has no time.
+
+    A track without library cues takes its lists from the PC file, so that file's age
+    counts too; the edit time is then the one of the deletion.
+    """
+    if not cues.tags:
+        return max(pc.mtime, cues.time or 0.0) > stick.mtime
+    return None if cues.time is None else cues.time > stick.mtime
 
 
 def pc_anlz_candidates(track: dict, source: Any) -> list[Path]:
@@ -1169,7 +1183,11 @@ class MetadataSync:
                         # on them to lose, so no conflict.
                         tp.decisions[cat] = Decision(TO_STICK, reason="stick_empty", winner="pc")
                         continue
-                    pc_newer: bool | None = pc_anlz.mtime > stick_anlz.mtime
+                    pc_newer: bool | None = (
+                        _cues_newer(cues, pc_anlz, stick_anlz)
+                        if cat in CUE_CATEGORIES
+                        else pc_anlz.mtime > stick_anlz.mtime
+                    )
                 else:
                     pc_newer = None if pc_time is None else pc_time > stick_time
                 tp.decisions[cat] = decide(
@@ -1187,7 +1205,7 @@ class MetadataSync:
 
         if cues_unknown:
             logger.warning(
-                "usb_metadata_sync: cues of %d track(s) could not be loaded from the library, "
+                "usb_metadata_sync: cues of %d track(s) could not be loaded or confirmed by the library, "
                 "the stick keeps theirs",
                 cues_unknown,
             )

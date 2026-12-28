@@ -17,9 +17,10 @@ source the library was read from.
 Not written: cue colours. The device palette is not in this repo, so a hot cue shows
 its slot's default colour. A cue outside pads A-H becomes a memory cue.
 
-Three states (`TrackCues`): lists built from the library (empty lists when the track
-has no cues), nothing said (a source without cue data: the file keeps its own lists),
-and `known=False` — the cue load failed, the stick keeps the lists it has.
+Three states (`TrackCues`): lists built from the library's cues; nothing said (a track
+without cues, live or XML: the source file keeps its own lists — empty in Rekordbox's
+files, the automatic cues in the ones this app's analysis wrote); and `known=False` —
+the cue load failed, the stick keeps the lists it has.
 """
 
 from __future__ import annotations
@@ -51,10 +52,14 @@ FileTags = dict[str, dict[TagKey, bytes]]
 
 @dataclass(frozen=True)
 class TrackCues:
-    """What the library says about one track's cues. `tags` empty: nothing to replace."""
+    """What the library says about one track's cues. `tags` empty: nothing to replace.
+
+    `time`: the newest cue edit in the library (epoch seconds), None when unknown.
+    """
 
     known: bool = True
     tags: FileTags = field(default_factory=dict)
+    time: float | None = None
 
     @property
     def sig(self) -> str:
@@ -195,8 +200,9 @@ def build_cue_tags(cues: list[dict[str, Any]]) -> FileTags:
 def track_cues(track: dict) -> TrackCues:
     """The cues of a normalised source track (`app/library_source.py`).
 
-    `cues` (live library) wins over `position_marks` (XML). An XML track without marks
-    says nothing: its file keeps the lists it has.
+    `cues` (live library) wins over `position_marks` (XML). A track without cues says
+    nothing: the source file keeps the lists it has. This app's analysis writes automatic
+    cues into its files only, so empty lists here would take them off the stick.
     """
     if track.get("cues_failed"):
         return TrackCues(known=False)
@@ -204,15 +210,16 @@ def track_cues(track: dict) -> TrackCues:
     rows, convert = (live, _from_live) if live is not None else (None, _from_mark)
     if rows is None:
         rows = track.get("position_marks") or []
-        if not rows:
-            return TrackCues()
+    edited = track.get("cues_time")
+    if not rows:
+        return TrackCues(time=edited)
     cues: list[dict[str, Any]] = []
     for row in rows:
         try:
             cues.append(convert(row))
         except (KeyError, TypeError, ValueError, OverflowError) as exc:
             logger.warning("[USB-CUES] track %s: cue skipped (%s)", track.get("id"), exc)
-    return TrackCues(tags=build_cue_tags(cues))
+    return TrackCues(tags=build_cue_tags(cues), time=edited)
 
 
 # ─── files ───────────────────────────────────────────────────────────────
