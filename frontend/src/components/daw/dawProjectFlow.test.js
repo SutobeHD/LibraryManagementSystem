@@ -26,8 +26,10 @@ import { FIXTURE } from '../../audio/RbepSerializer.test.fixture.mjs';
 import { renamedProject } from './projectSave.js';
 import useDawProject from './useDawProject.js';
 import useTrackLoader from './useTrackLoader.js';
+import { useTimelineEvents } from './timeline/useTimelineEvents.js';
 import {
     arrived,
+    cues,
     engine,
     files,
     hold,
@@ -291,6 +293,125 @@ test('a library track carries nothing of the project that was open before it', a
     );
     assert.deepEqual(saved.cuePoints, []);
     assert.notEqual(saved.song.uuid, parseRbep(FIXTURE).tracks[0].song.uuid);
+});
+
+/** A cue as GET /api/track/{id}/cues sends it. */
+const rbCue = (Num, InMsec, extra) => ({
+    Num,
+    InMsec,
+    OutMsec: -1,
+    Type: 0,
+    Comment: '',
+    ...extra,
+});
+
+test('a library track opens with its Rekordbox cues, as one unchanged project', async () => {
+    cues.set(audioOf('Aaa'), [
+        rbCue(-1, 12000),
+        rbCue(1, 8000, { Type: 4, OutMsec: 10000, Comment: 'Loop' }),
+        rbCue(0, 500),
+        rbCue(-1, 4000, { Comment: 'Drop' }),
+    ]);
+    const daw = await openEditor();
+    await daw.loadTrack('Aaa');
+    const { hotCues, memoryCues, loops, isDirty, project, undoStack } = daw.state;
+    assert.deepEqual(
+        hotCues.slice(0, 3).map((cue) => cue && [cue.name, cue.time]),
+        [['A', 0.5], ['Loop', 8], null]
+    );
+    assert.deepEqual(
+        memoryCues.map((cue) => [cue.name, cue.time]),
+        [
+            ['Drop', 4],
+            ['Memory', 12],
+        ]
+    );
+    assert.deepEqual(loops, []);
+    assert.equal(isDirty ?? project.dirty, false);
+    assert.equal(undoStack.length, 0);
+    assert.equal([...toasts.values()].filter(({ type }) => type === 'error').length, 0);
+});
+
+test('a track whose cues cannot be read opens without them, with one message', async () => {
+    cues.set(audioOf('Aaa'), new Error('Request failed with status code 500'));
+    const daw = await openEditor();
+    await daw.loadTrack('Aaa');
+    assert.equal(daw.state.sourceBuffer.path, audioOf('Aaa'));
+    assert.deepEqual(daw.state.memoryCues, []);
+    assert.deepEqual(
+        [...toasts.values()].filter(({ type }) => type === 'error').map(({ message }) => message),
+        ['Could not load the cues of this track']
+    );
+});
+
+test('late cues of the track before are dropped', async () => {
+    cues.set(audioOf('Aaa'), [rbCue(0, 1000)]);
+    cues.set(audioOf('Bbb'), [rbCue(0, 2000)]);
+    const daw = await openEditor();
+    const release = hold(`cues ${audioOf('Aaa')}`);
+    await daw.loadTrack('Aaa');
+    await until(() => arrived(`cues ${audioOf('Aaa')}`), 'the cue request of Aaa');
+    await daw.loadTrack('Bbb');
+    release();
+    await settle();
+    assert.equal(daw.state.sourceBuffer.path, audioOf('Bbb'));
+    assert.equal(daw.state.hotCues[0].time, 2);
+});
+
+test('a project keeps the cues of its file, not those of the library', async () => {
+    putProject('Mine');
+    const own = parseRbep(FIXTURE).tracks[0].song;
+    for (const id of [own.uuid, own.path, audioOf(own.title)]) cues.set(id, [rbCue(7, 9000)]);
+    const daw = await openEditor();
+    await daw.openProject('Mine');
+    assert.equal(daw.state.hotCues[7], null);
+});
+
+test('on a cue flag: right-click deletes a memory cue, a click moves nothing, a drag does', async () => {
+    cues.set(audioOf('Aaa'), [rbCue(-1, 4100), rbCue(0, 8100)]);
+    const daw = await openEditor();
+    await daw.loadTrack('Aaa');
+    const canvas = { getBoundingClientRect: () => ({ left: 0, top: 0 }), style: {} };
+    const ds = { current: {} };
+    const { current: on } = renderHook(() =>
+        useTimelineEvents({
+            dispatch: ({ type, payload }) => daw.dispatch(type, payload),
+            canvasRef: { current: canvas },
+            ds,
+        })
+    );
+    const [HOT_FLAG, MEMORY_FLAG] = [5, 27]; // y: in the ruler, just below it
+    const mouse = async (sec, clientY, button, moveSec = sec) => {
+        const { hotCues, memoryCues } = daw.state;
+        Object.assign(ds.current, { hotCues, memoryCues, regions: [], zoom: 100, scrollX: 0 });
+        Object.assign(ds.current, {
+            snapEnabled: true,
+            snapDivision: '1/4',
+            bpm: 120,
+            firstBeatSec: 0,
+            totalDuration: 30,
+        });
+        const at = (time) => ({ clientX: time * 100, clientY, button, preventDefault() {} });
+        on.onMouseDown(at(sec));
+        if (moveSec !== sec) on.onMouseMove(at(moveSec));
+        on.onMouseUp(at(moveSec));
+        await settle();
+    };
+    await mouse(8.1, HOT_FLAG, 0);
+    assert.equal(daw.state.hotCues[0].time, 8.1, 'a click would snap the cue to the grid');
+    assert.equal(daw.state.undoStack.length, 0);
+
+    await mouse(8.1, HOT_FLAG, 0, 10.05);
+    assert.equal(daw.state.hotCues[0].time, 10);
+    daw.dispatch('UNDO');
+    assert.equal(daw.state.hotCues[0].time, 8.1);
+
+    await mouse(8.1, HOT_FLAG, 2);
+    assert.equal(daw.state.hotCues[0].time, 8.1, 'a hot cue is deleted on its pad');
+    await mouse(4.1, MEMORY_FLAG, 2);
+    assert.deepEqual(daw.state.memoryCues, []);
+    daw.dispatch('UNDO');
+    assert.equal(daw.state.memoryCues[0].time, 4.1);
 });
 
 test('while the next track loads, Save still saves the project on screen', async () => {

@@ -7,6 +7,7 @@
  */
 
 import React, { useCallback, useMemo, useState } from 'react';
+import toast from 'react-hot-toast';
 import {
     Play,
     Pause,
@@ -34,8 +35,10 @@ import {
     Minus,
     Download,
     Crosshair,
+    MapPin,
 } from 'lucide-react';
 import { getPositionInfo, HOT_CUE_COLORS, snapToGrid } from '../../audio/DawState';
+import { hasMemoryCueAt, memoryCue } from '../../audio/trackCues';
 import { usePlayheadTime } from './usePlayheadClock';
 
 // Props are sliced primitives / stable references — never the whole DAW
@@ -54,6 +57,7 @@ const DawControlStrip = React.memo(
         snapDivision,
         loopEnabled,
         hotCues,
+        memoryCues,
         loops,
         activeLoopIndex,
         canUndo,
@@ -158,6 +162,18 @@ const DawControlStrip = React.memo(
             },
             [dispatch]
         );
+
+        // ── MEMORY CUE ── (deleted by a right-click on its marker, see useTimelineEvents)
+        const handleSetMemoryCue = useCallback(() => {
+            let time = playheadStore.getLiveTime();
+            if (snapEnabled) time = snapToGrid(time, bpm, snapDivision, firstBeatSec);
+            if (hasMemoryCueAt(memoryCues, time)) {
+                toast('There is a memory cue here already');
+                return;
+            }
+            dispatch({ type: 'PUSH_UNDO', payload: 'Set Memory Cue' });
+            dispatch({ type: 'ADD_MEMORY_CUE', payload: memoryCue(time) });
+        }, [memoryCues, playheadStore, bpm, snapEnabled, snapDivision, firstBeatSec, dispatch]);
 
         // ── LOOP ──
         const handleLoopIn = useCallback(() => {
@@ -453,6 +469,14 @@ const DawControlStrip = React.memo(
                     </div>
 
                     <div className="w-px h-5 bg-white/10" />
+
+                    <TBtn
+                        onClick={handleSetMemoryCue}
+                        disabled={!(totalDuration > 0)}
+                        title="Set Memory Cue at the playhead (right-click its marker to delete)"
+                    >
+                        <MapPin size={13} />
+                    </TBtn>
 
                     {/* Loop */}
                     <div className="flex items-center gap-0.5">

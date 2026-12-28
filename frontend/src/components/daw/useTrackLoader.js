@@ -2,8 +2,9 @@
  * useTrackLoader — Effect hook that hydrates DAW state when activeTrack changes.
  *
  * Decodes the audio, builds the tempo map and hands the track to the DAW as one new project:
- * a single region over the whole track. Waveform peaks follow (preferring the backend 3-band
- * Butterworth waveform, falling back to client-side BiquadFilter LOD).
+ * a single region over the whole track, with its Rekordbox cues. Waveform peaks follow
+ * (preferring the backend 3-band Butterworth waveform, falling back to client-side
+ * BiquadFilter LOD).
  *
  * Skips the auto-load entirely when `skipNextAutoLoad.current === true` — that
  * flag is set by useDawProject.handleFileSelect after a .rbep open so the
@@ -16,6 +17,7 @@ import * as DawEngine from '../../audio/DawEngine';
 import { createEmptyProject } from '../../audio/DawState';
 import { buildTempoMap } from '../../audio/RbepSerializer';
 import { beatGridToTempoMap } from '../../audio/beatGrid';
+import { loadTrackCues } from '../../audio/trackCues';
 import AudioBandAnalyzer from '../../utils/AudioBandAnalyzer';
 import api, { fetchTrackBeatGrid } from '../../api/api';
 import { log } from '../../utils/log';
@@ -87,10 +89,13 @@ export default function useTrackLoader({
                           return [];
                       })
                     : Promise.resolve([]);
+                const cuesPromise = loadTrackCues(api, trackId);
 
                 // Load and decode audio
                 toast.loading('Loading audio...', { id: toastId });
                 const audioBuffer = await DawEngine.loadAudio(filepath);
+
+                const { cues, failed: cuesFailed } = await cuesPromise;
 
                 // Tempo map from the Rekordbox grid; without one, even BPM spacing from 0.
                 const gridTempoMap = beatGridToTempoMap(await gridPromise, audioBuffer.duration);
@@ -147,6 +152,7 @@ export default function useTrackLoader({
                         totalDuration: audioBuffer.duration,
                         bpm,
                         tempoMap,
+                        ...cues,
                         // Initial region (entire track)
                         regions: [
                             {
@@ -163,6 +169,7 @@ export default function useTrackLoader({
                     },
                 });
 
+                if (cuesFailed) toast.error('Could not load the cues of this track');
                 toast.loading('Analyzing waveform...', { id: toastId });
 
                 // 2. Try backend 3-band waveform (Butterworth, Rekordbox-quality)
