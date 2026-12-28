@@ -991,7 +991,7 @@ def test_a_library_edit_while_the_writers_run_is_no_stick_value(rig, monkeypatch
 
 def test_live_rekordbox_xml_takes_the_kept_bpm_in_its_own_unit(tmp_path, monkeypatch) -> None:
     """Live rekordbox.xml reads master.db itself: the kept BPM comes from the overlay and
-    must print in the writer's unit for every other track (rbox `bpm` = BPM x100)."""
+    must print as plain BPM like every other track (rbox `bpm` = BPM x100)."""
     import types
     import xml.etree.ElementTree as ET
 
@@ -1030,7 +1030,7 @@ def test_live_rekordbox_xml_takes_the_kept_bpm_in_its_own_unit(tmp_path, monkeyp
         t.get("TrackID"): (t.get("AverageBpm"), t.get("Rating"))
         for t in ET.parse(usb / "PIONEER" / "rekordbox.xml").iter("TRACK")
     }
-    assert got == {"1": ("13050.00", "4"), "2": ("12800.00", "1")}
+    assert got == {"1": ("130.50", "4"), "2": ("128.00", "1")}
 
 
 # ── route ────────────────────────────────────────────────────────────────
