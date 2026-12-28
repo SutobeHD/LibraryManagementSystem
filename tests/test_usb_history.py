@@ -680,14 +680,18 @@ def test_stick_written_by_rekordbox_is_rebuilt_and_said(synced, monkeypatch, cap
 
     _played(monkeypatch, {"Track 0002": 3})
     events = _sync(stick, source)
-    message = _only_warning(events)
+    held, message = (e["message"] for e in events if e["stage"] == "warning")
+    assert held == "This stick held a Rekordbox library. A copy is in PIONEER/.lms-backup-1"
     assert "(3 plays) could not be kept: its exportLibrary.db was written by Rekordbox" in message
     assert message in caplog.text  # the sync route returns only its last event
-    assert (stick / "PIONEER" / ".lms-exportLibrary-old-1.db").read_bytes() == old
+    kept = "PIONEER/.lms-backup-1/rekordbox/exportLibrary.db"
+    assert message.endswith(kept)
+    assert (stick / kept).read_bytes() == old
+    assert not list((stick / "PIONEER").glob(".lms-exportLibrary-old-*"))  # not stored twice
     assert events[-1]["history"] == {"lists": 0, "kept": 0, "dropped": 0, "lost": 3}
 
     _final(_sync(stick, source))  # our own file again: kept from here on
-    assert not (stick / "PIONEER" / ".lms-exportLibrary-old-2.db").exists()
+    assert not (stick / "PIONEER" / ".lms-backup-2").exists()
 
 
 @pytest.mark.parametrize("opened", ["before", "during"])
