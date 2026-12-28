@@ -29,6 +29,7 @@ from app import (
     librosa_loader,
     rbep_parser,
     recommender,
+    track_vector_store,
 )
 from app.artist_store import schema as artist_schema
 from app.metadata_fixer import schema as fixer_schema
@@ -47,6 +48,7 @@ LOCAL: dict[str, tuple[Callable[[], Path], str]] = {
     "quality_audit": (quality_store.db_path, "quality_audit.db"),
     "track_edits": (edits_schema._db_path, "track_edits.db"),
     "recommender": (recommender.log_path, "recommendations.log.jsonl"),
+    "track_vectors": (track_vector_store.db_path, "track_vectors.db"),
 }
 
 
@@ -83,6 +85,7 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
     monkeypatch.delenv("LMS_DATA_DIR")
     monkeypatch.delenv(quality_store.ENV_DB_PATH, raising=False)
+    monkeypatch.delenv(track_vector_store.ENV_DB_PATH, raising=False)
     return tmp_path
 
 
@@ -235,7 +238,7 @@ fake = sys.argv[1]
 platformdirs.user_data_dir = lambda app, **_: str(Path(fake) / "Local" / app)
 platformdirs.user_cache_dir = lambda app, **_: str(Path(fake) / "Caches" / app)
 import app.main
-from app import auth_db, library_artwork, recommender
+from app import auth_db, library_artwork, recommender, track_vector_store
 from app.artist_store import schema as artists
 from app.metadata_fixer import schema as fixer
 from app.quality_audit import store as quality
@@ -243,6 +246,8 @@ from app.track_edits import schema as edits
 for module in (auth_db, artists, fixer, quality, edits):
     module._connect()
 recommender.log_event("1", "local", "default", [], 0.0)
+with track_vector_store._connect():
+    pass
 print("@@RESULT@@" + json.dumps(str(library_artwork.COVERS_DIR)))
 """
 
@@ -252,7 +257,8 @@ def _run_child(tmp_path: Path, value: str) -> tuple[subprocess.CompletedProcess[
     fake, cwd = tmp_path / "host", tmp_path / "cwd"
     fake.mkdir()
     cwd.mkdir()
-    env = {k: v for k, v in os.environ.items() if k != quality_store.ENV_DB_PATH}
+    pins = (quality_store.ENV_DB_PATH, track_vector_store.ENV_DB_PATH)
+    env = {k: v for k, v in os.environ.items() if k not in pins}
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT), env.get("PYTHONPATH")]))
     env.update({k: str(fake) for k in ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME")})
     env["LMS_DATA_DIR"] = value
