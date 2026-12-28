@@ -1,0 +1,2 @@
+- Docs:
+  - Added: Plan and clickable mockup for the short messages (toasts): one place, equal messages counted in one box, errors with details; waits for approval.

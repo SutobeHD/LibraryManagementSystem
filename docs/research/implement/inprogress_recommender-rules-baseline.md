@@ -3,7 +3,7 @@ slug: recommender-rules-baseline
 title: Deterministic rules-based track recommender (Teil 1 — baseline / Mixxx-style "next track")
 owner: unassigned
 created: 2026-05-11
-last_updated: 2026-05-17
+last_updated: 2026-12-26
 tags: [recommender, soundcloud, mixing, harmonic, baseline]
 related: [recommender-taste-llm-audio, recommender-similar-tracks]
 ai_tasks: false
@@ -27,6 +27,7 @@ ai_tasks: false
 - 2026-05-29 — `implement/review_` — Reviewer PASS (all 15 checklist items ticked); 1 open user-action (T-10 default-picks)
 - 2026-05-29 — `implement/plangate_` — awaiting GATE C
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED by user; defaults T-10 confirmed (M1 backend-only / `key_first` preset / relative=0.7 weight); ready for `inprogress_`
+- 2026-12-26 — `implement/inprogress_` — build started on `feat/recommend-local-rules`: T-1, T-3, T-4, T-5, T-7 (local mode, backend only); T-2 needs a new package (user), T-6 is a separate item
 
 ## Problem
 
@@ -559,15 +560,15 @@ JSONL event log `app_data/recommendations.log.jsonl` captures every call for off
 
 ## Task Queue
 
-- [ ] T-1 Re-Grep refs at impl-start + verify drift (0.5h) — covers Step 1
+- [x] T-1 Re-Grep refs at impl-start + verify drift (0.5h) — covers Step 1
 - [ ] T-2 Add `pytest-benchmark==4.0.0` to requirements.txt + user confirm (0.5h, dep-add) — covers Step 7
-- [ ] T-3 Create `app/recommender.py` (Commit 1, ~6h) — covers Steps 2-3, tests G2/G3/G4/G5/G7/G9
-- [ ] T-4 Unit + determinism tests (Commit 2, ~3h) — tests T15-T17, G3/G7
-- [ ] T-5 Wire `GET /api/recommend/local` (Commit 3, ~2h, `route-architect`) — covers Step 4, tests G8/T10/T11
+- [x] T-3 Create `app/recommender.py` (Commit 1, ~6h) — covers Steps 2-3, tests G2/G3/G4/G5/G7/G9
+- [x] T-4 Unit + determinism tests (Commit 2, ~3h) — tests T15-T17, G3/G7
+- [x] T-5 Wire `GET /api/recommend/local` (Commit 3, ~2h, `route-architect`) — covers Step 4, tests G8/T10/T11
 - [ ] T-6 Add `get_related_tracks` + SC route (Commit 4, ~4h, `route-architect`) — covers Step 5
-- [ ] T-7 JSONL log + rotation (Commit 5, ~2h) — covers Step 6, tests T12-T14
+- [x] T-7 JSONL log + rotation (Commit 5, ~2h) — covers Step 6, tests T12-T14
 - [ ] T-8 Perf benchmark + G8 auth test (Commit 6, ~2h) — covers Step 7, tests G1/G6
-- [ ] T-9 Docs sync: `backend-index.md` + regen MAP (~1h, `doc-syncer`) — covers Step 8
+- [x] T-9 Docs sync: `backend-index.md` + regen MAP (~1h, `doc-syncer`) — covers Step 8
 - [ ] T-10 Resolve OQ 1/2/4 defaults at user GATE C sign-off (0.5h, USER-action) — defaults: M1 backend-only, `key_first` preset, relative=0.7 weight
 - [ ] T-11 State move `draftplan_` → `review_` (0.5h)
 
@@ -596,6 +597,31 @@ Total effort: ~22h single-developer.
 **One open user-action (not rework):** Task T-10 holds user GATE C sign-off of 3 defaults (M1 backend-only / `key_first` preset / relative=0.7 weight). Defaults are documented; one-line flips at draftplan_ close. Ready for GATE C.
 
 ## Decision / Outcome
+
+### Built 2026-12-26 (`feat/recommend-local-rules`): T-1, T-3, T-4, T-5, T-7, T-9
+
+Open: T-2 (new package, needs the user), T-6 (SoundCloud mode), the benchmark gate of T-8.
+
+**Measured**
+- Library copy, 5075 tracks, 20 random seeds through the route: 20 results each, every row ≥ 2 reasons, seed never in its own result, the repeat call identical 20/20. Latency median 30 ms, P95 117 and 204 ms in two runs of 40 calls (PC busy with other work).
+- G1 on the same copy: 300 of 300 random seeds with BPM and key have ≥ 5 results.
+- G6 with `scripts/dev/recommender_bench.py`, 50k synthetic, CPU 80 % busy with other work: ranking median 109 ms, P95 175 ms; reading the library rows into features adds 240 / 344 ms. **The 100 ms target is not shown at 50k.** At 5k tracks: whole request median 22 ms, P95 37 ms.
+
+**Differs from the plan**
+- The route lives in its own router module `app/recommender_routes.py`, not in `app/main.py`.
+- Each request reads a fresh snapshot of the loaded library instead of one kept `Recommender`: an edited key or tag counts at once. Cost: the feature numbers above.
+- `_CAMELOT_MAP` is read from `analysis_engine` on first use (that module imports numpy, which must not load at app start), so G9 is tested as "a changed engine map changes the answer"; the literal grep in G9 contradicts the import.
+- Key names are normalised: one library mixes Camelot (`6A`) with classic names (`Bbm`, `F#m`).
+- The energy rule is built and tested but contributes 0: neither `master.db` nor the XML stores `brightness`. The highest score today is 0.9.
+- Genre ignores case and outer spaces; an empty genre never matches (2588 of 5075 tracks have none).
+- A row needs two reasons (G4), so a track that shares only the key is not listed.
+- Other copies of the seed (same title and artist) are left out. Other recordings are listed once, as the best placed copy: 183 recordings of the library copy exist 2-3 times, 0 repeated rows over 600 random seeds, always 20 rows. Three of the 183 differ by more than 5 s in length (`Pegassi - 227kg`: 274 / 228 s) and are still treated as one. Copies with a differently written title still appear.
+- `key_strict` is no filter: only the same key scores, other keys can still appear through BPM + genre or tags (150 of 11951 rows over 600 seeds).
+- Streaming tracks follow the setting `hide_streaming`; rows carry a `streaming` flag, plus title, artist, BPM and key.
+- Scores are rounded to 6 digits. Ties: smaller BPM difference, then track id.
+- The event log lies in the user data folder of the app, not in `app_data/`.
+- No `pytest-benchmark`: speed is measured by the script, no time limit in the test suite.
+- MyTags that describe the file and not the music (`BadFormat`, `Bad Quality`) count like any other tag. Seen in the proof run; which tags to ignore is the user's choice.
 
 _Status: `exploring_`. All 13 OQs RESOLVED (defaults pinned in `## Open Questions`) or PARKED-with-trigger. Implementation Plan (8 atomic commits) drafted in `## Recommendation`. Empirical latency baseline measured 2026-05-17 (44 ms median / 62 ms P95 @ 50k synthetic)._
 
