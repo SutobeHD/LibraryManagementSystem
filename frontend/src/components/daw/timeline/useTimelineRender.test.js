@@ -142,6 +142,20 @@ test('60 Hz: late frames leave no coarse waveform behind', (t) => {
     assert.equal(daw.d.lodLevel, 1);
 });
 
+test('a state change after a level change does not build the waveform again', () => {
+    const daw = mountTimeline();
+    daw.render(true);
+    daw.frames(1, 16.67);
+    daw.frames(1, 33.3);
+    assert.equal(daw.d.lodLevel, 2);
+    daw.frames(1, 16.67);
+    const built = daw.bitmaps.length;
+    assert.equal(built, 2); // the first picture + the coarser one
+    daw.render(true, { selectedRegionIds: new Set() });
+    daw.frames(1, 16.67);
+    assert.equal(daw.bitmaps.length, built);
+});
+
 test('a slow rebuild does not throw the waveform back to the coarser level', () => {
     const daw = mountTimeline();
     let built = 0;
