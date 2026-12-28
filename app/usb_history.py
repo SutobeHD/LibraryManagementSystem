@@ -240,6 +240,34 @@ def read_stick_history(db_path: Path) -> StickHistory | None:
     raise StickDbUnreadable(reason)
 
 
+def read_cover_images(db_path: Path, keys: Collection[str]) -> dict[str, tuple[int, str]]:
+    """Cover of the content rows at `keys` (`path_key`s): key -> (image id, image path).
+
+    Rows without a cover are left out, and so is everything when rbox cannot read
+    the file. Opens and releases its own handle, like `read_stick_history`.
+    """
+    path = Path(db_path)
+    if rbox is None or not keys or not path.is_file() or not path.stat().st_size:
+        return {}
+    covers: dict[str, tuple[int, str]] = {}
+    db = None
+    try:
+        db = rbox.OneLibrary(str(path))
+        images = {int(i.id): str(i.path or "") for i in db.get_images()}
+        for c in _contents(db):
+            key, image_id = path_key(str(c.path or "")), int(c.image_id or 0)
+            if key in keys and images.get(image_id):
+                covers.setdefault(key, (image_id, images[image_id]))
+    except BaseException as exc:
+        if not _rbox_failure(exc):
+            raise
+        logger.warning("[USB-history] covers of the last sync not read: %s", str(exc))
+    finally:
+        del db
+        gc.collect()
+    return covers
+
+
 def _title_and_stem(key: str) -> tuple[str, str]:
     """Title folder and file stem of a `/Contents/<artist>/<title>/<file>` key."""
     path = PurePosixPath(key)
