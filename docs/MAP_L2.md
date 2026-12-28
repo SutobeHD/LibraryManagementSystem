@@ -797,8 +797,17 @@ Convert on import: one file through the Format-Converter's encode path, then the
 - `target_path()` — Where ``src`` converted to ``target`` goes (``_claimed_target`` if that is taken).
 - `needs_conversion()` — False when ``src`` already is the target: same format and rate, bitrate not lowered.
 - `is_converting()` — ``path`` belongs to a running conversion: its import makes the library row, the
-- `converted_before()` — The file an earlier import made of ``src`` in ``target``, None when there is none.
+- `LibraryLookup` — How the records ask the library: the path of a track ID, the track ID of a path.
+- `converted_before()` — The file of the library an earlier import made of ``src`` in ``target``, or None.
+- `converted_in_library()` — The file of the library an earlier import made of ``src``, whatever the target.
 - `convert_and_import()` — Convert ``src`` (when needed), import the result, then move ``src`` to the backup.
+
+### `app/import_refusals.py`
+
+Files the folder watcher need not try again: the import refused them for good.
+
+- `attempt()` — ``importer(path)``.
+- `still_refused()` — An earlier import refused this very file for good.
 
 ### `app/import_tracker.py`
 
@@ -1544,8 +1553,12 @@ Own SQLite store of the quality audit: measurements, per-track overrides, lossy 
 - `unpinned_origins()` — ``(path key, size, mtime_ns)`` of every lossy origin that has no digest yet.
 - `pin_origin()` — Add the digest to an origin still without one and still of that file version.
 - `drop_origin()`
-- `put_conversion()` — Convert on import made ``converted`` of the source; ``digest`` = the source's audio.
-- `get_conversion()` — ``(converted path, digest of the source's audio)`` of the last conversion.
+- `put_conversion()` — Convert on import made ``converted`` (track ``track_id``) of the source; ``digest`` =
+- `set_conversion_track()` — The library lists the file ``converted`` as the track ``track_id``.
+- `get_conversion()` — ``(converted path, digest of the source's audio, track ID)`` of the last conversion.
+- `get_conversions()` — ``(converted path, digest of the source's audio, track ID)`` per target, newest first.
+- `put_refusal()` — The import refused the file ``key`` for good; ``signature`` = its (size, mtime_ns).
+- `get_refusal()`
 - `identities()` — ``{path key: (track_id, size, mtime_ns)}`` of every row of ``table`` (one of TABLES).
 - `stamp_track_ids()` — Give rows written before rows carried a track ID theirs: ``(key, track_id)`` pairs.
 - `move_rows()` — Re-key rows: ``(old key, new key, track_id)``.
@@ -1571,6 +1584,64 @@ Paper tier, spectral tier, final tier, flags and the re-format plan action.
 - `judge()` — Final tier + flags for one track (rules in the module docstring).
 - `plan_action()` — Re-format plan entry for a C/D track: (action, reason); None for A/B/no tier.
 - `file_ext()`
+
+### `app/quality_audit/upgrade_match.py`
+
+Is this file the same recording as that track?
+
+- `Name` — Artist + title of one recording, taken apart for comparing.
+- `  Name.blocking_key()` — Two names differing here are never the same recording.
+- `Match`
+- `parse()`
+- `match()` — The match of two names, or None when they name different recordings.
+
+### `app/quality_audit/upgrade_routes.py`
+
+``/api/quality/upgrades/*``: search a folder for better files, decide on the findings.
+
+- `ScanIn`
+- `DecisionIn`
+- `start_scan()` — Search ``folder`` for better files of the C/D tracks (background, one at a time).
+- `stop_scan()`
+- `scan_status()`
+- `list_candidates()` — Findings, worst tracks first.
+- `decide()` — Record accept / reject / reopen.
+
+### `app/quality_audit/upgrade_store.py`
+
+Tables of the upgrade finder in the audit's own store (``store.py``, never master.db).
+
+- `get_file()` — Stored measurement of a candidate file, shaped like ``store.get_measurement``.
+- `put_file()` — Store a measurement; ``versions`` = (MEASURE_VERSION, ANALYSIS_VERSION).
+- `track_name()`
+- `is_same_track()` — The finding ``old`` belongs to the track with this path and ``track_name``.
+- `save()` — Insert or refresh one finding (keys: ``track_id``, ``path_key`` and ``_WRITTEN``).
+- `drop_open()` — Remove undecided findings under ``folder`` a complete scan did not find again.
+- `find()` — Matching findings: total and one page, worst tracks and best candidates first.
+- `get()`
+- `counts()` — ``{verdict: {state: n}}`` over all findings.
+- `decide()` — Record the user's decision; False when the finding is gone.
+
+### `app/quality_audit/upgrades.py`
+
+Upgrade finder: better files for the C/D tracks of the library, from a folder.
+
+- `AudioFile` — A file of the folder: name from its tags, length from its header (None = unknown).
+- `Target` — A C/D track of the library.
+- `walk_audio()` — Audio files under ``folder`` and whether ``MAX_FILES`` cut the list.
+- `read_file()`
+- `weak_tracks()` — The C/D tracks, and how many library files the audit has not measured yet.
+- `pair()` — Fill ``Target.matches`` by name and header length; returns the number of pairs.
+- `set_reference_length()` — The length a candidate must have; False when nothing tells it.
+- `Judged`
+- `judge()` — Whether ``file`` is a better copy of ``target``'s recording.
+- `Request`
+- `UpgradeScanner` — One background search at a time; ``status()`` is cheap enough to poll.
+- `  UpgradeScanner.start()`
+- `  UpgradeScanner.stop()`
+- `  UpgradeScanner.wait()` — Join the scan (tests / shutdown).
+- `  UpgradeScanner.is_running()`
+- `  UpgradeScanner.status()`
 
 ### `app/rate_limit.py`
 
@@ -6016,6 +6087,18 @@ Tests for app/folder_watcher.py — auto-import folder watcher.
 - `test_vanished_file_is_not_ready()`
 - `test_add_after_stop_returns_false()`
 - `test_normalize_resolves_to_absolute()`
+- `refusal_store()`
+- `watched()`
+- `test_damaged_file_fails_once()`
+- `test_error_that_can_pass_is_tried_again()`
+- `test_failed_analysis_without_proof_is_tried_again()` — Only ffmpeg that ran and heard nothing proves the file is no audio.
+- `test_locked_file_is_tried_again()`
+- `test_file_that_grows_during_the_import_is_tried_again()`
+- `test_format_refusal_ends_when_the_library_takes_the_format()`
+- `test_unreadable_store_never_blocks_the_watcher()`
+- `test_store_of_an_older_app_gets_the_table()`
+- `test_analysis_of_a_text_file_gives_the_message_that_is_recognised()`
+- `test_real_ffmpeg_tells_text_from_audio()`
 
 ### `tests/test_genre_atlas.py`
 
@@ -6160,6 +6243,7 @@ Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
 - `  TestRoutes.test_backup_folder_inside_a_scan_folder_is_refused()`
 - `  TestRoutes.test_leftover_work_file_in_a_dropped_folder_is_no_track()`
 - `  TestRoutes.test_dropping_a_folder_again_skips_its_converted_originals()`
+- `  TestRoutes.test_dropping_the_original_again_finds_the_renamed_track()`
 - `  TestRoutes.test_two_songs_with_one_stem_are_both_imported()` — 01.flac + 01.wav, and song.wav beside a song.aiff the library already has.
 - `  TestRoutes.test_backed_up_originals_are_no_new_tracks()`
 - `  TestRoutes.test_converted_file_gets_no_tag_backup()`
@@ -6169,6 +6253,19 @@ Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
 - `  TestRoutes.test_upload_with_bad_convert_json_is_422()`
 - `  TestRoutes.test_options_and_backup_dir_setting()`
 - `test_real_encode_passes_the_preflight()`
+- `look_through()` — One pass over a folder by the watcher or by the folder scan.
+- `left_over()` — ``Song.flac`` was imported as ``Song.aiff``, backup off: both are in the folder.
+- `TestLeftOverOriginal`
+- `  TestLeftOverOriginal.test_is_never_imported_a_second_time()`
+- `  TestLeftOverOriginal.test_other_audio_under_the_same_path_is_imported()`
+- `  TestLeftOverOriginal.test_is_imported_when_the_converted_track_has_left_the_library()`
+- `  TestLeftOverOriginal.test_stays_known_after_the_converted_track_was_renamed()`
+- `  TestLeftOverOriginal.test_stays_known_after_a_relocate_or_a_format_change()` — Both keep the row's ID; the old path may go to another track.
+- `  TestLeftOverOriginal.test_record_without_a_track_id_learns_it()` — Written before records had the ID; or the track was removed and imported again.
+- `  TestLeftOverOriginal.test_renamed_converted_track_that_was_removed_counts_no_more()`
+- `  TestLeftOverOriginal.test_only_a_recorded_source_is_read()`
+- `  TestLeftOverOriginal.test_unreadable_record_imports_as_before()`
+- `test_import_by_hand_of_a_remembered_file_still_shows_its_error()`
 
 ### `tests/test_import_dedup.py`
 
@@ -7258,6 +7355,35 @@ Lossy origins: a converted lossy file is never rated lossless (app/quality_audit
 - `test_unreadable_lossy_source_counts_as_unknown_not_as_lossless()`
 - `test_record_without_origin_drops_an_old_one_and_never_raises()`
 - `test_limiting_kbps_lists_mp3_and_other_low_origins()`
+
+### `tests/test_quality_upgrades.py`
+
+Upgrade finder: name match, search in a folder with real audio, decisions, routes.
+
+- `test_the_same_recording_is_recognised()`
+- `test_another_recording_is_not_matched()`
+- `test_a_similar_name_is_a_doubt()`
+- `qstore()`
+- `test_only_the_really_better_file_is_offered()` — The master is an upgrade; a WAV of the MP3, another version, the file itself are not.
+- `test_a_recorded_lossy_origin_caps_the_candidate()` — A full-band WAV the converter made from an MP3 128: only the record tells.
+- `test_a_dull_rolloff_is_doubtful()` — Lossless container that fades out below 16 kHz, no hard edge: the audit does not rate it.
+- `stubbed()` — One D track with a better file in ``new``; files are dummies, only their stat counts.
+- `test_a_lossy_file_must_reach_higher_than_the_track()`
+- `test_a_decision_survives_a_rescan_of_the_same_finding()`
+- `test_an_accepted_file_that_was_replaced_is_open_again()`
+- `test_an_open_finding_goes_with_its_file_a_decided_one_stays()`
+- `test_a_failed_tool_keeps_the_older_finding()`
+- `test_the_track_itself_replaced_ends_the_finding()`
+- `test_accepting_one_file_reopens_the_other()`
+- `test_the_length_sorts_out_before_measuring()`
+- `test_a_link_out_of_the_folder_is_not_followed()`
+- `test_a_link_to_a_sibling_does_not_hide_it()`
+- `api()`
+- `test_routes_scan_list_decide()`
+- `test_accept_needs_the_track_the_file_was_found_for()`
+- `test_the_folder_must_lie_in_an_allowed_root()`
+- `test_one_scan_at_a_time_and_it_can_be_stopped()`
+- `test_every_route_of_the_app_needs_the_session()`
 
 ### `tests/test_ranking_xml_file_rating.py`
 
@@ -9146,6 +9272,12 @@ Record the user's answer to one open decision in docs/features/_decisions.toml.
 - `record_answer()` — Write the answer to the open decision `did`; returns the stored `antwort`.
 - `undo_answer()` — Take an answer back that is not in HEAD yet.
 - `pending_answers()` — Answered decisions that differ from HEAD: id -> can be taken back (HEAD has it open).
+
+### `scripts/dev/measure_upgrade_matching.py`
+
+Time the name + length matching of the upgrade finder (dev tool, < 1 minute).
+
+- `main()`
 
 ### `scripts/dev/phrase_spike.py`
 
