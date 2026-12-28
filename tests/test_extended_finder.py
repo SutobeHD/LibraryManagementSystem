@@ -557,6 +557,33 @@ def test_accept_only_marks(
     assert _hits("1")[0]["decision"] == "accepted" and library["queries"] == []
 
 
+@pytest.mark.parametrize("name", ["accept", "dismiss"])
+def test_only_a_current_hit_can_be_decided(library: dict, auth_token: dict, name: str) -> None:
+    library["answer"] = [_sc("70", "Lonely (Extended Mix)", "Mira", 330.0)]
+    _scan()
+    url = f"/api/extended/{name}"
+    for tid, source, source_id in [
+        ("1", "library", "99"),  # unknown
+        ("1", "library", "1"),  # the track itself
+        ("1", "library", "4"),  # in the library, but a remix
+        ("5", "soundcloud", "71"),  # never found
+        ("1", "soundcloud", "70"),  # hit of another track
+    ]:
+        body = {"track_id": tid, "source": source, "source_id": source_id}
+        assert _call("POST", url, auth_token, json=body).status_code == 404, body
+        undo = _call("POST", url, auth_token, json={**body, "undo": True})
+        assert undo.status_code == 200 and undo.json()["decision"] is None
+    assert store.decisions() == {}
+    for tid, source, source_id in [
+        ("1", "library", "2"),
+        ("1", "library", "3"),
+        ("5", "soundcloud", "70"),
+    ]:
+        body = {"track_id": tid, "source": source, "source_id": source_id}
+        assert _call("POST", url, auth_token, json=body).status_code == 200, body
+    assert len(store.decisions()) == 3
+
+
 def test_second_scan_is_refused(library: dict, auth_token: dict) -> None:
     import threading
 

@@ -719,6 +719,7 @@ Background SoundCloud search and the merged list of longer versions per track.
 - `  Scanner.job()` — The last run, or None when there is none or it has another ID.
 - `soundcloud_state()` — Can SoundCloud be asked right now?
 - `overview()` — Every track with a longer version: library hits first, then SoundCloud.
+- `is_hit()` — Is this a longer version of the track right now?
 - `calibrated()` — False until the weights come from the labelled gold set.
 
 ### `app/extended_finder/library.py`
@@ -6063,6 +6064,10 @@ Extended finder: scoring, library index, store, SoundCloud run and routes.
 - `test_longer_file_without_a_version_name_is_medium()`
 - `test_original_mix_counts_less_than_extended()`
 - `test_other_versions_are_no_hit()`
+- `test_the_original_is_no_hit_for_a_remix()`
+- `test_noise_alone_is_the_same_song()`
+- `test_version_word_without_brackets_on_a_long_title()`
+- `test_remixes_of_two_years_differ_and_a_year_is_no_maker()`
 - `test_same_remix_longer_is_a_hit()`
 - `test_edit_without_a_maker_is_never_high()`
 - `test_umlauts_and_accents()`
@@ -6074,6 +6079,7 @@ Extended finder: scoring, library index, store, SoundCloud run and routes.
 - `test_missing_length()`
 - `test_not_longer_or_a_set()`
 - `test_other_numbers_are_another_song()`
+- `test_the_same_number_is_the_same_song()`
 - `test_version_note_in_the_artist_field()`
 - `test_upload_by_someone_else_is_not_high()`
 - `test_odd_tags_never_raise()`
@@ -6099,6 +6105,7 @@ Extended finder: scoring, library index, store, SoundCloud run and routes.
 - `test_unknown_ids_are_404_and_bad_bodies_422()`
 - `test_dismiss_survives_a_new_scan_and_can_be_undone()`
 - `test_accept_only_marks()`
+- `test_only_a_current_hit_can_be_decided()`
 - `test_second_scan_is_refused()`
 
 ### `tests/test_extended_finder_gold.py`

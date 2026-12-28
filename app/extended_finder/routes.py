@@ -166,6 +166,9 @@ def _decide(req: DecisionReq, state: store.Decision) -> dict[str, Any]:
     _require_track(req.track_id)
     decision = None if req.undo else state
     try:
+        # Taking an answer back also works when the hit is gone.
+        if decision and not finder.is_hit(_tracks(), req.track_id, req.source, req.source_id):
+            raise HTTPException(status_code=404, detail="Hit not found")
         store.decide(req.track_id, req.source, req.source_id, decision)
     except store.StoreError as exc:
         raise HTTPException(status_code=503, detail="suggestion_store_unavailable") from exc

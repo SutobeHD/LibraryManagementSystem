@@ -27,7 +27,7 @@ from app import soundcloud_auth as sc_auth
 from app.external_track_match import Candidate
 
 from . import store, titles
-from .library import Hit, LibraryIndex, rank, same_length
+from .library import Hit, LibraryIndex, as_candidate, rank, same_length
 from .scoring import LIBRARY, SOUNDCLOUD, active_weights, score_candidate, seconds
 
 logger = logging.getLogger("EXTENDED_FINDER")
@@ -340,6 +340,24 @@ def overview(
         if rows or track_id is not None:
             items.append({"track": _track_line(track), "searched_at": times.get(tid), "hits": rows})
     return items
+
+
+def is_hit(tracks: Sequence[Mapping[str, Any]], track_id: str, source: str, source_id: str) -> bool:
+    """Is this a longer version of the track right now? Copies the list folds together count too.
+
+    Raises:
+        StoreError: the stored SoundCloud hits cannot be read.
+    """
+    by_id = {str(t.get("ID")): t for t in tracks}
+    track = by_id.get(track_id)
+    if track is None:
+        return False
+    if source == LIBRARY:
+        other = by_id.get(source_id)
+        found = [as_candidate(other)] if other is not None and source_id != track_id else []
+    else:
+        found = store.candidates(track_id).get(track_id, [])
+    return any(h.candidate.source_id == source_id for h in _good_hits(track, found))
 
 
 def _track_line(track: Mapping[str, Any]) -> dict[str, Any]:
