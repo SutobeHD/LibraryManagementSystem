@@ -14,4 +14,5 @@
   - Changed: the app no longer sends a heartbeat every 5 s; nothing used it.
   - Fixed: when the backend was restarted while the app stayed open, every
     change ended with "Unauthorized" until the page was reloaded. The app now
-    picks up the new session by itself and repeats the request.
+    picks up the new session by itself and repeats the request, but only when
+    the library that was open came back.

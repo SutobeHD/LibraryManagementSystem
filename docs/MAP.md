@@ -155,6 +155,7 @@
 | `frontend/src/api/quality.js` | Quality audit A-D — `/api/quality/*` (app/quality_audit/routes.py). |
 | `frontend/src/api/qualityPages.js` | Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX rows per request and answers 422… |
 | `frontend/src/api/qualityPages.test.js` | fetchRowPages: the quality view's "Show more" grew one request's `limit` past the route's PAGE_MAX = 2000 and… |
+| `frontend/src/api/restoreLibrary.js` | restoreLibrary — put a restarted backend back into the UI's library mode and XML file. |
 | `frontend/src/api/scRefreshClassification.js` | scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means. |
 | `frontend/src/api/scRefreshClassification.test.js` | node --test frontend/src/api/scRefreshClassification.test.js Pure predicate — no DOM, no axios, no resolver n… |
 | `frontend/src/api/sessionRecovery.js` | sessionRecovery — carry on after the backend was restarted from outside the UI. |

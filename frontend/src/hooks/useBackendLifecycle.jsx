@@ -9,6 +9,7 @@ import {
     isTauriWindow,
     restartBackend,
 } from '../api/backendRestart';
+import { restoreLibrary } from '../api/restoreLibrary';
 import BackendExitedHint from '../components/BackendExitedHint';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
 
@@ -41,25 +42,11 @@ export default function useBackendLifecycle({
     useEffect(() => {
         // Resolves to false when the backend is not back in the UI's library mode.
         const reloadLibrary = async () => {
-            let restored = true;
-            const before = statusRef.current;
             const mode = appModeRef.current;
+            const path = statusRef.current?.path;
             setLibraryStatus((prev) => ({ ...prev, loaded: false }));
-            if (mode === 'live' || mode === 'xml') {
-                try {
-                    const res = await api.get('/api/library/status');
-                    if (res.data?.mode !== mode) {
-                        await api.post('/api/library/mode', { mode });
-                    }
-                    if (mode === 'xml' && before?.path) {
-                        await api.post('/api/library/load', { path: before.path });
-                    }
-                } catch (err) {
-                    console.error('[useBackendLifecycle] library reload after restart failed', err);
-                    toast.error('Backend restarted, but the library did not reload.');
-                    restored = false;
-                }
-            }
+            const restored = await restoreLibrary(api, { mode, path });
+            if (!restored) toast.error('Backend restarted, but the library did not reload.');
             checkLibraryStatus();
             return restored;
         };

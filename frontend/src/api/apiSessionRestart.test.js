@@ -7,6 +7,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { after, before, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -18,8 +19,8 @@ import { createServer as createVite } from 'vite';
 const RESTARTED = 'lms:backend-restarted';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
-const backend = { token: 'first', published: 'first', seen: [] };
-let http, vite, api, authStore;
+const backend = { token: 'first', published: 'first', seen: [], answers: {} };
+let http, vite, api, authStore, restoreLibrary;
 
 const server = createServer((req, res) => {
     const chunks = [];
@@ -28,7 +29,8 @@ const server = createServer((req, res) => {
         const ok = req.headers.authorization === `Bearer ${backend.token}`;
         backend.seen.push({ url: req.url, ok, body: Buffer.concat(chunks).toString() });
         res.writeHead(ok ? 200 : 401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(ok ? [{ task_id: 't1' }] : { detail: 'Unauthorized' }));
+        const answer = backend.answers[req.url] ?? [{ task_id: 't1' }];
+        res.end(JSON.stringify(ok ? answer : { detail: 'Unauthorized' }));
     });
 });
 
@@ -50,6 +52,7 @@ before(async () => {
         server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     });
     api = (await vite.ssrLoadModule('/src/api/api.js')).default;
+    ({ restoreLibrary } = await vite.ssrLoadModule('/src/api/restoreLibrary.js'));
     authStore = await vite.ssrLoadModule('/src/store/authStore.js');
     api.defaults.baseURL = `http://127.0.0.1:${http.address().port}`;
     await api.get('/ready');
@@ -63,6 +66,7 @@ after(async () => {
 
 beforeEach(() => {
     backend.seen = [];
+    backend.answers = {};
 });
 
 const restart = (token, published = token) => Object.assign(backend, { token, published });
@@ -126,4 +130,56 @@ test('without a newer token the session is given up; a later restart lifts that'
     restart('sixth');
     assert.equal((await upload()).status, 200);
     assert.equal(authStore.isAuthBootstrapFailed(), false);
+});
+
+test('a mode or load that answers 200 with status "error" stops the resend', async () => {
+    const STATUS = '/api/library/status';
+    const MODE = '/api/library/mode';
+    const LOAD = '/api/library/load';
+    const CHANGE = '/api/track/1';
+    const ok = { status: 'success' };
+    const error = { status: 'error', reason: 'missing' };
+    const xml = { mode: 'xml', path: 'D:/sets/mine.xml' };
+    const live = { mode: 'live', path: 'master.db' };
+    // [UI state, backend mode after the restart, mode answer, load answer, urls after the 401]
+    const cases = [
+        [xml, 'live', ok, error, [STATUS, MODE, LOAD]],
+        [xml, 'live', error, ok, [STATUS, MODE]],
+        [xml, 'xml', ok, error, [STATUS, LOAD]],
+        [live, 'xml', error, ok, [STATUS, MODE]],
+        [xml, 'live', ok, ok, [STATUS, MODE, LOAD, CHANGE]],
+        [live, 'live', error, error, [STATUS, CHANGE]],
+    ];
+    const logged = console.error;
+    console.error = () => {};
+    try {
+        for (const [i, [ui, mode, modeAnswer, loadAnswer, urls]] of cases.entries()) {
+            restart(`library-${i}`);
+            backend.seen = [];
+            backend.answers = { [STATUS]: { mode }, [MODE]: modeAnswer, [LOAD]: loadAnswer };
+            const listener = (event) => event.detail.waitFor(restoreLibrary(api, ui));
+            window.addEventListener(RESTARTED, listener);
+            const result = await api.post(CHANGE, { Comment: 'x' }).catch((err) => err.response);
+            window.removeEventListener(RESTARTED, listener);
+            assert.deepEqual(
+                backend.seen.map((r) => r.url),
+                [CHANGE, ...urls],
+                `case ${i}`
+            );
+            assert.equal(result.status, urls.includes(CHANGE) ? 200 : 401, `case ${i}`);
+        }
+    } finally {
+        console.error = logged;
+    }
+});
+
+test('useBackendLifecycle hands the result of restoreLibrary to the recovery', () => {
+    const source = readFileSync(
+        new URL('../hooks/useBackendLifecycle.jsx', import.meta.url),
+        'utf8'
+    );
+    assert.match(source, /const restored = await restoreLibrary\(api, \{ mode, path \}\);/);
+    assert.match(source, /if \(!restored\) toast\.error\(/);
+    assert.match(source, /return restored;/);
+    assert.match(source, /event\.detail\.waitFor\(reloadLibrary\(\)\)/);
 });

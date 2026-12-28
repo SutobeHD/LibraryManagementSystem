@@ -2567,6 +2567,12 @@ Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX row
 
 fetchRowPages: the quality view's "Show more" grew one request's `limit` past the route's PAGE_MAX = 2000 and got 422 from 2100 rows on (re…
 
+### `frontend/src/api/restoreLibrary.js`
+
+restoreLibrary — put a restarted backend back into the UI's library mode and XML file.
+
+- `restoreLibrary()`
+
 ### `frontend/src/api/scRefreshClassification.js`
 
 scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means.
