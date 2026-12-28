@@ -241,3 +241,7 @@ export const METADATA_SYNC_CONFLICT_ROWS = 20;
 export const LIBRARY_NOTICES_INTERVAL_MS = 5000;
 export const LIBRARY_NOTICE_TOAST_MS = 30_000;
 export const LIBRARY_NOTICE_SEEN_KEY = 'lms.libraryNoticeSeen';
+
+// Missing tracks one SoundCloud sync result row lists before "+N weitere". The list
+// scrolls; the likes alone can miss thousands, and these rows are plain DOM.
+export const SYNC_MISSING_MAX_ROWS = 200;
