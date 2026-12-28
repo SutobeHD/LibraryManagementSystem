@@ -195,6 +195,7 @@
 | `frontend/src/components/daw/useDawShortcuts.js` | useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW. |
 | `frontend/src/components/daw/usePlayheadClock.js` | usePlayheadClock — owns the live playhead store for one DAW instance. |
 | `frontend/src/components/daw/useTrackLoader.js` | useTrackLoader — Effect hook that hydrates DAW state when activeTrack changes. |
+| `frontend/src/components/daw/useUnsavedGuard.js` | useUnsavedGuard — asks before unsaved edits are replaced by another track or project. |
 | `frontend/src/components/downloads/recognitionCopy.js` | Copy for the download recognizer (artist hub T-31): who a downloaded track is by, whether the library knows t… |
 | `frontend/src/components/downloads/recognitionCopy.test.js` | node:test — `node --test frontend/src/components/downloads/recognitionCopy.test.js` |
 | `frontend/src/components/editor/index.js` | Editor Components Index Exports all non-destructive editor components |
@@ -599,6 +600,7 @@
 | `tests/test_xml_cleaner_source.py` | XML Cleaner index: exact byte ranges, refused files, repaired characters. |
 | `tests/test_xml_generator.py` | Tests for app/xml_generator.py — Rekordbox collection XML export. |
 | `tests/test_xml_library_load.py` | Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``). |
+| `tests/test_xml_library_roundtrip.py` | Saving an XML library loses nothing (``RekordboxXMLDB.load_xml`` / ``_write_xml``). |
 | `tests/test_xml_library_safe.py` | The XML library file is never lost: forbidden characters, crashes, other programs, /new. |
 | `tests/test_xml_upload.py` | POST /api/xml/import: refuse a live library, never lose the previous XML library. |
 | `tests/xml_cleaner_fixture.py` | A Rekordbox XML with every defect the XML Cleaner knows, for its tests. |
