@@ -43,6 +43,14 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+#: Seconds `ffmpeg -version` may take before ffmpeg counts as missing.
+FFMPEG_CHECK_TIMEOUT_S = 10.0
+#: Time limit of one ffmpeg cut: minimum + factor * end position, never above the cap.
+#: Generous on purpose: it ends a stuck ffmpeg, a slow disk or a long set must not hit it.
+FFMPEG_CUT_TIMEOUT_MIN_S = 120.0
+FFMPEG_CUT_TIMEOUT_PER_AUDIO_S = 4.0
+FFMPEG_CUT_TIMEOUT_MAX_S = 3600.0
+
 
 class SystemGuard:
     @staticmethod
@@ -73,11 +81,54 @@ class AudioEngine:
     @staticmethod
     def check_ffmpeg() -> bool:
         try:
-            subprocess.run([FFMPEG_BIN, "-version"], capture_output=True, check=True)
+            subprocess.run(
+                [FFMPEG_BIN, "-version"],
+                capture_output=True,
+                check=True,
+                timeout=FFMPEG_CHECK_TIMEOUT_S,
+            )
             return True
+        except subprocess.TimeoutExpired:
+            logger.warning(
+                "FFmpeg at %s gave no answer within %.0fs, treated as missing",
+                FFMPEG_BIN,
+                FFMPEG_CHECK_TIMEOUT_S,
+            )
+            return False
         except (FileNotFoundError, OSError, subprocess.SubprocessError) as e:
             logger.error("FFmpeg not available at %s (%s)", FFMPEG_BIN, e)
             return False
+
+    @staticmethod
+    def _cut_timeout(end: float) -> float:
+        """Seconds ffmpeg may take for a cut that ends at ``end`` seconds of its source.
+
+        The end position counts, not the length: ffmpeg may have to decode up to there.
+        """
+        limit = FFMPEG_CUT_TIMEOUT_MIN_S + FFMPEG_CUT_TIMEOUT_PER_AUDIO_S * max(0.0, end)
+        return min(limit, FFMPEG_CUT_TIMEOUT_MAX_S)
+
+    @staticmethod
+    def _run_ffmpeg_cut(
+        cmd: list[str], output: Path, end: float
+    ) -> subprocess.CompletedProcess[str]:
+        """Run one ffmpeg cut that writes ``output``, with a time limit.
+
+        On expiry the unfinished ``output`` is removed, unless the file was there before,
+        and RuntimeError is raised. A non-zero exit code is left to the caller.
+        """
+        limit = AudioEngine._cut_timeout(end)
+        existed = output.exists()
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
+        except subprocess.TimeoutExpired as e:
+            logger.error("ffmpeg cut stopped after %.0fs: out=%s", limit, output)
+            if not existed:
+                try:
+                    output.unlink(missing_ok=True)
+                except OSError as cleanup_err:
+                    logger.warning("Could not remove unfinished %s: %s", output, cleanup_err)
+            raise RuntimeError(f"FFmpeg took too long and was stopped after {limit:.0f} s") from e
 
     @staticmethod
     def render_segment(
@@ -258,7 +309,7 @@ class AudioEngine:
                 logger.info(f"[Segment {i}] Output file: {temp}")
 
                 _ffmpeg_t0 = time.monotonic()
-                result = subprocess.run(cmd, capture_output=True, text=True)
+                result = AudioEngine._run_ffmpeg_cut(cmd, temp, end)
                 _ffmpeg_elapsed = time.monotonic() - _ffmpeg_t0
                 if result.returncode != 0:
                     logger.error(
@@ -503,7 +554,7 @@ class AudioEngine:
         try:
             logger.info("ffmpeg slice start: args=%s", " ".join(cmd))
             _t0 = time.monotonic()
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = AudioEngine._run_ffmpeg_cut(cmd, temp_path, end)
             _elapsed = time.monotonic() - _t0
             if result.returncode != 0:
                 logger.error(

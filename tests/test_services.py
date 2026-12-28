@@ -12,8 +12,12 @@ from __future__ import annotations
 
 import builtins
 import json
+import subprocess
 import threading
+import wave
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -22,6 +26,7 @@ import pytest
 # Skip on platforms without pyrekordbox (Linux CI runners).
 pytest.importorskip("rbox", reason="pyrekordbox not installed on this platform")
 
+from app import services
 from app.services import (
     MetadataManager,
     SettingsManager,
@@ -566,3 +571,91 @@ class TestLabelPlaylistsRerun:
         assert report["ok"] is False
         assert report["labels_created"] == 0
         assert report["labels_failed"] == ["Boysnoize Records"]
+
+
+class TestFfmpegTimeLimit:
+    """A stuck ffmpeg ends with a typed error instead of blocking render or slice for ever."""
+
+    @pytest.fixture
+    def ffmpeg(self, tmp_path: Path, monkeypatch) -> SimpleNamespace:
+        """Fake ffmpeg: `-version` answers, cut number ``hang_at`` writes a part and hangs."""
+        export = tmp_path / "exports"
+        export.mkdir()
+        source = tmp_path / "source.wav"
+        source.write_bytes(b"source")
+        fake = SimpleNamespace(export=export, source=source, hang_at=0, cuts=[], timeouts=[])
+
+        def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            fake.timeouts.append(kwargs.get("timeout"))
+            if "-version" in cmd or "-show_entries" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, "600.0", "")
+            fake.cuts.append(kwargs.get("timeout"))
+            if len(fake.cuts) - 1 == fake.hang_at:
+                Path(cmd[-1]).write_bytes(b"unfinished")
+                raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+            with wave.open(cmd[-1], "wb") as out:
+                out.setparams((2, 2, 44100, 0, "NONE", "not compressed"))
+                out.writeframes(bytes(400))
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        monkeypatch.setattr(services.subprocess, "run", run)
+        monkeypatch.setattr(services, "EXPORT_DIR", export)
+        return fake
+
+    @staticmethod
+    def _render(fake: SimpleNamespace, cuts: list[dict[str, Any]]) -> services.RenderedEdit:
+        return services.AudioEngine.render_segment(
+            str(fake.source), cuts, "edit.wav", row_refusal=lambda: "no row in this test"
+        )
+
+    def test_check_reports_a_stuck_ffmpeg_as_missing(self, monkeypatch, caplog) -> None:
+        def hang(cmd: list[str], **kwargs: Any) -> None:
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+        monkeypatch.setattr(services.subprocess, "run", hang)
+        with caplog.at_level("WARNING", logger="app.services"):
+            assert services.AudioEngine.check_ffmpeg() is False
+        assert "no answer within 10s" in caplog.text
+
+    def test_render_raises_and_leaves_no_file(self, ffmpeg) -> None:
+        ffmpeg.hang_at = 1  # the first segment is finished, its temp file has to go too
+        with pytest.raises(RuntimeError, match="took too long"):
+            self._render(ffmpeg, [{"start": 0, "end": 5}, {"start": 10, "end": 20}])
+        assert len(ffmpeg.cuts) == 2
+        assert list(ffmpeg.export.iterdir()) == []
+        assert ffmpeg.source.read_bytes() == b"source"
+
+    def test_render_keeps_an_older_export_of_the_same_name(self, ffmpeg) -> None:
+        (ffmpeg.export / "edit.wav").write_bytes(b"older export")
+        with pytest.raises(RuntimeError, match="took too long"):
+            self._render(ffmpeg, [{"start": 0, "end": 5}])
+        assert [f.name for f in ffmpeg.export.iterdir()] == ["edit.wav"]
+        assert (ffmpeg.export / "edit.wav").read_bytes() == b"older export"
+
+    def test_slice_raises_and_leaves_no_file(self, ffmpeg) -> None:
+        with pytest.raises(RuntimeError, match="took too long"):
+            services.AudioEngine.slice_audio(str(ffmpeg.source), 1.0, 3.0)
+        assert list(ffmpeg.export.iterdir()) == []
+
+    def test_a_file_that_was_there_before_is_never_removed(self, ffmpeg, monkeypatch) -> None:
+        monkeypatch.setattr(services.time, "time", lambda: 1.0)
+        taken = ffmpeg.export / "slice_1000.wav"
+        taken.write_bytes(b"other slice")
+        with pytest.raises(RuntimeError, match="took too long"):
+            services.AudioEngine.slice_audio(str(ffmpeg.source), 1.0, 3.0)
+        assert taken.exists()
+
+    def test_every_call_has_a_limit_from_the_end_of_its_segment(self, ffmpeg) -> None:
+        ffmpeg.hang_at = -1
+        self._render(ffmpeg, [{"start": 0, "end": 5}, {"start": 595, "end": 600}])
+        services.AudioEngine.slice_audio(str(ffmpeg.source), 595.0, 600.0)
+        assert all(ffmpeg.timeouts)
+        # same length, later end: the later one gets more time
+        assert ffmpeg.cuts == [140.0, 2520.0, 2520.0]
+
+    @pytest.mark.parametrize(
+        ("end", "limit"),
+        [(-5.0, 120.0), (0.0, 120.0), (60.0, 360.0), (36_000.0, 3600.0), (float("inf"), 3600.0)],
+    )
+    def test_limit_has_a_minimum_and_a_cap(self, end: float, limit: float) -> None:
+        assert services.AudioEngine._cut_timeout(end) == limit
