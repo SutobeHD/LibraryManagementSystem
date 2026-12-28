@@ -4,10 +4,12 @@ import datetime
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import threading
 import time
+import uuid
 import wave
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -20,6 +22,7 @@ from mutagen.flac import FLAC
 from mutagen.id3 import APIC, ID3
 
 from .analysis_cache import DEFAULT_DEPTH, DEPTH_RANK
+from .analysis_pool import STALE_FILE_AGE_S
 from .config import EXPORT_DIR, FFMPEG_BIN, REKORDBOX_ROOT
 from .database import db, db_lock
 from .library_format_swap import file_type_for
@@ -43,6 +46,10 @@ except ImportError:
     logger_import.warning("lameenc not available — MP3 export disabled")
 
 logger = logging.getLogger(__name__)
+
+#: A preview slice in ``exports/``: ``slice_<epoch ms>[_<hex>].wav``. 13 digits and not
+#: just any number, so a file the user named ``slice_2.wav`` is never one of ours.
+_SLICE_FILE_NAME = re.compile(r"slice_\d{13}(?:_[0-9a-f]+)?\.wav")
 
 
 class XMLProcessor:
@@ -574,6 +581,25 @@ class AudioEngine:
         )
 
     @staticmethod
+    def purge_stale_slices() -> int:
+        """Remove preview slices older than an hour from ``exports/``.
+
+        The folder also holds the user's own exports: only the names ``slice_audio``
+        gives out (``slice_<epoch ms>[_<hex>].wav``) match, directly in the folder.
+        """
+        removed = 0
+        oldest_kept = time.time() - STALE_FILE_AGE_S
+        with contextlib.suppress(OSError):
+            for path in EXPORT_DIR.iterdir():
+                if not _SLICE_FILE_NAME.fullmatch(path.name):
+                    continue
+                with contextlib.suppress(OSError):
+                    if path.is_file() and path.stat().st_mtime < oldest_kept:
+                        path.unlink()
+                        removed += 1
+        return removed
+
+    @staticmethod
     def slice_audio(source_path: str, start: float, end: float):
         if not AudioEngine.check_ffmpeg():
             raise RuntimeError("FFmpeg not found")
@@ -585,7 +611,9 @@ class AudioEngine:
         if duration <= 0:
             raise ValueError("Invalid duration")
 
-        unique_id = f"slice_{int(time.time() * 1000)}"
+        # The page fetches a slice once, right after this call, and plays it from memory.
+        AudioEngine.purge_stale_slices()
+        unique_id = f"slice_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
         temp_path = EXPORT_DIR / f"{unique_id}.wav"
 
         # Standardize to WAV PCM for frontend compatibility
@@ -628,6 +656,8 @@ class AudioEngine:
             return str(temp_path)
         except Exception as e:
             logger.error(f"Slice error: {e}")
+            with contextlib.suppress(OSError):
+                temp_path.unlink(missing_ok=True)
             raise e
 
     @staticmethod

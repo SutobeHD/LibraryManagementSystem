@@ -110,6 +110,7 @@ _OK = {
     "bpm": 124.0,
     "key": "Am",
     "camelot": "8A",
+    "library_key": "8A",
     "anlz_paths": {
         "dat": rf"{_SECRET}\USBANLZ\abc\ANLZ0000.DAT",
         "ext": rf"{_SECRET}\USBANLZ\abc\ANLZ0000.EXT",
@@ -176,6 +177,7 @@ def test_batch_lines_carry_no_paths(live: None, auth_token: dict[str, str]) -> N
     assert ok["anlz_files"] == ["dat", "ext"]
     assert "anlz_paths" not in ok
     assert (ok["bpm"], ok["key"], ok["camelot"], ok["db_updated"]) == (124.0, "Am", "8A", True)
+    assert ok["library_key"] == "8A"
     assert missing["reason"] == "audio_missing"
     assert missing["error"] == "The track's audio file is missing on disk"
     assert crashed["error"] == "Analysis failed. Check logs for details."

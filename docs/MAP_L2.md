@@ -78,7 +78,7 @@ LibraryManagementSystem -- High-Accuracy Analysis Engine (v2.0)
 - `hint_genre()` — Very rough genre hint from BPM + spectral features.
 - `detect_tempo_changes()` — Tempo-change anchors via change-point detection.
 - `AnalysisEngine` — High-accuracy audio analysis engine producing Rekordbox-compatible output.
-- `  AnalysisEngine.get_executor()`
+- `  AnalysisEngine.get_executor()` — The pool shared with ``AudioAnalyzer``; it replaces a broken inner pool itself.
 - `  AnalysisEngine.shutdown()`
 - `  AnalysisEngine.submit()` — Submit an analysis job to the background worker pool.
 - `  AnalysisEngine.get_status()` — Check the status of an analysis job.
@@ -107,6 +107,18 @@ Stage-E audio extras E1-E8 (docs/LIBRARY_ANALYSIS_HANDOVER.md §3.5 + §5 tier r
 - `find_fpcalc()` — fpcalc on PATH, else $FPCALC_DIR, else the winget AcoustID.Chromaprint package dir.
 - `fingerprint_file()` — E8.
 - `compute_extras()` — E1-E8 on the decoded track.
+
+### `app/analysis_pool.py`
+
+The one process pool for audio analysis; it ends itself when nothing uses it.
+
+- `AnalysisPool` — Executor whose worker processes start on demand and end when idle.
+- `  AnalysisPool.submit()`
+- `  AnalysisPool.result_of()` — ``future.result(timeout)`` whose clock starts when a worker takes the job.
+- `  AnalysisPool.shutdown()` — End the workers now; running jobs finish.
+- `shared_pool()` — The app's analysis pool, the same object on every call.
+- `result_when_run()` — Result of ``future``; ``timeout`` counts from the start of the job, not its submit.
+- `purge_stale_beat_files()` — Remove beat-tracker WAVs that a killed worker left in the temp folder.
 
 ### `app/analysis_settings.py`
 
@@ -432,7 +444,7 @@ LibraryManagementSystem -- Audio Analyzer (Unified Wrapper)
 
 - `fingerprint_pcm_md5()` — MD5 digest of the first 30 s of decoded mono PCM (11025 Hz).
 - `AudioAnalyzer` — Background worker pool for audio analysis.
-- `  AudioAnalyzer.get_executor()`
+- `  AudioAnalyzer.get_executor()` — The pool shared with ``AnalysisEngine``; it replaces a broken inner pool itself.
 - `  AudioAnalyzer.shutdown()`
 - `  AudioAnalyzer.analyze_track()` — Submit an analysis job to the worker pool.
 - `  AudioAnalyzer.get_status()` — Check the status of an ongoing analysis job.
@@ -1848,6 +1860,7 @@ Constant-time equality helper for tokens, secrets, HMAC outputs.
 - `AudioEngine`
 - `  AudioEngine.check_ffmpeg()`
 - `  AudioEngine.render_segment()` — Render ``cuts`` into ``EXPORT_DIR/output_filename`` and add it to the library.
+- `  AudioEngine.purge_stale_slices()` — Remove preview slices older than an hour from ``exports/``.
 - `  AudioEngine.slice_audio()`
 - `  AudioEngine.generate_multiband_waveform()` — Generates 3-band waveform data for professional visualization.
 - `FileManager`
@@ -3399,6 +3412,16 @@ Stale-token check of the 401 handler in api/api.js: a request sent before a back
 
 AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kick / Punch) - Mid: 400 Hz - 200…
 
+### `frontend/src/utils/analysisOutcome.js`
+
+What POST /api/track/{id}/analyze-full answered, for the track row and the toast.
+
+- `analysisOutcome()` — What POST /api/track/{id}/analyze-full answered, for the track row and the toast.
+
+### `frontend/src/utils/analysisOutcome.test.js`
+
+A library in classic notation keeps it.
+
 ### `frontend/src/utils/downloadFormat.js`
 
 SoundCloud download format (setting `sc_download_format`, Settings > Export).
@@ -4359,7 +4382,7 @@ Unit tests for AnalysisDBWriter — the values it writes into Rekordbox master.d
 - `test_key_names_match_the_minor_set_of_a_real_library()`
 - `test_key_id_to_name_unknown()`
 - `test_anlz_rel_path_follows_rekordbox_uuid_layout()`
-- `test_update_cache_bpm_key_beatgrid_shape()` — _update_cache mirrors the master.db write: BPM float, Camelot key, and a
+- `test_update_cache_bpm_key_beatgrid_shape()` — _update_cache mirrors the master.db write: BPM float, the library's key name, and a
 - `test_master_db_bpm_is_centi_bpm_int()` — master.db stores BPM as int(round(bpm*100)) — guard the scaling contract.
 - `test_update_db_writes_master_db_inside_db_write_lock()` — The analysis write is a full-row ``update_content``: re-read and write must both
 - `test_skip_check_never_calls_the_aborting_rbox_path_helpers()` — BPM from tags, no AnalysisDataPath: the old check killed the sidecar here.
@@ -4369,6 +4392,7 @@ Unit tests for AnalysisDBWriter — the values it writes into Rekordbox master.d
 - `test_track_without_an_analysis_data_path_is_refused_before_any_dsp()`
 - `test_failed_dat_write_leaves_master_db_untouched()`
 - `test_writes_into_the_recorded_dir_then_flags_the_row()`
+- `test_result_and_cache_carry_the_key_name_master_db_got()` — The row on screen takes ``library_key``; ``key`` ("Am") is not what a Camelot
 - `test_analysed_flag_fits_rbox_c_long_column()` — The old 0xFFFFFFFF raised OverflowError inside rbox, so BPM and key never landed
 - `test_refused_db_write_is_an_error_result_and_leaves_the_cache()`
 - `test_update_db_raises_for_a_missing_row()`
@@ -4489,6 +4513,28 @@ Tests for app/analysis_extras.py: E1-E8 on synthetic signals, the A1 tier rule a
 - `test_compute_extras_mono_input_and_empty_native_fallback()`
 - `test_compute_extras_block_failure_is_isolated()`
 - `test_compute_extras_unsupported_shape_never_raises()`
+
+### `tests/test_analysis_pool.py`
+
+The shared analysis pool: one pool, two workers, gone when idle.
+
+- `bench()`
+- `test_both_getters_hand_out_the_same_pool()`
+- `test_never_more_than_two_workers()`
+- `test_nothing_starts_before_the_first_job()`
+- `test_workers_end_after_the_idle_time_and_come_back()`
+- `test_an_open_job_keeps_the_workers()`
+- `test_a_new_job_cancels_the_idle_timer()`
+- `test_a_failed_and_a_cancelled_job_count_as_done()`
+- `test_shutdown_ends_the_workers_but_not_the_pool()`
+- `test_a_broken_pool_is_replaced_and_its_jobs_are_not_counted()`
+- `test_a_pool_that_breaks_during_submit_is_replaced()`
+- `test_waiting_in_line_never_times_out()`
+- `test_a_result_comes_through_the_wait()`
+- `test_workers_that_are_all_stuck_are_ended()` — Else every later job would wait in line for good, without a timeout.
+- `test_finished_tasks_are_capped_and_running_ones_stay()`
+- `test_a_failed_temp_write_leaves_no_file()`
+- `test_only_old_beat_files_are_purged()`
 
 ### `tests/test_analyze_db_routes.py`
 
@@ -8078,6 +8124,17 @@ Shutdown paths flush coalesced XML saves before os._exit / os.execv.
 - `test_calls_flush_and_logs_failure()`
 - `test_flush_exception_never_escapes()`
 - `test_graceful_shutdown_flushes_before_exit()`
+
+### `tests/test_slice_audio.py`
+
+Preview slices in ``exports/``: they go away again, the user's own files never do.
+
+- `exports()`
+- `source()`
+- `test_two_slices_in_the_same_millisecond_get_two_files()`
+- `test_old_slices_go_and_everything_else_stays()`
+- `test_a_failed_slice_leaves_no_partial_file()`
+- `test_the_start_clears_what_a_crash_left_behind()`
 
 ### `tests/test_smart_list_rules.py`
 
