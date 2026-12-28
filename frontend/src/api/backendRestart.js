@@ -12,7 +12,15 @@
 import toast from 'react-hot-toast';
 
 import api from './api';
-import { getSessionToken, setBootstrapFailed, setSessionToken } from '../store/authStore';
+import {
+    BACKEND_EXITED_TOAST_ID,
+    BACKEND_RESTARTED_EVENT,
+    adoptToken,
+    invokeTauri,
+    isTauriWindow,
+    readCurrentToken,
+} from './sessionToken';
+import { getSessionToken, setSessionToken } from '../store/authStore';
 import {
     BACKEND_HEALTH_TIMEOUT_MS,
     BACKEND_WAIT_POLL_MS,
@@ -21,12 +29,10 @@ import {
 } from '../config/constants';
 import { pollUntil } from '../utils/pollUntil';
 
-// DOM event on window after the UI switched to a restarted backend.
-export const BACKEND_RESTARTED_EVENT = 'lms:backend-restarted';
+export { BACKEND_EXITED_TOAST_ID, BACKEND_RESTARTED_EVENT, isTauriWindow };
+
 // Tauri event: the sidecar ended without being asked to (src-tauri/src/main.rs).
 export const BACKEND_EXITED_EVENT = 'backend-exited';
-// Toast id of the "backend stopped" hint; a successful restart closes it.
-export const BACKEND_EXITED_TOAST_ID = 'backend-exited';
 
 const RESTART_TOAST_ID = 'backend-restart';
 const NOT_STARTED_BY_APP = 'backend-not-started-by-app';
@@ -43,27 +49,6 @@ const SUPERVISOR_ERRORS = {
         'The new backend stopped while starting. The backend log says why.',
     'backend-start-timeout': `The new backend did not answer within ${WAIT_SECONDS} s.`,
 };
-
-export function isTauriWindow() {
-    return !!(window.__TAURI_INTERNALS__ || window.__TAURI_METADATA__ || window.__TAURI__);
-}
-
-async function invokeTauri(command) {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return invoke(command);
-}
-
-// The token of the backend that runs now, or '' while there is none yet.
-async function readCurrentToken() {
-    try {
-        if (isTauriWindow()) return String((await invokeTauri('get_session_token')) || '');
-        const resp = await fetch('/dev-token', { credentials: 'omit' });
-        return resp.ok ? (await resp.text()).trim() : '';
-    } catch {
-        // token-not-ready / backend still starting: the caller asks again.
-        return '';
-    }
-}
 
 async function answersHealth() {
     try {
@@ -107,14 +92,6 @@ async function restartViaRoute() {
     return token;
 }
 
-function adoptToken(token) {
-    setSessionToken(token);
-    setBootstrapFailed(false);
-    toast.dismiss('auth-bootstrap-failed');
-    toast.dismiss(BACKEND_EXITED_TOAST_ID);
-    window.dispatchEvent(new CustomEvent(BACKEND_RESTARTED_EVENT));
-}
-
 function describeError(err) {
     const detail = err?.response?.data?.detail; // 409 from the route
     if (typeof detail === 'string' && detail) return detail;
@@ -136,7 +113,8 @@ async function runRestart() {
         } else {
             token = await restartViaRoute();
         }
-        adoptToken(token);
+        // Not awaited: the library reload shows its own toast when it fails.
+        adoptToken(token).catch((err) => console.error('[backendRestart]', err));
         toast.success('Backend restarted.', { id: RESTART_TOAST_ID });
         return true;
     } catch (err) {

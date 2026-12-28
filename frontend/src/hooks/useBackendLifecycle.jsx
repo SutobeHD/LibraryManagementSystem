@@ -39,7 +39,9 @@ export default function useBackendLifecycle({
     }, [appMode, libraryStatus]);
 
     useEffect(() => {
-        const onRestarted = async () => {
+        // Resolves to false when the backend is not back in the UI's library mode.
+        const reloadLibrary = async () => {
+            let restored = true;
             const before = statusRef.current;
             const mode = appModeRef.current;
             setLibraryStatus((prev) => ({ ...prev, loaded: false }));
@@ -55,10 +57,13 @@ export default function useBackendLifecycle({
                 } catch (err) {
                     console.error('[useBackendLifecycle] library reload after restart failed', err);
                     toast.error('Backend restarted, but the library did not reload.');
+                    restored = false;
                 }
             }
             checkLibraryStatus();
+            return restored;
         };
+        const onRestarted = (event) => event.detail.waitFor(reloadLibrary());
         window.addEventListener(BACKEND_RESTARTED_EVENT, onRestarted);
         return () => window.removeEventListener(BACKEND_RESTARTED_EVENT, onRestarted);
     }, [setLibraryStatus, checkLibraryStatus]);
