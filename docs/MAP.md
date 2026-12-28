@@ -195,6 +195,7 @@
 | `frontend/src/components/daw/useDawShortcuts.js` | useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW. |
 | `frontend/src/components/daw/usePlayheadClock.js` | usePlayheadClock — owns the live playhead store for one DAW instance. |
 | `frontend/src/components/daw/useTrackLoader.js` | useTrackLoader — Effect hook that hydrates DAW state when activeTrack changes. |
+| `frontend/src/components/daw/useUnsavedGuard.js` | useUnsavedGuard — asks before unsaved edits are replaced by another track or project. |
 | `frontend/src/components/downloads/recognitionCopy.js` | Copy for the download recognizer (artist hub T-31): who a downloaded track is by, whether the library knows t… |
 | `frontend/src/components/downloads/recognitionCopy.test.js` | node:test — `node --test frontend/src/components/downloads/recognitionCopy.test.js` |
 | `frontend/src/components/editor/index.js` | Editor Components Index Exports all non-destructive editor components |
@@ -222,6 +223,7 @@
 | `frontend/src/components/trackEditor/trackEditor.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/useTrackEditorKeys.js` | Keyboard of the Track-Editor page. |
 | `frontend/src/components/trackEditor/useTrackEdits.js` | Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the backend stil… |
+| `frontend/src/components/usb/usbViewPanels.test.js` | Which cards the USB view shows for a connected and for an absent stick: the real UsbView, rendered to HTML. |
 | `frontend/src/components/usePhraseBatch.js` | usePhraseBatch — start + poll a phrase-cue batch job. |
 | `frontend/src/components/waveform/computeBeats.js` | Builds the beat array used for grid rendering + snap-to-grid. |
 | `frontend/src/components/waveform/persistence.js` | localStorage auto-save (cuts + cues, keyed by track.id) |
@@ -585,6 +587,7 @@
 | `tests/test_usb_copy_atomic.py` | USB audio copies must not leave a truncated file that never self-heals. |
 | `tests/test_usb_device_scan.py` | GET /api/usb/devices without a stick took 4.2-4.9 s per call (PC test 2026-11-22). |
 | `tests/test_usb_export_fields.py` | Per-track fields of a stick export (PC test 2026-11-22). |
+| `tests/test_usb_foreign_backup.py` | A library Rekordbox exported is copied on the stick before the first sync replaces it. |
 | `tests/test_usb_history.py` | Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer). |
 | `tests/test_usb_lookup_batching.py` | Batched master.db lookups in the USB scan / diff / legacy-export paths. |
 | `tests/test_usb_manager.py` | Tests for `app/usb_manager.py`. |
@@ -599,6 +602,7 @@
 | `tests/test_usb_resync.py` | Re-syncing a stick that already holds an export (PC test 2026-11-22). |
 | `tests/test_usb_same_name.py` | Tracks with the same artist, title and file name are separate files on the stick. |
 | `tests/test_usb_settings_seed.py` | Settings files on an initialized stick (PC test 2026-11-22). |
+| `tests/test_usb_stick_identity.py` | USB actions only touch the stick the user picked, never the one that got its old letter. |
 | `tests/test_validate_real_world.py` | Unit tests for the pure helpers in scripts/validate_real_world.py. |
 | `tests/test_variant_detector.py` | variant_schema + variant_detector tests (analysis-remix-detector T-2, T-3). |
 | `tests/test_variant_schema.py` | Tests for app/variant_schema.py — variants.db DDL + migration runner. |

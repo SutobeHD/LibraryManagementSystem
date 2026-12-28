@@ -1128,6 +1128,9 @@ const App = () => {
     );
     const clearPlayerTrack = useCallback(() => setPlayerTrack(null), []);
 
+    const handleTrackTaken = useCallback((track) => {
+        setActiveTrack((picked) => (picked === track ? null : picked));
+    }, []);
     const handleTrackEdit = useCallback((track) => {
         setActiveTrack(track);
         setActiveTab('editor');
@@ -1311,7 +1314,11 @@ const App = () => {
                     )}
                     {isKeptMounted('editor') && (
                         <ViewPane key="eb-editor" active={activeView === 'editor'}>
-                            <DjEditDaw track={activeTrack} active={activeView === 'editor'} />
+                            <DjEditDaw
+                                track={activeTrack}
+                                active={activeView === 'editor'}
+                                onTrackTaken={handleTrackTaken}
+                            />
                         </ViewPane>
                     )}
                     {isKeptMounted('track-editor') && (
