@@ -39,7 +39,15 @@ RESEARCH_DIR = REPO_ROOT / "docs" / "research"
 # State order per stage (pipeline order).
 STAGE_STATES: dict[str, list[str]] = {
     "research": ["idea", "drafting", "exploring", "evaluated", "parked"],
-    "implement": ["draftplan", "review", "approvalgate", "rework", "accepted", "inprogress", "blocked"],
+    "implement": [
+        "draftplan",
+        "review",
+        "approvalgate",
+        "rework",
+        "accepted",
+        "inprogress",
+        "blocked",
+    ],
     "archived": ["implemented", "superseded", "abandoned"],
 }
 
@@ -101,10 +109,10 @@ class Doc:
         return (date.today() - self.last_lifecycle).days
 
 
-def _last_lifecycle_date(path: Path) -> date | None:
+def last_lifecycle_date(path: Path) -> date | None:
     """Return the date of the last line under the doc's ## Lifecycle heading."""
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return None
     in_section = False
@@ -122,14 +130,14 @@ def _last_lifecycle_date(path: Path) -> date | None:
     return found
 
 
-def _parse_lifecycle_transitions(path: Path) -> list[tuple[date, str]]:
+def lifecycle_transitions(path: Path) -> list[tuple[date, str]]:
     """Return [(date, state), ...] for every parseable line under ## Lifecycle.
 
     Lines that mention a state (`research/exploring_`, `exploring_`, etc.) are
     extracted; lines without a recognisable state are skipped. Order preserved.
     """
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return []
     in_section = False
@@ -171,7 +179,7 @@ def scan() -> list[Doc]:
                     state=state,
                     slug=slug,
                     path=path,
-                    last_lifecycle=_last_lifecycle_date(path),
+                    last_lifecycle=last_lifecycle_date(path),
                 )
             )
     return docs
@@ -190,7 +198,7 @@ def compute_trends(docs: list[Doc]) -> dict:
     """
     per_state_durations: dict[str, list[int]] = {}
     for doc in docs:
-        transitions = _parse_lifecycle_transitions(doc.path)
+        transitions = lifecycle_transitions(doc.path)
         # Compress consecutive same-state entries into one visit per state.
         visits: list[tuple[date, str]] = []
         for d, state in transitions:
@@ -292,7 +300,7 @@ def print_gates(docs: list[Doc]) -> None:
         label = GATE_STATES[d.state]
         print(
             f"  {label.upper()}  {d.state}_  {d.slug}  ({_age_str(d)})"
-            f"  ->  /approve {d.slug}   |   /reject {d.slug} \"<reason>\""
+            f'  ->  /approve {d.slug}   |   /reject {d.slug} "<reason>"'
         )
 
 
