@@ -364,6 +364,11 @@ def test_title_core_keeps_a_name_that_looks_like_a_code():
     assert parts == {"glassharbourpart1", "glassharbourpart2"}
 
 
+@pytest.mark.parametrize("tail", ["Part 2", "Part II", "Pt.2", "Vol. 2", "Kern Remix Part 2"])
+def test_dash_part_that_only_counts_keeps_the_name_in_front(tail):
+    assert etm.title_core(f"Glass Harbour - {tail}").key.startswith("glassharbour")
+
+
 def test_index_equals_brute_force_on_decorated_titles():
     rng = random.Random(11)
     names = ("Glass Harbour", "Intro", "Night", "Slow Rain", "Harbour99", "Razor", "Plasma")

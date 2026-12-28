@@ -421,6 +421,9 @@ _VERSION_WORDS = frozenset(
         "volume",
     ]
 )
+#: Counters behind a name or a version word: "Part 2", "Pt.2", "Remix II".
+_COUNTER_RE = re.compile(r"\d+|[ivx]+|(?:part|pt|vol|volume)\d*")
+_PART_RE = re.compile(r"(?:part|pt|vol|volume)\d*")
 #: Names many different tracks share.
 _GENERIC_WORDS = frozenset(
     [
@@ -561,9 +564,10 @@ def title_core(title: str) -> TitleCore:
             parts.append(part)
     if len(parts) > 1:
         tail = _words(_BRACKET_GROUP_RE.sub(" ", parts[-1]))
-        while len(tail) > 1 and tail[-1].isdigit():
-            tail.pop()  # "Part 2", "Remix 2024"
-        if len(parts) > 2 or (tail and tail[-1] not in _VERSION_WORDS):
+        while len(tail) > 1 and _COUNTER_RE.fullmatch(tail[-1]):
+            tail.pop()  # "Name Part 2", "Kern Remix 2024"; a bare "Part 2" keeps "part"
+        tells_version = tail and (tail[-1] in _VERSION_WORDS or _PART_RE.fullmatch(tail[-1]))
+        if len(parts) > 2 or (tail and not tells_version):
             names.update(_name_words(parts[0]))
             parts = parts[1:]
 
