@@ -10,6 +10,7 @@ import {
     shouldOpen,
     withSelectionItem,
 } from './contextMenuModel';
+import { layerZ, menuStack } from './menuStack';
 
 // App-wide right-click menu. Every surface that reacts to a right-click renders
 // this instead of letting the WebView show its browser menu (Reload / Inspect /
@@ -77,10 +78,14 @@ const SubmenuItem = ({ item, onClose }) => {
         cancelClose();
         setOpen(true);
     };
-    // Delayed, so the cursor can travel from the row into the flyout.
+    // Delayed, so the cursor can travel from the row into the flyout. The input menu of the
+    // search field lies above this one: moving onto it is not leaving the flyout.
     const hideSoon = () => {
         cancelClose();
-        closeTimer.current = setTimeout(() => setOpen(false), SUBMENU_CLOSE_DELAY_MS);
+        if (menuStack.isCovered(anchorRef.current)) return;
+        closeTimer.current = setTimeout(() => {
+            if (!menuStack.isCovered(anchorRef.current)) setOpen(false);
+        }, SUBMENU_CLOSE_DELAY_MS);
     };
     useEffect(() => cancelClose, [cancelClose]);
 
@@ -185,7 +190,9 @@ const ContextMenuItem = ({ item, onClose }) => {
 
 export const ContextMenu = ({ x, y, items, header, onClose }) => {
     const ref = useRef(null);
+    const onCloseRef = useRef(onClose);
     const [pos, setPos] = useState({ top: y, left: x });
+    const [zIndex] = useState(() => layerZ(menuStack.depth()));
 
     // Clamp into the viewport once the real size is known — a menu opened near
     // the bottom/right edge would otherwise render half off-screen.
@@ -198,30 +205,19 @@ export const ContextMenu = ({ x, y, items, header, onClose }) => {
         setPos((prev) => (prev.top === top && prev.left === left ? prev : { top, left }));
     }, [x, y, items]);
 
-    useEffect(() => {
-        const onKey = (e) => {
-            if (e.key === 'Escape') onClose();
-        };
-        const onDown = (e) => {
-            if (!ref.current?.contains(e.target)) onClose();
-        };
-        // The flyout list scrolls inside the menu; only an outside scroll moves the anchor.
-        const onScroll = (e) => {
-            if (!ref.current?.contains(e.target)) onClose();
-        };
-        window.addEventListener('keydown', onKey);
-        window.addEventListener('mousedown', onDown, true);
-        window.addEventListener('blur', onClose);
-        window.addEventListener('resize', onClose);
-        document.addEventListener('scroll', onScroll, true);
-        return () => {
-            window.removeEventListener('keydown', onKey);
-            window.removeEventListener('mousedown', onDown, true);
-            window.removeEventListener('blur', onClose);
-            window.removeEventListener('resize', onClose);
-            document.removeEventListener('scroll', onScroll, true);
-        };
+    useLayoutEffect(() => {
+        onCloseRef.current = onClose;
     }, [onClose]);
+
+    // Escape, clicks, scrolls and losing the window are decided for all open menus together.
+    useLayoutEffect(
+        () =>
+            menuStack.push({
+                contains: (node) => !!ref.current?.contains(node),
+                close: () => onCloseRef.current(),
+            }),
+        []
+    );
 
     const visible = normalizeItems(items);
     if (!visible.length) return null;
@@ -232,7 +228,7 @@ export const ContextMenu = ({ x, y, items, header, onClose }) => {
             data-context-menu="true"
             role="menu"
             className="fixed z-[200] bg-mx-panel border border-line-default rounded-mx-md shadow-mx-lg min-w-[220px] max-w-[320px] py-1 animate-fade-in"
-            style={{ top: pos.top, left: pos.left }}
+            style={{ top: pos.top, left: pos.left, zIndex }}
             // React bubbles portal events up the component tree: a right-click inside
             // the menu must not reach the view behind it and open that view's menu.
             onContextMenu={(e) => {

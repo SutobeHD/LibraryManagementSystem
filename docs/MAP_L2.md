@@ -2963,6 +2963,20 @@ Side effects shared by context-menu items: clipboard, Explorer, external links.
 - `copyText()`
 - `MENU_ACTIONS()` — export async function revealPath(path) { try { await api.post('/api/file/reveal', { path }); return…
 
+### `frontend/src/components/shared/menuStack.js`
+
+Open context menus, bottom to top (no React, no DOM globals at import, so node:test can
+
+- `MENU_SELECTOR()`
+- `isInputInMenu()` — export const layerZ = (depth) => (depth > 0 ?
+- `menusToClose()` — The menus `event` closes, top first.
+- `createMenuStack()` — One set of listeners for all open menus: with one set per menu, closing the top one would let the s…
+- `menuStack()`
+
+### `frontend/src/components/shared/menuStack.test.js`
+
+Which open context menu closes on which event.
+
 ### `frontend/src/components/shared/seededWaveform.js`
 
 seededWaveform — deterministic pseudo-waveform generator + painter.
