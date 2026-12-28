@@ -6782,6 +6782,10 @@ metadata-fixer apply/revert tests (T5 — app/metadata_fixer/applier.py).
 - `test_a_restore_that_did_not_land_stays_pending()`
 - `test_abort_stops_before_the_next_write()`
 - `test_revert_without_tag_writes_counts_the_files_left()`
+- `xml_library()` — The real library facade in XML mode on a small file.
+- `test_xml_row_is_journalled_with_its_id_and_reverted()`
+- `test_xml_row_without_an_artist_attribute_can_be_reverted()`
+- `test_the_image_id_of_a_live_row_is_its_own()`
 
 ### `tests/test_metadata_fixer_detector.py`
 
@@ -6848,6 +6852,7 @@ Metadata-fixer routes (T2 scan + CSV, T6 apply / revert / runs / jobs — app/ma
 - `test_second_job_while_one_runs_is_409()`
 - `test_artist_merge_runs_are_neither_listed_nor_reverted()`
 - `test_unknown_job_is_404()`
+- `test_xml_rows_with_only_a_lower_case_id_are_scanned_fixed_and_reverted()`
 
 ### `tests/test_metadata_fixer_schema.py`
 
@@ -7237,6 +7242,13 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_decode_profile_through_ffmpeg()`
 - `test_spectrogram_png()`
 - `test_spectrogram_labels_do_not_overlap()` — Cutoff 21.1 kHz sits 12 px above the 20.5 kHz line (PC check 2026-12-02).
+
+### `tests/test_quality_audit_xml_rows.py`
+
+Quality-audit routes find library rows that carry ``id`` (XML mode) as well as ``ID``.
+
+- `test_track_lookup_in_a_row_list_reads_both_id_keys()`
+- `test_track_lookup_in_a_dict_finds_an_xml_row()`
 
 ### `tests/test_quality_origins.py`
 

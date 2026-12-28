@@ -413,3 +413,30 @@ def test_artist_merge_runs_are_neither_listed_nor_reverted(library) -> None:
 
 def test_unknown_job_is_404() -> None:
     assert _request("GET", "/api/metadata-fixer/jobs/missing").status_code == 404
+
+
+# ----------------------------------------------------------------------- XML mode
+
+
+def test_xml_rows_with_only_a_lower_case_id_are_scanned_fixed_and_reverted(library) -> None:
+    library.mode = "xml"
+    for row in library.tracks.values():
+        row["id"] = row.pop("ID")
+    report = _scan()
+    assert report["tracks_scanned"] == len(ROWS)
+    assert {m["track_id"] for m in report["matches"]} == {"1", "2", "3", "4", "6"}
+
+    res = _request("POST", "/api/metadata-fixer/apply", json={"items": _items(report, "1", "2")})
+    assert res.status_code == 200, res.text
+    result = _wait(res.json()["data"]["job_id"])["result"]
+    assert result["applied"] == 2 and result["skipped"] == []
+    assert library.tracks["1"]["Title"] == "Intro"
+    assert library.tracks["2"]["Title"] == "One More Time"
+    images = [m["before_json"]["ID"] for m in fixer_log.get_mutations(result["run_id"])]
+    assert images == ["1", "2"]
+
+    res = _request("POST", "/api/metadata-fixer/revert", json={"run_id": result["run_id"]})
+    assert res.status_code == 200, res.text
+    undone = _wait(res.json()["data"]["job_id"])["result"]
+    assert undone["reverted"] == 2 and undone["left"] == 0
+    assert {tid: (t["Title"], t["Artist"]) for tid, t in library.tracks.items()} == ROWS
