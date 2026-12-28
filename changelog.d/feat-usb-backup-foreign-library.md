@@ -6,4 +6,9 @@
     copy is ever overwritten), and the sync step and the log say so. If the copy
     does not fit, the sync ends with an error and the databases and covers stay
     as they were. Sticks written by this app are not copied. There is no restore
-    button yet: copy the folder's content back into `PIONEER`.
+    button yet: copy the folder's content back into `PIONEER`. The music files
+    the stick held stay in their folders as long as a backup folder is there, so
+    the copy still finds them; delete the backup folder and the next sync sorts
+    them into our folders again.
+  - Changed: a damaged library database on the stick is read once per sync, not
+    twice. Each read of such a file waits 30 seconds.
