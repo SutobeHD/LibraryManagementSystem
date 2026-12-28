@@ -1224,6 +1224,12 @@ def _note_error(event: dict, errors: list[str], prefix: str = "") -> None:
         errors.append(prefix + str(event.get("message", "")))
 
 
+#: The OneLibrary step ended without an error of its own (template missing).
+_LIBRARY_UNCHECKED = (
+    "the library on this stick could not be checked or backed up, so nothing was synced"
+)
+
+
 def _incomplete_sync_event(errors: list[str]) -> dict:
     """Last event of a sync in which a stage failed.
 
@@ -1341,8 +1347,9 @@ class UsbSyncEngine:
         # Track id -> reason, from the OneLibrary writer: tracks whose row on the stick
         # it left as the last sync wrote it. Their new values are not on the stick.
         self.rows_left: dict[str, str] = {}
-        # The OneLibrary step stopped because the library on the stick could not be copied.
-        self.backup_failed = False
+        # The OneLibrary step ended before it knew whose library the stick holds, or
+        # could not copy a foreign one (file in use, no space, a crash, no template).
+        self.library_at_risk = False
         # Metadata sync modes (usb_metadata_sync): row values per track id the writers
         # take from the stick instead of the library, and ANLZ tags the stick keeps.
         self.metadata_overlay: dict[str, dict] = {}
@@ -1610,9 +1617,11 @@ class UsbSyncEngine:
 
                 # Without a backup the stick's own library stays the only one: the XML step
                 # would replace rekordbox.xml and move the audio its database names.
-                if not self.backup_failed and (
-                    "library_legacy" in library_types or profile.get("sync_mirrored")
-                ):
+                if self.library_at_risk:
+                    logger.warning("usb_manager: XML step left out, stick library not checked")
+                    if not errors:
+                        errors.append(_LIBRARY_UNCHECKED)
+                elif "library_legacy" in library_types or profile.get("sync_mirrored"):
                     yield {
                         "stage": "info",
                         "message": "Writing Legacy XML (rekordbox.xml)…",
@@ -1659,7 +1668,8 @@ class UsbSyncEngine:
         selected playlists (plus the folder ancestors needed to reach them).
         """
         self.rows_left = {}
-        self.backup_failed = False
+        self.library_at_risk = False
+        writer: Any = None
         try:
             from .database import db as global_db
             from .library_source import from_db
@@ -1701,11 +1711,26 @@ class UsbSyncEngine:
                 copy_new_audio=self.copy_new_audio,
             ):
                 self.rows_left = event.get("rows_left") or self.rows_left
-                self.backup_failed = self.backup_failed or event.get("code") == "backup_failed"
                 yield event
         except Exception as e:
             logger.error(f"OneLibrary sync failed: {e}", exc_info=True)
             yield {"stage": "error", "message": f"OneLibrary: {e}", "progress": -1}
+        finally:
+            safe = writer is not None and writer.library_safe
+            self.library_at_risk = not safe and self._stick_has_library()
+
+    def _stick_has_library(self) -> bool:
+        """A device database lies on the stick. One that cannot be looked at counts."""
+        for name in ("exportLibrary.db", "export.pdb"):
+            try:
+                if (self.usb_rb / name).stat().st_size:
+                    return True
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                logger.warning("usb_manager: %s on the stick not readable: %s", name, exc)
+                return True
+        return False
 
     def sync_playlists(
         self,
@@ -1744,9 +1769,11 @@ class UsbSyncEngine:
 
                 # Without a backup the stick's own library stays the only one: the XML step
                 # would replace rekordbox.xml and move the audio its database names.
-                if not self.backup_failed and (
-                    "library_legacy" in library_types or profile.get("sync_mirrored")
-                ):
+                if self.library_at_risk:
+                    logger.warning("usb_manager: XML step left out, stick library not checked")
+                    if not errors:
+                        errors.append(_LIBRARY_UNCHECKED)
+                elif "library_legacy" in library_types or profile.get("sync_mirrored"):
                     yield {
                         "stage": "info",
                         "message": "Starting Legacy XML Playlist Sync...",

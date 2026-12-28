@@ -19,8 +19,13 @@ from app import usb_history
 
 rbox = pytest.importorskip("rbox")
 
+from app import usb_one_library  # noqa: E402
 from app.usb_manager import UsbSyncEngine  # noqa: E402
-from app.usb_one_library import FolderNames, relocate_audio_files  # noqa: E402
+from app.usb_one_library import (  # noqa: E402
+    FolderNames,
+    OneLibraryUsbWriter,
+    relocate_audio_files,
+)
 from tests.test_usb_case_folders import _sync as _engine_sync  # noqa: E402
 from tests.test_usb_case_folders import env  # noqa: E402
 from tests.test_usb_history import (  # noqa: E402
@@ -434,6 +439,14 @@ def test_too_little_free_space_is_told_before_the_first_byte(synced, monkeypatch
     assert _tree(stick) == before
 
 
+def _both_formats(env: dict, scope: str) -> list[dict]:
+    engine = UsbSyncEngine(str(env["tmp"] / "library.xml"), str(env["stick"]), "FAT32")
+    profile = {"device_id": "d", "drive": str(env["stick"])}
+    if scope == "collection":
+        return list(engine.sync_collection(profile))
+    return list(engine.sync_playlists(profile, []))
+
+
 @pytest.mark.parametrize("scope", ["collection", "playlists"])
 def test_failed_copy_stops_the_xml_step_too(env, monkeypatch, scope):
     """It would replace rekordbox.xml and move the audio the stick's database names."""
@@ -447,17 +460,52 @@ def test_failed_copy_stops_the_xml_step_too(env, monkeypatch, scope):
         raise OSError(errno.ENOSPC, "No space left on device")
 
     monkeypatch.setattr(usb_history, "back_up", full)
-    engine = UsbSyncEngine(str(env["tmp"] / "library.xml"), str(stick), "FAT32")
-    profile = {"device_id": "d", "drive": str(stick)}
-    events = list(
-        engine.sync_collection(profile)
-        if scope == "collection"
-        else engine.sync_playlists(profile, [])
-    )
+    events = _both_formats(env, scope)
     assert events[-1]["stage"] == "error"
     assert "could not be backed up" in events[-1]["message"]
     assert not [e for e in events if e["message"].startswith("Legacy: ")]
     assert _library(stick) | _audio(stick) == before
+
+
+def _crash(*_a, **_k):
+    raise RuntimeError("boom")
+
+
+#: How the OneLibrary step can end before it knows whose library the stick holds.
+EARLY_ENDS = {
+    "in use": (usb_one_library, "_stick_file_in_use", lambda _p: True),
+    "boom": (usb_history, "foreign_library", _crash),
+    "could not be checked": (OneLibraryUsbWriter, "TEMPLATE_DB", Path("no-template.db")),
+}
+
+
+@pytest.mark.parametrize("scope", ["collection", "playlists"])
+@pytest.mark.parametrize("reason", EARLY_ENDS)
+def test_no_xml_step_before_the_origin_is_known(env, monkeypatch, tmp_path, scope, reason):
+    stick = env["stick"]
+    _engine_sync(env)
+    paths = _other_folders(stick)
+    _as_rekordbox(stick)
+    before = _library(stick) | _audio(stick)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(*EARLY_ENDS[reason])
+        events = _both_formats(env, scope)
+    assert events[-1]["stage"] == "error" and reason in events[-1]["message"]
+    assert not [e for e in events if e["message"].startswith("Legacy: ")]
+    assert _library(stick) | _audio(stick) == before
+    assert _backups(stick) == []
+
+    assert _both_formats(env, scope)[-1]["stage"] == "complete"
+    old = _open_backup(stick, ".lms-backup-1", tmp_path / "restored")
+    assert sorted(row["path"] for row in old["rows"].values()) == sorted(paths)
+    assert all((stick / path.lstrip("/")).is_file() for path in paths)
+
+
+def test_missing_template_still_writes_the_xml_of_a_stick_without_a_library(env, monkeypatch):
+    monkeypatch.setattr(OneLibraryUsbWriter, "TEMPLATE_DB", Path("no-template.db"))
+    assert _both_formats(env, "collection")[-1]["stage"] == "complete"
+    assert (env["stick"] / "PIONEER" / "rekordbox.xml").is_file()
 
 
 # ─── back_up alone ───────────────────────────────────────────────────────

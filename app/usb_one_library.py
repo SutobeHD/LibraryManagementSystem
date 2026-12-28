@@ -1173,6 +1173,9 @@ class OneLibraryUsbWriter:
         # Metadata sync: source track id -> {suffix: {tag key: bytes}} the stick keeps
         # from its previous ANLZ files (categories not synced, see usb_metadata_sync).
         self.anlz_keep: dict[str, dict[str, dict[Any, bytes]]] = {}
+        # True once `sync()` knows whose library the stick holds and has copied a foreign
+        # one. Until then nothing may replace it or move its audio (UsbSyncEngine asks).
+        self.library_safe = False
 
     def ensure_structure(self):
         for d in (self.rb_dir, self.anlz_root, self.artwork_dir, self.music_dir):
@@ -1360,9 +1363,9 @@ class OneLibraryUsbWriter:
                     f"({exc.strerror or exc}). Nothing was synced."
                 ),
                 "progress": -1,
-                "code": "backup_failed",  # UsbSyncEngine leaves out the XML step then
             }
             return
+        self.library_safe = True
         if backup:
             held = f"This stick held a Rekordbox library. A copy is in PIONEER/{backup}"
             logger.warning("[OneLibrary] %s", held)
