@@ -1,6 +1,7 @@
 // Owns the slave WaveSurfers that render the LOW/MID/HIGH bands from precomputed peaks.
 import { useEffect, useRef } from 'react';
 import { log } from '../../utils/log';
+import { createFrameLoop, followPlayer } from './frameLoop.js';
 
 // RGB: strong but not neon — screen blending brightens them. 3Band: classic Rekordbox
 // Blue (Low) + Amber (Mid) + White (High).
@@ -40,8 +41,9 @@ const SLAVE_OPTIONS = {
     barWidth: undefined,
 };
 
-// Owns the slave WaveSurfer instances that render the LOW/MID/HIGH bands, plus the RAF sync
-// loop that keeps their scroll & time aligned with the master wavesurfer.
+// Owns the slave WaveSurfer instances that render the LOW/MID/HIGH bands, plus the frame loop
+// that keeps their scroll & time aligned with the master wavesurfer. The loop runs only while the
+// master plays and the view is `active`; a paused master costs one frame per change.
 //
 // `bandPeaks` = { low, mid, high: Float32Array, duration } — precomputed envelopes (backend
 // /api/audio/waveform). Slaves render them directly via load('', peaks, duration): no audio
@@ -56,12 +58,21 @@ export default function useMultibandLayers({
     bandPeaks,
     bandsUnavailable,
     zoom,
+    active = true,
 }) {
     const wsLow = useRef(null);
     const wsMid = useRef(null);
     const wsHigh = useRef(null);
     const masterHiddenRef = useRef(false);
     const zoomRef = useRef(zoom);
+    const activeRef = useRef(active);
+    const followerRef = useRef(null);
+
+    // Hidden view: no frames. Shown again: one sync, and the loop if it plays.
+    useEffect(() => {
+        activeRef.current = active;
+        followerRef.current?.update();
+    }, [active]);
 
     // Sync zoom to slaves when state changes (declared first so zoomRef is fresh below)
     useEffect(() => {
@@ -104,13 +115,51 @@ export default function useMultibandLayers({
         }
 
         let cancelled = false;
-        let rafId = null;
+        let follower = null;
 
         const initLayers = async () => {
             const WaveSurfer = (await import('wavesurfer.js')).default;
             if (cancelled || master.isDestroyed) return;
             cleanupSlaves();
             setMasterHidden(true);
+
+            // Aligns time + scroll of the slaves with the master.
+            const syncSlaves = () => {
+                const m = wavesurfer.current;
+                if (!m || m.isDestroyed) return;
+                const scrollEl = m.getWrapper()?.parentElement;
+                const dur = m.getDuration();
+                if (!scrollEl || !(dur > 0)) return;
+                const time = m.getCurrentTime();
+
+                // Smooth centering only during playback — a paused view stays where the user put it
+                if (m.isPlaying()) {
+                    const totalWidth = scrollEl.scrollWidth;
+                    const containerWidth = scrollEl.clientWidth;
+                    const targetScroll = (time / dur) * totalWidth - containerWidth / 2;
+                    scrollEl.scrollLeft = Math.max(
+                        0,
+                        Math.min(targetScroll, totalWidth - containerWidth)
+                    );
+                }
+
+                const scroll = scrollEl.scrollLeft;
+                [wsLow, wsMid, wsHigh].forEach((ws) => {
+                    if (!ws.current || ws.current.isDestroyed) return;
+                    if (Math.abs(ws.current.getCurrentTime() - time) > 0.05) {
+                        ws.current.setTime(time);
+                    }
+                    const childScroll = ws.current.getWrapper()?.parentElement;
+                    if (childScroll && childScroll.scrollLeft !== scroll) {
+                        childScroll.scrollLeft = scroll;
+                    }
+                });
+            };
+            const loop = createFrameLoop({
+                step: syncSlaves,
+                request: (callback) => requestAnimationFrame(callback),
+                cancel: (id) => cancelAnimationFrame(id),
+            });
 
             const make = (container, color, peaks) => {
                 const ws = WaveSurfer.create({
@@ -120,9 +169,10 @@ export default function useMultibandLayers({
                     waveColor: color,
                     progressColor: color,
                 });
-                ws.once('ready', () => {
-                    if (!ws.isDestroyed && wavesurfer.current)
-                        ws.setTime(wavesurfer.current.getCurrentTime());
+                // A slave (re)draws on its own: first render, zoom, container resize. Only then
+                // does it have the width to take over the master's scroll position.
+                ws.on('redrawcomplete', () => {
+                    if (!cancelled && activeRef.current) loop.once();
                 });
                 ws.load('', [peaks], bandPeaks.duration).catch((e) =>
                     log.warn('[useMultibandLayers] band render failed', e)
@@ -133,64 +183,16 @@ export default function useMultibandLayers({
             wsMid.current = make(waveMidRef.current, colors.mid, bandPeaks.mid);
             wsHigh.current = make(waveHighRef.current, colors.high, bandPeaks.high);
 
-            // FORCE SYNC LOOP (RAF) — keeps slave time + scroll locked to the master
-            let lastSyncTime = -1;
-            let lastSyncScroll = -1;
-            const loop = () => {
-                if (cancelled) return;
-                if (wavesurfer.current && !wavesurfer.current.isDestroyed) {
-                    const m = wavesurfer.current;
-                    const scrollEl = m.getWrapper()?.parentElement;
-
-                    if (scrollEl && m.getDuration() > 0) {
-                        const time = m.getCurrentTime();
-                        const dur = m.getDuration();
-                        const totalWidth = scrollEl.scrollWidth;
-                        const containerWidth = scrollEl.clientWidth;
-
-                        // Smooth centering only during playback (saves DOM writes when paused)
-                        if (m.isPlaying()) {
-                            const cursorPx = (time / dur) * totalWidth;
-                            const targetScroll = cursorPx - containerWidth / 2;
-                            scrollEl.scrollLeft = Math.max(
-                                0,
-                                Math.min(targetScroll, totalWidth - containerWidth)
-                            );
-                        }
-
-                        const scroll = scrollEl.scrollLeft;
-
-                        // Skip update if nothing changed (cheap noop check)
-                        const timeChanged = Math.abs(time - lastSyncTime) > 0.01;
-                        const scrollChanged = scroll !== lastSyncScroll;
-                        if (timeChanged || scrollChanged) {
-                            lastSyncTime = time;
-                            lastSyncScroll = scroll;
-
-                            [wsLow, wsMid, wsHigh].forEach((ws) => {
-                                if (ws.current && !ws.current.isDestroyed) {
-                                    if (Math.abs(ws.current.getCurrentTime() - time) > 0.05) {
-                                        ws.current.setTime(time);
-                                    }
-                                    const childScroll = ws.current.getWrapper()?.parentElement;
-                                    if (childScroll && childScroll.scrollLeft !== scroll) {
-                                        childScroll.scrollLeft = scroll;
-                                    }
-                                }
-                            });
-                        }
-                    }
-                }
-                rafId = requestAnimationFrame(loop);
-            };
-            loop();
+            follower = followPlayer(master, loop, () => activeRef.current);
+            followerRef.current = follower;
         };
 
         initLayers();
 
         return () => {
             cancelled = true;
-            if (rafId) cancelAnimationFrame(rafId);
+            follower?.dispose();
+            followerRef.current = null;
             cleanupSlaves();
         };
     }, [visualMode, bandPeaks, bandsUnavailable, wavesurfer, waveLowRef, waveMidRef, waveHighRef]);
