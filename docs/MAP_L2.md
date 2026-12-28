@@ -2058,6 +2058,7 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbSyncEngine.calculate_diff()` — What a sync would change on the stick.
 - `  UsbSyncEngine.sync_collection()`
 - `  UsbSyncEngine.sync_playlists()`
+- `  UsbSyncEngine.settle_track_names()` — `TrackNames.settle` for LibrarySource track dicts, the whole library at once.
 - `  UsbSyncEngine.sync_metadata()` — Metadata-only sync, no audio copied: modes, direction and categories.
 - `UsbActions` — High-level USB operations.
 - `  UsbActions.eject()` — Safely eject a USB drive on Windows with timeout/verification (Req 23).
@@ -2150,6 +2151,11 @@ USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/export
 - `FolderNames` — One spelling per case-folded folder under `Contents/`, for one stick and one sync.
 - `  FolderNames.settle()`
 - `  FolderNames.apply()`
+- `TrackNames` — Which track keeps the plain file name when several ask for one stick path.
+- `  TrackNames.dest()` — The path of this track, `raw` when it shares it with nobody.
+- `  TrackNames.is_shared()` — True when the file name alone does not tell this track from another one.
+- `  TrackNames.settle()` — Decide for `(track id, PC file, asked path)` of every library track.
+- `  TrackNames.stay()` — For a sync that copies no audio: a track without a file of its own keeps the
 - `relocate_audio_files()` — Move audio already on the stick to its new destination instead of re-copying it.
 - `OneLibraryUsbWriter` — Writes the modern Library One DB (exportLibrary.db) plus ANLZ sidecars
 - `  OneLibraryUsbWriter.ensure_structure()`
@@ -8777,7 +8783,9 @@ A track whose PC file is out of reach keeps the file the last sync put on the st
 - `test_paths_recorded_for_another_library_are_not_used()`
 - `test_recorded_paths_outside_contents_are_ignored()`
 - `test_one_file_never_goes_to_two_tracks()`
-- `test_library_duplicates_share_their_file_while_offline()` — Same artist, title and file name in two PC folders: one file, two rows.
+- `test_reachable_namesake_leaves_the_file_of_the_offline_track()` — It asks for the path the offline track's file has: it gets a file of its own.
+- `test_namesakes_keep_their_own_files_while_offline()`
+- `test_one_file_for_two_namesakes_from_an_older_version()` — Older versions wrote one file for both.
 - `test_cover_from_the_pc_folder_survives_without_the_pc_file()` — Folder.jpg is never copied to the stick: the cover of the last sync stays.
 - `test_cover_path_outside_the_artwork_folder_is_not_read()`
 - `test_xml_library_needs_the_path_the_track_leads_to()` — Ids of an XML library are not stable: id 1001 may be another song after a re-import.
@@ -8921,6 +8929,40 @@ Re-syncing a stick that already holds an export (PC test 2026-11-22).
 - `test_an_edited_track_is_one_update_after_a_sync()`
 - `test_files_already_on_the_stick_are_not_counted_as_copied()`
 - `test_diff_counts_the_folders_above_the_selection()`
+
+### `tests/test_usb_same_name.py`
+
+Tracks with the same artist, title and file name are separate files on the stick.
+
+- `Lab` — A library, a stick folder and the count of files a sync copied.
+- `  Lab.add()`
+- `  Lab.source()`
+- `  Lab.master_db()`
+- `  Lab.engine()`
+- `  Lab.sync()` — One sync with a fresh engine; how many files it copied.
+- `  Lab.row_files()` — Track id -> the file its exportLibrary.db row plays.
+- `  Lab.playlist()` — Track ids of the stick's playlist P, in order.
+- `  Lab.xml_files()` — Track id -> the file its rekordbox.xml entry plays.
+- `  Lab.audio()`
+- `  Lab.check()` — Every row and every XML entry plays the bytes of its own PC file.
+- `lab()`
+- `test_two_tracks_get_two_files_and_a_second_sync_copies_nothing()`
+- `test_names_that_differ_only_in_case()`
+- `test_one_leaves_the_playlist_and_comes_back()`
+- `test_the_second_one_joins_later()` — The higher id is on the stick alone first: it keeps the plain name.
+- `test_long_names_keep_their_suffix_on_fat32()`
+- `test_the_same_source_file_twice_stays_one_file()`
+- `test_a_stick_from_before_the_fix_is_healed()`
+- `test_an_artist_rename_moves_both_files()` — The relocation pass takes each track's own file along, not the other one's.
+- `test_a_metadata_sync_keeps_each_row_on_its_file()`
+- `test_a_metadata_sync_keeps_both_tracks_on_an_old_stick()` — It copies no audio: both go on sharing the file until the next normal sync.
+- `test_a_metadata_sync_leaves_a_new_namesake_out()` — It has no file on the stick and must not play the other one's.
+- `test_a_track_renamed_to_its_namesake_keeps_its_own_file()` — Two artists before, one now: a metadata sync has no way to add the suffix.
+- `test_offline_tracks_on_an_old_stick_keep_the_shared_file()`
+- `test_an_offline_track_never_takes_the_plain_file_of_its_namesake()` — An XML library may come back with the ids swapped.
+- `test_tracks_nobody_shares_a_path_with_keep_it()`
+- `test_a_suffix_never_lands_on_a_third_track()` — A PC file that is itself called `song (2).mp3` keeps its name.
+- `test_the_suffix_survives_the_name_limit()`
 
 ### `tests/test_usb_settings_seed.py`
 
