@@ -11,6 +11,7 @@ import {
     libraryErrorText,
     libraryNoticeText,
     openStandaloneLibrary,
+    switchToXmlMode,
 } from './xmlLibrary.js';
 
 const FILE = 'C:/data/standalone.xml';
@@ -125,4 +126,24 @@ test('texts name file and copy once', () => {
     assert.equal(libraryErrorText(undefined, 'fallback'), 'fallback');
     assert.equal(libraryNoticeText({ message: 'Changed.', copy: 'c.xml' }), 'Changed. Copy: c.xml');
     assert.equal(libraryNoticeText({ message: 'Not saved.', copy: null }), 'Not saved.');
+});
+
+test('XML mode is chosen without loading a file, and a refusal is an error', async () => {
+    const sent = [];
+    await switchToXmlMode(async (body) => {
+        sent.push(body);
+        return answer({ status: 'success', mode: 'xml' });
+    });
+    assert.deepEqual(sent, [{ mode: 'xml', load: false }]);
+    await assert.rejects(
+        switchToXmlMode(async () => answer({ status: 'error', mode: 'live' })),
+        /did not switch to XML mode/
+    );
+});
+
+test('the detail of a refused request is shown', () => {
+    const err = Object.assign(new Error('Request failed with status code 409'), {
+        response: { status: 409, data: { detail: 'mine.xml is not open' } },
+    });
+    assert.equal(libraryErrorText(err, 'x'), 'mine.xml is not open');
 });

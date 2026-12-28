@@ -264,6 +264,10 @@
 | `frontend/src/utils/labelPlaylists.test.js` | Answer shapes of POST /api/library/smart-playlists (app/services.py). |
 | `frontend/src/utils/libraryEvents.js` | Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views. |
 | `frontend/src/utils/libraryEvents.test.js` | The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: r… |
+| `frontend/src/utils/libraryStatus.js` | What the App shows for an answer of GET /api/library/status. |
+| `frontend/src/utils/libraryStatus.test.js` | The top-bar track count ends at the backend's final number, not at a partial one. |
+| `frontend/src/utils/loadRetry.js` | Loads a list again when the backend did not answer in time. |
+| `frontend/src/utils/loadRetry.test.js` | Library lists are asked for again when the backend was too busy to answer. |
 | `frontend/src/utils/log.js` | Dev-only logging utility. |
 | `frontend/src/utils/openExternal.js` | Open a web link outside the app: the system browser in Tauri, a new tab in the browser. |
 | `frontend/src/utils/openExternal.test.js` | node:test — `node --test frontend/src/utils/openExternal.test.js` |
@@ -624,6 +628,7 @@
 | `tests/test_xml_cleaner_source.py` | XML Cleaner index: exact byte ranges, refused files, repaired characters. |
 | `tests/test_xml_generator.py` | Tests for app/xml_generator.py — Rekordbox collection XML export. |
 | `tests/test_xml_library_load.py` | Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``). |
+| `tests/test_xml_library_open.py` | Opening an XML library: a mode switch that loads nothing, and songs that wait for a library. |
 | `tests/test_xml_library_roundtrip.py` | Saving an XML library loses nothing (``RekordboxXMLDB.load_xml`` / ``_write_xml``). |
 | `tests/test_xml_library_safe.py` | The XML library file is never lost: forbidden characters, crashes, other programs, /new. |
 | `tests/test_xml_upload.py` | POST /api/xml/import: refuse a live library, never lose the previous XML library. |

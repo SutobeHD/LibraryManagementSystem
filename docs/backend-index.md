@@ -121,7 +121,7 @@ Marker convention in the route tables below:
 ### Library Management Endpoints
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/library/status` | Library load state, mode (XML/live), path |
+| GET | `/api/library/status` | Library load state, mode (XML/live), path; `loading` = a (re)load runs, `tracks` is a partial count |
 | GET | `/api/library/quality-stats` | Lossless/lossy track counts of the loaded library by file extension (`LOSSLESS_SOURCE_EXTS` / `LOSSY_SOURCE_EXTS`, `library_format_swap`); a lossless extension whose file was made from a lossy one counts as lossy (`quality_audit.scanner.library_origins`; its new records get their digest after the response, `origins.pin`). Counts only rows whose file exists on disk. Returns `{lossless, lossy, total, missing}`, `total = lossless + lossy`, `missing` = rows with a path but no file; streaming entries and unknown extensions (e.g. `.wma`) count as neither; `.m4a` = lossy (ALAC not detected). Zeros when no library is loaded. Called by `ImportView` |
 | POST | `/api/library/mode` `[AUTH]` | Switch between XML and live (SQLite) mode |
 | POST | `/api/library/load` `[AUTH]` | Load or reload the library under `db_lock`: master.db in live mode, else `path` or the open XML. A file that fails halfway leaves the open library as it was; an XML that does not load answers `status: "error"` with `reason` (`missing` / `unreadable`), `message` and `file` |

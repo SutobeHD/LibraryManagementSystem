@@ -760,6 +760,7 @@ class ProjectReq(BaseModel):
 
 class DBModeReq(BaseModel):
     mode: str  # "xml" or "live"
+    load: bool = True  # False: switch only, the caller opens or creates a library next
 
 
 class ArtistFavouriteReq(BaseModel):
@@ -1214,6 +1215,7 @@ async def import_xml(file: UploadFile = File(...)):
         # SECURITY: Fixed target path — no user-controlled filename
         target_path = Path("rekordbox.xml")
         backup = await asyncio.to_thread(_replace_and_load_xml, file.file, target_path)
+        _import_waiting_files()
 
         return {
             "status": "success",
@@ -4765,8 +4767,10 @@ def format_swap_picker_subset_counts(
 
 
 @app.get("/api/library/status")
-def get_lib_status():
-    return {
+def get_lib_status() -> dict[str, Any]:
+    """State of the open library. ``loading``: a (re)load runs, ``tracks`` is a partial count."""
+    loading = db.loading
+    status = {
         "loaded": db.loaded,
         "mode": db.mode,
         "path": str(db.xml_path) if db.mode == "xml" else str(db.live_db_path),
@@ -4777,6 +4781,9 @@ def get_lib_status():
         if db.active_db
         else "Idle",
     }
+    # Asked before and after the count: a load may start or end in between.
+    status["loading"] = loading or db.loading
+    return status
 
 
 @app.get("/api/library/quality-stats")
@@ -4814,8 +4821,18 @@ def get_library_quality_stats(background_tasks: BackgroundTasks) -> dict[str, in
 
 @app.post("/api/library/mode", dependencies=[Depends(require_session)])
 def set_lib_mode(r: DBModeReq):
-    logger.info(f"Setting library mode to: {r.mode}")
-    success = db.set_mode(r.mode)
+    """Switch between master.db and the XML library and load it (XML: ``rekordbox.xml``).
+
+    ``load`` false loads nothing: a big file takes half a minute, for nothing when another
+    one is opened next. An XML library still in memory stays open, bound to its own file.
+    ``reason`` + ``message``: the mode is switched, but the XML file was not loaded.
+    """
+    logger.info(f"Setting library mode to: {r.mode} (load={r.load})")
+    with db_lock():
+        success = db.set_mode(r.mode)
+        if success:  # until the load below starts, `loaded` must not speak of the other library
+            db.loaded = db.active_db.loaded
+    answer: dict[str, Any] = {}
     if success:
         # Update settings if remember is on
         s = SettingsManager.load()
@@ -4823,9 +4840,14 @@ def set_lib_mode(r: DBModeReq):
             s["last_lib_mode"] = r.mode
             SettingsManager.save(s)
 
-        db.load_library()  # Reload in new mode
-        logger.info(f"Library reloaded in {r.mode} mode. Tracks: {len(db.tracks)}")
-    return {"status": "success" if success else "error", "mode": db.mode}
+        if r.load:
+            loaded = db.load_library()  # Reload in new mode
+            logger.info(f"Library reloaded in {r.mode} mode. Tracks: {len(db.tracks)}")
+            if not loaded and r.mode == "xml" and db.xml_db.load_failure:
+                failure = _xml_load_failure("rekordbox.xml", *db.xml_db.load_failure)
+                answer = {k: failure[k] for k in ("reason", "message")}
+            _import_waiting_files()
+    return {"status": "success" if success else "error", "mode": db.mode, **answer}
 
 
 @app.post("/api/library/sync", dependencies=[Depends(require_session)])
@@ -4888,6 +4910,7 @@ def load_lib(r: LoadLibReq = Body(default=None)):
             success = db.load_library(xml_path)
             if not success and xml_path and db.xml_db.load_failure:
                 return _xml_load_failure(xml_path, *db.xml_db.load_failure)
+            _import_waiting_files()
             return {
                 "status": "success" if success else "error",
                 "message": "Library loaded" if success else "Failed to load library",
@@ -5061,6 +5084,7 @@ async def scan_folder(r: PathRequest):
     scan_path = Path(path_str)
     if not scan_path.exists() or not scan_path.is_dir():
         raise HTTPException(status_code=404, detail=f"Directory not found: {path_str}")
+    _require_open_library()
 
     from . import import_tracker
 
@@ -5114,6 +5138,7 @@ async def import_paths(r: ImportPathsReq):
       playlist_name: str        — explicit playlist name override.
     """
     await asyncio.to_thread(_reject_while_rekordbox_runs, "importing tracks")
+    _require_open_library()
     raw = r.paths
     if not raw:
         raise HTTPException(status_code=400, detail="'paths' must be a non-empty list")
@@ -5315,7 +5340,7 @@ def clear_import_tasks():
 def get_import_options() -> dict[str, Any]:
     """Convert-on-import targets (encoder availability, sample rates) + backup folder."""
     return import_convert.options_payload(
-        SettingsManager.load(), _validate_export_dir, db.import_refusal
+        SettingsManager.load(), _validate_export_dir, _format_refusal
     )
 
 
@@ -5330,7 +5355,7 @@ def set_import_backup_dir(r: ImportBackupDirReq) -> dict[str, Any]:
     s = SettingsManager.load()
     s[import_convert.SETTINGS_KEY] = value
     SettingsManager.save(s)
-    return import_convert.options_payload(s, _validate_export_dir, db.import_refusal)
+    return import_convert.options_payload(s, _validate_export_dir, _format_refusal)
 
 
 @app.get("/api/artwork")
@@ -5587,6 +5612,7 @@ def import_audio(
     (``import_convert.ImportConvertOptions``); the uploaded copy is converted first.
     """
     _reject_while_rekordbox_runs("importing tracks")
+    _require_open_library()
     from . import import_tracker
 
     job = None
@@ -5784,7 +5810,7 @@ _converted_lookup = import_convert.LibraryLookup(path_of=_path_of_track, id_of=_
 def folder_watcher_status():
     watcher = folder_watcher.get_watcher()
     if watcher is None:
-        return {"running": False, "folders": [], "pending_imports": 0}
+        return {"running": False, "folders": [], "pending_imports": 0, "waiting_for_library": 0}
     return watcher.status()
 
 
@@ -5872,6 +5898,35 @@ def _graceful_shutdown():
     os._exit(0)
 
 
+def _closed_library_reason() -> str | None:
+    """Why no file can be imported into the XML library now (its file is not open), or None."""
+    return db.import_refusal("") if getattr(db, "mode", None) == "xml" else None
+
+
+def _format_refusal(path: str | Path) -> str | None:
+    """Why the library can never hold a file like ``path``. A closed library passes."""
+    return None if _closed_library_reason() else db.import_refusal(path)
+
+
+def _require_open_library() -> None:
+    """409 before an import starts that could only fail for every file."""
+    reason = _closed_library_reason()
+    if reason:
+        raise LibraryNotOpen(reason)
+
+
+def _import_waiting_files() -> None:
+    """A library was opened: the folder watcher imports what it found before that."""
+    watcher = folder_watcher.get_watcher()
+    if watcher is not None:
+        watcher.library_opened()
+
+
+def _load_library_at_start() -> None:
+    db.load_library()
+    _import_waiting_files()  # a load over the time limit ends after the watcher has started
+
+
 def _start_folder_watcher() -> None:
     """Auto-import audio files dropped into user-configured folders. Each import is a
     task in the import tracker, so the UI shows it and the Library view lists the track."""
@@ -5886,13 +5941,14 @@ def _start_folder_watcher() -> None:
             import_convert.is_converting(path)
             or _is_known_audio_path(path)
             or import_convert.converted_in_library(path, _converted_lookup) is not None
-            or import_refusals.still_refused(path, db.import_refusal)
+            or import_refusals.still_refused(path, _format_refusal)
         )
 
     try:
         watcher = folder_watcher.init_watcher(
-            import_callback=lambda p: import_refusals.attempt(p, _import, db.import_refusal),
+            import_callback=lambda p: import_refusals.attempt(p, _import, _format_refusal),
             is_known_callback=_is_known,
+            library_closed_callback=lambda: _closed_library_reason() is not None,
         )
         cfg = SettingsManager.load()
         scan_folders = cfg.get("scan_folders") or []
@@ -5933,7 +5989,7 @@ async def _on_startup():
     # Req 29: Timeout Handling - Prevent infinite hangs on DB locks during boot
     try:
         logger.info("Auto-loading library with 30s timeout...")
-        await asyncio.wait_for(asyncio.to_thread(db.load_library), timeout=30.0)
+        await asyncio.wait_for(asyncio.to_thread(_load_library_at_start), timeout=30.0)
     except asyncio.TimeoutError:
         logger.error("Library auto-load timed out after 30 seconds (Possible strict DB lock).")
     except Exception as e:
@@ -6054,6 +6110,7 @@ def create_new_lib(r: NewLibReq = Body(default=None)):
     path = r.path if r else None
     try:
         kept = db.create_new_library(path, replace=bool(r and r.replace))
+        _import_waiting_files()
         return {
             "status": "success",
             "message": "New empty library created.",

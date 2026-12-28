@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
 import api from '../api/api';
+import { loadListWithRetry } from '../utils/loadRetry';
 import { log } from '../utils/log';
 import {
     Star,
@@ -51,6 +52,13 @@ import {
     spaceAction,
 } from '../utils/rankingSession';
 import { onOtherSoundStart } from '../utils/soundEvents';
+
+const SOURCE_ENDPOINTS = {
+    playlist: '/api/playlists/tree',
+    artist: '/api/artists',
+    label: '/api/labels',
+    album: '/api/albums',
+};
 
 const TagSection = ({ title, children }) => (
     <div>
@@ -234,52 +242,55 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     useEffect(() => onOtherSoundStart('ranking', () => setIsPlaying(false)), []);
 
     useEffect(() => {
-        if (!libraryStatus?.loaded) return;
-        api.get('/api/genres')
-            .then((res) => setGenres(res.data))
+        if (!libraryStatus?.loaded) return undefined;
+        let cancelled = false;
+        loadListWithRetry((config) => api.get('/api/genres', config), {
+            isCurrent: () => !cancelled,
+        })
+            .then((rows) => {
+                if (rows !== null) setGenres(rows);
+            })
             .catch((err) => console.error('[RankingView] Failed to load genres:', err));
+        return () => {
+            cancelled = true;
+        };
     }, [libraryStatus?.loaded]);
 
     // Source State
     const [sourceMode, setSourceMode] = useState('playlist'); // 'playlist', 'artist', 'label', 'album'
     const [sourceItems, setSourceItems] = useState([]);
+    // Playlist tree or source items: 'idle' (no library yet) | 'loading' | 'ready' | 'failed'
+    const [listState, setListState] = useState('idle');
+    const [listTry, setListTry] = useState(0);
     const [searchTerm, setSearchTerm] = useState('');
     // Typing re-filters a list of thousands of cards — let the input stay responsive.
     const deferredSearchTerm = useDeferredValue(searchTerm);
 
-    // One fetch per (source tab, library load) — the tree is not fetched again on mount.
+    // One load per (source tab, library load, "Try again") — the tree is not fetched again on
+    // mount.
     useEffect(() => {
         if (!libraryStatus?.loaded) return;
         setSearchTerm('');
         let cancelled = false;
-        if (sourceMode === 'playlist') {
-            api.get('/api/playlists/tree')
-                .then((res) => {
-                    if (cancelled) return;
-                    setTree(res.data);
-                    log.debug('[RankingView] Loaded tree:', res.data);
-                    if (res.data.length === 0)
-                        console.warn('[RankingView] Warning: Tree is empty!');
-                })
-                .catch((err) => console.error('[RankingView] Failed to load tree:', err));
-        } else {
-            setSourceItems([]);
-            const endpoint =
-                sourceMode === 'artist'
-                    ? '/api/artists'
-                    : sourceMode === 'label'
-                      ? '/api/labels'
-                      : '/api/albums';
-            api.get(endpoint)
-                .then((res) => {
-                    if (!cancelled) setSourceItems(res.data);
-                })
-                .catch((err) => console.error(`[RankingView] Failed to load ${endpoint}:`, err));
-        }
+        const endpoint = SOURCE_ENDPOINTS[sourceMode];
+        const show = sourceMode === 'playlist' ? setTree : setSourceItems;
+        if (sourceMode !== 'playlist') setSourceItems([]);
+        setListState('loading');
+        loadListWithRetry((config) => api.get(endpoint, config), { isCurrent: () => !cancelled })
+            .then((rows) => {
+                if (rows === null) return;
+                show(rows);
+                setListState('ready');
+                log.debug(`[RankingView] Loaded ${endpoint}:`, rows);
+            })
+            .catch((err) => {
+                console.error(`[RankingView] Failed to load ${endpoint}:`, err);
+                setListState('failed');
+            });
         return () => {
             cancelled = true;
         };
-    }, [sourceMode, libraryStatus?.loaded]);
+    }, [sourceMode, libraryStatus?.loaded, listTry]);
 
     const filteredItems = useMemo(() => {
         if (sourceMode === 'playlist') return [];
@@ -505,6 +516,8 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         );
 
     if (!selectedPlaylist) {
+        // Nothing to show yet: say why instead of "No playlists found".
+        const listMissing = (sourceMode === 'playlist' ? tree : sourceItems).length === 0;
         const SOURCE_TABS = [
             { id: 'playlist', label: 'Playlists', Icon: ListMusic },
             { id: 'artist', label: 'Artists', Icon: User },
@@ -549,7 +562,19 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
 
                 {/* Content — full width. Click an item to start power ranking. */}
                 <div className="flex-1 overflow-y-auto">
-                    {sourceMode === 'playlist' ? (
+                    {listMissing && listState === 'loading' ? (
+                        <div className="text-center text-ink-muted text-sm py-16">Loading…</div>
+                    ) : listMissing && listState === 'failed' ? (
+                        <div className="text-center text-ink-muted text-sm py-16">
+                            The list could not be loaded. The backend may still be busy.{' '}
+                            <button
+                                onClick={() => setListTry((n) => n + 1)}
+                                className="text-amber2 hover:underline"
+                            >
+                                Try again
+                            </button>
+                        </div>
+                    ) : sourceMode === 'playlist' ? (
                         <div className="py-2">
                             {tree.length === 0 ? (
                                 <div className="text-center text-ink-muted text-sm py-16">

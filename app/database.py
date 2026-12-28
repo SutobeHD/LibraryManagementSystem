@@ -555,6 +555,15 @@ class RekordboxXMLDB:
                 "could not be read). Nothing was changed."
             )
 
+    def import_refusal(self, path: str | Path) -> str | None:
+        """Why this library cannot take the file ``path`` now, None when it can: its own
+        file is not open. Asked before the analysis, which would be for nothing."""
+        try:
+            self._require_open()
+        except LibraryNotOpen as e:
+            return str(e)
+        return None
+
     def _mark_dirty(self) -> None:
         """Record a mutation and make sure the debounce flusher is running."""
         now = time.monotonic()
@@ -1477,6 +1486,9 @@ class RekordboxDB:
     # How often an import or "new library" put another library in place. Both write the same
     # file (rekordbox.xml), so mode and path alone do not tell the old library from the new.
     replaced_count: int = 0
+    # Loads running now; see `loading`. The lock is shared by all instances, held for a count.
+    _loads_running: int = 0
+    _loads_lock = threading.Lock()
 
     def __init__(self):
         # Discover Live DB path
@@ -1638,7 +1650,24 @@ class RekordboxDB:
         logger.info(f"Switched to mode: {self.mode}")
         return True
 
+    @property
+    def loading(self) -> bool:
+        """A load is filling ``tracks``: the count is not final, even while ``loaded`` is True.
+
+        ``loaded`` stays True during a reload, from the load before it.
+        """
+        return self._loads_running > 0
+
     def load_library(self, path: str | None = None) -> bool:
+        with self._loads_lock:
+            self._loads_running += 1
+        try:
+            return self._load_active(path)
+        finally:
+            with self._loads_lock:
+                self._loads_running -= 1
+
+    def _load_active(self, path: str | None) -> bool:
         if self.mode == "live":
             success = self.active_db.load()
             self.loaded = success

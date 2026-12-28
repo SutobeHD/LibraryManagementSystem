@@ -525,6 +525,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxXMLDB.xml_path()` — Library file path.
 - `  RekordboxXMLDB.xml_path()`
 - `  RekordboxXMLDB.pending_save()` — True while a mutation is in memory but not yet in the library file.
+- `  RekordboxXMLDB.import_refusal()` — Why this library cannot take the file ``path`` now, None when it can: its own
 - `  RekordboxXMLDB.flush()` — Write pending changes now.
 - `  RekordboxXMLDB.load_xml()` — Replace the library in memory with the file at ``path``.
 - `  RekordboxXMLDB.get_playlist_tracks()`
@@ -566,6 +567,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxDB.xml_path()`
 - `  RekordboxDB.active_db()`
 - `  RekordboxDB.set_mode()`
+- `  RekordboxDB.loading()` — A load is filling ``tracks``: the count is not final, even while ``loaded`` is True.
 - `  RekordboxDB.load_library()`
 - `  RekordboxDB.unload_library()`
 - `  RekordboxDB.create_new_library()` — Start an empty XML library in ``path``; returns the dated copy of the file it replaced.
@@ -861,6 +863,7 @@ FolderWatcher — auto-import audio files from user-configured folders.
 - `  FolderWatcher.add()`
 - `  FolderWatcher.remove()`
 - `  FolderWatcher.status()`
+- `  FolderWatcher.library_opened()` — Import the files that were found while no library was open.
 - `get_watcher()`
 - `init_watcher()`
 - `shutdown_watcher()`
@@ -1230,9 +1233,9 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `format_swap_picker_colors()` — Pioneer Colors with track counts.
 - `format_swap_picker_mytags()` — MyTag list with track counts.
 - `format_swap_picker_subset_counts()` — Cheap pre-dry-run count + total source MB for a library subset.
-- `get_lib_status()`
+- `get_lib_status()` — State of the open library.
 - `get_library_quality_stats()` — Lossless/lossy track counts of the loaded library, by file extension.
-- `set_lib_mode()`
+- `set_lib_mode()` — Switch between master.db and the XML library and load it (XML: ``rekordbox.xml``).
 - `sync_lib()` — Persist the in-memory library.
 - `LoadLibReq`
 - `get_library_notices()` — What saves of the XML library did unasked (file changed outside, save failed).
@@ -3254,6 +3257,9 @@ Frontend-wide constants.
 - `IMPORT_CONVERT_DEFAULT_TARGET()` — Import panel "Convert on import" defaults: AIFF (CDJ-native lossless, the download default too) and…
 - `IMPORT_CONVERT_DEFAULT_KBPS()`
 - `XML_IMPORT_TIMEOUT_MS()` — Axios timeout for sending a Rekordbox XML (/api/xml/import: upload + load; /api/xml/clean/upload: u…
+- `LIBRARY_LIST_TIMEOUT_MS()` — Track list and playlist tree of the open library (utils/loadRetry.js).
+- `LIBRARY_LIST_ATTEMPTS()`
+- `LIBRARY_LIST_RETRY_DELAY_MS()`
 - `XML_CLEAN_POLL_MS()` — XML Cleaner: poll cadence of the scan / write job (a 265 MB library reads in 6 s), polls that may f…
 - `XML_CLEAN_MAX_POLL_FAILURES()`
 - `XML_CLEAN_PREVIEW_DELAY_MS()`
@@ -3454,10 +3460,32 @@ Window event for library rows a Utilities tool or an import (useAnnounceImports)
 - `announceLibraryTracksChanged()` — Tells every listener that library rows changed or were added.
 - `onLibraryTracksChanged()` — Calls `handler(changes)` on every announcement; `changes` is an empty list when the announcer did n…
 - `reloadOnLibraryTracksChanged()` — Re-reads the one item a view has open (the Artist Hub's artist page) on every announcement, and not…
+- `LIBRARY_SWITCHED_EVENT()`
+- `announceLibrarySwitched()` — Tells the App that another library is open now, or none: Settings > Library switched the mode ('xml…
 
 ### `frontend/src/utils/libraryEvents.test.js`
 
 The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: renamed rows kept the old path,…
+
+### `frontend/src/utils/libraryStatus.js`
+
+What the App shows for an answer of GET /api/library/status.
+
+- `nextLibraryStatus()` — What the App shows for an answer of GET /api/library/status.
+
+### `frontend/src/utils/libraryStatus.test.js`
+
+The top-bar track count ends at the backend's final number, not at a partial one.
+
+### `frontend/src/utils/loadRetry.js`
+
+Loads a list again when the backend did not answer in time.
+
+- `loadWithRetry()` — const canRetry = (err) => { if (err?.code === 'ERR_CANCELED') return false; const status = err?.res…
+
+### `frontend/src/utils/loadRetry.test.js`
+
+Library lists are asked for again when the backend was too busy to answer.
 
 ### `frontend/src/utils/log.js`
 
@@ -3634,7 +3662,8 @@ Texts and picks of the XML Cleaner (backend: app/xml_cleaner).
 
 Opening and creating XML libraries (standalone mode) without losing one.
 
-- `openStandaloneLibrary()` — Opening and creating XML libraries (standalone mode) without losing one.
+- `switchToXmlMode()` — Opening and creating XML libraries (standalone mode) without losing one.
+- `openStandaloneLibrary()` — Open the app's own library file, creating it only when the backend reports it missing.
 - `createEmptyLibrary()` — Start an empty library.
 
 ### `frontend/src/utils/xmlLibrary.test.js`
@@ -9548,6 +9577,32 @@ Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``).
 - `test_unload_leaves_no_playlist_an_edit_could_change()`
 - `test_imports_without_a_library_file_start_one()`
 - `test_labels_and_albums_follow_the_open_library()`
+
+### `tests/test_xml_library_open.py`
+
+Opening an XML library: a mode switch that loads nothing, and songs that wait for a library.
+
+- `home()` — The backend's folder with a ``rekordbox.xml`` of two tracks in it.
+- `db()` — XML mode, nothing loaded yet.
+- `test_switch_without_load_reads_no_file()`
+- `test_switch_loads_by_default()`
+- `test_switch_says_when_the_file_was_not_loaded()`
+- `test_status_says_that_a_reload_still_fills_the_library()` — ``loaded`` is still True then: the top bar took the partial count for the final one.
+- `test_status_does_not_say_loading_after_a_load_that_raised()`
+- `test_status_between_switch_and_load_is_not_the_other_library()`
+- `test_switch_without_load_keeps_the_open_library_and_its_edit()` — The library in memory stays bound to its own file; the edit lands there.
+- `test_nothing_is_written_after_a_switch_without_load()`
+- `no_analysis()`
+- `test_import_is_refused_before_the_analysis()`
+- `test_refusal_ends_with_the_open_library()`
+- `test_import_routes_say_it_at_once()`
+- `watched()`
+- `app()`
+- `test_song_found_without_a_library_is_imported_once_it_is_open()`
+- `test_known_gone_and_unwatched_files_are_not_imported()`
+- `test_other_failures_are_not_tried_again()`
+- `test_library_that_opens_during_the_refusal_is_not_missed()` — Refused, then a library opens just before the file is put on the waiting list.
+- `test_waiting_list_is_bounded_and_ends_with_stop()`
 
 ### `tests/test_xml_library_roundtrip.py`
 
