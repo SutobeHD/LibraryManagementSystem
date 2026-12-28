@@ -19,11 +19,13 @@ import time
 import xml.etree.ElementTree as ET
 from collections import Counter, deque
 from collections.abc import Collection, Generator, Iterable
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager, suppress
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from pathlib import Path, PureWindowsPath
+from typing import TYPE_CHECKING, Any, ClassVar
 
 if TYPE_CHECKING:
     from .usb_metadata_sync import WriteStart
@@ -62,6 +64,41 @@ def _drive_letter(drive: str) -> str | None:
         return None
     candidate = drive.strip().rstrip("\\").rstrip("/").rstrip(":")
     return candidate.upper() if re.fullmatch(r"[A-Za-z]", candidate) else None
+
+
+def _is_folder_path(drive: str) -> bool:
+    """True for a folder used as a stick (``C:\\test\\stick``, ``/media/cdj``), not a drive root.
+
+    Read with Windows rules on every OS: ``G:``, ``G:\\`` and ``G:/`` have no name part.
+    """
+    return _drive_letter(drive) is None and bool(PureWindowsPath(drive or "").name)
+
+
+class StickNotConnectedError(Exception):
+    """The profile's stick is not in a fresh scan; its stored drive letter must not be used."""
+
+    def __init__(self, label: str) -> None:
+        super().__init__(
+            f"Stick '{label}' is not connected. Plug it in and scan again. Nothing was changed."
+        )
+
+
+class StickUnclearError(StickNotConnectedError):
+    """The stored drive hangs and another drive has the id: that one may be an image copy."""
+
+    def __init__(self, label: str, stored: str, found: str) -> None:
+        Exception.__init__(
+            self,
+            f"Drive {stored} of stick '{label}' does not answer, and {found} has the same ID. "
+            f"Unplug the wrong one and scan again. Nothing was changed.",
+        )
+
+
+class DuplicateStickIdError(Exception):
+    """Two connected volumes share a serial (one is an image of the other): no way to pick."""
+
+    def __init__(self) -> None:
+        super().__init__("Two connected sticks have the same ID, unplug one. Nothing was changed.")
 
 
 # STORAGE_BUS_TYPE (winioctl.h) -> the names PowerShell's Get-Disk prints.
@@ -316,6 +353,8 @@ class UsbDetector:
     _scan_lock = threading.Lock()
     _SCAN_TTL_SEC = 3.0
     _PROBE_TIMEOUT_SEC = 4.0
+    # Probes that outlived their scan. Guarded by _scan_lock.
+    _hung_probes: ClassVar[dict[str, Future]] = {}
 
     # 32-byte device-identification blob accepted by CDJ-2000NXS2 / CDJ-3000.
     # Some firmware revisions check for this file before mounting the stick as
@@ -487,18 +526,52 @@ class UsbDetector:
             return devices
 
     @classmethod
+    def rescan(cls) -> list[dict]:
+        """Scan without the cache. Waits for a running scan first, whose data may be older."""
+        with cls._scan_lock:
+            cls._scan_cache = None
+        return cls.scan()
+
+    @classmethod
+    def find_connected(cls, device_id: str) -> dict | None:
+        """The one device with this id in a fresh scan, None when absent.
+
+        The id comes from the volume serial, which an image copy shares. Raises
+        DuplicateStickIdError then: the first hit could be the stick nobody picked.
+        """
+        hits = [d for d in cls.rescan() if d["device_id"] == device_id]
+        if len(hits) > 1:
+            logger.warning(
+                "usb scan: id %s is on several drives: %s", device_id, [d["drive"] for d in hits]
+            )
+            raise DuplicateStickIdError
+        return hits[0] if hits else None
+
+    @classmethod
+    def is_hanging(cls, drive: str) -> bool:
+        """True when the last scan got no answer from this drive (``F:`` or ``F:\\``).
+
+        A drive that is gone by now does not count, even if its probe never ended.
+        """
+        wanted = drive.rstrip("\\/")
+        return any(d.rstrip("\\/") == wanted for d in cls._hung_probes) and any(
+            d.rstrip("\\/") == wanted for d in cls._get_removable_drives()
+        )
+
+    @classmethod
     def _scan_uncached(cls) -> list[dict]:
-        """Probe every removable drive, each under a per-drive timeout.
+        """Probe every removable drive; the whole scan ends after ``_PROBE_TIMEOUT_SEC``.
 
         Drives are probed in parallel worker threads so one unresponsive
         drive (empty card-reader slot, stale network/USB mount) is skipped
-        after ``_PROBE_TIMEOUT_SEC`` instead of stalling the whole scan —
-        the root cause of the USB view appearing to "load forever".
+        instead of stalling the scan — the root cause of the USB view
+        appearing to "load forever". Its thread is left behind, and the drive is
+        skipped until that probe ends: no pile of threads, no two probes at once.
         """
-        from concurrent.futures import ThreadPoolExecutor
-        from concurrent.futures import TimeoutError as FutureTimeout
-
-        drives = cls._get_removable_drives()
+        cls._hung_probes = {d: f for d, f in cls._hung_probes.items() if not f.done()}
+        if cls._hung_probes:
+            logger.warning("usb scan: still unresponsive, skipped: %s", list(cls._hung_probes))
+        drives = [d for d in cls._get_removable_drives() if d not in cls._hung_probes]
         if not drives:
             logger.info("Scan complete. Found 0 total devices.")
             return []
@@ -508,14 +581,18 @@ class UsbDetector:
         # PowerShell cost ~4 s per scan, with or without a stick.
         bus_types: dict[str, str] = {}
         devices = []
-        with ThreadPoolExecutor(max_workers=min(8, len(drives))) as pool:
+        # No `with`: leaving that block waits for the hung threads too.
+        pool = ThreadPoolExecutor(max_workers=len(drives), thread_name_prefix="usb-probe")
+        try:
             futures = {pool.submit(cls._probe_drive, d, bus_types): d for d in drives}
+            deadline = time.monotonic() + cls._PROBE_TIMEOUT_SEC
             for fut, drive in futures.items():
                 try:
-                    info = fut.result(timeout=cls._PROBE_TIMEOUT_SEC)
+                    info = fut.result(timeout=max(0.0, deadline - time.monotonic()))
                     if info:
                         devices.append(info)
                 except FutureTimeout:
+                    cls._hung_probes[drive] = fut
                     logger.warning(
                         "usb scan: probe for %s exceeded %ss — skipping (unresponsive drive)",
                         drive,
@@ -523,6 +600,8 @@ class UsbDetector:
                     )
                 except Exception as e:
                     logger.warning("usb scan: probe for %s failed: %s", drive, e)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
         logger.info(f"Scan complete. Found {len(devices)} total devices.")
         return devices
@@ -715,6 +794,77 @@ class UsbProfileManager:
     @classmethod
     def get_profile(cls, device_id: str) -> dict | None:
         return cls._load_all().get("profiles", {}).get(device_id)
+
+    @classmethod
+    def resolve_connected(cls, device_id: str) -> dict | None:
+        """Stored profile with the drive and filesystem its stick has right now.
+
+        Reset, sync, sync preview, settings read and settings write go through here;
+        UsbActions.update_all (Sync All) does not yet and still uses the stored letter.
+        Windows hands a free letter to the next stick, so the stored letter may belong to another one: only a fresh scan
+        that finds this ``device_id`` makes a letter usable. A drive whose probe timed
+        out is not in the scan and counts as absent. The filesystem has to be fresh
+        too: UsbSyncEngine picks the path-length limit from it.
+
+        A profile on a folder never shows up in a scan and is returned as stored.
+        None for an unknown id; raises StickNotConnectedError for an absent stick,
+        StickUnclearError when the stored drive hangs while another one has this id, and
+        DuplicateStickIdError when two connected sticks have this id.
+        """
+        profile = cls.get_profile(device_id)
+        if not profile:
+            return None
+        dev = UsbDetector.find_connected(device_id)
+        label = profile.get("label") or device_id
+        stored = profile.get("drive") or ""
+        if dev and dev.get("drive"):
+            if dev["drive"] != stored and UsbDetector.is_hanging(stored):
+                logger.warning(
+                    "[Profiles] %s (%s) found on %s, but its stored drive %s hangs: refused",
+                    label,
+                    device_id,
+                    dev["drive"],
+                    stored,
+                )
+                raise StickUnclearError(label, stored, dev["drive"])
+            updates = {
+                key: dev[key]
+                for key in ("drive", "filesystem")
+                if dev.get(key) and dev[key] != profile.get(key)
+            }
+            return cls.save_profile({"device_id": device_id, **updates}) if updates else profile
+        if _is_folder_path(stored):
+            return profile
+        logger.warning(
+            "[Profiles] %s (%s) not in the scan, stored drive %s left alone",
+            label,
+            device_id,
+            stored,
+        )
+        raise StickNotConnectedError(label)
+
+    @classmethod
+    def keeps_stored_drive(cls, stored: dict, requested: str | None) -> bool:
+        """True when a profile save must not move the stored profile to ``requested``.
+
+        The UI sends the scanned drive along with every playlist or setting change. While
+        the stored drive hangs, or two sticks have this id, that can be the drive of an
+        image copy: once stored, `resolve_connected` could not tell it from the original.
+        Scans only when the request brings another drive.
+        """
+        drive = stored.get("drive")
+        if not drive or requested == drive:
+            return False
+        hits = [d for d in UsbDetector.scan() if d["device_id"] == stored["device_id"]]
+        if len(hits) < 2 and not UsbDetector.is_hanging(drive):
+            return False
+        logger.warning(
+            "[Profiles] %s: stored drive %s kept, %s may be a copy",
+            stored["device_id"],
+            drive,
+            requested,
+        )
+        return True
 
     @classmethod
     def save_profile(cls, profile: dict) -> dict:
@@ -1023,10 +1173,10 @@ class UsbProfileManager:
                                 "ArtistName": track.get("Artist"),
                                 "Album": track.get("Album"),
                                 "Genre": track.get("Genre"),
-                                "Key": track.get("Tonality"),
+                                "Key": _stick_xml_key(track.get("Tonality")),
                                 "FolderPath": str(Path(path).parent).replace("\\", "/"),
                                 "FileNameL": Path(path).name,
-                                "BPM": round(float(track.get("AverageBpm", 0)) * 100),
+                                "BPM": _stick_xml_bpm_x100(track.get("AverageBpm")),
                                 "TotalTime": int(track.get("TotalTime") or 0),
                             }
                         )
@@ -1166,6 +1316,26 @@ def _stick_file_name(content: Any) -> str:
     """
     name = Path(getattr(content, "folder_path", "") or "").name
     return name or getattr(content, "file_name_l", "") or ""
+
+
+# No track is this fast: a higher AverageBpm is the raw BPM x100 of an older sync.
+_STICK_XML_MAX_BPM = 1000.0
+
+
+def _stick_xml_bpm_x100(raw: str | None) -> int:
+    """`AverageBpm` of a stick's rekordbox.xml as BPM x100, the unit of the contents view.
+
+    Syncs before 2026-12-28 wrote the raw rbox value (already x100) in live mode;
+    those files stay on the sticks until the next sync.
+    """
+    bpm = float(raw or 0)
+    return round(bpm if bpm > _STICK_XML_MAX_BPM else bpm * 100)
+
+
+def _stick_xml_key(raw: str | None) -> str:
+    """`Tonality` of a stick's rekordbox.xml, blank where an older sync wrote the key's row id."""
+    key = (raw or "").strip()
+    return "" if key.isdigit() else key
 
 
 class _NameLookup:
@@ -2137,6 +2307,7 @@ class UsbSyncEngine:
             # One bulk query per table instead of two by-id queries per track.
             artist_name_of = _NameLookup(db, "get_artists", "get_artist_by_id")
             album_name_of = _NameLookup(db, "get_albums", "get_album_by_id")
+            key_name_of = _NameLookup(db, "get_keys", "get_key_by_id")
 
             self.track_names.settle(
                 (
@@ -2310,9 +2481,9 @@ class UsbSyncEngine:
                 # some Rekordbox track names contain — they make ElementTree write
                 # invalid XML that nothing (including Rekordbox) can re-parse.
                 over = self.metadata_overlay.get(str(t.id), {})
-                # rbox `bpm` is BPM x100 and goes out as is (registry todo); the overlay
-                # (a beat grid kept on the stick) carries plain BPM.
-                bpm = round(over["bpm"] * 100) if "bpm" in over else getattr(t, "bpm", 0)
+                # rbox `bpm` is BPM x100, AverageBpm is plain BPM, and so is the overlay
+                # (a beat grid kept on the stick).
+                bpm = over["bpm"] if "bpm" in over else (getattr(t, "bpm", 0) or 0) / 100
                 ET.SubElement(
                     collection,
                     "TRACK",
@@ -2322,7 +2493,7 @@ class UsbSyncEngine:
                     Album=self._xml_safe(album_name),
                     TotalTime=str(int(getattr(t, "length", 0) or 0)),
                     AverageBpm=f"{float(bpm or 0):.2f}",
-                    Tonality=self._xml_safe(getattr(t, "key_id", "") or ""),
+                    Tonality=self._xml_safe(key_name_of(getattr(t, "key_id", None))),
                     Rating=str(over.get("rating", getattr(t, "rating", 0) or 0)),
                     Comments=self._xml_safe(over.get("comment", getattr(t, "commnt", "") or "")),
                     Location=loc_val,
