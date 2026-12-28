@@ -166,6 +166,17 @@ Marker convention in the route tables below:
 | GET | `/api/insights/no_artwork` | Tracks missing embedded artwork |
 | GET | `/api/insights/lost` | Tracks whose file paths no longer exist on disk |
 
+### Upgrade Finder Endpoints (`app/quality_audit/upgrade_routes.py`)
+Better files for C/D tracks from a folder. Records decisions only: no audio file and no Rekordbox database changes.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/quality/upgrades/scan` `[AUTH]` | Start the background search. Body `{folder, track_ids?, workers?}`; folder absolute and inside `ALLOWED_AUDIO_ROOTS` (400 / 403 / 404), 409 while one runs, 503 without a library |
+| POST | `/api/quality/upgrades/stop` `[AUTH]` | Stop it; what was found stays |
+| GET | `/api/quality/upgrades/status` `[AUTH]` | State, phase, `done`/`total` and counters (`files`, `targets`, `pairs`, `upgrade`, `doubtful`, `not_better`, `other_length`, ...) |
+| GET | `/api/quality/upgrades` `[AUTH]` | Findings, worst tracks first. `verdict` = `upgrade` (default) / `doubtful` / `all`, `state` = `open` / `accepted` / `rejected`, `track_id`, `limit`, `offset`; per row `exists`, `changed`, `track_changed` |
+| POST | `/api/quality/upgrades/{id}/decision` `[AUTH]` | `{decision: accept / reject / reopen}`; accept answers 409 when the file is gone or changed |
+
 ### Tools Endpoints
 | Method | Path | Description |
 |--------|------|-------------|
