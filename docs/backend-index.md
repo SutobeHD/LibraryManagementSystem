@@ -716,8 +716,9 @@ SoundCloud mode:
 
 - Finds the seed on SoundCloud through its streaming path, then the download registry, then one name search that counts only for the same recording. Not found: 200, no results, and a `note`.
 - At most two reads per answer (search, related), kept in memory for 5 minutes. The login is checked before the cache.
+- A SoundCloud rate limit or network error is answered at once: these two reads do not retry (`max_retries=0`), other callers of `_sc_get` still wait.
 - A missing login is a 503 and not a 401, because the frontend answers a 401 with its login flow.
-- `hide_owned` drops tracks the library has: download registry, SoundCloud path, ISRC, or same title + version + artist with at most 10 s difference in length. `filtered_count` says how many. With `hide_owned=false` they stay and carry `local_track_id`.
+- `hide_owned` drops tracks the library has: download registry, SoundCloud path, ISRC, or same song + version + artist with at most 10 s difference in length. A shared `Artist - ` prefix or version suffix (`- Original Mix`) alone is no match. `filtered_count` says how many. With `hide_owned=false` they stay and carry `local_track_id`.
 - No minimum of two reasons: many uploads carry neither BPM nor key. Ties keep the order of SoundCloud.
 
 ---

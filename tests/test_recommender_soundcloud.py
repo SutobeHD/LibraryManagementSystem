@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +78,8 @@ class FakeSoundCloud:
         answer = self.answers[url.removeprefix(API)]
         if isinstance(answer, Exception):
             raise answer
+        if isinstance(answer, requests.Response):
+            return answer
         response = requests.Response()
         response.status_code = answer if isinstance(answer, int) else 200
         body = answer if isinstance(answer, str) else json.dumps({"collection": answer})
@@ -120,6 +123,11 @@ def lib(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cloud: FakeSoundCloud) 
     facade.xml_db.loaded = facade.loaded = True
     monkeypatch.setattr(recommender_routes, "db", facade)
     return facade
+
+
+def _by(user: str, local: str, remote: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The same artist field and uploader on both sides, only the titles differ."""
+    return {"Title": local, "Artist": user}, {"title": remote, "user": user}
 
 
 def ids(r: httpx.Response) -> list[int]:
@@ -268,6 +276,17 @@ def test_nothing_to_show(lib: RekordboxDB, cloud: FakeSoundCloud) -> None:
     assert "hide_owned=false" in body["note"]
 
 
+def test_seed_search_skips_a_label_mate(lib: RekordboxDB, cloud: FakeSoundCloud) -> None:
+    lib.xml_db.tracks["high"] = row("high", Title="High - Original Mix", Artist="Svetec")
+    cloud.answers["/tracks"] = [
+        sc(64, "Propaganda - Original Mix", "Svetec"),
+        sc(65, "Svetec - Propaganda", "Some Label"),
+        sc(66, "Svetec - High", "Some Label"),
+    ]
+    cloud.related(66, [sc(1)])
+    assert get(track_id="high").json()["seed_sc_id"] == "soundcloud:tracks:66"
+
+
 # --- Owned tracks -------------------------------------------------------------------
 
 
@@ -285,6 +304,24 @@ def test_owned_tracks_can_be_shown(lib: RekordboxDB, cloud: FakeSoundCloud) -> N
     shown = get(track_id="stream", hide_owned=False)
     assert (ids(shown), shown.json()["filtered_count"]) == ([1, 2], 0)
     assert [r["local_track_id"] for r in shown.json()["results"]] == ["own", None]
+
+
+def test_a_new_song_of_a_label_is_not_owned(lib: RekordboxDB, cloud: FakeSoundCloud) -> None:
+    label = "Techno Germany"
+    lib.xml_db.tracks["dance"] = row(
+        "dance", Title="David Strasser - Dance Or Die [TG22]", Artist=label
+    )
+    cloud.related(
+        100,
+        [
+            sc(1, "David Strasser - A Brand New Song [TG99]", label),
+            sc(2, "David Strasser - Dance Or Die [TG22]", label),
+        ],
+    )
+    r = get(track_id="stream", hide_owned=False)
+    owned = {x["track_id"][-1]: x["local_track_id"] for x in r.json()["results"]}
+    assert owned == {"1": None, "2": "dance"}
+    assert ids(get(track_id="stream")) == [1]
 
 
 def test_a_download_is_owned_while_its_track_exists(
@@ -323,6 +360,38 @@ def test_a_download_is_owned_while_its_track_exists(
         ({"Title": "Other", "ISRC": "US-RC1-17-07839"}, {"isrc": "USRC11707839"}, True),
         ({"Title": "Other", "path": "soundcloud:tracks:7"}, {}, True),
         ({"Title": None, "Artist": None}, {}, False),
+        # A shared artist prefix or version suffix is not the song.
+        (*_by("Some Label", "Boys Noize - Foo", "Boys Noize - Bar"), False),
+        (*_by("Some Label", "Boys Noize - Foo [AB1]", "Boys Noize - Foo [CD2]"), True),
+        (*_by("Some Label", "Premiere: Boys Noize - Foo", "Boys Noize - Foo"), True),
+        (*_by("Some Label", "Somebody - Intro", "Boys Noize - Intro"), False),
+        (*_by("Boys Noize", "Foo - Original Mix", "Bar - Original Mix"), False),
+        (*_by("Boys Noize", "Foo - Original Mix", "Foo"), True),
+        (*_by("Boys Noize", "Foo - Other Remix", "Bar - Other Remix"), False),
+        (*_by("Boys Noize", "Foo - Other Remix", "Foo (Other Remix) [FREE DL]"), True),
+        (*_by("Boys Noize", "Foo - Other Remix", "Foo"), False),
+        (*_by("Boys Noize", "Foo (Other Mix)", "Foo"), False),
+        (*_by("Boys Noize", "Boys Noize - Original Mix", "Boys Noize - Original Mix"), False),
+        (*_by("Boys Noize", "Free DL", "Free DL"), False),
+        (*_by("Boys Noize", "1979", "1979"), True),
+        (*_by("Boys Noize", "Dance With Me", "Dance With You"), False),
+        (*_by("Boys Noize", "Foo (Part 1)", "Foo (Part 2)"), False),
+        (*_by("Boys Noize", "One Long Summer Night 1", "One Long Summer Night 2"), False),
+        (
+            {"Title": "Bar", "Artist": "Boys Noize, Other"},
+            {"title": "Boys Noize - Foo", "user": "Some Label"},
+            False,
+        ),
+        (
+            {"Title": "Boys Noize - Bar", "Artist": "Boys Noize, Other"},
+            {"title": "Boys Noize - Foo", "user": "Some Label"},
+            False,
+        ),
+        (
+            {"Title": "Bar", "Artist": "Boys Noize, Other"},
+            {"title": "Boys Noize \u2013 Bar", "user": "Some Label"},
+            True,
+        ),
     ],
 )
 def test_same_recording(local: dict[str, Any], remote: dict[str, Any], same: bool) -> None:
@@ -422,6 +491,28 @@ def test_failures_are_readable_and_not_kept(
     assert TOKEN not in lines[0] + r.text
     cloud.related(100, [sc(1)])
     assert ids(get(track_id="stream")) == [1]
+
+
+@pytest.mark.parametrize(("tid", "path"), [("stream", None), ("file", "/tracks")])
+def test_a_rate_limit_is_told_at_once(
+    lib: RekordboxDB,
+    cloud: FakeSoundCloud,
+    monkeypatch: pytest.MonkeyPatch,
+    tid: str,
+    path: str | None,
+) -> None:
+    """SoundCloud may name a reset an hour away; the request must not sit it out."""
+    reset = time.strftime("%Y/%m/%d %H:%M:%S +0000", time.gmtime(time.time() + 3600))
+    limited = requests.Response()
+    limited.status_code = 429
+    limited._content = json.dumps({"errors": [{"meta": {"reset_time": reset}}]}).encode()
+    sleeps: list[float] = []
+    monkeypatch.setattr("app.soundcloud_api.time.sleep", sleeps.append)
+    cloud.answers[path or "/tracks/soundcloud:tracks:100/related"] = limited
+    r = get(track_id=tid)
+    assert (r.status_code, "no more requests" in r.json()["detail"]) == (429, True)
+    assert sum(sleeps) <= 2
+    assert len(cloud.calls) == 1
 
 
 @pytest.mark.parametrize(

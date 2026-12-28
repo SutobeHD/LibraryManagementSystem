@@ -219,6 +219,9 @@ SC_DEFAULT_CALL_BUDGET = 25
 # Never sleep longer than this on a 429, whatever the server asks for.
 SC_MAX_BACKOFF_SECONDS = 300.0
 
+# Tries after the first one; each 429 can wait up to SC_MAX_BACKOFF_SECONDS.
+SC_MAX_RETRIES = 3
+
 # Hosts accepted by resolve_user(). Anything else is refused before a request is
 # made — /resolve takes a caller-supplied URL, so it is an SSRF surface.
 _SC_RESOLVE_HOSTS = ("soundcloud.com", "www.soundcloud.com", "m.soundcloud.com")
@@ -517,7 +520,7 @@ def _sc_get(
     url: str,
     headers: dict,
     params: dict | None = None,
-    max_retries: int = 3,
+    max_retries: int = SC_MAX_RETRIES,
     timeout: int = 15,
     *,
     auth_404: bool = True,
@@ -601,6 +604,9 @@ def _sc_get(
             raise NotFoundError(f"SoundCloud resource not found: {_log_url(url)}")
 
         if resp.status_code == 429:
+            if attempt >= max_retries:
+                logger.warning("[SC] 429 Too Many Requests. Giving up after %d tries.", attempt + 1)
+                raise RateLimitError("SoundCloud rate limit exceeded. Please try again later.")
             retry_after = _rate_limit_wait(resp, delay * 2)
             logger.warning(
                 "[SC] 429 Too Many Requests. Retrying in %.1fs (attempt %d/%d).",
@@ -608,8 +614,6 @@ def _sc_get(
                 attempt + 1,
                 max_retries,
             )
-            if attempt >= max_retries:
-                raise RateLimitError("SoundCloud rate limit exceeded. Please try again later.")
             time.sleep(retry_after)
             delay = min(delay * 2, 60)
             continue
@@ -642,6 +646,7 @@ def _sc_paginate(
     timeout: int = 15,
     page_sleep: float = SC_PAGE_SLEEP_SECONDS,
     max_pages: int | None = None,
+    max_retries: int = SC_MAX_RETRIES,
 ) -> tuple[list, bool, str]:
     """Walk a `linked_partitioning` collection and return (items, truncated, reason).
 
@@ -649,7 +654,7 @@ def _sc_paginate(
     each hand-rolled this loop with divergent bugs. Handles both response shapes
     (bare list, or `{"collection": [...], "next_href": ...}`), never sends the
     deprecated `offset`, and stops early on `max_items` or an exhausted
-    `CallBudget`, reporting which one via the `reason`.
+    `CallBudget`, reporting which one via the `reason`. `max_retries` goes to `_sc_get`.
     """
     items: list = []
     truncated = False
@@ -673,7 +678,14 @@ def _sc_paginate(
             break
 
         pages += 1
-        resp = _sc_get(next_url, headers, page_params, timeout=timeout, auth_404=auth_404)
+        resp = _sc_get(
+            next_url,
+            headers,
+            page_params,
+            max_retries=max_retries,
+            timeout=timeout,
+            auth_404=auth_404,
+        )
         data = resp.json()
 
         if isinstance(data, list):
@@ -1307,7 +1319,11 @@ def get_related_artists(
 
 
 def get_related_tracks(
-    track_id: str | int, auth_token: str, *, limit: int = 20
+    track_id: str | int,
+    auth_token: str,
+    *,
+    limit: int = 20,
+    max_retries: int = SC_MAX_RETRIES,
 ) -> list[dict[str, Any]]:
     """Tracks SoundCloud lists next to one track — `GET /tracks/{urn}/related`.
 
@@ -1316,7 +1332,8 @@ def get_related_tracks(
     (free text of the uploader, mostly empty).
 
     Raises AuthExpiredError without a token or on 401/403, NotFoundError when the
-    track is gone, RateLimitError once the 429 retries are used up.
+    track is gone, RateLimitError once the 429 retries are used up. Each of these can
+    wait up to `SC_MAX_BACKOFF_SECONDS`: pass `max_retries=0` when a user is waiting.
     """
     urn = track_urn(track_id)
     limit = max(1, min(limit, SC_RELATED_LIMIT))
@@ -1332,6 +1349,7 @@ def get_related_tracks(
         budget=CallBudget(limit=1, label="related_tracks"),
         auth_404=False,
         page_sleep=0,
+        max_retries=max_retries,
     )
     tracks: list[dict[str, Any]] = []
     for item in raw_items:
@@ -1593,13 +1611,15 @@ def search_tracks(
     *,
     max_items: int | None = None,
     budget: CallBudget | None = None,
+    max_retries: int = SC_MAX_RETRIES,
 ) -> SCResultList:
     """Full-text track search — `GET /tracks?q=`. Same `SC_TRACK_FIELDS` dicts.
 
     Same cursor walk, `access=playable` gate and truncation contract as
     `get_user_tracks`: one budget unit per page, `truncated` / `stop_reason` on the
     result, `NotFoundError` on a 404 (never a bogus re-login). A blank query is an
-    empty result with zero calls, not a search for everything.
+    empty result with zero calls, not a search for everything. `max_retries` as in
+    `get_related_tracks`.
     """
     text = _clean_query(query)
     if not text:
@@ -1624,6 +1644,7 @@ def search_tracks(
         max_items=max_items,
         budget=budget,
         auth_404=False,
+        max_retries=max_retries,
     )
 
     tracks = _normalized_tracks(raw_items)

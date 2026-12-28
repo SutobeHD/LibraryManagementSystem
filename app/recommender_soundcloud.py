@@ -13,17 +13,17 @@ import threading
 import time
 import unicodedata
 from collections.abc import Mapping
-from typing import Any
+from functools import lru_cache
+from typing import Any, NamedTuple
 
 from app import download_registry, soundcloud_api
 from app.artist_store.catalogue import (
     TOKEN_OVERLAP_FLOOR,
     derivation_key,
     normalize_isrc,
-    title_stems,
     token_overlap,
 )
-from app.external_track_match import LENGTH_TOLERANCE_S, LocalTrackIndex
+from app.external_track_match import LENGTH_TOLERANCE_S, LocalTrackIndex, extract_title_stem
 from app.recommender import TrackFeatures, bpm_or_none, to_camelot
 
 #: Related lists and name searches are asked again after this time.
@@ -34,6 +34,8 @@ OWNED_THRESHOLD = 0.85
 #: A library track without an artist needs the same title and this close a length.
 NO_ARTIST_TOLERANCE_S = 3.0
 _SEARCH_RESULTS = 20
+#: The user waits for the answer: a rate limit is told at once and not slept through.
+_RETRIES = 0
 
 _SC_PATH = re.compile(r"soundcloud:tracks:\d+", re.ASCII)
 _ARTIST_SPLIT = re.compile(r"[,;/&+]|\s(?:x|vs\.?|feat\.?|ft\.?|and|und)\s", re.IGNORECASE)
@@ -63,6 +65,28 @@ _NO_NAME = frozenset(
         "vip",
     ]
 )
+#: A last title part that ends in one of these names a version: "Song - Someone Remix".
+_VERSION_ENDS = frozenset(
+    [
+        "bootleg",
+        "dub",
+        "edit",
+        "flip",
+        "mashup",
+        "mix",
+        "refix",
+        "remaster",
+        "remastered",
+        "remix",
+        "rework",
+        "version",
+        "vip",
+    ]
+)
+_SEPARATOR = re.compile(r"\s+[-\u2013\u2014|]\s+")
+_FEATURING = re.compile(r"\s(?:feat|ft|featuring)\b.*$", re.IGNORECASE)
+_LAST_BRACKET = re.compile(r"\s*[(\[]([^()\[\]]*)[)\]]\s*$")
+_PART_NUMBER = re.compile(r" (?:part|pt|vol|volume|teil|chapter) (\d+|[ivx]+)(?= )")
 _TAGS = re.compile(r'"([^"]+)"|(\S+)')
 
 
@@ -111,6 +135,97 @@ def _names_artist(artist: str, text: str) -> bool:
     return any(len(n) > 3 and n in haystack and not _NO_NAME.issuperset(n.split()) for n in names)
 
 
+class _Name(NamedTuple):
+    """A title taken apart."""
+
+    #: ``Artist - Song`` parts, lower case, without the version. Empty: no song is named.
+    parts: tuple[str, ...]
+    #: A part of nothing but version words ("Original Mix") was dropped.
+    cut: bool
+    version: tuple[str, ...]
+
+
+def _is_generic(words: str) -> bool:
+    """Only version words, like "original mix"; a number alone can be a song."""
+    names = {w for w in words.split() if not w.isdecimal()}
+    return bool(names) and names <= _NO_NAME
+
+
+def _version(title: str) -> tuple[str, ...]:
+    """Which version a title names; catalogue numbers and "free download" are no version."""
+    numbers = tuple(_PART_NUMBER.findall(_words(title)))
+    text = title.strip()
+    while True:
+        key = derivation_key(text)
+        bracket = _LAST_BRACKET.search(text)
+        if key != ("base", "") or bracket is None:
+            return (*key, *numbers)
+        words = _words(bracket[1]).split()
+        if words and words[-1] in _VERSION_ENDS:  # "(Amnesia Mix)" is not the original
+            own = " ".join(w for w in words if w not in _NO_NAME)
+            return ("mix" if own else "base", own, *numbers)
+        text = text[: bracket.start()]
+
+
+@lru_cache(maxsize=16384)
+def _parse(title: str) -> _Name:
+    raw = [part for part in _SEPARATOR.split(title.strip()) if part.strip()]
+    if len(raw) > 1:
+        words = _words(_LAST_BRACKET.sub("", raw[-1])).split()
+        if words and words[-1] in _VERSION_ENDS and not _is_generic(" ".join(words)):
+            last = raw.pop()
+            title = f"{' - '.join(raw)} ({_LAST_BRACKET.sub('', last)})"
+    parts, cut = [], False
+    for part in raw:
+        stem = extract_title_stem(_FEATURING.sub("", part), drop_features=False)
+        words_only = _words(stem or part).strip()
+        if _is_generic(words_only):
+            cut = True
+        elif words_only:
+            parts.append(words_only)
+    return _Name(tuple(parts), cut, _version(title))
+
+
+def _known_names(*fields: str) -> set[str]:
+    names = {_words(name).strip() for f in fields for name in (f, *_ARTIST_SPLIT.split(f))}
+    return names - {""}
+
+
+def _song(name: _Name, known: set[str]) -> tuple[str, ...]:
+    """The parts of a title without those that only repeat a known artist or uploader.
+
+    The song is the last one; what stands before it could not be told from an artist.
+    """
+    parts = name.parts
+    while len(parts) > 1 and parts[0] in known:
+        parts = parts[1:]
+    while len(parts) > 1 and parts[-1] in known:
+        parts = parts[:-1]
+    # "Artist - Original Mix" names no song.
+    return () if name.cut and len(parts) == 1 and parts[0] in known else parts
+
+
+def _similar(left: str, right: str) -> bool:
+    """Nearly the same words, and exactly the same numbers ("Night 1" is not "Night 2")."""
+    numbers = [{w for w in t.split() if any(c.isdigit() for c in w)} for t in (left, right)]
+    return numbers[0] == numbers[1] and token_overlap(left, right) >= TOKEN_OVERLAP_FLOOR
+
+
+def _same_song(left: tuple[str, ...], right: tuple[str, ...], *, exact: bool) -> bool:
+    """Whether the song parts agree. A shared artist prefix alone is no evidence."""
+    if not left or not right:
+        return False
+    if " ".join(left) == " ".join(right):
+        return True
+    if left[-1] != right[-1] and (exact or not _similar(left[-1], right[-1])):
+        return False
+    if len(left) == 1 or len(right) == 1:
+        return True
+    a, b = (" ".join(parts[:-1]) for parts in (left, right))
+    few, many = sorted((set(a.split()), set(b.split())), key=len)
+    return few <= many or _similar(a, b)
+
+
 def _seconds(row: Mapping[str, Any]) -> float:
     try:
         return max(float(row.get("TotalTime") or 0), 0.0)
@@ -122,8 +237,9 @@ class LibraryMatcher:
     """Finds the library track that is the same recording as a SoundCloud track.
 
     An equal title is not enough: related tracks come from any artist, and short titles
-    repeat. The version (remix, edit) has to agree, the length too when both are known,
-    and one side has to name the artist of the other.
+    repeat. The song itself has to agree and not only an ``Artist - `` prefix or a version
+    suffix, the version (remix, edit) as well, the length too when both are known, and one
+    side has to name the artist of the other.
     """
 
     def __init__(self, tracks: Mapping[str, Mapping[str, Any]]) -> None:
@@ -131,14 +247,18 @@ class LibraryMatcher:
         self._names = LocalTrackIndex(self._tracks)
         self._by_isrc: dict[str, str] = {}
         self._by_path: dict[str, str] = {}
-        self._by_stem: dict[str, list[str]] = {}
+        self._by_part: dict[str, list[str]] = {}
         for tid, t in self._tracks.items():
             if isrc := normalize_isrc(t.get("ISRC")):
                 self._by_isrc.setdefault(isrc, tid)
             if _SC_PATH.fullmatch(path := t.get("path") or ""):
                 self._by_path.setdefault(path, tid)
-            for stem in title_stems(t.get("Title") or "", (t.get("Artist") or "",)):
-                self._by_stem.setdefault(stem, []).append(tid)
+            for part in self._keys(_parse(t.get("Title") or "")):
+                self._by_part.setdefault(part, []).append(tid)
+
+    @staticmethod
+    def _keys(name: _Name) -> set[str]:
+        return {*name.parts, " ".join(name.parts)} - {""}
 
     def find(self, track: Mapping[str, Any]) -> str | None:
         """Library id for a ``SC_TRACK_FIELDS`` dict, or None."""
@@ -149,26 +269,27 @@ class LibraryMatcher:
             return exact
         title, uploader = track["title"], track["uploader_name"]
         seconds = track["duration_ms"] / 1000
-        stems = title_stems(title, (uploader,))
-        for stem in stems:
-            for tid in self._by_stem.get(stem, ()):
-                if self._same_version(tid, title, seconds) and self._same_artist(tid, track):
+        for part in sorted(self._keys(_parse(title))):
+            for tid in self._by_part.get(part, ()):
+                if self._same_recording(tid, track, exact=True):
                     return tid
         tid, score = self._names.best_match(title, uploader, seconds)
         if tid is None or score < OWNED_THRESHOLD:
             return None
-        row = self._tracks[tid]
-        own = title_stems(row.get("Title") or "", (row.get("Artist") or "",))
-        close = any(token_overlap(a, b) >= TOKEN_OVERLAP_FLOOR for a in stems for b in own)
-        same = close and self._same_version(tid, title, seconds) and self._same_artist(tid, track)
-        return tid if same else None
+        return tid if self._same_recording(tid, track, exact=False) else None
 
-    def _same_version(self, tid: str, title: str, seconds: float) -> bool:
+    def _same_recording(self, tid: str, track: Mapping[str, Any], *, exact: bool) -> bool:
+        """``exact``: the song has to be spelled the same, not only nearly."""
         row = self._tracks[tid]
-        own = _seconds(row)
-        if own and seconds and abs(own - seconds) > LENGTH_TOLERANCE_S:
+        own, other = _seconds(row), track["duration_ms"] / 1000
+        if own and other and abs(own - other) > LENGTH_TOLERANCE_S:
             return False
-        return derivation_key(row.get("Title") or "") == derivation_key(title)
+        left, right = _parse(row.get("Title") or ""), _parse(track["title"])
+        if left.version != right.version:
+            return False
+        known = _known_names(row.get("Artist") or "", track["uploader_name"])
+        same = _same_song(_song(left, known), _song(right, known), exact=exact)
+        return same and self._same_artist(tid, track)
 
     def _same_artist(self, tid: str, track: Mapping[str, Any]) -> bool:
         row = self._tracks[tid]
@@ -227,6 +348,7 @@ def seed_sc_id(seed_id: str, row: Mapping[str, Any], token: str) -> str | None:
         token,
         max_items=_SEARCH_RESULTS,
         budget=soundcloud_api.CallBudget(limit=1, label="recommend_seed"),
+        max_retries=_RETRIES,
     )
     matcher = LibraryMatcher({seed_id: row})
     sc_id = next((t["sc_id"] for t in found if matcher.find(t)), None)
@@ -244,7 +366,7 @@ def related_tracks(sc_id: str, token: str) -> list[dict[str, Any]]:
         return hit[0]
     try:
         tracks = soundcloud_api.get_related_tracks(
-            sc_id, token, limit=soundcloud_api.SC_RELATED_LIMIT
+            sc_id, token, limit=soundcloud_api.SC_RELATED_LIMIT, max_retries=_RETRIES
         )
     except soundcloud_api.NotFoundError:  # logged by the client
         tracks = []

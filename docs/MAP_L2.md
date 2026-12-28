@@ -7471,7 +7471,9 @@ Same library, seed and options: same rows in the same order.
 - `test_seed_found_by_name()`
 - `test_seed_not_on_soundcloud()`
 - `test_nothing_to_show()`
+- `test_seed_search_skips_a_label_mate()`
 - `test_owned_tracks_can_be_shown()`
+- `test_a_new_song_of_a_label_is_not_owned()`
 - `test_a_download_is_owned_while_its_track_exists()`
 - `test_same_recording()`
 - `test_answers_are_kept_for_five_minutes()`
@@ -7479,6 +7481,7 @@ Same library, seed and options: same rows in the same order.
 - `test_not_connected_is_no_401()` — The app answers a 401 with its login flow; this route must never open it.
 - `test_rejected_token_is_refreshed_once()`
 - `test_failures_are_readable_and_not_kept()`
+- `test_a_rate_limit_is_told_at_once()` — SoundCloud may name a reset an hour away; the request must not sit it out.
 - `test_token_refresh_failures()`
 
 ### `tests/test_recommender_unit.py`

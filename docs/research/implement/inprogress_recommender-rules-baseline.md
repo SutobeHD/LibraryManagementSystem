@@ -642,6 +642,13 @@ Other 10 OQs pinned without user-flip cost (PARKED items have triggers; numeric 
 - Without network: median 140 ms, P95 231 ms; in a second run 234 / 506 ms.
 - 107 of 107 SoundCloud streaming tracks in the library answer 200.
 
+**Measured again after the review fix** (the first matcher took any shared title part for the song; the numbers above are from it)
+- Different song with the same `Artist - ` prefix, uploader and length: 0 of 315 taken as owned, before 197 of 315.
+- Pairs of different titles in one artist field, length forced equal: 70 of 4800 taken as the same. Read one by one, all 70 are the same song (`Dosis` / `Dosis (Original Mix)`); before 92.
+- Route, 40 random seeds with 48 related tracks: 37 seeds found, none wrongly (a label mate stood first in the search). Owned tracks recognised: 441 of 443 with the same names, 435 of 444 as a label upload, 1 of 444 when 60 s longer. New songs with an owned artist prefix: 0 of 444.
+- Same song name and uploader, but another artist in the title prefix: 96 of 315 still count as owned when the length agrees too.
+- Not recognised by name: titles of version words only (`FREE DL`, `Free`).
+
 **Differs from the plan**
 - `get_related_tracks` is a function of `app/soundcloud_api.py` next to the other reads, not a method of a client class.
 - Missing or expired login is a 503, not a 401: the frontend answers a 401 with its login flow.
