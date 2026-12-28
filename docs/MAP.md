@@ -96,6 +96,7 @@
 | `app/rbep_parser.py` | RBEP Parser — Parses Rekordbox Editor Project (.rbep) files. |
 | `app/recommender.py` | Rules-based "next track" ranking over the local library (feature ``recommender-rules-baseline``). |
 | `app/recommender_routes.py` | ``GET /api/recommend/local`` — which library track fits after this one. |
+| `app/recommender_similar.py` | Which library tracks sound like this one? |
 | `app/rekordbox_bridge.py` | *(no module docstring)* |
 | `app/rekordbox_export.py` | *(no module docstring)* |
 | `app/security_compare.py` | Constant-time equality helper for tokens, secrets, HMAC outputs. |
@@ -522,6 +523,7 @@
 | `tests/test_rbep_project_save.py` | The DJ-Edit DAW saves its .rbep projects through POST /api/projects/rbep/{name}. |
 | `tests/test_recommender_determinism.py` | Same library, seed and options: same rows in the same order. |
 | `tests/test_recommender_routes.py` | ``GET /api/recommend/local``: auth, errors, parameters, answer, library modes, event log. |
+| `tests/test_recommender_similar.py` | ``find_similar``: order with a known answer, filters, reasons, missing vectors, the index. |
 | `tests/test_recommender_unit.py` | Scoring rules of ``app/recommender.py``: key, BPM, genre, MyTag, energy, reasons, seeds. |
 | `tests/test_rekordbox_bridge.py` | Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library. |
 | `tests/test_rekordbox_running_guard.py` | Live master.db writers refuse while Rekordbox runs (B13); playlist create + XML export. |

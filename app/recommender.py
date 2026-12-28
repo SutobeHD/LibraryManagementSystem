@@ -385,10 +385,10 @@ class Recommender:
         # Ids are unique, so the comparison never reaches the track itself.
         heapq.heapify(ranked)
         best: list[TrackFeatures] = []
-        taken = {_recording(seed)}
+        taken = {recording_identity(seed)}
         while ranked and len(best) < limit:
             cand = heapq.heappop(ranked)[-1]
-            name = _recording(cand)
+            name = recording_identity(cand)
             if name is not None and name in taken:
                 continue
             taken.add(name)
@@ -398,7 +398,7 @@ class Recommender:
         ]
 
 
-def _recording(track: TrackFeatures) -> tuple[str, str] | None:
+def recording_identity(track: TrackFeatures) -> tuple[str, str] | None:
     """Identity of a recording across its copies; None when title or artist is missing."""
     title, artist = track.title.strip().casefold(), track.artist.strip().casefold()
     return (title, artist) if title and artist else None

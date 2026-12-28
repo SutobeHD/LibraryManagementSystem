@@ -19,7 +19,7 @@ import logging
 import os
 import sqlite3
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,6 +50,13 @@ CREATE TABLE IF NOT EXISTS track_vectors (
     dynamics_blob   BLOB    NOT NULL,
     vector_version  INTEGER NOT NULL,
     computed_at     INTEGER NOT NULL
+)
+"""
+#: Counts every change of the table, by whichever process: readers see when their copy is old.
+_REVISION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS track_vectors_revision (
+    id  INTEGER PRIMARY KEY CHECK (id = 1),
+    n   INTEGER NOT NULL
 )
 """
 _BLOBS = "mfcc_blob, chroma_blob, spectral_blob, dynamics_blob"
@@ -103,9 +110,25 @@ def _connect() -> Iterator[sqlite3.Connection]:
         conn.execute("PRAGMA synchronous=NORMAL")
         with conn:
             conn.execute(_SCHEMA)
+            conn.execute(_REVISION_SCHEMA)
             yield conn
     finally:
         conn.close()
+
+
+def _bump(conn: sqlite3.Connection) -> None:
+    """Count a change, in the transaction that makes it."""
+    conn.execute(
+        "INSERT INTO track_vectors_revision(id, n) VALUES (1, 1) "
+        "ON CONFLICT(id) DO UPDATE SET n = n + 1"
+    )
+
+
+def revision() -> int:
+    """Number that changes with every ``put`` and every removed row, in any process."""
+    with _connect() as conn:
+        row = conn.execute("SELECT n FROM track_vectors_revision WHERE id = 1").fetchone()
+    return int(row["n"]) if row else 0
 
 
 def _checked_blobs(slices: Mapping[str, np.ndarray]) -> list[bytes]:
@@ -141,6 +164,7 @@ def put(path: str | Path, slices: Mapping[str, np.ndarray], version: int = VECTO
             "vector_version, computed_at) VALUES (?,?,?,?,?,?,?,?,?)",
             (path_key(path), st.st_size, st.st_mtime_ns, *blobs, version, int(time.time())),
         )
+        _bump(conn)
 
 
 def get(path: str | Path, version: int = VECTOR_VERSION) -> dict[str, Any] | None:
@@ -182,6 +206,23 @@ def bulk_load(version: int = VECTOR_VERSION) -> VectorTable:
 
 def delete(path: str | Path) -> bool:
     """Forget one file. True when there was a row."""
+    return delete_keys([path_key(path)]) > 0
+
+
+def delete_keys(keys: Iterable[str]) -> int:
+    """Forget the rows with these store keys (see ``path_key``); returns how many there were."""
     with _connect() as conn:
-        cur = conn.execute("DELETE FROM track_vectors WHERE path = ?", (path_key(path),))
-        return cur.rowcount > 0
+        removed = sum(
+            conn.execute("DELETE FROM track_vectors WHERE path = ?", (key,)).rowcount
+            for key in keys
+        )
+        if removed:
+            _bump(conn)
+    return removed
+
+
+def signatures() -> dict[str, tuple[int, int, int]]:
+    """``(size, mtime_ns, vector_version)`` of every row by store key, without the vectors."""
+    with _connect() as conn:
+        rows = conn.execute("SELECT path, size, mtime_ns, vector_version FROM track_vectors")
+        return {r["path"]: (r["size"], r["mtime_ns"], r["vector_version"]) for r in rows}

@@ -1691,6 +1691,7 @@ Rules-based "next track" ranking over the local library (feature ``recommender-r
 - `Recommender` — Ranks one snapshot of the library.
 - `  Recommender.seed()` — The seed track; raises ``SeedNotFound`` / ``SeedNotAnalyzed``.
 - `  Recommender.local()` — Best ``limit`` library tracks after the seed, best first.
+- `recording_identity()` — Identity of a recording across its copies; None when title or artist is missing.
 - `log_path()`
 - `log_event()` — Append one answered request as a JSON line (track ids only, no titles).
 
@@ -1702,6 +1703,21 @@ Rules-based "next track" ranking over the local library (feature ``recommender-r
 - `Recommendation`
 - `RecommendResponse`
 - `recommend_local()` — Library tracks that mix well after ``track_id``, best first.
+
+### `app/recommender_similar.py`
+
+Which library tracks sound like this one?
+
+- `VectorMissing` — The seed has no sound data; the message says why and what to do.
+- `VectorIndex` — All vectors of one store state, standardised and ready for the cosine.
+- `  VectorIndex.row_of()` — Matrix row of a library path, -1 without a vector.
+- `load_index()` — The vectors as stored now.
+- `Filters` — What is left out before ranking.
+- `Reason`
+- `SimilarTrack`
+- `SimilarResult`
+- `parse_weights()` — ``"timbre=0.6,harmony=0"`` over the defaults, scaled to sum 1.
+- `find_similar()` — The ``limit`` tracks closest to ``seed_id``, best first, each with its reasons.
 
 ### `app/rekordbox_bridge.py`
 
@@ -1994,10 +2010,13 @@ Own SQLite store of the sound vectors (``track_vectors.db``), never Rekordbox's 
 - `VectorTable` — All vectors of one version: row ``i`` of every matrix belongs to ``paths[i]``.
 - `db_path()`
 - `path_key()` — Store key of a file path: one spelling per file on this OS.
+- `revision()` — Number that changes with every ``put`` and every removed row, in any process.
 - `put()` — Store (or replace) the vector of an existing file, all four slices in one statement.
 - `get()` — ``{slices, size, mtime_ns, computed_at}`` of one file, None without a usable row.
 - `bulk_load()` — Every vector of ``version`` as one float32 matrix per slice, ordered by path.
 - `delete()` — Forget one file.
+- `delete_keys()` — Forget the rows with these store keys (see ``path_key``); returns how many there were.
+- `signatures()` — ``(size, mtime_ns, vector_version)`` of every row by store key, without the vectors.
 
 ### `app/usb_artwork.py`
 
@@ -7427,6 +7446,38 @@ Same library, seed and options: same rows in the same order.
 - `test_log_can_be_switched_off()`
 - `test_log_rotates_once()`
 - `test_log_failure_does_not_fail_the_answer()`
+
+### `tests/test_recommender_similar.py`
+
+``find_similar``: order with a known answer, filters, reasons, missing vectors, the index.
+
+- `vector_db()`
+- `track()`
+- `random_slices()`
+- `index_of()` — Index of ``{track id: slices}`` for the paths of ``track``.
+- `library()` — Seed ``s``; ``n1``..``n4`` drift away from it step by step among 200 unrelated tracks.
+- `found()`
+- `test_nearest_sound_comes_first()`
+- `test_a_twin_scores_one_in_every_part()`
+- `test_a_large_raw_dimension_does_not_decide_alone()` — MFCC 0 is a level in the hundreds; unstandardised it hides the other 25 numbers.
+- `test_weights_change_the_order()`
+- `test_early_stop_gives_the_same_list_as_scoring_everything()` — Library parts can lift a track far above its place in the sound order.
+- `test_equal_scores_come_in_a_fixed_order()`
+- `test_tempo_window_limits()`
+- `test_length_window_limits()`
+- `test_same_artist_filter()`
+- `test_playlist_and_key_filters()`
+- `test_a_filter_the_seed_cannot_answer_is_named()`
+- `test_an_empty_list_says_what_removed_the_tracks()`
+- `test_copies_of_a_recording()`
+- `test_reasons_in_plain_words()`
+- `test_tags_of_supplies_what_the_rows_lack()`
+- `test_one_matching_part_is_no_recommendation()`
+- `test_missing_vectors()`
+- `test_few_vectors_are_named()`
+- `test_weight_override()`
+- `test_bad_weights_are_refused()`
+- `test_index_follows_the_store()`
 
 ### `tests/test_recommender_unit.py`
 
