@@ -29,6 +29,7 @@ superseded_by: []
   - Still open, untouched: OQ3/OQ4 (virtualisation), OQ5 (client cache) — frontend ports need owner decision; OQ13 (`hide_streaming` re-read per `db.tracks` access); OQ12 (non-blocking startup).
 - 2026-11-08 — `research/drafting_` — note only, state unchanged (pipeline inactive since 2026-06). 17 hotspots fixed outside the pipeline: 11 PRs (#62–#73) merged into the PR #60 integration branch `claude/dreamy-planck-w7771v`. Done: TrackTable windowing (hand-rolled, 0 deps), lazy-mount views + shared task poller, DAW playhead store, Ranking 1 decode/track, waveform off-loop + cache, stream generators sync, librosa/numpy lazy at boot, duplicate scan parallel + O(n), `hide_streaming` cache + coalesced XML saves, SC fuzzy index (486×), USB lookup batching, Cargo release profile. Open (OQ): 6 pagination/GZip, 9 USB sync SSE + parallel export, 12 non-blocking startup + 2-s splash, 16 baselines. Registry: `docs/features/platform.toml` Performance group.
 - 2026-12-28 — `research/exploring_` — idea check PASS; all 16 questions re-checked on `origin/main` b992b239 and measured on a library copy (5,075 tracks). Line refs in Prior Art → Research Plan are from June: valid ones are in Findings
+- 2026-12-28 — `research/evaluated_` — research check PASS; Recommendation = Option B (skip the repeated load + compact beat grids). Pages, GZip, client cache, early listen and splash dropped by measurement; USB progress split off
 
 ## Original Idea (verbatim — never edit)
 
@@ -231,7 +232,7 @@ Ten slowest GET routes, ms. "First" = first call after start, "later" = median o
 - **OQ7:** the 16-slot cap is gone: slots grow (`app/usb_one_library.py:923`). Both writers place audio in `/Contents`.
 - **OQ8:** second pass always runs (`app/main.py:6258`) but skips files of equal size (`app/usb_manager.py:1912`); its cost is one size check per file. Parallel copy: gain on a stick unknown, may even be slower. Needs a stick.
 - **OQ9:** sync is one blocking POST (`app/main.py:6231`) that collects events and returns the last. The bar shows "Preparing…" until the end (`frontend/src/components/UsbView.jsx:211`). `EventSource` has no option for request headers (<https://developer.mozilla.org/en-US/docs/Web/API/EventSource/EventSource>), our login needs one: use the existing task poll or a streamed `fetch`, not `EventSource`, not WebSocket.
-- **OQ10:** partly done: shared 3-s cache + lock (`app/usb_manager.py:467-487`), no PowerShell per scan (`:504`). Still opens the stick database at each real scan (`:602`).
+- **OQ10:** partly done: shared 3-s cache + lock (`app/usb_manager.py:467-487`), no PowerShell per scan (`:506`). Still opens the stick database at each real scan (`:602`).
 - **Confidence:** medium
 
 ## Adversarial Findings
@@ -255,37 +256,55 @@ Ten slowest GET routes, ms. "First" = first call after start, "later" = median o
 
 ## Research Verification
 
-Stage 2 wave-2 verifier over whole research body. ≤120 words. PASS → `evaluated_`; gaps → more Findings.
-
-### YYYY-MM-DD — <PASS|GAPS>
-- Coverage of Open Questions: …
-- Internal consistency: …
-- Citation quality (cross-ref `## Citation Quality`): …
-- Adversarial concerns addressed: …
+### 2026-12-28 — PASS
+- Coverage: OQ1–6, 11–16 answered; OQ7, 9, 10 answered by reading; OQ8 second pass answered, parallel copy **deferred** (needs a stick).
+- Internal consistency: ok. Three largest causes: (1) process start + imports + load before listening, `app/main.py:5927`; (2) second load + second grid pass, `app/main.py:4817`, `app/live_database.py:149`; (3) one dict per beat, `app/anlz_safe.py:286`.
+- Adversarial concerns: both failure modes became plan steps + tests.
+- Limits: one PC under load, no browser, no release build, no stick. Self-check, no separate verifier agent.
 
 ## Options Considered
 
-Stage 2 Synthesis-Agent (phase 2 PASS). Per option: sketch ≤5 bullets, pros, cons, S/M/L/XL, risk, prior-art match.
+### Option A — skip the repeated load only
+- Sketch: `POST /api/library/mode` at boot keeps the loaded library when mode and `master.db` stamp are the same
+- Pros: −0.7 s, −37 s background work, grids ready after ~44 s instead of ~81 s; few lines
+- Cons: still 1.1 GB for grids
+- Effort: S
+- Risk: low
+- Prior-art match: novel
 
-### Option A — <name>
-- Sketch:
-- Pros:
-- Cons:
-- Effort:
-- Risk:
-- Prior-art match: <slug or "novel">
+### Option B — A + compact grids
+- Sketch: A, plus typed arrays behind the same read interface, filled in blocks of 500 tracks
+- Pros: ~1 GB less memory expected; readers keep working with `beat["time"]`
+- Cons: new small type; grids arrive ~4 s later (one extra worker call per block)
+- Effort: S–M
+- Risk: low–medium (export to Rekordbox reads the grids)
+- Prior-art match: novel
 
-### Option B — <name>
-- Sketch:
-- Pros:
-- Cons:
-- Effort:
-- Risk:
-- Prior-art match: <slug or "novel">
+### Option C — A + read grids on demand
+- Sketch: no full pass; read a track's grid when needed
+- Pros: no 37 s pass, almost no memory
+- Cons: first grid 4.9 s after start, then ~0.35 s; an export waits for all its grids; every reader changes, some hold the write lock
+- Effort: M–L
+- Risk: medium
+- Prior-art match: novel
+
+### Option D — listen before the library is loaded
+- Sketch: start the load in the background, status `loading`
+- Pros: health ~1.4 s earlier
+- Cons: list not faster; every route must handle a half-loaded library
+- Effort: M
+- Risk: medium
+- Prior-art match: grid loader
 
 ## Recommendation
 
-Stage 2 Synthesis-Agent (phase 2 PASS). ≤120 words. Which option + what blocks commit + which OQ each Finding answers.
+**Option B, in two separate steps: A first, then compact grids.** Findings 3 + 4.
+
+- C only if B misses its memory target. D rejected (Finding 2).
+- Dropped by measurement: pages + GZip (Finding 5), client cache + bundle work (Finding 6), 2-s splash (Finding 2).
+- Split off: progress display during USB sync (Finding 7, OQ9) and parallel copy (OQ8). Both need a stick to measure → stay `todo` of the registry entry, own plan.
+- Hint for the release-build work: one-file → one-folder is probably the largest start gain in the installed app. Not measured, not planned here.
+- Blocks commit: nothing. No reserved file needed (`app/anlz_safe.py`, `app/database.py` stay untouched).
 
 ---
 
