@@ -109,6 +109,7 @@
 | `app/soundcloud_downloader.py` | SoundCloud Downloader — Dedup-aware download pipeline with two acquisition paths. |
 | `app/tag_backups.py` | tag_backups — exact copy of an audio file before the app first rewrites its tags. |
 | `app/templates/build_template.py` | Build a clean exportLibrary_template.db from any Rekordbox-exported USB stick. |
+| `app/timeline_render.py` | Mix a Studio edit the way the browser's WAV export does, and name exports safely. |
 | `app/track_edits/__init__.py` | track_edits — the Track-Editor's own store for edited cues, loops and beat grids. |
 | `app/track_edits/model.py` | track_edits.model — one shape for cues and beat grids, whatever library they come from. |
 | `app/track_edits/routes.py` | ``/api/track-edits`` — read and save cue / loop / beat grid edits of one track. |
@@ -261,6 +262,8 @@
 | `frontend/src/utils/renamePattern.test.js` | Same cases as tests/test_smart_rename.py: the preview must name files like the backend. |
 | `frontend/src/utils/renderOutcome.js` | What POST /api/audio/render answered, in words for the user. |
 | `frontend/src/utils/renderOutcome.test.js` | *(no module docstring)* |
+| `frontend/src/utils/renderPayload.js` | What the export dialog sends to POST /api/audio/render, and the name it saves under. |
+| `frontend/src/utils/renderPayload.test.js` | *(no module docstring)* |
 | `frontend/src/utils/rowOverrides.js` | Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id -> {base, fields, merged} map… |
 | `frontend/src/utils/rowOverrides.test.js` | rowOverrides: an edit made in the table survives a batch rename / comment of the same row, a reload of the li… |
 | `frontend/src/utils/settingsEvents.js` | settingsEvents — app-wide notice that /api/settings was saved. |
@@ -559,6 +562,7 @@
 | `tests/test_system_health.py` | Contract tests for ``GET /api/system/health`` -- unauth'd liveness probe. |
 | `tests/test_system_restart.py` | ``POST /api/system/restart``: re-exec only a dev backend nobody supervises. |
 | `tests/test_tag_backups.py` | Tag writes keep an exact copy first, rewrite atomically and respect the size cap. |
+| `tests/test_timeline_render.py` | MP3/FLAC exports of the Studio follow the timeline, and no export replaces a file. |
 | `tests/test_track_batch_tags.py` | PATCH /api/tracks/batch writes the audio-file tags like the single-track edit. |
 | `tests/test_track_batch_writes.py` | Track edits are all or nothing and name an unknown id (PC test 2026-11-22). |
 | `tests/test_track_delete_routes.py` | Deleting a track (PC test 2026-11-22). |
