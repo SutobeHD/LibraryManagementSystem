@@ -211,7 +211,7 @@ def start_backfill(body: BackfillRequest | None = None) -> BackfillStatus:
     """Compute the missing sound vectors in the background and answer with the first status.
 
     A later start goes on where the last run stopped. 409: a run is going on. 404: a track
-    id is unknown. 422: the library is empty.
+    id is unknown. 422: the library is empty. 503: the app is shutting down.
     """
     from app import track_vector_backfill
 
@@ -226,6 +226,8 @@ def start_backfill(body: BackfillRequest | None = None) -> BackfillStatus:
         status = track_vector_backfill.backfill.start(tracks, only, body.workers)
     except track_vector_backfill.BackfillBusyError as e:
         raise HTTPException(status_code=409, detail="The sound scan is already running.") from e
+    except track_vector_backfill.BackfillClosedError as e:
+        raise HTTPException(status_code=503, detail="The app is shutting down.") from e
     return BackfillStatus(**status)
 
 

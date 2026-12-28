@@ -512,7 +512,8 @@ def _golden_snapshot(engine: UsbSyncEngine, audio: Path) -> tuple[str, list[tupl
 
 # Produced by the pre-batching implementation (HEAD 3dcd5bc) on _golden_db.
 # + Comments (2026-11-28): the live writer now exports the track comment.
-_GOLDEN_XML = '<?xml version=\'1.0\' encoding=\'UTF-8\'?>\n<DJ_PLAYLISTS Version="1.0.0"><COLLECTION Entries="7"><TRACK TrackID="1" Name="Intro" Artist="\xc4rtist/One" Album="Alb&lt;1&gt;" TotalTime="61" AverageBpm="12001.00" Tonality="" Rating="1" Comments="" Location="<USB>/Contents/%C3%84rtist_One/Intro/intro.mp3" /><TRACK TrackID="2" Name="Title" Artist="  dots.. " Album="" TotalTime="122" AverageBpm="12002.00" Tonality="" Rating="2" Comments="" Location="<USB>/Contents/dots/Title/title.mp3" /><TRACK TrackID="3" Name="No Artist" Artist="" Album="B &amp; C" TotalTime="183" AverageBpm="12003.00" Tonality="" Rating="3" Comments="" Location="<USB>/Contents/Unknown/No%20Artist/noartist.mp3" /><TRACK TrackID="4" Name="Ghost" Artist="" Album="Alb&lt;1&gt;" TotalTime="244" AverageBpm="12004.00" Tonality="" Rating="4" Comments="" Location="<AUDIO>/src4.mp3" /><TRACK TrackID="6" Name="Unknown Id" Artist="" Album="" TotalTime="366" AverageBpm="12006.00" Tonality="" Rating="1" Comments="" Location="<USB>/Contents/Unknown/Unknown%20Id/unknown.mp3" /><TRACK TrackID="7" Name="CON" Artist="\xc4rtist/One" Album="B &amp; C" TotalTime="427" AverageBpm="12007.00" Tonality="" Rating="2" Comments="" Location="<USB>/Contents/%C3%84rtist_One/_CON/src7.mp3" /></COLLECTION></DJ_PLAYLISTS>'
+# AverageBpm (2026-12-28): plain BPM, no longer the raw rbox value (BPM x100).
+_GOLDEN_XML = '<?xml version=\'1.0\' encoding=\'UTF-8\'?>\n<DJ_PLAYLISTS Version="1.0.0"><COLLECTION Entries="7"><TRACK TrackID="1" Name="Intro" Artist="\xc4rtist/One" Album="Alb&lt;1&gt;" TotalTime="61" AverageBpm="120.01" Tonality="" Rating="1" Comments="" Location="<USB>/Contents/%C3%84rtist_One/Intro/intro.mp3" /><TRACK TrackID="2" Name="Title" Artist="  dots.. " Album="" TotalTime="122" AverageBpm="120.02" Tonality="" Rating="2" Comments="" Location="<USB>/Contents/dots/Title/title.mp3" /><TRACK TrackID="3" Name="No Artist" Artist="" Album="B &amp; C" TotalTime="183" AverageBpm="120.03" Tonality="" Rating="3" Comments="" Location="<USB>/Contents/Unknown/No%20Artist/noartist.mp3" /><TRACK TrackID="4" Name="Ghost" Artist="" Album="Alb&lt;1&gt;" TotalTime="244" AverageBpm="120.04" Tonality="" Rating="4" Comments="" Location="<AUDIO>/src4.mp3" /><TRACK TrackID="6" Name="Unknown Id" Artist="" Album="" TotalTime="366" AverageBpm="120.06" Tonality="" Rating="1" Comments="" Location="<USB>/Contents/Unknown/Unknown%20Id/unknown.mp3" /><TRACK TrackID="7" Name="CON" Artist="\xc4rtist/One" Album="B &amp; C" TotalTime="427" AverageBpm="120.07" Tonality="" Rating="2" Comments="" Location="<USB>/Contents/%C3%84rtist_One/_CON/src7.mp3" /></COLLECTION></DJ_PLAYLISTS>'
 _GOLDEN_FILES = [
     ("Contents/Unknown/No Artist/noartist.mp3", b"audio-3"),
     ("Contents/Unknown/Unknown Id/unknown.mp3", b"audio-6"),
@@ -520,6 +521,16 @@ _GOLDEN_FILES = [
     ("Contents/\xc4rtist_One/Intro/intro.mp3", b"audio-1"),
     ("Contents/\xc4rtist_One/_CON/src7.mp3", b"audio-7"),
 ]
+
+
+def _legacy_view(monkeypatch, stick: Path) -> list[tuple[int, str]]:
+    """(BPM x100, key) per track as `GET /api/usb/{id}/contents` returns them."""
+    monkeypatch.setattr(
+        usb_manager.UsbDetector, "scan", lambda *a, **k: [{"device_id": "d1", "drive": str(stick)}]
+    )
+    out = usb_manager.UsbProfileManager.get_usb_contents("d1")
+    assert out["library_legacy_status"] == "loaded"
+    return [(t["BPM"], t["Key"]) for t in out["library_legacy_flat"]]
 
 
 class TestLegacyExportGolden:
@@ -536,6 +547,55 @@ class TestLegacyExportGolden:
         xml, files = _golden_snapshot(legacy_engine, audio)
         assert xml == _GOLDEN_XML
         assert files == _GOLDEN_FILES
+
+    def test_live_xml_has_real_bpm_and_key_names_and_the_contents_view_shows_them(
+        self, tmp_path: Path, legacy_engine, fake_rbox, monkeypatch
+    ) -> None:
+        """UI check 2026-12-28: BPM 14100.0 and Key 922831886 on the stick's Legacy tab."""
+        audio = tmp_path / "audio"
+        audio.mkdir()
+        contents, artists, albums = _library(audio, n=3)
+        contents[0].bpm, contents[0].key_id = 14100, "922831886"
+        contents[1].bpm, contents[1].key_id = 12855, "404"  # no such key row
+        contents[2].bpm, contents[2].key_id = None, None
+        db = FakeMasterDb(contents, artists, albums)
+        db.get_keys = lambda: [SimpleNamespace(id="922831886", name="Dbm")]
+        fake_rbox["db"] = db
+
+        assert _run_legacy(legacy_engine)[-1]["stage"] == "complete"
+
+        xml = ET.parse(legacy_engine.usb_pioneer / "rekordbox.xml")
+        assert [(t.get("AverageBpm"), t.get("Tonality")) for t in xml.iter("TRACK")] == [
+            ("141.00", "Dbm"),
+            ("128.55", ""),
+            ("0.00", ""),
+        ]
+        assert _legacy_view(monkeypatch, legacy_engine.usb_root) == [
+            (14100, "Dbm"),
+            (12855, ""),
+            (0, ""),
+        ]
+
+    def test_contents_view_reads_the_xml_of_an_older_sync(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Older live syncs wrote BPM x100 and the key's row id; the file stays on the stick."""
+        (tmp_path / "PIONEER").mkdir()
+        (tmp_path / "PIONEER" / "rekordbox.xml").write_text(
+            '<DJ_PLAYLISTS Version="1.0.0"><COLLECTION Entries="4">'
+            '<TRACK TrackID="1" AverageBpm="14100.00" Tonality="922831886" />'
+            '<TRACK TrackID="2" AverageBpm="155.00" Tonality="8A" />'
+            '<TRACK TrackID="3" AverageBpm="0.00" Tonality="" />'
+            '<TRACK TrackID="4" />'
+            "</COLLECTION></DJ_PLAYLISTS>",
+            encoding="utf-8",
+        )
+        assert _legacy_view(monkeypatch, tmp_path) == [
+            (14100, ""),
+            (15500, "8A"),
+            (0, ""),
+            (0, ""),
+        ]
 
 
 # ---------------------------------------------------------------------------

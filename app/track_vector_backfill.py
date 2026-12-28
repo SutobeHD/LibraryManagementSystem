@@ -52,6 +52,10 @@ class BackfillBusyError(RuntimeError):
     """A run is going on already."""
 
 
+class BackfillClosedError(RuntimeError):
+    """The app is shutting down, no run starts any more."""
+
+
 @dataclass(frozen=True, slots=True)
 class Job:
     track_id: str
@@ -170,6 +174,7 @@ class Backfill:
         self._pool_factory = pool_factory
         self._lock = threading.Lock()
         self._cancel = threading.Event()
+        self._closed = False
         self._thread: threading.Thread | None = None
         self._busy = False
         self._current: list[str] = []
@@ -203,9 +208,15 @@ class Backfill:
         only: Collection[str] | None = None,
         workers: int = MAX_WORKERS,
     ) -> dict[str, Any]:
-        """Plan the run and begin it. Raises ``BackfillBusyError`` while one is going on."""
+        """Plan the run and begin it.
+
+        Raises ``BackfillBusyError`` while one is going on, ``BackfillClosedError`` after
+        ``close``.
+        """
         workers = max(1, min(MAX_WORKERS, workers))
         with self._lock:
+            if self._closed:
+                raise BackfillClosedError
             if self._busy:
                 raise BackfillBusyError(self._status["job_id"])
             self._busy = True
@@ -248,6 +259,16 @@ class Backfill:
             self._cancel.set()
             self._status["state"] = "stopping"
         return True
+
+    def close(self) -> None:
+        """End the run for good because the app exits; call it before the workers are killed.
+
+        Once this returns, the run hands no file to a process any more: a dead worker is
+        then the exit at work, not a crash that calls for a new pool.
+        """
+        with self._lock:
+            self._closed = True
+        self.cancel()
 
     def join(self, timeout: float | None = None) -> bool:
         """Wait for the end of the run. True when it is over."""
@@ -319,11 +340,16 @@ class Backfill:
                     waiting.clear()
                 broken = False
                 while waiting and len(running) < (1 if one_by_one else workers):
-                    try:
-                        running[pool.submit(self._compute, waiting[0].path)] = waiting[0]
-                    except BrokenExecutor:  # died while idle
-                        broken = True
-                        break
+                    # submit() starts the processes. Under the lock, so that none can start
+                    # after cancel() or close() has returned.
+                    with self._lock:
+                        if self._cancel.is_set():
+                            break
+                        try:
+                            running[pool.submit(self._compute, waiting[0].path)] = waiting[0]
+                        except BrokenExecutor:  # died while idle
+                            broken = True
+                            break
                     waiting.popleft()
                 with self._lock:
                     self._current = [j.title for j in running.values()]
@@ -339,6 +365,8 @@ class Backfill:
                     one_by_one, crashes = max(0, one_by_one - 1), 0
                 if not (broken or lost):
                     continue
+                if self._cancel.is_set():  # nothing is repeated, the next start does it
+                    return None
                 lost += running.values()
                 running.clear()
                 pool.shutdown(wait=False)
