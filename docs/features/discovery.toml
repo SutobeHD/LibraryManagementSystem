@@ -11,7 +11,6 @@ name = "Recommender Regel-Baseline"
 status = "partial"
 test = "testen"
 research = "recommender-rules-baseline"
-branch = "feat/recommend-local-rules"
 desc = "Deterministischer 'next track'-Score aus Camelot, BPM, Genre, MyTag, Energy."
 user_part = "OK für neue Pakete"
 paths = ["app/recommender.py", "app/recommender_routes.py", "scripts/dev/recommender_bench.py", "tests/test_recommender_unit.py", "tests/test_recommender_determinism.py", "tests/test_recommender_routes.py"]

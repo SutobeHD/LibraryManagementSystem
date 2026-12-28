@@ -3,7 +3,7 @@ slug: library-quality-upgrade-finder
 title: Find higher-quality replacement files for tracks already in library
 owner: tb
 created: 2026-05-15
-last_updated: 2026-05-17
+last_updated: 2026-12-26
 tags: [quality, upgrade, spectral, replacement, rekordbox-metadata]
 related: [library-extended-remix-finder, analysis-remix-detector, external-track-match-unified-module]
 ---
@@ -30,6 +30,8 @@ related: [library-extended-remix-finder, analysis-remix-detector, external-track
 - 2026-05-29 — `implement/review_` — Reviewer PASS (all 15 checklist items ticked)
 - 2026-05-29 — `implement/plangate_` — awaiting GATE C
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED by user; ready for `inprogress_` (Phase-3 swap delegated to `library-format-converter`)
+- 2026-12-26 — `implement/inprogress_` — T-10 started on `feat/quality-upgrade-candidates`; T-3..T-9 covered by `quality-tiers-audit` since 2026-12-02 (see Decision / Outcome)
+- 2026-12-26 — `implement/inprogress_` — T-10 done (backend); open: UI for candidates, T-11 swap, T-1 librosa bump
 
 ---
 
@@ -762,20 +764,41 @@ NO token in any field. NO full track paths — only `path_sha1`.
 
 ### Task Queue
 
-- [ ] T-1 `chore(deps): bump librosa 0.10.1 → 0.11.0` (separate commit, CVE check)
-- [ ] T-2 `feat(backend): allow_db_match kwarg on validate_audio_path` at `app/main.py:185` (backward-compat default `True`)
-- [ ] T-3 `feat(quality): app/quality_engine.py probe + dataclass + module-init weight assert` (~300 LoC)
-- [ ] T-4 `feat(backend): POST /api/quality/probe + Pydantic model` insert after `/api/file/write:774` (`route-architect`)
-- [ ] T-5 `test(quality): Phase-1a 9-test fixture suite` (`tests/fixtures/quality/` 5 audio + `test_quality_engine.py`)
-- [ ] T-6 `feat(quality): track_quality.db schema + bootstrap` (DDL + `PRAGMA user_version=1`)
-- [ ] T-7 `feat(quality): bulk scan + ProcessPool + resume key + BrokenProcessPool recovery`
-- [ ] T-8 `feat(quality): verdict heuristic + per-encoder tolerance buckets + override route`
-- [ ] T-9 `feat(frontend): QualityBadge + QualityAuditPanel + quality.js` (useToast, no alert/confirm)
-- [ ] T-10 `feat(quality): Phase-2 local-HQ-folder source scan + candidates` (consumes sister `external_track_match.py`)
-- [ ] T-11 `feat(quality): Phase-3 swap delegation to library-format-converter` (feature-flag default OFF until sister `inprogress_`)
-- [ ] T-12 `docs(quality): backend-index + frontend-index + FILE_MAP sync` (`doc-syncer` + CHANGELOG once Phase-1b ships)
+- [ ] T-1 `chore(deps): bump librosa 0.10.1 → 0.11.0` (separate commit, CVE check) — **open**, package bump = user decision; not needed for T-10
+- [ ] T-2 `feat(backend): allow_db_match kwarg on validate_audio_path` at `app/main.py:185` (backward-compat default `True`) — **not needed**: scan takes a folder, checked against `ALLOWED_AUDIO_ROOTS` without DB-match hatch
+- [x] T-3 `feat(quality): app/quality_engine.py probe + dataclass + module-init weight assert` (~300 LoC) — covered by `quality-tiers-audit` (`app/quality_audit/`, `/api/quality/*`)
+- [x] T-4 `feat(backend): POST /api/quality/probe + Pydantic model` insert after `/api/file/write:774` (`route-architect`) — covered by `quality-tiers-audit` (`app/quality_audit/`, `/api/quality/*`)
+- [x] T-5 `test(quality): Phase-1a 9-test fixture suite` (`tests/fixtures/quality/` 5 audio + `test_quality_engine.py`) — covered by `quality-tiers-audit` (`app/quality_audit/`, `/api/quality/*`)
+- [x] T-6 `feat(quality): track_quality.db schema + bootstrap` (DDL + `PRAGMA user_version=1`) — covered by `quality-tiers-audit` (`app/quality_audit/`, `/api/quality/*`)
+- [x] T-7 `feat(quality): bulk scan + ProcessPool + resume key + BrokenProcessPool recovery` — covered by `quality-tiers-audit` (`app/quality_audit/`, `/api/quality/*`)
+- [x] T-8 `feat(quality): verdict heuristic + per-encoder tolerance buckets + override route` — covered by `quality-tiers-audit` (`app/quality_audit/`, `/api/quality/*`)
+- [x] T-9 `feat(frontend): QualityBadge + QualityAuditPanel + quality.js` (useToast, no alert/confirm) — covered by `quality-tiers-audit` (`app/quality_audit/`, `/api/quality/*`)
+- [x] T-10 `feat(quality): Phase-2 local-HQ-folder source scan + candidates` (consumes sister `external_track_match.py`) — `app/quality_audit/upgrade*.py`, `/api/quality/upgrades/*`, backend only
+- [ ] T-11 `feat(quality): Phase-3 swap delegation to library-format-converter` (feature-flag default OFF until sister `inprogress_`) — **open**; compare audio (fingerprint) before any swap
+- [ ] T-12 `docs(quality): backend-index + frontend-index + FILE_MAP sync` (`doc-syncer` + CHANGELOG once Phase-1b ships) — backend-index + FILE_MAP done for T-10; frontend-index once a panel exists
 
 ## Decision / Outcome
+
+### 2026-12-26 — T-10 built, deviations from the plan
+
+- Router module `app/quality_audit/upgrade_routes.py`; `app/main.py` gets import + mount line only.
+- Routes `/api/quality/upgrades` (list), `/scan`, `/stop`, `/status`, `/{id}/decision`. All need the session, reads too (file paths).
+- Tiers A-D of the audit (worse of paper + spectrum) instead of weighted score / verdict.
+- Tables `upgrade_files` + `upgrade_candidates` in `quality_audit.db` (schema 5), no `track_quality.db`.
+- No fpcalc: name + decoded length ±1 s (±2 s against Rekordbox length). Fingerprint check moves to T-11.
+- Threads instead of ProcessPool: work is ffmpeg subprocesses, same as audit scan.
+- `external_track_match` called, not changed; stricter rules on top (`upgrade_match.py`): same version tag, numbers, marker words.
+- Verdict `doubtful` beside `upgrade`: similar title/artist, missing artist, dull rolloff, converted source, same edge. Listed on request only.
+- Lossy evidence rule: candidate cut by lossy encoder must reach >300 Hz higher than track. Without it WAV from MP3 128 (edge 17.2 kHz) went D -> C and was offered.
+- Two ARTIST tags in one FLAC: Rekordbox joins with space, `read_tags` takes first -> now `similar_artist` doubt (found on real file).
+
+Measured (copy of master.db, 5075 tracks; PC under load):
+
+- 16 files from real music, 8 tracks: 4 originals -> 2 upgrade, 1 doubtful, 1 refused (FLAC with edge at 17 kHz). 8 WAV (4 from MP3 128, 4 from tier D MP3s of the library) -> 0 offered. 4 cut to 90 s -> not paired.
+- 12 files measured 8.0 s; second scan from store 1.7 s.
+- `scripts/dev/measure_upgrade_matching.py`, 50 000 names: parse 1.6 s; pair 1.0 s for 500 tracks, 11.5 s for all 4963.
+
+### Closing record
 
 Required by `archived/*`.
 
