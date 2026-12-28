@@ -646,7 +646,8 @@ Other 10 OQs pinned without user-flip cost (PARKED items have triggers; numeric 
 - Different song with the same `Artist - ` prefix, uploader and length: 0 of 315 taken as owned, before 197 of 315.
 - Pairs of different titles in one artist field, length forced equal: 70 of 4800 taken as the same. Read one by one, all 70 are the same song (`Dosis` / `Dosis (Original Mix)`); before 92.
 - Route, 40 random seeds with 48 related tracks: 37 seeds found, none wrongly (a label mate stood first in the search). Owned tracks recognised: 441 of 443 with the same names, 435 of 444 as a label upload, 1 of 444 when 60 s longer. New songs with an owned artist prefix: 0 of 444.
-- Same song name and uploader, but another artist in the title prefix: 96 of 315 still count as owned when the length agrees too.
+- Same song name and uploader, but another artist in the title prefix: 96 of 315 still count as owned when the length agrees too. The prefix is not compared when one of the two titles has no prefix. A catalogue number in the artist field also counts as an artist name: `Zorblax Quimby - Dance Or Die [TG22]` matches the row `Dance Or Die` by `David Strasser, TG22`.
+- Same song name and length from an unrelated uploader: 140 of 456 taken as owned, 55 of them without an artist in the library (first matcher: 84 of 456). Two more random samples of 456: 137 and 116.
 - Not recognised by name: titles of version words only (`FREE DL`, `Free`).
 
 **Differs from the plan**
