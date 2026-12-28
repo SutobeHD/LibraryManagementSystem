@@ -96,6 +96,7 @@ import { connectTaskPolling } from './hooks/useTaskPolling';
 import useBackendLifecycle from './hooks/useBackendLifecycle';
 import useLibraryNotices from './hooks/useLibraryNotices';
 import { openRememberedMode } from './utils/rememberedMode';
+import { openLibraryMode } from './utils/libraryMode';
 import { onLibraryTracksChanged } from './utils/libraryEvents';
 import { refreshTrack } from './utils/trackRefresh';
 import { createEmptyLibrary, libraryErrorText, openStandaloneLibrary } from './utils/xmlLibrary';
@@ -845,12 +846,7 @@ const App = () => {
         setAppMode(mode);
         setIsInitialLoading(true);
         try {
-            const res = await api.post(
-                '/api/library/mode',
-                { mode },
-                { timeout: XML_IMPORT_TIMEOUT_MS }
-            );
-            if (res.data?.status === 'error') throw new Error('This library is not available.');
+            await openLibraryMode(api.post, mode);
             // 'library' is a workspace id, NOT a view tab — the content area matches
             // tabs via startsWith('lib-'), so 'library' rendered nothing (blank screen
             // on launch in Rekordbox Live mode). Open the Playlists view directly.
@@ -862,6 +858,8 @@ const App = () => {
             // !libraryStatus.loaded. Leaving it set pinned the full-screen overlay
             // up forever.
             setIsInitialLoading(false);
+            // Back to the start screen: only there can a library be chosen again.
+            setAppMode((current) => (current === mode ? 'choice' : current));
         }
     }, []);
 

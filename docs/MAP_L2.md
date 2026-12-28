@@ -3312,6 +3312,16 @@ Window event for library rows a Utilities tool or an import (useAnnounceImports)
 
 The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: renamed rows kept the old path,…
 
+### `frontend/src/utils/libraryMode.js`
+
+Switch the backend to `mode` and open that library.
+
+- `openLibraryMode()` — Switch the backend to `mode` and open that library.
+
+### `frontend/src/utils/libraryMode.test.js`
+
+node:test: a library that did not open is a failure, whatever the HTTP status says.
+
 ### `frontend/src/utils/log.js`
 
 Dev-only logging utility.
@@ -6593,6 +6603,13 @@ Tests for scripts/library_measure_audio.py: resume key / skip logic, error rows,
 - `mocked_engine()`
 - `test_measure_track_high_and_rekordbox()`
 - `test_measure_task_keeps_resume_key_separate_from_musical_key()`
+
+### `tests/test_library_mode_route.py`
+
+POST /api/library/mode says whether a library is open afterwards.
+
+- `test_unreadable_master_db_is_reported()`
+- `test_readable_library_is_reported_as_loaded()`
 
 ### `tests/test_library_quality_stats.py`
 

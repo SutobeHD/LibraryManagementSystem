@@ -135,6 +135,27 @@ test('redact keeps the file name and the rest of the sentence', () => {
         '{"access_token": "abc"}': '{"access_token": "[hidden]"}',
         'BPM: 128/64, key 8A': 'BPM: 128/64, key 8A',
         'Is Rekordbox open? Close it.': 'Is Rekordbox open? Close it.',
+        'Unexpected token: comma': 'Unexpected token: comma',
+        '/home/me/a and /home/you/y.wav differ': 'a and y.wav differ',
+        "'/data/me/a' and '/data/you/y.wav'": "'a' and 'y.wav'",
+        '/run/media/me/STICK/x.wav': 'x.wav',
+        '\\\\\\\\nas\\\\share\\\\sets\\\\x.wav': 'x.wav',
+        'Copy C:\\Users\\me\\Set D:\\Sets\\Old': 'Copy Set Old',
+        'C:\\Users\\me\\Private Sets': 'Private Sets',
+        'C:\\Users\\a.wav': 'a.wav',
+    };
+    for (const [from, to] of Object.entries(cases)) assert.equal(redact(from), to);
+});
+
+test('redact hides the name of a user, also at the end of a path', () => {
+    const cases = {
+        'Folder not found: C:\\Users\\tobias': 'Folder not found: [hidden]',
+        'C:\\Users\\Max Muster': '[hidden]',
+        'C:\\Users\\max.must': '[hidden]',
+        "'C:\\\\Users\\\\tobias' is missing": "'[hidden]' is missing",
+        'C:/Users/tobias is missing': '[hidden] is missing',
+        'cannot read /home/tobias': 'cannot read [hidden]',
+        '/run/media/tobias is empty': '[hidden] is empty',
     };
     for (const [from, to] of Object.entries(cases)) assert.equal(redact(from), to);
 });
@@ -214,9 +235,10 @@ test('a request the app cancelled itself shows nothing', () => {
     assert.equal(logged.length, 0);
 });
 
-test('no toast shows the raw text of a failed request', () => {
+test('no toast and no view shows the raw text of a failed request', () => {
     const root = fileURLToPath(new URL('..', import.meta.url));
-    const raw = /toast\.error\((?:(?!\);)[\s\S])*?\b(?:e|err|exc)\??\.message/;
+    const raw =
+        /(?:(?:toast\.error|setError)\((?:(?!\);)[\s\S])*?|\berror: [^\n]*|\breturn [^\n]*\|\| )\b(?:e|err|exc)\??\.message/;
     const found = readdirSync(root, { recursive: true })
         .map((name) => String(name).replaceAll('\\', '/'))
         .filter((name) => /\.jsx?$/.test(name) && !name.endsWith('.test.js'))

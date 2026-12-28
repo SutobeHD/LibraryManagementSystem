@@ -23,7 +23,7 @@ import { createPortal } from 'react-dom';
 import { Save, RotateCcw, Sliders, HardDrive, Info, Loader2, AlertTriangle } from 'lucide-react';
 import api from '../api/api';
 import { useToast } from './ToastContext';
-import { notifyError } from '../utils/notifyError';
+import { errorCause, notifyError } from '../utils/notifyError';
 import { confirmModal } from './ConfirmModal';
 import { USB_STICK_READ_TIMEOUT_MS, USB_STICK_WRITE_TIMEOUT_MS } from '../config/constants';
 
@@ -103,7 +103,7 @@ export default function UsbSettingsView() {
                 log('info', 'loaded', { devices: usbOnly.length, profiles: stored.length });
             } catch (exc) {
                 log('error', 'initial load failed', exc);
-                setError(exc.message || 'Failed to load USB settings');
+                setError(errorCause(exc, 'Failed to load USB settings'));
             } finally {
                 if (!cancelled) setLoading(false);
             }

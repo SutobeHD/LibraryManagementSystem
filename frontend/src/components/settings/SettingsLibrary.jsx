@@ -9,6 +9,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import api from '../../api/api';
 import toast from 'react-hot-toast';
 import { notifyError } from '../../utils/notifyError';
+import { openLibraryMode } from '../../utils/libraryMode';
 import { HEARTBEAT_INTERVAL_MS } from '../../config/constants';
 import { Database, Shield, Folder, Plus, X, FolderOpen } from 'lucide-react';
 import { Toggle, Section, Field } from './SettingsControls';
@@ -44,26 +45,27 @@ const SettingsLibrary = ({ settings, setSettings }) => {
         return () => clearInterval(id);
     }, [refreshWatcherStatus]);
 
-    // ── Library status on mount ───────────────────────────────────────────────
-    useEffect(() => {
+    // ── Library status on mount and after a mode switch ───────────────────────
+    const refreshLibStatus = useCallback(() => {
         api.get('/api/library/status')
             .then((res) => setLibStatus(res.data))
             .catch(() => {});
     }, []);
 
+    useEffect(() => {
+        refreshLibStatus();
+    }, [refreshLibStatus]);
+
     // ── Library helpers ───────────────────────────────────────────────────────
     const switchMode = async (mode) => {
         try {
-            const res = await api.post('/api/library/mode', { mode });
-            if (res.data.status === 'success') {
-                setLibStatus((prev) => ({ ...prev, mode: res.data.mode }));
-                toast.success(`Switched to ${res.data.mode.toUpperCase()} mode`);
-            } else {
-                toast.error('Could not switch the library mode: this library is not available.');
-            }
+            const data = await openLibraryMode(api.post, mode);
+            toast.success(`Switched to ${data.mode.toUpperCase()} mode`);
         } catch (err) {
-            notifyError('Could not switch the library mode', err);
+            notifyError(`Could not open the library in ${mode.toUpperCase()} mode`, err);
         }
+        // The mode can have changed although its library did not open.
+        refreshLibStatus();
     };
 
     const addScanFolder = async () => {
@@ -110,12 +112,8 @@ const SettingsLibrary = ({ settings, setSettings }) => {
             set('scan_folders', folders);
             refreshWatcherStatus();
         } catch (err) {
+            // The row stays: the backend still watches the folder, so it can be tried again.
             notifyError('Could not stop watching the folder', err);
-            // Fall back to local-only removal so the user isn't stuck on a stale entry.
-            set(
-                'scan_folders',
-                (settings.scan_folders || []).filter((f) => f !== path)
-            );
         }
     };
 

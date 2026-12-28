@@ -4818,7 +4818,8 @@ def set_lib_mode(r: DBModeReq):
 
         db.load_library()  # Reload in new mode
         logger.info(f"Library reloaded in {r.mode} mode. Tracks: {len(db.tracks)}")
-    return {"status": "success" if success else "error", "mode": db.mode}
+    # "success" = the mode was switched; "loaded" = a library is open in it.
+    return {"status": "success" if success else "error", "mode": db.mode, "loaded": db.loaded}
 
 
 @app.post("/api/library/sync", dependencies=[Depends(require_session)])

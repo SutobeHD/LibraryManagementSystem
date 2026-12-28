@@ -14,7 +14,7 @@ import {
     FolderOpen,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { notifyError } from '../utils/notifyError';
+import { errorCause, notifyError } from '../utils/notifyError';
 import api from '../api/api';
 import {
     AUDIO_IMPORT_TIMEOUT_MS,
@@ -514,7 +514,7 @@ const ImportView = ({ active = true, onSelectTrack, onImportComplete }) => {
             } catch (err) {
                 updateFileStatus(current.id, {
                     status: 'error',
-                    error: err?.response?.data?.detail || err.message,
+                    error: errorCause(err),
                 });
             }
         }

@@ -253,6 +253,8 @@
 | `frontend/src/utils/labelPlaylists.test.js` | Answer shapes of POST /api/library/smart-playlists (app/services.py). |
 | `frontend/src/utils/libraryEvents.js` | Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views. |
 | `frontend/src/utils/libraryEvents.test.js` | The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: r… |
+| `frontend/src/utils/libraryMode.js` | Switch the backend to `mode` and open that library. |
+| `frontend/src/utils/libraryMode.test.js` | node:test: a library that did not open is a failure, whatever the HTTP status says. |
 | `frontend/src/utils/log.js` | Dev-only logging utility. |
 | `frontend/src/utils/notifyError.js` | One error box for a failed user action: what failed, why in plain words, and details to fold out and copy (ti… |
 | `frontend/src/utils/notifyError.test.js` | node:test for the error boxes: plain words, and nothing private in the details. |
@@ -486,6 +488,7 @@
 | `tests/test_library_health_routes.py` | Library-Health lists (/api/insights/low_quality|lost|no_artwork) answer light rows. |
 | `tests/test_library_measure_anlz.py` | Tests for scripts/library_measure_anlz.py on synthetic ANLZ bytes. |
 | `tests/test_library_measure_audio.py` | Tests for scripts/library_measure_audio.py: resume key / skip logic, error rows, the summary |
+| `tests/test_library_mode_route.py` | POST /api/library/mode says whether a library is open afterwards. |
 | `tests/test_library_quality_stats.py` | GET /api/library/quality-stats — lossless/lossy counts by file extension (B16). |
 | `tests/test_library_source.py` | Tests for app/library_source.py — the Live/XML normalization layer. |
 | `tests/test_library_tracks_light.py` | GET /api/library/tracks — the optional ``light`` projection (app/main.py). |

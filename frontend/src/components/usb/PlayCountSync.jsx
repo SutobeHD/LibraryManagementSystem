@@ -22,13 +22,7 @@ import {
 } from 'lucide-react';
 import api from '../../api/api';
 import { confirmModal } from '../ConfirmModal';
-
-// FastAPI's string `detail` ("Rekordbox is running. ...") beats axios' "status code 409";
-// a 422 detail is a list of objects and would not render.
-const errorText = (e, fallback) => {
-    const detail = e?.response?.data?.detail;
-    return (typeof detail === 'string' && detail) || e?.message || fallback;
-};
+import { errorCause } from '../../utils/notifyError';
 
 const formatTs = (ts) => {
     if (!ts || ts === 0) return 'Never';
@@ -180,7 +174,7 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
             });
         } catch (e) {
             log('error', 'fetchDiff failed', e);
-            setError(errorText(e, 'Failed to load diff'));
+            setError(errorCause(e, 'Failed to load diff'));
         } finally {
             setLoading(false);
         }
@@ -209,7 +203,7 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
             toast.success(`${plural(done.new_plays, 'play')} added`);
         } catch (e) {
             log('error', 'adding plays failed', e);
-            setError(errorText(e, 'Adding the plays failed'));
+            setError(errorCause(e, 'Adding the plays failed'));
         } finally {
             setCommitting(false);
         }
@@ -273,7 +267,7 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
             log('info', 'commit result', res.data.data);
         } catch (e) {
             log('error', 'commit failed', e);
-            setError(errorText(e, 'Commit failed'));
+            setError(errorCause(e, 'Commit failed'));
             setConfirmStep(0);
         } finally {
             setCommitting(false);

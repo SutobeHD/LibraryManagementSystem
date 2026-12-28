@@ -22,6 +22,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { fetchLibraryTracks } from '../api/api';
 import { deriveStatsFromTracks } from '../utils/insightsStats';
+import { errorCause } from '../utils/notifyError';
 import {
     BarChart3,
     Music,
@@ -53,7 +54,7 @@ const InsightsView = ({ libraryStatus }) => {
                 setLoading(false);
             })
             .catch((e) => {
-                setError(e.message);
+                setError(errorCause(e));
                 setLoading(false);
             });
     }, [libraryStatus?.loaded]);

@@ -557,6 +557,7 @@ Stage 4 Code-Agent + Approach-Probe. Dated entries. What built / surprised / cha
   - Shared helpers (Artist Hub, Name Fixer, XML library, restart) give the plain cause without fold-out: smaller edit.
   - Dropped folder: the walk swallowed read errors itself; now counted and shown.
   - Titles keep their language until task 6; causes are English.
+- After review: `POST /api/library/mode` returns `loaded`; a failed open shows a message and returns to the start screen, a folder that could not be removed stays listed. Raw axios text also gone from play counts, insights, USB settings and import rows.
 
 ## Decision / Outcome
 

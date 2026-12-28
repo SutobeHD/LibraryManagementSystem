@@ -32,15 +32,30 @@ const EMPTY_WORDS =
 
 const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
+const FILE_END = String.raw`\.(?:mp3|wav|aiff?|flac|m4a|aac|ogg|xml|db|json|dat|ext)\b`;
 // A folder of a path. A file name ends the path, even when a slash follows in the sentence.
-const FOLDER = String.raw`(?![^\\/]*\.(?:mp3|wav|aiff?|flac|m4a|aac|ogg|xml|db|json|dat|ext)\b)[^\\/:*?"<>|\r\n]+`;
+const FOLDER = String.raw`(?![^\\/]*${FILE_END})[^\\/:*?"<>|\r\n]*[^\\/:*?"'<>|\s(=]`;
+// The last name of a path: one word, and further words with a capital ("Max Muster").
+const WORD = String.raw`[^\\/:*?"'<>|\s]`;
+const LAST_NAME = String.raw`(?:${WORD}+(?: (?![A-Za-z]:[\\/])[A-Z]${WORD}*)*)?`;
 // C:\Users\me\a b.mp3 -> a b.mp3; one kind of separator per path, doubled in a repr.
-const DRIVE_PATH = new RegExp(String.raw`\b[A-Za-z]:(\\+|/)(?:${FOLDER}\1)*`, 'g');
-const SHARE_PATH = new RegExp(String.raw`\\\\[^\\/:*?"<>|\s]+\\(?:${FOLDER}\\)*`, 'g');
-const HOME_PATH = new RegExp(
-    String.raw`(^|[\s"'(=:])/(?:home|Users|root|mnt|media|tmp|var|opt|srv|Volumes|private)/(?:${FOLDER}/)*`,
+const DRIVE_PATH = new RegExp(String.raw`\b[A-Za-z]:(\\+|/)(?:${FOLDER}\1)*${LAST_NAME}`, 'g');
+const SHARE_PATH = new RegExp(
+    String.raw`\\\\+[^\\/:*?"<>|\s]+\\+(?:${FOLDER}\\+)*${LAST_NAME}`,
     'g'
 );
+const HOME_PATH = new RegExp(
+    String.raw`(^|[\s"'(=:])(/(?:home|Users|root|run|data|mnt|media|tmp|var|opt|srv|Volumes|private)/(?:${FOLDER}/)*${LAST_NAME})`,
+    'g'
+);
+
+const IS_FILE = new RegExp(FILE_END, 'i');
+// Only the last name stays, and not even that one when it is the name of a user.
+const lastName = (path) => {
+    const [, parent, name] = /([^\\/]*)[\\/]+([^\\/]*)$/.exec(path);
+    const isUser = /^(users|home|media)$/i.test(parent) && name && !IS_FILE.test(name);
+    return isUser ? '[hidden]' : name;
+};
 
 /** Takes out what must not be on screen or in a copied report: tokens, queries, folders. */
 export const redact = (text) =>
@@ -48,13 +63,13 @@ export const redact = (text) =>
         .replace(/\b(Bearer|OAuth|Basic)\s+[^\s"',;]+/gi, '$1 [hidden]')
         .replace(/\beyJ[\w-]+(\.[\w-]+)*/g, '[hidden]')
         .replace(
-            /((?:token|secret|password|authorization|api[_-]?key|cookie)["']?\s*[:=]\s*["']?)(?!(?:Bearer|OAuth|Basic)\b)[^\s"',;&]+/gi,
-            '$1[hidden]'
+            /(unexpected )?((?:token|secret|password|authorization|api[_-]?key|cookie)["']?\s*[:=]\s*["']?)(?!(?:Bearer|OAuth|Basic)\b)[^\s"',;&]+/gi,
+            (all, harmless, key) => (harmless ? all : `${key}[hidden]`)
         )
         .replace(/((?:https?:\/|\/api)\/[^\s?#"'<>]*)[?#][^\s"'<>]*/gi, '$1')
-        .replace(DRIVE_PATH, '')
-        .replace(SHARE_PATH, '')
-        .replace(HOME_PATH, '$1');
+        .replace(DRIVE_PATH, lastName)
+        .replace(SHARE_PATH, lastName)
+        .replace(HOME_PATH, (_, before, path) => before + lastName(path));
 
 const responseOf = (err) => err?.response ?? null;
 
