@@ -504,6 +504,14 @@ Batch comment edits over the live library (``POST /api/tools/batch-comment``).
 
 *(no module docstring)*
 
+### `app/data_dir.py`
+
+The app's own per-user data folder, in one place.
+
+- `DataDirError` — No usable data folder: a bad ``LMS_DATA_DIR``, or a default that is not absolute.
+- `app_data_dir()` — ``LMS_DATA_DIR`` when set, else the per-user data folder (Windows: ``%LOCALAPPDATA%``).
+- `app_cache_dir()` — ``Cache`` below ``LMS_DATA_DIR`` when set, else the per-user cache folder.
+
 ### `app/database.py`
 
 *(no module docstring)*
@@ -789,8 +797,17 @@ Convert on import: one file through the Format-Converter's encode path, then the
 - `target_path()` — Where ``src`` converted to ``target`` goes (``_claimed_target`` if that is taken).
 - `needs_conversion()` — False when ``src`` already is the target: same format and rate, bitrate not lowered.
 - `is_converting()` — ``path`` belongs to a running conversion: its import makes the library row, the
-- `converted_before()` — The file an earlier import made of ``src`` in ``target``, None when there is none.
+- `LibraryLookup` — How the records ask the library: the path of a track ID, the track ID of a path.
+- `converted_before()` — The file of the library an earlier import made of ``src`` in ``target``, or None.
+- `converted_in_library()` — The file of the library an earlier import made of ``src``, whatever the target.
 - `convert_and_import()` — Convert ``src`` (when needed), import the result, then move ``src`` to the backup.
+
+### `app/import_refusals.py`
+
+Files the folder watcher need not try again: the import refused them for good.
+
+- `attempt()` — ``importer(path)``.
+- `still_refused()` — An earlier import refused this very file for good.
 
 ### `app/import_tracker.py`
 
@@ -1536,8 +1553,12 @@ Own SQLite store of the quality audit: measurements, per-track overrides, lossy 
 - `unpinned_origins()` — ``(path key, size, mtime_ns)`` of every lossy origin that has no digest yet.
 - `pin_origin()` — Add the digest to an origin still without one and still of that file version.
 - `drop_origin()`
-- `put_conversion()` — Convert on import made ``converted`` of the source; ``digest`` = the source's audio.
-- `get_conversion()` — ``(converted path, digest of the source's audio)`` of the last conversion.
+- `put_conversion()` — Convert on import made ``converted`` (track ``track_id``) of the source; ``digest`` =
+- `set_conversion_track()` — The library lists the file ``converted`` as the track ``track_id``.
+- `get_conversion()` — ``(converted path, digest of the source's audio, track ID)`` of the last conversion.
+- `get_conversions()` — ``(converted path, digest of the source's audio, track ID)`` per target, newest first.
+- `put_refusal()` — The import refused the file ``key`` for good; ``signature`` = its (size, mtime_ns).
+- `get_refusal()`
 - `identities()` — ``{path key: (track_id, size, mtime_ns)}`` of every row of ``table`` (one of TABLES).
 - `stamp_track_ids()` — Give rows written before rows carried a track ID theirs: ``(key, track_id)`` pairs.
 - `move_rows()` — Re-key rows: ``(old key, new key, track_id)``.
@@ -1564,6 +1585,64 @@ Paper tier, spectral tier, final tier, flags and the re-format plan action.
 - `plan_action()` — Re-format plan entry for a C/D track: (action, reason); None for A/B/no tier.
 - `file_ext()`
 
+### `app/quality_audit/upgrade_match.py`
+
+Is this file the same recording as that track?
+
+- `Name` — Artist + title of one recording, taken apart for comparing.
+- `  Name.blocking_key()` — Two names differing here are never the same recording.
+- `Match`
+- `parse()`
+- `match()` — The match of two names, or None when they name different recordings.
+
+### `app/quality_audit/upgrade_routes.py`
+
+``/api/quality/upgrades/*``: search a folder for better files, decide on the findings.
+
+- `ScanIn`
+- `DecisionIn`
+- `start_scan()` — Search ``folder`` for better files of the C/D tracks (background, one at a time).
+- `stop_scan()`
+- `scan_status()`
+- `list_candidates()` — Findings, worst tracks first.
+- `decide()` — Record accept / reject / reopen.
+
+### `app/quality_audit/upgrade_store.py`
+
+Tables of the upgrade finder in the audit's own store (``store.py``, never master.db).
+
+- `get_file()` — Stored measurement of a candidate file, shaped like ``store.get_measurement``.
+- `put_file()` — Store a measurement; ``versions`` = (MEASURE_VERSION, ANALYSIS_VERSION).
+- `track_name()`
+- `is_same_track()` — The finding ``old`` belongs to the track with this path and ``track_name``.
+- `save()` — Insert or refresh one finding (keys: ``track_id``, ``path_key`` and ``_WRITTEN``).
+- `drop_open()` — Remove undecided findings under ``folder`` a complete scan did not find again.
+- `find()` — Matching findings: total and one page, worst tracks and best candidates first.
+- `get()`
+- `counts()` — ``{verdict: {state: n}}`` over all findings.
+- `decide()` — Record the user's decision; False when the finding is gone.
+
+### `app/quality_audit/upgrades.py`
+
+Upgrade finder: better files for the C/D tracks of the library, from a folder.
+
+- `AudioFile` — A file of the folder: name from its tags, length from its header (None = unknown).
+- `Target` — A C/D track of the library.
+- `walk_audio()` — Audio files under ``folder`` and whether ``MAX_FILES`` cut the list.
+- `read_file()`
+- `weak_tracks()` — The C/D tracks, and how many library files the audit has not measured yet.
+- `pair()` — Fill ``Target.matches`` by name and header length; returns the number of pairs.
+- `set_reference_length()` — The length a candidate must have; False when nothing tells it.
+- `Judged`
+- `judge()` — Whether ``file`` is a better copy of ``target``'s recording.
+- `Request`
+- `UpgradeScanner` — One background search at a time; ``status()`` is cheap enough to poll.
+- `  UpgradeScanner.start()`
+- `  UpgradeScanner.stop()`
+- `  UpgradeScanner.wait()` — Join the scan (tests / shutdown).
+- `  UpgradeScanner.is_running()`
+- `  UpgradeScanner.status()`
+
 ### `app/rate_limit.py`
 
 In-process token-bucket rate limiter for the FastAPI sidecar.
@@ -1587,6 +1666,42 @@ RBEP Parser — Parses Rekordbox Editor Project (.rbep) files.
 - `  RbepProject.to_dict()` — Convert the project to a JSON-serializable dict.
 - `list_projects()` — All .rbep projects; a name in the project folder hides the same name in the legacy one.
 - `parse_project()` — Parse a listed .rbep project by name (with or without the .rbep extension).
+
+### `app/recommender.py`
+
+Rules-based "next track" ranking over the local library (feature ``recommender-rules-baseline``).
+
+- `SeedNotFound` — The seed id is not in the library.
+- `SeedNotAnalyzed` — The seed has no BPM or no readable key, so nothing can be ranked against it.
+- `to_camelot()` — Camelot code of a library key name; None when it is empty or not a key.
+- `TrackFeatures` — What the rules look at.
+- `build_features()` — Features of every library track.
+- `Contributions` — Weighted subscores of one pair; their sum is the score.
+- `Reason`
+- `ResultRow`
+- `  ResultRow.track_id()`
+- `  ResultRow.reasons()`
+- `bpm_score()`
+- `key_score()`
+- `genre_score()`
+- `mytag_score()`
+- `energy_score()`
+- `contributions()`
+- `score_pair()` — Score of ``cand`` as the track after ``seed``, with its reasons.
+- `Recommender` — Ranks one snapshot of the library.
+- `  Recommender.seed()` — The seed track; raises ``SeedNotFound`` / ``SeedNotAnalyzed``.
+- `  Recommender.local()` — Best ``limit`` library tracks after the seed, best first.
+- `log_path()`
+- `log_event()` — Append one answered request as a JSON line (track ids only, no titles).
+
+### `app/recommender_routes.py`
+
+``GET /api/recommend/local`` — which library track fits after this one.
+
+- `SeedTrack`
+- `Recommendation`
+- `RecommendResponse`
+- `recommend_local()` — Library tracks that mix well after ``track_id``, best first.
 
 ### `app/rekordbox_bridge.py`
 
@@ -1669,6 +1784,36 @@ Legacy ``app_data.json`` store — READ-ONLY, kept only for a one-shot import.
 
 - `SidecarStorage`
 - `  SidecarStorage.get_artist_link()` — Legacy read.
+
+### `app/smart_list_rules.py`
+
+Rules of Rekordbox's intelligent playlists: model, codec and converter.
+
+- `SmartListError` — A rule that cannot be read, written or converted without loss.
+- `SmartListParseError` — Stored rule XML that is hostile, damaged or holds more than the model can keep.
+- `SmartListValueError` — A property, operator or value Rekordbox's rule format does not have.
+- `PropertySpec` — One property of Rekordbox's intelligent-playlist dialog.
+- `  PropertySpec.operators()`
+- `SmartCondition` — One ``<CONDITION>``; the values are Rekordbox's encoded strings.
+- `SmartRule` — A whole rule.
+- `to_signed32()` — Playlist or My Tag id -> the signed 32-bit form Rekordbox writes (OQ1, 38/38 rows).
+- `to_unsigned32()` — The other way: signed value of a rule -> id as in the database tables.
+- `encode_bpm()` — 128.5 -> "12850" (OQ1: BPM x 100).
+- `decode_bpm()` — "12850" -> 128.5.
+- `encode_time()` — 2 min 0 s -> "120" (OQ1: seconds; the dialog has a field for each).
+- `decode_time()` — "120" -> (2, 0).
+- `encode_rating()` — Stars -> value.
+- `decode_rating()` — Value -> stars; "" is no stars.
+- `encode_tag()` — My Tag 3882759978 -> "-412207318".
+- `decode_tag()` — "-412207318" -> "3882759978", the form rbox hands out.
+- `encode_date()` — Absolute date, ``YYYY-MM-DD``.
+- `decode_date()`
+- `make_condition()` — A new condition; fields left out get the filler Rekordbox writes there.
+- `parse()` — Read a stored rule.
+- `serialize()` — The rule as Rekordbox writes it, without an XML declaration.
+- `to_json()` — The rule as plain JSON data; values stay in Rekordbox's encoding.
+- `from_json()` — Validate client data into a rule.
+- `from_app_criteria()` — Convert a rule of the app's old editor (``Field`` ids) to Rekordbox's format.
 
 ### `app/smart_playlist_engine.py`
 
@@ -1834,6 +1979,26 @@ Track-metadata field policy: which keys a library backend stores, and their valu
 - `quote_xml_illegal()` — Percent-encode them instead, for a ``Location``: the reader decodes it to the same path.
 - `normalise_track_updates()` — Allowlist the keys and type-check every value.
 
+### `app/track_vector_builder.py`
+
+Sound vector of one track: 46 raw numbers in four named slices (recommender-similar-tracks).
+
+- `VectorUnavailableError` — The audio holds nothing a vector could honestly be computed from.
+- `compute_track_vector()` — The four float32 slices of one track (``SLICE_DIMS``); ``y`` is not modified.
+- `store_track_vector()` — Compute and store the vector of a just analysed file.
+
+### `app/track_vector_store.py`
+
+Own SQLite store of the sound vectors (``track_vectors.db``), never Rekordbox's ``master.db``.
+
+- `VectorTable` — All vectors of one version: row ``i`` of every matrix belongs to ``paths[i]``.
+- `db_path()`
+- `path_key()` — Store key of a file path: one spelling per file on this OS.
+- `put()` — Store (or replace) the vector of an existing file, all four slices in one statement.
+- `get()` — ``{slices, size, mtime_ns, computed_at}`` of one file, None without a usable row.
+- `bulk_load()` — Every vector of ``version`` as one float32 matrix per slice, ordered by path.
+- `delete()` — Forget one file.
+
 ### `app/usb_artwork.py`
 
 USB artwork extraction + bucketed write to PIONEER/Artwork/.
@@ -1843,6 +2008,9 @@ USB artwork extraction + bucketed write to PIONEER/Artwork/.
 - `load_manifest()` — {image id: source digest} of the artwork on the stick; empty when unreadable.
 - `save_manifest()`
 - `write_artwork_pair()` — Extract+write small/medium artwork JPEGs to the bucketed CDJ layout.
+- `KeptCover` — The two JPEGs the last sync wrote for a track, and the digest of their source.
+- `read_kept_cover()` — The cover an image row of the old stick database points at, or None.
+- `write_kept_cover()` — Write a cover of the last sync under the image id its track has now.
 - `prune_artwork()` — Delete artwork files no image row of the new database points at.
 - `usb_relative_path()` — Return the relative path string used inside the OneLibrary `image` row.
 
@@ -1858,6 +2026,7 @@ Play history a player recorded on a stick, kept across a re-sync.
 - `  StickHistory.played()` — Content rows with at least one play.
 - `SlotPlan` — Content row per track on a kept stick DB.
 - `read_stick_history()` — History lists, plays and content rows of the stick DB, or None.
+- `read_cover_images()` — Cover of the content rows at `keys` (`path_key`s): key -> (image id, image path).
 - `plan_slots()` — Give each track the stick row that already holds its file.
 - `set_aside()` — Move the stick DB to `folder` before the template replaces it; the new name, or "".
 - `carried()` — Plays whose content row a track keeps.
@@ -5406,6 +5575,29 @@ Round-trip tests for the cue / beatgrid sidecar persistence.
 - `  TestEndpointsNoLongerFiveHundred.test_grid_save_route()`
 - `  TestEndpointsNoLongerFiveHundred.test_cue_save_still_requires_auth()`
 
+### `tests/test_data_dir.py`
+
+``app/data_dir.py``: one data folder for all stores, moved by ``LMS_DATA_DIR``.
+
+- `host()` — Fake default folders ``Local`` / ``Caches`` / ``Roaming``, ``LMS_DATA_DIR`` unset.
+- `test_default_is_the_per_user_data_folder()`
+- `test_default_is_appdata_and_the_data_folder_without_it()`
+- `test_default_of_the_anlz_cache()`
+- `test_default_is_what_platformdirs_answers()`
+- `test_the_variable_moves_every_store()`
+- `test_the_variable_moves_the_anlz_cache()`
+- `test_the_quality_db_pin_wins()`
+- `test_a_bad_value_is_an_error()`
+- `test_a_trailing_space_is_an_error_that_names_the_variable()` — cmd: ``set LMS_DATA_DIR=C:\x && python ...``.
+- `test_a_folder_without_write_permission_is_an_error()`
+- `test_the_guide_names_every_file_in_the_working_directory()` — A run on a copy writes these next to the code; the guide has to say so.
+- `test_only_data_dir_asks_platformdirs()` — A direct call would write to the real folder in a run on a copy.
+- `test_a_backend_with_the_variable_leaves_the_default_folder_alone()`
+- `test_a_backend_with_a_bad_value_does_not_start()`
+- `test_a_relative_default_is_an_error()`
+- `test_a_child_without_a_user_folder_stops()` — Windows: ``USERPROFILE`` without ``AppData/Local``.
+- `test_a_child_of_a_test_stays_in_the_sandbox()` — What conftest sets is enough for a child, also for one that drops the variable.
+
 ### `tests/test_database.py`
 
 Tests for `app/database.py`.
@@ -5511,6 +5703,19 @@ scripts/decision_answers.py: answers from the dev dashboard land in _decisions.t
 - `test_a_file_that_changed_meanwhile_is_kept()`
 - `test_undo_restores_head_and_only_while_uncommitted()`
 - `test_the_real_check_accepts_a_copy_and_rejects_a_broken_registry()`
+- `test_an_old_error_does_not_block_a_click()`
+- `test_later_changes_only_its_own_lines_and_can_be_answered()`
+- `test_later_keeps_an_empty_antwort_and_undo_restores_head()`
+- `test_an_answer_to_a_committed_later_goes_back_to_later()`
+- `test_a_question_without_options_gets_ready_ones()`
+- `gates()`
+- `test_check_enforces_options_and_gate_questions()`
+- `test_which_answers_cover_a_plan_that_came_back()` — An answer is "<day>" (sends the plan to rework) or "<day> <text>".
+- `test_a_doc_that_is_not_utf8_breaks_neither_check_nor_click()`
+- `test_blank_and_repeated_options_are_no_buttons()`
+- `test_gate_rules_need_the_research_docs()`
+- `test_every_click_is_storable_whatever_the_gate_rules_say()`
+- `test_waiting_questions_come_first_and_sign_offs_lead()`
 - `test_user_part_and_user_only()`
 - `test_brief_names_worktrees_with_uncommitted_answers()`
 - `test_two_detached_worktrees_on_one_commit_both_keep_their_answers()` — Real git: the second worktree must not replace the first one in collect_sites().
@@ -5558,13 +5763,20 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `  Live.decisions()`
 - `live()`
 - `test_answer_is_written_shown_as_pending_and_can_be_taken_back()`
+- `test_later_sets_a_question_aside_until_it_is_answered_or_taken_back()`
+- `test_a_question_without_options_gets_some_that_the_server_takes()`
+- `test_a_plan_at_the_gate_counts_once()`
+- `test_question_errors_reach_the_page()`
+- `test_approval_summary_is_one_section_and_capped()`
 - `test_foreign_posts_are_refused()`
 - `test_bad_answers_get_an_error_and_write_nothing()`
 - `test_answer_token_is_only_in_the_live_state()`
 - `test_head_text_asks_git_and_survives_its_failure()`
 - `test_busy_default_port_is_skipped_and_an_explicit_one_is_an_error()`
 - `test_render_page_embeds_state_without_breaking_the_script_block()`
+- `test_gate_question_shows_plan_links_and_escaped_summary()`
 - `test_page_escapes_hostile_text_in_every_section()`
+- `test_a_stored_answer_stays_where_its_question_was()`
 - `test_clicks_on_the_page_send_the_answer()`
 
 ### `tests/test_download_names_route.py`
@@ -5827,6 +6039,18 @@ Tests for app/folder_watcher.py — auto-import folder watcher.
 - `test_vanished_file_is_not_ready()`
 - `test_add_after_stop_returns_false()`
 - `test_normalize_resolves_to_absolute()`
+- `refusal_store()`
+- `watched()`
+- `test_damaged_file_fails_once()`
+- `test_error_that_can_pass_is_tried_again()`
+- `test_failed_analysis_without_proof_is_tried_again()` — Only ffmpeg that ran and heard nothing proves the file is no audio.
+- `test_locked_file_is_tried_again()`
+- `test_file_that_grows_during_the_import_is_tried_again()`
+- `test_format_refusal_ends_when_the_library_takes_the_format()`
+- `test_unreadable_store_never_blocks_the_watcher()`
+- `test_store_of_an_older_app_gets_the_table()`
+- `test_analysis_of_a_text_file_gives_the_message_that_is_recognised()`
+- `test_real_ffmpeg_tells_text_from_audio()`
 
 ### `tests/test_genre_atlas.py`
 
@@ -5971,6 +6195,7 @@ Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
 - `  TestRoutes.test_backup_folder_inside_a_scan_folder_is_refused()`
 - `  TestRoutes.test_leftover_work_file_in_a_dropped_folder_is_no_track()`
 - `  TestRoutes.test_dropping_a_folder_again_skips_its_converted_originals()`
+- `  TestRoutes.test_dropping_the_original_again_finds_the_renamed_track()`
 - `  TestRoutes.test_two_songs_with_one_stem_are_both_imported()` — 01.flac + 01.wav, and song.wav beside a song.aiff the library already has.
 - `  TestRoutes.test_backed_up_originals_are_no_new_tracks()`
 - `  TestRoutes.test_converted_file_gets_no_tag_backup()`
@@ -5980,6 +6205,19 @@ Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
 - `  TestRoutes.test_upload_with_bad_convert_json_is_422()`
 - `  TestRoutes.test_options_and_backup_dir_setting()`
 - `test_real_encode_passes_the_preflight()`
+- `look_through()` — One pass over a folder by the watcher or by the folder scan.
+- `left_over()` — ``Song.flac`` was imported as ``Song.aiff``, backup off: both are in the folder.
+- `TestLeftOverOriginal`
+- `  TestLeftOverOriginal.test_is_never_imported_a_second_time()`
+- `  TestLeftOverOriginal.test_other_audio_under_the_same_path_is_imported()`
+- `  TestLeftOverOriginal.test_is_imported_when_the_converted_track_has_left_the_library()`
+- `  TestLeftOverOriginal.test_stays_known_after_the_converted_track_was_renamed()`
+- `  TestLeftOverOriginal.test_stays_known_after_a_relocate_or_a_format_change()` — Both keep the row's ID; the old path may go to another track.
+- `  TestLeftOverOriginal.test_record_without_a_track_id_learns_it()` — Written before records had the ID; or the track was removed and imported again.
+- `  TestLeftOverOriginal.test_renamed_converted_track_that_was_removed_counts_no_more()`
+- `  TestLeftOverOriginal.test_only_a_recorded_source_is_read()`
+- `  TestLeftOverOriginal.test_unreadable_record_imports_as_before()`
+- `test_import_by_hand_of_a_remembered_file_still_shows_its_error()`
 
 ### `tests/test_import_dedup.py`
 
@@ -7070,6 +7308,35 @@ Lossy origins: a converted lossy file is never rated lossless (app/quality_audit
 - `test_record_without_origin_drops_an_old_one_and_never_raises()`
 - `test_limiting_kbps_lists_mp3_and_other_low_origins()`
 
+### `tests/test_quality_upgrades.py`
+
+Upgrade finder: name match, search in a folder with real audio, decisions, routes.
+
+- `test_the_same_recording_is_recognised()`
+- `test_another_recording_is_not_matched()`
+- `test_a_similar_name_is_a_doubt()`
+- `qstore()`
+- `test_only_the_really_better_file_is_offered()` — The master is an upgrade; a WAV of the MP3, another version, the file itself are not.
+- `test_a_recorded_lossy_origin_caps_the_candidate()` — A full-band WAV the converter made from an MP3 128: only the record tells.
+- `test_a_dull_rolloff_is_doubtful()` — Lossless container that fades out below 16 kHz, no hard edge: the audit does not rate it.
+- `stubbed()` — One D track with a better file in ``new``; files are dummies, only their stat counts.
+- `test_a_lossy_file_must_reach_higher_than_the_track()`
+- `test_a_decision_survives_a_rescan_of_the_same_finding()`
+- `test_an_accepted_file_that_was_replaced_is_open_again()`
+- `test_an_open_finding_goes_with_its_file_a_decided_one_stays()`
+- `test_a_failed_tool_keeps_the_older_finding()`
+- `test_the_track_itself_replaced_ends_the_finding()`
+- `test_accepting_one_file_reopens_the_other()`
+- `test_the_length_sorts_out_before_measuring()`
+- `test_a_link_out_of_the_folder_is_not_followed()`
+- `test_a_link_to_a_sibling_does_not_hide_it()`
+- `api()`
+- `test_routes_scan_list_decide()`
+- `test_accept_needs_the_track_the_file_was_found_for()`
+- `test_the_folder_must_lie_in_an_allowed_root()`
+- `test_one_scan_at_a_time_and_it_can_be_stopped()`
+- `test_every_route_of_the_app_needs_the_session()`
+
 ### `tests/test_ranking_xml_file_rating.py`
 
 An edit of an XML library writes the rating into the audio file in stars.
@@ -7122,6 +7389,77 @@ The DJ-Edit DAW saves its .rbep projects through POST /api/projects/rbep/{name}.
 - `test_a_listed_project_opens_as_written()`
 - `test_a_reopened_project_is_never_served_from_the_browser_cache()`
 - `test_raw_open_stays_inside_the_project_folder()`
+
+### `tests/test_recommender_determinism.py`
+
+Same library, seed and options: same rows in the same order.
+
+- `library()`
+- `answer()`
+- `test_repeated_calls_give_one_answer()`
+- `test_order_of_the_library_does_not_matter()`
+- `test_ties_smaller_bpm_step_then_id()`
+- `test_ranker_has_no_random_source_and_no_audio_stack()`
+- `test_key_map_is_the_one_of_the_analysis()`
+
+### `tests/test_recommender_routes.py`
+
+``GET /api/recommend/local``: auth, errors, parameters, answer, library modes, event log.
+
+- `get()`
+- `row()`
+- `settings()`
+- `log_file()`
+- `lib()`
+- `result_ids()`
+- `test_requires_session()`
+- `test_answer()`
+- `test_parameters()`
+- `test_bad_parameters()`
+- `test_unknown_id_and_empty_library()`
+- `test_seed_without_analysis()`
+- `test_nothing_fits()`
+- `test_streaming_tracks_follow_the_hide_setting()`
+- `test_edits_count_at_once()`
+- `test_mytags_of_an_xml_library()`
+- `test_mytags_of_a_live_library()`
+- `test_log_one_line_per_answer()`
+- `test_log_can_be_switched_off()`
+- `test_log_rotates_once()`
+- `test_log_failure_does_not_fail_the_answer()`
+
+### `tests/test_recommender_unit.py`
+
+Scoring rules of ``app/recommender.py``: key, BPM, genre, MyTag, energy, reasons, seeds.
+
+- `track()`
+- `ids()`
+- `test_presets_are_the_approved_ones()`
+- `test_key_table()`
+- `test_key_wheel_closes_at_twelve()`
+- `test_key_strict_and_unknown()`
+- `test_key_names_of_every_notation()`
+- `test_every_engine_key_name_is_read()`
+- `test_bpm_curve()`
+- `test_bpm_is_cut_beyond_one_and_a_half_sigma()`
+- `test_half_and_double_tempo_do_not_match()`
+- `test_genre()`
+- `test_mytag_is_shared_over_the_larger_set()`
+- `test_energy()`
+- `test_full_match_scores_one_and_names_every_rule()`
+- `test_score_is_the_weighted_sum()`
+- `test_key_reason_names_the_way()`
+- `test_order_and_limit()`
+- `test_presets_change_the_order()`
+- `test_rows_have_two_reasons_above_the_threshold()`
+- `test_candidates_without_bpm_or_key()`
+- `test_seed_and_its_copies_are_left_out()`
+- `test_a_recording_is_listed_once_and_the_limit_is_still_filled()`
+- `test_key_strict_only_scores_the_same_key_but_does_not_filter()`
+- `test_untitled_tracks_are_not_copies_of_each_other()`
+- `test_seed_errors()`
+- `test_library_with_only_the_seed()`
+- `test_features_from_library_rows()`
 
 ### `tests/test_rekordbox_bridge.py`
 
@@ -7436,6 +7774,43 @@ Shutdown paths flush coalesced XML saves before os._exit / os.execv.
 - `test_calls_flush_and_logs_failure()`
 - `test_flush_exception_never_escapes()`
 - `test_graceful_shutdown_flushes_before_exit()`
+
+### `tests/test_smart_list_rules.py`
+
+Rule model + codec of Rekordbox's intelligent playlists (app/smart_list_rules.py).
+
+- `test_fixture_round_trip_byte_identical()`
+- `test_fixture_says_what_is_real()`
+- `test_fixture_holds_every_rule_of_the_real_library()`
+- `test_new_conditions_look_like_the_real_ones()` — make_condition fills unit and second value as Rekordbox did in all 72 conditions.
+- `test_property_table_matches_rekordbox()`
+- `test_colour_table()`
+- `test_operator_outside_the_set_is_refused()`
+- `test_value_codecs()`
+- `test_value_codecs_refuse()`
+- `test_wrong_value_formats_are_refused()`
+- `test_serialize_layout_and_defaults()`
+- `test_automatic_update_is_kept_as_stored()`
+- `test_values_escaped_and_control_chars_rejected()`
+- `test_serialize_never_writes_more_than_parse_reads()`
+- `test_parse_refuses_hostile_xml()`
+- `test_parse_refuses_values_it_could_not_write_back()`
+- `test_parse_accepts_the_limits_and_the_library_file_root()`
+- `test_parse_keeps_a_value_that_looks_like_a_declaration()`
+- `test_unknown_rows_kept_raw()`
+- `test_raw_must_be_said_and_is_not_believed()`
+- `test_from_json_refuses()`
+- `test_serialize_refuses_an_operator_that_is_no_code()`
+- `test_id_signed_int32()`
+- `test_from_app_criteria()`
+- `test_from_app_criteria_reports_what_has_no_twin()`
+- `test_from_app_criteria_fractions()`
+- `test_converted_limits_select_the_same_tracks_as_the_old_editor()`
+- `test_from_app_criteria_reports_a_number_python_cannot_print()`
+- `test_from_app_criteria_edges()`
+- `test_random_rules_round_trip()`
+- `test_random_damage_never_raises_anything_else()`
+- `test_module_imports_standard_library_only()`
 
 ### `tests/test_smart_playlist_engine.py`
 
@@ -8047,6 +8422,39 @@ Track-metadata writes refuse fields and values the backend cannot store (issue K
 - `test_track_route_400_on_an_out_of_range_value()`
 - `test_track_route_writes_the_ranking_view_fields()`
 
+### `tests/test_track_vectors.py`
+
+Sound vectors for "similar tracks": builder, store and the hook in run_full_analysis.
+
+- `vector_db()`
+- `test_four_named_float32_slices_with_plausible_values()`
+- `test_dynamics_follow_the_sound()`
+- `test_silence_around_the_track_does_not_count()`
+- `test_block_size_does_not_change_the_vector()`
+- `test_a_long_mix_needs_little_extra_memory()` — Less than what the audio itself takes: no copy of the whole signal.
+- `test_a_lossy_top_cut_keeps_the_timbre()` — The band above MAX_HZ is what an MP3 loses: it must not move the timbre slices.
+- `test_nan_and_inf_samples_give_no_vector()`
+- `test_no_vector_without_enough_sound()`
+- `test_no_vector_when_loudness_was_not_measured()`
+- `test_wrong_rate_or_shape_is_a_programming_error()`
+- `audio()`
+- `test_put_get_replace_delete()`
+- `test_store_uses_wal_and_the_pinned_file()`
+- `test_another_vector_version_is_not_served()`
+- `test_bulk_load_stacks_one_matrix_per_slice()`
+- `test_bulk_load_of_an_empty_store_keeps_the_shapes()`
+- `test_damaged_row_is_left_out()`
+- `test_put_refuses_wrong_slices()`
+- `test_parallel_writers_lose_nothing()` — Analysis = worker processes, server = threads, all on one file that is still absent.
+- `test_first_use_waits_for_a_locked_new_file()` — SQLite's busy timeout does not cover the switch to WAL: another worker's first write
+- `analyse()`
+- `test_analysis_stores_the_vector_and_mono_equals_stereo()`
+- `test_partial_and_uncached_runs_store_nothing()`
+- `test_a_cached_result_brings_no_vector_until_a_deeper_run()` — The gap the backfill has to close: a repeated analysis never adds a missing vector.
+- `test_a_failing_vector_never_changes_the_analysis()`
+- `test_an_unloadable_vector_module_never_breaks_the_analysis()`
+- `test_a_file_that_became_silent_loses_its_old_vector()`
+
 ### `tests/test_usb_artwork.py`
 
 Cover art for the USB stick, with the real Pillow (B8, 0.1 core-loop test).
@@ -8202,11 +8610,11 @@ Batched master.db lookups in the USB scan / diff / legacy-export paths.
 - `  TestCalculateDiffBatching.test_one_open_and_constant_getter_calls()`
 - `  TestCalculateDiffBatching.test_local_tracks_carry_real_artist_names()`
 - `  TestCalculateDiffBatching.test_open_failure_returns_empty_without_second_open()`
-- `TestMatchUpdatesEquivalence`
-- `  TestMatchUpdatesEquivalence.test_randomised_fixture_matches_old_loop()`
-- `  TestMatchUpdatesEquivalence.test_first_usb_match_in_stick_order_wins()`
-- `  TestMatchUpdatesEquivalence.test_none_artist_on_stick_no_longer_crashes()`
-- `  TestMatchUpdatesEquivalence.test_key_computed_once_per_track()` — O(local + usb) — not O(to_add x usb).
+- `TestMatchUpdates`
+- `  TestMatchUpdates.test_randomised_fixture_matches_the_rule()`
+- `  TestMatchUpdates.test_first_usb_match_in_stick_order_wins()`
+- `  TestMatchUpdates.test_none_artist_on_stick_no_longer_crashes()`
+- `  TestMatchUpdates.test_key_computed_once_per_track()` — O(local + usb) — not O(to_add x usb).
 - `legacy_engine()`
 - `TestLegacyExportBatching`
 - `  TestLegacyExportBatching.test_constant_lookups_for_5k_tracks()`
@@ -8220,6 +8628,7 @@ Batched master.db lookups in the USB scan / diff / legacy-export paths.
 - `  FakeStickDb.get_playlists()`
 - `TestCalculateDiffEndToEnd`
 - `  TestCalculateDiffEndToEnd.test_same_artist_on_both_sides_is_unchanged()`
+- `  TestCalculateDiffEndToEnd.test_every_track_counts_once()`
 
 ### `tests/test_usb_manager.py`
 
@@ -8340,6 +8749,27 @@ MYSETTING saves round-trip every option and keep what they do not change (PC tes
 - `stick()`
 - `test_route_refuses_a_bad_value_and_writes_nothing()`
 - `test_route_writes_play_mode_continue()`
+
+### `tests/test_usb_offline_source.py`
+
+A track whose PC file is out of reach keeps the file the last sync put on the stick.
+
+- `test_file_of_an_offline_track_is_not_moved_to_its_twin()` — Two library tracks with the same bytes and file name; one music drive is off.
+- `test_later_pass_without_the_offline_track_leaves_its_file()` — The rekordbox.xml pass plans only reachable files: the recorded paths tell it.
+- `test_renamed_artist_still_moves_the_recorded_file()`
+- `test_broken_record_does_not_stop_relocation()`
+- `lib()` — `lib(n)`: a live library of n tracks, each with its own embedded cover.
+- `test_offline_tracks_keep_path_cover_and_file_fields_over_two_syncs()`
+- `test_offline_track_renamed_in_the_library_keeps_its_old_file()`
+- `test_folder_of_an_offline_file_is_not_restyled()`
+- `test_file_missing_on_the_stick_too_gives_an_empty_path()`
+- `test_paths_recorded_for_another_library_are_not_used()`
+- `test_recorded_paths_outside_contents_are_ignored()`
+- `test_one_file_never_goes_to_two_tracks()`
+- `test_library_duplicates_share_their_file_while_offline()` — Same artist, title and file name in two PC folders: one file, two rows.
+- `test_cover_from_the_pc_folder_survives_without_the_pc_file()` — Folder.jpg is never copied to the stick: the cover of the last sync stays.
+- `test_cover_path_outside_the_artwork_folder_is_not_read()`
+- `test_xml_library_needs_the_path_the_track_leads_to()` — Ids of an XML library are not stable: id 1001 may be another song after a re-import.
 
 ### `tests/test_usb_play_history.py`
 
@@ -8477,6 +8907,7 @@ Re-syncing a stick that already holds an export (PC test 2026-11-22).
 - `test_failed_onelibrary_stage_makes_the_sync_fail()`
 - `test_clean_sync_still_ends_on_complete()`
 - `test_diff_after_a_playlist_sync_is_empty_for_that_selection()`
+- `test_an_edited_track_is_one_update_after_a_sync()`
 - `test_files_already_on_the_stick_are_not_counted_as_copied()`
 - `test_diff_counts_the_folders_above_the_selection()`
 
@@ -8865,12 +9296,26 @@ Record the user's answer to one open decision in docs/features/_decisions.toml.
 - `toml_string()`
 - `parse_entries()`
 - `set_answer()` — `text` with the decision `did` answered; nothing else changes.
+- `set_later()` — `text` with the decision `did` set aside; nothing else changes.
 - `restore_block()` — `text` with the block of `did` as it is in `head`.
 - `compose_answer()` — The `antwort` value from the clicked options and the free text.
-- `check_text()` — Same verdict as `feature_map.py --check`, with `text` as _decisions.toml.
-- `record_answer()` — Write the answer to the open decision `did`; returns the stored `antwort`.
-- `undo_answer()` — Take an answer back that is not in HEAD yet.
-- `pending_answers()` — Answered decisions that differ from HEAD: id -> can be taken back (HEAD has it open).
+- `check_text()` — Refuse `text` as _decisions.toml when `feature_map.py --check` finds an error in it that
+- `record_answer()` — Write the answer to the waiting decision `did`; returns the stored `antwort`.
+- `postpone()` — Set the open decision `did` aside ("Später").
+- `undo_answer()` — Take an answer or a "Später" back that is not in HEAD yet.
+- `pending_answers()` — Decisions answered or set aside since HEAD: id -> can be taken back (HEAD has it open).
+
+### `scripts/dev/bench_track_vectors.py`
+
+Speed of the sound vectors on synthetic audio (about half a minute).
+
+- `main()`
+
+### `scripts/dev/measure_upgrade_matching.py`
+
+Time the name + length matching of the upgrade finder (dev tool, < 1 minute).
+
+- `main()`
 
 ### `scripts/dev/phrase_spike.py`
 
@@ -8882,6 +9327,20 @@ phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write.
 
 Probe rbox's artist/playlist write semantics against a COPY of a master.db.
 
+- `main()`
+
+### `scripts/dev/recall_track_vectors.py`
+
+Do the sound vectors recognise a song?
+
+- `main()`
+
+### `scripts/dev/recommender_bench.py`
+
+Measure the local recommender on a synthetic library (default 50 000 tracks).
+
+- `synthetic_library()`
+- `line()`
 - `main()`
 
 ### `scripts/dev/rescan_unreadable.py`
@@ -9711,6 +10170,8 @@ Live development dashboard: roadmap, running work, history, open decisions, rese
 - `feature_row()`
 - `roadmap_state()` — Per release the numbers of `feature_map.py --roadmap` plus the feature lists.
 - `head_text()` — Content of a repo file in HEAD; None when git cannot say (no git, file not in HEAD).
+- `approval_summary()` — The lines of a plan's `## Approval Summary`, cut at a line end; without `>` marker lines
+- `plan_info()` — Links and summary of the plan a gate question is about; "" for what does not exist.
 - `decisions_state()` — `head`: the file in HEAD, to mark answers that are not committed yet (None = unknown).
 - `tested_growth()` — Cumulative count of tested features by their `tested` date (YYYY-MM counts on the 1st).
 - `registry_state()`
@@ -9726,7 +10187,7 @@ Live development dashboard: roadmap, running work, history, open decisions, rese
 - `pipeline_state()`
 - `kpis()`
 - `Dashboard` — The cached data sources and the /api/state assembly.
-- `  Dashboard.answer()` — Record ({id, optionen, text}) or take back ({id, undo: true}) one answer.
+- `  Dashboard.answer()` — Record ({id, optionen, text}), set aside ({id, later: true}) or take back
 - `  Dashboard.state()`
 - `render_page()` — The page; with `state` a static snapshot (embedded data, no polling).
 - `DashboardServer`
@@ -9754,7 +10215,11 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `  Registry.release()`
 - `  Registry.unplanned()`
 - `load_registry()` — The whole registry.
-- `load_decisions()` — User decisions, open ones first (file order kept inside each group) + validation errors.
+- `question_options()` — The answers to click for one question; a question without its own gets a yes and a no.
+- `gate_plans()` — slug -> {path, since, stays} of every plan waiting for its sign-off.
+- `unasked_gates()` — Plans at the gate no question covers.
+- `check_questions()` — (errors, warnings): can the user answer every question and every plan by a click?
+- `load_decisions()` — User decisions + validation errors.
 - `release_summary()` — Progress of one release: phase counts, merge blockers, unbuilt features, state.
 - `current_release()` — First non-'later' release that is not reached yet.
 - `path_matches()`
@@ -9773,7 +10238,7 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `cmd_roadmap()`
 - `cmd_who()`
 - `cmd_list()`
-- `check_errors()` — Every error --check fails on.
+- `check_errors()` — Every error a changed _decisions.toml may not have.
 - `cmd_check()`
 - `set_test_tag()` — Rewrite the `test`/`tested` lines of one `[[feature]]` block.
 - `cmd_mark()`
@@ -9887,6 +10352,8 @@ Show the research pipeline state at a glance.
 
 - `Doc`
 - `  Doc.age_days()`
+- `last_lifecycle_date()` — Return the date of the last line under the doc's ## Lifecycle heading.
+- `lifecycle_transitions()` — Return [(date, state), ...] for every parseable line under ## Lifecycle.
 - `scan()` — Walk the three stage folders, parse each <state>_<slug>.md doc.
 - `compute_trends()` — Aggregate avg-days-per-state + throughput across the whole pipeline.
 - `fetch_routine_prs()` — Open PRs from routine/* branches.
