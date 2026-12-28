@@ -84,6 +84,7 @@ const SoundCloudView = lazy(() => import('./components/SoundCloudView'));
 const SoundCloudSyncView = lazy(() => import('./components/SoundCloudSyncView'));
 const DownloadManagerView = lazy(() => import('./components/DownloadManagerView'));
 import ImportProgressBanner from './components/ImportProgressBanner';
+import BootScreen from './components/BootScreen';
 const PhraseGeneratorView = lazy(() => import('./components/PhraseGeneratorView'));
 const DuplicateView = lazy(() => import('./components/DuplicateView'));
 const UtilitiesView = lazy(() => import('./components/UtilitiesView'));
@@ -783,6 +784,8 @@ const ViewPane = ({ active = true, children }) => (
 
 const App = () => {
     const [appMode, setAppMode] = useState('choice');
+    // True until the auto-init below has decided about the remembered mode.
+    const [bootPending, setBootPending] = useState(true);
     const [activeTab, setActiveTab] = useState('lib-playlists');
     // DOM node at the right of the Library WorkspaceNav row; MetadataView portals
     // its refresh + search into it so the content area needs no own toolbar row.
@@ -1070,13 +1073,14 @@ const App = () => {
         (async () => {
             try {
                 // Waits for the backend first (the desktop sidecar's token comes
-                // seconds before it listens). A mode the user picked meanwhile on
-                // the still clickable mode screen stands.
+                // seconds before it listens). A mode the user picked meanwhile, via
+                // the start screen's button, stands.
                 await openRememberedMode({
                     waitForBackend,
                     readSettings: async () => (await api.get('/api/settings')).data,
                     currentMode: () => appModeRef.current,
                     open: handleModeSelect,
+                    onDecided: () => setBootPending(false),
                 });
             } catch (e) {
                 console.error('Auto-init failed', e);
@@ -1131,7 +1135,15 @@ const App = () => {
 
     return (
         <div className="flex flex-col h-screen w-screen bg-mx-deepest text-ink-primary overflow-hidden font-sans">
-            {appMode === 'choice' && <SelectionView onSelect={handleModeSelect} />}
+            {appMode === 'choice' &&
+                (bootPending ? (
+                    <BootScreen onChooseMode={() => setBootPending(false)}>
+                        <DotGridBackdrop />
+                        <OverlayWindowBar />
+                    </BootScreen>
+                ) : (
+                    <SelectionView onSelect={handleModeSelect} />
+                ))}
             {appMode === 'xml-submode' && (
                 <XmlSubmodeView onPick={handleXmlSubmode} onBack={() => setAppMode('choice')} />
             )}

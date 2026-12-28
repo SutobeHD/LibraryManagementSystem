@@ -20,6 +20,9 @@ export const BACKEND_WAIT_POLL_MS = 500;
 export const BACKEND_WAIT_TIMEOUT_MS = 90_000;
 // Axios timeout of one /api/system/health probe during that wait.
 export const BACKEND_HEALTH_TIMEOUT_MS = 2000;
+// How long the start screen waits before it offers "Choose a mode" as a way out.
+// A normal desktop start has the backend up in 6.7-9.2 s.
+export const BOOT_ESCAPE_DELAY_MS = 10_000;
 
 // Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
 // Large stems / MP3 encodes take real time; 3 minutes is the upper bound
