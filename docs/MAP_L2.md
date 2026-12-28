@@ -3280,6 +3280,17 @@ Open a web link outside the app: the system browser in Tauri, a new tab in the b
 
 node:test — `node --test frontend/src/utils/openExternal.test.js`
 
+### `frontend/src/utils/playerState.js`
+
+Mini-player decisions without the DOM (components/Player.jsx).
+
+- `pauseCounts()` — Does this `pause` mean that the user (media key, headset, system) paused the track?
+- `rememberPlayer()` — export const playCounts = (audio) => Boolean(audio) && !audio.paused && !audio.error; // The player…
+
+### `frontend/src/utils/playerState.test.js`
+
+playerState: which play / pause events of the <audio> element set the button, and what the mini-player takes up again after the editor or t…
+
 ### `frontend/src/utils/pollUntil.js`
 
 Ask `check` again until it gives a truthy result or `timeoutMs` has passed.

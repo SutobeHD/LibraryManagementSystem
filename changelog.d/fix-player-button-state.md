@@ -1,0 +1,3 @@
+- Player:
+  - Fixed: The play button of the mini-player shows what the audio really does. When a media key, a headset or the system pauses or starts the track, the button follows and the next click works at once.
+  - Fixed: A paused track no longer starts by itself when you come back from the Editor or the Ranking. It stays paused at its position; a track that was playing goes on from where it was instead of from the start.
