@@ -44,6 +44,13 @@ def test_path_key_ignores_case_normal_form_and_separators():
     )
 
 
+def test_path_key_drops_dots_and_spaces_windows_does_not_store():
+    key = usb_history.path_key("/Contents/N.W.A./Ph.D. /a.mp3")
+    assert key == usb_history.path_key("/Contents/N.W.A/Ph.D/a.mp3") == usb_history.path_key(key)
+    assert key != usb_history.path_key("/Contents/NWA/PhD/a.mp3")
+    assert usb_history.path_key("/Contents/../a.mp3") == "/contents/../a.mp3"
+
+
 def test_track_keeps_the_row_holding_its_file():
     rows = {
         1: ("/Contents/A/a.mp3", 100),

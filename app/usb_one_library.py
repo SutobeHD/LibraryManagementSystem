@@ -228,12 +228,22 @@ def _match_segment(parent: Path, wanted: str) -> tuple[str | None, list[str]]:
     `Path.exists()` cannot answer this: on Windows/exFAT it returns True for
     `Boys Noize` while the directory on disk is really `boys noize` — which is
     precisely the difference this pass exists to see.
+
+    Windows stores and lists `N.W.A.` as `N.W.A`, yet opens it under both names. Such
+    an entry counts as `wanted`; the names returned keep the dots the caller asked for.
     """
     names = _dir_entries(parent)
     if wanted in names:
         return wanted, []
     folded = wanted.casefold()
-    return None, [n for n in names if n.casefold() == folded]
+    variants = [n for n in names if n.casefold() == folded]
+    stored = wanted.rstrip(" .")
+    if variants or stored == wanted or not _exists_safe(parent / wanted):
+        return None, variants
+    if stored in names:
+        return wanted, []
+    dots = wanted[len(stored) :]
+    return None, [n + dots for n in names if n.casefold() == stored.casefold()]
 
 
 def _existing_ci(root: Path, target: Path) -> Path | None:
@@ -475,7 +485,7 @@ def _pick_candidate(
     first three is skipped over — not treated as a veto on the whole relocation, which
     would strand the genuine old copy and re-copy the track.
 
-    `planned_dests` counts case-folded destinations. A candidate that folds onto this
+    `planned_dests` counts destinations by `usb_history.path_key`. A candidate that folds onto this
     track's OWN destination is the case variant being merged (`boys noize/T/x` for
     `Boys Noize/T/x` on a case-sensitive volume) and stays eligible — unless a second
     track plans the same folded path, which leaves nothing safe to pick.
@@ -487,10 +497,17 @@ def _pick_candidate(
     Returns `(chosen, rejected)`; `rejected` names a same-name, same-size file whose
     bytes differed, for the report, and is only set when nothing was chosen.
     """
-    own = str(dest).casefold()
+    own = usb_history.path_key(str(dest))
+    there = _exists_safe(dest)
+
+    def _is_dest(p: Path) -> bool:
+        # The index holds `N.W.A/T/x` for `N.W.A./T/x`: one file, not a second copy.
+        return p == dest or (
+            there and [n.rstrip(" .") for n in p.parts] == [n.rstrip(" .") for n in dest.parts]
+        )
 
     def _claimed_by_another(p: Path) -> bool:
-        folded = str(p).casefold()
+        folded = usb_history.path_key(str(p))
         if folded != own and own in recorded and folded in recorded:
             return True
         return planned_dests.get(folded, 0) > (1 if folded == own else 0)
@@ -498,7 +515,7 @@ def _pick_candidate(
     cands = [
         p
         for p in index.get(dest.name.casefold(), [])
-        if p != dest and not _claimed_by_another(p) and _size_of(p) == expected
+        if not _is_dest(p) and not _claimed_by_another(p) and _size_of(p) == expected
     ]
     if not cands:
         return None, None
@@ -603,6 +620,12 @@ def _relocate_one(
         touched.add(origin_dir)
         report["copied"] += 1
         _reloc_detail(report, "collision_renamed", alt, source=str(cand), occupied=str(occupied))
+        return
+
+    if _exists_safe(dest):
+        # The listing does not show it (unreadable folder), but moving would replace it.
+        report["skipped"] += 1
+        _reloc_detail(report, "destination_not_listed", dest, source=str(cand))
         return
 
     if _same_volume(cand, dest.parent):
@@ -939,8 +962,6 @@ class TrackNames:
         if not waiting:
             return None
         there = _existing_ci(self.contents, raw)
-        if there is None and _exists_safe(raw):
-            there = raw  # `Artist./`: Windows lists the folder without the last dot
         if waiting[0].rank == 3 or there is None:
             return waiting[0]
         content = _content_fingerprint(there)
@@ -967,7 +988,7 @@ class TrackNames:
 
 
 def _recorded_files(root: Path) -> frozenset[str]:
-    """Case-folded files the last OneLibrary write recorded, one per track, any library."""
+    """`path_key`s of the files the last OneLibrary write recorded, one per track."""
     path = root / "PIONEER" / usb_history.STICK_TRACKS_NAME
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -979,7 +1000,7 @@ def _recorded_files(root: Path) -> frozenset[str]:
     tracks = data.get("tracks") if isinstance(data, dict) else None
     if not isinstance(tracks, dict):
         return frozenset()
-    return frozenset(str(root / str(p).lstrip("/")).casefold() for p in tracks.values())
+    return frozenset(usb_history.path_key(str(root / str(p).lstrip("/"))) for p in tracks.values())
 
 
 def relocate_audio_files(
@@ -1031,7 +1052,7 @@ def relocate_audio_files(
         report["skipped"] = len(entries)
         return report
 
-    planned_dests = Counter(str(d).casefold() for _, d in entries)
+    planned_dests = Counter(usb_history.path_key(str(d)) for _, d in entries)
     recorded = _recorded_files(root)
     touched: set[Path] = set()
     for src, dest in entries:

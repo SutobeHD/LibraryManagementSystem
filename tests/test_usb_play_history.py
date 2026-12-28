@@ -603,3 +603,11 @@ def test_file_that_is_no_database_is_a_warning(stick):
     (stick / "PIONEER" / "rekordbox" / "exportLibrary.db").write_bytes(b"not a database" * 999)
     found = uph.read_stick_plays(stick)
     assert (found.sessions, found.read, len(found.warnings)) == ([], set(), 1)
+
+
+def test_a_play_counted_under_a_key_with_the_last_dot_stays_counted():
+    """Records from before `path_key` dropped the dots of a folder name."""
+    play = uph.PlayedFile("/Contents/N.W.A./T/a.mp3", "T")
+    assert uph._matches(["/contents/n.w.a./t/a.mp3", "", 1], play)
+    assert uph._matches([play.key, "", 1], play)
+    assert not uph._matches(["/contents/nwa/t/a.mp3", "", 1], play)

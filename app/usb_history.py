@@ -89,9 +89,11 @@ def path_key(path: str) -> str:
     """Compare key for a stick path: one spelling per file on FAT32 / exFAT.
 
     Both file systems ignore case, and a name read back from the stick may be
-    in another Unicode normal form than the one the library hands out.
+    in another Unicode normal form than the one the library hands out. Windows
+    drops dots and spaces at the end of a name: `N.W.A./` and `N.W.A/` are one folder.
     """
-    return unicodedata.normalize("NFC", (path or "").replace("\\", "/")).casefold()
+    folded = unicodedata.normalize("NFC", (path or "").replace("\\", "/")).casefold()
+    return "/".join(name.rstrip(" .") or name for name in folded.split("/"))
 
 
 @dataclass(frozen=True)
