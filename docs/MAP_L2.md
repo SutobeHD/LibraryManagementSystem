@@ -3209,6 +3209,17 @@ Stale-token check of the 401 handler in api/api.js: a request sent before a back
 
 AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kick / Punch) - Mid: 400 Hz - 200…
 
+### `frontend/src/utils/dialogKeys.js`
+
+What a keydown means while a confirm dialog is open.
+
+- `dialogKeyAction()` — What a keydown means while a confirm dialog is open.
+- `tabTarget()` — Where Tab has to go so that the focus stays in the dialog.
+
+### `frontend/src/utils/dialogKeys.test.js`
+
+*(no module docstring)*
+
 ### `frontend/src/utils/downloadFormat.js`
 
 SoundCloud download format (setting `sc_download_format`, Settings > Export).

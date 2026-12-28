@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import ReactDOM from 'react-dom';
 import { X, Check, AlertTriangle } from 'lucide-react';
+import { dialogKeyAction, tabTarget } from '../utils/dialogKeys';
 
 // Module-level subscriber registry so a single mounted <ConfirmModalRoot />
 // instance fields every confirmModal() call from anywhere in the app.
@@ -48,6 +49,7 @@ export function confirmModal(opts = {}) {
 
 const ConfirmDialog = ({ request, onDone }) => {
     const confirmBtnRef = useRef(null);
+    const dialogRef = useRef(null);
     const [choice, setChoice] = useState(
         request.options?.some((o) => o.id === request.defaultOption)
             ? request.defaultOption
@@ -66,13 +68,20 @@ const ConfirmDialog = ({ request, onDone }) => {
 
     useEffect(() => {
         const onKey = (e) => {
-            if (e.key === 'Escape') {
-                e.stopPropagation();
-                handleCancel();
-            } else if (e.key === 'Enter') {
-                e.stopPropagation();
-                handleConfirm();
+            if (e.key === 'Tab') {
+                const next = tabTarget(dialogRef.current, document.activeElement, e.shiftKey);
+                if (next) {
+                    e.preventDefault();
+                    next.focus();
+                }
+                return;
             }
+            const action = dialogKeyAction(e, dialogRef.current);
+            if (!action) return;
+            e.stopPropagation();
+            if (action === 'block') e.preventDefault();
+            else if (action === 'cancel') handleCancel();
+            else handleConfirm();
         };
         window.addEventListener('keydown', onKey);
         // Autofocus the confirm button so Enter / Space work without tabbing.
@@ -92,7 +101,10 @@ const ConfirmDialog = ({ request, onDone }) => {
                 if (e.target === e.currentTarget) handleCancel();
             }}
         >
-            <div className="bg-mx-shell border border-white/10 rounded-xl p-6 w-[28rem] max-w-[90vw] shadow-2xl scale-100 animate-in fade-in zoom-in duration-200">
+            <div
+                ref={dialogRef}
+                className="bg-mx-shell border border-white/10 rounded-xl p-6 w-[28rem] max-w-[90vw] shadow-2xl scale-100 animate-in fade-in zoom-in duration-200"
+            >
                 <div className="flex justify-between items-center mb-4">
                     <div className="flex items-center gap-2">
                         {danger && <AlertTriangle size={18} className="text-red-400" />}

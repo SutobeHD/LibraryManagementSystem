@@ -1,0 +1,2 @@
+- Dialogs:
+  - Fixed: In every confirm dialog, Enter on "Cancel" or the X now cancels; before, Enter always confirmed. A held Enter key no longer confirms, and Tab stays inside the dialog.
