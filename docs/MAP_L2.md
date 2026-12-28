@@ -8569,6 +8569,7 @@ Per-track fields of a stick export (PC test 2026-11-22).
 Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer).
 
 - `test_path_key_ignores_case_normal_form_and_separators()`
+- `test_path_key_drops_dots_and_spaces_windows_does_not_store()`
 - `test_track_keeps_the_row_holding_its_file()`
 - `test_name_and_size_alone_do_not_identify_a_file()`
 - `test_rows_of_one_path_go_out_lowest_id_first_rows_with_plays_stay()`
@@ -8827,6 +8828,7 @@ Plays a player recorded on the stick -> play counts of the library.
 - `test_no_history_and_no_xml()`
 - `test_one_library_rows_are_read_from_a_copy()`
 - `test_file_that_is_no_database_is_a_warning()`
+- `test_a_play_counted_under_a_key_with_the_last_dot_stays_counted()` — Records from before `path_key` dropped the dots of a folder name.
 
 ### `tests/test_usb_profile_route.py`
 
@@ -8879,6 +8881,14 @@ Tests for the USB relocation pass (`app/usb_one_library.py`).
 - `  TestCaseSensitiveVolumeLookup.test_exact_segment_never_crosses_into_the_variant()`
 - `  TestCaseSensitiveVolumeLookup.test_lone_variant_is_found()`
 - `  TestCaseSensitiveVolumeLookup.test_two_variants_and_no_exact_is_refused()`
+- `TestFolderEndingInADot` — `N.W.A./` is stored and listed as `N.W.A` by Windows, but opens under both names.
+- `  TestFolderEndingInADot.dots_dropped()`
+- `  TestFolderEndingInADot.test_the_file_at_the_destination_is_not_overwritten()`
+- `  TestFolderEndingInADot.test_a_file_in_place_is_left_alone()`
+- `  TestFolderEndingInADot.test_a_file_another_track_plans_is_not_taken()` — Two PC copies of one recording: the second has its file, the first has none.
+- `  TestFolderEndingInADot.test_a_rename_still_moves_the_file()`
+- `  TestFolderEndingInADot.test_other_case_and_a_dot()`
+- `  TestFolderEndingInADot.test_an_unreadable_listing_never_costs_the_file()` — Whatever hides a file from the listing: a move does not replace one that opens.
 - `TestPlannedDest` — The relocation pass and the copy phase must agree on the destination.
 - `  TestPlannedDest.test_resolver_wins_over_the_fallback()`
 - `  TestPlannedDest.test_fallback_uses_the_pioneer_layout()`
@@ -8962,6 +8972,8 @@ Tracks with the same artist, title and file name are separate files on the stick
 - `test_tracks_nobody_shares_a_path_with_keep_it()`
 - `test_a_suffix_never_lands_on_a_third_track()` — A PC file that is itself called `song (2).mp3` keeps its name.
 - `test_the_suffix_survives_the_name_limit()`
+- `test_a_folder_name_cut_at_a_dot()` — Such a track syncs once, stays put, and an artist rename brings its file along.
+- `test_folders_that_differ_only_in_the_last_dot()` — One folder on the stick, so the two tracks need two file names.
 
 ### `tests/test_usb_settings_seed.py`
 
