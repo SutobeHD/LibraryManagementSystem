@@ -5737,6 +5737,9 @@ scripts/ci_test_parts.py: the CI parts hold every test file exactly once.
 - `parts()`
 - `test_every_file_is_in_exactly_one_part()`
 - `test_heavy_files_are_spread_and_a_stale_weight_loses_no_file()`
+- `test_every_file_in_the_table_exists()`
+- `test_the_slowest_of_four_parts_is_near_the_average_or_a_single_file()`
+- `test_a_part_prints_its_files_and_beside_them_the_expected_time()`
 - `test_a_lost_and_a_doubled_test_are_named()`
 - `test_check_fails_when_a_part_misses_a_file()`
 - `test_part_out_of_range_is_refused()`
@@ -9663,6 +9666,7 @@ Split the pytest files into parts for the CI matrix, and prove nothing got lost.
 
 - `test_files()` — Every file pytest collects from ``tests/`` (``python_files`` in pyproject.toml).
 - `split()` — ``files`` in ``parts`` lists of about equal work, each file in exactly one.
+- `expected()` — Seconds of pytest that ``SECONDS`` predicts for ``files``.
 - `difference()` — One line per test that the parts run less or more often than the full suite.
 - `collect()` — Node ids pytest collects for ``targets``.
 - `check()` — 0 when the parts together collect exactly what ``pytest tests/`` collects.

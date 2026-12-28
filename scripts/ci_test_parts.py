@@ -1,7 +1,7 @@
 """Split the pytest files into parts for the CI matrix, and prove nothing got lost.
 
-    python scripts/ci_test_parts.py --part 2 --of 3    # files of part 2, one per line
-    python scripts/ci_test_parts.py --check --of 3     # parts together == full suite
+    python scripts/ci_test_parts.py --part 2 --of 4    # files of part 2, one per line
+    python scripts/ci_test_parts.py --check --of 4     # parts together == full suite
 
 The split is by file and needs no upkeep: a new test file lands in the part with the
 least work. ``SECONDS`` only balances the parts; a missing or stale number costs time,
@@ -21,26 +21,33 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Seconds on the GitHub runner of the files that take 5 s or more.
+# Seconds on the GitHub runner of the files that take 5 s or more, from CI run 52360700164
+# (main 0af659d1, 5795 tests, 1268 s). Method: `gh run view <run> --log` has a timestamp
+# per line; the time from one test line to the next, summed per file. Runners differ: in
+# run 52346404842 test_usb_same_name.py took 463 s and test_usb_metadata_sync_modes.py 157 s.
 SECONDS: dict[str, int] = {
-    "tests/test_usb_same_name.py": 400,
-    "tests/test_usb_foreign_backup.py": 180,
-    "tests/test_usb_metadata_sync_modes.py": 130,
-    "tests/test_usb_history.py": 90,
-    "tests/test_analysis.py": 61,
-    "tests/test_usb_play_history.py": 30,
-    "tests/test_usb_artwork_resync.py": 25,
-    "tests/test_anlz_reference_parse.py": 16,
-    "tests/test_onelibrary_track_limit.py": 14,
-    "tests/test_usb_resync.py": 13,
-    "tests/test_duplicate_scan.py": 13,
-    "tests/test_sc_fuzzy_index.py": 11,
-    "tests/test_onelibrary_template_refs.py": 10,
-    "tests/test_bpm_regression_grid.py": 9,
-    "tests/test_usb_case_folders.py": 8,
+    "tests/test_usb_same_name.py": 317,
+    "tests/test_usb_metadata_sync_modes.py": 210,
+    "tests/test_usb_foreign_backup.py": 183,
+    "tests/test_usb_offline_source.py": 129,
+    "tests/test_usb_history.py": 107,
+    "tests/test_analysis.py": 48,
+    "tests/test_usb_play_history.py": 31,
+    "tests/test_usb_artwork_resync.py": 29,
+    "tests/test_track_vectors.py": 24,
+    "tests/test_anlz_reference_parse.py": 20,
+    "tests/test_usb_resync.py": 16,
+    "tests/test_duplicate_scan.py": 14,
+    "tests/test_onelibrary_track_limit.py": 13,
+    "tests/test_sc_fuzzy_index.py": 12,
+    "tests/test_usb_case_folders.py": 12,
+    "tests/test_onelibrary_template_refs.py": 9,
     "tests/test_usb_metadata_sync.py": 8,
     "tests/test_quality_audit.py": 7,
-    "tests/test_usb_export_fields.py": 6,
+    "tests/test_analysis_engine_depth.py": 7,
+    "tests/test_bpm_regression_grid.py": 6,
+    "tests/test_data_dir.py": 5,
+    "tests/test_download_registry.py": 5,
 }
 _OTHER_SECONDS = 0.3
 _COLLECT_TIMEOUT_S = 600
@@ -62,6 +69,11 @@ def split(files: Iterable[str], parts: int) -> list[list[str]]:
         out[part].append(name)
         load[part] += SECONDS.get(name, _OTHER_SECONDS)
     return [sorted(part) for part in out]
+
+
+def expected(files: Iterable[str]) -> float:
+    """Seconds of pytest that ``SECONDS`` predicts for ``files``."""
+    return sum(SECONDS.get(name, _OTHER_SECONDS) for name in files)
 
 
 def difference(full: Iterable[str], parts: Iterable[Iterable[str]]) -> list[str]:
@@ -127,7 +139,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--part must be between 1 and --of")
     if args.check:
         return check(args.of)
-    print("\n".join(split(test_files(), args.of)[args.part - 1]))
+    files = split(test_files(), args.of)[args.part - 1]
+    # stderr: the CI reads the files from stdout. pytest prints the real time at the end.
+    print(f"part {args.part}/{args.of}: about {expected(files):.0f} s expected", file=sys.stderr)
+    print("\n".join(files))
     return 0
 
 
