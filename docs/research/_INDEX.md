@@ -76,7 +76,7 @@ _(none)_
 - [inprogress_security-mobile-paired-tokens-phase2.md](implement/inprogress_security-mobile-paired-tokens-phase2.md) — Per-device QR pairing (Option A); **T1–T3 SHIPPED** (`auth_db` hashed store, `pairing_store` one-shot codes, `require_session` dual-acceptance; 31 tests green); T4–T7 (routes/Tauri/UI) `[ ]` for `research-implement` routine (2026-05-29)
 - [inprogress_quality-tiers-audit.md](implement/inprogress_quality-tiers-audit.md) — Quality audit A-D: spectral scan (resumable, own store `quality_audit.db`), tier = worse of paper + spectrum, flags converted/inflated/check, override, spectrogram, re-format plan; built autonomously on `feat/quality-audit-spectral` (2026-12-02)
 - [inprogress_db-write-lock-retrofit.md](implement/inprogress_db-write-lock-retrofit.md) — `_db_write_lock` on every writer: wrapped per class by method name instead of a hand-kept list + AST guard over all rbox write calls. Built 2026-12-24 (Option B confirmed by the user 2026-05-29); open: user sign-off for `archived/` (2026-12-24)
-- [inprogress_recommender-similar-tracks.md](implement/inprogress_recommender-similar-tracks.md) — LOCAL-ONLY similar-tracks; 4 named slice BLOBs; GATE C PASSED 2026-05-29; T-1..T-7a built (vectors, ranking, route, back-fill; no UI yet), T-7b..T-12 open (2026-12-28)
+- [inprogress_recommender-similar-tracks.md](implement/inprogress_recommender-similar-tracks.md) — LOCAL-ONLY similar-tracks; 4 named slice BLOBs; GATE C PASSED 2026-05-29; T-1..T-7a and T-8 built (vectors, ranking, route, back-fill, panel), T-7b and T-9..T-12 open (2026-12-28)
 
 ### blocked
 _(none)_

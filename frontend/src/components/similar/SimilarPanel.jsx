@@ -151,7 +151,10 @@ export default function SimilarPanel({ seed, onPlayTrack, onClose, raised = fals
         try {
             await startScan(trackIds);
         } catch (e) {
-            toast.error(requestErrorText(e, 'Der Scan konnte nicht gestartet werden.'));
+            // 409: one runs already; its progress shows with the next poll.
+            if (e.response?.status !== 409) {
+                toast.error(requestErrorText(e, 'Der Scan konnte nicht gestartet werden.'));
+            }
         } finally {
             setStarting(false);
         }
@@ -171,7 +174,7 @@ export default function SimilarPanel({ seed, onPlayTrack, onClose, raised = fals
     const play = async (track) => {
         try {
             const res = await api.get(`/api/track/${encodeURIComponent(track.track_id)}`);
-            onPlayTrack(res.data);
+            onPlayTrack({ ...res.data, id: track.track_id }); // the row comes without its id
         } catch (e) {
             toast.error(requestErrorText(e, 'Der Track konnte nicht geladen werden.'));
         }

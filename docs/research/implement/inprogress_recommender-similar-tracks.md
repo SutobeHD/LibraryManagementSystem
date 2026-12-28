@@ -35,6 +35,7 @@ related: [recommender-rules-baseline, recommender-taste-llm-audio, security-api-
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED by user; ready for `inprogress_`
 - 2026-12-26 — `implement/inprogress_` — T-1..T-3 started on `feat/similar-track-vectors`
 - 2026-12-28 — `implement/inprogress_` — T-4..T-6 and the measuring part of T-7 built on `feat/similar-tracks-api`
+- 2026-12-28 — `implement/inprogress_` — T-8 (context menu, panel) built on `feat/similar-tracks-panel`
 
 ---
 
@@ -446,6 +447,13 @@ If `recommender-taste-llm-audio` later picks Option B, this doc upgrades by chan
 - Neighbours of 6 seeds among those 40 looked plausible by title, genre and BPM (a hard techno track at 155 BPM finds a schranz edit at 158 with timbre 0.82). Nobody has listened to them; 40 tracks are too few to judge the weights (T-9, T-10).
 - Same recall check as on 2026-12-26 (344 songs, seed 2) with the default weights of the four sound parts, columns standardised: 205 first / 239 in the top 3 (60 % / 69 %). Equal weights 196 / 234, one cosine 212 / 246: the three are close, the weights do no harm here. Raw columns with these weights 167 / 208, so standardising matters.
 
+### 2026-12-28 — T-8
+- Built `frontend/src/components/similar/` (`SimilarPanel.jsx`, `useSimilarTracks.js`, `similarModel.js` with node tests, `similarStore.js`), the entry "Ähnliche Tracks" in `trackMenuItems` and `similarRowMenuItems` in `shared/viewMenus.js`. One handler line in `TrackTable.jsx`, the mount in `main.jsx`. No new dependency, no backend change.
+- Run on a copy of the real library (5,075 tracks) through the real routes, the answers fed to the panel's own functions and rendered to HTML: no sound data -> start button; scan of 13 real tracks 33 s, 0 failed, progress 0 -> 100 %; then 11 hits with reasons for the seed; a seed whose 12 candidates are all filtered out -> "no match" with the counts; unknown track -> error text. Adding a hit to a playlist: 18 -> 19 tracks; an unknown playlist answers 200 with `status: error` and is reported as a failure.
+- Surprise: `GET /api/track/{id}` returns the row without its id; the panel adds it before it hands the row to the player.
+- Surprise: hits share tags such as `BadFormat`, which say something about the file, not the sound. The ranking counts them (weight question, T-10).
+- Not checked here: clicking through it in the app, and how good the hits sound.
+
 ---
 
 ## Stage 3 Supplement (Implementation Plan extension)
@@ -553,7 +561,7 @@ No PII. No raw paths. No token.
 - [x] T-6 `POST /api/track-vectors/backfill` route + worker (every track without a current vector, also those whose vector failed once; single-flight, `ProcessPoolExecutor`, re-decode librosa.load) — M, tests T16
 - [x] T-7a Measure 50k synthetic vectors, filter-fanout ≥ 50%, cold+warm: `scripts/dev/bench_similar_tracks.py` — S
 - [ ] T-7b `tests/test_similar_perf.py` as an automatic limit (T9/T10): needs `pytest-benchmark`, a new dependency — S
-- [ ] T-8 Frontend `TrackTable.jsx` context-menu + `SimilarPanel.jsx` (`e2e-tester` after) — M, blocked by T5
+- [x] T-8 Frontend `TrackTable.jsx` context-menu + `similar/SimilarPanel.jsx` (check in the running app still open) — M, blocked by T5
 - [ ] T-9 Eval harness `eval/similar_tracks_2026-05.jsonl` + `scripts/dev/eval_score.py` — S, blocked by T4
 - [ ] T-10 Weight-grid sweep `scripts/dev/weight_sweep.py` (Adversarial mitigation) — S, blocked by T9
 - [ ] T-11 Docs sync (`doc-syncer`) — S, blocked by T5+T6
@@ -590,6 +598,11 @@ GATE C checklist: confirm OQ3/4/5/11 defaults locked pre-T1.
 - The back-fill deletes rows of files that are neither in the library nor on disk (only when their drive is there). A moved or renamed file is computed again, not re-keyed.
 - No time limit per file: a decoder that hangs blocks one of the two processes until the app is closed.
 - Same artist, playlist members: a change made by another program is seen after the next library load.
+
+**Deviations of T-8 from the plan (2026-12-28):**
+- The panel is docked beside the view (not a dialog), mounted once in `main.jsx`, so every `TrackTable` opens the same one. It is hidden in the views without a track table (editor, ranking, …) and comes back with them.
+- The texts are German, the API stays English: `similarModel.js` translates the known sentences and shows an unknown one as it is. A node test reads the backend sources and fails when a sentence changes.
+- Filters and weights are not adjustable in the panel; it uses the defaults of the route.
 
 **Result**: `implemented` | `superseded` | `abandoned`
 **Why**: …
