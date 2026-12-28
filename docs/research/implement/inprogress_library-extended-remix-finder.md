@@ -502,7 +502,7 @@ Rationale: Pure Option A ships fastest but locks UX into single-source assumptio
 
 ### 2026-12-28
 - Built: `components/extended/` (mark, dialog, overview), `utils/extendedStore.js`, `utils/extendedVersions.js`, `hooks/useExtendedVersions.js`, `api/extendedFinder.js`; mark in the shared `TrackTable`, menu item in `viewMenus.js`. 22 new node tests, 2 new backend tests.
-- Measured on the 5075-track library copy, in process: 30 marks (18 high, 12 medium) in 591 bytes, 0.5 s the first time, then 0.16-0.18 s; the list of 34 tracks in 0.12-0.19 s. All 34 longer files can be handed to the player. Dismiss + undo: 30 / 29 / 30 marks.
+- Measured on the 5075-track library copy, in process: 30 marks (18 high, 12 medium) in 591 bytes, 0.5 s the first time, then 0.16-0.18 s; the list of 34 tracks in 0.12-0.19 s, but 1.8-4.9 s for the first list request after the library load (two runs under load). All 34 longer files can be handed to the player. Dismiss + undo: 30 / 29 / 30 marks.
 - A whole-library search without a login ends at once (2387 tracks, 0 searches) with the note on screen.
 - Not checked here: the screens in a running app, and a search with a real login.
 
@@ -632,6 +632,7 @@ Deviations while building the screens (2026-12-28):
 - No `kind` filter: only one kind exists. It comes with the second one.
 - Two more read-only routes: `GET /api/extended/badges` (track ID -> band, one small answer for every list) and `GET /api/extended/status` (the last search, so a reloaded window finds the running one).
 - Medium hits show their yellow mark right away, without a switch. The overview can filter them.
+- A version the user confirmed gives a green mark (`confirmed`), and a confirmed low one is listed without "Show doubtful".
 - The dialog also opens from the track menu (planned for M2), because the tracks without a mark need a way to start a search.
 - "Accept" is called "Confirm" on screen, because it downloads nothing.
 
