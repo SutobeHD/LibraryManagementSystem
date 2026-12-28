@@ -2,28 +2,35 @@
  * Window event for library rows a Utilities tool or an import (useAnnounceImports)
  * changed behind other views.
  * The Library view and the Artist Hub stay mounted but hidden (main.jsx
- * KEEP_ALIVE_VIEWS) and keep the lists they loaded: after Smart Rename (new file
- * path) or Batch Comment they re-read them, or Play and the editor would ask for
- * the old file; after an import the new tracks would be missing. The App re-reads the
- * library status for the sidebar's track count (useBackendLifecycle).
+ * KEEP_ALIVE_VIEWS) and keep the lists they loaded, as do the ranking queue, the
+ * editor and the player: after Smart Rename (new file path) or Batch Comment they bring
+ * those rows up to date (trackRefresh.js), or Play and the editor would ask for the old
+ * file; after an import the Library view reads its lists again, or the new tracks would be
+ * missing. The App re-reads the library status for the sidebar's track count
+ * (useBackendLifecycle).
  */
 
 // Same `lms:` prefix as BACKEND_RESTARTED_EVENT (api/backendRestart.js).
 export const LIBRARY_TRACKS_CHANGED_EVENT = 'lms:library-tracks-changed';
 
 /**
- * Tells every listener that library rows changed (file path, comment) or were added.
+ * Tells every listener that library rows changed or were added.
+ *
+ * @param {{id: string}[]} [changes] one `{ id, ...new fields }` per row, e.g. `path` or
+ *   `Comment`. Without them (e.g. an import) a list can only be read again.
  */
-export const announceLibraryTracksChanged = () => {
-    window.dispatchEvent(new CustomEvent(LIBRARY_TRACKS_CHANGED_EVENT));
+export const announceLibraryTracksChanged = (changes = []) => {
+    window.dispatchEvent(new CustomEvent(LIBRARY_TRACKS_CHANGED_EVENT, { detail: { changes } }));
 };
 
 /**
- * Calls `handler` on every announcement; returns the function that stops it.
+ * Calls `handler(changes)` on every announcement; `changes` is an empty list when the
+ * announcer did not know them. Returns the function that stops it.
  */
 export const onLibraryTracksChanged = (handler) => {
-    window.addEventListener(LIBRARY_TRACKS_CHANGED_EVENT, handler);
-    return () => window.removeEventListener(LIBRARY_TRACKS_CHANGED_EVENT, handler);
+    const listener = (event) => handler(event.detail?.changes ?? []);
+    window.addEventListener(LIBRARY_TRACKS_CHANGED_EVENT, listener);
+    return () => window.removeEventListener(LIBRARY_TRACKS_CHANGED_EVENT, listener);
 };
 
 /**

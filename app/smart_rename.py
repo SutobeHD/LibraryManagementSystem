@@ -90,8 +90,8 @@ def rename_tracks(db: Any, track_ids: Iterable[str], pattern: str) -> dict[str, 
     """Rename each track's file and point its library row at the new name.
 
     A row the library cannot update gets its file name back. ``success`` items carry
-    ``id``, ``from``, ``to`` (the final name, collision suffix included); ``errors`` are
-    strings that start with the track id.
+    ``id``, ``from``, ``to`` (the final name, collision suffix included) and ``path`` (the
+    row's new file path); ``errors`` are strings that start with the track id.
     """
     results: dict[str, list[Any]] = {"success": [], "errors": []}
     for tid in (str(t) for t in track_ids):
@@ -135,7 +135,11 @@ def rename_tracks(db: Any, track_ids: Iterable[str], pattern: str) -> dict[str, 
                     f"{tid}: library not updated and the file stays at {target.name}: {e}"
                 )
             continue
-        results["success"].append({"id": tid, "from": src.name, "to": target.name})
+        # As the library lists it now, so a view that holds the row can take it over.
+        path = (db.get_track_details(tid) or {}).get("path") or str(target)
+        results["success"].append(
+            {"id": tid, "from": src.name, "to": target.name, "path": str(path)}
+        )
     logger.info(
         "op=smart_rename renamed=%d errors=%d", len(results["success"]), len(results["errors"])
     )

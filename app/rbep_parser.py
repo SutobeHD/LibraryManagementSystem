@@ -11,11 +11,10 @@ import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from platformdirs import user_data_dir
+from app.data_dir import app_data_dir
 
 logger = logging.getLogger(__name__)
 
-_APP_DIRNAME = "MusicLibraryManager"
 _PROJECT_SUFFIX = ".rbep"
 # Read-only: the code-tree folder the DAW saved to before (dev checkouts). Never written.
 LEGACY_PRJ_DIR = Path(__file__).resolve().parent.parent / "archive" / "data" / "prj"
@@ -38,12 +37,7 @@ def projects_dir() -> Path:
     dir unpacked on every start and deleted on exit, so a project saved there was gone after
     the next restart. Without APPDATA: the platformdirs user-data dir.
     """
-    app_data = os.environ.get("APPDATA")
-    base = (
-        Path(app_data) / _APP_DIRNAME
-        if app_data
-        else Path(user_data_dir(_APP_DIRNAME, appauthor=False))
-    )
+    base = app_data_dir(prefer_appdata=True)
     return base / "edit-projects"
 
 

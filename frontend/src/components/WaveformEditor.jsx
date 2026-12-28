@@ -19,6 +19,7 @@ import WaveformZoom from './waveform/WaveformZoom';
 import WaveformSimpleView from './waveform/WaveformSimpleView';
 import WaveformErrorBoundary from './waveform/WaveformErrorBoundary';
 import ConfirmModal from './waveform/ConfirmModal';
+import useLoadedRow from '../hooks/useLoadedRow';
 import useWaveformInteractions from './waveform/useWaveformInteractions';
 import useWaveSurfer from './waveform/useWaveSurfer';
 import useMultibandLayers from './waveform/useMultibandLayers';
@@ -247,6 +248,8 @@ const WaveformEditorInner = forwardRef(
                 setLoading(false);
             }
         }, [track, track?.id]);
+        // A rename keeps the decoded audio; anything asked from the backend uses fullTrack.
+        const audioTrack = useLoadedRow(fullTrack, bufferReady);
 
         // The loaded track's Rekordbox grid (a saved editor grid wins). Keyed on the
         // track id: useWaveSurfer's load effect re-runs on visibility changes, so a
@@ -400,7 +403,7 @@ const WaveformEditorInner = forwardRef(
             loopOutRef,
             isLoopingRef,
             onPlayPauseRef,
-            fullTrack,
+            fullTrack: audioTrack,
             blobUrl,
             streaming,
             isVisible,
@@ -477,7 +480,7 @@ const WaveformEditorInner = forwardRef(
 
         // Arm the cut preview only once cuts were edited on this track. Unarmed, useVisualPreview reads
         // the initial empty cut list as "restore original" and re-fetches + re-decodes the whole track.
-        const sourceKey = blobUrl || fullTrack?.path || null;
+        const sourceKey = blobUrl || audioTrack?.path || null;
         const [previewArmed, setPreviewArmed] = useState(false);
         useEffect(() => {
             setPreviewArmed(false);

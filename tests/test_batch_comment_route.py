@@ -117,7 +117,9 @@ def test_edits_the_live_library_in_process(
 ) -> None:
     r = _post(auth_token, {"source_id": "LIB", "action": "append", "replace": "[x]"})
     assert r.status_code == 200, r.text
-    assert r.json() == {"status": "success", "count": 3}
+    body = r.json()
+    assert (body["status"], body["count"]) == ("success", 3)
+    assert [(c["id"], c["Comment"]) for c in body["changes"]] == live.db.updated
     assert live.db.updated == [("1", "intro [x]"), ("2", "promo only [x]"), ("3", "[x]")]
     assert spawned == []
 

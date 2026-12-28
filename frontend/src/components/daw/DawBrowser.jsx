@@ -9,6 +9,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Search, Music, FolderOpen, Grid, ChevronDown, ChevronUp, FileAudio } from 'lucide-react';
 import api, { fetchLibraryTracks } from '../../api/api';
+import { onLibraryTracksChanged } from '../../utils/libraryEvents';
+import { refreshTracks } from '../../utils/trackRefresh';
 
 // The backend ignores `limit` and returns the whole library, and these rows are
 // not virtualized — cap what reaches the DOM. Search reaches the rest.
@@ -20,6 +22,13 @@ const DawBrowser = React.memo(({ onLoadTrack, onOpenProject, isCollapsed, onTogg
     const [projects, setProjects] = useState([]);
     const [activeSection, setActiveSection] = useState('library'); // 'library' | 'projects' | 'palette'
     const [isLoading, setIsLoading] = useState(false);
+
+    // Smart Rename / Batch Comment: a double-click must load the file from its new path.
+    useEffect(
+        () =>
+            onLibraryTracksChanged((changes) => setTracks((rows) => refreshTracks(rows, changes))),
+        []
+    );
 
     // Load library tracks — retries once after 3s if backend not ready on mount
     useEffect(() => {

@@ -17,6 +17,7 @@ import { log } from '../utils/log';
 import { SEARCH_SYNTAX_HINT, filterTracks } from '../utils/trackSearch';
 import { labelPlaylistsSummary } from '../utils/labelPlaylists';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
+import { refreshTracks } from '../utils/trackRefresh';
 import { useToast } from './ToastContext';
 import {
     Folder,
@@ -304,12 +305,15 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
     }, [libraryStatus?.loaded, loadAllTracks]);
 
     // Smart Rename / Batch Comment change rows and imports add some while this view stays
-    // mounted but hidden: re-read the Collection and the open playlist, or Play and the
-    // editor get the old file path and new tracks are missing. Keeps the playlist search; a late answer for a left playlist is dropped.
+    // mounted but hidden: update the Collection (read it again after an import) and re-read
+    // the open playlist (a smart one may list other tracks now), or Play and the editor get
+    // the old file path and new tracks are missing. Keeps the playlist search; a late answer
+    // for a left playlist is dropped.
     useEffect(() => {
         let current = true;
-        const stop = onLibraryTracksChanged(() => {
-            loadAllTracks();
+        const stop = onLibraryTracksChanged((changes) => {
+            if (changes.length > 0) setAllTracks((rows) => refreshTracks(rows, changes));
+            else loadAllTracks();
             if (!selectedPlaylist) return;
             api.get(`/api/playlist/${selectedPlaylist.ID}/tracks?_=${Date.now()}`)
                 .then((res) => {

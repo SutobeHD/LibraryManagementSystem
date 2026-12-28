@@ -91,6 +91,7 @@ def test_row_follows_file_and_collisions_get_free_suffixes(tmp_path: Path) -> No
         ("2", "b.mp3", "Same - Twin_2.mp3"),
         ("3", "c.aiff", "Ärzte - Straße 日本.aiff"),
     ]
+    assert [(s["id"], s["path"]) for s in res["success"]] == lib.updates
     for tid, new_path in lib.updates:
         assert Path(new_path).is_file() and lib.tracks[tid]["path"] == new_path
     assert (tmp_path / "Same - Twin.mp3").read_bytes() == b"not in the library"
