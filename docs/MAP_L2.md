@@ -6011,6 +6011,9 @@ external_track_match unit tests (external-track-match-unified-module T-1, T-3..T
 - `test_generic_core_needs_the_agreeing_artist()`
 - `test_two_core_candidates()`
 - `test_same_uploader_with_another_short_title_is_a_miss()`
+- `test_shared_suffix_does_not_make_two_titles_alike()`
+- `test_slip_in_the_version_word_still_matches()`
+- `test_title_core_drops_only_the_decoration()`
 - `test_title_core_keeps_a_name_that_looks_like_a_code()`
 - `test_dash_part_that_only_counts_keeps_the_name_in_front()`
 - `test_index_equals_brute_force_on_decorated_titles()`

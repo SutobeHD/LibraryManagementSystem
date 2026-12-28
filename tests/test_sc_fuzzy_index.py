@@ -1,11 +1,10 @@
 """SoundCloud sync matcher: the indexed matcher answers exactly like the old brute force.
 
-``_brute_force_reference`` is a verbatim copy of
-``SoundCloudSyncEngine._fuzzy_match_with_score`` before the local-library index
-(2026-11-08). Every query must return the identical ``(track_id, score)`` tuple,
+``_brute_force_reference`` is a copy of ``SoundCloudSyncEngine._fuzzy_match_with_score``
+before the local-library index (2026-11-08) plus the later title rule. Every query must return the identical ``(track_id, score)`` tuple,
 including tie-breaks (first track in dict order wins). These queries carry no length, so
-the title-core step never runs here, and none is a pair only the artist makes alike;
-both rules are covered in ``test_external_track_match.py``. The ``slow`` benchmark pins
+the title-core step never runs here; it and the title rule are covered in
+``test_external_track_match.py``. The ``slow`` benchmark pins
 the speed-up at 20k tracks x 500 SC tracks.
 """
 
@@ -21,6 +20,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from app import soundcloud_api
+from app.external_track_match import _titles_resemble
 from app.soundcloud_api import SoundCloudSyncEngine, _LocalTrackIndex
 
 
@@ -45,7 +45,7 @@ def _brute_force_reference(
             return tid, 1.0
 
         ratio = SequenceMatcher(None, sc_combined, local_combined).ratio()
-        if ratio > best_ratio and ratio >= 0.65:
+        if ratio > best_ratio and ratio >= 0.65 and _titles_resemble(sc_title.lower(), local_title):
             best_ratio = ratio
             best_match = tid
 

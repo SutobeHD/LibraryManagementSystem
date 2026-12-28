@@ -356,9 +356,10 @@ def parse_version_tag(title: str) -> VersionTag | None:
 CORE_LENGTH_TOLERANCE_S = 2.5
 #: Score of a core hit: a sure match, but not the 1.0 of an equal title.
 CORE_MATCH_SCORE = 0.9
-#: A fuzzy hit needs titles that resemble each other this much on their own. Without it
-#: the shared uploader name alone lifts two different short titles over the threshold.
-TITLE_RESEMBLANCE_MIN = 0.5
+#: A fuzzy hit needs names (without artist, promo and version words) that resemble each
+#: other this much. Without it a shared uploader or suffix such as "(Original Mix)" alone
+#: lifts two different short titles over the threshold.
+TITLE_RESEMBLANCE_MIN = 0.6
 
 _BRACKET_GROUP_RE = re.compile(r"[(\[{]([^()\[\]{}]*)[)\]}]")
 #: ``ABC001``, ``UNSR-033``, ``SK11X008``, ``ABC 001``.
@@ -368,13 +369,15 @@ _CATALOGUE_RE = re.compile(
 )
 #: Counted parts and versions look like catalogue codes but tell two recordings apart.
 _COUNTED_WORD_RE = re.compile(
-    r"(?:part|pt|vol|volume|chapter|side|track|take|mix|remix|edit|version|ver|act|phase|"
-    r"session|episode|ep|no|nr|bpm)[^a-z]*[a-z]?"
+    r"(?:part|pt|vol|volume|chapter|side|track|take|mix|remix|rmx|edit|reedit|version|ver|act|"
+    r"phase|session|episode|ep|no|nr|bpm|bootleg|rework|refix|rebuild|remaster|mashup|dub|vip|"
+    r"live|flip|demo|cut|club|radio|extended|instrumental|acapella|reprise)[^a-z]*[a-z]?"
 )
 _PROMO = (
     r"(?:free\s*(?:dl|d/l|down\s?load)s?|out\s+now|out\s+soon|buy\s*=\s*free\s*(?:dl|download)|"
     r"forthcoming|exclusive|premiere|premier)"
 )
+_PROMO_RE = re.compile(rf"\b{_PROMO}\b")
 _PROMO_GROUP_RE = re.compile(rf"\W*(?:\w+\s+)?{_PROMO}(?:\s+(?:on|at|via)\b.*|\W*\d*\W*)")
 #: "Premiere: ", "Some Channel Premiere | " in front of the name.
 _PROMO_LEAD_RE = re.compile(rf"[^:|()\[\]]{{0,30}}\b{_PROMO}\s*[:|]\s*")
@@ -421,9 +424,14 @@ _VERSION_WORDS = frozenset(
         "volume",
     ]
 )
+#: Version words that are also plain names, so they only count inside a bracket group.
+_BRACKET_VERSION_WORDS = (_VERSION_WORDS - {"original"}) | frozenset(
+    ["acoustic", "cover", "demo", "nightcore", "remake", "slowed", "snippet", "sped", "unplugged"]
+)
+#: "Title - Live at Some Place", "Title - Remastered in 2011": a version by its first words.
+_VERSION_LEAD_RE = re.compile(r"\W*(?:live\s+(?:at|from|in|on|@)(?!\w)|remaster(?:ed)?\b).*")
 #: Counters behind a name or a version word: "Part 2", "Pt.2", "Remix II".
 _COUNTER_RE = re.compile(r"\d+|[ivx]+|(?:part|pt|vol|volume)\d*")
-_PART_RE = re.compile(r"(?:part|pt|vol|volume)\d*")
 #: Names many different tracks share.
 _GENERIC_WORDS = frozenset(
     [
@@ -495,6 +503,8 @@ class TitleCore:
 
     #: Accent-folded name with every version word and remixer, no spaces or punctuation.
     key: str
+    #: ``key`` without version words and remixers; empty when the title is nothing else.
+    name: str
     #: Too short or too common to identify a track without its artist.
     generic: bool
     #: Name words found in the title but not part of the core ("Artist - ", "(feat. X)").
@@ -523,13 +533,45 @@ def _catalogue_code(text: str) -> str | None:
     return None
 
 
+def _names_version(text: str) -> bool:
+    """True when a bracket group says which version it is ("Kern Remix", "VIP2")."""
+    return any(
+        w in _BRACKET_VERSION_WORDS or w.rstrip("0123456789") in _BRACKET_VERSION_WORDS
+        for w in re.split(r"[\W_]+", text)
+    )
+
+
+def _is_version_part(part: str) -> bool:
+    """True when a dash part belongs to the title in front of it ("Kern Remix", "Part 2")."""
+    if _VERSION_LEAD_RE.fullmatch(part):
+        return True
+    words = _words(_BRACKET_GROUP_RE.sub(" ", part))
+    while len(words) > 1 and _COUNTER_RE.fullmatch(words[-1]):
+        words.pop()  # "Name Part 2", "Kern Remix 2024"; a bare "Part 2" keeps "part"
+    # Nothing but brackets ("Title - (Kern Remix)") belongs to the title as well.
+    return not words or words[-1].rstrip("0123456789") in _VERSION_WORDS
+
+
+def _name_only(parts: list[str]) -> str:
+    """The title parts without version groups, version parts and trailing version words."""
+    kept = [parts[0], *(p for p in parts[1:] if not _is_version_part(p))] if parts else []
+    text = _BRACKET_GROUP_RE.sub(
+        lambda m: " " if _names_version(m.group(1)) else m.group(0), " ".join(kept)
+    )
+    words = _words(text)
+    while len(words) > 1 and words[-1] in _VERSION_WORDS:
+        words.pop()
+    return "".join(words)
+
+
 @lru_cache(maxsize=65536)
 def title_core(title: str) -> TitleCore:
     """Reduce ``title`` to the name that identifies the recording.
 
     Removed: catalogue codes, promo wording ("[FREE DL]", "Premiere: "), "(Original Mix)",
-    "(feat. X)" and one leading "Artist - ". Version words and remixer names stay, so a
-    remix, an edit or a live take never has the core of its original.
+    "(feat. X)" and one leading "Artist - ". Version words and remixer names stay, also
+    next to promo wording ("(VIP Free Download)") or a guest ("(feat. X, Kern Remix)"), so
+    a remix, an edit or a live take does not get the core of its original.
     """
     names: set[str] = set()
     codes: set[str] = set()
@@ -542,10 +584,17 @@ def title_core(title: str) -> TitleCore:
             return " "
         feat = _FEAT_GROUP_RE.fullmatch(inner)
         if feat:
-            names.update(_name_words(feat.group(1)))
+            guests = re.split(r"[,;|/]|\s[-–—]\s", feat.group(1))  # noqa: RUF001 - real separators
+            versions = [part.strip() for part in guests if _names_version(part)]
+            for part in guests:
+                if not _names_version(part):
+                    names.update(_name_words(part))
+            return f" ({' '.join(versions)}) " if versions else " "
+        rest = _PROMO_RE.sub(" ", inner).strip(" \t-_.,:;|/*+!&")
+        if not _words(rest) or _ORIGINAL_RE.fullmatch(rest):
             return " "
-        if not inner or _PROMO_GROUP_RE.fullmatch(inner) or _ORIGINAL_RE.fullmatch(inner):
-            return " "
+        if _PROMO_GROUP_RE.fullmatch(inner):
+            return f" ({rest}) " if _names_version(rest) else " "
         return match.group(0)
 
     text = _BRACKET_GROUP_RE.sub(drop_group, _fold(title)).strip()
@@ -562,14 +611,9 @@ def title_core(title: str) -> TitleCore:
             codes.add(code)
         elif _words(part) and not (parts and _ORIGINAL_RE.fullmatch(part.strip())):
             parts.append(part)
-    if len(parts) > 1:
-        tail = _words(_BRACKET_GROUP_RE.sub(" ", parts[-1]))
-        while len(tail) > 1 and _COUNTER_RE.fullmatch(tail[-1]):
-            tail.pop()  # "Name Part 2", "Kern Remix 2024"; a bare "Part 2" keeps "part"
-        tells_version = tail and (tail[-1] in _VERSION_WORDS or _PART_RE.fullmatch(tail[-1]))
-        if len(parts) > 2 or (tail and not tells_version):
-            names.update(_name_words(parts[0]))
-            parts = parts[1:]
+    if len(parts) > 2 or (len(parts) == 2 and not _is_version_part(parts[1])):
+        names.update(_name_words(parts[0]))
+        parts = parts[1:]
 
     words = _words(" ".join(parts))
     key = "".join(words)
@@ -578,6 +622,7 @@ def title_core(title: str) -> TitleCore:
     ]
     return TitleCore(
         key=key,
+        name=_name_only(parts),
         generic=len("".join(telling)) < _CORE_MIN_CHARS,
         names=frozenset(names),
         codes=frozenset(codes),
@@ -607,20 +652,28 @@ def _artists_agree(query: tuple[str, str], local: tuple[str, str]) -> bool:
 
 
 def _titles_resemble(query_title: str, local_title: str) -> bool:
-    """False when only the artist part can have made a fuzzy pair look alike."""
-    if SequenceMatcher(None, query_title, local_title).ratio() >= TITLE_RESEMBLANCE_MIN:
+    """False when only the artist or a shared version suffix makes a fuzzy pair look alike."""
+    query, local = title_core(query_title), title_core(local_title)
+    names = SequenceMatcher(None, query.name or query.key, local.name or local.key)
+    if names.ratio() >= TITLE_RESEMBLANCE_MIN:
+        return True
+    # A version on one side only is no shared suffix: "X (Hard)" against "X (Hard Remix)".
+    if (query.name == query.key) != (local.name == local.key) and (
+        SequenceMatcher(None, query.key, local.key).ratio() >= TITLE_RESEMBLANCE_MIN
+    ):
         return True
     # "Artist - Name [ABC001]" against "Name", or a file split at the wrong dash.
-    short, long = sorted(("".join(_words(query_title)), "".join(_words(local_title))), key=len)
-    if len(short) >= _CORE_MIN_CHARS and short in long:
-        return True
+    whole = ("".join(_words(query_title)), "".join(_words(local_title)))
+    for pair in (whole, (query.name, local.name)):
+        short, long = sorted(pair, key=len)
+        if len(short) >= _CORE_MIN_CHARS and short in long:
+            return True
     # "Artist - Pt 1" against "Pt 1": too short for the containment rule.
-    for whole, other in ((query_title, local_title), (local_title, query_title)):
-        last_part = _NAME_SEPARATOR_RE.split(whole)[-1]
+    for title, other in ((query_title, local_title), (local_title, query_title)):
+        last_part = _NAME_SEPARATOR_RE.split(title)[-1]
         if _words(last_part) and _words(last_part) == _words(other):
             return True
-    query_key, local_key = title_core(query_title).key, title_core(local_title).key
-    return SequenceMatcher(None, query_key, local_key).ratio() >= TITLE_RESEMBLANCE_MIN
+    return False
 
 
 def _core_match(

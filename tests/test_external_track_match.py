@@ -307,6 +307,22 @@ def test_decorated_local_title_hits_too():
         ("Mira Voss - Glass Harbour (Extended Mix) [ABC001]", "Glass Harbour"),
         ("Mira Voss - Glass Harbour (Live) [ABC001]", "Glass Harbour"),
         ("Mira Voss - Glass Harbour - Kern Edit [ABC001]", "Glass Harbour"),
+        # The version word shares its group with promo wording or a guest, or looks like a code.
+        ("Mira Voss - Glass Harbour (VIP Free Download)", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour [Remix Free DL]", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour (Extended Free DL)", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour (Edit Free DL)", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour (Bootleg Free DL)", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour (Slowed Free DL)", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour (Live Premiere)", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour (VIP2)", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour (Dub2)", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour (Rework2)", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour (Live01)", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour - VIP2", "Glass Harbour"),
+        ("Mira Voss - Glass Harbour (feat. Bob, Kern Remix)", "Glass Harbour"),
+        ("Glass Harbour - Live at Berghain", "Slow Rain - Live at Berghain"),
+        ("Glass Harbour - Remastered in 2011", "Slow Rain - Remastered in 2011"),
     ],
 )
 def test_other_version_never_shares_the_core(title, local_title):
@@ -357,6 +373,49 @@ def test_same_uploader_with_another_short_title_is_a_miss():
     assert _match("Klangwerk Nord - Pt 1", "Klangwerk Nord", tiny, None)[0] == "t"
     # The same rule keeps a misspelt title.
     assert _match("Razzor", "Klangwerk Nord", library, 300)[0] == "t"
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        " (Original Mix)",
+        " - Original Mix",
+        " [FREE DL]",
+        " (Kern Remix)",
+        " - Extended Mix",
+        " VIP",
+    ],
+)
+def test_shared_suffix_does_not_make_two_titles_alike(suffix):
+    query, local = f"Plasma{suffix}", f"Razor{suffix}"
+    combined = [f"klangwerk nord - {title.lower()}" for title in (query, local)]
+    assert SequenceMatcher(None, *combined).ratio() >= etm.FUZZY_MATCH_THRESHOLD
+    library = {"t": _local(local, "Klangwerk Nord")}
+    for seconds in (None, 300):
+        assert _match(query, "Klangwerk Nord", library, seconds) == (None, 0.0)
+    # The same name with a slip in it still matches.
+    assert _match(f"Razzor{suffix}", "Klangwerk Nord", library, 300)[0] == "t"
+
+
+def test_slip_in_the_version_word_still_matches():
+    library = {"t": _local("Razor (Original Mix)", "Klangwerk Nord")}
+    assert _match("Razor (Original Mxi)", "Klangwerk Nord", library, 300)[0] == "t"
+    library = {"t": _local("Razor (Kern Remix)", "Klangwerk Nord")}
+    assert _match("Razor (Kern Remx)", "Klangwerk Nord", library, 300)[0] == "t"
+
+
+@pytest.mark.parametrize(
+    ("title", "same_as"),
+    [
+        ("Glass Harbour (VIP Free Download)", "Glass Harbour (VIP)"),
+        ("Glass Harbour (feat. Bob, Kern Remix)", "Glass Harbour (Kern Remix)"),
+        ("Glass Harbour (Original Mix Free DL)", "Glass Harbour"),
+        ("Glass Harbour [Label Free Download]", "Glass Harbour"),
+        ("Mira Voss - Live Forever", "Live Forever"),
+    ],
+)
+def test_title_core_drops_only_the_decoration(title, same_as):
+    assert etm.title_core(title).key == etm.title_core(same_as).key
 
 
 def test_title_core_keeps_a_name_that_looks_like_a_code():

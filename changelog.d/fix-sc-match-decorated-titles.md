@@ -1,3 +1,3 @@
 - SoundCloud:
   - Fixed: Playlist sync, preview and merge find a library track when the SoundCloud title carries extras such as "Artist - Title [ABC001]", "(Free DL)" or "Premiere:". Remixes, edits and live versions stay separate, and both lengths must agree within 2.5 seconds.
-  - Fixed: Two different short titles of the same uploader no longer count as the same track.
+  - Fixed: Two different titles count as the same track far less often when only the uploader or a suffix such as "(Original Mix)" is the same.
