@@ -8,6 +8,7 @@
     batch failed is shown too.
   - Fixed: without a loaded library the app asked for its status every second
     and redrew itself each time. It now asks every 5 s unless a load runs, and
-    redraws only when something changed.
+    redraws only when something changed. After an XML import or a new empty
+    library it asks at once.
   - Fixed: the "Live" icon of the download view turns only while a task runs.
   - Changed: the app no longer sends a heartbeat every 5 s; nothing used it.

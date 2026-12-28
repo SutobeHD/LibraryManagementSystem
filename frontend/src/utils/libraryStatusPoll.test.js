@@ -7,6 +7,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 
 import {
     SAME_LOADING_TEXT_LIMIT,
@@ -118,4 +119,19 @@ test('failed and hanging requests do not stop the poll', async () => {
     assert.equal((await run(MINUTE, { answer: () => null, isInitialLoading: true })).length, 60);
     const hang = () => new Promise(() => {});
     assert.equal((await run(MINUTE, { answer: hang, isInitialLoading: true })).length, 60);
+});
+
+test('an XML import and a new empty library ask for the status at once', () => {
+    // Neither sets the overlay nor a "Loading" text, so the poll alone would need up to 5 s.
+    const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+    const view = read('../components/XmlImportView.jsx');
+    assert.match(view, /setScanResult\(res\.data\);\s*onLibraryReplaced\?\.\(\);/);
+    assert.match(
+        view,
+        /setScanResult\(\{ tracks: 0, playlists: 0 \}\);\s*onLibraryReplaced\?\.\(\);/
+    );
+    assert.match(
+        read('../main.jsx'),
+        /<XmlImportView onLibraryReplaced=\{checkLibraryStatus\} \/>/
+    );
 });

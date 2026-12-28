@@ -3683,7 +3683,7 @@ Waveform editor used by Ranking mode (simpleMode): master + overview WaveSurfer,
 
 ### `frontend/src/components/XmlImportView.jsx`
 
-*(no module docstring)*
+XML mode, "Import": loads a Rekordbox XML as the library (POST /api/xml/import).
 
 ### `frontend/src/components/artistHub/ArtistDetail.jsx`
 

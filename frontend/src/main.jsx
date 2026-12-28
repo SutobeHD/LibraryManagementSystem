@@ -1265,7 +1265,7 @@ const App = () => {
                     {/* Everything else mounts only while its tab is active. */}
                     {activeTab === 'xml' && (
                         <ViewPane key="eb-xml">
-                            <XmlImportView />
+                            <XmlImportView onLibraryReplaced={checkLibraryStatus} />
                         </ViewPane>
                     )}
                     {activeTab === 'insights' && (
