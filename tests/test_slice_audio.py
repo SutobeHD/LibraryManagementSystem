@@ -82,3 +82,36 @@ def test_a_failed_slice_leaves_no_partial_file(exports, source, monkeypatch, out
     with pytest.raises((RuntimeError, OSError)):
         AudioEngine.slice_audio(source, 0, 1)
     assert list(exports.iterdir()) == []
+
+
+def test_the_start_clears_what_a_crash_left_behind(exports, tmp_path, monkeypatch):
+    main = pytest.importorskip("app.main")
+    import asyncio
+    import tempfile
+
+    async def _no_scheduler() -> None:
+        return None
+
+    temp = tmp_path / "temp"
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setattr(main, "MUSIC_DIR", tmp_path / "none")
+    monkeypatch.setattr(main.download_registry, "init_registry", lambda: None)
+    monkeypatch.setattr(main.db, "load_library", lambda: None)
+    monkeypatch.setattr(main, "_start_folder_watcher", lambda: None)
+    monkeypatch.setattr(main, "_artist_sync_scheduler", _no_scheduler)
+    monkeypatch.setattr(main, "_artist_sync_task", None)
+    day = 86_400
+    gone = [
+        _aged(exports / "slice_1790000000000_0a1b2c3d.wav", day),
+        _aged(temp / "rbpro_beats_old.wav", day),
+    ]
+    kept = [
+        _aged(exports / "My Edit.wav", day),
+        _aged(temp / "rbpro_beats_young.wav", 60),  # a second backend may be using it
+        _aged(temp / "tmp123.wav", day),  # another program's
+    ]
+
+    asyncio.run(main._on_startup())
+
+    assert not any(p.exists() for p in gone)
+    assert all(p.exists() for p in kept)
