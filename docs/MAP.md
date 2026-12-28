@@ -187,9 +187,13 @@
 | `frontend/src/components/daw/projectSave.test.js` | DAW Save never replaces another project on a first save. |
 | `frontend/src/components/daw/shortcutMatch.js` | shortcutMatch — pure key handling for the DJ Edit DAW shortcuts: combo matching, the saved-binding merge, and… |
 | `frontend/src/components/daw/shortcutMatch.test.js` | Tests for the DAW shortcut key handling (shortcutMatch.js). |
+| `frontend/src/components/daw/timeline/bitmapSwap.js` | Put `next` into the ref and free the bitmap it replaces. |
+| `frontend/src/components/daw/timeline/lodStep.js` | Level of detail (LOD) of the timeline waveform, picked from the frame time. |
+| `frontend/src/components/daw/timeline/lodStep.test.js` | *(no module docstring)* |
 | `frontend/src/components/daw/timeline/useTimelineEvents.js` | useTimelineEvents — Event-handler layer for DawTimeline Owns: - Hit-testing for cue flags (hot + memory) - Mo… |
 | `frontend/src/components/daw/timeline/useTimelineLayout.js` | useTimelineLayout — Layout / sizing layer for DawTimeline Owns: - ResizeObserver subscription on the containe… |
 | `frontend/src/components/daw/timeline/useTimelineRender.js` | useTimelineRender — Rendering layer for DawTimeline Owns: - State-sync effect (React state → mutable ds.curre… |
+| `frontend/src/components/daw/timeline/useTimelineRender.test.js` | Runs the real render hook with a fake clock: React, the audio engine and the canvas are stubs, so what counts… |
 | `frontend/src/components/daw/useDawKeyhandlers.js` | useDawKeyhandlers — Pure key-event handlers for the DJ Edit DAW. |
 | `frontend/src/components/daw/useDawProject.js` | useDawProject — Project persistence hook for the DJ Edit DAW Owns: • File input ref used by the hidden <input… |
 | `frontend/src/components/daw/useDawShortcuts.js` | useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW. |
