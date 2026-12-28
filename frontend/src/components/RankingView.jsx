@@ -20,6 +20,7 @@ import {
     Volume2,
 } from 'lucide-react';
 import WaveformEditor from './WaveformEditor';
+import { confirmModal } from './ConfirmModal';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
 import { isSameSelection, refreshTrack, refreshTracks } from '../utils/trackRefresh';
 import { useContextMenu } from './shared/ContextMenu';
@@ -40,10 +41,12 @@ import {
     SERVICE_MARK,
     changedFields,
     changedMyTags,
+    createLeaveGuard,
     createSaveGate,
     emptyQueueText,
     followRow,
     formOf,
+    hasUnsavedEdits,
     queueProgress,
     rankingQueue,
     rankingScreen,
@@ -153,6 +156,15 @@ const SERVICE_MARK_TITLE = `Sets ${SERVICE_MARK.Rating} stars and the color ${SE
 const SAVE_TOAST = { id: 'ranking-save' };
 const SAVE_WARNING_TOAST = { ...SAVE_TOAST, icon: '⚠️', duration: 6000 };
 
+const askDiscard = () =>
+    confirmModal({
+        title: 'Discard changes?',
+        message: 'Your changes to this track are not saved.',
+        confirmLabel: 'Discard',
+        cancelLabel: 'Keep editing',
+        danger: true,
+    });
+
 const RankingView = ({ libraryStatus, appMode, active = true }) => {
     const [tree, setTree] = useState([]);
     const [selectedPlaylist, setSelectedPlaylist] = useState(null);
@@ -172,6 +184,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     // Counts source changes and exits: an answer from an earlier run changes nothing.
     const runRef = React.useRef(0);
     const [saveGate] = useState(createSaveGate);
+    const [leaveGuard] = useState(() => createLeaveGuard(askDiscard));
     const shownTrackRef = React.useRef(null);
     // Track ID -> fields sent in a save that failed; Skip and Previous keep them.
     const unsureFieldsRef = React.useRef(new Map());
@@ -218,7 +231,8 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     useHotkeys(
         'space',
         (e) => {
-            if (!currentTrack) return;
+            // In the "Discard changes?" dialog space belongs to its buttons.
+            if (!currentTrack || leaveGuard.asking()) return;
             e.preventDefault();
             // Auto-repeat of a held key would save track after track.
             if (!e.repeat) saveAndNext();
@@ -393,19 +407,32 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         return runRef.current;
     };
 
+    const editedFields = { Rating: rating, ColorID: colorId, Comment: comment, Genre: genre };
+    const isUnsaved = () =>
+        hasUnsavedEdits(currentTrack, editedFields, storedMyTagIds, trackMyTagIds);
+
+    const previousTrack = () => {
+        if (currentIndex === 0) return;
+        // Read at the end: a batch can change the rows while the question is open.
+        leaveGuard.leave(isUnsaved(), () => showTrack(queueRef.current, currentIndex - 1));
+    };
+
     const exitRanking = () => {
-        startRun();
-        setSelectedPlaylist(null);
+        // A running save already has the edits and goes on after the exit.
+        leaveGuard.leave(!saveGate.busy() && isUnsaved(), () => {
+            startRun();
+            setSelectedPlaylist(null);
+        });
     };
 
     const saveAndNext = async () => {
-        if (!currentTrack || saveGate.busy()) return;
+        if (!currentTrack || saveGate.busy() || leaveGuard.asking()) return;
         setIsSaving(true);
         setSaveError(null);
         const run = runRef.current;
         const fields = changedFields(
             currentTrack,
-            { Rating: rating, ColorID: colorId, Comment: comment, Genre: genre },
+            editedFields,
             unsureFieldsRef.current.get(currentTrack.ID)
         );
         const myTagIds = myTagSupported ? changedMyTags(storedMyTagIds, trackMyTagIds) : null;
@@ -441,7 +468,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     };
 
     const skipTrack = () => {
-        if (!saveGate.busy()) showTrack(queue, currentIndex + 1);
+        if (!saveGate.busy() && !leaveGuard.asking()) showTrack(queue, currentIndex + 1);
     };
 
     const handleSelectSource = async (item) => {
@@ -674,9 +701,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
                         <div className="flex items-center justify-between gap-4 mb-10 px-1">
                             <div className="flex items-center gap-4">
                                 <button
-                                    onClick={() => {
-                                        if (currentIndex > 0) showTrack(queue, currentIndex - 1);
-                                    }}
+                                    onClick={previousTrack}
                                     disabled={isSaving}
                                     className="text-ink-muted hover:text-ink-primary p-2 transition-colors"
                                     title="Previous track"

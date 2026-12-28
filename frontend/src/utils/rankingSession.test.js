@@ -9,10 +9,12 @@ import assert from 'node:assert/strict';
 import {
     changedFields,
     changedMyTags,
+    createLeaveGuard,
     createSaveGate,
     emptyQueueText,
     followRow,
     formOf,
+    hasUnsavedEdits,
     queueProgress,
     rankingQueue,
     rankingScreen,
@@ -199,6 +201,53 @@ test('My Tags are sent only when they were read and changed', () => {
     assert.equal(changedMyTags(['1', '2'], ['2', '1']), null);
     assert.deepEqual(changedMyTags(['1'], ['1', '2']), ['1', '2']);
     assert.deepEqual(changedMyTags(['1'], []), []);
+});
+
+test('edits count as unsaved only while they differ from the loaded track', () => {
+    const track = { ID: '7', ...FIELDS };
+    const form = formOf(track);
+    assert.equal(hasUnsavedEdits(track, form, ['1'], ['1']), false);
+    const edits = { Rating: 5, ColorID: 0, Comment: '', Genre: 'House' };
+    for (const [key, value] of Object.entries(edits)) {
+        assert.equal(hasUnsavedEdits(track, { ...form, [key]: value }, ['1'], ['1']), true, key);
+        assert.equal(hasUnsavedEdits(track, { ...form, [key]: form[key] }, ['1'], ['1']), false);
+    }
+    const bare = { ID: '8', Rating: null, Comment: null };
+    assert.equal(hasUnsavedEdits(bare, formOf(bare), null, null), false, 'empty columns');
+    assert.equal(hasUnsavedEdits(null, form, null, null), false, 'no track shown');
+});
+
+test('My Tags count as unsaved when changed, not while they load', () => {
+    const track = { ID: '7', ...FIELDS };
+    const form = formOf(track);
+    assert.equal(hasUnsavedEdits(track, form, ['1'], ['1', '2']), true);
+    assert.equal(hasUnsavedEdits(track, form, ['1'], []), true);
+    assert.equal(hasUnsavedEdits(track, form, ['1', '2'], ['2', '1']), false);
+    assert.equal(hasUnsavedEdits(track, form, null, null), false);
+    assert.equal(hasUnsavedEdits(track, { ...form, Rating: 1 }, null, null), true);
+});
+
+test('leaving asks once, and only for unsaved edits', async () => {
+    const answers = [];
+    const guard = createLeaveGuard(() => new Promise((resolve) => answers.push(resolve)));
+    const steps = [];
+
+    guard.leave(false, () => steps.push('clean'));
+    assert.deepEqual([steps, answers.length], [['clean'], 0]);
+
+    const kept = guard.leave(true, () => steps.push('kept'));
+    assert.equal(guard.asking(), true);
+    await guard.leave(true, () => steps.push('second press'));
+    await guard.leave(false, () => steps.push('second press'));
+    assert.equal(answers.length, 1);
+    answers[0](false);
+    await kept;
+    assert.deepEqual([steps, guard.asking()], [['clean'], false]);
+
+    const dropped = guard.leave(true, () => steps.push('discarded'));
+    answers[1](true);
+    await dropped;
+    assert.deepEqual([steps, guard.asking()], [['clean', 'discarded'], false]);
 });
 
 test('an XML row is ranked in stars and written back on the XML scale', async () => {
