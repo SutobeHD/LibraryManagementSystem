@@ -8,6 +8,8 @@ import toast from 'react-hot-toast';
 import { confirmModal } from './ConfirmModal';
 import { promptModal } from './PromptModal';
 import { assignArtistModal } from './artistHub/AssignArtistModal';
+import ExtBadge from './extended/ExtBadge';
+import { extendedVersionsModal } from './extended/ExtendedVersionsModal';
 import { log } from '../utils/log';
 import { ANALYZE_FULL_TIMEOUT_MS, TRACK_TABLE_TEXT_COL_MIN_PX } from '../config/constants';
 import { askAnalysisDepth } from './analysisDepth';
@@ -394,6 +396,7 @@ const TrackTable = ({
             analyze: (t) => analyzeTrack(t, rowActions.patched),
             openSoundCloud,
             assignArtist: (t) => assignArtistModal({ track: t }),
+            longerVersions: (t) => extendedVersionsModal({ track: t }),
             contextActions,
             playlists: availablePlaylists,
             addToPlaylist: onAddToPlaylist,
@@ -613,7 +616,10 @@ const TrackRow = memo(function TrackRow({
                     className="tt-title p-1 px-2 font-medium text-ink-primary group-hover:text-amber2 transition-colors truncate"
                     title={t.Title}
                 >
-                    {t.Title}
+                    <span className="flex items-center gap-1.5">
+                        <span className="truncate">{t.Title}</span>
+                        <ExtBadge track={t} trackId={trackIdOf(t)} />
+                    </span>
                 </td>
             )}
             {visible.has('Artist') && (

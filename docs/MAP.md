@@ -150,6 +150,7 @@
 |------|---------|
 | `frontend/src/api/api.js` | ─── EC2: Runtime detection of Tauri context ─────────────────────────────────── |
 | `frontend/src/api/backendRestart.js` | Restart the Python backend and move the UI over to the new process. |
+| `frontend/src/api/extendedFinder.js` | Longer versions of the own tracks — `/api/extended/*` (app/extended_finder/routes.py). |
 | `frontend/src/api/metadataFixer.js` | metadataFixer — HTTP surface of the metadata (artist/title) fixer. |
 | `frontend/src/api/quality.js` | Quality audit A-D — `/api/quality/*` (app/quality_audit/routes.py). |
 | `frontend/src/api/qualityPages.js` | Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX rows per request and answers 422… |
@@ -210,6 +211,7 @@
 | `frontend/src/components/editor/useEditorPersistence.js` | useEditorPersistence - .rbep project save / list / load Talks to backend endpoints: - POST /api/projects/save… |
 | `frontend/src/components/editor/useEditorPlayback.js` | useEditorPlayback - Audio loading + playback engine + render/export Owns: - audioContextRef, sourceBufferRef,… |
 | `frontend/src/components/editor/useEditorRegions.js` | useEditorRegions - Region/palette/marker/zoom/snap/grid handlers. |
+| `frontend/src/components/extended/bandStyle.js` | *(no module docstring)* |
 | `frontend/src/components/format-swap/exportCopies.js` | Texts of the export-copies section (format converter, "Advanced"). |
 | `frontend/src/components/format-swap/exportCopies.test.js` | node:test — `node --test frontend/src/components/format-swap/exportCopies.test.js` |
 | `frontend/src/components/format-swap/rollbackCopy.js` | The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback). |
@@ -245,6 +247,7 @@
 | `frontend/src/config/tagTaxonomy.test.js` | node --test frontend/src/config/tagTaxonomy.test.js Pure module, imports carry extensions — no resolver neede… |
 | `frontend/src/hooks/useAnnounceImports.js` | useAnnounceImports — tells the kept-alive views that a background task brought tracks into the library (utils… |
 | `frontend/src/hooks/useAnnounceImports.test.js` | node --test frontend/src/hooks/useAnnounceImports.test.js When a finished import makes the Library view re-re… |
+| `frontend/src/hooks/useExtendedVersions.js` | React side of the longer-versions store (utils/extendedStore.js): one store for the app. |
 | `frontend/src/hooks/useLibraryNotices.js` | Shows what the backend did to the XML library file on its own: another program had replaced it (a dated copy … |
 | `frontend/src/hooks/useLoadedRow.js` | The track row whose audio a player has loaded. |
 | `frontend/src/hooks/useTaskPolling.js` | useTaskPolling — one shared poller per endpoint for background-task status. |
@@ -258,6 +261,10 @@
 | `frontend/src/utils/downloadFormat.test.js` | node:test — `node --test frontend/src/utils/downloadFormat.test.js` |
 | `frontend/src/utils/duplicateMaster.js` | Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)"). |
 | `frontend/src/utils/duplicateMaster.test.js` | Default master of a duplicate group: the scan's reference beats the library bitrate. |
+| `frontend/src/utils/extendedStore.js` | What the app knows about longer versions, once for every view: the EXT marks (track ID → 'high' | 'medium') a… |
+| `frontend/src/utils/extendedStore.test.js` | node:test — `node --test frontend/src/utils/extendedStore.test.js` |
+| `frontend/src/utils/extendedVersions.js` | Pure helpers for the longer versions of a track (EXT mark, dialog, overview): which hits are shown, and every… |
+| `frontend/src/utils/extendedVersions.test.js` | node:test — `node --test frontend/src/utils/extendedVersions.test.js` |
 | `frontend/src/utils/insightsStats.js` | Insights dashboard numbers, derived from the library track list (`GET /api/library/tracks?light=true`). |
 | `frontend/src/utils/insightsStats.test.js` | 30 rare keys first in track order, the common key last: the grid used to show |
 | `frontend/src/utils/labelPlaylists.js` | Toast for a `POST /api/library/smart-playlists` answer (`app/services.py` `_generate_label_playlists`): one l… |
@@ -354,6 +361,9 @@
 | `frontend/src/components/editor/Palette.jsx` | Palette - Drag & Drop clipboard for audio regions A side panel with slots for storing region copies. |
 | `frontend/src/components/editor/RegionBlock.jsx` | RegionBlock - Visual representation of an audio region on the timeline Displays the waveform, envelope overla… |
 | `frontend/src/components/editor/TimelineCanvas.jsx` | TimelineCanvas - Main editing canvas for the non-destructive audio editor Features: - Zoomable timeline with … |
+| `frontend/src/components/extended/ExtBadge.jsx` | ExtBadge — the small "EXT" mark next to a title in every track table: a longer version of this track is known. |
+| `frontend/src/components/extended/ExtendedVersionsModal.jsx` | extendedVersionsModal — the longer versions of one track, from the EXT mark, the track menu or the overview. |
+| `frontend/src/components/extended/ExtendedVersionsView.jsx` | ExtendedVersionsView — Utilities → "Longer Versions" (feature extended-remix-finder). |
 | `frontend/src/components/format-swap/ExportCopiesPanel.jsx` | ExportCopiesPanel — the "Advanced" section of the format converter: write copies of the picked scope into a f… |
 | `frontend/src/components/format-swap/ScopeBucketPicker.jsx` | ScopeBucketPicker — 4-bucket scope chooser for the Format Converter. |
 | `frontend/src/components/settings/SettingsAnalysis.jsx` | SettingsAnalysis — Analysis depth, ranking filter, library insight thresholds. |

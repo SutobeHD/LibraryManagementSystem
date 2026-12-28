@@ -2539,6 +2539,17 @@ Restart the Python backend and move the UI over to the new process.
 - `waitForBackend()` — Resolves to `true` once the backend answers `/api/system/health`, `false` after BACKEND_WAIT_TIMEOU…
 - `restartBackend()` — Restart the backend; resolves to `true` once the UI talks to the new process.
 
+### `frontend/src/api/extendedFinder.js`
+
+Longer versions of the own tracks — `/api/extended/*` (app/extended_finder/routes.py).
+
+- `fetchExtendedTrack()` — export const fetchExtendedList = (params = {}) => fetchAllItems((page) => fetchPage({ ...params, ..…
+- `fetchExtendedBadges()`
+- `fetchExtendedStatus()`
+- `startExtendedScan()`
+- `stopExtendedScan()`
+- `fetchLibraryRow()` — export const decideExtended = (trackId, hit, decision, undo = false) => api .post( `/api/extended/$…
+
 ### `frontend/src/api/metadataFixer.js`
 
 metadataFixer — HTTP surface of the metadata (artist/title) fixer.
@@ -3023,6 +3034,10 @@ useEditorRegions - Region/palette/marker/zoom/snap/grid handlers.
 
 - `useEditorRegions()`
 
+### `frontend/src/components/extended/bandStyle.js`
+
+*(no module docstring)*
+
 ### `frontend/src/components/format-swap/exportCopies.js`
 
 Texts of the export-copies section (format converter, "Advanced").
@@ -3310,6 +3325,11 @@ Frontend-wide constants.
 - `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
 - `LIBRARY_NOTICE_TOAST_MS()`
 - `LIBRARY_NOTICE_SEEN_KEY()`
+- `EXTENDED_POLL_MS()` — Longer versions (/api/extended/*, app/extended_finder/): progress poll of a running SoundCloud sear…
+- `EXTENDED_MAX_POLL_FAILURES()`
+- `EXTENDED_LIST_REFRESH_MS()`
+- `EXTENDED_PAGE_MAX()`
+- `EXTENDED_LIST_TIMEOUT_MS()`
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -3339,6 +3359,13 @@ useAnnounceImports — tells the kept-alive views that a background task brought
 ### `frontend/src/hooks/useAnnounceImports.test.js`
 
 node --test frontend/src/hooks/useAnnounceImports.test.js When a finished import makes the Library view re-read its list: once per batch, n…
+
+### `frontend/src/hooks/useExtendedVersions.js`
+
+React side of the longer-versions store (utils/extendedStore.js): one store for the app.
+
+- `extendedStore()`
+- `useExtBadge()` — export const useExtendedState = () => useSyncExternalStore(extendedStore.subscribe, extendedStore.g…
 
 ### `frontend/src/hooks/useLibraryNotices.js`
 
@@ -3430,6 +3457,35 @@ Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
 ### `frontend/src/utils/duplicateMaster.test.js`
 
 Default master of a duplicate group: the scan's reference beats the library bitrate.
+
+### `frontend/src/utils/extendedStore.js`
+
+What the app knows about longer versions, once for every view: the EXT marks (track ID → 'high' | 'medium') and the SoundCloud search.
+
+- `createExtendedStore()`
+
+### `frontend/src/utils/extendedStore.test.js`
+
+node:test — `node --test frontend/src/utils/extendedStore.test.js`
+
+### `frontend/src/utils/extendedVersions.js`
+
+Pure helpers for the longer versions of a track (EXT mark, dialog, overview): which hits are shown, and every text made from numbers.
+
+- `BANDS()` — Pure helpers for the longer versions of a track (EXT mark, dialog, overview): which hits are shown,…
+- `lengthText()` — export const BAND_TEXT = { high: { label: 'High', tip: 'Very likely a longer version of the same tr…
+- `longerText()`
+- `hitKey()`
+- `bestHit()` — export const visibleHits = (hits, { showLow = false, showDismissed = false } = {}) => (hits ??
+- `overviewRows()` — The rows of the overview: `{ track, hits, best }`, surest first, then by artist and title.
+- `withLibraryRows()` — Library rows for the track table, in the order of `rows`, each with its `extended` entry.
+- `isRunning()`
+- `jobSummary()` — export const progressOf = (job, stopping = false) => { const pct = job.total ?
+- `fetchAllItems()` — export const extendedErrorText = (error, fallback) => { const status = error?.response?.status; con…
+
+### `frontend/src/utils/extendedVersions.test.js`
+
+node:test — `node --test frontend/src/utils/extendedVersions.test.js`
 
 ### `frontend/src/utils/insightsStats.js`
 
@@ -3927,6 +3983,18 @@ RegionBlock - Visual representation of an audio region on the timeline Displays 
 ### `frontend/src/components/editor/TimelineCanvas.jsx`
 
 TimelineCanvas - Main editing canvas for the non-destructive audio editor Features: - Zoomable timeline with beat grid overlay - Region blo…
+
+### `frontend/src/components/extended/ExtBadge.jsx`
+
+ExtBadge — the small "EXT" mark next to a title in every track table: a longer version of this track is known.
+
+### `frontend/src/components/extended/ExtendedVersionsModal.jsx`
+
+extendedVersionsModal — the longer versions of one track, from the EXT mark, the track menu or the overview.
+
+### `frontend/src/components/extended/ExtendedVersionsView.jsx`
+
+ExtendedVersionsView — Utilities → "Longer Versions" (feature extended-remix-finder).
 
 ### `frontend/src/components/format-swap/ExportCopiesPanel.jsx`
 

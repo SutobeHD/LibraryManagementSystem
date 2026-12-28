@@ -49,6 +49,7 @@ import {
     ImageOff,
     Library,
     BadgeCheck,
+    Maximize2,
     Wand2,
     MessageSquare,
 } from 'lucide-react';
@@ -61,6 +62,7 @@ import toast from 'react-hot-toast';
 import { ConfirmModalRoot, confirmModal } from './components/ConfirmModal';
 import { PromptModalRoot, promptModal } from './components/PromptModal';
 import { AssignArtistModalRoot } from './components/artistHub/AssignArtistModal';
+import { ExtendedVersionsRoot } from './components/extended/ExtendedVersionsModal';
 import GlobalContextMenu from './components/shared/GlobalContextMenu';
 import { log } from './utils/log';
 import {
@@ -91,6 +93,7 @@ const DuplicateView = lazy(() => import('./components/DuplicateView'));
 const UtilitiesView = lazy(() => import('./components/UtilitiesView'));
 const InsightsView = lazy(() => import('./components/InsightsView'));
 const QualityAuditView = lazy(() => import('./components/QualityAuditView'));
+const ExtendedVersionsView = lazy(() => import('./components/extended/ExtendedVersionsView'));
 
 import api from './api/api';
 import { waitForBackend } from './api/backendRestart';
@@ -213,6 +216,7 @@ const buildWorkspaces = (libraryStatus) => [
             { tab: 'util-lost', label: 'Lost', icon: PlayCircle },
             { tab: 'util-no_artwork', label: 'No Cover', icon: ImageOff },
             { tab: 'quality-audit', label: 'Quality A-D', icon: BadgeCheck },
+            { tab: 'extended-versions', label: 'Longer Versions', icon: Maximize2 },
             { tab: 'insights', label: 'Insights', icon: BarChart3 },
         ],
     },
@@ -245,6 +249,7 @@ const TAB_WORKSPACE = {
     'util-lost': 'utilities',
     'util-no_artwork': 'utilities',
     'quality-audit': 'utilities',
+    'extended-versions': 'utilities',
     insights: 'utilities',
 };
 
@@ -1354,6 +1359,16 @@ const App = () => {
                             <QualityAuditView libraryStatus={libraryStatus} />
                         </ViewPane>
                     )}
+                    {activeTab === 'extended-versions' && (
+                        <ViewPane key="eb-extended-versions">
+                            <ExtendedVersionsView
+                                libraryStatus={libraryStatus}
+                                onSelectTrack={handleTrackSelect}
+                                onEditTrack={handleTrackEdit}
+                                onPlayTrack={handlePlayTrack}
+                            />
+                        </ViewPane>
+                    )}
                     {activeTab === 'soundcloud' && (
                         <ViewPane key="eb-soundcloud">
                             <SoundCloudView />
@@ -1400,6 +1415,7 @@ const App = () => {
 
             {/* Live import-progress banner (auto-hides when no active task) */}
             <ImportProgressBanner onOpenManager={() => setActiveTab('downloads')} />
+            <ExtendedVersionsRoot libraryStatus={libraryStatus} onPlayTrack={handlePlayTrack} />
         </div>
     );
 };

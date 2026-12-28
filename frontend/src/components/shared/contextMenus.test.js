@@ -239,6 +239,7 @@ test('track menu keeps every action of the old popup, in order', () => {
         '|',
         'soundcloud',
         'assign-artist',
+        'longer-versions',
         '|',
         'exclude',
         '|',
@@ -271,6 +272,16 @@ test('track menu keeps every action of the old popup, in order', () => {
         ['exclude', TRACK],
         ['addToPlaylist', '8', '42'],
     ]);
+});
+
+test('track menu: longer versions opens for the row, greyed out without an id', () => {
+    const opened = [];
+    const menu = (track) =>
+        byId(trackMenuItems(track, { longerVersions: (t) => opened.push(t) }), 'longer-versions');
+    menu(TRACK).onSelect();
+    assert.deepEqual(opened, [TRACK]);
+    assert.equal(menu(TRACK).disabled, false);
+    assert.equal(menu({ Title: 'x' }).disabled, true);
 });
 
 test('track menu without optional handlers leaves no dangling separators', () => {

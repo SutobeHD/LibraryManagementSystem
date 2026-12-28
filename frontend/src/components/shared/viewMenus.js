@@ -22,6 +22,7 @@ import {
     HardDrive,
     LogIn,
     ListMusic,
+    Maximize2,
     Pause,
     Play,
     Plus,
@@ -113,6 +114,13 @@ export function trackMenuItems(track, a) {
             icon: UserPlus,
             disabled: track?.id == null && track?.ID == null,
             onSelect: () => a.assignArtist(track),
+        },
+        a.longerVersions && {
+            id: 'longer-versions',
+            label: 'Längere Versionen…',
+            icon: Maximize2,
+            disabled: track?.id == null && track?.ID == null,
+            onSelect: () => a.longerVersions(track),
         },
         // View-specific actions (e.g. the artist page's exclude / re-role).
         sep,
