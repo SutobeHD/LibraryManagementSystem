@@ -1,0 +1,2 @@
+- Duplicate finder:
+  - Fixed: A duplicate scan that is cancelled or fails brings the last finished result back, with its own finish time and a note, instead of an empty page. It is also still there after a page change or a reload, however many scans were cancelled since.

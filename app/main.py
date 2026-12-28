@@ -8875,10 +8875,19 @@ def _dup_running_job() -> str | None:
     return None
 
 
+def _last_done_dup_job() -> str | None:
+    """The newest scan that has a result: what the view shows after a cancelled or failed one."""
+    done = [k for k, j in _dup_jobs.items() if j.get("status") == "done"]
+    return max(done, key=lambda k: _dup_jobs[k].get("start_time") or 0, default=None)
+
+
 def _prune_dup_jobs() -> None:
+    """Drop the oldest finished jobs, never the last result: cancelled scans must not push it out."""
+    last_done = _last_done_dup_job()
     finished = [k for k, j in _dup_jobs.items() if j.get("status") != "running"]
     for job_id in finished[: max(0, len(finished) - _DUP_JOBS_KEPT)]:
-        _dup_jobs.pop(job_id, None)
+        if job_id != last_done:
+            _dup_jobs.pop(job_id, None)
 
 
 async def _run_duplicate_scan(job_id: str, track_paths: list[str]) -> None:
@@ -9015,13 +9024,17 @@ async def duplicates_latest():
     """
     The newest duplicate scan (running or finished) so a view can re-attach.
 
-    Returns: {status, data: {job_id, ...job} | null}
+    last_done_job_id: the last scan with a result while the newest one has none
+    (running, cancelled, error); null when the newest is done or no result exists.
+
+    Returns: {status, data: {job_id, last_done_job_id, ...job} | null}
     """
     if not _dup_jobs:
         return {"status": "ok", "data": None}
     job_id, job = max(_dup_jobs.items(), key=lambda kv: kv[1].get("start_time") or 0)
+    last_done = None if job.get("status") == "done" else _last_done_dup_job()
     job = await asyncio.to_thread(_dup_job_with_current_plays, job)
-    return {"status": "ok", "data": {"job_id": job_id, **job}}
+    return {"status": "ok", "data": {"job_id": job_id, "last_done_job_id": last_done, **job}}
 
 
 @app.get("/api/duplicates/results")
