@@ -139,8 +139,9 @@ optionen = [
   "Nicht bauen",
 ]
 empfehlung = "Freigeben: alles, Schritt für Schritt - jeder Schritt lässt sich einzeln zurücknehmen. Die Texte bleiben Englisch wie der Rest der App."
-status = "offen"
-datum = "2026-12-26"
+antwort = "Freigeben: alles, Schritt für Schritt (im Chat: 'Meldungen so umbauen')"
+status = "beantwortet"
+datum = "2026-12-28"
 feature = "toast-notification-ux"
 gate = "toast-notification-ux"
 
