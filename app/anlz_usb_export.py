@@ -12,7 +12,8 @@ are byte-identical to Rekordbox's export after this transform.
 
 Every other tag (PQTZ/PQT2 grid, PWAV..PWV7 waveforms, PVBR) rides through
 byte-for-byte, and so does the 28-byte PMAI header except `len_file`. The PCOB/PCO2
-cue lists do too unless the caller passes the library's cues (`app/usb_cues.py`). Which source the files come from is the caller's choice.
+cue lists do too unless the caller passes the library's cues (`app/usb_cues.py`).
+Which source the files come from is the caller's choice.
 """
 
 from __future__ import annotations
