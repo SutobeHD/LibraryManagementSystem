@@ -266,6 +266,8 @@
 | `frontend/src/utils/renderOutcome.test.js` | *(no module docstring)* |
 | `frontend/src/utils/renderPayload.js` | What the export dialog sends to POST /api/audio/render, and the name it saves under. |
 | `frontend/src/utils/renderPayload.test.js` | *(no module docstring)* |
+| `frontend/src/utils/renderRequest.js` | POST /api/audio/render, the one way both export dialogs start it. |
+| `frontend/src/utils/renderRequest.test.js` | Behaves like the axios client: 30 ms default timeout, 0 = none. |
 | `frontend/src/utils/rowOverrides.js` | Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id -> {base, fields, merged} map… |
 | `frontend/src/utils/rowOverrides.test.js` | rowOverrides: an edit made in the table survives a batch rename / comment of the same row, a reload of the li… |
 | `frontend/src/utils/settingsEvents.js` | settingsEvents — app-wide notice that /api/settings was saved. |

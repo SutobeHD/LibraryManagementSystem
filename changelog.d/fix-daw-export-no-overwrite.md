@@ -8,3 +8,6 @@
   - Fixed: the Library lists an MP3 or FLAC export right away, without reloading the
     page.
   - Fixed: a failed or hanging export leaves no partial file behind.
+  - Fixed: a slow MP3 or FLAC export is no longer reported as failed after 3 minutes
+    while it still finishes in the background. After 30 seconds the dialog says that
+    it is still working.

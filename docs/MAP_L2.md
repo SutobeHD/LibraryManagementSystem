@@ -3100,7 +3100,8 @@ Frontend-wide constants.
 - `BACKEND_WAIT_POLL_MS()` — Waiting for the backend to answer (boot read of the remembered mode, restart without the desktop su…
 - `BACKEND_WAIT_TIMEOUT_MS()`
 - `BACKEND_HEALTH_TIMEOUT_MS()` — Axios timeout of one /api/system/health probe during that wait.
-- `RENDER_API_TIMEOUT_MS()` — Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
+- `RENDER_SLOW_NOTICE_MS()` — Server-side audio render (/api/audio/render): the request itself has no timeout, see utils/renderRe…
+- `RENDER_DOWNLOAD_TIMEOUT_MS()` — Axios timeout for fetching the finished file from /exports.
 - `LIBRARY_NOTE_TOAST_MS()` — Toast time for "file saved, but not in the library: <reason>" - longer than the default because the…
 - `BLOB_URL_REVOKE_DELAY_MS()` — Delay before we revoke a generated blob: URL after triggering a download.
 - `TOAST_DURATION_LONG_MS()` — Duration for long-form error toasts that the user needs time to read (full failure paths in DAW / e…
@@ -3398,6 +3399,16 @@ What the export dialog sends to POST /api/audio/render, and the name it saves un
 ### `frontend/src/utils/renderPayload.test.js`
 
 *(no module docstring)*
+
+### `frontend/src/utils/renderRequest.js`
+
+POST /api/audio/render, the one way both export dialogs start it.
+
+- `requestRender()` — Render an edit and wait for the backend's answer, however long it takes.
+
+### `frontend/src/utils/renderRequest.test.js`
+
+Behaves like the axios client: 30 ms default timeout, 0 = none.
 
 ### `frontend/src/utils/rowOverrides.js`
 

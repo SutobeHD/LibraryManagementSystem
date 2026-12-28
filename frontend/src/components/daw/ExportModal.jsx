@@ -23,7 +23,8 @@ import { announceLibraryTracksChanged } from '../../utils/libraryEvents';
 import { log } from '../../utils/log';
 import { libraryOutcome, renderErrorText } from '../../utils/renderOutcome';
 import { saveUnderFreeName, timelineCuts, volumeSteps } from '../../utils/renderPayload';
-import { RENDER_API_TIMEOUT_MS, BLOB_URL_REVOKE_DELAY_MS } from '../../config/constants';
+import { requestRender } from '../../utils/renderRequest';
+import { RENDER_DOWNLOAD_TIMEOUT_MS, BLOB_URL_REVOKE_DELAY_MS } from '../../config/constants';
 
 // ─── TAURI HELPERS (graceful fallback for browser/dev) ──────────────────────────
 
@@ -118,6 +119,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
     const [normalize, setNormalize] = useState(false);
     const [phase, setPhase] = useState('idle'); // idle | exporting | done | error
     const [progress, setProgress] = useState(0);
+    const [slow, setSlow] = useState(false); // MP3/FLAC: the backend is still at it
     const [errorMsg, setErrorMsg] = useState('');
     const [savedPath, setSavedPath] = useState('');
     const [libraryResult, setLibraryResult] = useState(null); // MP3/FLAC only: { ok, text, rowText }
@@ -153,6 +155,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
     const handleExport = useCallback(async () => {
         setPhase('exporting');
         setProgress(0);
+        setSlow(false);
         setErrorMsg('');
         setSavedPath('');
         setLibraryResult(null);
@@ -245,9 +248,8 @@ const ExportModal = React.memo(({ state, onClose }) => {
             };
 
             setProgress(30);
-            const resp = await api.post('/api/audio/render', payload, {
-                timeout: RENDER_API_TIMEOUT_MS,
-            });
+            const resp = await requestRender(api, payload, { onSlow: () => setSlow(true) });
+            setSlow(false);
             setProgress(75);
             setLibraryResult(libraryOutcome(resp.data));
             // The Library view stays mounted and keeps its list until it is told
@@ -272,7 +274,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
             // Otherwise: pull the file from /exports and either write to disk (Tauri) or download (browser)
             const dlResp = await api.get(dl, {
                 responseType: 'blob',
-                timeout: RENDER_API_TIMEOUT_MS,
+                timeout: RENDER_DOWNLOAD_TIMEOUT_MS,
             });
             const blob = dlResp.data;
             const buf = await blob.arrayBuffer();
@@ -519,6 +521,12 @@ const ExportModal = React.memo(({ state, onClose }) => {
                                         style={{ width: `${progress}%` }}
                                     />
                                 </div>
+                                {slow && (
+                                    <div className="text-[10px] text-ink-muted mt-1.5">
+                                        Still working: the file and its library entry are being
+                                        written. Closing this window does not stop the export.
+                                    </div>
+                                )}
                             </div>
                         )}
                     </div>

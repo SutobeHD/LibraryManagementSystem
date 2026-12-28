@@ -5,6 +5,7 @@ import { LIBRARY_NOTE_TOAST_MS } from '../../config/constants';
 import { askAnalysisDepth } from '../analysisDepth';
 import { log } from '../../utils/log';
 import { libraryOutcome, renderErrorText } from '../../utils/renderOutcome';
+import { requestRender } from '../../utils/renderRequest';
 
 const ZOOM_MIN = 50;
 const ZOOM_MAX = 800;
@@ -314,7 +315,7 @@ export default function useWaveformInteractions({
                 };
                 log.debug('Render Payload:', payload);
                 setRenderProgress(30);
-                const res = await api.post('/api/audio/render', payload);
+                const res = await requestRender(api, payload);
                 setRenderProgress(100);
                 setTimeout(() => {
                     setIsRendering(false);
