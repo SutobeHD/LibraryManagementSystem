@@ -20,7 +20,7 @@ export default function useLibraryNotices(active) {
         let stopped = false;
         let running = false;
         const poll = async () => {
-            if (running) return;
+            if (running || document.hidden) return; // the notice stays in the backend
             running = true;
             try {
                 const after = Number(sessionStorage.getItem(LIBRARY_NOTICE_SEEN_KEY)) || 0;

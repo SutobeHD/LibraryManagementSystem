@@ -61,13 +61,9 @@ import { ConfirmModalRoot, confirmModal } from './components/ConfirmModal';
 import { PromptModalRoot, promptModal } from './components/PromptModal';
 import { AssignArtistModalRoot } from './components/artistHub/AssignArtistModal';
 import GlobalContextMenu from './components/shared/GlobalContextMenu';
+import { sameStatus, startStatusPoll } from './utils/libraryStatusPoll';
 import { log } from './utils/log';
-import {
-    HEARTBEAT_INTERVAL_MS,
-    LIBRARY_NOTICE_TOAST_MS,
-    LIBRARY_STATUS_INTERVAL_MS,
-    XML_IMPORT_TIMEOUT_MS,
-} from './config/constants';
+import { LIBRARY_NOTICE_TOAST_MS, XML_IMPORT_TIMEOUT_MS } from './config/constants';
 
 // SPEED: Lazy-load heavy views — only the active view is loaded into the bundle
 // const WaveformEditor = lazy(() => import('./components/WaveformEditor')); // Replaced by DjEditDaw
@@ -823,12 +819,14 @@ const App = () => {
     const checkLibraryStatus = useCallback(async () => {
         try {
             const res = await api.get('/api/library/status');
-            setLibraryStatus(res.data);
+            setLibraryStatus((prev) => sameStatus(prev, res.data));
             if (res.data.loaded) {
                 setIsInitialLoading(false);
             }
+            return res.data;
         } catch (e) {
             console.error('Failed to check library status', e);
+            return null;
         }
     }, []);
 
@@ -1005,30 +1003,9 @@ const App = () => {
     }, []);
 
     useEffect(() => {
-        // SPEED: Heartbeat at 5s instead of 2s — sufficient for keepalive.
-        // Phase-1 auth-hardening: heartbeat is now a pure alive-only ping
-        // ({"status":"alive"}). Session-token bootstrap moved to
-        // frontend/src/api/api.js (Tauri IPC / dev-middleware fetch); this
-        // effect just keeps the sidecar's last_heartbeat fresh.
-        const hbInterval = setInterval(async () => {
-            try {
-                await api.post('/api/system/heartbeat');
-            } catch (e) {
-                /* backend offline */
-            }
-        }, HEARTBEAT_INTERVAL_MS);
-
-        const checkInterval = setInterval(() => {
-            if ((appMode === 'xml' || appMode === 'live') && !libraryStatus.loaded) {
-                checkLibraryStatus();
-            }
-        }, LIBRARY_STATUS_INTERVAL_MS);
-
-        return () => {
-            clearInterval(hbInterval);
-            clearInterval(checkInterval);
-        };
-    }, [libraryStatus.loaded, appMode, checkLibraryStatus]);
+        if ((appMode !== 'xml' && appMode !== 'live') || libraryStatus.loaded) return undefined;
+        return startStatusPoll({ check: checkLibraryStatus, isInitialLoading });
+    }, [libraryStatus.loaded, appMode, isInitialLoading, checkLibraryStatus]);
 
     // Reveal the Tauri window. Runs ONCE — it used to live in the effect
     // above, whose deps (appMode, libraryStatus.loaded) change during boot,

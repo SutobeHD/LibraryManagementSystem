@@ -3,15 +3,16 @@
 //
 // All durations are milliseconds unless the name says otherwise.
 
-// Heartbeat ping cadence — every 5 s the frontend POSTs /api/system/heartbeat
-// so the backend knows the UI is alive and so we can pick up a freshly-issued
-// session token. Used by both `main.jsx` (boot loop) and the folder-watcher
-// status refresh in `SettingsView.jsx`.
+// How often Settings > Library re-reads the folder-watcher status. The name is
+// from the UI's old heartbeat ping (POST /api/system/heartbeat): nothing read
+// it, so the UI no longer sends it.
 export const HEARTBEAT_INTERVAL_MS = 5000;
 
-// Polling cadence for the library load-status check during boot. Faster than
-// the heartbeat because we want the splash to clear the moment the DB lands.
+// Polling cadence for the library load-status check while a load runs: the
+// overlay should clear the moment the DB lands. Without a load (it failed, or
+// XML mode waits for a file) the slow one is enough. See utils/libraryStatusPoll.js.
 export const LIBRARY_STATUS_INTERVAL_MS = 1000;
+export const LIBRARY_STATUS_IDLE_INTERVAL_MS = 5000;
 
 // Waiting for the backend to answer (boot read of the remembered mode, restart
 // without the desktop supervisor): how often we ask, and for how long. Same
@@ -55,6 +56,9 @@ export const AUDIO_IMPORT_TIMEOUT_MS = 0;
 // still being analysed in the background. 1 s feels live without spamming
 // the backend; the import_tracker snapshot is cheap (in-memory dict copy).
 export const IMPORT_TASK_POLL_INTERVAL_MS = 1000;
+// So many answers in a row without a task, and its row stops waiting: the
+// tracker forgets everything at a restart and keeps only the last 500 tasks.
+export const IMPORT_TASK_LOST_AFTER_POLLS = 5;
 
 // Import panel "Convert on import" defaults: AIFF (CDJ-native lossless, the
 // download default too) and 320 kbps for lossy targets (MP3 ceiling; a lossy
