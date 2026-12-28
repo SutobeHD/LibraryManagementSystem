@@ -3,7 +3,7 @@ slug: toast-notification-ux
 title: Toast-Notification UX — Limit, Position & Styling
 owner: tb
 created: 2026-06-09
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 tags: [frontend, ux, notifications]
 related: []
 supersedes: []
@@ -29,6 +29,8 @@ superseded_by: []
 - 2026-12-26 — `implement/review_` — self-review PASS (no separate reviewer agent)
 - 2026-12-26 — `implement/approvalgate_` — Approval Summary + mockup ready; five decisions for the user
 - 2026-12-26 — `implement/approvalgate_` — corrected after the review of PR #187: requests without any catch searched too (+2 silent clicks), pinned boxes defined and measured with 40 errors + same-tick bursts, artist links off the undo list; state unchanged
+- 2026-12-28 — `implement/accepted_` — approved by the user (button in chat): all six tasks, one after the other, with the recommended answers
+- 2026-12-28 — `implement/inprogress_` — build started, Task 1 on `feat/toast-host`
 
 ## Original Idea (verbatim — never edit)
 
@@ -482,6 +484,7 @@ Self-review 2026-12-26 by the worker that wrote the plan; no separate reviewer a
   3. Separate job centre: no, extend the import bar.
   4. Language: English everywhere (yes) or German.
   5. How far: task 1 only, or all six (all, one by one).
+- **Decided by the user on 2026-12-28:** top right; errors 8 seconds, serious ones until closed; no separate job centre; English everywhere; all six tasks, one by one.
 - **What can go wrong:** a box can cover a button at the top right for some seconds.
 - **Scope:** first step about 6 files, small, low risk. All six tasks: about 30 files, medium.
 - **Rollback:** each step is undone on its own; no data is changed.
