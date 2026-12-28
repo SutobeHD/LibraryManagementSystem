@@ -602,8 +602,6 @@ def mark_session(roots: Roots, stamp: str, **values: Any) -> None:
 
 def close_session(roots: Roots, stamp: str) -> None:
     """The real folders equal the backup again, or the user gave the session up."""
-    if _swap_note(roots, stamp).is_file():
-        _write_atomic(_swap_note(roots, stamp), "")
     if read_session(roots, stamp).get("open"):
         mark_session(roots, stamp, open=False)
 
@@ -709,11 +707,26 @@ def half_done_restore(roots: Roots, stamp: str) -> str | None:
     return when if STAMP_RE.fullmatch(when) and replaced_folders(roots, when) else None
 
 
+def half_done_restores(roots: Roots) -> dict[str, str]:
+    """Stamp and time of every restore, of any stamp, that is half done."""
+    names = (p.name for p in roots.store.glob("swap-*.txt"))
+    stamps = [n.removeprefix("swap-").removesuffix(".txt") for n in sorted(names)]
+    found = {s: half_done_restore(roots, s) for s in stamps if STAMP_RE.fullmatch(s)}
+    return {s: when for s, when in found.items() if when}
+
+
+def forget_half_done(roots: Roots) -> None:
+    """The live folders equal a backup as a whole: no restore of any stamp is half done."""
+    for stamp in half_done_restores(roots):
+        _write_atomic(_swap_note(roots, stamp), "")
+
+
 def require_no_interrupted_restore(roots: Roots) -> None:
     if open_restores := interrupted_restores(roots):
         stamp = open_restores[0][1]
         raise Refusal(
-            f"Ein Zurückspielen wurde unterbrochen: führe zuerst restore {stamp} zu Ende."
+            f"Ein Zurückspielen wurde unterbrochen: führe zuerst restore {stamp} zu Ende. War "
+            "dieser Zeitstempel falsch, starte stattdessen restore mit dem richtigen."
         )
 
 
@@ -810,6 +823,7 @@ def backup(roots: Roots) -> tuple[int, str]:
         _write_atomic(part / MANIFEST, text)
         _write_atomic(part / MANIFEST_SUM, hashlib.sha256(text.encode("utf-8")).hexdigest())
         _rename(_x(part), _x(target))
+        forget_half_done(roots)
     ms = int((time.monotonic() - started) * 1000)
     logger.info("op=sandbox_backup files=%d bytes=%d ms=%d", manifest.file_count, size, ms)
     print(f"Sicherung fertig und geprüft: {manifest.file_count} Dateien in {ms / 1000:.0f} s.")
@@ -863,7 +877,7 @@ def _wrong_stamp_reason(roots: Roots, stamp: str) -> str | None:
     return None
 
 
-def confirm_restore(roots: Roots, stamp: str, begun: str | None) -> None:
+def confirm_restore(roots: Roots, stamp: str) -> None:
     """A wrong but valid stamp would replace weeks of work: ask before going back that far."""
     for leftover, started in interrupted_restores(roots):
         live = roots.pioneer / leftover.split(".", 1)[0]
@@ -875,17 +889,23 @@ def confirm_restore(roots: Roots, stamp: str, begun: str | None) -> None:
     print(f"ACHTUNG: {reason}")
     print(f"Zurückspielen bringt deine Rekordbox-Bibliothek auf den Stand vom {when} Uhr.")
     print("Alles, was du danach in Rekordbox gemacht hast, fehlt dann.")
-    swapped = ", ".join(n.split(".", 1)[0] for n in replaced_folders(roots, begun)) if begun else ""
-    if begun:
-        print(f"Ein Zurückspielen auf diesen Stand ist halb fertig, schon getauscht: {swapped}.")
+    half = {
+        s: ", ".join(n.split(".", 1)[0] for n in replaced_folders(roots, when))
+        for s, when in half_done_restores(roots).items()
+    }
+    for begun, swapped in half.items():
+        print(f"Ein Zurückspielen auf {begun} ist halb fertig, schon getauscht: {swapped}.")
     if _ask_yes_no("Wirklich auf diesen alten Stand zurück?"):
         return
-    if begun:
+    if half:
+        # One way for every case: a restore of any stamp puts all folders in order.
+        begun, swapped = list(half.items())[-1]
         raise Refusal(
-            f"Dieser Lauf hat nichts geändert, aber das Zurückspielen von vorher ist halb fertig "
-            f"(schon getauscht: {swapped}): öffne Rekordbox nicht, starte restore {stamp} erneut "
-            "und antworte mit j. Hast du seitdem schon normal mit Rekordbox gearbeitet, gib "
-            "stattdessen diese Meldung an Claude weiter."
+            f"Dieser Lauf hat nichts geändert, aber das Zurückspielen auf {begun} ist halb fertig "
+            f"(schon getauscht: {swapped}): öffne Rekordbox nicht, starte restore mit dem "
+            f"richtigen Zeitstempel, auch wenn das nicht {begun} ist, und antworte auf die Frage "
+            "mit j. Hast du seitdem schon normal mit Rekordbox gearbeitet, gib stattdessen diese "
+            "Meldung an Claude weiter."
         )
     raise Refusal(
         "Es wurde nichts zurückgespielt: prüfe den Zeitstempel. Stimmt er und willst du die "
@@ -918,7 +938,7 @@ def restore(roots: Roots, stamp: str) -> int:
         # Also proves that the session file is readable, before anything is touched.
         read_session(roots, stamp)
         if swaps:
-            confirm_restore(roots, stamp, begun)
+            confirm_restore(roots, stamp)
         _prepare(roots, manifest, swaps)
         if swaps:
             # Copying took a while: look again right before the live folders are touched.
@@ -931,7 +951,9 @@ def restore(roots: Roots, stamp: str) -> int:
         live = compare_live(roots, manifest, exact=False)
         outside = compare_outside(roots, manifest)
         online = read_session(roots, stamp).get("online", [])
+        half = [when for s, when in half_done_restores(roots).items() if s != stamp]
         if not live:
+            forget_half_done(roots)
             close_session(roots, stamp)
     logger.info("op=sandbox_restore files=%d verified=%d", manifest.file_count, not live)
     if live:
@@ -942,7 +964,9 @@ def restore(roots: Roots, stamp: str) -> int:
     print(f"{how}: {manifest.file_count} Dateien wie in der Sicherung.")
     kept = [str(roots.pioneer / n) for n in replaced_folders(roots, now)]
     _show("Aufgehoben, der Stand von vor dem Zurückspielen", kept)
-    if kept:
+    earlier = [str(roots.pioneer / n) for when in half for n in replaced_folders(roots, when)]
+    _show("Aufgehoben vom abgebrochenen Zurückspielen davor", earlier)
+    if kept or earlier:
         print("Lösche das erst, wenn dir in Rekordbox nichts fehlt. Der Weg dorthin zurück steht")
         print('in der Anleitung unter "Zurück zum Stand vor dem Zurückspielen".')
     missing_links = [r for r in manifest.links if not _is_link(_at(_x(roots.pioneer), r))]
@@ -1050,6 +1074,7 @@ def verify(roots: Roots, stamp: str) -> int:
         live, outside = compare_live(roots, manifest), compare_outside(roots, manifest)
         online = read_session(roots, stamp).get("online", [])
         if not live:
+            forget_half_done(roots)
             close_session(roots, stamp)
     logger.info("op=sandbox_verify files=%d differences=%d", manifest.file_count, len(live))
     if live:

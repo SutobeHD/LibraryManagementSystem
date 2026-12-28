@@ -7344,6 +7344,11 @@ scripts/rb_sandbox.py on made-up Pioneer trees (plan Step 8.0, T57 + T58, TM14).
 - `die_at()`
 - `test_half_done_restore_of_an_old_stamp_is_named()`
 - `test_restore_killed_after_the_last_swap()` — Swapped, but killed before the check: nothing is half done once a run has checked it.
+- `half_done_wrong_stamp()` — Restore of the wrong stamp, killed after `rekordbox` was swapped.
+- `test_right_stamp_ends_a_half_done_restore_of_the_wrong_one()`
+- `assert_nothing_half_done()` — The next restore of this stamp is a new one: own question, own time, no `-2` name.
+- `test_new_backup_ends_a_restore_killed_after_the_last_swap()`
+- `test_guide_and_script_name_one_way_out_of_a_half_done_restore()`
 - `test_right_stamp_without_a_watch_is_no_dead_end()` — Script and guide both say that `j` is the answer when the stamp is right.
 - `test_other_stamp_after_interrupted_restore_leaves_no_dead_end()`
 - `test_failed_swap_is_undone()`
@@ -10344,6 +10349,8 @@ rb_sandbox.py - lets the owner check app changes in the real Rekordbox without r
 - `interrupted_restores()` — (folder name, stamp) of every restore that was started and not finished.
 - `replaced_folders()` — Names of the folders a restore with this time has set aside.
 - `half_done_restore()` — Time of a restore of this stamp that replaced folders and never got to its end.
+- `half_done_restores()` — Stamp and time of every restore, of any stamp, that is half done.
+- `forget_half_done()` — The live folders equal a backup as a whole: no restore of any stamp is half done.
 - `require_no_interrupted_restore()`
 - `configured_db_dirs()` — Folders Rekordbox's settings name as home of master.db (they are absolute paths).
 - `require_db_in()`

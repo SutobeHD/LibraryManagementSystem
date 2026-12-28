@@ -116,10 +116,13 @@ Jede Sitzung beginnt wieder bei Schritt 1 und bekommt eine neue Sicherung.
 
    - Stimmt der Zeitstempel und willst du die Teständerungen loswerden: `j`. Die Frage kommt
      zum Beispiel auch, wenn der Netzwerk-Wächter nicht lief.
-   - Steht davor „ist halb fertig“: Ein früheres Zurückspielen brach mittendrin ab. `j` führt es
-     zu Ende. Hast du seitdem schon wieder normal mit Rekordbox gearbeitet: `n` und die Meldung
-     an Claude schicken.
    - Stimmt der Zeitstempel nicht: `n`, dann mit dem richtigen starten.
+   - Steht davor „ist halb fertig“: Ein früheres Zurückspielen brach mittendrin ab. Öffne
+     Rekordbox nicht. Auch hier zählt nur, ob der Zeitstempel stimmt, den du gerade eingegeben
+     hast: Stimmt er, dann `j`. Stimmt er nicht, dann `n` und `restore` mit dem richtigen, dort
+     `j`. Das bringt alle Ordner in Ordnung, das abgebrochene Zurückspielen musst du nicht zu Ende
+     führen. Hast du seitdem schon wieder normal mit Rekordbox gearbeitet: `n` und die Meldung an
+     Claude schicken.
 7. **Vergleichen.** Auch das im ersten Fenster.
 
    ```powershell
@@ -150,19 +153,20 @@ Bibliothek, und die Sicherung schützt sie:
 | `Der PC ist online (...)` | Der genannte Adapter ist an. | Adapter ausschalten. |
 | `Es laufen noch Programme (...)` | Rekordbox, ein Helfer davon oder die App ist noch offen. | Normal schließen. Bleibt etwas übrig: „Ein Programm im Task-Manager beenden“ oben. |
 | `Wirklich auf diesen alten Stand zurück?` | Der Zeitstempel gehört nicht zu einer laufenden Prüfung, die Sicherung ist älter als einen Tag, oder es gibt eine neuere. | Zeitstempel prüfen. Stimmt er und willst du die Teständerungen loswerden: `j`. Stimmt er nicht: `n`. |
-| `... ist halb fertig` | Ein früheres `restore` brach zwischen zwei Ordnern ab. Ein Teil ist schon der alte Stand. | Rekordbox nicht öffnen, `restore` mit demselben Stempel, `j`. Hast du seitdem schon wieder normal mit Rekordbox gearbeitet: `n`, Meldung an Claude schicken. |
+| `... ist halb fertig` | Ein früheres `restore` brach zwischen zwei Ordnern ab. Ein Teil ist schon der alte Stand. | Rekordbox nicht öffnen, `restore` mit dem richtigen Stempel, `j`. Das muss nicht der abgebrochene sein. Hast du seitdem schon wieder normal mit Rekordbox gearbeitet: `n`, Meldung an Claude schicken. |
 | `NICHT gleich` | Die echten Ordner weichen von der Sicherung ab. | Offline bleiben, `restore`. |
 | `Die Sitzung zählt nicht` | Netzwerk war an, oder außerhalb der gesicherten Ordner hat sich etwas geändert. | Offline bleiben und die Ausgabe an Claude schicken. |
 | Rekordbox will sich offline nicht öffnen | Ohne Internet geht die Prüfung auf diesem PC nicht. | Nicht online gehen. Rekordbox schließen, `restore`, dann `verify`. |
 | `wird noch von einem Programm benutzt` | Ein Ordner ließ sich nicht tauschen, es ist alles wie vor diesem Befehl. | Programm oder Explorer-Fenster schließen, `restore` erneut. |
-| `Ein Zurückspielen wurde unterbrochen` | Ein früheres `restore` lief nicht zu Ende. | `restore` mit dem genannten Stempel starten. Hast du seitdem schon wieder normal mit Rekordbox gearbeitet: nicht starten, Meldung an Claude schicken. |
+| `Ein Zurückspielen wurde unterbrochen` | Ein früheres `restore` lief nicht zu Ende. | `restore` mit dem genannten Stempel starten. War der falsch: mit dem richtigen. Hast du seitdem schon wieder normal mit Rekordbox gearbeitet: nicht starten, Meldung an Claude schicken. |
 | `Die Sicherung ... ist beschädigt` | Mindestens eine Datei der Sicherung hat sich geändert. Deine Rekordbox-Ordner wurden nicht angefasst. | Nichts löschen, Meldung an Claude schicken. |
 | `Rekordbox benutzt eine Datenbank an einem anderen Ort` | Deine Bibliothek liegt nicht im üblichen Ordner. | Keine Prüfung starten, Meldung an Claude schicken. |
 | `Verknüpfungen, die NICHT gesichert sind` | In den Ordnern liegen Verweise auf andere Orte. | Keine Prüfung starten, Meldung an Claude schicken. |
 
 Stürzt der PC während `restore` ab oder schließt du das Fenster: Starte Rekordbox nicht. Führe
-nach dem Neustart denselben Befehl noch einmal aus, er macht dort weiter. Fragt er dabei nach dem
-alten Stand, gilt dasselbe wie in Schritt 6.
+nach dem Neustart denselben Befehl noch einmal aus, er macht dort weiter. War der Zeitstempel
+falsch, nimm gleich den richtigen. Fragt das Skript dabei nach dem alten Stand, gilt dasselbe wie
+in Schritt 6.
 
 ## Wo alles liegt und was du löschen darfst
 
@@ -185,8 +189,9 @@ den umbenannten Ordnern:
 1. Schließ Rekordbox und die App, auch die Helfer.
 2. Tipp in die Adressleiste des Explorers `%APPDATA%\Pioneer` und drück Enter.
 3. Such die Ordner mit `.lms-replaced-` und dem Zeitpunkt, zu dem du zurückgespielt hast. Es
-   können ein, zwei oder drei sein. Endet einer davon auf `-2`, ändere nichts und schick Claude
-   ein Foto des Ordners.
+   können ein, zwei oder drei sein. Endet einer davon auf `-2`, oder nannte das Skript auch
+   Ordner „vom abgebrochenen Zurückspielen davor“, ändere nichts und schick Claude ein Foto des
+   Ordners.
 4. Für jeden davon, zum Beispiel `rekordbox.lms-replaced-20261231-235959`:
    - Benenne den Ordner ohne Zusatz um, hier `rekordbox` in `rekordbox.alt`
      (falls es ihn gibt).

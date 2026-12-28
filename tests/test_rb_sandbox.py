@@ -533,6 +533,108 @@ def test_restore_killed_after_the_last_swap(roots, monkeypatch, capsys, command)
     assert "nichts zurückgespielt" in out and "halb fertig" not in out
 
 
+def half_done_wrong_stamp(roots, monkeypatch) -> tuple[str, str]:
+    """Restore of the wrong stamp, killed after `rekordbox` was swapped. Returns wrong, right."""
+    stamps = iter(["20200101-000000", "20200102-000000"])
+    with monkeypatch.context() as m:
+        m.setattr(rb, "_now", lambda: next(stamps))
+        wrong = do_backup(roots)
+        put(roots.pioneer / "rekordbox", "master.db", b"work between the two backups")
+        put(roots.pioneer / "rekordbox6", "neu.settings", b"<y/>")
+        right = do_backup(roots)
+    change_live(roots, in_session=False)
+    with monkeypatch.context() as m:
+        m.setattr(rb, "_now", lambda: "20200103-000000")
+        answers(m, "j")
+        die_at(m, "_rename", 3)
+        with pytest.raises(Killed):
+            run(m, roots, "restore", wrong)
+    return wrong, right
+
+
+@pytest.mark.parametrize("ends_with", ["restore", "verify"])
+def test_right_stamp_ends_a_half_done_restore_of_the_wrong_one(
+    roots, monkeypatch, capsys, ends_with
+) -> None:
+    wrong, right = half_done_wrong_stamp(roots, monkeypatch)
+    half = digest_tree(roots)
+    first_aside = set_aside(roots)
+    capsys.readouterr()
+
+    # Both stamps name the half done run and give the same one way out: the right stamp.
+    for stamp in (wrong, right):
+        answers(monkeypatch, "n")
+        assert run(monkeypatch, roots, "restore", stamp) == rb.EXIT_REFUSED
+        out = capsys.readouterr().out
+        assert out.count(f"Zurückspielen auf {wrong} ist halb fertig") == 2
+        assert "starte restore mit dem richtigen Zeitstempel" in out
+        assert f"starte restore {wrong}" not in out and "nichts zurückgespielt" not in out
+        assert digest_tree(roots) == half
+    assert run(monkeypatch, roots, "verify", right) == rb.EXIT_REFUSED
+    assert "restore mit dem richtigen" in capsys.readouterr().out
+
+    answers(monkeypatch, "j")
+    if ends_with == "verify":  # killed before its own check: verify is the one that finds it equal
+        with monkeypatch.context() as m:
+            die_at(m, "compare_live", 1)
+            with pytest.raises(Killed):
+                run(m, roots, "restore", right)
+        assert set(rb.half_done_restores(roots)) == {wrong, right}
+    assert run(monkeypatch, roots, ends_with, right) == rb.EXIT_OK
+    out = capsys.readouterr().out
+    if ends_with == "restore":  # the work from before both runs lies in the first one's folder
+        assert first_aside and all(name in out for name in set_aside(roots))
+    assert set(first_aside) <= set(set_aside(roots))
+    assert_nothing_half_done(roots, monkeypatch, capsys, wrong)
+
+
+def assert_nothing_half_done(roots, monkeypatch, capsys, stamp: str) -> None:
+    """The next restore of this stamp is a new one: own question, own time, no `-2` name."""
+    assert rb.half_done_restores(roots) == {}
+    before = set(set_aside(roots))
+    answers(monkeypatch, "n")
+    assert run(monkeypatch, roots, "restore", stamp) == rb.EXIT_REFUSED
+    out = capsys.readouterr().out
+    assert "halb fertig" not in out and "nichts zurückgespielt" in out
+    answers(monkeypatch, "j")
+    assert run(monkeypatch, roots, "restore", stamp) == rb.EXIT_OK
+    new = set(set_aside(roots)) - before
+    assert new and not {n.split(rb.REPLACED)[1] for n in new} & {
+        n.split(rb.REPLACED)[1][:15] for n in before
+    }
+    assert not any(n.endswith("-2") for n in new)
+
+
+def test_new_backup_ends_a_restore_killed_after_the_last_swap(roots, monkeypatch, capsys) -> None:
+    old = do_backup(roots)
+    change_live(roots, in_session=False)
+    with monkeypatch.context() as m:
+        m.setattr(rb, "_now", lambda: "20200103-000000")
+        answers(m, "j")
+        die_at(m, "compare_live", 1)
+        with pytest.raises(Killed):
+            run(m, roots, "restore", old)
+    change_live(roots, in_session=False)
+    with monkeypatch.context() as m:
+        # A backup that fails proves nothing about the live folders.
+        m.setattr(rb, "compare_folder", lambda *_a, **_k: ["different"])
+        assert run(m, roots, "backup") == rb.EXIT_REFUSED
+    assert set(rb.half_done_restores(roots)) == {old}
+    with monkeypatch.context() as m:
+        m.setattr(rb, "_now", lambda: "20990101-000000")
+        do_backup(roots)
+    capsys.readouterr()
+    assert_nothing_half_done(roots, monkeypatch, capsys, old)
+
+
+def test_guide_and_script_name_one_way_out_of_a_half_done_restore() -> None:
+    guide = " ".join((ROOT / "docs" / "rekordbox-sandbox.md").read_text("utf-8").split())
+    assert "mit demselben Stempel" not in guide and "`j` führt es zu Ende" not in guide
+    assert "Stimmt er nicht, dann `n` und `restore` mit dem richtigen, dort `j`" in guide
+    assert "`restore` mit dem richtigen Stempel, `j`" in guide
+    assert "vom abgebrochenen Zurückspielen davor" in guide
+
+
 def test_right_stamp_without_a_watch_is_no_dead_end(roots, monkeypatch, capsys) -> None:
     """Script and guide both say that `j` is the answer when the stamp is right."""
     before = digest_tree(roots)
