@@ -1,8 +1,8 @@
 """Tests for `app/services.py`.
 
 Focus: the file-IO error paths that Phase 1.5 stopped swallowing
-(SettingsManager.load, MetadataManager.load), the SystemGuard process
-probe, and the small `clean_tag` text utility. Mocking strategy:
+(SettingsManager.load, MetadataManager.load) and the SystemGuard process
+probe. Mocking strategy:
 redirect class-level Path attributes via monkeypatch so we never touch
 the real settings.json / metadata_mappings.json. Everywhere a real
 filesystem call would still happen, we use `tmp_path`.
@@ -26,7 +26,6 @@ from app.services import (
     MetadataManager,
     SettingsManager,
     SystemGuard,
-    XMLProcessor,
 )
 
 # ---------------------------------------------------------------------------
@@ -331,42 +330,6 @@ class TestSystemGuard:
     def test_returns_false_on_empty_iter(self, monkeypatch) -> None:
         monkeypatch.setattr("app.services.psutil.process_iter", lambda fields: [])
         assert SystemGuard.is_rekordbox_running() is False
-
-
-# ---------------------------------------------------------------------------
-# XMLProcessor.clean_tag
-# ---------------------------------------------------------------------------
-
-
-class TestCleanTag:
-    """`clean_tag` strips REMOVE_STRINGS markers and collapses whitespace."""
-
-    @pytest.mark.parametrize(
-        "raw, expected",
-        [
-            ("Song Title (Original Mix)", "Song Title"),
-            ("Song Title (Extended Mix)", "Song Title"),
-            ("Song Title Original Mix", "Song Title"),
-            ("Already Clean", "Already Clean"),
-            ("  leading and trailing  ", "leading and trailing"),
-            ("Multiple  spaces   inside", "Multiple spaces inside"),
-            ("", ""),
-        ],
-    )
-    def test_clean_tag_pairs(self, raw: str, expected: str) -> None:
-        assert XMLProcessor.clean_tag(raw) == expected
-
-    def test_clean_tag_none_input(self) -> None:
-        """Passing None must return empty string (defensive — used in
-        bulk-rename pipelines where attribute values may be missing)."""
-        assert XMLProcessor.clean_tag(None) == ""
-
-    def test_repeated_removal(self) -> None:
-        """Both markers in one string are both stripped."""
-        cleaned = XMLProcessor.clean_tag("A (Original Mix) (Extended Mix)")
-        assert "Original Mix" not in cleaned
-        assert "Extended Mix" not in cleaned
-        assert cleaned.startswith("A")
 
 
 # ---------------------------------------------------------------------------

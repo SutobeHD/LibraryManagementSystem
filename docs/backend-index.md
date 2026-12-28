@@ -279,7 +279,6 @@ All classes are instantiated on import; most methods are instance methods unless
 
 | Class | Key Methods | Purpose |
 |-------|------------|---------|
-| `XMLProcessor` | `clean_tag(text)`, `process(...)` | Unused leftover of the first XML cleaner; the live one is the package `app/xml_cleaner/` |
 | `SystemGuard` | `is_rekordbox_running() → bool` | Check if Rekordbox process is running before writes |
 | `AudioEngine` | `convert(src, dst, format)`, `render(params)`, `slice(path, positions)` | FFmpeg wrapper — format conversion, render exports, slice at beat positions |
 | `FileManager` | `copy(src, dst)`, `delete(path)`, `compress(path)` | File I/O operations (copy/delete/compress) |

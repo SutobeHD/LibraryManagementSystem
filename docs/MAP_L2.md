@@ -1731,11 +1731,6 @@ Constant-time equality helper for tokens, secrets, HMAC outputs.
 
 *(no module docstring)*
 
-- `XMLProcessor`
-- `  XMLProcessor.clean_tag()`
-- `  XMLProcessor.create_node()`
-- `  XMLProcessor.get_or_create_path()`
-- `  XMLProcessor.process()`
 - `SystemGuard`
 - `  SystemGuard.is_rekordbox_running()`
 - `RenderedEdit` — What became of the library row of a rendered edit; the file itself is written.
@@ -7721,10 +7716,6 @@ Tests for `app/services.py`.
 - `  TestSystemGuard.test_handles_none_name()` — psutil sometimes returns `name=None` for kernel-level processes.
 - `  TestSystemGuard.test_handles_missing_name_key()` — If the info dict somehow lacks the 'name' key, skip the proc.
 - `  TestSystemGuard.test_returns_false_on_empty_iter()`
-- `TestCleanTag` — `clean_tag` strips REMOVE_STRINGS markers and collapses whitespace.
-- `  TestCleanTag.test_clean_tag_pairs()`
-- `  TestCleanTag.test_clean_tag_none_input()` — Passing None must return empty string (defensive — used in
-- `  TestCleanTag.test_repeated_removal()` — Both markers in one string are both stripped.
 - `TestSettingsAtomicSave` — The save path is atomic: tmp file + os.replace.
 - `  TestSettingsAtomicSave.test_save_writes_complete_json()`
 - `  TestSettingsAtomicSave.test_save_leaves_no_tmp_files()`
