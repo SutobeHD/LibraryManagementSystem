@@ -73,11 +73,12 @@ async function suspendIdleContext() {
 }
 
 /**
- * Resume the AudioContext. Must be called from a user gesture handler.
+ * Start waking the AudioContext. Must be called from a user gesture handler.
+ * Does not wait for it: playRegions() does, and only there a stop during the wake-up counts.
  * @returns {Promise<void>}
  */
 export async function resumeContext() {
-    await ensureContext();
+    ensureContext().catch((err) => console.warn('[DawEngine] Resume failed:', err));
     if (!_isPlaying) scheduleIdleSuspend();
 }
 
@@ -244,13 +245,18 @@ export function clearCache() {
  * @param {number} fromTime - Timeline position to start playback (seconds)
  * @param {number} [toTime] - Optional end time (for loop playback)
  * @param {Function} [onEnd] - Called once when playback reaches the end, also when there is
- *   nothing to play from `fromTime` on. Not called after stopPlayback() or a newer start.
+ *   nothing to play from `fromTime` on or no audio output. Not called after stopPlayback() or a newer start.
  */
 export async function playRegions(regions, sourceBuffer, fromTime, toTime = null, onEnd = null) {
     const run = ++playRun;
     clearTimeout(endTimer);
     cancelIdleSuspend();
-    const ctx = await ensureContext();
+    let ctx = null;
+    try {
+        ctx = await ensureContext();
+    } catch (err) {
+        console.error('[DawEngine] Audio output did not start:', err);
+    }
     if (run !== playRun) return; // stopped or started anew while the output woke up
 
     // Stop any current playback
@@ -259,10 +265,10 @@ export async function playRegions(regions, sourceBuffer, fromTime, toTime = null
 
     _isPlaying = true;
     _onPlaybackEnd = onEnd;
-    playbackStartTime = ctx.currentTime;
+    playbackStartTime = ctx ? ctx.currentTime : 0;
     playbackOffset = fromTime;
 
-    if (!regions || regions.length === 0 || !sourceBuffer) {
+    if (!ctx || !regions || regions.length === 0 || !sourceBuffer) {
         finishPlayback();
         return;
     }

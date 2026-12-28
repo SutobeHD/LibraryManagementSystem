@@ -258,6 +258,7 @@ test('the output sleeps after the natural end, after a bare resume and after a l
     assert.equal(contexts[0].state, 'suspended', 'natural end');
 
     await DawEngine.resumeContext();
+    await settle();
     assert.equal(contexts[0].state, 'running');
     await pass(IDLE_SUSPEND_MS);
     assert.equal(contexts[0].state, 'suspended', 'resumeContext() without playback');
@@ -294,6 +295,79 @@ test('a stop while the output wakes up wins over the start', async () => {
     assert.equal(DawEngine.isPlaying(), false);
     assert.equal(contexts[0].sources.length, 1);
     assert.equal(ends.count, 0);
+});
+
+/** The order of DjEditDaw's handlePlay; `ui.playing` is the state of the button. */
+async function pressPlay(ui, from = 0) {
+    await DawEngine.resumeContext();
+    ui.playing = true;
+    await DawEngine.playRegions([REGION], BUFFER, from, null, () => (ui.playing = false));
+}
+
+test('Stop during the wake-up wins over the Play button', async () => {
+    const ui = { playing: false };
+    await pressPlay(ui);
+    DawEngine.stopPlayback();
+    await pass(IDLE_SUSPEND_MS);
+    assert.equal(contexts[0].state, 'suspended');
+
+    let wake;
+    holdResume = new Promise((resolve) => (wake = resolve));
+    ui.playing = false;
+    const starting = pressPlay(ui);
+    await pass(10);
+    assert.equal(ui.playing, true, 'the button reacts at once, so a second press stops');
+    DawEngine.stopPlayback();
+    ui.playing = false;
+    wake();
+    await starting;
+    await settle();
+    assert.equal(DawEngine.isPlaying(), false);
+    assert.equal(ui.playing, false);
+    assert.equal(contexts[0].sources.length, 1, 'nothing new was scheduled');
+    await pass(IDLE_SUSPEND_MS);
+    assert.equal(contexts[0].state, 'suspended', 'and the output sleeps again');
+});
+
+test('an output that does not start puts the button back', async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    t.mock.method(console, 'error', () => {});
+    await play(0);
+    DawEngine.stopPlayback();
+    await pass(IDLE_SUSPEND_MS);
+    holdResume = Promise.reject(new Error('no device'));
+    holdResume.catch(() => {});
+    const ui = { playing: false };
+    await pressPlay(ui);
+    assert.equal(DawEngine.isPlaying(), false);
+    assert.equal(ui.playing, false);
+});
+
+test('quick Play / Stop leaves one source, one context and an undisturbed clock', async () => {
+    const ui = { playing: false };
+    await pressPlay(ui);
+    await pass(1000);
+    DawEngine.stopPlayback();
+    await pass(IDLE_SUSPEND_MS);
+    const [ctx] = contexts;
+    for (let i = 0; i < 8; i++) {
+        await pressPlay(ui);
+        await pass(120);
+        DawEngine.stopPlayback();
+        await pass(80);
+    }
+    const sleeps = ctx.suspends;
+    await pressPlay(ui);
+    for (let second = 1; second <= 18; second++) {
+        await pass(1000);
+        assert.ok(Math.abs(DawEngine.getCurrentTime() - second) < 1e-6, `at ${second} s`);
+    }
+    assert.equal(contexts.length, 1);
+    assert.equal(ctx.suspends, sleeps);
+    assert.equal(ctx.sources.filter((s) => !s.stopped).length, 1);
+    assert.equal(timers.length, 1);
+    await pass(12_100);
+    assert.equal(ui.playing, false, 'the end puts the button back');
 });
 
 test('dispose never leaves a closed context to the next caller', async () => {

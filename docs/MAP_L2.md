@@ -2480,7 +2480,7 @@ DawEngine — Web Audio API Playback Engine Manages AudioContext lifecycle, audi
 
 - `IDLE_SUSPEND_MS()` — An open output stream keeps the audio device busy; close it after this long without playback.
 - `getAudioContext()` — ─── AUDIO CONTEXT LIFECYCLE ─────────────────────────────────────────────────── Get or create the A…
-- `resumeContext()` — Resume the AudioContext.
+- `resumeContext()` — Start waking the AudioContext.
 - `dispose()` — Dispose of the AudioContext and clear resources.
 - `loadAudio()` — Load and decode an audio file into an AudioBuffer.
 - `clearCache()` — Clear the audio buffer cache.
