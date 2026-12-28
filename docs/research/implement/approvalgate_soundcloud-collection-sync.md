@@ -20,12 +20,7 @@ superseded_by: []
 
 ## Lifecycle
 
-- 2026-09-15 — `research/idea_` — created from template (user idea from a voice note, interactive session; `
-- 2026-12-28 — `implement/draftplan_` — plan revision 3: 20 tasks in 3 parts, checked against `main` `0af659d1`; listing / queue / matching half dropped (built on pushed branches); every reason of round 1 answered under its number
-- 2026-12-28 — `implement/review_` — revision 3 handed to review round 2
-- 2026-12-28 — `implement/approvalgate_` — plan reviewed (P+T+M+B+X+V, round 2 = self-review) + mockup/summary ready, awaiting approval
-
-## Original Idea` transcribed from the German voice message — user's own words, condensed)
+- 2026-09-15 — `research/idea_` — created from template (user idea from a voice note, interactive session; `## Original Idea` transcribed from the German voice message — user's own words, condensed)
 - 2026-09-15 — `research/drafting_` — Stage 1 filled interactively (2 read-only codebase scans + verification reads + SoundCloud OpenAPI spec; Prior Art, Problem, Goals / Non-goals, Constraints, Dependencies, 17 OQs, 5-agent Research Plan). Wave-1 codebase surface already banked in `## Findings`
 - 2026-09-16 — `research/exploring_` — Idea-Verifier PASS (4 defects fixed in place: derived-goal label, static-playlist classification in OQ7, 2 citation corrections, download-folder migration note); promoted. Ready for `research-explore`
 - 2026-11-30 — `research/exploring_` — explore phase 1 done (tiered codebase + web + synthesis × 17 OQs; drift re-scan vs `main` `b3eb82f`, artist hub merged since wave 1; master.db not read — deny-listed for agents, 4 empirical checks stay owner-run)
@@ -39,6 +34,9 @@ superseded_by: []
 - 2026-12-28 — `research/evaluated_` — part 2: `Genres` tree + SC-origin tracks measured on a library copy, API limits re-read, OQs answered (owner taste as recommendation); OQ16 half open, OQ17 not measurable without an SC read. Recommendation = Option A
 - 2026-12-28 — `research/evaluated_` — review corrections in place: `liked_at` exists on likes items (OQ6 re-derived), field list, 429 behaviour, unguarded download import, inputs of the genre control. Second version of this document found: pushed branch `docs/research-sc-collection-sync` holds the same slug as `implement/rework_` (see "Work of others"); which one continues = open decision
 - 2026-12-28 — `implement/rework_` — joined: this plan (`docs/research-sc-collection-sync`, 2026-12-02) and the second research version (`docs/explore-soundcloud-collection-sync`, 2026-12-26 / 28) are one document again. Plan = backbone; findings of both kept, the newer measured ones win
+- 2026-12-28 — `implement/draftplan_` — plan revision 3: 20 tasks in 3 parts, checked against `main` `0af659d1`; listing / queue / matching half dropped (built on pushed branches); every reason of round 1 answered under its number
+- 2026-12-28 — `implement/review_` — revision 3 handed to review round 2
+- 2026-12-28 — `implement/approvalgate_` — plan reviewed (P+T+M+B+X+V, round 2 = self-review) + mockup/summary ready, awaiting approval
 
 ## Original Idea (verbatim — never edit)
 
@@ -413,6 +411,8 @@ Code = `origin/main` @ `0af659d1`. No SC call, no write.
 | "Writes only run with Rekordbox closed" (2026-11-30, 2026-12-02 OQ16) | depends on the path, table below |
 | Genre control "title + artist alone" = good proof | 8 right, 157 other, 1,428 nothing (of 1,593); better figures need BPM + uploader link |
 | Default removal = drop from mirror (2026-11-30) | report only |
+| OQ2 "plain titles once a list is known by SC id" (2026-12-28 part 2) | new playlist mirrors = `SC_<title>` (D3, Step 7); plain titles only if the owner picks them at approval |
+| "No branch": `feat/sc-sync-missing-tracks` (2026-12-26, 2026-12-28 part 2), `fix/sc-match-decorated-titles` (2026-12-26) | both pushed: `3e70ea12`, `f0ca71c9` |
 
 **2. Who checks for Rekordbox before a library write**
 | Path | Check |
@@ -644,10 +644,10 @@ Derived, not in `## Original Idea`: removal rule, backfill (OQ10).
 **M3 — genre, conditional**
 15. **Probe, run by the owner** (`scripts/dev/sc_collection_probe.py`, new): own login, GET only. Likes: share with `genre` / `tag_list`, share that hits an existing Genre name, order by `liked_at`, header values. **Go rule:** < 20 % of the likes without local Genre get a hit → M3 is dropped, M1 + M2 stay.
 16. **Resolver** (`app/sc_genre_routing.py`, new + tables): `genre`, then each tag: exact library name (`normalize_key` `app/genre_atlas.py:58`, `library_spelling` `:438`) → user alias → atlas `suggest` `:196` = proposal in the review list only. No hit → list, Genre stays empty. Input cleaned: control chars out, ≤ 64 chars, ≤ 30 tags. User strings: same cleaning, alias target must be an existing Genre, ≤ 2,000 aliases, list ≤ 5,000 entries.
-17. **Reach report + routes** (`app/main.py`, resolver): per node under the chosen Genre folder: Genre-reachable (with names), needs MyTag, static. Preview: track → Genre → lists it lands in, evaluated with `_apply_smart_rules` `app/live_database.py:961` on a copy of the row.
+17. **Reach report + routes** (`app/main.py`, resolver): per node under the chosen Genre folder: Genre-reachable (with names), needs MyTag, static. Preview: track → Genre → lists it lands in, evaluated with `_apply_smart_rules` `app/live_database.py:961` on a copy of the row. Adds the two M3 settings `sc_genre_routing` (off), `sc_genre_folder_id` (`SetReq`, `app/services.py`).
 18. **Download hook** (`app/soundcloud_downloader.py` `_apply_sc_metadata` `:998`): collection downloads write the resolved Genre instead of the raw one `:1041`; no Album from the playlist title `:1029`. Single downloads unchanged.
 19. **UI M3** (`GenreRoutingPanel.jsx`): folder, review list, aliases, reach report, backfill with run list + Undo.
-20. **Backfill** (`app/sc_genre_routing.py`): SC tracks with empty Genre (1,698 on the copy) → one paced call each, ≤ 100 calls per min, at least 17 min; resumable. Dry run first. Write via `apply_fixes(…, note={"kind": "sc_genre_backfill"})`. The fixer screen hides foreign kinds (`is_fixer_run` `app/metadata_fixer/service.py:278`) → own list + revert route, `revert_run` `app/metadata_fixer/applier.py:608` behind a check of the kind.
+20. **Backfill** (`app/sc_genre_routing.py`): SC tracks with empty Genre (1,698 on the copy) → one paced call each, ≤ 100 calls per min, at least 17 min; resumable. Dry run first. Write via `apply_fixes(…, note=json.dumps({"kind": "sc_genre_backfill"}))`. The fixer screen hides foreign kinds (`is_fixer_run` `app/metadata_fixer/service.py:278`) → own list + revert route, `revert_run` `app/metadata_fixer/applier.py:608` behind a check of the kind.
 
 Docs (indexes, maps, `docs/architecture.md`, changelog fragment, registry) go with each task.
 
@@ -815,7 +815,7 @@ All POST / PUT / DELETE: `require_session`.
 | TP-28 | py | `tests/test_sc_genre_routing.py` | tag splitting, control chars, 64 / 30 caps; alias to an unknown Genre refused; row caps | Step 16, T2, T3, OQ8 |
 | TP-29 | py | same | exact > alias > proposal only; unknown → list, Genre empty; filled Genre never changed; p95 ≤ 5 ms | Step 16, T14, OQ8, OQ9, Perf 10 |
 | TP-30 | py | `tests/test_soundcloud_api.py` | collection download writes resolved Genre; Comment kept; single download as today | Step 18, OQ13 |
-| TP-31 | py | `tests/test_sc_genre_routing.py` | tree fixture: Genre list, MyTag list, static list → right class; "0 lists" shown; 100 × 38 ≤ 500 ms | Step 17, Goal 6, OQ7, Perf 11 |
+| TP-31 | py | `tests/test_sc_genre_routing.py` | tree fixture: Genre list, MyTag list, static list → right class; "0 lists" shown; 100 × 38 ≤ 500 ms; settings: both M3 keys typed, bad value 422, old file without them → defaults | Step 17, Goal 6, OQ7, Perf 11 |
 | TP-32 | e2e | library copy, UI agent | panel: list, aliases, reach, backfill dry run, Undo | Step 19 |
 | TP-33 | py | `tests/test_sc_genre_routing.py` | dry run 0 writes; apply → journal with kind; run listed here, not in the fixer; revert restores; foreign run → 404; stop + resume; ≤ 100 calls / min (fake clock) | Step 20, T14, OQ10, Perf 12 |
 | TP-34 | owner-run | library copy + Rekordbox restart | routed track appears in its `Genres` list | OQ16, Goal 5 |

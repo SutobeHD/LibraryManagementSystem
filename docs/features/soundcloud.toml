@@ -108,6 +108,7 @@ name = "SC-Collection-Sync"
 status = "research"
 research = "soundcloud-collection-sync"
 branch = "docs/explore-soundcloud-collection-sync"
+paths = ["docs/research/mockups/soundcloud-collection-sync.html"]
 desc = "Likes + Playlists als Rekordbox-Playlists spiegeln, nur neue Tracks laden, SC-Genre -> Genres-Baum."
 user_part = "Plan freigeben (approvalgate_) + 4 Entscheidungen: Namen, Entfernen, Hintergrund, Genres"
 depends_on = ["artist-hub"]
