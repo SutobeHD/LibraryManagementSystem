@@ -16,6 +16,9 @@ does not expose `sequenceNo`.
 Which plays are new is remembered per library in the play-count sync's own file on the
 stick (`playcount_sync.load_usb_sync_meta`, key `play_history`): per session the plays in
 order, each with "already counted". A session that grew adds only its new plays.
+
+A sync empties the history of export.pdb. The sessions not counted by then lie in a file
+of their own (`usb_saved_plays`) and are read like the ones still in a database.
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ import struct
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -45,6 +48,12 @@ from .playcount_sync import (
 from .usb_history import StickDbUnreadable, path_key
 from .usb_metadata_sync import MetadataSync, StickRow, SyncOptions, read_stick_rows
 from .usb_pdb import PDB_PAGE_HEADER_LEN, T_HIST_E, T_HIST_PL, T_TRACKS
+from .usb_saved_plays import (
+    SavedPlaysUnreadable,
+    SavedSession,
+    forget_counted,
+    load_saved_plays,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +101,10 @@ class PlaySession:
     plays: list[PlayedFile]
     sources: tuple[str, ...]
     date: str | None = None
+    #: plays from the start that a sync kept (`usb_saved_plays`), and the library their
+    #: track ids belong to
+    saved: int = 0
+    library: str = ""
 
     @property
     def timestamp(self) -> float:
@@ -107,6 +120,10 @@ class StickPlays:
     #: databases that exist and were read completely
     read: set[str] = field(default_factory=set)
     warnings: list[str] = field(default_factory=list)
+    #: files of the kept plays as they were then; not a sign that they are on the stick now
+    saved_rows: list[StickRow] = field(default_factory=list)
+    #: the kept plays are there but not readable
+    saved_unread: bool = False
 
 
 def session_date(name: str) -> str | None:
@@ -302,7 +319,60 @@ def read_stick_plays(usb_root: Path) -> StickPlays:
             twin.sources += session.sources
             if len(session.plays) > len(twin.plays):
                 twin.plays = session.plays
+    _add_saved(usb_root, found)
     return found
+
+
+def _add_saved(usb_root: Path, found: StickPlays) -> None:
+    """Add the sessions earlier syncs kept. One a database still holds is there once."""
+    try:
+        saved = load_saved_plays(usb_root)
+    except SavedPlaysUnreadable as exc:
+        logger.warning("[Play-history] kept plays not readable: %s", exc)
+        found.warnings.append(
+            "The plays earlier syncs kept on the stick could not be read, they are missing here."
+        )
+        found.saved_unread = True
+        return
+    if saved is None:
+        return
+    rebuilt = saved.rebuilt_since(usb_root)
+    free = list(found.sessions)
+    only_saved: list[PlaySession] = []
+    for entry in saved.sessions:
+        plays = [PlayedFile(p.path, p.title, p.track_id) for p in entry.plays]
+        for p in entry.plays:
+            row_id = -len(found.saved_rows) - 1
+            found.saved_rows.append(StickRow(row_id, p.path, p.file_name, p.title, {}, ""))
+        in_pdb = not (entry.closed or rebuilt)
+        twin = next((s for s in free if _holds(s, entry, in_pdb)), None)
+        if twin is None:
+            twin = PlaySession(entry.name, plays, (DEVICE_LIBRARY,), session_date(entry.name))
+            only_saved.append(twin)
+        else:
+            free.remove(twin)
+            twin.plays = plays + twin.plays[len(plays) :]
+            if DEVICE_LIBRARY not in twin.sources:
+                twin.sources += (DEVICE_LIBRARY,)
+        twin.saved, twin.library = len(plays), entry.library
+    found.sessions = only_saved + found.sessions
+
+
+def _holds(session: PlaySession, entry: SavedSession, in_pdb: bool) -> bool:
+    """`session` of a database is the kept list, maybe longer by now.
+
+    In exportLibrary.db only when the list was there already (`entry.part`), then
+    possibly without the plays of tracks that left the stick.
+    """
+    if session.name != entry.name:
+        return False
+    keys, kept = [p.key for p in session.plays], entry.keys
+    if keys[: len(kept)] == kept:
+        return (in_pdb and DEVICE_LIBRARY in session.sources) or (
+            entry.part and ONE_LIBRARY in session.sources
+        )
+    left = iter(kept)
+    return entry.part and ONE_LIBRARY in session.sources and all(key in left for key in keys)
 
 
 # ─── already counted ─────────────────────────────────────────────────────
@@ -319,12 +389,17 @@ def _align(session: PlaySession, record: dict, on_stick: set[str]) -> list[bool]
     export.pdb: a player only appends, so the record is the beginning of the session.
     exportLibrary.db: a sync also deletes the plays of tracks that left the stick, all
     plays of a track at once (`usb_history.drop_entries`), so the record may hold more.
+    Counted from both, the record holds the list of export.pdb, which may have been longer.
     """
     known: list[list] = record["plays"]
     if ONE_LIBRARY not in session.sources:
         if len(known) > len(session.plays) or not all(map(_matches, known, session.plays)):
             return None
         return [bool(r[2]) for r in known] + [False] * (len(session.plays) - len(known))
+    if DEVICE_LIBRARY in record["sources"]:
+        for held in (known, [r for r in known if r[0] in on_stick]):
+            if len(session.plays) <= len(held) and all(map(_matches, held, session.plays)):
+                return [bool(r[2]) for r in held[: len(session.plays)]]
     gone: set[str] = set()
     while True:
         counted: list[bool] = []
@@ -408,6 +483,33 @@ def _records(meta: dict, library_id: str) -> list[dict]:
         and isinstance(s.get("plays"), list)
         and all(isinstance(p, list) and len(p) == 3 for p in s["plays"])
     ]
+
+
+def counted_sessions(usb_root: Path, sessions: list[PlaySession]) -> list[bool]:
+    """Per session of export.pdb whether some library has counted all it could match."""
+    meta = load_usb_sync_meta(str(usb_root))
+    store = meta.get(META_KEY)
+    records = [r for key in (store if isinstance(store, dict) else {}) for r in _records(meta, key)]
+
+    def done(session: PlaySession, record: dict) -> bool:
+        known: list[list] = record["plays"]
+        return (
+            record["name"] == session.name
+            and len(known) == len(session.plays)
+            and all(map(_matches, known, session.plays))
+            and _all_counted((str(tid), bool(counted)) for _key, tid, counted in known)
+        )
+
+    return [any(done(s, r) for r in records) for s in sessions]
+
+
+def _all_counted(plays: Iterable[tuple[str, bool]]) -> bool:
+    """No play `(track id, counted)` with a library track is left, and one was counted.
+
+    Without the last part a session would go because the wrong library is open.
+    """
+    plays = list(plays)
+    return any(counted for _tid, counted in plays) and all(c or not tid for tid, c in plays)
 
 
 # ─── against the library ─────────────────────────────────────────────────
@@ -520,14 +622,44 @@ class NewPlays:
         mine = store.get(self.library_id) if isinstance(store, dict) else None
         return float(mine.get("last_sync_ts") or 0.0) if isinstance(mine, dict) else 0.0
 
+    def forget_saved(self, usb_root: Path, written: set[str]) -> None:
+        """Drop the kept sessions that are counted now. After `record` is on the stick."""
+        forget_counted(
+            usb_root,
+            [
+                (s.name, [p.key for p in s.plays[: s.saved or None]])
+                for s, counted in zip(self.stick.sessions, self.counted, strict=True)
+                if _all_counted(
+                    (p.track_id, done or p.track_id in written)
+                    for p, done in zip(s.plays, counted, strict=True)
+                )
+            ],
+        )
+
 
 def new_plays(usb_root: Path, library: Any, stick: StickPlays | None = None) -> NewPlays:
     """Compare the stick's sessions with the library and with what was counted before."""
     stick = stick or read_stick_plays(usb_root)
     matcher = _matcher(usb_root, library)
+    known = {t["track_id"]: t for t in library_tracks(library)}
     track_of = {path_key(r.path): tid for tid, r in matcher.match_library(stick.rows).items()}
     for session in stick.sessions:
-        session.plays = [replace(p, track_id=track_of.get(p.key, "")) for p in session.plays]
+        # The id a sync kept outlives a rename; a database row has none.
+        ids = known if session.library == matcher.library_id else {}
+        session.plays = [
+            p if p.track_id in ids else replace(p, track_id=track_of.get(p.key, ""))
+            for p in session.plays
+        ]
+    lost = {p.key for s in stick.sessions for p in s.plays[: s.saved] if not p.track_id}
+    if lost:  # in a call of its own: a track has one row, and it may have a current one
+        rows = [r for r in stick.saved_rows if path_key(r.path) in lost]
+        rows = list({path_key(r.path): r for r in rows}.values())
+        then = {path_key(r.path): tid for tid, r in matcher.match_library(rows).items()}
+        for session in stick.sessions:
+            session.plays[: session.saved] = [
+                p if p.track_id else replace(p, track_id=then.get(p.key, ""))
+                for p in session.plays[: session.saved]
+            ]
 
     meta = load_usb_sync_meta(str(usb_root))
     if _sync_file_damaged(usb_root):
@@ -537,9 +669,13 @@ def new_plays(usb_root: Path, library: Any, stick: StickPlays | None = None) -> 
     counted, missing = _counted(stick, _records(meta, matcher.library_id))
     # A list that is gone from a database that was read is gone for good. One whose
     # database is missing or unreadable may come back.
-    kept = [r for r in missing if not set(r["sources"]) <= stick.read]
+    kept = [
+        r
+        for r in missing
+        if not set(r["sources"]) <= stick.read
+        or (stick.saved_unread and DEVICE_LIBRARY in r["sources"])
+    ]
 
-    known = {t["track_id"]: t for t in library_tracks(library)}
     tracks: dict[str, dict] = {}
     for session, done in zip(stick.sessions, counted, strict=True):
         for play, is_counted in zip(session.plays, done, strict=True):
@@ -592,6 +728,7 @@ def add_new_plays(usb_root: Path, library: Any, pc_db_path: str) -> dict:
         plays = new_plays(usb_root, library)
         rows = plays.tracks
         if not rows:
+            plays.forget_saved(usb_root, set())
             return {**resolve_playcounts([], None, None), "pc_db_skipped": False, "new_plays": 0}
         try:
             save_usb_sync_meta(str(usb_root), plays.meta)
@@ -634,4 +771,6 @@ def add_new_plays(usb_root: Path, library: Any, pc_db_path: str) -> dict:
             )
             result["errors"] += [f"The stick could not be written, counts taken back: {exc}"]
             result["errors"] += back["errors"]
+        else:
+            plays.forget_saved(usb_root, written)
         return result

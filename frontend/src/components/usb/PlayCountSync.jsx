@@ -329,10 +329,10 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
                     </div>
 
                     <p className="text-[10px] text-ink-muted">
-                        Reads the sessions a player recorded on the stick. Count them before the
-                        next USB sync: it rewrites the stick&apos;s Device Library and empties that
-                        history. Skip this if Rekordbox already imported the history of this stick,
-                        or those plays count twice.
+                        Reads the sessions a player recorded on the stick. A USB sync empties the
+                        history list some players show, but plays you have not counted yet stay on
+                        the stick and can still be counted. Skip this if Rekordbox already imported
+                        the history of this stick, or those plays count twice.
                     </p>
 
                     {/* Error */}

@@ -1845,6 +1845,10 @@ class UsbSyncEngine:
             from .library_source import from_db
             from .usb_metadata_sync import library_key
             from .usb_one_library import OneLibraryUsbWriter
+            from .usb_saved_plays import keep_uncounted_plays
+
+            # The writer empties the history of export.pdb.
+            yield from keep_uncounted_plays(profile["drive"])
 
             # Any: OverlaySource is a duck-typed LibrarySource (delegates via __getattr__).
             source: Any = from_db(global_db)
