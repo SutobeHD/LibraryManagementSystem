@@ -252,6 +252,46 @@ test('host: a loading box becomes the result under its id and then ends', async 
     assert.deepEqual(texts(), []);
 });
 
+test('host: a duration left from before neither ends a loading box nor pins its result', async () => {
+    for (const duration of [8000, Infinity]) {
+        await run(() => toast.error('Failed', { id: 'restart', duration }));
+        await pass(1000);
+        await run(() => toast.loading('Restarting', { id: 'restart' }));
+        await pass(90_000);
+        assert.deepEqual(texts(), ['Restarting']);
+        await run(() => toast.success('Restarted', { id: 'restart' }));
+        await pass(2900);
+        assert.deepEqual(texts(), ['Restarted']);
+        await pass(200);
+        assert.deepEqual(texts(), []);
+    }
+});
+
+test('host: a message that comes during a hold gets only its share of the pause', async () => {
+    await run(() => {
+        toast.error('before');
+        toast.success('again');
+    });
+    await pass(1000);
+    await run(() => stack.hold(true));
+    await pass(59_000);
+    await run(() => {
+        toast.success('late');
+        toast.success('late, own time', { duration: 3000 });
+        toast.success('again');
+    });
+    await pass(1000);
+    await run(() => stack.hold(false));
+    await pass(2900);
+    assert.deepEqual(texts().sort(), ['again', 'before', 'late', 'late, own time']);
+    await pass(200);
+    assert.deepEqual(texts(), ['before']);
+    await pass(3800);
+    assert.deepEqual(texts(), ['before']);
+    await pass(200);
+    assert.deepEqual(texts(), []);
+});
+
 test('host: toast.promise ends in one box, an equal second one does not steal it', async () => {
     let first;
     await run(() => {

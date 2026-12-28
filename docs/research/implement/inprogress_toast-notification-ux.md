@@ -441,7 +441,7 @@ Small surface: error details show server answers.
 
 ## Task Queue
 
-- [x] Task 1 (first step): one toast host with merge, limit, times, top right; `useToast` forwards — covers Step 1, 2, 3, tests T1, T2, T3, T4, T5, T8
+- [x] Task 1 (first step): one toast host with merge, limit, times, top right; `useToast` forwards — covers Step 1, 2, 3, tests T1, T2, T3, T4, T5; T8 partly: window buttons + profiler open
 - [ ] Task 2: error details + the six silent user actions outside the editor — covers Step 4, tests T6, T9
 - [ ] Task 3: "Could not load — Retry" in lists, incl. open playlist + click label / album (no catch today) — covers Step 5, tests T9
 - [ ] Task 4: job end in the import banner (split per job source if the PR grows) — covers Step 6, tests T7, T10
@@ -506,7 +506,7 @@ Stage 4. One row per task PR. `research-implement` appends; user notes merge aft
 
 | Task | Branch | PR | CI | Std Rev | Sec Rev | Test Cov | Doc Sync | Merged |
 |---|---|---|---|---|---|---|---|---|
-| 1 | `feat/toast-host` | #PRNUM | open | – | – | – | – | – |
+| 1 | `feat/toast-host` | not open yet | – | – | – | – | – | – |
 | … | `routine/<slug>-task-N` | #… | pass/fail | pass/fail | pass/fail | pass/fail | pass/fail | YYYY-MM-DD |
 
 ## Implementation Log
@@ -515,8 +515,11 @@ Stage 4 Code-Agent + Approach-Probe. Dated entries. What built / surprised / cha
 
 ### 2026-12-28 — Implementation (task 1)
 - Built: `ToastHost.jsx` (display), `hooks/useToastStack.js` (store), `utils/toastRules.js` (pure rules), `utils/appToast.js` (what `useToast()` returns). No call site changed.
-- Proof: 22 node:test, incl. the real store through the mounted hook in StrictMode with a fake clock; 7 deliberately broken rules each fail them. Host rendered to HTML once by hand: 3 boxes, count 5, "3 more", validation error without the request input.
-- Not checked: T8 (look, hover, Tab, window buttons, profiler) — needs the window.
+- Proof: 24 node:test, incl. the real store through the mounted hook in StrictMode with a fake clock; 7 deliberately broken rules each fail them. Host rendered to HTML once by hand: 3 boxes, count 5, "3 more", validation error without the request input.
+- Seen in a browser pane, 1024 and 360 px wide (T8 partly): counting, three boxes + "2 more", success gone after 3.1 s, plain error after 8.1 s, hover and Tab hold a box, X closes, long text wraps, console clean.
+- Not checked: rest of T8 — window buttons of the desktop app stay free, no list re-render (profiler).
+- The first click on X left the box in place once. Likely, not proven: the fade moved the box by 10 px while the button is 18 px high. Now opacity only (`toast-in`), hit area 24 px. The old class also gave all other `animate-fade-in` elements that movement (last `@keyframes fadeIn` in the CSS wins); gone too.
+- react-hot-toast carries over two things, corrected in `amend` (`toastRules.js`): the old `duration` on an update by id (ended or pinned the next box), and the whole pause for a box that came during it.
 - Deviation from plan:
   - Host mounted inside `ToastProvider`, not in `main.jsx` → `main.jsx` only loses the old `<Toaster>`.
   - T5 = `utils/appToast.test.js`; node cannot load `.jsx`.

@@ -68,6 +68,23 @@ const mergeKey = (toast) => {
 };
 
 /**
+ * Corrects two things react-hot-toast carries over; returns `toast` itself if there are none.
+ * - An update by id keeps the old `duration`: it would end a loading box, and Infinity would
+ *   pin the result that follows.
+ * - The end of a pause adds the whole pause to every box, also to one that came during it.
+ */
+export const amend = (toast, pausedAt) => {
+    const keptDuration = levelOf(toast) === 'loading' && toast.duration !== TOAST_NO_DURATION_MS;
+    const cameInPause = toast.createdAt > pausedAt && !toast.pauseDuration;
+    if (!keptDuration && !cameInPause) return toast;
+    return {
+        ...toast,
+        ...(keptDuration && { duration: TOAST_NO_DURATION_MS }),
+        ...(cameInPause && { pauseDuration: pausedAt - toast.createdAt }),
+    };
+};
+
+/**
  * Merges open boxes with the same level and text into the newest one, so the time
  * starts again. Returns the open boxes, the changed ones and the ids that go.
  */

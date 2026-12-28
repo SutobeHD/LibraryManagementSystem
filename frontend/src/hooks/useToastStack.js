@@ -9,12 +9,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import toast, { useToaster, useToasterStore } from 'react-hot-toast';
 import { TOAST_NO_DURATION_MS } from '../config/constants.js';
-import { capStore, collapse, durationFor, isPinned, lostPinned } from '../utils/toastRules.js';
+import {
+    amend,
+    capStore,
+    collapse,
+    durationFor,
+    isPinned,
+    lostPinned,
+} from '../utils/toastRules.js';
 
-const TOASTER_OPTIONS = {
-    duration: TOAST_NO_DURATION_MS,
-    loading: { duration: Infinity },
-};
+const TOASTER_OPTIONS = { duration: TOAST_NO_DURATION_MS };
 
 // Writes a toast back under its id. The mark must not become the call's own duration.
 const putBack = (box) =>
@@ -31,7 +35,11 @@ export const useToastStack = () => {
     const pinned = useRef([]);
     const latestHandlers = useRef(handlers);
 
-    const { toasts: merged, changed, removed } = collapse(toasts);
+    const { toasts: collapsed, changed, removed } = collapse(toasts);
+    const merged = collapsed.map((box) => amend(box, pausedAt));
+    const updated = merged.filter(
+        (box, i) => box !== collapsed[i] || changed.includes(collapsed[i])
+    );
     const dropped = new Set(capStore(merged));
 
     // Layout effect: the store follows before the next message can arrive.
@@ -42,7 +50,7 @@ export const useToastStack = () => {
         const surplus = capStore(boxes);
         pinned.current = boxes.filter(isPinned);
         [...removed, ...surplus].forEach((id) => toast.remove(id));
-        [...lost, ...changed.filter((box) => !surplus.includes(box.id))].forEach(putBack);
+        [...lost, ...updated.filter((box) => !surplus.includes(box.id))].forEach(putBack);
     });
 
     useEffect(() => {

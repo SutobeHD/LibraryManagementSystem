@@ -31,7 +31,7 @@ const ToastBox = ({ box, onClose }) => {
     return (
         <div
             data-toast={level}
-            className={`pointer-events-auto shrink-0 flex items-start gap-2 bg-mx-panel border border-line border-l-[3px] ${edge} rounded-mx-sm py-2 pl-3 pr-2 text-[13px] leading-5 text-ink-primary shadow-mx-md motion-safe:animate-fade-in`}
+            className={`pointer-events-auto shrink-0 flex items-start gap-2 bg-mx-panel border border-line border-l-[3px] ${edge} rounded-mx-sm py-2 pl-3 pr-2 text-[13px] leading-5 text-ink-primary shadow-mx-md motion-safe:animate-toast-in`}
         >
             <span className={`flex h-5 w-4 shrink-0 items-center justify-center ${ink}`}>
                 {box.icon ?? (
@@ -62,7 +62,7 @@ const ToastBox = ({ box, onClose }) => {
                 data-toast-close
                 aria-label="Close message"
                 onClick={(event) => onClose(box.id, event.currentTarget)}
-                className={`shrink-0 rounded-mx-xs p-0.5 text-ink-secondary hover:text-ink-primary ${FOCUS_RING}`}
+                className={`shrink-0 -my-0.5 rounded-mx-xs p-[5px] text-ink-secondary hover:text-ink-primary ${FOCUS_RING}`}
             >
                 <X size={14} aria-hidden="true" />
             </button>

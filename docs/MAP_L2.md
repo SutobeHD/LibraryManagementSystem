@@ -3389,6 +3389,7 @@ Rules for the short messages (toasts), without React and without the store.
 - `levelOf()` — 'success' | 'info' | 'warning' | 'error' | 'loading'.
 - `plainText()` — Text of a message, or null for JSX and message functions.
 - `durationFor()` — export const isPinned = (toast) => levelOf(toast) !== 'loading' && callDuration(toast) === Infinity…
+- `amend()` — Corrects two things react-hot-toast carries over; returns `toast` itself if there are none.
 - `collapse()` — Merges open boxes with the same level and text into the newest one, so the time starts again.
 - `lostPinned()` — export const capStore = (toasts, max = TOAST_MAX_STORED) => { const surplus = toasts.length - max; …
 
