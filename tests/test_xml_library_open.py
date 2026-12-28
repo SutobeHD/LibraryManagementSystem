@@ -104,6 +104,57 @@ def test_switch_says_when_the_file_was_not_loaded(db: RekordboxDB, home: Path) -
     assert "rekordbox.xml could not be read" in answer["message"]
 
 
+def test_status_says_that_a_reload_still_fills_the_library(
+    db: RekordboxDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``loaded`` is still True then: the top bar took the partial count for the final one."""
+    assert db.load_library("rekordbox.xml")
+    seen: list[dict[str, Any]] = []
+    parse = db.xml_db._parse_track
+
+    def _parse_and_ask(*args: Any) -> None:
+        parse(*args)
+        seen.append(main.get_lib_status())
+
+    monkeypatch.setattr(db.xml_db, "_parse_track", _parse_and_ask)
+    assert db.load_library("rekordbox.xml")
+
+    assert [(s["loaded"], s["loading"], s["tracks"]) for s in seen] == [
+        (True, True, 1),
+        (True, True, 2),
+    ]
+    status = main.get_lib_status()
+    assert (status["loaded"], status["loading"], status["tracks"]) == (True, False, 2)
+
+
+def test_status_does_not_say_loading_after_a_load_that_raised(
+    db: RekordboxDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _raise(_path: str) -> bool:
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(db.xml_db, "load_xml", _raise)
+    with pytest.raises(OSError, match="disk gone"):
+        db.load_library("rekordbox.xml")
+    assert main.get_lib_status()["loading"] is False
+
+
+def test_status_between_switch_and_load_is_not_the_other_library(
+    db: RekordboxDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db.mode, db.loaded = "live", True
+    seen: list[dict[str, Any]] = []
+
+    def _settings() -> dict[str, Any]:
+        seen.append(main.get_lib_status())
+        return {}
+
+    monkeypatch.setattr(main.SettingsManager, "load", _settings)
+    main.set_lib_mode(main.DBModeReq(mode="xml"))
+    assert (seen[0]["mode"], seen[0]["loaded"]) == ("xml", False)
+    assert main.get_lib_status()["loaded"] is True
+
+
 def test_switch_without_load_keeps_the_open_library_and_its_edit(
     db: RekordboxDB, home: Path
 ) -> None:

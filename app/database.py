@@ -1476,6 +1476,9 @@ class RekordboxDB:
     _tracks_memo: tuple[dict[Any, Any], int, int, dict[Any, Any]] | None = None
     # (settings-file stat key, hide_streaming)
     _hide_streaming_cache: tuple[tuple[Any, ...], bool] | None = None
+    # Loads running now; see `loading`. The lock is shared by all instances, held for a count.
+    _loads_running: int = 0
+    _loads_lock = threading.Lock()
 
     def __init__(self):
         # Discover Live DB path
@@ -1637,7 +1640,24 @@ class RekordboxDB:
         logger.info(f"Switched to mode: {self.mode}")
         return True
 
+    @property
+    def loading(self) -> bool:
+        """A load is filling ``tracks``: the count is not final, even while ``loaded`` is True.
+
+        ``loaded`` stays True during a reload, from the load before it.
+        """
+        return self._loads_running > 0
+
     def load_library(self, path: str | None = None) -> bool:
+        with self._loads_lock:
+            self._loads_running += 1
+        try:
+            return self._load_active(path)
+        finally:
+            with self._loads_lock:
+                self._loads_running -= 1
+
+    def _load_active(self, path: str | None) -> bool:
         if self.mode == "live":
             success = self.active_db.load()
             self.loaded = success

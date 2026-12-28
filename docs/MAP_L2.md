@@ -567,6 +567,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxDB.xml_path()`
 - `  RekordboxDB.active_db()`
 - `  RekordboxDB.set_mode()`
+- `  RekordboxDB.loading()` — A load is filling ``tracks``: the count is not final, even while ``loaded`` is True.
 - `  RekordboxDB.load_library()`
 - `  RekordboxDB.unload_library()`
 - `  RekordboxDB.create_new_library()` — Start an empty XML library in ``path``; returns the dated copy of the file it replaced.
@@ -1130,7 +1131,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `format_swap_picker_colors()` — Pioneer Colors with track counts.
 - `format_swap_picker_mytags()` — MyTag list with track counts.
 - `format_swap_picker_subset_counts()` — Cheap pre-dry-run count + total source MB for a library subset.
-- `get_lib_status()`
+- `get_lib_status()` — State of the open library.
 - `get_library_quality_stats()` — Lossless/lossy track counts of the loaded library, by file extension.
 - `set_lib_mode()` — Switch between master.db and the XML library and load it (XML: ``rekordbox.xml``).
 - `sync_lib()` — Persist the in-memory library.
@@ -3305,6 +3306,16 @@ Window event for library rows a Utilities tool or an import (useAnnounceImports)
 ### `frontend/src/utils/libraryEvents.test.js`
 
 The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: renamed rows kept the old path,…
+
+### `frontend/src/utils/libraryStatus.js`
+
+What the App shows for an answer of GET /api/library/status.
+
+- `nextLibraryStatus()` — What the App shows for an answer of GET /api/library/status.
+
+### `frontend/src/utils/libraryStatus.test.js`
+
+The top-bar track count ends at the backend's final number, not at a partial one.
 
 ### `frontend/src/utils/loadRetry.js`
 
@@ -9312,6 +9323,9 @@ Opening an XML library: a mode switch that loads nothing, and songs that wait fo
 - `test_switch_without_load_reads_no_file()`
 - `test_switch_loads_by_default()`
 - `test_switch_says_when_the_file_was_not_loaded()`
+- `test_status_says_that_a_reload_still_fills_the_library()` — ``loaded`` is still True then: the top bar took the partial count for the final one.
+- `test_status_does_not_say_loading_after_a_load_that_raised()`
+- `test_status_between_switch_and_load_is_not_the_other_library()`
 - `test_switch_without_load_keeps_the_open_library_and_its_edit()` — The library in memory stays bound to its own file; the edit lands there.
 - `test_nothing_is_written_after_a_switch_without_load()`
 - `no_analysis()`

@@ -252,6 +252,7 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
     const [tracks, setTracks] = useState([]);
     const [allTracks, setAllTracks] = useState([]);
     const [loading, setLoading] = useState(false);
+    const [playlistFailed, setPlaylistFailed] = useState(false);
     // 'idle' (no library yet) | 'loading' | 'ready' | 'failed'
     const [treeState, setTreeState] = useState('idle');
     const [collectionState, setCollectionState] = useState('idle');
@@ -344,7 +345,9 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
             if (!selectedPlaylist) return;
             api.get(`/api/playlist/${selectedPlaylist.ID}/tracks?_=${Date.now()}`)
                 .then((res) => {
-                    if (current) setTracks(res.data);
+                    if (!current) return;
+                    setTracks(res.data);
+                    setPlaylistFailed(false);
                 })
                 .catch((err) => console.error('[PlaylistBrowser] playlist reload failed', err));
         });
@@ -374,9 +377,11 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
             );
             if (rows === null) return;
             setTracks(rows);
+            setPlaylistFailed(false);
         } catch (err) {
             console.error('Failed to load playlist tracks', err);
             setTracks([]);
+            setPlaylistFailed(true);
             toast.error(`"${node.Name}" not loaded: ${libraryErrorText(err, 'no answer')}`);
         }
         setLoading(false);
@@ -857,6 +862,7 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
     const collectionLoading = collectionState === 'loading' && allTracks.length === 0;
     const collectionFailed = collectionState === 'failed' && allTracks.length === 0;
     const tableLoading = showCollection ? collectionLoading : loading;
+    const tableFailed = showCollection ? collectionFailed : playlistFailed;
 
     return (
         <div className="flex h-full relative">
@@ -1050,7 +1056,7 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                                     <p className="text-ink-muted font-mono text-xs mt-0.5">
                                         {tableLoading
                                             ? 'LOADING…'
-                                            : showCollection && collectionFailed
+                                            : tableFailed
                                               ? 'NOT LOADED'
                                               : `${currentViewTracks.length}${
                                                     currentViewTracks.length !== currentViewCount
@@ -1111,15 +1117,19 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                                     <span className="text-sm font-medium">Loading tracks...</span>
                                 </div>
                             </div>
-                        ) : showCollection && collectionFailed ? (
+                        ) : tableFailed ? (
                             <div className="flex-1 flex flex-col items-center justify-center text-ink-muted">
                                 <Database size={48} className="mb-4 opacity-30 text-amber2" />
                                 <p className="mb-4 text-sm">
-                                    The collection could not be loaded. The backend may still be
-                                    busy.
+                                    {showCollection ? 'The collection' : 'This playlist'} could not
+                                    be loaded. The backend may still be busy.
                                 </p>
                                 <button
-                                    onClick={reloadLibrary}
+                                    onClick={() =>
+                                        showCollection
+                                            ? reloadLibrary()
+                                            : handleSelect(selectedPlaylist)
+                                    }
                                     className="px-4 py-1.5 bg-mx-card hover:bg-mx-hover rounded-lg text-xs font-bold border border-white/5"
                                 >
                                     Try again

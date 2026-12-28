@@ -97,6 +97,7 @@ import useBackendLifecycle from './hooks/useBackendLifecycle';
 import useLibraryNotices from './hooks/useLibraryNotices';
 import { openRememberedMode } from './utils/rememberedMode';
 import { onLibrarySwitched, onLibraryTracksChanged } from './utils/libraryEvents';
+import { isStatusFinal, nextLibraryStatus } from './utils/libraryStatus';
 import { refreshTrack } from './utils/trackRefresh';
 import {
     createEmptyLibrary,
@@ -830,8 +831,8 @@ const App = () => {
     const checkLibraryStatus = useCallback(async () => {
         try {
             const res = await api.get('/api/library/status');
-            setLibraryStatus(res.data);
-            if (res.data.loaded) {
+            setLibraryStatus((prev) => nextLibraryStatus(prev, res.data));
+            if (isStatusFinal(res.data)) {
                 setIsInitialLoading(false);
             }
         } catch (e) {
@@ -1038,6 +1039,8 @@ const App = () => {
         }
     }, []);
 
+    // Not the status itself: a new object per answer would restart the heartbeat below.
+    const statusFinal = isStatusFinal(libraryStatus);
     useEffect(() => {
         // SPEED: Heartbeat at 5s instead of 2s — sufficient for keepalive.
         // Phase-1 auth-hardening: heartbeat is now a pure alive-only ping
@@ -1053,7 +1056,7 @@ const App = () => {
         }, HEARTBEAT_INTERVAL_MS);
 
         const checkInterval = setInterval(() => {
-            if ((appMode === 'xml' || appMode === 'live') && !libraryStatus.loaded) {
+            if ((appMode === 'xml' || appMode === 'live') && !statusFinal) {
                 checkLibraryStatus();
             }
         }, LIBRARY_STATUS_INTERVAL_MS);
@@ -1062,7 +1065,7 @@ const App = () => {
             clearInterval(hbInterval);
             clearInterval(checkInterval);
         };
-    }, [libraryStatus.loaded, appMode, checkLibraryStatus]);
+    }, [statusFinal, appMode, checkLibraryStatus]);
 
     // Reveal the Tauri window. Runs ONCE — it used to live in the effect
     // above, whose deps (appMode, libraryStatus.loaded) change during boot,

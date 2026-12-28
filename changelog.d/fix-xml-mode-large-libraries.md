@@ -12,7 +12,10 @@
   - Fixed: the collection, the playlists and the ranking no longer stay empty when
     the app is too busy to answer right after a start. They ask again, show that
     they are loading, and offer "Try again" if it still fails. Refresh reads the
-    tracks again too, not only the playlists.
+    tracks again too, not only the playlists. A single playlist that fails says
+    "Not loaded" as well instead of "0 TRACKS".
+  - Fixed: the track count in the top bar no longer stops at a partial number such
+    as 1,453 of 5,075 when the library is read again while the app opens.
   - Fixed: a song that cannot be imported because the library file is not open
     is refused at once with the reason instead of after a full analysis.
   - Added: songs found in a watched folder while no library is open wait and are

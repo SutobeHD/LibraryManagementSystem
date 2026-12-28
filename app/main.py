@@ -4761,8 +4761,10 @@ def format_swap_picker_subset_counts(
 
 
 @app.get("/api/library/status")
-def get_lib_status():
-    return {
+def get_lib_status() -> dict[str, Any]:
+    """State of the open library. ``loading``: a (re)load runs, ``tracks`` is a partial count."""
+    loading = db.loading
+    status = {
         "loaded": db.loaded,
         "mode": db.mode,
         "path": str(db.xml_path) if db.mode == "xml" else str(db.live_db_path),
@@ -4772,6 +4774,9 @@ def get_lib_status():
         if db.active_db
         else "Idle",
     }
+    # Asked before and after the count: a load may start or end in between.
+    status["loading"] = loading or db.loading
+    return status
 
 
 @app.get("/api/library/quality-stats")
@@ -4818,7 +4823,7 @@ def set_lib_mode(r: DBModeReq):
     logger.info(f"Setting library mode to: {r.mode} (load={r.load})")
     with db_lock():
         success = db.set_mode(r.mode)
-        if success and not r.load:
+        if success:  # until the load below starts, `loaded` must not speak of the other library
             db.loaded = db.active_db.loaded
     answer: dict[str, Any] = {}
     if success:

@@ -14,10 +14,10 @@ status = "shipped"
 test = "getestet"
 tested = "2026-11-14"
 desc = "Direkter Zugriff auf Rekordbox master.db, laden/entladen, Modus live/xml."
-paths = ["app/live_database.py", "app/database.py", "frontend/src/components/settings/SettingsLibrary.jsx", "tests/test_database.py"]
+paths = ["app/live_database.py", "app/database.py", "frontend/src/components/settings/SettingsLibrary.jsx", "frontend/src/utils/libraryStatus.js", "frontend/src/utils/libraryStatus.test.js", "tests/test_database.py"]
 routes = ["/api/library/status", "/api/library/mode", "/api/library/load", "/api/system/select_db"]
 depends_on = ["db-write-lock", "anlz-safe-reader"]
-notes = "Fix 2026-11-25 (fix/xml-cues-and-import): Hot-Cue-Slot aus djmdCue.Kind war Kind-1; Rekordbox nummeriert A-H als 1,2,3,5,6,7,8,9 (keine 4 - Library-Kopie: Kinds 0-3, 5-9, ein Track mit allen acht Hot Cues trägt genau diese). D-G lagen ein Pad zu spät, H auf einem neunten Pad. Jetzt HOT_CUE_NUM_BY_KIND, unbekanntes Kind = Memory-Cue. Zentrale DB-Schicht - fast jedes Feature hängt daran. FILE_MAP verspricht Backup-Management, das es nicht gibt. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+notes = "Fix 2026-12-28 (fix/xml-mode-large-libraries, Oberfläche nach dem Fix nicht gesehen): Zähler oben blieb bei einer Teilzahl (1453 von 5075). Beim Neuladen bleibt loaded true, während tracks von 0 hochzählt (Library-Kopie: Status sagte loaded mit 3560), und die Abfrage hörte dort auf. Status meldet jetzt loading, die App fragt weiter bis zur Endzahl. Fix 2026-11-25 (fix/xml-cues-and-import): Hot-Cue-Slot aus djmdCue.Kind war Kind-1; Rekordbox nummeriert A-H als 1,2,3,5,6,7,8,9 (keine 4 - Library-Kopie: Kinds 0-3, 5-9, ein Track mit allen acht Hot Cues trägt genau diese). D-G lagen ein Pad zu spät, H auf einem neunten Pad. Jetzt HOT_CUE_NUM_BY_KIND, unbekanntes Kind = Memory-Cue. Zentrale DB-Schicht - fast jedes Feature hängt daran. FILE_MAP verspricht Backup-Management, das es nicht gibt. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
 id = "db-write-lock"
