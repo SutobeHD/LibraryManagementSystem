@@ -18,7 +18,7 @@ import httpx
 import pytest
 
 from app import main
-from app.database import _db_write_lock
+from app.database import RekordboxXMLDB, _db_write_lock
 from app.live_database import LiveRekordboxDB
 
 
@@ -108,7 +108,7 @@ def test_failed_writes_raise_and_leave_the_cache_alone() -> None:
         live.create_mytag("Ümläut 🎧")
     with pytest.raises(RuntimeError, match="cannot write MyTags"):
         live.delete_mytag("10")
-    assert live.list_mytags() == [{"id": "10", "name": "Raw"}, {"id": "11", "name": "Acid"}]
+    assert [(t["id"], t["name"]) for t in live.list_mytags()] == [("10", "Raw"), ("11", "Acid")]
 
 
 def test_written_changes_update_every_cached_view_under_db_lock() -> None:
@@ -137,21 +137,111 @@ def test_partial_failure_keeps_what_was_written() -> None:
     assert live.track_to_tag_ids["1"] == ["10", "11", "12"]  # 10 still in master.db
 
 
+def _call(method: str, url: str, headers: dict[str, str], body: Any = None) -> httpx.Response:
+    async def _go() -> httpx.Response:
+        transport = httpx.ASGITransport(app=main.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as ac:
+            return await ac.request(method, url, json=body, headers=headers)
+
+    return asyncio.run(_go())
+
+
 def test_route_reports_a_failed_write(
     monkeypatch: pytest.MonkeyPatch, auth_token: dict[str, str]
 ) -> None:
     live = _live(_ReadOnlyRbox())
     monkeypatch.setattr(main, "db", SimpleNamespace(mode="xml", active_db=live))
 
-    async def _go() -> httpx.Response:
-        transport = httpx.ASGITransport(app=main.app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://t") as ac:
-            return await ac.post(
-                "/api/track/1/mytags", json={"tag_ids": ["11"]}, headers=auth_token
-            )
-
-    r = asyncio.run(_go())
+    r = _call("POST", "/api/track/1/mytags", auth_token, {"tag_ids": ["11"]})
 
     assert r.status_code == 500, r.text
     assert "not written" in r.json()["detail"]
     assert live.track_to_tag_ids["1"] == ["10", "11"]
+
+
+class _GroupedRbox(_WritingRbox):
+    """Rows as rbox 0.1.7 returns them: groups (attribute 1) and tags share one table."""
+
+    def __init__(self) -> None:
+        super().__init__()
+
+        def tag(tid: str, name: str, attribute: int, parent: str) -> SimpleNamespace:
+            return SimpleNamespace(id=tid, name=name, attribute=attribute, parent_id=parent)
+
+        self.tags = [
+            tag("20", "Acid", 0, "2"),  # listed before its group
+            tag("1", "SubGenre", 1, "root"),
+            tag("10", "Raw", 0, "1"),
+            tag("11", "Acid", 0, "1"),
+            tag("2", "Components", 1, "root"),
+            tag("30", "Loose", 0, "gone"),
+        ]
+        self.links["20"] = ["2"]
+
+
+def test_list_leaves_groups_out_and_names_the_group_of_each_tag() -> None:
+    live = _live(_GroupedRbox())
+
+    assert live.list_mytags() == [
+        {"id": "20", "name": "Acid", "group": "Components"},
+        {"id": "10", "name": "Raw", "group": "SubGenre"},
+        {"id": "11", "name": "Acid", "group": "SubGenre"},
+        {"id": "30", "name": "Loose", "group": None},
+    ]
+    assert live.get_track_mytags("2") == [{"id": "20", "name": "Acid"}, {"id": "10", "name": "Raw"}]
+
+
+def test_format_swap_picker_counts_tags_without_groups(monkeypatch: pytest.MonkeyPatch) -> None:
+    live = _live(_GroupedRbox())
+    monkeypatch.setattr(main, "db", SimpleNamespace(mode="live", active_db=live))
+
+    counts = {t["tag_id"]: t["count"] for t in main.format_swap_picker_mytags()}
+
+    assert counts == {20: 1, 10: 2, 11: 1, 30: 0}
+
+
+def test_a_group_cannot_be_assigned(
+    monkeypatch: pytest.MonkeyPatch, auth_token: dict[str, str]
+) -> None:
+    rb = _GroupedRbox()
+    live = _live(rb)
+    monkeypatch.setattr(main, "db", SimpleNamespace(mode="xml", active_db=live))
+
+    r = _call("POST", "/api/track/1/mytags", auth_token, {"tag_ids": ["10", "20", "1"]})
+
+    assert r.status_code == 400, r.text
+    assert "SubGenre is a MyTag group" in r.json()["detail"]
+    assert rb.calls == []  # not even the valid tag of the same request
+    assert live.track_to_tag_ids["1"] == ["10", "11"]
+
+
+def test_xml_library_refuses_mytag_writes_and_reads_empty(
+    monkeypatch: pytest.MonkeyPatch, auth_token: dict[str, str]
+) -> None:
+    """The Rekordbox XML has no field for MyTags: they were gone after a restart."""
+    xml = RekordboxXMLDB()
+    xml.tracks = {"1": {"id": "1"}}
+    monkeypatch.setattr(main, "db", SimpleNamespace(mode="xml", active_db=xml))
+
+    for method, url, body in (
+        ("POST", "/api/mytags", {"name": "Peak"}),
+        ("POST", "/api/track/1/mytags", {"tag_ids": ["7"]}),
+        ("DELETE", "/api/mytags/7", None),
+    ):
+        r = _call(method, url, auth_token, body)
+        assert r.status_code == 409, (url, r.text)
+        assert r.json()["detail"] == "MyTags can only be saved in Rekordbox live mode."
+    assert not xml.pending_save  # nothing for /api/library/sync to call saved
+
+    for url in ("/api/mytags", "/api/track/1/mytags", "/api/library/format-swap/mytags"):
+        r = _call("GET", url, auth_token)
+        assert (r.status_code, r.json()) == (200, []), url
+
+    # The format swap shares the guard; it reads rbox rows, which an XML library lacks (was a 500).
+    r = _call(
+        "POST",
+        "/api/library/format-swap/rollback",
+        auth_token,
+        {"manifest_filename": "none.json"},
+    )
+    assert (r.status_code, r.json()["detail"]) == (409, "This only works in Rekordbox live mode.")
