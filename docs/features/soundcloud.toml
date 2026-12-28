@@ -78,7 +78,6 @@ group = "Sync"
 name = "SC-Playlists/Likes <-> Library"
 status = "shipped"
 test = "testen"
-tested = "2026-12-02"
 desc = "SC-Playlists + Likes laden, Fuzzy-Match gegen die Library, Merge, Sync-All, Match-Inspector."
 paths = ["frontend/src/components/SoundCloudSyncView.jsx", "frontend/src/components/MatchInspectorModal.jsx", "tests/test_sc_playlist_sync.py", "frontend/src/components/SyncResultsPanel.jsx", "frontend/src/utils/syncResults.js", "frontend/src/utils/syncResults.test.js", "tests/test_sc_sync_missing.py"]
 routes = ["/api/soundcloud/playlists", "/api/soundcloud/preview-matches", "/api/soundcloud/sync", "/api/soundcloud/sync-all", "/api/soundcloud/merge"]

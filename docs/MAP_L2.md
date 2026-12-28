@@ -3117,6 +3117,7 @@ Frontend-wide constants.
 - `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
 - `LIBRARY_NOTICE_TOAST_MS()`
 - `LIBRARY_NOTICE_SEEN_KEY()`
+- `SYNC_MISSING_MAX_ROWS()` — Missing tracks one SoundCloud sync result row lists before "+N weitere".
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -3364,6 +3365,16 @@ rowOverrides: an edit made in the table survives a batch rename / comment of the
 
 settingsEvents — app-wide notice that /api/settings was saved.
 
+### `frontend/src/utils/syncResults.js`
+
+What the SoundCloud sync result panel shows.
+
+- `trackCountLabel()` — export function soundcloudLink(raw) { const href = safeExternalUrl(raw); if (!href) return null; co…
+
+### `frontend/src/utils/syncResults.test.js`
+
+node:test — `node --test frontend/src/utils/syncResults.test.js`
+
 ### `frontend/src/utils/theme.js`
 
 theme — UI skin selection (per device, localStorage).
@@ -3576,6 +3587,10 @@ Listen to progress events from Rust
 ### `frontend/src/components/SoundCloudView.jsx`
 
 PRIVACY: do not hold the actual OAuth token in React state — the real
+
+### `frontend/src/components/SyncResultsPanel.jsx`
+
+Result of a SoundCloud sync: one row per playlist.
 
 ### `frontend/src/components/ToastContext.jsx`
 
