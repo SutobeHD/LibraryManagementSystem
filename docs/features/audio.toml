@@ -192,7 +192,7 @@ desc = "Wer im Studio einen anderen Track oder ein anderes Projekt lädt, währe
 paths = ["frontend/src/components/daw/useUnsavedGuard.js", "frontend/src/components/daw/useTrackLoader.js", "frontend/src/components/ConfirmModal.jsx"]
 related = ["rbep-projects"]
 todo = ["App-Fenster schließen oder Seite neu laden fragt nicht nach, ungespeicherte Änderungen gehen dabei weiter verloren"]
-notes = "2026-12-26: gebaut in feat/daw-unsaved-guard. Alle vier Ladewege (Library-Zeile, DAW-Browser-Track, Projekt aus der Liste, Projektdatei) x Speichern / Verwerfen / Abbrechen / Speichern schlägt fehl, dazu Änderungen während des Dekodierens, verdeckter Klick und doppeltes Laden: dawProjectFlow.test.js 56 Tests grün (echte Hooks, Dialog und Audio als Stub). Der Dialog mit drei Knöpfen ist im UI ungeprüft. Entschieden 2026-12-26 (Nutzer): Rückfrage-Dialog, kein Autosave. 2026-12-23 aus dj-edit-daw herausgelöst: bleibt in 0.5, obwohl das Studio auf 'Nach 1.0' steht, weil sonst Arbeit verloren geht."
+notes = "2026-12-26: gebaut in feat/daw-unsaved-guard. Alle vier Ladewege (Library-Zeile, DAW-Browser-Track, Projekt aus der Liste, Projektdatei) x Speichern / Verwerfen / Abbrechen / Speichern schlägt fehl, dazu Änderungen während des Dekodierens, verdeckter Klick (auch wenn Smart Rename die Zeile vor der Antwort umbenennt) und doppeltes Laden: dawProjectFlow.test.js 59 Tests grün (echte Hooks, Dialog und Audio als Stub). Der Dialog mit drei Knöpfen ist im UI ungeprüft. Entschieden 2026-12-26 (Nutzer): Rückfrage-Dialog, kein Autosave. 2026-12-23 aus dj-edit-daw herausgelöst: bleibt in 0.5, obwohl das Studio auf 'Nach 1.0' steht, weil sonst Arbeit verloren geht."
 
 [[feature]]
 id = "non-destructive-editor"

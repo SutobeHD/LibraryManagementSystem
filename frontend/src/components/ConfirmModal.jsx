@@ -51,7 +51,7 @@ export function confirmModal(opts = {}) {
 
 const ConfirmDialog = ({ request, onDone }) => {
     const confirmBtnRef = useRef(null);
-    const buttonsRef = useRef(null);
+    const dialogRef = useRef(null);
     const [choice, setChoice] = useState(
         request.options?.some((o) => o.id === request.defaultOption)
             ? request.defaultOption
@@ -79,11 +79,12 @@ const ConfirmDialog = ({ request, onDone }) => {
                 e.stopPropagation();
                 handleCancel();
             } else if (e.key === 'Enter') {
-                // Tabbed to Discard or Cancel: Enter presses that button, not Save.
+                // Tabbed to Discard, Cancel or the X: Enter presses that button, not Save.
                 if (
                     request.discardLabel &&
                     e.target !== confirmBtnRef.current &&
-                    buttonsRef.current?.contains(e.target)
+                    dialogRef.current?.contains(e.target) &&
+                    e.target.closest('button')
                 ) {
                     return;
                 }
@@ -109,7 +110,10 @@ const ConfirmDialog = ({ request, onDone }) => {
                 if (e.target === e.currentTarget) handleCancel();
             }}
         >
-            <div className="bg-mx-shell border border-white/10 rounded-xl p-6 w-[28rem] max-w-[90vw] shadow-2xl scale-100 animate-in fade-in zoom-in duration-200">
+            <div
+                ref={dialogRef}
+                className="bg-mx-shell border border-white/10 rounded-xl p-6 w-[28rem] max-w-[90vw] shadow-2xl scale-100 animate-in fade-in zoom-in duration-200"
+            >
                 <div className="flex justify-between items-center mb-4">
                     <div className="flex items-center gap-2">
                         {danger && <AlertTriangle size={18} className="text-red-400" />}
@@ -169,7 +173,7 @@ const ConfirmDialog = ({ request, onDone }) => {
                         })}
                     </div>
                 )}
-                <div ref={buttonsRef} className="flex justify-end gap-3">
+                <div className="flex justify-end gap-3">
                     <button
                         onClick={handleCancel}
                         className="px-4 py-2 text-sm font-medium text-ink-secondary hover:text-white transition-colors"

@@ -30,6 +30,8 @@ import {
     stateFromRbepTrack,
 } from '../../audio/RbepSerializer';
 import AudioBandAnalyzer from '../../utils/AudioBandAnalyzer';
+import { onLibraryTracksChanged } from '../../utils/libraryEvents';
+import { refreshTrack } from '../../utils/trackRefresh';
 import { promptModal } from '../PromptModal';
 import { TOAST_DURATION_LONG_MS } from '../../config/constants';
 import { ownFileName, saveProject } from './projectSave';
@@ -129,10 +131,19 @@ export default function useDawProject({ state, dispatch, setActiveTrack, active 
         onKeep: keepOpenTrack,
     });
 
-    // A track from the library view or the DAW browser; `opts` see mayLoadTrack.
+    // A track from the library view or the DAW browser; `opts` see mayLoadTrack. The answer can
+    // take long (Studio hidden): a rename meanwhile must not leave the pick on its old path.
     const pickTrack = useCallback(
         async (track, opts) => {
-            if (await mayLoadTrack(track, opts)) setActiveTrack(track);
+            let picked = track;
+            const stop = onLibraryTracksChanged((changes) => {
+                picked = refreshTrack(picked, changes);
+            });
+            try {
+                if (await mayLoadTrack(track, opts)) setActiveTrack(picked);
+            } finally {
+                stop();
+            }
         },
         [mayLoadTrack, setActiveTrack]
     );

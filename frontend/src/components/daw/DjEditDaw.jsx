@@ -118,7 +118,7 @@ const DjEditDaw = ({ track: initialTrack, active = true, onTrackTaken }) => {
                 if (filepath !== state.trackMeta.filepath) {
                     dispatch({ type: 'SET_TRACK_META', payload: { filepath } });
                 }
-                // Picked, but its audio is not here (loading, or failed): from the new path.
+                // Picked, but its audio is still loading: from the new path.
                 const id = activeTrack?.TrackID || activeTrack?.ID || activeTrack?.id;
                 const moved = refreshTrack(activeTrack, changes);
                 if (

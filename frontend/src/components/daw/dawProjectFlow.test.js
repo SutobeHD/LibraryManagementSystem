@@ -24,6 +24,7 @@ import {
 import { createInitialState, dawReducer } from '../../audio/DawState.js';
 import { parseRbep } from '../../audio/RbepSerializer.js';
 import { FIXTURE } from '../../audio/RbepSerializer.test.fixture.mjs';
+import { announceLibraryTracksChanged } from '../../utils/libraryEvents.js';
 import { renamedProject } from './projectSave.js';
 import useDawProject from './useDawProject.js';
 import useTrackLoader from './useTrackLoader.js';
@@ -144,6 +145,9 @@ globalThis.FileReader = class {
         this.onload({ target: { result: file.content } });
     }
 };
+
+// The library events travel over `window`.
+globalThis.window = new EventTarget();
 
 beforeEach(resetStubs);
 
@@ -639,6 +643,18 @@ test('a pick while the Studio is hidden waits for it, the latest one wins', asyn
     assert.equal(questions.length, 1);
 });
 
+test('a hidden pick that is renamed before the answer loads from its new path', async () => {
+    const daw = await openEdited();
+    await daw.show(false);
+    await daw.clickRow(trackRow('Bbb'));
+    engine.missing.add(audioOf('Bbb'));
+    announceLibraryTracksChanged([{ id: audioOf('Bbb'), path: audioOf('Renamed') }]);
+    await daw.show(true);
+    await answer('discard');
+    assert.equal(openFile(daw), audioOf('Renamed'));
+    assert.equal(questions.length, 1);
+});
+
 test('a hidden pick is dropped when the open track is picked after it', async () => {
     const daw = await openEdited();
     await daw.show(false);
@@ -684,6 +700,38 @@ test('Cancel also holds against a load that is still decoding, and it can be pic
     decoded();
     await isOpen(daw, 'Bbb');
     assert.equal(questions.length, 2);
+});
+
+test('the open track picked again while another one decodes: it stays open', async () => {
+    const daw = await openEditor();
+    await daw.loadTrack('Aaa');
+    const before = daw.state;
+    const decoded = hold(`audio ${audioOf('Bbb')}`);
+    daw.clickRow(trackRow('Bbb'));
+    await decoding('Bbb');
+    await daw.clickRow(trackRow('Aaa'));
+    decoded();
+    await settle();
+    assert.equal(daw.state, before);
+    assert.equal(questions.length, 0);
+    noLoadingToast();
+});
+
+test('after Cancel a load that was still decoding neither replaces nor asks again', async () => {
+    const daw = await openEditor();
+    await daw.loadTrack('Aaa');
+    const decoded = hold(`audio ${audioOf('Bbb')}`);
+    daw.clickRow(trackRow('Bbb'));
+    await decoding('Bbb');
+    addCue(daw);
+    daw.loadTrack('Ccc');
+    await answer(false);
+    decoded();
+    await settle();
+    assert.equal(openFile(daw), audioOf('Aaa'));
+    assert.equal(cues(daw), 1);
+    assert.equal(questions.length, 1);
+    noLoadingToast();
 });
 
 test('a second save while the first one runs is the same save', async () => {
