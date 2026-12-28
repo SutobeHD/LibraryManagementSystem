@@ -5727,6 +5727,19 @@ scripts/decision_answers.py: answers from the dev dashboard land in _decisions.t
 - `test_a_file_that_changed_meanwhile_is_kept()`
 - `test_undo_restores_head_and_only_while_uncommitted()`
 - `test_the_real_check_accepts_a_copy_and_rejects_a_broken_registry()`
+- `test_an_old_error_does_not_block_a_click()`
+- `test_later_changes_only_its_own_lines_and_can_be_answered()`
+- `test_later_keeps_an_empty_antwort_and_undo_restores_head()`
+- `test_an_answer_to_a_committed_later_goes_back_to_later()`
+- `test_a_question_without_options_gets_ready_ones()`
+- `gates()`
+- `test_check_enforces_options_and_gate_questions()`
+- `test_which_answers_cover_a_plan_that_came_back()` — An answer is "<day>" (sends the plan to rework) or "<day> <text>".
+- `test_a_doc_that_is_not_utf8_breaks_neither_check_nor_click()`
+- `test_blank_and_repeated_options_are_no_buttons()`
+- `test_gate_rules_need_the_research_docs()`
+- `test_every_click_is_storable_whatever_the_gate_rules_say()`
+- `test_waiting_questions_come_first_and_sign_offs_lead()`
 - `test_user_part_and_user_only()`
 - `test_brief_names_worktrees_with_uncommitted_answers()`
 - `test_two_detached_worktrees_on_one_commit_both_keep_their_answers()` — Real git: the second worktree must not replace the first one in collect_sites().
@@ -5774,13 +5787,20 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `  Live.decisions()`
 - `live()`
 - `test_answer_is_written_shown_as_pending_and_can_be_taken_back()`
+- `test_later_sets_a_question_aside_until_it_is_answered_or_taken_back()`
+- `test_a_question_without_options_gets_some_that_the_server_takes()`
+- `test_a_plan_at_the_gate_counts_once()`
+- `test_question_errors_reach_the_page()`
+- `test_approval_summary_is_one_section_and_capped()`
 - `test_foreign_posts_are_refused()`
 - `test_bad_answers_get_an_error_and_write_nothing()`
 - `test_answer_token_is_only_in_the_live_state()`
 - `test_head_text_asks_git_and_survives_its_failure()`
 - `test_busy_default_port_is_skipped_and_an_explicit_one_is_an_error()`
 - `test_render_page_embeds_state_without_breaking_the_script_block()`
+- `test_gate_question_shows_plan_links_and_escaped_summary()`
 - `test_page_escapes_hostile_text_in_every_section()`
+- `test_a_stored_answer_stays_where_its_question_was()`
 - `test_clicks_on_the_page_send_the_answer()`
 
 ### `tests/test_download_names_route.py`
@@ -9299,12 +9319,14 @@ Record the user's answer to one open decision in docs/features/_decisions.toml.
 - `toml_string()`
 - `parse_entries()`
 - `set_answer()` — `text` with the decision `did` answered; nothing else changes.
+- `set_later()` — `text` with the decision `did` set aside; nothing else changes.
 - `restore_block()` — `text` with the block of `did` as it is in `head`.
 - `compose_answer()` — The `antwort` value from the clicked options and the free text.
-- `check_text()` — Same verdict as `feature_map.py --check`, with `text` as _decisions.toml.
-- `record_answer()` — Write the answer to the open decision `did`; returns the stored `antwort`.
-- `undo_answer()` — Take an answer back that is not in HEAD yet.
-- `pending_answers()` — Answered decisions that differ from HEAD: id -> can be taken back (HEAD has it open).
+- `check_text()` — Refuse `text` as _decisions.toml when `feature_map.py --check` finds an error in it that
+- `record_answer()` — Write the answer to the waiting decision `did`; returns the stored `antwort`.
+- `postpone()` — Set the open decision `did` aside ("Später").
+- `undo_answer()` — Take an answer or a "Später" back that is not in HEAD yet.
+- `pending_answers()` — Decisions answered or set aside since HEAD: id -> can be taken back (HEAD has it open).
 
 ### `scripts/dev/bench_track_vectors.py`
 
@@ -10171,6 +10193,8 @@ Live development dashboard: roadmap, running work, history, open decisions, rese
 - `feature_row()`
 - `roadmap_state()` — Per release the numbers of `feature_map.py --roadmap` plus the feature lists.
 - `head_text()` — Content of a repo file in HEAD; None when git cannot say (no git, file not in HEAD).
+- `approval_summary()` — The lines of a plan's `## Approval Summary`, cut at a line end; without `>` marker lines
+- `plan_info()` — Links and summary of the plan a gate question is about; "" for what does not exist.
 - `decisions_state()` — `head`: the file in HEAD, to mark answers that are not committed yet (None = unknown).
 - `tested_growth()` — Cumulative count of tested features by their `tested` date (YYYY-MM counts on the 1st).
 - `registry_state()`
@@ -10186,7 +10210,7 @@ Live development dashboard: roadmap, running work, history, open decisions, rese
 - `pipeline_state()`
 - `kpis()`
 - `Dashboard` — The cached data sources and the /api/state assembly.
-- `  Dashboard.answer()` — Record ({id, optionen, text}) or take back ({id, undo: true}) one answer.
+- `  Dashboard.answer()` — Record ({id, optionen, text}), set aside ({id, later: true}) or take back
 - `  Dashboard.state()`
 - `render_page()` — The page; with `state` a static snapshot (embedded data, no polling).
 - `DashboardServer`
@@ -10214,7 +10238,11 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `  Registry.release()`
 - `  Registry.unplanned()`
 - `load_registry()` — The whole registry.
-- `load_decisions()` — User decisions, open ones first (file order kept inside each group) + validation errors.
+- `question_options()` — The answers to click for one question; a question without its own gets a yes and a no.
+- `gate_plans()` — slug -> {path, since, stays} of every plan waiting for its sign-off.
+- `unasked_gates()` — Plans at the gate no question covers.
+- `check_questions()` — (errors, warnings): can the user answer every question and every plan by a click?
+- `load_decisions()` — User decisions + validation errors.
 - `release_summary()` — Progress of one release: phase counts, merge blockers, unbuilt features, state.
 - `current_release()` — First non-'later' release that is not reached yet.
 - `path_matches()`
@@ -10233,7 +10261,7 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `cmd_roadmap()`
 - `cmd_who()`
 - `cmd_list()`
-- `check_errors()` — Every error --check fails on.
+- `check_errors()` — Every error a changed _decisions.toml may not have.
 - `cmd_check()`
 - `set_test_tag()` — Rewrite the `test`/`tested` lines of one `[[feature]]` block.
 - `cmd_mark()`
@@ -10347,6 +10375,8 @@ Show the research pipeline state at a glance.
 
 - `Doc`
 - `  Doc.age_days()`
+- `last_lifecycle_date()` — Return the date of the last line under the doc's ## Lifecycle heading.
+- `lifecycle_transitions()` — Return [(date, state), ...] for every parseable line under ## Lifecycle.
 - `scan()` — Walk the three stage folders, parse each <state>_<slug>.md doc.
 - `compute_trends()` — Aggregate avg-days-per-state + throughput across the whole pipeline.
 - `fetch_routine_prs()` — Open PRs from routine/* branches.
