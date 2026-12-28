@@ -441,7 +441,7 @@ Small surface: error details show server answers.
 
 ## Task Queue
 
-- [ ] Task 1 (first step): one toast host with merge, limit, times, top right; `useToast` forwards — covers Step 1, 2, 3, tests T1, T2, T3, T4, T5, T8
+- [x] Task 1 (first step): one toast host with merge, limit, times, top right; `useToast` forwards — covers Step 1, 2, 3, tests T1, T2, T3, T4, T5, T8
 - [ ] Task 2: error details + the six silent user actions outside the editor — covers Step 4, tests T6, T9
 - [ ] Task 3: "Could not load — Retry" in lists, incl. open playlist + click label / album (no catch today) — covers Step 5, tests T9
 - [ ] Task 4: job end in the import banner (split per job source if the PR grows) — covers Step 6, tests T7, T10
@@ -506,11 +506,26 @@ Stage 4. One row per task PR. `research-implement` appends; user notes merge aft
 
 | Task | Branch | PR | CI | Std Rev | Sec Rev | Test Cov | Doc Sync | Merged |
 |---|---|---|---|---|---|---|---|---|
+| 1 | `feat/toast-host` | #PRNUM | open | – | – | – | – | – |
 | … | `routine/<slug>-task-N` | #… | pass/fail | pass/fail | pass/fail | pass/fail | pass/fail | YYYY-MM-DD |
 
 ## Implementation Log
 
 Stage 4 Code-Agent + Approach-Probe. Dated entries. What built / surprised / changed-from-plan.
+
+### 2026-12-28 — Implementation (task 1)
+- Built: `ToastHost.jsx` (display), `hooks/useToastStack.js` (store), `utils/toastRules.js` (pure rules), `utils/appToast.js` (what `useToast()` returns). No call site changed.
+- Proof: 22 node:test, incl. the real store through the mounted hook in StrictMode with a fake clock; 7 deliberately broken rules each fail them. Host rendered to HTML once by hand: 3 boxes, count 5, "3 more", validation error without the request input.
+- Not checked: T8 (look, hover, Tab, window buttons, profiler) — needs the window.
+- Deviation from plan:
+  - Host mounted inside `ToastProvider`, not in `main.jsx` → `main.jsx` only loses the old `<Toaster>`.
+  - T5 = `utils/appToast.test.js`; node cannot load `.jsx`.
+  - Boxes without end come before other errors in the visible three.
+  - `TOAST_DURATION_LONG_MS` 5 → 8 s; long errors would leave before plain ones otherwise.
+  - Boxes with a button are never merged (which action would run?).
+  - FastAPI 422 lists show as text (`msg` only).
+  - Enter / Space on a toast button does not reach an open dialog (Enter there = confirm).
+- Limits: > 20 equal messages inside one tick count at most 20 (library cut runs first); time of hidden boxes runs on; `details` / `action` obey the rules but are not drawn yet (task 2, 5); no exit animation.
 
 ### YYYY-MM-DD — Approach Probe (task N)
 - Sketches considered: A (…), B (…), C (…)

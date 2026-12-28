@@ -3105,6 +3105,10 @@ Frontend-wide constants.
 - `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
 - `LIBRARY_NOTICE_TOAST_MS()`
 - `LIBRARY_NOTICE_SEEN_KEY()`
+- `TOAST_DURATION_MS()` — Short messages (components/ToastHost).
+- `TOAST_MAX_VISIBLE()`
+- `TOAST_MAX_STORED()`
+- `TOAST_NO_DURATION_MS()` — Mark for "the call set no duration" (23 days).
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -3167,6 +3171,10 @@ useTaskPolling — one shared poller per endpoint for background-task status.
 
 node:test for the shared task-polling store (refcount, back-off, pause, kick).
 
+### `frontend/src/hooks/useToastStack.js`
+
+The open toasts after the rules of `utils/toastRules`, for `ToastHost` only.
+
 ### `frontend/src/hooks/useVirtualRows.js`
 
 Row windowing for long tables: only the rows in (and near) the viewport are mounted; spacers above and below stand in for the rest.
@@ -3198,6 +3206,16 @@ Stale-token check of the 401 handler in api/api.js: a request sent before a back
 ### `frontend/src/utils/AudioBandAnalyzer.js`
 
 AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kick / Punch) - Mid: 400 Hz - 200…
+
+### `frontend/src/utils/appToast.js`
+
+What `useToast()` returns: short names on top of react-hot-toast, shown by `ToastHost`.
+
+- `appToast()` — One object for the whole app: a new one per render would re-render every consumer (PlaylistBrowser …
+
+### `frontend/src/utils/appToast.test.js`
+
+node:test for `useToast()`'s object: every call lands in react-hot-toast.
 
 ### `frontend/src/utils/downloadFormat.js`
 
@@ -3363,6 +3381,20 @@ theme — UI skin selection (per device, localStorage).
 - `getStoredTheme()`
 - `applyTheme()`
 - `setTheme()`
+
+### `frontend/src/utils/toastRules.js`
+
+Rules for the short messages (toasts), without React and without the store.
+
+- `levelOf()` — 'success' | 'info' | 'warning' | 'error' | 'loading'.
+- `plainText()` — Text of a message, or null for JSX and message functions.
+- `durationFor()` — export const isPinned = (toast) => levelOf(toast) !== 'loading' && callDuration(toast) === Infinity…
+- `collapse()` — Merges open boxes with the same level and text into the newest one, so the time starts again.
+- `lostPinned()` — export const capStore = (toasts, max = TOAST_MAX_STORED) => { const surplus = toasts.length - max; …
+
+### `frontend/src/utils/toastRules.test.js`
+
+node:test for the toast rules: pure, and through the mounted hook on the real react-hot-toast store.
 
 ### `frontend/src/utils/trackRefresh.js`
 
@@ -3567,10 +3599,15 @@ PRIVACY: do not hold the actual OAuth token in React state — the real
 
 ### `frontend/src/components/ToastContext.jsx`
 
-A counter, not Date.now(): two toasts of the same millisecond shared an id, so the
+*(no module docstring)*
 
 - `useToast()`
-- `ToastProvider()`
+
+### `frontend/src/components/ToastHost.jsx`
+
+A removed node sends no mouseleave; the browser corrects `:hover` shortly after.
+
+- `ToastHost()` — The one place for all short messages: top right, below the 40 px bar with the window buttons.
 
 ### `frontend/src/components/ToolsView.jsx`
 

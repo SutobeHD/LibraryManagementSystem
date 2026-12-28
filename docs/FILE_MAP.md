@@ -197,7 +197,8 @@ Every user-visible sentence lives in a `*Copy.js` module with its own `node --te
 
 | File | Purpose |
 |------|---------|
-| `frontend/src/components/ToastContext.jsx` | Toast notification provider — `useToast()` → `toast.success/error/info()` — never use `alert()` |
+| `frontend/src/components/ToastContext.jsx` | Toast notification provider — `useToast()` → `success/error/info/warning()` — never use `alert()` |
+| `frontend/src/components/ToastHost.jsx` | The one display for all toasts (rules: `utils/toastRules.js`, store: `hooks/useToastStack.js`) |
 | `frontend/src/components/BatchEditBar.jsx` | Batch editing toolbar for multi-track operations (operates on selection) |
 | `frontend/src/components/RenameModal.jsx` | Modal dialog for renaming items, props: `isOpen`, `onConfirm`, `currentName` |
 | `frontend/src/components/shared/seededWaveform.js` | Deterministic pseudo-waveform generator + painter — seed → song-shaped RMS+peak envelope → mirrored amber bar canvas. Used by `Player`. |
@@ -417,5 +418,5 @@ Team-shared agent setup for [Claude Code](https://claude.com/claude-code). Commi
 | Modify waveform analysis | `src-tauri/src/audio/analysis.rs` |
 | Change USB sync | `app/usb_manager.py` |
 | Change SoundCloud integration | `app/soundcloud_api.py` (matching) or `app/soundcloud_downloader.py` (download) or `src-tauri/src/soundcloud_client.rs` (OAuth) |
-| Change toast/notifications | `frontend/src/components/ToastContext.jsx` |
+| Change toast/notifications | `frontend/src/components/ToastHost.jsx` (look), `frontend/src/utils/toastRules.js` (rules) |
 | Change app settings | `app/config.py` (paths) or `app/services.py:SettingsManager` |
