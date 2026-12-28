@@ -442,7 +442,7 @@ Small surface: error details show server answers.
 ## Task Queue
 
 - [x] Task 1 (first step): one toast host with merge, limit, times, top right; `useToast` forwards — covers Step 1, 2, 3, tests T1, T2, T3, T4, T5; T8 partly: window buttons + profiler open
-- [ ] Task 2: error details + the six silent user actions outside the editor — covers Step 4, tests T6, T9
+- [x] Task 2: error details + the six silent user actions outside the editor — covers Step 4, tests T6, T9
 - [ ] Task 3: "Could not load — Retry" in lists, incl. open playlist + click label / album (no catch today) — covers Step 5, tests T9
 - [ ] Task 4: job end in the import banner (split per job source if the PR grows) — covers Step 6, tests T7, T10
 - [ ] Task 5: undo button on the four undoable actions — covers Step 7, tests T10
@@ -507,6 +507,7 @@ Stage 4. One row per task PR. `research-implement` appends; user notes merge aft
 | Task | Branch | PR | CI | Std Rev | Sec Rev | Test Cov | Doc Sync | Merged |
 |---|---|---|---|---|---|---|---|---|
 | 1 | `feat/toast-host` | not open yet | – | – | – | – | – | – |
+| 2 | `feat/toast-error-details` | not open yet | – | – | – | – | – | – |
 | … | `routine/<slug>-task-N` | #… | pass/fail | pass/fail | pass/fail | pass/fail | pass/fail | YYYY-MM-DD |
 
 ## Implementation Log
@@ -541,6 +542,21 @@ Stage 4 Code-Agent + Approach-Probe. Dated entries. What built / surprised / cha
 - Deviation from plan: …
 
 ---
+
+### 2026-12-28 — Implementation (task 2)
+- Built: `utils/notifyError.js` (`notifyError`, `errorCause`, `errorDetails`, `redact`); `ToastHost.jsx` draws `details` with a copy button.
+- Silent actions now with message: library mode, XML mode, unload (`main.jsx`), USB scan, XML cleaner cancel, dropped folder, remove watch folder (found in addition).
+- Raw axios texts in toasts moved: 11 components + helpers of Artist Hub, Name Fixer, XML library, backend restart.
+- Proof: 16 node:test (T6); old components → the source test names them, `redact` off → 3 tests red (1 of them the source test, for another reason: components were reset at that moment). Host with details rendered to HTML: markup from the backend stays text.
+- Not checked: T9 (no browser run by the author), copy button in the Tauri window.
+- Deviation from plan:
+  - Empty 500 = "backend does not answer": the Vite proxy answers that for a dead backend; ours always sends a body.
+  - Details also show `error_type` (class name), else an unexpected 500 says nothing.
+  - Folders are cut from file paths, file name stays.
+  - `POST /api/library/mode` from the start screen: timeout 10 s → 5 min; the call loads the library, and a slow load would now show a false error. Answer `status: "error"` counts as failure.
+  - Shared helpers (Artist Hub, Name Fixer, XML library, restart) give the plain cause without fold-out: smaller edit.
+  - Dropped folder: the walk swallowed read errors itself; now counted and shown.
+  - Titles keep their language until task 6; causes are English.
 
 ## Decision / Outcome
 
