@@ -17,9 +17,10 @@ If this index drifts from the file system, the file system wins — re-derive wi
 _(none)_
 
 ### drafting
-- [drafting_performance-overhaul.md](research/drafting_performance-overhaul.md) — Speed & efficiency overhaul; Stage-1 pre-filled from 9-agent perf investigation (48 hotspots: no list virtualization, unpaginated `/api/library/tracks`, unmemoized always-mounted views, blocking USB export+scan, event-loop waveform, 30s blocking startup); 16 OQs + 8-agent research plan queued for research-explore (2026-06-09). 3 backend quick wins shipped outside pipeline on `claude/perf-backend-quickwins` (mappings cache, import-dedup resolve memo, `/api/library/tracks?light=true`) — see Lifecycle (2026-10-11)
+_(none)_
 
 ### exploring
+- [exploring_performance-overhaul.md](research/exploring_performance-overhaul.md) — Speed & efficiency overhaul; re-measured 2026-12-28 on a library copy (list data 8.8 s after start, 1.18 GB memory, library loaded twice per start)
 - [exploring_mobile-companion-ranking-app.md](research/exploring_mobile-companion-ranking-app.md) — Mobile companion (PWA M1); wave-2 GAPS narrowed (CORS para corrected, 3/3 stale main.py refs refreshed+PASS, Phase-2 prereq now past GATE A); remaining blocker = OQ14+OQ7 user sign-off only; stays exploring_ (2026-05-29)
 - [exploring_linux-dj-workflow.md](research/exploring_linux-dj-workflow.md) — Linux end-to-end DJ workflow — SoundCloud → analysis → CDJ-3000 USB without Rekordbox; gap analysis 2026-05-13 (Win32-only USB detection, drive-letter paths, sidecar name case, no non-Windows Rekordbox path). Ported from `claude/quirky-jepsen-9bb229@a675ab9` (2026-10-11)
 - [exploring_tooling-pnpm-migration.md](research/exploring_tooling-pnpm-migration.md) — von npm auf pnpm 11.x wechseln; npm-touchpoint inventory + Options, leaning Option A (workspace); hard gate Q2 = real `pnpm install` + frontend build proof. Ported from `claude/clever-moser-b881be@2a5e0d4` (2026-10-11)

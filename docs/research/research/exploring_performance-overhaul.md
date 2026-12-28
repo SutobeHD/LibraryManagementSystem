@@ -3,7 +3,7 @@ slug: performance-overhaul
 title: Speed & efficiency overhaul — eliminate perceptible app slowness
 owner: tb
 created: 2026-06-09
-last_updated: 2026-10-11
+last_updated: 2026-12-28
 tags: []
 related: []
 supersedes: []
@@ -28,6 +28,7 @@ superseded_by: []
   - `6115d74` — OQ6 projection half (Agent 3): `GET /api/library/tracks?light=true` drops beatGrid/Cues/positionMarks/phrases. `dict(t)`+`pop`, cached dicts untouched (USB export + `save_xml` read them). No pagination. No caller yet — default response unchanged.
   - Still open, untouched: OQ3/OQ4 (virtualisation), OQ5 (client cache) — frontend ports need owner decision; OQ13 (`hide_streaming` re-read per `db.tracks` access); OQ12 (non-blocking startup).
 - 2026-11-08 — `research/drafting_` — note only, state unchanged (pipeline inactive since 2026-06). 17 hotspots fixed outside the pipeline: 11 PRs (#62–#73) merged into the PR #60 integration branch `claude/dreamy-planck-w7771v`. Done: TrackTable windowing (hand-rolled, 0 deps), lazy-mount views + shared task poller, DAW playhead store, Ranking 1 decode/track, waveform off-loop + cache, stream generators sync, librosa/numpy lazy at boot, duplicate scan parallel + O(n), `hide_streaming` cache + coalesced XML saves, SC fuzzy index (486×), USB lookup batching, Cargo release profile. Open (OQ): 6 pagination/GZip, 9 USB sync SSE + parallel export, 12 non-blocking startup + 2-s splash, 16 baselines. Registry: `docs/features/platform.toml` Performance group.
+- 2026-12-28 — `research/exploring_` — idea check PASS; all 16 questions re-checked on `origin/main` b992b239 and measured on a library copy (5,075 tracks). Line refs in Prior Art → Research Plan are from June: valid ones are in Findings
 
 ## Original Idea (verbatim — never edit)
 
@@ -148,10 +149,8 @@ Stage 1 Worker. Which aspects Stage 2 researches in parallel — one bullet per 
 
 ## Idea Verification
 
-Stage 1 Verifier. Dated entries, append-only. PASS / FAIL + ≤40-word reason (checked vs `## Original Idea` + `## Prior Art`).
-
-### YYYY-MM-DD — <PASS|FAIL>
-- …
+### 2026-12-28 — PASS
+- Goals + questions stay inside the Original Idea (slow USB, scroll, tabs, playlist expand, whole app). Scroll, tabs and expand shipped since (Findings 1). Left: start, memory, USB. Single worker, no separate verifier agent.
 
 ---
 
@@ -159,32 +158,96 @@ Stage 1 Verifier. Dated entries, append-only. PASS / FAIL + ≤40-word reason (c
 
 ## Findings / Investigation
 
-Stage 2 Synthesis-Agents (one per OQ). Dated subsections, append-only. ≤150 words each (soft). Never edit past entries — supersede.
+One worker, no parallel agents. Line refs = `origin/main` b992b239.
 
-### YYYY-MM-DD — <label>
-- **Codebase:** … (`file:line` refs required)
-- **Web:** … (cited URLs required)
-- **Synthesis:** …
-- **Confidence:** high / medium / low
+**Method (OQ16).** Own backend (`python -m uvicorn app.main:app`, port 8057, hidden) on a copy of the library: 5,075 tracks, 226 normal + 38 smart playlists; own data, temp and home folders. A script sends the calls of the UI's boot into Rekordbox Live, waits for the beat grids, then times each GET route 3x. Three runs, median (a first, cold run is left out: 8.4 s health, 9.7 s data). PC shared with other jobs = **measured under load**, absolute times too high. Own port instead of the shared UI test server, which belongs to the UI checker. No browser: render time not measured here. No stick: no `/api/usb/*` call.
+
+### 2026-12-28 — 1: what already shipped (OQ2, 3, 4, 11, 13, 14)
+- **Codebase:** windowed table, no new dep (`frontend/src/components/TrackTable.jsx:394`); `hide_streaming` re-read only on file change (`app/database.py:1250`); waveform cache + off-loop (`app/main.py:1023`, `:1062`); views mount on first visit (`frontend/src/main.jsx:811`).
+- **Measured earlier** (registry, browser test 2026-12-02, 5,042 tracks): 35–48 rows in the DOM, 0 long tasks on scroll, idle 2 requests / 10 s.
+- **Synthesis:** four of the five complaints in the Original Idea are closed; not re-measured today. OQ2: re-render was the main cost then.
+- **Confidence:** high (code), medium (numbers from another day)
+
+### 2026-12-28 — 2: start time (OQ1, 12)
+| Step, seconds after process start | run 2 / 3 / 4 | median |
+|---|---|---|
+| Health route answers | 7.77 / 6.90 / 7.76 | **7.8** |
+| `POST /api/library/mode` = second full load | 0.73 / 0.70 / 0.61 | **0.7** |
+| Status + playlist tree + light track list | 0.11 / 0.10 / 0.08 | **0.1** |
+| List data in the client | 8.92 / 8.03 / 8.76 | **8.8** |
+| All beat grids in memory | 91.1 / 80.6 / 78.7 | **80.6** |
+
+- **Inside the 7.8 s:** Python process start 1.5–3.1 s before the first line of code runs (bare `python -c`, 4 runs: PC, not our code); imports of `app/main.py:1-185` 2.0–2.9 s, no single module dominates once warm; first library load 0.7–1.0 s; folder watcher + poller ~0.45 s.
+- **Codebase:** server listens only after the load (`app/main.py:213-217` → `:5927`). The load already runs in a thread.
+- **Web:** Starlette "will not start serving any incoming requests until the lifespan has been run" (<https://www.starlette.io/lifespan/>).
+- **Splash:** fixed 2 s (`frontend/src/main.jsx:1043`) ends long before the backend answers: not a bottleneck.
+- **Synthesis:** listening before the load shows health ~1.4 s earlier, the list hardly earlier. Not worth the new half-loaded states. The second load is pure waste.
+- **Confidence:** high; release `.exe` not measured. Its one-file form unpacks for about 8 s by our own note (`src-tauri/src/main.rs:64`); PyInstaller calls one-file "a little slower to start" than one-folder (<https://pyinstaller.org/en/stable/operating-mode.html>).
+
+### 2026-12-28 — 3: second load + second grid pass
+- **Codebase:** boot loads once in `app/main.py:5927`. The UI then posts the remembered mode (`frontend/src/main.jsx:848`), and `set_lib_mode` always loads again (`app/main.py:4817`). Each load asks for one full grid pass (`app/live_database.py:127`); a load during a pass forces a second pass (`:149`).
+- **Measured:** pass 1 = 40.3 / 36.8 / 36.7 s, pass 2 = 43.3 / 37.3 / 35.1 s. Half of the ~74 s of file reading at each start repeats the other half. During the passes health answers in 1.7 ms (p50) but stalls up to 374–405 ms.
+- **Measured:** `master.db` + `-wal` keep size and time stamp through two loads (copy, no Rekordbox running) = usable "nothing changed" test.
+- **Who waits for grids:** XML export to Rekordbox (`app/rekordbox_bridge.py:194`), track-edit undo (`app/track_edits/routes.py:106`), grid in the editor. USB writers do not read these grids (no use of `beats` / `beatGrid` in `app/usb*.py`).
+- **Confidence:** high
+
+### 2026-12-28 — 4: memory
+- **Measured:** server 72 MB with the library loaded, **1,183 MB** after the grids (3 runs: 1183 / 1182 / 1183); peak of all its processes 2.29 GB.
+- **Codebase:** one Python dict with three numbers per beat (`app/anlz_safe.py:286-288`), kept for every track (`app/live_database.py:497-545`), ~3.7 million beats.
+- **Synthesis:** 240 bytes per beat as a dict, 7–9 bytes in typed arrays; Python docs: `array` "can compactly represent an array of basic values" (<https://docs.python.org/3/library/array.html>).
+- **Prototype on 1,500 real tracks (1.18 M beats):** converting per block of 500 tracks gives back exactly the same values, +0.6 s including the check; +125 MB, nearly all of it freed memory Python keeps from one block, so it should not grow with the library. Longest grid (18,173 beats) reads back in 3.7 ms.
+- **On demand instead:** first read 4.9 s (worker start), then ~340 ms per call + ~6 ms per track.
+- **Confidence:** high for today, medium for the end value (not measured on all tracks)
+
+### 2026-12-28 — 5: routes + payload (OQ6)
+Ten slowest GET routes, ms. "First" = first call after start, "later" = median of the others:
+
+| Route | First | Later | kB |
+|---|---|---|---|
+| `/api/library/quality-stats` | 1374 | 504 | 0.1 |
+| `/api/quality/report` | 1164 | 10 | 86 |
+| `/api/import/options` | 1055 | 10 | 2 |
+| `/api/artists/hub` | 30 | 68 | 5 |
+| `/api/playlist/{largest smart list}/tracks` | 63 | 64 | 2,583 |
+| `/api/library/tracks?light=true` | 58 | 61 | 3,329 |
+| `/api/insights/lost` | 55 | 53 | 2,890 |
+| `/api/albums` | 52 | 48 | 588 |
+| `/api/artists` | 47 | 46 | 559 |
+| `/api/artist/{largest}/tracks` | 33 | 33 | 82 |
+
+- **Start page itself:** status 2 ms, tree 8 ms (65 kB), light list 54–71 ms. `JSON.parse` of the list 9 ms (Node). Largest normal playlist 7 ms.
+- The three slow ones belong to Import and the quality audit, not to the start page (`frontend/src/components/ImportView.jsx:180`, `:195`): file check per track (`app/main.py:4773`).
+- **GZip:** 3.3 MB → 516 kB costs 33 ms of CPU to save a local copy that takes less. Starlette has it built in (<https://www.starlette.io/middleware/>).
+- **Synthesis:** neither pages nor GZip pay on this PC. Both drop out. Full list (150 MB, 3.2–3.6 s) has no caller in the UI.
+- **Confidence:** high
+
+### 2026-12-28 — 6: playlist cache, covers, bundle (OQ5, 15)
+- **Playlist click:** no client cache, cache-buster in the URL (`frontend/src/components/PlaylistBrowser.jsx:341`); costs 7–64 ms on the server. A cache would add stale lists for no visible gain: drop.
+- **Covers:** `/api/artwork` (`app/main.py:5327`) sends an ETag, no `Cache-Control`; 45 covers one after another 289 ms / 5.6 MB. Without the header browsers may still cache by their own rule (<https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control>). Whether WebView2 asks again: not checked.
+- **Bundle (kB raw / gzip):** main 318/108, CSS 107/18, DjEditDaw 110/34, RankingView 96/30, ArtistHubView 83/24, UsbView 68/18, wavesurfer 40/12, MetadataView 38/12, SettingsView 37/11, FormatConverterView 30/8, SoundCloudSyncView 27/7, DuplicateView 26/8, QualityAuditView 22/6, TrackTable 21/8, others ≤ 20. Read from local disk, views load on first visit: no action.
+- **Confidence:** high; browser cache behaviour low
+
+### 2026-12-28 — 7: USB (OQ7, 8, 9, 10) — read only, nothing measured
+- **OQ7:** the 16-slot cap is gone: slots grow (`app/usb_one_library.py:923`). Both writers place audio in `/Contents`.
+- **OQ8:** second pass always runs (`app/main.py:6258`) but skips files of equal size (`app/usb_manager.py:1912`); its cost is one size check per file. Parallel copy: gain on a stick unknown, may even be slower. Needs a stick.
+- **OQ9:** sync is one blocking POST (`app/main.py:6231`) that collects events and returns the last. The bar shows "Preparing…" until the end (`frontend/src/components/UsbView.jsx:211`). `EventSource` has no option for request headers (<https://developer.mozilla.org/en-US/docs/Web/API/EventSource/EventSource>), our login needs one: use the existing task poll or a streamed `fetch`, not `EventSource`, not WebSocket.
+- **OQ10:** partly done: shared 3-s cache + lock (`app/usb_manager.py:467-487`), no PowerShell per scan (`:504`). Still opens the stick database at each real scan (`:602`).
+- **Confidence:** medium
 
 ## Adversarial Findings
 
-Stage 2 Adversarial-Agent (phase 2). Devil's-advocate — what could go wrong, what assumptions are weak, what dependencies betray us. ≤120 words. Append-only.
-
-### YYYY-MM-DD
-- **Weak assumption:** …
-- **Failure mode:** …
-- **Counter-example:** …
-
-If none survive scrutiny: **"No surviving objections — proceed with caution flags above."**
+### 2026-12-28
+- **Weak assumption:** "file unchanged = library unchanged". In-memory edits that never reach `master.db` survive a skipped reload. Harmless at start; the user's own click on "Live" must keep a real reload.
+- **Failure mode:** Rekordbox writes between load and check → stamp differs → full reload as today. Stamp must be taken **before** reading, else a write during the load is missed.
+- **Failure mode:** code that expects a real `list` for a grid (`json`, `isinstance`). Known: `app/main.py:1357`, `:3457`, `app/track_fields.py:188` (incoming only). `save_xml` handles the XML library, which stays as it is.
+- **Counter-example:** 0.7 s of 8.8 s is hard to feel. True: the gain is memory and background work, not a fast start. Summary must say so.
 
 ## Citation Quality
 
-Stage 2 Citation-Verifier (phase 2). Checks every `file:line` ref + URL in `## Findings` exists + says what the Finding claims. PASS / FAIL list. ≤80 words.
-
-### YYYY-MM-DD — <PASS|FAIL>
-- PASS: Findings 1, 2, 4 — citations verified
-- FAIL: Finding 3 — `app/main.py:123` no such symbol, replace or remove
+### 2026-12-28 — PASS
+- All `file:line` refs in Findings opened at b992b239 by the same worker.
+- URLs fetched 2026-12-28; quotes taken from the pages.
+- Not verifiable here: numbers of 2026-12-02 (taken from the registry), "about 8 s" unpack time (code comment).
 
 ---
 
