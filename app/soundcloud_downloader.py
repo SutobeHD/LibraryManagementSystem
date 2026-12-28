@@ -1362,7 +1362,7 @@ class SoundCloudDownloader:
         artist: str,
         duration_ms: int = 0,
         downloadable: bool,
-        auth_token: str | None = None,
+        get_token: Callable[[], str] | None = None,
         sc_playlist_title: str | None = None,
         on_complete: Callable | None = None,
         sc_order: Sequence[str] | None = None,
@@ -1385,7 +1385,9 @@ class SoundCloudDownloader:
           title, artist     : Track metadata for file naming + registry
           duration_ms       : Track duration in ms (from SC API)
           downloadable      : Must be True — from SC API 'downloadable' field
-          auth_token        : OAuth access token (required for most downloads)
+          get_token         : Gives the OAuth access token. Called when the job starts, not
+                              when it is queued: a token lives about an hour, a playlist
+                              can wait longer. None = no login, anonymous access
           sc_playlist_title : Optional source playlist name for auto-sort
           on_complete       : Optional callback(task_id: str, success: bool, file_path: Path | None)
           sc_order          : The playlist request's track ids in SoundCloud's order: the
@@ -1543,6 +1545,28 @@ class SoundCloudDownloader:
             # The card's clock and the "abandoned task" check count work, not waiting.
             self._update_task(task_id, start_time=time.time())
             try:
+                auth_token = get_token() if get_token else None
+            except Exception as exc:
+                from .soundcloud_api import AuthExpiredError
+
+                # Never on without it: the file would be the stream instead of the
+                # original, and count as downloaded.
+                logger.warning(
+                    "[SC-DL] No token for sc_id=%s, not downloaded: %s",
+                    sc_track_id,
+                    type(exc).__name__,
+                )
+                err = (
+                    "SoundCloud-Anmeldung abgelaufen. Bitte neu anmelden und erneut laden."
+                    if isinstance(exc, AuthExpiredError)
+                    else "SoundCloud-Anmeldung konnte nicht erneuert werden. Später erneut laden."
+                )
+                registry.mark_failed(sc_track_id, err)
+                self._update_task(task_id, status="Failed", error=err)
+                if on_complete:
+                    on_complete(task_id, False, None)
+                return
+            try:
                 self._do_download(
                     task_id=task_id,
                     sc_track_id=sc_track_id,
@@ -1667,7 +1691,18 @@ class SoundCloudDownloader:
             while time.monotonic() - self._last_request < LINK_SETTLE_S:
                 time.sleep(LINK_GAP_S)
             self._update_task(task_id, status="Sorting", progress=98)
-            if self._auto_add_to_playlist(local_track_id, sc_playlist_title, sc_order):
+            try:
+                linked = self._auto_add_to_playlist(local_track_id, sc_playlist_title, sc_order)
+            except BaseException as exc:  # an rbox (pyo3) panic is no Exception
+                logger.error(
+                    "[SC-DL] Linking track %s into 'SC_%s' failed: %s",
+                    local_track_id,
+                    sc_playlist_title,
+                    exc,
+                    exc_info=True,
+                )
+                linked = False
+            if linked:
                 self._update_task(task_id, status="Linked", progress=100)
                 return
             self._update_task(

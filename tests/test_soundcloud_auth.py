@@ -470,6 +470,23 @@ def test_blob_without_refresh_token_is_served_unrefreshed_after_expiry(kr, clock
     assert sc_auth.get_access_token() == ACCESS  # server stays the judge; no POST
 
 
+def test_token_for_job_refuses_what_a_download_cannot_use(kr, clock):
+    with pytest.raises(AuthExpiredError):  # signed out while the job waited
+        sc_auth.token_for_job()
+    sc_auth.store_tokens(ACCESS, None, 3600)
+    assert sc_auth.token_for_job() == ACCESS
+    clock["t"] += 3601  # past expiry, nothing to renew it with
+    with pytest.raises(AuthExpiredError):
+        sc_auth.token_for_job()
+
+
+def test_token_for_job_renews_an_expired_token(kr, clock, post):
+    sc_auth.store_tokens(ACCESS, REFRESH, 3600)
+    clock["t"] += 3601
+    post([_ok_rotation()])
+    assert sc_auth.token_for_job() == NEW_ACCESS
+
+
 def test_token_status_reports_expiry_without_material(kr, clock):
     sc_auth.store_tokens(ACCESS, REFRESH, 3600)
     clock["t"] = T0 + 100

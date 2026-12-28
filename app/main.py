@@ -3042,7 +3042,6 @@ def _artist_download_job_record(total: int, collection_id: str) -> dict[str, Any
 async def _run_artist_download(
     job_id: str,
     tracks: list[dict[str, Any]],
-    auth_token: str,
     artist_name: str,
 ) -> None:
     """Download the selected tracks one at a time through the existing SC downloader.
@@ -3105,7 +3104,7 @@ async def _run_artist_download(
                     artist=str(track.get("uploader_name") or artist_name),
                     duration_ms=int(track.get("duration_ms") or 0),
                     downloadable=bool(track.get("downloadable")),
-                    auth_token=auth_token,
+                    get_token=sc_auth.token_for_job,
                     on_complete=_on_complete,
                 )
                 signalled = await loop.run_in_executor(
@@ -3223,7 +3222,7 @@ async def artist_download_missing(
         ARTIST_DOWNLOAD_MAX_TRACKS,
         r.auto_queue,
     )
-    background_tasks.add_task(_run_artist_download, job_id, selected, token, artist_name)
+    background_tasks.add_task(_run_artist_download, job_id, selected, artist_name)
     return {
         "status": "ok",
         "data": {
@@ -7124,7 +7123,7 @@ async def soundcloud_download(data: ScDownloadRequest, request: Request):
         artist=artist,
         duration_ms=data.duration_ms,
         downloadable=downloadable,
-        auth_token=auth_token,
+        get_token=sc_auth.token_for_job if auth_token else None,
         sc_playlist_title=data.sc_playlist_title,
     )
     return {"status": "ok", "data": {"task_id": task_id}}
@@ -7214,7 +7213,7 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
                 artist=artist,
                 duration_ms=t.get("duration", 0),
                 downloadable=t.get("downloadable", False),
-                auth_token=auth_token,
+                get_token=sc_auth.token_for_job,
                 sc_playlist_title=r.playlist_title,
                 sc_order=sc_order,
                 library=library,

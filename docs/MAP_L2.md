@@ -1902,6 +1902,7 @@ SoundCloud OAuth token store + silent refresh (persistent login, Option A).
 - `clear_tokens()` — Logout: remove the blob and the legacy key.
 - `token_status()` — Auth state without token material — safe to return from an HTTP route.
 - `get_access_token()` — A token good for ≥ `min_ttl_s` more seconds, refreshing if needed.
+- `token_for_job()` — `get_access_token` for a job that waited in a queue: a token that works, or an error.
 - `refresh()` — Single-flight refresh.
 - `with_fresh_token()` — Call `fn(token)`; on `AuthExpiredError` refresh once and retry once.
 
@@ -3370,6 +3371,16 @@ Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id 
 ### `frontend/src/utils/rowOverrides.test.js`
 
 rowOverrides: an edit made in the table survives a batch rename / comment of the same row, a reload of the list still drops it.
+
+### `frontend/src/utils/scDownloadTask.js`
+
+The single-track download of the SoundCloud view: which task it is, and when it is loaded.
+
+- `startedTaskId()` — // Until the file is here.
+
+### `frontend/src/utils/scDownloadTask.test.js`
+
+node --test frontend/src/utils/scDownloadTask.test.js
 
 ### `frontend/src/utils/settingsEvents.js`
 
@@ -7621,6 +7632,8 @@ A playlist download: limited parallel work, no second import, SoundCloud's order
 - `test_thirty_tracks_never_pass_the_limits_and_a_crash_frees_its_slot()`
 - `test_a_single_track_goes_before_the_waiting_playlist()`
 - `test_a_second_click_starts_nothing_twice_and_adds_nothing()`
+- `test_a_waiting_track_gets_its_token_when_it_starts()` — A token lives about an hour; the last tracks of a long list wait longer.
+- `test_without_a_token_nothing_is_downloaded()` — Going on without it took the lossy stream for an offered original.
 - `test_a_track_in_flight_for_one_list_lands_in_the_other_one_too()`
 - `test_force_leaves_a_row_in_flight()`
 - `test_force_drops_a_finished_row()`
@@ -7656,6 +7669,7 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `  TestDownloadPlaylistRoute.playlist()`
 - `  TestDownloadPlaylistRoute.gate()`
 - `  TestDownloadPlaylistRoute.test_registry_hits_are_counted_apart()`
+- `  TestDownloadPlaylistRoute.test_the_jobs_get_a_token_source_and_not_a_token()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
 - `  TestDownloadPlaylistRoute.test_rows_the_gate_works_on_are_no_registry_hits()` — Never imported: the gate retries the import (file there) or downloads anew
 
@@ -8039,6 +8053,8 @@ Tests for `app/soundcloud_auth.py` — token store + silent refresh.
 - `test_corrupt_blob_falls_back_to_legacy()`
 - `test_blob_without_access_token_is_treated_as_absent()`
 - `test_blob_without_refresh_token_is_served_unrefreshed_after_expiry()`
+- `test_token_for_job_refuses_what_a_download_cannot_use()`
+- `test_token_for_job_renews_an_expired_token()`
 - `test_token_status_reports_expiry_without_material()`
 - `test_with_fresh_token_retries_once_after_server_401()`
 - `test_with_fresh_token_does_not_loop_on_second_401()`

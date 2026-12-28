@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from app import database, download_registry, soundcloud_api
+from app import database, download_registry, soundcloud_api, soundcloud_auth
 from app import soundcloud_downloader as dl
 from app.sc_library_link import LibraryIndex
 from app.slot_queue import SlotQueue
@@ -207,6 +207,61 @@ def test_a_second_click_starts_nothing_twice_and_adds_nothing(downloader, db, pi
     assert len(loaded) == 12
 
 
+def test_a_waiting_track_gets_its_token_when_it_starts(downloader, db, monkeypatch) -> None:
+    """A token lives about an hour; the last tracks of a long list wait longer."""
+    current = {"token": "old"}
+    gate, used = threading.Event(), {}
+
+    def do_download(*, task_id, sc_track_id, auth_token, **_kw):
+        used[sc_track_id] = auth_token
+        assert gate.wait(10)
+        downloader._update_task(task_id, status="Completed")
+
+    monkeypatch.setattr(downloader, "_do_download", do_download)
+    order = [str(i) for i in range(dl.MAX_PARALLEL_DOWNLOADS + 1)]
+    ids = [
+        _request(downloader, i, sc_order=order, get_token=lambda: current["token"]) for i in order
+    ]
+    deadline = time.monotonic() + 10
+    while len(used) < dl.MAX_PARALLEL_DOWNLOADS and time.monotonic() < deadline:
+        time.sleep(0.01)
+    current["token"] = "new"
+    gate.set()
+    _wait_all(downloader, ids)
+    assert used == {**dict.fromkeys(order[:-1], "old"), order[-1]: "new"}
+
+
+@pytest.mark.parametrize(
+    ("error", "says"),
+    [
+        (soundcloud_api.AuthExpiredError("gone"), "neu anmelden"),
+        (soundcloud_auth.TransientRefreshError("offline"), "Später"),
+    ],
+)
+def test_without_a_token_nothing_is_downloaded(downloader, db, pipeline, error, says) -> None:
+    """Going on without it took the lossy stream for an offered original."""
+    _loads, _analyses, loaded = pipeline
+
+    def no_token() -> str:
+        raise error
+
+    ended: list[tuple] = []
+    task_id = _request(
+        downloader,
+        "1",
+        downloadable=True,
+        get_token=no_token,
+        on_complete=lambda *a: ended.append(a),
+    )
+    assert _wait_all(downloader, [task_id]) == ["Failed"]
+    assert says in downloader.get_task_status(task_id)["error"]
+    assert loaded == [] and download_registry.get_record("1")["status"] == "failed"
+    # Signed in again: a second click downloads it.
+    again = _request(downloader, "1", downloadable=True, get_token=lambda: "tok")
+    assert _wait_all(downloader, [again]) == ["Completed"]
+    assert ended == [(task_id, False, None)]
+
+
 def test_a_track_in_flight_for_one_list_lands_in_the_other_one_too(
     downloader, db, pipeline
 ) -> None:
@@ -309,10 +364,19 @@ def test_linking_never_holds_up_the_request(
     assert db.members["List"] == ["77"]
 
 
+@pytest.mark.parametrize("panics", [False, True])
 def test_a_failed_link_is_not_shown_as_linked(
-    downloader, db, pipeline, tmp_path, monkeypatch
+    downloader, db, pipeline, tmp_path, monkeypatch, panics
 ) -> None:
-    monkeypatch.setattr(db, "add_track_to_playlist", lambda *_a: False)
+    class Panic(BaseException):  # as pyo3's PanicException
+        pass
+
+    def add(*_a: str) -> bool:
+        if panics:
+            raise Panic("rust")
+        return False
+
+    monkeypatch.setattr(db, "add_track_to_playlist", add)
     task_id = _request(downloader, "5", library=_library(tmp_path), **_SC)
     assert _wait_all(downloader, [task_id]) == ["Skipped"]
     assert "SC_List" in downloader.get_task_status(task_id)["note"]
