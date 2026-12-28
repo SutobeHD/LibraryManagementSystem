@@ -3,7 +3,7 @@ slug: recommender-similar-tracks
 title: Similar-tracks recommender for a given seed track
 owner: tb
 created: 2026-05-15
-last_updated: 2026-05-17
+last_updated: 2026-12-26
 ai_tasks: false
 
 tags: [recommender, local-only, audio-vectors, similarity]
@@ -33,6 +33,7 @@ related: [recommender-rules-baseline, recommender-taste-llm-audio, security-api-
 - 2026-05-29 — `implement/review_` — Reviewer PASS (all 15 checklist items ticked)
 - 2026-05-29 — `implement/plangate_` — awaiting GATE C
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED by user; ready for `inprogress_`
+- 2026-12-26 — `implement/inprogress_` — T-1..T-3 started on `feat/similar-track-vectors`
 
 ---
 
@@ -421,8 +422,19 @@ If `recommender-taste-llm-audio` later picks Option B, this doc upgrades by chan
 
 > Filled during `inprogress_`. What got built, what surprised us, what changed from the plan. Dated entries.
 
-### YYYY-MM-DD
-- …
+### 2026-12-26 — T-1, T-2, T-3
+- Built `app/track_vector_builder.py`, `app/track_vector_store.py`, the hook in `run_full_analysis`, `tests/test_track_vectors.py` (one file instead of two), `scripts/dev/bench_track_vectors.py`.
+- Analysis result: main's `analysis_engine.py` and this branch give byte-identical JSON on 3 synthetic 40 s files (stereo 44.1 kHz WAV, 48 kHz FLAC, mono WAV; 569-577 kB each).
+- Surprise: SQLite's busy timeout does not cover the switch to WAL. With 4 processes x 4 threads meeting at a new file, 6 of 12 rounds failed with "database is locked"; with the retry 0 of 12.
+- Speed (`bench_track_vectors.py`, PC busy with other work, best run): 1.9 s for a 5-minute track (+90 MB), 18 s for a 60-minute mix (+151 MB on 606 MB of audio), `put` 11 ms, `bulk_load` of 50,000 rows 0.39 s, file 12 MB. The load is over the planned 30 ms cold budget: T-4 keeps the matrices in memory.
+- Plausibility on real audio (`scripts/dev/recall_track_vectors.py`, 344 random songs in 8 groups of 43, seed 2, read only, seconds 60-120 against 150-210 of the same song): how often the other excerpt of the song is the nearest of its group / in the top 3 (chance: 8 / 24 of 344).
+
+  | columns | one cosine over all 46 | sum of the four slice cosines (T-4's method) |
+  |---|---|---|
+  | raw | 70 / 133 | 191 / 223 |
+  | standardised | 212 / 246 (62 % / 72 %) | 196 / 234 (57 % / 68 %) |
+
+  This replaces a first check on one sample of 43 songs without a script (33 of 43): single groups range from 21 to 30. It shows that the vector holds the sound of a song; whether neighbours *sound alike to a DJ* is T-9.
 
 ---
 
@@ -523,12 +535,12 @@ No PII. No raw paths. No token.
 
 ### Task Queue
 
-- [ ] T-1 `app/track_vector_builder.py` (4 named slices + `VECTOR_VERSION=1`) — S, tests T11/T12
-- [ ] T-2 `app/track_vector_store.py` (SQLite, 4 BLOB columns) — S, tests T13/T14
-- [ ] T-3 Path-(a) hook at `analysis_engine.py:2207` (try/except non-blocking) — S, blocked by T1+T2
+- [x] T-1 `app/track_vector_builder.py` (4 named slices + `VECTOR_VERSION=1`) — S, tests T11/T12
+- [x] T-2 `app/track_vector_store.py` (SQLite, 4 BLOB columns) — S, tests T13/T14
+- [x] T-3 Path-(a) hook at `analysis_engine.py:2207` (try/except non-blocking) — S, blocked by T1+T2
 - [ ] T-4 `app/recommender_similar.py` (`find_similar`, prefilter SQL, per-slice cosine, weighted sum, top-N, reasons) — M, blocked by T2, tests T1-T8
 - [ ] T-5 `GET /api/similar/local` route (`route-architect` first!) — S, blocked by T4, tests T15
-- [ ] T-6 `POST /api/track-vectors/backfill` route + worker (single-flight, `ProcessPoolExecutor`, re-decode librosa.load) — M, tests T16
+- [ ] T-6 `POST /api/track-vectors/backfill` route + worker (every track without a current vector, also those whose vector failed once; single-flight, `ProcessPoolExecutor`, re-decode librosa.load) — M, tests T16
 - [ ] T-7 `tests/test_similar_perf.py` (50k synthetic, filter-fanout ≥ 50%, cold+warm) — S, tests T9/T10
 - [ ] T-8 Frontend `TrackTable.jsx` context-menu + `SimilarPanel.jsx` (`e2e-tester` after) — M, blocked by T5
 - [ ] T-9 Eval harness `eval/similar_tracks_2026-05.jsonl` + `scripts/dev/eval_score.py` — S, blocked by T4
@@ -541,6 +553,18 @@ GATE C checklist: confirm OQ3/4/5/11 defaults locked pre-T1.
 ## Decision / Outcome
 
 > Required by `archived/*`. Final state of the topic.
+
+**Deviations of T-1..T-3 from the plan (2026-12-26, checked against main of that day):**
+- Hook position: the plan names `analysis_engine.py:2207` / `analyze_audio_full`; it is now in `run_full_analysis`, right after `cache.put`, inside `if use_cache and duration_cap_arg is None`. Partial runs and scripts with `use_cache=False` store nothing.
+- Key: normalised file path (plus size + mtime_ns), not `track_id INTEGER`. The analysis knows no track id, and a re-import with a new id keeps its vector (the drift found on 2026-05-28). T-4 joins on the path; rows of moved or deleted files stay until T-6 cleans them up.
+- Location: `track_vectors.db` in `app_data_dir()` (`app/data_dir.py`, follows `LMS_DATA_DIR`) beside the other sidecar databases, not the working-directory-relative `app_data/`. Env pin `LMS_TRACK_VECTORS_DB` for tests and scripts. `app/db_taste.py` (no caller yet) still names the old path: change it when it is wired up.
+- The features are not "already computed": MFCC, chroma, bandwidth and flatness are never returned, and at the default depth `mood` / `stereo` are None. The builder computes them from the 44.1 kHz mono signal; only `lufs` and `channels` come from the analysis. T-6 must therefore decode at 44.1 kHz, not 22.05 kHz.
+- `chroma_stft` with fixed tuning instead of `chroma_cqt`: can be computed block by block (a 60-minute mix needs +151 MB on 606 MB of audio).
+- `dynamics` = LUFS, crest factor, level spread, mean mel rise. `tempo_variability` is dropped (the beat grid of a steady track is uniform now, the value would be 0 almost always); BPM and key come from the library at query time.
+- Stored values are raw (dB, Hz). One cosine over all 46 columns needs every column standardised over the library first (212 instead of 70 of 344 songs found, Finding of 2026-12-26). For the per-slice cosines planned in T-4 it made no clear difference (196 against 191): T-4/T-9 measure it.
+- No vector (and no substitute values) for silence, less than 3 s of audible sound, NaN/inf samples or unmeasured loudness. A mono file gets +3.01 LU so that it lands on its dual-mono stereo twin.
+- A cache hit returns before the hook, and `force=True` of the analysis routes does not bypass the cache. An unchanged track analysed before this change therefore gets its vector only from T-6, from a first run at High depth, or after an `ANALYSIS_VERSION` bump. The same holds for a track whose vector failed once (locked database, out of memory): the result is cached by then, so nothing retries it before T-6.
+- `bulk_load` returns `VectorTable(paths, slices)`, not a bare dict: the rows need their paths. No index on `vector_version`: the full table is read anyway.
 
 **Result**: `implemented` | `superseded` | `abandoned`
 **Why**: …
