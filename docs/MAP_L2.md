@@ -9222,7 +9222,7 @@ Opening an XML library: a mode switch that loads nothing, and songs that wait fo
 - `test_song_found_without_a_library_is_imported_once_it_is_open()`
 - `test_known_gone_and_unwatched_files_are_not_imported()`
 - `test_other_failures_are_not_tried_again()`
-- `test_library_that_opens_during_the_refusal_is_not_missed()` — Refused, then opened (and announced) before the file is put on the waiting list.
+- `test_library_that_opens_during_the_refusal_is_not_missed()` — Refused, then a library opens just before the file is put on the waiting list.
 - `test_waiting_list_is_bounded_and_ends_with_stop()`
 
 ### `tests/test_xml_library_safe.py`

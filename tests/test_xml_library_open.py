@@ -344,26 +344,52 @@ def test_other_failures_are_not_tried_again(watched: Path, monkeypatch: pytest.M
     w.stop()
 
 
+@pytest.mark.parametrize("source", ["event", "waiting list"])
 def test_library_that_opens_during_the_refusal_is_not_missed(
-    watched: Path, monkeypatch: pytest.MonkeyPatch
+    watched: Path, monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
-    """Refused, then opened (and announced) before the file is put on the waiting list."""
+    """Refused, then a library opens just before the file is put on the waiting list.
+
+    The first worker is held until the second one is through with the list: the second one
+    leaves out files a worker still has in hand, and nobody else looks at them again.
+    """
     monkeypatch.setattr(folder_watcher, "STABILITY_INTERVAL", 0.0)
-    state = {"closed": True}
+    monkeypatch.setattr(folder_watcher, "DEBOUNCE_SECONDS", 0.01)
+    state = {"closed": False}
+    calls: list[Path] = []
     done: list[Path] = []
+    list_done = threading.Event()
 
     def _import(path: Path) -> None:
-        if state["closed"]:
-            state["closed"] = False
-            w.library_opened()
+        calls.append(path)
+        if len(calls) == 1:
+            state["closed"] = True
             raise ValueError("not open")
         done.append(path)
 
     song = _song(watched, "song.mp3")
     w = _watcher(watched, state, _import)
-    w._run_import(str(song))
-    _until(lambda: bool(done))
+    wait_for_library, import_waiting = w._wait_for_library, w._import_waiting
+
+    def _opens_first(path: Path) -> None:
+        state["closed"] = False
+        wait_for_library(path)
+        assert list_done.wait(10)
+
+    def _import_waiting(keys: list[str]) -> None:
+        import_waiting(keys)
+        list_done.set()
+
+    monkeypatch.setattr(w, "_wait_for_library", _opens_first)
+    monkeypatch.setattr(w, "_import_waiting", _import_waiting)
+    if source == "event":
+        w._enqueue(song)
+    else:
+        w._waiting[str(song)] = None
+        w.library_opened()
+    assert list_done.wait(10)
     assert done == [song]
+    assert w.status()["waiting_for_library"] == 0
     w.stop()
 
 

@@ -243,7 +243,11 @@ class FolderWatcher:
         logger.info("Library open: looking at %d waiting file(s).", len(keys))
 
     def _wait_for_library(self, path: Path) -> None:
-        """Keep ``path`` until ``library_opened()``."""
+        """Keep ``path`` until ``library_opened()``.
+
+        Only once its key has left ``_inflight``: if a library is open by now, the import
+        starts at once on another worker, and that one leaves out files in ``_inflight``.
+        """
         with self._lock:
             if self._stopped or not self._is_watched(path):
                 return
@@ -264,29 +268,35 @@ class FolderWatcher:
                 if key in self._inflight or not self._is_watched(path):
                     continue
                 self._inflight.add(key)
+            waits = False
             try:
                 if not path.is_file():
                     logger.info("Waiting file is gone: %s", path)
                 elif self._library_closed():
-                    self._wait_for_library(path)
+                    waits = True
                 elif not self._is_known(path):
                     logger.info("Auto-importing after the library was opened: %s", path)
-                    self._import_or_wait(path)
+                    waits = not self._try_import(path)
             except Exception as exc:
                 logger.error("Auto-import failed for %s: %s", path, exc, exc_info=True)
             finally:
                 with self._lock:
                     self._inflight.discard(key)
+            if waits:
+                self._wait_for_library(path)
 
-    def _import_or_wait(self, path: Path) -> None:
-        """Import ``path``. The error is raised; without an open library the file waits too."""
+    def _try_import(self, path: Path) -> bool:
+        """Import ``path``. False: refused because no library was open, so the file has to
+        wait (``_wait_for_library``). Any other error is raised."""
         closed = self._library_closed()
         try:
             self._import(path)
-        except Exception:
+        except Exception as exc:
             if closed or self._library_closed():
-                self._wait_for_library(path)
+                logger.warning("Not imported, no library is open: %s: %s", path, exc)
+                return False
             raise
+        return True
 
     def _is_watched(self, path: Path) -> bool:
         return any(path.is_relative_to(root) for root in self._observers)
@@ -330,6 +340,7 @@ class FolderWatcher:
 
     def _run_import(self, key: str) -> None:
         path = Path(key)
+        waits = False
         try:
             if not self._wait_until_stable(path):
                 logger.info("Skipping unstable/missing file: %s", path)
@@ -338,12 +349,14 @@ class FolderWatcher:
                 logger.debug("Skipping already-known file: %s", path)
                 return
             logger.info("Auto-importing: %s", path)
-            self._import_or_wait(path)
+            waits = not self._try_import(path)
         except Exception as exc:
             logger.error("Auto-import failed for %s: %s", path, exc, exc_info=True)
         finally:
             with self._lock:
                 self._inflight.discard(key)
+        if waits:
+            self._wait_for_library(path)
 
     @staticmethod
     def _wait_until_stable(path: Path, attempts: int = 6) -> bool:
@@ -382,8 +395,11 @@ class FolderWatcher:
                 if self._is_known(entry):
                     skipped += 1
                     continue
-                self._import_or_wait(entry)
-                imported += 1
+                if self._try_import(entry):
+                    imported += 1
+                else:
+                    self._wait_for_library(entry)
+                    waiting += 1
             except Exception as exc:
                 logger.warning("Initial scan skipped %s: %s", entry, exc)
                 skipped += 1
