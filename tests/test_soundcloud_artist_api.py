@@ -23,10 +23,12 @@ from app.soundcloud_api import (
     AuthExpiredError,
     CallBudget,
     NotFoundError,
+    RateLimitError,
     SCSearchResult,
     SoundCloudPlaylistAPI,
     _parse_reset_time,
     get_related_artists,
+    get_related_tracks,
     get_user_reposts,
     get_user_tracks,
     normalize_catalogue_track,
@@ -343,6 +345,65 @@ class TestNotFoundVsAuth:
         http([_FakeResponse(status_code=404, text="not found")])
 
         assert resolve_user("https://soundcloud.com/gone", TOKEN) is None
+
+
+# ---------------------------------------------------------------------------
+# Related tracks
+# ---------------------------------------------------------------------------
+
+
+class TestRelatedTracks:
+    @pytest.mark.parametrize("track_id", [77, "77", "soundcloud:tracks:77"])
+    def test_one_authenticated_read_in_soundcloud_order(self, http, sleeps, track_id):
+        page = {
+            "collection": [
+                _raw_track(2, bpm=140.5, key_signature="Am"),
+                {"id": 5},  # deleted stub
+                _raw_track(1),
+            ],
+            "next_href": "https://api.soundcloud.com/tracks/77/related?cursor=x",
+        }
+        recorder = http([_FakeResponse(json_data=page)])
+
+        related = get_related_tracks(track_id, TOKEN, limit=30)
+
+        assert recorder.urls == ["https://api.soundcloud.com/tracks/soundcloud:tracks:77/related"]
+        call = recorder.calls[0]
+        assert call.params == {"limit": 30, "linked_partitioning": "true", "access": "playable"}
+        assert TOKEN in call.headers["Authorization"]
+        assert [t["sc_id"] for t in related] == ["soundcloud:tracks:2", "soundcloud:tracks:1"]
+        assert set(related[0]) == {*SC_TRACK_FIELDS, "bpm", "key_signature"}
+        assert [(t["bpm"], t["key_signature"]) for t in related] == [(140.5, "Am"), (None, "")]
+
+    def test_limit_is_kept_even_when_the_page_is_longer(self, http, sleeps):
+        recorder = http([_FakeResponse(json_data=[_raw_track(i) for i in range(1, 9)])] * 2)
+
+        assert len(get_related_tracks(77, TOKEN, limit=3)) == 3
+        get_related_tracks(77, TOKEN, limit=500)
+        assert recorder.calls[1].params["limit"] == 50
+
+    @pytest.mark.parametrize("bad", ["", "1/../../me", "1?x=1", "soundcloud:users:1", "²"])
+    def test_a_foreign_id_never_reaches_the_url(self, http, bad):
+        recorder = http([])
+        with pytest.raises(ValueError):
+            get_related_tracks(bad, TOKEN)
+        assert recorder.calls == []
+
+    def test_no_token_means_no_request(self, http):
+        recorder = http([])
+        with pytest.raises(AuthExpiredError):
+            get_related_tracks(77, "")
+        assert recorder.calls == []
+
+    @pytest.mark.parametrize(
+        ("status", "error"),
+        [(401, AuthExpiredError), (404, NotFoundError), (429, RateLimitError)],
+    )
+    def test_errors_are_typed(self, http, sleeps, caplog, status, error):
+        http([_FakeResponse(status_code=status, text="no")] * 4)
+        with caplog.at_level(logging.DEBUG), pytest.raises(error):
+            get_related_tracks(77, TOKEN)
+        assert TOKEN not in caplog.text
 
 
 # ---------------------------------------------------------------------------

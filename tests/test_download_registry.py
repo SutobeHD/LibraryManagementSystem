@@ -176,6 +176,24 @@ def test_local_track_ids_never_creates_the_registry(tmp_path, monkeypatch):
     assert not path.exists()
 
 
+def test_sc_track_id_for_is_the_reverse_lookup(registry):
+    registry.register_download(sc_track_id="11", title="t", artist="A")
+    registry.register_download(sc_track_id="12", title="t", artist="A")
+    registry.update_analysis(sc_track_id="11", local_track_id="501")
+
+    assert registry.sc_track_id_for("501") == "11"
+    assert registry.sc_track_id_for("999") is None
+    assert registry.sc_track_id_for("") is None
+
+
+def test_sc_track_id_for_never_creates_the_registry(tmp_path, monkeypatch):
+    path = tmp_path / "never-downloaded.db"
+    monkeypatch.setattr(dr, "_REGISTRY_DB", path)
+
+    assert dr.sc_track_id_for("1") is None
+    assert not path.exists()
+
+
 def test_set_names_rewrites_only_the_names(registry):
     """Apply / undo of a recognizer suggestion (artist hub T-31)."""
     registry.register_download(sc_track_id="11", title="Boys Noize - Starter", artist="Label")

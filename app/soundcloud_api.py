@@ -727,6 +727,18 @@ def user_urn(user: str | int) -> str:
     return f"soundcloud:users:{text}"
 
 
+def track_urn(track: str | int) -> str:
+    """Build `soundcloud:tracks:{id}` from a numeric id or that URN.
+
+    Anything else raises ValueError: the value becomes a path segment of an
+    authenticated request, so a stray `/` or `?` must never get in.
+    """
+    digits = str(track).strip().removeprefix("soundcloud:tracks:")
+    if not (digits.isascii() and digits.isdigit()):
+        raise ValueError("Not a SoundCloud track id.")
+    return f"soundcloud:tracks:{digits}"
+
+
 def _keeps_cache_clear(func):
     """Keep a no-op `.cache_clear()` on fetches that used to be `@lru_cache`d.
 
@@ -1292,6 +1304,44 @@ def get_related_artists(
         truncated,
     )
     return SCResultList(artists, truncated=truncated, stop_reason=reason, calls_used=calls)
+
+
+def get_related_tracks(
+    track_id: str | int, auth_token: str, *, limit: int = 20
+) -> list[dict[str, Any]]:
+    """Tracks SoundCloud lists next to one track — `GET /tracks/{urn}/related`.
+
+    SoundCloud's own order, one page of at most `SC_RELATED_LIMIT`, playable tracks
+    only. `SC_TRACK_FIELDS` dicts plus `bpm` (None when unset) and `key_signature`
+    (free text of the uploader, mostly empty).
+
+    Raises AuthExpiredError without a token or on 401/403, NotFoundError when the
+    track is gone, RateLimitError once the 429 retries are used up.
+    """
+    urn = track_urn(track_id)
+    limit = max(1, min(limit, SC_RELATED_LIMIT))
+    raw_items, _truncated, _reason = _sc_paginate(
+        f"{SC_API_BASE}/tracks/{urn}/related",
+        _artist_headers(auth_token),
+        {
+            "limit": limit,
+            "linked_partitioning": "true",
+            "access": "playable",
+        },
+        max_items=limit,
+        budget=CallBudget(limit=1, label="related_tracks"),
+        auth_404=False,
+        page_sleep=0,
+    )
+    tracks: list[dict[str, Any]] = []
+    for item in raw_items:
+        raw = _unwrap_track(item)
+        track = normalize_catalogue_track(raw)
+        if raw and track:
+            key = _as_str(raw.get("key_signature"))
+            tracks.append({**track, "bpm": raw.get("bpm"), "key_signature": key})
+    logger.info("op=sc_related_fetch track=%s tracks=%d", urn, len(tracks))
+    return tracks
 
 
 # ──────────────────────────────────────────────────────────────────────────────

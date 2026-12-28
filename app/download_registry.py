@@ -253,6 +253,27 @@ def local_track_ids(sc_track_ids: Iterable[str]) -> dict[str, str]:
     return out
 
 
+def sc_track_id_for(local_track_id: str) -> str | None:
+    """The SoundCloud id a library track was downloaded from; None when not known.
+
+    Reverse of :func:`local_track_ids`, with the same rules: a read never creates the
+    file, and an unreadable registry answers None.
+    """
+    if not local_track_id or not _registry_path().exists():
+        return None
+    try:
+        with _conn() as db:
+            row = db.execute(
+                "SELECT sc_track_id FROM download_history WHERE local_track_id = ? "
+                "ORDER BY id DESC LIMIT 1",
+                (str(local_track_id),),
+            ).fetchone()
+    except sqlite3.Error as exc:
+        logger.error("[Registry] sc_track_id_for failed: %s", exc)
+        return None
+    return str(row["sc_track_id"]) if row else None
+
+
 def is_already_downloaded(sc_track_id: str) -> bool:
     """
     O(1) dedup check by SoundCloud track ID.

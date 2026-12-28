@@ -641,6 +641,7 @@ Download Registry — SQLite-based deduplication & analysis history log.
 - `get_current_device_id()` — Expose device ID so the frontend can filter history to this device.
 - `get_record()` — Return full DB row for a SoundCloud track ID, or None if not present.
 - `local_track_ids()` — ``sc_track_id`` -> the library id this app imported it as, for the given ids.
+- `sc_track_id_for()` — The SoundCloud id a library track was downloaded from; None when not known.
 - `is_already_downloaded()` — O(1) dedup check by SoundCloud track ID.
 - `find_by_hash()` — Content-based dedup.
 - `register_download()` — Insert or update a download record.
@@ -1847,6 +1848,7 @@ SoundCloud API client — playlists, likes, per-artist catalogue, and track sear
 - `SCResultList` — A plain list that also reports how the walk ended.
 - `SCSearchResult` — `search_tracks_many` result: which queries actually went out and which did not.
 - `user_urn()` — Build `soundcloud:users:{id}`.
+- `track_urn()` — Build `soundcloud:tracks:{id}` from a numeric id or that URN.
 - `SoundCloudPlaylistAPI` — Fetches playlist and track data from SoundCloud.
 - `  SoundCloudPlaylistAPI.get_user_profile()` — Fetch the authenticated user's public profile from SoundCloud.
 - `  SoundCloudPlaylistAPI.resolve_track_from_url()` — Resolve a SoundCloud permalink URL to a normalized track dict.
@@ -1858,6 +1860,7 @@ SoundCloud API client — playlists, likes, per-artist catalogue, and track sear
 - `get_user_tracks()` — An artist's OWN uploads — `GET /users/{urn}/tracks`.
 - `get_user_reposts()` — An artist's reposted tracks — `GET /users/{urn}/reposts/tracks`.
 - `get_related_artists()` — Related artists — `GET /users/{urn}/related`.
+- `get_related_tracks()` — Tracks SoundCloud lists next to one track — `GET /tracks/{urn}/related`.
 - `normalize_user_profile()` — Raw SC user → `SC_PROFILE_FIELDS` dict, or None when it carries no identity.
 - `get_user()` — One account's full profile — `GET /users/{urn}` — as `SC_PROFILE_FIELDS`.
 - `get_user_web_profiles()` — Links the artist added to their own profile — `GET /users/{urn}/web-profiles`.
@@ -5843,6 +5846,8 @@ Tests for app/download_registry.py — SoundCloud download dedup/history DB.
 - `test_local_track_ids_maps_only_imported_rows()` — The artist catalogue's "downloaded" match (artist hub T-30).
 - `test_local_track_ids_reads_past_the_parameter_ceiling()`
 - `test_local_track_ids_never_creates_the_registry()`
+- `test_sc_track_id_for_is_the_reverse_lookup()`
+- `test_sc_track_id_for_never_creates_the_registry()`
 - `test_set_names_rewrites_only_the_names()` — Apply / undo of a recognizer suggestion (artist hub T-31).
 - `test_set_names_binds_its_values()`
 - `test_set_names_on_a_row_that_is_not_there_is_false()`
@@ -7905,6 +7910,12 @@ Artist-Hub SoundCloud client tests (T-12 + T-13 — app/soundcloud_api.py).
 - `  TestNotFoundVsAuth.test_artist_401_still_raises_auth_expired()`
 - `  TestNotFoundVsAuth.test_related_404_degrades_to_empty_not_an_error()`
 - `  TestNotFoundVsAuth.test_resolve_404_returns_none()`
+- `TestRelatedTracks`
+- `  TestRelatedTracks.test_one_authenticated_read_in_soundcloud_order()`
+- `  TestRelatedTracks.test_limit_is_kept_even_when_the_page_is_longer()`
+- `  TestRelatedTracks.test_a_foreign_id_never_reaches_the_url()`
+- `  TestRelatedTracks.test_no_token_means_no_request()`
+- `  TestRelatedTracks.test_errors_are_typed()`
 - `TestRateLimitBackoff`
 - `  TestRateLimitBackoff.test_reset_time_is_honoured_when_retry_after_is_missing()`
 - `  TestRateLimitBackoff.test_iso_reset_time_is_parsed()`
