@@ -51,6 +51,13 @@
 | `app/duplicate_live_merge.py` | Merge duplicates in a live Rekordbox library without deleting anything, with undo. |
 | `app/duplicate_merge.py` | Merge duplicate library tracks into one master track (XML library). |
 | `app/duplicate_scan.py` | Duplicate scan: fingerprint cache, candidate search, match classes, groups, job runner. |
+| `app/extended_finder/__init__.py` | Finds the long version of a short edit: own library first, then SoundCloud. |
+| `app/extended_finder/finder.py` | Background SoundCloud search and the merged list of longer versions per track. |
+| `app/extended_finder/library.py` | Index over the own library: which tracks are longer versions of which? |
+| `app/extended_finder/routes.py` | ``/api/extended/*`` — longer versions of the own tracks: list, search, decide. |
+| `app/extended_finder/scoring.py` | Scores one candidate against one library track: same recording, only longer? |
+| `app/extended_finder/store.py` | ``track_suggestions.db``: search cache, SoundCloud hits and the user's decisions. |
+| `app/extended_finder/titles.py` | Reads a track title + artist field into the parts the finder compares. |
 | `app/external_track_match.py` | external_track_match — shared title/version parsing + fuzzy-match + fingerprint. |
 | `app/ffmpeg_resolver.py` | Per-encoder FFmpeg binary resolution with cached ``-encoders`` probing. |
 | `app/folder_watcher.py` | FolderWatcher — auto-import audio files from user-configured folders. |
@@ -462,6 +469,8 @@
 | `tests/test_duplicate_scan_offloop.py` | POST /api/duplicates/scan: the path check runs off the event loop. |
 | `tests/test_duplicate_scan_routes.py` | Duplicate scan routes: start returns at once, one scan at a time, cancel, latest, results. |
 | `tests/test_export_waits_for_beatgrids.py` | The Rekordbox XML export must never write a live library's tracks without beat grids. |
+| `tests/test_extended_finder.py` | Extended finder: scoring, library index, store, SoundCloud run and routes. |
+| `tests/test_extended_finder_gold.py` | Gold set for the extended finder: the rows are valid, and no calibration without them. |
 | `tests/test_external_track_match.py` | external_track_match unit tests (external-track-match-unified-module T-1, T-3..T-10). |
 | `tests/test_ffmpeg_protocols.py` | Protocol-aware ffmpeg resolution and its use in the SoundCloud downloader (B18). |
 | `tests/test_folder_watcher.py` | Tests for app/folder_watcher.py — auto-import folder watcher. |
@@ -616,6 +625,7 @@
 | `scripts/compare_rekordbox.py` | compare_rekordbox.py — A/B accuracy harness: our engine vs Rekordbox. |
 | `scripts/decision_answers.py` | Record the user's answer to one open decision in docs/features/_decisions.toml. |
 | `scripts/dev/bench_track_vectors.py` | Speed of the sound vectors on synthetic audio (about half a minute). |
+| `scripts/dev/extended_finder_survey.py` | How many tracks of a library already have a longer version in it, and how fast is that? |
 | `scripts/dev/measure_upgrade_matching.py` | Time the name + length matching of the upgrade finder (dev tool, < 1 minute). |
 | `scripts/dev/phrase_spike.py` | phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write. |
 | `scripts/dev/rbox_artist_merge_probe.py` | Probe rbox's artist/playlist write semantics against a COPY of a master.db. |
