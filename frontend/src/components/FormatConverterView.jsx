@@ -33,6 +33,7 @@ import api from '../api/api';
 import { TOAST_DURATION_LONG_MS } from '../config/constants';
 import { useTaskPolling } from '../hooks/useTaskPolling';
 import { useToast } from './ToastContext';
+import { notifyError } from '../utils/notifyError';
 import { confirmModal } from './ConfirmModal';
 import ExportCopiesPanel from './format-swap/ExportCopiesPanel';
 import { failureRows } from './format-swap/exportCopies';
@@ -112,8 +113,7 @@ const FormatConverterView = () => {
                 toast.success(`${res.data.tracks.length} tracks would be converted.`);
             }
         } catch (err) {
-            console.error('[FormatConverter] dry-run failed', err);
-            toast.error(`Dry-run failed: ${err.response?.data?.detail || err.message}`);
+            notifyError('Dry-run failed', err);
         } finally {
             setDryLoading(false);
         }
@@ -165,8 +165,7 @@ const FormatConverterView = () => {
             });
             toast.success(`Batch started: ${res.data.batch_id}`);
         } catch (err) {
-            console.error('[FormatConverter] execute failed', err);
-            toast.error(`Execute failed: ${err.response?.data?.detail || err.message}`);
+            notifyError('Execute failed', err);
         }
     };
 
@@ -272,8 +271,7 @@ const FormatConverterView = () => {
             await fetchManifests();
             setRollbackTarget('');
         } catch (err) {
-            console.error('[FormatConverter] rollback failed', err);
-            toast.error(`Rollback failed: ${err.response?.data?.detail || err.message}`);
+            notifyError('Rollback failed', err);
         } finally {
             setRollbackLoading(false);
         }

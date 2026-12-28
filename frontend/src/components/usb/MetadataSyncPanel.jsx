@@ -23,6 +23,7 @@ import {
     Eye,
 } from 'lucide-react';
 import api from '../../api/api';
+import { errorCause, notifyError } from '../../utils/notifyError';
 import { confirmModal } from '../ConfirmModal';
 import { USB_METADATA_SYNC_TIMEOUT_MS, METADATA_SYNC_CONFLICT_ROWS } from '../../config/constants';
 
@@ -63,12 +64,6 @@ const savedChoice = (device) => {
 };
 
 const total = (counts) => Object.values(counts || {}).reduce((a, b) => a + b, 0);
-
-// FastAPI's string `detail` ("Rekordbox is running. ...") beats axios' "status code 409".
-const errorText = (e) => {
-    const detail = e?.response?.data?.detail;
-    return (typeof detail === 'string' && detail) || e?.message || 'Metadata sync failed';
-};
 
 const formatValue = (category, value) => {
     if (value === null || value === undefined) return 'changed';
@@ -240,10 +235,8 @@ const MetadataSyncPanel = ({ device }) => {
             if (!dryRun && writesLibrary && !(await confirmLibraryWrite())) return;
             show(await post(dryRun), dryRun);
         } catch (e) {
-            console.error('[MetadataSyncPanel] metadata sync failed', e);
-            const msg = errorText(e);
-            setResult({ ok: false, message: msg, plan: null });
-            toast.error(msg);
+            setResult({ ok: false, message: errorCause(e), plan: null });
+            notifyError('Metadata sync failed', e);
         } finally {
             setBusy(null);
         }

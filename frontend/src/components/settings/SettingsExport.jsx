@@ -5,6 +5,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import api, { exportRekordboxXml, rekordboxXmlExportSummary } from '../../api/api';
 import toast from 'react-hot-toast';
+import { notifyError } from '../../utils/notifyError';
 import { promptModal } from '../PromptModal';
 import { FileOutput, FolderOpen, RefreshCw } from 'lucide-react';
 import { Section, Field } from './SettingsControls';
@@ -49,9 +50,7 @@ const SettingsExport = ({ settings, setSettings }) => {
         try {
             toast.success(rekordboxXmlExportSummary(await exportRekordboxXml(node)));
         } catch (err) {
-            console.error('[SettingsExport] Rekordbox push failed', err);
-            const detail = err.response?.data?.detail;
-            toast.error(`Export failed${detail ? `: ${detail}` : ''}`);
+            notifyError('Export failed', err);
         } finally {
             setXmlExporting(false);
         }
@@ -218,10 +217,7 @@ const SettingsExport = ({ settings, setSettings }) => {
                                     res.data.status === 'success' ? toast.success : toast.error;
                                 notify(res.data.message || 'Import complete');
                             } catch (err) {
-                                console.error('[SettingsExport] XML import failed', err);
-                                toast.error(
-                                    `Import failed: ${err?.response?.data?.detail || err.message}`
-                                );
+                                notifyError('Import failed', err);
                             }
                         }}
                         className="flex items-center justify-center gap-2 p-4 rounded-xl bg-mx-shell/50 border border-white/10 hover:border-amber2/50 hover:bg-amber2/5 transition-all text-sm"

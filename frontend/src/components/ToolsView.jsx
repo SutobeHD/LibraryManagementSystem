@@ -11,6 +11,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { Wand2, MessageSquare, AlertTriangle, Eye, Loader2, Check, PlayCircle } from 'lucide-react';
 import api, { fetchLibraryTracks } from '../api/api';
 import { useToast } from './ToastContext';
+import { errorCause, notifyError } from '../utils/notifyError';
 import { confirmModal } from './ConfirmModal';
 import { log } from '../utils/log';
 import { announceLibraryTracksChanged } from '../utils/libraryEvents';
@@ -72,8 +73,6 @@ const scopeLabel = (scope, playlists) =>
     scope === LIBRARY_SCOPE
         ? 'the whole library'
         : `playlist "${playlists.find((p) => p.id === scope)?.name ?? scope}"`;
-
-const errorDetail = (err) => err?.response?.data?.detail || err?.message || String(err);
 
 const ToolPage = ({ icon: Icon, title, subtitle, children }) => (
     <div className="h-full overflow-y-auto bg-mx-deepest p-6 animate-fade-in">
@@ -170,8 +169,7 @@ const SmartRename = () => {
             if (alive) setTracks(Array.isArray(res.data) ? res.data : []);
         })
             .catch((err) => {
-                log.error('[ToolsView] rename scope load failed', err);
-                if (alive) toast.error(`Could not load the tracks: ${errorDetail(err)}`);
+                if (alive) notifyError('Could not load the tracks', err);
             })
             .finally(() => {
                 if (alive) setTracksLoading(false);
@@ -242,9 +240,8 @@ const SmartRename = () => {
                 announceLibraryTracksChanged(success.map(({ id, path }) => ({ id, path })));
             }
         } catch (err) {
-            log.error('[ToolsView] rename request failed', err);
-            toast.error(`Rename failed: ${errorDetail(err)}`);
-            setResult({ success: [], errors: [errorDetail(err)] });
+            notifyError('Rename failed', err);
+            setResult({ success: [], errors: [errorCause(err)] });
         } finally {
             setRunning(false);
         }
@@ -424,8 +421,7 @@ const BatchComment = () => {
             toast.success(`Comment changed on ${count} track(s)`);
             if (count > 0) announceLibraryTracksChanged(res.data?.changes);
         } catch (err) {
-            log.error('[ToolsView] batch comment failed', err);
-            toast.error(`Comment edit failed: ${errorDetail(err)}`);
+            notifyError('Comment edit failed', err);
         } finally {
             setRunning(false);
         }

@@ -28,6 +28,7 @@
  */
 
 import api from '../../api/api';
+import { errorCause } from '../../utils/notifyError.js';
 import {
     ARTIST_LONG_OP_TIMEOUT_MS,
     ARTIST_MERGE_MAX_POLL_FAILURES,
@@ -53,7 +54,7 @@ export const isRekordboxRunning = (error) =>
 /** A sentence for the user: the 409 in plain words, else the backend detail. */
 export const errorMessage = (error, fallback) => {
     if (isRekordboxRunning(error)) return REKORDBOX_RUNNING_MESSAGE;
-    return detailOf(error) || error?.message || fallback;
+    return detailOf(error) || errorCause(error, fallback);
 };
 
 // The job routes answer `{status:'ok', data:{…}}` (the phrase-batch envelope);

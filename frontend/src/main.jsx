@@ -56,6 +56,7 @@ import './themes/rekordbox.css';
 import { applyTheme, getStoredTheme } from './utils/theme';
 import { ToastProvider } from './components/ToastContext';
 import toast from 'react-hot-toast';
+import { notifyError } from './utils/notifyError';
 import { ConfirmModalRoot, confirmModal } from './components/ConfirmModal';
 import { PromptModalRoot, promptModal } from './components/PromptModal';
 import { AssignArtistModalRoot } from './components/artistHub/AssignArtistModal';
@@ -844,13 +845,18 @@ const App = () => {
         setAppMode(mode);
         setIsInitialLoading(true);
         try {
-            await api.post('/api/library/mode', { mode });
+            const res = await api.post(
+                '/api/library/mode',
+                { mode },
+                { timeout: XML_IMPORT_TIMEOUT_MS }
+            );
+            if (res.data?.status === 'error') throw new Error('This library is not available.');
             // 'library' is a workspace id, NOT a view tab — the content area matches
             // tabs via startsWith('lib-'), so 'library' rendered nothing (blank screen
             // on launch in Rekordbox Live mode). Open the Playlists view directly.
             setActiveTab('lib-playlists');
         } catch (e) {
-            console.error('Mode select failed', e);
+            notifyError('Could not open the library', e);
             // Nothing else clears this flag on the failure path: the only other
             // clearer is checkLibraryStatus, and its poll is gated on
             // !libraryStatus.loaded. Leaving it set pinned the full-screen overlay
@@ -862,9 +868,13 @@ const App = () => {
     const handleXmlSubmode = useCallback(
         async (submode) => {
             try {
-                await api.post('/api/library/mode', { mode: 'xml' });
+                await api.post(
+                    '/api/library/mode',
+                    { mode: 'xml' },
+                    { timeout: XML_IMPORT_TIMEOUT_MS }
+                );
             } catch (e) {
-                console.error('Failed to switch to xml mode', e);
+                notifyError('Could not switch to XML mode', e);
                 return;
             }
 
@@ -999,7 +1009,7 @@ const App = () => {
             setAppMode('choice');
             setLibraryStatus({ loaded: false, mode: 'live', tracks: 0, playlists: 0 });
         } catch (e) {
-            console.error(e);
+            notifyError('Could not unload the library', e);
         }
     }, []);
 

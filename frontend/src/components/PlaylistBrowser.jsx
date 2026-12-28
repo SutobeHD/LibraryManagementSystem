@@ -19,6 +19,7 @@ import { labelPlaylistsSummary } from '../utils/labelPlaylists';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
 import { refreshTracks } from '../utils/trackRefresh';
 import { useToast } from './ToastContext';
+import { notifyError } from '../utils/notifyError';
 import {
     Folder,
     ListMusic,
@@ -360,10 +361,7 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
             const { ok, text } = labelPlaylistsSummary(res.data, SMART_PLAYLIST_LABEL_THRESHOLD);
             toast.addToast(text, ok ? 'success' : 'error', LABEL_PLAYLISTS_TOAST_MS);
         } catch (err) {
-            console.error('[PlaylistBrowser] smart-playlists failed', err);
-            toast.error(
-                `Label playlists failed: ${err?.response?.data?.detail || err?.message || err}`
-            );
+            notifyError('Label playlists failed', err);
         } finally {
             setIsProcessing(false);
         }

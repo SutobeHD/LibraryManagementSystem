@@ -10,6 +10,7 @@
 // reload its library state.
 
 import toast from 'react-hot-toast';
+import { errorCause } from '../utils/notifyError.js';
 
 import api from './api';
 import { getSessionToken, setBootstrapFailed, setSessionToken } from '../store/authStore';
@@ -119,7 +120,7 @@ function describeError(err) {
     const detail = err?.response?.data?.detail; // 409 from the route
     if (typeof detail === 'string' && detail) return detail;
     const text = String(err?.message ?? err);
-    return SUPERVISOR_ERRORS[text] ?? text;
+    return SUPERVISOR_ERRORS[text] ?? errorCause(err);
 }
 
 async function runRestart() {

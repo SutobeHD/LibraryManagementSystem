@@ -3505,7 +3505,7 @@ Texts and picks of the XML Cleaner (backend: app/xml_cleaner).
 
 Opening and creating XML libraries (standalone mode) without losing one.
 
-- `openStandaloneLibrary()` — Opening and creating XML libraries (standalone mode) without losing one.
+- `openStandaloneLibrary()` — export function libraryErrorText(source, fallback) { const data = source?.response?.data ??
 - `createEmptyLibrary()` — Start an empty library.
 
 ### `frontend/src/utils/xmlLibrary.test.js`

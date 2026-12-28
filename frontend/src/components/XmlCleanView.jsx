@@ -11,6 +11,7 @@ import {
     X,
 } from 'lucide-react';
 import api from '../api/api';
+import { notifyError } from '../utils/notifyError';
 import {
     XML_CLEAN_MAX_POLL_FAILURES,
     XML_CLEAN_POLL_MS,
@@ -392,7 +393,7 @@ export default function XmlCleanView() {
     const cancel = () =>
         api
             .post(`${URL}/jobs/${job.job_id}/cancel`)
-            .catch((err) => console.error('[XmlClean] cancel failed', err));
+            .catch((err) => notifyError('Could not cancel', err));
 
     const openMenu = (e, row = null) =>
         menu.open(

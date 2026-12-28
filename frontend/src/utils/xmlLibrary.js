@@ -5,11 +5,13 @@
  * may only follow a load that says the file is missing. A damaged file, a timeout
  * or a dead backend must never lead there.
  */
+import { errorCause } from './notifyError.js';
 
 /** Backend message of a failed answer or request, with the file unless it is named already. */
 export function libraryErrorText(source, fallback) {
     const data = source?.response?.data ?? source?.data ?? null;
-    const text = data?.message || source?.message || fallback;
+    const reason = source?.isAxiosError ? errorCause(source) : source?.message;
+    const text = data?.message || reason || fallback;
     const file = data?.file;
     return file && !text.includes(file) ? `${text} (${file})` : text;
 }

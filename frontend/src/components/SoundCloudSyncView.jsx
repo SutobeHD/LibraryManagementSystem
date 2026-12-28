@@ -27,6 +27,7 @@ import {
 import api, { scAuthTokenBody, scLogin } from '../api/api';
 import { useTaskPolling, SC_TASKS_ENDPOINT } from '../hooks/useTaskPolling';
 import toast from 'react-hot-toast';
+import { notifyError } from '../utils/notifyError';
 import { listen } from '@tauri-apps/api/event';
 import MatchInspectorModal from './MatchInspectorModal';
 import { confirmModal } from './ConfirmModal';
@@ -347,7 +348,7 @@ const SoundCloudSyncView = () => {
                     'SoundCloud Rate Limit erreicht. Bitte kurz warten und nochmal versuchen.'
                 );
             } else {
-                toast.error('Fehler beim Laden der Playlisten: ' + detail);
+                notifyError('Fehler beim Laden der Playlisten', e);
             }
         } finally {
             setLoading(false);
@@ -465,7 +466,7 @@ const SoundCloudSyncView = () => {
                 toast.error('Session abgelaufen. Bitte neu anmelden.');
                 showLoginScreen();
             } else {
-                toast.error('Sync fehlgeschlagen: ' + detail);
+                notifyError('Sync fehlgeschlagen', e);
             }
         } finally {
             setSyncing(false);
@@ -518,7 +519,7 @@ const SoundCloudSyncView = () => {
                 toast.error('Session abgelaufen. Bitte neu anmelden.');
                 showLoginScreen();
             } else {
-                toast.error('Download fehlgeschlagen: ' + detail);
+                notifyError('Download fehlgeschlagen', e);
             }
         } finally {
             setDownloadingPlaylistId(null);
@@ -543,7 +544,7 @@ const SoundCloudSyncView = () => {
                 toast.error('Session abgelaufen. Bitte neu anmelden.');
                 showLoginScreen();
             } else {
-                toast.error('Sync-All fehlgeschlagen: ' + detail);
+                notifyError('Sync-All fehlgeschlagen', e);
             }
         } finally {
             setSyncing(false);
@@ -584,7 +585,7 @@ const SoundCloudSyncView = () => {
             if (status === 409) {
                 toast.error(conflictMessage(detail, 'Eine andere Operation läuft bereits.'));
             } else {
-                toast.error('Zusammenführen fehlgeschlagen: ' + detail);
+                notifyError('Zusammenführen fehlgeschlagen', e);
             }
         } finally {
             setSyncing(false);

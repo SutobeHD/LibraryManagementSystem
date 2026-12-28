@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../api/api';
 import toast from 'react-hot-toast';
+import { errorCause, notifyError } from '../utils/notifyError';
 
 const POLL_MS = 1500;
 const TERMINAL = ['done', 'error', 'cancelled'];
@@ -53,11 +54,9 @@ export default function usePhraseBatch() {
                 });
                 log('info', 'batch started', { jobId, total: res.data.data?.total });
             } catch (e) {
-                const msg = e?.response?.data?.detail || e.message || 'Start failed';
-                log('error', 'start failed', e);
-                setError(msg);
+                setError(errorCause(e));
                 setRunning(false);
-                toast.error(`Batch start failed: ${msg}`);
+                notifyError('Batch start failed', e);
                 return;
             }
 

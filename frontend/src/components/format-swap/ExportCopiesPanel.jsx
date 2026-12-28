@@ -13,6 +13,7 @@ import React, { useEffect, useState } from 'react';
 import { ChevronRight, Copy, FolderOpen, Loader2 } from 'lucide-react';
 import api from '../../api/api';
 import { useToast } from '../ToastContext';
+import { notifyError } from '../../utils/notifyError';
 import { exportBlocker, exportPreviewText } from './exportCopies';
 
 const BUTTON =
@@ -58,8 +59,7 @@ const ExportCopiesPanel = ({ target, scope, busy, onStarted }) => {
             });
             setPreview(res.data);
         } catch (err) {
-            console.error('[ExportCopies] preview failed', err);
-            toast.error(`Preview failed: ${err.response?.data?.detail || err.message}`);
+            notifyError('Preview failed', err);
         } finally {
             setLoading(false);
         }
@@ -78,8 +78,7 @@ const ExportCopiesPanel = ({ target, scope, busy, onStarted }) => {
             onStarted(res.data.batch_id, planned);
             toast.success(`Export started: ${planned} ${planned === 1 ? 'copy' : 'copies'}`);
         } catch (err) {
-            console.error('[ExportCopies] export failed', err);
-            toast.error(`Export failed: ${err.response?.data?.detail || err.message}`);
+            notifyError('Export failed', err);
         }
     };
 

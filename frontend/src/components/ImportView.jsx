@@ -14,6 +14,7 @@ import {
     FolderOpen,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { notifyError } from '../utils/notifyError';
 import api from '../api/api';
 import {
     AUDIO_IMPORT_TIMEOUT_MS,
@@ -77,8 +78,9 @@ const hasAudioExtension = (name) => {
  * Recursively walk a DataTransferItemList, returning every File inside any
  * dropped folder. Uses the (non-standard but universally implemented)
  * webkitGetAsEntry API. Falls back gracefully when entries aren't available.
+ * `onUnreadable(name)` is called for every folder or file that could not be read.
  */
-const collectFilesFromDataTransfer = async (items) => {
+const collectFilesFromDataTransfer = async (items, onUnreadable) => {
     if (!items || !items.length) return [];
 
     const readEntries = (reader) =>
@@ -92,7 +94,10 @@ const collectFilesFromDataTransfer = async (items) => {
             return new Promise((resolve) => {
                 entry.file(
                     (file) => resolve([file]),
-                    () => resolve([])
+                    () => {
+                        onUnreadable(entry.name);
+                        resolve([]);
+                    }
                 );
             });
         }
@@ -106,6 +111,7 @@ const collectFilesFromDataTransfer = async (items) => {
                 try {
                     batch = await readEntries(reader);
                 } catch {
+                    onUnreadable(entry.name);
                     break;
                 }
                 if (!batch.length) break;
@@ -321,9 +327,18 @@ const ImportView = ({ active = true, onSelectTrack, onImportComplete }) => {
             );
         if (hasDirectoryEntry) {
             try {
-                const all = await collectFilesFromDataTransfer(items);
+                const unreadable = [];
+                const all = await collectFilesFromDataTransfer(items, (name) =>
+                    unreadable.push(name)
+                );
+                if (unreadable.length) {
+                    toast.error(
+                        `${unreadable.length} dropped item(s) could not be read, first: ${unreadable[0]}`
+                    );
+                }
                 const audio = all.filter(isAudioFile);
                 if (!audio.length) {
+                    if (unreadable.length) return;
                     toast('No audio files found in dropped folder.', { icon: 'ℹ️' });
                     return;
                 }
@@ -331,7 +346,7 @@ const ImportView = ({ active = true, onSelectTrack, onImportComplete }) => {
                 toast.success(`Loaded ${audio.length} file(s) from folder(s)`);
                 return;
             } catch (err) {
-                console.warn('[Import] folder walk failed', err);
+                notifyError('Could not read the dropped folder', err);
             }
         }
         // Plain file drop → existing behaviour.

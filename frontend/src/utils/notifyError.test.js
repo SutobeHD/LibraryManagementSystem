@@ -5,6 +5,9 @@
  */
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { renderToString } from 'react-dom/server';
 import { createElement } from 'react';
 import { AxiosError, CanceledError } from 'axios';
@@ -209,4 +212,16 @@ test('a request the app cancelled itself shows nothing', () => {
     assert.equal(notifyError('Could not load', new CanceledError()), null);
     assert.equal(stored().length, 0);
     assert.equal(logged.length, 0);
+});
+
+test('no toast shows the raw text of a failed request', () => {
+    const root = fileURLToPath(new URL('..', import.meta.url));
+    const raw = /toast\.error\((?:(?!\);)[\s\S])*?\b(?:e|err|exc)\??\.message/;
+    const found = readdirSync(root, { recursive: true })
+        .map((name) => String(name).replaceAll('\\', '/'))
+        .filter((name) => /\.jsx?$/.test(name) && !name.endsWith('.test.js'))
+        // The editors keep their own messages, with the file they could not save.
+        .filter((name) => !/(^|\/)(daw|editor|waveform)\/|WaveformEditor|^audio\//.test(name))
+        .filter((name) => raw.test(readFileSync(join(root, name), 'utf8')));
+    assert.deepEqual(found, []);
 });

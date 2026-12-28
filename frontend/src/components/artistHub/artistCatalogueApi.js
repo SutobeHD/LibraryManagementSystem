@@ -23,6 +23,7 @@
  */
 
 import api from '../../api/api';
+import { errorCause } from '../../utils/notifyError.js';
 import {
     ARTIST_CATALOGUE_TIMEOUT_MS,
     ARTIST_DOWNLOAD_MAX_POLL_FAILURES,
@@ -54,7 +55,7 @@ export const catalogueErrorMessage = (error, fallback) => {
     const detail = detailOf(error);
     if (detail === AUTH_EXPIRED_DETAIL) return SC_SESSION_EXPIRED_MESSAGE;
     if (error?.response?.status === HTTP_TOO_MANY) return detail || SC_RATE_LIMITED_MESSAGE;
-    return detail || error?.message || fallback;
+    return detail || errorCause(error, fallback);
 };
 
 export const isUnknownCollection = (error) => error?.response?.status === HTTP_NOT_FOUND;

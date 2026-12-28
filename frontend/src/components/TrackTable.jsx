@@ -5,6 +5,7 @@ import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Star, X, ChevronDown, ChevronUp, Image as ImageIcon, Play } from 'lucide-react';
 import api from '../api/api';
 import toast from 'react-hot-toast';
+import { notifyError } from '../utils/notifyError';
 import { confirmModal } from './ConfirmModal';
 import { promptModal } from './PromptModal';
 import { assignArtistModal } from './artistHub/AssignArtistModal';
@@ -794,7 +795,7 @@ const editTrackMeta = async (t, onPatched) => {
         onPatched?.(t, updates);
         toast.success('Metadaten aktualisiert');
     } catch (e) {
-        toast.error('Update fehlgeschlagen: ' + (e.response?.data?.detail || e.message));
+        notifyError('Update fehlgeschlagen', e);
     }
 };
 
@@ -820,9 +821,7 @@ const analyzeTrack = async (t, onPatched) => {
             id: toastId,
         });
     } catch (e) {
-        toast.error('Analyse fehlgeschlagen: ' + (e.response?.data?.detail || e.message), {
-            id: toastId,
-        });
+        notifyError('Analyse fehlgeschlagen', e, { id: toastId });
     }
 };
 

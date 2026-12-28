@@ -19,6 +19,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { HardDrive, RefreshCw, ArrowUpDown } from 'lucide-react';
 import api from '../api/api';
 import toast from 'react-hot-toast';
+import { notifyError } from '../utils/notifyError';
 import { confirmModal } from './ConfirmModal';
 import { USB_STICK_READ_TIMEOUT_MS, USB_STICK_WRITE_TIMEOUT_MS } from '../config/constants';
 import { promptModal } from './PromptModal';
@@ -104,7 +105,7 @@ const UsbView = () => {
                 setSelectedDeviceId(filtered[0].device_id);
             }
         } catch (e) {
-            console.error('Scan failed', e);
+            notifyError('Could not look for USB sticks', e);
         }
         await profilesLoaded;
         setScanning(false);
@@ -233,7 +234,7 @@ const UsbView = () => {
                 toast.error(result.message || 'Sync failed');
             }
         } catch (e) {
-            toast.error('Sync failed: ' + (e.response?.data?.detail || e.message));
+            notifyError('Sync failed', e);
         }
         setTimeout(() => {
             setSyncing(null);
@@ -265,7 +266,7 @@ const UsbView = () => {
             });
             setDiff(res.data);
         } catch (e) {
-            toast.error('Preview failed: ' + (e.response?.data?.detail || e.message));
+            notifyError('Preview failed', e);
             setDiff(null);
         }
     };
@@ -315,7 +316,7 @@ const UsbView = () => {
                 : toast.error(res.data.message);
             scanDevices();
         } catch (e) {
-            toast.error('Reset failed: ' + (e.response?.data?.detail || e.message));
+            notifyError('Reset failed', e);
         }
     };
 

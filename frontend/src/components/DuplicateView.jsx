@@ -45,6 +45,7 @@ import {
 } from 'lucide-react';
 import api, { fetchLibraryTracks } from '../api/api';
 import toast from 'react-hot-toast';
+import { errorCause, notifyError } from '../utils/notifyError';
 import { confirmModal } from './ConfirmModal';
 import { useContextMenu } from './shared/ContextMenu';
 import { MENU_ACTIONS } from './shared/menuActions';
@@ -74,12 +75,6 @@ import {
 } from '../config/constants';
 
 const log = (level, msg, data) => console[level]?.(`[DuplicateView] ${msg}`, data ?? '');
-
-/** The server's words for a failed request; an undo conflict answers {message, conflicts}. */
-const errorText = (e) => {
-    const detail = e?.response?.data?.detail;
-    return detail?.message || detail || e?.message || 'Unknown error';
-};
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Helpers
@@ -392,8 +387,7 @@ const GroupDetail = ({ group, mode, merges, plays, onMergeSuccess }) => {
             onMergeSuccess?.();
             log('info', 'merge success', result);
         } catch (e) {
-            log('error', 'merge failed', e);
-            toast.error(`Merge failed: ${errorText(e)}`);
+            notifyError('Merge failed', e);
         } finally {
             setMerging(false);
         }
@@ -436,8 +430,7 @@ const GroupDetail = ({ group, mode, merges, plays, onMergeSuccess }) => {
             announceLibraryTracksChanged();
             onMergeSuccess?.();
         } catch (e) {
-            log('error', 'undo failed', e);
-            toast.error(`Undo failed: ${errorText(e)}`);
+            notifyError('Undo failed', e);
             onMergeSuccess?.(); // a half undone merge shows its new state
         } finally {
             setMerging(false);
@@ -873,7 +866,7 @@ const DuplicateView = () => {
                 }
             }
             log('error', 'scan request failed', e);
-            fail(e?.response?.data?.detail || e.message || 'Scan failed');
+            fail(errorCause(e));
         }
     }, [applyJob, pollJob]);
 
@@ -886,8 +879,7 @@ const DuplicateView = () => {
                 log('warn', 'cancel: scan was no longer running', res.data?.data);
             }
         } catch (e) {
-            log('error', 'cancel failed', e);
-            toast.error(`Cancel failed: ${e?.response?.data?.detail || e.message}`);
+            notifyError('Cancel failed', e);
             setCancelling(false);
         }
     }, [jobId]);
@@ -898,8 +890,7 @@ const DuplicateView = () => {
             const data = (await api.get('/api/duplicates/merges')).data?.data;
             setLibrary({ mode: data?.mode ?? null, merges: data?.merges ?? [] });
         } catch (e) {
-            log('error', 'merge list failed', e);
-            toast.error(`Could not read the merges: ${errorText(e)}`);
+            notifyError('Could not read the merges', e);
         }
     }, []);
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/api';
 import toast from 'react-hot-toast';
+import { notifyError } from '../utils/notifyError';
 import { X, Plus, Trash2, Sparkles } from 'lucide-react';
 
 const FIELDS = [
@@ -118,7 +119,7 @@ const SmartPlaylistEditor = ({ parentId = 'ROOT', existing = null, onClose, onSa
             }
             onSaved && onSaved();
         } catch (e) {
-            toast.error('Speichern fehlgeschlagen: ' + (e.response?.data?.detail || e.message));
+            notifyError('Speichern fehlgeschlagen', e);
         } finally {
             setSaving(false);
         }

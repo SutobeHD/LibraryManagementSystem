@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import api from '../api/api';
 import toast from 'react-hot-toast';
+import { notifyError } from '../utils/notifyError';
 
 const ScoreBar = ({ score }) => {
     const pct = Math.round(score * 100);
@@ -61,7 +62,7 @@ const MatchInspectorModal = ({ playlist, onClose, onSync }) => {
             await api.post('/api/soundcloud/download', { url, title });
             toast.success('Download in die Warteschlange eingereiht');
         } catch (e) {
-            toast.error('Download-Fehler: ' + (e.response?.data?.detail || e.message));
+            notifyError('Download-Fehler', e);
         } finally {
             setDownloadingUrl(null);
         }
@@ -79,10 +80,7 @@ const MatchInspectorModal = ({ playlist, onClose, onSync }) => {
                 setLoading(false);
             })
             .catch((e) => {
-                toast.error(
-                    'Inspector konnte Matches nicht laden: ' +
-                        (e.response?.data?.detail || e.message)
-                );
+                notifyError('Inspector konnte Matches nicht laden', e);
                 setLoading(false);
             });
     }, [playlist]);

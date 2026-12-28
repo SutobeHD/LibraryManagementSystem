@@ -16,6 +16,7 @@
  */
 
 import api from './api';
+import { errorCause } from '../utils/notifyError.js';
 import {
     METADATA_FIXER_MAX_POLL_FAILURES,
     METADATA_FIXER_POLL_INTERVAL_MS,
@@ -35,7 +36,7 @@ export const errorMessage = (error, fallback) => {
     if (error?.response?.status === HTTP_CONFLICT && /rekordbox/i.test(detail)) {
         return 'Rekordbox is open and holds the library. Close Rekordbox, then try again.';
     }
-    return detail || error?.message || fallback;
+    return detail || errorCause(error, fallback);
 };
 
 const sleep = (ms) =>

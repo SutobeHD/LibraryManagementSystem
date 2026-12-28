@@ -8,6 +8,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import api from '../../api/api';
 import toast from 'react-hot-toast';
+import { notifyError } from '../../utils/notifyError';
 import { HEARTBEAT_INTERVAL_MS } from '../../config/constants';
 import { Database, Shield, Folder, Plus, X, FolderOpen } from 'lucide-react';
 import { Toggle, Section, Field } from './SettingsControls';
@@ -57,9 +58,11 @@ const SettingsLibrary = ({ settings, setSettings }) => {
             if (res.data.status === 'success') {
                 setLibStatus((prev) => ({ ...prev, mode: res.data.mode }));
                 toast.success(`Switched to ${res.data.mode.toUpperCase()} mode`);
+            } else {
+                toast.error('Could not switch the library mode: this library is not available.');
             }
-        } catch {
-            toast.error('Failed to switch library mode');
+        } catch (err) {
+            notifyError('Could not switch the library mode', err);
         }
     };
 
@@ -106,7 +109,8 @@ const SettingsLibrary = ({ settings, setSettings }) => {
                 res.data?.folders ?? (settings.scan_folders || []).filter((f) => f !== path);
             set('scan_folders', folders);
             refreshWatcherStatus();
-        } catch {
+        } catch (err) {
+            notifyError('Could not stop watching the folder', err);
             // Fall back to local-only removal so the user isn't stuck on a stale entry.
             set(
                 'scan_folders',
