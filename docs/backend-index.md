@@ -159,6 +159,16 @@ Marker convention in the route tables below:
 | POST | `/api/file/write` `[AUTH]` | Write raw XML content to a file (sandboxed) |
 | POST | `/api/file/reveal` `[AUTH]` | Open OS file-manager at the given sandboxed path |
 
+### Extended Finder Endpoints (`app/extended_finder/routes.py`)
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/extended/candidates` | Tracks with a longer version: own library first, then stored SoundCloud hits, each with source, length difference, reason, band (`track_id`, `band`, `include_dismissed`, `limit`, `offset`). Never goes online |
+| POST | `/api/extended/scan` `[AUTH]` | Background SoundCloud search for `track_ids` or all tracks that look short; max. 300 searches per run, cached; 409 while one runs |
+| GET | `/api/extended/jobs/{job_id}` | Progress of the last search, with a note when SoundCloud could not be asked |
+| POST | `/api/extended/stop` `[AUTH]` | End the running search |
+| POST | `/api/extended/dismiss` `[AUTH]` | Hide one hit (`undo: true` takes it back) |
+| POST | `/api/extended/accept` `[AUTH]` | Mark one hit as wanted; no download |
+
 ### Insights Endpoints
 | Method | Path | Description |
 |--------|------|-------------|
