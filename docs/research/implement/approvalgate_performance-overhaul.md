@@ -33,6 +33,7 @@ superseded_by: []
 - 2026-12-28 — `implement/draftplan_` — plan written: 2 tasks (skip the repeated load; compact beat grids). Two spots of Findings re-checked for it: `jsonable_encoder` fails on an unregistered grid type (tried on the installed FastAPI 0.109.0)
 - 2026-12-28 — `implement/review_` — self-review PASS (no separate reviewer agent)
 - 2026-12-28 — `implement/approvalgate_` — Approval Summary + backend example filled, question added to `docs/features/_decisions.toml`; waiting for the user
+- 2026-12-28 — note only, state unchanged. Review found: stamp in step 1 as first planned would not skip the second load (empty `-wal` from our own open). Re-measured, Finding 3 + step 1 + T2 / T2b corrected; beat count corrected
 
 ## Original Idea (verbatim — never edit)
 
@@ -191,13 +192,13 @@ One worker, no parallel agents. Line refs = `origin/main` b992b239.
 ### 2026-12-28 — 3: second load + second grid pass
 - **Codebase:** boot loads once in `app/main.py:5927`. The UI then posts the remembered mode (`frontend/src/main.jsx:848`), and `set_lib_mode` always loads again (`app/main.py:4817`). Each load asks for one full grid pass (`app/live_database.py:127`); a load during a pass forces a second pass (`:149`).
 - **Measured:** pass 1 = 40.3 / 36.8 / 36.7 s, pass 2 = 43.3 / 37.3 / 35.1 s. Half of the ~74 s of file reading at each start repeats the other half. During the passes health answers in 1.7 ms (p50) but stalls up to 374–405 ms.
-- **Measured:** `master.db` + `-wal` keep size and time stamp through two loads (copy, no Rekordbox running) = usable "nothing changed" test.
+- **Measured (corrected 2026-12-28, copy without a `-wal`, no Rekordbox running):** `master.db` keeps size and time stamp through both loads. The `-wal` does not: missing before load 1, 0 bytes with a new time after it (our own open creates it, it stays while the connection is open), unchanged by load 2. Raw stamp taken before load 1 → "changed" → would reload. Missing and 0 bytes counted as the same state → "unchanged" after load 1 and 2. A playlist added by a second process → `-wal` 49,472 bytes, `master.db` untouched → "changed". So: usable "nothing changed" test only with that rule.
 - **Who waits for grids:** XML export to Rekordbox (`app/rekordbox_bridge.py:194`), track-edit undo (`app/track_edits/routes.py:106`), grid in the editor. USB writers do not read these grids (no use of `beats` / `beatGrid` in `app/usb*.py`).
 - **Confidence:** high
 
 ### 2026-12-28 — 4: memory
 - **Measured:** server 72 MB with the library loaded, **1,183 MB** after the grids (3 runs: 1183 / 1182 / 1183); peak of all its processes 2.29 GB.
-- **Codebase:** one Python dict with three numbers per beat (`app/anlz_safe.py:286-288`), kept for every track (`app/live_database.py:497-545`), ~3.7 million beats.
+- **Codebase:** one Python dict with three numbers per beat (`app/anlz_safe.py:286-288`), kept for every track (`app/live_database.py:497-545`), ~3.9 million beats (3,891,094 in the grid files of 5,071 tracks).
 - **Synthesis:** 240 bytes per beat as a dict, 7–9 bytes in typed arrays; Python docs: `array` "can compactly represent an array of basic values" (<https://docs.python.org/3/library/array.html>).
 - **Prototype on 1,500 real tracks (1.18 M beats):** converting per block of 500 tracks gives back exactly the same values, +0.6 s including the check; +125 MB, nearly all of it freed memory Python keeps from one block, so it should not grow with the library. Longest grid (18,173 beats) reads back in 3.7 ms.
 - **On demand instead:** first read 4.9 s (worker start), then ~340 ms per call + ~6 ms per track.
@@ -243,6 +244,7 @@ Ten slowest GET routes, ms. "First" = first call after start, "later" = median o
 ### 2026-12-28
 - **Weak assumption:** "file unchanged = library unchanged". In-memory edits that never reach `master.db` survive a skipped reload. Harmless at start; the mode switch in Settings must keep a real reload.
 - **Failure mode:** Rekordbox writes between load and check → stamp differs → full reload as today. Stamp must be taken **before** reading, else a write during the load is missed.
+- **Failure mode:** our own open creates an empty `-wal` after the stamp → every first check says "changed", step 1 gains nothing. Missing and 0-byte `-wal` must count as the same state (Finding 3).
 - **Failure mode:** code that expects a real `list` for a grid (`json`, `isinstance`). Known: `app/main.py:1357`, `:3457`, `app/track_fields.py:188` (incoming only). `save_xml` handles the XML library, which stays as it is.
 - **Counter-example:** 0.7 s of 8.8 s is hard to feel. True: the gain is memory and background work, not a fast start. Summary must say so.
 
@@ -323,7 +325,7 @@ Recommendation = Option B. Two steps, two PRs, either one works alone.
 
 ### Step-by-step
 1. **Skip the repeated load.**
-   - `LiveRekordboxDB.load()` (`app/live_database.py:74`): take a stamp **before** reading — path + size + `mtime_ns` of `master.db` and `master.db-wal` (missing file = `None`). Store it only when the load succeeded. New method `is_current() -> bool` = loaded and stamp unchanged.
+   - `LiveRekordboxDB.load()` (`app/live_database.py:74`): take a stamp **before** reading — path + size + `mtime_ns` of `master.db` and `master.db-wal`. `-wal` missing **or 0 bytes** = `None`, its time ignored: our own open creates an empty one (Finding 3). Store it only when the load succeeded. New method `is_current() -> bool` = loaded and stamp unchanged.
    - `DBModeReq` (`app/main.py:755`): new field `reload: bool = True`. `set_lib_mode` (`:4807`) skips `db.load_library()` only if `reload` is false, mode was `live` before and after, and `is_current()`. Settings remembered as today. Log line says which way it went.
    - `frontend/src/main.jsx:848` sends `reload: false`. Settings switch (`frontend/src/components/settings/SettingsLibrary.jsx:49`) and XML call (`main.jsx:866`) unchanged = real reload.
 2. **Compact beat grids.**
@@ -344,7 +346,7 @@ Recommendation = Option B. Two steps, two PRs, either one works alone.
 - Synthetic grids + fake parser in CI (no rbox needed). Before merge: same measuring run as Findings on a library copy, 3x, before / after.
 
 ### Risks & rollback
-- Stale library after a missed change → stamp taken before the read, covers `-wal`; every doubt = full load as today
+- Stale library after a missed change → stamp taken before the read, covers a `-wal` with content; every doubt = full load as today
 - Export to Rekordbox with wrong beats → round-trip test + byte-equal XML test
 - `app/anlz_safe.py`, `app/database.py` stay untouched. If the own Rekordbox layer (`approvalgate_own-rekordbox-db-layer`) later replaces the reader, step 2 still holds: it only stores results
 - Rollback: revert the PR; no stored data changes
@@ -401,7 +403,8 @@ Library copy, 5,075 tracks, median of 3, shared PC under load. Targets compare b
 | ID | Layer | Test file | Case | Covers |
 |---|---|---|---|---|
 | T1 | py | `tests/test_library_mode_reload.py` | same mode, same stamp, `reload=false` → `load` not called, answer unchanged | Step 1 |
-| T2 | py | same | `master.db` or `-wal` changed / appeared / vanished → load called | Step 1, Adversarial |
+| T2 | py | same | `master.db` changed; `-wal` with content appeared / changed / vanished → load called | Step 1, Adversarial |
+| T2b | py | same | folder without `-wal`; fake load creates an empty `-wal` that stays → `reload=false` → `load` not called; same when the empty `-wal` vanishes again | Step 1, Finding 3 |
 | T3 | py | same | file changes **during** load → next call loads again | Step 1, Adversarial |
 | T4 | py | same | field missing, mode changed, XML mode, earlier load failed → load called | Step 1, old client |
 | T5 | py | `tests/test_beat_grid.py` | round trip equal; length, index, slice, truth value, `==` | Step 2 |
