@@ -25,6 +25,7 @@ superseded_by: []
 - 2026-09-16 — `research/exploring_` — Idea-Verifier PASS (4 defects fixed in place: derived-goal label, static-playlist classification in OQ7, 2 citation corrections, download-folder migration note); promoted. Ready for `research-explore`
 - 2026-12-26 — `research/exploring_` — codebase refresh against `origin/main` @ `ffcd4aa` (part 1 of Stage 2); run stopped early, open rest listed at the end of that finding
 - 2026-12-28 — `research/evaluated_` — part 2: `Genres` tree + SC-origin tracks measured on a library copy, API limits re-read, OQs answered (owner taste as recommendation); OQ16 half open, OQ17 not measurable without an SC read. Recommendation = Option A
+- 2026-12-28 — `research/evaluated_` — review corrections in place: `liked_at` exists on likes items (OQ6 re-derived), field list, 429 behaviour, unguarded download import, inputs of the genre control. Second version of this document found: pushed branch `docs/research-sc-collection-sync` holds the same slug as `implement/rework_` (see "Work of others"); which one continues = open decision
 
 ## Original Idea (verbatim — never edit)
 
@@ -218,21 +219,29 @@ Code = `origin/main` @ `ee188da3`. Data = read-only library copy, 5075 tracks. N
 
 **3. Rule engine (OQ8)**
 - Reuse `suggest()` + `library_spelling()` (`app/genre_atlas.py:196`, `:438`). No second table.
-- Control: 1593 SC-origin tracks with a known Genre, Genre hidden from the engine. Right in **13** (< 1 %). 815 only a BPM guess, 555 nothing, 210 another name. → Title + artist are no source. A write needs the real SC `genre` / `tag_list`.
+- Control: SC-origin tracks with a Genre, Genre hidden from the engine. Base = 3298 - 1698 = 1600, minus 7 tracks whose Genre is a one-off (Blues 2, Electro 2, Tekno, Porn Groove, Bounce) = 1593; with them the right count stays the same.
+  - Title + artist + BPM + uploader link: right in **13** (< 1 %), 816 only a BPM guess, 558 nothing, 206 another name.
+  - Title + artist alone: 8 right, 157 another name, 1428 nothing.
+  - Whole Comment too, as the route `track_genre_suggestions` does (`app/main.py:1328`): 36 right, 1217 another name.
+  - Limit of the control: `Raw` + `Groove` (844 of the 1593) are no atlas names, so they can never count as right.
+- → Title, artist, BPM, uploader are no source. A write needs the real SC `genre` / `tag_list`.
 - 20 example terms: 11 usable, 4 wrong, 4 no library name for the first hit, 1 nothing. Wrong: `Raw`, `Raw Techno`, `Groove`, `Hard Trance`. `Raw` is the user's largest SC genre.
 - → Order: exact library name → user alias → atlas. Alias map = the one of [metadata-genre-normalization](../implement/approvalgate_metadata-genre-normalization.md) (not approved). Atlas hits go to review, never straight into the field.
 
 **4. API limits (OQ6, OQ15)** — supersedes the rate-limit line in `## Constraints`
-- [Rate-limit page](https://developers.soundcloud.com/docs/api/rate-limits), read 2026-12-28: ~100 requests / min per application; likes incl. listing 500 / 24 h; streams 1500 / 24 h; 429 carries `Retry-After`; the `reset_time` body is gone.
-- Code reads `Retry-After` first (`app/soundcloud_api.py:428-440`) → works. Comment there still calls the header undocumented (`:8-9`, `:431`).
-- 30 playlists + 3000 likes, 200 / page: full run = 1 + 30 + 15 = 46 calls. With `last_modified` + `track_count` compare, unchanged = 1 + 15 = 16. More than ~100 playlists in one full run breaks the minute budget.
-- Likes: 15 of 500 per day and run → a few runs a day, not hourly for several users of one client id.
-- [Spec](https://raw.githubusercontent.com/soundcloud/api/master/openapi/api.yaml): no order and no liked-at date for likes → early stop may find additions, never prove removals.
-- Fields: public API has `genre`, `tag_list`, `bpm`, `access`, `last_modified`, `track_count`. Only `publisher_metadata` (album, ISRC) + transcodings need v2 → listing on public API.
+- [Rate-limit page](https://developers.soundcloud.com/docs/api/rate-limits), read 2026-12-28: ~100 requests / min per application; likes incl. listing 500 / 24 h; streams 1500 / 24 h; `/download` 10 / min; 429 carries `Retry-After` "when present"; `X-Ratelimit-Limit` / `-Remaining` / `-Reset` (Unix seconds) name the limit that applied; the `reset_time` body is gone.
+- Code reads `Retry-After` first (`app/soundcloud_api.py:428-440`), never `X-Ratelimit-*`. Works for the per-minute limit. For the 24-hour likes limit the wait is cut to 300 s (`SC_MAX_BACKOFF_SECONDS`, `:220`, `:438`) → retried too early instead of stopped. Background run needs a stop rule: long `Retry-After` or `X-Ratelimit-Remaining: 0` → stop until reset. Comment there still calls the header undocumented (`:8-9`, `:431`).
+- 30 playlists + 3000 likes, 200 / page: full run = 1 + 30 + 15 = 46 calls. With `last_modified` + `track_count` compare, unchanged = 1 + 15 = 16; with the incremental likes refresh below = 1 + 1 = 2.
+- 46 assumes one call returns a whole playlist (unproven). ~100 playlists in one full run break the minute budget, and only pages of one walk are spaced (0.3 s, `:209`) → pace the calls across playlists too.
+- Likes: full walk = 15 of 500 calls per 24 h, shared by all users of one client id. Idle poll runs far more often → own minimum refresh interval 6 h (= `MIN_RESYNC_INTERVAL_S`, `app/artist_store/sync.py:82`) → at most 60 calls a day.
+- [Spec](https://raw.githubusercontent.com/soundcloud/api/master/openapi/api.yaml): likes items carry `liked_at` (`LikesTracks` → `TrackWithLikedAt`), only on the logged-in user's own likes. [Release notes](https://github.com/soundcloud/api/releases): format `yyyy/MM/dd HH:mm:ss +0000`, UTC. List order still undocumented.
+- → **OQ6:** additions = incremental refresh. Read from page 1; stop at the newest known `liked_at` only while the dates read so far fall strictly page over page; order broken or date missing → full walk. Removals: only a complete full walk proves them, `liked_at` cannot.
+- **OQ15:** public Track has `genre`, `tag_list`, `bpm`, `access`, `isrc`, `label_name`, `metadata_artist`, `release_year`; public playlist has `last_modified`, `track_count`. Only `publisher_metadata` (album title) + transcodings need v2 → listing on public API. `tag_list` no longer returns machine tags (release notes).
 
 **5. Stick (OQ16, half)**
 - Genre + Comment are written to both stick databases: `app/usb_pdb.py:500`, `:536`, `:625`; `app/usb_one_library.py:1224`, `:1271`, `:1301`. Read in code, not on a CDJ.
-- Library writes only run with Rekordbox closed (`app/main.py:6979`, `:7729`, `:7826`) → a live re-evaluation is never needed. That Rekordbox refills the lists on the next start: not checked.
+- The SC sync routes refuse while Rekordbox runs (guard `app/main.py:6979`, used `:7729`, `:7826`) → no live re-evaluation needed for them.
+- The SC download is not guarded in app code: routes `app/main.py:7044`, `:7139`; import + playlist add `app/soundcloud_downloader.py:1822`, `:1941`, `:1995-2020`. Whether rbox itself refuses the write: not tested. → M1 needs the check before the import. That Rekordbox refills the lists on the next start: not checked.
 
 **6. Recommendations where the owner decides**
 - **OQ1:** own playlists + Likes. Liked playlists later, opt-in. No reposts.
@@ -243,7 +252,13 @@ Code = `origin/main` @ `ee188da3`. Data = read-only library copy, 5075 tracks. N
 - **OQ9:** review list per run, no dialog.
 - **OQ13:** drop the playlist-title fallback (`app/soundcloud_downloader.py:1029`) for mirrored lists: one track, several lists, no right answer.
 
-**Work of others, state today:** `fix/sc-playlist-download-queue` pushed, no PR. `fix/sc-match-decorated-titles` unfinished. `feat/sc-sync-missing-tracks` no branch. `fix/sc-failed-status-order` merged (PR 169). None covers memory, removal, auto run or genre.
+**Work of others, state today:** `fix/sc-playlist-download-queue` pushed, no PR. `fix/sc-match-decorated-titles` pushed, no PR. `feat/sc-sync-missing-tracks` no branch. `fix/sc-failed-status-order` merged (PR 169). None covers memory, removal, auto run or genre.
+
+**Second version of this document:** branch `docs/research-sc-collection-sync` (pushed, last commit `33bd305e`, 2026-12-02, not on main) took the same slug through `evaluated_`, `draftplan_`, `review_` to `implement/rework_soundcloud-collection-sync.md`: 757 lines, full plan + task queue, plan review = REWORK with 11 reasons. Found only after this entry was written.
+- Both branches replace the same `exploring_` file and edit `_INDEX.md` → conflict on merge. Which one continues: decision of the main chat, open.
+- Only here: counts of the `Genres` tree, SC-origin counts, genre control on library tracks, state of the code on `ee188da3`.
+- Taken over from there, re-read today: `liked_at`, `/download` 10 / min, `X-Ratelimit-*` stop, pacing, 6 h interval.
+- From its plan review, line numbers of `2c7bec1`, not re-checked here: `on_complete` fires before the import has a `local_track_id`; downloads must not hold the `master.db` job lock; `/api/soundcloud/merge` also writes `SC_` lists by name; two collections with one title must not share one list.
 
 **Not checked:** SC `genre` / `tag_list` on the user's likes (OQ17: original values are not in the copy; needs an SC read with the user's login); real order of likes; whether `last_modified` moves on every track change; Rekordbox restart.
 - **Confidence:** high for counts and code; medium for limits (docs, not measured); low for the genre hit rate.
@@ -266,7 +281,7 @@ Stage 2 Adversarial-Agent (phase 2). Devil's-advocate — what could go wrong, w
 Stage 2 Citation-Verifier (phase 2). Checks every `file:line` ref + URL in `## Findings` exists + says what the Finding claims. PASS / FAIL list. ≤80 words.
 
 ### 2026-12-28 — PASS
-- PASS: every `file:line` of the 2026-12-28 entry opened on `ee188da3`. Both URLs fetched the same day.
+- PASS after correction: every `file:line` of the 2026-12-28 entry opened on `ee188da3`. First pass was wrong on the spec URL (said "no liked-at date", ISRC only in v2); spec, rate-limit page and release notes fetched again the same day, lines corrected.
 - PASS with drift: 2026-12-26 entry; `app/main.py` lines moved by about +26 (now `:7729`, `:7826` for the guard).
 - Outdated, kept as history: line numbers of 2026-09-15 in Constraints, Prior Art, wave 1.
 
@@ -281,9 +296,10 @@ Stage 2 wave-2 verifier over whole research body. ≤120 words. PASS → `evalua
 ### 2026-12-28 — PASS
 - Coverage: OQ1-10, 13, 15 → 2026-12-28; OQ11, 12, 14 → 2026-12-26. OQ16 half, OQ17 open: neither blocks the mirror, OQ17 blocks the genre phase only.
 - Consistency: sub-genre goal is wider than what is writable → Options split mirror and genre. Rate limits in Constraints superseded.
-- Citations: PASS.
+- Citations: PASS after correction (spec: `liked_at`, `isrc`).
+- OQ6: additions incremental with order check, removals by full walk. Order of likes stays open; the check makes it harmless.
 - Adversarial: empty fetch, hand-added tracks = guards in Option A; genre value = dry-run report before any write; order = commit blocker.
-- Same agent wrote and verified. No second reader.
+- Same agent wrote and verified; a separate review then found the errors corrected above.
 
 ## Options Considered
 
@@ -292,6 +308,7 @@ Stage 2 Synthesis-Agent (phase 2 PASS). Per option: sketch ≤5 bullets, pros, c
 ### Option A — mirror first, Genre later, in phases
 - Sketch:
   - M1: known collections by SC id + `members` table in the artist-hub store; all likes; adds only; hook in the existing idle poll.
+    - Must have: download import checks that Rekordbox is closed; stop rule for the 24-hour likes limit; calls paced across playlists; refresh at most every 6 h; likes incremental by `liked_at` with order check.
   - M2: removal from the mirror list, guarded, report-only by default.
   - M3: genre report (read only) → review → write into empty Genre fields.
 - Pros: "only the new track" + auto run come first and need no open approval; each phase usable alone; no file or row deleted.
@@ -322,6 +339,7 @@ Stage 2 Synthesis-Agent (phase 2 PASS). ≤120 words. Which option + what blocks
 
 **Option A.** SC → library is the safe direction; nothing is ever written to SC.
 
+- First: main chat decides whether this document or `rework_` on `docs/research-sc-collection-sync` continues; its plan already covers most of M1-M3.
 - Commit blockers: owner picks OQ1, 2, 3, 5, 13 (recommendations in 2026-12-28, 6); parallel SC branches landed; fetch errors told apart from "empty" before M2.
 - M3 gate: one read-only SC run with the user's login for OQ17. Low hit rate → drop M3, keep M1 + M2.
 - Later: MyTag routing once the own DB layer is approved.
