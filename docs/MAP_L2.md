@@ -7757,6 +7757,15 @@ Tests for `app/services.py`.
 - `  TestLabelPlaylistsRerun.test_second_run_changes_nothing()`
 - `  TestLabelPlaylistsRerun.test_newly_labelled_track_is_added_and_nothing_removed()`
 - `  TestLabelPlaylistsRerun.test_failed_playlist_write_is_reported()`
+- `TestFfmpegTimeLimit` — A stuck ffmpeg ends with a typed error instead of blocking render or slice for ever.
+- `  TestFfmpegTimeLimit.ffmpeg()` — Fake ffmpeg: `-version` answers, cut number ``hang_at`` writes a part and hangs.
+- `  TestFfmpegTimeLimit.test_check_reports_a_stuck_ffmpeg_as_missing()`
+- `  TestFfmpegTimeLimit.test_render_raises_and_leaves_no_file()`
+- `  TestFfmpegTimeLimit.test_render_keeps_an_older_export_of_the_same_name()`
+- `  TestFfmpegTimeLimit.test_slice_raises_and_leaves_no_file()`
+- `  TestFfmpegTimeLimit.test_a_file_that_was_there_before_is_never_removed()`
+- `  TestFfmpegTimeLimit.test_every_call_has_a_limit_from_the_end_of_its_segment()`
+- `  TestFfmpegTimeLimit.test_limit_has_a_minimum_and_a_cap()`
 
 ### `tests/test_settings_caps.py`
 
