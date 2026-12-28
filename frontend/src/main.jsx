@@ -104,7 +104,7 @@ import { openRememberedMode } from './utils/rememberedMode';
 import { followLibrary, libraryKeyOf } from './components/trackEditor/editorModel';
 import { onOpenTrackEditor } from './components/trackEditor/openTrackEditor';
 import { onLibraryTracksChanged } from './utils/libraryEvents';
-import { setLibraryMode } from './utils/libraryMode';
+import { setLibraryMode } from './utils/loadedLibraryMode';
 import { refreshTrack } from './utils/trackRefresh';
 import { createEmptyLibrary, libraryErrorText, openStandaloneLibrary } from './utils/xmlLibrary';
 

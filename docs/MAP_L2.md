@@ -3519,13 +3519,13 @@ Window event for library rows a Utilities tool or an import (useAnnounceImports)
 
 The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: renamed rows kept the old path,…
 
-### `frontend/src/utils/libraryMode.js`
+### `frontend/src/utils/loadedLibraryMode.js`
 
 The mode of the loaded library for code outside React props, such as the track menu.
 
 - `setLibraryMode()`
 
-### `frontend/src/utils/libraryMode.test.js`
+### `frontend/src/utils/loadedLibraryMode.test.js`
 
 *(no module docstring)*
 

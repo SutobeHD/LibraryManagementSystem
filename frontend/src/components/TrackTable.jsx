@@ -13,7 +13,7 @@ import { extendedVersionsModal } from './extended/ExtendedVersionsModal';
 import { log } from '../utils/log';
 import { ANALYZE_FULL_TIMEOUT_MS, TRACK_TABLE_TEXT_COL_MIN_PX } from '../config/constants';
 import { askAnalysisDepth } from './analysisDepth';
-import { canEditBpmKey } from '../utils/libraryMode';
+import { canEditBpmKey } from '../utils/loadedLibraryMode';
 import { openExternal } from '../utils/openExternal';
 import { useVirtualRows } from '../hooks/useVirtualRows';
 import { dateAdded, formatOf, mytagList, rowKeysOf, sortTracks } from '../utils/trackSort';

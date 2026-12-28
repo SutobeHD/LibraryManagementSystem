@@ -271,8 +271,8 @@
 | `frontend/src/utils/labelPlaylists.test.js` | Answer shapes of POST /api/library/smart-playlists (app/services.py). |
 | `frontend/src/utils/libraryEvents.js` | Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views. |
 | `frontend/src/utils/libraryEvents.test.js` | The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: r… |
-| `frontend/src/utils/libraryMode.js` | The mode of the loaded library for code outside React props, such as the track menu. |
-| `frontend/src/utils/libraryMode.test.js` | *(no module docstring)* |
+| `frontend/src/utils/loadedLibraryMode.js` | The mode of the loaded library for code outside React props, such as the track menu. |
+| `frontend/src/utils/loadedLibraryMode.test.js` | *(no module docstring)* |
 | `frontend/src/utils/log.js` | Dev-only logging utility. |
 | `frontend/src/utils/openExternal.js` | Open a web link outside the app: the system browser in Tauri, a new tab in the browser. |
 | `frontend/src/utils/openExternal.test.js` | node:test — `node --test frontend/src/utils/openExternal.test.js` |
