@@ -24,6 +24,7 @@ import {
 import { useContextMenu } from './shared/ContextMenu';
 import { MENU_ACTIONS } from './shared/menuActions';
 import { columnMenuItems, trackMenuItems } from './shared/viewMenus';
+import { openSimilarTracks } from './similar/similarStore';
 
 // `defaultHidden` columns stay off until switched on in the header's right-click menu,
 // so a fresh install keeps the table narrow enough for the percentage columns.
@@ -382,6 +383,7 @@ const TrackTable = ({
             edit: onEditTrack,
             editMeta: (t) => editTrackMeta(t, rowActions.patched),
             analyze: (t) => analyzeTrack(t, rowActions.patched),
+            similar: openSimilarTracks,
             openSoundCloud,
             assignArtist: (t) => assignArtistModal({ track: t }),
             contextActions,

@@ -40,6 +40,7 @@ import {
     rankingSourceMenuItems,
     scTaskMenuItems,
     scViewMenuItems,
+    similarRowMenuItems,
     trackMenuItems,
     usbDeviceMenuItems,
     usbViewMenuItems,
@@ -209,6 +210,34 @@ test('flyouts flip by their real size, not by a minimum', () => {
     assert.equal(narrow.right, true);
 });
 
+// ── "Ähnliche Tracks" panel: result rows ─────────────────────────────────────
+
+test('similar track row: play, similar and add to playlist hand over the row', () => {
+    const row = { track_id: '9', title: 'Ghosts' };
+    const { calls, handlers } = recorder();
+    const items = similarRowMenuItems(row, {
+        play: handlers.play,
+        similar: handlers.similar,
+        addToPlaylist: handlers.addToPlaylist,
+        playlists: [{ ID: '7', Name: 'Peak Time' }],
+    });
+    assert.deepEqual(ids(items), ['play', 'similar', '|', 'add-to-playlist']);
+    byId(items, 'similar').onSelect();
+    const sub = byId(items, 'add-to-playlist');
+    assert.equal(sub.searchable, true);
+    sub.children[0].onSelect();
+    assert.deepEqual(calls, [
+        ['similar', row],
+        ['addToPlaylist', { ID: '7', Name: 'Peak Time' }, row],
+    ]);
+});
+
+test('similar track row without playlists: the entry is there but disabled', () => {
+    const items = similarRowMenuItems({}, { addToPlaylist: () => {}, playlists: [] });
+    assert.deepEqual(ids(items), ['add-to-playlist']);
+    assert.equal(items[0].disabled, true);
+});
+
 // ── library: track rows ──────────────────────────────────────────────────────
 
 const TRACK = { id: '42', Title: 'Strobe', Artist: 'deadmau5', path: 'C:/m/strobe.aiff' };
@@ -236,6 +265,7 @@ test('track menu keeps every action of the old popup, in order', () => {
         'reveal',
         'copy',
         '|',
+        'similar',
         'soundcloud',
         'assign-artist',
         '|',

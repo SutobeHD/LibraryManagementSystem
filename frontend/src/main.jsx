@@ -60,6 +60,8 @@ import toast from 'react-hot-toast';
 import { ConfirmModalRoot, confirmModal } from './components/ConfirmModal';
 import { PromptModalRoot, promptModal } from './components/PromptModal';
 import { AssignArtistModalRoot } from './components/artistHub/AssignArtistModal';
+import SimilarPanel from './components/similar/SimilarPanel';
+import { closeSimilarTracks, useSimilarSeed } from './components/similar/similarStore';
 import GlobalContextMenu from './components/shared/GlobalContextMenu';
 import { log } from './utils/log';
 import {
@@ -790,6 +792,7 @@ const App = () => {
     const [activeWorkspace, setActiveWorkspace] = useState('library');
     const [activeTrack, setActiveTrack] = useState(null);
     const [playerTrack, setPlayerTrack] = useState(null);
+    const similarSeed = useSimilarSeed();
     const [libraryStatus, setLibraryStatus] = useState({
         loaded: false,
         mode: 'live',
@@ -802,6 +805,9 @@ const App = () => {
     // render, not in an effect, so the first visit mounts the view in the same
     // commit instead of one blank frame later.
     const activeView = viewOfTab(activeTab);
+    // Beside the views with a track table; the editor and ranking have no room for it.
+    const showSimilar =
+        !!similarSeed && (['library', 'artists'].includes(activeView) || /^util-/.test(activeTab));
     const [visitedViews, setVisitedViews] = useState(
         () => new Set(KEEP_ALIVE_VIEWS.has(activeView) ? [activeView] : [])
     );
@@ -1222,7 +1228,18 @@ const App = () => {
                         }
                     />
                 )}
-                <div className={`flex-1 min-h-0 w-full relative ${playerTrack ? 'pb-20' : ''}`}>
+                <div
+                    className={`flex-1 min-h-0 w-full relative ${playerTrack ? 'pb-20' : ''} ${showSimilar ? 'pr-96' : ''}`}
+                >
+                    {showSimilar && (
+                        <SimilarPanel
+                            key={similarSeed.id ?? similarSeed.ID}
+                            seed={similarSeed}
+                            onPlayTrack={handlePlayTrack}
+                            onClose={closeSimilarTracks}
+                            raised={!!playerTrack}
+                        />
+                    )}
                     {/* Kept-alive views: mounted on first visit, then hidden. */}
                     {isKeptMounted('library') && (
                         <ViewPane key="eb-library" active={activeView === 'library'}>

@@ -6,6 +6,7 @@
 import {
     Activity,
     AlertTriangle,
+    AudioLines,
     Check,
     CheckCircle2,
     Cloud,
@@ -47,7 +48,7 @@ export const artistTitle = (t) => `${t?.Artist || '?'} - ${t?.Title || '?'}`;
 // ── Library: track rows (TrackTable) ─────────────────────────────────────────
 
 /**
- * a: { play?, edit, editMeta, analyze, reveal, copy, openSoundCloud, assignArtist,
+ * a: { play?, edit, editMeta, analyze, reveal, copy, similar?, openSoundCloud, assignArtist,
  *      contextActions? (array or fn(track)), playlists?, addToPlaylist?(pid, id),
  *      remove?(id), delete?(track) }
  */
@@ -93,6 +94,13 @@ export function trackMenuItems(track, a) {
             onSelect: () => a.copy(artistTitle(track)),
         },
         sep,
+        a.similar && {
+            id: 'similar',
+            label: 'Ähnliche Tracks',
+            icon: AudioLines,
+            disabled: id == null,
+            onSelect: () => a.similar(track),
+        },
         {
             id: 'soundcloud',
             label: 'Auf SoundCloud öffnen',
@@ -148,6 +156,39 @@ export function trackMenuItems(track, a) {
             icon: Trash2,
             danger: true,
             onSelect: () => a.delete(track),
+        },
+    ]);
+}
+
+// ── "Ähnliche Tracks" panel: result rows (similar/SimilarPanel) ───────────────
+
+/** a: { play?(track), similar?(track), playlists, addToPlaylist(playlist, track) } */
+export function similarRowMenuItems(track, a) {
+    return normalizeItems([
+        a.play && { id: 'play', label: 'Abspielen', icon: Play, onSelect: () => a.play(track) },
+        a.similar && {
+            id: 'similar',
+            label: 'Ähnliche Tracks',
+            icon: AudioLines,
+            onSelect: () => a.similar(track),
+        },
+        sep,
+        {
+            id: 'add-to-playlist',
+            label: 'Zur Playlist hinzufügen',
+            icon: Plus,
+            tone: 'ok',
+            disabled: a.playlists.length === 0,
+            title: a.playlists.length === 0 ? 'Keine Playlist vorhanden' : undefined,
+            searchable: true,
+            searchPlaceholder: 'Suchen…',
+            emptyLabel: 'Keine Playlist gefunden',
+            children: a.playlists.map((pl) => ({
+                id: `playlist-${pl.ID}`,
+                label: pl.Name,
+                icon: ListMusic,
+                onSelect: () => a.addToPlaylist(pl, track),
+            })),
         },
     ]);
 }
