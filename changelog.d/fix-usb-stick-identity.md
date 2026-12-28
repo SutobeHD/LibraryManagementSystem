@@ -16,3 +16,6 @@
   - Fixed: a registered stick that is not plugged in is shown as not connected,
     with Sync Now, Reset USB and Rename disabled. The USB view said that it had
     no Rekordbox library and offered to initialize whatever holds its old letter.
+  - Fixed: the USB Library list was shown twice for a connected stick, and once
+    inside the Select Playlists box for a stick that is not plugged in. Now it is
+    shown once, and only for a connected stick.

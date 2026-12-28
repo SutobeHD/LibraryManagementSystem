@@ -3000,6 +3000,10 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 - `xmlImportMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
 - `xmlCleanMenuItems()` — XML Cleaner, page or one finding.
 
+### `frontend/src/components/usb/usbViewPanels.test.js`
+
+Which cards the USB view shows for a connected and for an absent stick: the real UsbView, rendered to HTML.
+
 ### `frontend/src/components/usePhraseBatch.js`
 
 usePhraseBatch — start + poll a phrase-cue batch job.
@@ -3825,6 +3829,9 @@ UsbFormatWizard — destructive FAT32 / exFAT re-format modal.
 ### `frontend/src/components/usb/UsbProfileEditor.jsx`
 
 UsbProfileEditor — playlist selection + USB-library contents browser.
+
+- `UsbLibraryPanel()` — ──────────────────────────────────────────────────────────────────── USB Library panel — contents v…
+- `UsbPlaylistPicker()` — ──────────────────────────────────────────────────────────────────── Playlist picker — what gets sy…
 
 ### `frontend/src/components/usb/UsbSyncPanel.jsx`
 

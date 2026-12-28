@@ -30,7 +30,7 @@ import UsbSyncPanel, {
     UsbSettingsTail,
     UsbStatsFooter,
 } from './usb/UsbSyncPanel';
-import UsbProfileEditor from './usb/UsbProfileEditor';
+import { UsbLibraryPanel, UsbPlaylistPicker } from './usb/UsbProfileEditor';
 import UsbFormatWizard from './usb/UsbFormatWizard';
 import MetadataSyncPanel from './usb/MetadataSyncPanel';
 import PlayCountSync from './usb/PlayCountSync';
@@ -538,26 +538,11 @@ const UsbView = () => {
                                 <>
                                     {/* Playlist picker (placed before sync controls so the user
                                         sees what's getting sent before they hit "Sync Now"). */}
-                                    <div className="mx-card p-4">
-                                        <div className="flex items-center justify-between mb-3">
-                                            <span className="mx-caption">Select Playlists</span>
-                                            <span className="text-[10px] font-mono text-amber2">
-                                                {(sel.sync_playlists || []).length} selected
-                                            </span>
-                                        </div>
-                                        <div className="max-h-64 overflow-y-auto pr-1 -mx-1">
-                                            <UsbProfileEditor
-                                                playlistTree={playlistTree}
-                                                selectedPlaylistIds={sel.sync_playlists || []}
-                                                onTogglePlaylist={togglePlaylist}
-                                                usbTracks={usbTracks}
-                                                activeLibrary={activeLibrary}
-                                                setActiveLibrary={setActiveLibrary}
-                                                loadingContents={loadingContents}
-                                                renderTreeOnly
-                                            />
-                                        </div>
-                                    </div>
+                                    <UsbPlaylistPicker
+                                        playlistTree={playlistTree}
+                                        selectedPlaylistIds={sel.sync_playlists || []}
+                                        onTogglePlaylist={togglePlaylist}
+                                    />
 
                                     {/* Sync controls */}
                                     <UsbSyncControlsTail
@@ -602,15 +587,11 @@ const UsbView = () => {
                                     {isConnected(sel) && (
                                         <>
                                             {/* USB Library — playlist sidebar + flat track list */}
-                                            <UsbProfileEditor
-                                                playlistTree={playlistTree}
-                                                selectedPlaylistIds={sel.sync_playlists || []}
-                                                onTogglePlaylist={togglePlaylist}
+                                            <UsbLibraryPanel
                                                 usbTracks={usbTracks}
                                                 activeLibrary={activeLibrary}
                                                 setActiveLibrary={setActiveLibrary}
                                                 loadingContents={loadingContents}
-                                                renderLibraryOnly
                                             />
 
                                             {/* Stats footer */}

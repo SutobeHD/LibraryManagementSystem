@@ -28,10 +28,10 @@ status = "shipped"
 test = "getestet"
 tested = "2026-11-22"
 desc = "Profil pro Stick (Label, Typ, Format), Playlist-Auswahl, Stick-Inhalt durchsuchen."
-paths = ["frontend/src/components/settings/SettingsUsb.jsx", "frontend/src/components/usb/UsbProfileEditor.jsx"]
+paths = ["frontend/src/components/settings/SettingsUsb.jsx", "frontend/src/components/usb/UsbProfileEditor.jsx", "frontend/src/components/usb/usbViewPanels.test.js"]
 routes = ["/api/usb/profiles", "/api/usb/rename", "/api/usb/{device_id}/contents"]
 depends_on = ["usb-device-detect"]
-notes = "PC-Test 2026-11-22 (Stick-Ordner statt Stick, Kopie der Library): Profil für Ordner anlegen, auflisten, bleibt bestehen, 13 Felder round-trip, löschen, 401 ohne Token. Teil-POST gefixt (fix/usb-extras): gesetzte Felder überschreiben das gespeicherte Profil, Defaults füllen nur Lücken; neues Profil bekommt alle Defaults."
+notes = "USB Library stand doppelt da (auch in der Box Select Playlists, selbst ohne Stick), gefixt in fix/usb-stick-identity: usbViewPanels.test.js rendert die echte UsbView, abwesend 0x / verbunden 1x (vorher 1x / 2x). PC-Test 2026-11-22 (Stick-Ordner statt Stick, Kopie der Library): Profil für Ordner anlegen, auflisten, bleibt bestehen, 13 Felder round-trip, löschen, 401 ohne Token. Teil-POST gefixt (fix/usb-extras): gesetzte Felder überschreiben das gespeicherte Profil, Defaults füllen nur Lücken; neues Profil bekommt alle Defaults."
 
 [[feature]]
 id = "usb-drive-tools"
