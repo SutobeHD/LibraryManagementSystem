@@ -169,6 +169,27 @@ def compute_track_vector(
     return out
 
 
+def vector_of_file(file_path: str | os.PathLike[str]) -> dict[str, np.ndarray]:
+    """Decode a file and compute its vector, with the same signal as ``run_full_analysis``.
+
+    Raises ``VectorUnavailableError`` for a file without usable sound, and whatever the
+    decoder raises for one it cannot read.
+    """
+    from . import analysis_engine as engine
+
+    engine._ensure_libs()
+    native, sr = engine.librosa.load(file_path, sr=None, mono=False)
+    stereo = native.ndim == 2
+    y = engine.librosa.to_mono(native) if stereo else native
+    if not y.size:
+        raise VectorUnavailableError("no sound in the file")
+    if sr != SAMPLE_RATE:
+        y = engine.librosa.resample(y, orig_sr=sr, target_sr=SAMPLE_RATE)
+    lufs = engine.calculate_lufs(native, sr) if stereo else engine.calculate_lufs(y, SAMPLE_RATE)
+    channels = native.shape[0] if stereo else 1
+    return compute_track_vector(y, SAMPLE_RATE, lufs=lufs, channels=channels)
+
+
 def store_track_vector(file_path: str, y: np.ndarray, sr: int, analysis: dict[str, Any]) -> bool:
     """Compute and store the vector of a just analysed file. True when a row was written.
 

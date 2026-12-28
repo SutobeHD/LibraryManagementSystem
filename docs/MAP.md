@@ -102,6 +102,7 @@
 | `app/security_compare.py` | Constant-time equality helper for tokens, secrets, HMAC outputs. |
 | `app/services.py` | *(no module docstring)* |
 | `app/sidecar.py` | Legacy ``app_data.json`` store — READ-ONLY, kept only for a one-shot import. |
+| `app/similar_routes.py` | ``GET /api/similar/local`` (tracks that sound alike) and ``/api/track-vectors/backfill``. |
 | `app/smart_list_rules.py` | Rules of Rekordbox's intelligent playlists: model, codec and converter. |
 | `app/smart_playlist_engine.py` | Smart-Playlist evaluator. |
 | `app/smart_rename.py` | Smart-rename: audio files on disk from a token pattern, library row follows the file. |
@@ -115,6 +116,7 @@
 | `app/track_edits/routes.py` | ``/api/track-edits`` — read and save cue / loop / beat grid edits of one track. |
 | `app/track_edits/schema.py` | track_edits.schema — sidecar DB for cue / loop / beat grid edits. |
 | `app/track_fields.py` | Track-metadata field policy: which keys a library backend stores, and their value rules. |
+| `app/track_vector_backfill.py` | Sound scan: compute the missing sound vectors of the library in the background. |
 | `app/track_vector_builder.py` | Sound vector of one track: 46 raw numbers in four named slices (recommender-similar-tracks). |
 | `app/track_vector_store.py` | Own SQLite store of the sound vectors (``track_vectors.db``), never Rekordbox's ``master.db``. |
 | `app/usb_artwork.py` | USB artwork extraction + bucketed write to PIONEER/Artwork/. |
@@ -540,6 +542,7 @@
 | `tests/test_services.py` | Tests for `app/services.py`. |
 | `tests/test_settings_caps.py` | Tests for `SetReq` payload caps + `SettingsManager.load` sanitizer. |
 | `tests/test_shutdown_flush.py` | Shutdown paths flush coalesced XML saves before os._exit / os.execv. |
+| `tests/test_similar_routes.py` | ``GET /api/similar/local`` and ``/api/track-vectors/backfill``: auth, errors, answers. |
 | `tests/test_smart_list_rules.py` | Rule model + codec of Rekordbox's intelligent playlists (app/smart_list_rules.py). |
 | `tests/test_smart_playlist_engine.py` | Tests for app/smart_playlist_engine.py — the smart-playlist rule evaluator. |
 | `tests/test_smart_rename.py` | Smart-rename: the library row follows the file, names match the preview. |
@@ -566,6 +569,7 @@
 | `tests/test_track_delete_routes.py` | Deleting a track (PC test 2026-11-22). |
 | `tests/test_track_edits.py` | Track-Editor store: the one cue / grid shape, saving, conflicts, failures, auth. |
 | `tests/test_track_metadata_fields.py` | Track-metadata writes refuse fields and values the backend cannot store (issue K8). |
+| `tests/test_track_vector_backfill.py` | The sound scan: plan, one run at a time, cancel, resume, crashes, a real worker process. |
 | `tests/test_track_vectors.py` | Sound vectors for "similar tracks": builder, store and the hook in run_full_analysis. |
 | `tests/test_usb_artwork.py` | Cover art for the USB stick, with the real Pillow (B8, 0.1 core-loop test). |
 | `tests/test_usb_artwork_resync.py` | Cover files follow their slot across re-syncs (PC test 2026-11-22). |

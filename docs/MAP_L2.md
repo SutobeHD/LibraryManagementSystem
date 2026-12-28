@@ -1801,6 +1801,21 @@ Legacy ``app_data.json`` store — READ-ONLY, kept only for a one-shot import.
 - `SidecarStorage`
 - `  SidecarStorage.get_artist_link()` — Legacy read.
 
+### `app/similar_routes.py`
+
+``GET /api/similar/local`` (tracks that sound alike) and ``/api/track-vectors/backfill``.
+
+- `SimilarReason`
+- `SimilarTrackOut`
+- `SimilarResponse`
+- `similar_local()` — Library tracks that sound like ``seed_track_id``, best first, each with its reasons.
+- `BackfillRequest`
+- `BackfillFailure`
+- `BackfillStatus`
+- `start_backfill()` — Compute the missing sound vectors in the background and answer with the first status.
+- `backfill_status()` — The current run, else the last one since the app started, else ``idle``.
+- `cancel_backfill()` — Stop after the tracks in work; what is stored stays.
+
 ### `app/smart_list_rules.py`
 
 Rules of Rekordbox's intelligent playlists: model, codec and converter.
@@ -1995,12 +2010,29 @@ Track-metadata field policy: which keys a library backend stores, and their valu
 - `quote_xml_illegal()` — Percent-encode them instead, for a ``Location``: the reader decodes it to the same path.
 - `normalise_track_updates()` — Allowlist the keys and type-check every value.
 
+### `app/track_vector_backfill.py`
+
+Sound scan: compute the missing sound vectors of the library in the background.
+
+- `BackfillBusyError` — A run is going on already.
+- `Job`
+- `Plan` — What a start found in the library.
+- `make_plan()` — Tracks without a vector that fits their file.
+- `compute_and_store()` — Store the vector of one file; the reason in words when it has none.
+- `make_pool()`
+- `Backfill` — The one background run.
+- `  Backfill.start()` — Plan the run and begin it.
+- `  Backfill.cancel()` — Stop after the tracks in work.
+- `  Backfill.join()` — Wait for the end of the run.
+- `  Backfill.status()`
+
 ### `app/track_vector_builder.py`
 
 Sound vector of one track: 46 raw numbers in four named slices (recommender-similar-tracks).
 
 - `VectorUnavailableError` — The audio holds nothing a vector could honestly be computed from.
 - `compute_track_vector()` — The four float32 slices of one track (``SLICE_DIMS``); ``y`` is not modified.
+- `vector_of_file()` — Decode a file and compute its vector, with the same signal as ``run_full_analysis``.
 - `store_track_vector()` — Compute and store the vector of a just analysed file.
 
 ### `app/track_vector_store.py`
@@ -7826,6 +7858,22 @@ Shutdown paths flush coalesced XML saves before os._exit / os.execv.
 - `test_flush_exception_never_escapes()`
 - `test_graceful_shutdown_flushes_before_exit()`
 
+### `tests/test_similar_routes.py`
+
+``GET /api/similar/local`` and ``/api/track-vectors/backfill``: auth, errors, answers.
+
+- `call()`
+- `similar()`
+- `ids()`
+- `lib()` — ``s`` with three close tracks among 60 others; ``new`` has no vector yet.
+- `test_session_token_is_needed()`
+- `test_answer_with_reasons()`
+- `test_filters_can_be_switched_off()`
+- `test_errors_name_the_reason()`
+- `test_weights_reach_the_ranking()`
+- `test_backfill_start_status_cancel()`
+- `test_backfill_without_a_library()`
+
 ### `tests/test_smart_list_rules.py`
 
 Rule model + codec of Rekordbox's intelligent playlists (app/smart_list_rules.py).
@@ -8472,6 +8520,33 @@ Track-metadata writes refuse fields and values the backend cannot store (issue K
 - `test_track_route_rejects_an_unknown_body_key()`
 - `test_track_route_400_on_an_out_of_range_value()`
 - `test_track_route_writes_the_ranking_view_fields()`
+
+### `tests/test_track_vector_backfill.py`
+
+The sound scan: plan, one run at a time, cancel, resume, crashes, a real worker process.
+
+- `vector_db()`
+- `slices()`
+- `tracks()`
+- `Gate` — Fake computation: stores a vector, after ``open()`` when it starts closed.
+- `  Gate.open()`
+- `runs()` — Runs of a test; whatever happens, none of their threads outlives it.
+- `new_run()`
+- `finished()`
+- `test_plan_sorts_the_library()`
+- `test_plan_forgets_only_what_is_gone_from_library_and_disk()`
+- `test_run_stores_everything_and_reports_failures()`
+- `test_second_start_is_refused_and_never_more_than_two_at_once()`
+- `test_cancel_keeps_what_is_done_and_the_next_start_goes_on()`
+- `test_a_failed_start_frees_the_scan()`
+- `CrashingPool` — Breaks like a process pool: a guilty file takes down everything submitted to it.
+- `  CrashingPool.submit()`
+- `  CrashingPool.shutdown()`
+- `test_only_the_guilty_file_fails_when_a_process_dies()`
+- `test_a_pool_that_always_dies_ends_the_run()`
+- `test_worker_stores_the_vector_the_analysis_stores()`
+- `test_worker_answers_in_words_for_files_without_a_vector()`
+- `test_the_real_pool_runs_at_low_priority()`
 
 ### `tests/test_track_vectors.py`
 
