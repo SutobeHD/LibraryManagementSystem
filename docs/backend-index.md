@@ -159,12 +159,33 @@ Marker convention in the route tables below:
 | POST | `/api/file/write` `[AUTH]` | Write raw XML content to a file (sandboxed) |
 | POST | `/api/file/reveal` `[AUTH]` | Open OS file-manager at the given sandboxed path |
 
+### Extended Finder Endpoints (`app/extended_finder/routes.py`)
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/extended/candidates` | Tracks with a longer version: own library first, then stored SoundCloud hits, each with source, length difference, reason, band (`track_id`, `band`, `include_dismissed`, `limit`, `offset`). Never goes online |
+| POST | `/api/extended/scan` `[AUTH]` | Background SoundCloud search for `track_ids` or all tracks that look short; max. 300 searches per run, cached; 409 while one runs |
+| GET | `/api/extended/jobs/{job_id}` | Progress of the last search, with a note when SoundCloud could not be asked |
+| POST | `/api/extended/stop` `[AUTH]` | End the running search |
+| POST | `/api/extended/dismiss` `[AUTH]` | Hide one hit (`undo: true` takes it back) |
+| POST | `/api/extended/accept` `[AUTH]` | Mark one hit as wanted; no download |
+
 ### Insights Endpoints
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/insights/low_quality` | Tracks below the bitrate threshold (setting `insights_bitrate_threshold`, 320). A file made from a lossy one counts with that original's bitrate: always for an MP3, for another codec only in tier C/D (AAC below 186 kbps); an AIFF from AAC 256 is not listed (`quality_audit.origins.limiting_kbps`) |
 | GET | `/api/insights/no_artwork` | Tracks missing embedded artwork |
 | GET | `/api/insights/lost` | Tracks whose file paths no longer exist on disk |
+
+### Upgrade Finder Endpoints (`app/quality_audit/upgrade_routes.py`)
+Better files for C/D tracks from a folder. Records decisions only: no audio file and no Rekordbox database changes.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/quality/upgrades/scan` `[AUTH]` | Start the background search. Body `{folder, track_ids?, workers?}`; folder absolute and inside `ALLOWED_AUDIO_ROOTS` (400 / 403 / 404), 409 while one runs, 503 without a library |
+| POST | `/api/quality/upgrades/stop` `[AUTH]` | Stop it; what was found stays |
+| GET | `/api/quality/upgrades/status` `[AUTH]` | State, phase, `done`/`total` and counters (`files`, `targets`, `pairs`, `upgrade`, `doubtful`, `not_better`, `other_length`, ...) |
+| GET | `/api/quality/upgrades` `[AUTH]` | Findings, worst tracks first. `verdict` = `upgrade` (default) / `doubtful` / `all`, `state` = `open` / `accepted` / `rejected`, `track_id`, `limit`, `offset`; per row `exists`, `changed`, `track_changed` |
+| POST | `/api/quality/upgrades/{id}/decision` `[AUTH]` | `{decision: accept / reject / reopen}`; accept answers 409 when the file is gone or changed |
 
 ### Tools Endpoints
 | Method | Path | Description |

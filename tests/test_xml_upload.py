@@ -94,6 +94,28 @@ def test_upload_becomes_the_library_and_the_old_file_is_kept(
     assert not list(Path().glob("*.upload"))
 
 
+def test_status_tells_an_imported_library_from_the_one_before(
+    xml_db: RekordboxDB, auth_token: dict[str, str]
+) -> None:
+    """Every import writes rekordbox.xml: mode and path stay, only ``replaced`` moves."""
+    start = main.get_lib_status()
+
+    assert _upload(_xml("New one"), auth_token).status_code == 200
+    imported = main.get_lib_status()
+    assert (imported["mode"], imported["path"]) == (start["mode"], start["path"])
+    assert imported["replaced"] == start["replaced"] + 1
+
+    assert _upload(b"<DJ_PLAYLISTS>", auth_token).status_code == 400
+    assert xml_db.load_library("rekordbox.xml")
+    assert main.get_lib_status()["replaced"] == imported["replaced"]  # same library again
+
+    xml_db.unload_library()
+    xml_db.create_new_library(None, replace=True)
+    empty = main.get_lib_status()
+    assert (empty["loaded"], empty["path"]) == (True, start["path"])
+    assert empty["replaced"] == imported["replaced"] + 1
+
+
 @pytest.mark.parametrize(
     "data",
     [b"<DJ_PLAYLISTS><COLLECTION>", b"<?xml version='1.0'?><html><body/></html>", b""],

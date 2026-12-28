@@ -17,12 +17,15 @@ import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Generator
+from collections import Counter, deque
+from collections.abc import Collection, Generator, Iterable
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager, suppress
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from pathlib import Path, PureWindowsPath
+from typing import TYPE_CHECKING, Any, ClassVar
 
 if TYPE_CHECKING:
     from .usb_metadata_sync import WriteStart
@@ -61,6 +64,41 @@ def _drive_letter(drive: str) -> str | None:
         return None
     candidate = drive.strip().rstrip("\\").rstrip("/").rstrip(":")
     return candidate.upper() if re.fullmatch(r"[A-Za-z]", candidate) else None
+
+
+def _is_folder_path(drive: str) -> bool:
+    """True for a folder used as a stick (``C:\\test\\stick``, ``/media/cdj``), not a drive root.
+
+    Read with Windows rules on every OS: ``G:``, ``G:\\`` and ``G:/`` have no name part.
+    """
+    return _drive_letter(drive) is None and bool(PureWindowsPath(drive or "").name)
+
+
+class StickNotConnectedError(Exception):
+    """The profile's stick is not in a fresh scan; its stored drive letter must not be used."""
+
+    def __init__(self, label: str) -> None:
+        super().__init__(
+            f"Stick '{label}' is not connected. Plug it in and scan again. Nothing was changed."
+        )
+
+
+class StickUnclearError(StickNotConnectedError):
+    """The stored drive hangs and another drive has the id: that one may be an image copy."""
+
+    def __init__(self, label: str, stored: str, found: str) -> None:
+        Exception.__init__(
+            self,
+            f"Drive {stored} of stick '{label}' does not answer, and {found} has the same ID. "
+            f"Unplug the wrong one and scan again. Nothing was changed.",
+        )
+
+
+class DuplicateStickIdError(Exception):
+    """Two connected volumes share a serial (one is an image of the other): no way to pick."""
+
+    def __init__(self) -> None:
+        super().__init__("Two connected sticks have the same ID, unplug one. Nothing was changed.")
 
 
 # STORAGE_BUS_TYPE (winioctl.h) -> the names PowerShell's Get-Disk prints.
@@ -315,6 +353,8 @@ class UsbDetector:
     _scan_lock = threading.Lock()
     _SCAN_TTL_SEC = 3.0
     _PROBE_TIMEOUT_SEC = 4.0
+    # Probes that outlived their scan. Guarded by _scan_lock.
+    _hung_probes: ClassVar[dict[str, Future]] = {}
 
     # 32-byte device-identification blob accepted by CDJ-2000NXS2 / CDJ-3000.
     # Some firmware revisions check for this file before mounting the stick as
@@ -486,18 +526,52 @@ class UsbDetector:
             return devices
 
     @classmethod
+    def rescan(cls) -> list[dict]:
+        """Scan without the cache. Waits for a running scan first, whose data may be older."""
+        with cls._scan_lock:
+            cls._scan_cache = None
+        return cls.scan()
+
+    @classmethod
+    def find_connected(cls, device_id: str) -> dict | None:
+        """The one device with this id in a fresh scan, None when absent.
+
+        The id comes from the volume serial, which an image copy shares. Raises
+        DuplicateStickIdError then: the first hit could be the stick nobody picked.
+        """
+        hits = [d for d in cls.rescan() if d["device_id"] == device_id]
+        if len(hits) > 1:
+            logger.warning(
+                "usb scan: id %s is on several drives: %s", device_id, [d["drive"] for d in hits]
+            )
+            raise DuplicateStickIdError
+        return hits[0] if hits else None
+
+    @classmethod
+    def is_hanging(cls, drive: str) -> bool:
+        """True when the last scan got no answer from this drive (``F:`` or ``F:\\``).
+
+        A drive that is gone by now does not count, even if its probe never ended.
+        """
+        wanted = drive.rstrip("\\/")
+        return any(d.rstrip("\\/") == wanted for d in cls._hung_probes) and any(
+            d.rstrip("\\/") == wanted for d in cls._get_removable_drives()
+        )
+
+    @classmethod
     def _scan_uncached(cls) -> list[dict]:
-        """Probe every removable drive, each under a per-drive timeout.
+        """Probe every removable drive; the whole scan ends after ``_PROBE_TIMEOUT_SEC``.
 
         Drives are probed in parallel worker threads so one unresponsive
         drive (empty card-reader slot, stale network/USB mount) is skipped
-        after ``_PROBE_TIMEOUT_SEC`` instead of stalling the whole scan —
-        the root cause of the USB view appearing to "load forever".
+        instead of stalling the scan — the root cause of the USB view
+        appearing to "load forever". Its thread is left behind, and the drive is
+        skipped until that probe ends: no pile of threads, no two probes at once.
         """
-        from concurrent.futures import ThreadPoolExecutor
-        from concurrent.futures import TimeoutError as FutureTimeout
-
-        drives = cls._get_removable_drives()
+        cls._hung_probes = {d: f for d, f in cls._hung_probes.items() if not f.done()}
+        if cls._hung_probes:
+            logger.warning("usb scan: still unresponsive, skipped: %s", list(cls._hung_probes))
+        drives = [d for d in cls._get_removable_drives() if d not in cls._hung_probes]
         if not drives:
             logger.info("Scan complete. Found 0 total devices.")
             return []
@@ -507,14 +581,18 @@ class UsbDetector:
         # PowerShell cost ~4 s per scan, with or without a stick.
         bus_types: dict[str, str] = {}
         devices = []
-        with ThreadPoolExecutor(max_workers=min(8, len(drives))) as pool:
+        # No `with`: leaving that block waits for the hung threads too.
+        pool = ThreadPoolExecutor(max_workers=len(drives), thread_name_prefix="usb-probe")
+        try:
             futures = {pool.submit(cls._probe_drive, d, bus_types): d for d in drives}
+            deadline = time.monotonic() + cls._PROBE_TIMEOUT_SEC
             for fut, drive in futures.items():
                 try:
-                    info = fut.result(timeout=cls._PROBE_TIMEOUT_SEC)
+                    info = fut.result(timeout=max(0.0, deadline - time.monotonic()))
                     if info:
                         devices.append(info)
                 except FutureTimeout:
+                    cls._hung_probes[drive] = fut
                     logger.warning(
                         "usb scan: probe for %s exceeded %ss — skipping (unresponsive drive)",
                         drive,
@@ -522,6 +600,8 @@ class UsbDetector:
                     )
                 except Exception as e:
                     logger.warning("usb scan: probe for %s failed: %s", drive, e)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
         logger.info(f"Scan complete. Found {len(devices)} total devices.")
         return devices
@@ -714,6 +794,77 @@ class UsbProfileManager:
     @classmethod
     def get_profile(cls, device_id: str) -> dict | None:
         return cls._load_all().get("profiles", {}).get(device_id)
+
+    @classmethod
+    def resolve_connected(cls, device_id: str) -> dict | None:
+        """Stored profile with the drive and filesystem its stick has right now.
+
+        Reset, sync, sync preview, settings read and settings write go through here;
+        UsbActions.update_all (Sync All) does not yet and still uses the stored letter.
+        Windows hands a free letter to the next stick, so the stored letter may belong to another one: only a fresh scan
+        that finds this ``device_id`` makes a letter usable. A drive whose probe timed
+        out is not in the scan and counts as absent. The filesystem has to be fresh
+        too: UsbSyncEngine picks the path-length limit from it.
+
+        A profile on a folder never shows up in a scan and is returned as stored.
+        None for an unknown id; raises StickNotConnectedError for an absent stick,
+        StickUnclearError when the stored drive hangs while another one has this id, and
+        DuplicateStickIdError when two connected sticks have this id.
+        """
+        profile = cls.get_profile(device_id)
+        if not profile:
+            return None
+        dev = UsbDetector.find_connected(device_id)
+        label = profile.get("label") or device_id
+        stored = profile.get("drive") or ""
+        if dev and dev.get("drive"):
+            if dev["drive"] != stored and UsbDetector.is_hanging(stored):
+                logger.warning(
+                    "[Profiles] %s (%s) found on %s, but its stored drive %s hangs: refused",
+                    label,
+                    device_id,
+                    dev["drive"],
+                    stored,
+                )
+                raise StickUnclearError(label, stored, dev["drive"])
+            updates = {
+                key: dev[key]
+                for key in ("drive", "filesystem")
+                if dev.get(key) and dev[key] != profile.get(key)
+            }
+            return cls.save_profile({"device_id": device_id, **updates}) if updates else profile
+        if _is_folder_path(stored):
+            return profile
+        logger.warning(
+            "[Profiles] %s (%s) not in the scan, stored drive %s left alone",
+            label,
+            device_id,
+            stored,
+        )
+        raise StickNotConnectedError(label)
+
+    @classmethod
+    def keeps_stored_drive(cls, stored: dict, requested: str | None) -> bool:
+        """True when a profile save must not move the stored profile to ``requested``.
+
+        The UI sends the scanned drive along with every playlist or setting change. While
+        the stored drive hangs, or two sticks have this id, that can be the drive of an
+        image copy: once stored, `resolve_connected` could not tell it from the original.
+        Scans only when the request brings another drive.
+        """
+        drive = stored.get("drive")
+        if not drive or requested == drive:
+            return False
+        hits = [d for d in UsbDetector.scan() if d["device_id"] == stored["device_id"]]
+        if len(hits) < 2 and not UsbDetector.is_hanging(drive):
+            return False
+        logger.warning(
+            "[Profiles] %s: stored drive %s kept, %s may be a copy",
+            stored["device_id"],
+            drive,
+            requested,
+        )
+        return True
 
     @classmethod
     def save_profile(cls, profile: dict) -> dict:
@@ -1022,10 +1173,10 @@ class UsbProfileManager:
                                 "ArtistName": track.get("Artist"),
                                 "Album": track.get("Album"),
                                 "Genre": track.get("Genre"),
-                                "Key": track.get("Tonality"),
+                                "Key": _stick_xml_key(track.get("Tonality")),
                                 "FolderPath": str(Path(path).parent).replace("\\", "/"),
                                 "FileNameL": Path(path).name,
-                                "BPM": round(float(track.get("AverageBpm", 0)) * 100),
+                                "BPM": _stick_xml_bpm_x100(track.get("AverageBpm")),
                                 "TotalTime": int(track.get("TotalTime") or 0),
                             }
                         )
@@ -1167,6 +1318,26 @@ def _stick_file_name(content: Any) -> str:
     return name or getattr(content, "file_name_l", "") or ""
 
 
+# No track is this fast: a higher AverageBpm is the raw BPM x100 of an older sync.
+_STICK_XML_MAX_BPM = 1000.0
+
+
+def _stick_xml_bpm_x100(raw: str | None) -> int:
+    """`AverageBpm` of a stick's rekordbox.xml as BPM x100, the unit of the contents view.
+
+    Syncs before 2026-12-28 wrote the raw rbox value (already x100) in live mode;
+    those files stay on the sticks until the next sync.
+    """
+    bpm = float(raw or 0)
+    return round(bpm if bpm > _STICK_XML_MAX_BPM else bpm * 100)
+
+
+def _stick_xml_key(raw: str | None) -> str:
+    """`Tonality` of a stick's rekordbox.xml, blank where an older sync wrote the key's row id."""
+    key = (raw or "").strip()
+    return "" if key.isdigit() else key
+
+
 class _NameLookup:
     """`id -> name` for one rbox entity table, fetched with ONE bulk query.
 
@@ -1223,6 +1394,12 @@ def _note_error(event: dict, errors: list[str], prefix: str = "") -> None:
         errors.append(prefix + str(event.get("message", "")))
 
 
+#: The OneLibrary step ended without an error of its own (template missing).
+_LIBRARY_UNCHECKED = (
+    "the library on this stick could not be checked or backed up, so nothing was synced"
+)
+
+
 def _incomplete_sync_event(errors: list[str]) -> dict:
     """Last event of a sync in which a stage failed.
 
@@ -1250,30 +1427,55 @@ def _diff_name_key(track: dict) -> tuple[str, str]:
     return (_norm(track.get("Title", "")), _norm(track.get("ArtistName", "")))
 
 
-def _match_updates(
-    local_tracks: dict[str, dict],
-    local_hashes: dict[str, str],
-    usb_tracks: dict[str, dict],
-    usb_hashes: dict[str, str],
-) -> list[dict]:
-    """Local tracks with no hash match on the stick, paired with the first USB
-    track (stick order) of the same title + artist.
+def _split_unchanged(
+    local_tracks: dict[str, dict], usb_tracks: dict[str, dict]
+) -> tuple[list[dict], list[dict]]:
+    """Rows left on each side once equal `_hash` values are matched one-to-one.
 
-    One index pass over the stick instead of a scan per missing local track
-    (was O(to_add x usb_count)).
+    Several tracks can share a hash (MP3/AIFF copies of one title). n local and m
+    stick rows with one hash are min(n, m) unchanged tracks; only the surplus is left.
     """
-    usb_by_name: dict[tuple[str, str], dict] = {}
-    for usb_track in usb_tracks.values():
-        usb_by_name.setdefault(_diff_name_key(usb_track), usb_track)
-    to_update = []
-    for h, local_id in local_hashes.items():
-        if h in usb_hashes:
-            continue
-        lt = local_tracks[local_id]
-        ut = usb_by_name.get(_diff_name_key(lt))
-        if ut is not None:
-            to_update.append({"local": lt, "usb": ut})
-    return to_update
+    on_stick = Counter(t["_hash"] for t in usb_tracks.values())
+    in_library = Counter(t["_hash"] for t in local_tracks.values())
+
+    def _surplus(tracks: dict[str, dict], other: Counter[str]) -> list[dict]:
+        left = []
+        for track in tracks.values():
+            if other[track["_hash"]] > 0:
+                other[track["_hash"]] -= 1
+            else:
+                left.append(track)
+        return left
+
+    return _surplus(local_tracks, on_stick), _surplus(usb_tracks, in_library)
+
+
+def _match_updates(
+    local_left: list[dict], usb_left: list[dict]
+) -> tuple[list[dict], list[dict], list[dict]]:
+    """Pair the leftover rows of `_split_unchanged`: `(to_add, to_update, to_remove)`.
+
+    A local row takes the first stick row (stick order) of the same title + artist
+    that no other local row has taken. A pair is one update and nothing else; rows
+    without a partner are adds (local) or removals (stick). One index pass, no scan
+    per track.
+    """
+    usb_by_name: dict[tuple[str, str], deque[int]] = {}
+    for index, usb_track in enumerate(usb_left):
+        usb_by_name.setdefault(_diff_name_key(usb_track), deque()).append(index)
+    to_add: list[dict] = []
+    to_update: list[dict] = []
+    taken: set[int] = set()
+    for track in local_left:
+        candidates = usb_by_name.get(_diff_name_key(track))
+        if candidates:
+            index = candidates.popleft()
+            taken.add(index)
+            to_update.append({"local": track, "usb": usb_left[index]})
+        else:
+            to_add.append(track)
+    to_remove = [t for index, t in enumerate(usb_left) if index not in taken]
+    return to_add, to_update, to_remove
 
 
 class UsbSyncEngine:
@@ -1297,9 +1499,17 @@ class UsbSyncEngine:
         self.usb_anlz = self.usb_pioneer / "USBANLZ"
         # One spelling per case-folded Contents/ folder, shared by both writers of
         # this sync (Stenoz/STENOZ would otherwise flip between them).
-        from .usb_one_library import FolderNames
+        from .usb_metadata_sync import library_key
+        from .usb_one_library import FolderNames, TrackNames
 
         self.folder_names = FolderNames(self.usb_root / "Contents")
+        # One file per track where two ask for the same path (same artist, title and file
+        # name), shared the same way. An XML library may come back with new track ids.
+        self.track_names = TrackNames(
+            self.usb_root / "Contents",
+            library_id=library_key(self.local_path),
+            stable_ids=self.local_path.suffix.lower() != ".xml",
+        )
         # Metadata sync turns this off: rows are rewritten, no audio is copied, and a
         # track whose file is not on the stick yet is left out (counted here).
         self.copy_new_audio = True
@@ -1307,6 +1517,9 @@ class UsbSyncEngine:
         # Track id -> reason, from the OneLibrary writer: tracks whose row on the stick
         # it left as the last sync wrote it. Their new values are not on the stick.
         self.rows_left: dict[str, str] = {}
+        # The OneLibrary step ended before it knew whose library the stick holds, or
+        # could not copy a foreign one (file in use, no space, a crash, no template).
+        self.library_at_risk = False
         # Metadata sync modes (usb_metadata_sync): row values per track id the writers
         # take from the stick instead of the library, and ANLZ tags the stick keeps.
         self.metadata_overlay: dict[str, dict] = {}
@@ -1329,6 +1542,7 @@ class UsbSyncEngine:
             # FAT32 or unknown → conservative Windows MAX_PATH limit
             self.path_limit = 240
             self.filesystem = "FAT32"
+            self.track_names.path_limit = self.path_limit
         logger.info(
             f"UsbSyncEngine: drive={usb_drive} filesystem={self.filesystem} path_limit={self.path_limit}"
         )
@@ -1402,10 +1616,17 @@ class UsbSyncEngine:
         return tracks, playlists
 
     def _track_hash(self, row: dict) -> str:
-        """Create a deterministic hash of track metadata for comparison."""
+        """Create a deterministic hash of track metadata for comparison.
+
+        A missing value counts as empty / 0, as the stick stores it: a track without a
+        length in master.db (NULL) would otherwise stay "to update" after every sync.
+        """
         import hashlib
 
-        key = f"{row.get('Title', '')}|{row.get('ArtistName', '')}|{row.get('Duration', 0)}|{row.get('BPM', 0)}"
+        key = (
+            f"{row.get('Title') or ''}|{row.get('ArtistName') or ''}"
+            f"|{row.get('Duration') or 0}|{row.get('BPM') or 0}"
+        )
         return hashlib.md5(key.encode()).hexdigest()
 
     def _open_local_db(self) -> Any | None:
@@ -1513,12 +1734,10 @@ class UsbSyncEngine:
         del local_db
         usb_tracks, usb_pl = self._usb_library()
 
-        local_hashes = {t["_hash"]: tid for tid, t in local_tracks.items()}
-        usb_hashes = {t["_hash"]: tid for tid, t in usb_tracks.items()}
-
-        to_add = [local_tracks[local_hashes[h]] for h in local_hashes if h not in usb_hashes]
-        to_remove = [usb_tracks[usb_hashes[h]] for h in usb_hashes if h not in local_hashes]
-        to_update = _match_updates(local_tracks, local_hashes, usb_tracks, usb_hashes)
+        # Every track counts once: add + update + unchanged is the local total,
+        # remove + update + unchanged the stick's.
+        local_left, usb_left = _split_unchanged(local_tracks, usb_tracks)
+        to_add, to_update, to_remove = _match_updates(local_left, usb_left)
 
         local_names = {v.get("Name", "") for v in local_pl.values()}
         pl_to_add = [v for v in local_pl.values() if v.get("Name", "") not in usb_pl]
@@ -1529,7 +1748,7 @@ class UsbSyncEngine:
                 "to_add": len(to_add),
                 "to_remove": len(to_remove),
                 "to_update": len(to_update),
-                "unchanged": len(local_tracks) - len(to_add) - len(to_update),
+                "unchanged": len(local_tracks) - len(local_left),
             },
             "playlists": {
                 "to_add": len(pl_to_add),
@@ -1566,7 +1785,13 @@ class UsbSyncEngine:
                         yield event
                     did_sync = True
 
-                if "library_legacy" in library_types or profile.get("sync_mirrored"):
+                # Without a backup the stick's own library stays the only one: the XML step
+                # would replace rekordbox.xml and move the audio its database names.
+                if self.library_at_risk:
+                    logger.warning("usb_manager: XML step left out, stick library not checked")
+                    if not errors:
+                        errors.append(_LIBRARY_UNCHECKED)
+                elif "library_legacy" in library_types or profile.get("sync_mirrored"):
                     yield {
                         "stage": "info",
                         "message": "Writing Legacy XML (rekordbox.xml)…",
@@ -1613,6 +1838,8 @@ class UsbSyncEngine:
         selected playlists (plus the folder ancestors needed to reach them).
         """
         self.rows_left = {}
+        self.library_at_risk = False
+        writer: Any = None
         try:
             from .database import db as global_db
             from .library_source import from_db
@@ -1630,6 +1857,7 @@ class UsbSyncEngine:
                 dest_resolver=self._raw_dest_path,
                 folder_names=self.folder_names,
                 library_id=library_key(self.local_path),
+                track_names=self.track_names,
             )
             writer.anlz_keep = self.anlz_keep
             # `usb_write_legacy_pdb` (default True) controls whether the
@@ -1657,6 +1885,22 @@ class UsbSyncEngine:
         except Exception as e:
             logger.error(f"OneLibrary sync failed: {e}", exc_info=True)
             yield {"stage": "error", "message": f"OneLibrary: {e}", "progress": -1}
+        finally:
+            safe = writer is not None and writer.library_safe
+            self.library_at_risk = not safe and self._stick_has_library()
+
+    def _stick_has_library(self) -> bool:
+        """A device database lies on the stick. One that cannot be looked at counts."""
+        for name in ("exportLibrary.db", "export.pdb"):
+            try:
+                if (self.usb_rb / name).stat().st_size:
+                    return True
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                logger.warning("usb_manager: %s on the stick not readable: %s", name, exc)
+                return True
+        return False
 
     def sync_playlists(
         self,
@@ -1693,7 +1937,13 @@ class UsbSyncEngine:
                         _note_error(event, errors)
                         yield event
 
-                if "library_legacy" in library_types or profile.get("sync_mirrored"):
+                # Without a backup the stick's own library stays the only one: the XML step
+                # would replace rekordbox.xml and move the audio its database names.
+                if self.library_at_risk:
+                    logger.warning("usb_manager: XML step left out, stick library not checked")
+                    if not errors:
+                        errors.append(_LIBRARY_UNCHECKED)
+                elif "library_legacy" in library_types or profile.get("sync_mirrored"):
                     yield {
                         "stage": "info",
                         "message": "Starting Legacy XML Playlist Sync...",
@@ -1758,18 +2008,45 @@ class UsbSyncEngine:
             cleaned = f"_{cleaned}"
         return cleaned or "Unknown"
 
-    def _get_safe_dest_path(self, artist: str, title: str, filename: str) -> Path:
+    def _get_safe_dest_path(
+        self, artist: str, title: str, filename: str, track_id: Any = None
+    ) -> Path:
         """Destination of a track on the stick, folders in this stick's one spelling.
 
         Case-only variants of an artist or title folder (Stenoz / STENOZ) resolve
         to one name, so every path written into exportLibrary.db and rekordbox.xml
         matches the case on disk (`usb_one_library.FolderNames`).
         """
-        return self.folder_names.apply(self._raw_dest_path(artist, title, filename))
+        return self.folder_names.apply(self._track_dest(track_id, artist, title, filename))
+
+    def _track_dest(self, track_id: Any, artist: str, title: str, filename: str) -> Path:
+        """`_raw_dest_path`, or the track's own name where another track asks for that path."""
+        return self.track_names.dest(track_id, self._raw_dest_path(artist, title, filename))
+
+    def settle_track_names(
+        self, library: Iterable[dict], planned: Collection[str] | None = None
+    ) -> None:
+        """`TrackNames.settle` for LibrarySource track dicts, the whole library at once."""
+        self.track_names.settle(
+            (
+                (
+                    t.get("id"),
+                    t["path"],
+                    self._raw_dest_path(
+                        t.get("artist") or "", t.get("title") or "", Path(t["path"]).name
+                    ),
+                )
+                for t in library
+                if t.get("path")
+            ),
+            planned,
+        )
 
     def _raw_dest_path(self, artist: str, title: str, filename: str) -> Path:
         """
-        Build a safe destination path for a track on the USB drive.
+        Build a safe destination path for a track on the USB drive. It says nothing about
+        the track: two of the same artist, title and file name get one path
+        (`_track_dest` tells them apart).
 
         Path limits per filesystem (self.filesystem / self.path_limit):
           FAT32  → 240 chars total (conservative Windows MAX_PATH)
@@ -1814,16 +2091,22 @@ class UsbSyncEngine:
         Yields one progress event only when something actually happened — the
         counts come from the pass itself, never from an assumption.
         """
+        from .usb_history import kept_audio
         from .usb_one_library import relocate_audio_files
 
         if not planned:
             return
         # `planned` carries raw destinations: settle the folder spellings over the
         # whole plan first, then move what is already on the stick.
+        # Audio a library backup on the stick needs stays where it is.
+        self.folder_names.hold(kept_audio(self.usb_root))
         self.folder_names.settle(d for _, d in planned)
         planned = [(s, self.folder_names.apply(d)) for s, d in planned]
         report = relocate_audio_files(
-            self.usb_root, planned, contents_dir=self.usb_root / "Contents"
+            self.usb_root,
+            planned,
+            contents_dir=self.usb_root / "Contents",
+            names=self.folder_names,
         )
         if any(report[k] for k in ("relocated", "copied", "collisions", "errors")):
             yield {
@@ -1853,8 +2136,8 @@ class UsbSyncEngine:
             planned.append(
                 (
                     local,
-                    self._raw_dest_path(
-                        t.get("artist", "") or "", t.get("title", "") or "", local.name
+                    self._track_dest(
+                        t.get("id"), t.get("artist", "") or "", t.get("title", "") or "", local.name
                     ),
                 )
             )
@@ -1991,9 +2274,8 @@ class UsbSyncEngine:
                     try:
                         # get_playlist_contents accepts a string ID and yields
                         # DjmdContent objects — extract .id from each.
-                        contents = db.get_playlist_contents(str(pl_id))
                         count = 0
-                        for content in contents:
+                        for content in db.get_playlist_contents(str(pl_id)):
                             target_track_ids.add(str(content.id))
                             count += 1
                         logger.info(f"Playlist {pl_id}: resolved {count} tracks for USB sync")
@@ -2012,10 +2294,9 @@ class UsbSyncEngine:
                     }
                     return
 
+            contents = list(db.get_contents())
             tracks_to_export = [
-                t
-                for t in db.get_contents()
-                if not target_track_ids or str(t.id) in target_track_ids
+                t for t in contents if not target_track_ids or str(t.id) in target_track_ids
             ]
             logger.info(
                 f"USB sync: {len(tracks_to_export)} tracks to process (filter={'playlists' if target_track_ids else 'full library'})"
@@ -2026,6 +2307,24 @@ class UsbSyncEngine:
             # One bulk query per table instead of two by-id queries per track.
             artist_name_of = _NameLookup(db, "get_artists", "get_artist_by_id")
             album_name_of = _NameLookup(db, "get_albums", "get_album_by_id")
+            key_name_of = _NameLookup(db, "get_keys", "get_key_by_id")
+
+            self.track_names.settle(
+                (
+                    (
+                        t.id,
+                        t.folder_path,
+                        self._raw_dest_path(
+                            artist_name_of(getattr(t, "artist_id", None)),
+                            getattr(t, "title", "") or "",
+                            _stick_file_name(t),
+                        ),
+                    )
+                    for t in contents
+                    if getattr(t, "folder_path", "")
+                ),
+                planned={str(t.id) for t in tracks_to_export},
+            )
 
             # An artist merge only changes where a track belongs. Move what is
             # already on the stick before the copy loop calls it missing.
@@ -2046,7 +2345,8 @@ class UsbSyncEngine:
                 relocation_plan.append(
                     (
                         local_candidate,
-                        self._raw_dest_path(
+                        self._track_dest(
+                            t.id,
                             artist_name_of(getattr(t, "artist_id", None)),
                             getattr(t, "title", "") or "",
                             _stick_file_name(t),
@@ -2105,7 +2405,7 @@ class UsbSyncEngine:
                 if local_path.exists():
                     # Path is keyed on title (Pioneer-canonical), but we still
                     # surface album_name to the XML <Album> attribute below.
-                    usb_dest_path = self._get_safe_dest_path(artist_name, title, local_file)
+                    usb_dest_path = self._get_safe_dest_path(artist_name, title, local_file, t.id)
                     if not self.copy_new_audio and not usb_dest_path.exists():
                         self.not_on_stick += 1
                         continue
@@ -2181,9 +2481,9 @@ class UsbSyncEngine:
                 # some Rekordbox track names contain — they make ElementTree write
                 # invalid XML that nothing (including Rekordbox) can re-parse.
                 over = self.metadata_overlay.get(str(t.id), {})
-                # rbox `bpm` is BPM x100 and goes out as is (registry todo); the overlay
-                # (a beat grid kept on the stick) carries plain BPM.
-                bpm = round(over["bpm"] * 100) if "bpm" in over else getattr(t, "bpm", 0)
+                # rbox `bpm` is BPM x100, AverageBpm is plain BPM, and so is the overlay
+                # (a beat grid kept on the stick).
+                bpm = over["bpm"] if "bpm" in over else (getattr(t, "bpm", 0) or 0) / 100
                 ET.SubElement(
                     collection,
                     "TRACK",
@@ -2193,7 +2493,7 @@ class UsbSyncEngine:
                     Album=self._xml_safe(album_name),
                     TotalTime=str(int(getattr(t, "length", 0) or 0)),
                     AverageBpm=f"{float(bpm or 0):.2f}",
-                    Tonality=self._xml_safe(getattr(t, "key_id", "") or ""),
+                    Tonality=self._xml_safe(key_name_of(getattr(t, "key_id", None))),
                     Rating=str(over.get("rating", getattr(t, "rating", 0) or 0)),
                     Comments=self._xml_safe(over.get("comment", getattr(t, "commnt", "") or "")),
                     Location=loc_val,
@@ -2306,6 +2606,8 @@ class UsbSyncEngine:
         ]
         logger.info(f"[USB-Legacy-XML] {len(tracks_to_export)} tracks to process")
 
+        self.settle_track_names(all_tracks, planned={str(t["id"]) for t in tracks_to_export})
+
         # An artist merge changes only the destination path of an already
         # exported track. Move those first, so the copy loop below sees them
         # in place instead of re-copying gigabytes of unchanged audio.
@@ -2348,7 +2650,7 @@ class UsbSyncEngine:
             if local_path.exists():
                 # Pioneer-canonical layout: <USB>/Contents/<Artist>/<Title>/<file>
                 usb_dest_path = self._get_safe_dest_path(
-                    t.get("artist", ""), t.get("title", ""), local_file
+                    t.get("artist", ""), t.get("title", ""), local_file, t["id"]
                 )
                 if not self.copy_new_audio and not usb_dest_path.exists():
                     self.not_on_stick += 1

@@ -168,6 +168,8 @@ from .track_fields import (
     normalise_track_updates,
 )
 from .usb_manager import (
+    DuplicateStickIdError,
+    StickNotConnectedError,
     UsbActions,
     UsbDetector,
     UsbProfileManager,
@@ -407,16 +409,22 @@ COVERS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/api/artwork", StaticFiles(directory=COVERS_DIR), name="artwork")
 
 from .quality_audit.routes import router as quality_router  # noqa: E402
+from .quality_audit.upgrade_routes import router as quality_upgrades_router  # noqa: E402
 from .recommender_routes import router as recommender_router  # noqa: E402
 from .xml_cleaner.routes import router as xml_cleaner_router  # noqa: E402
 
 app.include_router(quality_router)
+app.include_router(quality_upgrades_router)
 app.include_router(recommender_router)
 app.include_router(xml_cleaner_router)
 
 from .track_edits.routes import router as track_edits_router  # noqa: E402
 
 app.include_router(track_edits_router)
+
+from .extended_finder.routes import router as extended_router  # noqa: E402
+
+app.include_router(extended_router)
 
 
 # --- DATA MODELS ---
@@ -1175,13 +1183,15 @@ def _replace_and_load_xml(src: BinaryIO, target_path: Path) -> Path | None:
     with db_lock():
         if not db.xml_db.flush():
             raise HTTPException(500, "Could not save the current library; nothing was replaced.")
-        return replace_library_xml(
+        backup = replace_library_xml(
             src,
             target_path,
             db.load_library,
             _STREAM_CHUNK_BYTES,
             lambda: db.xml_db.load_error,
         )
+        db.replaced_count += 1
+        return backup
 
 
 @app.post("/api/xml/import", dependencies=[Depends(require_session)])
@@ -4760,6 +4770,7 @@ def get_lib_status():
         "loaded": db.loaded,
         "mode": db.mode,
         "path": str(db.xml_path) if db.mode == "xml" else str(db.live_db_path),
+        "replaced": db.replaced_count,
         "tracks": len(db.active_db.tracks) if db.active_db else 0,
         "playlists": len(db.active_db.playlists) if db.active_db else 0,
         "loading_current_item": getattr(db.active_db, "loading_status", "Idle")
@@ -5063,7 +5074,9 @@ async def scan_folder(r: PathRequest):
             ):
                 continue
             try:
-                if _is_known_audio_path(audio_file):
+                if _is_known_audio_path(audio_file) or import_convert.converted_in_library(
+                    audio_file, _converted_lookup
+                ):
                     skipped += 1
                     continue
                 result = import_tracker.run(audio_file, "scan-folder", ImportManager.process_import)
@@ -5494,8 +5507,7 @@ def _known_import_path(path: Path, job: import_convert.ImportConvertJob | None) 
         return path
     if job is None:
         return None
-    converted = import_convert.converted_before(path, job.options.target)
-    return converted if converted is not None and _is_known_audio_path(converted) else None
+    return import_convert.converted_before(path, job.options.target, _converted_lookup)
 
 
 def _import_one(
@@ -5759,6 +5771,15 @@ def _is_known_audio_path(path: Path) -> bool:
     return _resolve_cached(str(path)) in _track_paths_snapshot()
 
 
+def _path_of_track(track_id: str) -> Path | None:
+    t = getattr(db, "tracks", {}).get(track_id)
+    p = t.get("path") if isinstance(t, dict) else None
+    return Path(p) if p else None
+
+
+_converted_lookup = import_convert.LibraryLookup(path_of=_path_of_track, id_of=_track_id_for_path)
+
+
 @app.get("/api/library/folder-watcher/status")
 def folder_watcher_status():
     watcher = folder_watcher.get_watcher()
@@ -5854,14 +5875,24 @@ def _graceful_shutdown():
 def _start_folder_watcher() -> None:
     """Auto-import audio files dropped into user-configured folders. Each import is a
     task in the import tracker, so the UI shows it and the Library view lists the track."""
-    from . import import_tracker
+    from . import import_refusals, import_tracker
+
+    def _import(path: Path) -> Any:
+        return import_tracker.run(path, "watch-folder", ImportManager.process_import)
+
+    def _is_known(path: Path) -> bool:
+        # is_converting first: once it says no, the row and the record are written.
+        return (
+            import_convert.is_converting(path)
+            or _is_known_audio_path(path)
+            or import_convert.converted_in_library(path, _converted_lookup) is not None
+            or import_refusals.still_refused(path, db.import_refusal)
+        )
 
     try:
         watcher = folder_watcher.init_watcher(
-            import_callback=lambda p: import_tracker.run(
-                p, "watch-folder", ImportManager.process_import
-            ),
-            is_known_callback=lambda p: _is_known_audio_path(p) or import_convert.is_converting(p),
+            import_callback=lambda p: import_refusals.attempt(p, _import, db.import_refusal),
+            is_known_callback=_is_known,
         )
         cfg = SettingsManager.load()
         scan_folders = cfg.get("scan_folders") or []
@@ -6130,11 +6161,13 @@ def usb_save_profile(r: UsbProfileReq):
 
     Partial update: only the fields the request sets overwrite a stored profile.
     Model defaults fill fields the stored profile lacks; a new profile gets all of them.
+    The stored drive stays while the requested one may be an image copy.
     """
     stored = UsbProfileManager.get_profile(r.device_id) or {}
-    profile = UsbProfileManager.save_profile(
-        {**r.model_dump(), **stored, **r.model_dump(exclude_unset=True)}
-    )
+    changes = r.model_dump(exclude_unset=True)
+    if "drive" in changes and UsbProfileManager.keeps_stored_drive(stored, changes["drive"]):
+        del changes["drive"]
+    profile = UsbProfileManager.save_profile({**r.model_dump(), **stored, **changes})
     return {"status": "success", "profile": profile}
 
 
@@ -6171,29 +6204,25 @@ def usb_get_diff(device_id: str):
     return diff
 
 
-def _get_or_create_profile(device_id: str) -> dict:
-    """Get existing profile or auto-create from scan data.
+def _connected_profile(device_id: str) -> dict:
+    """Stored profile on its live drive. 404 unknown profile, 409 stick absent or its id not unique."""
+    try:
+        profile = UsbProfileManager.resolve_connected(device_id)
+    except (StickNotConnectedError, DuplicateStickIdError) as e:
+        raise HTTPException(409, str(e)) from None
+    if not profile:
+        raise HTTPException(404, "Profile not found")
+    return profile
 
-    Refreshes `drive` and `filesystem` from the live scan on every call.
-    Drive letters can change between Windows mounts (FAT32 → exFAT
-    reformat, USB hub re-enumeration). The filesystem field MUST be
-    fresh because UsbSyncEngine uses it to pick the path-length limit:
-    stale "FAT32" on an exFAT stick truncates paths unnecessarily.
-    """
-    profile = UsbProfileManager.get_profile(device_id)
-    devices = UsbDetector.scan()
-    dev = next((d for d in devices if d["device_id"] == device_id), None)
-    if profile:
-        if dev:
-            updates = {}
-            if dev.get("drive") and dev["drive"] != profile.get("drive"):
-                updates["drive"] = dev["drive"]
-            fs = dev.get("filesystem")
-            if fs and fs != profile.get("filesystem"):
-                updates["filesystem"] = fs
-            if updates:
-                profile = UsbProfileManager.save_profile({"device_id": device_id, **updates})
-        return profile
+
+def _get_or_create_profile(device_id: str) -> dict:
+    """Like `_connected_profile`, but a connected stick without a profile gets one."""
+    if UsbProfileManager.get_profile(device_id):
+        return _connected_profile(device_id)
+    try:
+        dev = UsbDetector.find_connected(device_id)
+    except DuplicateStickIdError as e:
+        raise HTTPException(409, str(e)) from None
     if not dev:
         raise HTTPException(404, "Device not connected — cannot create profile")
     return UsbProfileManager.save_profile(
@@ -6291,10 +6320,7 @@ def usb_eject(r: UsbEjectReq):
 @app.post("/api/usb/reset", dependencies=[Depends(require_session)])
 def usb_reset(r: UsbResetReq):
     """Reset a USB device (wipe PIONEER folder)."""
-    profile = UsbProfileManager.get_profile(r.device_id)
-    if not profile:
-        raise HTTPException(404, "Profile not found")
-    return UsbActions.reset(profile)
+    return UsbActions.reset(_connected_profile(r.device_id))
 
 
 class UsbInitReq(BaseModel):
@@ -6336,12 +6362,7 @@ def usb_mysettings_read(device_id: str):
     pyrekordbox factory defaults for any field whose file is missing."""
     from . import usb_mysettings
 
-    profile = UsbProfileManager.get_profile(device_id)
-    if not profile:
-        raise HTTPException(404, "Profile not found")
-    drive = profile.get("drive")
-    if not drive:
-        raise HTTPException(400, "Profile has no drive letter")
+    drive = _connected_profile(device_id)["drive"]
     return {
         "status": "ok",
         "device_id": device_id,
@@ -6354,12 +6375,7 @@ def usb_mysettings_write(r: UsbMySettingsReq):
     """Persist user-edited MYSETTING values to <USB>/PIONEER/."""
     from . import usb_mysettings
 
-    profile = UsbProfileManager.get_profile(r.device_id)
-    if not profile:
-        raise HTTPException(404, "Profile not found")
-    drive = profile.get("drive")
-    if not drive:
-        raise HTTPException(400, "Profile has no drive letter")
+    drive = _connected_profile(r.device_id)["drive"]
     problems = usb_mysettings.invalid_values(Path(drive), r.values)
     if problems:
         raise HTTPException(422, "Not saved: " + "; ".join(problems))
