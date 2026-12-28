@@ -212,6 +212,18 @@ SC_PAGE_SLEEP_SECONDS = 0.3
 # a self-referential next_href would otherwise spin the sidecar forever.
 SC_MAX_PAGES = 100
 
+# Likes loaded for the playlist view and queued by one download click. Sync and the
+# match preview load all of them (`get_likes(token, max_tracks=None)`).
+SC_LIKES_VIEW_CAP = 500
+
+# The likes as an entry of a sync or preview run. Without a `tracks` key the engine
+# loads all of them itself, so a failed likes fetch costs that one entry, not the run.
+SC_LIKES_PLAYLIST: dict[str, Any] = {
+    "id": "likes",
+    "title": "❤️ Liked Tracks",
+    "is_likes": True,
+}
+
 # Hard per-run call cap when a caller does not supply its own budget.
 # 25 pages of 200 items covers a 5000-track artist; anything past that is a crawl.
 SC_DEFAULT_CALL_BUDGET = 25
@@ -283,6 +295,42 @@ class NotFoundError(Exception):
     """
 
     pass
+
+
+class PlaylistFetchError(Exception):
+    """A playlist's tracks could not be read. The text is the reason, fit for the UI.
+
+    `status_code` is what a route answers when it cannot carry on without the tracks.
+    """
+
+    def __init__(self, reason: str, status_code: int = 502) -> None:
+        super().__init__(reason)
+        self.status_code = status_code
+
+
+def playlist_fetch_error(exc: Exception) -> PlaylistFetchError | None:
+    """The typed, user-readable form of a failed SoundCloud fetch.
+
+    None when `exc` is not a fetch failure at all. An `AuthExpiredError` is not turned
+    into one either: it has to reach the route as it is, to ask for a new login.
+    """
+    if isinstance(exc, PlaylistFetchError):
+        return exc
+    if isinstance(exc, RateLimitError):
+        return PlaylistFetchError(
+            "SoundCloud rate limit reached. Please wait a few minutes and try again.", 429
+        )
+    if isinstance(exc, NotFoundError):
+        return PlaylistFetchError("Not found on SoundCloud (deleted or private).", 404)
+    if isinstance(exc, requests.Timeout):
+        return PlaylistFetchError("SoundCloud did not answer in time.")
+    if isinstance(exc, requests.HTTPError) and exc.response is not None:
+        return PlaylistFetchError(f"SoundCloud answered with HTTP {exc.response.status_code}.")
+    if isinstance(exc, requests.ConnectionError):
+        return PlaylistFetchError("No connection to SoundCloud.")
+    if isinstance(exc, requests.RequestException):
+        return PlaylistFetchError(f"SoundCloud request failed ({type(exc).__name__}).")
+    return None
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -946,10 +994,12 @@ class SoundCloudPlaylistAPI:
 
     @staticmethod
     @_keeps_cache_clear
-    def get_likes(auth_token: str, max_tracks: int = 500) -> dict:
+    def get_likes(auth_token: str, max_tracks: int | None = SC_LIKES_VIEW_CAP) -> dict:
         """
         Fetch user's liked tracks as a virtual playlist.
-        Paginates until max_tracks reached or list exhausted (Criterion 8).
+        Paginates until max_tracks reached or list exhausted (Criterion 8);
+        `max_tracks=None` loads all of them, bounded by SC_MAX_PAGES only.
+        `track_count` is the number loaded, `truncated` says that there are more.
         Raises AuthExpiredError on token problems (Criterion 5).
 
         Uses `/users/{urn}/likes/tracks`; `/users/{id}/favorites` is deprecated
@@ -959,13 +1009,13 @@ class SoundCloudPlaylistAPI:
         headers = SoundCloudPlaylistAPI._get_headers(auth_token)
 
         params: dict[str, Any] = {
-            "limit": min(SC_PAGE_LIMIT, max_tracks),
+            "limit": SC_PAGE_LIMIT if max_tracks is None else min(SC_PAGE_LIMIT, max_tracks),
             "linked_partitioning": "true",
         }
         if not auth_token:
             params["client_id"] = get_sc_client_id()
 
-        raw_items, _truncated, _reason = _sc_paginate(
+        raw_items, truncated, reason = _sc_paginate(
             f"{SC_API_BASE}/users/{urn}/likes/tracks", headers, params, max_items=max_tracks
         )
 
@@ -975,17 +1025,22 @@ class SoundCloudPlaylistAPI:
             if normalized:
                 tracks.append(normalized)
 
-        logger.info("[SC] Fetched %d liked tracks for %s.", len(tracks), urn)
+        logger.info(
+            "[SC] Fetched %d liked tracks for %s (truncated=%s reason=%s).",
+            len(tracks),
+            urn,
+            truncated,
+            reason or "-",
+        )
         return {
-            "id": "likes",
-            "title": "❤️ Liked Tracks",
+            **SC_LIKES_PLAYLIST,
             "track_count": len(tracks),
+            "truncated": truncated,
             "duration": sum(t.get("duration", 0) for t in tracks),
             "artwork_url": tracks[0].get("artwork_url") if tracks else None,
             "permalink_url": "",
             "created_at": "",
             "is_public": False,
-            "is_likes": True,
             "tracks": tracks,
         }
 
@@ -994,30 +1049,38 @@ class SoundCloudPlaylistAPI:
         """
         Fetch ALL tracks for a specific playlist (not just the 20-track preview).
         Uses full representation and paginates (Criterion 8).
+
+        An empty list means the playlist is empty. A failed fetch raises
+        PlaylistFetchError with the reason, an expired login AuthExpiredError.
         """
         headers = SoundCloudPlaylistAPI._get_headers(auth_token)
         try:
             params = {"representation": "full"}
             if not auth_token:
                 params["client_id"] = get_sc_client_id()
+            # auth_404=False: the playlist was deleted or made private. Read as an
+            # expired login, one such playlist ended a whole sync-all.
             resp = _sc_get(
-                f"{SC_API_BASE}/playlists/{playlist_id}", headers=headers, params=params, timeout=20
+                f"{SC_API_BASE}/playlists/{playlist_id}",
+                headers=headers,
+                params=params,
+                timeout=20,
+                auth_404=False,
             )
         except AuthExpiredError:
             raise
         except Exception as exc:
             logger.error(f"[SC] get_full_playlist_tracks({playlist_id}): {_scrub_secrets(exc)}")
-            return []
+            raise (
+                playlist_fetch_error(exc)
+                or PlaylistFetchError("SoundCloud sent an unreadable answer.")
+            ) from exc
 
         data = resp.json()
-        if not isinstance(data, dict):
-            logger.warning(f"[SC] Unexpected payload for playlist {playlist_id}.")
-            return []
-
-        raw_tracks = data.get("tracks", [])
+        raw_tracks = data.get("tracks", []) if isinstance(data, dict) else None
         if not isinstance(raw_tracks, list):
-            logger.warning(f"[SC] tracks field is not a list for playlist {playlist_id}.")
-            return []
+            logger.warning(f"[SC] Unexpected payload for playlist {playlist_id}.")
+            raise PlaylistFetchError("SoundCloud sent an unreadable answer.")
 
         result = []
         for raw in raw_tracks:
@@ -1776,10 +1839,40 @@ class SoundCloudSyncEngine:
             logger.error(f"[SC] Failed to create playlist {sync_name}: {exc}")
         return None
 
+    @staticmethod
+    def _fetch_tracks(sc_playlist: dict, auth_token: str) -> tuple[list[dict], bool]:
+        """All tracks of a playlist or of the likes, and whether more were left out.
+
+        Raises PlaylistFetchError with the reason, AuthExpiredError on a dead login.
+        """
+        if sc_playlist.get("is_likes"):
+            if "tracks" in sc_playlist:
+                return sc_playlist["tracks"], bool(sc_playlist.get("truncated"))
+            try:
+                likes = SoundCloudPlaylistAPI.get_likes(auth_token, max_tracks=None)
+            except AuthExpiredError:
+                raise
+            except Exception as exc:
+                logger.error("op=sc_likes_fetch outcome=failed err=%s", _scrub_secrets(exc))
+                raise (
+                    playlist_fetch_error(exc)
+                    or PlaylistFetchError("SoundCloud sent an unreadable answer.")
+                ) from exc
+            return likes["tracks"], likes["truncated"]
+        # A playlist dict without an id used to build '/playlists/None', which SC
+        # answers with a 404.
+        sc_id = sc_playlist.get("id")
+        if not sc_id:
+            return [], False
+        return SoundCloudPlaylistAPI.get_full_playlist_tracks(sc_id, auth_token), False
+
     def sync_playlist(self, sc_playlist: dict, auth_token: str) -> dict:
         """
         Sync a single SoundCloud playlist to local collection.
         Handles dead tracks gracefully (Criterion 9).
+
+        `missing` lists the `unmatched` tracks in SC order. A failed fetch is an entry
+        in `errors`; only an expired login raises.
         """
         title = sc_playlist.get("title", "Untitled")
         sc_id = sc_playlist.get("id")
@@ -1789,20 +1882,21 @@ class SoundCloudSyncEngine:
             "sc_id": sc_id,
             "matched": 0,
             "unmatched": 0,
+            "missing": [],
             "already_synced": 0,
             "added": 0,
             "dead_tracks": 0,
             "errors": [],
         }
 
-        # Fetch full track list
-        if sc_playlist.get("is_likes"):
-            sc_tracks = sc_playlist.get("tracks", [])
-        else:
-            # A playlist dict without an id used to build '/playlists/None', which SC
-            # answers with a 404 -> a bogus 're-login' toast.
-            sc_tracks = (
-                SoundCloudPlaylistAPI.get_full_playlist_tracks(sc_id, auth_token) if sc_id else []
+        try:
+            sc_tracks, truncated = self._fetch_tracks(sc_playlist, auth_token)
+        except PlaylistFetchError as exc:
+            result["errors"].append(f"Could not load the tracks: {exc}")
+            return result
+        if truncated:
+            result["errors"].append(
+                f"Only the first {len(sc_tracks)} tracks were loaded, there are more on SoundCloud."
             )
 
         if not sc_tracks:
@@ -1828,6 +1922,13 @@ class SoundCloudSyncEngine:
                 matches.append((sc_title, matched_tid))
             else:
                 result["unmatched"] += 1
+                result["missing"].append(
+                    {
+                        "title": sc_title,
+                        "artist": sc_artist,
+                        "url": sc_track.get("permalink_url") or "",
+                    }
+                )
 
         # Nothing of it is in the library: creating SC_<title> would only leave an empty
         # playlist behind (PC test: 'SC_tresor layer' with 0 tracks in the real library).
@@ -1883,14 +1984,9 @@ class SoundCloudSyncEngine:
         Returns list of dicts:
           { sc_title, sc_artist, sc_url, local_id, local_title, local_artist, score, status }
           status: 'matched' | 'unmatched' | 'dead'
+        Raises PlaylistFetchError when the tracks cannot be read.
         """
-        sc_id = sc_playlist.get("id")
-        if sc_playlist.get("is_likes"):
-            sc_tracks = sc_playlist.get("tracks", [])
-        else:
-            sc_tracks = (
-                SoundCloudPlaylistAPI.get_full_playlist_tracks(sc_id, auth_token) if sc_id else []
-            )
+        sc_tracks, _truncated = self._fetch_tracks(sc_playlist, auth_token)
 
         local_tracks = self.db.tracks if hasattr(self.db, "tracks") else {}
         preview = []

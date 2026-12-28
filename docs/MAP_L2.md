@@ -1840,6 +1840,8 @@ SoundCloud API client — playlists, likes, per-artist catalogue, and track sear
 - `AuthExpiredError` — Raised when the SoundCloud OAuth token is invalid or has expired.
 - `RateLimitError` — Raised when the API rate limit is exceeded and retries are exhausted.
 - `NotFoundError` — Raised when a SoundCloud resource is really gone (404), not an auth problem.
+- `PlaylistFetchError` — A playlist's tracks could not be read.
+- `playlist_fetch_error()` — The typed, user-readable form of a failed SoundCloud fetch.
 - `CallBudget` — Hard cap on HTTP calls for one user-initiated run.
 - `  CallBudget.remaining()`
 - `  CallBudget.exhausted()`
@@ -7625,6 +7627,39 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `  TestDownloadPlaylistRoute.test_registry_hits_are_counted_apart()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
 - `  TestDownloadPlaylistRoute.test_rows_the_gate_works_on_are_no_registry_hits()` — Never imported: the gate retries the import (file there) or downloads anew
+
+### `tests/test_sc_sync_missing.py`
+
+SoundCloud sync: which tracks are missing, all likes, and the true reason of a failed fetch.
+
+- `sc()`
+- `db()`
+- `post()`
+- `TestMissingList`
+- `  TestMissingList.test_names_every_missing_track_in_sc_order()`
+- `  TestMissingList.test_is_there_when_nothing_matches()`
+- `TestLikes`
+- `  TestLikes.many_likes()`
+- `  TestLikes.test_view_keeps_its_cap_and_says_so()`
+- `  TestLikes.test_exactly_at_the_cap_is_not_truncated()`
+- `  TestLikes.test_sync_loads_all_of_them()`
+- `  TestLikes.test_preview_loads_all_of_them()`
+- `  TestLikes.test_the_page_limit_is_named()`
+- `  TestLikes.test_shared_likes_entry_stays_unchanged()`
+- `  TestLikes.test_download_keeps_the_cap_and_says_so()`
+- `TestFailedFetch`
+- `  TestFailedFetch.test_client_raises_the_true_reason()`
+- `  TestFailedFetch.test_an_empty_playlist_is_no_failure()`
+- `  TestFailedFetch.test_expired_login_stays_one()`
+- `  TestFailedFetch.test_one_failing_playlist_does_not_end_sync_all()`
+- `  TestFailedFetch.test_failing_likes_do_not_end_sync_all()`
+- `  TestFailedFetch.test_expired_login_is_401()`
+- `  TestFailedFetch.test_preview_and_download_name_the_reason()`
+- `TestMerge`
+- `  TestMerge.originals()`
+- `  TestMerge.test_failed_fetch_changes_nothing()`
+- `  TestMerge.test_failed_reread_keeps_the_originals()` — No match in either source: an empty "required" set used to pass the check.
+- `  TestMerge.test_good_merge_still_deletes_the_originals()`
 
 ### `tests/test_security_compare.py`
 
