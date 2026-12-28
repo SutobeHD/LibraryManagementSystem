@@ -23,9 +23,12 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # Seconds on the GitHub runner of the files that take 5 s or more.
 SECONDS: dict[str, int] = {
+    "tests/test_usb_same_name.py": 400,
+    "tests/test_usb_foreign_backup.py": 180,
     "tests/test_usb_metadata_sync_modes.py": 130,
     "tests/test_usb_history.py": 90,
     "tests/test_analysis.py": 61,
+    "tests/test_usb_play_history.py": 30,
     "tests/test_usb_artwork_resync.py": 25,
     "tests/test_anlz_reference_parse.py": 16,
     "tests/test_onelibrary_track_limit.py": 14,
