@@ -24,6 +24,8 @@ let nextSeq = 0;
  *
  * With `options` ([{ id, label, sub }]) the dialog shows a radio list preselected
  * to `defaultOption` and resolves to the chosen id instead of true.
+ *
+ * With `discardLabel` there is a third button between the two; it resolves to 'discard'.
  */
 export function confirmModal(opts = {}) {
     return new Promise((resolve) => {
@@ -32,6 +34,7 @@ export function confirmModal(opts = {}) {
             message: opts.message || '',
             confirmLabel: opts.confirmLabel || 'Confirm',
             cancelLabel: opts.cancelLabel || 'Cancel',
+            discardLabel: opts.discardLabel || null,
             danger: !!opts.danger,
             options: Array.isArray(opts.options) && opts.options.length ? opts.options : null,
             defaultOption: opts.defaultOption ?? null,
@@ -66,6 +69,11 @@ const ConfirmDialog = ({ request, onDone }) => {
         onDone();
     }, [request, onDone]);
 
+    const handleDiscard = useCallback(() => {
+        request.resolve('discard');
+        onDone();
+    }, [request, onDone]);
+
     useEffect(() => {
         const onKey = (e) => {
             if (e.key === 'Tab') {
@@ -84,10 +92,15 @@ const ConfirmDialog = ({ request, onDone }) => {
             else handleConfirm();
         };
         window.addEventListener('keydown', onKey);
-        // Autofocus the confirm button so Enter / Space work without tabbing.
-        setTimeout(() => confirmBtnRef.current?.focus(), 0);
         return () => window.removeEventListener('keydown', onKey);
     }, [handleCancel, handleConfirm]);
+
+    // Autofocus the confirm button so Enter / Space work without tabbing. Only when the
+    // dialog opens: a changed radio choice must keep the focus on the radio list.
+    useEffect(() => {
+        const timer = setTimeout(() => confirmBtnRef.current?.focus(), 0);
+        return () => clearTimeout(timer);
+    }, []);
 
     const danger = request.danger;
     const confirmClasses = danger
@@ -171,6 +184,14 @@ const ConfirmDialog = ({ request, onDone }) => {
                     >
                         {request.cancelLabel}
                     </button>
+                    {request.discardLabel && (
+                        <button
+                            onClick={handleDiscard}
+                            className="px-4 py-2 text-sm font-medium text-red-400 border border-red-500/40 hover:bg-red-500/10 rounded-lg transition-colors"
+                        >
+                            {request.discardLabel}
+                        </button>
+                    )}
                     <button ref={confirmBtnRef} onClick={handleConfirm} className={confirmClasses}>
                         <Check size={16} /> {request.confirmLabel}
                     </button>
