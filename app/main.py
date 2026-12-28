@@ -1417,6 +1417,21 @@ def _health_list_response(tracks: list[dict[str, Any]]) -> Response:
     )
 
 
+def _aac_file_kbps(track: dict[str, Any]) -> int | None:
+    """Real bitrate of an .m4a/.mp4/.aac row, by file size and length.
+
+    Rekordbox stores the PCM rate (1411/1536) for AAC. None: another format, no length,
+    or a file that cannot be read. Embedded artwork makes the value slightly too high.
+    """
+    from app.quality_audit import probe, scanner, tiers
+
+    path = track.get("path") or ""
+    if tiers.file_ext(path) not in tiers._AAC_EXTS:
+        return None
+    sig = probe.file_signature(path)
+    return scanner._size_kbps(sig[0], float(track.get("TotalTime") or 0)) if sig else None
+
+
 @app.get("/api/insights/low_quality")
 def get_low_quality_tracks() -> Response:
     """Tracks below the bitrate threshold (setting ``insights_bitrate_threshold``).
@@ -1424,8 +1439,11 @@ def get_low_quality_tracks() -> Response:
     A file converted from an MP3 counts with the MP3's bitrate, one from another lossy
     codec only if that original is tier C or D (AAC below 186 kbps): its row carries the
     real rate of the new file, 1411 for an AIFF made from an MP3 128.
+
+    An AAC file follows the same rule with its real rate (``_aac_file_kbps``), and its
+    returned row shows that rate. ALAC in an .m4a (by size) is no low quality.
     """
-    from app.quality_audit import origins, store
+    from app.quality_audit import origins, store, tiers
 
     threshold = 320
     try:
@@ -1443,10 +1461,15 @@ def get_low_quality_tracks() -> Response:
     for t in source:
         try:
             br = t.get("Bitrate", t.get("BitRate", 0))
+            real = _aac_file_kbps(t)
+            if real:
+                weak = real < tiers.ALAC_MIN_KBPS and tiers.lossy_tier("aac", real) in ("C", "D")
+                br = real if weak else max(real, threshold)
             if limits:
                 br = min(int(br), limits.get(store.path_key(t.get("path") or ""), int(br)))
             if int(br) < threshold and int(br) > 0:
-                tracks.append(t)
+                # A copy: smart lists, the XML export and the format swap read the cached value.
+                tracks.append({**t, "Bitrate": real} if real else t)
         except (ValueError, TypeError) as e:
             logger.debug(f"Skipping track with invalid bitrate: {t.get('Name', '?')}: {e}")
 
