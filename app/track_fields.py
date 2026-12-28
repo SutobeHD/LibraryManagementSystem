@@ -22,8 +22,8 @@ LIVE_WRITABLE_FIELDS: frozenset[str] = frozenset(
     {"Title", "Comment", "Rating", "ColorID", "Artist", "Genre", "Album"}
 )
 
-#: Keys the XML backend persists: what ``RekordboxXMLDB.save_xml`` writes back and
-#: ``_parse_track`` reads. A key outside it would sit in memory until the next load.
+#: Keys an edit may change in an XML library. ``RekordboxXMLDB.save_xml`` writes more
+#: (play count, year, bit rate ...), but no edit of the UI sets those.
 XML_WRITABLE_FIELDS: frozenset[str] = frozenset(
     {
         "Title",
