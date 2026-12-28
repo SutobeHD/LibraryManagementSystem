@@ -1418,10 +1418,11 @@ def _health_list_response(tracks: list[dict[str, Any]]) -> Response:
 
 
 def _aac_file_kbps(track: dict[str, Any]) -> int | None:
-    """Real bitrate of an .m4a/.mp4/.aac row, by file size and length.
+    """Bitrate of an .m4a/.mp4/.aac row, by file size and length.
 
     Rekordbox stores the PCM rate (1411/1536) for AAC. None: another format, no length,
-    or a file that cannot be read. Embedded artwork makes the value slightly too high.
+    or a file that cannot be read. An embedded cover counts too: a large one adds tens of
+    kbps, so AAC 160 can come out above 186.
     """
     from app.quality_audit import probe, scanner, tiers
 
@@ -1440,7 +1441,7 @@ def get_low_quality_tracks() -> Response:
     codec only if that original is tier C or D (AAC below 186 kbps): its row carries the
     real rate of the new file, 1411 for an AIFF made from an MP3 128.
 
-    An AAC file follows the same rule with its real rate (``_aac_file_kbps``), and its
+    An AAC file follows the same rule with its rate by size and length (``_aac_file_kbps``), and its
     returned row shows that rate. ALAC in an .m4a (by size) is no low quality.
     """
     from app.quality_audit import origins, store, tiers

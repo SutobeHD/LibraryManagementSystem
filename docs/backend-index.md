@@ -162,7 +162,7 @@ Marker convention in the route tables below:
 ### Insights Endpoints
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/insights/low_quality` | Tracks below the bitrate threshold (setting `insights_bitrate_threshold`, 320). A file made from a lossy one counts with that original's bitrate: always for an MP3, for another codec only in tier C/D (AAC below 186 kbps); an AIFF from AAC 256 is not listed (`quality_audit.origins.limiting_kbps`) |
+| GET | `/api/insights/low_quality` | Tracks below the bitrate threshold (setting `insights_bitrate_threshold`, 320). A file made from a lossy one counts with that original's bitrate: always for an MP3, for another codec only in tier C/D (AAC below 186 kbps); an AIFF from AAC 256 is not listed (`quality_audit.origins.limiting_kbps`). An `.m4a`/`.mp4`/`.aac` counts with file size * 8 / length (embedded cover included), listed only in tier C/D (below 186 kbps) and below the threshold; from 500 kbps it is ALAC and stays out; the returned `Bitrate` is that rate, not the cached one |
 | GET | `/api/insights/no_artwork` | Tracks missing embedded artwork |
 | GET | `/api/insights/lost` | Tracks whose file paths no longer exist on disk |
 
@@ -692,7 +692,7 @@ Per-track tag taxonomy (orthogonal to genres). Stored in `master.db.djmdMyTag` +
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/insights/low_quality` | Tracks below the bitrate threshold (setting `insights_bitrate_threshold`, 320). A file made from a lossy one counts with that original's bitrate: always for an MP3, for another codec only in tier C/D (AAC below 186 kbps); an AIFF from AAC 256 is not listed (`quality_audit.origins.limiting_kbps`) |
+| GET | `/api/insights/low_quality` | Tracks below the bitrate threshold (setting `insights_bitrate_threshold`, 320). A file made from a lossy one counts with that original's bitrate: always for an MP3, for another codec only in tier C/D (AAC below 186 kbps); an AIFF from AAC 256 is not listed (`quality_audit.origins.limiting_kbps`). An `.m4a`/`.mp4`/`.aac` counts with file size * 8 / length (embedded cover included), listed only in tier C/D (below 186 kbps) and below the threshold; from 500 kbps it is ALAC and stays out; the returned `Bitrate` is that rate, not the cached one |
 | GET | `/api/insights/no_artwork` | Tracks missing embedded artwork |
 | GET | `/api/insights/lost` | Tracks whose file paths no longer exist on disk |
 
