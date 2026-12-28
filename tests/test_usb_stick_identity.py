@@ -112,7 +112,10 @@ def _call(headers: dict[str, str], action: str, device_id: str) -> httpx.Respons
         "mysettings read": ("GET", f"/api/usb/mysettings/{device_id}", None),
         "mysettings write": ("POST", "/api/usb/mysettings", settings),
     }[action]
+    return _request(headers, method, url, body)
 
+
+def _request(headers: dict[str, str], method: str, url: str, body: dict | None) -> httpx.Response:
     async def _go() -> httpx.Response:
         transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
@@ -275,10 +278,7 @@ def test_a_clone_is_not_used_while_the_stored_drive_hangs(
     UsbProfileManager.save_profile({"device_id": "A", "label": "Club", "drive": str(picked)})
     stored = UsbProfileManager.get_profile("A")
     scan.append(_dev("A", clone))
-    # The probed name ends with a backslash, the stored one does not.
-    probed = str(picked) + "\\"
-    monkeypatch.setattr(UsbDetector, "_hung_probes", {probed: Future()})
-    monkeypatch.setattr(UsbDetector, "_get_removable_drives", staticmethod(lambda: [probed]))
+    _hang(monkeypatch, picked)
     before = _tree(clone), _tree(picked)
 
     r = _call(auth_token, action, "A")
@@ -288,6 +288,58 @@ def test_a_clone_is_not_used_while_the_stored_drive_hangs(
     assert (_tree(clone), _tree(picked)) == before
     assert _Engine.used == []
     assert UsbProfileManager.get_profile("A") == stored
+
+
+def _hang(monkeypatch, root: Path) -> None:
+    """The probed name ends with a backslash, the stored one does not."""
+    probed = str(root) + "\\"
+    monkeypatch.setattr(UsbDetector, "_hung_probes", {probed: Future()})
+    monkeypatch.setattr(UsbDetector, "_get_removable_drives", staticmethod(lambda: [probed]))
+
+
+@pytest.mark.parametrize("hangs_at_save", [True, False])
+def test_a_profile_save_does_not_move_the_profile_to_a_clone(
+    hangs_at_save: bool, scan: list[dict], roots, tmp_path: Path, monkeypatch, auth_token
+) -> None:
+    """The UI posts the scanned drive with every playlist click: the clone's, here.
+
+    Either F already hangs then, or both sticks answer and F hangs only afterwards.
+    """
+    clone, picked = _stick(tmp_path / "E", "clone"), _stick(tmp_path / "F", "picked")
+    UsbProfileManager.save_profile({"device_id": "A", "label": "Club", "drive": str(picked)})
+    scan.append(_dev("A", clone))
+    if hangs_at_save:
+        _hang(monkeypatch, picked)
+    else:
+        scan.append(_dev("A", picked))
+    before = _tree(clone), _tree(picked)
+
+    body = {**_dev("A", clone), "connected": True, "sync_playlists": ["1", "2"]}
+    saved = _request(auth_token, "POST", "/api/usb/profiles", body)
+
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["profile"]["sync_playlists"] == ["1", "2"]
+    stored = UsbProfileManager.get_profile("A")
+    assert (stored["drive"], stored["sync_playlists"]) == (str(picked), ["1", "2"])
+
+    scan[:] = [_dev("A", clone)]
+    _hang(monkeypatch, picked)
+    r = _call(auth_token, "reset", "A")
+
+    assert r.status_code == 409, r.text
+    assert (_tree(clone), _tree(picked)) == before
+
+
+def test_a_profile_save_takes_the_new_letter_of_the_only_stick(
+    scan: list[dict], roots, tmp_path: Path, auth_token
+) -> None:
+    UsbProfileManager.save_profile({"device_id": "A", "drive": str(tmp_path / "old")})
+    scan.append(_dev("A", tmp_path / "new"))
+
+    r = _request(auth_token, "POST", "/api/usb/profiles", _dev("A", tmp_path / "new"))
+
+    assert r.status_code == 200, r.text
+    assert UsbProfileManager.get_profile("A")["drive"] == str(tmp_path / "new")
 
 
 def test_a_hanging_stored_drive_blocks_only_while_it_is_there(tmp_path: Path, monkeypatch) -> None:

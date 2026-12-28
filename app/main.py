@@ -6132,11 +6132,13 @@ def usb_save_profile(r: UsbProfileReq):
 
     Partial update: only the fields the request sets overwrite a stored profile.
     Model defaults fill fields the stored profile lacks; a new profile gets all of them.
+    The stored drive stays while the requested one may be an image copy.
     """
     stored = UsbProfileManager.get_profile(r.device_id) or {}
-    profile = UsbProfileManager.save_profile(
-        {**r.model_dump(), **stored, **r.model_dump(exclude_unset=True)}
-    )
+    changes = r.model_dump(exclude_unset=True)
+    if "drive" in changes and UsbProfileManager.keeps_stored_drive(stored, changes["drive"]):
+        del changes["drive"]
+    profile = UsbProfileManager.save_profile({**r.model_dump(), **stored, **changes})
     return {"status": "success", "profile": profile}
 
 

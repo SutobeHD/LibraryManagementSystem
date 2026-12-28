@@ -1960,6 +1960,7 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbProfileManager.get_profiles()`
 - `  UsbProfileManager.get_profile()`
 - `  UsbProfileManager.resolve_connected()` — Stored profile with the drive and filesystem its stick has right now.
+- `  UsbProfileManager.keeps_stored_drive()` — True when a profile save must not move the stored profile to ``requested``.
 - `  UsbProfileManager.save_profile()`
 - `  UsbProfileManager.delete_profile()`
 - `  UsbProfileManager.prune_duplicates()` — Collapse duplicate profiles + migrate to current device IDs.
@@ -8723,6 +8724,8 @@ USB actions only touch the stick the user picked, never the one that got its old
 - `test_a_probe_that_times_out_counts_as_not_connected()`
 - `test_hanging_drives_do_not_hold_up_the_picked_stick()`
 - `test_a_clone_is_not_used_while_the_stored_drive_hangs()` — F holds the picked stick and hangs, E is an image of it and answers.
+- `test_a_profile_save_does_not_move_the_profile_to_a_clone()` — The UI posts the scanned drive with every playlist click: the clone's, here.
+- `test_a_profile_save_takes_the_new_letter_of_the_only_stick()`
 - `test_a_hanging_stored_drive_blocks_only_while_it_is_there()`
 - `test_two_sticks_with_the_same_id_are_both_left_alone()` — F holds the picked stick, E an image of it: same volume serial, same id.
 - `test_a_profile_on_a_folder_works_without_a_scan_hit()`

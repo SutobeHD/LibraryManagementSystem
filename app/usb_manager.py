@@ -844,6 +844,29 @@ class UsbProfileManager:
         raise StickNotConnectedError(label)
 
     @classmethod
+    def keeps_stored_drive(cls, stored: dict, requested: str | None) -> bool:
+        """True when a profile save must not move the stored profile to ``requested``.
+
+        The UI sends the scanned drive along with every playlist or setting change. While
+        the stored drive hangs, or two sticks have this id, that can be the drive of an
+        image copy: once stored, `resolve_connected` could not tell it from the original.
+        Scans only when the request brings another drive.
+        """
+        drive = stored.get("drive")
+        if not drive or requested == drive:
+            return False
+        hits = [d for d in UsbDetector.scan() if d["device_id"] == stored["device_id"]]
+        if len(hits) < 2 and not UsbDetector.is_hanging(drive):
+            return False
+        logger.warning(
+            "[Profiles] %s: stored drive %s kept, %s may be a copy",
+            stored["device_id"],
+            drive,
+            requested,
+        )
+        return True
+
+    @classmethod
     def save_profile(cls, profile: dict) -> dict:
         data = cls._load_all()
         device_id = profile["device_id"]
