@@ -110,7 +110,7 @@ def test_original_mix_counts_less_than_extended() -> None:
         ("Song - Live FREE DL", "live"),
         ("Song (Official Live Video)", "live"),
         ("Song (Live Premiere)", "live"),
-        ("Song (Live @ Awakenings Free DL)", "live"),
+        ("Song (Live @ Nordhalle Free DL)", "live"),
         ("Song (Kobalt Live Free DL)", "live"),
         ("Song (Live - Out Now)", "live"),
         ("Song (Sped Up)", "sped up"),
@@ -237,7 +237,7 @@ def test_glued_artist_names_agree() -> None:
     mine = ("Song", "Funk Nova Mira Kobalt", 200.0)
     assert _score("Song", "Mira Kobalt, Funk Nova", 380.0, mine=mine).band == "medium"
     assert _score("Song", "Mira", 380.0, mine=mine).band is None
-    assert not titles.names_agree({"dimitri k"}, {"yanamast e"}), "same length is not the same name"
+    assert not titles.names_agree({"torvald k"}, {"belamond e"}), "same length is not the same name"
 
 
 def test_artist_inside_the_title_is_recognised() -> None:
@@ -603,6 +603,36 @@ def test_list_scan_and_job(library: dict, auth_token: dict[str, str]) -> None:
     assert (job["state"], job["found_tracks"], job["counts"]) == ("done", 1, {"high": 1})
     after = _call("GET", "/api/extended/candidates?band=high&limit=1&offset=1", auth_token).json()
     assert after["total"] == 2 and after["items"][0]["track"]["id"] == "5"
+
+
+def test_badges_show_the_best_band_without_dismissed_or_low(
+    library: dict, auth_token: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    extra = [
+        _track("7", "Tide", "Mira", 200.0),
+        _track("8", "Tide", "Mira", 380.0),
+        _track("9", "Ember", "Mira", 200.0),
+        _track("10", "Ember", "", 380.0),
+    ]
+    monkeypatch.setattr(type(db), "tracks", {t["ID"]: t for t in [*LIBRARY, *extra]}, raising=False)
+
+    def read() -> Any:
+        return _call("GET", "/api/extended/badges", auth_token).json()["badges"]
+
+    ember = finder.overview(list(db.tracks.values()), track_id="9")[0]["hits"]
+    assert [hit["band"] for hit in ember] == ["low"]
+    assert read() == {"1": "high", "7": "medium"}
+    body = {"track_id": "7", "source": "library", "source_id": "8"}
+    _call("POST", "/api/extended/dismiss", auth_token, json=body)
+    assert read() == {"1": "high"} and library["queries"] == []
+
+
+def test_status_is_the_last_job_without_its_id(library: dict, auth_token: dict) -> None:
+    assert _call("GET", "/api/extended/status", auth_token).json() == {"job": None}
+    started = _call("POST", "/api/extended/scan", auth_token, json={"track_ids": ["5"]}).json()
+    finder.scanner.wait()
+    job = _call("GET", "/api/extended/status", auth_token).json()["job"]
+    assert (job["job_id"], job["state"], job["total"]) == (started["job_id"], "done", 1)
 
 
 def test_unknown_ids_are_404_and_bad_bodies_422(library: dict, auth_token: dict) -> None:

@@ -78,7 +78,7 @@ _REMIX_KINDS = frozenset(
     {"remix", "rmx", "bootleg", "rework", "flip", "refix", "mashup", "remake", "cover", "reedit"}
     | {"redo", "interpretation", "reprise", "demo", "rebuild", "refit", "rerub"}
 )
-#: Remix words that may close a note in the artist field ("RYX Schranz Rework").
+#: Remix words that may close a note in the artist field ("Kobalt Hard Rework").
 _REMIX_NOTE_KINDS = frozenset({"remix", "rmx", "bootleg", "rework", "refix"})
 #: Another variant of the work, never "the same only longer".
 _VARIANT_KINDS = {
@@ -192,7 +192,7 @@ def split_names(text: str, parts: _Parts | None = None) -> frozenset[str]:
 
 
 def _version_in_artist(name: str, parts: _Parts) -> bool:
-    """Library tags carry version notes as an "artist" ("Funk Tribu, Extended Mix")."""
+    """Library tags carry version notes as an "artist" ("Nova, Extended Mix")."""
     words = name.split()
     if not words:
         return False

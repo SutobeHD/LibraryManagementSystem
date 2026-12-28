@@ -719,6 +719,7 @@ Background SoundCloud search and the merged list of longer versions per track.
 - `  Scanner.job()` — The last run, or None when there is none or it has another ID.
 - `soundcloud_state()` — Can SoundCloud be asked right now?
 - `overview()` — Every track with a longer version: library hits first, then SoundCloud.
+- `badges()` — Track ID -> best band of its hits.
 - `is_hit()` — Is this a longer version of the track right now?
 - `calibrated()` — False until the weights come from the labelled gold set.
 
@@ -744,12 +745,16 @@ Index over the own library: which tracks are longer versions of which?
 - `SourceState`
 - `CandidateList`
 - `JobStatus`
+- `LastJob`
+- `BadgeMap`
 - `ScanReq`
 - `DecisionReq`
 - `DecisionResult`
 - `extended_candidates()` — Tracks with a longer version.
+- `extended_badges()` — Track ID -> ``high`` / ``medium`` for the mark in the track lists.
 - `extended_scan()` — Search SoundCloud in the background.
 - `extended_stop()` — End the running search after the current track.
+- `extended_status()` — The running or last search since the app started; ``job`` is null when there was none.
 - `extended_job()` — Progress of the last search.
 - `extended_dismiss()` — Hide the hit ("not this one").
 - `extended_accept()` — Mark the hit as the wanted version.
@@ -6168,6 +6173,8 @@ Extended finder: scoring, library index, store, SoundCloud run and routes.
 - `library()`
 - `test_changing_routes_need_the_session()`
 - `test_list_scan_and_job()`
+- `test_badges_show_the_best_band_without_dismissed_or_low()`
+- `test_status_is_the_last_job_without_its_id()`
 - `test_unknown_ids_are_404_and_bad_bodies_422()`
 - `test_dismiss_survives_a_new_scan_and_can_be_undone()`
 - `test_accept_only_marks()`

@@ -342,6 +342,17 @@ def overview(
     return items
 
 
+def badges(tracks: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """Track ID -> best band of its hits. Tracks with doubtful ("low") hits only are left out."""
+    best: dict[str, str] = {}
+    for item in overview(tracks):
+        bands = {hit["band"] for hit in item["hits"]}
+        band = next((b for b in ("high", "medium") if b in bands), None)
+        if band:
+            best[item["track"]["id"]] = band
+    return best
+
+
 def is_hit(tracks: Sequence[Mapping[str, Any]], track_id: str, source: str, source_id: str) -> bool:
     """Is this a longer version of the track right now? Copies the list folds together count too.
 

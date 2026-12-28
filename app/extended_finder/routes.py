@@ -78,6 +78,14 @@ class JobStatus(BaseModel):
     counts: dict[str, int]
 
 
+class LastJob(BaseModel):
+    job: JobStatus | None
+
+
+class BadgeMap(BaseModel):
+    badges: dict[str, Literal["high", "medium"]]
+
+
 class ScanReq(BaseModel):
     #: None = every track that looks like a short version.
     track_ids: list[str] | None = Field(default=None, min_length=1, max_length=5000)
@@ -134,6 +142,15 @@ def extended_candidates(
     }
 
 
+@router.get("/badges", response_model=BadgeMap)
+def extended_badges() -> dict[str, Any]:
+    """Track ID -> ``high`` / ``medium`` for the mark in the track lists. Dismissed hits are out."""
+    try:
+        return {"badges": finder.badges(_tracks())}
+    except store.StoreError as exc:
+        raise HTTPException(status_code=503, detail="suggestion_store_unavailable") from exc
+
+
 @router.post("/scan", response_model=JobStatus, dependencies=[Depends(require_session)])
 def extended_scan(req: ScanReq) -> dict[str, Any]:
     """Search SoundCloud in the background. Tracks with a fresh answer cost no call."""
@@ -151,6 +168,12 @@ def extended_stop() -> dict[str, bool]:
     """End the running search after the current track. What was found stays."""
     finder.scanner.stop()
     return {"stopping": True}
+
+
+@router.get("/status", response_model=LastJob)
+def extended_status() -> dict[str, Any]:
+    """The running or last search since the app started; ``job`` is null when there was none."""
+    return {"job": finder.scanner.job()}
 
 
 @router.get("/jobs/{job_id}", response_model=JobStatus)

@@ -493,11 +493,11 @@ Rationale: Pure Option A ships fastest but locks UX into single-source assumptio
 
 ### 2026-12-26
 - Built: package `app/extended_finder/` (`titles`, `scoring`, `library`, `store`, `finder`, `routes`), mounted in `app/main.py`; 96 tests in `tests/test_extended_finder.py` + `tests/test_extended_finder_gold.py`.
-- Measured on the 5075-track library copy (`scripts/dev/extended_finder_survey.py --appdata <copy> --list`): 34 tracks already have a longer version in the library, best band high 18 / medium 12 / low 4. Read by tag, title, length and file name (not by ear): the 18 high ones are right, 1 of 12 medium is wrong ("Bongo Bong": the remix is only named in the artist tag as "Bjarki King Of The Bongo Pandemix"), 3 of 4 low are wrong (same title, one side without any artist).
+- Measured on the 5075-track library copy (`scripts/dev/extended_finder_survey.py --appdata <copy> --list`): 34 tracks already have a longer version in the library, best band high 18 / medium 12 / low 4. Read by tag, title, length and file name (not by ear): the 18 high ones are right, 1 of 12 medium is wrong ("Song": the remix is only named in the artist tag as "Mira King Of The Song Megamix"), 3 of 4 low are wrong (same title, one side without any artist).
 - Speed on the same copy: index 0.16-0.20 s + all tracks 0.06 s on a quiet PC, 1.8 s + 0.6 s once while other jobs ran; synthetic 5000 tracks 0.16 s + 0.05 s.
 - A whole-library SoundCloud run would ask for 2345 of 5075 tracks = 8 runs of 300 searches. No real SoundCloud search was made; the client is faked in the tests.
 - Routes on the same copy, in process: list 34 tracks in 0.37 s, dismiss + undo 34/33/34, 401 without a session, a scan without a SoundCloud login ends as done with 0 calls and the note.
-- Surprise: 550 tracks have no artist tag, but the file name nearly always holds it. Reading it removed 9 of 13 wrong hits. Version notes also sit in the artist tag ("Funk Tribu, Extended Mix").
+- Surprise: 550 tracks have no artist tag, but the file name nearly always holds it. Reading it removed 9 of 13 wrong hits. Version notes also sit in the artist tag ("Nova, Extended Mix").
 
 ---
 
