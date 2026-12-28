@@ -1176,6 +1176,9 @@ class OneLibraryUsbWriter:
         # True once `sync()` knows whose library the stick holds and has copied a foreign
         # one. Until then nothing may replace it or move its audio (UsbSyncEngine asks).
         self.library_safe = False
+        # Raises when the drive holds another stick by now (`UsbSyncEngine.check_stick`).
+        # Asked before each track and before what the steps after them write or delete.
+        self.check_stick: Callable[[], None] = lambda: None
 
     def ensure_structure(self):
         for d in (self.rb_dir, self.anlz_root, self.artwork_dir, self.music_dir):
@@ -1589,6 +1592,9 @@ class OneLibraryUsbWriter:
         # (`_keep_left_rows`); on a fresh one the slot goes in Stage 3.
         left: dict[int, str] = {}
         for i, t in enumerate(all_tracks):
+            # Outside the `try` below, which takes any error for a failed track. After a
+            # pull the open database can fail for each track, and no event is sent then.
+            self.check_stick()
             # None: a kept stick DB could not add the new row this track needed.
             if i >= slot_count or placeholders[i] is None:
                 skipped_overflow += 1
@@ -1788,6 +1794,7 @@ class OneLibraryUsbWriter:
         # Cover files of slots that are gone, or whose track has no cover now,
         # would otherwise stay on the stick (and an image id could show them).
         self._clear_image_paths(db, art_live)
+        self.check_stick()
         try:
             usb_artwork.prune_artwork(self.pioneer, art_live, art_manifest)
             usb_artwork.save_manifest(self.pioneer, art_manifest)
@@ -1834,6 +1841,7 @@ class OneLibraryUsbWriter:
             # Make sure no stale PDB from a prior sync stays on the stick —
             # otherwise Rekordbox keeps reading the old (broken) PDB and
             # our skip would have no effect.
+            self.check_stick()
             for stale in (
                 self.rb_dir / "export.pdb",
                 self.rb_dir / "exportExt.pdb",
@@ -1861,6 +1869,7 @@ class OneLibraryUsbWriter:
         # of the helpers that had `db`. Helpers therefore log `str(exc)`.
         # Verified: helper-based del leaves -wal=387312 B; inline del
         # leaves -wal=0 B.
+        self.check_stick()
         try:
             del db
             gc.collect()

@@ -14,11 +14,11 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import pytest
 
-from app import main, usb_manager
+from app import main, usb_manager, usb_one_library
 from app import usb_play_history as uph
 from app.usb_manager import (
     DuplicateStickIdError,
@@ -422,22 +422,84 @@ def test_a_sync_stops_when_the_stick_changes(
     assert baseline.exists() is (point == "Preparing")
 
 
-def test_a_sync_copies_at_most_five_more_files(lab, roots, drive: _Drive) -> None:
+class _OpenDb:
+    """The open exportLibrary.db: its n-th track write swaps the stick, and fails if `dead`."""
+
+    def __init__(self, db: Any, swap: Callable[[], None], at: int, dead: bool) -> None:
+        self._db, self._swap, self._at, self._dead = db, swap, at, dead
+        self._writes = 0
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._db, name)
+
+    def update_content(self, row: Any) -> None:
+        self._writes += str(row.title).startswith("Title ")  # not the empty rows added first
+        if self._writes == self._at:
+            self._swap()
+        if self._dead and self._writes >= self._at:
+            raise OSError("disk I/O error")
+        self._db.update_content(row)
+
+
+@pytest.mark.parametrize("at", [7, 20], ids=["track 7", "last track"])
+@pytest.mark.parametrize("dead", [False, True], ids=["db still open", "db fails"])
+def test_a_sync_writes_no_track_after_the_swapped_one(
+    dead: bool, at: int, lab, roots, drive: _Drive, monkeypatch
+) -> None:
+    """A pull can break the open database: each track fails then, and none is reported."""
     baseline = _fill(lab, 20)
     engine, profile = _engine(lab)
+    open_db = usb_one_library.rbox.OneLibrary
+    pruned: list[Path] = []
 
-    _, events = _swap_at(
-        engine.sync_collection(profile),
-        drive,
-        lab.stick,
-        lambda e: e["message"].startswith("Slot 6/"),
-        OTHER,
+    def swap() -> None:
+        drive.volume = OTHER
+
+    monkeypatch.setattr(
+        usb_one_library,
+        "rbox",
+        SimpleNamespace(OneLibrary=lambda path: _OpenDb(open_db(path), swap, at, dead)),
+    )
+    monkeypatch.setattr(
+        usb_one_library.usb_artwork, "prune_artwork", lambda root, *_: pruned.append(root)
     )
 
+    events = list(engine.sync_collection(profile))
+
     assert (events[-1]["stage"], events[-1]["message"]) == ("error", _STOPPED)
-    assert len(list((lab.stick / "Contents").rglob("*.mp3"))) == 11
+    assert len(list((lab.stick / "Contents").rglob("*.mp3"))) == at
+    assert pruned == []
     assert not (lab.stick / "PIONEER" / "rekordbox.xml").exists()
     assert not baseline.exists()
+
+
+@pytest.mark.parametrize("step", ["_write_playlists", "_write_pdb_from_db"])
+def test_a_swap_during_the_last_steps_leaves_the_other_stick_alone(
+    step: str, lab, roots, drive: _Drive, monkeypatch
+) -> None:
+    """Without the old format its files are deleted; the database is opened once more."""
+    _fill(lab)
+    engine, profile = _engine(lab)
+    write_pdb = step == "_write_pdb_from_db"
+    monkeypatch.setattr(
+        UsbProfileManager, "get_settings", lambda: {"usb_write_legacy_pdb": write_pdb}
+    )
+    writer = usb_one_library.OneLibraryUsbWriter
+    pdb = lab.stick / "PIONEER" / "rekordbox" / "export.pdb"
+    reopened: list[bool] = []
+
+    def swap(_self, *_args) -> None:
+        drive.volume = OTHER
+        pdb.write_bytes(b"of the other stick")
+
+    monkeypatch.setattr(writer, step, swap)
+    monkeypatch.setattr(writer, "_reopen_for_recovery", lambda _self: reopened.append(True))
+
+    events = list(engine.sync_collection(profile))
+
+    assert (events[-1]["stage"], events[-1]["message"]) == ("error", _STOPPED)
+    assert pdb.read_bytes() == b"of the other stick"
+    assert reopened == []
 
 
 def test_a_legacy_sync_stops_between_two_files(lab, roots, drive: _Drive, monkeypatch) -> None:

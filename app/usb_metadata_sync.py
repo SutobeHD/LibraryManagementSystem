@@ -1569,6 +1569,8 @@ class MetadataSync:
     # ── entry ────────────────────────────────────────────────────────────
 
     def run(self, library_types: list[str]) -> Generator[dict, None, None]:
+        from .usb_manager import StickSwappedError
+
         opts = self.options
         eng = self.engine
         self.library_types = list(library_types)
@@ -1676,7 +1678,16 @@ class MetadataSync:
                 f"(e.g. {', '.join(missed[:3])}).{why} Baseline not updated; run {again}."
             )
             return
-        eng.check_stick()
+        try:
+            eng.check_stick()
+        except StickSwappedError as exc:
+            if not pc_rows:
+                raise
+            yield _error(
+                f"{pc_rows} track(s) updated in the library (snapshot taken), but the sync "
+                f"was not finished: {exc}"
+            )
+            return
         try:
             baseline_written = save_baseline(self.baseline_path, baseline)
         except OSError as exc:

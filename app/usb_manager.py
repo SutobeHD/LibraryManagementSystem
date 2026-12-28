@@ -111,8 +111,8 @@ class StickSwappedError(Exception):
         )
 
 
-# Audio files between two looks at the drive's serial (`UsbSyncEngine.check_stick`); the
-# OneLibrary writer reports, and is checked, every 5 tracks as well.
+# The XML writer: audio files between two looks at the drive's serial
+# (`UsbSyncEngine.check_stick`). The OneLibrary writer looks before each track.
 _CHECK_STICK_EVERY_FILES = 5
 
 
@@ -1938,6 +1938,7 @@ class UsbSyncEngine:
                 track_names=self.track_names,
             )
             writer.anlz_keep = self.anlz_keep
+            writer.check_stick = self.check_stick
             # `usb_write_legacy_pdb` (default True) controls whether the
             # legacy export.pdb / exportExt.pdb files are written alongside
             # the modern OneLibrary DB. The PDB writer was previously
@@ -1959,8 +1960,7 @@ class UsbSyncEngine:
                 copy_new_audio=self.copy_new_audio,
             ):
                 self.rows_left = event.get("rows_left") or self.rows_left
-                # The writer reports before each of its steps and every 5 tracks. Checked
-                # here, as its own error handling would take the stop for a failed track.
+                # The writer reports before each of its steps, and asks before each track.
                 self.check_stick()
                 yield event
         except StickSwappedError:

@@ -531,6 +531,39 @@ def test_usb_main_pull_makes_the_next_stick_sync_rebuild_export_pdb(rig) -> None
     assert rig.run()["message"].startswith("Nothing to write")
 
 
+@pytest.mark.parametrize("during", ["rewrite", "read-back"])
+def test_a_swapped_stick_after_a_library_write_says_what_landed(rig, monkeypatch, during) -> None:
+    """The stick goes after smart mode wrote the library: the last event says both."""
+    from app.usb_manager import StickSwappedError, UsbSyncEngine
+    from app.usb_metadata_sync import MetadataSync
+
+    assert rig.run()["stage"] == "complete"
+    old = _pdb_rows(rig.stick)["Track 0000"]["rating"]
+    _edit_stick(rig.stick, "Track 0000", rating=(old + 1) % 6)
+    baseline = _baseline(rig.stick)
+    swapped = []
+
+    def check(_self) -> None:
+        if swapped:
+            raise StickSwappedError("KL")
+
+    step = "_rewrite" if during == "rewrite" else "_new_baseline"
+    original = getattr(MetadataSync, step)
+
+    def swap(self, *args, **kwargs):
+        swapped.append(True)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(UsbSyncEngine, "check_stick", check)
+    monkeypatch.setattr(MetadataSync, step, swap)
+
+    failed = rig.run("smart")
+    assert failed["stage"] == "error"
+    assert failed["message"].startswith("1 track(s) updated in the library (snapshot taken), but")
+    assert "Stick 'KL' was removed or replaced during the sync." in failed["message"]
+    assert _baseline(rig.stick) == baseline or during == "rewrite"
+
+
 def test_stick_write_failure_after_a_library_write_says_what_landed(rig, monkeypatch) -> None:
     """Smart writes the library first, then the stick. PC test 2026-12-16: the stick write
     failed (file in use) and the panel showed only that, not the 3 values the library had

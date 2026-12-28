@@ -8945,7 +8945,8 @@ Sync All, eject, play history, play counts and contents keep to the picked stick
 - `test_contents_of_two_sticks_with_one_id_are_refused()`
 - `drive()`
 - `test_a_sync_stops_when_the_stick_changes()`
-- `test_a_sync_copies_at_most_five_more_files()`
+- `test_a_sync_writes_no_track_after_the_swapped_one()` — A pull can break the open database: each track fails then, and none is reported.
+- `test_a_swap_during_the_last_steps_leaves_the_other_stick_alone()` — Without the old format its files are deleted; the database is opened once more.
 - `test_a_legacy_sync_stops_between_two_files()` — Only the XML writer runs, so it copies the audio itself.
 - `test_a_metadata_sync_stops_when_the_stick_changes()`
 - `test_a_sync_of_the_right_stick_and_of_a_folder()` — The stick that stays is checked and finished; a folder stick is never asked.
@@ -9067,6 +9068,7 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_manual_pc_main_category_choice_keeps_unticked_values_on_the_stick()`
 - `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`
 - `test_usb_main_pull_makes_the_next_stick_sync_rebuild_export_pdb()` — A CDJ edit lands in exportLibrary.db only; USB is Main writes no stick file.
+- `test_a_swapped_stick_after_a_library_write_says_what_landed()` — The stick goes after smart mode wrote the library: the last event says both.
 - `test_stick_write_failure_after_a_library_write_says_what_landed()` — Smart writes the library first, then the stick.
 - `test_row_a_full_stick_left_behind_is_written_by_the_next_metadata_sync()` — A normal sync cannot copy a played track's changed file: the row stays, and the
 - `test_metadata_sync_reports_a_row_it_could_not_write()`

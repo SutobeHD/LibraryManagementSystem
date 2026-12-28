@@ -572,7 +572,7 @@ SC web player itself.
 - Filename safety: `_clean_filename()` strips trailing dots/spaces and rejects Windows reserved names (CON/PRN/AUX/NUL/COM1-9/LPT1-9). Without this, Windows silently drops trailing dots at mkdir time and later writes to the requested path fail with ENOENT.
 - Copy-error classification: only real disconnects — `winerror` in `(21, 31, 1167, 3)` OR `self.usb_root.exists()` returning False — abort the batch. Plain ENOENT on a single bad path is logged and skipped so one bad track doesn't kill a 3000-track sync.
 - Uses file lock (`.rbep_sync_lock`) to prevent concurrent syncs
-- Stick guard: callers set `expected_stick` (the profile); `check_stick()` reads the volume serial before each writing stage and every 5 files, and ends the sync with an `error` event when another stick, or none, is on the drive. Not for folder sticks or engines without `expected_stick`
+- Stick guard: callers set `expected_stick` (the profile); `check_stick()` reads the volume serial before each writing stage, before each track of the OneLibrary writer (`writer.check_stick`, set by the engine; also when the open database fails for every track) and every 5 copies of the XML writer, and ends the sync with an `error` event when another stick, or none, is on the drive. Not for folder sticks or engines without `expected_stick`
 - All sync methods are generators: yield `{ stage, message, progress }` events; `stage="complete"` or `stage="error"` on finish
 
 ---
