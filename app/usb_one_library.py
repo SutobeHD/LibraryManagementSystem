@@ -890,6 +890,8 @@ class TrackNames:
         if not waiting:
             return None
         there = _existing_ci(self.contents, raw)
+        if there is None and _exists_safe(raw):
+            there = raw  # `Artist./`: Windows lists the folder without the last dot
         if waiting[0].rank == 3 or there is None:
             return waiting[0]
         content = _content_fingerprint(there)

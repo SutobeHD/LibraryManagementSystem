@@ -355,7 +355,7 @@ def test_namesakes_keep_their_own_files_while_offline(tmp_path, lib):
         assert _recorded(stick) == recorded
 
 
-@pytest.mark.parametrize("artist", ["Artist"])
+@pytest.mark.parametrize("artist", ["Artist", "Artist."])
 @pytest.mark.parametrize("gone", ["the one whose file it is", "the other one"])
 def test_one_file_for_two_namesakes_from_an_older_version(tmp_path, lib, gone, artist):
     """Older versions wrote one file for both. The offline track stays playable with it."""
