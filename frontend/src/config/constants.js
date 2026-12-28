@@ -36,9 +36,9 @@ export const LIBRARY_NOTE_TOAST_MS = 10000;
 export const BLOB_URL_REVOKE_DELAY_MS = 5000;
 
 // Duration for long-form error toasts that the user needs time to read
-// (full failure paths in DAW / export). The react-hot-toast default is
-// 4 s — bumped to 5 s here so a multi-line message has reading room.
-export const TOAST_DURATION_LONG_MS = 5000;
+// (full failure paths in DAW / export). Not shorter than a plain error
+// (TOAST_DURATION_MS.error): a multi-line message needs the reading room.
+export const TOAST_DURATION_LONG_MS = 8000;
 
 // Axios timeout for the synchronous audio-import endpoint
 // (/api/audio/import → full analysis pipeline: copy + decode + BPM +
@@ -241,3 +241,12 @@ export const METADATA_SYNC_CONFLICT_ROWS = 20;
 export const LIBRARY_NOTICES_INTERVAL_MS = 5000;
 export const LIBRARY_NOTICE_TOAST_MS = 30_000;
 export const LIBRARY_NOTICE_SEEN_KEY = 'lms.libraryNoticeSeen';
+
+// Short messages (components/ToastHost). Time per level when the call sets no `duration`;
+// an error with details or a button stays until closed (utils/toastRules `durationFor`).
+export const TOAST_DURATION_MS = { success: 3000, info: 5000, warning: 8000, error: 8000 };
+export const TOAST_MAX_VISIBLE = 3; // the rest waits behind "N more"
+export const TOAST_MAX_STORED = 8; // above it the oldest, least important one goes
+// Mark for "the call set no duration" (23 days). Not Infinity, that means pinned, and
+// below 2^31, else setTimeout fires at once.
+export const TOAST_NO_DURATION_MS = 2_000_000_000;

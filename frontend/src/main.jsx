@@ -55,7 +55,6 @@ import './index.css';
 import './themes/rekordbox.css';
 import { applyTheme, getStoredTheme } from './utils/theme';
 import { ToastProvider } from './components/ToastContext';
-import { Toaster } from 'react-hot-toast';
 import toast from 'react-hot-toast';
 import { ConfirmModalRoot, confirmModal } from './components/ConfirmModal';
 import { PromptModalRoot, promptModal } from './components/PromptModal';
@@ -1356,24 +1355,6 @@ connectTaskPolling(api);
 const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(
     <ToastProvider>
-        <Toaster
-            position="top-center"
-            reverseOrder={false}
-            toastOptions={{
-                duration: 3000,
-                style: {
-                    background: 'var(--mx-panel)',
-                    color: 'var(--ink-primary)',
-                    border: '1px solid var(--line-subtle)',
-                    fontFamily: 'var(--font-ui)',
-                    fontSize: 13,
-                    maxWidth: '500px',
-                    borderRadius: 6,
-                },
-                success: { duration: 3000 },
-                error: { duration: 4000 },
-            }}
-        />
         <ConfirmModalRoot />
         <PromptModalRoot />
         <AssignArtistModalRoot />
