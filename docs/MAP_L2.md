@@ -2485,6 +2485,10 @@ Restart the Python backend and move the UI over to the new process.
 - `waitForBackend()` — Resolves to `true` once the backend answers `/api/system/health`, `false` after BACKEND_WAIT_TIMEOU…
 - `restartBackend()` — Restart the backend; resolves to `true` once the UI talks to the new process.
 
+### `frontend/src/api/expectedStatuses.test.js`
+
+`expectedStatuses` in api/api.js: a 422 that the caller shows as a state (the similar-tracks panel without sound data) is not logged as a v…
+
 ### `frontend/src/api/metadataFixer.js`
 
 metadataFixer — HTTP surface of the metadata (artist/title) fixer.
