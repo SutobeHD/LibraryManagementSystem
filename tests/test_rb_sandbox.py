@@ -573,6 +573,7 @@ def test_right_stamp_ends_a_half_done_restore_of_the_wrong_one(
     assert run(monkeypatch, roots, "verify", right) == rb.EXIT_REFUSED
     assert "restore mit dem richtigen" in capsys.readouterr().out
 
+    monkeypatch.setattr(rb, "_now", lambda: "20200104-000000")
     answers(monkeypatch, "j")
     if ends_with == "verify":  # killed before its own check: verify is the one that finds it equal
         with monkeypatch.context() as m:
@@ -589,8 +590,12 @@ def test_right_stamp_ends_a_half_done_restore_of_the_wrong_one(
 
 
 def assert_nothing_half_done(roots, monkeypatch, capsys, stamp: str) -> None:
-    """The next restore of this stamp is a new one: own question, own time, no `-2` name."""
+    """The next restore of this stamp is a new one: own question, own time, no `-2` name.
+
+    It gets a time of its own: two restores within one second rightly end in a `-2` name.
+    """
     assert rb.half_done_restores(roots) == {}
+    monkeypatch.setattr(rb, "_now", lambda: "20990102-000000")
     before = set(set_aside(roots))
     answers(monkeypatch, "n")
     assert run(monkeypatch, roots, "restore", stamp) == rb.EXIT_REFUSED
