@@ -254,6 +254,8 @@
 | `frontend/src/utils/libraryEvents.js` | Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views. |
 | `frontend/src/utils/libraryEvents.test.js` | The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: r… |
 | `frontend/src/utils/log.js` | Dev-only logging utility. |
+| `frontend/src/utils/notifyError.js` | One error box for a failed user action: what failed, why in plain words, and details to fold out and copy (ti… |
+| `frontend/src/utils/notifyError.test.js` | node:test for the error boxes: plain words, and nothing private in the details. |
 | `frontend/src/utils/openExternal.js` | Open a web link outside the app: the system browser in Tauri, a new tab in the browser. |
 | `frontend/src/utils/openExternal.test.js` | node:test — `node --test frontend/src/utils/openExternal.test.js` |
 | `frontend/src/utils/pollUntil.js` | Ask `check` again until it gives a truthy result or `timeoutMs` has passed. |

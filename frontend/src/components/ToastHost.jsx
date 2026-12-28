@@ -3,6 +3,7 @@ import toast, { resolveValue } from 'react-hot-toast';
 import { AlertCircle, AlertTriangle, CheckCircle, Info, Loader2, X } from 'lucide-react';
 import { useToastStack } from '../hooks/useToastStack';
 import { levelOf, plainText, splitVisible } from '../utils/toastRules';
+import { TOAST_COPIED_MS } from '../config/constants';
 
 const LEVELS = {
     success: { Icon: CheckCircle, edge: 'border-l-ok', ink: 'text-ok' },
@@ -24,6 +25,50 @@ const messageContent = (box) => {
     return plainText(content) ?? 'Unknown error';
 };
 
+const COPY_LABELS = { idle: 'Copy', done: 'Copied', failed: 'Copy failed' };
+
+/** Fold-out under the message: plain text for a bug report, with a button to copy it. */
+const ToastDetails = ({ text }) => {
+    const [state, setState] = useState('idle');
+
+    useEffect(() => {
+        if (state === 'idle') return undefined;
+        const timer = setTimeout(() => setState('idle'), TOAST_COPIED_MS);
+        return () => clearTimeout(timer);
+    }, [state]);
+
+    const copy = async () => {
+        try {
+            await navigator.clipboard.writeText(text);
+            setState('done');
+        } catch (err) {
+            console.error('[ToastHost] clipboard write failed', err);
+            setState('failed');
+        }
+    };
+
+    return (
+        <details data-toast-details className="mt-1 text-xs text-ink-secondary">
+            <summary
+                className={`w-fit cursor-pointer rounded-mx-xs hover:text-ink-primary ${FOCUS_RING}`}
+            >
+                Details
+            </summary>
+            <pre className="mt-1.5 max-h-[40vh] select-text overflow-y-auto whitespace-pre-wrap rounded-mx-xs border border-line-subtle bg-mx-input p-2 font-mono text-[11px] leading-4 [overflow-wrap:anywhere]">
+                {text}
+            </pre>
+            <button
+                type="button"
+                data-toast-copy
+                onClick={copy}
+                className={`mt-2 rounded-mx-xs border border-line-interactive bg-mx-card px-2.5 py-1 text-xs text-ink-primary hover:bg-mx-hover ${FOCUS_RING}`}
+            >
+                <span aria-live="polite">{COPY_LABELS[state]}</span>
+            </button>
+        </details>
+    );
+};
+
 const ToastBox = ({ box, onClose }) => {
     const level = levelOf(box);
     const { Icon, edge, ink } = LEVELS[level] ?? LEVELS.info;
@@ -42,12 +87,15 @@ const ToastBox = ({ box, onClose }) => {
                     />
                 )}
             </span>
-            <div
-                role={isError ? 'alert' : 'status'}
-                aria-live={isError ? 'assertive' : 'polite'}
-                className="min-w-0 flex-1 max-h-[40vh] overflow-y-auto whitespace-pre-line [overflow-wrap:anywhere]"
-            >
-                {messageContent(box)}
+            <div className="min-w-0 flex-1">
+                <div
+                    role={isError ? 'alert' : 'status'}
+                    aria-live={isError ? 'assertive' : 'polite'}
+                    className="max-h-[40vh] overflow-y-auto whitespace-pre-line [overflow-wrap:anywhere]"
+                >
+                    {messageContent(box)}
+                </div>
+                {typeof box.details === 'string' && <ToastDetails text={box.details} />}
             </div>
             {box.count > 1 && (
                 <span

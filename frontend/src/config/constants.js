@@ -257,3 +257,9 @@ export const TOAST_MAX_STORED = 8; // above it the oldest, least important one g
 // Mark for "the call set no duration" (23 days). Not Infinity, that means pinned, and
 // below 2^31, else setTimeout fires at once.
 export const TOAST_NO_DURATION_MS = 2_000_000_000;
+
+// Error boxes (utils/notifyError): longest cause in the box, longest text of the backend
+// in the fold-out, and how long the copy button says "Copied".
+export const TOAST_CAUSE_MAX_CHARS = 240;
+export const TOAST_DETAIL_MAX_CHARS = 2000;
+export const TOAST_COPIED_MS = 2000;

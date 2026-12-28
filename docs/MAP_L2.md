@@ -3141,6 +3141,9 @@ Frontend-wide constants.
 - `TOAST_MAX_VISIBLE()`
 - `TOAST_MAX_STORED()`
 - `TOAST_NO_DURATION_MS()` — Mark for "the call set no duration" (23 days).
+- `TOAST_CAUSE_MAX_CHARS()` — Error boxes (utils/notifyError): longest cause in the box, longest text of the backend in the fold-…
+- `TOAST_DETAIL_MAX_CHARS()`
+- `TOAST_COPIED_MS()`
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -3314,6 +3317,17 @@ The Library view and the Artist Hub re-read their lists after Smart Rename / Bat
 Dev-only logging utility.
 
 - `log()`
+
+### `frontend/src/utils/notifyError.js`
+
+One error box for a failed user action: what failed, why in plain words, and details to fold out and copy (time, method + path, status, the…
+
+- `errorCause()` — Why it failed, as a sentence.
+- `notifyError()` — export const errorDetails = (err, now = new Date()) => { if (!isAxiosError(err)) return undefined; …
+
+### `frontend/src/utils/notifyError.test.js`
+
+node:test for the error boxes: plain words, and nothing private in the details.
 
 ### `frontend/src/utils/openExternal.js`
 
@@ -3640,7 +3654,7 @@ PRIVACY: do not hold the actual OAuth token in React state — the real
 
 A removed node sends no mouseleave; the browser corrects `:hover` shortly after.
 
-- `ToastHost()` — The one place for all short messages: top right, below the 40 px bar with the window buttons.
+- `ToastHost()` — const ToastDetails = ({ text }) => { const [state, setState] = useState('idle'); useEffect(() => { …
 
 ### `frontend/src/components/ToolsView.jsx`
 
