@@ -686,12 +686,14 @@ const XmlSubmodeView = ({ onPick, onBack }) => {
     );
 };
 
+// Only the content fades in: a fading root let the app shell shine through when
+// the start screen handed over (same for the loading overlay below).
 const SelectionView = ({ onSelect }) => (
-    <div className="fixed inset-0 z-[110] bg-mx-deepest flex flex-col items-center justify-center p-8 animate-fade-in">
+    <div className="fixed inset-0 z-[110] bg-mx-deepest flex flex-col items-center justify-center p-8">
         <DotGridBackdrop />
         <OverlayWindowBar />
 
-        <div className="relative z-10 flex flex-col items-center max-w-4xl w-full">
+        <div className="relative z-10 flex flex-col items-center max-w-4xl w-full animate-fade-in">
             {/* Bar-graph logo, large */}
             <div className="flex items-end gap-1 mb-10">
                 {[28, 36, 44, 32, 20].map((h, i) => (
@@ -1149,11 +1151,11 @@ const App = () => {
             )}
 
             {isInitialLoading && (
-                <div className="fixed inset-0 z-[120] bg-mx-deepest flex flex-col items-center justify-center p-8 animate-fade-in font-sans">
+                <div className="fixed inset-0 z-[120] bg-mx-deepest flex flex-col items-center justify-center p-8 font-sans">
                     <DotGridBackdrop />
                     <OverlayWindowBar />
 
-                    <div className="relative z-10 flex flex-col items-center max-w-md w-full">
+                    <div className="relative z-10 flex flex-col items-center max-w-md w-full animate-fade-in">
                         {/* Bar-graph logo, animated */}
                         <div className="flex items-end gap-1 mb-8">
                             {[20, 28, 36, 24, 16].map((h, i) => (

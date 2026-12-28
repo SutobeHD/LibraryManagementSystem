@@ -2410,6 +2410,10 @@ Restart the Python backend and move the UI over to the new process.
 - `waitForBackend()` — Resolves to `true` once the backend answers `/api/system/health`, `false` after BACKEND_WAIT_TIMEOU…
 - `restartBackend()` — Restart the backend; resolves to `true` once the UI talks to the new process.
 
+### `frontend/src/api/backendRestart.test.js`
+
+waitForBackend and the session token: a page opened before the backend runs must send its first calls with the token of the backend that ca…
+
 ### `frontend/src/api/metadataFixer.js`
 
 metadataFixer — HTTP surface of the metadata (artist/title) fixer.
