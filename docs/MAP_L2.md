@@ -5735,10 +5735,12 @@ Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md.
 scripts/ci_test_parts.py: the CI parts hold every test file exactly once.
 
 - `parts()`
+- `ci_parts()` — The matrix line of the job python-lint-test, the only place with the number of parts.
 - `test_every_file_is_in_exactly_one_part()`
 - `test_heavy_files_are_spread_and_a_stale_weight_loses_no_file()`
 - `test_every_file_in_the_table_exists()`
-- `test_the_slowest_of_four_parts_is_near_the_average_or_a_single_file()`
+- `test_the_ci_matrix_counts_from_one_without_a_gap()`
+- `test_the_slowest_ci_part_is_near_the_average_or_a_single_file()`
 - `test_a_part_prints_its_files_and_beside_them_the_expected_time()`
 - `test_a_lost_and_a_doubled_test_are_named()`
 - `test_check_fails_when_a_part_misses_a_file()`

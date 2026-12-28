@@ -3,9 +3,11 @@
     python scripts/ci_test_parts.py --part 2 --of 4    # files of part 2, one per line
     python scripts/ci_test_parts.py --check --of 4     # parts together == full suite
 
-The split is by file and needs no upkeep: a new test file lands in the part with the
-least work. ``SECONDS`` only balances the parts; a missing or stale number costs time,
-never a test. Stdlib only (``--check`` runs pytest).
+The split is by file: a new test file needs no entry, it lands in the part with the least
+work. ``SECONDS`` only balances the parts; a missing or stale number costs time, never a
+test. Whoever renames or deletes a file listed in ``SECONDS`` changes the entry too:
+tests/test_ci_test_parts.py fails for a name that no longer exists.
+Stdlib only (``--check`` runs pytest).
 """
 
 from __future__ import annotations
