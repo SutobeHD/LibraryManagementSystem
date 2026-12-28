@@ -19,6 +19,7 @@ from app import usb_history
 
 rbox = pytest.importorskip("rbox")
 
+from app.usb_manager import UsbSyncEngine  # noqa: E402
 from app.usb_one_library import FolderNames, relocate_audio_files  # noqa: E402
 from tests.test_usb_case_folders import _sync as _engine_sync  # noqa: E402
 from tests.test_usb_case_folders import env  # noqa: E402
@@ -431,6 +432,32 @@ def test_too_little_free_space_is_told_before_the_first_byte(synced, monkeypatch
     monkeypatch.setattr(usb_history.shutil, "copy2", lambda *_a, **_k: pytest.fail("copied"))
     assert "the stick has 1 MB" in _refused(_sync(stick, source))
     assert _tree(stick) == before
+
+
+@pytest.mark.parametrize("scope", ["collection", "playlists"])
+def test_failed_copy_stops_the_xml_step_too(env, monkeypatch, scope):
+    """It would replace rekordbox.xml and move the audio the stick's database names."""
+    stick = env["stick"]
+    _engine_sync(env)
+    _other_folders(stick)
+    _as_rekordbox(stick)
+    before = _library(stick) | _audio(stick)
+
+    def full(_pioneer: Path) -> str:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(usb_history, "back_up", full)
+    engine = UsbSyncEngine(str(env["tmp"] / "library.xml"), str(stick), "FAT32")
+    profile = {"device_id": "d", "drive": str(stick)}
+    events = list(
+        engine.sync_collection(profile)
+        if scope == "collection"
+        else engine.sync_playlists(profile, [])
+    )
+    assert events[-1]["stage"] == "error"
+    assert "could not be backed up" in events[-1]["message"]
+    assert not [e for e in events if e["message"].startswith("Legacy: ")]
+    assert _library(stick) | _audio(stick) == before
 
 
 # ─── back_up alone ───────────────────────────────────────────────────────

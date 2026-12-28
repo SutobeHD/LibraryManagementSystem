@@ -1078,9 +1078,10 @@ class OneLibraryUsbWriter:
                 "stage": "error",
                 "message": (
                     "The Rekordbox library on this stick could not be backed up "
-                    f"({exc.strerror or exc}). Its databases and covers were left unchanged."
+                    f"({exc.strerror or exc}). Nothing was synced."
                 ),
                 "progress": -1,
+                "code": "backup_failed",  # UsbSyncEngine leaves out the XML step then
             }
             return
         if backup:

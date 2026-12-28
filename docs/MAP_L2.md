@@ -8558,6 +8558,7 @@ A library Rekordbox exported is copied on the stick before the first sync replac
 - `test_our_stick_without_its_database_is_not_foreign()`
 - `test_failed_copy_stops_the_sync_and_leaves_the_stick_as_it_was()`
 - `test_too_little_free_space_is_told_before_the_first_byte()`
+- `test_failed_copy_stops_the_xml_step_too()` — It would replace rekordbox.xml and move the audio the stick's database names.
 - `test_half_copy_of_a_killed_sync_goes_numbers_are_not_reused()`
 
 ### `tests/test_usb_history.py`

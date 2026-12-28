@@ -1333,6 +1333,8 @@ class UsbSyncEngine:
         # Track id -> reason, from the OneLibrary writer: tracks whose row on the stick
         # it left as the last sync wrote it. Their new values are not on the stick.
         self.rows_left: dict[str, str] = {}
+        # The OneLibrary step stopped because the library on the stick could not be copied.
+        self.backup_failed = False
         # Metadata sync modes (usb_metadata_sync): row values per track id the writers
         # take from the stick instead of the library, and ANLZ tags the stick keeps.
         self.metadata_overlay: dict[str, dict] = {}
@@ -1597,7 +1599,11 @@ class UsbSyncEngine:
                         yield event
                     did_sync = True
 
-                if "library_legacy" in library_types or profile.get("sync_mirrored"):
+                # Without a backup the stick's own library stays the only one: the XML step
+                # would replace rekordbox.xml and move the audio its database names.
+                if not self.backup_failed and (
+                    "library_legacy" in library_types or profile.get("sync_mirrored")
+                ):
                     yield {
                         "stage": "info",
                         "message": "Writing Legacy XML (rekordbox.xml)…",
@@ -1644,6 +1650,7 @@ class UsbSyncEngine:
         selected playlists (plus the folder ancestors needed to reach them).
         """
         self.rows_left = {}
+        self.backup_failed = False
         try:
             from .database import db as global_db
             from .library_source import from_db
@@ -1684,6 +1691,7 @@ class UsbSyncEngine:
                 copy_new_audio=self.copy_new_audio,
             ):
                 self.rows_left = event.get("rows_left") or self.rows_left
+                self.backup_failed = self.backup_failed or event.get("code") == "backup_failed"
                 yield event
         except Exception as e:
             logger.error(f"OneLibrary sync failed: {e}", exc_info=True)
@@ -1724,7 +1732,11 @@ class UsbSyncEngine:
                         _note_error(event, errors)
                         yield event
 
-                if "library_legacy" in library_types or profile.get("sync_mirrored"):
+                # Without a backup the stick's own library stays the only one: the XML step
+                # would replace rekordbox.xml and move the audio its database names.
+                if not self.backup_failed and (
+                    "library_legacy" in library_types or profile.get("sync_mirrored")
+                ):
                     yield {
                         "stage": "info",
                         "message": "Starting Legacy XML Playlist Sync...",
