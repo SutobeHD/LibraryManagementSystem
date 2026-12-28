@@ -30,6 +30,7 @@ import toast from 'react-hot-toast';
 import { listen } from '@tauri-apps/api/event';
 import MatchInspectorModal from './MatchInspectorModal';
 import SyncResultsPanel from './SyncResultsPanel';
+import { SC_SYNC_TIMEOUT_MS } from '../config/constants';
 import { confirmModal } from './ConfirmModal';
 import { log } from '../utils/log';
 import { trackCountLabel } from '../utils/syncResults';
@@ -443,17 +444,19 @@ const SoundCloudSyncView = () => {
             if (specificPlaylists) {
                 const ids = specificPlaylists.map((p) => p.id).filter((id) => id !== 'likes');
                 const includeLikes = specificPlaylists.some((p) => p.is_likes);
-                res = await api.post('/api/soundcloud/sync', {
-                    playlist_ids: ids,
-                    include_likes: includeLikes,
-                });
+                res = await api.post(
+                    '/api/soundcloud/sync',
+                    { playlist_ids: ids, include_likes: includeLikes },
+                    { timeout: SC_SYNC_TIMEOUT_MS }
+                );
             } else {
                 const ids = [...selectedIds].filter((id) => id !== 'likes');
                 const includeLikes = selectedIds.has('likes');
-                res = await api.post('/api/soundcloud/sync', {
-                    playlist_ids: ids,
-                    include_likes: includeLikes,
-                });
+                res = await api.post(
+                    '/api/soundcloud/sync',
+                    { playlist_ids: ids, include_likes: includeLikes },
+                    { timeout: SC_SYNC_TIMEOUT_MS }
+                );
             }
             setSyncResults(res.data.results);
             toast.success(res.data.message || 'Sync erfolgreich!');
@@ -533,7 +536,9 @@ const SoundCloudSyncView = () => {
         setSyncing(true);
         setSyncResults(null);
         try {
-            const res = await api.post('/api/soundcloud/sync-all');
+            const res = await api.post('/api/soundcloud/sync-all', null, {
+                timeout: SC_SYNC_TIMEOUT_MS,
+            });
             setSyncResults(res.data.results);
             toast.success(res.data.message || 'Alle Playlisten synchronisiert!');
         } catch (e) {
@@ -567,11 +572,15 @@ const SoundCloudSyncView = () => {
         setSyncing(true);
         try {
             const ids = [...selectedIds].filter((id) => id !== 'likes');
-            const res = await api.post('/api/soundcloud/merge', {
-                playlist_ids: ids,
-                merged_name: mergeName,
-                delete_originals: deleteOriginals,
-            });
+            const res = await api.post(
+                '/api/soundcloud/merge',
+                {
+                    playlist_ids: ids,
+                    merged_name: mergeName,
+                    delete_originals: deleteOriginals,
+                },
+                { timeout: SC_SYNC_TIMEOUT_MS }
+            );
             toast.success(res.data.message || 'Playlisten zusammengeführt!');
             if (res.data.skipped_deletion_reason) {
                 toast.error(res.data.skipped_deletion_reason, { duration: 8000 });

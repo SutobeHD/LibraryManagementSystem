@@ -7811,6 +7811,7 @@ async def preview_soundcloud_matches(r: ScPreviewReq, request: Request):
         return {
             "playlist_title": playlist_data.get("title", ""),
             "total": len(matches),
+            "truncated": matches.truncated,
             "matched": matched,
             "unmatched": unmatched,
             "dead": dead,

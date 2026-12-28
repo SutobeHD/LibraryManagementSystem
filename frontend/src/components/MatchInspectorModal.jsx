@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import api from '../api/api';
 import toast from 'react-hot-toast';
+import { MATCH_INSPECTOR_MAX_ROWS, SC_SYNC_TIMEOUT_MS } from '../config/constants';
+import { capRows, trackCountLabel } from '../utils/syncResults';
 
 const ScoreBar = ({ score }) => {
     const pct = Math.round(score * 100);
@@ -70,10 +72,14 @@ const MatchInspectorModal = ({ playlist, onClose, onSync }) => {
     useEffect(() => {
         if (!playlist) return;
         setLoading(true);
-        api.post('/api/soundcloud/preview-matches', {
-            playlist_id: playlist.id === 'likes' ? 0 : playlist.id,
-            is_likes: !!playlist.is_likes,
-        })
+        api.post(
+            '/api/soundcloud/preview-matches',
+            {
+                playlist_id: playlist.id === 'likes' ? 0 : playlist.id,
+                is_likes: !!playlist.is_likes,
+            },
+            { timeout: SC_SYNC_TIMEOUT_MS }
+        )
             .then((r) => {
                 setData(r.data);
                 setLoading(false);
@@ -101,6 +107,7 @@ const MatchInspectorModal = ({ playlist, onClose, onSync }) => {
             m.local_artist?.toLowerCase().includes(q)
         );
     });
+    const { shown, hiddenCount } = capRows(visible, MATCH_INSPECTOR_MAX_ROWS);
 
     return (
         <div
@@ -140,7 +147,11 @@ const MatchInspectorModal = ({ playlist, onClose, onSync }) => {
                         {data && (
                             <div className="flex items-center gap-4 px-5 py-3 border-b border-white/5 bg-white/2">
                                 <span className="text-[10px] text-ink-muted">
-                                    {data.total} Tracks
+                                    {trackCountLabel({
+                                        track_count: data.total,
+                                        truncated: data.truncated,
+                                    })}{' '}
+                                    Tracks
                                 </span>
                                 <span className="flex items-center gap-1 text-[10px] text-emerald-400">
                                     <Check size={10} /> {data.matched} erkannt
@@ -204,7 +215,7 @@ const MatchInspectorModal = ({ playlist, onClose, onSync }) => {
                                 </div>
                             ) : (
                                 <div className="divide-y divide-white/3">
-                                    {visible.map((m, i) => (
+                                    {shown.map((m, i) => (
                                         <div
                                             key={i}
                                             className={`grid grid-cols-[auto_1fr_auto_1fr_auto] items-center gap-3 px-5 py-2.5 group hover:bg-white/2 transition-colors ${
@@ -289,6 +300,11 @@ const MatchInspectorModal = ({ playlist, onClose, onSync }) => {
                                             </div>
                                         </div>
                                     ))}
+                                    {hiddenCount > 0 && (
+                                        <div className="px-5 py-2.5 text-[11px] text-ink-muted">
+                                            +{hiddenCount} weitere
+                                        </div>
+                                    )}
                                 </div>
                             )}
                         </div>

@@ -62,6 +62,7 @@ class _FakeSoundCloud:
         self.playlists: dict[int, Any] = {}
         self.likes: list[dict[str, Any]] = []
         self.likes_status = 200
+        self.likes_pages: list[Any] | None = None  # raw page bodies instead of `likes`
         self.calls: list[str] = []
 
     def get(self, url: str, params: dict | None = None, **_kw: Any) -> _Response:
@@ -75,6 +76,8 @@ class _FakeSoundCloud:
             if self.likes_status != 200:
                 return _Response({}, self.likes_status)
             start = int(parse_qs(parts.query).get("cursor", ["0"])[0])
+            if self.likes_pages is not None:
+                return _Response(self.likes_pages[start])
             end = start + 200
             more = f"{API}{LIKES_PATH}?cursor={end}" if end < len(self.likes) else None
             return _Response({"collection": self.likes[start:end], "next_href": more})
@@ -197,7 +200,12 @@ class TestLikes:
 
     def test_preview_loads_all_of_them(self, sc, db, post) -> None:
         d = post("preview-matches", {"playlist_id": 0, "is_likes": True}).json()
-        assert (d["total"], d["matched"]) == (650, 1)
+        assert (d["total"], d["matched"], d["truncated"]) == (650, 1, False)
+
+    def test_preview_names_the_page_limit(self, sc, db, post, monkeypatch) -> None:
+        monkeypatch.setattr(soundcloud_api, "SC_MAX_PAGES", 2)
+        d = post("preview-matches", {"playlist_id": 0, "is_likes": True}).json()
+        assert (d["total"], d["unmatched"], d["truncated"]) == (400, 400, True)
 
     def test_the_page_limit_is_named(self, sc, db, monkeypatch) -> None:
         monkeypatch.setattr(soundcloud_api, "SC_MAX_PAGES", 2)
@@ -309,6 +317,54 @@ class TestFailedFetch:
         r = post(url, body)
         assert r.status_code == 429
         assert "rate limit" in r.json()["detail"]
+
+
+class TestUnreadableAnswer:
+    @pytest.mark.parametrize("body", [{"collection": None}, {"collection": "x"}, {}, None])
+    def test_likes_are_not_called_empty(self, sc, db, post, body) -> None:
+        sc.playlists[1] = [_sc_track(1, "Known One")]
+        sc.likes_pages = [body]
+        pl, likes = post("sync-all").json()["results"]
+        assert (pl["matched"], pl["errors"]) == (1, [])
+        assert likes["errors"] == [
+            "Could not load the tracks: SoundCloud sent an unreadable answer."
+        ]
+        assert post("preview-matches", {"playlist_id": 0, "is_likes": True}).status_code == 502
+
+    def test_a_later_likes_page_cuts_the_list_with_a_note(self, sc, db, post) -> None:
+        first = {
+            "collection": [_sc_track(1, "Known One"), _sc_track(9)],
+            "next_href": f"{API}{LIKES_PATH}?cursor=1",
+        }
+        sc.likes_pages = [first, {"collection": None}]
+        (res,) = post("sync", {"playlist_ids": [], "include_likes": True}).json()["results"]
+        assert (res["matched"], res["unmatched"]) == (1, 1)
+        assert res["errors"] == [
+            "Only the first 2 tracks were loaded, there are more on SoundCloud."
+        ]
+
+    def test_no_likes_at_all_stay_a_readable_empty_list(self, sc, db) -> None:
+        res = SoundCloudSyncEngine(db).sync_playlist(soundcloud_api.SC_LIKES_PLAYLIST, "tok")
+        assert res["errors"] == ["No live tracks found in playlist (all may have been deleted)."]
+
+    def test_a_playlist_that_is_not_json_does_not_end_sync_all(
+        self, sc, db, post, monkeypatch
+    ) -> None:
+        def _get(url: str, **kw: Any) -> _Response:
+            resp = sc.get(url, **kw)
+            if url.endswith("/playlists/1"):
+
+                def _no_json() -> Any:
+                    raise requests.exceptions.JSONDecodeError("no json", "<html>", 0)
+
+                resp.json = _no_json
+            return resp
+
+        monkeypatch.setattr(soundcloud_api.requests, "get", _get)
+        sc.playlists = {1: [], 2: [_sc_track(2, "Known Two")]}
+        bad, good, _likes = post("sync-all").json()["results"]
+        assert bad["errors"][0].startswith("Could not load the tracks: ")
+        assert good["matched"] == 1
 
 
 class TestMerge:

@@ -696,8 +696,8 @@ def _sc_paginate(
     The single cursor walk for the whole client — `get_playlists` and `get_likes`
     each hand-rolled this loop with divergent bugs. Handles both response shapes
     (bare list, or `{"collection": [...], "next_href": ...}`), never sends the
-    deprecated `offset`, and stops early on `max_items` or an exhausted
-    `CallBudget`, reporting which one via the `reason`.
+    deprecated `offset`, and stops early on `max_items`, an exhausted `CallBudget`
+    or an unreadable page (`bad_payload`), reporting which one via the `reason`.
     """
     items: list = []
     truncated = False
@@ -728,17 +728,19 @@ def _sc_paginate(
             collection: Any = data
             next_url = None
         elif isinstance(data, dict):
-            collection = data.get("collection", [])
+            collection = data.get("collection")
             next_url = data.get("next_href")  # already carries its own query string
             page_params = {}
         else:
             logger.warning("[SC] paginate: unexpected payload type %s — stopping.", type(data))
+            truncated, reason = True, "bad_payload"
             break
 
         if not isinstance(collection, list):
             logger.warning(
                 "[SC] paginate: collection is %s, not a list — stopping.", type(collection)
             )
+            truncated, reason = True, "bad_payload"
             break
 
         items.extend(collection)
@@ -1067,6 +1069,7 @@ class SoundCloudPlaylistAPI:
                 timeout=20,
                 auth_404=False,
             )
+            data = resp.json()
         except AuthExpiredError:
             raise
         except Exception as exc:
@@ -1076,7 +1079,6 @@ class SoundCloudPlaylistAPI:
                 or PlaylistFetchError("SoundCloud sent an unreadable answer.")
             ) from exc
 
-        data = resp.json()
         raw_tracks = data.get("tracks", []) if isinstance(data, dict) else None
         if not isinstance(raw_tracks, list):
             logger.warning(f"[SC] Unexpected payload for playlist {playlist_id}.")
@@ -1858,6 +1860,8 @@ class SoundCloudSyncEngine:
                     playlist_fetch_error(exc)
                     or PlaylistFetchError("SoundCloud sent an unreadable answer.")
                 ) from exc
+            if likes["truncated"] and not likes["tracks"]:
+                raise PlaylistFetchError("SoundCloud sent an unreadable answer.")
             return likes["tracks"], likes["truncated"]
         # A playlist dict without an id used to build '/playlists/None', which SC
         # answers with a 404.
@@ -1977,16 +1981,17 @@ class SoundCloudSyncEngine:
             results.append(result)
         return results
 
-    def preview_matches(self, sc_playlist: dict, auth_token: str) -> list[dict]:
+    def preview_matches(self, sc_playlist: dict, auth_token: str) -> SCResultList:
         """
         Dry-run: return per-track match details WITHOUT writing to the DB.
         Used by the Inspector Panel endpoint.
         Returns list of dicts:
           { sc_title, sc_artist, sc_url, local_id, local_title, local_artist, score, status }
           status: 'matched' | 'unmatched' | 'dead'
+        `truncated` on the list says that there are more tracks on SoundCloud.
         Raises PlaylistFetchError when the tracks cannot be read.
         """
-        sc_tracks, _truncated = self._fetch_tracks(sc_playlist, auth_token)
+        sc_tracks, truncated = self._fetch_tracks(sc_playlist, auth_token)
 
         local_tracks = self.db.tracks if hasattr(self.db, "tracks") else {}
         preview = []
@@ -2041,4 +2046,4 @@ class SoundCloudSyncEngine:
                     }
                 )
 
-        return preview
+        return SCResultList(preview, truncated=truncated)

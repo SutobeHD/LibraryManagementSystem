@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { soundcloudLink, syncResultRow, trackCountLabel } from './syncResults.js';
+import { capRows, soundcloudLink, syncResultRow, trackCountLabel } from './syncResults.js';
 
 test('soundcloudLink accepts https soundcloud.com pages only', () => {
     assert.equal(soundcloudLink('https://soundcloud.com/a/b'), 'https://soundcloud.com/a/b');
@@ -27,6 +27,11 @@ test('trackCountLabel marks a truncated list', () => {
     assert.equal(trackCountLabel({ track_count: 500, truncated: false }), '500');
     assert.equal(trackCountLabel({ track_count: 12 }), '12');
     assert.equal(trackCountLabel(null), '0');
+});
+
+test('capRows cuts only what is over the limit', () => {
+    assert.deepEqual(capRows([1, 2, 3], 2), { shown: [1, 2], hiddenCount: 1 });
+    assert.deepEqual(capRows([1, 2], 2), { shown: [1, 2], hiddenCount: 0 });
 });
 
 test('syncResultRow keeps the order and counts what it cut', () => {

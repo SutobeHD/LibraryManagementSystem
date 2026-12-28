@@ -18,14 +18,20 @@ export function trackCountLabel(playlist) {
     return playlist?.truncated ? `${count}+` : String(count);
 }
 
+/** The first `maxRows` entries of a long list, and how many were cut off. */
+export function capRows(list, maxRows) {
+    return { shown: list.slice(0, maxRows), hiddenCount: Math.max(0, list.length - maxRows) };
+}
+
 /** One result row: its errors, the missing tracks to list, and how many were cut off. */
 export function syncResultRow(result, maxRows) {
     const errors = Array.isArray(result?.errors) ? result.errors : [];
     const missing = Array.isArray(result?.missing) ? result.missing : [];
+    const { shown, hiddenCount } = capRows(missing, maxRows);
     return {
         errors,
-        missing: missing.slice(0, maxRows),
-        hiddenCount: Math.max(0, missing.length - maxRows),
+        missing: shown,
+        hiddenCount,
         failed: errors.length > 0,
         expandable: errors.length > 0 || missing.length > 0,
     };

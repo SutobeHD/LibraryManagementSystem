@@ -3148,6 +3148,8 @@ Frontend-wide constants.
 - `LIBRARY_NOTICE_TOAST_MS()`
 - `LIBRARY_NOTICE_SEEN_KEY()`
 - `SYNC_MISSING_MAX_ROWS()` — Missing tracks one SoundCloud sync result row lists before "+N weitere".
+- `MATCH_INSPECTOR_MAX_ROWS()` — Matches the match inspector renders before "+N weitere"; its filter searches all of them.
+- `SC_SYNC_TIMEOUT_MS()` — Axios timeout for SoundCloud sync, sync-all, merge and the match preview.
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -3400,6 +3402,7 @@ settingsEvents — app-wide notice that /api/settings was saved.
 What the SoundCloud sync result panel shows.
 
 - `trackCountLabel()` — export function soundcloudLink(raw) { const href = safeExternalUrl(raw); if (!href) return null; co…
+- `syncResultRow()` — export function capRows(list, maxRows) { return { shown: list.slice(0, maxRows), hiddenCount: Math.…
 
 ### `frontend/src/utils/syncResults.test.js`
 
@@ -7694,6 +7697,7 @@ SoundCloud sync: which tracks are missing, all likes, and the true reason of a f
 - `  TestLikes.test_exactly_at_the_cap_is_not_truncated()`
 - `  TestLikes.test_sync_loads_all_of_them()`
 - `  TestLikes.test_preview_loads_all_of_them()`
+- `  TestLikes.test_preview_names_the_page_limit()`
 - `  TestLikes.test_the_page_limit_is_named()`
 - `  TestLikes.test_shared_likes_entry_stays_unchanged()`
 - `  TestLikes.test_download_keeps_the_cap_and_says_so()`
@@ -7705,6 +7709,11 @@ SoundCloud sync: which tracks are missing, all likes, and the true reason of a f
 - `  TestFailedFetch.test_failing_likes_do_not_end_sync_all()`
 - `  TestFailedFetch.test_expired_login_is_401()`
 - `  TestFailedFetch.test_preview_and_download_name_the_reason()`
+- `TestUnreadableAnswer`
+- `  TestUnreadableAnswer.test_likes_are_not_called_empty()`
+- `  TestUnreadableAnswer.test_a_later_likes_page_cuts_the_list_with_a_note()`
+- `  TestUnreadableAnswer.test_no_likes_at_all_stay_a_readable_empty_list()`
+- `  TestUnreadableAnswer.test_a_playlist_that_is_not_json_does_not_end_sync_all()`
 - `TestMerge`
 - `  TestMerge.originals()`
 - `  TestMerge.test_failed_fetch_changes_nothing()`
