@@ -698,11 +698,12 @@ Per-track tag taxonomy (orthogonal to genres). Stored in `master.db.djmdMyTag` +
 
 ---
 
-## Recommender (`app/recommender.py`, `app/recommender_routes.py`)
+## Recommender (`app/recommender.py`, `app/recommender_routes.py`, `app/recommender_soundcloud.py`)
 
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/recommend/local` | Library tracks that mix after `track_id`, best first. Session token needed. `limit` 1-50 (20), `bpm_tol` 0.01-0.15 (0.06), `key_strict`, `weights_preset` `key_first` / `bpm_first`, `log_events`. 404 unknown seed, 422 seed without BPM or key |
+| GET | `/api/recommend/soundcloud` | The tracks SoundCloud lists as related to `track_id` (library id), ranked with the same rules. Session token needed. `limit` 1-50 (20), `source` (only `related`), `hide_owned` (true), `log_events`. 404 unknown seed, 422 seed without BPM or key, 429 SoundCloud rate limit, 503 not connected, login expired or SoundCloud down |
 
 - Score = weighted sum of key (Camelot table), BPM (bell curve, 0 beyond 1.5 x `bpm_tol`), genre, shared MyTags and energy. Energy has no data source yet and counts 0. Half and double tempo do not match.
 - A row needs two rules that contribute at least 0.05; each is one line in `reasons`. Ties: smaller BPM difference, then track id.
@@ -710,6 +711,14 @@ Per-track tag taxonomy (orthogonal to genres). Stored in `master.db.djmdMyTag` +
 - Left out: the seed and its copies with the same title and artist. Other recordings with several copies are listed once, as the best placed copy. Streaming tracks follow `hide_streaming`.
 - One line per answer goes to `recommendations.log.jsonl` in the user data folder; at 100 MB it is renamed to `.jsonl.1`.
 - Speed: `python scripts/dev/recommender_bench.py [tracks] [seeds]`.
+
+SoundCloud mode:
+
+- Finds the seed on SoundCloud through its streaming path, then the download registry, then one name search that counts only for the same recording. Not found: 200, no results, and a `note`.
+- At most two reads per answer (search, related), kept in memory for 5 minutes. The login is checked before the cache.
+- A missing login is a 503 and not a 401, because the frontend answers a 401 with its login flow.
+- `hide_owned` drops tracks the library has: download registry, SoundCloud path, ISRC, or same title + version + artist with at most 10 s difference in length. `filtered_count` says how many. With `hide_owned=false` they stay and carry `local_track_id`.
+- No minimum of two reasons: many uploads carry neither BPM nor key. Ties keep the order of SoundCloud.
 
 ---
 

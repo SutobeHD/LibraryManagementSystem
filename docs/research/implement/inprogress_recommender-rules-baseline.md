@@ -3,7 +3,7 @@ slug: recommender-rules-baseline
 title: Deterministic rules-based track recommender (Teil 1 — baseline / Mixxx-style "next track")
 owner: unassigned
 created: 2026-05-11
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 tags: [recommender, soundcloud, mixing, harmonic, baseline]
 related: [recommender-taste-llm-audio, recommender-similar-tracks]
 ai_tasks: false
@@ -28,6 +28,7 @@ ai_tasks: false
 - 2026-05-29 — `implement/plangate_` — awaiting GATE C
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED by user; defaults T-10 confirmed (M1 backend-only / `key_first` preset / relative=0.7 weight); ready for `inprogress_`
 - 2026-12-26 — `implement/inprogress_` — build started on `feat/recommend-local-rules`: T-1, T-3, T-4, T-5, T-7 (local mode, backend only); T-2 needs a new package (user), T-6 is a separate item
+- 2026-12-28 — `implement/inprogress_` — T-6 (SoundCloud mode, backend only) built on `feat/recommend-soundcloud-related`
 
 ## Problem
 
@@ -565,7 +566,7 @@ JSONL event log `app_data/recommendations.log.jsonl` captures every call for off
 - [x] T-3 Create `app/recommender.py` (Commit 1, ~6h) — covers Steps 2-3, tests G2/G3/G4/G5/G7/G9
 - [x] T-4 Unit + determinism tests (Commit 2, ~3h) — tests T15-T17, G3/G7
 - [x] T-5 Wire `GET /api/recommend/local` (Commit 3, ~2h, `route-architect`) — covers Step 4, tests G8/T10/T11
-- [ ] T-6 Add `get_related_tracks` + SC route (Commit 4, ~4h, `route-architect`) — covers Step 5
+- [x] T-6 Add `get_related_tracks` + SC route (Commit 4, ~4h, `route-architect`) — covers Step 5
 - [x] T-7 JSONL log + rotation (Commit 5, ~2h) — covers Step 6, tests T12-T14
 - [ ] T-8 Perf benchmark + G8 auth test (Commit 6, ~2h) — covers Step 7, tests G1/G6
 - [x] T-9 Docs sync: `backend-index.md` + regen MAP (~1h, `doc-syncer`) — covers Step 8
@@ -600,7 +601,7 @@ Total effort: ~22h single-developer.
 
 ### Built 2026-12-26 (`feat/recommend-local-rules`): T-1, T-3, T-4, T-5, T-7, T-9
 
-Open: T-2 (new package, needs the user), T-6 (SoundCloud mode), the benchmark gate of T-8.
+Open: T-2 (new package, needs the user), the benchmark gate of T-8.
 
 **Measured**
 - Library copy, 5075 tracks, 20 random seeds through the route: 20 results each, every row ≥ 2 reasons, seed never in its own result, the repeat call identical 20/20. Latency median 30 ms, P95 117 and 204 ms in two runs of 40 calls (PC busy with other work).
@@ -631,6 +632,24 @@ _Status: `exploring_`. All 13 OQs RESOLVED (defaults pinned in `## Open Question
 - OQ 4: relative-major-minor weight = 0.7 (NOT 1.0)
 
 Other 10 OQs pinned without user-flip cost (PARKED items have triggers; numeric resolutions are weight-tunable post-ship without API break).
+
+### Built 2026-12-28 (`feat/recommend-soundcloud-related`): T-6
+
+**Measured** (library copy, 5075 tracks; the SoundCloud answers were built from library rows, no live call)
+- 40 random seeds, 48 related tracks each: 38 seeds found by name; the two misses have dirty title or artist fields.
+- Tracks the library has: 455 of 456 recognised with the same names, 444 of 456 as a label upload (`Artist - Title`), 0 of 456 when the upload is 60 s longer.
+- Same title from an unrelated uploader: 84 of 456 taken as owned. In 78 the title itself names the artist or remixer; in 6 the library row has no artist and only title, version and length agree.
+- Without network: median 140 ms, P95 231 ms; in a second run 234 / 506 ms.
+- 107 of 107 SoundCloud streaming tracks in the library answer 200.
+
+**Differs from the plan**
+- `get_related_tracks` is a function of `app/soundcloud_api.py` next to the other reads, not a method of a client class.
+- Missing or expired login is a 503, not a 401: the frontend answers a 401 with its login flow.
+- A seed that is not on SoundCloud is a 200 with no results and a `note`.
+- No minimum of two reasons: many uploads carry neither BPM nor key. The place in SoundCloud's list is shown as a reason and breaks ties.
+- Owned tracks need more than a name score of 0.85: version, artist and length (10 s) must agree too.
+- Answers of SoundCloud are kept in memory for 5 minutes; no new file on disk.
+- BPM and key are used only where SoundCloud sends them. How often that is, is not known without a live call.
 
 ## Links
 

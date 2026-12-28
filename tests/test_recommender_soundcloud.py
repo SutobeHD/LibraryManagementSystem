@@ -311,6 +311,11 @@ def test_a_download_is_owned_while_its_track_exists(
         ({}, {"duration": 320_000}, False),
         ({"TotalTime": 0}, {"duration": 320_000}, True),
         ({"Artist": "Någon, Boys Noize"}, {}, True),
+        (
+            {"Title": "Overdrive (Extended Mix)", "Artist": "Someone, Extended Mix"},
+            {"title": "Overdrive (Extended Mix)", "user": "Foreign"},
+            False,
+        ),
         ({"Artist": ""}, {"duration": 302_000}, True),
         ({"Artist": ""}, {"duration": 306_000}, False),
         ({"Artist": "", "TotalTime": 0}, {}, False),

@@ -38,6 +38,31 @@ _SEARCH_RESULTS = 20
 _SC_PATH = re.compile(r"soundcloud:tracks:\d+", re.ASCII)
 _ARTIST_SPLIT = re.compile(r"[,;/&+]|\s(?:x|vs\.?|feat\.?|ft\.?|and|und)\s", re.IGNORECASE)
 _NON_WORD = re.compile(r"[\W_]+")
+#: Artist fields hold leftovers such as "Mischluft, Extended Mix"; these words name nobody.
+_NO_NAME = frozenset(
+    [
+        "bootleg",
+        "club",
+        "dl",
+        "download",
+        "dub",
+        "edit",
+        "extended",
+        "free",
+        "master",
+        "mix",
+        "official",
+        "original",
+        "premiere",
+        "radio",
+        "remaster",
+        "remastered",
+        "remix",
+        "rework",
+        "version",
+        "vip",
+    ]
+)
 _TAGS = re.compile(r'"([^"]+)"|(\S+)')
 
 
@@ -82,7 +107,8 @@ def _words(text: str) -> str:
 def _names_artist(artist: str, text: str) -> bool:
     """Whether ``text`` names one of the artists; a single letter is no evidence."""
     haystack = _words(text)
-    return any(len(n) > 3 and n in haystack for n in map(_words, _ARTIST_SPLIT.split(artist)))
+    names = map(_words, _ARTIST_SPLIT.split(artist))
+    return any(len(n) > 3 and n in haystack and not _NO_NAME.issuperset(n.split()) for n in names)
 
 
 def _seconds(row: Mapping[str, Any]) -> float:
