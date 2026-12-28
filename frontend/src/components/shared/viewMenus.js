@@ -16,6 +16,7 @@ import {
     FileCheck,
     FileOutput,
     FilePlus,
+    Flag,
     FolderOpen,
     FolderPlus,
     GitMerge,
@@ -48,7 +49,8 @@ export const artistTitle = (t) => `${t?.Artist || '?'} - ${t?.Title || '?'}`;
 // ── Library: track rows (TrackTable) ─────────────────────────────────────────
 
 /**
- * a: { play?, edit, editMeta, analyze, reveal, copy, similar?, openSoundCloud, assignArtist,
+ * a: { play?, openInTrackEditor?, edit, editMeta, analyze, reveal, copy, similar?, openSoundCloud,
+ *      assignArtist,
  *      contextActions? (array or fn(track)), playlists?, addToPlaylist?(pid, id),
  *      remove?(id), delete?(track) }
  */
@@ -60,9 +62,15 @@ export function trackMenuItems(track, a) {
     const playlists = a.addToPlaylist ? a.playlists || [] : [];
     return normalizeItems([
         a.play && { id: 'play', label: 'Abspielen', icon: Play, onSelect: () => a.play(track) },
+        a.openInTrackEditor && {
+            id: 'track-editor',
+            label: 'Im Track-Editor öffnen',
+            icon: Flag,
+            onSelect: () => a.openInTrackEditor(track),
+        },
         {
             id: 'edit',
-            label: 'Im Waveform-Editor öffnen',
+            label: 'Im Studio öffnen',
             icon: Scissors,
             onSelect: () => a.edit?.(track),
         },
