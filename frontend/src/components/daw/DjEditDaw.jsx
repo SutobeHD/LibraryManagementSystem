@@ -425,6 +425,7 @@ const DjEditDaw = ({ track: initialTrack, active = true, onTrackTaken }) => {
                 }
                 timeline={
                     <DawTimeline
+                        active={active}
                         state={state}
                         dispatch={dispatch}
                         onRegionClick={handleRegionClick}

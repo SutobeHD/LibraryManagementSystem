@@ -2929,6 +2929,25 @@ shortcutMatch — pure key handling for the DJ Edit DAW shortcuts: combo matchin
 
 Tests for the DAW shortcut key handling (shortcutMatch.js).
 
+### `frontend/src/components/daw/timeline/bitmapSwap.js`
+
+Put `next` into the ref and free the bitmap it replaces.
+
+- `swapBitmap()` — Put `next` into the ref and free the bitmap it replaces.
+
+### `frontend/src/components/daw/timeline/lodStep.js`
+
+Level of detail (LOD) of the timeline waveform, picked from the frame time.
+
+- `MIN_LOD()` — Level of detail (LOD) of the timeline waveform, picked from the frame time.
+- `MAX_LOD()`
+- `GOOD_FRAME_MS()` — export const LATE_FRAME_MS = 22;
+- `lodStep()` — export const PAUSE_MS = 250; export const GOOD_FRAMES_TO_REFINE = 60; /** @param {number} level cur…
+
+### `frontend/src/components/daw/timeline/lodStep.test.js`
+
+*(no module docstring)*
+
 ### `frontend/src/components/daw/timeline/useTimelineEvents.js`
 
 useTimelineEvents — Event-handler layer for DawTimeline Owns: - Hit-testing for cue flags (hot + memory) - Mouse down/move/up handlers (cli…
@@ -2948,6 +2967,10 @@ useTimelineRender — Rendering layer for DawTimeline Owns: - State-sync effect 
 - `RULER_HEIGHT()` — ─── CONSTANTS ──────────────────────────────────────────────────────────────────
 - `PHASE_METER_HEIGHT()`
 - `useTimelineRender()` — ─── HOOK ─────────────────────────────────────────────────────────────────────── Drives the canvas …
+
+### `frontend/src/components/daw/timeline/useTimelineRender.test.js`
+
+Runs the real render hook with a fake clock: React, the audio engine and the canvas are stubs, so what counts is when the loop asks for fra…
 
 ### `frontend/src/components/daw/useDawKeyhandlers.js`
 
