@@ -58,6 +58,7 @@ def test_absolute_path_in_the_covers_folder_passes(share: Path, tmp_path: Path) 
 def test_covers_dir_is_the_per_user_data_folder_not_the_code_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("LMS_DATA_DIR")
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
     assert library_artwork._lms_data_dir() == tmp_path / "appdata" / "MusicLibraryManager"
     # The onefile sidecar unpacks the code tree to a temp dir that is deleted on exit.

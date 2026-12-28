@@ -23,7 +23,7 @@ suite that already speaks Bearer.
 
 Host isolation: before anything from ``app`` is imported, the per-user
 directories (``APPDATA``, ``LOCALAPPDATA``, ``HOME``/``USERPROFILE``, the
-XDG base dirs) are pointed at a throwaway sandbox and the keyring is
+XDG base dirs, ``LMS_DATA_DIR``) are pointed at a throwaway sandbox and the keyring is
 forced onto the ``fail`` backend. Without that, importing ``app.auth``
 overwrites the real ``MusicLibraryManager/.session-token`` (a running dev
 sidecar then answers 401 until restarted), ``auth.db`` opens in the real
@@ -67,6 +67,9 @@ def _isolate_host_dirs() -> Path:
         "XDG_CACHE_HOME": home / ".cache",
         "XDG_STATE_HOME": home / ".local" / "state",
     }
+    # A child process has the system's resolver, which follows USERPROFILE. Without this
+    # folder it answers a relative path, that is the child's working directory.
+    (home / "AppData" / "Local").mkdir(parents=True, exist_ok=True)
     for key, path in dirs.items():
         path.mkdir(parents=True, exist_ok=True)
         os.environ[key] = str(path)
@@ -90,6 +93,9 @@ def _isolate_host_dirs() -> Path:
             f"test sandbox not applied: user_data_dir resolves to {resolved}, "
             f"outside {root} — refusing to run against the host's app data"
         )
+    # The folder the app would take anyway. Child processes inherit the variable, not the
+    # resolver swapped in above.
+    os.environ["LMS_DATA_DIR"] = str(resolved)
     return root
 
 

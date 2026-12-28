@@ -245,6 +245,23 @@ def test_diff_after_a_playlist_sync_is_empty_for_that_selection(tmp_path, monkey
     whole = engine.calculate_diff()
     gc.collect()
     assert whole["total_local"] == 6
+    assert whole["tracks"] == {"to_add": 4, "to_remove": 0, "to_update": 0, "unchanged": 2}
+
+
+def test_an_edited_track_is_one_update_after_a_sync(tmp_path, monkeypatch):
+    source = _library(tmp_path, 6)
+    stick = tmp_path / "stick"
+    stick.mkdir()
+    _sync(stick, source, playlist_filter=["third"])
+    engine = _engine(tmp_path, stick)
+    local = _LocalDb(6, {"third": [0, 3]})
+    local._contents[3].bpm += 100  # edited in the library after the sync
+    monkeypatch.setattr(engine, "_open_local_db", lambda: local)
+
+    diff = engine.calculate_diff(["third"])
+    gc.collect()
+    assert diff["tracks"] == {"to_add": 0, "to_remove": 0, "to_update": 1, "unchanged": 1}
+    assert (diff["total_local"], diff["total_usb"]) == (2, 2)
 
 
 # --- copy counter --------------------------------------------------------------

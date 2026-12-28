@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from app import audio_fingerprint as afp
+from app.data_dir import app_data_dir
 
 if TYPE_CHECKING:
     from app.quality_audit.origins import Origin
@@ -90,7 +91,6 @@ CANCEL_POLL_S = 0.25
 #: A decode still running after this is hung outside ffmpeg's own timeout (e.g.
 #: CreateProcess on a stuck MSIX app-execution alias never returns): the scan stops.
 DECODE_STALL_S = afp.DECODE_TIMEOUT_S + 30.0
-_CACHE_DIRNAME = "MusicLibraryManager"
 _CACHE_FILENAME = "fingerprints.db"
 
 
@@ -128,12 +128,7 @@ def stat_paths(paths: Sequence[str]) -> list[FileStat]:
 
 def fingerprint_db_path() -> Path:
     """``%APPDATA%/MusicLibraryManager/fingerprints.db`` (platformdirs dir without APPDATA)."""
-    app_data = os.environ.get("APPDATA")
-    if app_data:
-        return Path(app_data) / _CACHE_DIRNAME / _CACHE_FILENAME
-    from platformdirs import user_data_dir
-
-    return Path(user_data_dir(_CACHE_DIRNAME, appauthor=False)) / _CACHE_FILENAME
+    return app_data_dir(prefer_appdata=True) / _CACHE_FILENAME
 
 
 @dataclass(frozen=True)
