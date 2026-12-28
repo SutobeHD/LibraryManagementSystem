@@ -230,6 +230,7 @@ test('track menu keeps every action of the old popup, in order', () => {
     const items = trackMenuItems(TRACK, a);
     assert.deepEqual(ids(items), [
         'play',
+        'track-editor',
         'edit',
         'edit-meta',
         'analyze',
@@ -248,6 +249,8 @@ test('track menu keeps every action of the old popup, in order', () => {
         'delete',
     ]);
     assert.equal(byId(items, 'exclude').label, 'Exclude Strobe');
+    assert.equal(byId(items, 'track-editor').label, 'Im Track-Editor öffnen');
+    assert.equal(byId(items, 'edit').label, 'Im Studio öffnen');
     assert.equal(byId(items, 'delete').danger, true);
 
     byId(items, 'copy').onSelect();
