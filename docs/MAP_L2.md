@@ -7869,6 +7869,7 @@ Shutdown paths flush coalesced XML saves before os._exit / os.execv.
 - `test_session_token_is_needed()`
 - `test_answer_with_reasons()`
 - `test_filters_can_be_switched_off()`
+- `test_playlist_mates_from_track_ids()` — Live mode keeps ids in memory; no query per playlist, that took 0.4 s on 226 lists.
 - `test_errors_name_the_reason()`
 - `test_weights_reach_the_ranking()`
 - `test_backfill_start_status_cancel()`
@@ -9405,6 +9406,13 @@ Record the user's answer to one open decision in docs/features/_decisions.toml.
 - `postpone()` — Set the open decision `did` aside ("Später").
 - `undo_answer()` — Take an answer or a "Später" back that is not in HEAD yet.
 - `pending_answers()` — Decisions answered or set aside since HEAD: id -> can be taken back (HEAD has it open).
+
+### `scripts/dev/bench_similar_tracks.py`
+
+Time ``find_similar`` on synthetic tracks: ``python scripts/dev/bench_similar_tracks.py [tracks]``.
+
+- `fill()` — Rows for the store (one transaction, no files) and the matching library.
+- `main()`
 
 ### `scripts/dev/bench_track_vectors.py`
 

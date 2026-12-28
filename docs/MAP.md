@@ -615,6 +615,7 @@
 | `scripts/ci_test_parts.py` | Split the pytest files into parts for the CI matrix, and prove nothing got lost. |
 | `scripts/compare_rekordbox.py` | compare_rekordbox.py — A/B accuracy harness: our engine vs Rekordbox. |
 | `scripts/decision_answers.py` | Record the user's answer to one open decision in docs/features/_decisions.toml. |
+| `scripts/dev/bench_similar_tracks.py` | Time ``find_similar`` on synthetic tracks: ``python scripts/dev/bench_similar_tracks.py [tracks]``. |
 | `scripts/dev/bench_track_vectors.py` | Speed of the sound vectors on synthetic audio (about half a minute). |
 | `scripts/dev/measure_upgrade_matching.py` | Time the name + length matching of the upgrade finder (dev tool, < 1 minute). |
 | `scripts/dev/phrase_spike.py` | phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write. |

@@ -76,9 +76,7 @@ def lib(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RekordboxDB:
         {"ID": "folder", "Name": "All", "ParentID": "ROOT", "Type": "0"},
     ]
     members = {"p1": ["s", "mate"], "folder": ["s", "mate", "free"]}
-    monkeypatch.setattr(
-        type(facade), "get_playlist_track_ids", lambda _self, pid: members[pid], raising=True
-    )
+    facade.xml_db.playlists_tracks = {p: [tracks[i] for i in m] for p, m in members.items()}
     facade.xml_db.loaded = facade.loaded = True
     monkeypatch.setattr(similar_routes, "db", facade)
     return facade
@@ -110,6 +108,19 @@ def test_filters_can_be_switched_off(lib):
     lib.tracks["free"].update(BPM=100.0, TotalTime=3000)
     assert "free" not in ids(similar(seed_track_id="s", limit=100, bpm_window=1))
     assert ids(similar(seed_track_id="s", bpm_window=1, duration_window_pct=1))[0] == "free"
+
+
+def test_playlist_mates_from_track_ids(lib, monkeypatch):
+    """Live mode keeps ids in memory; no query per playlist, that took 0.4 s on 226 lists."""
+
+    def no_query(_self, pid):
+        raise AssertionError("asked the database once per playlist")
+
+    monkeypatch.setattr(type(lib), "get_playlist_track_ids", no_query)
+    assert similar_routes._playlist_mates("s") == {"s", "mate"}
+    lib.xml_db.playlists_tracks = {"p1": ["s", "free"], "folder": ["s", "mate"]}
+    assert similar_routes._playlist_mates("s") == {"s", "free"}
+    assert similar_routes._playlist_mates("mate") == set()
 
 
 def test_errors_name_the_reason(lib):

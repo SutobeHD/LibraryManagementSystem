@@ -56,12 +56,22 @@ class SimilarResponse(BaseModel):
 
 
 def _playlist_mates(track_id: str) -> set[str]:
-    """Tracks that share a playlist with this one. Folders and smart lists do not count."""
+    """Tracks that share a playlist with this one. Folders and smart lists do not count.
+
+    Reads the members the backend holds in memory, not ``db.get_playlist_track_ids``: that
+    asks rbox once per playlist, 0.3-0.4 s for 226 playlists on a request thread. A change
+    made outside the app since the library was loaded is not seen, which is fine for a filter.
+    """
+    members = db.active_db.playlists_tracks
     mates: set[str] = set()
     for playlist in list(db.playlists):
         if str(playlist.get("Type")) != "1":
             continue
-        ids = {str(i) for i in db.get_playlist_track_ids(str(playlist["ID"]))}
+        # Live mode keeps ids, XML mode the track dicts themselves.
+        ids = {
+            str(m.get("id") or m.get("TrackID")) if isinstance(m, dict) else str(m)
+            for m in list(members.get(str(playlist["ID"]), ()))
+        }
         if track_id in ids:
             mates |= ids
     return mates
