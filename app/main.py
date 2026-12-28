@@ -38,7 +38,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.analysis_cache import get_waveform_cache
 from app.auth import require_session
@@ -101,6 +101,7 @@ from . import (
     import_convert,
     playable_audio,
     terminate_worker_processes,
+    timeline_render,
 )
 from . import soundcloud_api as sc_api
 from . import soundcloud_auth as sc_auth
@@ -430,10 +431,11 @@ class FileWriteReq(BaseModel):
 class ExportRequest(BaseModel):
     source_path: str
     filename: str
-    cuts: list[dict]
+    cuts: list[timeline_render.RenderCut]
     output_name: str
     fade_in: bool = False
     fade_out: bool = False
+    volume: list[timeline_render.VolumeStep] = Field(default_factory=list)
 
 
 class BatchReq(BaseModel):
@@ -5437,6 +5439,9 @@ async def slice_endpoint(r: SliceReq):
 async def render(r: ExportRequest):
     """Render an edit to ``exports/`` and add the file to the library.
 
+    An existing file is never replaced: ``filename`` is the real name, "Edit (2).mp3" when
+    "Edit.mp3" was taken. Cuts with ``timeline_start``, ``duration`` or ``gain``, or a
+    ``volume`` list, are mixed on a timeline; without any of them they are joined in order.
     ``track_id`` is null when no library row was written; ``library_note`` then says why.
     The file is there either way.
     """
@@ -5456,10 +5461,17 @@ async def render(r: ExportRequest):
         # Validating only source_path left the whole sandbox bypassable by
         # putting an arbitrary path in a cut — any readable file could be
         # rendered into an output the caller then downloads.
-        for cut in r.cuts:
+        cuts = [c.model_dump(exclude_unset=True) for c in r.cuts]
+        for cut in cuts:
             cut_src = cut.get("src")
             if cut_src:
                 validate_audio_path(str(cut_src))
+        try:
+            plan = timeline_render.build_plan(
+                cuts, [v.model_dump() for v in r.volume], r.source_path
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
         # SECURITY: Sanitize output name
         safe_name = Path(r.output_name).name  # Strip any path components
         if not safe_name.endswith((".wav", ".mp3", ".flac")):
@@ -5468,20 +5480,22 @@ async def render(r: ExportRequest):
         edit = await asyncio.to_thread(
             AudioEngine.render_segment,
             r.source_path,
-            r.cuts,
+            cuts,
             safe_name,
             r.fade_in,
             r.fade_out,
             row_refusal=_row_refusal,
+            plan=plan,
         )
+        name = edit.filename or safe_name
         return {
             "status": "success",
             "track_id": edit.track_id,
             "library_note": safe_error_message_str(edit.library_note)
             if edit.library_note
             else None,
-            "filename": safe_name,
-            "download_url": f"/exports/{safe_name}",
+            "filename": name,
+            "download_url": f"/exports/{urllib.parse.quote(name)}",
         }
     except HTTPException:
         raise

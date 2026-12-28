@@ -126,7 +126,7 @@ def test_render_adds_the_edit_with_absolute_path_and_title(
         str(src), cuts, "Wavegroß (Edit).wav", row_refusal=lambda: None
     )
 
-    assert edit == ("4711", None)
+    assert edit == ("4711", None, "Wavegroß (Edit).wav")
     out = (tmp_path / "exports" / "Wavegroß (Edit).wav").resolve()
     with wave.open(str(out), "rb") as w:
         assert w.getnframes() == round(15.5 * SR)
@@ -347,18 +347,20 @@ def test_refused_analysis_columns_are_reported(
 
 
 @pytest.mark.usefixtures("library")
-def test_second_export_to_the_same_file_adds_no_second_row(
-    source: Path, monkeypatch: pytest.MonkeyPatch, auth_token: dict[str, str]
+def test_second_export_makes_a_second_file_and_a_second_row(
+    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, auth_token: dict[str, str]
 ) -> None:
     lib = _Library("live")
     _use(monkeypatch, lib, False, False, False, False)
 
-    assert _render(source, auth_token).json()["track_id"] == "4711"
-    body = _render(source, auth_token).json()
+    first = _render(source, auth_token).json()
+    second = _render(source, auth_token).json()
 
-    assert body["track_id"] is None
-    assert "already has a track for this file" in body["library_note"]
-    assert len(lib.added) == 1
+    assert (first["filename"], second["filename"]) == ("edit.wav", "edit (2).wav")
+    assert (first["library_note"], second["library_note"]) == (None, None)
+    assert [Path(t["path"]).name for t in lib.added] == ["edit.wav", "edit (2).wav"]
+    assert [t["Title"] for t in lib.added] == ["edit", "edit (2)"]
+    assert (tmp_path / "exports" / "edit (2).wav").is_file()
 
 
 @pytest.mark.usefixtures("library")
