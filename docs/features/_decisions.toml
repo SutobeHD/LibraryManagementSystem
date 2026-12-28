@@ -5,6 +5,8 @@
 #   id          kebab-case, eindeutig
 #   frage       die Frage in einem Satz
 #   erklaerung  optional: Hintergrund, damit die Frage ohne Vorwissen verständlich ist
+#   zusammenfassung  optional, bei einer Planfreigabe: der Plan auf Deutsch zum Aufklappen (Liste mit
+#               "- **Was es macht:** ..."); fehlt sie, zeigt die Seite die englische aus dem Plan
 #   optionen    Antworten zum Anklicken, kurz, das Ergebnis zuerst. Pflicht, solange die Frage wartet:
 #               mindestens 2, auch bei Aufgaben wie Hardware-Tests - der User soll nie tippen müssen
 #   mehrfach    optional: true = mehrere Optionen zugleich wählbar
@@ -25,7 +27,22 @@
 [[decision]]
 id = "plan-eigene-db-schicht"
 frage = "Plan freigeben: eigener Baustein für die Rekordbox-Datenbank statt des fremden"
-erklaerung = "Heute liest und schreibt die App deine Rekordbox-Bibliothek und die Stick-Datenbank mit einem fremden Baustein (rbox). Ein eigener kann mehr: Tracks löschen, My Tags, Cues, Smartlists, Verlauf und Play Counts; die Knöpfe dafür kommen später. Umgestellt wird erst, wenn Rekordbox eine damit geänderte Kopie sauber geöffnet hat. Danach gibt es pro Sitzung eine kurze Pause für eine Sicherungskopie (zusammen etwa 0,8 GB). 20 Schritte, Aufwand sehr groß, Risiko mittel: Ein Schaden könnte erst Wochen später auffallen, und das Zurückspielen einer Kopie nimmt auch alle späteren Änderungen zurück. Über Cloud Library Sync könnte ein Fehler auch deine anderen Geräte erreichen. Ändert ein Rekordbox-Update später die Datenbank, kann die App sie bis zur Anpassung nur lesen oder gar nicht öffnen. Von dir gebraucht: etwa 7 Testrunden zu je 30-60 Minuten, die mit Rekordbox offline, und einmal zwei Schlüssel bei GitHub eintragen; Claude sagt dir genau, wo."
+erklaerung = "Die App soll Rekordbox-Daten mit eigenem Code lesen und schreiben. Später sind damit Tracks löschen, My Tags, Cues und Play Counts möglich. Risiko mittel: Ein Fehler kann erst nach Wochen auffallen und auch deine anderen Geräte erreichen. Von dir: etwa 7 Testrunden zu 30-60 Minuten. Mit „Freigeben“ beginnt der Bau in einer Claude-Sitzung; umgestellt wird erst nach einem bestandenen Test."
+zusammenfassung = """
+- **Was es macht:** Eigener Code liest und schreibt deine Rekordbox-Sammlung und die Datenbank auf dem Stick, statt des fremden Bausteins rbox. Er kann mehr: Tracks löschen, My Tags, Cues, intelligente Listen, Verlauf und Play Counts. Die Knöpfe dafür kommen später einzeln.
+- **Was du merkst:** Zuerst nichts. Umgestellt wird erst, wenn Rekordbox eine damit geänderte Kopie sauber geöffnet hat. Danach gibt es pro Sitzung eine kurze Pause für eine Sicherungskopie (zusammen etwa 0,8 GB). Sticks bekommen Play Counts.
+- **Risiken:**
+  - Ein Schaden kann erst nach Wochen auffallen. Eine alte Kopie zurückzuspielen nimmt auch alle späteren Änderungen zurück.
+  - Über Cloud Library Sync kann ein Fehler deine anderen Geräte erreichen.
+  - Ändert ein Rekordbox-Update die Datenbank, kann die App sie bis zur Anpassung nur lesen oder gar nicht öffnen.
+- **Das gilt mit deinem Ja:**
+  - Der fremde Baustein wird ganz ersetzt, der Code liegt mit in diesem Projekt. Das geplante Update des fremden Bausteins entfällt.
+  - Ein neues Zusatzpaket (sqlcipher3) kommt dazu.
+  - Zwei öffentlich bekannte Schlüssel für Sammlung und Stick werden einmal aus einem freien Projekt übernommen und nicht im Code abgelegt. Du trägst sie einmal bei GitHub ein, Claude sagt dir genau, wo.
+  - Du machst etwa 7 Testrunden zu 30-60 Minuten, die mit Rekordbox offline.
+- **Umfang:** 20 Schritte, sehr großer Aufwand, Risiko mittel.
+- **Zurück:** Eine Einstellung und ein Neustart. Nach dem letzten Schritt muss Claude dafür auch den Code zurücksetzen.
+"""
 optionen = [
   "Freigeben",
   "Überarbeiten: weniger Risiko",
@@ -42,6 +59,18 @@ gate = "own-rekordbox-db-layer"
 id = "plan-klangbausteine"
 frage = "Plan freigeben: nach Klangbausteinen sortieren und suchen"
 erklaerung = "Tracks nach ihren Bestandteilen sortieren und filtern: Bass (Tiefe, rollend oder Offbeat), ähnliche Kick, Hats, Groove oder Gesamtklang, dazu Songaufbau (Intro-Länge, großer Drop). Neue Spalten sind optional; dazu Rechtsklick 'Nach Ähnlichkeit sortieren' und Filter wie 'Intro ab 16 Takte'. Melodien und selbst angelegte Klang-Gruppen sind nicht dabei. Einmal muss die App deine Sammlung durchhören, das dauert etwa 15-20 Minuten. Rekordbox, Musikdateien und USB-Export werden nie verändert, es wird nichts Neues installiert. 16 Bau- und 3 Messschritte, Aufwand groß, Risiko gering bis mittel. Von dir gebraucht: ein paar Beispiel-Tracks."
+zusammenfassung = """
+- **Was es macht:** Du sortierst und suchst Tracks nach ihren Bestandteilen: Bass (Tiefe, rollend oder Offbeat), ähnliche Kick, Hats, Groove oder Gesamtklang, dazu der Songaufbau (Intro, großer Drop, Takte nach dem letzten Drop).
+- **Was du merkst:** Neue Spalten, die du einblenden kannst. Rechtsklick „Nach Ähnlichkeit sortieren“. Filter wie „Intro ab 16 Takte“. In den Einstellungen startest du das Durchhören der Sammlung: Aufbau etwa 1 Minute, Klang etwa 15-20 Minuten.
+- **Risiken:** Gering bis mittel. Rekordbox, Musikdateien und USB-Export werden nie verändert. Die Länge des Outros ist nur ein grober Wert.
+- **Das gilt mit deinem Ja:**
+  - Die acht Einzelfragen zum Plan bleiben so, wie sie am 22.11. entschieden wurden.
+  - Melodien und selbst angelegte Klang-Gruppen sind nicht dabei.
+  - Es wird nichts Neues installiert.
+  - Du nennst ein paar Beispiel-Tracks.
+- **Umfang:** 16 Bauschritte und 3 Messschritte, großer Aufwand.
+- **Zurück:** Spalten, Menüpunkte und Filter lassen sich komplett wieder entfernen.
+"""
 optionen = [
   "Freigeben",
   "Überarbeiten: kleiner anfangen",
@@ -57,7 +86,20 @@ gate = "sound-component-sorting"
 [[decision]]
 id = "plan-recording-booth"
 frage = "Plan freigeben: Recording Booth (Sets samt Reglerbewegungen aufnehmen)"
-erklaerung = "Nimmt deine Sets verlustfrei auf und protokolliert dazu jede Bewegung am Controller (Fader, EQ, Stems, GROOVE CIRCUIT, Effekte, Pads, Jogs). Zuerst für den DDJ-GRV6, FLX4 und 400 folgen. Größte Unbekannte: Windows lässt meist nur ein Programm an den Controller, darum sind die ersten 3 Schritte kurze Tests an deinem GRV6. Klappen sie, kommt am Ende ein Video dazu, das deine Reglerbewegungen zeigt. Klappen sie nicht, kommen zuerst nur Ton und Protokoll; dann richtest du entweder einmal ein kleines Hilfsprogramm ein, oder das Video wartet. Titelnamen kommen erst nach der Aufnahme aus dem Rekordbox-Verlauf. Deine Bibliothek und der USB-Export bleiben unberührt. 16 Schritte, Aufwand groß, Risiko mittel."
+erklaerung = "Nimmt deine Sets verlustfrei auf und hält dazu jede Bewegung am Controller fest, zuerst für den DDJ-GRV6. Unsicher ist, ob Windows neben Rekordbox ein zweites Programm an den Controller lässt. Darum beginnt der Bau mit drei kurzen Tests an deinem GRV6. Klappen sie, kommt am Ende ein Video deiner Reglerbewegungen dazu, sonst gibt es zuerst nur Ton und Protokoll. Risiko mittel. Deine Bibliothek und der USB-Export bleiben unberührt."
+zusammenfassung = """
+- **Was es macht:** Nimmt den Master-Sound verlustfrei auf und hält jede Bewegung am Controller mit genauer Zeit fest: Fader, EQ, Stems, GROOVE CIRCUIT, Effekte, Crossfader, Pads und Jogs. Daraus kann ein Video entstehen, das deine Reglerbewegungen passend zum Ton zeigt.
+- **Was du merkst:** Ein neuer Bereich „Recording Booth“. Du wählst Eingang und Controller, startest die Aufnahme und siehst Pegel und Bewegungen live. Danach liegt ein Ordner mit Ton, Protokoll und Lautstärke-Verlauf bereit.
+- **Risiken:**
+  - Windows lässt meist nur ein Programm an den Controller. Ob die Aufnahme neben Rekordbox klappt, zeigen erst drei kurze Tests an deinem DDJ-GRV6.
+  - Klappt es nicht, gibt es zuerst nur Ton und Protokoll. Dann richtest du einmal ein kleines Hilfsprogramm ein, oder das Video wartet.
+- **Das gilt mit deinem Ja:**
+  - Der DDJ-GRV6 kommt zuerst, FLX4 und 400 folgen.
+  - Titelnamen kommen erst nach der Aufnahme aus dem Rekordbox-Verlauf, nicht live.
+  - Ein Set automatisch nachspielen kann die App damit nicht, nur das Dateiformat ist darauf vorbereitet.
+- **Umfang:** 16 Schritte, großer Aufwand, Risiko mittel.
+- **Zurück:** Bereich entfernen und Aufnahme-Ordner löschen. Deine Bibliothek und der USB-Export bleiben unberührt.
+"""
 optionen = [
   "Freigeben",
   "Überarbeiten: ohne Video",
@@ -74,6 +116,22 @@ gate = "recording-booth"
 id = "plan-kurzmeldungen"
 frage = "Plan freigeben: alle Kurzmeldungen der App einheitlich an einer Stelle"
 erklaerung = "Heute sehen die kurzen Meldungen je nach Seite anders aus, und mancher Fehler bleibt stumm. Der erste Schritt bringt alle Meldungen an eine Stelle: oben rechts, gleiches Aussehen, höchstens drei zugleich, Wiederholungen werden gezählt, Fehler bleiben länger stehen. Die fünf Schritte danach melden auch bisher stumme Fehler, das Ende langer Aufgaben und bieten Rückgängig an, wo es geht. Deine Daten sind nicht betroffen, eine Meldung kann aber kurz einen Knopf oben rechts verdecken."
+zusammenfassung = """
+- **Was es macht:** Alle kurzen Meldungen der App kommen von einer Stelle, mit gleichem Aussehen und festen Regeln. Klickst du 25-mal auf Speichern, siehst du eine Meldung mit „× 25“ statt 20 Kästen.
+- **Was du merkst:**
+  - Meldungen stehen oben rechts, höchstens drei zugleich.
+  - Fehler bleiben länger stehen, schwere, bis du sie schließt. Einzelheiten kannst du ansehen und kopieren.
+  - Später melden sich auch bisher stumme Fehler, lange Aufgaben sagen dir am Ende Bescheid, und Rückgängig gibt es dort, wo es wirklich geht.
+- **Risiken:** Eine Meldung kann einige Sekunden lang einen Knopf oben rechts verdecken. Deine Daten sind nicht betroffen.
+- **Das gilt mit deinem Ja:**
+  - Die Meldungen stehen oben rechts, nicht unten rechts.
+  - Fehler bleiben 8 Sekunden, schwere bis zum Schließen.
+  - Es gibt keine eigene Übersicht für laufende Aufgaben, stattdessen wird die Import-Leiste erweitert.
+  - Die Texte sind Englisch wie der Rest der App.
+  - Ob alle sechs Schritte oder nur der erste gebaut werden, wählst du mit deiner Antwort.
+- **Umfang:** Der erste Schritt ist klein mit geringem Risiko, alle sechs zusammen sind mittelgroß.
+- **Zurück:** Jeder Schritt lässt sich einzeln zurücknehmen.
+"""
 optionen = [
   "Freigeben: alles, Schritt für Schritt",
   "Freigeben: nur der erste Schritt",
@@ -90,6 +148,20 @@ gate = "toast-notification-ux"
 id = "plan-genres-aufraeumen"
 frage = "Plan freigeben: Genres aufräumen (gleiche Genres unter einem Namen)"
 erklaerung = "Eine neue Seite listet alle deine Genres und zeigt, welche Namen wohl dasselbe meinen. Zusammengelegt wird nur, was du anklickst, und jeder Lauf lässt sich zurücknehmen. Das ändert das Genre in deiner Rekordbox-Sammlung, deshalb Risiko mittel; vor betroffenen Smart Playlists warnt die Seite. Neue Importe bleiben, wie sie sind. Zuerst wird gezählt: Gibt es kaum doppelte Schreibweisen, hören wir dort auf."
+zusammenfassung = """
+- **Was es macht:** Eine neue Seite listet alle Genres deiner Sammlung und zeigt, welche Namen wohl dasselbe meinen. Du wählst aus, was zusammengelegt wird. Von selbst passiert nichts.
+- **Was du merkst:** „Genre Cleanup“ neben dem Name Fixer, die Zahl der Tracks pro Name, eine Warnung, wenn sich eine Smart Playlist ändern würde, und ein Rückgängig-Knopf pro Lauf. Sticks ändern sich erst beim nächsten Sync.
+- **Risiken:**
+  - Du bestätigst eine falsche Zusammenlegung. Rückgängig holt den alten Stand zurück.
+  - Eine Smart Playlist sucht noch den alten Namen. Die Zahlen dazu siehst du, bevor du bestätigst.
+- **Das gilt mit deinem Ja:**
+  - In die Musikdateien schreibt die App nur, wenn deine Einstellung dafür an ist.
+  - Neue Importe werden nicht automatisch umbenannt, sie tauchen nur in der Liste auf.
+  - Tracks mit mehreren Genres werden nur aufgelistet, nicht zusammengelegt.
+  - Zuerst wird gezählt. Gibt es unter deinen etwa 37 Genres kaum doppelte Schreibweisen, hört der Bau dort auf.
+- **Umfang:** 5 Schritte, mittlerer Aufwand, Risiko mittel, weil deine Sammlung geändert wird.
+- **Zurück:** Jeder Lauf lässt sich auf der Seite zurücknehmen.
+"""
 optionen = [
   "Freigeben",
   "Überarbeiten: neue Importe auch automatisch angleichen",
@@ -290,12 +362,12 @@ feature = "rust-audio-wip-stash"
 [[decision]]
 id = "artist-hub-abnahme"
 frage = "Nimmst du den Artist Hub ab?"
-erklaerung = "Du wolltest ihn selbst ausprobieren, er muss funktionieren. Claude hat ihn am 29. und 30.11. auf dem PC ohne Fehler geprüft. Mit deinem Ja gilt er als fertig. Hat er Mängel, schreib sie ins Textfeld, sie werden dann behoben."
+erklaerung = "Du wolltest ihn selbst ausprobieren, er muss funktionieren. Claude hat ihn am 29. und 30.11. auf dem PC ohne Fehler geprüft. Mit deinem Ja gilt er als fertig. Hat er Mängel: zuerst unten bei „Etwas dazu schreiben“ eintragen, dann „Hat Mängel“ klicken. Sie werden danach behoben."
 optionen = [
   "Abnehmen",
-  "Hat Mängel, ich schreibe sie dazu",
+  "Hat Mängel",
 ]
-empfehlung = "Einmal durchklicken: Artist öffnen, eigene Tracks ansehen, zwei Artists zusammenführen und wieder trennen, Katalog und Abgleich öffnen."
+empfehlung = "Erst einmal durchklicken (Artist öffnen, Tracks ansehen, zwei Artists zusammenführen und trennen, Katalog und Abgleich öffnen). Läuft alles: „Abnehmen“."
 status = "offen"
 datum = "2026-12-01"
 feature = "artist-hub"
