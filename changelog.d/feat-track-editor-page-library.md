@@ -1,2 +1,3 @@
 - Library:
   - Fixed: after loading another XML in "XML Automator" the Library, Artists and Ranking views show the new library at once. They kept the playlists and tracks of the old one until the app was reloaded.
+  - Fixed: Labels shows the labels of the library that is open. After loading another XML or creating a new empty library it kept those of the previous one until a restart.

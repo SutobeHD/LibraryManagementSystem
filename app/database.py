@@ -710,6 +710,8 @@ class RekordboxXMLDB:
             return False
         finally:
             self._by_path = None  # it would keep every track of this library alive
+            # After a failed load too: a reader may have counted the half-read tracks.
+            self._forget_label_album_counts()
 
     def _parse_track(self, node: ET.Element, tid: str) -> None:
         track = _FileItem.of(
@@ -895,6 +897,11 @@ class RekordboxXMLDB:
             for i, (name, count) in enumerate(sorted(genre_counts.items()))
         ]
 
+    def _forget_label_album_counts(self) -> None:
+        """Drop the cached label and album lists: tracks were added, deleted or replaced."""
+        self.get_all_labels.cache_clear()
+        self.get_all_albums.cache_clear()
+
     @lru_cache(maxsize=1)
     def get_all_labels(self):
         label_counts = defaultdict(int)
@@ -1005,8 +1012,7 @@ class RekordboxXMLDB:
             track_data["StockDate"] = track_data.get("DateAdded") or date.today().isoformat()
         self.tracks[tid] = track_data
         self._mark_dirty()
-        self.get_all_labels.cache_clear()
-        self.get_all_albums.cache_clear()
+        self._forget_label_album_counts()
         logger.info(f"Added track {tid} to XML library.")
         return tid
 
@@ -1283,8 +1289,7 @@ class RekordboxXMLDB:
                     if str(t.get("id") or t.get("TrackID")) != tid
                 ]
             self._mark_dirty()
-            self.get_all_labels.cache_clear()
-            self.get_all_albums.cache_clear()
+            self._forget_label_album_counts()
             logger.info(f"Deleted track {tid} from XML library.")
             return True
         return False
@@ -1361,7 +1366,9 @@ class RekordboxXMLDB:
         if error is not None:
             for name, value in before.items():
                 setattr(self, name, value)
+            self._forget_label_album_counts()
             raise LibraryNotSaved(f"The new library could not be written: {error}")
+        self._forget_label_album_counts()
         self._discard_pending()
 
     def _write_xml(self) -> str | None:
@@ -1649,6 +1656,7 @@ class RekordboxDB:
         if not self.xml_db.flush():
             logger.warning("unload_library: unsaved XML changes are lost")
         self.xml_db.tracks = {}
+        self.xml_db._forget_label_album_counts()
         self.xml_db.playlists = []
         self.xml_db.playlists_tracks = defaultdict(list)
         self.xml_db._root_attrs = {}
