@@ -98,6 +98,7 @@ import { connectTaskPolling } from './hooks/useTaskPolling';
 import useBackendLifecycle from './hooks/useBackendLifecycle';
 import useLibraryNotices from './hooks/useLibraryNotices';
 import { openRememberedMode } from './utils/rememberedMode';
+import { followLibrary, libraryKeyOf } from './components/trackEditor/editorModel';
 import { onOpenTrackEditor } from './components/trackEditor/openTrackEditor';
 import { onLibraryTracksChanged } from './utils/libraryEvents';
 import { refreshTrack } from './utils/trackRefresh';
@@ -823,6 +824,11 @@ const App = () => {
     if (KEEP_ALIVE_VIEWS.has(activeView) && !visitedViews.has(activeView)) {
         setVisitedViews((prev) => new Set(prev).add(activeView));
     }
+    // Another library (e.g. an XML import) mounts the views that list it again: they load
+    // only once and would keep the playlists and tracks of the old one.
+    const [shownLibrary, setShownLibrary] = useState({ last: '', now: '', serial: 0 });
+    const libraryKey = libraryKeyOf(libraryStatus);
+    if (libraryKey !== shownLibrary.now) setShownLibrary(followLibrary(shownLibrary, libraryKey));
     const isKeptMounted = (view) => view === activeView || visitedViews.has(view);
 
     // The Artists tab renders ArtistHubView, not MetadataView. MetadataView stays
@@ -1252,7 +1258,10 @@ const App = () => {
                 <div className={`flex-1 min-h-0 w-full relative ${playerTrack ? 'pb-20' : ''}`}>
                     {/* Kept-alive views: mounted on first visit, then hidden. */}
                     {isKeptMounted('library') && (
-                        <ViewPane key="eb-library" active={activeView === 'library'}>
+                        <ViewPane
+                            key={`eb-library-${shownLibrary.serial}`}
+                            active={activeView === 'library'}
+                        >
                             <MetadataView
                                 mode={metadataMode}
                                 navSlot={activeView === 'library' ? libraryNavSlot : null}
@@ -1264,7 +1273,10 @@ const App = () => {
                         </ViewPane>
                     )}
                     {isKeptMounted('artists') && (
-                        <ViewPane key="eb-artist-hub" active={activeView === 'artists'}>
+                        <ViewPane
+                            key={`eb-artist-hub-${shownLibrary.serial}`}
+                            active={activeView === 'artists'}
+                        >
                             <ArtistHubView
                                 active={activeView === 'artists'}
                                 onSelectTrack={handleTrackSelect}
@@ -1285,7 +1297,10 @@ const App = () => {
                         </ViewPane>
                     )}
                     {isKeptMounted('ranking') && (
-                        <ViewPane key="eb-ranking" active={activeView === 'ranking'}>
+                        <ViewPane
+                            key={`eb-ranking-${shownLibrary.serial}`}
+                            active={activeView === 'ranking'}
+                        >
                             <RankingView
                                 active={activeView === 'ranking'}
                                 libraryStatus={libraryStatus}

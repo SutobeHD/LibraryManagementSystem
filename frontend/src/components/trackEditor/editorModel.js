@@ -69,6 +69,16 @@ export function libraryStep(seen, key) {
     return seen.last && seen.last !== key ? 'replace' : 'refresh';
 }
 
+/**
+ * `{ last, now, serial }` after the library key became `key`. `serial` goes up by one per
+ * 'replace': as a React key it mounts a hidden view again, which drops the old library's lists.
+ */
+export const followLibrary = (seen, key) => ({
+    last: key || seen.last,
+    now: key,
+    serial: seen.serial + (libraryStep(seen, key) === 'replace' ? 1 : 0),
+});
+
 /** Rows of an opened list with their current library data; unknown rows stay. */
 export function refreshRows(rows, library) {
     const byId = new Map((library || []).map((t) => [editorTrackId(t), t]));

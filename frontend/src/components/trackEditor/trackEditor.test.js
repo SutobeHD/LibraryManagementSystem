@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { HOT_CUE_COLORS } from '../../audio/dawState/helpers.js';
@@ -10,6 +11,7 @@ import { editorKeyAction, focusIsElsewhere, stepTime } from './editorKeys.js';
 import {
     cueNotice,
     flattenPlaylists,
+    followLibrary,
     formatClock,
     gridEntries,
     gridNotice,
@@ -212,6 +214,24 @@ test('an import into the same XML file is another library', () => {
     assert.equal(libraryStep({ last: first, now: '' }, second), 'replace');
     // An edit changes the counts, not the library.
     assert.equal(libraryKeyOf({ ...status, replaced: 1, tracks: 2 }), first);
+});
+
+test('hidden library views start over with another library only', () => {
+    const status = { loaded: true, mode: 'xml', path: 'rekordbox.xml', tracks: 4 };
+    const xmlA = libraryKeyOf({ ...status, replaced: 0 });
+    const xmlB = libraryKeyOf({ ...status, replaced: 1 });
+    let seen = { last: '', now: '', serial: 0 };
+    const serialAfter = (libraryKey) => (seen = followLibrary(seen, libraryKey)).serial;
+    assert.equal(serialAfter(xmlA), 0, 'the first library keeps the views');
+    assert.equal(serialAfter(''), 0);
+    assert.equal(serialAfter(xmlA), 0, 'so does the same one after a backend restart');
+    assert.equal(serialAfter(xmlB), 1, 'an XML import does not');
+    serialAfter('');
+    assert.equal(serialAfter(xmlA), 2);
+
+    const main = readFileSync(new URL('../../main.jsx', import.meta.url), 'utf8');
+    for (const view of ['library', 'artist-hub', 'ranking'])
+        assert.ok(main.includes('key={`eb-' + view + '-${shownLibrary.serial}`}'), view);
 });
 
 test('a refresh asks again after a settled answer', () => {

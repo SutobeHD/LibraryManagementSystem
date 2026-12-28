@@ -1,0 +1,2 @@
+- Library:
+  - Fixed: after loading another XML in "XML Automator" the Library, Artists and Ranking views show the new library at once. They kept the playlists and tracks of the old one until the app was reloaded.
