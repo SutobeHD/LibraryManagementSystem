@@ -19,6 +19,7 @@ import { listen } from '@tauri-apps/api/event';
 import { useContextMenu } from './shared/ContextMenu';
 import { MENU_ACTIONS } from './shared/menuActions';
 import { scTaskMenuItems, scViewMenuItems } from './shared/viewMenus';
+import { isLoadingTask, startedTaskId } from '../utils/scDownloadTask';
 
 const NO_TASKS = {};
 
@@ -33,8 +34,13 @@ const SoundCloudView = () => {
     // Whether the backend holds a refresh token. Only then may the UI say the
     // session renews itself — an unrefreshable session expires within the hour.
     const [renews, setRenews] = useState(false);
-    const [isDownloading, setIsDownloading] = useState(false);
-    const tasks = useTaskPolling(SC_TASKS_ENDPOINT).data || NO_TASKS;
+    const [isStarting, setIsStarting] = useState(false);
+    const [ownTaskId, setOwnTaskId] = useState(null); // task of the last URL download
+    const { data: polledTasks, refresh: refreshTasks } = useTaskPolling(SC_TASKS_ENDPOINT);
+    const tasks = polledTasks || NO_TASKS;
+    // Only this view's own download locks the button, a playlist's queue does not. A
+    // failed poll keeps the last data; a task the backend no longer knows unlocks it.
+    const isDownloading = isStarting || isLoadingTask(tasks[ownTaskId]);
     const [isLoggingIn, setIsLoggingIn] = useState(false);
     const [loginMessage, setLoginMessage] = useState('');
     const menu = useContextMenu();
@@ -42,7 +48,6 @@ const SoundCloudView = () => {
     // EC11: Ref-based guard prevents multiple simultaneous login requests
     // even if the user spam-clicks the button before state re-renders.
     const loginInFlightRef = React.useRef(false);
-    const startedTaskRef = React.useRef(null); // task id of the last URL download
 
     useEffect(() => {
         // Local-only auth probe — pure keyring lookup, no SC round-trip, no
@@ -80,28 +85,18 @@ const SoundCloudView = () => {
         };
     }, []);
 
-    // Clear the button spinner once this view's own download is past the network part;
-    // a playlist's queue must not lock the button. A failed poll leaves `tasks`
-    // untouched, so it never freezes the spinner (EC12).
-    useEffect(() => {
-        const own = tasks[startedTaskRef.current];
-        if (own && !['Queued', 'Resolving', 'Downloading'].includes(own.status)) {
-            setIsDownloading(false);
-        }
-    }, [tasks]);
-
     const handleDownload = async () => {
         if (!url) {
             toast.error('Please enter a SoundCloud URL');
             return;
         }
-        setIsDownloading(true);
+        setIsStarting(true);
         try {
             const res = await api.post('/api/soundcloud/download', { url });
-            startedTaskRef.current = res.data?.task_id;
-            if (!startedTaskRef.current) setIsDownloading(false);
+            setOwnTaskId(startedTaskId(res));
             toast.success('Download started!');
             setUrl('');
+            await refreshTasks(); // from here on the polled task locks the button
         } catch (err) {
             // The backend says why (e.g. "URL does not point to a valid SoundCloud track.").
             const detail = err?.response?.data?.detail;
@@ -110,7 +105,8 @@ const SoundCloudView = () => {
                     ? `Download failed: ${detail}`
                     : 'Failed to start download'
             );
-            setIsDownloading(false);
+        } finally {
+            setIsStarting(false);
         }
     };
 
