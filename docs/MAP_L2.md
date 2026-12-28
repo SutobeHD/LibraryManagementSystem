@@ -2131,6 +2131,11 @@ Play history a player recorded on a stick, kept across a re-sync.
 - `read_cover_images()` — Cover of the content rows at `keys` (`path_key`s): key -> (image id, image path).
 - `plan_slots()` — Give each track the stick row that already holds its file.
 - `set_aside()` — Move the stick DB to `folder` before the template replaces it; the new name, or "".
+- `StickOrigin` — Who wrote the library on a stick, and why rbox could not read it ("" when it did).
+- `anlz_bucket()` — `(P<id // 256 hex>, <id hex>)`: our folders below PIONEER/USBANLZ/.
+- `foreign_library()` — Whether Rekordbox or another program wrote the library on the stick.
+- `kept_audio()` — `path_key` of each file below Contents/ that a backup on the stick needs.
+- `back_up()` — Copy the stick's library to `PIONEER/.lms-backup-<n>/`; the folder's name.
 - `carried()` — Plays whose content row a track keeps.
 - `clear_playlists()` — Delete every playlist of the stick DB so the sync can write them anew.
 - `drop_entries()` — Delete the plays of tracks that leave the stick; return the counts.
@@ -2141,15 +2146,23 @@ Play history a player recorded on a stick, kept across a re-sync.
 
 USB Device Manager for Rekordbox Editor Pro.
 
+- `StickNotConnectedError` — The profile's stick is not in a fresh scan; its stored drive letter must not be used.
+- `StickUnclearError` — The stored drive hangs and another drive has the id: that one may be an image copy.
+- `DuplicateStickIdError` — Two connected volumes share a serial (one is an image of the other): no way to pick.
 - `refuse_reason_for_format()` — Why ``drive`` must not be formatted, or None if it may be.
 - `locked_sync()` — Req 24: Prevent concurrent access via explicit lock file.
 - `UsbDetector` — Scans Windows drives for Rekordbox-formatted USB devices.
 - `  UsbDetector.is_rekordbox_usb()` — Check if a drive has a PIONEER/rekordbox structure.
 - `  UsbDetector.scan()` — Scan all removable drives and return Rekordbox USB info.
+- `  UsbDetector.rescan()` — Scan without the cache.
+- `  UsbDetector.find_connected()` — The one device with this id in a fresh scan, None when absent.
+- `  UsbDetector.is_hanging()` — True when the last scan got no answer from this drive (``F:`` or ``F:\``).
 - `  UsbDetector.initialize_usb()` — Creates the PIONEER/rekordbox directory structure on the drive.
 - `UsbProfileManager` — Manages per-device sync profiles stored on disk.
 - `  UsbProfileManager.get_profiles()`
 - `  UsbProfileManager.get_profile()`
+- `  UsbProfileManager.resolve_connected()` — Stored profile with the drive and filesystem its stick has right now.
+- `  UsbProfileManager.keeps_stored_drive()` — True when a profile save must not move the stored profile to ``requested``.
 - `  UsbProfileManager.save_profile()`
 - `  UsbProfileManager.delete_profile()`
 - `  UsbProfileManager.prune_duplicates()` — Collapse duplicate profiles + migrate to current device IDs.
@@ -2160,6 +2173,7 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbSyncEngine.calculate_diff()` — What a sync would change on the stick.
 - `  UsbSyncEngine.sync_collection()`
 - `  UsbSyncEngine.sync_playlists()`
+- `  UsbSyncEngine.settle_track_names()` — `TrackNames.settle` for LibrarySource track dicts, the whole library at once.
 - `  UsbSyncEngine.sync_metadata()` — Metadata-only sync, no audio copied: modes, direction and categories.
 - `UsbActions` — High-level USB operations.
 - `  UsbActions.eject()` — Safely eject a USB drive on Windows with timeout/verification (Req 23).
@@ -2250,8 +2264,16 @@ USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/export
 
 - `left_reasons()` — `rows_left` (track id -> LEFT_*) for a message, with counts when the reasons differ.
 - `FolderNames` — One spelling per case-folded folder under `Contents/`, for one stick and one sync.
+- `  FolderNames.hold()` — Files that must not move: `usb_history.path_key` of the path below Contents/.
+- `  FolderNames.is_held()`
+- `  FolderNames.stays_at()` — The track planned at `dest` uses the held file `path` instead.
 - `  FolderNames.settle()`
 - `  FolderNames.apply()`
+- `TrackNames` — Which track keeps the plain file name when several ask for one stick path.
+- `  TrackNames.dest()` — The path of this track, `raw` when it shares it with nobody.
+- `  TrackNames.is_shared()` — True when the file name alone does not tell this track from another one.
+- `  TrackNames.settle()` — Decide for `(track id, PC file, asked path)` of every library track.
+- `  TrackNames.stay()` — For a sync that copies no audio: a track without a file of its own keeps the
 - `relocate_audio_files()` — Move audio already on the stick to its new destination instead of re-copying it.
 - `OneLibraryUsbWriter` — Writes the modern Library One DB (exportLibrary.db) plus ANLZ sidecars
 - `  OneLibraryUsbWriter.ensure_structure()`
@@ -2945,6 +2967,14 @@ useTrackLoader — Effect hook that hydrates DAW state when activeTrack changes.
 
 - `useTrackLoader()`
 
+### `frontend/src/components/daw/useUnsavedGuard.js`
+
+useUnsavedGuard — asks before unsaved edits are replaced by another track or project.
+
+- `trackFile()` — Library rows carry `path`, older .rbep-derived tracks one of the other names.
+- `trackId()`
+- `useUnsavedGuard()` — @param {Object} opts @param {{ current: Object }} opts.stateRef - Latest DAW state @param {boolean}…
+
 ### `frontend/src/components/downloads/recognitionCopy.js`
 
 Copy for the download recognizer (artist hub T-31): who a downloaded track is by, whether the library knows them, and which names the file …
@@ -3088,6 +3118,10 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 - `xmlImportMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
 - `xmlCleanMenuItems()` — XML Cleaner, page or one finding.
 
+### `frontend/src/components/usb/usbViewPanels.test.js`
+
+Which cards the USB view shows for a connected and for an absent stick: the real UsbView, rendered to HTML.
+
 ### `frontend/src/components/usePhraseBatch.js`
 
 usePhraseBatch — start + poll a phrase-cue batch job.
@@ -3207,6 +3241,8 @@ Frontend-wide constants.
 - `METADATA_FIXER_MAX_POLL_FAILURES()`
 - `METADATA_FIXER_REVIEW_GATE_TRACKS()` — "I reviewed N tracks" confirmation above this many tracks.
 - `USB_METADATA_SYNC_TIMEOUT_MS()` — Axios timeout for the USB metadata sync (POST /api/usb/sync sync_type=metadata).
+- `USB_STICK_READ_TIMEOUT_MS()` — Axios timeouts for calls that first scan every drive for the picked stick (up to 4 s, twice when a …
+- `USB_STICK_WRITE_TIMEOUT_MS()`
 - `METADATA_SYNC_CONFLICT_ROWS()` — Conflict rows the metadata sync result lists before "+ N more".
 - `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
 - `LIBRARY_NOTICE_TOAST_MS()`
@@ -3912,6 +3948,9 @@ UsbFormatWizard — destructive FAT32 / exFAT re-format modal.
 
 UsbProfileEditor — playlist selection + USB-library contents browser.
 
+- `UsbLibraryPanel()` — ──────────────────────────────────────────────────────────────────── USB Library panel — contents v…
+- `UsbPlaylistPicker()` — ──────────────────────────────────────────────────────────────────── Playlist picker — what gets sy…
+
 ### `frontend/src/components/usb/UsbSyncPanel.jsx`
 
 UsbSyncPanel — the right-hand main pane.
@@ -4016,12 +4055,14 @@ In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: 
 - `files()` — In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: audio decode, wavef…
 - `writes()`
 - `prompts()`
+- `questions()`
 - `toasts()`
 - `engine()`
 - `arrived()` — export function hold(key) { let release; const gate = new Promise((resolve) => { release = resolve;…
 - `waveformLevel()` — const pass = (key) => { const point = held.get(key); if (!point) return undefined; point.arrived = …
 - `api()`
 - `promptModal()` — PromptModal
+- `confirmModal()` — ConfirmModal
 - `toast()`
 
 
@@ -5805,6 +5846,19 @@ scripts/decision_answers.py: answers from the dev dashboard land in _decisions.t
 - `test_a_file_that_changed_meanwhile_is_kept()`
 - `test_undo_restores_head_and_only_while_uncommitted()`
 - `test_the_real_check_accepts_a_copy_and_rejects_a_broken_registry()`
+- `test_an_old_error_does_not_block_a_click()`
+- `test_later_changes_only_its_own_lines_and_can_be_answered()`
+- `test_later_keeps_an_empty_antwort_and_undo_restores_head()`
+- `test_an_answer_to_a_committed_later_goes_back_to_later()`
+- `test_a_question_without_options_gets_ready_ones()`
+- `gates()`
+- `test_check_enforces_options_and_gate_questions()`
+- `test_which_answers_cover_a_plan_that_came_back()` — An answer is "<day>" (sends the plan to rework) or "<day> <text>".
+- `test_a_doc_that_is_not_utf8_breaks_neither_check_nor_click()`
+- `test_blank_and_repeated_options_are_no_buttons()`
+- `test_gate_rules_need_the_research_docs()`
+- `test_every_click_is_storable_whatever_the_gate_rules_say()`
+- `test_waiting_questions_come_first_and_sign_offs_lead()`
 - `test_user_part_and_user_only()`
 - `test_brief_names_worktrees_with_uncommitted_answers()`
 - `test_two_detached_worktrees_on_one_commit_both_keep_their_answers()` — Real git: the second worktree must not replace the first one in collect_sites().
@@ -5852,13 +5906,20 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `  Live.decisions()`
 - `live()`
 - `test_answer_is_written_shown_as_pending_and_can_be_taken_back()`
+- `test_later_sets_a_question_aside_until_it_is_answered_or_taken_back()`
+- `test_a_question_without_options_gets_some_that_the_server_takes()`
+- `test_a_plan_at_the_gate_counts_once()`
+- `test_question_errors_reach_the_page()`
+- `test_approval_summary_is_one_section_and_capped()`
 - `test_foreign_posts_are_refused()`
 - `test_bad_answers_get_an_error_and_write_nothing()`
 - `test_answer_token_is_only_in_the_live_state()`
 - `test_head_text_asks_git_and_survives_its_failure()`
 - `test_busy_default_port_is_skipped_and_an_explicit_one_is_an_error()`
 - `test_render_page_embeds_state_without_breaking_the_script_block()`
+- `test_gate_question_shows_plan_links_and_escaped_summary()`
 - `test_page_escapes_hostile_text_in_every_section()`
+- `test_a_stored_answer_stays_where_its_question_was()`
 - `test_clicks_on_the_page_send_the_answer()`
 
 ### `tests/test_download_names_route.py`
@@ -8698,6 +8759,33 @@ Per-track fields of a stick export (PC test 2026-11-22).
 - `test_file_type_codes()`
 - `test_audio_format_of_an_unreadable_file()`
 
+### `tests/test_usb_foreign_backup.py`
+
+A library Rekordbox exported is copied on the stick before the first sync replaces it.
+
+- `test_rekordbox_library_without_plays_is_copied_before_the_sync()`
+- `test_frames_in_the_wal_file_are_part_of_the_copy()`
+- `test_stick_with_export_pdb_only_is_copied()`
+- `test_every_foreign_library_gets_its_own_backup()`
+- `test_unreadable_library_without_our_files_is_copied_not_moved()`
+- `test_rekordbox_library_with_only_template_ids_is_copied()` — The template's ids are real tracks: a Rekordbox stick can hold just those.
+- `test_every_path_in_the_backup_still_plays_after_later_syncs()`
+- `test_a_file_already_copied_to_our_folder_does_not_cost_the_old_one()`
+- `test_an_edited_file_goes_to_our_folder_next_to_the_old_one()`
+- `test_without_the_backup_folder_the_files_move_again()`
+- `test_plays_recorded_after_the_backup_stay_with_their_track()`
+- `test_both_writers_of_one_sync_use_the_files_where_they_are()`
+- `test_a_held_folder_keeps_its_spelling()`
+- `test_a_held_file_is_not_shared_by_two_tracks_of_one_destination()` — The copy of the second track would overwrite it.
+- `test_our_own_stick_is_never_copied()`
+- `test_our_stick_without_its_database_is_not_foreign()`
+- `test_failed_copy_stops_the_sync_and_leaves_the_stick_as_it_was()`
+- `test_too_little_free_space_is_told_before_the_first_byte()`
+- `test_failed_copy_stops_the_xml_step_too()` — It would replace rekordbox.xml and move the audio the stick's database names.
+- `test_no_xml_step_before_the_origin_is_known()`
+- `test_missing_template_still_writes_the_xml_of_a_stick_without_a_library()`
+- `test_half_copy_of_a_killed_sync_goes_numbers_are_not_reused()`
+
 ### `tests/test_usb_history.py`
 
 Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer).
@@ -8772,6 +8860,8 @@ Batched master.db lookups in the USB scan / diff / legacy-export paths.
 - `  TestLegacyExportBatching.test_playlist_filter_still_resolves()`
 - `TestLegacyExportGolden`
 - `  TestLegacyExportGolden.test_output_matches_pre_batching_export()`
+- `  TestLegacyExportGolden.test_live_xml_has_real_bpm_and_key_names_and_the_contents_view_shows_them()` — UI check 2026-12-28: BPM 14100.0 and Key 922831886 on the stick's Legacy tab.
+- `  TestLegacyExportGolden.test_contents_view_reads_the_xml_of_an_older_sync()` — Older live syncs wrote BPM x100 and the key's row id; the file stays on the stick.
 - `FakeStickDb` — The read surface of rbox `OneLibrary` that `_usb_library` uses.
 - `  FakeStickDb.get_artists()`
 - `  FakeStickDb.get_contents()`
@@ -8916,7 +9006,9 @@ A track whose PC file is out of reach keeps the file the last sync put on the st
 - `test_paths_recorded_for_another_library_are_not_used()`
 - `test_recorded_paths_outside_contents_are_ignored()`
 - `test_one_file_never_goes_to_two_tracks()`
-- `test_library_duplicates_share_their_file_while_offline()` — Same artist, title and file name in two PC folders: one file, two rows.
+- `test_reachable_namesake_leaves_the_file_of_the_offline_track()` — It asks for the path the offline track's file has: it gets a file of its own.
+- `test_namesakes_keep_their_own_files_while_offline()`
+- `test_one_file_for_two_namesakes_from_an_older_version()` — Older versions wrote one file for both.
 - `test_cover_from_the_pc_folder_survives_without_the_pc_file()` — Folder.jpg is never copied to the stick: the cover of the last sync stays.
 - `test_cover_path_outside_the_artwork_folder_is_not_read()`
 - `test_xml_library_needs_the_path_the_track_leads_to()` — Ids of an XML library are not stable: id 1001 may be another song after a re-import.
@@ -9061,6 +9153,40 @@ Re-syncing a stick that already holds an export (PC test 2026-11-22).
 - `test_files_already_on_the_stick_are_not_counted_as_copied()`
 - `test_diff_counts_the_folders_above_the_selection()`
 
+### `tests/test_usb_same_name.py`
+
+Tracks with the same artist, title and file name are separate files on the stick.
+
+- `Lab` — A library, a stick folder and the count of files a sync copied.
+- `  Lab.add()`
+- `  Lab.source()`
+- `  Lab.master_db()`
+- `  Lab.engine()`
+- `  Lab.sync()` — One sync with a fresh engine; how many files it copied.
+- `  Lab.row_files()` — Track id -> the file its exportLibrary.db row plays.
+- `  Lab.playlist()` — Track ids of the stick's playlist P, in order.
+- `  Lab.xml_files()` — Track id -> the file its rekordbox.xml entry plays.
+- `  Lab.audio()`
+- `  Lab.check()` — Every row and every XML entry plays the bytes of its own PC file.
+- `lab()`
+- `test_two_tracks_get_two_files_and_a_second_sync_copies_nothing()`
+- `test_names_that_differ_only_in_case()`
+- `test_one_leaves_the_playlist_and_comes_back()`
+- `test_the_second_one_joins_later()` — The higher id is on the stick alone first: it keeps the plain name.
+- `test_long_names_keep_their_suffix_on_fat32()`
+- `test_the_same_source_file_twice_stays_one_file()`
+- `test_a_stick_from_before_the_fix_is_healed()`
+- `test_an_artist_rename_moves_both_files()` — The relocation pass takes each track's own file along, not the other one's.
+- `test_a_metadata_sync_keeps_each_row_on_its_file()`
+- `test_a_metadata_sync_keeps_both_tracks_on_an_old_stick()` — It copies no audio: both go on sharing the file until the next normal sync.
+- `test_a_metadata_sync_leaves_a_new_namesake_out()` — It has no file on the stick and must not play the other one's.
+- `test_a_track_renamed_to_its_namesake_keeps_its_own_file()` — Two artists before, one now: a metadata sync has no way to add the suffix.
+- `test_offline_tracks_on_an_old_stick_keep_the_shared_file()`
+- `test_an_offline_track_never_takes_the_plain_file_of_its_namesake()` — An XML library may come back with the ids swapped.
+- `test_tracks_nobody_shares_a_path_with_keep_it()`
+- `test_a_suffix_never_lands_on_a_third_track()` — A PC file that is itself called `song (2).mp3` keeps its name.
+- `test_the_suffix_survives_the_name_limit()`
+
 ### `tests/test_usb_settings_seed.py`
 
 Settings files on an initialized stick (PC test 2026-11-22).
@@ -9074,6 +9200,28 @@ Settings files on an initialized stick (PC test 2026-11-22).
 - `test_seed_never_overwrites_real_files()`
 - `test_seed_keeps_a_file_it_cannot_judge()` — Non-zero bytes are somebody's settings, even when we cannot parse them.
 - `test_sync_structure_repairs_a_stick_initialized_by_the_old_code()`
+
+### `tests/test_usb_stick_identity.py`
+
+USB actions only touch the stick the user picked, never the one that got its old letter.
+
+- `scan()` — The connected devices; tests edit the list.
+- `roots()` — Temp folders count as drive roots, as `E:` would.
+- `test_absent_stick_leaves_the_stick_on_its_old_letter_alone()`
+- `test_a_stick_on_a_new_letter_is_used_there()`
+- `test_reset_does_not_trust_a_cached_scan()` — Sticks swapped within the 3 s the scan is cached.
+- `test_rescan_does_not_take_over_a_scan_that_was_already_running()`
+- `test_a_probe_that_times_out_counts_as_not_connected()`
+- `test_hanging_drives_do_not_hold_up_the_picked_stick()`
+- `test_a_clone_is_not_used_while_the_stored_drive_hangs()` — F holds the picked stick and hangs, E is an image of it and answers.
+- `test_a_profile_save_does_not_move_the_profile_to_a_clone()` — The UI posts the scanned drive with every playlist click: the clone's, here.
+- `test_a_profile_save_takes_the_new_letter_of_the_only_stick()`
+- `test_a_hanging_stored_drive_blocks_only_while_it_is_there()`
+- `test_two_sticks_with_the_same_id_are_both_left_alone()` — F holds the picked stick, E an image of it: same volume serial, same id.
+- `test_a_profile_on_a_folder_works_without_a_scan_hit()`
+- `test_unknown_device_is_still_404()`
+- `test_only_sync_and_preview_create_a_profile()`
+- `test_drive_roots_and_folders_are_told_apart()`
 
 ### `tests/test_validate_real_world.py`
 
@@ -9307,6 +9455,31 @@ Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``).
 - `test_unload_leaves_no_playlist_an_edit_could_change()`
 - `test_imports_without_a_library_file_start_one()`
 
+### `tests/test_xml_library_roundtrip.py`
+
+Saving an XML library loses nothing (``RekordboxXMLDB.load_xml`` / ``_write_xml``).
+
+- `test_an_edited_title_changes_only_the_title()`
+- `test_the_second_save_writes_the_same_bytes_and_a_load_the_same_library()`
+- `test_an_attribute_the_file_lacks_is_not_invented()`
+- `test_values_the_app_changed_win()`
+- `test_a_new_colour_replaces_both_notations()`
+- `test_a_new_track_gets_what_the_import_knows()`
+- `test_an_imported_file_gets_the_day_of_the_import()` — Through ``process_import``: its track data names no date.
+- `test_a_date_the_new_track_brings_is_kept()`
+- `test_cues_and_beats_stay_as_the_file_had_them()`
+- `test_an_edited_or_new_cue_is_written_with_what_the_app_knows()`
+- `test_importing_the_same_xml_finds_no_changed_cue()` — The import compares its cue dicts with those of the library.
+- `test_unknown_attributes_of_playlist_nodes_stay()`
+- `test_the_file_attributes_are_not_in_the_track_dict()` — The routes send whole track dicts to the UI.
+- `test_product_and_root_attributes_stay_and_leave_with_the_library()`
+- `test_a_path_survives_save_and_load()`
+- `test_locations_of_older_versions_and_rekordbox_load()`
+- `test_only_a_location_rekordbox_cannot_read_is_rewritten()`
+- `test_a_playlist_that_names_its_tracks_by_path_is_filled()`
+- `test_repeated_entries_stay_and_edits_take_one()`
+- `test_tracks_that_share_an_id_are_all_kept()`
+
 ### `tests/test_xml_library_safe.py`
 
 The XML library file is never lost: forbidden characters, crashes, other programs, /new.
@@ -9421,12 +9594,14 @@ Record the user's answer to one open decision in docs/features/_decisions.toml.
 - `toml_string()`
 - `parse_entries()`
 - `set_answer()` — `text` with the decision `did` answered; nothing else changes.
+- `set_later()` — `text` with the decision `did` set aside; nothing else changes.
 - `restore_block()` — `text` with the block of `did` as it is in `head`.
 - `compose_answer()` — The `antwort` value from the clicked options and the free text.
-- `check_text()` — Same verdict as `feature_map.py --check`, with `text` as _decisions.toml.
-- `record_answer()` — Write the answer to the open decision `did`; returns the stored `antwort`.
-- `undo_answer()` — Take an answer back that is not in HEAD yet.
-- `pending_answers()` — Answered decisions that differ from HEAD: id -> can be taken back (HEAD has it open).
+- `check_text()` — Refuse `text` as _decisions.toml when `feature_map.py --check` finds an error in it that
+- `record_answer()` — Write the answer to the waiting decision `did`; returns the stored `antwort`.
+- `postpone()` — Set the open decision `did` aside ("Später").
+- `undo_answer()` — Take an answer or a "Später" back that is not in HEAD yet.
+- `pending_answers()` — Decisions answered or set aside since HEAD: id -> can be taken back (HEAD has it open).
 
 ### `scripts/dev/bench_track_vectors.py`
 
@@ -10301,6 +10476,8 @@ Live development dashboard: roadmap, running work, history, open decisions, rese
 - `feature_row()`
 - `roadmap_state()` — Per release the numbers of `feature_map.py --roadmap` plus the feature lists.
 - `head_text()` — Content of a repo file in HEAD; None when git cannot say (no git, file not in HEAD).
+- `approval_summary()` — The lines of a plan's `## Approval Summary`, cut at a line end; without `>` marker lines
+- `plan_info()` — Links and summary of the plan a gate question is about; "" for what does not exist.
 - `decisions_state()` — `head`: the file in HEAD, to mark answers that are not committed yet (None = unknown).
 - `tested_growth()` — Cumulative count of tested features by their `tested` date (YYYY-MM counts on the 1st).
 - `registry_state()`
@@ -10316,7 +10493,7 @@ Live development dashboard: roadmap, running work, history, open decisions, rese
 - `pipeline_state()`
 - `kpis()`
 - `Dashboard` — The cached data sources and the /api/state assembly.
-- `  Dashboard.answer()` — Record ({id, optionen, text}) or take back ({id, undo: true}) one answer.
+- `  Dashboard.answer()` — Record ({id, optionen, text}), set aside ({id, later: true}) or take back
 - `  Dashboard.state()`
 - `render_page()` — The page; with `state` a static snapshot (embedded data, no polling).
 - `DashboardServer`
@@ -10344,7 +10521,11 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `  Registry.release()`
 - `  Registry.unplanned()`
 - `load_registry()` — The whole registry.
-- `load_decisions()` — User decisions, open ones first (file order kept inside each group) + validation errors.
+- `question_options()` — The answers to click for one question; a question without its own gets a yes and a no.
+- `gate_plans()` — slug -> {path, since, stays} of every plan waiting for its sign-off.
+- `unasked_gates()` — Plans at the gate no question covers.
+- `check_questions()` — (errors, warnings): can the user answer every question and every plan by a click?
+- `load_decisions()` — User decisions + validation errors.
 - `release_summary()` — Progress of one release: phase counts, merge blockers, unbuilt features, state.
 - `current_release()` — First non-'later' release that is not reached yet.
 - `path_matches()`
@@ -10363,7 +10544,7 @@ Feature registry plus a live overlay of which branch or worktree touches which f
 - `cmd_roadmap()`
 - `cmd_who()`
 - `cmd_list()`
-- `check_errors()` — Every error --check fails on.
+- `check_errors()` — Every error a changed _decisions.toml may not have.
 - `cmd_check()`
 - `set_test_tag()` — Rewrite the `test`/`tested` lines of one `[[feature]]` block.
 - `cmd_mark()`
@@ -10477,6 +10658,8 @@ Show the research pipeline state at a glance.
 
 - `Doc`
 - `  Doc.age_days()`
+- `last_lifecycle_date()` — Return the date of the last line under the doc's ## Lifecycle heading.
+- `lifecycle_transitions()` — Return [(date, state), ...] for every parseable line under ## Lifecycle.
 - `scan()` — Walk the three stage folders, parse each <state>_<slug>.md doc.
 - `compute_trends()` — Aggregate avg-days-per-state + throughput across the whole pipeline.
 - `fetch_routine_prs()` — Open PRs from routine/* branches.
