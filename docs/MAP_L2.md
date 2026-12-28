@@ -2851,6 +2851,14 @@ useTrackLoader — Effect hook that hydrates DAW state when activeTrack changes.
 
 - `useTrackLoader()`
 
+### `frontend/src/components/daw/useUnsavedGuard.js`
+
+useUnsavedGuard — asks before unsaved edits are replaced by another track or project.
+
+- `trackFile()` — Library rows carry `path`, older .rbep-derived tracks one of the other names.
+- `trackId()`
+- `useUnsavedGuard()` — @param {Object} opts @param {{ current: Object }} opts.stateRef - Latest DAW state @param {boolean}…
+
 ### `frontend/src/components/downloads/recognitionCopy.js`
 
 Copy for the download recognizer (artist hub T-31): who a downloaded track is by, whether the library knows them, and which names the file …
@@ -3925,12 +3933,14 @@ In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: 
 - `files()` — In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: audio decode, wavef…
 - `writes()`
 - `prompts()`
+- `questions()`
 - `toasts()`
 - `engine()`
 - `arrived()` — export function hold(key) { let release; const gate = new Promise((resolve) => { release = resolve;…
 - `waveformLevel()` — const pass = (key) => { const point = held.get(key); if (!point) return undefined; point.arrived = …
 - `api()`
 - `promptModal()` — PromptModal
+- `confirmModal()` — ConfirmModal
 - `toast()`
 
 
@@ -9226,6 +9236,31 @@ Opening an XML library: a mode switch that loads nothing, and songs that wait fo
 - `test_other_failures_are_not_tried_again()`
 - `test_library_that_opens_during_the_refusal_is_not_missed()` — Refused, then a library opens just before the file is put on the waiting list.
 - `test_waiting_list_is_bounded_and_ends_with_stop()`
+
+### `tests/test_xml_library_roundtrip.py`
+
+Saving an XML library loses nothing (``RekordboxXMLDB.load_xml`` / ``_write_xml``).
+
+- `test_an_edited_title_changes_only_the_title()`
+- `test_the_second_save_writes_the_same_bytes_and_a_load_the_same_library()`
+- `test_an_attribute_the_file_lacks_is_not_invented()`
+- `test_values_the_app_changed_win()`
+- `test_a_new_colour_replaces_both_notations()`
+- `test_a_new_track_gets_what_the_import_knows()`
+- `test_an_imported_file_gets_the_day_of_the_import()` — Through ``process_import``: its track data names no date.
+- `test_a_date_the_new_track_brings_is_kept()`
+- `test_cues_and_beats_stay_as_the_file_had_them()`
+- `test_an_edited_or_new_cue_is_written_with_what_the_app_knows()`
+- `test_importing_the_same_xml_finds_no_changed_cue()` — The import compares its cue dicts with those of the library.
+- `test_unknown_attributes_of_playlist_nodes_stay()`
+- `test_the_file_attributes_are_not_in_the_track_dict()` — The routes send whole track dicts to the UI.
+- `test_product_and_root_attributes_stay_and_leave_with_the_library()`
+- `test_a_path_survives_save_and_load()`
+- `test_locations_of_older_versions_and_rekordbox_load()`
+- `test_only_a_location_rekordbox_cannot_read_is_rewritten()`
+- `test_a_playlist_that_names_its_tracks_by_path_is_filled()`
+- `test_repeated_entries_stay_and_edits_take_one()`
+- `test_tracks_that_share_an_id_are_all_kept()`
 
 ### `tests/test_xml_library_safe.py`
 
