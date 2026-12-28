@@ -408,6 +408,36 @@ status = "zurueckgestellt"
 datum = "2026-12-26"
 feature = "cdj-hardware-validation"
 
+[[decision]]
+id = "plan-soundcloud-collection-sync"
+frage = "Plan freigeben: SoundCloud-Likes und Playlists automatisch mit Rekordbox abgleichen"
+erklaerung = "Deine Likes und eigenen SoundCloud-Playlists werden zu Rekordbox-Playlists, die aktuell bleiben. Geladen wird nur, was noch fehlt. Der Plan ist fertig, gebaut ist noch nichts."
+zusammenfassung = """
+- **Was es macht:** Likes und eigene Playlists als Rekordbox-Playlists, neue Tracks werden erkannt und nur diese geladen.
+- **Was du merkst:** Ein Knopf "Update" je Sammlung und einer für alle, eine Zeile mit "3 neu", auf Wunsch eine Liste zum Prüfen vorher. Auf Wunsch schaut die App alle 6 Stunden selbst nach.
+- **Risiken:** Ein falscher Treffer könnte einen Track auslassen, darum wird auch die Länge verglichen. SoundCloud begrenzt die Abrufe, der erste Lauf dauert deshalb. Subgenres gehen noch nicht: 18 deiner 26 intelligenten Genre-Listen brauchen einen MyTag, den die App nicht schreiben kann. 8 lassen sich über das Genre füllen.
+- **Das gilt mit deinem Ja:**
+  - Playlists heißen weiter "SC_...", eine neue Likes-Liste heißt "Likes".
+  - Auf SoundCloud Entferntes wird nur gemeldet. Dateien bleiben immer.
+  - Im Hintergrund wird nur geschaut, nicht geladen (beides ist erst mal aus).
+  - Genres nur in leere Felder, und nur, wenn ein Testlauf mit deinem Login genug Treffer zeigt.
+- **Umfang:** Groß, 20 kleine Schritte in drei Teilen. Vorher müssen vier offene SoundCloud-Branches fertig werden.
+- **Zurück:** Ausschalten. Playlists und Dateien bleiben.
+"""
+optionen = [
+  "Freigeben",
+  "Überarbeiten: Playlists ohne \"SC_\" im Namen",
+  "Überarbeiten: Entferntes auch aus der Playlist nehmen",
+  "Überarbeiten: neue Tracks auch im Hintergrund laden",
+  "Überarbeiten: ohne Genre-Teil",
+  "Nicht bauen",
+]
+empfehlung = "Freigeben - der erste Teil (Spiegel und nur neue Tracks laden) nützt schon allein; der Genre-Teil hängt am Testlauf."
+status = "offen"
+datum = "2026-12-28"
+feature = "sc-collection-sync"
+gate = "soundcloud-collection-sync"
+
 # ── Beantwortet ───────────────────────────────────────────────────────────
 
 [[decision]]

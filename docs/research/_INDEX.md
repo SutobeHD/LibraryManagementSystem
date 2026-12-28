@@ -40,9 +40,10 @@ _(none)_
 _(none)_
 
 ### review
-- [review_soundcloud-collection-sync.md](implement/review_soundcloud-collection-sync.md) — SoundCloud Collection Sync, plan revision 3 in review round 2 (2026-12-28)
+_(none)_
 
 ### approvalgate ⛔ THE GATE
+- [approvalgate_soundcloud-collection-sync.md](implement/approvalgate_soundcloud-collection-sync.md) — ⛔ **AWAITING /approve** — SoundCloud Likes + own playlists mirrored into Rekordbox, only new tracks loaded, guarded removal, genre last and conditional; 20 tasks in 3 parts, starts after four pushed SC branches; sub-genre deferred (needs MyTag writer) (2026-12-28)
 - [approvalgate_toast-notification-ux.md](implement/approvalgate_toast-notification-ux.md) — ⛔ **AWAITING /approve** — One toast host: equal messages merge into one box with a counter, 3 visible, top right, errors with details; then silent failures, "could not load" lines, job end in the import bar, undo. Task 1 alone solves the idea; mockup `mockups/toast-notification-ux.html` (2026-12-26)
 - [approvalgate_metadata-genre-normalization.md](implement/approvalgate_metadata-genre-normalization.md) — ⛔ **AWAITING /approve** — Clean up genre names: report of spelling variants / synonyms / own names, user-picked merges, undo per run. Reuses bundled genre atlas + Name Fixer engine, no new dependency; library split not measured yet = Task 1 (2026-12-26)
 - [approvalgate_own-rekordbox-db-layer.md](implement/approvalgate_own-rekordbox-db-layer.md) — ⛔ **AWAITING /approve** — Own Rekordbox DB layer instead of rbox ("Airbox"): in-repo Python package `app/rbdb/` on `sqlcipher3` for `master.db` (RB 6/7) + stick `exportLibrary.db` built from schema; parity with today's 36 + 42 rbox methods, then the writes rbox lacks (delete, My Tags, cues, smart-list update, history, play count); tri-state backend switch (stored `auto`, flips in code) + verified backup per write session (5 newest + 8 weekly + pinned pre-rbdb baseline) + read / write parity + owner Rekordbox checks before any default flips; 20 tasks, XL, risk medium; gate decisions D0 scope (B full replacement, answers `eigene-db-schicht-umfang`), D1 `sqlcipher3` 0.6.5, D2 in-repo, D3 two keys out of the repo, D4 ~7 owner sessions offline, D5 drop `rbox-upgrade`; Plan-Reviewer round 3 PASS, PR #142 review round 1 fixed (2026-12-17)

@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SoundCloud collection sync - wireframe</title>
+<style>
+  :root { --mx-deepest:#0D0F14; --mx-shell:#13161D; --mx-panel:#1A1E27; --mx-card:#222736; --mx-input:#181B24; --mx-selected:#2A3045; --line-subtle:#2A2F3E; --line-default:#353C50; --line-interactive:#404760; --ink-primary:#F0F2F7; --ink-secondary:#9BA3B8; --ink-muted:#8A93A8; --amber:#E8A42A; --amber-dim:#7A5215; --amber-bg:rgba(232,164,42,.08); --ok:#3DD68C; --bad:#E85C4A; --info:#4A9EE8; --font-ui:'DM Sans',Inter,system-ui,'Segoe UI',Roboto,sans-serif; --font-mono:'JetBrains Mono',ui-monospace,Consolas,monospace; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--mx-deepest); color:var(--ink-primary); font:14px/1.5 var(--font-ui); }
+  .frame { max-width:1060px; margin:0 auto; padding:28px 16px 56px; }
+  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:16px; margin:36px 0 4px; }
+  .num { display:inline-block; min-width:22px; color:var(--amber); font-family:var(--font-mono); }
+  .sub, .caption { color:var(--ink-secondary); margin:0 0 12px; max-width:78ch; }
+  .app { background:var(--mx-shell); border:1px solid var(--line-default); border-radius:6px; overflow:hidden; }
+  .bar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px 14px; background:var(--mx-panel); border-bottom:1px solid var(--line-subtle); }
+  .bar b { margin-right:auto; }
+  .row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:6px 14px; align-items:center; padding:11px 14px; border-bottom:1px solid var(--line-subtle); }
+  .row:last-child { border-bottom:0; }
+  .row small { display:block; color:var(--ink-secondary); font-size:12px; }
+  .btn { display:inline-block; background:var(--mx-card); border:1px solid var(--line-interactive); border-radius:4px; padding:4px 11px; font-size:12px; white-space:nowrap; }
+  .btn.main { background:var(--amber); border-color:var(--amber); color:var(--mx-deepest); font-weight:600; }
+  .seg { display:inline-flex; border:1px solid var(--line-default); border-radius:4px; overflow:hidden; font-size:12px; }
+  .seg span { padding:3px 9px; color:var(--ink-muted); } .seg .on { background:var(--mx-selected); color:var(--ink-primary); }
+  .chip { font-size:12px; color:var(--ink-secondary); border:1px solid var(--line-default); border-radius:3px; padding:1px 8px; }
+  .ok { color:var(--ok) !important; } .warn { color:var(--amber) !important; } .bad { color:var(--bad) !important; } .info { color:var(--info) !important; }
+  .part { padding:12px 14px; border-bottom:1px solid var(--line-subtle); } .part h3 { font-size:13px; margin:0 0 6px; }
+  .part ul { list-style:none; margin:0; padding:0; } .part li { padding:3px 0; font-size:13px; overflow-wrap:anywhere; } .part li i { font-style:normal; color:var(--ink-muted); }
+  .foot { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; padding:12px 14px; }
+  .prog { height:4px; background:var(--mx-input); border-radius:2px; overflow:hidden; margin-top:6px; } .prog i { display:block; width:42%; height:100%; background:var(--amber); }
+  .set { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px 16px; padding:11px 14px; border-bottom:1px solid var(--line-subtle); } .set:last-child { border-bottom:0; }
+  .set div { flex:1 1 300px; } .set small { display:block; color:var(--ink-secondary); font-size:12px; }
+  .note { border:1px solid var(--amber-dim); background:var(--amber-bg); border-radius:4px; padding:9px 12px; margin:0 0 12px; font-size:13px; }
+  @media (max-width:640px) { .row { grid-template-columns:minmax(0,1fr) auto; } .row > :first-child { grid-column:1 / -1; } }
+</style>
+</head>
+<body>
+<div class="frame">
+  <h1>SoundCloud: Likes and playlists stay in sync</h1>
+  <p class="sub">Wireframe for the plan "soundcloud-collection-sync". Names and numbers are invented; only the 8 / 18 / 45 in section 4 are measured. Nothing here is clickable.</p>
+
+  <h2><span class="num">1</span>The SoundCloud view</h2>
+  <p class="caption">One line per collection: what is new, what is already there, and one button. "Update" replaces today's "Sync" and "Download".</p>
+  <div class="app">
+    <div class="bar"><b>SoundCloud</b><span class="chip">Last look: today 14:10</span><span class="btn main">Update all</span></div>
+    <div class="row"><div>Likes<small><span class="warn">3 new</span> &middot; 1,197 in your library &middot; 4 preview only</small></div><div class="seg"><span class="on">Auto</span><span>Review</span><span>Off</span></div><span class="btn">Update</span></div>
+    <div class="row"><div>Example Warm-up<small><span class="ok">Up to date</span> &middot; 64 tracks</small></div><div class="seg"><span>Auto</span><span class="on">Review</span><span>Off</span></div><span class="btn">Update</span></div>
+    <div class="row"><div>Example Late Night<small>Loading 5 of 12 &middot; one track is being analysed</small><div class="prog"><i></i></div></div><div class="seg"><span class="on">Auto</span><span>Review</span><span>Off</span></div><span class="btn" style="opacity:.5">Updating&hellip;</span></div>
+    <div class="row"><div>Example Closing<small><span class="info">2 tracks wait for Rekordbox to close</span> &middot; files are already loaded</small></div><div class="seg"><span class="on">Auto</span><span>Review</span><span>Off</span></div><span class="btn">Update</span></div>
+    <div class="row"><div>Example Old Set<small><span class="bad">Deleted on SoundCloud</span> &middot; your playlist stays</small></div><div class="seg"><span>Auto</span><span>Review</span><span class="on">Off</span></div><span class="btn">Inspect</span></div>
+  </div>
+
+  <h2><span class="num">2</span>Review before an update</h2>
+  <p class="caption">Collections on "Review" show this list first. "Auto" skips it. Nothing is loaded or written before the button.</p>
+  <div class="app">
+    <div class="bar"><b>Update "Example Warm-up"</b></div>
+    <div class="part"><h3>Will be loaded (2)</h3><ul><li>Artist One - First Track <i>6:12</i></li><li>Artist Two - Second Track <i>5:48</i></li></ul></div>
+    <div class="part"><h3>Already in your library, only added to the playlist (1)</h3><ul><li>Artist Three - Third Track <i>found by title and length</i></li></ul></div>
+    <div class="part"><h3>Removed on SoundCloud (2)</h3><ul><li>Artist Four - Fourth Track <i>stays: "report only"</i></li><li>&#9744; Artist Five - Fifth Track <i>was in the playlist before the first sync; tick to take it out</i></li></ul></div>
+    <div class="foot"><span class="btn">Close</span><span class="btn main">Load 2, add 3</span></div>
+  </div>
+
+  <h2><span class="num">3</span>Settings</h2>
+  <p class="caption">Everything that runs by itself is off until you switch it on.</p>
+  <div class="app">
+    <div class="set"><div>Look for new tracks in the background<small>Every 6 hours, only when the PC is idle. Only looks.</small></div><span class="seg"><span class="on">Off</span><span>On</span></span></div>
+    <div class="set"><div>Also load them in the background<small>Only for collections on "Auto", at most 25 tracks per run.</small></div><span class="seg"><span class="on">Off</span><span>On</span></span></div>
+    <div class="set"><div>Track removed on SoundCloud<small>Audio file and library entry always stay.</small></div><span class="seg"><span class="on">Only report</span><span>Take out of the playlist</span></span></div>
+  </div>
+
+  <h2><span class="num">4</span>Genres (last part, only if the test read shows it pays)</h2>
+  <p class="note">Fills only empty genres, only with genre names you already use. Lists that need a MyTag are not filled by this.</p>
+  <div class="app">
+    <div class="bar"><b>Genres from SoundCloud</b><span class="chip">2 to check</span><span class="btn">Fill empty genres&hellip;</span></div>
+    <div class="row"><div>"hard techno"<small>Same as your genre "Hard Techno"</small></div><span class="ok">set by itself</span><span></span></div>
+    <div class="row"><div>"peak time stuff"<small>Not in your library &middot; 6 tracks &middot; suggestion: Techno</small></div><span class="btn">Use Techno</span><span class="btn">Leave empty</span></div>
+    <div class="row"><div>Which lists can be filled?<small>8 by genre &middot; 18 need a MyTag &middot; 45 are filled by hand</small></div><span class="btn">Show</span><span></span></div>
+    <div class="row"><div>Last run<small>412 genres filled &middot; 28 Dec</small></div><span class="btn">Undo</span><span></span></div>
+  </div>
+</div>
+</body>
+</html>

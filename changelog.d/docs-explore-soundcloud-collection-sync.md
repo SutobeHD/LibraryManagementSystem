@@ -1,2 +1,2 @@
 - Docs:
-  - Changed: soundcloud-collection-sync research is evaluated: open questions answered with today's code, SoundCloud's current API limits and measurements on a library copy; recommendation is a mirror of playlists and likes first, guarded removal second, genre routing last
+  - Changed: the plan for keeping SoundCloud Likes and playlists in sync with Rekordbox is ready for approval: two versions joined into one document, review points answered, wireframe added

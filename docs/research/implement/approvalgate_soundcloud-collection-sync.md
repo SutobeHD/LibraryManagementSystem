@@ -23,6 +23,7 @@ superseded_by: []
 - 2026-09-15 — `research/idea_` — created from template (user idea from a voice note, interactive session; `
 - 2026-12-28 — `implement/draftplan_` — plan revision 3: 20 tasks in 3 parts, checked against `main` `0af659d1`; listing / queue / matching half dropped (built on pushed branches); every reason of round 1 answered under its number
 - 2026-12-28 — `implement/review_` — revision 3 handed to review round 2
+- 2026-12-28 — `implement/approvalgate_` — plan reviewed (P+T+M+B+X+V, round 2 = self-review) + mockup/summary ready, awaiting approval
 
 ## Original Idea` transcribed from the German voice message — user's own words, condensed)
 - 2026-09-15 — `research/drafting_` — Stage 1 filled interactively (2 read-only codebase scans + verification reads + SoundCloud OpenAPI spec; Prior Art, Problem, Goals / Non-goals, Constraints, Dependencies, 17 OQs, 5-agent Research Plan). Wave-1 codebase surface already banked in `## Findings`
@@ -571,7 +572,7 @@ Code = `origin/main` @ `0af659d1`. No SC call, no write.
 
 ## Implementation Plan
 
-Option A (Recommendation). **Revision 3, 2026-12-28.** Line refs = `origin/main` `0af659d1`. Owner defaults, changeable at the gate:
+Option A (Recommendation). **Revision 3, 2026-12-28.** Line refs = `origin/main` `0af659d1`. (`fd987cf5`, merged later the same day, adds 4 lines at `app/main.py:425`: refs into that file + 4; the other files are the same.) Owner defaults, changeable at the gate:
 - **D1** background run only looks; downloads and `master.db` writes need a click (opt-in switch, off).
 - **D2** own playlists + Likes. Liked playlists later (OQ1), no reposts.
 - **D3** mirrors live in the existing SC sync folder. Lists that exist are adopted under their name. New playlist mirrors = `SC_<title>` (an own list of the same title stays separate); new Likes list = `Likes` (word of `## Original Idea`).
@@ -938,28 +939,24 @@ Unticked boxes above → answered by: goals 1, 2, 3; open questions 4 + status b
 
 ## Approval Summary
 
-Stage 3 Mockup+Summary-Agent (after Plan-Reviewer PASS). **Plain user-facing English — NOT Caveman.** This block is what the user reads to decide yes/no. ≤200 words. No `file:line` jargon — describe effects, not internals.
+Your SoundCloud Likes and own playlists become Rekordbox playlists that keep themselves up to date. Only tracks you do not have yet are loaded.
 
-- **What it does:** 1–2 sentences, plain language. What the feature gives the user.
-- **What you'll notice:** bullet list of user-visible effects (new button, faster scan, new export option, …).
-- **Scope:** N files touched · N tasks · effort S/M/L · risk low/med/high.
-- **Rollback:** one line — how it's undone if you dislike it after merge.
-- **Mockup:** see `## Mockup` below.
+- **What you'll notice:** one "Update" button per collection and one for all; a line that says what is new; a review list if you want one; an optional look every 6 hours.
+- **Not included:** subgenres. 18 of your 26 smart genre lists need a MyTag, which the app cannot write yet. 8 can be filled by genre.
+- **Risks:** a wrong match could skip a track, so length is checked too. SoundCloud limits requests, so the first run takes longer.
+- **Scope:** 20 small tasks in three parts, large effort, medium risk. Four open SoundCloud branches come first.
+- **Undo:** switch it off. Playlists and files stay.
+
+**Your decisions (recommendation first):**
+1. **Names:** keep "SC_…" for playlists, new Likes list called "Likes". Or plain titles.
+2. **Removed on SoundCloud:** only report it. Or take it out of the playlist. Files always stay.
+3. **Background:** only look. Or also load.
+4. **Genres:** fill empty ones only, and only build this if one test read with your login shows enough hits. Or leave genres out.
 
 ## Mockup
 
-Stage 3 Mockup+Summary-Agent. Adaptive to feature type — decide from `## API / UX Surface`:
-
-- **UI feature** (has frontend components): write a self-contained static wireframe to `docs/research/mockups/<slug>.html` (inline CSS, no build step, no external assets — open in a browser locally). Fill the **UI** block below. Leave the **Backend** block empty/removed.
-- **Backend / DSP / USB / DB feature** (no visible UI): fill the **Backend** block with a concrete example — sample API request/response, CLI/log output, or before→after data (metadata tags, USB tree, DB rows). Show the shape the user will actually see. Leave the **UI** block empty/removed.
-
 ### UI — mockup file
-- `docs/research/mockups/<slug>.html` — <one-line layout + key-interaction description>
-
-### Backend — concrete example
-```text
-<sample response / CLI output / before→after — the user-visible shape>
-```
+- `docs/research/mockups/soundcloud-collection-sync.html` — four screens: collection list with status, mode and Update; review list before an update; three settings; genre panel (last part). Static page, nothing clickable.
 
 ---
 
