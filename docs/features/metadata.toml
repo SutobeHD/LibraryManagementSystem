@@ -128,7 +128,6 @@ group = "Genre"
 name = "Genre-Normalisierung"
 status = "research"
 research = "metadata-genre-normalization"
-branch = "docs/plan-genre-normalization"
 desc = "Bericht über Genre-Schreibweisen, Synonyme und eigene Namen; Zusammenführen nur per Auswahl, Undo je Lauf. Nutzt Genre-Atlas + Name-Fixer-Engine."
 user_part = "Plan freigeben (approvalgate_) + 3 Entscheidungen: Datei-Tags, Importe, Mehrfach-Genres"
 related = ["genre-definition-schema", "ranking-genre-tree", "sc-collection-sync", "unified-downloader", "genre-atlas"]
