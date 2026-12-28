@@ -9,6 +9,10 @@
   - Fixed: after a mode switch in Settings > Library the header, the Library view,
     the artists and the ranking show the library that is open now, or none, instead
     of the tracks of the old one.
+  - Fixed: the collection, the playlists and the ranking no longer stay empty when
+    the app is too busy to answer right after a start. They ask again, show that
+    they are loading, and offer "Try again" if it still fails. Refresh reads the
+    tracks again too, not only the playlists.
   - Fixed: a song that cannot be imported because the library file is not open
     is refused at once with the reason instead of after a full analysis.
   - Added: songs found in a watched folder while no library is open wait and are

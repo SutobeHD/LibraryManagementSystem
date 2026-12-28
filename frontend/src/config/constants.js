@@ -68,6 +68,13 @@ export const IMPORT_CONVERT_DEFAULT_KBPS = 320;
 // went on and loaded the file.
 export const XML_IMPORT_TIMEOUT_MS = 300_000;
 
+// Track list and playlist tree of the open library (utils/loadRetry.js). While the backend
+// reads beat grids after a start (up to 145 s with 5075 tracks) the 10 s default ran out and
+// the views stayed empty; three tries of 30 s bridge about 95 s before a view reports it.
+export const LIBRARY_LIST_TIMEOUT_MS = 30_000;
+export const LIBRARY_LIST_ATTEMPTS = 3;
+export const LIBRARY_LIST_RETRY_DELAY_MS = 3000;
+
 // XML Cleaner: poll cadence of the scan / write job (a 265 MB library reads in
 // 6 s), polls that may fail in a row before the view gives up, wait after a
 // click before the numbers of the copy are asked again, rows per page.

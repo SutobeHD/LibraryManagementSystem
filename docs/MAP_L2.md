@@ -3079,6 +3079,9 @@ Frontend-wide constants.
 - `IMPORT_CONVERT_DEFAULT_TARGET()` — Import panel "Convert on import" defaults: AIFF (CDJ-native lossless, the download default too) and…
 - `IMPORT_CONVERT_DEFAULT_KBPS()`
 - `XML_IMPORT_TIMEOUT_MS()` — Axios timeout for sending a Rekordbox XML (/api/xml/import: upload + load; /api/xml/clean/upload: u…
+- `LIBRARY_LIST_TIMEOUT_MS()` — Track list and playlist tree of the open library (utils/loadRetry.js).
+- `LIBRARY_LIST_ATTEMPTS()`
+- `LIBRARY_LIST_RETRY_DELAY_MS()`
 - `XML_CLEAN_POLL_MS()` — XML Cleaner: poll cadence of the scan / write job (a 265 MB library reads in 6 s), polls that may f…
 - `XML_CLEAN_MAX_POLL_FAILURES()`
 - `XML_CLEAN_PREVIEW_DELAY_MS()`
@@ -3280,6 +3283,16 @@ Window event for library rows a Utilities tool or an import (useAnnounceImports)
 ### `frontend/src/utils/libraryEvents.test.js`
 
 The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: renamed rows kept the old path,…
+
+### `frontend/src/utils/loadRetry.js`
+
+Loads a list again when the backend did not answer in time.
+
+- `loadWithRetry()` — const canRetry = (err) => { if (err?.code === 'ERR_CANCELED') return false; const status = err?.res…
+
+### `frontend/src/utils/loadRetry.test.js`
+
+Library lists are asked for again when the backend was too busy to answer.
 
 ### `frontend/src/utils/log.js`
 
