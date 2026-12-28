@@ -250,21 +250,23 @@ class _GateStub:
     def __init__(self, hits: set[str]) -> None:
         self.hits = hits
         self.calls: list[str] = []
+        self.token_sources: list[Any] = []
         self.tasks: dict[str, dict[str, Any]] = {}
 
     def download_track(self, **kw: Any) -> str:
         sc_id = kw["sc_track_id"]
         self.calls.append(sc_id)
+        self.token_sources.append(kw["get_token"])
         skip = sc_id in self.hits
         self.tasks[f"task_{sc_id}"] = (
-            {"status": "Skipped", "duplicate": True} if skip else {"status": "Starting"}
+            {"status": "Skipped", "duplicate": True} if skip else {"status": "Queued"}
         )
         return f"task_{sc_id}"
 
     def get_task_status(self, task_id: str) -> dict[str, Any] | None:
         return self.tasks.get(task_id)
 
-    def delete_entry(self, sc_id: str) -> bool:
+    def delete_finished(self, sc_id: str) -> bool:
         self.hits.discard(sc_id)
         return True
 
@@ -274,6 +276,7 @@ class TestDownloadPlaylistRoute:
     def playlist(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
         tracks = [{"id": 1, "title": "A"}, {"id": 2, "title": "B"}]
         monkeypatch.setattr(main, "_sc_access_token", lambda: "tok")
+        monkeypatch.setattr(main.sc_auth, "token_for_job", lambda: "tok")
         monkeypatch.setattr(main, "MUSIC_DIR", tmp_path)
         monkeypatch.setattr(download_registry, "_REGISTRY_DB", tmp_path / "download_registry.db")
         download_registry.init_registry()
@@ -287,7 +290,7 @@ class TestDownloadPlaylistRoute:
     def gate(self, monkeypatch: pytest.MonkeyPatch) -> _GateStub:
         stub = _GateStub(hits={"1"})
         monkeypatch.setattr(main, "sc_downloader", stub)
-        monkeypatch.setattr(main.download_registry, "delete_entry", stub.delete_entry)
+        monkeypatch.setattr(main.download_registry, "delete_finished", stub.delete_finished)
         return stub
 
     @staticmethod
@@ -308,6 +311,10 @@ class TestDownloadPlaylistRoute:
         assert (d["queued"], d["already_downloaded"], d["skipped"]) == (2, 1, 0)
         assert gate.calls == ["1", "2"]  # the hit still gets its task: it links into SC_<title>
         assert d["message"].startswith("Queued 1 downloads (1 already downloaded")
+
+    def test_the_jobs_get_a_token_source_and_not_a_token(self, gate, auth_token) -> None:
+        self._post({"playlist_id": 5}, auth_token)
+        assert gate.token_sources == [main.sc_auth.token_for_job] * 2
 
     def test_force_has_no_registry_hits(self, gate, auth_token) -> None:
         d = self._post({"playlist_id": 5, "force": True}, auth_token)
@@ -336,8 +343,12 @@ class TestDownloadPlaylistRoute:
         assert (d["queued"], d["already_downloaded"]) == (2, 0)
         retry, fresh = (downloader.get_task_status(t) for t in d["task_ids"])
         assert (retry["import_retry"], retry["file_path"]) == (True, str(kept))
-        assert fresh["status"] == "Starting" and not fresh.get("import_retry")
+        assert fresh["status"] == "Queued" and not fresh.get("import_retry")
         assert not retry.get("duplicate") and not fresh.get("duplicate")
+
+        # A forced click now: both are at work, nothing is reset or started beside them.
+        again = self._post({"playlist_id": 5, "force": True}, auth_token)
+        assert (again["force_reset"], again["already_running"]) == (0, 2)
         rows = [download_registry.get_record(i)["status"] for i in ("1", "2")]
         assert rows == ["analyzing", "downloading"]
 
