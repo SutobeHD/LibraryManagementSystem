@@ -32,6 +32,7 @@ related: [analysis-remix-detector, library-quality-upgrade-finder, external-trac
 - 2026-05-29 — `implement/plangate_` — awaiting GATE C
 - 2026-05-29 — `implement/accepted_` — GATE C PASSED by user; ready for `inprogress_` once sister `external-track-match` ships
 - 2026-12-26 — `implement/inprogress_` — build started on `feat/extended-remix-finder` (T-01..T-04 skeleton, T-07, T-08; no UI in this step)
+- 2026-12-28 — `implement/inprogress_` — screens built (T-09 mark + dialog, T-10 overview) on `feat/extended-remix-finder-ui`; no move
 
 ---
 
@@ -499,6 +500,12 @@ Rationale: Pure Option A ships fastest but locks UX into single-source assumptio
 - Routes on the same copy, in process: list 34 tracks in 0.37 s, dismiss + undo 34/33/34, 401 without a session, a scan without a SoundCloud login ends as done with 0 calls and the note.
 - Surprise: 550 tracks have no artist tag, but the file name nearly always holds it. Reading it removed 9 of 13 wrong hits. Version notes also sit in the artist tag ("Nova, Extended Mix").
 
+### 2026-12-28
+- Built: `components/extended/` (mark, dialog, overview), `utils/extendedStore.js`, `utils/extendedVersions.js`, `hooks/useExtendedVersions.js`, `api/extendedFinder.js`; mark in the shared `TrackTable`, menu item in `viewMenus.js`. 22 new node tests, 2 new backend tests.
+- Measured on the 5075-track library copy, in process: 30 marks (18 high, 12 medium) in 591 bytes, 0.5 s the first time, then 0.16-0.18 s; the list of 34 tracks in 0.12-0.19 s. All 34 longer files can be handed to the player. Dismiss + undo: 30 / 29 / 30 marks.
+- A whole-library search without a login ends at once (2387 tracks, 0 searches) with the note on screen.
+- Not checked here: the screens in a running app, and a search with a real login.
+
 ---
 
 ## Stage 3 Supplement
@@ -600,8 +607,8 @@ Frontend: "EXT" badge (green high / yellow medium); modal listing candidates; "L
 - [ ] T-06 Discogs-coverage audit script (4h, blocked by T-03)
 - [x] T-07 Orchestrator `app/extended_finder.py` (10h, blocked by T-02+T-04+sister-doc M1)
 - [x] T-08 5 FastAPI routes + Pydantic v2 models (5h, `route-architect`)
-- [ ] T-09 Frontend "EXT" badge + modal (6h)
-- [ ] T-10 Frontend "Library Audit" tab (8h, shared-IA coord)
+- [x] T-09 Frontend "EXT" badge + modal (6h)
+- [x] T-10 Frontend "Library Audit" tab (8h, shared-IA coord)
 - [ ] T-11 Doc-sync (2h, `doc-syncer`)
 - [ ] T-12 E2E verification (3h, `e2e-tester`)
 
@@ -619,6 +626,14 @@ Deviations from the plan while building (2026-12-26):
 - `dismiss` / `accept` take `track_id + source + source_id` instead of `candidate_id` and can be undone; added `POST /api/extended/stop`.
 - No feature flag: nothing runs before someone calls `/scan`, and there is no UI yet.
 - One run makes at most 300 searches with 0.5 s between them, so a large library needs several runs.
+
+Deviations while building the screens (2026-12-28):
+- The overview is the tab "Longer Versions" in the Utilities workspace, next to "Quality A-D", not a `/library-audit` route: the app has tabs, no routes, and its checks live there.
+- No `kind` filter: only one kind exists. It comes with the second one.
+- Two more read-only routes: `GET /api/extended/badges` (track ID -> band, one small answer for every list) and `GET /api/extended/status` (the last search, so a reloaded window finds the running one).
+- Medium hits show their yellow mark right away, without a switch. The overview can filter them.
+- The dialog also opens from the track menu (planned for M2), because the tracks without a mark need a way to start a search.
+- "Accept" is called "Confirm" on screen, because it downloads nothing.
 
 > Required by `archived/*`. Final state of the topic.
 

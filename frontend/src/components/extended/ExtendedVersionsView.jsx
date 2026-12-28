@@ -161,7 +161,7 @@ const ExtendedVersionsView = ({ libraryStatus, onSelectTrack, onEditTrack, onPla
     const { loaded, mode, tracks: trackCount } = libraryStatus;
     const [list, setList] = useState(null);
     const [library, setLibrary] = useState(null);
-    const [error, setError] = useState(null);
+    const [errors, setErrors] = useState({}); // per list: one answer must not hide the other's error
     const [band, setBand] = useState(null);
     const [showLow, setShowLow] = useState(false);
     const [showDismissed, setShowDismissed] = useState(false);
@@ -177,11 +177,12 @@ const ExtendedVersionsView = ({ libraryStatus, onSelectTrack, onEditTrack, onPla
             const next = await fetch();
             if (!current()) return;
             set(next);
-            setError(null);
+            setErrors((old) => ({ ...old, [what]: null }));
         } catch (err) {
             if (!current()) return;
             log.warn(`[extended] ${what} failed`, err);
-            setError(extendedErrorText(err, 'The list could not be loaded.'));
+            const text = extendedErrorText(err, 'The list could not be loaded.');
+            setErrors((old) => ({ ...old, [what]: text }));
         }
     }, []);
     const loadList = useCallback(
@@ -228,7 +229,7 @@ const ExtendedVersionsView = ({ libraryStatus, onSelectTrack, onEditTrack, onPla
             toast.error('The search could not be stopped.');
         });
     const retry = () => {
-        setError(null);
+        setErrors({});
         loadList();
         loadLibrary();
     };
@@ -248,6 +249,7 @@ const ExtendedVersionsView = ({ libraryStatus, onSelectTrack, onEditTrack, onPla
 
     const total = counts.high + counts.medium + counts.low;
     const ready = list && library;
+    const error = errors.list || errors.library;
     const summary = jobSummary(job) || list?.soundcloud?.note;
 
     return (
