@@ -55,11 +55,17 @@ _LIVE_RE = re.compile(
     r"|\blive (?:version|set|session|recording|edit|mix)$|\blive$|\bboiler room\b"
 )
 _PREVIEW_RE = re.compile(r"\b(?:preview|snippet|teaser|cut from|clip)\b")
+#: A whole part that says nothing about the recording.
 _NOISE_RE = re.compile(
-    r"^(?:.*\bfree (?:dl|download)\b.*|free|.*\bpremiere\b.*|out now.*|.*\bofficial\b.*|hq|hd|4k"
+    r"^(?:free|hq|hd|4k"
     r"|explicit|clean|unreleased|master(?:ed)?|(?:\d{4} )?remaster(?:ed)?(?: \d{4})?"
-    r"|(?:\d{4} )?(?:digital )?remaster(?:ed)?(?: version)?|video|audio|lyrics?|\d{1,2}|\d{4}"
-    r"|[a-z]{2,}[a-z0-9]*? ?\d{2,4}[a-z]?)$"
+    r"|(?:\d{4} )?(?:digital )?remaster(?:ed)?(?: version)?|video|audio|lyrics?|\d{1,2}|\d{4})$"
+)
+#: Release noise outside brackets behind the title ("Song (Extended Mix) *FREE DL*").
+#: "Out now" needs a gap or a sign in front, "Get Out Now" is a title.
+_NOISE_TAIL_RE = re.compile(
+    r"(?<=\w)(?:\W+free\W*(?:dl|d/l|downloads?)|(?:\s*[^\w\s]\W*|\s{2,})out\s+now)\W*$",
+    re.IGNORECASE,
 )
 
 _LONG_WORDS = frozenset({"extended", "ext", "xtended", "long", "full", "maxi", "12", "club"})
@@ -86,6 +92,27 @@ _VARIANT_KINDS = {
     "demo": "demo",
 }
 _BARE_LENGTH = frozenset({"extended", "original", "radio", "club"})
+#: One of these in only one of two titles = not the same recording, brackets or not.
+VERSION_WORDS = _PLAIN_KINDS | _REMIX_KINDS | frozenset(_VARIANT_KINDS)
+VERSION_WORDS |= {"live", "remixed", "sped", "slowed", "nightcore", "daycore", "reverb", "pitched"}
+VERSION_WORDS |= {"snippet", "preview", "teaser"}
+
+_YEAR_RE = re.compile(r"(?:19|20)\d{2}")
+#: Release words that may share a part with a real note ("Kobalt Remix FREE DL"). What
+#: follows "out now on" is a label, unless a version word is in it.
+_NOISE_WORDS_RE = re.compile(
+    r"\bout now (?:on|via|at)(?: (?!(?:" + "|".join(sorted(VERSION_WORDS)) + r")\b)\S+)+$"
+    r"|\b(?:free ?(?:dl|d l|downloads?)|out now|official|premiere)\b"
+)
+#: With one of these a part is noise when it holds no version note.
+_NOISE_PART_RE = re.compile(r"^out now\b|\b(?:free ?(?:dl|d l|downloads?)|official|premiere)\b")
+#: "NVR012", "Drumcode 123". A part, volume or version number is none: it names the song.
+_CATALOGUE_RE = re.compile(
+    r"^(?!(?:parts?|pt|vol|volume|chapter|chap|episode|ep|no|nr|number|act|scene|side|disc|disk|cd"
+    r"|day|night|track|take|session|level|phase|stage|round|book|step|movement|season|opus|op|"
+    + "|".join(sorted(VERSION_WORDS))
+    + r") ?\d)[a-z]{2,}[a-z0-9]*? ?\d{2,4}[a-z]?$"
+)
 #: Words that say what an edit sounds like, not who made it.
 STYLE_WORDS = frozenset(
     {"techno", "trance", "schranz", "hardtechno", "hard", "house", "rave", "hardgroove", "groove"}
@@ -135,7 +162,7 @@ class TitleParts:
     @property
     def unnamed_edit(self) -> bool:
         """A remix / edit whose maker the title does not name ("(Trance Edit)")."""
-        return self.derived and not (self.remixer - STYLE_WORDS)
+        return self.derived and all(w in STYLE_WORDS or w.isdigit() for w in self.remixer)
 
 
 @dataclass
@@ -153,7 +180,7 @@ def split_names(text: str, parts: _Parts | None = None) -> frozenset[str]:
     """
     names = set()
     for raw in _NAME_SPLIT_RE.split(_PREMIERE_RE.sub("", _GROUP_RE.sub(" ", text))):
-        name = fold(raw).removesuffix(" official")
+        name = _without_noise(fold(raw))
         if parts is not None and _version_in_artist(name, parts):
             continue
         if name and name not in _NOT_A_NAME:
@@ -173,14 +200,25 @@ def _version_in_artist(name: str, parts: _Parts) -> bool:
     return (is_note or words == ["extended"]) and _take_version(words, parts)
 
 
-def _take_version(words: list[str], parts: _Parts) -> bool:
-    """Read ``words`` as a version note. False when they are not one."""
+def _without_noise(folded: str) -> str:
+    return " ".join(_NOISE_WORDS_RE.sub(" ", folded).split())
+
+
+def _take_version(words: list[str], parts: _Parts, *, anywhere: bool = False) -> bool:
+    """Read ``words`` as a version note. False when they are not one.
+
+    A version word counts at the start or end only, with ``anywhere`` also in between.
+    """
+    year = words[-1] if len(words) > 1 and _YEAR_RE.fullmatch(words[-1]) else None
+    words = words[:-1] if year else words
     if words[:1] == ["re"] and words[1:2] == ["edit"]:
         words = ["reedit", *words[2:]]
     words = ["reedit" if w == "re" and "edit" in words else w for w in words]
     kinds = {w for w in words if w in _PLAIN_KINDS | _REMIX_KINDS or w in _VARIANT_KINDS}
-    at_edge = bool(kinds & {words[0], words[-1]}) or (
-        len(words) > 1 and words[-1].isdigit() and words[-2] in kinds
+    at_edge = (
+        anywhere
+        or bool(kinds & {words[0], words[-1]})
+        or (len(words) > 1 and words[-1].isdigit() and words[-2] in kinds)
     )
     if not (kinds and at_edge) and not (len(words) == 1 and words[0] in _BARE_LENGTH):
         return False
@@ -202,7 +240,8 @@ def _take_version(words: list[str], parts: _Parts) -> bool:
         parts.length_kind = parts.length_kind or "original"
     if rest or kinds & _REMIX_KINDS:
         parts.derived = True
-        parts.remixer.update(rest)
+        # The year only tells two remixes apart, "Extended Mix 2024" is no remix.
+        parts.remixer.update(rest, [year] if year else [])
     return True
 
 
@@ -219,9 +258,22 @@ def _take(text: str, parts: _Parts) -> bool:
         if pattern.search(folded):
             parts.variants.add(variant)
             return True
-    if _NOISE_RE.match(folded):
+    words = _without_noise(folded)
+    if not words or _NOISE_RE.match(words):
         return True
-    return _take_version(folded.split(), parts)
+    noisy = _NOISE_PART_RE.search(folded) is not None
+    if _take_version(words.split(), parts, anywhere=noisy):
+        return True
+    return noisy or bool(_CATALOGUE_RE.match(words))
+
+
+def _is_title(segments: list[str], artist: str) -> bool:
+    """ "Nova - Studio 54" by Nova: the last part looks like a catalogue number, but is the song."""
+    return (
+        len(segments) == 2
+        and _CATALOGUE_RE.match(fold(segments[1])) is not None
+        and bool(split_names(segments[0]) & split_names(artist or ""))
+    )
 
 
 @lru_cache(maxsize=65536)
@@ -239,9 +291,11 @@ def parse(title: str, artist: str = "") -> TitleParts:
         text = f"{text[: group.start()]} {kept} {text[group.end() :]}"
 
     segments = [s for s in _DASH_RE.split(text) if s and s.strip()]
-    while len(segments) > 1 and _take(segments[-1], parts):
+    while len(segments) > 1 and not _is_title(segments, artist) and _take(segments[-1], parts):
         segments.pop()
     if segments:
+        # Before the tail check: "Song Extended Mix FREE DL".
+        segments[-1] = _NOISE_TAIL_RE.sub("", segments[-1])
         tail = _PLAIN_TAIL_RE.search(segments[-1])
         if tail and _take(tail.group(1), parts):
             segments[-1] = segments[-1][: tail.start()]

@@ -196,7 +196,7 @@ def _pair(a: titles.Reading, b: titles.Reading, floor: float) -> _Identity | Non
             return None
     if a.stem == b.stem:
         return _Identity(known, 1.0)
-    if _digits(a.stem) != _digits(b.stem):
+    if _digits(a.stem) != _digits(b.stem) or (a.bag ^ b.bag) & titles.VERSION_WORDS:
         return None
     ratio = SequenceMatcher(None, a.stem, b.stem).ratio()
     return _Identity(known, ratio) if ratio >= floor else None

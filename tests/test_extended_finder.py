@@ -66,6 +66,17 @@ def _score(
         "Song (feat. Mira) (Extended Mix)",
         "Song feat. Mira (Extended Mix)",
         "Premiere: Nova - Song (Extended Mix)",
+        "Song (Extended Mix) FREE DOWNLOAD",
+        "Song (Extended Mix) FREE DL",
+        "Song (Extended Mix) *Free DL*",
+        "Song (Extended Mix) - OUT NOW",
+        "Song (Extended Mix) OUT NOW!",
+        "Song Extended Mix FREE DL",
+        "Song (Extended Mix - Free Download)",
+        "Song (Official Extended Mix)",
+        "Song (Extended Mix - Out Now on Kobalt Records)",
+        "Song (Extended Mix 2024)",
+        "Song (Extended Mix) [NVR012]",
     ],
 )
 def test_extended_of_a_radio_edit_is_high(title: str) -> None:
@@ -98,6 +109,18 @@ def test_original_mix_counts_less_than_extended() -> None:
         ("Song (slowed + reverb)", "sped up"),
         ("Song (Nightcore)", "sped up"),
         ("Song (Extended Instrumental Mix)", "instrumental"),
+        ("Song (Kobalt Remix Free Download)", "someone else"),
+        ("Song [Kobalt Remix FREE DL]", "someone else"),
+        ("Song - Kobalt Remix FREE DL", "someone else"),
+        ("Song (Kobalt Remix free download link)", "someone else"),
+        ("Song (Official Kobalt Remix)", "someone else"),
+        ("Song (Out Now on Nova - Kobalt Remix)", "someone else"),
+        ("Song (Premiere: Kobalt Remix)", "someone else"),
+        ("Song (Remix 2024)", "someone else"),
+        ("Song (Bootleg 2024)", "someone else"),
+        ("Song (VIP 2024)", "vip"),
+        ("Song (Instrumental 2020)", "instrumental"),
+        ("Song (Dub 99)", "dub"),
         ("Song (Radio Edit)", "short version"),
         ("Another Song Entirely", "Another song"),
     ],
@@ -106,6 +129,35 @@ def test_other_versions_are_no_hit(title: str, part: str) -> None:
     hit = _score(title, "Nova", 380.0)
     assert hit.band is None
     assert part in hit.reason
+
+
+@pytest.mark.parametrize(
+    "own", ["Song (Kobalt Remix - Free DL)", "Song (Remix 2024)", "Song (Official Dub)"]
+)
+def test_the_original_is_no_hit_for_a_remix(own: str) -> None:
+    assert _score("Song (Extended Mix)", "Nova", 380.0, mine=(own, "Nova", 200.0)).band is None
+
+
+@pytest.mark.parametrize("title", ["Song [Free DL]", "Song (Official Video)", "Song (Mix 2024)"])
+def test_noise_alone_is_the_same_song(title: str) -> None:
+    assert _score(title, "Nova", 380.0).band == "medium"
+
+
+@pytest.mark.parametrize("word", ["Remix", "Live", "Dub", "VIP", "Cover", "Kobalt Edit"])
+def test_version_word_without_brackets_on_a_long_title(word: str) -> None:
+    long_title = "Never Gonna Leave You Alone Tonight"
+    mine = (long_title, "Nova", 200.0)
+    assert _score(f"{long_title} {word}", "Nova", 380.0, mine=mine).band is None
+    assert (
+        _score(long_title, "Nova", 380.0, mine=(f"{long_title} {word}", "Nova", 200.0)).band is None
+    )
+    assert _score("Never Gonna Leave You Alone Tonigth", "Nova", 380.0, mine=mine).band == "medium"
+
+
+def test_remixes_of_two_years_differ_and_a_year_is_no_maker() -> None:
+    mine = ("Song (Remix 2023)", "Nova", 200.0)
+    assert _score("Song (Extended Remix 2024)", "Nova", 380.0, mine=mine).band is None
+    assert _score("Song (Extended Remix 2023)", "Nova", 380.0, mine=mine).band == "medium"
 
 
 def test_same_remix_longer_is_a_hit() -> None:
@@ -184,14 +236,33 @@ def test_not_longer_or_a_set(length: float) -> None:
     assert _score("Song (Extended Mix)", "Nova", length).band is None
 
 
-def test_other_numbers_are_another_song() -> None:
-    mine = ("Chapter Number 1", "Nova", 200.0)
-    assert _score("Chapter Number 2", "Nova", 380.0, mine=mine).band is None
+@pytest.mark.parametrize(
+    ("own", "other"),
+    [
+        ("Chapter Number 1", "Chapter Number 2"),
+        ("Theme (Part 10)", "Theme (Part 11)"),
+        ("Theme (Vol 10)", "Theme (Vol 11) (Extended Mix)"),
+        ("Theme (Vol. 10)", "Theme [Vol. 11]"),
+        ("Theme - Pt.10", "Theme - Pt.11"),
+        ("Theme", "Theme (Part 10)"),
+        ("Nova - Studio 54", "Nova - Area 51"),
+        ("Get Out Now", "Get (Extended Mix)"),
+    ],
+)
+def test_other_numbers_are_another_song(own: str, other: str) -> None:
+    assert _score(other, "Nova", 380.0, mine=(own, "Nova", 200.0)).band is None
+
+
+def test_the_same_number_is_the_same_song() -> None:
+    for own in ("Theme (Part 10)", "Nova - Studio 54"):
+        hit = _score(f"{own} (Extended Mix)", "Nova", 380.0, mine=(own, "Nova", 200.0))
+        assert hit.band == "high"
 
 
 def test_version_note_in_the_artist_field() -> None:
     assert _score("Song", "Nova, Extended Mix", 380.0).band == "high"
     assert _score("Song", "Nova, Kobalt Rework", 380.0).band is None
+    assert _score("Song", "Nova, Kobalt Rework FREE DL", 380.0).band is None
 
 
 def test_upload_by_someone_else_is_not_high() -> None:
