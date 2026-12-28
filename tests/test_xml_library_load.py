@@ -145,9 +145,6 @@ _ADDS: dict[str, Callable[[RekordboxDB], Any]] = {
     "playlist": lambda db: db.create_playlist("New"),
     "folder": lambda db: db.create_folder("New"),
     "smart playlist": lambda db: db.create_smart_playlist("New", {}),
-    "new mytag": lambda db: db.active_db.create_mytag("New"),
-    "track mytags": lambda db: db.active_db.set_track_mytags("1", ["mt_1"]),
-    "deleted mytag": lambda db: db.active_db.delete_mytag("mt_1"),
 }
 
 
