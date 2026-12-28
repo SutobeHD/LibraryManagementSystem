@@ -12,3 +12,8 @@
     two different options, when two waiting questions belong to one plan, or
     when a plan at the approval gate has no question. A plan that comes back
     after a rework needs a new one, even on the same day.
+  - Changed: after a click the card stays at its place as a short row with the
+    stored answer and "Zurücknehmen"; before, the only confirmation was in a
+    box at the top of the section.
+  - Changed: the section says what a click does before the first one, the plan
+    summaries are in German, and long feature names wrap instead of being cut.

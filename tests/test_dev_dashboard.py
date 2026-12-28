@@ -27,6 +27,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import decision_answers as da  # noqa: E402
 import dev_dashboard as dd  # noqa: E402
 import feature_map as fm  # noqa: E402
 
@@ -1105,6 +1106,7 @@ def test_later_sets_a_question_aside_until_it_is_answered_or_taken_back(live: Li
     assert (ids("open"), ids("later"), ids("answered")) == (["many"], ["one"], [])
     assert kpis() == (1, 1, 1)  # no longer waiting for the user, but not committed either
     aside = live.decisions()["later"][0]
+    assert aside["aside"] is False  # it was open before the click, its answer is shown there
     assert aside["undo"] is True and aside["optionen"] == ["A: so", "B: anders"]
     assert live.post({"id": "one", "later": True})[0] == 409
 
@@ -1171,6 +1173,11 @@ def test_a_plan_at_the_gate_counts_once(live: Live) -> None:
         ".github.io/LibraryManagementSystem/research/mockups/plan-a.html"
     )
     assert d["open"][0]["summary"] == "- **Goal:** x"
+    german = GATE_QUESTION + 'zusammenfassung = """\n- **Was es macht:** y\n"""\n'
+    live.path.write_text(DECISIONS + german, encoding="utf-8")
+    german_state = dd.decisions_state(_registry(), live.path)  # past the cache of the source
+    assert german_state["open"][0]["summary"] == "- **Was es macht:** y"
+    live.path.write_text(DECISIONS + GATE_QUESTION, encoding="utf-8")
     assert [(g["slug"], g["mockup_url"]) for g in d["unasked"]] == [("plan-b", "")]
     assert live.post({"id": "plan-a", "later": True})[0] == 200
     assert waiting() == (2, 1)
@@ -1415,7 +1422,7 @@ def test_gate_question_shows_plan_links_and_escaped_summary(
     assert "Die Frage dazu fehlt noch" in html["pipeline-body"]
     assert "Deine Antwort: <b>Freigeben</b>" in html["pipeline-body"]
     assert "/approve" not in html["pipeline-body"]
-    assert ("ein Klick" in html["wartet-sub"]) is bool(token)
+    assert ("Ein Klick" in html["wartet-sub"]) is bool(token)
     assert ("nur auf der laufenden Seite" in html["wartet-sub"]) is not bool(token)
     if token:
         assert waiting.count('data-act="later"') == 3  # not on the one already set aside
@@ -1553,6 +1560,48 @@ datum = "2026-12-01"
     assert raw == [] and unseen == []  # every payload rendered, every one escaped
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+@pytest.mark.parametrize("token", [{}, {"answer_token": "t"}], ids=["snapshot", "live"])
+def test_a_stored_answer_stays_where_its_question_was(tmp_path: Path, token: dict) -> None:
+    def question(did: str, status: str) -> str:
+        return (
+            f'\n[[decision]]\nid = "{did}"\nfrage = "F {did}?"\noptionen = ["Ja", "Nein"]\n'
+            f'status = "{status}"\ndatum = "2026-12-02"\n'
+        )
+
+    ids = {"a": "offen", "b": "offen", "c": "offen", "d": "offen"}
+    ids |= {"e": "zurueckgestellt", "f": "zurueckgestellt"}
+    head = "".join(question(k, v) for k, v in ids.items())
+    now = da.set_answer(head, "b", "Nein <b>", "2026-12-03")
+    now = da.set_answer(da.set_later(now, "c", "2026-12-03"), "e", "Ja", "2026-12-03")
+    path = tmp_path / "_decisions.toml"
+    path.write_text(now, encoding="utf-8")
+    board = _stub_board()
+    registry = dd.registry_state(_registry())
+    registry["decisions"] = dd.decisions_state(_registry(), path, head)
+    board.sources["registry"] = dd.Source("registry", 10, lambda: registry)
+    html = _render(tmp_path, {**board.state(), **token})["wartet-body"]
+
+    box, _, rest = html.partition('<div class="decs">')
+    shown = re.findall(r'<article class="(dec[^"]*)"[^>]* data-dec="(\w)"', rest)
+    # b and c left a row between a and d; c has its card in the group, e was answered in there.
+    assert shown == [
+        ("dec", "a"),
+        ("dec saved", "b"),
+        ("dec saved", "c"),
+        ("dec", "d"),
+        ("dec", "c"),
+        ("dec saved", "e"),
+        ("dec", "f"),
+    ]
+    assert rest.index("Zurückgestellt (2)") > rest.index('id="frage-d"')
+    assert all(html.count(f'id="frage-{k}"') == 1 for k in ids)
+    assert "Gespeichert: <b>Nein &lt;b&gt;</b>" in rest
+    assert "3 Antworten gespeichert." in box and "_decisions.toml" not in box
+    assert rest.count(">Zurücknehmen</button>") == (3 if token else 0)
+    assert ("kannst du sie zurücknehmen" in box) is bool(token)
+
+
 # Renders the live state, fires clicks on fake cards and prints what the page sent and showed.
 _CLICK_HARNESS = r"""
 const fs = require("fs");
@@ -1569,13 +1618,18 @@ const el = (id) => els[id] || (els[id] = {
   setAttribute() {}, getAttribute: () => null, replaceChildren() {},
 });
 el("initial-state").textContent = "null";
+const focused = [], scrolled = [];
 const node = (cls) => ({ dataset: {}, value: "", textContent: "", attrs: {}, disabled: false,
   classList: { contains: (c) => c === cls }, setAttribute(k, v) { this.attrs[k] = v; } });
 function card(id, buttons) {
   const c = { dataset: { dec: id }, own: node("own"), err: node("dec-err"), buttons: {} };
   c.querySelector = (s) => (s === ".own" ? c.own : c.err);
   c.querySelectorAll = () => Object.values(c.buttons);
-  c.own.closest = () => c;
+  c.own.closest = (s) => (s === ".pend" ? null : c);
+  // Not connected: the redraw has replaced the card that was clicked.
+  Object.assign(c, { isConnected: false, tops: [], closest: () => null, contains: () => false,
+    getBoundingClientRect: () => ({ top: c.tops.shift() || 0 }), setAttribute() {},
+    focus() { focused.push(id); } });
   for (const [act, value] of buttons) {
     const b = node("btn");
     Object.assign(b.dataset, { act, value });
@@ -1588,8 +1642,8 @@ const one = card("one", [["pick", "A: so"], ["later", ""], ["undo", ""], ["save"
 const many = card("many", [["toggle", "A"], ["toggle", "B"], ["toggle", "C"], ["save", ""]]);
 // "many" was set aside and is not committed: it is also an entry of the "gespeichert" block.
 const entry = card("many", [["undo", ""]]);
+entry.closest = (s) => (s === ".pend" ? {} : null);
 entry.querySelector = (s) => (s === ".own" ? null : entry.err);
-const focused = [];
 const anchor = (href) => ({ tagName: "A", dataset: {}, classList: { contains: () => false },
   closest: (s) => (s === "[data-dec]" ? one : {}), getAttribute: () => href, focus() { focused.push(href); } });
 const links = [anchor("/mockup"), anchor("/plan")];
@@ -1604,7 +1658,7 @@ let polls = 0, refuse = false;
 const timers = [];
 const ctx = {
   document, console, AbortController, AbortSignal,
-  window: { innerWidth: 1280, innerHeight: 900, addEventListener() {} },
+  window: { innerWidth: 1280, innerHeight: 900, addEventListener() {}, scrollBy: (o) => scrolled.push(o.top) },
   setTimeout: (fn) => { timers.push(fn); return timers.length; }, setInterval: () => 0,
   clearTimeout() {}, clearInterval() {},
   fetch: async (url, opt) => {
@@ -1651,10 +1705,17 @@ const click = async (c, key) => { on["wartet-body:click"]({ target: c.buttons[ke
   one.own.value = "";  // the undo redraws the card, the draft fills it again
   await click(one, "undo");
   const undone = { text: one.own.value, disabled: one.buttons.undo.disabled };
+  // The box above grew by 40 px: the page follows, and the focus lands on what the click left.
+  focused.length = scrolled.length = 0;
+  state.decisions.open.find((d) => d.id === "many").frage = "Zwei neu?";
+  many.tops = [300, 340];
+  await click(many, "save");
+  const landed = { focused: [...focused], scrolled: [...scrolled] };
+  focused.length = 0;
   document.activeElement = links[1];
   state.decisions.open.find((d) => d.id === "one").frage = "Neu?";  // the reload redraws
   await click(one, "A: so");
-  console.log(JSON.stringify({ html, sent, pressed, failed, kept, undone, focused, polled: polls - before }));
+  console.log(JSON.stringify({ html, sent, pressed, failed, kept, undone, landed, focused, polled: polls - before }));
 })();
 """
 
@@ -1698,11 +1759,13 @@ def test_clicks_on_the_page_send_the_answer(tmp_path: Path) -> None:
     later = {"id": "one", "later": True}
     noted = {**single, "text": "erst nächste Woche"}
     undo = {"id": "one", "undo": True}
-    assert bodies == [multi, multi, single, single, reworded, later, undo, noted]
+    empty = {"id": "many", "optionen": [], "text": ""}
+    assert bodies == [multi, multi, single, single, reworded, later, undo, empty, noted]
+    assert out["landed"] == {"focused": ["many"], "scrolled": [40]}
     assert out["kept"] == out["undone"] == {"text": "erst nächste Woche", "disabled": False}
     assert out["focused"] == ["/plan"]  # a focused link has the focus again after the redraw
     assert all(s["method"] == "POST" for s in out["sent"])
     assert all(s["headers"]["X-Dashboard-Token"] == "tok" for s in out["sent"])
     assert out["html"].count('data-act="later"') == 2
     assert out["html"].count("Auswahl speichern</button>") == 1
-    assert out["polled"] == 7  # the page reloads after each stored answer
+    assert out["polled"] == 8  # the page reloads after each stored answer

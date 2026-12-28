@@ -25,7 +25,7 @@ Design:
 - Stdlib only. Imports scripts/feature_map.py and scripts/pipeline_status.py, never the app.
   Writes: the --html file, feature_map's own cache in the git dir, and on a click
   docs/features/_decisions.toml (scripts/decision_answers.py). Never a git commit: an answer
-  stays "gespeichert, noch nicht übernommen" on the page while it differs from HEAD.
+  stays on the page as saved, with a way back, while it differs from HEAD.
 - POST /api/answer needs the per-process token from /api/state (a foreign page cannot read it),
   an own Origin and a JSON body. A static snapshot has no token, so it shows no buttons.
 - "Waiting" counts the open questions plus the plans at the gate that no question covers yet:
@@ -650,17 +650,23 @@ def decisions_state(reg: fm.Registry, path: Path | None = None, head: str | None
     with contextlib.suppress(OSError, UnicodeDecodeError):
         text = path.read_text(encoding="utf-8")
     pending = da.pending_answers(text, head) if head is not None else {}
+    # Where a question stood before the click: its answer is shown at that place.
+    order = {e.get("id"): i for i, e in enumerate(da.parse_entries(text))} if items else {}
+    before = {e.get("id"): e.get("status") for e in da.parse_entries(head)} if pending else {}
     plans, research = fm.gate_plans(), fm._research_index()
     for d in items:
         d["mehrfach"] = bool(d["mehrfach"] and d["optionen"])
         d["optionen"] = fm.question_options(d["optionen"], d["empfehlung"])
         if d["gate"]:
             d.update(plan_info(d["gate"], plans, research))
+            d["summary"] = d["zusammenfassung"] or d["summary"]
         f = reg.features.get(d["feature"]) if d["feature"] else None
         d["feature_name"] = f.name if f else ""
         d["feature_phase"] = f.phase if f else ""
         d["pending"] = d["id"] in pending
         d["undo"] = pending.get(d["id"], False)
+        d["pos"] = order.get(d["id"], 0) + (0 if d["gate"] else len(items))
+        d["aside"] = before.get(d["id"]) == "zurueckgestellt"
     try:
         rel = path.relative_to(REPO).as_posix()
     except ValueError:
@@ -1796,6 +1802,9 @@ div.opts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin
 .sum ul { margin: 4px 0; padding-left: 18px; }
 .sum li { margin: 4px 0; }
 .sum p { margin: 4px 0; }
+.dec.saved { align-self: start; border-left-color: var(--good); font-size: 13px; }
+.dec.saved h4 { margin: 0 0 4px; font-size: 13px; font-weight: 400; color: var(--ink-2); }
+.dec.saved .btn { margin-top: 6px; }
 .later-g { margin: 12px 0 0; }
 .later-g > .decs { margin-top: 8px; }
 .later-g .dec { border-left-color: var(--line-3); }
@@ -1812,6 +1821,7 @@ div.opts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin
 .rec { font-size: 13px; padding: 6px 10px; border-radius: 6px; background: var(--amber-bg); border: 1px solid var(--amber-line); }
 .rec b { display: block; color: var(--amber); font-size: 11.5px; }
 .df { margin-top: 8px; font-size: 12px; }
+.df .chip.f { max-width: 100%; white-space: normal; overflow-wrap: anywhere; border-radius: 10px; }
 /* pipeline */
 .gates { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; margin-bottom: 6px; }
 .gate { border: 1px solid var(--amber-line); border-left: 4px solid var(--amber); background: var(--amber-bg); border-radius: 10px; padding: 10px 14px; }
@@ -2030,7 +2040,7 @@ function kpisHTML(s) {
   out.push(kpi("#laeufe", "Agents laufen", n(a.running), `${n(a.runs_running)} von ${n(a.runs)} ${s1(a.runs, "Lauf", "Läufen")} aktiv`));
   const wait = waiting(k);
   out.push(kpi("#wartet", "Wartet auf dich", n(wait),
-    `${n(k.decisions_open)} ${s1(k.decisions_open, "Frage", "Fragen")}${k.gates_unasked ? ` · ${n(k.gates_unasked)} ${s1(k.gates_unasked, "Plan", "Pläne")} ohne Frage` : ""}${k.decisions_later ? ` · ${n(k.decisions_later)} zurückgestellt` : ""}${k.decisions_pending ? ` · <span class="warn-t">${n(k.decisions_pending)} noch nicht übernommen</span>` : ""}`,
+    `${n(k.decisions_open)} ${s1(k.decisions_open, "Frage", "Fragen")}${k.gates_unasked ? ` · ${n(k.gates_unasked)} ${s1(k.gates_unasked, "Plan", "Pläne")} ohne Frage` : ""}${k.decisions_later ? ` · ${n(k.decisions_later)} zurückgestellt` : ""}${k.decisions_pending ? ` · <span class="warn-t">${n(k.decisions_pending)} noch nicht abgeholt</span>` : ""}`,
     wait ? "hot" : ""));
   return out.join("");
 }
@@ -2395,15 +2405,24 @@ function decCard(x) {
   return `<article class="dec" id="frage-${esc(x.id)}" data-dec="${esc(x.id)}"><div class="dec-h">${state}<span class="date">${esc(fmtDay(x.datum) || x.datum)}</span><code>${esc(x.id)}</code></div><h4>${esc(x.frage)}</h4>${x.erklaerung ? `<p class="exp">${esc(x.erklaerung)}</p>` : ""}${x.gate ? planHTML(x, x.id) : ""}${rec}${opts}${form}${feat}</article>`;
 }
 const unaskedCard = (g) => `<article class="dec"><div class="dec-h">${chip("Freigabe", "warn")}<code>${esc(g.slug)}</code></div><h4>Plan wartet auf deine Freigabe: ${esc(g.name || g.slug)}</h4><p class="exp">Die Frage zum Anklicken fehlt noch. Claude muss sie erst nachtragen.</p>${planHTML(g, `gate-${g.slug}`)}</article>`;
+const undoButton = (x) => (x.undo && canAnswer() ? `<button type="button" class="btn" data-act="undo">Zurücknehmen</button><p class="dec-err" role="alert"></p>` : "");
+/* What is left of a card after the click, at the same place. A question set aside has its card in
+   the group below, and that one keeps the id for links. */
+function savedRow(x) {
+  const later = x.status === "zurueckgestellt";
+  const what = later ? "<div>Auf später gelegt. Die Frage steht jetzt unten bei „Zurückgestellt“.</div>"
+    : `<div class="ans">Gespeichert: <b>${esc(x.antwort)}</b></div><div class="muted">Claude übernimmt das in der nächsten Sitzung.</div>`;
+  return `<article class="dec saved"${later ? "" : ` id="frage-${esc(x.id)}"`} data-dec="${esc(x.id)}"><h4>${esc(x.frage)}</h4>${what}${undoButton(x)}</article>`;
+}
 function pendingHTML(d) {
-  if (!d.head_known) return note(`Ob Antworten schon in git sind, ist gerade nicht lesbar (<code>git show HEAD:${esc(d.file)}</code>).`);
+  if (!d.head_known) return note("Ob Claude deine Antworten schon abgeholt hat, ist gerade nicht lesbar.");
   if (!d.changed) return "";
   const list = [...d.answered, ...d.later].filter((x) => x.pending);
-  const what = list.length
-    ? `${n(list.length)} ${s1(list.length, "Eintrag steht", "Einträge stehen")} nur in der Datei`
-    : "Geändert ist die Datei";
-  const items = list.map((x) => `<li data-dec="${esc(x.id)}"><b>${esc(x.frage)}</b><div class="ans">${x.status === "zurueckgestellt" ? "Später (zurückgestellt)" : esc(x.antwort)}</div>${x.undo && canAnswer() ? `<button type="button" class="btn" data-act="undo">Zurücknehmen</button><p class="dec-err" role="alert"></p>` : ""}</li>`).join("");
-  return `<div class="pend" role="status"><b class="warn-t">gespeichert, noch nicht übernommen</b> \u2013 ${what} <code>${esc(d.file)}</code> in diesem Checkout, noch in keinem Commit. Eine Claude-Sitzung muss das übernehmen.${items ? `<ul>${items}</ul>` : ""}</div>`;
+  if (!list.length) return note("An den Fragen wurde etwas geändert, das Claude noch nicht übernommen hat.");
+  const one = list.length === 1;
+  const back = canAnswer() && list.some((x) => x.undo) ? ` Bis dahin kannst du sie zurücknehmen.` : "";
+  const items = list.map((x) => `<li data-dec="${esc(x.id)}"><b>${esc(x.frage)}</b><div class="ans">${x.status === "zurueckgestellt" ? "Später (zurückgestellt)" : esc(x.antwort)}</div>${undoButton(x)}</li>`).join("");
+  return `<div class="pend" role="status"><b class="warn-t">${one ? "Gespeichert." : `${n(list.length)} Antworten gespeichert.`}</b> Claude hat ${one ? "die Antwort" : "sie"} noch nicht abgeholt; das passiert in der nächsten Sitzung.${back}<ul>${items}</ul></div>`;
 }
 
 /* Typed text and ticked options of a card survive a redraw; an error stays until the next try. */
@@ -2436,21 +2455,41 @@ function applyDrafts() {
 function controlKey(e) {
   if (!e || !e.classList || !e.closest || !e.closest("#wartet-body")) return "";
   const card = e.closest("[data-dec]"), d = e.dataset || {};
+  const box = card && card.closest(".pend") ? "box " : "";
   const what = e.classList.contains("own") ? "own" : d.act ? `${d.act} ${d.value || ""}` : e.tagName === "SUMMARY" ? `s ${e.parentNode.dataset.key || ""}` : e.tagName === "A" ? `a ${e.getAttribute("href")}` : "";
-  return what && `${card ? card.dataset.dec : ""} ${what}`;
+  return what && `${box}${card ? card.dataset.dec : ""} ${what}`;
 }
+/* The card of the last stored click, until the redraw that shows the result. */
+let landed = null;
+/* Questions answered from the group "Zurückgestellt" in this page view. */
+const fromLater = new Set();
+const spotOf = (id) => [...$("wartet-body").querySelectorAll("[data-dec]")].find((c) => c.dataset.dec === id && !c.closest(".pend"));
 function putDecisions(html) {
   const a = document.activeElement, key = controlKey(a);
   const at = key && a.classList.contains("own") ? [a.selectionStart, a.selectionEnd] : null;
-  if (!put("wartet-body", html)) return;
+  const hit = landed;
+  const old = hit && (hit.card.isConnected ? hit.card : spotOf(hit.id));
+  const top = old ? old.getBoundingClientRect().top : 0;
+  const mine = hit && (!a || a === document.body || hit.card.contains(a));
+  if (!put("wartet-body", html)) {
+    if (hit && !hit.card.isConnected) landed = null;  // a poll was faster and has shown it already
+    return;
+  }
+  landed = null;
   applyDrafts();
+  // The result stays under the pointer, also when the box above it grew.
+  const now = old && spotOf(hit.id);
+  if (now) {
+    window.scrollBy({ top: now.getBoundingClientRect().top - top, behavior: "instant" });
+    if (mine) { now.setAttribute("tabindex", "-1"); now.focus({ preventScroll: true }); return; }
+  }
   if (!key) return;
   const e = [...$("wartet-body").querySelectorAll(".own, [data-act], summary, a")].find((x) => controlKey(x) === key);
   if (!e) return;
   e.focus({ preventScroll: true });
   if (at) e.setSelectionRange(at[0], at[1]);
 }
-async function sendAnswer(id, body) {
+async function sendAnswer(id, body, card) {
   const d = draftOf(id);
   if (d.busy) return;
   d.busy = true; d.err = "";
@@ -2463,7 +2502,11 @@ async function sendAnswer(id, body) {
     if (!r.ok) throw new Error(res.error || `HTTP ${r.status}`);
     // "Später" and its undo keep what was typed or ticked: the card is still there to be answered.
     if (body.later || body.undo) { d.busy = false; applyDrafts(); }
-    else { drafts.delete(id); opened.delete(`note-${id}`); }
+    else {
+      drafts.delete(id); opened.delete(`note-${id}`);
+      if (card.closest(".later-g")) fromLater.add(id); else fromLater.delete(id);
+    }
+    landed = card.closest(".pend") ? null : { id, card };
     reload();
   } catch (e) {
     d.err = `Nicht gespeichert: ${(e && e.message) || e}`;
@@ -2483,25 +2526,33 @@ $("wartet-body").addEventListener("click", (e) => {
   if (act === "toggle") {
     if (!d.picks.delete(b.dataset.value)) d.picks.add(b.dataset.value);
     applyDrafts();
-  } else if (act === "undo") sendAnswer(id, { undo: true });
-  else if (act === "later") sendAnswer(id, { later: true });
-  else sendAnswer(id, { optionen: act === "pick" ? [b.dataset.value] : [...d.picks], text: d.text });
+  } else if (act === "undo") sendAnswer(id, { undo: true }, card);
+  else if (act === "later") sendAnswer(id, { later: true }, card);
+  else sendAnswer(id, { optionen: act === "pick" ? [b.dataset.value] : [...d.picks], text: d.text }, card);
 });
 function decisionsHTML(s) {
   const d = s.decisions;
   if (!d) return srcNote("registry", "Registry") || note("Keine Registry-Daten.");
   const k = s.kpis || {};
   setText("wartet-n", waiting(k) || "");
-  setText("wartet-sub", canAnswer() ? "ein Klick auf eine Antwort genügt" : "beantworten geht nur auf der laufenden Seite");
+  setText("wartet-sub", canAnswer()
+    ? "Ein Klick speichert deine Antwort, bei „Mehrere möglich“ erst „Auswahl speichern“. Es passiert noch nichts an deiner Sammlung; Claude setzt es in der nächsten Sitzung um. Bis dahin kannst du jede Antwort zurücknehmen."
+    : "beantworten geht nur auf der laufenden Seite");
   const errs = d.errors.length ? `<div class="errbox"><b>${n(d.errors.length)} ${s1(d.errors.length, "Fehler", "Fehler")} in <code>${esc(d.file)}</code></b><ul>${d.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>` : "";
-  const cards = d.unasked.map(unaskedCard).join("") + d.open.map(decCard).join("");
-  const open = cards ? `<div class="decs">${cards}</div>` : note("Keine offenen Fragen.", "ok");
-  const later = d.later.length ? `<details class="later-g" data-key="later"><summary>Zurückgestellt (${n(d.later.length)})</summary><div class="decs">${d.later.map(decCard).join("")}</div></details>` : "";
+  // An answer that Claude has not picked up yet stays where its question was.
+  const saved = [...d.answered, ...d.later].filter((x) => x.pending);
+  const below = (x) => x.status !== "zurueckgestellt" && (x.aside || fromLater.has(x.id));
+  const draw = (cards, rows) => [...cards.map((x) => [x.pos, decCard(x)]), ...rows.map((x) => [x.pos, savedRow(x)])]
+    .sort((a, b) => a[0] - b[0]).map((x) => x[1]).join("");
+  const cards = d.unasked.map(unaskedCard).join("") + draw(d.open, saved.filter((x) => !below(x)));
+  const open = (d.open.length || d.unasked.length ? "" : note("Keine offenen Fragen.", "ok")) + (cards ? `<div class="decs">${cards}</div>` : "");
+  const aside = draw(d.later, saved.filter(below));
+  const later = aside ? `<details class="later-g" data-key="later"><summary>Zurückgestellt (${n(d.later.length)})</summary><div class="decs">${aside}</div></details>` : "";
   const settled = d.answered.filter((x) => !x.pending);
   const done = settled.length
     ? `<h3 class="sub">Beantwortet <span class="n">${n(settled.length)}</span></h3><div class="scroll"><table class="tbl"><thead><tr><th>Frage</th><th>Antwort</th><th class="num">Datum</th></tr></thead><tbody>${settled.map((x) => `<tr><td>${esc(x.frage)}${x.feature ? `<span class="sub-t"><code>${esc(x.feature)}</code></span>` : ""}</td><td class="ans">${esc(x.antwort)}</td><td class="num">${esc(fmtDay(x.datum) || x.datum)}</td></tr>`).join("")}</tbody></table></div>`
     : "";
-  const src = `<p class="hint">Quelle <code>${esc(d.file)}</code> · ${canAnswer() ? "ein Klick auf eine Antwort oder „Später“ speichert sofort dorthin, ohne Commit" : "beantworten geht nur auf der laufenden Seite, nicht im Schnappschuss"}.</p>`;
+  const src = `<p class="hint">Quelle <code>${esc(d.file)}</code></p>`;
   return errs + pendingHTML(d) + open + later + done + src;
 }
 

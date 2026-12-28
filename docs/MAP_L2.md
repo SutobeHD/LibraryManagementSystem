@@ -5694,6 +5694,7 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `test_render_page_embeds_state_without_breaking_the_script_block()`
 - `test_gate_question_shows_plan_links_and_escaped_summary()`
 - `test_page_escapes_hostile_text_in_every_section()`
+- `test_a_stored_answer_stays_where_its_question_was()`
 - `test_clicks_on_the_page_send_the_answer()`
 
 ### `tests/test_download_names_route.py`

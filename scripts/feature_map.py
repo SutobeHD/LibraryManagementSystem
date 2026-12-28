@@ -192,6 +192,7 @@ DECISION_KEYS = {
     "datum",
     "feature",
     "erklaerung",
+    "zusammenfassung",
     "mehrfach",
     "gate",
 }
@@ -626,6 +627,7 @@ def load_decisions(
                 "id": did,
                 "frage": frage,
                 "erklaerung": str(raw.get("erklaerung", "")).strip(),
+                "zusammenfassung": str(raw.get("zusammenfassung", "")).strip(),
                 "optionen": optionen,
                 "mehrfach": mehrfach,
                 "empfehlung": str(raw.get("empfehlung", "")).strip(),
