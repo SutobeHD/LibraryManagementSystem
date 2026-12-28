@@ -113,7 +113,7 @@ const Player = ({ track, onClose }) => {
     const [oldPathGone, setOldPathGone] = useState(false);
     // { track, time } while a new path, or the track of a player that is back, loads
     const resumeRef = useRef(recalled && { track, time: recalled.time });
-    const startedRef = useRef(null); // the track the last play() / pause() was meant for
+    const startedRef = useRef(null); // the track the last play() was meant for
     const loadedTrack = useLoadedRow(track, !oldPathGone);
 
     const isStreaming = (t) => {
@@ -133,6 +133,8 @@ const Player = ({ track, onClose }) => {
         if (loadedTrack) {
             setPlaying(!isStreaming(loadedTrack));
             setProgress(0);
+            // until the file says it itself; a file that cannot be loaded never does
+            setDuration(parseFloat(loadedTrack.TotalTime) || 0);
         }
     }, [loadedTrack]);
 
@@ -142,12 +144,12 @@ const Player = ({ track, onClose }) => {
 
     useEffect(() => {
         const audio = audioRef.current;
-        startedRef.current = loadedTrack;
         if (!audio || isStreaming(loadedTrack)) return;
         if (!playing) {
             audio.pause();
             return;
         }
+        startedRef.current = loadedTrack;
         // A failed element rejects play() at once; reload so pressing play retries the source.
         if (audio.error) audio.load();
         audio.play().catch((e) => {

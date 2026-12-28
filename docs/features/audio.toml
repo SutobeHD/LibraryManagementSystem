@@ -16,7 +16,7 @@ desc = "<audio>-Player: Play/Pause/Volume, Drag-Seek, amber Mirror-Scrubber."
 paths = ["frontend/src/components/Player.jsx", "frontend/src/components/shared/seededWaveform.js", "frontend/src/utils/playerState.js", "frontend/src/utils/playerState.test.js"]
 depends_on = ["audio-stream-route"]
 todo = ["Abspielen in WebView2 (Tauri) nicht geprüft", "Knopf bei Medientasten/Headset und Rückkehr aus Editor/Ranking im echten Browser prüfen"]
-notes = "Fix 2026-12-28 (fix/player-button-state): Knopf folgt onPlay/onPause des <audio>; Rückkehr aus Editor/Ranking behält Pause und Position. Beleg: echter Player.jsx mit react-dom auf simuliertem <audio>, main 13/23, Branch 23/23; 7 node-Tests; echter Browser offen. PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): MP3/AIFF/FLAC/M4A/WAV spielen im Browser; Pause, Sprung per Waveform, Lautstärke. Scrubber-Waveform ist eine seeded Pseudo-Kurve, keine echte Analyse."
+notes = "Fix 2026-12-28 (fix/player-button-state): Knopf folgt onPlay/onPause des <audio>; Rückkehr aus Editor/Ranking behält Pause und Position. Beleg: echter Player.jsx mit react-dom auf simuliertem <audio>, main 13/23, Branch 23/23; 7 node-Tests; echter Browser offen. Länge kommt beim Trackwechsel aus der Zeile (TotalTime), bis die Datei sie nennt: bei fehlender Datei stand vorher die Länge des vorigen Tracks da. PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): MP3/AIFF/FLAC/M4A/WAV spielen im Browser; Pause, Sprung per Waveform, Lautstärke. Scrubber-Waveform ist eine seeded Pseudo-Kurve, keine echte Analyse."
 
 [[feature]]
 id = "audio-stream-route"
