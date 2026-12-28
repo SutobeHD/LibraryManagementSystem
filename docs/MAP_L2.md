@@ -2046,6 +2046,7 @@ USB Device Manager for Rekordbox Editor Pro.
 
 - `StickNotConnectedError` — The profile's stick is not in a fresh scan; its stored drive letter must not be used.
 - `StickUnclearError` — The stored drive hangs and another drive has the id: that one may be an image copy.
+- `NoStickToInitializeError` — Nothing is at the drive or folder that should get a new library.
 - `DuplicateStickIdError` — Two connected volumes share a serial (one is an image of the other): no way to pick.
 - `refuse_reason_for_format()` — Why ``drive`` must not be formatted, or None if it may be.
 - `locked_sync()` — Req 24: Prevent concurrent access via explicit lock file.
@@ -3141,6 +3142,7 @@ Frontend-wide constants.
 - `USB_METADATA_SYNC_TIMEOUT_MS()` — Axios timeout for the USB metadata sync (POST /api/usb/sync sync_type=metadata).
 - `USB_STICK_READ_TIMEOUT_MS()` — Axios timeouts for calls that first scan every drive for the picked stick (up to 4 s, twice when a …
 - `USB_STICK_WRITE_TIMEOUT_MS()`
+- `USB_SYNC_NOTICE_TOAST_MS()` — How long the toast of a USB sync stays that failed or ended with warnings (lost play history, skipp…
 - `METADATA_SYNC_CONFLICT_ROWS()` — Conflict rows the metadata sync result lists before "+ N more".
 - `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
 - `LIBRARY_NOTICE_TOAST_MS()`
@@ -9052,6 +9054,29 @@ USB actions only touch the stick the user picked, never the one that got its old
 - `test_unknown_device_is_still_404()`
 - `test_only_sync_and_preview_create_a_profile()`
 - `test_drive_roots_and_folders_are_told_apart()`
+
+### `tests/test_usb_sync_result.py`
+
+What a USB sync, Sync All and Initialize report at the end is what happened.
+
+- `writers()` — The events of both writers; a test changes them.
+- `scan()` — The connected devices.
+- `test_history_note_and_counts_reach_the_answer()`
+- `test_warnings_reach_the_answer()`
+- `test_skipped_tracks_are_a_warning_not_a_failure()` — The OneLibrary writer ends on a "warning" then; the XML summary is the one shown.
+- `test_a_failed_writer_ends_incomplete_and_keeps_the_warnings()`
+- `test_exactly_one_final_event()`
+- `test_missing_folder_is_not_created()`
+- `test_missing_drive_is_not_connected()` — The stick goes away between the scan and the sync.
+- `test_initialize_without_the_drive()`
+- `test_initialize_without_the_folder()`
+- `test_initialize_names_any_other_reason()`
+- `test_all_sticks_fine()`
+- `test_one_of_two_sticks_fails()`
+- `test_a_crash_of_one_stick_is_a_failure()`
+- `test_an_unknown_sync_mode_is_not_synced()`
+- `test_no_stick_connected_is_no_failure()`
+- `test_a_stick_refused_before_its_sync_counts()` — An error event of the resolve step, before or after the "device" event.
 
 ### `tests/test_validate_real_world.py`
 

@@ -6301,7 +6301,8 @@ def usb_sync_all():
     for event in UsbActions.update_all(str(db_path)):
         results.append(event)
     last = results[-1] if results else {"stage": "complete", "message": "Nothing to sync"}
-    return {"status": "success", "result": last, "events": results}
+    status = "success" if last.get("stage") == "complete" else "error"
+    return {"status": status, "result": last, "events": results}
 
 
 @app.post("/api/usb/eject", dependencies=[Depends(require_session)])
@@ -6322,10 +6323,16 @@ class UsbInitReq(BaseModel):
 
 @app.post("/api/usb/initialize", dependencies=[Depends(require_session)])
 def usb_initialize(r: UsbInitReq):
-    """Initialize a new Rekordbox library on a USB drive."""
-    if UsbDetector.initialize_usb(r.drive):
-        return {"status": "success", "message": "Library initialized"}
-    raise HTTPException(500, "Failed to initialize library")
+    """Initialize a new Rekordbox library on a USB drive. 409: nothing is plugged in there."""
+    try:
+        UsbDetector.initialize_usb(r.drive)
+    except StickNotConnectedError as e:
+        raise HTTPException(409, str(e)) from None
+    except Exception as e:  # OSError of the drive, or a settings file that cannot be built
+        logger.exception("Failed to initialize USB %s", r.drive)
+        reason = getattr(e, "strerror", None) or str(e) or type(e).__name__
+        raise HTTPException(500, f"Failed to initialize library: {reason}") from e
+    return {"status": "success", "message": "Library initialized"}
 
 
 # ─── MYSETTING / DJM SETTINGS — CDJ + DJM player customisation ─────────────
