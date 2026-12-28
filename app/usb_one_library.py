@@ -116,6 +116,18 @@ def _in_use_event(name: str) -> dict[str, Any]:
     }
 
 
+def _pdb_not_written_event(name: str) -> dict[str, Any]:
+    return {
+        "stage": "error",
+        "message": (
+            f"Device Library: {name} on the stick could not be written, so players that "
+            "read only this format still show an older state. Close other programs that "
+            "have the file open, check the free space on the stick and sync again."
+        ),
+        "progress": -1,
+    }
+
+
 #: Why a track's row on a kept stick DB stays as the last sync wrote it.
 LEFT_FAILED = "failed"
 LEFT_NOT_COPIED = "not_copied"
@@ -1827,9 +1839,12 @@ class OneLibraryUsbWriter:
         if write_pdb:
             yield {"stage": "pdb", "message": "Writing legacy PDB…", "progress": 90}
             try:
-                self._write_pdb_from_db(db, source)
-            except Exception as e:
-                logger.warning(f"[OneLibrary] PDB write skipped: {e}", exc_info=False)
+                not_written = self._write_pdb_from_db(db, source)
+            except Exception as e:  # rbox getters: no common base type
+                logger.error("[OneLibrary] PDB write failed: %s", e, exc_info=True)
+                not_written = "export.pdb / exportExt.pdb"
+            if not_written:
+                yield _pdb_not_written_event(not_written)
         else:
             # Make sure no stale PDB from a prior sync stays on the stick —
             # otherwise Rekordbox keeps reading the old (broken) PDB and
@@ -2582,12 +2597,16 @@ class OneLibraryUsbWriter:
         except Exception:
             return None
 
-    def _write_pdb_from_db(self, db, source) -> None:
+    def _write_pdb_from_db(self, db, source) -> str | None:
         """Mirror the freshly-built OneLibrary DB into export.pdb / exportExt.pdb.
 
         Pulled from the OneLibrary DB rather than the source LibrarySource so
         the IDs are guaranteed to match what's in exportLibrary.db (each
         playlist_content row, every artist FK on every track, etc.).
+
+        Returns the name of the file that could not be written, None when both are there.
+        exportExt.pdb is left alone after a failed export.pdb: its tags name track ids of
+        the export.pdb it was written with.
         """
         from . import usb_pdb
         from .usb_manager import _is_excluded_playlist
@@ -2747,7 +2766,7 @@ class OneLibraryUsbWriter:
 
         # ── Write ──────────────────────────────────────────────────────
         # Truncate-write succeeds even if Rekordbox holds a read handle.
-        usb_pdb.write_export_pdb(
+        written = usb_pdb.write_export_pdb(
             self.usb_root,
             contents=contents_data,
             artists=artists,
@@ -2759,6 +2778,8 @@ class OneLibraryUsbWriter:
             playlist_entries=playlist_entries_pdb,
             artworks=artworks,
         )
+        if written is None:
+            return "export.pdb"
 
         # exportExt.pdb — MyTag definitions + tag-track associations.
         # Categories (rbox attribute MyTagType.Folder=1) and tags
@@ -2786,12 +2807,14 @@ class OneLibraryUsbWriter:
             except Exception:
                 pass
 
-        usb_pdb.write_export_ext_pdb(
+        written = usb_pdb.write_export_ext_pdb(
             self.usb_root,
             tags=tags,
             tag_categories=tag_categories,
             tag_track_links=tag_track_links,
         )
+        if written is None:
+            return "exportExt.pdb"
         logger.info(
             "[OneLibrary] PDB written: %d tracks, %d artists, %d albums, %d playlists, %d entries",
             len(contents_data),

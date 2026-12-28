@@ -8592,6 +8592,12 @@ Tag writes keep an exact copy first, rewrite atomically and respect the size cap
 - `test_restore_refuses_a_damaged_copy()`
 - `test_restore_without_a_copy_is_a_no_op()`
 
+### `tests/test_tmp_real_lock.py`
+
+*(no module docstring)*
+
+- `test_real_handle()`
+
 ### `tests/test_track_batch_tags.py`
 
 PATCH /api/tracks/batch writes the audio-file tags like the single-track edit.
@@ -9334,6 +9340,8 @@ A sync empties the history of export.pdb; plays not counted by then stay countab
 - `test_diff_route_after_a_sync()`
 - `test_real_sync_keeps_the_plays()`
 - `test_real_sync_that_cannot_replace_the_pdb()` — export.pdb open in another program: its list goes on and stays one session.
+- `test_sync_says_which_device_library_file_was_not_written()` — The writers of usb_pdb only log a failure: the sync ended as a success.
+- `test_sync_says_when_the_device_library_step_breaks()`
 - `test_real_sync_warns_first_when_the_plays_cannot_be_kept()`
 - `test_refused_sync_of_a_rekordbox_stick_changes_none_of_its_files()`
 

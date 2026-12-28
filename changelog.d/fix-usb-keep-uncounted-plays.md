@@ -6,3 +6,6 @@
     example because the stick is full, the sync logs a warning.
   - Fixed: a session that was longer in `export.pdb` than in
     `exportLibrary.db` could count twice after the next sync.
+  - Fixed: a sync that could not write `export.pdb` or `exportExt.pdb`, for
+    example because another program had the file open, ended as a success. It
+    now ends with an error that names the file.

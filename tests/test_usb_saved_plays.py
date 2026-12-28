@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import errno
 import json
+import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -178,7 +179,7 @@ def test_failed_sync_leaves_one_session_that_may_grow(stick, library):
 
 
 def _sync_without_pdb(stick: Path, library) -> None:
-    """`_write_pdb_from_db` only logs a failure, the rest of the sync goes on."""
+    """export.pdb could not be written, the rest of the sync goes on."""
     pdb = _pdb(stick).read_bytes()
 
     def write() -> None:
@@ -564,13 +565,51 @@ def test_real_sync_that_cannot_replace_the_pdb(env, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(os, "replace", locked)
-        _engine(env)
+        last = _engine(env)[-1]
+    assert last["stage"] == "error" and "Device Library: export.pdb" in last["message"]
     assert _pdb(stick).read_bytes() == planted
     _play(stick, ("HISTORY 001", [ids["Intro"], ids["Outro"], ids["Intro"]]))
     (session,) = uph.read_stick_plays(stick).sessions
     assert _titles(session) == ["Intro", "Outro", "Intro"]
     _engine(env)
     assert _saved(stick) == [("HISTORY 001", 3)]
+
+
+@pytest.mark.parametrize("scope", ["collection", "playlists"])
+@pytest.mark.parametrize("name", ["export.pdb", "exportExt.pdb"])
+def test_sync_says_which_device_library_file_was_not_written(env, monkeypatch, scope, name):
+    """The writers of usb_pdb only log a failure: the sync ended as a success."""
+    replace = os.replace
+
+    def locked(src, dst, **kw):
+        if Path(dst).name == name:
+            raise PermissionError(errno.EACCES, "in use", str(dst))
+        return replace(src, dst, **kw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", locked)
+        # pytest keeps log records: the exception in them holds the database open.
+        patch.setattr(logging.getLogger("app.usb_pdb"), "disabled", True)
+        events = _engine(env, scope)
+    (error,) = [e for e in events[:-1] if e["stage"] == "error"]
+    assert f"Device Library: {name} on the stick" in error["message"]
+    assert events[-1]["stage"] == "error" and error["message"] in events[-1]["message"]
+    folder = _pdb(env["stick"]).parent
+    # The two files belong together: no new tags next to an old export.pdb.
+    assert (folder / "export.pdb").exists() == (name == "exportExt.pdb")
+    assert not (folder / "exportExt.pdb").exists()
+    assert _engine(env, scope)[-1]["stage"] == "complete"
+
+
+def test_sync_says_when_the_device_library_step_breaks(env, monkeypatch):
+    from app.usb_one_library import OneLibraryUsbWriter
+
+    def broken(*_a):
+        raise RuntimeError("rbox")
+
+    monkeypatch.setattr(OneLibraryUsbWriter, "_write_pdb_from_db", broken)
+    last = _engine(env)[-1]
+    assert last["stage"] == "error" and "export.pdb / exportExt.pdb" in last["message"]
 
 
 def test_real_sync_warns_first_when_the_plays_cannot_be_kept(env, monkeypatch):
