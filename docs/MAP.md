@@ -51,6 +51,13 @@
 | `app/duplicate_live_merge.py` | Merge duplicates in a live Rekordbox library without deleting anything, with undo. |
 | `app/duplicate_merge.py` | Merge duplicate library tracks into one master track (XML library). |
 | `app/duplicate_scan.py` | Duplicate scan: fingerprint cache, candidate search, match classes, groups, job runner. |
+| `app/extended_finder/__init__.py` | Finds the long version of a short edit: own library first, then SoundCloud. |
+| `app/extended_finder/finder.py` | Background SoundCloud search and the merged list of longer versions per track. |
+| `app/extended_finder/library.py` | Index over the own library: which tracks are longer versions of which? |
+| `app/extended_finder/routes.py` | ``/api/extended/*`` — longer versions of the own tracks: list, search, decide. |
+| `app/extended_finder/scoring.py` | Scores one candidate against one library track: same recording, only longer? |
+| `app/extended_finder/store.py` | ``track_suggestions.db``: search cache, SoundCloud hits and the user's decisions. |
+| `app/extended_finder/titles.py` | Reads a track title + artist field into the parts the finder compares. |
 | `app/external_track_match.py` | external_track_match — shared title/version parsing + fuzzy-match + fingerprint. |
 | `app/ffmpeg_resolver.py` | Per-encoder FFmpeg binary resolution with cached ``-encoders`` probing. |
 | `app/folder_watcher.py` | FolderWatcher — auto-import audio files from user-configured folders. |
@@ -216,6 +223,13 @@
 | `frontend/src/components/shared/menuActions.js` | Side effects shared by context-menu items: clipboard, Explorer, external links. |
 | `frontend/src/components/shared/seededWaveform.js` | seededWaveform — deterministic pseudo-waveform generator + painter. |
 | `frontend/src/components/shared/viewMenus.js` | Item builders for every right-click menu in the app (shared/ContextMenu.jsx renders |
+| `frontend/src/components/trackEditor/cueMarkers.js` | Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a |
+| `frontend/src/components/trackEditor/editorKeys.js` | Key matching of the Track-Editor page. |
+| `frontend/src/components/trackEditor/editorModel.js` | Pure helpers of the Track-Editor page: times, list order, grid and status texts. |
+| `frontend/src/components/trackEditor/openTrackEditor.js` | Window event that opens a track on the Track-Editor page. |
+| `frontend/src/components/trackEditor/trackEditor.test.js` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/useTrackEditorKeys.js` | Keyboard of the Track-Editor page. |
+| `frontend/src/components/trackEditor/useTrackEdits.js` | Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the backend stil… |
 | `frontend/src/components/usb/usbViewPanels.test.js` | Which cards the USB view shows for a connected and for an absent stick: the real UsbView, rendered to HTML. |
 | `frontend/src/components/usePhraseBatch.js` | usePhraseBatch — start + poll a phrase-cue batch job. |
 | `frontend/src/components/waveform/computeBeats.js` | Builds the beat array used for grid rendering + snap-to-grid. |
@@ -273,6 +287,7 @@
 | `frontend/src/utils/rowOverrides.js` | Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id -> {base, fields, merged} map… |
 | `frontend/src/utils/rowOverrides.test.js` | rowOverrides: an edit made in the table survives a batch rename / comment of the same row, a reload of the li… |
 | `frontend/src/utils/settingsEvents.js` | settingsEvents — app-wide notice that /api/settings was saved. |
+| `frontend/src/utils/soundEvents.js` | One sound at a time: a view that starts to play says so, the others pause. |
 | `frontend/src/utils/theme.js` | theme — UI skin selection (per device, localStorage). |
 | `frontend/src/utils/toastRules.js` | Rules for the short messages (toasts), without React and without the store. |
 | `frontend/src/utils/toastRules.test.js` | node:test for the toast rules: pure, and through the mounted hook on the real react-hot-toast store. |
@@ -325,7 +340,7 @@
 | `frontend/src/components/WaveformEditor.jsx` | Waveform editor used by Ranking mode (simpleMode): master + overview WaveSurfer, 3-band layers. |
 | `frontend/src/components/XmlCleanReport.jsx` | *(no module docstring)* |
 | `frontend/src/components/XmlCleanView.jsx` | *(no module docstring)* |
-| `frontend/src/components/XmlImportView.jsx` | *(no module docstring)* |
+| `frontend/src/components/XmlImportView.jsx` | XML mode, "Import": loads a Rekordbox XML as the library (POST /api/xml/import). |
 | `frontend/src/components/artistHub/ArtistDetail.jsx` | *(no module docstring)* |
 | `frontend/src/components/artistHub/ArtistLinks.jsx` | *(no module docstring)* |
 | `frontend/src/components/artistHub/AssignArtistModal.jsx` | assignArtistModal — "Artist zuordnen…" from any track table in the app. |
@@ -363,6 +378,12 @@
 | `frontend/src/components/shared/ContextMenu.jsx` | App-wide right-click menu. |
 | `frontend/src/components/shared/GlobalContextMenu.jsx` | Two jobs: |
 | `frontend/src/components/shared/WaveformMiniCanvas.jsx` | WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared across WaveformOverview (DAW mini-m… |
+| `frontend/src/components/trackEditor/CueList.jsx` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/CuePads.jsx` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/EditorTrackList.jsx` | Track list of the page: the Collection, one playlist, or the list a track was opened from elsewhere (`opened`… |
+| `frontend/src/components/trackEditor/TrackEditorView.jsx` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/TrackWaveform.jsx` | Detail container border; the scrollbar is measured once it is there. |
+| `frontend/src/components/trackEditor/TransportBar.jsx` | Subscribes on its own: the page does not re-render with the playhead. |
 | `frontend/src/components/usb/MetadataSyncPanel.jsx` | MetadataSyncPanel — collapsible per-device metadata sync controls. |
 | `frontend/src/components/usb/PlayCountSync.jsx` | PlayCountSync — collapsible section inside UsbView. |
 | `frontend/src/components/usb/UsbControls.jsx` | UsbControls — shared helpers used across the USB sub-components. |
@@ -472,6 +493,8 @@
 | `tests/test_duplicate_scan_offloop.py` | POST /api/duplicates/scan: the path check runs off the event loop. |
 | `tests/test_duplicate_scan_routes.py` | Duplicate scan routes: start returns at once, one scan at a time, cancel, latest, results. |
 | `tests/test_export_waits_for_beatgrids.py` | The Rekordbox XML export must never write a live library's tracks without beat grids. |
+| `tests/test_extended_finder.py` | Extended finder: scoring, library index, store, SoundCloud run and routes. |
+| `tests/test_extended_finder_gold.py` | Gold set for the extended finder: the rows are valid, and no calibration without them. |
 | `tests/test_external_track_match.py` | external_track_match unit tests (external-track-match-unified-module T-1, T-3..T-10). |
 | `tests/test_ffmpeg_protocols.py` | Protocol-aware ffmpeg resolution and its use in the SoundCloud downloader (B18). |
 | `tests/test_folder_watcher.py` | Tests for app/folder_watcher.py — auto-import folder watcher. |
@@ -584,6 +607,7 @@
 | `tests/test_usb_copy_atomic.py` | USB audio copies must not leave a truncated file that never self-heals. |
 | `tests/test_usb_device_scan.py` | GET /api/usb/devices without a stick took 4.2-4.9 s per call (PC test 2026-11-22). |
 | `tests/test_usb_export_fields.py` | Per-track fields of a stick export (PC test 2026-11-22). |
+| `tests/test_usb_foreign_backup.py` | A library Rekordbox exported is copied on the stick before the first sync replaces it. |
 | `tests/test_usb_history.py` | Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer). |
 | `tests/test_usb_lookup_batching.py` | Batched master.db lookups in the USB scan / diff / legacy-export paths. |
 | `tests/test_usb_manager.py` | Tests for `app/usb_manager.py`. |
@@ -626,6 +650,7 @@
 | `scripts/compare_rekordbox.py` | compare_rekordbox.py — A/B accuracy harness: our engine vs Rekordbox. |
 | `scripts/decision_answers.py` | Record the user's answer to one open decision in docs/features/_decisions.toml. |
 | `scripts/dev/bench_track_vectors.py` | Speed of the sound vectors on synthetic audio (about half a minute). |
+| `scripts/dev/extended_finder_survey.py` | How many tracks of a library already have a longer version in it, and how fast is that? |
 | `scripts/dev/measure_upgrade_matching.py` | Time the name + length matching of the upgrade finder (dev tool, < 1 minute). |
 | `scripts/dev/phrase_spike.py` | phrase_spike.py — manual P0 verification for the phrase memory-cue ANLZ write. |
 | `scripts/dev/rbox_artist_merge_probe.py` | Probe rbox's artist/playlist write semantics against a COPY of a master.db. |
