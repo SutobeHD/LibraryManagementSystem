@@ -6,5 +6,5 @@
     between regions, region gain and speed, and the volume envelope of a project.
   - Fixed: the format labels tell the truth: WAV and FLAC are 16-bit.
   - Fixed: the Library lists an MP3 or FLAC export right away, without reloading the
-    page. Its Refresh button now reads the track list again too, not only the playlists.
+    page.
   - Fixed: a failed or hanging export leaves no partial file behind.
