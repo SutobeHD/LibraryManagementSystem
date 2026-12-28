@@ -16,14 +16,15 @@ concurrency:
 jobs:
   python-lint-test:
     # The test files are split over the parts by scripts/ci_test_parts.py; linters and
-    # the other checks run once, in part 1.
+    # the other checks run once, in part 1. The number of parts is written only in the
+    # matrix line below.
     name: Python ${{ matrix.part }}/${{ strategy.job-total }} — ruff + mypy + pytest
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v6
 

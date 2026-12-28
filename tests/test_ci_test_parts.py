@@ -21,7 +21,7 @@ def parts():
     return module
 
 
-@pytest.mark.parametrize("count", [1, 2, 3, 7])
+@pytest.mark.parametrize("count", [1, 2, 3, 4, 7])
 def test_every_file_is_in_exactly_one_part(parts, count) -> None:
     files = parts.test_files()
     assert "tests/test_ci_test_parts.py" in files
@@ -36,6 +36,29 @@ def test_heavy_files_are_spread_and_a_stale_weight_loses_no_file(parts, monkeypa
     monkeypatch.setattr(parts, "SECONDS", weights)
     files = [f"tests/test_{c}.py" for c in "abcd"]
     assert parts.split(files, 2) == [files[:1], files[1:]]
+
+
+def test_every_file_in_the_table_exists(parts) -> None:
+    gone = sorted(set(parts.SECONDS) - set(parts.test_files()))
+    assert not gone, f"renamed or deleted, fix SECONDS in scripts/ci_test_parts.py: {gone}"
+
+
+def test_the_slowest_of_four_parts_is_near_the_average_or_a_single_file(parts) -> None:
+    split = parts.split(parts.test_files(), 4)
+    loads = [parts.expected(part) for part in split]
+    slowest = loads.index(max(loads))
+    assert len(split[slowest]) == 1 or loads[slowest] <= 1.15 * sum(loads) / 4, loads
+
+
+def test_a_part_prints_its_files_and_beside_them_the_expected_time(
+    parts, monkeypatch, capsys
+) -> None:
+    monkeypatch.setattr(parts, "SECONDS", {"tests/test_a.py": 50})
+    monkeypatch.setattr(parts, "test_files", lambda: ["tests/test_a.py", "tests/test_b.py"])
+    assert parts.main(["--part", "1", "--of", "2"]) == 0
+    out = capsys.readouterr()
+    assert out.out == "tests/test_a.py\n"  # the CI hands stdout to pytest
+    assert out.err == "part 1/2: about 50 s expected\n"
 
 
 def test_a_lost_and_a_doubled_test_are_named(parts) -> None:
