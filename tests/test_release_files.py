@@ -63,6 +63,8 @@ def put(root: Path, rel: str, age: int) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(rel, encoding="utf-8")
+    if rel == SIDECAR:
+        os.truncate(path, 1024 * 1024)  # the smallest size that is no placeholder
     os.utime(path, (T0 + age, T0 + age))
     return path
 
@@ -174,9 +176,21 @@ def test_deleted_module_is_noticed(tree: Path):
 
 @needs_powershell
 def test_bytecode_cache_does_not_count(tree: Path):
+    """Only the files in ``__pycache__`` are ignored. Creating that folder also changes the time
+    of ``app/``, which does count and is set back here."""
     put(tree, "app/__pycache__/main.cpython-311.pyc", 5000)
     os.utime(tree / "app", (T0, T0))
     assert call(f"Get-SidecarProblem . {SIDECAR}", tree) == ""
+
+
+@needs_powershell
+@pytest.mark.parametrize("size", [0, 1024 * 1024 - 1])
+def test_fresh_placeholder_is_refused(tree: Path, size: int):
+    """CI and dev checkouts put an empty file there so that Tauri compiles."""
+    os.truncate(put(tree, SIDECAR, 100), size)
+    os.utime(tree / SIDECAR, (T0 + 100, T0 + 100))
+    problem = call(f"Get-SidecarProblem . {SIDECAR} | Out-String -Width 4000", tree)
+    assert f"only a placeholder ({size} bytes)" in problem
 
 
 @needs_powershell
@@ -270,6 +284,20 @@ def test_stale_sidecar_stops_before_anything_happens(release, tree: Path):
     for args in ((), ("-SkipBuild",), ("-DryRun",)):
         code, output, gh_calls = release(*args)
         assert code == 1, output
+        assert "pyinstaller --clean backend.spec" in output
+        assert gh_calls.split() == ["auth", "status"]
+        assert snapshot(tree) == before
+
+
+@windows_only
+def test_placeholder_sidecar_stops_before_anything_happens(release, tree: Path):
+    os.truncate(tree / SIDECAR, 0)
+    os.utime(tree / SIDECAR, (T0 + 100, T0 + 100))
+    before = snapshot(tree)
+    for args in ((), ("-SkipBuild",), ("-DryRun",)):
+        code, output, gh_calls = release(*args)
+        assert code == 1, output
+        assert "only a placeholder (0 bytes)" in output
         assert "pyinstaller --clean backend.spec" in output
         assert gh_calls.split() == ["auth", "status"]
         assert snapshot(tree) == before

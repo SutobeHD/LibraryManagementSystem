@@ -9,10 +9,13 @@
 #   - gh CLI authenticated (gh auth login)
 #   - Node.js 20+, Rust stable, Python 3.11
 #   - src-tauri/binaries/RB_Backend-x86_64-pc-windows-msvc.exe, newer than the backend code
-#     (build: see $backendBuildHint; a fresh checkout has new file times and needs a new build)
+#     (build: see $backendBuildHint). File times decide: a fresh checkout, or the first
+#     __pycache__ folder created in a source folder after the build, asks for a new build.
+#     Do not edit the backend during its build: such an edit is older than the binary and passes.
 #
 # -DryRun checks and shows what would happen: no build, no file, no tag, no release.
-# -SkipBuild publishes the newest installers already in the bundle folders.
+# -SkipBuild publishes the newest installers already in the bundle folders. They are compared
+#   with the backend binary only, not with frontend/ or src-tauri/.
 #
 # Builds: Windows .msi + .exe (NSIS), neither is code-signed
 # Other platforms: still need GitHub Actions CI
@@ -61,9 +64,11 @@ function Get-NewestBackendSource([string]$Root) {
 }
 
 # Why this sidecar must not be released, or nothing when it is newer than all its sources.
+# A real one is about 180 MB; CI and dev checkouts put an empty file there so that Tauri compiles.
 function Get-SidecarProblem([string]$Root, [string]$Sidecar) {
     if (-not (Test-Path -LiteralPath $Sidecar -PathType Leaf)) { return "Backend binary missing: $Sidecar" }
     $exe = Get-Item -LiteralPath $Sidecar -Force
+    if ($exe.Length -lt 1MB) { return "Backend binary is only a placeholder ($($exe.Length) bytes): $Sidecar" }
     $source = Get-NewestBackendSource $Root
     if ($exe.LastWriteTimeUtc -gt $source.LastWriteTimeUtc) { return }
     $format = "yyyy-MM-dd HH:mm:ss"
