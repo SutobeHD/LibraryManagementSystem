@@ -94,6 +94,7 @@ KEYRING_SERVICE = "library_management_system"
 KEYRING_SC_TOKEN = "sc_token"
 
 from . import (
+    analysis_pool,
     audio_tags,
     download_registry,
     duplicate_live_merge,
@@ -5916,6 +5917,11 @@ async def _on_startup():
             logger.info("Purged stale download temp: %s", stale_file)
         except OSError:
             pass
+
+    stale_beats = await asyncio.to_thread(analysis_pool.purge_stale_beat_files)
+    stale_slices = await asyncio.to_thread(AudioEngine.purge_stale_slices)
+    if stale_beats or stale_slices:
+        logger.info("Purged %d beat temp and %d preview slices", stale_beats, stale_slices)
 
     for stale_file in MUSIC_DIR.glob("*.tmp"):
         with contextlib.suppress(OSError):

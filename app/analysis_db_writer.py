@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .analysis_cache import DEFAULT_DEPTH
+from .analysis_pool import result_when_run
 
 logger = logging.getLogger(__name__)
 
@@ -350,10 +351,12 @@ class AnalysisDBWriter:
         """
         from .analysis_engine import AnalysisEngine, run_full_analysis
 
-        future = AnalysisEngine.get_executor().submit(run_full_analysis, file_path, depth=depth)
-        # A worker that dies mid-track raises BrokenProcessPool here; get_executor()
-        # replaces the broken pool for the batch's next track.
-        return future.result(timeout=_ANALYSIS_TIMEOUT_S)
+        pool = AnalysisEngine.get_executor()
+        future = pool.submit(run_full_analysis, file_path, depth=depth)
+        # The clock starts when a worker takes the track: two workers serve the whole app,
+        # so waiting in line alone must not fail it. A worker that dies mid-track raises
+        # BrokenProcessPool here; the pool replaces itself for the batch's next track.
+        return result_when_run(pool, future, _ANALYSIS_TIMEOUT_S)
 
     def _write_anlz(
         self, track_id: str, file_path: str, analysis: dict[str, Any], recorded_dat: Path
