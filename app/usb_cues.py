@@ -239,6 +239,19 @@ def apply_cues(files: dict[str, bytes], tags: FileTags) -> dict[str, bytes]:
 EMPTY_CUE_TAGS = build_cue_tags([])
 
 
+def failed_load_warning(failed: int, kept: int) -> str:
+    """The sync result's line for `failed` tracks with `known=False`.
+
+    `kept`: those with cue lists on the stick already; the others are new there.
+    """
+    text = f"Cues of {failed} track(s) could not be loaded from the library"
+    if kept:
+        text += f", {kept} of them keep the cues they have on the stick"
+    if failed > kept:
+        text += f", {failed - kept} had none on the stick to keep"
+    return text
+
+
 def _read_ppth(dat: Path) -> str:
     """The audio path in a `.DAT` (its first tag), "" when there is none."""
     with dat.open("rb") as fh:

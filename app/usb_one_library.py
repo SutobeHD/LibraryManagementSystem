@@ -1833,6 +1833,21 @@ class OneLibraryUsbWriter:
         except OSError as exc:
             logger.warning("[OneLibrary] artwork cleanup skipped: %s", exc)
 
+        # Tracks left out are not counted: they are in `rows_left` / `not_on_stick`.
+        if copy_anlz and (
+            failed := [
+                str(t.get("id"))
+                for i, t in enumerate(all_tracks)
+                if t.get("cues_failed") and i in populated and i not in left
+            ]
+        ):
+            kept = sum(tid in self._stick_cues for tid in failed)
+            yield {
+                "stage": "warning",
+                "message": usb_cues.failed_load_warning(len(failed), kept),
+                "progress": 79,
+            }
+
         # Stage 4 — playlist tree (create_playlist works, no template needed)
         yield {"stage": "playlists", "message": "Writing playlist tree…", "progress": 80}
         try:

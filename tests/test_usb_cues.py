@@ -336,6 +336,8 @@ def rig(tmp_path: Path, monkeypatch):
     assert sync()["stage"] == "complete"
     yield SimpleNamespace(
         source=source,
+        engine=engine,
+        profile=profile,
         tracks=source.tracks,
         sync=sync,
         meta=meta,
@@ -400,6 +402,66 @@ def test_a_failed_cue_load_clears_nothing_on_the_stick(rig, how, caplog) -> None
     assert [rig.on_stick(t) for t in rig.tracks] == WANT
     assert rig.anlz() == before
     assert "could not be loaded" in caplog.text
+    assert done["warnings"] == [usb_cues.failed_load_warning(3, 3)]
+
+
+def _fail(tracks: list[dict]) -> None:
+    for t in tracks:
+        t.update(cues=[], cues_failed=True)
+
+
+def test_a_failed_cue_load_is_told_with_its_numbers() -> None:
+    start = "Cues of 3 track(s) could not be loaded from the library, "
+    kept, none = "of them keep the cues they have on the stick", "had none on the stick to keep"
+    assert usb_cues.failed_load_warning(3, 3) == f"{start}3 {kept}"
+    assert usb_cues.failed_load_warning(3, 1) == f"{start}1 {kept}, 2 {none}"
+    assert usb_cues.failed_load_warning(3, 0) == f"{start}3 {none}"
+
+
+def test_a_metadata_sync_that_writes_nothing_tells_it_too(rig) -> None:
+    _set_cues(rig)
+    rig.sync()
+    assert rig.meta()["warnings"] == []
+    _fail(rig.tracks[:2])
+    before = rig.all_files()
+    done = rig.meta()
+    assert done["message"].startswith("Nothing to write"), done
+    assert rig.all_files() == before
+    assert done["warnings"] == [usb_cues.failed_load_warning(2, 2)]
+
+
+def test_a_track_new_on_the_stick_has_no_cues_there_to_keep(rig, tmp_path) -> None:
+    root = tmp_path / "stick" / "PIONEER" / "USBANLZ"
+    for part in sorted(root.rglob("ANLZ0000.*")):
+        part.unlink()
+    _fail(rig.tracks[:2])
+    assert rig.sync()["warnings"] == [usb_cues.failed_load_warning(2, 0)]
+
+
+@pytest.mark.parametrize("sync_mode", ["full", "playlists_only", "metadata_only"])
+def test_sync_all_tells_it_for_each_stick(rig, monkeypatch, sync_mode) -> None:
+    from app import usb_manager as um
+
+    _set_cues(rig)
+    rig.sync()
+    _fail(rig.tracks)
+    stick = {
+        **rig.profile,
+        "device_id": "CLUB",
+        "label": "CLUB",
+        "connected": True,
+        "sync_mode": sync_mode,
+        "sync_playlists": ["all"],
+        "library_types": ["library_one"],
+    }
+    monkeypatch.setattr(um.UsbDetector, "scan", staticmethod(lambda: []))
+    monkeypatch.setattr(um.UsbProfileManager, "get_profiles", staticmethod(lambda: [stick]))
+    monkeypatch.setattr(um.UsbProfileManager, "resolve_connected", staticmethod(lambda _id: stick))
+    monkeypatch.setattr(um, "UsbSyncEngine", lambda *_a, **_k: rig.engine)
+    monkeypatch.setattr(rig.engine, "_sync_library_legacy", lambda *_a, **_k: iter(()))
+    last = list(um.UsbActions.update_all("unused"))[-1]
+    assert last["stage"] == "complete", last
+    assert last["warnings"] == [f"CLUB: {usb_cues.failed_load_warning(3, 3)}"]
 
 
 @pytest.mark.parametrize("field", ["artist", "title"])

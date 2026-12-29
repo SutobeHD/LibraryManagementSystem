@@ -55,7 +55,7 @@ from typing import Any
 
 from .anlz_cue_patch import _walk_tags
 from .anlz_usb_export import TagKey, _read_source, tag_key
-from .usb_cues import EMPTY_CUE_TAGS, TrackCues, apply_cues, track_cues
+from .usb_cues import EMPTY_CUE_TAGS, TrackCues, apply_cues, failed_load_warning, track_cues
 from .usb_history import rooted_key
 from .usb_one_library import _color_id, left_reasons
 
@@ -725,6 +725,7 @@ class Plan:
     # Last time something other than this app wrote the stick database (0 = never
     # since it was rebuilt from the library).
     stick_time: float = 0.0
+    cues_unknown: int = 0  # matched tracks whose library cues could not be loaded
 
     def count(self, direction: str) -> dict[str, int]:
         out: dict[str, int] = {}
@@ -1253,6 +1254,7 @@ class MetadataSync:
             legacy_dropped=legacy_dropped,
             base_legacy=dict(baseline.get("legacy") or {}),
             stick_time=stick_time,
+            cues_unknown=cues_unknown,
         )
         plan.rewrite_reasons = self._rewrite_reasons(plan, baseline, base_tracks)
         return plan
@@ -1687,6 +1689,8 @@ class MetadataSync:
             yield _error(str(exc))
             return
 
+        if plan.cues_unknown:  # a rewrite replaces it by the warnings of the writers
+            self.writer_warnings = [failed_load_warning(plan.cues_unknown, plan.cues_unknown)]
         summary = plan.summary()
         logger.info(
             "op=mdsync_plan mode=%s main=%s cats=%s matched=%d to_stick=%s to_pc=%s keep=%s "
