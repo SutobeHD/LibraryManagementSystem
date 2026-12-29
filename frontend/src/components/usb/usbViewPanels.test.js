@@ -79,3 +79,12 @@ test('a connected stick shows the playlist picker and the USB library once each'
     assert.equal(count(html, 'USB Library'), 1);
     assert.equal(count(html, 'RB DB'), 1);
 });
+
+test('the Sync card counts the ticked playlists for every USB type', () => {
+    for (const type of ['Collection', 'MainCollection', 'PartCollection', 'SetStick']) {
+        const stick = { ...STICK, type };
+        const html = render([stick], [stick]);
+        assert.ok(html.includes('1 playlists selected'), type);
+        assert.ok(!html.includes('Full Collection'), type);
+    }
+});

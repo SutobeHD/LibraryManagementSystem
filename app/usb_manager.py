@@ -1477,6 +1477,11 @@ _LIBRARY_UNCHECKED = (
 )
 
 
+#: `code` of the events that refuse a playlist choice. Sync All reads it: such a stick is
+#: left out, not failed.
+_NO_CHOICE = "no_playlists_to_sync"
+
+
 class _SyncReport:
     """What the writers of one sync said, for its one last event.
 
@@ -1989,7 +1994,9 @@ class UsbSyncEngine:
                     self.check_stick()
                     self._seed_metadata_baseline(profile, library_types, before)
 
-            yield report.last_event("Nothing synced — enable library_one or library_legacy")
+            last = report.last_event("Nothing synced — enable library_one or library_legacy")
+            self._note_last_sync(profile, report)
+            yield last
 
         except Exception as e:
             logger.error(f"Collection sync failed: {e}")
@@ -2081,12 +2088,53 @@ class UsbSyncEngine:
                 return True
         return False
 
+    @staticmethod
+    def _holds_tracks(playlist_ids: list[str]) -> bool:
+        """One of the playlists has a track of the library, asked where the OneLibrary
+        writer asks (`playlist_filter`): master.db alone knows no intelligent lists."""
+        from .database import db as global_db
+        from .library_source import from_db
+
+        source = from_db(global_db)
+        wanted: set[str] = set()
+        for pid in playlist_ids:
+            try:
+                wanted.update(str(tid) for tid in source.get_playlist_track_ids(pid))
+            except Exception as exc:  # as in the writer: one bad list does not stop the rest
+                logger.warning("usb_manager: playlist %s not readable: %s", pid, exc)
+        return bool(wanted) and any(str(t.get("id")) in wanted for t in source.iter_tracks())
+
+    @staticmethod
+    def _note_last_sync(
+        profile: dict, report: _SyncReport, chosen_before: list[str] | None = None
+    ) -> None:
+        """Save when the stick was synced; a sync that failed or wrote nothing is none.
+
+        Only what changed: a sync takes minutes, the user may have edited the profile (or
+        deleted it) meanwhile. The choice of a caller that did not save it (the route) is
+        saved too, as long as the stored one is still `chosen_before`.
+        """
+        if report.errors or not report._summary:
+            return
+        profile["last_sync"] = datetime.now().isoformat()
+        stored = UsbProfileManager.get_profile(profile["device_id"])
+        if stored is None:
+            return
+        changes = {"device_id": profile["device_id"], "last_sync": profile["last_sync"]}
+        if chosen_before is not None and (stored.get("sync_playlists") or []) == chosen_before:
+            changes["sync_playlists"] = profile["sync_playlists"]
+        UsbProfileManager.save_profile(changes)
+
     def sync_playlists(
         self,
         profile: dict,
         playlist_ids: list[str],
         library_types: list[str] | None = None,
     ) -> Generator[dict, None, None]:
+        """Sync the tracks of `playlist_ids`. A choice without a track is refused before
+        anything is written: further down an empty list means the whole library."""
+        # An id saved as a number, or twice.
+        playlist_ids = list(dict.fromkeys(str(pid) for pid in playlist_ids or []))
         if library_types is None:
             library_types = ["library_one", "library_legacy"]
         if profile.get("sync_mirrored"):
@@ -2097,14 +2145,23 @@ class UsbSyncEngine:
         if _stick_root(self.usb_drive) is None:
             yield self._not_connected_event(profile)
             return
+        if not playlist_ids or not self._holds_tracks(playlist_ids):
+            text = (
+                "The selected playlists hold no tracks any more"
+                if playlist_ids
+                else "No playlists selected"
+            )
+            logger.warning("usb_manager: %s not synced: %s", profile.get("drive"), text)
+            yield {"stage": "error", "message": text, "progress": -1, "code": _NO_CHOICE}
+            return
         report = _SyncReport()
 
         try:
             self.check_stick()
             self._ensure_usb_structure()
-            profile["last_sync"] = datetime.now().isoformat()
+            # The metadata baseline below reads the choice from here. Not saved yet.
+            stored_choice = profile.get("sync_playlists") or []
             profile["sync_playlists"] = playlist_ids
-            UsbProfileManager.save_profile(profile)
 
             with locked_sync(Path(profile["drive"])):
                 self.check_stick()
@@ -2143,9 +2200,11 @@ class UsbSyncEngine:
                     self.check_stick()
                     self._seed_metadata_baseline(profile, library_types, before)
 
-            yield report.last_event(
+            last = report.last_event(
                 "Playlist Sync finished (No compatible libraries — enable Legacy XML)"
             )
+            self._note_last_sync(profile, report, stored_choice)
+            yield last
 
         except Exception as e:
             logger.error(f"Playlist sync failed: {e}")
@@ -3302,14 +3361,21 @@ class UsbActions:
             )
 
             try:
-                if sync_mode == "full":
-                    # Assuming sync_collection exists and needs library_types
-                    for event in engine.sync_collection(profile, library_types):
-                        scaled = base_progress + int(event.get("progress", 0) / total)
-                        yield {**event, "progress": min(scaled, 99), "device": name}
-                elif sync_mode == "playlists_only":
-                    pl_ids = profile.get("sync_playlists", [])
+                # "full" is the default every profile was saved with, nobody chose it: like
+                # "Sync Now", only the ticked playlists are written.
+                if sync_mode in ("full", "playlists_only"):
+                    pl_ids = profile.get("sync_playlists") or []
                     for event in engine.sync_playlists(profile, pl_ids, library_types):
+                        if event.get("code") == _NO_CHOICE:
+                            reason = event["message"]
+                            yield {
+                                "stage": "skipped",
+                                "message": f"{name}: {reason}",
+                                "progress": base_progress,
+                                "device": name,
+                                "warnings": [reason[0].lower() + reason[1:]],
+                            }
+                            continue
                         scaled = base_progress + int(event.get("progress", 0) / total)
                         yield {**event, "progress": min(scaled, 99), "device": name}
                 elif sync_mode == "metadata_only":
@@ -3338,7 +3404,8 @@ class UsbActions:
 
         The last event is an error when any stick failed: an event of stage "error", an
         exception, or a stick for which nothing ran (unknown sync mode). `warnings` holds
-        those of all sticks, each with its label.
+        those of all sticks, each with its label. A stick without a playlist to sync is
+        left out and named there; it is an error only when that goes for every stick.
         """
         runs: list[dict[str, Any]] = []
         warnings: list[str] = []
@@ -3355,6 +3422,8 @@ class UsbActions:
                 if stage == "error":
                     # The last one: a sync ends on an event that names all its errors.
                     runs[-1]["reason"] = UsbActions._failure(event)
+                elif stage == "skipped":
+                    runs[-1]["skipped"] = True
             elif stage == "error":  # refused before its sync started
                 runs.append({"device": device, "reason": UsbActions._failure(event), "ran": True})
             for text in event.get("warnings") or []:
@@ -3370,12 +3439,26 @@ class UsbActions:
 
     @staticmethod
     def _sync_all_result(event: dict, runs: list[dict[str, Any]], warnings: list[str]) -> dict:
-        """`event` (all synced), or the error that names the sticks that failed and why."""
+        """`event` (all synced, or how many of them), or the error that names the sticks
+        that failed and why. Also an error: no stick had a playlist to sync."""
         failed = [
             run["reason"] or f"{run['started']} nothing was synced"
             for run in runs
             if run["reason"] or not run["ran"]
         ]
+        skipped = sum(1 for run in runs if run.get("skipped"))
+        if not failed and skipped == len(runs):
+            return {
+                "stage": "error",
+                "message": f"Nothing was synced — {'; '.join(warnings)}",
+                "progress": -1,
+                "devices": event["devices"],
+                "errors": warnings,
+                "warnings": [],  # they are the message
+            }
+        if not failed and skipped:
+            text = f"{event['devices'] - skipped} of {event['devices']} devices synced"
+            return {**event, "message": text, "warnings": warnings}
         if not failed:
             return {**event, "warnings": warnings}
         return {

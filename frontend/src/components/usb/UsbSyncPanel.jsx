@@ -239,9 +239,7 @@ const SyncControls = ({ sel, syncing, syncProgress, diff, isConnected, onLoadDif
         <div className="flex items-center justify-between mb-3">
             <span className="mx-caption">Sync</span>
             <span className="text-[10px] text-ink-muted">
-                {sel.type === 'SetStick'
-                    ? `${(sel.sync_playlists || []).length} playlists selected`
-                    : `Full ${USB_TYPES.find((t) => t.id === sel.type)?.label || 'collection'}`}
+                {(sel.sync_playlists || []).length} playlists selected
             </span>
         </div>
 
