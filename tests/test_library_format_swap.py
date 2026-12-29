@@ -8,6 +8,7 @@ backup tree, and rollback against a hand-crafted manifest.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import sqlite3
@@ -187,8 +188,9 @@ class TestMp3BitratePolicy:
             (20_000, 32),
         ],
     )
-    def test_cap_rounds_down_to_a_standard_rate(self, source_bps, expected):
-        assert lfs._mp3_kbps_cap(source_bps) == expected
+    def test_cap_rounds_down_to_a_standard_rate(self, monkeypatch, source_bps, expected):
+        monkeypatch.setattr(lfs, "_probe_bitrate_bps", lambda _p: source_bps)
+        assert lfs._mp3_kbps_for(Path("/m/a.mp3"), "mp3") == expected
 
     def test_lossless_source_gets_320_without_probing(self, monkeypatch):
         def _no_probe(_p):
@@ -1925,6 +1927,261 @@ class TestSnapshotOnlyWhenSomethingConverts:
         assert "4. " in readme
         assert "<name>.backup-20260101-000000" in readme
         assert "run Rollback" in readme
+
+
+@contextlib.contextmanager
+def _undeletable(monkeypatch, path: Path):
+    """Another program holds ``path`` while the block runs."""
+    unlink = Path.unlink
+
+    def held(self, missing_ok=False):
+        if self == path:
+            raise PermissionError("in use")
+        unlink(self, missing_ok=missing_ok)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", held)
+        yield
+
+
+class TestBatchState:
+    """list_manifests: what became of each batch, and what its snapshot takes on disk."""
+
+    def _state(self, live=None, batch: int = 0) -> tuple[str, int, int, int]:
+        m = FormatSwapEngine.list_manifests(live)[batch]
+        keys = ("status", "tracks_open", "tracks_rolled_back", "originals_missing")
+        return tuple(m[k] for k in keys)
+
+    def _drop_marks(self, env, name: str) -> None:
+        """The manifest as a rollback before the marks left it."""
+        path = next(env.backups.rglob(name))
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        for track in manifest["tracks"]:
+            assert track.pop("rolled_back_at")
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    def _age(self, env, name: str) -> str:
+        """The batch moved to an earlier second, the next one here takes the same names.
+        Only after its rollback: the ``.backup-`` file keeps its name. Returns the new one."""
+        path = next(env.backups.rglob(name))
+        folder, old = path.parent, "20260101-000000"
+        text = path.read_text(encoding="utf-8").replace(folder.name, old)
+        path.write_text(text, encoding="utf-8")
+        aged = path.rename(folder / f"manifest-{old}.json").name
+        folder.rename(folder.with_name(old))
+        return aged
+
+    def test_open_then_rolled_back_and_the_snapshot_stays(self, rollback_env):
+        env = rollback_env
+        name = env.convert()
+        assert self._state() == ("open", 1, 0, 0)
+        size = FormatSwapEngine.list_manifests()[0]["snapshot_bytes"]
+        assert size == len(b"live db") + len(b"live wal")
+        env.engine.rollback(name)
+        assert self._state() == ("rolled_back", 0, 1, 0)
+        assert FormatSwapEngine.list_manifests()[0]["snapshot_bytes"] == size
+        self._drop_marks(env, name)
+        assert self._state() == ("rolled_back", 0, 1, 0)
+
+    def test_the_mark_outlives_the_files(self, rollback_env):
+        env = rollback_env
+        env.engine.rollback(env.convert())
+        env.src.unlink()  # deleted or moved long after the rollback
+        assert self._state() == ("rolled_back", 0, 1, 0)
+
+    def test_original_deleted_by_hand_is_open_and_said(self, rollback_env):
+        env = rollback_env
+        env.convert()
+        next(env.src.parent.glob("*.backup-*")).unlink()
+        assert self._state() == ("open", 1, 0, 1)
+
+    def test_converted_file_that_could_not_be_deleted_keeps_it_open(
+        self, rollback_env, monkeypatch
+    ):
+        env = rollback_env
+        name = env.convert()
+        with _undeletable(monkeypatch, env.dst):
+            env.engine.rollback(name)
+        assert env.src.exists() and env.dst.exists()
+        assert self._state() == ("open", 1, 0, 0)
+        env.engine.rollback(name)
+        assert self._state() == ("rolled_back", 0, 1, 0)
+
+    def test_refused_row_write_keeps_it_open(self, rollback_env):
+        env = rollback_env
+        name = env.convert()
+        env.fake.fail = RuntimeError("database is locked")
+        assert env.engine.rollback(name)["skipped"]
+        assert self._state()[0] == "open"
+
+    def test_refused_row_write_with_an_edited_file_stays_open_and_can_be_finished(
+        self, rollback_env
+    ):
+        env = rollback_env
+        name = env.convert()
+        env.dst.write_bytes(env.dst.read_bytes() + b"a tag edit after the batch")
+        env.fake.fail = RuntimeError("database is locked")
+        assert "row not reset" in env.engine.rollback(name)["skipped"][0]["reason"]
+        assert env.src.exists() and env.fake.rows["7"]["folder_path"] == env.dst.as_posix()
+        assert self._state(env.live) == ("open", 1, 0, 0)
+        env.fake.fail = None
+        res = env.engine.rollback(name)
+        assert res["skipped"] == [] and res["target_deleted"] == 1
+        assert env.fake.rows["7"]["folder_path"] == str(env.src) and not env.dst.exists()
+        assert self._state(env.live) == ("rolled_back", 0, 1, 0)
+
+    def test_file_edited_while_its_row_waits_is_kept_and_the_row_goes_back(self, rollback_env):
+        """The row still names the converted file after a refused row write, so the next
+        edit lands in it. That must not lock the batch out of its second rollback."""
+        env = rollback_env
+        name = env.convert()
+        env.dst.write_bytes(env.dst.read_bytes() + b"a tag edit after the batch")
+        env.fake.fail = RuntimeError("database is locked")
+        env.engine.rollback(name)
+        env.dst.write_bytes(env.dst.read_bytes() + b"edited again")
+        assert self._state(env.live) == ("open", 1, 0, 0)
+        res = env.engine.rollback(name)
+        assert "row not reset" in res["skipped"][0]["reason"] and res["kept"] == []
+        env.fake.fail = None
+        res = env.engine.rollback(name)
+        assert (res["skipped"], res["rows_restored"], res["target_deleted"]) == ([], 1, 0)
+        assert res["kept"] == [{"id": "7", "reason": "a.aiff changed since the batch"}]
+        assert env.fake.rows["7"]["folder_path"] == str(env.src)
+        assert env.dst.read_bytes().endswith(b"edited again")
+        manifest = json.loads(next(env.backups.rglob(name)).read_text(encoding="utf-8"))
+        assert "row_pending" not in manifest["tracks"][0]
+        assert self._state(env.live) == ("rolled_back", 0, 1, 0)
+
+    def test_edited_file_that_could_not_be_deleted_goes_on_the_next_rollback(
+        self, rollback_env, monkeypatch
+    ):
+        env = rollback_env
+        name = env.convert()
+        env.dst.write_bytes(env.dst.read_bytes() + b"a tag edit after the batch")
+        with _undeletable(monkeypatch, env.dst):
+            env.engine.rollback(name)
+        assert self._state(env.live) == ("open", 1, 0, 0)
+        assert env.engine.rollback(name)["skipped"] == []
+        assert not env.dst.exists()
+        assert self._state(env.live) == ("rolled_back", 0, 1, 0)
+
+    def test_unmarked_batch_beside_a_file_of_another_size_goes_by_the_row(self, rollback_env):
+        """A rollback before the marks: finished with a new file at the converted name, or
+        stopped before the row with the converted file edited since."""
+        env = rollback_env
+        name = env.convert()
+        env.engine.rollback(name)
+        self._drop_marks(env, name)
+        env.dst.write_bytes(b"a new download")
+        assert self._state(env.live) == ("rolled_back", 0, 1, 0)
+        env.fake.rows["7"]["folder_path"] = env.dst.as_posix()
+        assert self._state(env.live) == ("open", 1, 0, 0)
+        assert self._state(None) == ("open", 1, 0, 0)  # XML library: nobody to ask
+
+        def locked(_cid):
+            raise RuntimeError("database is locked")
+
+        env.fake.get_content_by_id = locked
+        assert self._state(env.live) == ("open", 1, 0, 0)
+
+    def test_unmarked_batch_whose_track_was_converted_again_is_rolled_back(self, rollback_env):
+        env = rollback_env
+        first = env.convert()
+        env.engine.rollback(first)
+        self._drop_marks(env, first)
+        self._age(env, first)
+        second = env.convert()
+        assert not env.src.exists()
+        assert self._state(env.live, batch=0) == ("open", 1, 0, 0)
+        assert self._state(env.live, batch=1) == ("rolled_back", 0, 1, 0)
+        # Another file under the original's name proves nothing about the first batch.
+        path = next(env.backups.rglob(second))
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["tracks"][0]["original"]["audio_size"] += 1
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        assert self._state(env.live, batch=1) == ("open", 1, 0, 1)
+
+    def test_leftover_stays_open_when_its_original_was_converted_again(
+        self, rollback_env, monkeypatch
+    ):
+        env = rollback_env
+        name = env.convert()
+        with _undeletable(monkeypatch, env.dst):
+            env.engine.rollback(name)
+        first = self._age(env, name)
+        later = FormatSwapEngine(env.live, "flac").execute(env.scope)
+        assert later.tracks_converted == 1 and env.dst.exists() and not env.src.exists()
+        assert self._state(env.live, batch=0) == ("open", 1, 0, 0)
+        assert self._state(env.live, batch=1) == ("open", 1, 0, 0)
+        env.engine.rollback(Path(later.manifest_path).name)
+        assert self._state(env.live, batch=0) == ("rolled_back", 0, 1, 0)
+        assert self._state(env.live, batch=1) == ("open", 1, 0, 0)
+        res = env.engine.rollback(first)
+        assert (res["skipped"], res["target_deleted"]) == ([], 1) and not env.dst.exists()
+        assert self._state(env.live, batch=1) == ("rolled_back", 0, 1, 0)
+
+    def test_leftover_of_a_later_batch_is_not_the_first_ones(self, rollback_env, monkeypatch):
+        env = rollback_env
+        first = env.convert()
+        env.engine.rollback(first)
+        self._drop_marks(env, first)
+        self._age(env, first)
+        second = env.convert()
+        with _undeletable(monkeypatch, env.dst):
+            env.engine.rollback(second)
+        assert env.src.exists() and env.dst.exists()
+        assert self._state(env.live, batch=0) == ("open", 1, 0, 0)
+        assert self._state(env.live, batch=1) == ("rolled_back", 0, 1, 0)
+
+    def test_the_route_asks_the_loaded_library(self, rollback_env, monkeypatch):
+        from app import main
+
+        env = rollback_env
+        name = env.convert()
+        env.engine.rollback(name)
+        self._drop_marks(env, name)
+        env.dst.write_bytes(b"a new download")
+        monkeypatch.setattr(main, "db", SimpleNamespace(active_db=env.live))
+        assert main.format_swap_list_manifests()["manifests"][0]["status"] == "rolled_back"
+
+    def test_partly_rolled_back_and_a_track_the_batch_undid(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(lfs, "_backup_root", lambda: tmp_path / "backups")
+
+        def entry(stem: str, **more) -> dict:
+            original = tmp_path / f"{stem}.m4a"
+            return {
+                "original": {
+                    "folder_path": str(original),
+                    "audio_backup": f"{original}.backup-20260101-000000",
+                },
+                "new": {"folder_path": str(tmp_path / f"{stem}.aiff")},
+                **more,
+            }
+
+        (tmp_path / "back.m4a").write_bytes(b"x")
+        (tmp_path / "undone.m4a").write_bytes(b"x")
+        (tmp_path / "open.m4a.backup-20260101-000000").write_bytes(b"x")
+        (tmp_path / "open.aiff").write_bytes(b"x")
+        tracks = [entry("back"), entry("open"), entry("undone", new=None)]
+        _write_manifest(tmp_path, tracks)
+        assert self._state() == ("partly_rolled_back", 1, 1, 0)
+
+    def test_damaged_entries_do_not_break_the_list(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(lfs, "_backup_root", lambda: tmp_path / "backups")
+        _write_manifest(tmp_path, [None, {}, {"original": {}}])
+        assert self._state() == ("open", 3, 0, 3)
+        assert FormatSwapEngine.list_manifests()[0]["snapshot_bytes"] == 0
+
+    def test_unwritable_manifest_does_not_fail_the_rollback(self, rollback_env, monkeypatch):
+        env = rollback_env
+        name = env.convert()
+
+        def full(*_a):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(lfs, "_write_manifest", full)
+        assert env.engine.rollback(name)["audio_restored"] == 1
+        assert self._state() == ("rolled_back", 0, 1, 0)
 
 
 class TestLossyOrigin:
