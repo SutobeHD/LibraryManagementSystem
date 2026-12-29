@@ -6,8 +6,10 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from datetime import date, datetime
+from collections.abc import Mapping
+from datetime import date, datetime, timezone
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, ClassVar
 
 # rbox (pyrekordbox) is not pip-installable on the Linux CI runner. Soft-import
@@ -41,6 +43,10 @@ class LiveRekordboxDB:
     # Class-level defaults: tests build this with __new__, skipping __init__.
     cue_source: str | None = None  # CUE_SOURCE_*, None = never loaded
     cue_failed_ids: frozenset[str] = frozenset()  # mirror rows that do not parse
+    cue_mirror_ids: frozenset[str] = frozenset()  # tracks whose mirror row was read
+    # Track id -> newest cue edit (epoch s), a deletion included; none known: no entry.
+    # Read-only default, `_load_cues` sets a fresh dict.
+    cue_times: Mapping[str, float] = MappingProxyType({})
     grid_failed_ids: frozenset[str] = frozenset()
     CUE_SOURCE_DJMD = "djmdCue"
     CUE_SOURCE_MIRROR = "mirror"
@@ -406,11 +412,14 @@ class LiveRekordboxDB:
         logger.info("Loading Cues (Hot Cues & Memory Points)...")
         self.cue_source = self.CUE_SOURCE_FAILED
         self.cue_failed_ids = frozenset()
+        self.cue_mirror_ids = frozenset()
+        self.cue_times = {}
 
         try:
             count = self._load_cues_from_djmd()
             source = "djmdCue"
             self.cue_source = self.CUE_SOURCE_DJMD
+            self._load_mirror_times()
         except Exception as exc:
             logger.warning(
                 "djmdCue unreadable (%s: %s) — falling back to the djmdContentCue "
@@ -427,6 +436,30 @@ class LiveRekordboxDB:
                 return
 
         logger.info("Loaded %d cues across library (source: %s).", count, source)
+
+    def _note_cue_time(self, content_id: Any, value: Any) -> None:
+        """Keep the newest `updated_at` (rbox: datetime, mirror JSON: ISO text) of a track's cues."""
+        if isinstance(value, str):
+            try:
+                value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                return
+        if not isinstance(value, datetime):
+            return
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        tid = str(content_id)
+        self.cue_times[tid] = max(self.cue_times.get(tid, 0.0), value.timestamp())
+
+    def _load_mirror_times(self) -> None:
+        """Edit times of the mirror rows: a deleted cue leaves no djmdCue row to date it."""
+        try:
+            for row in self.db.get_content_cues():
+                self._note_cue_time(
+                    getattr(row, "content_id", ""), getattr(row, "updated_at", None)
+                )
+        except Exception as exc:  # rbox raises its own types; the cues themselves are loaded
+            logger.warning("Cue mirror times unreadable: %s: %s", type(exc).__name__, exc)
 
     def _load_cues_from_djmd(self) -> int:
         """Authoritative path: one batch read of djmdCue.
@@ -455,13 +488,16 @@ class LiveRekordboxDB:
                 active_loop=getattr(cue, "active_loop", None),
             )
             count += self._attach_cue(cid, entry)
+            self._note_cue_time(cid, getattr(cue, "updated_at", None))
         return count
 
     def _load_cues_from_content_cue(self) -> int:
         """Fallback: Rekordbox's per-track JSON mirror of djmdCue."""
         count = 0
         failed: set[str] = set()
+        seen: set[str] = set()
         for row in self.db.get_content_cues():
+            self._note_cue_time(getattr(row, "content_id", ""), getattr(row, "updated_at", None))
             blob = getattr(row, "cues", None)
             if not blob:
                 continue
@@ -474,6 +510,7 @@ class LiveRekordboxDB:
             if not isinstance(entries, list):
                 failed.add(str(getattr(row, "content_id", "")))
                 continue
+            seen.add(str(getattr(row, "content_id", "")))
             for e in entries:
                 if not isinstance(e, dict):
                     failed.add(str(getattr(row, "content_id", "")))
@@ -488,10 +525,11 @@ class LiveRekordboxDB:
                     color_table_index=e.get("ColorTableIndex"),
                     active_loop=e.get("ActiveLoop"),
                 )
-                count += self._attach_cue(
-                    e.get("ContentID") or getattr(row, "content_id", ""), entry
-                )
+                cid = e.get("ContentID") or getattr(row, "content_id", "")
+                count += self._attach_cue(cid, entry)
+                self._note_cue_time(cid, e.get("updated_at"))
         self.cue_failed_ids = frozenset(failed)
+        self.cue_mirror_ids = frozenset(seen)
         return count
 
     def _load_beatgrids_from_anlz(self):

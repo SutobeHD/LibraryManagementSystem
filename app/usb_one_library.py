@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import usb_artwork, usb_history
+from . import usb_artwork, usb_cues, usb_history
 
 
 def _copy_file_atomic(src: Path, dst: Path) -> None:
@@ -1194,6 +1194,8 @@ class OneLibraryUsbWriter:
         # Metadata sync: source track id -> {suffix: {tag key: bytes}} the stick keeps
         # from its previous ANLZ files (categories not synced, see usb_metadata_sync).
         self.anlz_keep: dict[str, dict[str, dict[Any, bytes]]] = {}
+        # Same shape: cue lists the stick keeps because the library's could not be loaded.
+        self._stick_cues: dict[str, usb_cues.FileTags] = {}
         # True once `sync()` knows whose library the stick holds and has copied a foreign
         # one. Until then nothing may replace it or move its audio (UsbSyncEngine asks).
         self.library_safe = False
@@ -1612,6 +1614,8 @@ class OneLibraryUsbWriter:
         # Tracks not written: index -> LEFT_*. On a kept stick DB their rows stay
         # (`_keep_left_rows`); on a fresh one the slot goes in Stage 3.
         left: dict[int, str] = {}
+        if copy_anlz:
+            self._stick_cues = self._cues_of_failed_loads(all_tracks, placeholders, plan)
         for i, t in enumerate(all_tracks):
             # Outside the `try` below, which takes any error for a failed track. After a
             # pull the open database can fail for each track, and no event is sent then.
@@ -2945,6 +2949,37 @@ class OneLibraryUsbWriter:
         """
         return usb_history.anlz_bucket(content_id)
 
+    def _cues_of_failed_loads(
+        self, tracks: list[dict], slots: list, plan: usb_history.SlotPlan | None
+    ) -> dict[str, usb_cues.FileTags]:
+        """The stick's own cue lists of tracks whose library cues could not be loaded.
+
+        Read before the first ANLZ is written: folders follow the row ids, so another
+        track may take one over during the sync.
+        """
+        wanted: list[tuple[str, str]] = []
+        failed = 0
+        for i, track in enumerate(tracks):
+            if not track.get("cues_failed"):
+                continue
+            failed += 1
+            tid = str(track.get("id"))
+            if track.get("path"):
+                wanted.append((tid, self._usb_rel(self._planned_dest(track, Path(track["path"])))))
+            row = slots[i] if i < len(slots) else None
+            if plan is not None and row is not None and int(row.id) in plan.kept:
+                wanted.append((tid, row.path or ""))
+        if not failed:
+            return {}
+        found = usb_cues.stick_cue_tags(self.anlz_root, wanted)
+        logger.warning(
+            "[USB-CUES] cues of %d track(s) could not be loaded or confirmed by the library: "
+            "%d keep the cue lists on the stick",
+            failed,
+            len(found),
+        )
+        return found
+
     def _generate_or_copy_anlz_for(
         self,
         track: dict,
@@ -2956,7 +2991,7 @@ class OneLibraryUsbWriter:
 
         Sources, first one that validates wins:
           1. Rekordbox's own analysis: the `.DAT` at the AnalysisDataPath master.db
-             records (live mode) — the user's grids and cues, no DSP;
+             records (live mode) — the user's grids, no DSP;
           2. LMS-generated ANLZ from the ANLZ cache (`anlz_sidecar`), or a
              pre-0.1 sidecar next to the audio (read only);
           3. a fresh analysis written to the ANLZ cache — only reached when 1 and
@@ -2966,6 +3001,8 @@ class OneLibraryUsbWriter:
         Each goes through `anlz_usb_export.export_trio`: PPTH becomes
         `usb_audio_path`, PSSI is masked, only `.DAT`/`.EXT`/`.2EX` are written
         (never `.bak-*` backups) and other ANLZ files in the bucket are removed.
+        The cue lists come from the library track (`usb_cues`); a track without cues
+        there keeps the source's (automatic cues of this app's own analysis).
 
         Returns the `analysis_data_file_path` value — the `.DAT`, from which
         players derive `.EXT`/`.2EX` — or None when no source produced one.
@@ -2975,10 +3012,16 @@ class OneLibraryUsbWriter:
 
         bucket, inner = self._anlz_bucket(int(content_id))
         target_dir = self.anlz_root / bucket / inner
-        keep = self.anlz_keep.get(str(track.get("id")))
+        tid = str(track.get("id"))
+        cues = usb_cues.track_cues(track)
+        cue_tags = cues.tags if cues.known else self._stick_cues.get(tid)
         for src_dat in self._anlz_sources(track, source):
             written = anlz_usb_export.export_trio(
-                src_dat, target_dir, usb_audio_path, keep_tags=keep
+                src_dat,
+                target_dir,
+                usb_audio_path,
+                keep_tags=self.anlz_keep.get(tid),
+                cue_tags=cue_tags,
             )
             if written:
                 return f"/PIONEER/USBANLZ/{bucket}/{inner}/{written[0]}"

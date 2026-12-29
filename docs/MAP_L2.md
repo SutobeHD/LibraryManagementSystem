@@ -2116,6 +2116,17 @@ USB artwork extraction + bucketed write to PIONEER/Artwork/.
 - `prune_artwork()` — Delete artwork files no image row of the new database points at.
 - `usb_relative_path()` — Return the relative path string used inside the OneLibrary `image` row.
 
+### `app/usb_cues.py`
+
+Hot cues, loops and memory cues for the USB stick's ANLZ files.
+
+- `TrackCues` — What the library says about one track's cues.
+- `  TrackCues.sig()` — Changes with every cue edit; "" when the source says nothing about cues.
+- `build_cue_tags()` — The cue lists of both files for `anlz_writer` cue dicts; empty lists for no cues.
+- `track_cues()` — The cues of a normalised source track (`app/library_source.py`).
+- `apply_cues()` — `files` (suffix -> bytes) with their cue lists replaced by `tags`.
+- `stick_cue_tags()` — Track id -> the cue lists its ANLZ on the stick holds now.
+
 ### `app/usb_history.py`
 
 Play history a player recorded on a stick, kept across a re-sync.
@@ -6911,6 +6922,8 @@ Cue loading in `app.live_database`.
 - `test_cue_for_an_unknown_track_is_ignored()`
 - `test_unparsable_mirror_row_does_not_abort_the_rest()`
 - `test_both_sources_failing_is_logged_not_raised()`
+- `test_the_mirror_says_which_tracks_it_has_a_row_for()` — No row is not "no cues"; an empty list is (Rekordbox writes one after a deletion).
+- `test_the_newest_cue_edit_of_a_track_is_kept()`
 
 ### `tests/test_live_import_analysis.py`
 
@@ -8831,6 +8844,35 @@ USB audio copies must not leave a truncated file that never self-heals.
 - `  TestNeedsCopy.test_unreadable_source_errs_toward_copying()`
 - `TestEndToEndHealing`
 - `  TestEndToEndHealing.test_a_truncated_track_is_repaired_on_the_next_sync()`
+
+### `tests/test_usb_cues.py`
+
+The library's hot cues, loops and memory cues in the stick's ANLZ files.
+
+- `test_slots_loops_and_names_land_in_the_right_lists()`
+- `test_header_and_entry_fields_follow_the_documented_layout()`
+- `test_only_an_active_loop_has_the_active_status()`
+- `test_cues_without_a_pad_of_their_own_become_memory_cues()`
+- `test_a_broken_cue_is_skipped_and_never_stops_the_export()`
+- `test_the_order_of_the_library_does_not_change_the_bytes()`
+- `test_empty_lists_are_the_ones_rekordbox_writes()`
+- `test_a_live_track_carries_its_cues_and_whether_they_loaded()`
+- `test_the_failed_state_is_the_one_of_the_live_database()`
+- `test_a_track_the_mirror_has_no_row_for_is_unknown_not_empty()`
+- `test_xml_marks_give_the_same_lists_as_live_cues()`
+- `test_the_export_replaces_the_cue_lists_and_nothing_else()`
+- `test_tags_the_stick_keeps_win_over_the_library()`
+- `test_automatic_cues_of_our_analysis_ship_when_the_library_has_none()`
+- `rig()` — Three tracks on a stick written the way it was before the cue export.
+- `test_an_old_stick_gets_the_cues_without_a_conflict()`
+- `test_one_changed_cue_rewrites_the_files_of_one_track()`
+- `test_a_failed_cue_load_clears_nothing_on_the_stick()`
+- `test_the_stick_lists_are_found_by_path_when_the_ids_are_new()`
+- `test_a_later_library_cue_edit_wins_the_conflict()`
+- `test_a_later_stick_cue_edit_stays_on_the_stick()`
+- `test_a_later_deletion_in_the_library_wins_too()`
+- `test_a_library_without_cue_times_wins_only_with_cues_of_its_own()`
+- `test_a_track_missing_in_the_mirror_keeps_its_cues_on_the_stick()`
 
 ### `tests/test_usb_device_scan.py`
 

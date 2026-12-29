@@ -14,8 +14,11 @@ baseline at its end (`seed`), from the library as its writers started (`WriteSta
   has no cue writer (registry `rekordbox-cue-beatgrid-write`);
 * smart — the side that changed since the baseline wins. Both changed: conflict,
   the newer side wins — the master.db row's `updated_at` against the last time
-  something other than this app wrote the stick database (ANLZ categories: file
-  mtimes). No baseline value: conflict, the library wins only when its row is the
+  something other than this app wrote the stick database. Beat grid: the mtimes of
+  both ANLZ files. Cues: the library's newest cue edit against the mtime of the stick
+  file, because a cue edit does not touch the library's ANLZ. A library that dates no
+  cue (XML) wins a cue conflict, also over cues edited on a player.
+  No baseline value: conflict, the library wins only when its row is the
   newer one; else both sides keep their value (the stick's time covers every row,
   so it proves nothing about one value). A stick-side ANLZ change is kept on the
   stick and reported, never pulled.
@@ -52,6 +55,7 @@ from typing import Any
 
 from .anlz_cue_patch import _walk_tags
 from .anlz_usb_export import TagKey, _read_source, tag_key
+from .usb_cues import EMPTY_CUE_TAGS, TrackCues, apply_cues, track_cues
 from .usb_one_library import _color_id, left_reasons
 
 logger = logging.getLogger(__name__)
@@ -318,6 +322,18 @@ def category_digest(files: dict[str, bytes], category: str) -> str:
 
 
 EMPTY_DIGESTS = {c: category_digest({}, c) for c in ANLZ_CATEGORIES}
+CUE_CATEGORIES = (CAT_HOT_CUES, CAT_MEMORY_CUES)
+
+
+def _no_cue_digests(category: str) -> frozenset[str]:
+    """Digests of a stick trio without one cue: empty lists in both files, only in the
+    `.DAT` (no `.EXT`, or one without lists), or no list at all."""
+    files = {
+        s: bytes(4) + b"\0\0\0\x1c" + bytes(20) + b"".join(t.values())
+        for s, t in EMPTY_CUE_TAGS.items()
+    }
+    subsets = (files, {".DAT": files[".DAT"]}, {})
+    return frozenset(category_digest(f, category) for f in subsets)
 
 
 def anlz_values(digests: dict[str, str], bpm: int) -> dict[str, str]:
@@ -365,16 +381,31 @@ class AnlzSide:
         return out
 
 
-def load_anlz(candidates: Iterable[Path], cached: dict | None = None) -> AnlzSide | None:
+def _same_but_cues(cached: dict | None, stat_sig: str) -> str | None:
+    """The cached signature when only its cue part may differ from `stat_sig`."""
+    old = str((cached or {}).get("sig") or "")
+    return old if old == stat_sig or old.startswith(f"{stat_sig}|cues:") else None
+
+
+def load_anlz(
+    candidates: Iterable[Path], cached: dict | None = None, cues: TrackCues | None = None
+) -> AnlzSide | None:
     """First candidate `.DAT` whose trio validates (the writer's own pick), digested.
 
     `cached` (`{"sig", "digests"}` from the baseline) is reused when the files carry
     the same size + mtime, so an unchanged library is not re-read on every sync.
+
+    `cues` (PC side): the library's cues replace the files' lists as in the export, and
+    are part of the signature, so a cue edit alone counts as a change. Cues that could
+    not be loaded leave the cached state as it is.
     """
     for dat in candidates:
         sig, mtime = _stat_sig(dat)
         if not sig:
             continue
+        if cues is not None and cues.sig:
+            old = None if cues.known else _same_but_cues(cached, sig)
+            sig = old or f"{sig}|{cues.sig}"
         if (
             cached
             and cached.get("sig") == sig
@@ -383,10 +414,23 @@ def load_anlz(candidates: Iterable[Path], cached: dict | None = None) -> AnlzSid
             return AnlzSide(dat, sig, mtime, dict(cached["digests"]))
         files = _read_source(dat)
         if files:
+            if cues is not None:
+                files = apply_cues(files, cues.tags)
             return AnlzSide(
                 dat, sig, mtime, {c: category_digest(files, c) for c in ANLZ_CATEGORIES}
             )
     return None
+
+
+def _cues_newer(cues: TrackCues, pc: AnlzSide, stick: AnlzSide) -> bool | None:
+    """Is the library's cue state newer than the stick's? None: the library has no time.
+
+    A track without library cues takes its lists from the PC file, so that file's age
+    counts too; the edit time is then the one of the deletion.
+    """
+    if not cues.tags:
+        return max(pc.mtime, cues.time or 0.0) > stick.mtime
+    return None if cues.time is None else cues.time > stick.mtime
 
 
 def pc_anlz_candidates(track: dict, source: Any) -> list[Path]:
@@ -1097,8 +1141,9 @@ class MetadataSync:
         # keeps the stick's own tags, so they must be known too.
         need_anlz = opts.writes_stick
 
+        no_cues = {c: _no_cue_digests(c) for c in CUE_CATEGORIES}
         plans: list[TrackPlan] = []
-        not_on_stick = would_add = no_pc_anlz = 0
+        not_on_stick = would_add = no_pc_anlz = cues_unknown = 0
         stick_root = Path(self.engine.usb_root)
         for t in tracks:
             tid = str(t["id"])
@@ -1112,8 +1157,10 @@ class MetadataSync:
             entry = base_tracks.get(tid, {})
             usn, pc_time = self._pc_row(tid) if read_pc_rows else (None, None)
             pc_anlz = stick_anlz = None
+            cues = track_cues(t)
             if need_anlz:
-                pc_anlz = load_anlz(pc_anlz_candidates(t, self.source), entry.get("pc_anlz"))
+                cues_unknown += not cues.known
+                pc_anlz = load_anlz(pc_anlz_candidates(t, self.source), entry.get("pc_anlz"), cues)
                 if pc_anlz is not None and row.anlz_dat:
                     stick_anlz = load_anlz(
                         [stick_root / row.anlz_dat.lstrip("/")], entry.get("stick_anlz")
@@ -1125,6 +1172,9 @@ class MetadataSync:
                 stick_values.update(
                     anlz_values(stick_anlz.digests if stick_anlz else EMPTY_DIGESTS, row.bpm)
                 )
+            if not cues.known:
+                for cat in CUE_CATEGORIES:
+                    pc_values.pop(cat, None)
             tp = TrackPlan(
                 pc_id=tid,
                 title=t.get("title") or row.title,
@@ -1145,10 +1195,27 @@ class MetadataSync:
                     if pc_anlz is None:
                         no_pc_anlz += 1
                         continue
+                    if cat in CUE_CATEGORIES and not cues.known:
+                        continue  # no decision: the stick keeps its cues (`kept_anlz`)
                     if stick_anlz is None:
                         tp.decisions[cat] = Decision(TO_STICK, reason="stick_missing", winner="pc")
                         continue
-                    pc_newer: bool | None = pc_anlz.mtime > stick_anlz.mtime
+                    if (
+                        cat in CUE_CATEGORIES
+                        and opts.mode != MODE_MANUAL
+                        and cat not in tp.base_values
+                        and stick_anlz.digests[cat] in no_cues[cat]
+                        and pc_values[cat] != stick_values[cat]
+                    ):
+                        # Sticks from before the cue export have empty lists: nothing
+                        # on them to lose, so no conflict.
+                        tp.decisions[cat] = Decision(TO_STICK, reason="stick_empty", winner="pc")
+                        continue
+                    pc_newer: bool | None = (
+                        _cues_newer(cues, pc_anlz, stick_anlz)
+                        if cat in CUE_CATEGORIES
+                        else pc_anlz.mtime > stick_anlz.mtime
+                    )
                 else:
                     pc_newer = None if pc_time is None else pc_time > stick_time
                 tp.decisions[cat] = decide(
@@ -1163,6 +1230,13 @@ class MetadataSync:
             plans.append(tp)
         if no_pc_anlz:
             logger.info("usb_metadata_sync: %d cue/grid value(s) without PC analysis", no_pc_anlz)
+
+        if cues_unknown:
+            logger.warning(
+                "usb_metadata_sync: cues of %d track(s) could not be loaded or confirmed by the library, "
+                "the stick keeps theirs",
+                cues_unknown,
+            )
 
         claimed = {tp.row.id for tp in plans}
         plan = Plan(
