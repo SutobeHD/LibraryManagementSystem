@@ -422,7 +422,11 @@ def test_a_failed_render_leaves_nothing_behind(
 
     monkeypatch.setattr(subprocess, "run", _fails)
     cut = {"start": 0.0, "end": 1.0, **({"timeline_start": 0.0} if timeline else {})}
-    assert _post(source, auth_token, [cut]).status_code == 500
+    answer = _post(source, auth_token, [cut])
+    assert answer.status_code == 500
+    if how == "timeout":
+        assert "FFmpeg took too long and was stopped after" in answer.text
+        assert "-map" not in answer.text  # not the raw command line
     assert list(exports.iterdir()) == []
     assert services.db.tracks == {}
     assert timeouts and all(timeouts)

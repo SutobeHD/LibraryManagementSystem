@@ -19,12 +19,15 @@ import subprocess
 import wave
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, BinaryIO, NamedTuple
+from typing import TYPE_CHECKING, Any, BinaryIO, NamedTuple
 
-import numpy as np
 from pydantic import BaseModel, ConfigDict
 
 from .config import FFMPEG_BIN
+
+# numpy is loaded by the first render: app.main imports this module at every start.
+if TYPE_CHECKING:
+    import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +152,8 @@ class _Source:
         self.frames = size // _FRAME_BYTES
 
     def read(self, first: int, count: int) -> np.ndarray:
+        import numpy as np
+
         out = np.zeros((count, CHANNELS), dtype=np.float32)
         have = min(count, self.frames - first)
         if have > 0:
@@ -162,6 +167,8 @@ class _Source:
 
         Linear interpolation, pitch follows speed: what an AudioBufferSourceNode does.
         """
+        import numpy as np
+
         out = np.zeros((count, CHANNELS), dtype=np.float32)
         step = max(1, int(_READ_FRAMES / rate))
         for done in range(0, count, step):
@@ -182,7 +189,13 @@ def _decode(src: str, until_s: float, out: Path) -> None:
     cmd = [FFMPEG_BIN, "-y", "-i", src, "-t", str(until_s), "-vn", "-map", "0:a:0"]
     cmd += ["-ar", str(SAMPLE_RATE), "-ac", str(CHANNELS), "-c:a", "pcm_s16le"]
     cmd += ["-f", "s16le", str(out)]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=FFMPEG_TIMEOUT_S)
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=FFMPEG_TIMEOUT_S)
+    except subprocess.TimeoutExpired as e:
+        logger.error("op=timeline_decode src=%s stopped after %d s", src, FFMPEG_TIMEOUT_S)
+        raise RuntimeError(
+            f"FFmpeg took too long and was stopped after {FFMPEG_TIMEOUT_S} s"
+        ) from e
     if result.returncode != 0:
         logger.error("op=timeline_decode src=%s rc=%d: %s", src, result.returncode, result.stderr)
         raise RuntimeError(f"FFmpeg could not read {Path(src).name}: {result.stderr[-300:]}")
@@ -200,6 +213,8 @@ def mix_to_wav(
     fade_out: bool = False,
 ) -> Path:
     """Render ``plan`` to a 16-bit WAV inside ``work``; the caller deletes ``work``."""
+    import numpy as np
+
     until: dict[str, float] = {}
     for r in plan.regions:
         until[r.src] = max(until.get(r.src, 0.0), r.source_end)
@@ -238,6 +253,8 @@ def mix_to_wav(
 
 def _mix_block(plan: TimelinePlan, sources: dict[str, _Source], a: int, b: int) -> np.ndarray:
     """Output frames ``a``..``b``: every region that plays there, summed."""
+    import numpy as np
+
     block = np.zeros((b - a, CHANNELS), dtype=np.float32)
     for r in plan.regions:
         # Both edges are rounded, so regions that touch leave neither gap nor overlap
@@ -261,6 +278,8 @@ def _mix_block(plan: TimelinePlan, sources: dict[str, _Source], a: int, b: int) 
 
 def _fade(a: int, count: int, total: int, fade_in: bool, fade_out: bool) -> np.ndarray:
     """Linear ramp over the first and last second of the edit."""
+    import numpy as np
+
     # float64: float32 cannot count past frame 2^24 (380 s), the ramp would stand still
     at = np.arange(a, a + count, dtype=np.float64)
     ramp = np.ones(count)
