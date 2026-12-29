@@ -456,6 +456,7 @@ test('queue: an edit of a track that left the library stays until it is discarde
     const s = await editing();
     await s.fail(httpError(404, 'track not found'));
     assert.equal(s.entry().status, 'stuck');
+    assert.deepEqual(s.queue.lost(LIB), [s.entry()]);
     assert.equal(s.storage.length, 1);
     s.queue.discard(LIB, '1');
     await tick();

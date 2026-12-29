@@ -43,6 +43,7 @@ import { isEditorList } from './openTrackEditor';
 import TrackWaveform from './TrackWaveform';
 import TransportBar from './TransportBar';
 import { useCueEditing } from './useCueEditing';
+import { useLostEdits } from './useLostEdits';
 import { useEditedTracks } from './useEditedTracks';
 import { useTrackEditorKeys } from './useTrackEditorKeys';
 import { useTrackEdits } from './useTrackEdits';
@@ -195,6 +196,7 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
     const gridPart = edits?.grid;
     const grid = useMemo(() => gridEntries(gridPart), [gridPart]);
 
+    useLostEdits(library, active);
     const edited = useEditedTracks(library, libraryKey);
     const editing = useCueEditing({
         trackId,

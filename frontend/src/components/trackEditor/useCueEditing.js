@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef } from 'react';
 import { confirmModal } from '../ConfirmModal';
 import { useToast } from '../ToastContext';
 import { withReadonly } from './cueModel.js';
+import { nameOf } from './lostEdits.js';
 import { editHistory, historyKey, onEditTrouble, saveQueue } from './editorStore';
+import { inTurn } from './useLostEdits';
 
 const REASONS = {
     base_moved: {
@@ -45,20 +47,26 @@ export function useCueEditing({
         if (!open) return;
         askedRef.current = open;
         const reason = REASONS[open.reason];
-        const choice = await confirmModal({
-            title: 'Which cues and loops do you want?',
-            message: `"${titlesRef.current.get(trackId) || trackId}" ${reason.text}`,
-            confirmLabel: 'Continue',
-            cancelLabel: 'Decide later',
-            options: [
-                { id: 'keep', label: 'Keep my edits' },
-                { id: 'other', label: reason.other, sub: 'Your edits here are dropped' },
-            ],
-            defaultOption: 'keep',
-        });
+        const isOpen = () => saveQueue.get(library, trackId)?.conflict === open;
+        const name = titlesRef.current.get(trackId);
+        const choice = await inTurn(
+            () =>
+                isOpen() &&
+                confirmModal({
+                    title: 'Which cues and loops do you want?',
+                    message: `"${name || trackId}" ${reason.text}`,
+                    confirmLabel: 'Continue',
+                    cancelLabel: 'Decide later',
+                    options: [
+                        { id: 'keep', label: 'Keep my edits' },
+                        { id: 'other', label: reason.other, sub: 'Your edits here are dropped' },
+                    ],
+                    defaultOption: 'keep',
+                })
+        );
         // Settled or replaced while the dialog was open.
-        if (saveQueue.get(library, trackId)?.conflict !== open) return;
-        if (choice) saveQueue.resolve(library, trackId, choice === 'keep');
+        if (!isOpen()) return;
+        if (choice) saveQueue.resolve(library, trackId, choice === 'keep', name);
         else saveQueue.postpone(library, trackId);
     }, [library, trackId]);
 
@@ -71,8 +79,9 @@ export function useCueEditing({
     useEffect(
         () =>
             onEditTrouble((e) => {
+                if (e.lost) return; // asked about by useLostEdits
                 const shown = active && e.library === library && e.trackId === trackId;
-                const name = titlesRef.current.get(e.trackId) || `track ${e.trackId}`;
+                const name = titlesRef.current.get(e.trackId) || nameOf(e);
                 if (e.status === 'refused')
                     toastRef.current.info(`"${name}" was changed elsewhere and is shown as it is`);
                 else if (!shown)
@@ -98,7 +107,7 @@ export function useCueEditing({
         }
         if (items !== now.items) {
             editHistory.push(key, now.items);
-            saveQueue.edit(library, trackId, items);
+            saveQueue.edit(library, trackId, items, title);
         }
         return true;
     };
@@ -108,17 +117,19 @@ export function useCueEditing({
         const now = saveQueue.get(library, trackId);
         if (!editable || !now) return;
         const items = editHistory[direction](key, now.items);
-        if (items) saveQueue.edit(library, trackId, withReadonly(items, now.items));
+        if (items) saveQueue.edit(library, trackId, withReadonly(items, now.items), title);
     };
 
     const discard = async () => {
-        const sure = await confirmModal({
-            title: 'Discard my edits',
-            message:
-                'Discard your cue and loop edits for this track and show the Rekordbox state again?',
-            confirmLabel: 'Discard',
-            danger: true,
-        });
+        const sure = await inTurn(() =>
+            confirmModal({
+                title: 'Discard my edits',
+                message:
+                    'Discard your cue and loop edits for this track and show the Rekordbox state again?',
+                confirmLabel: 'Discard',
+                danger: true,
+            })
+        );
         if (!sure) return;
         if (damagedRev !== null) {
             saveQueue.discard(library, trackId, damagedRev);
