@@ -20,7 +20,11 @@ import { HardDrive, RefreshCw, ArrowUpDown } from 'lucide-react';
 import api from '../api/api';
 import toast from 'react-hot-toast';
 import { confirmModal } from './ConfirmModal';
-import { USB_STICK_READ_TIMEOUT_MS, USB_STICK_WRITE_TIMEOUT_MS } from '../config/constants';
+import {
+    USB_STICK_READ_TIMEOUT_MS,
+    USB_STICK_WRITE_TIMEOUT_MS,
+    USB_SYNC_NOTICE_TOAST_MS,
+} from '../config/constants';
 import { promptModal } from './PromptModal';
 
 import { getDescendantIds } from './usb/UsbControls';
@@ -43,6 +47,17 @@ import { usbDeviceMenuItems, usbViewMenuItems } from './shared/viewMenus';
 const stickRoot = (device) => {
     const drive = (device?.drive || '').replace(/[\\/]+$/, '');
     return drive ? `${drive}/` : '';
+};
+
+// A sync answers 200 also when it failed: `status` decides. Warnings (skipped tracks, play
+// history not kept) make a success neutral.
+const showSyncResult = ({ status, result }, doneText) => {
+    const failed = status !== 'success';
+    const warnings = result?.warnings || [];
+    const text = [result?.message || (failed ? 'Sync failed' : doneText), ...warnings].join('. ');
+    if (failed) toast.error(text, { duration: USB_SYNC_NOTICE_TOAST_MS });
+    else if (warnings.length) toast(text, { duration: USB_SYNC_NOTICE_TOAST_MS });
+    else toast.success(text);
 };
 
 const UsbView = () => {
@@ -229,12 +244,10 @@ const UsbView = () => {
             );
             const result = res.data.result;
             setSyncProgress({ ...result, progress: 100 });
+            showSyncResult(res.data, 'Sync complete');
             if (res.data.status === 'success') {
-                toast.success(result.message || 'Sync complete');
                 scanDevices();
                 loadUsbContents(sel.device_id);
-            } else {
-                toast.error(result.message || 'Sync failed');
             }
         } catch (e) {
             toast.error('Sync failed: ' + (e.response?.data?.detail || e.message));
@@ -249,11 +262,13 @@ const UsbView = () => {
         setSyncing('all');
         setSyncProgress({ stage: 'starting', message: 'Syncing all devices…', progress: 0 });
         try {
-            const res = await api.post('/api/usb/sync/all');
-            toast.success(res.data.result?.message || 'All devices synced');
+            const res = await api.post('/api/usb/sync/all', null, {
+                timeout: USB_STICK_WRITE_TIMEOUT_MS,
+            });
+            showSyncResult(res.data, 'All devices synced');
             scanDevices();
-        } catch {
-            toast.error('Sync all failed');
+        } catch (e) {
+            toast.error('Sync all failed: ' + (e.response?.data?.detail || e.message));
         }
         setTimeout(() => {
             setSyncing(null);
@@ -367,8 +382,8 @@ const UsbView = () => {
             await api.post('/api/usb/initialize', { drive: sel.drive });
             toast.success('Library initialized');
             setTimeout(scanDevices, 500);
-        } catch {
-            toast.error('Failed to initialize library');
+        } catch (e) {
+            toast.error(e.response?.data?.detail || 'Failed to initialize library');
         }
     };
 
@@ -416,7 +431,10 @@ const UsbView = () => {
                 label: label || 'CDJ',
                 typed_confirmation: typed.trim(),
             });
-            toast.success(res.data?.message || 'Drive formatted.');
+            const text = res.data?.message || 'Drive formatted.';
+            // Formatted, but without the Pioneer folders: the text says what to do next.
+            if (res.data?.prepared === false) toast(text, { duration: USB_SYNC_NOTICE_TOAST_MS });
+            else toast.success(text);
             setFormatModal(null);
             setTimeout(scanDevices, 1500);
         } catch (err) {

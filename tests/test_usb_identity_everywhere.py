@@ -99,7 +99,8 @@ def test_sync_all_leaves_the_stick_on_an_old_letter_alone(
 
     events = list(UsbActions.update_all("master.db"))
 
-    assert _errors(events) == [f"L-A: {StickNotConnectedError('L-A')}"]
+    failed = f"L-A: {StickNotConnectedError('L-A')}"
+    assert _errors(events) == [failed, f"1 of 2 devices failed: {failed}"]
     assert _tree(e) == before
     assert (f / "synced.txt").exists()
 
@@ -114,7 +115,8 @@ def test_sync_all_touches_neither_of_two_sticks_with_one_id(
 
     events = list(UsbActions.update_all("master.db"))
 
-    assert _errors(events) == [f"L-A: {DuplicateStickIdError()}"]
+    failed = f"L-A: {DuplicateStickIdError()}"
+    assert _errors(events) == [failed, f"1 of 1 devices failed: {failed}"]
     assert (_tree(e), _tree(f)) == before
     assert engines == []
 
@@ -132,7 +134,8 @@ def test_sync_all_goes_on_when_a_profile_is_deleted_meanwhile(
 
     events = list(UsbActions.update_all("master.db"))
 
-    assert _errors(events) == ["L-A: The profile was deleted. Nothing was changed."]
+    failed = "L-A: The profile was deleted. Nothing was changed."
+    assert _errors(events) == [failed, f"1 of 2 devices failed: {failed}"]
     assert _Engine.used == [(str(f), "exFAT")]
 
 

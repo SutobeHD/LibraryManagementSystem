@@ -927,6 +927,7 @@ class MetadataSync:
         self.baseline_path = Path(engine.usb_pioneer) / BASELINE_NAME
         self.library_id = library_key(engine.local_path)
         self.writer_error = ""
+        self.writer_warnings: list[str] = []  # play history not kept, foreign library, ...
         # The writers a rewrite runs (`run` / the caller of `seed` set them).
         self.library_types: list[str] = ["library_one", "library_legacy"]
 
@@ -1324,7 +1325,8 @@ class MetadataSync:
     def _rewrite(self, library_types: list[str], plan: Plan | None) -> Generator[dict, None, bool]:
         """Both stick writers, no audio copied, with the plan's overlay + ANLZ keep.
 
-        A failing writer's error is the last event yielded; `self.writer_error` keeps it.
+        A failing writer's error is the last event yielded; `self.writer_error` keeps it,
+        `self.writer_warnings` the warnings of both writers.
         """
         eng = self.engine
         playlist_ids = list(self.profile.get("sync_playlists") or [])
@@ -1349,6 +1351,7 @@ class MetadataSync:
             )
             for event in run:
                 last = event
+                self.writer_warnings = list(event.get("warnings") or [])
                 if event.get("stage") != "complete":
                     yield event
         finally:

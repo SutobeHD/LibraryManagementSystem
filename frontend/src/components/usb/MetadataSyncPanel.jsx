@@ -24,7 +24,11 @@ import {
 } from 'lucide-react';
 import api from '../../api/api';
 import { confirmModal } from '../ConfirmModal';
-import { USB_METADATA_SYNC_TIMEOUT_MS, METADATA_SYNC_CONFLICT_ROWS } from '../../config/constants';
+import {
+    USB_METADATA_SYNC_TIMEOUT_MS,
+    USB_SYNC_NOTICE_TOAST_MS,
+    METADATA_SYNC_CONFLICT_ROWS,
+} from '../../config/constants';
 
 // `row`: stored in the database rows (can go stick -> PC); else ANLZ (cues / grid).
 const CATEGORIES = [
@@ -213,9 +217,15 @@ const MetadataSyncPanel = ({ device }) => {
     const show = (res, preview) => {
         const r = res.data?.result || {};
         const ok = res.data?.status === 'success';
-        setResult({ ok, message: r.message || '', plan: r.plan || null });
-        if (!ok) toast.error(r.message || 'Metadata sync failed');
-        else if (!preview) toast.success(r.message || 'Metadata synced');
+        const warnings = r.warnings || [];
+        const text = [r.message, ...warnings]
+            .filter(Boolean)
+            .map((part) => part.replace(/\.$/, ''))
+            .join('. ');
+        setResult({ ok, message: text, plan: r.plan || null });
+        if (!ok) toast.error(text || 'Metadata sync failed');
+        else if (warnings.length) toast(text, { duration: USB_SYNC_NOTICE_TOAST_MS });
+        else if (!preview) toast.success(text || 'Metadata synced');
         return ok;
     };
 

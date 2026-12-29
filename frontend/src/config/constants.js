@@ -240,6 +240,10 @@ export const USB_METADATA_SYNC_TIMEOUT_MS = 0;
 export const USB_STICK_READ_TIMEOUT_MS = 60_000;
 export const USB_STICK_WRITE_TIMEOUT_MS = 0;
 
+// How long the toast of a USB sync stays that failed or ended with warnings (lost play
+// history, skipped tracks): the text is too long for the default 3 s.
+export const USB_SYNC_NOTICE_TOAST_MS = 12_000;
+
 // Conflict rows the metadata sync result lists before "+ N more".
 export const METADATA_SYNC_CONFLICT_ROWS = 20;
 
