@@ -39,6 +39,7 @@ import { usePlayheadClock } from './usePlayheadClock';
 import useLoadedRow from '../../hooks/useLoadedRow';
 import { onLibraryTracksChanged } from '../../utils/libraryEvents';
 import { log } from '../../utils/log';
+import { onOtherSoundStart } from '../../utils/soundEvents';
 import { refreshTrack } from '../../utils/trackRefresh';
 
 const DawScrollbar = lazy(() => import('./DawScrollbar'));
@@ -55,7 +56,7 @@ function extendedReducer(state, action) {
 
 // ─── MAIN COMPONENT ────────────────────────────────────────────────────────────
 
-const DjEditDaw = ({ track: initialTrack, active = true }) => {
+const DjEditDaw = ({ track: initialTrack, active = true, onTrackTaken }) => {
     log.info('[DjEditDaw] Mounting with track:', initialTrack);
     const [state, dispatch] = useReducer(extendedReducer, null, () => createInitialState());
 
@@ -95,13 +96,19 @@ const DjEditDaw = ({ track: initialTrack, active = true }) => {
         handleOpen,
         handleFileSelect,
         handleOpenProject,
-    } = useDawProject({ state, dispatch, setActiveTrack });
+        pickTrack,
+        mayReplace,
+        keepOpenTrack,
+        asking,
+    } = useDawProject({ state, dispatch, setActiveTrack, active });
 
-    // Sync prop changes to internal state. The same track with a new path (Smart Rename) is
-    // not a new selection: loading it again would throw the unsaved edit away.
+    // A pick in another view. The same track with a new path (Smart Rename) is not a new
+    // selection: loading it again would throw the unsaved edit away.
     const pickedTrack = useLoadedRow(initialTrack, true);
+    // A pick is handed back once it is decided (loaded or refused), so picking the same row
+    // again is a new pick.
     useEffect(() => {
-        if (pickedTrack) setActiveTrack(pickedTrack);
+        if (pickedTrack) pickTrack(pickedTrack).then(() => onTrackTaken?.(pickedTrack));
     }, [pickedTrack]);
 
     // Smart Rename moved the open file: export and save need its new path.
@@ -112,7 +119,7 @@ const DjEditDaw = ({ track: initialTrack, active = true }) => {
                 if (filepath !== state.trackMeta.filepath) {
                     dispatch({ type: 'SET_TRACK_META', payload: { filepath } });
                 }
-                // Picked, but its audio is not here (loading, or failed): from the new path.
+                // Picked, but its audio is still loading: from the new path.
                 const id = activeTrack?.TrackID || activeTrack?.ID || activeTrack?.id;
                 const moved = refreshTrack(activeTrack, changes);
                 if (
@@ -134,7 +141,15 @@ const DjEditDaw = ({ track: initialTrack, active = true }) => {
     }, []);
 
     // ── LOAD TRACK (audio decode + tempo map + waveform peaks) ──
-    useTrackLoader({ activeTrack, dispatch, skipNextAutoLoad, loads, hasInitialized });
+    useTrackLoader({
+        activeTrack,
+        dispatch,
+        skipNextAutoLoad,
+        loads,
+        mayReplace,
+        keepOpenTrack,
+        hasInitialized,
+    });
 
     // ── LIVE PLAYHEAD (outside the reducer) ──
     // Playback ticks go to this store, not to dispatch — the memoised DAW
@@ -244,6 +259,12 @@ const DjEditDaw = ({ track: initialTrack, active = true }) => {
         finishPlayback();
     }, [playheadStore, finishPlayback]);
 
+    // The Track-Editor started: one sound at a time.
+    useEffect(() => {
+        if (!state.isPlaying) return undefined;
+        return onOtherSoundStart('studio', handleStop);
+    }, [state.isPlaying, handleStop]);
+
     const handleJumpTo = useCallback(
         (time) => {
             const wasPlaying = state.isPlaying;
@@ -268,9 +289,7 @@ const DjEditDaw = ({ track: initialTrack, active = true }) => {
         [state.isPlaying, state.regions, state.sourceBuffer, playheadStore, finishPlayback]
     );
 
-    const handleLoadTrack = useCallback((track) => {
-        setActiveTrack(track);
-    }, []);
+    const handleLoadTrack = useCallback((track) => pickTrack(track, { reload: true }), [pickTrack]);
 
     const handleExport = useCallback(() => {
         if (!state.sourceBuffer || state.regions.length === 0) {
@@ -356,7 +375,13 @@ const DjEditDaw = ({ track: initialTrack, active = true }) => {
         handleOpen,
         handleJumpTo,
     });
-    useDawShortcuts({ active, handlers: keyHandlers, onShiftDown, onShiftUp, onHotcue });
+    useDawShortcuts({
+        active: active && !asking, // keys must not edit behind the "Unsaved changes" question
+        handlers: keyHandlers,
+        onShiftDown,
+        onShiftUp,
+        onHotcue,
+    });
 
     // Stable callbacks + sliced props below: inline lambdas or the whole
     // `state` object would defeat React.memo on every reducer update.

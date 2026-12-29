@@ -22,11 +22,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from platformdirs import user_data_dir
+from app.data_dir import app_data_dir
 
 logger = logging.getLogger("TRACK_EDITS")
 
-_APP_DIRNAME = "MusicLibraryManager"
 _DB_FILENAME = "track_edits.db"
 
 SCHEMA_VERSION = 1
@@ -88,7 +87,7 @@ _COLUMNS = (
 
 
 def _db_path() -> Path:
-    base = Path(user_data_dir(_APP_DIRNAME, appauthor=False, roaming=False))
+    base = app_data_dir()
     return base / _DB_FILENAME
 
 

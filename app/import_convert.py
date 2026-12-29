@@ -457,23 +457,61 @@ def _back_up_original(
             logger.warning("op=import_convert manifest_failed dir=%s err=%s", folder, e)
 
 
+@dataclass(frozen=True)
+class LibraryLookup:
+    """How the records ask the library: the path of a track ID, the track ID of a path."""
+
+    path_of: Callable[[str], Path | None]
+    id_of: Callable[[Path], str | None]
+
+
+def _source_keys(src: Path) -> list[str]:
+    """Store keys of ``src``: as spelled, then resolved. The folder watcher sees resolved
+    paths, and for a mapped network drive that is a UNC path, not ``Z:``."""
+    keys = [store.path_key(str(src.absolute()))]
+    with contextlib.suppress(OSError, RuntimeError):
+        keys.append(store.path_key(str(src.resolve())))
+    return list(dict.fromkeys(keys))
+
+
 def _remember(
     src: Path, dst: Path, target: str, imported: Any, lossy: origins.Origin | None
 ) -> None:
     """Record what ``dst`` was made of: its lossy origin and its source. Never raises."""
-    track_id = imported[0] if isinstance(imported, tuple) else imported
-    origins.record(str(dst), str(track_id) if track_id else None, lossy)
+    imported_id = imported[0] if isinstance(imported, tuple) else imported
+    track_id = str(imported_id) if imported_id else None
+    origins.record(str(dst), track_id, lossy)
     digest = origins.audio_digest(str(src))
     if digest is None:
         return
     try:
-        store.put_conversion(store.path_key(str(src.absolute())), target, str(dst), digest)
+        for key in _source_keys(src):
+            store.put_conversion(key, target, str(dst), digest, track_id)
     except (sqlite3.Error, OSError) as e:
         logger.warning("op=import_convert source_not_recorded src=%s err=%s", src.name, e)
 
 
-def converted_before(src: Path, target: str) -> Path | None:
-    """The file an earlier import made of ``src`` in ``target``, None when there is none.
+def _library_file(converted: str, track_id: str | None, library: LibraryLookup) -> Path | None:
+    """The file of the library that ``converted`` is now, None when it has left.
+
+    By track ID first: Smart Rename, the format converter and Rekordbox's relocate give the
+    track a new path, and another track may get the old one. By path when the ID is unknown
+    (older records) or gone (removed and imported again); the record then takes the new ID.
+    """
+    if track_id and (path := library.path_of(track_id)) is not None:
+        return path
+    now = library.id_of(Path(converted))
+    if now is None:
+        return None
+    try:
+        store.set_conversion_track(converted, now)
+    except (sqlite3.Error, OSError) as e:
+        logger.warning("op=import_convert track_not_recorded track=%s err=%s", now, e)
+    return Path(converted)
+
+
+def converted_before(src: Path, target: str, library: LibraryLookup) -> Path | None:
+    """The file of the library an earlier import made of ``src`` in ``target``, or None.
 
     From the record, never from the name: ``01.flac`` and ``01.wav`` can be two songs. The
     audio must still be the converted one; tags may have changed. A ``src`` that is gone
@@ -486,10 +524,36 @@ def converted_before(src: Path, target: str) -> Path | None:
         return None
     if row is None:
         return None
-    converted, digest = row
+    converted, digest, track_id = row
     if src.exists() and origins.audio_digest(str(src)) != digest:
         return None
-    return Path(converted)
+    return _library_file(converted, track_id, library)
+
+
+def converted_in_library(src: Path, library: LibraryLookup) -> Path | None:
+    """The file of the library an earlier import made of ``src``, whatever the target.
+
+    For the ways in without an import panel (folder watcher, folder scan): with "Backup
+    originals" off the original stays where it is and is no new track. Other audio under the
+    same path, or a converted track that has left the library: None. A digest is only
+    computed for a ``src`` that has a record.
+    """
+    try:
+        rows = [row for key in _source_keys(src) for row in store.get_conversions(key)]
+    except (sqlite3.Error, OSError) as e:
+        logger.warning("op=import_convert record_not_readable src=%s err=%s", src.name, e)
+        return None
+    if not rows:
+        return None
+    digest = origins.audio_digest(str(src))
+    for converted, source_digest, track_id in rows:
+        if digest != source_digest:
+            continue
+        track = _library_file(converted, track_id, library)
+        if track is not None:
+            logger.info("op=import_convert original_skipped src=%s track=%s", src, track)
+            return track
+    return None
 
 
 def convert_and_import(

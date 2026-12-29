@@ -123,6 +123,10 @@ Marker convention in the route tables below:
 |--------|------|-------------|
 | GET | `/api/library/status` | Library load state, mode (XML/live), path |
 | GET | `/api/library/quality-stats` | Lossless/lossy track counts of the loaded library by file extension (`LOSSLESS_SOURCE_EXTS` / `LOSSY_SOURCE_EXTS`, `library_format_swap`); a lossless extension whose file was made from a lossy one counts as lossy (`quality_audit.scanner.library_origins`; its new records get their digest after the response, `origins.pin`). Counts only rows whose file exists on disk. Returns `{lossless, lossy, total, missing}`, `total = lossless + lossy`, `missing` = rows with a path but no file; streaming entries and unknown extensions (e.g. `.wma`) count as neither; `.m4a` = lossy (ALAC not detected). Zeros when no library is loaded. Called by `ImportView` |
+| GET | `/api/library/format-swap/file-type-repair` `[AUTH]` | AIFF rows with the old FileType 6 (`app/filetype_repair.py`): `{available, to_repair, already_right, samples, other_mismatches, other_samples, last_batch, job}`; XML mode `{available: false}` |
+| GET | `/api/library/format-swap/file-type-repair/job` `[AUTH]` | Progress of the running repair / undo or the result of the last one |
+| POST | `/api/library/format-swap/file-type-repair` `[AUTH]` `[RB]` | Start the repair 6 -> 12 as a background job, body `{limit?}` (>= 1). 409: Rekordbox open, XML library, nothing to repair, another run; 500 when snapshot or undo list fails, nothing written |
+| POST | `/api/library/format-swap/file-type-repair/{batch_id}/undo` `[AUTH]` `[RB]` | Start setting one batch back to 6, only rows still on 12. 404 unknown batch, 409 already undone |
 | POST | `/api/library/mode` `[AUTH]` | Switch between XML and live (SQLite) mode |
 | POST | `/api/library/load` `[AUTH]` | Load or reload the library under `db_lock`: master.db in live mode, else `path` or the open XML. A file that fails halfway leaves the open library as it was; an XML that does not load answers `status: "error"` with `reason` (`missing` / `unreadable`), `message` and `file` |
 | POST | `/api/library/unload` `[AUTH]` | Unload current library |
@@ -159,12 +163,33 @@ Marker convention in the route tables below:
 | POST | `/api/file/write` `[AUTH]` | Write raw XML content to a file (sandboxed) |
 | POST | `/api/file/reveal` `[AUTH]` | Open OS file-manager at the given sandboxed path |
 
+### Extended Finder Endpoints (`app/extended_finder/routes.py`)
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/extended/candidates` | Tracks with a longer version: own library first, then stored SoundCloud hits, each with source, length difference, reason, band (`track_id`, `band`, `include_dismissed`, `limit`, `offset`). Never goes online |
+| POST | `/api/extended/scan` `[AUTH]` | Background SoundCloud search for `track_ids` or all tracks that look short; max. 300 searches per run, cached; 409 while one runs |
+| GET | `/api/extended/jobs/{job_id}` | Progress of the last search, with a note when SoundCloud could not be asked |
+| POST | `/api/extended/stop` `[AUTH]` | End the running search |
+| POST | `/api/extended/dismiss` `[AUTH]` | Hide one hit (`undo: true` takes it back) |
+| POST | `/api/extended/accept` `[AUTH]` | Mark one hit as wanted; no download |
+
 ### Insights Endpoints
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/insights/low_quality` | Tracks below the bitrate threshold (setting `insights_bitrate_threshold`, 320). A file made from a lossy one counts with that original's bitrate: always for an MP3, for another codec only in tier C/D (AAC below 186 kbps); an AIFF from AAC 256 is not listed (`quality_audit.origins.limiting_kbps`) |
 | GET | `/api/insights/no_artwork` | Tracks missing embedded artwork |
 | GET | `/api/insights/lost` | Tracks whose file paths no longer exist on disk |
+
+### Upgrade Finder Endpoints (`app/quality_audit/upgrade_routes.py`)
+Better files for C/D tracks from a folder. Records decisions only: no audio file and no Rekordbox database changes.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/quality/upgrades/scan` `[AUTH]` | Start the background search. Body `{folder, track_ids?, workers?}`; folder absolute and inside `ALLOWED_AUDIO_ROOTS` (400 / 403 / 404), 409 while one runs, 503 without a library |
+| POST | `/api/quality/upgrades/stop` `[AUTH]` | Stop it; what was found stays |
+| GET | `/api/quality/upgrades/status` `[AUTH]` | State, phase, `done`/`total` and counters (`files`, `targets`, `pairs`, `upgrade`, `doubtful`, `not_better`, `other_length`, ...) |
+| GET | `/api/quality/upgrades` `[AUTH]` | Findings, worst tracks first. `verdict` = `upgrade` (default) / `doubtful` / `all`, `state` = `open` / `accepted` / `rejected`, `track_id`, `limit`, `offset`; per row `exists`, `changed`, `track_changed` |
+| POST | `/api/quality/upgrades/{id}/decision` `[AUTH]` | `{decision: accept / reject / reopen}`; accept answers 409 when the file is gone or changed |
 
 ### Tools Endpoints
 | Method | Path | Description |
@@ -257,6 +282,8 @@ Marker convention in the route tables below:
 | `TEMP_DIR` | `./temp_uploads` | Temporary file processing |
 | `MUSIC_DIR` | `./music` | Default music library root |
 | `DB_KEY` | env: `REKORDBOX_DB_KEY` | Rekordbox SQLite encryption key |
+
+App data folder (`app/data_dir.py`, the only module that asks `platformdirs`): `app_data_dir(prefer_appdata=False)` and `app_cache_dir()`. `LMS_DATA_DIR` moves both; a value that is no usable absolute folder raises `DataDirError` at start. Which files: `docs/e2e-testing.md`, "Backend on a copy of the library".
 
 `validate_audio_path(path_str)` in `main.py` — validates any file path against `ALLOWED_AUDIO_ROOTS` before I/O. Raises `ValueError` on sandbox violation.
 
@@ -685,6 +712,21 @@ Per-track tag taxonomy (orthogonal to genres). Stored in `master.db.djmdMyTag` +
 
 ---
 
+## Recommender (`app/recommender.py`, `app/recommender_routes.py`)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/recommend/local` | Library tracks that mix after `track_id`, best first. Session token needed. `limit` 1-50 (20), `bpm_tol` 0.01-0.15 (0.06), `key_strict`, `weights_preset` `key_first` / `bpm_first`, `log_events`. 404 unknown seed, 422 seed without BPM or key |
+
+- Score = weighted sum of key (Camelot table), BPM (bell curve, 0 beyond 1.5 x `bpm_tol`), genre, shared MyTags and energy. Energy has no data source yet and counts 0. Half and double tempo do not match.
+- A row needs two rules that contribute at least 0.05; each is one line in `reasons`. Ties: smaller BPM difference, then track id.
+- `key_strict` is no filter: only the same key scores; other keys can still appear through BPM + genre or tags.
+- Left out: the seed and its copies with the same title and artist. Other recordings with several copies are listed once, as the best placed copy. Streaming tracks follow `hide_streaming`.
+- One line per answer goes to `recommendations.log.jsonl` in the user data folder; at 100 MB it is renamed to `.jsonl.1`.
+- Speed: `python scripts/dev/recommender_bench.py [tracks] [seeds]`.
+
+---
+
 ## Authentication (`app/auth.py`)
 
 Phase-1 Bearer-token gate for every mutation route. Token rotates only on sidecar process restart.
@@ -693,7 +735,7 @@ Phase-1 Bearer-token gate for every mutation route. Token rotates only on sideca
 |--------|---------|-------------|
 | `SESSION_TOKEN` | `str` | Boot-time token (`secrets.token_urlsafe(32)`). Empty in worker subprocesses (rate-limit pool, anlz worker) — only the main process generates + emits the banner. |
 | `require_session(authorization)` | `None` | FastAPI dependency. Parses `Authorization: Bearer <token>`, compares against `SESSION_TOKEN` via `safe_compare`. Raises `HTTPException(401, "Unauthorized")` on any failure (missing header, wrong scheme, length mismatch, value mismatch). **Never logs the token at any level.** |
-| `_token_file_path()` | `Path` | Resolves `<user_data_dir>/MusicLibraryManager/.session-token` cross-platform via `platformdirs`. Browser-dev path reads from this; Tauri reads from stdout instead. |
+| `_token_file_path()` | `Path` | `.session-token` in `app_data_dir()` (`app/data_dir.py`). Browser-dev path reads from this; Tauri reads from stdout instead. |
 | `_write_token_file(token)` | `Path` | Persist token to user-data dir; best-effort `chmod 0o600` on POSIX. |
 | `_emit_boot_banner(token)` | `None` | Write `LMS_TOKEN=<value>\n` to stdout once at import time. Tauri Rust supervisor's stdout reader matches the prefix, stores the value in a `Mutex<String>`, and drops the line from the forwarded log stream. |
 
