@@ -51,13 +51,12 @@ id = "wavesurfer-waveform-editor"
 group = "Waveform"
 name = "WaveSurfer-Waveform-Editor"
 status = "partial"
-test = "getestet"
-tested = "2026-12-01"
+test = "testen"
 desc = "Ranking-Player (simpleMode): WaveSurfer + Overview, blue/rgb/3band-Layer, Klick-Seek mit Beat-Snap. Der volle Editor-Modus (Cuts, Hot-Cues, Loop, Zoom) ist im Code, aber nirgends gemountet."
 paths = ["frontend/src/components/WaveformEditor.jsx", "frontend/src/components/waveform/", "tests/test_slice_audio.py"]
 depends_on = ["multiband-waveform-data", "audio-stream-route"]
-todo = ["Erster Play von 'ÖTAK - Haymaker' (aiff) im Ranking startete erst nach >20 s - nicht untersucht", "Voller Editor-Modus (Cuts, Hot-Cues, Loop, Zoom) nirgends gemountet - die Seite Track-Editor nutzt nur useWaveSurfer + WaveformCanvas, nicht diesen Modus; er wird am Ende entfernt, nicht wieder eingeschaltet (entschieden 2026-12-23, track-editor-ort)"]
-notes = "getestet gilt nur für den Ranking-simpleMode. PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie, Audio stumm): Ranking-simpleMode mit 7 Tracks (mp3, m4a, flac, 2x wav inkl. 'Wavegroß', 2x aiff inkl. 'ÖTAK - Haymaker') dekodiert und spielt, Klick-Seek rastet auf Beats; simpleMode hat keinen Zoom; Haymaker startete beim ersten Play erst nach >20 s. Voller Modus nicht mehr gemountet (ersetzt durch DjEditDaw); nur simpleMode im Ranking."
+todo = ["UI-Check nach fix/playerctx: rgb/3band folgen beim Abspielen, nach Klick und Scroll in Pause, nach Ansichtswechsel; AudioContexts nach drei Läufen geschlossen", "Erster Play von 'ÖTAK - Haymaker' (aiff) im Ranking startete erst nach >20 s - nicht untersucht", "Voller Editor-Modus (Cuts, Hot-Cues, Loop, Zoom) nirgends gemountet - die Seite Track-Editor nutzt nur useWaveSurfer + WaveformCanvas, nicht diesen Modus; er wird am Ende entfernt, nicht wieder eingeschaltet (entschieden 2026-12-23, track-editor-ort)"]
+notes = "fix/playerctx 2026-12-28, Messung in Node mit den echten Hooks und den echten Player-Klassen von WaveSurfer 7.12.6, Browser und Zeichnen nachgestellt: 20x öffnen und schließen = 20 offene AudioContexts vorher, 0 nachher (close() 0 -> 20); Bänder-Schleife rgb pausiert 60 s 3600 -> 0 Frames, Ansicht versteckt bei laufendem Track 1 s 60 -> 0. In der App noch nicht geprüft, deshalb wieder testen. Davor: getestet gilt nur für den Ranking-simpleMode. PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie, Audio stumm): Ranking-simpleMode mit 7 Tracks (mp3, m4a, flac, 2x wav inkl. 'Wavegroß', 2x aiff inkl. 'ÖTAK - Haymaker') dekodiert und spielt, Klick-Seek rastet auf Beats; simpleMode hat keinen Zoom; Haymaker startete beim ersten Play erst nach >20 s. Voller Modus nicht mehr gemountet (ersetzt durch DjEditDaw); nur simpleMode im Ranking."
 
 [[feature]]
 id = "waveform-overhaul"

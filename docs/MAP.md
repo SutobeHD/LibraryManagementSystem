@@ -238,8 +238,12 @@
 | `frontend/src/components/usb/usbViewPanels.test.js` | Which cards the USB view shows for a connected and for an absent stick: the real UsbView, rendered to HTML. |
 | `frontend/src/components/usePhraseBatch.js` | usePhraseBatch — start + poll a phrase-cue batch job. |
 | `frontend/src/components/waveform/computeBeats.js` | Builds the beat array used for grid rendering + snap-to-grid. |
+| `frontend/src/components/waveform/frameLoop.js` | Animation-frame loop that runs only while the player plays. |
+| `frontend/src/components/waveform/frameLoop.test.js` | Run: node --test frontend/src/components/waveform/frameLoop.test.js |
 | `frontend/src/components/waveform/persistence.js` | localStorage auto-save (cuts + cues, keyed by track.id) |
 | `frontend/src/components/waveform/previewBuffer.js` | --- Shared decode context (reused, not recreated per insert) --- |
+| `frontend/src/components/waveform/releasePlayer.js` | Frees everything a WaveSurfer with `backend: 'WebAudio'` holds. |
+| `frontend/src/components/waveform/releasePlayer.test.js` | Run: node --test frontend/src/components/waveform/releasePlayer.test.js |
 | `frontend/src/components/waveform/useEditPersistence.js` | localStorage auto-save + restore for per-track edits (cuts + hot cues). |
 | `frontend/src/components/waveform/useMultibandLayers.js` | Owns the slave WaveSurfers that render the LOW/MID/HIGH bands from precomputed peaks. |
 | `frontend/src/components/waveform/useVisualPreview.js` | Debounced non-destructive preview rebuild — whenever cuts change, splice the AudioBuffer |

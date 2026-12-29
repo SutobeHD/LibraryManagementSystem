@@ -3225,6 +3225,17 @@ Builds the beat array used for grid rendering + snap-to-grid.
 
 - `computeBeats()` — Builds the beat array used for grid rendering + snap-to-grid.
 
+### `frontend/src/components/waveform/frameLoop.js`
+
+Animation-frame loop that runs only while the player plays.
+
+- `createFrameLoop()` — Animation-frame loop that runs only while the player plays.
+- `followPlayer()` — Ties `loop` to a WaveSurfer: runs while it plays, one frame per position change while it rests, not…
+
+### `frontend/src/components/waveform/frameLoop.test.js`
+
+Run: node --test frontend/src/components/waveform/frameLoop.test.js
+
 ### `frontend/src/components/waveform/persistence.js`
 
 localStorage auto-save (cuts + cues, keyed by track.id)
@@ -3240,6 +3251,16 @@ localStorage auto-save (cuts + cues, keyed by track.id)
 - `buildPreviewBuffer()` — --- Utility: Build Preview Buffer (Async with Splicing) ---
 - `bufferToWave()` — --- Helper: Buffer to Blob ---
 
+### `frontend/src/components/waveform/releasePlayer.js`
+
+Frees everything a WaveSurfer with `backend: 'WebAudio'` holds.
+
+- `releasePlayer()` — Destroys `ws` and closes its audio context.
+
+### `frontend/src/components/waveform/releasePlayer.test.js`
+
+Run: node --test frontend/src/components/waveform/releasePlayer.test.js
+
 ### `frontend/src/components/waveform/useEditPersistence.js`
 
 localStorage auto-save + restore for per-track edits (cuts + hot cues).
@@ -3250,7 +3271,7 @@ localStorage auto-save + restore for per-track edits (cuts + hot cues).
 
 Owns the slave WaveSurfers that render the LOW/MID/HIGH bands from precomputed peaks.
 
-- `useMultibandLayers()` — Owns the slave WaveSurfer instances that render the LOW/MID/HIGH bands, plus the RAF sync loop that…
+- `useMultibandLayers()` — Owns the slave WaveSurfer instances that render the LOW/MID/HIGH bands, plus the frame loop that ke…
 
 ### `frontend/src/components/waveform/useVisualPreview.js`
 

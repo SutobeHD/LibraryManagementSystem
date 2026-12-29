@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import api from '../../api/api';
 import { log } from '../../utils/log';
+import { releasePlayer } from './releasePlayer.js';
 
 // Overview strip resolution — wavesurfer's own exportPeaks() default; enough for a 4K-wide strip.
 export const OVERVIEW_PEAK_COUNT = 8000;
@@ -356,6 +357,8 @@ export default function useWaveSurfer({
 
         // Cleanup on Unmount
         return () => {
+            // First: closing the context below rejects a decode in flight, and only an aborted
+            // load stays silent about it.
             activeLoadRef.current?.controller.abort();
             activeLoadRef.current = null;
             try {
@@ -363,7 +366,7 @@ export default function useWaveSurfer({
                     wavesurfer.current.un('audioprocess');
                     wavesurfer.current.un('interaction');
                     wavesurfer.current.stop();
-                    wavesurfer.current.destroy();
+                    releasePlayer(wavesurfer.current);
                 }
                 if (overviewWs.current) overviewWs.current.destroy();
             } catch (e) {
