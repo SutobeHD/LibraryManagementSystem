@@ -9,6 +9,8 @@ the answer has to show that, the frontend tells the user.
 from __future__ import annotations
 
 import asyncio
+import re
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,7 +18,7 @@ from typing import Any
 import httpx
 import pytest
 
-from app import main
+from app import database, main
 from app.database import RekordboxDB
 from app.live_database import LiveRekordboxDB
 
@@ -148,3 +150,58 @@ def test_xml_keeps_order(xml: RekordboxDB, auth_token: dict[str, str]) -> None:
 
 def test_xml_double_shows_as_a_shorter_list(xml: RekordboxDB, auth_token: dict[str, str]) -> None:
     assert _ids(auth_token, _create(auth_token, ["3", "1", "3"])) == ["3", "1"]
+
+
+def _copy_gap_ms() -> int:
+    """The pause the frontend keeps between two create calls."""
+    js = Path(__file__).parents[1] / "frontend" / "src" / "utils" / "playlistCopy.js"
+    found = re.search(r"PLAYLIST_COPY_GAP_MS = (\d+);", js.read_text(encoding="utf-8"))
+    assert found
+    return int(found.group(1))
+
+
+def _walk(nodes: list[dict[str, Any]], parent: str = "") -> list[tuple[str, str, str]]:
+    """(id, name, name of the parent) of every node, in tree order."""
+    rows: list[tuple[str, str, str]] = []
+    for node in nodes:
+        rows.append((node["ID"], node["Name"], parent))
+        rows += _walk(node.get("Children") or [], node["Name"])
+    return rows
+
+
+def test_xml_folder_copy_gets_distinct_ids(
+    xml: RekordboxDB, auth_token: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """XML ids are ``pl_<ms>``; Python's clock on Windows moves in steps of 15.6 ms."""
+    now = 1_800_000_000.0
+    step = 1 / 64
+    clock = SimpleNamespace(
+        time=lambda: now // step * step, monotonic=time.monotonic, sleep=time.sleep
+    )
+    monkeypatch.setattr(database, "time", clock)
+    gap = _copy_gap_ms() / 1000
+
+    def create(name: str, parent: str, kind: str) -> str:
+        nonlocal now
+        now += gap
+        if kind != "4":
+            return _create(auth_token, ["1", "2"], name=name, parent_id=parent, type=kind)
+        body = {"name": name, "parent_id": parent, "criteria": {"conditions": []}}
+        return _call("POST", "/api/playlists/smart/create", auth_token, body)["id"]
+
+    top = create("F (Kopie)", "ROOT", "0")
+    ids = [top, create("S1", top, "4"), create("S2", top, "4")]
+    sub = create("Sub", top, "0")
+    ids += [sub, create("S3", sub, "4"), create("L", sub, "1"), create("Empty", top, "0")]
+    assert len(set(ids)) == 7
+
+    rows = _walk(_call("GET", "/api/playlists/tree", auth_token))
+    assert sorted(rows) == sorted(
+        zip(
+            ids,
+            ["F (Kopie)", "S1", "S2", "Sub", "S3", "L", "Empty"],
+            ["", "F (Kopie)", "F (Kopie)", "F (Kopie)", "Sub", "Sub", "F (Kopie)"],
+            strict=True,
+        )
+    )
+    assert _ids(auth_token, ids[5]) == ["1", "2"]

@@ -3671,6 +3671,7 @@ playerState: which play / pause events of the <audio> element set the button, an
 "Duplizieren" in the playlist tree: a copy with the same content, or a text that says what is missing.
 
 - `PLAYLIST_COPY_TOAST_MS()` — export const PLAYLIST_COPY_TIMEOUT_MS = 20 * 60_000;
+- `PLAYLIST_COPY_GAP_MS()` — export const PLAYLIST_COPY_MAX_NAMES = 10; /** Pause before each create call.
 - `duplicatePlaylist()` — Copies a playlist, an app smart list or a folder with everything in it next to the original, as "<n…
 
 ### `frontend/src/utils/playlistCopy.test.js`
@@ -7834,6 +7835,7 @@ Tests for app/playcount_sync.py — USB <-> PC play-count sync engine.
 - `test_live_list_inside_a_new_folder()`
 - `test_xml_keeps_order()`
 - `test_xml_double_shows_as_a_shorter_list()`
+- `test_xml_folder_copy_gets_distinct_ids()` — XML ids are ``pl_<ms>``; Python's clock on Windows moves in steps of 15.6 ms.
 
 ### `tests/test_playlist_tracks_light.py`
 

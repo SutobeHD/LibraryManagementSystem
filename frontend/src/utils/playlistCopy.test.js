@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+    PLAYLIST_COPY_GAP_MS,
     PLAYLIST_COPY_MAX_NAMES,
     PLAYLIST_COPY_TIMEOUT_MS,
     duplicatePlaylist,
@@ -308,6 +309,61 @@ test('the copy cannot be read back: created, but not called a success', async ()
     const r = await copy(list('7', 'Set'), api);
     assert.equal(r.type, 'error');
     assert.match(r.text, /"Set \(Kopie\)" ist angelegt, konnte aber nicht geprüft werden/);
+    assert.doesNotMatch(r.text, /fehlgeschlagen|abgebrochen|Listen sind in/);
+    assert.equal(r.reload, true);
+});
+
+test('inside a folder a list that cannot be read back is counted as created', async () => {
+    const api = fakeApi({
+        onGet: (url) => {
+            if (url.includes('new3')) throw httpError(404);
+        },
+    });
+    const r = await copy(folder('1', 'F', [list('a', 'A'), list('b', 'B'), list('c', 'C')]), api);
+    assert.equal(r.type, 'error');
+    assert.match(r.text, /abgebrochen bei "B": "B" ist angelegt/);
+    assert.match(r.text, /2 von 3 Listen sind in "F \(Kopie\)"/);
+});
+
+const mixedFolder = () =>
+    folder('1', 'F', [
+        list('s1', 'S1', { Type: '4', SmartList: RULES }),
+        list('s2', 'S2', { Type: '4', SmartList: RULES }),
+        folder('2', 'Sub', [list('s3', 'S3', { Type: '4', SmartList: RULES }), list('a', 'A')]),
+        folder('3', 'Empty', []),
+    ]);
+
+test('ids made from a clock with 15.6 ms steps stay distinct', async () => {
+    // app/database.py: pl_<ms>. Only the pauses of the helper move this clock.
+    let now = 1_000_000;
+    const ids = [];
+    const api = fakeApi({
+        onPost: () => {
+            const id = `pl_${Math.floor(Math.floor(now / 15.625) * 15.625)}`;
+            ids.push(id);
+            return { data: { status: 'success', id } };
+        },
+    });
+    const waits = [];
+    const r = await duplicatePlaylist(mixedFolder(), api, {
+        sleep: async (ms) => {
+            waits.push(ms);
+            now += ms;
+        },
+    });
+    assert.equal(r.type, 'success');
+    assert.equal(ids.length, 7);
+    assert.equal(new Set(ids).size, 7);
+    assert.deepEqual(waits, Array(7).fill(PLAYLIST_COPY_GAP_MS));
+});
+
+test('an id that comes back twice stops the copy and is no success', async () => {
+    const api = fakeApi({ onPost: () => ({ data: { status: 'success', id: 'pl_1' } }) });
+    const r = await copy(mixedFolder(), api);
+    assert.equal(r.type, 'error');
+    assert.match(r.text, /abgebrochen bei "S1": Das Backend hat die ID pl_1 zweimal vergeben/);
+    assert.match(r.text, /0 von 4 Listen/);
+    assert.equal(api.posts.length, 2);
 });
 
 test('a second click while a copy runs does nothing; afterwards it works again', async () => {

@@ -10,8 +10,16 @@ export const PLAYLIST_COPY_TIMEOUT_MS = 20 * 60_000;
 export const PLAYLIST_COPY_TOAST_MS = 12_000;
 /** More names than this would fill the screen; the rest is counted. */
 export const PLAYLIST_COPY_MAX_NAMES = 10;
+/**
+ * Pause before each create call. The XML library names a new node after the millisecond it
+ * was made in (`pl_<ms>`), and Python's clock on Windows moves in steps of 15.6 ms: calls
+ * closer together give two nodes one id, and a folder can become its own parent.
+ */
+export const PLAYLIST_COPY_GAP_MS = 40;
 
 let running = false;
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const isFolder = (node) => node.Type === '0';
 
@@ -50,7 +58,8 @@ const readTrackIds = async (api, pid, sleep) => {
 };
 
 /** POST one create route. @returns {Promise<string>} the new id; throws with a readable text. */
-const create = async (api, url, body) => {
+const create = async ({ api, sleep, run }, url, body) => {
+    await sleep(PLAYLIST_COPY_GAP_MS);
     let res;
     try {
         res = await api.post(url, body, { timeout: PLAYLIST_COPY_TIMEOUT_MS });
@@ -67,18 +76,28 @@ const create = async (api, url, body) => {
     if (status !== 'success' || !id) {
         throw new Error(detail || message || `"${body.name}" konnte nicht angelegt werden`);
     }
-    return String(id);
+    const newId = String(id);
+    if (run.ids.has(newId)) {
+        throw new Error(
+            `Das Backend hat die ID ${newId} zweimal vergeben, die Kopie ist fehlerhaft`
+        );
+    }
+    run.ids.add(newId);
+    run.created = true;
+    return newId;
 };
 
-const copyTracks = async (node, name, parentId, { api, sleep, run }) => {
+const copyTracks = async (node, name, parentId, ctx) => {
+    const { api, sleep, run } = ctx;
     const wanted = await readTrackIds(api, node.ID, sleep);
     wanted.forEach((id) => run.seen.add(id));
-    const newId = await create(api, '/api/playlists/create', {
+    const newId = await create(ctx, '/api/playlists/create', {
         name,
         parent_id: parentId,
         type: '1',
         track_ids: wanted,
     });
+    run.lists += 1; // it exists, whatever the read-back says
     let got;
     try {
         got = await readTrackIds(api, newId, sleep);
@@ -96,32 +115,30 @@ const copyTracks = async (node, name, parentId, { api, sleep, run }) => {
 };
 
 const copyNode = async (node, name, parentId, ctx) => {
-    const { api, run } = ctx;
+    const { run } = ctx;
     if (isRekordboxSmartList(node)) return; // named in the text, see duplicatePlaylist
     run.current = name;
     if (isFolder(node)) {
-        const newId = await create(api, '/api/playlists/create', {
+        const newId = await create(ctx, '/api/playlists/create', {
             name,
             parent_id: parentId,
             type: '0',
         });
-        run.created = true;
         for (const child of node.Children || []) {
             await copyNode(child, child.Name, newId, ctx);
         }
         return;
     }
     if (node.Type === '4') {
-        await create(api, '/api/playlists/smart/create', {
+        await create(ctx, '/api/playlists/smart/create', {
             name,
             parent_id: parentId,
             criteria: node.SmartList,
         });
+        run.lists += 1;
     } else {
         await copyTracks(node, name, parentId, ctx);
     }
-    run.created = true;
-    run.lists += 1;
 };
 
 /**
@@ -133,12 +150,13 @@ const copyNode = async (node, name, parentId, ctx) => {
  * @param {object} [options]
  * @param {(text: string) => void} [options.onStart] called once the copy begins, with a text
  *   to show: a list of 355 tracks took 35 s
- * @param {(ms: number) => Promise<void>} [options.sleep] pause between read attempts, for tests
+ * @param {(ms: number) => Promise<void>} [options.sleep] pause between read attempts and
+ *   create calls, for tests
  * @returns {Promise<null | {type: 'success'|'info'|'error', text: string, duration?: number,
  *   reload: boolean, error?: Error}>} the toast to show and whether the tree has to be read
  *   again; `null` while another copy still runs
  */
-export async function duplicatePlaylist(node, api, { onStart, sleep } = {}) {
+export async function duplicatePlaylist(node, api, { onStart, sleep = pause } = {}) {
     if (running) return null;
     if (isRekordboxSmartList(node)) {
         return {
@@ -156,7 +174,14 @@ export async function duplicatePlaylist(node, api, { onStart, sleep } = {}) {
     const copyName = `${node.Name} (Kopie)`;
     const inFolder = isFolder(node) ? listsIn(node) : [];
     const skipped = inFolder.filter(isRekordboxSmartList).map((n) => n.Name);
-    const run = { current: copyName, created: false, lists: 0, differs: [], seen: new Set() };
+    const run = {
+        current: copyName,
+        created: false,
+        lists: 0,
+        differs: [],
+        seen: new Set(), // track ids found in the originals
+        ids: new Set(), // ids of the new nodes
+    };
     let inFolderView = [];
     let error = null;
     try {
@@ -186,7 +211,9 @@ export async function duplicatePlaylist(node, api, { onStart, sleep } = {}) {
     if (loose && !error) {
         notes.push(`Direkt im Ordner statt in einer Liste, nicht kopiert: ${loose} Tracks`);
     }
-    if (error) {
+    if (error && !isFolder(node)) {
+        notes.unshift(error.message); // the list exists, only the read-back failed
+    } else if (error) {
         const total = inFolder.length - skipped.length;
         notes.unshift(
             `Duplizieren abgebrochen bei "${run.current}": ${error.message}`,

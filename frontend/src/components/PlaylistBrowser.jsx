@@ -521,7 +521,10 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
 
     const handleDuplicate = async (node) => {
         const result = await duplicatePlaylist(node, api, { onStart: toast.info });
-        if (!result) return; // another copy still runs
+        if (!result) {
+            toast.info('Es wird noch eine Playlist dupliziert');
+            return;
+        }
         if (result.error) console.error('[PlaylistBrowser] duplicate failed', result.error);
         if (result.reload) loadTree();
         toast.addToast(result.text, result.type, result.duration);
