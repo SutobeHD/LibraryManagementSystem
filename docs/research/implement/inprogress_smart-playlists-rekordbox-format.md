@@ -36,6 +36,7 @@ superseded_by: []
 - 2026-12-26 — `implement/inprogress_` — build started: Task 1 on `feat/smart-list-rules`
 - 2026-12-26 — `implement/inprogress_` — Task 1 merged (PR #177); Task 2 on `feat/smart-list-evaluator`
 - 2026-12-29 — `implement/inprogress_` — Task 12 (owner sandbox helper) merged (PR #185)
+- 2026-12-29 — `implement/inprogress_` — Task 2 (one evaluator) merged (PR #199); Task 9 (frontend rule model) on `feat/smart-list-model-js`
 
 ## Original Idea (verbatim — never edit)
 
@@ -676,7 +677,7 @@ Order: 1 → 2 → 3 → 4 → 5; 6 after 2; 7 after 6; 8 after 2; 9 after 1; 10
 - [ ] **Task 6 — XML mode in Rekordbox grammar** — load old + new shapes, save Type 1 + snapshot + rules child, `.smartbak-` copy, evaluate on read. DoD: owner XML check (T52, first half) in the Step 8.0 sandbox. — covers Step 5, tests T35–T38, T52
 - [ ] **Task 7 — Exports evaluate at export time (sources + XML writers)** — LibrarySource members via `get_playlist_tracks` + per-sync memo, XML-source legacy Type 1, export log, bridge regression; stick attribute constant from 8c if measured. — covers Steps 6a, 8c, tests T39–T43, T52
 - [ ] **Task 8 — Live legacy XML + sync diff via evaluator** — `_sync_library_legacy` members through LibrarySource, `_playlist_member_ids` via evaluator. — covers Step 6b, tests T44–T46
-- [ ] **Task 9 — Frontend rule model** — `frontend/src/utils/smartListModel.js` + node:test; no UI change. — covers Step 7 (model), test T47
+- [x] **Task 9 — Frontend rule model** — `frontend/src/utils/smartListModel.js` + node:test; no UI change. — covers Step 7 (model), test T47
 - [ ] **Task 10 — Smart-list editor on the Rekordbox model** — editor rewrite (incl. the "Update automatically" box), PlaylistBrowser edit / duplicate / re-select, USB tooltip; e2e evidence in the PR. — covers Step 7 (UI), tests T48, T49
 - [ ] **Task 11 — Cleanup + docs** — remove `app/smart_playlist_engine.py` + `tests/test_smart_playlist_engine.py` (cases moved), registry (`smart-playlists` todos closed, this feature → `shipped` / `partial`), `docs/architecture.md`, maps, indexes, `CHANGELOG.md`. — covers Step 9, test T56
 - [x] **Task 12 — Owner sandbox helper** — new `scripts/rb_sandbox.py` (`offline-check`, `backup`, `probe`, `restore`, `verify`; fixed locations, no path arguments (stamp only); refuses online / Rekordbox running / real path as sandbox; never deletes a backup) + `tests/test_rb_sandbox.py`; registry paths. No app code. Needed before the first owner check (Task 4 DoD). — covers Step 8.0, tests T57–T59
@@ -775,7 +776,8 @@ Stage 4. One row per task PR. `research-implement` appends; user notes merge aft
 | Task | Branch | PR | CI | Std Rev | Sec Rev | Test Cov | Doc Sync | Merged |
 |---|---|---|---|---|---|---|---|---|
 | 1 | `feat/smart-list-rules` | #177 | pass | pending | pending | pending | pending | 2026-12-26 |
-| 2 | `feat/smart-list-evaluator` | not open yet | pending | pending | pending | pending | pending | — |
+| 2 | `feat/smart-list-evaluator` | #199 | pass | pending | pending | pending | pending | 2026-12-29 |
+| 9 | `feat/smart-list-model-js` | not open yet | pending | pending | pending | pending | pending | — |
 | 12 | `feat/rb-sandbox-helper` | #185 | pass | pending | pending | pending | pending | 2026-12-29 |
 | … | `routine/<slug>-task-N` | #… | pass/fail | pass/fail | pass/fail | pass/fail | pass/fail | YYYY-MM-DD |
 
@@ -810,6 +812,13 @@ Stage 4 Code-Agent + Approach-Probe. Dated entries. What built / surprised / cha
 - Difference to Step 8.0: Rekordbox's settings (`rekordbox6/rekordbox3.settings` `masterDbDirectory`, `rekordboxAgent/storage/options.json` `db-path`) hold absolute paths, a plain copy would lead back to the real `master.db`. `probe` rewrites them inside the copy and refuses to start if they still point elsewhere; `backup` refuses a library at another place.
 - Difference to Step 8.0: `restore` does not mirror in place, it swaps complete folders and keeps the replaced one → room for one more copy needed.
 - Addition to Step 8.0 point 3: the app also needs `LMS_DATA_DIR` = `<copy>\Local\MusicLibraryManager`; its data folder ignores `LOCALAPPDATA`, the Tauri window looks for the session token there.
+
+### 2026-12-29 — Implementation (task 9)
+- Built: `frontend/src/utils/smartListModel.js` (23 properties, operators, units, `validateRule`, `ruleFromJson`, `ruleToJson`), `smartListModel.test.js` (T47), `tests/test_smart_list_model.py`. No view imports it yet; editor = Task 10.
+- `tests/fixtures/smart_list_model.json` is written from `app/smart_list_rules.py`; Python suite compares it with the module, node suite with the model → change on one side alone = red. Rewrite: `python -m tests.test_smart_list_model`.
+- Unedited condition goes back as stored (two spellings of "no stars", `raw`, vanished My Tag ids, `AutomaticUpdate`).
+- Limits as in the backend: 100 conditions, 1024 characters per value, 64 KiB per rule. Playlist id unknown in the editor → longest one assumed, editor stops at most 10 bytes earlier.
+- Open for Task 10: colour swatches (frontend holds several differing colour tables).
 
 ### YYYY-MM-DD — Approach Probe (task N)
 - Sketches considered: A (…), B (…), C (…)
