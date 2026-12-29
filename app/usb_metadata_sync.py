@@ -102,7 +102,8 @@ BASELINE_NAME = ".lms-metadata-sync.json"
 # 2: beat-grid value carries the row BPM; writer digests and stick file states.
 BASELINE_VERSION = 2
 # What the rekordbox.xml writers (usb_manager) emit; kept in the baseline as `xml_format`,
-# missing = older. Raise it when their values change: every stick is then rewritten once.
+# missing = older. Raise it when their values change: every stick that gets a rekordbox.xml
+# and has a lower number is then rewritten once.
 # `BASELINE_VERSION` cannot say that, another one drops the values agreed so far.
 # 1: Rating 51 per star, genre name, Colour.
 XML_FORMAT = 1
@@ -604,7 +605,7 @@ def _baseline_body(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _xml_format(baseline: dict[str, Any]) -> int:
-    """The `XML_FORMAT` the stick's rekordbox.xml was written with; 0 = before it was kept."""
+    """Highest `XML_FORMAT` recorded for the stick's rekordbox.xml; 0 = before it was kept."""
     value = baseline.get("xml_format")
     return value if type(value) is int else 0
 
