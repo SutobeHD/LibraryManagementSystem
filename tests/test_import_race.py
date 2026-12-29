@@ -258,7 +258,8 @@ def test_requests_survive_a_growing_library(request_name: str, growing_db: Simpl
 # --- the backends' own loops ----------------------------------------------------
 
 _SMART_LIST = (
-    '<NODE LogicalOperator="1"><CONDITION PropertyName="artist" Operator="1" ValueLeft="B"/></NODE>'
+    '<NODE Id="1" LogicalOperator="1" AutomaticUpdate="1"><CONDITION PropertyName="artist" '
+    'Operator="1" ValueUnit="" ValueLeft="B" ValueRight=""/></NODE>'
 )
 
 BACKEND_READS: dict[str, Callable[[Any], Any]] = {

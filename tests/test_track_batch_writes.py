@@ -309,6 +309,24 @@ def test_track_route_rbox_failure_restores_the_row(facade, live, master, auth_to
     assert live.tracks["1"]["Comment"] == "c1"
 
 
+def test_album_edit_brings_the_artist_of_the_new_album(facade, live, master) -> None:
+    master.entities["album"] = {"al1": "Old", "al2": "Known"}
+    live.album_artist_map = {"al1": "Old Artist", "al2": "Known Artist"}
+    for tid in ("1", "2"):
+        master.rows[tid]["album_id"] = "al1"
+        live.tracks[tid].update(Album="Old", AlbumArtist="Old Artist")
+
+    facade.update_tracks_metadata(["1"], {"Album": "Known"})
+    assert live.tracks["1"]["AlbumArtist"] == "Known Artist"
+    facade.update_tracks_metadata(["1"], {"Album": "Brand new"})
+    assert live.tracks["1"]["AlbumArtist"] == ""  # rbox creates the album without one
+
+    master.hook = _fail_on("update_content_album", "1")
+    with pytest.raises(TrackWriteFailed):
+        facade.update_tracks_metadata(["2", "1"], {"Album": "Known"})
+    assert live.tracks["2"]["AlbumArtist"] == "Old Artist"  # rolled back with the album
+
+
 def test_restore_drops_a_cache_field_the_track_did_not_have(facade, live, master) -> None:
     del live.tracks["1"]["Album"]
     master.hook = _fail_on("update_content_album", "2")
