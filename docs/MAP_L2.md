@@ -9396,6 +9396,7 @@ Tracks with the same artist, title and file name are separate files on the stick
 - `test_a_suffix_never_lands_on_a_third_track()` — A PC file that is itself called `song (2).mp3` keeps its name.
 - `test_the_suffix_survives_the_name_limit()`
 - `test_a_folder_name_cut_at_a_dot()` — Such a track syncs once, stays put, and an artist rename brings its file along.
+- `test_a_stick_with_the_dot_folder_of_an_older_sync()` — Folders used to keep the dot: the file is taken over, not copied again.
 - `test_folders_that_differ_only_in_the_last_dot()` — One folder on the stick, so the two tracks need two file names.
 
 ### `tests/test_usb_settings_seed.py`
