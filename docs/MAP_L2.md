@@ -7877,6 +7877,7 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_stop_with_every_worker_mid_decode_ends_stopped()` — All workers leave together on stop; one of them must still close the scan.
 - `test_tool_failure_codes_are_not_file_problems()`
 - `test_ffprobe_that_cannot_start_reports_a_tool_error()`
+- `stalled()`
 - `test_ffprobe_timeout_returns_when_a_child_of_ffprobe_keeps_its_pipes()` — The ffprobe timeout holds although a child of the killed ffprobe keeps the pipes.
 - `test_find_lossy_original_skips_backups_deleted_since_the_listing()`
 - `test_measure_file_raises_tool_failure()` — PC run 2026-12-07: ffprobe that never started -> 56 files stored as undecodable (D).
