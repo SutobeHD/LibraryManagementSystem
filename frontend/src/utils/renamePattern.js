@@ -18,14 +18,17 @@ const bpmText = (value) => {
 };
 
 /**
- * File stem for `track` under `pattern`; '' when nothing usable is left.
+ * File stem for `track` under `pattern`; '' when nothing usable is left. A slash in the
+ * artist joins two names, so it becomes a hyphen; anywhere else it is dropped.
  */
 export const buildRenameName = (track, pattern) => {
+    const artist = String(track.Artist || '').replaceAll('/', '-');
+    // Functions as replacement: in a replacement text `$$` and `$&` have a meaning.
     let name = pattern
-        .replaceAll('%Artist%', String(track.Artist || ''))
-        .replaceAll('%Title%', String(track.Title || ''))
-        .replaceAll('%BPM%', bpmText(track.BPM))
-        .replaceAll('%Key%', String(track.Key || ''));
+        .replaceAll('%Artist%', () => artist)
+        .replaceAll('%Title%', () => String(track.Title || ''))
+        .replaceAll('%BPM%', () => bpmText(track.BPM))
+        .replaceAll('%Key%', () => String(track.Key || ''));
     // Windows drops trailing dots and spaces from a name on its own.
     name = name
         .replace(ILLEGAL, '')

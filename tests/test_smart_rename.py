@@ -29,7 +29,7 @@ CASES: list[tuple[dict[str, Any], str, str]] = [
     (
         {"Artist": "AC/DC", "Title": 'Bad <>:"/\\|?* chars', "BPM": 140},
         "%Artist% - %Title% [%BPM%]",
-        "ACDC - Bad  chars [140]",
+        "AC-DC - Bad  chars [140]",
     ),
     ({"Artist": "", "Title": ""}, "%Title%", ""),
     ({"Title": "Trailing. "}, "%Title%", "Trailing"),
@@ -41,6 +41,26 @@ CASES: list[tuple[dict[str, Any], str, str]] = [
     ),
     ({"Title": "Tab\there\x07bell", "BPM": "127.49"}, "%Title% %BPM%", "Tabherebell 127"),
     ({"Title": "x", "BPM": 127.5, "Key": "8A"}, "%Title% (%Key%) %BPM%", "x (8A) 128"),
+    (
+        {"Artist": "Volker Rosin/Noiseflow", "Title": "Slash Test"},
+        "%Title% - %Artist%",
+        "Slash Test - Volker Rosin-Noiseflow",
+    ),
+    (
+        {"Artist": "A / B", "Title": "x"},
+        "%Artist% - %Title%",
+        "A - B - x",
+    ),
+    (
+        {"Artist": "A", "Title": "Left/Right", "Key": "8A/9A"},
+        "%Artist%/%Title% %Key%",
+        "ALeftRight 8A9A",
+    ),
+    (
+        {"Artist": "A$$AP", "Title": "$& $1"},
+        "%Artist% - %Title%",
+        "A$$AP - $& $1",
+    ),
 ]
 
 
@@ -96,6 +116,18 @@ def test_row_follows_file_and_collisions_get_free_suffixes(tmp_path: Path) -> No
         assert Path(new_path).is_file() and lib.tracks[tid]["path"] == new_path
     assert (tmp_path / "Same - Twin.mp3").read_bytes() == b"not in the library"
     assert not (tmp_path / "a.mp3").exists()
+
+
+def test_slash_in_the_artist_is_a_hyphen_on_disk(tmp_path: Path) -> None:
+    lib = _Library({"1": _song(tmp_path, "a.flac", Artist="Volker Rosin/Noiseflow", Title="T/1")})
+
+    res = smart_rename.rename_tracks(lib, ["1"], "%Artist% - %Title%")
+
+    assert res["errors"] == []
+    assert res["success"][0]["to"] == "Volker Rosin-Noiseflow - T1.flac"
+    assert [p.name for p in tmp_path.iterdir()] == ["Volker Rosin-Noiseflow - T1.flac"]
+    # A second run finds the file already named like that.
+    assert smart_rename.rename_tracks(lib, ["1"], "%Artist% - %Title%")["success"] == []
 
 
 def test_refused_library_update_restores_the_file_name(tmp_path: Path) -> None:

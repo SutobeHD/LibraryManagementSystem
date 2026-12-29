@@ -13,7 +13,7 @@ const CASES = [
     [
         { Artist: 'AC/DC', Title: 'Bad <>:"/\\|?* chars', BPM: 140 },
         '%Artist% - %Title% [%BPM%]',
-        'ACDC - Bad  chars [140]',
+        'AC-DC - Bad  chars [140]',
     ],
     [{ Artist: '', Title: '' }, '%Title%', ''],
     [{ Title: 'Trailing. ' }, '%Title%', 'Trailing'],
@@ -25,6 +25,18 @@ const CASES = [
     ],
     [{ Title: 'Tab\there\x07bell', BPM: '127.49' }, '%Title% %BPM%', 'Tabherebell 127'],
     [{ Title: 'x', BPM: 127.5, Key: '8A' }, '%Title% (%Key%) %BPM%', 'x (8A) 128'],
+    [
+        { Artist: 'Volker Rosin/Noiseflow', Title: 'Slash Test' },
+        '%Title% - %Artist%',
+        'Slash Test - Volker Rosin-Noiseflow',
+    ],
+    [{ Artist: 'A / B', Title: 'x' }, '%Artist% - %Title%', 'A - B - x'],
+    [
+        { Artist: 'A', Title: 'Left/Right', Key: '8A/9A' },
+        '%Artist%/%Title% %Key%',
+        'ALeftRight 8A9A',
+    ],
+    [{ Artist: 'A$$AP', Title: '$& $1' }, '%Artist% - %Title%', 'A$$AP - $& $1'],
 ];
 
 test('preview names match the backend rename', () => {

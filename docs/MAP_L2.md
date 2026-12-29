@@ -8818,6 +8818,7 @@ Smart-rename: the library row follows the file, names match the preview.
 
 - `test_build_name_matches_the_preview()`
 - `test_row_follows_file_and_collisions_get_free_suffixes()`
+- `test_slash_in_the_artist_is_a_hyphen_on_disk()`
 - `test_refused_library_update_restores_the_file_name()`
 - `test_unusable_names_are_errors_and_touch_nothing()`
 - `test_path_limit_boundary_matches_the_preview()` — A new path of exactly MAX_PATH_CHARS renames, one more is refused.
