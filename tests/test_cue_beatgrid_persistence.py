@@ -190,8 +190,10 @@ class TestEndpointsNoLongerFiveHundred:
             "_beatgrid_sidecar_path",
             lambda self: tmp_path / "beatgrid_overrides.json",
         )
-        monkeypatch.setattr(
-            type(db_mod.db), "get_track_details", lambda self, tid: {"T1": {"id": "T1"}}.get(tid)
+        # On the object, not the class: once another file did setattr(db, name, ...),
+        # monkeypatch leaves the bound method there, and that hides a class patch.
+        monkeypatch.setitem(
+            vars(db_mod.db), "get_track_details", lambda tid: {"T1": {"id": "T1"}}.get(tid)
         )
 
         def _go(url, payload, headers=None):
