@@ -1,16 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Music } from 'lucide-react';
-import api, { fetchLibraryTracks } from '../../api/api';
+import { fetchLibraryTracks } from '../../api/api';
+import { editLibraryOf } from '../../api/trackEdits';
 import { createPlayheadStore } from '../../audio/dawState/playheadStore';
 import { TRACK_EDITOR_ZOOM_DEFAULT, TRACK_EDITOR_ZOOM_STEPS } from '../../config/constants';
 import { onLibraryTracksChanged } from '../../utils/libraryEvents';
 import { announceSoundStart } from '../../utils/soundEvents';
+import { useToast } from '../ToastContext';
 import CueList from './CueList';
 import CuePads from './CuePads';
 import { buildMarkers } from './cueMarkers';
+import { MEMORY_SLOT, addCue, moveCue, newCueId, removeCue } from './cueModel';
+import EditorHeader from './EditorHeader';
 import { stepTime } from './editorKeys';
 import {
+    canEditCues,
     cueNotice,
+    editStatus,
     editorTrackId,
     gridEntries,
     gridNotice,
@@ -19,12 +24,26 @@ import {
     neighbourIndex,
     openStep,
     refreshRows,
-    sourceLabel,
 } from './editorModel';
 import EditorTrackList, { COLLECTION, OPENED } from './EditorTrackList';
+import {
+    BEAT_LOOP_DEFAULT,
+    BEAT_LOOP_LENGTHS,
+    NO_LOOP,
+    beatLoop,
+    hasTempo,
+    newCuePosition,
+    pointAt,
+    resizeLoop,
+    setLoopIn,
+    setLoopOut,
+    stepLength,
+} from './loopModel';
 import { isEditorList } from './openTrackEditor';
 import TrackWaveform from './TrackWaveform';
 import TransportBar from './TransportBar';
+import { useCueEditing } from './useCueEditing';
+import { useEditedTracks } from './useEditedTracks';
 import { useTrackEditorKeys } from './useTrackEditorKeys';
 import { useTrackEdits } from './useTrackEdits';
 
@@ -32,66 +51,6 @@ const VOLUME_KEY = 'rb_volume';
 const readVolume = () => {
     const saved = parseFloat(localStorage.getItem(VOLUME_KEY));
     return Number.isFinite(saved) ? Math.min(1, Math.max(0, saved)) : 1;
-};
-
-const Artwork = ({ path }) => {
-    const [failed, setFailed] = useState(null);
-    if (!path || failed === path) {
-        return (
-            <div className="w-9 h-9 shrink-0 rounded-mx-sm bg-mx-card border border-line-subtle flex items-center justify-center text-ink-placeholder">
-                <Music size={14} />
-            </div>
-        );
-    }
-    return (
-        <img
-            src={`${api.defaults.baseURL || ''}/api/artwork?path=${encodeURIComponent(path)}`}
-            alt=""
-            onError={() => setFailed(path)}
-            className="w-9 h-9 shrink-0 rounded-mx-sm object-cover"
-        />
-    );
-};
-
-const Header = ({ track, info, status }) => {
-    if (!track) {
-        return (
-            <header className="h-12 shrink-0 px-[10px] flex items-center gap-3 bg-mx-shell border-b border-line-subtle">
-                <h1 className="text-[14px] font-semibold text-ink-primary">Track-Editor</h1>
-                <span className="text-[12px] text-ink-secondary">
-                    Double-click a track to see its cues, loops and beatgrid
-                </span>
-            </header>
-        );
-    }
-    const bpm = Number(info?.bpm ?? track.BPM) || 0;
-    const key = info?.key || track.Key;
-    return (
-        <header className="h-12 shrink-0 px-[10px] flex items-center gap-3 bg-mx-shell border-b border-line-subtle">
-            <Artwork path={track.Artwork} />
-            <div className="min-w-0">
-                <h1 className="text-[14px] font-semibold text-ink-primary truncate">
-                    {info?.title || track.Title}
-                </h1>
-                <p className="text-[12px] text-ink-secondary truncate">
-                    {info?.artist || track.Artist}
-                </p>
-            </div>
-            <span className="flex-1" />
-            {bpm > 0 && (
-                <span className="flex items-baseline gap-1.5">
-                    <span className="text-[10px] uppercase text-ink-muted">BPM</span>
-                    <span className="font-mono text-[13px] text-amber2">{bpm.toFixed(2)}</span>
-                </span>
-            )}
-            {key && (
-                <span className="px-1.5 py-0.5 rounded-mx-xs border border-line bg-mx-card text-[10px] font-bold text-ink-primary">
-                    {key}
-                </span>
-            )}
-            <span className="text-[11px] text-ink-muted whitespace-nowrap">{status}</span>
-        </header>
-    );
 };
 
 /** Fills the place of overview and wave while there is nothing to play. */
@@ -112,7 +71,8 @@ const WaveMessage = ({ text, onRetry }) => (
 
 /**
  * Track-Editor page: one library track with its Rekordbox cues, loops and beatgrid,
- * and the track list below. Read-only: it plays, shows and jumps.
+ * and the track list below. Cues and loops can be set, moved and removed; every change is
+ * saved in this app by itself (editorStore.js), never in Rekordbox or on a stick.
  *
  * `request` is the last `{ track, tracks, playlistId }` of openTrackEditor; the page
  * stays mounted, so `active` stops its sound and its keys while another tab is open.
@@ -137,12 +97,22 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
     const [quantize, setQuantize] = useState(true);
     const [follow, setFollow] = useState(true);
     const [volume, setVolume] = useState(readVolume);
+    // The cue Delete removes, and the loop: each belongs to one track or wave.
+    const [selection, setSelection] = useState({ track: '', id: '' });
+    const [loopState, setLoopState] = useState({ key: '', loop: NO_LOOP });
+    const [beatLength, setBeatLength] = useState(BEAT_LOOP_DEFAULT);
+    const toast = useToast();
     const [playhead] = useState(() => createPlayheadStore());
     const rootRef = useRef(null);
     const waveRef = useRef(null);
 
     const trackId = editorTrackId(track);
-    const { status, edits, message, reload, refresh } = useTrackEdits(trackId || null, active);
+    const editLibrary = editLibraryOf(libraryStatus);
+    const { status, edits, entry, library, editable, message, reload, refresh } = useTrackEdits(
+        trackId || null,
+        active,
+        editLibrary
+    );
 
     const show = useCallback(
         (next, options) => {
@@ -219,11 +189,27 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
         };
     }, [refresh, openedSerial]);
 
-    const markers = useMemo(
-        () => (edits?.cues?.state === 'ok' ? buildMarkers(edits.cues.items) : []),
-        [edits]
-    );
-    const grid = useMemo(() => gridEntries(edits?.grid), [edits]);
+    // By list, not by `edits`: that one is new with every step of a save.
+    const items = canEditCues(edits?.cues) ? edits.cues.items : null;
+    const markers = useMemo(() => buildMarkers(items), [items]);
+    const gridPart = edits?.grid;
+    const grid = useMemo(() => gridEntries(gridPart), [gridPart]);
+
+    const edited = useEditedTracks(library, libraryKey);
+    const editing = useCueEditing({
+        trackId,
+        title: info?.title || track?.Title,
+        library,
+        entry,
+        editable,
+        active,
+        damagedRev: status === 'error' && !entry?.part ? (edited.get(trackId)?.rev ?? null) : null,
+        reload,
+    });
+    const selectedId = selection.track === trackId ? selection.id : '';
+    const select = (id) => setSelection({ track: trackId, id });
+    const loop = loopState.key === waveKey ? loopState.loop : NO_LOOP;
+    const setLoop = (next) => setLoopState({ key: waveKey, loop: next });
 
     const ready = audio?.key === waveKey;
     const duration = ready ? audio.duration : Number(info?.duration_s) || 0;
@@ -271,7 +257,60 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
         show(sorted[at], { list: sorted, play: playing || autoplay });
     };
 
-    const jump = useCallback((marker) => waveRef.current?.seek(marker.start), []);
+    const jump = (marker) => {
+        select(marker.id);
+        waveRef.current?.seek(marker.start);
+    };
+    // Every new point, while playing too.
+    const pointNow = () => pointAt(waveRef.current.getBeats(), waveRef.current.getTime(), quantize);
+    const setCue = (slot) => {
+        if (!ready) return;
+        const cue = { id: newCueId(), slot, ...newCuePosition(loop, pointNow()) };
+        if (editing.change((list) => addCue(list, cue, info.duration_s))) select(cue.id);
+    };
+    const remove = (id) => editing.change((list) => removeCue(list, id));
+    const inSlot = (slot) => markers.find((m) => m.slot === slot);
+    const clearSlot = (slot) => {
+        const hit = inSlot(slot);
+        if (hit) remove(hit.id);
+    };
+    const move = (marker, time) => {
+        select(marker.id);
+        editing.change((list) => moveCue(list, marker.id, time * 1000, info.duration_s));
+    };
+
+    const applyLoop = ({ loop: next, error }) => {
+        if (error) toast.error(error);
+        else setLoop(next);
+        return !error;
+    };
+    const toggleLoop = () => {
+        if (!ready) return;
+        if (loop.on) {
+            setLoop({ ...loop, on: false });
+        } else if (loop.out === null) {
+            toast.info('Set the loop start and end first (I, O), or use a beat loop');
+        } else {
+            if (waveRef.current.getTime() >= loop.out) waveRef.current.seek(loop.in);
+            setLoop({ ...loop, on: true });
+        }
+    };
+    const markLoopIn = () => ready && applyLoop(setLoopIn(loop, pointNow()));
+    const markLoopOut = () => ready && applyLoop(setLoopOut(loop, pointNow()));
+    const startBeatLoop = () => {
+        const wave = waveRef.current;
+        applyLoop(beatLoop(wave.getBeats(), pointNow(), beatLength, wave.getDuration()));
+    };
+    const changeLength = (dir) => {
+        if (loop.out === null) {
+            setBeatLength((n) => stepLength(n, dir));
+            return;
+        }
+        const wave = waveRef.current;
+        const next = resizeLoop(wave.getBeats(), loop, dir, wave.getDuration());
+        if (applyLoop(next) && BEAT_LOOP_LENGTHS.includes(next.length)) setBeatLength(next.length);
+    };
+
     const zoomBy = (dir) =>
         setZoom((z) => {
             const at = TRACK_EDITOR_ZOOM_STEPS.indexOf(z) + dir;
@@ -299,11 +338,36 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                         })
                     );
                 break;
-            case 'jump': {
-                const hit = markers.find((m) => m.slot === action.slot);
+            case 'pad': {
+                const hit = inSlot(action.slot);
                 if (hit) jump(hit);
+                else setCue(action.slot);
                 break;
             }
+            case 'clear':
+                clearSlot(action.slot);
+                break;
+            case 'memory':
+                setCue(MEMORY_SLOT);
+                break;
+            case 'remove':
+                if (markers.some((m) => m.id === selectedId)) remove(selectedId);
+                break;
+            case 'undo':
+                editing.undo();
+                break;
+            case 'redo':
+                editing.redo();
+                break;
+            case 'loopIn':
+                markLoopIn();
+                break;
+            case 'loopOut':
+                markLoopOut();
+                break;
+            case 'loop':
+                toggleLoop();
+                break;
             case 'track':
                 goTo(action.dir < 0 ? previousRow : nextRow);
                 break;
@@ -328,6 +392,7 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                 grid={grid}
                 bpm={Number(info.bpm) || 0}
                 markers={markers}
+                loop={loop}
                 zoom={zoom}
                 volume={volume}
                 follow={follow}
@@ -338,6 +403,11 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                 onPlaying={handlePlaying}
                 onReady={handleReady}
                 onFollowOff={() => setFollow(false)}
+                onLoopOff={() =>
+                    setLoopState((last) => ({ ...last, loop: { ...last.loop, on: false } }))
+                }
+                onJump={jump}
+                onMove={move}
                 onRetry={startOver}
             />
         );
@@ -356,7 +426,12 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
 
     return (
         <div ref={rootRef} className="h-full min-h-0 flex flex-col bg-mx-deepest">
-            <Header track={track} info={info} status={sourceLabel(edits, libraryMode)} />
+            <EditorHeader
+                track={track}
+                info={info}
+                status={editStatus({ edits, entry, libraryMode, isOpen: !!editLibrary })}
+                editing={editing}
+            />
             {track && (
                 <>
                     <div className="flex-1 min-h-[200px] flex flex-col">{wave}</div>
@@ -380,16 +455,43 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                         onQuantize={() => setQuantize((q) => !q)}
                         onFollow={() => setFollow((f) => !f)}
                         onZoom={zoomBy}
+                        loop={loop}
+                        hasBeats={hasTempo(grid)}
+                        beatLength={beatLength}
+                        locked={!editable}
+                        onLoopIn={markLoopIn}
+                        onLoopOut={markLoopOut}
+                        onLoop={toggleLoop}
+                        onBeatLength={setBeatLength}
+                        onBeatLoop={startBeatLoop}
+                        onResize={changeLength}
+                        onMemory={() => setCue(MEMORY_SLOT)}
                     />
                 </>
             )}
             {/* One list for both layouts: opening a track keeps its scroll and search. */}
             <div className={`min-h-0 flex ${track ? 'h-[280px] shrink-0' : 'flex-1'}`}>
                 {track && (
-                    <CuePads markers={markers} notice={cueText('No hot cues')} onJump={jump} />
+                    <CuePads
+                        markers={markers}
+                        beats={grid}
+                        notice={cueText('No hot cues')}
+                        locked={!editable || !ready}
+                        selectedId={selectedId}
+                        onJump={jump}
+                        onSet={setCue}
+                        onClear={clearSlot}
+                    />
                 )}
                 {track && (
-                    <CueList markers={markers} notice={cueText('No memory cues')} onJump={jump} />
+                    <CueList
+                        markers={markers}
+                        notice={cueText('No memory cues')}
+                        locked={!editable}
+                        selectedId={selectedId}
+                        onJump={jump}
+                        onRemove={remove}
+                    />
                 )}
                 <EditorTrackList
                     libraryKey={libraryKey}
@@ -398,6 +500,7 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                     opened={opened}
                     markedId={trackId}
                     markedRow={openRow}
+                    edited={edited}
                     onOpen={openFromList}
                     onOpenStudio={onOpenStudio}
                     onSorted={setSorted}

@@ -2662,6 +2662,13 @@ Where the session token of the running backend comes from, and what the UI does
 - `readCurrentToken()` — The token of the backend that runs now, or '' while there is none yet.
 - `adoptToken()` — export function switchToToken(token) { setSessionToken(token); setBootstrapFailed(false); toast.dis…
 
+### `frontend/src/api/trackEdits.js`
+
+Cue and loop edits of the Track-Editor page, kept by the app itself.
+
+- `fetchTrackEdits()` — export const editLibraryOf = (status) => status?.loaded ?
+- `cueEditClient()` — export const fetchEditedTracks = async (config) => (await api.get('/api/track-edits', config)).data;
+
 ### `frontend/src/audio/AudioRegion.js`
 
 AudioRegion - Core data structure for non-destructive audio editing Each region represents a reference to a portion of the original audio f…
@@ -3282,10 +3289,28 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a
 
 - `MEMORY_COLOR()` — Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a small triangl…
-- `slotLetter()`
 - `buildMarkers()` — export function cueColor(cue) { if (Array.isArray(cue.rgb)) return css(cue.rgb); if (cue.slot < 0) …
 - `namesThatFit()` — Ids of the hot cues whose name fits before the next flag at `pxPerSec`.
 - `drawMarkers()` — Draws the markers on the regions plugin of a wave that is `ready` (before that a region lands at 0).
+
+### `frontend/src/components/trackEditor/cueModel.js`
+
+Edits of a track's cue list (`cues.items` of /api/track-edits), pure.
+
+- `HOT_CUE_SLOTS()` — Edits of a track's cue list (`cues.items` of /api/track-edits), pure.
+- `MEMORY_SLOT()`
+- `MAX_CUES()`
+- `MAX_NAME()`
+- `END_TOLERANCE_MS()` — Rekordbox knows the length in whole seconds; a cue may sit this far behind it.
+- `slotLetter()`
+- `newCueId()`
+- `sameCues()` — export const lastPosition = (durationS) => durationS > 0 ?
+- `withReadonly()` — `items` with the read-only cues of `source`.
+- `addCue()` — New hot cue (`slot` 0-7) or memory cue (`slot` -1), with `out_ms` as a loop.
+
+### `frontend/src/components/trackEditor/cueModel.test.js`
+
+*(no module docstring)*
 
 ### `frontend/src/components/trackEditor/editorKeys.js`
 
@@ -3298,7 +3323,9 @@ Key matching of the Track-Editor page.
 
 Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 
-- `openIndex()` — export function formatClock(seconds) { const ms = Math.max(0, Math.round((Number(seconds) || 0) * 1…
+- `formatBeats()` — export function formatClock(seconds) { const ms = Math.max(0, Math.round((Number(seconds) || 0) * 1…
+- `editorTrackId()`
+- `openIndex()` — Index of the open track `id` in the shown order, or -1.
 - `neighbourIndex()` — Index of the track `dir` (-1 / 1) steps from the open one in the shown order, or -1.
 - `openStep()` — What opening `next` changes while track `openId` is shown.
 - `libraryKeyOf()` — Key of the loaded library, '' without one.
@@ -3306,8 +3333,48 @@ Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 - `followLibrary()` — `{ last, now, serial }` after the library key became `key`.
 - `flattenPlaylists()` — export function refreshRows(rows, library) { const byId = new Map((library || []).map((t) => [edito…
 - `gridNotice()` — export function gridEntries(grid) { if (grid?.state !== 'ok') return []; return (grid.items || []).…
-- `sourceLabel()` — export function cueNotice(cues, none) { if (!cues || cues.state === 'loading') return 'Cues loading…
-- `needsPoll()` — export const isSettled = (state, attempt) => state.attempt === attempt && (state.status === 'error'…
+- `canEditCues()` — export function cueNotice(cues, none) { if (!cues || cues.state === 'loading') return 'Cues loading…
+- `withLocalCues()` — export const isDiscarding = (entry) => entry.op === 'discard' && (entry.status === 'waiting' || ent…
+- `isBaseChanged()` — Rekordbox changed the cues after they were edited here.
+- `editStatus()` — Line in the header: `{ text, tone, detail, action }`.
+- `editedTracks()` — Stored edits (`rows` of `GET /api/track-edits`) with what the save queue knows better: Map of track…
+- `isSettled()` — export function sourceLabel(edits, libraryMode) { if (!edits) return ''; const { cues, grid } = edi…
+- `failedRead()` — State of the page after a GET for `trackId` failed; `last` is the one before.
+
+### `frontend/src/components/trackEditor/editorStore.js`
+
+The one save queue and the one undo history of the app: they outlive a track change and
+
+- `editHistory()`
+- `historyKey()`
+- `saveQueue()`
+
+### `frontend/src/components/trackEditor/history.js`
+
+Undo / redo of the cue lists, one line per `key` (library and track), kept while the app runs.
+
+- `createHistory()` — Undo / redo of the cue lists, one line per `key` (library and track), kept while the app runs.
+
+### `frontend/src/components/trackEditor/loopModel.js`
+
+Loop and beat arithmetic of the Track-Editor page, pure.
+
+- `BEAT_LOOP_LENGTHS()` — Loop and beat arithmetic of the Track-Editor page, pure.
+- `BEAT_LOOP_DEFAULT()`
+- `NO_LOOP()`
+- `nearestBeat()` — function beatBefore(beats, time) { let low = 0; let high = beats.length; while (low < high) { const…
+- `timeAtBeat()` — export function beatPosition(beats, time) { const i = intervalAt(beats, beatBefore(beats, time)); r…
+- `beatLoop()` — export const hasTempo = (beats) => (beats?.length ??
+- `stepLength()` — export function loopBeats(beats, loop) { if (loop.in === null || loop.out === null || !hasTempo(bea…
+- `setLoopIn()` — export function resizeLoop(beats, loop, dir, duration) { const now = loopBeats(beats, loop); if (no…
+- `leavesLoop()` — export function setLoopOut(loop, time) { if (loop.in === null) return { error: 'Set the loop start …
+- `pointAt()` — export const engineOut = (loop, duration) => duration ?
+
+### `frontend/src/components/trackEditor/markerDrag.js`
+
+Dragging a cue on the wave with the pointer.
+
+- `makeDraggable()` — Lets `handle` (a flag or triangle) drag its cue at `start` (s).
 
 ### `frontend/src/components/trackEditor/openTrackEditor.js`
 
@@ -3316,9 +3383,32 @@ Window event that opens a track on the Track-Editor page.
 - `OPEN_TRACK_EDITOR_EVENT()` — Window event that opens a track on the Track-Editor page.
 - `openTrackEditor()` — export const EDITOR_LIST_PREFIX = 'track-editor:'; export const isEditorList = (playlistId) => Stri…
 
+### `frontend/src/components/trackEditor/saveQueue.js`
+
+Saves the cue lists of the Track-Editor page (`/api/track-edits`), pure: client, storage
+
+- `PASSING()` — No answer at all, or one that says nothing about the edit: a dead session or a backend that is star…
+- `createSaveQueue()`
+
+### `frontend/src/components/trackEditor/saveQueue.test.js`
+
+*(no module docstring)*
+
 ### `frontend/src/components/trackEditor/trackEditor.test.js`
 
 *(no module docstring)*
+
+### `frontend/src/components/trackEditor/useCueEditing.js`
+
+What the user does to the cue list of the open track.
+
+- `useCueEditing()` — What the user does to the cue list of the open track.
+
+### `frontend/src/components/trackEditor/useEditedTracks.js`
+
+Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the same Map until one is added or removed.
+
+- `useEditedTracks()` — Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the …
 
 ### `frontend/src/components/trackEditor/useTrackEditorKeys.js`
 
@@ -3489,6 +3579,8 @@ Frontend-wide constants.
 - `TRACK_EDITOR_ZOOM_STEPS()` — Track-Editor page: zoom steps of the wave (px per second) and how often it asks again while the bac…
 - `TRACK_EDITOR_ZOOM_DEFAULT()`
 - `TRACK_EDITOR_POLL_MS()`
+- `TRACK_EDITOR_RETRY_MS()` — Saving of its cue edits: pause before each automatic retry (the last one repeats), and how long clo…
+- `TRACK_EDITOR_CLOSE_FLUSH_MS()`
 - `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
 - `LIBRARY_NOTICE_TOAST_MS()`
 - `LIBRARY_NOTICE_SEEN_KEY()`
@@ -3598,6 +3690,12 @@ What POST /api/track/{id}/analyze-full answered, for the track row and the toast
 ### `frontend/src/utils/analysisOutcome.test.js`
 
 A library in classic notation keeps it.
+
+### `frontend/src/utils/closeFlush.js`
+
+What has to be saved before the app closes.
+
+- `flushBeforeClose()` — export function registerCloseFlush(flush) { flushes.add(flush); return () => flushes.delete(flush);…
 
 ### `frontend/src/utils/dialogKeys.js`
 
@@ -4314,15 +4412,19 @@ WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared acro
 
 ### `frontend/src/components/trackEditor/CueList.jsx`
 
-*(no module docstring)*
+Memory cues and memory loops, plus hot cues past H that have no pad.
 
 ### `frontend/src/components/trackEditor/CuePads.jsx`
+
+Hot cues A-H.
+
+### `frontend/src/components/trackEditor/EditorHeader.jsx`
 
 *(no module docstring)*
 
 ### `frontend/src/components/trackEditor/EditorTrackList.jsx`
 
-Track list of the page: the Collection, one playlist, or the list a track was opened from elsewhere (`opened`: `{ tracks, playlistId, seria…
+*(no module docstring)*
 
 - `COLLECTION()`
 - `OPENED()`

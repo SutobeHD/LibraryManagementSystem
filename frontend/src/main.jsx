@@ -90,6 +90,7 @@ const InsightsView = lazy(() => import('./components/InsightsView'));
 const QualityAuditView = lazy(() => import('./components/QualityAuditView'));
 
 import api from './api/api';
+import { flushBeforeClose } from './utils/closeFlush';
 import { waitForBackend } from './api/backendRestart';
 import { watchLibraryRestore } from './api/restoreLibrary';
 import { connectTaskPolling } from './hooks/useTaskPolling';
@@ -285,6 +286,7 @@ const IS_TAURI =
 // auto-attached by the api.js interceptor) before tearing the window down.
 const winCtl = async (action) => {
     if (action === 'close') {
+        await flushBeforeClose();
         try {
             await api.post('/api/system/shutdown');
         } catch (e) {

@@ -166,6 +166,7 @@
 | `frontend/src/api/sessionRecovery.js` | sessionRecovery — carry on after the backend was restarted from outside the UI. |
 | `frontend/src/api/sessionRecovery.test.js` | node --test frontend/src/api/sessionRecovery.test.js A backend restarted from outside the page must not leave… |
 | `frontend/src/api/sessionToken.js` | Where the session token of the running backend comes from, and what the UI does |
+| `frontend/src/api/trackEdits.js` | Cue and loop edits of the Track-Editor page, kept by the app itself. |
 | `frontend/src/audio/AudioRegion.js` | AudioRegion - Core data structure for non-destructive audio editing Each region represents a reference to a p… |
 | `frontend/src/audio/DawEngine.js` | DawEngine — Web Audio API Playback Engine Manages AudioContext lifecycle, audio loading, and region-based pla… |
 | `frontend/src/audio/DawState.js` | DawState — Central state management for the DJ Edit DAW. |
@@ -246,10 +247,20 @@
 | `frontend/src/components/shared/seededWaveform.js` | seededWaveform — deterministic pseudo-waveform generator + painter. |
 | `frontend/src/components/shared/viewMenus.js` | Item builders for every right-click menu in the app (shared/ContextMenu.jsx renders |
 | `frontend/src/components/trackEditor/cueMarkers.js` | Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a |
+| `frontend/src/components/trackEditor/cueModel.js` | Edits of a track's cue list (`cues.items` of /api/track-edits), pure. |
+| `frontend/src/components/trackEditor/cueModel.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/editorKeys.js` | Key matching of the Track-Editor page. |
 | `frontend/src/components/trackEditor/editorModel.js` | Pure helpers of the Track-Editor page: times, list order, grid and status texts. |
+| `frontend/src/components/trackEditor/editorStore.js` | The one save queue and the one undo history of the app: they outlive a track change and |
+| `frontend/src/components/trackEditor/history.js` | Undo / redo of the cue lists, one line per `key` (library and track), kept while the app runs. |
+| `frontend/src/components/trackEditor/loopModel.js` | Loop and beat arithmetic of the Track-Editor page, pure. |
+| `frontend/src/components/trackEditor/markerDrag.js` | Dragging a cue on the wave with the pointer. |
 | `frontend/src/components/trackEditor/openTrackEditor.js` | Window event that opens a track on the Track-Editor page. |
+| `frontend/src/components/trackEditor/saveQueue.js` | Saves the cue lists of the Track-Editor page (`/api/track-edits`), pure: client, storage |
+| `frontend/src/components/trackEditor/saveQueue.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/trackEditor.test.js` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/useCueEditing.js` | What the user does to the cue list of the open track. |
+| `frontend/src/components/trackEditor/useEditedTracks.js` | Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the same Map u… |
 | `frontend/src/components/trackEditor/useTrackEditorKeys.js` | Keyboard of the Track-Editor page. |
 | `frontend/src/components/trackEditor/useTrackEdits.js` | Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the backend stil… |
 | `frontend/src/components/usb/usbViewPanels.test.js` | Which cards the USB view shows for a connected and for an absent stick: the real UsbView, rendered to HTML. |
@@ -282,6 +293,7 @@
 | `frontend/src/utils/AudioBandAnalyzer.js` | AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kic… |
 | `frontend/src/utils/analysisOutcome.js` | What POST /api/track/{id}/analyze-full answered, for the track row and the toast. |
 | `frontend/src/utils/analysisOutcome.test.js` | A library in classic notation keeps it. |
+| `frontend/src/utils/closeFlush.js` | What has to be saved before the app closes. |
 | `frontend/src/utils/dialogKeys.js` | What a keydown means while a confirm dialog is open. |
 | `frontend/src/utils/dialogKeys.test.js` | *(no module docstring)* |
 | `frontend/src/utils/downloadFormat.js` | SoundCloud download format (setting `sc_download_format`, Settings > Export). |
@@ -419,9 +431,10 @@
 | `frontend/src/components/shared/ContextMenu.jsx` | App-wide right-click menu. |
 | `frontend/src/components/shared/GlobalContextMenu.jsx` | Two jobs: |
 | `frontend/src/components/shared/WaveformMiniCanvas.jsx` | WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared across WaveformOverview (DAW mini-m… |
-| `frontend/src/components/trackEditor/CueList.jsx` | *(no module docstring)* |
-| `frontend/src/components/trackEditor/CuePads.jsx` | *(no module docstring)* |
-| `frontend/src/components/trackEditor/EditorTrackList.jsx` | Track list of the page: the Collection, one playlist, or the list a track was opened from elsewhere (`opened`… |
+| `frontend/src/components/trackEditor/CueList.jsx` | Memory cues and memory loops, plus hot cues past H that have no pad. |
+| `frontend/src/components/trackEditor/CuePads.jsx` | Hot cues A-H. |
+| `frontend/src/components/trackEditor/EditorHeader.jsx` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/EditorTrackList.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/TrackEditorView.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/TrackWaveform.jsx` | Detail container border; the scrollbar is measured once it is there. |
 | `frontend/src/components/trackEditor/TransportBar.jsx` | Subscribes on its own: the page does not re-render with the playhead. |
