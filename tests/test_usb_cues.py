@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import anlz_usb_export as ux
-from app import usb_cues
+from app import usb_cues, usb_history
 from app.anlz_cue_patch import _walk_tags
 from app.library_source import LiveLibrarySource, XmlLibrarySource
 from tests.test_anlz_usb_export import STICK, _LiveSrc, _source_trio, _writer
@@ -334,6 +334,7 @@ def rig(tmp_path: Path, monkeypatch):
 
     assert sync()["stage"] == "complete"
     yield SimpleNamespace(
+        source=source,
         tracks=source.tracks,
         sync=sync,
         meta=meta,
@@ -398,6 +399,49 @@ def test_a_failed_cue_load_clears_nothing_on_the_stick(rig, how, caplog) -> None
     assert [rig.on_stick(t) for t in rig.tracks] == WANT
     assert rig.anlz() == before
     assert "could not be loaded" in caplog.text
+
+
+@pytest.mark.parametrize("field", ["artist", "title"])
+@pytest.mark.parametrize(("mode", "how"), [("live", "sync"), ("live", "smart"), ("xml", "sync")])
+def test_a_renamed_track_keeps_its_stick_cues_when_the_load_fails(rig, mode, how, field) -> None:
+    """The rename moves the audio; the ANLZ on the stick still name the old path."""
+    rig.source.mode = mode
+    _set_cues(rig)
+    assert rig.sync()["stage"] == "complete"
+    assert [rig.on_stick(t) for t in rig.tracks] == WANT
+    for i, t in enumerate(rig.tracks):
+        t.update({field: f"Renamed {i}", "cues": [], "cues_failed": True})
+    for _ in range(2):  # the second sync finds them at the new path
+        done = rig.sync() if how == "sync" else rig.meta(how)
+        assert done["stage"] == "complete", done
+        assert [rig.on_stick(t) for t in rig.tracks] == WANT
+
+
+def test_a_recorded_path_counts_only_while_it_is_this_tracks() -> None:
+    old = ["/Contents/A/Song/a.mp3", "/Contents/B/Other/b.mp3", "/Contents/C/Third/c.mp3", ""]
+    new = [
+        "/Contents/A2/Song/a.mp3",  # artist renamed
+        "/Contents/X/Thing/x.mp3",  # the id names another song now
+        "/Contents/C/Third/c.mp3",
+        "/Contents/D/New/d.mp3",
+    ]
+    assert usb_history.recorded_paths(old, new, stable_ids=True) == old
+    assert usb_history.recorded_paths(old, new, stable_ids=False) == [old[0], "", old[2], ""]
+    # Track 1 goes where track 0 was: the place is not track 0's any more.
+    taken = [new[0], old[0], new[2], new[3]]
+    assert usb_history.recorded_paths(old, taken, stable_ids=False)[0] == ""
+
+
+def test_the_first_path_with_a_file_gives_the_stick_lists(rig, tmp_path) -> None:
+    _set_cues(rig)
+    rig.sync()
+    root = tmp_path / "stick" / "PIONEER" / "USBANLZ"
+    dats = sorted(root.rglob("*.DAT"))
+    first, last = (usb_cues._read_ppth(dats[i]) for i in (0, -1))
+    for order in ([first, last], [last, first]):
+        wanted = [("x", "/Contents/none.mp3"), *(("x", path) for path in order)]
+        dat = dats[0] if order[0] == first else dats[-1]
+        assert usb_cues.stick_cue_tags(root, wanted)["x"][".DAT"] == _lists(dat.read_bytes())
 
 
 def test_the_stick_lists_are_found_by_path_when_the_ids_are_new(rig, tmp_path) -> None:

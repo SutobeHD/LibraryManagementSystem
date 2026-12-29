@@ -319,6 +319,8 @@
 | `frontend/src/utils/trackSearch.test.js` | *(no module docstring)* |
 | `frontend/src/utils/trackSort.js` | Sort helpers for TrackTable. |
 | `frontend/src/utils/trackSort.test.js` | *(no module docstring)* |
+| `frontend/src/utils/useShownPlayback.js` | The play state of a view that stays mounted while another tab is open (main.jsx KEEP_ALIVE_VIEWS). |
+| `frontend/src/utils/useShownPlayback.test.js` | node --test frontend/src/utils/useShownPlayback.test.js |
 | `frontend/src/utils/xmlCleaner.js` | Texts and picks of the XML Cleaner (backend: app/xml_cleaner). |
 | `frontend/src/utils/xmlCleaner.test.js` | *(no module docstring)* |
 | `frontend/src/utils/xmlLibrary.js` | Opening and creating XML libraries (standalone mode) without losing one. |

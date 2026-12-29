@@ -1406,7 +1406,8 @@ class OneLibraryUsbWriter:
         plan: usb_history.SlotPlan | None = None
         history_counts: dict[str, int] | None = None
         not_kept = ""
-        # Read before anything on the stick changes; used on a template rebuild only.
+        # Read before anything on the stick changes; used on a template rebuild, and for the
+        # cues of tracks whose library cues cannot be loaded.
         known_paths = (
             usb_history.load_stick_tracks(self.pioneer, self._library_id)
             if self._library_id
@@ -1615,7 +1616,13 @@ class OneLibraryUsbWriter:
         # (`_keep_left_rows`); on a fresh one the slot goes in Stage 3.
         left: dict[int, str] = {}
         if copy_anlz:
-            self._stick_cues = self._cues_of_failed_loads(all_tracks, placeholders, plan)
+            self._stick_cues = self._cues_of_failed_loads(
+                all_tracks,
+                placeholders,
+                plan,
+                known_paths,
+                stable_ids=getattr(source, "mode", "") != "xml",
+            )
         for i, t in enumerate(all_tracks):
             # Outside the `try` below, which takes any error for a failed track. After a
             # pull the open database can fail for each track, and no event is sent then.
@@ -2950,13 +2957,32 @@ class OneLibraryUsbWriter:
         return usb_history.anlz_bucket(content_id)
 
     def _cues_of_failed_loads(
-        self, tracks: list[dict], slots: list, plan: usb_history.SlotPlan | None
+        self,
+        tracks: list[dict],
+        slots: list,
+        plan: usb_history.SlotPlan | None,
+        known_paths: dict[str, str],
+        *,
+        stable_ids: bool,
     ) -> dict[str, usb_cues.FileTags]:
         """The stick's own cue lists of tracks whose library cues could not be loaded.
 
         Read before the first ANLZ is written: folders follow the row ids, so another
-        track may take one over during the sync.
+        track may take one over during the sync. The files on the stick still name the
+        old place of a renamed track (`known_paths`: track id -> path of the last sync),
+        so that place goes before the new one.
         """
+        if not any(track.get("cues_failed") for track in tracks):
+            return {}
+        planned = [
+            self._usb_rel(self._planned_dest(t, Path(t["path"]))) if t.get("path") else ""
+            for t in tracks
+        ]
+        recorded = usb_history.recorded_paths(
+            [known_paths.get(str(t.get("id")), "") for t in tracks],
+            planned,
+            stable_ids=stable_ids,
+        )
         wanted: list[tuple[str, str]] = []
         failed = 0
         for i, track in enumerate(tracks):
@@ -2964,13 +2990,10 @@ class OneLibraryUsbWriter:
                 continue
             failed += 1
             tid = str(track.get("id"))
-            if track.get("path"):
-                wanted.append((tid, self._usb_rel(self._planned_dest(track, Path(track["path"])))))
             row = slots[i] if i < len(slots) else None
             if plan is not None and row is not None and int(row.id) in plan.kept:
                 wanted.append((tid, row.path or ""))
-        if not failed:
-            return {}
+            wanted += [(tid, recorded[i]), (tid, planned[i])]
         found = usb_cues.stick_cue_tags(self.anlz_root, wanted)
         logger.warning(
             "[USB-CUES] cues of %d track(s) could not be loaded or confirmed by the library: "

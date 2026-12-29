@@ -294,6 +294,28 @@ def _title_and_stem(key: str) -> tuple[str, str]:
     return path.parent.name, path.stem
 
 
+def recorded_paths(known: list[str], planned: list[str], *, stable_ids: bool) -> list[str]:
+    """`known[i]` where it is the place of track i on the stick, else "".
+
+    `known` holds the paths the last sync recorded per track id, `planned` where the
+    tracks go now. Without stable ids (an XML file written by another tool) an id may name
+    another song: there the rule of `plan_slots` counts, one of title folder and file name
+    is the same and no track belongs to that path now.
+    """
+    if stable_ids:
+        return list(known)
+    claimed = {path_key(path) for path in planned}
+    out: list[str] = []
+    for old, new in zip(known, planned, strict=True):
+        key, key_new = path_key(old), path_key(new)
+        same = key == key_new
+        if not same and key and key_new and key not in claimed:
+            before, now = _title_and_stem(key), _title_and_stem(key_new)
+            same = before[0] == now[0] or before[1] == now[1]
+        out.append(old if same else "")
+    return out
+
+
 def plan_slots(
     rows: dict[int, tuple[str, int]],
     wanted: list[tuple[str, int] | None],

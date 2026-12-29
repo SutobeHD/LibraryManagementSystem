@@ -257,12 +257,14 @@ def stick_cue_tags(anlz_root: Path, wanted: Iterable[tuple[str, str]]) -> dict[s
 
     For tracks whose cues could not be loaded. `wanted`: `(track id, audio path on the
     stick)`. Found by the path in the file, not by folder: a rebuilt stick database
-    hands out new ids, and the folders follow them.
+    hands out new ids, and the folders follow them. Of several paths of one track, the
+    first one with a file counts.
     """
-    ids: dict[str, list[str]] = {}
-    for tid, path in wanted:
+    ids: dict[str, list[tuple[int, str]]] = {}
+    for rank, (tid, path) in enumerate(wanted):
         if path:
-            ids.setdefault(_ppth_key(path), []).append(tid)
+            ids.setdefault(_ppth_key(path), []).append((rank, tid))
+    best: dict[str, int] = {}
     out: dict[str, FileTags] = {}
     if not ids:
         return out
@@ -280,7 +282,8 @@ def stick_cue_tags(anlz_root: Path, wanted: Iterable[tuple[str, str]]) -> dict[s
                 if magic in CUE_LIST_TAGS:
                     key = tag_key(data, magic, start, length)
                     found.setdefault(suffix, {}).setdefault(key, data[start : start + length])
-        for tid in owners:
-            if found:
+        for rank, tid in owners:
+            if found and rank <= best.get(tid, rank):
+                best[tid] = rank
                 out[tid] = found
     return out

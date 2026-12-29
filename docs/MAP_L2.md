@@ -1602,6 +1602,7 @@ Resumable background scan + report / re-format plan assembly.
 - `  QualityScanner.status()`
 - `clear_caches()` — Forget file signatures + directory listings (tests, after file operations).
 - `adopt_moved()` — Move the store rows of renamed or relinked files to the track's new path.
+- `aac_file_kbps()` — Bitrate of an .m4a/.mp4/.aac row, by file size and length.
 - `library_origins()` — ``{store.path_key: origin}`` of the tracks whose file was made from a lossy one.
 - `evaluate_track()` — Report row for one library track (verdict + the facts behind it).
 - `build_report()` — Rows for every track + summary counts (tiers, paper/spectral matrix, flags).
@@ -2168,6 +2169,7 @@ Play history a player recorded on a stick, kept across a re-sync.
 - `SlotPlan` — Content row per track on a kept stick DB.
 - `read_stick_history()` — History lists, plays and content rows of the stick DB, or None.
 - `read_cover_images()` — Cover of the content rows at `keys` (`path_key`s): key -> (image id, image path).
+- `recorded_paths()` — `known[i]` where it is the place of track i on the stick, else "".
 - `plan_slots()` — Give each track the stick row that already holds its file.
 - `set_aside()` — Move the stick DB to `folder` before the template replaces it; the new name, or "".
 - `StickOrigin` — Who wrote the library on a stick, and why rbox could not read it ("" when it did).
@@ -3819,6 +3821,16 @@ Sort helpers for TrackTable.
 ### `frontend/src/utils/trackSort.test.js`
 
 *(no module docstring)*
+
+### `frontend/src/utils/useShownPlayback.js`
+
+The play state of a view that stays mounted while another tab is open (main.jsx KEEP_ALIVE_VIEWS).
+
+- `useShownPlayback()` — The play state of a view that stays mounted while another tab is open (main.jsx KEEP_ALIVE_VIEWS).
+
+### `frontend/src/utils/useShownPlayback.test.js`
+
+node --test frontend/src/utils/useShownPlayback.test.js
 
 ### `frontend/src/utils/xmlCleaner.js`
 
@@ -5717,6 +5729,7 @@ Artist-Hub sidecar schema tests (T-3 — app/artist_store/schema.py).
 - `  TestWriteLocking.test_reads_do_not_take_the_lock()`
 - `  TestWriteLocking.test_concurrent_writers_do_not_lose_rows()`
 - `  TestWriteLocking.test_a_failed_write_rolls_back_and_frees_the_database()` — A writer that raised must not leave its transaction open on the thread.
+- `test_parallel_first_requests_open_a_new_store()` — The Artists page sends several requests at once; the file does not exist yet.
 
 ### `tests/test_artist_sync.py`
 
@@ -8233,6 +8246,7 @@ A playlist download: limited parallel work, no second import, SoundCloud's order
 - `test_force_leaves_a_row_in_flight()`
 - `test_force_drops_a_finished_row()`
 - `test_only_a_certain_match_in_good_quality_counts()`
+- `test_an_aac_file_counts_with_its_real_rate()` — Rekordbox stores 1411 for every .m4a, also for one of 96 kbps.
 - `test_a_library_track_is_linked_and_not_downloaded()`
 - `test_linking_never_holds_up_the_request()` — 60 links in the request took about 10 s, the UI's request timeout.
 - `test_a_failed_link_is_not_shown_as_linked()`
@@ -9274,6 +9288,9 @@ The library's hot cues, loops and memory cues in the stick's ANLZ files.
 - `test_an_old_stick_gets_the_cues_without_a_conflict()`
 - `test_one_changed_cue_rewrites_the_files_of_one_track()`
 - `test_a_failed_cue_load_clears_nothing_on_the_stick()`
+- `test_a_renamed_track_keeps_its_stick_cues_when_the_load_fails()` — The rename moves the audio; the ANLZ on the stick still name the old path.
+- `test_a_recorded_path_counts_only_while_it_is_this_tracks()`
+- `test_the_first_path_with_a_file_gives_the_stick_lists()`
 - `test_the_stick_lists_are_found_by_path_when_the_ids_are_new()`
 - `test_a_later_library_cue_edit_wins_the_conflict()`
 - `test_a_later_stick_cue_edit_stays_on_the_stick()`
