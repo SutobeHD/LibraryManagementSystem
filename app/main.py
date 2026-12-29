@@ -4643,7 +4643,7 @@ def format_swap_list_manifests():
     """List available rollback manifests, newest first."""
     from app.library_format_swap import FormatSwapEngine
 
-    return {"manifests": FormatSwapEngine.list_manifests()}
+    return {"manifests": FormatSwapEngine.list_manifests(db.active_db)}
 
 
 @app.post("/api/library/format-swap/rollback", dependencies=[Depends(require_session)])
@@ -4849,8 +4849,8 @@ def get_library_quality_stats(background_tasks: BackgroundTasks) -> dict[str, in
 
     Only rows whose file exists count; ``missing`` = rows with a known extension
     whose file is gone. A file made from a lossy one (an AIFF converted from an MP3)
-    counts as lossy, ``.m4a`` / ``.mp4`` by the codec inside (AAC or ALAC). Streaming
-    entries and unknown extensions count as neither.
+    counts as lossy, ``.m4a`` / ``.mp4`` / ``.wav`` / ``.ogg`` by the codec inside.
+    Streaming entries and unknown extensions count as neither.
     """
     from app.library_format_swap import LIBRARY_AUDIO_EXTS
     from app.quality_audit import origins, probe, scanner, store

@@ -1931,8 +1931,8 @@ class TestSnapshotOnlyWhenSomethingConverts:
 class TestBatchState:
     """list_manifests: what became of each batch, and what its snapshot takes on disk."""
 
-    def _state(self) -> tuple[str, int, int, int]:
-        m = FormatSwapEngine.list_manifests()[0]
+    def _state(self, live=None, batch: int = 0) -> tuple[str, int, int, int]:
+        m = FormatSwapEngine.list_manifests(live)[batch]
         keys = ("status", "tracks_open", "tracks_rolled_back", "originals_missing")
         return tuple(m[k] for k in keys)
 
@@ -1994,6 +1994,95 @@ class TestBatchState:
         env.fake.fail = RuntimeError("database is locked")
         assert env.engine.rollback(name)["skipped"]
         assert self._state()[0] == "open"
+
+    def test_refused_row_write_with_an_edited_file_stays_open_and_can_be_finished(
+        self, rollback_env
+    ):
+        env = rollback_env
+        name = env.convert()
+        env.dst.write_bytes(env.dst.read_bytes() + b"a tag edit after the batch")
+        env.fake.fail = RuntimeError("database is locked")
+        assert "row not reset" in env.engine.rollback(name)["skipped"][0]["reason"]
+        assert env.src.exists() and env.fake.rows["7"]["folder_path"] == env.dst.as_posix()
+        assert self._state(env.live) == ("open", 1, 0, 0)
+        env.dst.write_bytes(env.dst.read_bytes() + b"edited again")
+        assert self._state(env.live) == ("open", 1, 0, 0)
+        env.dst.write_bytes(env.dst.read_bytes()[: -len(b"edited again")])
+        env.fake.fail = None
+        assert env.engine.rollback(name)["skipped"] == []
+        assert env.fake.rows["7"]["folder_path"] == str(env.src) and not env.dst.exists()
+        assert self._state(env.live) == ("rolled_back", 0, 1, 0)
+
+    def test_edited_file_that_could_not_be_deleted_goes_on_the_next_rollback(
+        self, rollback_env, monkeypatch
+    ):
+        env = rollback_env
+        name = env.convert()
+        env.dst.write_bytes(env.dst.read_bytes() + b"a tag edit after the batch")
+        unlink = Path.unlink
+
+        def held(self, missing_ok=False):
+            if self == env.dst:
+                raise PermissionError("in use")
+            unlink(self, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", held)
+        env.engine.rollback(name)
+        assert self._state(env.live) == ("open", 1, 0, 0)
+        monkeypatch.setattr(Path, "unlink", unlink)
+        assert env.engine.rollback(name)["skipped"] == []
+        assert not env.dst.exists()
+        assert self._state(env.live) == ("rolled_back", 0, 1, 0)
+
+    def test_unmarked_batch_beside_a_file_of_another_size_goes_by_the_row(self, rollback_env):
+        """A rollback before the marks: finished with a new file at the converted name, or
+        stopped before the row with the converted file edited since."""
+        env = rollback_env
+        name = env.convert()
+        env.engine.rollback(name)
+        self._drop_marks(env, name)
+        env.dst.write_bytes(b"a new download")
+        assert self._state(env.live) == ("rolled_back", 0, 1, 0)
+        env.fake.rows["7"]["folder_path"] = env.dst.as_posix()
+        assert self._state(env.live) == ("open", 1, 0, 0)
+        assert self._state(None) == ("open", 1, 0, 0)  # XML library: nobody to ask
+
+        def locked(_cid):
+            raise RuntimeError("database is locked")
+
+        env.fake.get_content_by_id = locked
+        assert self._state(env.live) == ("open", 1, 0, 0)
+
+    def test_unmarked_batch_whose_track_was_converted_again_is_rolled_back(self, rollback_env):
+        env = rollback_env
+        first = env.convert()
+        env.engine.rollback(first)
+        self._drop_marks(env, first)
+        path = next(env.backups.rglob(first))
+        text = path.read_text(encoding="utf-8")  # both batches run within one second here
+        path.write_text(text.replace(path.parent.name, "20260101-000000"), encoding="utf-8")
+        path.parent.rename(path.parent.with_name("20260101-000000"))
+        second = env.convert()
+        assert not env.src.exists()
+        assert self._state(env.live, batch=0) == ("open", 1, 0, 0)
+        assert self._state(env.live, batch=1) == ("rolled_back", 0, 1, 0)
+        # Another file under the original's name proves nothing about the first batch.
+        path = next(env.backups.rglob(second))
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["tracks"][0]["original"]["audio_size"] += 1
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        assert self._state(env.live, batch=1) == ("open", 1, 0, 1)
+
+    def test_the_route_asks_the_loaded_library(self, rollback_env, monkeypatch):
+        from app import main
+
+        env = rollback_env
+        name = env.convert()
+        env.engine.rollback(name)
+        self._drop_marks(env, name)
+        env.dst.write_bytes(b"a new download")
+        monkeypatch.setattr(main, "db", SimpleNamespace(active_db=env.live))
+        assert main.format_swap_list_manifests()["manifests"][0]["status"] == "rolled_back"
 
     def test_partly_rolled_back_and_a_track_the_batch_undid(self, tmp_path, monkeypatch):
         monkeypatch.setattr(lfs, "_backup_root", lambda: tmp_path / "backups")

@@ -80,6 +80,10 @@ _MP4_EXTS = frozenset({".m4a", ".mp4"})
 _MP4_LOSSLESS = frozenset(
     {"alac", "fLaC", "lpcm", "sowt", "twos", "in24", "in32", "fl32", "fl64", "ipcm", "fpcm"}
 )
+#: Format tags of a WAV with lossless audio: PCM, float, A-law and mu-law (as in
+#: is_lossless_codec), ALAC, FLAC. An extensible one names its tag in the sub format.
+_WAV_LOSSLESS = frozenset({0x0001, 0x0003, 0x0006, 0x0007, 0x6C61, 0xF1AC})
+_WAV_EXTENSIBLE = b"\xfe\xff"
 
 _WIN_FLAGS = 0
 if sys.platform == "win32":
@@ -169,16 +173,70 @@ def mp4_audio_format(path: str) -> str | None:
     return None
 
 
+def find_chunk(f: BinaryIO, size: int, order: str, wanted: bytes) -> tuple[int, int] | None:
+    """(start, length) of the chunk ``wanted`` in an AIFF (">") or WAV ("<") file."""
+    pos = 12
+    while pos + 8 <= size:
+        f.seek(pos)
+        name, length = struct.unpack(f"{order}4sI", f.read(8))
+        if name == wanted:
+            return pos + 8, min(length, size - pos - 8)
+        pos += 8 + length + (length & 1)
+    return None
+
+
+def _wav_is_lossy(f: BinaryIO) -> bool | None:
+    """By the format tag of the ``fmt `` chunk; an MP3 that is only named ``.wav`` is lossy."""
+    head = f.read(12)
+    if head[:3] == b"ID3" or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0):
+        return True
+    if head[:4] not in (b"RIFF", b"RF64") or head[8:] != b"WAVE":
+        return None
+    span = find_chunk(f, os.fstat(f.fileno()).st_size, "<", b"fmt ")
+    if span is None:
+        return None
+    f.seek(span[0])
+    fmt = f.read(min(span[1], 26))
+    tag = fmt[24:26] if fmt[:2] == _WAV_EXTENSIBLE else fmt[:2]
+    return int.from_bytes(tag, "little") not in _WAV_LOSSLESS if len(tag) == 2 else None
+
+
+def _ogg_is_lossy(f: BinaryIO) -> bool | None:
+    """By the first packet of the first page: FLAC names itself, the rest is lossy."""
+    head = f.read(27)
+    if len(head) < 27 or head[:4] != b"OggS":
+        return None
+    f.seek(27 + head[26])  # behind the segment table
+    return f.read(5) != b"\x7fFLAC"
+
+
+def _by_header(path: str, look: Callable[[BinaryIO], bool | None], unknown: bool) -> bool:
+    """``look`` at the start of ``path``; ``unknown`` when it cannot be read or tell."""
+    try:
+        with open(path, "rb") as f:
+            found = look(f)
+    except (OSError, ValueError, struct.error) as e:
+        logger.debug("quality: header not readable (%s)", type(e).__name__)
+        return unknown
+    return unknown if found is None else found
+
+
 def is_lossy_file(path: str) -> bool | None:
     """Whether ``path`` holds lossy audio; None for an extension that is no known audio.
 
-    The one place that decides this for code going by the file name. An ``.m4a`` / ``.mp4``
-    is decided by the codec inside (AAC or ALAC) and counts as lossy when it cannot be read.
+    The one place that decides this for code going by the file name. Containers that hold
+    both kinds are decided by the codec inside: ``.m4a`` / ``.mp4`` (AAC or ALAC; lossy when
+    unreadable), ``.wav`` (PCM or e.g. MP3; lossless when unreadable), ``.ogg`` (Vorbis,
+    Opus or FLAC; lossy when unreadable). The others hold one kind and are not opened.
     What a lossless file was made from is another question: ``origins``.
     """
     ext = os.path.splitext(path)[1].lower()
     if ext in _MP4_EXTS:
         return mp4_audio_format(path) not in _MP4_LOSSLESS
+    if ext == ".wav":
+        return _by_header(path, _wav_is_lossy, unknown=False)
+    if ext == ".ogg":
+        return _by_header(path, _ogg_is_lossy, unknown=True)
     if ext in _LOSSY_EXTS:
         return True
     return False if ext in _LOSSLESS_EXTS else None

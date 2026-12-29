@@ -1553,6 +1553,7 @@ Lossy origins: what a converted file was before the conversion.
 - `worst()` — The lossy step that limits the audio: lowest tier, then lowest bitrate.
 - `audio_digest()` — Identity of the audio in ``path``, tags left out; None when it cannot be read.
 - `of_file()` — The lossy origin a copy of ``path``'s audio inherits; None when it has none.
+- `lowest_kbps()` — The lowest bitrate among ``path``'s lossy steps: more is wasted on a new encode.
 - `record()` — Remember ``origin`` for the file just written to ``path`` (None: it has none).
 - `forget()` — Drop the record of a file that was deleted (rollback).
 - `settle()` — The scan's word on one file: verify its record, or write it from ``source``.
@@ -1568,6 +1569,7 @@ File-side inputs of the quality audit: ffprobe facts, the lossy original, the PC
 - `is_tool_error()` — True for a probe error that says nothing about the file (tool missing / not started).
 - `is_lossless_codec()`
 - `mp4_audio_format()` — Sample entry of an MP4's first audio track ("mp4a", "alac"); None when unreadable.
+- `find_chunk()` — (start, length) of the chunk ``wanted`` in an AIFF (">") or WAV ("<") file.
 - `is_lossy_file()` — Whether ``path`` holds lossy audio; None for an extension that is no known audio.
 - `ProbeInfo` — ffprobe facts of the first audio stream (None = unknown).
 - `  ProbeInfo.to_dict()`
@@ -6849,6 +6851,11 @@ Tests for app.library_format_swap.
 - `  TestBatchState.test_original_deleted_by_hand_is_open_and_said()`
 - `  TestBatchState.test_converted_file_that_could_not_be_deleted_keeps_it_open()`
 - `  TestBatchState.test_refused_row_write_keeps_it_open()`
+- `  TestBatchState.test_refused_row_write_with_an_edited_file_stays_open_and_can_be_finished()`
+- `  TestBatchState.test_edited_file_that_could_not_be_deleted_goes_on_the_next_rollback()`
+- `  TestBatchState.test_unmarked_batch_beside_a_file_of_another_size_goes_by_the_row()` — A rollback before the marks: finished with a new file at the converted name, or
+- `  TestBatchState.test_unmarked_batch_whose_track_was_converted_again_is_rolled_back()`
+- `  TestBatchState.test_the_route_asks_the_loaded_library()`
 - `  TestBatchState.test_partly_rolled_back_and_a_track_the_batch_undid()`
 - `  TestBatchState.test_damaged_entries_do_not_break_the_list()`
 - `  TestBatchState.test_unwritable_manifest_does_not_fail_the_rollback()`
@@ -7143,12 +7150,17 @@ Lossy or lossless is decided by the codec in the file, and an encode never goes 
 
 - `test_mp4_is_decided_by_its_codec()`
 - `test_unreadable_mp4_counts_as_lossy()`
+- `test_wav_is_decided_by_its_format_tag()`
+- `test_mp3_named_wav_is_lossy_and_an_unreadable_wav_is_not()`
+- `test_ogg_is_decided_by_its_first_packet()`
 - `test_other_extensions_need_no_file()`
 - `mixed()` — AAC and ALAC in both MP4 extensions, a FLAC, an MP3 and a text file.
 - `test_library_subsets_go_by_the_codec()`
 - `test_quality_stats_go_by_the_codec()`
 - `test_real_aac_keeps_its_rate_and_alac_gets_320()`
 - `test_real_mp3_128_stays_128_through_a_lossless_file()`
+- `test_real_wav_and_ogg_go_by_the_codec_inside()`
+- `test_real_mp3_above_its_recorded_origin_is_capped_by_the_origin()`
 - `test_real_requested_rate_is_capped_by_the_origin_too()`
 - `test_real_export_copy_of_a_converted_file_is_capped()`
 - `test_real_file_without_a_known_origin_gets_320()`

@@ -65,6 +65,53 @@ def test_unreadable_mp4_counts_as_lossy(tmp_path):
     assert probe.is_lossy_file(str(tmp_path / "gone.mp4")) is True
 
 
+def _wav(path: Path, tag: int, *, extensible: bool = False, riff: bytes = b"RIFF") -> Path:
+    fmt = struct.pack("<HHIIHH", 0xFFFE if extensible else tag, 2, 44100, 176400, 4, 16)
+    if extensible:
+        fmt += struct.pack("<HHIH", 22, 16, 3, tag) + b"\0" * 14
+    chunks = [(b"JUNK", b"\0" * 27 + b"\0"), (b"fmt ", fmt), (b"data", b"\0" * 64)]
+    body = b"".join(n + struct.pack("<I", len(b)) + b for n, b in chunks)
+    path.write_bytes(riff + struct.pack("<I", 4 + len(body)) + b"WAVE" + body)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("tag", "lossy"), [(0x01, False), (0x03, False), (0x07, False), (0x55, True), (0x02, True)]
+)
+def test_wav_is_decided_by_its_format_tag(tmp_path, tag, lossy):
+    assert probe.is_lossy_file(str(_wav(tmp_path / "a.wav", tag))) is lossy
+    assert probe.is_lossy_file(str(_wav(tmp_path / "b.WAV", tag, extensible=True))) is lossy
+    assert probe.is_lossy_file(str(_wav(tmp_path / "c.wav", tag, riff=b"RF64"))) is lossy
+
+
+def test_mp3_named_wav_is_lossy_and_an_unreadable_wav_is_not(tmp_path):
+    f = tmp_path / "a.wav"
+    whole = _wav(tmp_path / "w.wav", 0x55).read_bytes()
+    for data, lossy in (
+        (b"ID3\x04\0\0\0\0\0\0", True),
+        (b"\xff\xfb\x90\x00" * 9, True),
+        (b"", False),
+        (b"RIFF", False),
+        (whole[:50], False),
+        (b"\0" * 64, False),
+    ):
+        f.write_bytes(data)
+        assert probe.is_lossy_file(str(f)) is lossy, data[:12]
+
+
+def test_ogg_is_decided_by_its_first_packet(tmp_path):
+    def ogg(packet: bytes) -> str:
+        f = tmp_path / "a.ogg"
+        f.write_bytes(b"OggS" + b"\0" * 22 + b"\x02\x33\x00" + packet)
+        return str(f)
+
+    assert probe.is_lossy_file(ogg(b"\x7fFLAC\x01\0")) is False
+    assert probe.is_lossy_file(ogg(b"\x01vorbis")) is True
+    assert probe.is_lossy_file(ogg(b"OpusHead")) is True
+    assert probe.is_lossy_file(ogg(b"")) is True
+    assert probe.is_lossy_file(str(tmp_path / "gone.ogg")) is True
+
+
 def test_other_extensions_need_no_file():
     assert [probe.is_lossy_file(f"/m/a{e}") for e in (".FLAC", ".aif", ".wav")] == [False] * 3
     assert [probe.is_lossy_file(f"/m/a{e}") for e in (".mp3", ".opus", ".wma")] == [True] * 3
@@ -190,6 +237,24 @@ def test_real_mp3_128_stays_128_through_a_lossless_file(tmp_path, between):
     mp3 = _noise(tmp_path / "a.mp3", "-c:a", "libmp3lame", "-b:a", "128k")
     middle = _to(mp3, between)
     assert _only_kbps(_to(middle, "mp3")) == 128
+
+
+def test_real_wav_and_ogg_go_by_the_codec_inside(tmp_path):
+    mp3 = _noise(tmp_path / "mp3.wav", "-c:a", "libmp3lame", "-b:a", "128k")
+    flac = _noise(tmp_path / "flac.ogg", "-c:a", "flac")
+    pcm24 = _noise(tmp_path / "pcm.wav", "-c:a", "pcm_s24le")
+    vorbis = _noise(tmp_path / "vorbis.ogg", "-c:a", "libvorbis")
+    files = (mp3, flac, pcm24, vorbis)
+    assert [probe.is_lossy_file(str(f)) for f in files] == [True, False, False, True]
+    assert _only_kbps(_to(mp3, "mp3")) == 128
+
+
+def test_real_mp3_above_its_recorded_origin_is_capped_by_the_origin(tmp_path):
+    # Made before the cap: an MP3 224 (tier C) from an AAC 192 (tier B).
+    mp3 = _noise(tmp_path / "a.mp3", "-c:a", "libmp3lame", "-b:a", "224k")
+    origins.record(str(mp3), "1", origins.Origin("aac", 192, "a.m4a"))
+    assert origins.of_file(str(mp3)).codec == "mp3"  # the rating goes by the worst step
+    assert _only_kbps(_to(mp3, "mp3")) == 192
 
 
 def test_real_requested_rate_is_capped_by_the_origin_too(tmp_path):
