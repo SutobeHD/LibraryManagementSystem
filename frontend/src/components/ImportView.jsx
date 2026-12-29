@@ -791,8 +791,8 @@ const ImportView = ({ active = true, onSelectTrack, onImportComplete }) => {
                         </span>
                     </div>
                     <p className="text-[9px] text-ink-muted mt-2">
-                        WAV, FLAC, AIFF = Lossless · MP3, AAC, M4A, OGG and files this app converted
-                        from them = Lossy
+                        WAV, FLAC, AIFF, ALAC = Lossless · MP3, AAC, OGG and files this app
+                        converted from them = Lossy
                     </p>
                     {qualityStats.missing > 0 && (
                         <p className="text-[9px] text-ink-muted mt-1">

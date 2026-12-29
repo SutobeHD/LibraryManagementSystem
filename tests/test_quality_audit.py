@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -397,11 +398,9 @@ def test_scan_stops_and_resumes_without_remeasuring(
     sc.start(jobs, workers=1)
     gate.release()
     gate.release()
-    deadline = time.monotonic() + 5
-    while sc.status()["done"] < 2 and time.monotonic() < deadline:
-        time.sleep(0.01)
+    _wait_for(lambda: sc.status()["done"] == 2, "two files are measured")
     sc.stop()
-    assert sc.wait(5)
+    assert sc.wait(CHILD_LIFE_S)
     st = sc.status()
     assert st["state"] == "stopped" and st["done"] == 2 and st["measured"] == 2
     assert store.count_measurements() == 2
@@ -411,7 +410,7 @@ def test_scan_stops_and_resumes_without_remeasuring(
     for _ in range(4):
         gate.release()
     sc.start(jobs, workers=2)
-    assert sc.wait(5)
+    assert sc.wait(CHILD_LIFE_S)
     st = sc.status()
     assert st["state"] == "finished" and st["measured"] == 4
     assert store.count_measurements() == 6
@@ -428,7 +427,7 @@ def test_changed_file_is_stale_and_rescanned(
     monkeypatch.setattr(scanner, "measure_file", lambda p, listing, s=None: _fake_record(p))
     sc = scanner.QualityScanner()
     sc.start(scanner.scan_jobs(library_files), workers=2)
-    assert sc.wait(5)
+    assert sc.wait(CHILD_LIFE_S)
     Path(library_files[0]["path"]).write_bytes(b"changed and longer")
     scanner.clear_caches()
     jobs = scanner.scan_jobs(library_files)
@@ -584,11 +583,9 @@ def test_stop_with_every_worker_mid_decode_ends_stopped(
     for _ in range(40):
         sc = scanner.QualityScanner()
         sc.start(jobs, workers=4)
-        deadline = time.monotonic() + 5
-        while len(sc.status()["current"]) < 4 and time.monotonic() < deadline:
-            time.sleep(0.001)
+        _wait_for(lambda sc=sc: len(sc.status()["current"]) == 4, "all four workers measure")
         sc.stop()
-        assert sc.wait(5)
+        assert sc.wait(CHILD_LIFE_S)
         st = sc.status()
         assert st["state"] == "stopped" and st["done"] == 0
         assert not sc.is_running()
@@ -633,19 +630,14 @@ def test_ffprobe_timeout_returns_when_a_child_of_ffprobe_keeps_its_pipes(
     for the pipes to close - 20.25 s. ffprobe runs before every decode and inside a
     spectrogram render slot, so a stop stayed in 'stopping' that long.
     """
-    marker = tmp_path / "spawned"
-    code = _wrapper("import time; time.sleep(12)", marker)
-    real_popen = subprocess.Popen
+    holder = _PipeHolder(tmp_path / "probe")
     monkeypatch.setattr(probe.ffmpeg_resolver, "resolve_ffprobe", lambda: "ffprobe")
-    monkeypatch.setattr(
-        probe.subprocess, "Popen", lambda cmd, **kw: real_popen([sys.executable, "-c", code], **kw)
-    )
-    monkeypatch.setattr(probe, "FFPROBE_TIMEOUT_S", 2.0)
-    t0 = time.monotonic()
+    _child_decoder(monkeypatch, holder.code, ready=holder.spawned)
+    monkeypatch.setattr(probe, "FFPROBE_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(probe, "KILL_WAIT_S", 600)  # waiting this long for the pipes shows
     info = probe.ffprobe("wrapped.flac")
+    assert holder.still_held_the_pipes()
     assert info.error == "ffprobe-timeout"
-    assert marker.exists()  # the pipe-holding child was running when the timeout hit
-    assert time.monotonic() - t0 < 2.0 + 2.5
 
 
 def test_find_lossy_original_skips_backups_deleted_since_the_listing(tmp_path: Path) -> None:
@@ -698,15 +690,50 @@ def test_clear_caches_drops_listings_right_after_boot(
     assert scanner._listing().names(str(tmp_path)) == ["a.mp3"]
 
 
-def _child_decoder(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
-    """Every ffmpeg the decode starts is ``python -c <code>`` instead (no ffmpeg needed)."""
-    real_popen = subprocess.Popen
+#: ``probe.subprocess`` is the subprocess module: patching its Popen patches every caller's.
+_REAL_POPEN = subprocess.Popen
+#: Seconds a stand-in decoder lives when nobody kills or releases it. The tests below read
+#: no clock: code that waits for the decoder instead of killing it finds it ended by itself,
+#: and that shows. It only has to outlast a correct call (about 1 s) on a very busy PC.
+CHILD_LIFE_S = 60
+
+
+def _wait_for(cond: Callable[[], bool], what: str) -> None:
+    """Poll until ``cond()``; the bound only ends a red run."""
+    deadline = time.monotonic() + CHILD_LIFE_S
+    while not cond():
+        assert time.monotonic() < deadline, f"never happened: {what}"
+        time.sleep(0.01)
+
+
+def _child_decoder(
+    monkeypatch: pytest.MonkeyPatch, code: str, ready: Path | None = None
+) -> list[subprocess.Popen[bytes]]:
+    """Every ffmpeg / ffprobe started is ``python -c <code>`` instead; returns the processes.
+
+    ``ready``: Popen returns once the process has created this file, so its start-up time
+    does not count against the timeout under test.
+    """
+    procs: list[subprocess.Popen[bytes]] = []
+
+    def popen(cmd: list[str], **kw: Any) -> subprocess.Popen[bytes]:
+        proc = _REAL_POPEN([sys.executable, "-c", code], **kw)
+        procs.append(proc)
+        if ready is not None:
+            _wait_for(lambda: ready.exists() or proc.poll() is not None, ready.name)
+            assert ready.exists(), f"stand-in decoder died at its start, rc={proc.returncode}"
+        return proc
+
     monkeypatch.setattr(
         probe.ffmpeg_resolver, "resolve_for_encoder", lambda enc: SimpleNamespace(binary="ffmpeg")
     )
-    monkeypatch.setattr(
-        probe.subprocess, "Popen", lambda cmd, **kw: real_popen([sys.executable, "-c", code], **kw)
-    )
+    monkeypatch.setattr(probe.subprocess, "Popen", popen)
+    return procs
+
+
+def _was_killed(returncode: int | None) -> bool:
+    """False for a stand-in decoder that slept to its end (0) or is still running (None)."""
+    return returncode not in (0, None)
 
 
 def _wrapper(child: str, marker: Path) -> str:
@@ -718,8 +745,31 @@ def _wrapper(child: str, marker: Path) -> str:
         "import pathlib, subprocess, sys, time; "
         f"subprocess.Popen([sys.executable, '-c', {child!r}], stdout=sys.stdout, "
         "stderr=sys.stderr, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)); "
-        f"pathlib.Path({str(marker)!r}).touch(); time.sleep(30)"
+        f"pathlib.Path({str(marker)!r}).touch(); time.sleep({CHILD_LIFE_S})"
     )
+
+
+class _PipeHolder:
+    """A wrapper decoder (``code``) whose child keeps the pipes open and writes nothing."""
+
+    def __init__(self, base: Path) -> None:
+        self.spawned, self._release, self._ended = (
+            base.with_suffix(s) for s in (".spawned", ".release", ".ended")
+        )
+        child = (
+            "import pathlib, time\n"
+            f"end = time.monotonic() + {CHILD_LIFE_S}\n"
+            f"while time.monotonic() < end and not pathlib.Path({str(self._release)!r}).exists():\n"
+            "    time.sleep(0.05)\n"
+            f"pathlib.Path({str(self._ended)!r}).touch()\n"
+        )
+        self.code = _wrapper(child, self.spawned)
+
+    def still_held_the_pipes(self) -> bool:
+        """The call under test returned before the child let go of the pipes; ends the child."""
+        held = self.spawned.exists() and not self._ended.exists()
+        self._release.touch()
+        return held
 
 
 def test_decode_that_writes_nothing_times_out_and_stops(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -729,18 +779,17 @@ def test_decode_that_writes_nothing_times_out_and_stops(monkeypatch: pytest.Monk
     stalled without output (hung share, dying disk) held its worker until it exited:
     a stop stayed in 'stopping', the 600 s timeout never fired.
     """
-    _child_decoder(monkeypatch, "import time; time.sleep(30)")
+    _child_decoder(monkeypatch, f"import time; time.sleep({CHILD_LIFE_S})")
     monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 1.0)
-    t0 = time.monotonic()
     d = probe.decode_profile("stalled.flac", SR, 2)
-    assert time.monotonic() - t0 < 1.0 + 3.0
     assert d.timed_out and not d.stopped and d.decoded_s == 0.0
+    assert _was_killed(d.returncode)
 
     monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 600)
-    t0 = time.monotonic()
-    d = probe.decode_profile("stalled.flac", SR, 2, should_stop=lambda: time.monotonic() - t0 > 0.3)
-    assert time.monotonic() - t0 < 0.3 + 3.0
+    looks = itertools.count()
+    d = probe.decode_profile("stalled.flac", SR, 2, should_stop=lambda: next(looks) > 0)
     assert d.stopped and not d.timed_out
+    assert _was_killed(d.returncode)
 
 
 def test_decode_returns_when_a_child_of_the_decoder_keeps_its_pipes(
@@ -752,25 +801,20 @@ def test_decode_returns_when_a_child_of_the_decoder_keeps_its_pipes(
     decode kills. Review PR #139 repro (.cmd decoder that waits, writes nothing): after
     the kill the decode still waited 5 s per pipe reader, stop at 1 s returned at 11 s.
     """
-    marker = tmp_path / "spawned"
-    _child_decoder(monkeypatch, _wrapper("import time; time.sleep(6)", marker))
-    monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 15)
-    stop_at: list[float] = []
+    monkeypatch.setattr(probe, "KILL_WAIT_S", 600)  # waiting this long for the pipes shows
 
-    def stop() -> bool:  # once the pipe-holding child exists
-        if not stop_at and marker.exists():
-            stop_at.append(time.monotonic())
-        return bool(stop_at)
-
-    d = probe.decode_profile("wrapped.flac", SR, 2, should_stop=stop)
+    holder = _PipeHolder(tmp_path / "stop")
+    _child_decoder(monkeypatch, holder.code, ready=holder.spawned)
+    d = probe.decode_profile("wrapped.flac", SR, 2, should_stop=lambda: True)
+    assert holder.still_held_the_pipes()
     assert d.stopped and not d.timed_out
-    assert time.monotonic() - stop_at[0] < 2.5
 
-    monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 1.0)
-    t0 = time.monotonic()
+    holder = _PipeHolder(tmp_path / "timeout")
+    _child_decoder(monkeypatch, holder.code, ready=holder.spawned)
+    monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 0.5)
     d = probe.decode_profile("wrapped.flac", SR, 2)
+    assert holder.still_held_the_pipes()
     assert d.timed_out and not d.stopped
-    assert time.monotonic() - t0 < 1.0 + 2.5
 
 
 def test_a_decoder_left_running_by_a_stop_gets_a_closed_pipe_and_ends(
@@ -801,36 +845,29 @@ def test_a_decoder_left_running_by_a_stop_gets_a_closed_pipe_and_ends(
         "wrapped.flac", SR, 2, should_stop=lambda: bool(got), on_pcm=lambda b: got.append(len(b))
     )
     assert d.stopped and got  # the PCM came from the writer: the wrapper writes nothing
-    deadline = time.monotonic() + 5
-    while not ended.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert ended.exists()
+    _wait_for(ended.exists, "the orphaned decoder ends on its closed pipe")
 
 
 def test_decode_reads_the_whole_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
     """The pipe reader thread hands over every byte and ends with the process."""
     _child_decoder(monkeypatch, f"import sys; sys.stdout.buffer.write(bytes({SR * 3 * 4}))")
-    t0 = time.monotonic()
+    monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 120)  # a lost end-of-output ends in timed_out
     d = probe.decode_profile("ok.wav", SR, 2)
     assert d.decoded_s == pytest.approx(3.0) and d.returncode == 0
     assert not d.stopped and not d.timed_out
-    assert time.monotonic() - t0 < 10
 
 
 def test_stop_ends_a_scan_whose_decoders_write_nothing(
     qstore: Path, library_files: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _child_decoder(monkeypatch, "import time; time.sleep(30)")
+    procs = _child_decoder(monkeypatch, f"import time; time.sleep({CHILD_LIFE_S})")
     monkeypatch.setattr(probe, "ffprobe", lambda p: _probe("aac", 256))
     sc = scanner.QualityScanner()
     sc.start(scanner.scan_jobs(library_files), workers=2)
-    deadline = time.monotonic() + 5
-    while len(sc.status()["current"]) < 2 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    time.sleep(0.5)  # both workers sit in a decode that writes nothing
-    t0 = time.monotonic()
+    _wait_for(lambda: len(procs) == 2, "both workers sit in a decode that writes nothing")
     sc.stop()
-    assert sc.wait(5) and time.monotonic() - t0 < 5
+    assert sc.wait(CHILD_LIFE_S + 30)
+    assert len(procs) == 2 and all(_was_killed(p.returncode) for p in procs)
     st = sc.status()
     assert st["state"] == "stopped" and st["done"] == 0
     assert store.count_measurements() == 0
@@ -849,7 +886,7 @@ def test_tool_failure_stores_nothing_and_the_next_scan_retries(
     monkeypatch.setattr(scanner, "measure_file", measure)
     sc = scanner.QualityScanner()
     sc.start(scanner.scan_jobs(library_files), workers=2)
-    assert sc.wait(5)
+    assert sc.wait(CHILD_LIFE_S)
     st = sc.status()
     assert st["state"] == "finished" and st["failed"] == 1 and st["measured"] == 5
     assert st["last_error"] == "ToolFailure"
@@ -876,7 +913,7 @@ def test_an_id3_tag_mutagen_rejects_does_not_cost_the_measurement(
     tracks = [{"ID": "1", "Title": "v25", "path": str(f), "TotalTime": 2, "Bitrate": 320}]
     sc = scanner.QualityScanner()
     sc.start(scanner.scan_jobs(tracks), workers=1)
-    assert sc.wait(10)
+    assert sc.wait(CHILD_LIFE_S)
     st = sc.status()
     assert st["measured"] == 1 and st["failed"] == 0 and st["last_error"] is None
     assert store.count_measurements() == 1
@@ -920,7 +957,7 @@ def test_routes_scan_report_override_plan(quality_api: FastAPI) -> None:
 
             r = await c.post("/api/quality/scan", json={"track_ids": ["0", "1", "2"]})
             assert r.status_code == 200, r.text
-            assert scanner.scanner.wait(5)
+            assert scanner.scanner.wait(CHILD_LIFE_S)
             r = await c.get("/api/quality/status")
             assert r.json()["state"] == "finished" and r.json()["measured"] == 3
 
@@ -990,7 +1027,7 @@ def test_a_renamed_file_keeps_its_measurement_and_override(
     async def run() -> None:
         async with _client(quality_api) as c:
             assert (await c.post("/api/quality/scan", json={"track_ids": ["1"]})).status_code == 200
-            assert scanner.scanner.wait(5)
+            assert scanner.scanner.wait(CHILD_LIFE_S)
             r = await c.post("/api/quality/track/1/override", json={"tier": "C", "note": "ear"})
             assert r.json()["tier"] == "C"
             old = _rename(library_files[1], "Artist - Title.mp3")
