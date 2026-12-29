@@ -30,6 +30,16 @@ def _to_int(v, default: int = 0) -> int:
     return int(_to_float(v, default))
 
 
+def _xml_stars(v) -> int:
+    """`Rating` of an XML library as 0-5 stars, the unit both stick databases store.
+
+    Rekordbox's file counts 51 per star (0/51/../255); the app's own track table saves
+    1-5 there as well, so both scales occur in one library.
+    """
+    rating = _to_int(v)
+    return max(0, rating if rating <= 5 else min(5, round(rating / 51)))
+
+
 class LibrarySource:
     """Common interface."""
 
@@ -118,7 +128,7 @@ class XmlLibrarySource(LibrarySource):
             "bpm": _to_float(t.get("BPM")),
             "path": t.get("path") or "",
             "duration_ms": int(_to_float(t.get("TotalTime")) * 1000),
-            "rating": _to_int(t.get("Rating")),
+            "rating": _xml_stars(t.get("Rating")),
             "color_id": t.get("ColorID") or "",
             "comment": t.get("Comment") or "",
             "bitrate": _to_int(t.get("Bitrate")),
@@ -140,11 +150,32 @@ class LiveLibrarySource(LibrarySource):
 
     def iter_tracks(self) -> Iterable[dict]:
         for tid, t in self.live_db.tracks.items():
-            yield self._normalize(str(tid), t)
+            yield self._with_cues(str(tid), t)
 
     def get_track(self, tid) -> dict | None:
         t = self.live_db.tracks.get(str(tid))
-        return self._normalize(str(tid), t) if t else None
+        return self._with_cues(str(tid), t) if t else None
+
+    def _with_cues(self, tid: str, t: dict) -> dict:
+        """The normalised track plus its cues (`usb_cues.track_cues` reads both keys).
+
+        `cues_failed`: the library could not load them, so "no cues" proves nothing. In
+        the mirror fallback that includes a track without a mirror row: Rekordbox may
+        never have written it (`LiveRekordboxDB._load_cues`).
+        `cues_time`: the newest cue edit (epoch seconds), None when the library has none.
+        """
+        state = getattr(self.live_db, "cue_source", None)
+        failed = state in (None, "failed") or (
+            state == "mirror"
+            and not t.get("Cues")
+            and tid not in getattr(self.live_db, "cue_mirror_ids", ())
+        )
+        return {
+            **self._normalize(tid, t),
+            "cues": t.get("Cues") or [],
+            "cues_failed": failed or tid in getattr(self.live_db, "cue_failed_ids", ()),
+            "cues_time": getattr(self.live_db, "cue_times", {}).get(tid),
+        }
 
     def iter_playlists(self) -> Iterable[dict]:
         for p in self.live_db.playlists:

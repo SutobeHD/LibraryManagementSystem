@@ -2116,6 +2116,17 @@ USB artwork extraction + bucketed write to PIONEER/Artwork/.
 - `prune_artwork()` — Delete artwork files no image row of the new database points at.
 - `usb_relative_path()` — Return the relative path string used inside the OneLibrary `image` row.
 
+### `app/usb_cues.py`
+
+Hot cues, loops and memory cues for the USB stick's ANLZ files.
+
+- `TrackCues` — What the library says about one track's cues.
+- `  TrackCues.sig()` — Changes with every cue edit; "" when the source says nothing about cues.
+- `build_cue_tags()` — The cue lists of both files for `anlz_writer` cue dicts; empty lists for no cues.
+- `track_cues()` — The cues of a normalised source track (`app/library_source.py`).
+- `apply_cues()` — `files` (suffix -> bytes) with their cue lists replaced by `tags`.
+- `stick_cue_tags()` — Track id -> the cue lists its ANLZ on the stick holds now.
+
 ### `app/usb_history.py`
 
 Play history a player recorded on a stick, kept across a re-sync.
@@ -2148,14 +2159,18 @@ USB Device Manager for Rekordbox Editor Pro.
 
 - `StickNotConnectedError` — The profile's stick is not in a fresh scan; its stored drive letter must not be used.
 - `StickUnclearError` — The stored drive hangs and another drive has the id: that one may be an image copy.
+- `NoStickToInitializeError` — Nothing is at the drive or folder that should get a new library.
 - `DuplicateStickIdError` — Two connected volumes share a serial (one is an image of the other): no way to pick.
+- `StickSwappedError` — During a sync the drive stopped being the stick the sync was started for.
 - `refuse_reason_for_format()` — Why ``drive`` must not be formatted, or None if it may be.
 - `locked_sync()` — Req 24: Prevent concurrent access via explicit lock file.
 - `UsbDetector` — Scans Windows drives for Rekordbox-formatted USB devices.
+- `  UsbDetector.read_device_id()` — Id of what is mounted on this drive root right now, None when nothing answers.
 - `  UsbDetector.is_rekordbox_usb()` — Check if a drive has a PIONEER/rekordbox structure.
 - `  UsbDetector.scan()` — Scan all removable drives and return Rekordbox USB info.
 - `  UsbDetector.rescan()` — Scan without the cache.
 - `  UsbDetector.find_connected()` — The one device with this id in a fresh scan, None when absent.
+- `  UsbDetector.only_hit()` — The one device with this id among `devices`, None when absent.
 - `  UsbDetector.is_hanging()` — True when the last scan got no answer from this drive (``F:`` or ``F:\``).
 - `  UsbDetector.initialize_usb()` — Creates the PIONEER/rekordbox directory structure on the drive.
 - `UsbProfileManager` — Manages per-device sync profiles stored on disk.
@@ -2170,6 +2185,7 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbProfileManager.save_settings()`
 - `  UsbProfileManager.get_usb_contents()` — Fetches tracks from both Library One (DeviceSQL) and Library Legacy (Legacy PDB/XML).
 - `UsbSyncEngine` — Smart sync engine that performs diff-based synchronization
+- `  UsbSyncEngine.check_stick()` — Raises StickSwappedError when the drive no longer holds the expected stick.
 - `  UsbSyncEngine.calculate_diff()` — What a sync would change on the stick.
 - `  UsbSyncEngine.sync_collection()`
 - `  UsbSyncEngine.sync_playlists()`
@@ -2326,6 +2342,7 @@ What players recorded on a stick: played tracks per session, and which of them a
 - `StickPlays` — All sessions with a play in them, and every track row of the stick.
 - `session_date()` — ISO date in a list name ("2026-12-19", "20261219"), None without a valid one.
 - `stick_root()` — `E:` means the root of the drive, not the current folder on it.
+- `is_root_of()` — `drive` (``E:``, ``E:/`` or a folder) and `usb_root` are the same place.
 - `read_stick_plays()` — Every session on the stick.
 - `library_tracks()` — The library's tracks the way the play-count diff compares them.
 - `NewPlays` — The stick's plays against the library: what a sync would add.
@@ -3298,6 +3315,7 @@ Frontend-wide constants.
 - `USB_METADATA_SYNC_TIMEOUT_MS()` — Axios timeout for the USB metadata sync (POST /api/usb/sync sync_type=metadata).
 - `USB_STICK_READ_TIMEOUT_MS()` — Axios timeouts for calls that first scan every drive for the picked stick (up to 4 s, twice when a …
 - `USB_STICK_WRITE_TIMEOUT_MS()`
+- `USB_SYNC_NOTICE_TOAST_MS()` — How long the toast of a USB sync stays that failed or ended with warnings (lost play history, skipp…
 - `METADATA_SYNC_CONFLICT_ROWS()` — Conflict rows the metadata sync result lists before "+ N more".
 - `TRACK_EDITOR_ZOOM_STEPS()` — Track-Editor page: zoom steps of the wave (px per second) and how often it asks again while the bac…
 - `TRACK_EDITOR_ZOOM_DEFAULT()`
@@ -6904,6 +6922,8 @@ Cue loading in `app.live_database`.
 - `test_cue_for_an_unknown_track_is_ignored()`
 - `test_unparsable_mirror_row_does_not_abort_the_rest()`
 - `test_both_sources_failing_is_logged_not_raised()`
+- `test_the_mirror_says_which_tracks_it_has_a_row_for()` — No row is not "no cues"; an empty list is (Rekordbox writes one after a deletion).
+- `test_the_newest_cue_edit_of_a_track_is_kept()`
 
 ### `tests/test_live_import_analysis.py`
 
@@ -8825,6 +8845,35 @@ USB audio copies must not leave a truncated file that never self-heals.
 - `TestEndToEndHealing`
 - `  TestEndToEndHealing.test_a_truncated_track_is_repaired_on_the_next_sync()`
 
+### `tests/test_usb_cues.py`
+
+The library's hot cues, loops and memory cues in the stick's ANLZ files.
+
+- `test_slots_loops_and_names_land_in_the_right_lists()`
+- `test_header_and_entry_fields_follow_the_documented_layout()`
+- `test_only_an_active_loop_has_the_active_status()`
+- `test_cues_without_a_pad_of_their_own_become_memory_cues()`
+- `test_a_broken_cue_is_skipped_and_never_stops_the_export()`
+- `test_the_order_of_the_library_does_not_change_the_bytes()`
+- `test_empty_lists_are_the_ones_rekordbox_writes()`
+- `test_a_live_track_carries_its_cues_and_whether_they_loaded()`
+- `test_the_failed_state_is_the_one_of_the_live_database()`
+- `test_a_track_the_mirror_has_no_row_for_is_unknown_not_empty()`
+- `test_xml_marks_give_the_same_lists_as_live_cues()`
+- `test_the_export_replaces_the_cue_lists_and_nothing_else()`
+- `test_tags_the_stick_keeps_win_over_the_library()`
+- `test_automatic_cues_of_our_analysis_ship_when_the_library_has_none()`
+- `rig()` — Three tracks on a stick written the way it was before the cue export.
+- `test_an_old_stick_gets_the_cues_without_a_conflict()`
+- `test_one_changed_cue_rewrites_the_files_of_one_track()`
+- `test_a_failed_cue_load_clears_nothing_on_the_stick()`
+- `test_the_stick_lists_are_found_by_path_when_the_ids_are_new()`
+- `test_a_later_library_cue_edit_wins_the_conflict()`
+- `test_a_later_stick_cue_edit_stays_on_the_stick()`
+- `test_a_later_deletion_in_the_library_wins_too()`
+- `test_a_library_without_cue_times_wins_only_with_cues_of_its_own()`
+- `test_a_track_missing_in_the_mirror_keeps_its_cues_on_the_stick()`
+
 ### `tests/test_usb_device_scan.py`
 
 GET /api/usb/devices without a stick took 4.2-4.9 s per call (PC test 2026-11-22).
@@ -8884,6 +8933,7 @@ A library Rekordbox exported is copied on the stick before the first sync replac
 Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer).
 
 - `test_path_key_ignores_case_normal_form_and_separators()`
+- `test_path_key_drops_dots_and_spaces_windows_does_not_store()`
 - `test_track_keeps_the_row_holding_its_file()`
 - `test_name_and_size_alone_do_not_identify_a_file()`
 - `test_rows_of_one_path_go_out_lowest_id_first_rows_with_plays_stay()`
@@ -8916,6 +8966,35 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `tool()` — scripts/dev/stick_history.py: the stick DB through Rekordbox's own SQLCipher dll.
 - `test_real_history_rows_survive_resync()`
 - `test_lists_with_empty_columns_are_read()` — The history columns accept NULL, and rbox then refuses to list the table.
+
+### `tests/test_usb_identity_everywhere.py`
+
+Sync All, eject, play history, play counts and contents keep to the picked stick.
+
+- `engines()`
+- `test_sync_all_follows_a_moved_stick()` — A went from E to F, B is on E now and has no profile.
+- `test_sync_all_leaves_the_stick_on_an_old_letter_alone()` — A was there when the run started; B has its letter by the time A's turn comes.
+- `test_sync_all_touches_neither_of_two_sticks_with_one_id()`
+- `test_sync_all_goes_on_when_a_profile_is_deleted_meanwhile()`
+- `test_a_single_sync_tells_the_engine_its_stick()`
+- `ejected()` — PowerShell calls; none is run.
+- `test_eject_takes_the_stick_with_the_id()`
+- `test_eject_refuses_any_other_stick()`
+- `test_eject_without_an_id_works_as_before()`
+- `played()` — B, with one session on it, is mounted where A was when the view opened.
+- `test_plays_of_another_stick_are_refused()`
+- `test_plays_of_the_right_stick_are_counted()`
+- `test_plays_of_a_folder_stick_need_no_scan_hit()`
+- `test_an_xml_outside_the_stick_is_refused()`
+- `test_plays_use_the_profile_of_the_mounted_stick()` — Both sticks were on Q: at some time; the scan says which one is there now.
+- `test_contents_of_two_sticks_with_one_id_are_refused()`
+- `drive()`
+- `test_a_sync_stops_when_the_stick_changes()`
+- `test_a_sync_writes_no_track_after_the_swapped_one()` — A pull can break the open database: each track fails then, and none is reported.
+- `test_a_swap_during_the_last_steps_leaves_the_other_stick_alone()` — Without the old format its files are deleted; the database is opened once more.
+- `test_a_legacy_sync_stops_between_two_files()` — Only the XML writer runs, so it copies the audio itself.
+- `test_a_metadata_sync_stops_when_the_stick_changes()`
+- `test_a_sync_of_the_right_stick_and_of_a_folder()` — The stick that stays is checked and finished; a folder stick is never asked.
 
 ### `tests/test_usb_lookup_batching.py`
 
@@ -9034,6 +9113,7 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_manual_pc_main_category_choice_keeps_unticked_values_on_the_stick()`
 - `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`
 - `test_usb_main_pull_makes_the_next_stick_sync_rebuild_export_pdb()` — A CDJ edit lands in exportLibrary.db only; USB is Main writes no stick file.
+- `test_a_swapped_stick_after_a_library_write_says_what_landed()` — The stick goes after smart mode wrote the library: the last event says both.
 - `test_stick_write_failure_after_a_library_write_says_what_landed()` — Smart writes the library first, then the stick.
 - `test_row_a_full_stick_left_behind_is_written_by_the_next_metadata_sync()` — A normal sync cannot copy a played track's changed file: the row stays, and the
 - `test_metadata_sync_reports_a_row_it_could_not_write()`
@@ -9144,6 +9224,7 @@ Plays a player recorded on the stick -> play counts of the library.
 - `test_no_history_and_no_xml()`
 - `test_one_library_rows_are_read_from_a_copy()`
 - `test_file_that_is_no_database_is_a_warning()`
+- `test_a_play_counted_under_a_key_with_the_last_dot_stays_counted()` — Records from before `path_key` dropped the dots of a folder name.
 
 ### `tests/test_usb_profile_route.py`
 
@@ -9196,6 +9277,14 @@ Tests for the USB relocation pass (`app/usb_one_library.py`).
 - `  TestCaseSensitiveVolumeLookup.test_exact_segment_never_crosses_into_the_variant()`
 - `  TestCaseSensitiveVolumeLookup.test_lone_variant_is_found()`
 - `  TestCaseSensitiveVolumeLookup.test_two_variants_and_no_exact_is_refused()`
+- `TestFolderEndingInADot` — `N.W.A./` is stored and listed as `N.W.A` by Windows, but opens under both names.
+- `  TestFolderEndingInADot.dots_dropped()`
+- `  TestFolderEndingInADot.test_the_file_at_the_destination_is_not_overwritten()`
+- `  TestFolderEndingInADot.test_a_file_in_place_is_left_alone()`
+- `  TestFolderEndingInADot.test_a_file_another_track_plans_is_not_taken()` — Two PC copies of one recording: the second has its file, the first has none.
+- `  TestFolderEndingInADot.test_a_rename_still_moves_the_file()`
+- `  TestFolderEndingInADot.test_other_case_and_a_dot()`
+- `  TestFolderEndingInADot.test_an_unreadable_listing_never_costs_the_file()` — Whatever hides a file from the listing: a move does not replace one that opens.
 - `TestPlannedDest` — The relocation pass and the copy phase must agree on the destination.
 - `  TestPlannedDest.test_resolver_wins_over_the_fallback()`
 - `  TestPlannedDest.test_fallback_uses_the_pioneer_layout()`
@@ -9279,6 +9368,8 @@ Tracks with the same artist, title and file name are separate files on the stick
 - `test_tracks_nobody_shares_a_path_with_keep_it()`
 - `test_a_suffix_never_lands_on_a_third_track()` — A PC file that is itself called `song (2).mp3` keeps its name.
 - `test_the_suffix_survives_the_name_limit()`
+- `test_a_folder_name_cut_at_a_dot()` — Such a track syncs once, stays put, and an artist rename brings its file along.
+- `test_folders_that_differ_only_in_the_last_dot()` — One folder on the stick, so the two tracks need two file names.
 
 ### `tests/test_usb_settings_seed.py`
 
@@ -9315,6 +9406,47 @@ USB actions only touch the stick the user picked, never the one that got its old
 - `test_unknown_device_is_still_404()`
 - `test_only_sync_and_preview_create_a_profile()`
 - `test_drive_roots_and_folders_are_told_apart()`
+
+### `tests/test_usb_sync_result.py`
+
+What a USB sync, Sync All and Initialize report at the end is what happened.
+
+- `writers()` — The events of both writers; a test changes them.
+- `scan()` — The connected devices.
+- `test_history_note_and_counts_reach_the_answer()`
+- `test_warnings_reach_the_answer()`
+- `test_skipped_tracks_are_a_warning_not_a_failure()` — The OneLibrary writer ends on a "warning" then; the XML summary is the one shown.
+- `test_a_failed_writer_ends_incomplete_and_keeps_the_warnings()`
+- `test_exactly_one_final_event()`
+- `test_missing_folder_is_not_created()`
+- `test_missing_drive_is_not_connected()` — The stick goes away between the scan and the sync.
+- `test_initialize_without_the_drive()`
+- `test_initialize_without_the_folder()`
+- `test_initialize_names_any_other_reason()`
+- `test_a_finished_format_is_reported()` — The stick is wiped and the token used: a failing skeleton step is no failed format.
+- `test_metadata_sync_keeps_the_writer_warnings()` — It ends on its own event; one stick alone and Sync All must both name them.
+- `test_a_profile_without_a_label_counts_once()`
+- `test_all_sticks_fine()`
+- `test_one_of_two_sticks_fails()`
+- `test_a_crash_of_one_stick_is_a_failure()`
+- `test_an_unknown_sync_mode_is_not_synced()`
+- `test_no_stick_connected_is_no_failure()`
+- `test_a_stick_refused_before_its_sync_counts()` — An error event of the resolve step, before or after the "device" event.
+
+### `tests/test_usb_xml_values.py`
+
+PIONEER/rekordbox.xml on the stick: stars, genre and colour as Rekordbox reads them.
+
+- `engine()`
+- `live()`
+- `test_live_rating_counts_51_per_star()`
+- `test_live_values_kept_on_the_stick_are_written_on_the_same_scale()` — The overlay holds the stick's stars and colour id, not XML values.
+- `test_live_genre_is_the_name_from_one_bulk_query()`
+- `test_live_colour_only_where_one_is_set()`
+- `test_live_bpm_and_key_stay_and_the_contents_view_reads_them()`
+- `test_colour_table_is_the_one_of_the_xml_library()`
+- `test_xml_library_rating_becomes_stars()`
+- `test_xml_library_writer_rating_and_colour()`
 
 ### `tests/test_validate_real_world.py`
 

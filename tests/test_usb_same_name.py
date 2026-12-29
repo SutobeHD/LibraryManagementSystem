@@ -462,3 +462,35 @@ def test_the_suffix_survives_the_name_limit(tmp_path: Path, name: str) -> None:
     assert dest.name.endswith(" (2).mp3")
     assert len(dest.name) == 255
     assert os.path.normcase(dest.parent) == os.path.normcase(folder)
+
+
+# 40 characters are the cut of a folder name; a dot in last place survives it.
+CUT = "Orchestra of the Extraordinary Gentlemen"[:39]
+
+
+def test_a_folder_name_cut_at_a_dot(lab: Lab) -> None:
+    """Such a track syncs once, stays put, and an artist rename brings its file along."""
+    lab.add(LOW, "v1/xpress.mp3", b"\xff\xfb" + b"A" * 90, artist=CUT + ". Live")
+    assert lab.sync() == 1
+    rows = lab.check()
+    assert rows[LOW].parent.parent.name == CUT + "."
+    assert lab.sync() == 0
+    assert lab.check() == rows
+    lab.tracks[0]["artist"] = "Other"
+    assert lab.sync() == 0
+    lab.check()
+    lab.tracks[0]["artist"] = CUT + ". Live"
+    assert lab.sync() == 0
+    assert lab.check() == rows
+    assert len(lab.audio()) == 1
+
+
+def test_folders_that_differ_only_in_the_last_dot(lab: Lab) -> None:
+    """One folder on the stick, so the two tracks need two file names."""
+    lab.add(HIGH, "v2/xpress.mp3", b"\xff\xfb" + b"B" * 90, artist=CUT + ". Live")
+    lab.add(LOW, "v1/xpress.mp3", b"\xff\xfb" + b"A" * 90, artist=CUT)
+    assert lab.sync() == 2
+    rows = lab.check()
+    assert len(lab.audio()) == 2
+    assert lab.sync() == 0
+    assert lab.check() == rows
