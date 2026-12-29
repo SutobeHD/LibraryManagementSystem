@@ -209,6 +209,7 @@
 | `frontend/src/components/daw/timeline/useTimelineLayout.js` | useTimelineLayout — Layout / sizing layer for DawTimeline Owns: - ResizeObserver subscription on the containe… |
 | `frontend/src/components/daw/timeline/useTimelineRender.js` | useTimelineRender — Rendering layer for DawTimeline Owns: - State-sync effect (React state → mutable ds.curre… |
 | `frontend/src/components/daw/timeline/useTimelineRender.test.js` | Runs the real render hook with a fake clock: React, the audio engine and the canvas are stubs, so what counts… |
+| `frontend/src/components/daw/useBrowserTracks.js` | useBrowserTracks — the rows of the DAW browser's track list. |
 | `frontend/src/components/daw/useDawKeyhandlers.js` | useDawKeyhandlers — Pure key-event handlers for the DJ Edit DAW. |
 | `frontend/src/components/daw/useDawProject.js` | useDawProject — Project persistence hook for the DJ Edit DAW Owns: • File input ref used by the hidden <input… |
 | `frontend/src/components/daw/useDawShortcuts.js` | useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW. |
@@ -311,6 +312,7 @@
 | `frontend/src/utils/scDownloadTask.test.js` | node --test frontend/src/utils/scDownloadTask.test.js |
 | `frontend/src/utils/settingsEvents.js` | settingsEvents — app-wide notice that /api/settings was saved. |
 | `frontend/src/utils/soundEvents.js` | One sound at a time: a view that starts to play says so, the others pause. |
+| `frontend/src/utils/startView.test.js` | Opening a library shows Playlists, but a page the user picks while it loads stays. |
 | `frontend/src/utils/syncResults.js` | What the SoundCloud sync result panel shows. |
 | `frontend/src/utils/syncResults.test.js` | node:test — `node --test frontend/src/utils/syncResults.test.js` |
 | `frontend/src/utils/theme.js` | theme — UI skin selection (per device, localStorage). |
@@ -322,6 +324,8 @@
 | `frontend/src/utils/trackSort.test.js` | *(no module docstring)* |
 | `frontend/src/utils/usbSettingsStick.js` | The stick USB Settings opens with: the first connected one that is registered, because only its values can be… |
 | `frontend/src/utils/usbSettingsStick.test.js` | USB Settings: which stick is preselected, and what an unregistered one says. |
+| `frontend/src/utils/useLibraryTrack.js` | A track the App holds outside the views (mini-player, the pick for the Studio). |
+| `frontend/src/utils/useLibraryTrack.test.js` | node --test frontend/src/utils/useLibraryTrack.test.js |
 | `frontend/src/utils/useShownPlayback.js` | The play state of a view that stays mounted while another tab is open (main.jsx KEEP_ALIVE_VIEWS). |
 | `frontend/src/utils/useShownPlayback.test.js` | node --test frontend/src/utils/useShownPlayback.test.js |
 | `frontend/src/utils/xmlCleaner.js` | Texts and picks of the XML Cleaner (backend: app/xml_cleaner). |
@@ -432,6 +436,7 @@
 | `frontend/src/components/artistHub/useArtistCatalogue.test.api-stub.mjs` | Stand-in for `artistCatalogueApi` in `useArtistCatalogue.test.js`. |
 | `frontend/src/components/artistHub/useArtistCatalogue.test.fake-react.mjs` | Minimal hooks runtime standing in for `react` in `useArtistCatalogue.test.js`. |
 | `frontend/src/components/daw/dawProjectFlow.test.stubs.mjs` | In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: audio decode, waveform peaks,… |
+| `frontend/src/utils/reactHook.test.helper.mjs` | Runs a hook in the real React (react-dom) without a browser, for tests about batching and effect order, which… |
 
 ## src-tauri/src/ — Rust Desktop Wrapper
 

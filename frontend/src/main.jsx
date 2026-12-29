@@ -102,6 +102,7 @@ import { openRememberedMode } from './utils/rememberedMode';
 import { followLibrary, libraryKeyOf } from './components/trackEditor/editorModel';
 import { onOpenTrackEditor } from './components/trackEditor/openTrackEditor';
 import { onLibrarySwitched, onLibraryTracksChanged } from './utils/libraryEvents';
+import useLibraryTrack from './utils/useLibraryTrack';
 import { isStatusFinal, nextLibraryStatus } from './utils/libraryStatus';
 import { refreshTrack } from './utils/trackRefresh';
 import {
@@ -813,8 +814,6 @@ const App = () => {
     // its refresh + search into it so the content area needs no own toolbar row.
     const [libraryNavSlot, setLibraryNavSlot] = useState(null);
     const [activeWorkspace, setActiveWorkspace] = useState('library');
-    const [activeTrack, setActiveTrack] = useState(null);
-    const [playerTrack, setPlayerTrack] = useState(null);
     // Own state: activeTrack changes on every row click.
     const [editorTrack, setEditorTrack] = useState(null);
     const [libraryStatus, setLibraryStatus] = useState({
@@ -823,6 +822,9 @@ const App = () => {
         tracks: 0,
         playlists: 0,
     });
+    const [activeTrack, setActiveTrack, dropActiveTrack, droppedPicks] =
+        useLibraryTrack(libraryStatus);
+    const [playerTrack, setPlayerTrack] = useLibraryTrack(libraryStatus);
     const [isInitialLoading, setIsInitialLoading] = useState(false);
 
     // Keep-alive views visited so far (see KEEP_ALIVE_VIEWS). Updated during
@@ -892,12 +894,13 @@ const App = () => {
         }
         setAppMode(mode);
         setIsInitialLoading(true);
+        // 'library' is a workspace id, NOT a view tab — the content area matches
+        // tabs via startsWith('lib-'), so 'library' rendered nothing (blank screen
+        // on launch in Rekordbox Live mode). Open the Playlists view directly, and
+        // before the wait: a page the user picks while the library loads stays.
+        setActiveTab('lib-playlists');
         try {
             await api.post('/api/library/mode', { mode });
-            // 'library' is a workspace id, NOT a view tab — the content area matches
-            // tabs via startsWith('lib-'), so 'library' rendered nothing (blank screen
-            // on launch in Rekordbox Live mode). Open the Playlists view directly.
-            setActiveTab('lib-playlists');
         } catch (e) {
             console.error('Mode select failed', e);
             // Nothing else clears this flag on the failure path: the only other
@@ -927,7 +930,6 @@ const App = () => {
             const showLibrary = async () => {
                 setAppMode('xml');
                 setIsInitialLoading(true);
-                setActiveTab('lib-playlists');
                 await checkLibraryStatus();
             };
             const backToChoice = (title, err) => {
@@ -950,6 +952,7 @@ const App = () => {
                             duration: LIBRARY_NOTICE_TOAST_MS,
                         });
                     }
+                    setActiveTab('lib-playlists');
                     await showLibrary();
                 } catch (e) {
                     console.error('Create empty library failed', e);
@@ -962,6 +965,7 @@ const App = () => {
                 // Internal standalone XML: created only when the backend says it is missing
                 setAppMode('xml');
                 setIsInitialLoading(true);
+                setActiveTab('lib-playlists'); // before the wait, as in handleModeSelect
                 try {
                     await openStandaloneLibrary({
                         load: (path) =>
@@ -1007,6 +1011,7 @@ const App = () => {
                 if (!target) return;
                 setAppMode('xml');
                 setIsInitialLoading(true);
+                setActiveTab('lib-playlists'); // before the wait, as in handleModeSelect
                 try {
                     const res = await api.post(
                         '/api/library/load',
@@ -1017,7 +1022,6 @@ const App = () => {
                         backToChoice('Failed to load XML', res);
                         return;
                     }
-                    setActiveTab('lib-playlists');
                     await checkLibraryStatus();
                 } catch (e) {
                     console.error('Defined-path load failed', e);
@@ -1060,10 +1064,13 @@ const App = () => {
             await api.post('/api/library/unload');
             setAppMode('choice');
             setLibraryStatus({ loaded: false, mode: 'live', tracks: 0, playlists: 0 });
+            // Left on purpose: useLibraryTrack alone waits for the next library.
+            setPlayerTrack(null);
+            dropActiveTrack();
         } catch (e) {
             console.error(e);
         }
-    }, []);
+    }, [dropActiveTrack, setPlayerTrack]);
 
     // Not the status itself: a new object per answer would restart the heartbeat below.
     const statusFinal = isStatusFinal(libraryStatus);
@@ -1156,9 +1163,12 @@ const App = () => {
         if (libraryStatus.loaded) setIsInitialLoading(false);
     }, [libraryStatus.loaded]);
 
-    const handleTrackSelect = useCallback((track) => {
-        setActiveTrack(track);
-    }, []);
+    const handleTrackSelect = useCallback(
+        (track) => {
+            setActiveTrack(track);
+        },
+        [setActiveTrack]
+    );
     // Fired by the track menus; without clearing it the Player would restart on leaving.
     useEffect(
         () =>
@@ -1167,20 +1177,29 @@ const App = () => {
                 setPlayerTrack(null);
                 setActiveTab('track-editor');
             }),
-        []
+        [setPlayerTrack]
     );
-    const clearPlayerTrack = useCallback(() => setPlayerTrack(null), []);
+    const clearPlayerTrack = useCallback(() => setPlayerTrack(null), [setPlayerTrack]);
 
-    const handleTrackTaken = useCallback((track) => {
-        setActiveTrack((picked) => (picked === track ? null : picked));
-    }, []);
-    const handleTrackEdit = useCallback((track) => {
-        setActiveTrack(track);
-        setActiveTab('editor');
-    }, []);
-    const handlePlayTrack = useCallback((track) => {
-        setPlayerTrack(track);
-    }, []);
+    const handleTrackTaken = useCallback(
+        (track) => {
+            setActiveTrack((picked) => (picked === track ? null : picked));
+        },
+        [setActiveTrack]
+    );
+    const handleTrackEdit = useCallback(
+        (track) => {
+            setActiveTrack(track);
+            setActiveTab('editor');
+        },
+        [setActiveTrack]
+    );
+    const handlePlayTrack = useCallback(
+        (track) => {
+            setPlayerTrack(track);
+        },
+        [setPlayerTrack]
+    );
 
     // Smart Rename / Batch Comment: the editor and the player keep the selected row.
     useEffect(
@@ -1189,7 +1208,7 @@ const App = () => {
                 setActiveTrack((track) => refreshTrack(track, changes));
                 setPlayerTrack((track) => refreshTrack(track, changes));
             }),
-        []
+        [setActiveTrack, setPlayerTrack]
     );
 
     const workspaces = useMemo(() => buildWorkspaces(libraryStatus), [libraryStatus]);
@@ -1367,6 +1386,8 @@ const App = () => {
                         <ViewPane key="eb-editor" active={activeView === 'editor'}>
                             <DjEditDaw
                                 track={activeTrack}
+                                libraryKey={libraryKey}
+                                droppedPicks={droppedPicks}
                                 active={activeView === 'editor'}
                                 onTrackTaken={handleTrackTaken}
                             />

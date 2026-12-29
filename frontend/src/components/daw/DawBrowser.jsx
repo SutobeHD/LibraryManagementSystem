@@ -8,57 +8,20 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { Search, Music, FolderOpen, Grid, ChevronDown, ChevronUp, FileAudio } from 'lucide-react';
-import api, { fetchLibraryTracks } from '../../api/api';
-import { onLibraryTracksChanged } from '../../utils/libraryEvents';
-import { refreshTracks } from '../../utils/trackRefresh';
+import api from '../../api/api';
+import useBrowserTracks from './useBrowserTracks';
 
 // The backend ignores `limit` and returns the whole library, and these rows are
 // not virtualized — cap what reaches the DOM. Search reaches the rest.
 const ROW_LIMIT = 200;
 
 const DawBrowser = React.memo((props) => {
-    const { onLoadTrack, onOpenProject, projectFile, isCollapsed, onToggleCollapse } = props;
+    const { libraryKey, onLoadTrack, onOpenProject, projectFile, isCollapsed, onToggleCollapse } =
+        props;
     const [searchQuery, setSearchQuery] = useState('');
-    const [tracks, setTracks] = useState([]);
+    const { tracks, isLoading } = useBrowserTracks(libraryKey);
     const [projects, setProjects] = useState(null); // null until the first answer
     const [activeSection, setActiveSection] = useState('library'); // 'library' | 'projects' | 'palette'
-    const [isLoading, setIsLoading] = useState(false);
-
-    // Smart Rename / Batch Comment: a double-click must load the file from its new path.
-    useEffect(
-        () =>
-            onLibraryTracksChanged((changes) => setTracks((rows) => refreshTracks(rows, changes))),
-        []
-    );
-
-    // Load library tracks — retries once after 3s if backend not ready on mount
-    useEffect(() => {
-        let retryTimer = null;
-        const fetchTracks = async (isRetry = false) => {
-            if (!isRetry) setIsLoading(true);
-            try {
-                const res = await fetchLibraryTracks();
-                // Endpoint may return plain array or { tracks: [...] } — handle both
-                const tracks = Array.isArray(res.data) ? res.data : res.data?.tracks || [];
-                setTracks(tracks);
-                if (tracks.length === 0 && !isRetry) {
-                    // Library might still be loading — retry in 3s
-                    retryTimer = setTimeout(() => fetchTracks(true), 3000);
-                }
-            } catch (err) {
-                console.warn('[DawBrowser] Failed to load tracks:', err);
-                if (!isRetry) {
-                    // Backend may not be ready yet — retry once after 3s
-                    retryTimer = setTimeout(() => fetchTracks(true), 3000);
-                }
-            }
-            if (!isRetry) setIsLoading(false);
-        };
-        fetchTracks();
-        return () => {
-            if (retryTimer) clearTimeout(retryTimer);
-        };
-    }, []);
 
     // Saved .rbep projects: read when the section opens and when a save gives the open
     // project a (new) file, so a project just saved is listed.

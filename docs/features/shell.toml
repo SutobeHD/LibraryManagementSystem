@@ -14,7 +14,8 @@ status = "shipped"
 test = "getestet"
 tested = "2026-11-14"
 desc = "Workspaces (Library/Import/Ranking/Editor/USB/SoundCloud/Utilities), Unter-Tabs, Lazy-Views, ErrorBoundary pro View."
-notes = "Komplett in frontend/src/main.jsx (Hub). Views mounten seit PR #65 (in #60) erst beim Tab-Öffnen; zustandsbehaftete Views bleiben gemountet. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+paths = ["frontend/src/utils/startView.test.js"]
+notes = "Startseite 2026-12-29 (fix/after-integration-ui): Playlists wird vor dem Warten auf die Bibliothek gesetzt, ein Klick während des Ladens bleibt (Live, Standalone, vorhandene XML). Beweis: 7 Tests an den Handlern aus main.jsx, vorher 3 rot; im Browser offen. Komplett in frontend/src/main.jsx (Hub). Views mounten seit PR #65 (in #60) erst beim Tab-Öffnen; zustandsbehaftete Views bleiben gemountet. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
 id = "frameless-window"

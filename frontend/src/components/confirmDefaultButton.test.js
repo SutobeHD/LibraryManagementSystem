@@ -93,3 +93,25 @@ test('every other question still opens on its confirm button', async () => {
     focused.props.onClick();
     assert.equal(await answer, true);
 });
+
+test('an aborted question closes and counts as cancelled, the next one stays', async () => {
+    let queue = [];
+    const push = onSet;
+    onSet = (change) => {
+        queue = change(queue);
+    };
+    try {
+        const question = new AbortController();
+        const answer = confirmModal({ title: 'First', signal: question.signal });
+        confirmModal({ title: 'Second' });
+        assert.equal(queue.length, 2);
+        question.abort();
+        assert.equal(await answer, false);
+        assert.deepEqual(
+            queue.map(({ title }) => title),
+            ['Second']
+        );
+    } finally {
+        onSet = push;
+    }
+});

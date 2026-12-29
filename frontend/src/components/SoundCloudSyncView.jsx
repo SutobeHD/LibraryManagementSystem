@@ -33,6 +33,7 @@ import SyncResultsPanel from './SyncResultsPanel';
 import { SC_SYNC_TIMEOUT_MS } from '../config/constants';
 import { confirmModal } from './ConfirmModal';
 import { log } from '../utils/log';
+import { playlistDownloadText } from '../utils/scDownloadTask';
 import { trackCountLabel } from '../utils/syncResults';
 
 // A 409 is the sync lock or the Rekordbox-running guard; only the lock means "busy".
@@ -493,8 +494,6 @@ const SoundCloudSyncView = () => {
             });
             const {
                 queued = 0,
-                skipped = 0,
-                force_reset = 0,
                 already_downloaded: already = 0,
                 already_running: running = 0,
             } = res.data || {};
@@ -513,14 +512,7 @@ const SoundCloudSyncView = () => {
                     return handleDownloadPlaylist(playlist, true);
                 }
             }
-            const extra = force_reset ? ` · Registry-Reset: ${force_reset}` : '';
-            const loaded = already - running;
-            const done =
-                (loaded ? ` · ${loaded} bereits vorhanden` : '') +
-                (running ? ` · ${running} laufen bereits` : '');
-            toast.success(
-                `${queued - already} Downloads gestartet${skipped ? ` (${skipped} übersprungen)` : ''}${done}${extra}.`
-            );
+            toast.success(playlistDownloadText(res.data));
         } catch (e) {
             const status = e.response?.status;
             const detail = e.response?.data?.detail || e.message;

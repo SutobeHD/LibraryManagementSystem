@@ -3027,6 +3027,12 @@ useTimelineRender — Rendering layer for DawTimeline Owns: - State-sync effect 
 
 Runs the real render hook with a fake clock: React, the audio engine and the canvas are stubs, so what counts is when the loop asks for fra…
 
+### `frontend/src/components/daw/useBrowserTracks.js`
+
+useBrowserTracks — the rows of the DAW browser's track list.
+
+- `useBrowserTracks()` — @param {string} libraryKey - `libraryKeyOf` the App's library status, '' without a library @returns…
+
 ### `frontend/src/components/daw/useDawKeyhandlers.js`
 
 useDawKeyhandlers — Pure key-event handlers for the DJ Edit DAW.
@@ -3763,6 +3769,10 @@ One sound at a time: a view that starts to play says so, the others pause.
 - `SOUND_STARTED_EVENT()` — One sound at a time: a view that starts to play says so, the others pause.
 - `announceSoundStart()`
 
+### `frontend/src/utils/startView.test.js`
+
+Opening a library shows Playlists, but a page the user picks while it loads stays.
+
 ### `frontend/src/utils/syncResults.js`
 
 What the SoundCloud sync result panel shows.
@@ -3835,6 +3845,16 @@ The stick USB Settings opens with: the first connected one that is registered, b
 ### `frontend/src/utils/usbSettingsStick.test.js`
 
 USB Settings: which stick is preselected, and what an unregistered one says.
+
+### `frontend/src/utils/useLibraryTrack.js`
+
+A track the App holds outside the views (mini-player, the pick for the Studio).
+
+- `useLibraryTrack()` — A track the App holds outside the views (mini-player, the pick for the Studio).
+
+### `frontend/src/utils/useLibraryTrack.test.js`
+
+node --test frontend/src/utils/useLibraryTrack.test.js
 
 ### `frontend/src/utils/useShownPlayback.js`
 
@@ -4401,6 +4421,12 @@ In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: 
 - `promptModal()` — PromptModal
 - `confirmModal()` — ConfirmModal
 - `toast()`
+
+### `frontend/src/utils/reactHook.test.helper.mjs`
+
+Runs a hook in the real React (react-dom) without a browser, for tests about batching and effect order, which the fake runtime of the artis…
+
+- `mountHook()` — Mounts `useHook(props)`.
 
 
 ## src-tauri/src/ — Rust Desktop Wrapper
@@ -8292,6 +8318,8 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `  TestDownloadPlaylistRoute.playlist()`
 - `  TestDownloadPlaylistRoute.gate()`
 - `  TestDownloadPlaylistRoute.test_registry_hits_are_counted_apart()`
+- `  TestDownloadPlaylistRoute.test_capped_likes_are_told()`
+- `  TestDownloadPlaylistRoute.test_unreadable_likes_are_no_empty_playlist()`
 - `  TestDownloadPlaylistRoute.test_the_jobs_get_a_token_source_and_not_a_token()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
 - `  TestDownloadPlaylistRoute.test_rows_the_gate_works_on_are_no_registry_hits()` — Never imported: the gate retries the import (file there) or downloads anew
