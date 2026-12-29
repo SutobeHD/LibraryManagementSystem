@@ -19,6 +19,7 @@
 | `app/analysis_db_writer.py` | LibraryManagementSystem -- Analysis-to-Database Writer |
 | `app/analysis_engine.py` | LibraryManagementSystem -- High-Accuracy Analysis Engine (v2.0) |
 | `app/analysis_extras.py` | Stage-E audio extras E1-E8 (docs/LIBRARY_ANALYSIS_HANDOVER.md §3.5 + §5 tier rule). |
+| `app/analysis_pool.py` | The one process pool for audio analysis; it ends itself when nothing uses it. |
 | `app/analysis_settings.py` | LibraryManagementSystem -- Analysis Settings |
 | `app/anlz_cue_patch.py` | anlz_cue_patch.py — non-destructive memory-cue injection into existing ANLZ files. |
 | `app/anlz_safe.py` | Safe wrapper around `rbox.MasterDb` + `rbox.Anlz` for PQTZ beatgrid loading. |
@@ -177,6 +178,8 @@
 | `frontend/src/audio/dawState/regions.js` | regionsReducer — region create / split / move / delete / resize / clipboard. |
 | `frontend/src/audio/dawState/selection.js` | selectionReducer — region selection set and time-range selection. |
 | `frontend/src/audio/dawState/transport.js` | transportReducer — playhead, BPM, zoom/scroll, snap-grid, edit-mode, project metadata, and audio-source actio… |
+| `frontend/src/audio/trackCues.js` | Cues of a library track in the Studio: from GET /api/track/{id}/cues into DAW state, and the markers Auto-Cue… |
+| `frontend/src/audio/trackCues.test.js` | Library cues -> DAW state, and the markers of Auto-Cue. |
 | `frontend/src/components/analysisDepth.js` | Copy for the two depth levels — shared by the Settings cards and the per-run dialog. |
 | `frontend/src/components/artistHub/artistCatalogueApi.js` | artistCatalogueApi — the SoundCloud half of the Artist Hub's HTTP surface. |
 | `frontend/src/components/artistHub/artistDiscoveryApi.js` | artistDiscoveryApi — the discovery + background-sync half of the Artist Hub's HTTP surface. |
@@ -198,9 +201,13 @@
 | `frontend/src/components/daw/projectSave.test.js` | DAW Save never replaces another project on a first save. |
 | `frontend/src/components/daw/shortcutMatch.js` | shortcutMatch — pure key handling for the DJ Edit DAW shortcuts: combo matching, the saved-binding merge, and… |
 | `frontend/src/components/daw/shortcutMatch.test.js` | Tests for the DAW shortcut key handling (shortcutMatch.js). |
+| `frontend/src/components/daw/timeline/bitmapSwap.js` | Put `next` into the ref and free the bitmap it replaces. |
+| `frontend/src/components/daw/timeline/lodStep.js` | Level of detail (LOD) of the timeline waveform, picked from the frame time. |
+| `frontend/src/components/daw/timeline/lodStep.test.js` | *(no module docstring)* |
 | `frontend/src/components/daw/timeline/useTimelineEvents.js` | useTimelineEvents — Event-handler layer for DawTimeline Owns: - Hit-testing for cue flags (hot + memory) - Mo… |
 | `frontend/src/components/daw/timeline/useTimelineLayout.js` | useTimelineLayout — Layout / sizing layer for DawTimeline Owns: - ResizeObserver subscription on the containe… |
 | `frontend/src/components/daw/timeline/useTimelineRender.js` | useTimelineRender — Rendering layer for DawTimeline Owns: - State-sync effect (React state → mutable ds.curre… |
+| `frontend/src/components/daw/timeline/useTimelineRender.test.js` | Runs the real render hook with a fake clock: React, the audio engine and the canvas are stubs, so what counts… |
 | `frontend/src/components/daw/useDawKeyhandlers.js` | useDawKeyhandlers — Pure key-event handlers for the DJ Edit DAW. |
 | `frontend/src/components/daw/useDawProject.js` | useDawProject — Project persistence hook for the DJ Edit DAW Owns: • File input ref used by the hidden <input… |
 | `frontend/src/components/daw/useDawShortcuts.js` | useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW. |
@@ -225,6 +232,8 @@
 | `frontend/src/components/shared/contextMenuModel.js` | Pure helpers of the app-wide context-menu system (no React, no DOM globals at import), |
 | `frontend/src/components/shared/contextMenus.test.js` | node --test frontend/src/components/shared/contextMenus.test.js The app-wide context-menu system: the item mo… |
 | `frontend/src/components/shared/menuActions.js` | Side effects shared by context-menu items: clipboard, Explorer, external links. |
+| `frontend/src/components/shared/menuStack.js` | Open context menus, bottom to top (no React, no DOM globals at import, so node:test can |
+| `frontend/src/components/shared/menuStack.test.js` | Which open context menu closes on which event. |
 | `frontend/src/components/shared/seededWaveform.js` | seededWaveform — deterministic pseudo-waveform generator + painter. |
 | `frontend/src/components/shared/viewMenus.js` | Item builders for every right-click menu in the app (shared/ContextMenu.jsx renders |
 | `frontend/src/components/trackEditor/cueMarkers.js` | Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a |
@@ -237,8 +246,12 @@
 | `frontend/src/components/usb/usbViewPanels.test.js` | Which cards the USB view shows for a connected and for an absent stick: the real UsbView, rendered to HTML. |
 | `frontend/src/components/usePhraseBatch.js` | usePhraseBatch — start + poll a phrase-cue batch job. |
 | `frontend/src/components/waveform/computeBeats.js` | Builds the beat array used for grid rendering + snap-to-grid. |
+| `frontend/src/components/waveform/frameLoop.js` | Animation-frame loop that runs only while the player plays. |
+| `frontend/src/components/waveform/frameLoop.test.js` | Run: node --test frontend/src/components/waveform/frameLoop.test.js |
 | `frontend/src/components/waveform/persistence.js` | localStorage auto-save (cuts + cues, keyed by track.id) |
 | `frontend/src/components/waveform/previewBuffer.js` | --- Shared decode context (reused, not recreated per insert) --- |
+| `frontend/src/components/waveform/releasePlayer.js` | Frees everything a WaveSurfer with `backend: 'WebAudio'` holds. |
+| `frontend/src/components/waveform/releasePlayer.test.js` | Run: node --test frontend/src/components/waveform/releasePlayer.test.js |
 | `frontend/src/components/waveform/useEditPersistence.js` | localStorage auto-save + restore for per-track edits (cuts + hot cues). |
 | `frontend/src/components/waveform/useMultibandLayers.js` | Owns the slave WaveSurfers that render the LOW/MID/HIGH bands from precomputed peaks. |
 | `frontend/src/components/waveform/useVisualPreview.js` | Debounced non-destructive preview rebuild — whenever cuts change, splice the AudioBuffer |
@@ -258,6 +271,8 @@
 | `frontend/src/store/authStore.js` | Tiny module-level auth state shared across the frontend. |
 | `frontend/src/store/authStore.test.js` | Stale-token check of the 401 handler in api/api.js: a request sent before a backend restart swapped the sessi… |
 | `frontend/src/utils/AudioBandAnalyzer.js` | AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kic… |
+| `frontend/src/utils/analysisOutcome.js` | What POST /api/track/{id}/analyze-full answered, for the track row and the toast. |
+| `frontend/src/utils/analysisOutcome.test.js` | A library in classic notation keeps it. |
 | `frontend/src/utils/dialogKeys.js` | What a keydown means while a confirm dialog is open. |
 | `frontend/src/utils/dialogKeys.test.js` | *(no module docstring)* |
 | `frontend/src/utils/downloadFormat.js` | SoundCloud download format (setting `sc_download_format`, Settings > Export). |
@@ -277,6 +292,8 @@
 | `frontend/src/utils/log.js` | Dev-only logging utility. |
 | `frontend/src/utils/openExternal.js` | Open a web link outside the app: the system browser in Tauri, a new tab in the browser. |
 | `frontend/src/utils/openExternal.test.js` | node:test — `node --test frontend/src/utils/openExternal.test.js` |
+| `frontend/src/utils/playerState.js` | Mini-player decisions without the DOM (components/Player.jsx). |
+| `frontend/src/utils/playerState.test.js` | playerState: which play / pause events of the <audio> element set the button, and what the mini-player takes … |
 | `frontend/src/utils/pollUntil.js` | Ask `check` again until it gives a truthy result or `timeoutMs` has passed. |
 | `frontend/src/utils/pollUntil.test.js` | pollUntil: the boot read of the remembered library mode waits with it until the backend answers (the desktop … |
 | `frontend/src/utils/rankingSession.js` | Ranking mode without the DOM: what the view shows for a queue, and what a save did (stay on the track or go o… |
@@ -440,6 +457,7 @@
 | `tests/test_analysis_edge.py` | Edge-case robustness for the analysis engine entry points. |
 | `tests/test_analysis_engine_depth.py` | run_full_analysis depth switch ("rekordbox" | "high"). |
 | `tests/test_analysis_extras.py` | Tests for app/analysis_extras.py: E1-E8 on synthetic signals, the A1 tier rule and the |
+| `tests/test_analysis_pool.py` | The shared analysis pool: one pool, two workers, gone when idle. |
 | `tests/test_analyze_db_routes.py` | POST /api/track/{tid}/analyze-full and POST /api/library/analyze-batch. |
 | `tests/test_anlz_backup.py` | Backups and atomic writes of ANLZ files (app/anlz_writer.py, app/anlz_cue_patch.py). |
 | `tests/test_anlz_cue_layout.py` | Byte-layout regression tests for the ANLZ cue + VBR tags. |
@@ -583,6 +601,7 @@
 | `tests/test_services.py` | Tests for `app/services.py`. |
 | `tests/test_settings_caps.py` | Tests for `SetReq` payload caps + `SettingsManager.load` sanitizer. |
 | `tests/test_shutdown_flush.py` | Shutdown paths flush coalesced XML saves before os._exit / os.execv. |
+| `tests/test_slice_audio.py` | Preview slices in ``exports/``: they go away again, the user's own files never do. |
 | `tests/test_smart_list_rules.py` | Rule model + codec of Rekordbox's intelligent playlists (app/smart_list_rules.py). |
 | `tests/test_smart_playlist_engine.py` | Tests for app/smart_playlist_engine.py — the smart-playlist rule evaluator. |
 | `tests/test_smart_rename.py` | Smart-rename: the library row follows the file, names match the preview. |

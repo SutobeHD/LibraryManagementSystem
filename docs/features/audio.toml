@@ -11,13 +11,12 @@ id = "browser-audio-player"
 group = "Playback"
 name = "Mini-Player (HTML5)"
 status = "shipped"
-test = "getestet"
-tested = "2026-11-22"
+test = "testen"
 desc = "<audio>-Player: Play/Pause/Volume, Drag-Seek, amber Mirror-Scrubber."
-paths = ["frontend/src/components/Player.jsx", "frontend/src/components/shared/seededWaveform.js"]
+paths = ["frontend/src/components/Player.jsx", "frontend/src/components/shared/seededWaveform.js", "frontend/src/utils/playerState.js", "frontend/src/utils/playerState.test.js"]
 depends_on = ["audio-stream-route"]
-todo = ["Abspielen in WebView2 (Tauri) nicht geprüft", "Kein onPause/onPlay am <audio>: pausiert der Browser das Element selbst, zeigt der Knopf weiter 'spielt' - 2026-11-25 einmal nach Sprung im versteckten Browser-Pane gesehen, danach nicht reproduzierbar"]
-notes = "PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): MP3/AIFF/FLAC/M4A/WAV spielen im Browser; Pause, Sprung per Waveform, Lautstärke. Scrubber-Waveform ist eine seeded Pseudo-Kurve, keine echte Analyse."
+todo = ["Abspielen in WebView2 (Tauri) nicht geprüft", "Knopf bei Medientasten/Headset und Rückkehr aus Editor/Ranking im echten Browser prüfen"]
+notes = "Fix 2026-12-28 (fix/player-button-state): Knopf folgt onPlay/onPause des <audio>; Rückkehr aus Editor/Ranking behält Pause und Position. Beleg: echter Player.jsx mit react-dom auf simuliertem <audio>, main 13/23, Branch 23/23; 7 node-Tests; echter Browser offen. Länge kommt beim Trackwechsel aus der Zeile (TotalTime), bis die Datei sie nennt: bei fehlender Datei stand vorher die Länge des vorigen Tracks da. PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): MP3/AIFF/FLAC/M4A/WAV spielen im Browser; Pause, Sprung per Waveform, Lautstärke. Scrubber-Waveform ist eine seeded Pseudo-Kurve, keine echte Analyse."
 
 [[feature]]
 id = "audio-stream-route"
@@ -52,13 +51,12 @@ id = "wavesurfer-waveform-editor"
 group = "Waveform"
 name = "WaveSurfer-Waveform-Editor"
 status = "partial"
-test = "getestet"
-tested = "2026-12-01"
+test = "testen"
 desc = "Ranking-Player (simpleMode): WaveSurfer + Overview, blue/rgb/3band-Layer, Klick-Seek mit Beat-Snap. Der volle Editor-Modus (Cuts, Hot-Cues, Loop, Zoom) ist im Code, aber nirgends gemountet."
-paths = ["frontend/src/components/WaveformEditor.jsx", "frontend/src/components/waveform/"]
+paths = ["frontend/src/components/WaveformEditor.jsx", "frontend/src/components/waveform/", "tests/test_slice_audio.py"]
 depends_on = ["multiband-waveform-data", "audio-stream-route"]
-todo = ["Erster Play von 'ÖTAK - Haymaker' (aiff) im Ranking startete erst nach >20 s - nicht untersucht", "Voller Editor-Modus (Cuts, Hot-Cues, Loop, Zoom) nirgends gemountet - die Seite Track-Editor nutzt nur useWaveSurfer + WaveformCanvas, nicht diesen Modus; er wird am Ende entfernt, nicht wieder eingeschaltet (entschieden 2026-12-23, track-editor-ort)"]
-notes = "getestet gilt nur für den Ranking-simpleMode. PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie, Audio stumm): Ranking-simpleMode mit 7 Tracks (mp3, m4a, flac, 2x wav inkl. 'Wavegroß', 2x aiff inkl. 'ÖTAK - Haymaker') dekodiert und spielt, Klick-Seek rastet auf Beats; simpleMode hat keinen Zoom; Haymaker startete beim ersten Play erst nach >20 s. Voller Modus nicht mehr gemountet (ersetzt durch DjEditDaw); nur simpleMode im Ranking."
+todo = ["UI-Check nach fix/playerctx: rgb/3band folgen beim Abspielen, nach Klick und Scroll in Pause, nach Ansichtswechsel; AudioContexts nach drei Läufen geschlossen", "Erster Play von 'ÖTAK - Haymaker' (aiff) im Ranking startete erst nach >20 s - nicht untersucht", "Voller Editor-Modus (Cuts, Hot-Cues, Loop, Zoom) nirgends gemountet - die Seite Track-Editor nutzt nur useWaveSurfer + WaveformCanvas, nicht diesen Modus; er wird am Ende entfernt, nicht wieder eingeschaltet (entschieden 2026-12-23, track-editor-ort)"]
+notes = "fix/playerctx 2026-12-28, Messung in Node mit den echten Hooks und den echten Player-Klassen von WaveSurfer 7.12.6, Browser und Zeichnen nachgestellt: 20x öffnen und schließen = 20 offene AudioContexts vorher, 0 nachher (close() 0 -> 20); Bänder-Schleife rgb pausiert 60 s 3600 -> 0 Frames, Ansicht versteckt bei laufendem Track 1 s 60 -> 0. In der App noch nicht geprüft, deshalb wieder testen. Davor: getestet gilt nur für den Ranking-simpleMode. PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie, Audio stumm): Ranking-simpleMode mit 7 Tracks (mp3, m4a, flac, 2x wav inkl. 'Wavegroß', 2x aiff inkl. 'ÖTAK - Haymaker') dekodiert und spielt, Klick-Seek rastet auf Beats; simpleMode hat keinen Zoom; Haymaker startete beim ersten Play erst nach >20 s. Voller Modus nicht mehr gemountet (ersetzt durch DjEditDaw); nur simpleMode im Ranking."
 
 [[feature]]
 id = "waveform-overhaul"
@@ -117,13 +115,12 @@ id = "daw-timeline-canvas"
 group = "DAW-Editor"
 name = "DAW-Timeline + Mini-Map"
 status = "shipped"
-test = "getestet"
-tested = "2026-12-01"
+test = "testen"
 desc = "Canvas-Timeline (Path2D), Beatgrid, Playhead, Scrollbar, Overview."
-notes = "PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie): Timeline zeichnet Wellenform + Rekordbox-Grid für 7 Formate, Playhead folgt Seek, Zoom 100 -> 300 -> 100, 250 und 20; Klick in die Overview springt (Playhead 02:54), Scrollbar-Ziehen verschiebt die Ansicht. Keine Canvas-Unit-Tests vorhanden (nur UI-Prüfung)."
+notes = "2026-12-28 fix/studioframes (node:test mit echtem Render-Hook und falscher Uhr, KEIN UI-Test): 1800 langsame Frames = 4 statt 1801 Wellenform-Aufbauten, alte Bitmaps geschlossen (3/3, vorher 0); 60 Hz nach 5 späten Frames wieder Stufe 1 (vorher 4 für immer); verstecktes Studio 0 statt 3600 Frame-Anfragen, zurück = Ansicht am Playhead. PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie): Timeline zeichnet Wellenform + Rekordbox-Grid für 7 Formate, Playhead folgt Seek, Zoom 100 -> 300 -> 100, 250 und 20; Klick in die Overview springt (Playhead 02:54), Scrollbar-Ziehen verschiebt die Ansicht. Was der Canvas zeigt, prüft kein Unit-Test."
 paths = ["frontend/src/components/daw/DawTimeline.jsx", "frontend/src/components/daw/timeline/", "frontend/src/components/daw/DawScrollbar.jsx", "frontend/src/components/daw/WaveformOverview.jsx", "frontend/src/components/shared/WaveformMiniCanvas.jsx"]
 depends_on = ["daw-state-reducer"]
-todo = ["drawGrid färbt ab Zoom >60 px/Beat die Viertel-Linien 0,5/0,25 Beat vor und 0,25 nach jedem Taktstrich rot (Math.round(-0.25) = -0 -> % 4 === 0)"]
+todo = ["drawGrid färbt ab Zoom >60 px/Beat die Viertel-Linien 0,5/0,25 Beat vor und 0,25 nach jedem Taktstrich rot (Math.round(-0.25) = -0 -> % 4 === 0)", "Beim Mitlaufen und Scrollen wird die Wellenform weiter neu aufgebaut (Bild nur so breit wie die Ansicht)", "LOD: bei 50 Hz (20 ms) wird die Wellenform nach späten Frames nicht wieder fein, bei 40 Hz und weniger endet sie immer auf der gröbsten Stufe (feste Schwellen 18/22 ms in lodStep.js)"]
 
 [[feature]]
 id = "daw-cue-loop-grid-edit"
@@ -131,12 +128,12 @@ group = "DAW-Editor"
 name = "Cue/Loop/Grid-Edit in der DAW"
 status = "partial"
 test = "testen"
-desc = "Hot/Memory-Cues, Loops, Snap-to-Grid, Auto-Cue alle 16 Takte."
-paths = ["frontend/src/components/daw/DawControlStrip.jsx"]
+desc = "Hot/Memory-Cues (beim Öffnen aus Rekordbox), Loops, Snap-to-Grid, Auto-Cue alle 16 Takte."
+paths = ["frontend/src/components/daw/DawControlStrip.jsx", "frontend/src/audio/trackCues.js", "frontend/src/audio/trackCues.test.js"]
 depends_on = ["dj-edit-daw"]
 related = ["rbep-projects", "rekordbox-cue-beatgrid-write"]
-todo = ["Auto-Cue an einem Library-Track scheitert mit 'BPM or track duration not set.': DjEditDaw liest state.project.bpm, useTrackLoader setzt nur state.bpm; zählt außerdem 16 Takte ab 0 s statt ab dem ersten Downbeat", "Memory-Cues lassen sich im UI weder setzen noch löschen (nur per Auto-Cue anlegen und ziehen)", "Rekordbox-Hot-Cues eines Library-Tracks werden nicht geladen (16 Pads leer, Scarlett hat djmdCue A) - useTrackLoader.js"]
-notes = "PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie, Audio stumm): Hot A gesetzt (11,2545 s, Beat-Snap) und gezogen (-> 12,8029), Hot B per Rechtsklick gelöscht, Loop 17,448-19,384 s gesetzt, zweiter Loop gesetzt + gelöscht, Grid +30 ms; Speichern schreibt alles in die .rbep (POSITION_MARK A + Loop, orggrid erster Beat 58 ms), Neu-Öffnen stellt es wieder her; master.db der Kopie unverändert (djmdContentCue 712). Behoben: Auto-Cue-Marker ('16 Bar N') kamen nach Speichern als 'Memory' zurück (UI 2026-12-02: Auto-Cue an 2 geöffneten Projekten, 12 bzw. 7 Marker mit Namen gespeichert). Edits bleiben im DAW-State/.rbep - kein Rückschreiben nach Rekordbox."
+todo = ["Rekordbox-Loops eines Library-Tracks erscheinen nur als Cue am Loop-Anfang, ohne Länge", "Eine im Waveform-Editor gespeicherte Cue-Liste verdeckt die Rekordbox-Cues ganz (get_track_cues: Sidecar zuerst), auch wenn sie leer ist", "XML-Modus: get_track_cues liefert dort [], Cues stehen nur in positionMarks", "Hot-Cue setzen/löschen hat keinen eigenen Undo-Schritt", "Auto-Cue folgt der Tempo-Map, das gezeichnete Grid einem konstanten BPM: letzter Marker bei 31 von 5065 Tracks > 20 ms daneben; von Hand geänderte BPM ignoriert Auto-Cue"]
+notes = "2026-12-28 (feat/daw-library-cues): Cues kommen mit dem Track (GET /api/track/{id}/cues), nur gelesen. Route über alle 5075 Tracks der Library-Kopie, Antworten durch trackCues.js: 815 von 815 Cues an ihrer Stelle (732 Hot, 83 Memory, darunter 22 Loops), 0 verloren. Auto-Cue über 5065 Tracks mit Grid: erster Marker immer auf dem ersten Downbeat (930 Grids beginnen nicht auf Schlag 1), alle Marker auf Downbeats, zweiter Druck setzt nichts. Memory-Cue per Knopf, Löschen per Rechtsklick, Klick auf ein Fähnchen verschiebt es nicht mehr. UI ungeprüft. PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie, Audio stumm): Hot A gesetzt (11,2545 s, Beat-Snap) und gezogen (-> 12,8029), Hot B per Rechtsklick gelöscht, Loop 17,448-19,384 s gesetzt, zweiter Loop gesetzt + gelöscht, Grid +30 ms; Speichern schreibt alles in die .rbep (POSITION_MARK A + Loop, orggrid erster Beat 58 ms), Neu-Öffnen stellt es wieder her; master.db der Kopie unverändert (djmdContentCue 712). Behoben: Auto-Cue-Marker ('16 Bar N') kamen nach Speichern als 'Memory' zurück (UI 2026-12-02: Auto-Cue an 2 geöffneten Projekten, 12 bzw. 7 Marker mit Namen gespeichert). Edits bleiben im DAW-State/.rbep - kein Rückschreiben nach Rekordbox."
 
 [[feature]]
 id = "daw-export"
@@ -163,8 +160,8 @@ desc = "Rekordbox-Edit-Projekte parsen/speichern, Beat <-> Sekunde über Tempo-M
 paths = ["frontend/src/audio/RbepSerializer.js", "frontend/src/audio/RbepSerializer.test.*", "frontend/src/components/daw/useDawProject.js", "frontend/src/components/daw/projectSave.js", "frontend/src/components/daw/projectSave.test.js", "frontend/src/components/daw/dawProjectFlow.test.*", "app/rbep_parser.py", "tests/test_rbep_parser.py", "tests/test_rbep_project_save.py"]
 routes = ["/api/projects", "/api/projects/save", "/api/projects/rbep"]
 related = ["dj-edit-daw"]
-todo = ["Hot-Cues, die Rekordbox in <prepared> (in Beats) ablegt, zeigt die DAW nicht an; beim Speichern werden sie nur durchgereicht", "Memory-Cues als POSITION_MARK Num=-1 geschrieben - ob Rekordbox sie so annimmt, ist ungeprüft", "DAW-Browser holt die Projektliste nur beim Mount - ein eben gespeichertes Projekt fehlt bis zum Neuladen der Seite (Wechsel Library -> Editor reicht nicht, UI 2026-12-17)", "Desktop-Release (Onefile-Sidecar) ungeprüft: Speichern -> App neu starten -> Projekt noch in edit-projects gelistet (nur Dev-Backend + Tests)"]
-notes = "Review PR #133 (2026-12-17): Projektordner jetzt %APPDATA%/MusicLibraryManager/edit-projects (vorher archive/data/prj im Code-Baum = Temp-Ordner der Onefile-EXE, bei jedem Beenden gelöscht; alter Ordner wird nur noch gelesen); Speichern nur per Name über POST /api/projects/rbep/{name}, /api/file/write wieder nur in ALLOWED_AUDIO_ROOTS. Erstes Speichern überschreibt kein anderes Projekt mehr: jede Library-Edit hieß '<Titel> (Edit)', die zweite Edit desselben Tracks überschrieb die erste still - jetzt Namensdialog mit '<Titel> (Edit 2)', Backend antwortet 409. UI 2026-12-17 (Dev-Backend + Vite, Library-Kopie): zweite Edit von 'Glitch Vortex' speichern -> Dialog schlägt 'Glitch Vortex (Edit 2)' vor, beide Dateien in edit-projects, die erste byte-gleich; Projekt aus der Liste öffnen + speichern überschreibt nur die eigene Datei, kein Dialog, kein Datei-Dialog; echte Audiodateien unverändert (Größe + sha256). PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie + 14 echte Rekordbox-Projekte als Kopie): alle 14 öffnen und speichern unverändert byte-gleich zurück; DAW-Projekt speichern -> archive/data/prj, CRLF ohne doppeltes CR, Neu-Öffnen: Regionen auf 4 Nachkommastellen gleich, Hot-Cue, Loop, Grid-Shift +30 ms erhalten. Behoben: Speichern 403, Crash beim Speichern geöffneter Projekte, verlorene Grids/Split-Hälften/Duplikat-Position/Grid-Shift, verlorene Rekordbox-Daten (<prepared>, <settings>, Zahlformat), CR CR LF, Projekt aus der Liste öffnen (UI 2026-12-02: Klick öffnet, kein Datei-Dialog; Datei kommt mit Cache-Control no-store - vorher lieferte der Browser beim Wieder-Öffnen seine alte Kopie ohne die eben gespeicherten 12 Memory-Cues, das nächste Speichern verlor sie; jetzt Speichern -> Wieder-Öffnen -> Speichern byte-gleich, 83.164 B). loadRbepFile (ungenutzt) ruft /api/file/read - die Route gibt es nicht."
+todo = ["Hot-Cues, die Rekordbox in <prepared> (in Beats) ablegt, zeigt die DAW nicht an; beim Speichern werden sie nur durchgereicht", "Memory-Cues als POSITION_MARK Num=-1 geschrieben - ob Rekordbox sie so annimmt, ist ungeprüft", "Desktop-Release (Onefile-Sidecar) ungeprüft: Speichern -> App neu starten -> Projekt noch in edit-projects gelistet (nur Dev-Backend + Tests)"]
+notes = "2026-12-28: DawBrowser liest die Projektliste beim Öffnen des Abschnitts und wenn ein Speichern dem Projekt eine neue Datei gibt (projectFile); kein Komponententest, UI ungeprüft. Review PR #133 (2026-12-17): Projektordner jetzt %APPDATA%/MusicLibraryManager/edit-projects (vorher archive/data/prj im Code-Baum = Temp-Ordner der Onefile-EXE, bei jedem Beenden gelöscht; alter Ordner wird nur noch gelesen); Speichern nur per Name über POST /api/projects/rbep/{name}, /api/file/write wieder nur in ALLOWED_AUDIO_ROOTS. Erstes Speichern überschreibt kein anderes Projekt mehr: jede Library-Edit hieß '<Titel> (Edit)', die zweite Edit desselben Tracks überschrieb die erste still - jetzt Namensdialog mit '<Titel> (Edit 2)', Backend antwortet 409. UI 2026-12-17 (Dev-Backend + Vite, Library-Kopie): zweite Edit von 'Glitch Vortex' speichern -> Dialog schlägt 'Glitch Vortex (Edit 2)' vor, beide Dateien in edit-projects, die erste byte-gleich; Projekt aus der Liste öffnen + speichern überschreibt nur die eigene Datei, kein Dialog, kein Datei-Dialog; echte Audiodateien unverändert (Größe + sha256). PC-Test 2026-12-01 (main 2c7bec1 + fix/editor-daw-pc-test, Library-Kopie + 14 echte Rekordbox-Projekte als Kopie): alle 14 öffnen und speichern unverändert byte-gleich zurück; DAW-Projekt speichern -> archive/data/prj, CRLF ohne doppeltes CR, Neu-Öffnen: Regionen auf 4 Nachkommastellen gleich, Hot-Cue, Loop, Grid-Shift +30 ms erhalten. Behoben: Speichern 403, Crash beim Speichern geöffneter Projekte, verlorene Grids/Split-Hälften/Duplikat-Position/Grid-Shift, verlorene Rekordbox-Daten (<prepared>, <settings>, Zahlformat), CR CR LF, Projekt aus der Liste öffnen (UI 2026-12-02: Klick öffnet, kein Datei-Dialog; Datei kommt mit Cache-Control no-store - vorher lieferte der Browser beim Wieder-Öffnen seine alte Kopie ohne die eben gespeicherten 12 Memory-Cues, das nächste Speichern verlor sie; jetzt Speichern -> Wieder-Öffnen -> Speichern byte-gleich, 83.164 B). loadRbepFile (ungenutzt) ruft /api/file/read - die Route gibt es nicht."
 
 [[feature]]
 id = "daw-render-rekordbox-guard"

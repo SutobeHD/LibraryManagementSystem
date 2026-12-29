@@ -19,7 +19,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from app.analysis_db_writer import AnalysisDBWriter  # noqa: E402
+from app.analysis_db_writer import AnalysisDBWriter, KeyNotation  # noqa: E402
 
 #: Engine pitch class (sharps) -> the name Rekordbox's own analysis stores.
 _RB_ROOT = {
@@ -70,7 +70,7 @@ def test_anlz_rel_path_follows_rekordbox_uuid_layout():
 
 
 def test_update_cache_bpm_key_beatgrid_shape():
-    """_update_cache mirrors the master.db write: BPM float, Camelot key, and a
+    """_update_cache mirrors the master.db write: BPM float, the library's key name, and a
     beatgrid of {time(s), bpm, beat} dicts derived from PQTZ ms/centi-bpm."""
 
     class _FakeLiveDB:
@@ -78,10 +78,12 @@ def test_update_cache_bpm_key_beatgrid_shape():
             self.tracks = {"42": {}}
 
     writer = AnalysisDBWriter(_FakeLiveDB())
+    writer._key_notation = KeyNotation.CAMELOT
     analysis = {
         "bpm": 128.0,
         "camelot": "8A",
         "key": "Am",
+        "key_id": 22,
         "beats": [
             {"time_ms": 0, "tempo": 12800, "beat_number": 1},
             {"time_ms": 469, "tempo": 12800, "beat_number": 2},
@@ -341,6 +343,36 @@ def test_writes_into_the_recorded_dir_then_flags_the_row(tmp_path, monkeypatch):
     assert seen["anlz_dir"] == str(recorded_dir)
     assert recorded_dir.is_dir()  # recorded but not created yet: the writer makes it
     assert master.writes == ["update_content(9, analysed=105)", "update_content_key(9)"]
+
+
+@pytest.mark.parametrize(
+    ("notation", "analysis", "expected"),
+    [
+        (KeyNotation.CAMELOT, _ANALYSIS, "8A"),
+        (KeyNotation.CLASSIC, _ANALYSIS, "Am"),
+        # No key found: none was written, the track keeps its own.
+        (KeyNotation.CAMELOT, _ANALYSIS | {"key": "", "camelot": "", "key_id": 0}, "5A"),
+    ],
+)
+def test_result_and_cache_carry_the_key_name_master_db_got(
+    tmp_path, monkeypatch, notation, analysis, expected
+):
+    """The row on screen takes ``library_key``; ``key`` ("Am") is not what a Camelot
+    library stores, and the cache used to say "8A" in a classic library."""
+    master = _RecordingMasterDb(str(tmp_path / "share"), {"9": _REL})
+    keys: list[str] = []
+    monkeypatch.setattr(master, "update_content_key", lambda tid, key: keys.append(key))
+    track = {"BPM": 0, "Key": "5A", "path": _audio_file(tmp_path)}
+    writer = AnalysisDBWriter(_LiveDBWith({"9": track}, master))
+    writer._key_notation = notation
+    monkeypatch.setattr(writer, "_run_analysis", lambda p, depth: dict(analysis))
+    monkeypatch.setattr("app.anlz_writer.write_anlz_files", lambda **kw: {"dat": "x.DAT"})
+
+    result = writer.analyze_and_save("9")
+
+    assert result["status"] == "ok", result
+    assert result["library_key"] == track["Key"] == expected
+    assert keys == ([expected] if analysis["key_id"] else [])
 
 
 class _CLongRow:

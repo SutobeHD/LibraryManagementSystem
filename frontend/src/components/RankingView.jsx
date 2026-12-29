@@ -725,6 +725,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
                                 isPlayingExternal={isPlaying}
                                 onPlayPause={setIsPlaying}
                                 volume={volume}
+                                active={active}
                             />
                         </div>
 
