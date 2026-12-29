@@ -36,6 +36,10 @@ FAKE_WAVEFORM: dict[str, Any] = {
 }
 
 
+#: Ends a red run. A correct one never waits this long.
+WAIT_S = 60
+
+
 class FakeEngine:
     def __init__(self, block: bool = False, fail: bool = False) -> None:
         self.calls = 0
@@ -50,7 +54,7 @@ class FakeEngine:
     def __call__(self, path: str, pixels_per_second: int = 50) -> dict[str, Any]:
         self.calls += 1
         self.started.set()
-        self.release.wait(timeout=30)
+        self.release.wait(WAIT_S)
         self.finished.set()
         if self.fail:
             raise RuntimeError("decode failed")
@@ -237,13 +241,9 @@ def test_health_answers_while_waveform_computes(
             wf = asyncio.create_task(
                 ac.get("/api/audio/waveform", params={"path": str(audio_file), "pps": 50})
             )
-            for _ in range(500):
-                if engine.started.is_set():
-                    break
-                await asyncio.sleep(0.01)
-            assert engine.started.is_set(), "waveform computation never started"
+            assert await asyncio.to_thread(engine.started.wait, WAIT_S), "never computed"
             health = await ac.get("/api/system/health")
-            # Blocked by the engine, health only gets here once its 30 s wait has run out.
+            # Blocked by the engine, health only gets here once its wait has run out.
             still_running = not engine.finished.is_set()
             engine.release.set()
             r = await wf
@@ -264,10 +264,7 @@ def test_concurrent_requests_share_one_computation(
         async with _client() as ac:
             params = {"path": str(audio_file), "pps": 50}
             tasks = [asyncio.create_task(ac.get("/api/audio/waveform", params=params))]
-            for _ in range(500):
-                if engine.started.is_set():
-                    break
-                await asyncio.sleep(0.01)
+            assert await asyncio.to_thread(engine.started.wait, WAIT_S), "never computed"
             tasks += [
                 asyncio.create_task(ac.get("/api/audio/waveform", params=params)) for _ in range(3)
             ]

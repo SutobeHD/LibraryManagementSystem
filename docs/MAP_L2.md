@@ -5931,7 +5931,7 @@ Perf contracts of `app/database.py`: cached settings read + coalesced XML saves.
 - `  TestXmlBytes.test_output_matches_pre_change_implementation()`
 - `  TestXmlBytes.test_coalesced_equals_save_after_every_mutation()`
 - `TestCoalescedSave`
-- `  TestCoalescedSave.test_hundred_mutations_write_at_most_twice()`
+- `  TestCoalescedSave.test_hundred_mutations_are_one_write()`
 - `  TestCoalescedSave.test_explicit_save_writes_immediately()`
 - `  TestCoalescedSave.test_reading_xml_path_flushes()`
 - `  TestCoalescedSave.test_facade_xml_path_flushes()`

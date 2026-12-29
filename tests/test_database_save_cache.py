@@ -17,6 +17,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -42,7 +43,8 @@ _PRE_CHANGE_SIZE_LF = 8659
 _XML_DECLARATION = b"<?xml version='1.0' encoding='utf-8'?>"
 
 
-def _wait_until(cond: Callable[[], bool], timeout: float = 5.0) -> bool:
+def _wait_until(cond: Callable[[], bool], timeout: float = 60.0) -> bool:
+    """Poll until ``cond()``; the bound only ends a red run."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if cond():
@@ -348,7 +350,14 @@ class TestXmlBytes:
 
 
 class TestCoalescedSave:
-    def test_hundred_mutations_write_at_most_twice(self, make_xml, writes) -> None:
+    def test_hundred_mutations_are_one_write(
+        self, make_xml, writes, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The save clock moves 0.08 s per file, whatever the PC needs for it: never the 0.2 s
+        # pause that triggers a write, and 4 s in all, short of the max delay.
+        now = [0.0]
+        clock = SimpleNamespace(**{**vars(time), "monotonic": lambda: now[0]})
+        monkeypatch.setattr(dbmod, "time", clock)
         db = RekordboxDB()
         db.mode = "xml"
         xml = make_xml("hundred.xml", delay=0.2, max_delay=5.0)
@@ -357,9 +366,14 @@ class TestCoalescedSave:
         for i in range(50):  # 1 + 50 * 2 = 101 mutations, like a 50-file import
             tid = db.add_track(_track(str(i + 10), f"C:/Music/{i}.mp3", 8))
             db.add_track_to_playlist(pl["ID"], tid)
+            now[0] += 0.08
+            if i % 15 == 14:
+                time.sleep(0.3)  # a busy PC: the flusher wakes up in the middle of the import
+        assert _to(writes, xml._xml_path) == 0, "written before the mutations paused"
+        now[0] += 0.2
         assert _wait_until(lambda: not xml.pending_save)
         assert _wait_until(lambda: xml._flusher is None)
-        assert 1 <= _to(writes, xml._xml_path) <= 2
+        assert _to(writes, xml._xml_path) == 1
 
         fresh = RekordboxXMLDB()
         assert fresh.load_xml(str(xml._xml_path))
@@ -500,7 +514,7 @@ class TestCoalescedSave:
             xml.add_track(_track(str(i), f"C:/Music/{i}.mp3", 1))
             return _to(writes, xml._xml_path) >= 1
 
-        assert _wait_until(mutate_until_written, timeout=30.0)
+        assert _wait_until(mutate_until_written)
 
     def test_failed_write_stays_dirty_until_a_later_flush(
         self, make_xml, monkeypatch: pytest.MonkeyPatch
