@@ -33,7 +33,9 @@ from pathlib import Path
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
+from app import data_dir, import_convert, main
 from app.main import ALLOWED_AUDIO_ROOTS, app
 
 # ---------------------------------------------------------------------------
@@ -253,6 +255,72 @@ class TestFileRevealSandboxAccepts:
 
 
 @pytest.mark.usefixtures("empty_library")
+class TestExportDirKeepsOutOfTheDataFolder:
+    """``_validate_export_dir``: export copies and import backups stay out of the app's data."""
+
+    @pytest.fixture(autouse=True)
+    def _no_scan_folders(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(main.SettingsManager, "load", lambda: {})
+
+    @pytest.fixture
+    def data(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        folder = tmp_path / "data"
+        monkeypatch.setenv("LMS_DATA_DIR", str(folder))
+        return folder
+
+    @staticmethod
+    def _refused(folder: Path) -> None:
+        with pytest.raises(HTTPException) as err:
+            main._validate_export_dir(str(folder))
+        assert err.value.status_code == 403
+        assert "protected folder" in err.value.detail
+
+    @pytest.mark.parametrize("below", ["", "covers", "new/export", "../data/x"])
+    def test_the_data_folder_is_refused(self, data: Path, below: str) -> None:
+        self._refused(data / below)
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows ignores the case of a path")
+    def test_the_case_of_the_path_does_not_matter(self, data: Path) -> None:
+        self._refused(Path(str(data / "covers").upper()))
+
+    def test_a_backup_folder_in_it_is_refused(self, data: Path) -> None:
+        with pytest.raises(HTTPException) as err:
+            import_convert.validate_backup_dir(str(data / "originals"), main._validate_export_dir)
+        assert err.value.status_code == 403
+
+    def test_a_neighbour_with_the_same_start_is_accepted(self, data: Path) -> None:
+        neighbour = data.with_name("data-export")
+        assert main._validate_export_dir(str(neighbour)) == neighbour.resolve()
+
+    def test_the_default_folders_are_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("LMS_DATA_DIR")
+        monkeypatch.setattr(data_dir, "user_data_dir", lambda app, **_: str(tmp_path / "L" / app))
+        monkeypatch.setattr(data_dir, "user_cache_dir", lambda app, **_: str(tmp_path / "C" / app))
+        for parent in ("L", "C"):
+            self._refused(tmp_path / parent / "MusicLibraryManager" / "x")
+            main._validate_export_dir(str(tmp_path / parent / "Other"))
+
+    @pytest.mark.parametrize("name", ["format-swap-backups", "tag-write-backups"])
+    def test_the_backups_below_appdata_stay_refused(
+        self, data: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+    ) -> None:
+        """They do not follow ``LMS_DATA_DIR``."""
+        monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+        self._refused(tmp_path / "Roaming" / "MusicLibraryManager" / name)
+
+    @pytest.mark.parametrize("moved", [True, False], ids=["variable", "default"])
+    def test_the_default_backup_folder_is_accepted(
+        self, data: Path, monkeypatch: pytest.MonkeyPatch, moved: bool
+    ) -> None:
+        if not moved:
+            monkeypatch.delenv("LMS_DATA_DIR")
+        folder = import_convert.default_backup_dir()
+        assert main._validate_export_dir(str(folder)) == folder.resolve()
+        assert import_convert.validate_backup_dir("", main._validate_export_dir) == ""
+
+
 class TestRenderCutSrcSandbox:
     """The route validated `source_path` and nothing else, but AudioEngine
     reads `c.get("src", source_path)` per cut (app/services.py:251 and :281)

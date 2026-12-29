@@ -1,2 +1,3 @@
 - Platform:
   - Fixed: a script or test that imports the backend no longer replaces the session token of the app that is running (every change then answered 401 until a restart). Only a real start prints the token and writes `.session-token` (`app/auth.py: publish_session_token`).
+  - Fixed: an export or backup folder inside the app's own data folder (`%LOCALAPPDATA%/MusicLibraryManager`, or the one of `LMS_DATA_DIR`) is refused like the other protected folders.

@@ -42,6 +42,7 @@ from pydantic import BaseModel
 
 from app.analysis_cache import get_waveform_cache
 from app.auth import publish_session_token, require_session
+from app.data_dir import app_cache_dir, app_data_dir
 from app.rate_limit import rate_limit
 
 if __name__ == "__main__":
@@ -4205,7 +4206,8 @@ def _validate_export_dir(raw: str) -> Path:
     except (ValueError, OSError) as e:
         raise HTTPException(422, f"Invalid export folder: {e}") from e
 
-    protected: list[Path] = [_lfs._rekordbox_dir()]
+    protected: list[Path] = [_lfs._rekordbox_dir(), app_data_dir(), app_cache_dir()]
+    # The format-swap and tag-write backups stay here, also when LMS_DATA_DIR is set.
     appdata = os.environ.get("APPDATA")
     if appdata:
         protected.append(Path(appdata) / "MusicLibraryManager")

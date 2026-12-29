@@ -7163,6 +7163,15 @@ Regression tests for ``POST /api/file/reveal`` sandbox.
 - `  TestFileRevealSandboxRejects.test_directory_path_is_rejected()`
 - `TestFileRevealSandboxAccepts`
 - `  TestFileRevealSandboxAccepts.test_valid_audio_calls_subprocess_with_platform_argv()`
+- `TestExportDirKeepsOutOfTheDataFolder` — ``_validate_export_dir``: export copies and import backups stay out of the app's data.
+- `  TestExportDirKeepsOutOfTheDataFolder.data()`
+- `  TestExportDirKeepsOutOfTheDataFolder.test_the_data_folder_is_refused()`
+- `  TestExportDirKeepsOutOfTheDataFolder.test_the_case_of_the_path_does_not_matter()`
+- `  TestExportDirKeepsOutOfTheDataFolder.test_a_backup_folder_in_it_is_refused()`
+- `  TestExportDirKeepsOutOfTheDataFolder.test_a_neighbour_with_the_same_start_is_accepted()`
+- `  TestExportDirKeepsOutOfTheDataFolder.test_the_default_folders_are_refused()`
+- `  TestExportDirKeepsOutOfTheDataFolder.test_the_backups_below_appdata_stay_refused()` — They do not follow ``LMS_DATA_DIR``.
+- `  TestExportDirKeepsOutOfTheDataFolder.test_the_default_backup_folder_is_accepted()`
 - `TestRenderCutSrcSandbox` — The route validated `source_path` and nothing else, but AudioEngine
 - `  TestRenderCutSrcSandbox.test_cut_src_outside_roots_is_rejected()`
 - `  TestRenderCutSrcSandbox.test_cut_src_traversal_is_rejected()`
