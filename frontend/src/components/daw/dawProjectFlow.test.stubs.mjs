@@ -68,6 +68,12 @@ export const analyzer = {
 
 // api/api
 export const fetchTrackBeatGrid = async () => [];
+export const library = { name: '', rows: [] }; // what is open in the backend; held by its name
+export const fetchLibraryTracks = async () => {
+    const { name, rows } = library;
+    await pass(`library ${name}`);
+    return { data: rows };
+};
 /** The one peak the backend "measures" in a file: differs between the test's tracks. */
 export const waveformLevel = (path) => path.split('/').pop().charCodeAt(0) / 100;
 const httpError = (status) =>

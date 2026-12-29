@@ -123,4 +123,5 @@ test('the App keeps the player and the picked track this way', () => {
             name
         );
     assert.match(main, /<DjEditDaw[^>]*\sdroppedPicks=\{droppedPicks\}/);
+    assert.match(main, /<DjEditDaw[^>]*\slibraryKey=\{libraryKey\}/);
 });

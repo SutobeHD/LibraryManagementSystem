@@ -1386,6 +1386,7 @@ const App = () => {
                         <ViewPane key="eb-editor" active={activeView === 'editor'}>
                             <DjEditDaw
                                 track={activeTrack}
+                                libraryKey={libraryKey}
                                 droppedPicks={droppedPicks}
                                 active={activeView === 'editor'}
                                 onTrackTaken={handleTrackTaken}

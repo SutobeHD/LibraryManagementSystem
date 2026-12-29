@@ -23,7 +23,7 @@ const MAPPED = [
     [/^\..*\/audio\/DawEngine$/, STUBS],
     [/^\..*\/(PromptModal|ConfirmModal)$/, STUBS],
     [/^\..*\/AudioBandAnalyzer$/, stub('analyzer as default')],
-    [/^\..*\/api\/api$/, stub('api as default, fetchTrackBeatGrid')],
+    [/^\..*\/api\/api$/, stub('api as default, fetchTrackBeatGrid, fetchLibraryTracks')],
 ];
 
 // `audio/DawState` is the directory `audio/dawState` on a file system that ignores case.

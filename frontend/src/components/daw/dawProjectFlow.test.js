@@ -27,6 +27,7 @@ import { FIXTURE } from '../../audio/RbepSerializer.test.fixture.mjs';
 import { announceLibraryTracksChanged } from '../../utils/libraryEvents.js';
 import useLibraryTrack from '../../utils/useLibraryTrack.js';
 import { renamedProject } from './projectSave.js';
+import useBrowserTracks from './useBrowserTracks.js';
 import useDawProject from './useDawProject.js';
 import useTrackLoader from './useTrackLoader.js';
 import { useTimelineEvents } from './timeline/useTimelineEvents.js';
@@ -36,6 +37,7 @@ import {
     engine,
     files,
     hold,
+    library,
     prompts,
     questions,
     resetStubs,
@@ -841,6 +843,62 @@ test('unload while the picked track decodes: it does not open', async () => {
     await daw.clickRow(row);
     assert.equal(openFile(daw), audioOf('Bbb'));
     assert.equal(questions.length, 0);
+});
+
+test('unload while a track decodes: the same row picked again before the end opens', async () => {
+    for (const isFirst of [false, true]) {
+        const daw = await openEditor();
+        if (!isFirst) await daw.loadTrack('Aaa');
+        const row = trackRow('Bbb');
+        const decoded = hold(`audio ${audioOf('Bbb')}`);
+        daw.clickRow(row);
+        await decoding('Bbb');
+        await daw.unload();
+        await daw.clickRow(row);
+        decoded();
+        await settle();
+        assert.equal(openFile(daw), audioOf('Bbb'));
+        assert.equal(questions.length, 0);
+        noLoadingToast();
+    }
+});
+
+test('unload while the open track is analysed: it stays and gets its waveform', async () => {
+    const daw = await openEditor();
+    const measured = hold(`peaks ${audioOf('Bbb')}`);
+    daw.clickRow(trackRow('Bbb'));
+    await until(() => arrived(`peaks ${audioOf('Bbb')}`), 'the analysis');
+    await daw.unload();
+    measured();
+    await settle();
+    assert.equal(openFile(daw), audioOf('Bbb'));
+    assert.ok(daw.state.bandPeaks);
+    noLoadingToast();
+});
+
+test('the browser lists the open library only, also when the old answer comes late', async () => {
+    const titles = () => browser.current.tracks.map(({ Title }) => Title);
+    Object.assign(library, { name: 'old', rows: [trackRow('Old')] });
+    const browser = renderHook(({ key }) => useBrowserTracks(key), { key: 'old' });
+    const show = async (key) => {
+        browser.rerender({ key });
+        await settle();
+    };
+    await settle();
+    assert.deepEqual(titles(), ['Old']);
+    await show('');
+    assert.deepEqual(titles(), []);
+
+    const late = hold('library old');
+    await show('old');
+    assert.equal(browser.current.isLoading, true);
+    Object.assign(library, { name: 'new', rows: [trackRow('New')] });
+    await show('new');
+    late();
+    await settle();
+    assert.deepEqual(titles(), ['New']);
+    assert.equal(browser.current.isLoading, false);
+    browser.unmount();
 });
 
 test('unload before the first track has opened leaves the Studio empty and usable', async () => {

@@ -57,7 +57,13 @@ function extendedReducer(state, action) {
 
 // ─── MAIN COMPONENT ────────────────────────────────────────────────────────────
 
-const DjEditDaw = ({ track: initialTrack, active = true, droppedPicks = 0, onTrackTaken }) => {
+const DjEditDaw = ({
+    track: initialTrack,
+    active = true,
+    libraryKey = '',
+    droppedPicks = 0,
+    onTrackTaken,
+}) => {
     log.info('[DjEditDaw] Mounting with track:', initialTrack);
     const [state, dispatch] = useReducer(extendedReducer, null, () => createInitialState());
 
@@ -468,6 +474,7 @@ const DjEditDaw = ({ track: initialTrack, active = true, droppedPicks = 0, onTra
                 }
                 browser={
                     <DawBrowser
+                        libraryKey={libraryKey}
                         onLoadTrack={handleLoadTrack}
                         onOpenProject={handleOpenProject}
                         projectFile={state.project.filepath}

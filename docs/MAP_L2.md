@@ -3027,6 +3027,12 @@ useTimelineRender — Rendering layer for DawTimeline Owns: - State-sync effect 
 
 Runs the real render hook with a fake clock: React, the audio engine and the canvas are stubs, so what counts is when the loop asks for fra…
 
+### `frontend/src/components/daw/useBrowserTracks.js`
+
+useBrowserTracks — the rows of the DAW browser's track list.
+
+- `useBrowserTracks()` — @param {string} libraryKey - `libraryKeyOf` the App's library status, '' without a library @returns…
+
 ### `frontend/src/components/daw/useDawKeyhandlers.js`
 
 useDawKeyhandlers — Pure key-event handlers for the DJ Edit DAW.

@@ -43,6 +43,7 @@ export default function useUnsavedGuard({
     const waiting = useRef(null); // { load, isTrack, resolve } of the newest load that needs an answer
     const refused = useRef(0); // loads up to this number must not replace the project any more
     const droppedTracks = useRef(0); // the same for library tracks only, not for project files
+    const seenDrops = useRef(droppedPicks);
     const question = useRef(null); // AbortController of the open question
 
     const unsaved = useCallback(() => {
@@ -105,13 +106,17 @@ export default function useUnsavedGuard({
     }, [active, ask]);
 
     // The library is gone: its tracks do not open any more, waiting or still decoding. What is
-    // open stays. Runs before the effects that pick and load, so a new pick is not hit.
+    // open stays, also as the active track, or picking the dropped row again would load nothing.
+    // Runs before the effects that pick and load, so a new pick is not hit.
     useEffect(() => {
+        if (seenDrops.current === droppedPicks) return;
+        seenDrops.current = droppedPicks;
         droppedTracks.current = loads.current.requested;
+        onKeep();
         if (!waiting.current?.isTrack) return;
         answerWaiting(false);
         question.current?.abort();
-    }, [droppedPicks, loads, answerWaiting]);
+    }, [droppedPicks, loads, answerWaiting, onKeep]);
 
     /** The number of a new pick in `loads`. An earlier "Discard" does not count for it. */
     const startPick = useCallback(() => {
