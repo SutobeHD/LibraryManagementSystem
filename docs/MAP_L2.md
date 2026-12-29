@@ -2181,6 +2181,7 @@ Play history a player recorded on a stick, kept across a re-sync.
 - `clear_playlists()` — Delete every playlist of the stick DB so the sync can write them anew.
 - `drop_entries()` — Delete the plays of tracks that leave the stick; return the counts.
 - `load_stick_tracks()` — Stick path per library track id, as the last OneLibrary write left them.
+- `load_earlier_tracks()` — Stick path per id of tracks that were on the stick before the last sync, not in it.
 - `save_stick_tracks()` — Record the stick path per library track id after a OneLibrary write.
 
 ### `app/usb_manager.py`
@@ -9381,6 +9382,11 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `test_plays_of_leaving_tracks_are_dropped_and_counted()`
 - `test_lists_are_found_by_id_when_one_row_breaks_the_list_call()`
 - `test_stick_tracks_belong_to_one_library()`
+- `test_tracks_of_earlier_syncs_are_remembered_while_their_file_is_there()`
+- `test_paths_not_read_back_leave_nothing_to_remember()` — Whose file is whose is not known then: the old paths could name another track's.
+- `test_only_files_inside_contents_are_remembered()`
+- `test_broken_earlier_counts_as_none()` — `None`: a file of an older version has no such key.
+- `test_last_sync_overrules_earlier_ones_in_a_changed_file()`
 - `test_set_aside_keeps_every_old_database_with_its_wal()`
 - `onelib()`
 - `no_analysis()`
@@ -9394,6 +9400,7 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `test_album_of_a_renamed_artist_names_the_new_one()`
 - `test_failed_write_keeps_the_row_and_its_plays()` — A played track whose new file cannot be copied (full stick) has not left the stick.
 - `test_unreachable_pc_files_keep_what_the_stick_has()` — Music drive switched off: the files, covers and plays on the stick stay, and the
+- `test_track_of_an_earlier_sync_gets_its_file_on_a_kept_stick_db()` — The stick DB stays because of the plays of another track; this one left it before.
 - `test_plays_only_of_tracks_that_left_rebuild_from_template()`
 - `test_cover_of_a_track_that_left_is_not_named_any_more()`
 - `test_playlists_not_cleared_rebuilds_and_warns()`
@@ -9613,6 +9620,11 @@ A track whose PC file is out of reach keeps the file the last sync put on the st
 - `test_offline_tracks_keep_path_cover_and_file_fields_over_two_syncs()`
 - `test_offline_track_renamed_in_the_library_keeps_its_old_file()`
 - `test_folder_of_an_offline_file_is_not_restyled()`
+- `test_playlist_of_an_earlier_sync_plays_without_the_pc_files()`
+- `test_reachable_track_does_not_ask_for_its_earlier_path()`
+- `test_earlier_paths_that_do_not_count_give_an_empty_one()`
+- `test_earlier_paths_need_the_same_library_and_the_key()` — For "lib" the file is as an older version writes it: without `earlier`.
+- `test_earlier_file_another_track_of_this_sync_uses_is_not_used_twice()` — Two earlier entries name one file, and a reachable track asks for a third one's.
 - `test_file_missing_on_the_stick_too_gives_an_empty_path()`
 - `test_paths_recorded_for_another_library_are_not_used()`
 - `test_recorded_paths_outside_contents_are_ignored()`
