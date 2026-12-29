@@ -1776,10 +1776,13 @@ class LiveRekordboxDB:
 
         Refused (False, nothing written): a parent that is no folder, and a folder into
         itself or its own subfolder. rbox writes that ring without an error, and the
-        folder with everything in it was gone from the tree.
+        folder with everything in it was gone from the tree. A ``pid`` that is gone is
+        refused too: rbox panics on it, which ends the whole backend process.
         """
         pid = str(pid)
         try:
+            # The checks below must see what master.db holds now, not an old cache.
+            self._refresh_playlist_nodes()
             target = None
             if position == "inside" and target_id:
                 parent = str(target_id)
@@ -1797,9 +1800,8 @@ class LiveRekordboxDB:
             if refusal:
                 raise ValueError(refusal)
 
-            current = next((p for p in self.playlists if p["ID"] == pid), None)
-            current_parent = str(current["ParentID"]) if current else None
-            if current_parent is None or current_parent.upper() != parent.upper():
+            current = next(p for p in self.playlists if p["ID"] == pid)
+            if str(current["ParentID"]).upper() != parent.upper():
                 # seq=None appends: an explicit seq is checked against the OLD parent's
                 # count, so it fails for an empty folder ("Invalid sequence number: 0").
                 self.db.move_playlist(pid, seq=None, parent_id=parent_arg)
@@ -1829,8 +1831,15 @@ class LiveRekordboxDB:
             return False
 
     def delete_playlist(self, pid):
+        """Delete a playlist / folder with everything the tree shows below it."""
         try:
             before = {p["ID"] for p in self.playlists}
+            # rbox's cascade follows the stored parents. In a ring it would come round to
+            # the folder shown above ``pid``, so that one moves to the top level first.
+            doomed = playlist_tree.descendants(self.playlists, str(pid))
+            for kept in playlist_tree.hanging_on(self.playlists, doomed):
+                logger.warning("op=delete_playlist pid=%s moved_to_root=%s", pid, kept)
+                self.db.move_playlist(kept, seq=None, parent_id="root")
             self.db.delete_playlist(str(pid))
             # rbox deletes everything below a folder too; drop those rows here as well,
             # or name lookups keep finding ids that no longer exist.

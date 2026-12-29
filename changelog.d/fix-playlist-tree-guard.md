@@ -8,5 +8,11 @@
     refused move, rename or delete the tree is read again.
   - Fixed: a deleted folder left its playlists behind in memory until the next
     library load.
+  - Fixed: deleting a folder inside such a loop would have taken the folder shown
+    above it along. Only what the tree shows below the folder is deleted.
+  - Fixed: moving a playlist that had been deleted elsewhere ended the backend.
+    You now get an error message and the tree is read again.
+  - Fixed: with an XML library a playlist dropped before or after another one
+    stayed where it was.
   - Changed: a playlist dropped on the middle of another playlist lands right
     after it. Only folders can hold playlists.

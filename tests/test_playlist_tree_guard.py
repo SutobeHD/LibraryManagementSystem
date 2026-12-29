@@ -102,7 +102,7 @@ def test_deep_tree_and_long_ring_do_not_recurse() -> None:
     chain[0]["ParentID"] = str(n - 1)
     roots, strays = _in_time(lambda: playlist_tree.build_tree(chain))
     assert roots == [] and [s["ID"] for s in strays] == ["0"]
-    assert len(playlist_tree.descendants(chain, "7")) == n
+    assert len(playlist_tree.descendants(chain, "7")) == n - 7  # 0..6 are shown above it
 
 
 # --- both backends -----------------------------------------------------------------
@@ -132,11 +132,21 @@ class _FakeRbox:
         return [r for r in self.rows.values() if r.parent_id == parent]
 
     def move_playlist(self, pid: str, seq: int | None = None, parent_id: str | None = None) -> None:
+        """Appends under a new parent; a seq shifts the rows between old and new by one."""
+        assert pid in self.rows, "the real rbox panics here and ends the process"
         self.writes += 1
+        row = self.rows[pid]
         if parent_id is not None:
-            self.rows[pid].parent_id = parent_id
+            row.parent_id = parent_id
+            others = [r for r in self.get_playlist_children(parent_id) if r is not row]
+            row.seq = max((r.seq for r in others), default=0) + 1
         if seq is not None:
-            self.rows[pid].seq = seq
+            for r in self.get_playlist_children(row.parent_id):
+                if row.seq < r.seq <= seq:
+                    r.seq -= 1
+                elif seq <= r.seq < row.seq:
+                    r.seq += 1
+            row.seq = seq
 
     def delete_playlist(self, pid: str) -> None:
         self.writes += 1
@@ -194,6 +204,9 @@ def _parents(db: Any) -> dict[str, str]:
         ("P2", "P1", "inside"),
         ("P1", "S", "inside"),  # parent is a smart list
         ("P1", "gone", "inside"),
+        ("gone", "F", "inside"),  # deleted elsewhere: the real rbox panics on it
+        ("gone", "F", "after"),
+        ("gone", "ROOT", "inside"),
     ],
 )
 def test_bad_move_is_refused_and_writes_nothing(
@@ -214,23 +227,42 @@ def test_bad_move_by_parent_id_alone_is_refused(backend: Backend) -> None:
 
 
 @pytest.mark.parametrize(
-    ("pid", "target", "position", "parent"),
+    ("pid", "target", "position", "parent", "siblings"),
     [
-        ("ZA", "F", "inside", "F"),
-        ("ZC", "ZA", "inside", "ZA"),  # up to the grandparent
-        ("ZB", "ZA", "after", "ROOT"),
-        ("P1", "P2", "after", "ZC"),
-        ("P2", "ROOT", "inside", "ROOT"),
-        ("S", "F", "inside", "F"),
+        ("ZA", "F", "inside", "F", ["ZA"]),
+        ("ZC", "ZA", "inside", "ZA", ["ZB", "ZC"]),  # up to the grandparent, at its end
+        ("ZB", "ZA", "after", "ROOT", ["ZA", "ZB", "F", "P1", "S"]),
+        ("P1", "P2", "after", "ZC", ["P2", "P1"]),
+        ("P1", "P2", "before", "ZC", ["P1", "P2"]),
+        ("P2", "ROOT", "inside", "ROOT", ["ZA", "F", "P1", "S", "P2"]),
+        ("S", "F", "inside", "F", ["S"]),
+        ("S", "ZA", "after", "ROOT", ["ZA", "S", "F", "P1"]),  # same parent, up
+        ("S", "ZA", "before", "ROOT", ["S", "ZA", "F", "P1"]),
+        ("ZA", "P1", "after", "ROOT", ["F", "P1", "ZA", "S"]),  # same parent, down
+        ("ZA", "P1", "before", "ROOT", ["F", "ZA", "P1", "S"]),
+        ("P1", "ROOT", "inside", "ROOT", ["ZA", "F", "P1", "S"]),  # is there already
     ],
 )
 def test_good_move_still_works(
-    backend: Backend, pid: str, target: str, position: str, parent: str
+    backend: Backend, pid: str, target: str, position: str, parent: str, siblings: list[str]
 ) -> None:
     db = backend(_nodes())
     assert db.move_playlist(pid, None, target_id=target, position=position) is True
     assert _parents(db)[pid] == parent
-    assert sorted(_shown(db.get_playlist_tree())) == sorted(n["ID"] for n in _nodes())
+    tree = db.get_playlist_tree()
+    assert sorted(_shown(tree)) == sorted(n["ID"] for n in _nodes())
+    assert _children(tree, parent) == siblings
+
+
+def _children(tree: list[Node], parent: str) -> list[str]:
+    """Ids directly below ``parent``, in the order shown."""
+    stack = [{"ID": "ROOT", "Children": tree}]
+    while stack:
+        node = stack.pop()
+        if node["ID"] == parent:
+            return [c["ID"] for c in node["Children"]]
+        stack.extend(node["Children"])
+    raise AssertionError(f"{parent} is not in the tree")
 
 
 def _ring() -> list[Node]:
@@ -263,10 +295,27 @@ def test_deleting_a_folder_clears_everything_below_it(backend: Backend) -> None:
     assert "P1" in db.playlists_tracks
 
 
-def test_deleting_a_folder_in_a_ring_ends(backend: Backend) -> None:
-    db = backend(_ring())
+def test_deleting_in_a_ring_takes_only_what_is_shown_below(backend: Backend) -> None:
+    db = backend([*_ring(), _node("P9", "ZA", "1", seq=2)])
+    assert _children(db.get_playlist_tree(), "ZA") == ["ZB", "P9"]  # ZB is shown below ZA
     assert _in_time(lambda: db.delete_playlist("ZB")) is True
+    assert sorted(_parents(db)) == ["F", "P1", "P9", "S", "ZA"]
+    assert _parents(db)["ZA"] == "ROOT"  # the ring is gone, not only hidden
+
+
+def test_deleting_the_top_of_a_ring_ends(backend: Backend) -> None:
+    db = backend(_ring())
+    assert _in_time(lambda: db.delete_playlist("ZA")) is True
     assert sorted(_parents(db)) == ["F", "P1", "S"]
+
+
+def test_live_move_sees_a_playlist_deleted_outside_the_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = _live(_nodes(), monkeypatch)
+    del db.db.rows["P1"]  # still in db.playlists
+    assert db.move_playlist("P1", "F", target_id="F", position="inside") is False
+    assert "P1" not in _shown(db.get_playlist_tree())
 
 
 def test_live_tracks_of_a_folder_in_a_ring_return(monkeypatch: pytest.MonkeyPatch) -> None:

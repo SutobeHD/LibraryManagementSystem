@@ -544,7 +544,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxXMLDB.reorder_playlist_track()` — Move track tid within playlist pid to position new_index (0-based).
 - `  RekordboxXMLDB.rename_playlist()` — Rename playlist/folder by id.
 - `  RekordboxXMLDB.move_playlist()` — Move playlist node.
-- `  RekordboxXMLDB.delete_playlist()` — Delete playlist + all child playlists/folders recursively.
+- `  RekordboxXMLDB.delete_playlist()` — Delete a playlist / folder with everything the tree shows below it.
 - `  RekordboxXMLDB.create_folder()` — Convenience wrapper: create_playlist(is_folder=True).
 - `  RekordboxXMLDB.create_smart_playlist()` — Smart playlist (Type=4).
 - `  RekordboxXMLDB.update_smart_playlist()`
@@ -1030,7 +1030,7 @@ The only place in ``app/`` that imports librosa: call ``load_librosa()``.
 - `  LiveRekordboxDB.get_unanalyzed_track_ids()` — Returns list of track IDs that have BPM=0 or no beatgrid.
 - `  LiveRekordboxDB.rename_playlist()`
 - `  LiveRekordboxDB.move_playlist()` — Move a playlist / folder into a parent, optionally right before/after a sibling.
-- `  LiveRekordboxDB.delete_playlist()`
+- `  LiveRekordboxDB.delete_playlist()` — Delete a playlist / folder with everything the tree shows below it.
 - `  LiveRekordboxDB.create_playlist()`
 - `  LiveRekordboxDB.add_track_to_playlist()`
 - `  LiveRekordboxDB.remove_track_from_playlist()`
@@ -1510,7 +1510,9 @@ Shape rules of the playlist tree, shared by the live and the XML backend.
 - `is_folder()` — True when ``node`` may hold other nodes.
 - `build_tree()` — Nest the flat list under ``Children``: ``(root nodes, stray nodes)``.
 - `shown_parent()` — The parent id ``node`` is shown under: ``ROOT`` for a stray, else its ParentID.
-- `descendants()` — ``pid`` and every node below it.
+- `descendants()` — ``pid`` and every node shown below it, so a ring is cut where the tree cuts it.
+- `hanging_on()` — Nodes not in ``doomed`` whose stored parent is: shown elsewhere, lost by a cascade.
+- `place()` — Number ``siblings`` (without ``node``) from 0 with ``node`` at ``index``, None = last.
 - `move_refusal()` — Why ``pid`` cannot be moved into ``parent_id``, None when it can.
 
 ### `app/popularity_engine.py`
@@ -7554,7 +7556,9 @@ Moving a node in the playlist tree must never make it disappear.
 - `test_broken_library_shows_every_node_once_and_can_be_repaired()`
 - `test_drop_next_to_a_stray_goes_to_the_level_it_is_shown_on()`
 - `test_deleting_a_folder_clears_everything_below_it()`
-- `test_deleting_a_folder_in_a_ring_ends()`
+- `test_deleting_in_a_ring_takes_only_what_is_shown_below()`
+- `test_deleting_the_top_of_a_ring_ends()`
+- `test_live_move_sees_a_playlist_deleted_outside_the_cache()`
 - `test_live_tracks_of_a_folder_in_a_ring_return()`
 - `test_live_generic_root_is_still_unwrapped_next_to_strays()`
 
@@ -9615,6 +9619,7 @@ Saving an XML library loses nothing (``RekordboxXMLDB.load_xml`` / ``_write_xml`
 - `test_a_playlist_that_names_its_tracks_by_path_is_filled()`
 - `test_repeated_entries_stay_and_edits_take_one()`
 - `test_tracks_that_share_an_id_are_all_kept()`
+- `test_a_moved_playlist_keeps_its_place_after_save_and_load()`
 
 ### `tests/test_xml_library_safe.py`
 

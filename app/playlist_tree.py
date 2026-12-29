@@ -1,7 +1,7 @@
 """Shape rules of the playlist tree, shared by the live and the XML backend.
 
 Works on the flat node list both keep (``ID``, ``ParentID``, ``Type``, ``Seq``) and
-writes nothing. Only a folder (Type "0") may hold nodes, and no folder may end up
+never writes to the library. Only a folder (Type "0") may hold nodes, and no folder may end up
 below itself: such a ring hangs on no root, so everything in it left the tree.
 """
 
@@ -113,31 +113,52 @@ def shown_parent(playlists: Iterable[Node], node: Node) -> str:
 
 
 def descendants(playlists: Iterable[Node], pid: str) -> set[str]:
-    """``pid`` and every node below it. Ends on a ring; a playlist holds nothing."""
-    below: dict[str, list[Node]] = {}
-    start: Node | None = None
-    for node in playlists:
-        below.setdefault(str(node.get("ParentID")), []).append(node)
-        if str(node["ID"]) == str(pid):
-            start = node
-    found = {str(pid)}
-    stack = [start] if start is not None else []
+    """``pid`` and every node shown below it, so a ring is cut where the tree cuts it."""
+    roots, strays = build_tree(playlists)
+    stack = roots + strays
     while stack:
         node = stack.pop()
-        if not is_folder(node):
-            continue
-        for child in below.get(str(node["ID"]), []):
-            if str(child["ID"]) not in found:
-                found.add(str(child["ID"]))
-                stack.append(child)
+        if str(node["ID"]) == str(pid):
+            break
+        stack.extend(node["Children"])
+    else:
+        return {str(pid)}
+    found: set[str] = set()
+    stack = [node]
+    while stack:
+        node = stack.pop()
+        found.add(str(node["ID"]))
+        stack.extend(node["Children"])
     return found
+
+
+def hanging_on(playlists: Iterable[Node], doomed: set[str]) -> list[str]:
+    """Nodes not in ``doomed`` whose stored parent is: shown elsewhere, lost by a cascade.
+
+    In a ring that is the member shown on top when a folder below it is deleted.
+    """
+    return [
+        str(p["ID"])
+        for p in playlists
+        if str(p["ID"]) not in doomed and str(p.get("ParentID")) in doomed
+    ]
+
+
+def place(siblings: Iterable[Node], node: Node, index: int | None = None) -> None:
+    """Number ``siblings`` (without ``node``) from 0 with ``node`` at ``index``, None = last."""
+    order = sorted(siblings, key=_seq)
+    order.insert(len(order) if index is None else index, node)
+    for seq, item in enumerate(order):
+        item["Seq"] = seq
 
 
 def move_refusal(playlists: Iterable[Node], pid: str, parent_id: Any) -> str | None:
     """Why ``pid`` cannot be moved into ``parent_id``, None when it can."""
+    by_id = {str(p["ID"]): p for p in playlists}
+    if str(pid) not in by_id:
+        return f"playlist {pid} does not exist"
     if is_root(parent_id):
         return None
-    by_id = {str(p["ID"]): p for p in playlists}
     parent = by_id.get(str(parent_id))
     if parent is None:
         return f"target folder {parent_id} does not exist"
