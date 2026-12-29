@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Play, Pause, SkipBack, SkipForward, Volume2, X } from 'lucide-react';
 import api from '../api/api';
 import { log } from '../utils/log';
+import { pauseCounts, playCounts, recallPlayer, rememberPlayer } from '../utils/playerState';
 import useLoadedRow from '../hooks/useLoadedRow';
 import { useToast } from './ToastContext';
 import { waveAmps, drawSeededWave, hashSeed } from './shared/seededWaveform';
@@ -93,7 +94,9 @@ const filePath = (t) => t?.path || t?.Path;
 
 const Player = ({ track, onClose }) => {
     const toast = useToast();
-    const [playing, setPlaying] = useState(false);
+    // Back from the editor or the ranking: the same track goes on as it was left.
+    const [recalled] = useState(() => recallPlayer(track));
+    const [playing, setPlaying] = useState(recalled?.playing ?? false);
     const [volume, setVolumeState] = useState(() => {
         const saved = localStorage.getItem('rb_volume');
         return saved !== null ? parseFloat(saved) : 1.0;
@@ -102,13 +105,15 @@ const Player = ({ track, onClose }) => {
         setVolumeState(v);
         localStorage.setItem('rb_volume', String(v));
     };
-    const [progress, setProgress] = useState(0);
+    const [progress, setProgress] = useState(recalled?.time ?? 0);
     const [duration, setDuration] = useState(0);
     const audioRef = useRef(null);
     // The <audio> element stays on the file it opened when that is renamed meanwhile, until
     // the old path stops answering (a later range request, a seek).
     const [oldPathGone, setOldPathGone] = useState(false);
-    const resumeRef = useRef(null); // { track, time } while the new path loads
+    // { track, time } while a new path, or the track of a player that is back, loads
+    const resumeRef = useRef(recalled && { track, time: recalled.time });
+    const startedRef = useRef(null); // the track the last play() was meant for
     const loadedTrack = useLoadedRow(track, !oldPathGone);
 
     const isStreaming = (t) => {
@@ -128,8 +133,14 @@ const Player = ({ track, onClose }) => {
         if (loadedTrack) {
             setPlaying(!isStreaming(loadedTrack));
             setProgress(0);
+            // until the file says it itself; a file that cannot be loaded never does
+            setDuration(parseFloat(loadedTrack.TotalTime) || 0);
         }
     }, [loadedTrack]);
+
+    useEffect(() => {
+        rememberPlayer({ track, playing, time: progress });
+    }, [track, playing, progress]);
 
     useEffect(() => {
         const audio = audioRef.current;
@@ -138,6 +149,7 @@ const Player = ({ track, onClose }) => {
             audio.pause();
             return;
         }
+        startedRef.current = loadedTrack;
         // A failed element rejects play() at once; reload so pressing play retries the source.
         if (audio.error) audio.load();
         audio.play().catch((e) => {
@@ -161,6 +173,14 @@ const Player = ({ track, onClose }) => {
                 setDuration(d);
             }
         }
+    };
+
+    const handlePlay = () => {
+        if (playCounts(audioRef.current)) setPlaying(true);
+    };
+
+    const handlePause = () => {
+        if (pauseCounts(audioRef.current, startedRef.current !== loadedTrack)) setPlaying(false);
     };
 
     const handleAudioError = () => {
@@ -238,6 +258,8 @@ const Player = ({ track, onClose }) => {
                     onTimeUpdate={handleTimeUpdate}
                     onLoadedMetadata={handleLoadedMeta}
                     onDurationChange={handleLoadedMeta}
+                    onPlay={handlePlay}
+                    onPause={handlePause}
                     onEnded={() => setPlaying(false)}
                     onError={handleAudioError}
                     preload="metadata"
