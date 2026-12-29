@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import struct
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -146,6 +147,10 @@ def test_engine_metadata_sync_runs_both_writers_without_copying(tmp_path, monkey
     monkeypatch.setattr(engine, "_sync_library_one", one)
     monkeypatch.setattr(engine, "_sync_library_legacy", legacy)
     monkeypatch.setattr("app.usb_manager.UsbProfileManager.save_profile", lambda p: p)
+    library = SimpleNamespace(
+        iter_tracks=lambda: [{"id": "1"}], get_playlist_track_ids=lambda _p: ["1"]
+    )
+    monkeypatch.setattr("app.library_source.from_db", lambda _db: library)
 
     profile = {"device_id": "d", "drive": str(stick), "sync_playlists": ["p1"]}
     events = list(engine.sync_metadata(profile))
