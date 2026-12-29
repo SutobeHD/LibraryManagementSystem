@@ -55,6 +55,7 @@ import {
     spaceAction,
 } from '../utils/rankingSession';
 import { onOtherSoundStart } from '../utils/soundEvents';
+import useShownPlayback from '../utils/useShownPlayback';
 
 const SOURCE_ENDPOINTS = {
     playlist: '/api/playlists/tree',
@@ -199,7 +200,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     // Track ID -> fields sent in a save that failed; Skip and Previous keep them.
     const unsureFieldsRef = React.useRef(new Map());
     const [genres, setGenres] = useState([]);
-    const [isPlaying, setIsPlaying] = useState(true); // Auto-play default
+    const [isPlaying, setIsPlaying] = useShownPlayback(active); // Auto-play default
     const isMountedRef = React.useRef(true);
     const wavesurferRef = React.useRef(null);
     const menu = useContextMenu();
@@ -212,6 +213,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         const audioElements = document.querySelectorAll('audio');
         audioElements.forEach((a) => a.pause());
         // No explicit stop on unmount: WaveformEditor's own unmount stops + destroys its WaveSurfer.
+        // Leaving the tab keeps the view mounted: useShownPlayback pauses it.
         return () => {
             isMountedRef.current = false;
         };
@@ -254,7 +256,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     );
 
     // The Track-Editor started: one sound at a time.
-    useEffect(() => onOtherSoundStart('ranking', () => setIsPlaying(false)), []);
+    useEffect(() => onOtherSoundStart('ranking', () => setIsPlaying(false)), [setIsPlaying]);
 
     useEffect(() => {
         if (!libraryStatus?.loaded) return undefined;
