@@ -9,6 +9,7 @@ export const writes = []; // { name, overwrite } of every save that went through
 export const prompts = []; // open name prompts; prompts[i].answer(value) closes one
 export const questions = []; // confirm dialogs, answered ones included; .answer(value) closes
 export const toasts = new Map(); // toast id -> { type, message }, as on screen
+export const cues = new Map(); // track id -> answer of the cue route; an Error is thrown, none = []
 export const engine = { stops: 0, missing: new Set() };
 
 const held = new Map();
@@ -36,7 +37,7 @@ const pass = (key) => {
 };
 
 export function resetStubs() {
-    for (const store of [files, toasts, engine.missing, held, buffers]) store.clear();
+    for (const store of [files, toasts, cues, engine.missing, held, buffers]) store.clear();
     writes.length = 0;
     prompts.length = 0;
     questions.length = 0;
@@ -76,6 +77,14 @@ const httpError = (status) =>
 const projectName = (url) => decodeURIComponent(url.split('/')[4]);
 export const api = {
     async get(url, { params } = {}) {
+        const cueTrack = url.match(/^\/api\/track\/([^/]+)\/cues$/)?.[1];
+        if (cueTrack) {
+            const id = decodeURIComponent(cueTrack);
+            await pass(`cues ${id}`);
+            const answer = cues.get(id) ?? [];
+            if (answer instanceof Error) throw answer;
+            return { data: answer };
+        }
         if (url === '/api/audio/waveform') {
             await pass(`peaks ${params.path}`);
             const level = waveformLevel(params.path);
