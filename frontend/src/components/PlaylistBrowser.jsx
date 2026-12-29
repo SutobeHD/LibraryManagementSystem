@@ -20,7 +20,12 @@ import { labelPlaylistsSummary } from '../utils/labelPlaylists';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
 import { refreshTracks } from '../utils/trackRefresh';
 import { libraryErrorText } from '../utils/xmlLibrary';
-import { ORDER_LOCKED_HINT, planMove, storedPosition } from '../utils/playlistEntries';
+import {
+    ORDER_LOCKED_HINT,
+    planMove,
+    positionAfterRemovals,
+    storedPosition,
+} from '../utils/playlistEntries';
 import { useToast } from './ToastContext';
 import {
     Folder,
@@ -595,17 +600,29 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
 
     // Rows whose removal is on its way: a double click must not take out an equal next row.
     const removingRows = useRef(new WeakSet());
+    // Removals run one after the other; `gone` = positions already taken out of `list`.
+    const removals = useRef({ list: null, gone: [], last: Promise.resolve() });
 
     // `row` is the clicked row of `tracks`: the playlist can hold the track more than once.
-    const handleRemoveTrack = async (trackId, row) => {
+    const handleRemoveTrack = (trackId, row) => {
         if (!selectedPlaylist || removingRows.current.has(row)) return;
         removingRows.current.add(row);
+        if (removals.current.list !== tracks) {
+            removals.current = { list: tracks, gone: [], last: removals.current.last };
+        }
+        const { gone, last } = removals.current;
+        removals.current.last = last.then(() => removeRow(trackId, row, gone));
+    };
+
+    const removeRow = async (trackId, row, gone) => {
+        const position = storedPosition(tracks, row);
         try {
             await api.post('/api/playlists/remove-track', {
                 pid: selectedPlaylist.ID,
                 track_id: trackId,
-                index: storedPosition(tracks, row),
+                index: positionAfterRemovals(position, gone),
             });
+            gone.push(position);
             handleSelect(selectedPlaylist);
             toast.success('Track removed from playlist.');
         } catch (err) {
@@ -790,7 +807,8 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
 
     const currentViewTracks = showCollection ? filteredCollectionTracks : filteredPlaylistTracks;
     const isIntelligentSelected = selectedPlaylist?.Type === '4';
-    // A folder lists the union of its playlists: its rows are no entries of its own.
+    // A folder lists its own tracks and those of its playlists as one list without doubles:
+    // a row is no position there.
     const canEditPlaylist =
         !!selectedPlaylist && !isIntelligentSelected && selectedPlaylist.Type !== '0';
     const canDeleteTracks = libraryStatus?.mode !== 'live';

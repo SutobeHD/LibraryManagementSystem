@@ -8,5 +8,6 @@
     playlist." and disappeared from the list. It now stays, with the reason.
   - Fixed: dropping a row in a sorted or searched playlist moved the track to a
     wrong position of the real order. It now changes nothing and says why.
-  - Changed: tracks shown for a folder can no longer be removed or moved there,
-    since they belong to the playlists inside it.
+  - Changed: tracks shown for a folder can no longer be removed or moved there. A
+    folder lists its own tracks and those of its playlists as one list without
+    doubles, so a row does not tell which entry is meant.

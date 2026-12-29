@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { planMove, storedPosition } from './playlistEntries.js';
+import { planMove, positionAfterRemovals, storedPosition } from './playlistEntries.js';
 import { withOverride } from './rowOverrides.js';
 import { filterTracks } from './trackSearch.js';
 import { sortTracks } from './trackSort.js';
@@ -21,6 +21,25 @@ const playlist = () => [
     row('a', 'Alpha', 140),
 ];
 const positions = (stored, visible) => visible.map((r) => storedPosition(stored, r));
+
+test('rows clicked one after the other in the same list each hit their own entry', () => {
+    for (const clicks of [
+        [0, 3],
+        [3, 0],
+        [1, 3, 5],
+        [5, 3, 1],
+        [4, 0, 2, 5, 1, 3],
+    ]) {
+        const stored = playlist();
+        const server = [...stored];
+        const gone = [];
+        for (const position of clicks) {
+            const [removed] = server.splice(positionAfterRemovals(position, gone), 1);
+            assert.equal(removed, stored[position]);
+            gone.push(position);
+        }
+    }
+});
 
 test('in the own order every row is its own position, doubles included', () => {
     const stored = playlist();

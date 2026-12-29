@@ -1964,8 +1964,9 @@ class LiveRekordboxDB:
         """Place in ``songs`` of the entry ``get_playlist_tracks`` lists at ``index``.
 
         Second value: where it goes for ``target``, see ``playlist_entry_place``. Raises
-        ``PlaylistEntryChanged`` when another track is listed there, or for a folder or an
-        intelligent list, whose rows are no entries of its own.
+        ``PlaylistEntryChanged`` when another track is listed there, or for a folder (one list
+        without doubles of its own rows and those of its playlists) or an intelligent list,
+        where a listed row is no position.
         """
         node = next((p for p in self.playlists if str(p["ID"]) == pid), None)
         shown: list[int] = []

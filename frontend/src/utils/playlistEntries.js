@@ -12,6 +12,10 @@ export const ORDER_LOCKED_HINT =
 /** Position of `row` in the stored list, -1 when it is no row of it (the list was reloaded). */
 export const storedPosition = (stored, row) => stored.indexOf(baseOf(row));
 
+/** Where the entry at `position` is once the entries at `gone` (same list) were removed. */
+export const positionAfterRemovals = (position, gone) =>
+    position - gone.filter((g) => g < position).length;
+
 /**
  * Body fields of POST /api/playlists/reorder for a drop of visible row `from` on row `to`,
  * null while the table is sorted or searched: a visible row is no place in the playlist then.

@@ -3673,7 +3673,8 @@ playerState: which play / pause events of the <audio> element set the button, an
 Which stored playlist entry a table row stands for.
 
 - `ORDER_LOCKED_HINT()`
-- `planMove()` — export const storedPosition = (stored, row) => stored.indexOf(baseOf(row)); /** Body fields of POST…
+- `positionAfterRemovals()` — export const storedPosition = (stored, row) => stored.indexOf(baseOf(row));
+- `planMove()` — Body fields of POST /api/playlists/reorder for a drop of visible row `from` on row `to`, null while…
 
 ### `frontend/src/utils/playlistEntries.test.js`
 
