@@ -10,6 +10,7 @@ import gc
 import os
 import struct
 import time
+import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -316,8 +317,8 @@ def rig(tmp_path: Path, monkeypatch):
     def sync() -> dict:
         return list(engine.sync_playlists(profile, ["all"], ["library_one"]))[-1]
 
-    def meta(mode="smart") -> dict:
-        opts = modes.SyncOptions.parse(mode, "pc")
+    def meta(mode="smart", categories=None, dry_run=False) -> dict:
+        opts = modes.SyncOptions.parse(mode, "pc", categories, dry_run)
         return list(engine.sync_metadata(profile, ["library_one"], opts))[-1]
 
     def on_stick(track: dict) -> list[tuple]:
@@ -335,6 +336,8 @@ def rig(tmp_path: Path, monkeypatch):
     assert sync()["stage"] == "complete"
     yield SimpleNamespace(
         source=source,
+        engine=engine,
+        profile=profile,
         tracks=source.tracks,
         sync=sync,
         meta=meta,
@@ -399,6 +402,114 @@ def test_a_failed_cue_load_clears_nothing_on_the_stick(rig, how, caplog) -> None
     assert [rig.on_stick(t) for t in rig.tracks] == WANT
     assert rig.anlz() == before
     assert "could not be loaded" in caplog.text
+    assert done["warnings"] == [usb_cues.failed_load_warning(3, 3)]
+
+
+def _fail(tracks: list[dict]) -> None:
+    for t in tracks:
+        t.update(cues=[], cues_failed=True)
+
+
+def test_a_failed_cue_load_is_told_with_its_numbers() -> None:
+    start = "Cues of 3 track(s) could not be loaded from the library, "
+    kept, none = "of them keep the cues they have on the stick", "had none on the stick to keep"
+    assert usb_cues.failed_load_warning(3, 3) == f"{start}3 {kept}"
+    assert usb_cues.failed_load_warning(3, 1) == f"{start}1 {kept}, 2 {none}"
+    assert usb_cues.failed_load_warning(3, 0) == f"{start}3 {none}"
+
+
+def test_a_metadata_sync_that_writes_nothing_tells_it_too(rig) -> None:
+    _set_cues(rig)
+    rig.sync()
+    assert rig.meta()["warnings"] == []
+    _fail(rig.tracks[:2])
+    before = rig.all_files()
+    done = rig.meta()
+    assert done["message"].startswith("Nothing to write"), done
+    assert rig.all_files() == before
+    assert done["warnings"] == [usb_cues.failed_load_warning(2, 2)]
+
+
+def test_a_track_new_on_the_stick_has_no_cues_there_to_keep(rig, tmp_path) -> None:
+    root = tmp_path / "stick" / "PIONEER" / "USBANLZ"
+    for part in sorted(root.rglob("ANLZ0000.*")):
+        part.unlink()
+    _fail(rig.tracks[:2])
+    assert rig.sync()["warnings"] == [usb_cues.failed_load_warning(2, 0)]
+
+
+def test_empty_cue_lists_on_the_stick_are_no_cues_to_keep(rig) -> None:
+    """The usual track has none: only those with a cue there count as kept."""
+    _fail(rig.tracks)
+    none = [usb_cues.failed_load_warning(3, 0)]
+    assert rig.meta(dry_run=True)["warnings"] == none
+    done = rig.meta()
+    assert done["message"].startswith("Nothing to write"), done
+    assert done["warnings"] == none
+    assert rig.sync()["warnings"] == none
+
+
+@pytest.mark.parametrize("how", ["sync", "smart"])
+def test_only_tracks_with_a_cue_on_the_stick_count_as_kept(rig, how) -> None:
+    rig.tracks[0].update(cues=[_live(-1, 9_000)], cues_failed=False)
+    rig.sync()
+    _fail(rig.tracks)
+    rig.tracks[1]["genre"] = "Changed"  # the stick is written
+    one = [usb_cues.failed_load_warning(3, 1)]
+    assert rig.meta(dry_run=True)["warnings"] == one
+    assert (rig.sync() if how == "sync" else rig.meta())["warnings"] == one
+
+
+def test_the_preview_and_the_sync_agree_when_the_anlz_files_are_gone(rig, tmp_path) -> None:
+    _set_cues(rig)
+    rig.sync()
+    for part in sorted((tmp_path / "stick" / "PIONEER" / "USBANLZ").rglob("ANLZ0000.*")):
+        part.unlink()
+    _fail(rig.tracks[:2])
+    none = [usb_cues.failed_load_warning(2, 0)]
+    assert rig.meta(dry_run=True)["warnings"] == none
+    # A sync of the ratings alone writes nothing here and has nothing to say about cues.
+    ratings = rig.meta(categories=["ratings"])
+    assert ratings["message"].startswith("Nothing to write"), ratings
+    assert ratings["warnings"] == []
+    assert rig.sync()["warnings"] == none
+
+
+def test_a_ratings_sync_speaks_of_cues_only_when_it_rewrites_the_files(rig) -> None:
+    _set_cues(rig)
+    rig.sync()
+    _fail(rig.tracks)
+    assert rig.meta(categories=["ratings"])["warnings"] == []
+    rig.tracks[0]["rating"] = 4
+    kept = [usb_cues.failed_load_warning(3, 3)]
+    assert rig.meta(categories=["ratings"], dry_run=True)["warnings"] == kept
+    assert rig.meta(categories=["ratings"])["warnings"] == kept
+
+
+@pytest.mark.parametrize("sync_mode", ["full", "playlists_only", "metadata_only"])
+def test_sync_all_tells_it_for_each_stick(rig, monkeypatch, sync_mode) -> None:
+    from app import usb_manager as um
+
+    _set_cues(rig)
+    rig.sync()
+    _fail(rig.tracks)
+    stick = {
+        **rig.profile,
+        "device_id": "CLUB",
+        "label": "CLUB",
+        "connected": True,
+        "sync_mode": sync_mode,
+        "sync_playlists": ["all"],
+        "library_types": ["library_one"],
+    }
+    monkeypatch.setattr(um.UsbDetector, "scan", staticmethod(lambda: []))
+    monkeypatch.setattr(um.UsbProfileManager, "get_profiles", staticmethod(lambda: [stick]))
+    monkeypatch.setattr(um.UsbProfileManager, "resolve_connected", staticmethod(lambda _id: stick))
+    monkeypatch.setattr(um, "UsbSyncEngine", lambda *_a, **_k: rig.engine)
+    monkeypatch.setattr(rig.engine, "_sync_library_legacy", lambda *_a, **_k: iter(()))
+    last = list(um.UsbActions.update_all("unused"))[-1]
+    assert last["stage"] == "complete", last
+    assert last["warnings"] == [f"CLUB: {usb_cues.failed_load_warning(3, 3)}"]
 
 
 @pytest.mark.parametrize("field", ["artist", "title"])
@@ -453,6 +564,22 @@ def test_the_stick_lists_are_found_by_path_when_the_ids_are_new(rig, tmp_path) -
     found = usb_cues.stick_cue_tags(root, [("x", path.upper()), ("y", "/Contents/none.mp3")])
     assert set(found) == {"x"}
     assert found["x"][".DAT"] == _lists(dat.read_bytes())
+
+
+@pytest.mark.parametrize("in_file", ["composed", "decomposed"])
+def test_the_stick_lists_are_found_under_the_other_spelling_of_a_path(tmp_path, in_file) -> None:
+    """Decomposed umlaut, backslashes, no leading slash: still the same file."""
+    composed = "/Contents/Künstler/Übermut/Übermut.mp3"
+    decomposed = unicodedata.normalize("NFD", composed).replace("/", "\\").lstrip("\\")
+    path, asked = composed, decomposed
+    if in_file == "decomposed":
+        path, asked = asked, path
+    src = _source_trio(tmp_path / "pc")
+    src_dat = src if src.suffix == ".DAT" else src / "ANLZ0000.DAT"
+    cues = _tags_of([_live(0, 1_234)])
+    ux.export_trio(src_dat, tmp_path / "stick" / "P000" / "00000001", path, cue_tags=cues)
+    found = usb_cues.stick_cue_tags(tmp_path / "stick", [("x", asked)])
+    assert found["x"][".DAT"] == cues[".DAT"]
 
 
 # ── cue conflicts: the library's edit time against the stick file ────────
