@@ -2320,6 +2320,7 @@ USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/export
 - `TrackNames` — Which track keeps the plain file name when several ask for one stick path.
 - `  TrackNames.dest()` — The path of this track, `raw` when it shares it with nobody.
 - `  TrackNames.is_shared()` — True when the file name alone does not tell this track from another one.
+- `  TrackNames.files_left_out()` — Stick paths of library tracks outside this sync, for `relocate_audio_files`.
 - `  TrackNames.settle()` — Decide for `(track id, PC file, asked path)` of every library track.
 - `  TrackNames.stay()` — For a sync that copies no audio: a track without a file of its own keeps the
 - `relocate_audio_files()` — Move audio already on the stick to its new destination instead of re-copying it.
@@ -9631,6 +9632,8 @@ A track whose PC file is out of reach keeps the file the last sync put on the st
 - `test_paths_that_cannot_be_read_back_forget_the_earlier_files()`
 - `test_twin_does_not_take_the_file_of_a_track_outside_the_sync()`
 - `test_renamed_track_that_comes_back_moves_its_own_file_not_the_twins()`
+- `test_twin_does_not_take_the_file_after_an_xml_library_got_new_ids()`
+- `test_renamed_track_with_a_new_id_moves_its_own_file_not_the_twins()`
 - `test_file_of_a_track_deleted_from_the_library_moves_to_its_new_entry()` — Imported again under another artist: moved as before, not a second copy.
 - `test_file_missing_on_the_stick_too_gives_an_empty_path()`
 - `test_paths_recorded_for_another_library_are_not_used()`
@@ -9748,6 +9751,7 @@ Tests for the USB relocation pass (`app/usb_one_library.py`).
 - `TestLegacySyncWiring`
 - `  TestLegacySyncWiring.test_relocate_before_copy_reports_a_move()`
 - `  TestLegacySyncWiring.test_file_of_a_track_outside_the_sync_stays()` — Track 1 is not in this sync, track 2 has the same bytes and file name.
+- `  TestLegacySyncWiring.test_file_of_a_track_outside_the_sync_stays_with_new_xml_ids()` — The XML library has other ids than the track file on the stick.
 - `  TestLegacySyncWiring.test_relocate_before_copy_is_silent_when_nothing_moves()`
 - `  TestLegacySyncWiring.test_streaming_pseudo_path_rule()`
 - `  TestLegacySyncWiring.test_streaming_pseudo_paths_are_ignored()`
@@ -9772,6 +9776,7 @@ Tests for the USB relocation pass (`app/usb_one_library.py`).
 - `  TestSlotPruning.test_a_failed_slot_does_not_delete_a_populated_row()`
 - `TestLegacyStickFileName` — The legacy rekordbox.xml pass names the stick file like the OneLibrary pass.
 - `  TestLegacyStickFileName.legacy()`
+- `  TestLegacyStickFileName.test_file_of_a_track_outside_the_playlist_stays()` — Track 1 is not in the playlist, track 2 has the same bytes and file name.
 - `  TestLegacyStickFileName.test_a_case_only_lag_does_not_rename_the_stick_file()`
 - `  TestLegacyStickFileName.test_a_stale_name_does_not_put_a_second_copy_on_the_stick()`
 - `  TestLegacyStickFileName.test_file_name_l_is_only_the_fallback()`

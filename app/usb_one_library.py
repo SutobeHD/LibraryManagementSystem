@@ -830,6 +830,8 @@ class TrackNames:
         # The same keys -> the asked path as it was spelled.
         self._asked: dict[tuple[str, str], Path] = {}
         self._shared: set[str] = set()
+        # Every track of the last `settle()` -> the path it asked for.
+        self._library: dict[str, Path] = {}
 
     def dest(self, track_id: Any, raw: Path) -> Path:
         """The path of this track, `raw` when it shares it with nobody."""
@@ -839,6 +841,23 @@ class TrackNames:
         """True when the file name alone does not tell this track from another one."""
         return str(track_id) in self._shared
 
+    def files_left_out(self, everyone: Iterable[Any], synced: Iterable[Any]) -> list[str]:
+        """Stick paths of library tracks outside this sync, for `relocate_audio_files`.
+
+        `usb_history.files_left_out` knows them by track id. An XML library can come back
+        with other ids, so there the path a track of the last `settle()` leads to counts too.
+        """
+        ids = {str(tid) for tid in synced}
+        pioneer = self.contents.parent / "PIONEER"
+        paths = usb_history.files_left_out(pioneer, self.library_id, everyone, ids)
+        if not self.stable_ids:
+            paths += [
+                "/" + self.dest(tid, raw).relative_to(self.contents.parent).as_posix()
+                for tid, raw in self._library.items()
+                if tid not in ids
+            ]
+        return paths
+
     def settle(
         self, tracks: Iterable[tuple[Any, str, Path]], planned: Collection[str] | None = None
     ) -> None:
@@ -847,8 +866,10 @@ class TrackNames:
         `planned`: the ids this sync writes, None for all of them.
         """
         groups: dict[str, list[tuple[str, str, Path]]] = {}
+        self._library = {}
         for tid, source, raw in tracks:
             if source and self.contents in Path(raw).parents:
+                self._library[str(tid)] = Path(raw)
                 key = usb_history.path_key(str(raw))
                 groups.setdefault(key, []).append((str(tid), str(source), Path(raw)))
         last: dict[str, str] = {}
@@ -1078,7 +1099,7 @@ def relocate_audio_files(
     this pass.
 
     `left_out`: stick paths of tracks that are not in this plan but still count on their
-    file (`usb_history.files_left_out`). Such a file is neither moved nor deleted.
+    file (`TrackNames.files_left_out`). Such a file is neither moved nor deleted.
 
     Report keys: `relocated`, `copied` (copy-and-verify fallback), `skipped`,
     `collisions`, `errors`, `bytes_moved`, `bytes_copied`, `duplicates_removed`,
@@ -1627,11 +1648,8 @@ class OneLibraryUsbWriter:
                 planned,
                 contents_dir=self.music_dir,
                 names=self._names,
-                left_out=usb_history.files_left_out(
-                    self.pioneer,
-                    self._library_id,
-                    (t.get("id") for t in library),
-                    (t.get("id") for t in all_tracks),
+                left_out=self._track_names.files_left_out(
+                    (t.get("id") for t in library), (t.get("id") for t in all_tracks)
                 ),
             )
             if any(reloc[k] for k in ("relocated", "copied", "collisions", "errors")):

@@ -425,12 +425,52 @@ def test_twin_does_not_take_the_file_of_a_track_outside_the_sync(tmp_path, lib, 
     assert _rows(stick) == first
 
 
-def test_renamed_track_that_comes_back_moves_its_own_file_not_the_twins(tmp_path, lib):
-    source, stick = lib(3), tmp_path / "stick"
+@pytest.mark.parametrize("mode", ["live", "xml"])
+def test_renamed_track_that_comes_back_moves_its_own_file_not_the_twins(tmp_path, lib, mode):
+    source, stick = lib(3, mode), tmp_path / "stick"
     a, twin, first = _twins(source, stick)
     old_twin, old_a = (stick / first[t["title"]]["path"].lstrip("/") for t in (twin, a))
     # Without a rule the first path in the alphabet goes: that is the other one's.
     assert str(old_a) < str(old_twin)
+    twin.update(artist="Renamed", title="New")
+
+    _sync(stick, source, playlist_filter=["Twin"])
+    assert _rows(stick)["New"]["path"] == f"/Contents/Renamed/New/{old_twin.name}"
+    assert old_a.is_file() and not old_twin.exists()
+
+
+def _new_ids(source, ids: list[str]) -> None:
+    """The XML library comes back with other track ids."""
+    new = dict(zip((t["id"] for t in source.tracks), ids, strict=True))
+    for t in source.tracks:
+        t["id"] = new[t["id"]]
+    for p in source.playlists:
+        p["track_ids"] = [new[tid] for tid in p["track_ids"]]
+
+
+@pytest.mark.parametrize("own_copy", [True, False], ids=["twin has its copy", "twin has none"])
+@pytest.mark.parametrize("reused", [True, False], ids=["ids swapped", "new ids"])
+def test_twin_does_not_take_the_file_after_an_xml_library_got_new_ids(
+    tmp_path, lib, own_copy, reused
+):
+    source, stick = lib(3, "xml"), tmp_path / "stick"
+    a, twin, first = _twins(source, stick)
+    if not own_copy:
+        (stick / first[twin["title"]]["path"].lstrip("/")).unlink()
+    _new_ids(source, [twin["id"], a["id"], "903"] if reused else ["901", "902", "903"])
+
+    for _ in range(2):  # the first one can drop the old entry from the track file
+        _sync(stick, source, playlist_filter=["Twin"])
+        assert _rows(stick)[twin["title"]]["path"] == first[twin["title"]]["path"]
+        assert all((stick / r["path"].lstrip("/")).is_file() for r in first.values())
+
+
+def test_renamed_track_with_a_new_id_moves_its_own_file_not_the_twins(tmp_path, lib):
+    source, stick = lib(3, "xml"), tmp_path / "stick"
+    a, twin, first = _twins(source, stick)
+    old_twin, old_a = (stick / first[t["title"]]["path"].lstrip("/") for t in (twin, a))
+    assert str(old_a) < str(old_twin)
+    _new_ids(source, ["901", "902", "903"])
     twin.update(artist="Renamed", title="New")
 
     _sync(stick, source, playlist_filter=["Twin"])

@@ -729,6 +729,33 @@ class TestLegacySyncWiring:
         assert kept.exists() is everyone
         assert bool(events) is not everyone
 
+    @pytest.mark.parametrize("everyone", [True, False], ids=["in library", "deleted"])
+    def test_file_of_a_track_outside_the_sync_stays_with_new_xml_ids(
+        self, tmp_path: Path, stick: Path, everyone: bool
+    ) -> None:
+        """The XML library has other ids than the track file on the stick."""
+        from app import usb_history
+        from app.usb_manager import UsbSyncEngine
+
+        engine = UsbSyncEngine(
+            local_db_path=str(tmp_path / "library.xml"),
+            usb_drive=str(stick),
+            filesystem="NTFS",
+        )
+        local = _write(tmp_path / "pc" / "track.aiff", BLOCK)
+        kept = _write(engine._get_safe_dest_path("One", "T", "track.aiff"), BLOCK)
+        (stick / "PIONEER").mkdir(exist_ok=True)
+        rel = "/" + kept.relative_to(stick).as_posix()
+        usb_history.save_stick_tracks(stick / "PIONEER", engine.track_names.library_id, {"1": rel})
+        twin = {"id": "12", "path": str(local), "artist": "Two", "title": "T"}
+        other = {"id": "11", "path": str(tmp_path / "off" / "track.aiff"), "artist": "One"}
+        library = [{**other, "title": "T"}, twin] if everyone else [twin]
+        engine.settle_track_names(library, planned={"12"})
+
+        list(engine._relocate_before_copy([twin], library))
+
+        assert kept.exists() is everyone
+
     def test_relocate_before_copy_is_silent_when_nothing_moves(
         self, tmp_path: Path, stick: Path
     ) -> None:

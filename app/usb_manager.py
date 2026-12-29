@@ -2266,7 +2266,7 @@ class UsbSyncEngine:
     ) -> Generator[dict, None, None]:
         """Run the relocation pass over `(local source, USB destination)` pairs.
 
-        `left_out`: stick paths of tracks outside this sync (`_files_left_out`).
+        `left_out`: stick paths of tracks outside this sync (`TrackNames.files_left_out`).
 
         Yields one progress event only when something actually happened — the
         counts come from the pass itself, never from an assumption.
@@ -2301,12 +2301,6 @@ class UsbSyncEngine:
                 "report": report,
             }
 
-    def _files_left_out(self, everyone: Iterable[Any], synced: Iterable[Any]) -> list[str]:
-        """Files on the stick that belong to library tracks which are not in this sync."""
-        from .usb_history import files_left_out
-
-        return files_left_out(self.usb_pioneer, self.track_names.library_id, everyone, synced)
-
     def _relocate_before_copy(
         self, tracks: list[dict], library: list[dict] | None = None
     ) -> Generator[dict, None, None]:
@@ -2333,7 +2327,7 @@ class UsbSyncEngine:
                     ),
                 )
             )
-        left_out = self._files_left_out(
+        left_out = self.track_names.files_left_out(
             (t.get("id") for t in library or tracks), (t.get("id") for t in tracks)
         )
         yield from self._relocate_planned(planned, left_out)
@@ -2554,7 +2548,7 @@ class UsbSyncEngine:
                         ),
                     )
                 )
-            left_out = self._files_left_out(
+            left_out = self.track_names.files_left_out(
                 (t.id for t in contents), (t.id for t in tracks_to_export)
             )
             yield from self._relocate_planned(relocation_plan, left_out)
