@@ -110,6 +110,7 @@
 | `app/services.py` | *(no module docstring)* |
 | `app/sidecar.py` | Legacy ``app_data.json`` store — READ-ONLY, kept only for a one-shot import. |
 | `app/smart_list_rules.py` | Rules of Rekordbox's intelligent playlists: model, codec, evaluator and converter. |
+| `app/smart_list_store.py` | The one place that writes smart playlists (Rekordbox: intelligent playlists). |
 | `app/smart_playlist_engine.py` | Smart-Playlist evaluator. |
 | `app/smart_rename.py` | Smart-rename: audio files on disk from a token pattern, library row follows the file. |
 | `app/soundcloud_api.py` | SoundCloud API client — playlists, likes, per-artist catalogue, and track search. |
@@ -576,6 +577,7 @@
 | `tests/test_smart_list_model.py` | The rule table of the editor (frontend/src/utils/smartListModel.js) against the backend. |
 | `tests/test_smart_list_perf.py` | Time budgets of the smart-list evaluator (plan: "Performance Budget"). |
 | `tests/test_smart_list_rules.py` | Rule model + codec of Rekordbox's intelligent playlists (app/smart_list_rules.py). |
+| `tests/test_smart_list_store.py` | The writer of smart playlists (app/smart_list_store.py), against a stand-in for rbox. |
 | `tests/test_smart_playlist_engine.py` | Tests for app/smart_playlist_engine.py — the smart-playlist rule evaluator. |
 | `tests/test_smart_rename.py` | Smart-rename: the library row follows the file, names match the preview. |
 | `tests/test_soundcloud_api.py` | Tests for `app/soundcloud_api.py`. |

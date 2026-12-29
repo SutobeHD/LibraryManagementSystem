@@ -1940,6 +1940,17 @@ Rules of Rekordbox's intelligent playlists: model, codec, evaluator and converte
 - `evaluate()` — The tracks the rule matches, in their order; the dicts themselves, no copies.
 - `from_app_criteria()` — Convert a rule of the app's old editor (``Field`` ids) to Rekordbox's format.
 
+### `app/smart_list_store.py`
+
+The one place that writes smart playlists (Rekordbox: intelligent playlists).
+
+- `SmartListWriteRefused` — Not written, nothing changed.
+- `SmartListWriteFailed` — A write broke off.
+- `ReplaceResult` — ``replaced`` False: changed in place, both ids are the same.
+- `edit_mode()` — ``in_place`` once the app's own database layer is active and can update a rule.
+- `create()` — Create a smart list at the end of folder ``parent_id`` (None / ROOT: top level).
+- `replace()` — Give smart list ``pid`` a new rule; name, folder and position stay.
+
 ### `app/smart_playlist_engine.py`
 
 Smart-Playlist evaluator.
@@ -2188,6 +2199,7 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbProfileManager.keeps_stored_drive()` — True when a profile save must not move the stored profile to ``requested``.
 - `  UsbProfileManager.save_profile()`
 - `  UsbProfileManager.delete_profile()`
+- `  UsbProfileManager.remap_playlist_id()` — Let every profile that syncs playlist ``old_id`` sync ``new_id`` instead.
 - `  UsbProfileManager.prune_duplicates()` — Collapse duplicate profiles + migrate to current device IDs.
 - `  UsbProfileManager.get_settings()`
 - `  UsbProfileManager.save_settings()`
@@ -8349,6 +8361,50 @@ Rule model + codec of Rekordbox's intelligent playlists (app/smart_list_rules.py
 - `test_random_rules_round_trip()`
 - `test_random_damage_never_raises_anything_else()`
 - `test_module_imports_standard_library_only()`
+
+### `tests/test_smart_list_store.py`
+
+The writer of smart playlists (app/smart_list_store.py), against a stand-in for rbox.
+
+- `FakeRbox` — Rows in memory, written to ``master.db`` as JSON, nodes in the XML.
+- `  FakeRbox.add()`
+- `  FakeRbox.create_playlist_node()`
+- `  FakeRbox.delete_playlist()`
+- `  FakeRbox.move_playlist()`
+- `  FakeRbox.get_playlist_by_id()`
+- `  FakeRbox.get_playlist_children()`
+- `  FakeRbox.get_playlists()`
+- `  FakeRbox.playlist_xml_path()`
+- `  FakeRbox.written()`
+- `  FakeRbox.order()`
+- `rekordbox()` — ``running`` answers the one check the store asks.
+- `live()` — Three lists and a folder on the top level, two smart lists in the folder.
+- `test_create_writes_attribute_4()`
+- `test_create_refuses_a_parent_that_is_no_folder()`
+- `test_create_failure_leaves_nothing_behind()`
+- `test_replace_order()`
+- `test_replace_keeps_the_place_among_numbers_with_gaps()`
+- `test_replace_rollback()`
+- `test_replace_reads_the_new_list_back_before_the_delete()` — A row that differs from what was sent counts as a failed write.
+- `test_replace_says_when_the_new_list_could_not_be_removed()`
+- `test_replace_delete_that_reports_an_error_but_happened()` — The old row is gone: the new list is the only one left and must stay.
+- `test_replace_never_deletes_the_new_list_when_the_old_one_is_gone()` — The database stops answering for one list right after the delete.
+- `test_replace_failed_move_keeps_the_saved_list()`
+- `test_rekordbox_started_mid_request()` — Refused at the first check, and at the one after the backup.
+- `test_missing_playlist_xml_refused()`
+- `test_backup_once_per_session()`
+- `test_backup_is_made_again_when_the_set_was_deleted()`
+- `test_backup_failure_writes_nothing()`
+- `test_replace_refuses_non_smart_and_unknown()`
+- `test_rule_that_cannot_be_written_is_refused()`
+- `test_replace_remaps_usb_profiles()`
+- `test_remap_without_a_match_does_not_write()`
+- `test_replace_reports_profiles_that_could_not_be_saved()`
+- `own_layer()` — The own database layer: same handle plus one call that changes a rule.
+- `test_own_backend_updates_in_place()`
+- `test_edit_mode_without_the_own_layer()`
+- `test_own_backend_failure_keeps_the_old_rule()`
+- `test_logs_ids_and_counts_only()`
 
 ### `tests/test_smart_playlist_engine.py`
 

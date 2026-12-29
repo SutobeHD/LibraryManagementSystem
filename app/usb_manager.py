@@ -893,6 +893,27 @@ class UsbProfileManager:
         return False
 
     @classmethod
+    def remap_playlist_id(cls, old_id: str, new_id: str) -> int:
+        """Let every profile that syncs playlist ``old_id`` sync ``new_id`` instead.
+
+        For a smart list that got a new id on an edit: the old one would silently be
+        missing on the next sync. Order and all other ids stay. Returns the number of
+        profiles changed; without one the file is not written.
+        """
+        data = cls._load_all()
+        changed = 0
+        for profile in data.get("profiles", {}).values():
+            ids = profile.get("sync_playlists") or []
+            if any(str(pid) == str(old_id) for pid in ids):
+                profile["sync_playlists"] = [
+                    str(new_id) if str(pid) == str(old_id) else pid for pid in ids
+                ]
+                changed += 1
+        if changed:
+            cls._save_all(data)
+        return changed
+
+    @classmethod
     def prune_duplicates(cls, scan_results: list[dict] | None = None) -> int:
         """Collapse duplicate profiles + migrate to current device IDs.
 
