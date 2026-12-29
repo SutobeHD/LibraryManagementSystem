@@ -210,11 +210,12 @@ export function setActiveLoop(items, id, on, durationS) {
 }
 
 /**
- * The cues of an earlier library entry (`theirs`) in place of the own ones: new ids and no
- * `raw`, those belong to the old entry. Read-only cues stay with the entry they are in, and
- * only the first active loop stays active.
+ * The cues of an earlier library entry (`theirs`) in place of the own ones. Their ids and
+ * `raw` belong to the old entry and never come along: a cue this track has at the same place
+ * too keeps the own ones, and with them its Rekordbox colour, every other one is new.
+ * Read-only cues stay with the entry they are in, and only the first active loop stays active.
  * `{ items, taken, left }`: `left` counts the cues that do not fit this track. The list is
- * the same one when none of them fits. Without own cues in `theirs` (both counts 0) the
+ * the same one when none of them fits or nothing would change. Without own cues in `theirs` (both counts 0) the
  * user had removed them all: the own ones go here too.
  */
 export function takeOverCues(theirs, items, durationS) {
@@ -223,16 +224,24 @@ export function takeOverCues(theirs, items, durationS) {
     let left = 0;
     for (const { slot, in_ms, out_ms, name, active_loop, rgb, readonly } of theirs || []) {
         if (readonly) continue;
+        const own = items.find(
+            (c) =>
+                !c.readonly &&
+                c.slot === slot &&
+                c.in_ms === in_ms &&
+                (c.out_ms ?? null) === (out_ms ?? null) &&
+                !list.some((used) => used.id === c.id)
+        );
         const made = {
-            id: newCueId(),
+            id: own?.id ?? newCueId(),
             slot,
             in_ms,
             out_ms: out_ms ?? null,
             name,
             active_loop: !!active_loop && !list.some((c) => c.active_loop),
-            rgb: rgb ?? null,
+            rgb: rgb ?? own?.rgb ?? null,
             readonly: false,
-            raw: {},
+            raw: own?.raw ?? {},
         };
         const { cue } = checked(made, list, durationS);
         if (cue && list.length < MAX_CUES) {
@@ -240,7 +249,7 @@ export function takeOverCues(theirs, items, durationS) {
             taken += 1;
         } else left += 1;
     }
-    const same = taken ? false : left > 0 || list.length === items.length;
+    const same = taken ? sameCues(list, items) : left > 0 || list.length === items.length;
     return { items: same ? items : sorted(list), taken, left };
 }
 

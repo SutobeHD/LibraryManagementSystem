@@ -412,3 +412,26 @@ test('take over: new ids, no raw, the read-only cues of this entry stay', () => 
     const capped = takeOverCues(full, LIST, TRACK_S);
     assert.deepEqual([capped.items.length, capped.left], [MAX_CUES, 6]);
 });
+
+test('take over: a cue this track has too keeps its own id and Rekordbox colour', () => {
+    const old = { Kind: 1, Color: 1, ColorTableIndex: 5, ActiveLoop: null };
+    const theirs = [
+        cue('old-1', 0, 1000, { name: 'Renamed', raw: old }),
+        cue('old-2', -1, 5000, { raw: old }),
+        cue('old-3', 1, 8000, { out_ms: 9000, raw: old }),
+    ];
+    const { items, taken } = takeOverCues(theirs, LIST, TRACK_S);
+    assert.equal(taken, 3);
+    assert.deepEqual(byId(items, '11'), { ...LIST[0], name: 'Renamed' });
+    assert.deepEqual(byId(items, '12'), LIST[1]);
+    const loop = items.find((c) => c.slot === 1);
+    assert.match(loop.id, /^app-/, 'another end: not the same loop');
+    assert.deepEqual(loop.raw, {});
+    assert.ok(!JSON.stringify(items).includes('old-'), 'no row id of the earlier entry');
+    // Rekordbox can hold two memory cues at one place: no id twice.
+    const twins = takeOverCues([theirs[1], theirs[1]], LIST, TRACK_S).items;
+    assert.deepEqual([twins.length, new Set(twins.map((c) => c.id)).size], [3, 3]);
+    // Nothing would change: no edit is made.
+    const equal = LIST.map((c) => ({ ...c, id: `old-${c.id}`, raw: old }));
+    assert.equal(takeOverCues(equal, LIST, TRACK_S).items, LIST);
+});

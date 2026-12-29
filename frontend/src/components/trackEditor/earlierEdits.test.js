@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createEarlierEdits } from './earlierEdits.js';
+import { leftBehind } from './editorModel.js';
 import { createTurns } from './lostEdits.js';
 
 const LIB = 'live|C:/a/master.db';
@@ -71,8 +72,37 @@ test('earlier edits: Take over puts them in with one change', async () => {
     assert.deepEqual(log.told, ['1 cue taken over, 1 left out: they do not fit this track']);
     assert.deepEqual([...edits.taken(LIB)], [['9', ['1']]]);
     assert.equal(edits.taken('other').size, 0);
+    page.free = false; // it has edits now
     await offer();
     assert.equal(log.asked, 1);
+});
+
+test('earlier edits: offered again after Undo or Discard, until Not now', async () => {
+    const { log, page, edits, offer } = setup({ answers: [true, true, false] });
+    const before = page.items;
+    const leftNow = () =>
+        leftBehind([OLD], edits.taken(LIB), new Map(page.free ? [] : [['1', {}]]));
+    for (const times of [1, 2]) {
+        await offer();
+        page.free = false;
+        await offer();
+        assert.deepEqual([log.asked, log.changes], [times, times]);
+        assert.deepEqual(leftNow(), []);
+        Object.assign(page, { items: before, free: true });
+        assert.deepEqual(leftNow(), [OLD]);
+    }
+    await offer();
+    await offer();
+    assert.deepEqual([log.asked, log.changes], [3, 2]);
+});
+
+test('earlier edits: the same cues as here make no edit', async () => {
+    const { log, page, edits, offer } = setup({ theirs: [cue('x', 1, 1000)] });
+    await offer();
+    await offer();
+    assert.deepEqual([log.asked, log.changes, edits.taken(LIB).size], [1, 0, 0]);
+    assert.equal(page.items[0].id, 'rb-1');
+    assert.deepEqual(log.told, ['The earlier cues are the ones this track has already']);
 });
 
 test('earlier edits: Not now holds, twice at once asks once', async () => {

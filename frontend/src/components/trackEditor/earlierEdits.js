@@ -3,7 +3,7 @@ import { earlierEdit } from './editorModel.js';
 
 // Cue edits of an earlier library entry: after a new import the same file has a new id, and
 // its edits stay with the old one. Once per track and app start the user is asked whether
-// the new entry shall get them. Pure: dialog, backend and toasts are handed in.
+// the new entry shall get them, and once more when a take-over was undone or discarded. Pure: dialog, backend and toasts are handed in.
 
 const NONE = new Map();
 const cues = (n) => (n === 1 ? '1 cue' : `${n} cues`);
@@ -74,12 +74,16 @@ export function createEarlierEdits({ fetchCues, confirm, inTurn, tell }) {
         if (!done) return;
         if (!changed) {
             tell.info(
-                result.left
-                    ? 'None of the earlier cues fits this track'
-                    : 'The earlier edit had no cues, and this track has none either'
+                result.taken
+                    ? 'The earlier cues are the ones this track has already'
+                    : result.left
+                      ? 'None of the earlier cues fits this track'
+                      : 'The earlier edit had no cues, and this track has none either'
             );
             return;
         }
+        // Not `free` while it has the cues; after Undo or Discard it is asked again.
+        asked.delete(key);
         const old = String(row.content_id);
         const known = taken.get(library) || NONE;
         taken.set(library, new Map(known).set(old, [...(known.get(old) || []), trackId]));
