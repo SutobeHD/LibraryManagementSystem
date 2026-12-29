@@ -1063,7 +1063,7 @@ def test_live_rekordbox_xml_takes_the_kept_bpm_in_its_own_unit(tmp_path, monkeyp
         t.get("TrackID"): (t.get("AverageBpm"), t.get("Rating"))
         for t in ET.parse(usb / "PIONEER" / "rekordbox.xml").iter("TRACK")
     }
-    assert got == {"1": ("130.50", "4"), "2": ("128.00", "1")}
+    assert got == {"1": ("130.50", "204"), "2": ("128.00", "51")}
 
 
 # ── route ────────────────────────────────────────────────────────────────

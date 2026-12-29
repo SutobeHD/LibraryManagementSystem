@@ -9379,6 +9379,21 @@ What a USB sync, Sync All and Initialize report at the end is what happened.
 - `test_no_stick_connected_is_no_failure()`
 - `test_a_stick_refused_before_its_sync_counts()` — An error event of the resolve step, before or after the "device" event.
 
+### `tests/test_usb_xml_values.py`
+
+PIONEER/rekordbox.xml on the stick: stars, genre and colour as Rekordbox reads them.
+
+- `engine()`
+- `live()`
+- `test_live_rating_counts_51_per_star()`
+- `test_live_values_kept_on_the_stick_are_written_on_the_same_scale()` — The overlay holds the stick's stars and colour id, not XML values.
+- `test_live_genre_is_the_name_from_one_bulk_query()`
+- `test_live_colour_only_where_one_is_set()`
+- `test_live_bpm_and_key_stay_and_the_contents_view_reads_them()`
+- `test_colour_table_is_the_one_of_the_xml_library()`
+- `test_xml_library_rating_becomes_stars()`
+- `test_xml_library_writer_rating_and_colour()`
+
 ### `tests/test_validate_real_world.py`
 
 Unit tests for the pure helpers in scripts/validate_real_world.py.
