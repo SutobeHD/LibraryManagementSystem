@@ -102,6 +102,7 @@ import { openRememberedMode } from './utils/rememberedMode';
 import { followLibrary, libraryKeyOf } from './components/trackEditor/editorModel';
 import { onOpenTrackEditor } from './components/trackEditor/openTrackEditor';
 import { onLibrarySwitched, onLibraryTracksChanged } from './utils/libraryEvents';
+import useLibraryTrack from './utils/useLibraryTrack';
 import { isStatusFinal, nextLibraryStatus } from './utils/libraryStatus';
 import { refreshTrack } from './utils/trackRefresh';
 import {
@@ -813,8 +814,6 @@ const App = () => {
     // its refresh + search into it so the content area needs no own toolbar row.
     const [libraryNavSlot, setLibraryNavSlot] = useState(null);
     const [activeWorkspace, setActiveWorkspace] = useState('library');
-    const [activeTrack, setActiveTrack] = useState(null);
-    const [playerTrack, setPlayerTrack] = useState(null);
     // Own state: activeTrack changes on every row click.
     const [editorTrack, setEditorTrack] = useState(null);
     const [libraryStatus, setLibraryStatus] = useState({
@@ -823,6 +822,8 @@ const App = () => {
         tracks: 0,
         playlists: 0,
     });
+    const [activeTrack, setActiveTrack] = useLibraryTrack(libraryStatus);
+    const [playerTrack, setPlayerTrack] = useLibraryTrack(libraryStatus);
     const [isInitialLoading, setIsInitialLoading] = useState(false);
 
     // Keep-alive views visited so far (see KEEP_ALIVE_VIEWS). Updated during
@@ -1156,9 +1157,12 @@ const App = () => {
         if (libraryStatus.loaded) setIsInitialLoading(false);
     }, [libraryStatus.loaded]);
 
-    const handleTrackSelect = useCallback((track) => {
-        setActiveTrack(track);
-    }, []);
+    const handleTrackSelect = useCallback(
+        (track) => {
+            setActiveTrack(track);
+        },
+        [setActiveTrack]
+    );
     // Fired by the track menus; without clearing it the Player would restart on leaving.
     useEffect(
         () =>
@@ -1167,20 +1171,29 @@ const App = () => {
                 setPlayerTrack(null);
                 setActiveTab('track-editor');
             }),
-        []
+        [setPlayerTrack]
     );
-    const clearPlayerTrack = useCallback(() => setPlayerTrack(null), []);
+    const clearPlayerTrack = useCallback(() => setPlayerTrack(null), [setPlayerTrack]);
 
-    const handleTrackTaken = useCallback((track) => {
-        setActiveTrack((picked) => (picked === track ? null : picked));
-    }, []);
-    const handleTrackEdit = useCallback((track) => {
-        setActiveTrack(track);
-        setActiveTab('editor');
-    }, []);
-    const handlePlayTrack = useCallback((track) => {
-        setPlayerTrack(track);
-    }, []);
+    const handleTrackTaken = useCallback(
+        (track) => {
+            setActiveTrack((picked) => (picked === track ? null : picked));
+        },
+        [setActiveTrack]
+    );
+    const handleTrackEdit = useCallback(
+        (track) => {
+            setActiveTrack(track);
+            setActiveTab('editor');
+        },
+        [setActiveTrack]
+    );
+    const handlePlayTrack = useCallback(
+        (track) => {
+            setPlayerTrack(track);
+        },
+        [setPlayerTrack]
+    );
 
     // Smart Rename / Batch Comment: the editor and the player keep the selected row.
     useEffect(
@@ -1189,7 +1202,7 @@ const App = () => {
                 setActiveTrack((track) => refreshTrack(track, changes));
                 setPlayerTrack((track) => refreshTrack(track, changes));
             }),
-        []
+        [setActiveTrack, setPlayerTrack]
     );
 
     const workspaces = useMemo(() => buildWorkspaces(libraryStatus), [libraryStatus]);

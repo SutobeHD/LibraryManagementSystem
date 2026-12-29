@@ -3836,6 +3836,16 @@ The stick USB Settings opens with: the first connected one that is registered, b
 
 USB Settings: which stick is preselected, and what an unregistered one says.
 
+### `frontend/src/utils/useLibraryTrack.js`
+
+A track the App holds outside the views (mini-player, the pick for the Studio).
+
+- `useLibraryTrack()` — A track the App holds outside the views (mini-player, the pick for the Studio).
+
+### `frontend/src/utils/useLibraryTrack.test.js`
+
+node --test frontend/src/utils/useLibraryTrack.test.js
+
 ### `frontend/src/utils/useShownPlayback.js`
 
 The play state of a view that stays mounted while another tab is open (main.jsx KEEP_ALIVE_VIEWS).
