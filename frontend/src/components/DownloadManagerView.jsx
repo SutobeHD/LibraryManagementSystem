@@ -1,5 +1,10 @@
 import React, { useState, useMemo } from 'react';
-import { useTaskPolling, IMPORT_TASKS_ENDPOINT, SC_TASKS_ENDPOINT } from '../hooks/useTaskPolling';
+import {
+    IMPORT_TASKS_ENDPOINT,
+    isAnyTaskRunning,
+    SC_TASKS_ENDPOINT,
+    useTaskPolling,
+} from '../hooks/useTaskPolling';
 import RecognitionPanel from './downloads/RecognitionPanel';
 import { formatBadge } from '../utils/downloadFormat';
 import { useContextMenu } from './shared/ContextMenu';
@@ -344,6 +349,8 @@ const DownloadManagerView = () => {
     const scTasks = (autoRefresh ? scPoll.data : pausedSnapshot.sc) || NO_TASKS;
     const importTasks = (autoRefresh ? importPoll.data : pausedSnapshot.imp) || NO_TASKS;
 
+    const liveSpins = autoRefresh && (isAnyTaskRunning(scTasks) || isAnyTaskRunning(importTasks));
+
     const toggleAutoRefresh = () =>
         setPausedSnapshot((prev) =>
             prev === null ? { sc: scPoll.data || {}, imp: importPoll.data || {} } : null
@@ -446,7 +453,7 @@ const DownloadManagerView = () => {
                         >
                             <Loader2
                                 size={11}
-                                className={autoRefresh ? 'inline animate-spin mr-1' : 'inline mr-1'}
+                                className={liveSpins ? 'inline animate-spin mr-1' : 'inline mr-1'}
                             />
                             {autoRefresh ? 'Live' : 'Pausiert'}
                         </button>

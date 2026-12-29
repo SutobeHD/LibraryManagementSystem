@@ -153,14 +153,19 @@
 | File | Purpose |
 |------|---------|
 | `frontend/src/api/api.js` | ─── EC2: Runtime detection of Tauri context ─────────────────────────────────── |
+| `frontend/src/api/apiSessionRestart.test.js` | node --test frontend/src/api/apiSessionRestart.test.js The real axios instance of api.js against a small HTTP… |
 | `frontend/src/api/backendRestart.js` | Restart the Python backend and move the UI over to the new process. |
 | `frontend/src/api/backendRestart.test.js` | waitForBackend and the session token: a page opened before the backend runs must send its first calls with th… |
 | `frontend/src/api/metadataFixer.js` | metadataFixer — HTTP surface of the metadata (artist/title) fixer. |
 | `frontend/src/api/quality.js` | Quality audit A-D — `/api/quality/*` (app/quality_audit/routes.py). |
 | `frontend/src/api/qualityPages.js` | Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX rows per request and answers 422… |
 | `frontend/src/api/qualityPages.test.js` | fetchRowPages: the quality view's "Show more" grew one request's `limit` past the route's PAGE_MAX = 2000 and… |
+| `frontend/src/api/restoreLibrary.js` | restoreLibrary — put a restarted backend back into the UI's library mode and XML file. |
 | `frontend/src/api/scRefreshClassification.js` | scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means. |
 | `frontend/src/api/scRefreshClassification.test.js` | node --test frontend/src/api/scRefreshClassification.test.js Pure predicate — no DOM, no axios, no resolver n… |
+| `frontend/src/api/sessionRecovery.js` | sessionRecovery — carry on after the backend was restarted from outside the UI. |
+| `frontend/src/api/sessionRecovery.test.js` | node --test frontend/src/api/sessionRecovery.test.js A backend restarted from outside the page must not leave… |
+| `frontend/src/api/sessionToken.js` | Where the session token of the running backend comes from, and what the UI does |
 | `frontend/src/audio/AudioRegion.js` | AudioRegion - Core data structure for non-destructive audio editing Each region represents a reference to a p… |
 | `frontend/src/audio/DawEngine.js` | DawEngine — Web Audio API Playback Engine Manages AudioContext lifecycle, audio loading, and region-based pla… |
 | `frontend/src/audio/DawState.js` | DawState — Central state management for the DJ Edit DAW. |
@@ -231,6 +236,8 @@
 | `frontend/src/components/import/importTasks.test.js` | node --test frontend/src/components/import/importTasks.test.js The import view's rows against GET /api/import… |
 | `frontend/src/components/metadataFixer/fixerModel.js` | fixerModel — the pure half of the metadata-fixer view (no React, no axios), so the selection rules are testab… |
 | `frontend/src/components/metadataFixer/fixerModel.test.js` | node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixe… |
+| `frontend/src/components/phraseBatchPoll.js` | What a failed GET /api/phrase/batch/status means for the poll loop of usePhraseBatch. |
+| `frontend/src/components/phraseBatchPoll.test.js` | node --test frontend/src/components/phraseBatchPoll.test.js Which failed status request ends the poll of a ph… |
 | `frontend/src/components/shared/contextMenuModel.js` | Pure helpers of the app-wide context-menu system (no React, no DOM globals at import), |
 | `frontend/src/components/shared/contextMenus.test.js` | node --test frontend/src/components/shared/contextMenus.test.js The app-wide context-menu system: the item mo… |
 | `frontend/src/components/shared/menuActions.js` | Side effects shared by context-menu items: clipboard, Explorer, external links. |
@@ -289,6 +296,8 @@
 | `frontend/src/utils/libraryEvents.test.js` | The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: r… |
 | `frontend/src/utils/libraryStatus.js` | What the App shows for an answer of GET /api/library/status. |
 | `frontend/src/utils/libraryStatus.test.js` | The top-bar track count ends at the backend's final number, not at a partial one. |
+| `frontend/src/utils/libraryStatusPoll.js` | How often the app asks GET /api/library/status while no library is loaded, and when an answer counts as news. |
+| `frontend/src/utils/libraryStatusPoll.test.js` | node --test frontend/src/utils/libraryStatusPoll.test.js The library status poll: what counts as news, how of… |
 | `frontend/src/utils/loadRetry.js` | Loads a list again when the backend did not answer in time. |
 | `frontend/src/utils/loadRetry.test.js` | Library lists are asked for again when the backend was too busy to answer. |
 | `frontend/src/utils/log.js` | Dev-only logging utility. |
@@ -337,7 +346,7 @@
 | `frontend/src/components/BatchEditBar.jsx` | *(no module docstring)* |
 | `frontend/src/components/BootScreen.jsx` | Start screen: covers the app until it is decided whether the remembered library mode opens or the user picks … |
 | `frontend/src/components/ConfirmModal.jsx` | Module-level subscriber registry so a single mounted <ConfirmModalRoot /> |
-| `frontend/src/components/DownloadManagerView.jsx` | Stage pipeline (in execution order) — covers BOTH SC-DL and local-import |
+| `frontend/src/components/DownloadManagerView.jsx` | *(no module docstring)* |
 | `frontend/src/components/DuplicateView.jsx` | *(no module docstring)* |
 | `frontend/src/components/FormatConverterView.jsx` | FormatConverterView — Library-wide audio format converter UI. |
 | `frontend/src/components/GenreSuggestions.jsx` | Genre suggestions from the genre atlas for one library track. |

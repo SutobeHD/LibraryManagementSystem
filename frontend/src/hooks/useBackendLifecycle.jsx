@@ -9,10 +9,9 @@ import {
     isTauriWindow,
     restartBackend,
 } from '../api/backendRestart';
+import { restoreLibrary } from '../api/restoreLibrary';
 import BackendExitedHint from '../components/BackendExitedHint';
-import { XML_IMPORT_TIMEOUT_MS } from '../config/constants';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
-import { libraryErrorText } from '../utils/xmlLibrary';
 
 /**
  * Keeps the App in step with the backend process.
@@ -41,36 +40,22 @@ export default function useBackendLifecycle({
     }, [appMode, libraryStatus]);
 
     useEffect(() => {
-        const onRestarted = async () => {
-            const before = statusRef.current;
+        // Resolves to false when the backend is not back in the UI's library mode.
+        const reloadLibrary = async () => {
             const mode = appModeRef.current;
+            const path = statusRef.current?.path;
+            const wasOpen = Boolean(statusRef.current?.loaded);
             setLibraryStatus((prev) => ({ ...prev, loaded: false }));
-            if (mode === 'live' || mode === 'xml') {
-                try {
-                    const slow = { timeout: XML_IMPORT_TIMEOUT_MS };
-                    const xmlPath = mode === 'xml' ? before?.path : null;
-                    const res = await api.get('/api/library/status');
-                    if (res.data?.mode !== mode) {
-                        await api.post('/api/library/mode', { mode, load: !xmlPath }, slow);
-                    }
-                    if (xmlPath) {
-                        const loaded = await api.post('/api/library/load', { path: xmlPath }, slow);
-                        if (
-                            loaded.data?.status !== 'success' &&
-                            loaded.data?.reason !== 'missing'
-                        ) {
-                            throw new Error(libraryErrorText(loaded, 'unknown error'));
-                        }
-                    }
-                } catch (err) {
-                    console.error('[useBackendLifecycle] library reload after restart failed', err);
-                    toast.error(
-                        `Backend restarted, but the library did not reload: ${libraryErrorText(err, 'unknown error')}`
-                    );
-                }
+            let cause = '';
+            const onError = (text) => (cause = text);
+            const restored = await restoreLibrary(api, { mode, path, wasOpen, onError });
+            if (!restored) {
+                toast.error(`Backend restarted, but the library did not reload: ${cause}`);
             }
             checkLibraryStatus();
+            return restored;
         };
+        const onRestarted = (event) => event.detail.waitFor(reloadLibrary());
         window.addEventListener(BACKEND_RESTARTED_EVENT, onRestarted);
         return () => window.removeEventListener(BACKEND_RESTARTED_EVENT, onRestarted);
     }, [setLibraryStatus, checkLibraryStatus]);

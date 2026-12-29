@@ -204,13 +204,12 @@ id = "download-manager-view"
 group = "Downloads"
 name = "Download-Manager"
 status = "shipped"
-test = "getestet"
-tested = "2026-12-01"
+test = "testen"
 desc = "Stage-Pipeline-Ansicht (Resolve -> Download -> Analyse -> ANLZ -> Playlist) für Downloads + Import."
 paths = ["frontend/src/components/DownloadManagerView.jsx"]
 routes = ["/api/soundcloud/tasks", "/api/import/tasks"]
 related = ["import-progress-banner", "sc-download-recognizer"]
-notes = "UI 2026-12-01 (feat/download-format-setting, Library-Kopie live): SC-Karten mit Format-Badge ('AAC → FLAC', 'AAC → WAV'), Status 'Import-Fehler' rot mit Grund und unter Fehler gezählt, Import-Retry -> Fertig mit Library-ID; Downloads mit gestubbtem SC-Netz, Analyse + Import echt. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+notes = "Fix 2026-12-28 (fix/pollstop): Live-Symbol dreht nur noch, wenn eine Task läuft; im UI noch nicht geprüft. UI 2026-12-01 (feat/download-format-setting, Library-Kopie live): SC-Karten mit Format-Badge ('AAC → FLAC', 'AAC → WAV'), Status 'Import-Fehler' rot mit Grund und unter Fehler gezählt, Import-Retry -> Fertig mit Library-ID; Downloads mit gestubbtem SC-Netz, Analyse + Import echt. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
 id = "import-progress-banner"

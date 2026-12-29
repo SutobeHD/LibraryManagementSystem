@@ -62,13 +62,9 @@ import { ConfirmModalRoot, confirmModal } from './components/ConfirmModal';
 import { PromptModalRoot, promptModal } from './components/PromptModal';
 import { AssignArtistModalRoot } from './components/artistHub/AssignArtistModal';
 import GlobalContextMenu from './components/shared/GlobalContextMenu';
+import { sameStatus, startStatusPoll } from './utils/libraryStatusPoll';
 import { log } from './utils/log';
-import {
-    HEARTBEAT_INTERVAL_MS,
-    LIBRARY_NOTICE_TOAST_MS,
-    LIBRARY_STATUS_INTERVAL_MS,
-    XML_IMPORT_TIMEOUT_MS,
-} from './config/constants';
+import { LIBRARY_NOTICE_TOAST_MS, XML_IMPORT_TIMEOUT_MS } from './config/constants';
 
 // SPEED: Lazy-load heavy views — only the active view is loaded into the bundle
 // const WaveformEditor = lazy(() => import('./components/WaveformEditor')); // Replaced by DjEditDaw
@@ -95,6 +91,7 @@ const QualityAuditView = lazy(() => import('./components/QualityAuditView'));
 
 import api from './api/api';
 import { waitForBackend } from './api/backendRestart';
+import { watchLibraryRestore } from './api/restoreLibrary';
 import { connectTaskPolling } from './hooks/useTaskPolling';
 import useBackendLifecycle from './hooks/useBackendLifecycle';
 import useLibraryNotices from './hooks/useLibraryNotices';
@@ -855,14 +852,19 @@ const App = () => {
     }, [activeTab]);
 
     const checkLibraryStatus = useCallback(async () => {
+        const mayShow = watchLibraryRestore();
         try {
             const res = await api.get('/api/library/status');
-            setLibraryStatus((prev) => nextLibraryStatus(prev, res.data));
+            // While a restarted backend is put back, it may still speak of another library.
+            if (!mayShow()) return res.data;
+            setLibraryStatus((prev) => sameStatus(prev, nextLibraryStatus(prev, res.data)));
             if (isStatusFinal(res.data)) {
                 setIsInitialLoading(false);
             }
+            return res.data;
         } catch (e) {
             console.error('Failed to check library status', e);
+            return null;
         }
     }, []);
 
@@ -1072,33 +1074,12 @@ const App = () => {
         }
     }, [dropActiveTrack, setPlayerTrack]);
 
-    // Not the status itself: a new object per answer would restart the heartbeat below.
+    // Not the status itself: a new object per answer would restart the poll below.
     const statusFinal = isStatusFinal(libraryStatus);
     useEffect(() => {
-        // SPEED: Heartbeat at 5s instead of 2s — sufficient for keepalive.
-        // Phase-1 auth-hardening: heartbeat is now a pure alive-only ping
-        // ({"status":"alive"}). Session-token bootstrap moved to
-        // frontend/src/api/api.js (Tauri IPC / dev-middleware fetch); this
-        // effect just keeps the sidecar's last_heartbeat fresh.
-        const hbInterval = setInterval(async () => {
-            try {
-                await api.post('/api/system/heartbeat');
-            } catch (e) {
-                /* backend offline */
-            }
-        }, HEARTBEAT_INTERVAL_MS);
-
-        const checkInterval = setInterval(() => {
-            if ((appMode === 'xml' || appMode === 'live') && !statusFinal) {
-                checkLibraryStatus();
-            }
-        }, LIBRARY_STATUS_INTERVAL_MS);
-
-        return () => {
-            clearInterval(hbInterval);
-            clearInterval(checkInterval);
-        };
-    }, [statusFinal, appMode, checkLibraryStatus]);
+        if ((appMode !== 'xml' && appMode !== 'live') || statusFinal) return undefined;
+        return startStatusPoll({ check: checkLibraryStatus, isInitialLoading });
+    }, [statusFinal, appMode, isInitialLoading, checkLibraryStatus]);
 
     // Reveal the Tauri window. Runs ONCE — it used to live in the effect
     // above, whose deps (appMode, libraryStatus.loaded) change during boot,
