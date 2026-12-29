@@ -13,7 +13,7 @@ import logging
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +23,12 @@ logger = logging.getLogger(__name__)
 LENGTH_TOLERANCE_S = 2.0
 #: The best stream SoundCloud serves is 256 kbps AAC (Go+); at this rate it is no gain.
 MIN_GOOD_KBPS = 256
-#: ``.m4a`` is not here: AAC or ALAC, and an ALAC file passes on its bitrate anyway.
+#: The same for AAC, whose rate is taken from size and length: a file made at 256 kbps comes
+#: out a little lower or higher (248 and up in a real library, AAC 160 with a cover at 205).
+MIN_GOOD_AAC_KBPS = 240
+#: Files whose row holds the PCM rate (1411/1536) whatever the file really has.
+AAC_EXTS = frozenset({".m4a", ".mp4", ".aac"})
+#: ``.m4a`` is not here: AAC or ALAC. ALAC passes on its real rate (``_with_real_rate``).
 LOSSLESS_EXTS = frozenset({".wav", ".aif", ".aiff", ".flac"})
 
 #: Typographic single/double quotes and en/em dash -> their ASCII form.
@@ -47,7 +52,19 @@ class LibraryHit:
 
     @property
     def good_enough(self) -> bool:
+        if self.path.suffix.lower() in AAC_EXTS:
+            return self.bitrate >= MIN_GOOD_AAC_KBPS
         return self.lossless or self.bitrate >= MIN_GOOD_KBPS
+
+
+def _with_real_rate(hit: LibraryHit) -> LibraryHit:
+    """An AAC hit with the rate of its file; 0, so not good enough, when it cannot be read."""
+    if hit.path.suffix.lower() not in AAC_EXTS:
+        return hit
+    from app.quality_audit.scanner import aac_file_kbps  # only when a title matches
+
+    rate = aac_file_kbps({"path": str(hit.path), "TotalTime": hit.length_s})
+    return replace(hit, bitrate=rate or 0)
 
 
 def _norm(text: object) -> str:
@@ -115,11 +132,12 @@ class LibraryIndex:
         key = _key(title, artist)
         if key is None or length <= 0:
             return None
-        hits = [
-            h
+        near = (
+            _with_real_rate(h)
             for h in self._by_key.get(key, ())
-            if h.good_enough and abs(h.length_s - length) <= LENGTH_TOLERANCE_S
-        ]
+            if abs(h.length_s - length) <= LENGTH_TOLERANCE_S
+        )
+        hits = [h for h in near if h.good_enough]
         # Duplicates in the library: the best file, then the first id.
         hits.sort(key=lambda h: (not h.lossless, -h.bitrate, h.track_id))
         # A row whose file is gone would put a dead track into the playlist.

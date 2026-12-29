@@ -330,6 +330,29 @@ def test_only_a_certain_match_in_good_quality_counts(tmp_path, over, asked, hit)
     assert (found is not None) is hit
 
 
+@pytest.mark.parametrize(
+    ("name", "kbps", "hit"),
+    [
+        ("weak.m4a", 96, False),
+        ("cover.M4A", 205, False),  # AAC 160 with a large cover
+        ("good.m4a", 250, True),  # AAC 256 averages a little below or above it
+        ("alac.m4a", 900, True),
+        ("weak.aac", 128, False),
+        ("gone.m4a", None, False),
+    ],
+)
+def test_an_aac_file_counts_with_its_real_rate(tmp_path, name, kbps, hit) -> None:
+    """Rekordbox stores 1411 for every .m4a, also for one of 96 kbps."""
+    index = _library(tmp_path, name=name, Bitrate=1411, TotalTime=2.0)
+    file = tmp_path / name
+    if kbps is None:
+        file.unlink()
+    else:
+        file.write_bytes(bytes(kbps * 1000 * 2 // 8))
+    found = index.find(**{**_SC, "duration_ms": 2_000})
+    assert (found.bitrate if found else None) == (kbps if hit else None)
+
+
 def test_a_library_track_is_linked_and_not_downloaded(downloader, db, pipeline, tmp_path) -> None:
     _loads, _analyses, loaded = pipeline
     library = _library(tmp_path)

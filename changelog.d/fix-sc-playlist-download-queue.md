@@ -6,7 +6,8 @@
   - Added: a playlist track that is already in the library is linked into
     `SC_<title>` instead of being downloaded and imported a second time. Only for
     a certain match: same title and artist, lengths within 2 seconds, the local
-    file lossless or at least 256 kbps, and no original offered by SoundCloud.
+    file lossless or at least 256 kbps, and no original offered by SoundCloud. An
+    `.m4a` counts with its real rate, not with the 1411 kbps Rekordbox stores for it.
   - Fixed: `SC_<title>` now keeps the SoundCloud order, whatever order the
     downloads finish in. Tracks you added yourself keep their order.
   - Fixed: "Erneut downloaden?" no longer starts a second download next to one

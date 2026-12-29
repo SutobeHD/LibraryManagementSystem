@@ -20,7 +20,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -480,6 +480,20 @@ def _size_kbps(size: int | None, length_s: float) -> int | None:
     if not size or length_s <= 0:
         return None
     return round(size * 8 / length_s / 1000)
+
+
+def aac_file_kbps(track: Mapping[str, Any]) -> int | None:
+    """Bitrate of an .m4a/.mp4/.aac row, by file size and length.
+
+    Rekordbox stores the PCM rate (1411/1536) for AAC. None: another format, no length,
+    or a file that cannot be read. An embedded cover counts too: a large one adds tens of
+    kbps, so AAC 160 can come out above 186.
+    """
+    path = str(track.get("path") or "")
+    if tiers.file_ext(path) not in tiers._AAC_EXTS:
+        return None
+    sig = probe.file_signature(path)
+    return _size_kbps(sig[0], float(track.get("TotalTime") or 0)) if sig else None
 
 
 def _known_origins(
