@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import ReactDOM from 'react-dom';
 import { X, Check, AlertTriangle } from 'lucide-react';
+import { dialogKeyAction, tabTarget } from '../utils/dialogKeys';
 
 // Module-level subscriber registry so a single mounted <ConfirmModalRoot />
 // instance fields every confirmModal() call from anywhere in the app.
@@ -75,28 +76,31 @@ const ConfirmDialog = ({ request, onDone }) => {
 
     useEffect(() => {
         const onKey = (e) => {
-            if (e.key === 'Escape') {
-                e.stopPropagation();
-                handleCancel();
-            } else if (e.key === 'Enter') {
-                // Tabbed to Discard, Cancel or the X: Enter presses that button, not Save.
-                if (
-                    request.discardLabel &&
-                    e.target !== confirmBtnRef.current &&
-                    dialogRef.current?.contains(e.target) &&
-                    e.target.closest('button')
-                ) {
-                    return;
+            if (e.key === 'Tab') {
+                const next = tabTarget(dialogRef.current, document.activeElement, e.shiftKey);
+                if (next) {
+                    e.preventDefault();
+                    next.focus();
                 }
-                e.stopPropagation();
-                handleConfirm();
+                return;
             }
+            const action = dialogKeyAction(e, dialogRef.current);
+            if (!action) return;
+            e.stopPropagation();
+            if (action === 'block') e.preventDefault();
+            else if (action === 'cancel') handleCancel();
+            else handleConfirm();
         };
         window.addEventListener('keydown', onKey);
-        // Autofocus the confirm button so Enter / Space work without tabbing.
-        setTimeout(() => confirmBtnRef.current?.focus(), 0);
         return () => window.removeEventListener('keydown', onKey);
-    }, [request, handleCancel, handleConfirm]);
+    }, [handleCancel, handleConfirm]);
+
+    // Autofocus the confirm button so Enter / Space work without tabbing. Only when the
+    // dialog opens: a changed radio choice must keep the focus on the radio list.
+    useEffect(() => {
+        const timer = setTimeout(() => confirmBtnRef.current?.focus(), 0);
+        return () => clearTimeout(timer);
+    }, []);
 
     const danger = request.danger;
     const confirmClasses = danger

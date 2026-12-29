@@ -3405,6 +3405,17 @@ Stale-token check of the 401 handler in api/api.js: a request sent before a back
 
 AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kick / Punch) - Mid: 400 Hz - 200…
 
+### `frontend/src/utils/dialogKeys.js`
+
+What a keydown means while a confirm dialog is open.
+
+- `dialogKeyAction()` — What a keydown means while a confirm dialog is open.
+- `tabTarget()` — Where Tab has to go so that the focus stays in the dialog.
+
+### `frontend/src/utils/dialogKeys.test.js`
+
+*(no module docstring)*
+
 ### `frontend/src/utils/downloadFormat.js`
 
 SoundCloud download format (setting `sc_download_format`, Settings > Export).
@@ -3523,6 +3534,8 @@ Ranking mode without the DOM: what the view shows for a queue, and what a save d
 - `followRow()` — The value of one edit field after a batch turned the open row `before` into `after`: an edit that i…
 - `rankingScreen()` — export const emptyQueueText = (sourceTotal, mode) => { if (sourceTotal === 0) return 'This source h…
 - `changedMyTags()` — export const queueProgress = (index, total) => { if (total <= 0) return { label: '0 tracks', percen…
+- `hasUnsavedEdits()` — True when the edit fields or My Tags differ from the loaded track.
+- `createLeaveGuard()` — Asks before a step that drops unsaved edits.
 - `createSaveGate()` — One save at a time, across source changes: a save outlives the queue it started in.
 - `saveRankedTrack()` — Writes one ranked track.
 - `spaceAction()` — What the Space key does in the Ranking view: 'save' (and next track), 'swallow' for the auto-repeat…
