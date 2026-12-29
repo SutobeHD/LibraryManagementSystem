@@ -849,6 +849,20 @@ Per-encoder FFmpeg binary resolution with cached ``-encoders`` probing.
 - `resolve_for_protocols()` — First candidate whose input protocols include every name in ``required`` wins.
 - `resolve_ffprobe()` — ffprobe path, independent of discovery-candidate ffmpeg binaries.
 
+### `app/filetype_repair.py`
+
+One-time repair of AIFF rows that earlier builds stored with FileType 6 instead of 12.
+
+- `RepairError` — Refused before any write; the message is meant for the user.
+- `UnknownBatch`
+- `BackupFailed`
+- `RepairJob` — Progress and result of the running or last run.
+- `current_job()` — The running or last run of this session.
+- `scan()` — Count the AIFF rows with the old code; other suffix/code mismatches are only reported.
+- `last_batch()` — The newest batch of this library that can be undone, else its newest one.
+- `start_repair()` — Start rewriting 6 -> 12 for all (or the first ``limit``) old AIFF rows.
+- `start_undo()` — Start setting the rows of one batch back to 6, as far as they still carry 12.
+
 ### `app/folder_watcher.py`
 
 FolderWatcher — auto-import audio files from user-configured folders.
@@ -1222,6 +1236,11 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `format_swap_dry_run()` — Preview a format swap without touching disk or master.db.
 - `format_swap_execute()` — Start the format swap in a background thread; return ``batch_id`` to
 - `format_swap_export()` — Start an export-copies batch in a background thread.
+- `FileTypeRepairReq`
+- `file_type_repair_scan()` — AIFF rows with the old FileType 6, the last repair batch and the running job.
+- `file_type_repair_job()` — Progress of the running repair or undo, or the result of the last one.
+- `file_type_repair_start()` — Set FileType 12 on the AIFF rows with 6 (the first ``limit``); poll ``.../job``.
+- `file_type_repair_undo()` — Set the rows of one repair batch back to their old code; poll ``.../job``.
 - `format_swap_capabilities()` — Per-target ffmpeg encoder availability.
 - `format_swap_batch_status()` — Poll a running or finished batch.
 - `format_swap_list_manifests()` — List available rollback manifests, newest first.
@@ -3042,6 +3061,24 @@ Texts of the export-copies section (format converter, "Advanced").
 
 node:test — `node --test frontend/src/components/format-swap/exportCopies.test.js`
 
+### `frontend/src/components/format-swap/fileTypeRepair.js`
+
+Texts and decisions of FileTypeRepairCard (AIFF rows stored with FileType 6 instead of 12).
+
+- `isJobRunning()`
+- `afterPoll()` — What a poll answer means for the card.
+- `isCardVisible()` — export const COUNTS = Object.freeze({ CURRENT: 'current', LOADING: 'loading', FAILED: 'failed' }); …
+- `repairButtons()` — export const introText = (toRepair, other = 0) => { const intro = oldCodeText(toRepair); if (!other…
+- `cardContent()` — What the card shows below its title.
+- `repairConfirm()`
+- `undoConfirm()`
+- `progressText()`
+- `resultLine()` — The one line that sums up a finished run.
+
+### `frontend/src/components/format-swap/fileTypeRepair.test.js`
+
+node:test: `node --test frontend/src/components/format-swap/fileTypeRepair.test.js`
+
 ### `frontend/src/components/format-swap/rollbackCopy.js`
 
 The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback).
@@ -3266,6 +3303,9 @@ Frontend-wide constants.
 - `IMPORT_TASK_POLL_INTERVAL_MS()` — Poll cadence for /api/import/tasks while one or more uploaded files are still being analysed in the…
 - `IMPORT_CONVERT_DEFAULT_TARGET()` — Import panel "Convert on import" defaults: AIFF (CDJ-native lossless, the download default too) and…
 - `IMPORT_CONVERT_DEFAULT_KBPS()`
+- `FILE_TYPE_REPAIR_TRIAL_COUNT()` — AIFF type code repair (Format Converter): tracks of a trial run, and the axios timeout of a start r…
+- `FILE_TYPE_REPAIR_START_TIMEOUT_MS()`
+- `FILE_TYPE_REPAIR_SECONDS_PER_TRACK()` — Measured on a library copy with the app in use meanwhile: 2868 tracks took 699 s.
 - `XML_IMPORT_TIMEOUT_MS()` — Axios timeout for sending a Rekordbox XML (/api/xml/import: upload + load; /api/xml/clean/upload: u…
 - `XML_CLEAN_POLL_MS()` — XML Cleaner: poll cadence of the scan / write job (a 265 MB library reads in 6 s), polls that may f…
 - `XML_CLEAN_MAX_POLL_FAILURES()`
@@ -3950,6 +3990,10 @@ TimelineCanvas - Main editing canvas for the non-destructive audio editor Featur
 ### `frontend/src/components/format-swap/ExportCopiesPanel.jsx`
 
 ExportCopiesPanel — the "Advanced" section of the format converter: write copies of the picked scope into a folder instead of converting th…
+
+### `frontend/src/components/format-swap/FileTypeRepairCard.jsx`
+
+FileTypeRepairCard: one-time repair of AIFF tracks that earlier versions of this app stored with FileType 6 (Rekordbox uses 12).
 
 ### `frontend/src/components/format-swap/ScopeBucketPicker.jsx`
 
@@ -6354,6 +6398,50 @@ Protocol-aware ffmpeg resolution and its use in the SoundCloud downloader (B18).
 - `test_aiff_conversion_uses_the_resolved_binary()`
 - `test_aiff_conversion_keeps_the_source_without_ffmpeg()`
 
+### `tests/test_filetype_repair.py`
+
+One-time repair of AIFF rows with FileType 6 (app/filetype_repair.py) and its routes.
+
+- `FakeDb`
+- `  FakeDb.get_contents()`
+- `  FakeDb.get_content_by_id()`
+- `  FakeDb.update_content()`
+- `  FakeDb.codes()`
+- `env()` — A live library with a fake rbox db, a real file as master.db, Rekordbox closed.
+- `test_scan_counts_only_aiff_rows_with_the_old_code()`
+- `test_scan_names_at_most_twenty_samples()`
+- `test_repair_changes_exactly_the_right_rows()`
+- `test_every_row_is_read_and_written_under_the_database_lock()`
+- `test_the_run_pauses_between_rows_without_the_database_lock()` — rbox holds the GIL per write: without the pause the rest of the app stands still.
+- `test_limit_repairs_the_first_rows_and_names_them()`
+- `test_backup_and_undo_list_exist_before_the_first_write()`
+- `test_failed_backup_writes_nothing()`
+- `test_failed_undo_list_writes_nothing()`
+- `test_undo_list_is_saved_again_when_a_scanner_holds_it()`
+- `test_one_failing_row_does_not_stop_the_others()`
+- `test_row_that_reads_back_wrong_counts_as_failed()`
+- `test_row_changed_between_scan_and_write_is_left_alone()`
+- `test_rekordbox_opened_during_the_run_stops_it()`
+- `test_nothing_to_repair_is_refused()`
+- `test_second_start_and_running_conversion_are_refused()`
+- `test_undo_restores_every_row_once()`
+- `test_undo_leaves_rows_alone_that_changed_since()`
+- `test_failed_undo_row_can_be_undone_again()`
+- `test_undo_covers_a_run_that_crashed()` — Rows are saved in blocks: a written row can still say ``planned``.
+- `test_undo_of_a_run_that_crashed_before_its_first_write()`
+- `test_undo_of_a_crashed_run_leaves_the_rows_of_a_later_run_alone()`
+- `test_batch_of_another_library_is_not_offered()`
+- `test_broken_undo_list_does_not_hide_the_older_batch()`
+- `test_rollback_list_of_the_converter_ignores_repair_batches()`
+- `test_routes_scan_repair_and_undo()`
+- `test_bad_limit_is_rejected()`
+- `test_bad_or_unknown_batch_id()`
+- `test_bad_or_unknown_batch_id_by_route()`
+- `test_rekordbox_open_is_refused()`
+- `test_xml_library()`
+- `test_routes_need_the_session_token()`
+- `test_half_written_snapshot_is_removed()` — A half set would count as the newest generation and push out a good one.
+
 ### `tests/test_folder_watcher.py`
 
 Tests for app/folder_watcher.py — auto-import folder watcher.
@@ -7707,6 +7795,72 @@ Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter.
 - `test_concurrent_take()`
 - `test_ttl_purge()`
 - `test_auth_before_ratelimit()` — Unauth + over-limit MUST surface as 401, not 429.
+
+### `tests/test_rb_sandbox.py`
+
+scripts/rb_sandbox.py on made-up Pioneer trees (plan Step 8.0, T57 + T58, TM14).
+
+- `World` — What the stubs report: network, running programs, answers of the user.
+- `world()`
+- `put()`
+- `settings_xml()`
+- `file_count()` — Analysis files in the tree; tests that prove a full round trip raise it to 300.
+- `roots()` — A Pioneer tree with umlauts, long paths, empty folders and read-only files.
+- `digest_tree()` — Independent of the script's own compare: every file, folder and hash of the 3 folders.
+- `do_backup()`
+- `change_live()` — What a session leaves behind: changed, added and deleted files, a new folder.
+- `run()`
+- `answers()`
+- `test_backup_verify_restore()`
+- `test_damaged_backup_is_refused()`
+- `test_manifest_with_unsafe_path_is_refused()`
+- `test_restore_brings_back_missing_and_removes_new_folders()`
+- `set_aside()`
+- `test_restore_of_an_old_stamp_asks_first()` — A wrong but valid stamp must not replace weeks of work without a word.
+- `test_restore_checks_the_new_folder_before_the_swap()`
+- `test_restore_looks_again_right_before_the_swap()` — Copying takes minutes: Rekordbox can be opened or the network come up in between.
+- `test_unreadable_session_stops_restore_before_the_swap()`
+- `test_hidden_files_stay_hidden_but_not_in_the_sandbox_copy()`
+- `test_killed_restore_recovers_on_second_run()`
+- `Killed` — Ends the run like a kill: no handler of the script catches it.
+- `die_at()`
+- `test_half_done_restore_of_an_old_stamp_is_named()`
+- `test_restore_killed_after_the_last_swap()` — Swapped, but killed before the check: nothing is half done once a run has checked it.
+- `half_done_wrong_stamp()` — Restore of the wrong stamp, killed after `rekordbox` was swapped.
+- `test_right_stamp_ends_a_half_done_restore_of_the_wrong_one()`
+- `assert_nothing_half_done()` — The next restore of this stamp is a new one: own question, own time, no `-2` name.
+- `test_new_backup_ends_a_restore_killed_after_the_last_swap()`
+- `test_guide_and_script_name_one_way_out_of_a_half_done_restore()`
+- `test_right_stamp_without_a_watch_is_no_dead_end()` — Script and guide both say that `j` is the answer when the stamp is right.
+- `test_other_stamp_after_interrupted_restore_leaves_no_dead_end()`
+- `test_failed_swap_is_undone()`
+- `test_file_held_open_by_another_process()`
+- `test_backup_refuses_exclusively_locked_file()`
+- `test_refuses_online_running_real_path_and_flags_outside_changes()`
+- `test_offline_check_and_watch()`
+- `test_watch_ends_with_the_session()` — Going online after "Gleich" is allowed, even with the watch window still open.
+- `test_a_watch_that_cannot_read_the_network_is_not_a_pass()`
+- `test_adapters_up_ignores_loopback()`
+- `test_only_a_strict_stamp_is_accepted()`
+- `test_unknown_stamp_and_other_systems()`
+- `test_deletes_only_inside_the_sandbox_copy()` — No code path removes a backup or a replaced folder (T57).
+- `test_no_space_changes_nothing()`
+- `test_second_window_is_refused()`
+- `test_file_names_the_output_cannot_show()` — `verify STEMPEL > datei.txt` writes cp1252, which has no note sign.
+- `test_every_command_of_the_guide_is_a_full_line_that_exists()`
+- `make_link()`
+- `test_links_are_reported_and_not_followed()`
+- `test_linked_rekordbox_folder_is_refused()`
+- `test_library_at_another_place_is_refused()`
+- `test_backup_after_unfinished_session_asks()`
+- `fake_rekordbox()` — `opens` = the folder our stand-in for Rekordbox writes to.
+- `assert_app_uses_the_copy()` — The lines printed after a passed probe send the app, too, to the copy.
+- `test_probe_pass()`
+- `test_probe_fail_when_the_real_library_opens()`
+- `test_probe_needs_a_change_in_the_copy()`
+- `test_probe_refuses_old_backup_and_foreign_settings()`
+- `test_newest_rekordbox_starts_with_the_copy_as_appdata()`
+- `writable_again()` — Read-only files would keep pytest from cleaning up on Windows.
 
 ### `tests/test_rbep_parser.py`
 
@@ -9804,7 +9958,6 @@ safe_format_swap.py -- defensive m4a -> AIFF swap for ONE Rekordbox playlist.
 - `check_rekordbox_running()` — Abort if rekordbox.exe is in the Windows tasklist.
 - `kill_rekordbox_if_present()` — Proactive watchdog: if Pioneer auto-restarted Rekordbox during a long
 - `backup_master_db()` — Copy master.db and its WAL/SHM siblings.
-- `detect_aiff_filetype()` — Look up the FileType integer Rekordbox uses for existing AIFF rows.
 - `find_playlist()`
 - `probe_sample_rate()` — Return the source sample rate via ffprobe.
 - `convert_m4a_to_aiff()` — ffmpeg src -> dst.
@@ -10822,6 +10975,78 @@ Extract the deploy-ready prompt from a routine .md file.
 - `cmd_check()`
 - `cmd_print_one()`
 - `cmd_print_all()`
+- `main()`
+
+### `scripts/rb_sandbox.py`
+
+rb_sandbox.py - lets the owner check app changes in the real Rekordbox without risk.
+
+- `Refusal` — The script stops here.
+- `Roots` — Every location the script touches.
+- `  Roots.pioneer()`
+- `  Roots.local_pioneer()`
+- `  Roots.store()`
+- `  Roots.env()`
+- `  Roots.env_roaming()`
+- `  Roots.env_local()`
+- `  Roots.backup()`
+- `  Roots.session()`
+- `is_windows()`
+- `real_roots()` — The real folders of this Windows user.
+- `ensure_sandbox_path()` — Refuse every write target that is not inside the sandbox copy.
+- `adapters_up()` — Names of all network adapters that are up, loopback left out.
+- `rekordbox_programs()` — Rekordbox and its helper programs that run right now.
+- `app_programs()` — The installed app, its sidecar, or a development backend.
+- `require_offline_and_closed()`
+- `NetworkWatch` — Checks the adapters every few seconds; one hit makes the session invalid.
+- `  NetworkWatch.check()`
+- `  NetworkWatch.run()`
+- `Tree`
+- `  Tree.size()`
+- `  Tree.state()`
+- `scan_tree()` — All files, folders and links below `root`, relative with "/".
+- `copy_hidden()` — Give a file or folder the hidden + system flags of the original.
+- `make_writable()` — Windows refuses to overwrite read-only and also hidden files.
+- `copy_file()` — Copy one file to disk (flushed) with times and attributes.
+- `Folder` — One backed-up folder as the manifest knows it.
+- `Manifest`
+- `  Manifest.file_count()`
+- `  Manifest.links()`
+- `  Manifest.to_json()`
+- `  Manifest.from_json()` — Raises ValueError / KeyError / TypeError when the text is not a safe manifest.
+- `compare_folder()` — Differences between a folder on disk and the manifest; empty = byte-identical.
+- `compare_live()`
+- `outside_state()` — Sizes and times of all other files in both Pioneer trees (names only, no content).
+- `compare_outside()`
+- `parse_stamp()`
+- `read_session()`
+- `mark_session()`
+- `close_session()` — The real folders equal the backup again, or the user gave the session up.
+- `unfinished_sessions()` — Stamps of sessions that were started and never ended with verify or restore.
+- `locked()` — One run at a time.
+- `require_space()`
+- `load_verified()` — The manifest of a backup, after every byte of the backup was checked against it.
+- `interrupted_restores()` — (folder name, stamp) of every restore that was started and not finished.
+- `replaced_folders()` — Names of the folders a restore with this time has set aside.
+- `half_done_restore()` — Time of a restore of this stamp that replaced folders and never got to its end.
+- `half_done_restores()` — Stamp and time of every restore, of any stamp, that is half done.
+- `forget_half_done()` — The live folders equal a backup as a whole: no restore of any stamp is half done.
+- `require_no_interrupted_restore()`
+- `configured_db_dirs()` — Folders Rekordbox's settings name as home of master.db (they are absolute paths).
+- `require_db_in()`
+- `backup()` — Full verified copy of the Rekordbox folders.
+- `Swap`
+- `confirm_restore()` — A wrong but valid stamp would replace weeks of work: ask before going back that far.
+- `restore()` — Put the Rekordbox folders back.
+- `verify()` — Real folders against the backup.
+- `refresh_env()` — Make the sandbox copy equal to the backup, then point its settings at the copy.
+- `redirect_settings()` — Rekordbox stores absolute paths of its library: rewrite them inside the copy.
+- `write_marker()` — Create the empty marker playlist in the copy, never in the real master.db.
+- `find_rekordbox()` — The newest installed rekordbox.exe.
+- `start_rekordbox()`
+- `probe()` — Does Rekordbox follow APPDATA to the copy?
+- `offline_check()`
+- `build_parser()`
 - `main()`
 
 ### `scripts/regen_maps.py`

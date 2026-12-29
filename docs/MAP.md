@@ -60,6 +60,7 @@
 | `app/extended_finder/titles.py` | Reads a track title + artist field into the parts the finder compares. |
 | `app/external_track_match.py` | external_track_match — shared title/version parsing + fuzzy-match + fingerprint. |
 | `app/ffmpeg_resolver.py` | Per-encoder FFmpeg binary resolution with cached ``-encoders`` probing. |
+| `app/filetype_repair.py` | One-time repair of AIFF rows that earlier builds stored with FileType 6 instead of 12. |
 | `app/folder_watcher.py` | FolderWatcher — auto-import audio files from user-configured folders. |
 | `app/genre_atlas.py` | Genre suggestions from the genre-atlas snapshot (read-only, explainable). |
 | `app/import_convert.py` | Convert on import: one file through the Format-Converter's encode path, then the import. |
@@ -213,6 +214,8 @@
 | `frontend/src/components/editor/useEditorRegions.js` | useEditorRegions - Region/palette/marker/zoom/snap/grid handlers. |
 | `frontend/src/components/format-swap/exportCopies.js` | Texts of the export-copies section (format converter, "Advanced"). |
 | `frontend/src/components/format-swap/exportCopies.test.js` | node:test — `node --test frontend/src/components/format-swap/exportCopies.test.js` |
+| `frontend/src/components/format-swap/fileTypeRepair.js` | Texts and decisions of FileTypeRepairCard (AIFF rows stored with FileType 6 instead of 12). |
+| `frontend/src/components/format-swap/fileTypeRepair.test.js` | node:test: `node --test frontend/src/components/format-swap/fileTypeRepair.test.js` |
 | `frontend/src/components/format-swap/rollbackCopy.js` | The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback). |
 | `frontend/src/components/format-swap/rollbackCopy.test.js` | node:test — `node --test frontend/src/components/format-swap/rollbackCopy.test.js` |
 | `frontend/src/components/import/importTasks.js` | File rows of the import view against the backend's GET /api/import/tasks snapshot. |
@@ -358,6 +361,7 @@
 | `frontend/src/components/editor/RegionBlock.jsx` | RegionBlock - Visual representation of an audio region on the timeline Displays the waveform, envelope overla… |
 | `frontend/src/components/editor/TimelineCanvas.jsx` | TimelineCanvas - Main editing canvas for the non-destructive audio editor Features: - Zoomable timeline with … |
 | `frontend/src/components/format-swap/ExportCopiesPanel.jsx` | ExportCopiesPanel — the "Advanced" section of the format converter: write copies of the picked scope into a f… |
+| `frontend/src/components/format-swap/FileTypeRepairCard.jsx` | FileTypeRepairCard: one-time repair of AIFF tracks that earlier versions of this app stored with FileType 6 (… |
 | `frontend/src/components/format-swap/ScopeBucketPicker.jsx` | ScopeBucketPicker — 4-bucket scope chooser for the Format Converter. |
 | `frontend/src/components/settings/SettingsAnalysis.jsx` | SettingsAnalysis — Analysis depth, ranking filter, library insight thresholds. |
 | `frontend/src/components/settings/SettingsAppearance.jsx` | SettingsAppearance — UI theme (skin), waveform band colours, locale picker. |
@@ -490,6 +494,7 @@
 | `tests/test_extended_finder_gold.py` | Gold set for the extended finder: the rows are valid, and no calibration without them. |
 | `tests/test_external_track_match.py` | external_track_match unit tests (external-track-match-unified-module T-1, T-3..T-10). |
 | `tests/test_ffmpeg_protocols.py` | Protocol-aware ffmpeg resolution and its use in the SoundCloud downloader (B18). |
+| `tests/test_filetype_repair.py` | One-time repair of AIFF rows with FileType 6 (app/filetype_repair.py) and its routes. |
 | `tests/test_folder_watcher.py` | Tests for app/folder_watcher.py — auto-import folder watcher. |
 | `tests/test_genre_atlas.py` | Tests for app.genre_atlas: matching logic on a synthetic atlas + integrity of the snapshot. |
 | `tests/test_genre_atlas_routes.py` | Route tests for the genre-atlas hints (app/main.py). |
@@ -547,6 +552,7 @@
 | `tests/test_quality_upgrades.py` | Upgrade finder: name match, search in a folder with real audio, decisions, routes. |
 | `tests/test_ranking_xml_file_rating.py` | An edit of an XML library writes the rating into the audio file in stars. |
 | `tests/test_rate_limit.py` | Tests for ``app/rate_limit.py`` -- in-process token-bucket limiter. |
+| `tests/test_rb_sandbox.py` | scripts/rb_sandbox.py on made-up Pioneer trees (plan Step 8.0, T57 + T58, TM14). |
 | `tests/test_rbep_parser.py` | Tests for app/rbep_parser.py — Rekordbox Editor Project (.rbep) XML parser. |
 | `tests/test_rbep_project_save.py` | The DJ-Edit DAW saves its .rbep projects through POST /api/projects/rbep/{name}. |
 | `tests/test_recommender_determinism.py` | Same library, seed and options: same rows in the same order. |
@@ -741,6 +747,7 @@
 | `scripts/pipeline_dashboard.py` | Local web dashboard for the research pipeline. |
 | `scripts/pipeline_status.py` | Show the research pipeline state at a glance. |
 | `scripts/print_routine.py` | Extract the deploy-ready prompt from a routine .md file. |
+| `scripts/rb_sandbox.py` | rb_sandbox.py - lets the owner check app changes in the real Rekordbox without risk. |
 | `scripts/regen_maps.py` | Auto-generate tiered code maps from the actual source tree. |
 | `scripts/screenshot.py` | *(no module docstring)* |
 | `scripts/selftest_analysis.py` | selftest_analysis.py — autonomous accuracy self-test (no Rekordbox needed). |
