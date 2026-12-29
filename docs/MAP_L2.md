@@ -4402,6 +4402,12 @@ In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: 
 - `confirmModal()` — ConfirmModal
 - `toast()`
 
+### `frontend/src/utils/reactHook.test.helper.mjs`
+
+Runs a hook in the real React (react-dom) without a browser, for tests about batching and effect order, which the fake runtime of the artis…
+
+- `mountHook()` — Mounts `useHook(props)`.
+
 
 ## src-tauri/src/ — Rust Desktop Wrapper
 

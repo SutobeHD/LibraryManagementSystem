@@ -432,6 +432,7 @@
 | `frontend/src/components/artistHub/useArtistCatalogue.test.api-stub.mjs` | Stand-in for `artistCatalogueApi` in `useArtistCatalogue.test.js`. |
 | `frontend/src/components/artistHub/useArtistCatalogue.test.fake-react.mjs` | Minimal hooks runtime standing in for `react` in `useArtistCatalogue.test.js`. |
 | `frontend/src/components/daw/dawProjectFlow.test.stubs.mjs` | In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: audio decode, waveform peaks,… |
+| `frontend/src/utils/reactHook.test.helper.mjs` | Runs a hook in the real React (react-dom) without a browser, for tests about batching and effect order, which… |
 
 ## src-tauri/src/ — Rust Desktop Wrapper
 
