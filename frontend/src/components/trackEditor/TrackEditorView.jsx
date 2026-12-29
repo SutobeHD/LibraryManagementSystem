@@ -234,7 +234,8 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
             free: active && editable && !entry.dirty && entry.part?.source !== 'app',
             change: editing.change,
         },
-        storedRows
+        storedRows,
+        edited
     );
     const selectedId = selection.track === trackId ? selection.id : '';
     const select = (id) => setSelection({ track: trackId, id });

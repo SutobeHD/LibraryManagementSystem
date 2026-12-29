@@ -304,20 +304,23 @@ test('slots: what is refused', () => {
     assert.equal(put(twins, '2', 0), undefined);
 });
 
-test('active loop: one per track, read-only ones are left alone', () => {
+test('active loop: one per track, none next to a read-only one', () => {
     const list = [
         ...LIST,
         cue('15', -1, 20_000, { out_ms: 21_000 }),
-        cue('16', 9, 30_000, { out_ms: 31_000, active_loop: true, readonly: true }),
+        cue('16', -1, 30_000, { out_ms: 31_000, active_loop: true }),
     ];
     const active = (items) => items.filter((c) => c.active_loop).map((c) => c.id);
     const { items } = setActiveLoop(list, '15', true, TRACK_S);
-    assert.deepEqual(active(items), ['15', '16']);
-    assert.equal(byId(items, '16'), list[5]);
-    assert.deepEqual(active(setActiveLoop(items, '15', false, TRACK_S).items), ['16']);
+    assert.deepEqual(active(items), ['15']);
+    assert.deepEqual(active(setActiveLoop(items, '15', false, TRACK_S).items), []);
     assert.equal(setActiveLoop(items, '15', true, TRACK_S).items, items);
     assert.match(setActiveLoop(list, '11', true, TRACK_S).error, /Only a loop/);
-    assert.match(setActiveLoop(list, '16', false, TRACK_S).error, /only be changed/);
+    const locked = [...list.slice(0, 5), { ...list[5], slot: 9, readonly: true }];
+    assert.match(setActiveLoop(locked, '15', true, TRACK_S).error, /only be changed/);
+    assert.match(setActiveLoop(locked, '16', false, TRACK_S).error, /only be changed/);
+    const both = locked.map((c) => (c.id === '15' ? { ...c, active_loop: true } : c));
+    assert.deepEqual(active(setActiveLoop(both, '15', false, TRACK_S).items), ['14', '16']);
 });
 
 test('loop edges: one moves, the other stays, they never cross', () => {
@@ -394,6 +397,17 @@ test('take over: new ids, no raw, the read-only cues of this entry stay', () => 
     assert.equal(items[0].name.length, MAX_NAME);
     const none = takeOverCues([theirs[2]], LIST, TRACK_S);
     assert.deepEqual([none.items === LIST, none.taken, none.left], [true, 0, 1]);
+    // The user had removed all cues there.
+    for (const list of [[], [theirs[3]]]) {
+        const gone = takeOverCues(list, LIST, TRACK_S);
+        assert.deepEqual([gone.items, gone.taken, gone.left], [[LIST[2]], 0, 0]);
+        assert.equal(takeOverCues(list, gone.items, TRACK_S).items, gone.items);
+    }
+    const loops = [theirs[4], { ...theirs[4], in_ms: 5500 }];
+    const actives = (own) => takeOverCues(loops, own, TRACK_S).items.map((c) => c.active_loop);
+    assert.deepEqual(actives([]), [true, false]);
+    const lock = cue('r', 9, 7000, { out_ms: 8000, active_loop: true, readonly: true });
+    assert.deepEqual(actives([lock]), [false, false, true]);
     const full = Array.from({ length: MAX_CUES + 5 }, (_, i) => cue(`m${i}`, -1, i * 10));
     const capped = takeOverCues(full, LIST, TRACK_S);
     assert.deepEqual([capped.items.length, capped.left], [MAX_CUES, 6]);

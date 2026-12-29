@@ -56,6 +56,7 @@ function positionError({ in_ms: start, out_ms: end }, last) {
 const cleanName = (name) => name.slice(0, MAX_NAME).replace(/[\p{Cc}\p{Cs}]/gu, '');
 
 const READONLY_ERROR = 'This cue can only be changed in Rekordbox';
+const ACTIVE_ERROR = 'The active loop of this track can only be changed in Rekordbox';
 const GONE_ERROR = 'This cue is gone';
 const MEMORY_ERROR = 'There is already a memory cue here';
 const takenError = (slot) => `Hot cue ${slotLetter(slot)} is already set`;
@@ -189,25 +190,32 @@ export function setCueSlot(items, id, slot, durationS) {
     return replaced(items, changes, durationS);
 }
 
-/** Makes a loop the active one, the only one of the track, or takes that back. */
+/**
+ * Makes a loop the active one, the only one of the track, or takes that back. A read-only
+ * active loop stays the only one.
+ */
 export function setActiveLoop(items, id, on, durationS) {
     const { cue, error } = ownCue(items, id);
     if (error) return { error };
     if (cue.out_ms === null) return { error: 'Only a loop can be the active loop' };
+    if (on && items.some((c) => c !== cue && c.active_loop && c.readonly))
+        return { error: ACTIVE_ERROR };
     const changes = new Map();
     if (!!cue.active_loop !== on) changes.set(cue, { ...cue, active_loop: on });
     if (on)
         items
-            .filter((c) => c !== cue && c.active_loop && !c.readonly)
+            .filter((c) => c !== cue && c.active_loop)
             .forEach((c) => changes.set(c, { ...c, active_loop: false }));
     return changes.size ? replaced(items, changes, durationS) : { items };
 }
 
 /**
  * The cues of an earlier library entry (`theirs`) in place of the own ones: new ids and no
- * `raw`, those belong to the old entry. Read-only cues stay with the entry they are in.
- * `{ items, taken, left }`: `left` counts the cues that do not fit this track; with none
- * `taken` the list is the same one.
+ * `raw`, those belong to the old entry. Read-only cues stay with the entry they are in, and
+ * only the first active loop stays active.
+ * `{ items, taken, left }`: `left` counts the cues that do not fit this track. The list is
+ * the same one when none of them fits. Without own cues in `theirs` (both counts 0) the
+ * user had removed them all: the own ones go here too.
  */
 export function takeOverCues(theirs, items, durationS) {
     const list = items.filter((c) => c.readonly);
@@ -221,7 +229,7 @@ export function takeOverCues(theirs, items, durationS) {
             in_ms,
             out_ms: out_ms ?? null,
             name,
-            active_loop: !!active_loop,
+            active_loop: !!active_loop && !list.some((c) => c.active_loop),
             rgb: rgb ?? null,
             readonly: false,
             raw: {},
@@ -232,7 +240,8 @@ export function takeOverCues(theirs, items, durationS) {
             taken += 1;
         } else left += 1;
     }
-    return { items: taken ? sorted(list) : items, taken, left };
+    const same = taken ? false : left > 0 || list.length === items.length;
+    return { items: same ? items : sorted(list), taken, left };
 }
 
 export function removeCue(items, id) {

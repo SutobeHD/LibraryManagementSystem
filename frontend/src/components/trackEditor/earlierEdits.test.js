@@ -60,7 +60,7 @@ test('earlier edits: Take over puts them in with one change', async () => {
     const { log, page, edits, offer } = setup({ theirs });
     let seen = 0;
     edits.subscribe(() => (seen += 1));
-    assert.equal(edits.taken(LIB), edits.taken('other'), 'one empty Set');
+    assert.equal(edits.taken(LIB), edits.taken('other'), 'one empty Map');
     await offer();
     assert.deepEqual([log.asked, log.fetched, log.changes, seen], [1, [9], 1, 1]);
     assert.deepEqual(
@@ -69,7 +69,7 @@ test('earlier edits: Take over puts them in with one change', async () => {
     );
     assert.match(page.items[0].id, /^app-/);
     assert.deepEqual(log.told, ['1 cue taken over, 1 left out: they do not fit this track']);
-    assert.deepEqual([...edits.taken(LIB)], ['9']);
+    assert.deepEqual([...edits.taken(LIB)], [['9', ['1']]]);
     assert.equal(edits.taken('other').size, 0);
     await offer();
     assert.equal(log.asked, 1);
@@ -128,4 +128,24 @@ test('earlier edits: not readable, or none fits', async () => {
     assert.equal(none.log.changes, 0);
     assert.deepEqual(none.log.told, ['None of the earlier cues fits this track']);
     assert.equal(none.edits.taken(LIB).size, 0);
+});
+
+test('earlier edits: all cues removed there, so they go here too', async () => {
+    const locked = cue('rb-2', 9, 2000, { readonly: true });
+    for (const theirs of [[], [cue('x', 9, 5000, { readonly: true })]]) {
+        const { log, page, edits, offer } = setup({ theirs });
+        page.items.push(locked);
+        await offer();
+        assert.deepEqual([page.items, log.changes], [[locked], 1]);
+        assert.deepEqual(log.told, ['The earlier edit had no cues: all cues removed']);
+        assert.deepEqual([...edits.taken(LIB).keys()], ['9']);
+    }
+    const bare = setup({ theirs: [] });
+    bare.page.items = [];
+    await bare.offer();
+    assert.equal(bare.log.changes, 0);
+    assert.deepEqual(bare.log.told, [
+        'The earlier edit had no cues, and this track has none either',
+    ]);
+    assert.equal(bare.edits.taken(LIB).size, 0);
 });

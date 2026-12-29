@@ -625,7 +625,12 @@ test('footer: edits without a track, not those taken over', () => {
         stored('4', ''),
         stored(5, 'C:/c.mp3'),
     ];
-    const ids = (taken) => leftBehind(rows, new Set(taken)).map((r) => r.content_id);
-    assert.deepEqual(ids([]), ['1', '4', 5]);
-    assert.deepEqual(ids(['5']), ['1', '4']);
+    const ids = (taken, edited) =>
+        leftBehind(rows, new Map(taken), new Map(edited.map((id) => [id, {}]))).map(
+            (r) => r.content_id
+        );
+    assert.deepEqual(ids([], ['3']), ['1', '4', 5]);
+    assert.deepEqual(ids([['5', ['7', '8']]], ['3', '8']), ['1', '4']);
+    // Undone or discarded since: the old edit has no track again.
+    assert.deepEqual(ids([['5', ['7', '8']]], []), ['1', '2', '4', 5]);
 });

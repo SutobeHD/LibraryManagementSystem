@@ -224,15 +224,16 @@ export function earlierEdit(rows, path) {
 }
 
 /**
- * Edits whose track is no longer in the library, without those taken over: by content id
- * in `taken`, or because a track of the library with the same file has edits of its own.
+ * Edits whose track is no longer in the library, without those a track of the library has
+ * replaced: it took them over (`taken`: old content id -> track ids) or has the same file.
+ * It counts only while it has a cue edit itself (`edited`, see editedTracks).
  */
-export function leftBehind(rows, taken) {
-    const present = rows.filter((row) => row.in_library);
+export function leftBehind(rows, taken, edited) {
+    const present = rows.filter((row) => row.in_library && edited.has(String(row.content_id)));
     return rows.filter(
         (row) =>
             !row.in_library &&
-            !taken.has(String(row.content_id)) &&
+            !taken.get(String(row.content_id))?.some((id) => edited.has(id)) &&
             !(row.path && present.some((p) => samePath(p.path, row.path)))
     );
 }

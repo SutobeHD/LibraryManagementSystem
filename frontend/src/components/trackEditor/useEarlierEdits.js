@@ -26,10 +26,10 @@ const earlierEdits = createEarlierEdits({
 
 /**
  * Offers the open track the cue edits of an earlier library entry of its file, and returns
- * the rows of `rows` that no track of the library has. `page` is what `offer` of
- * earlierEdits.js reads, without `rows`.
+ * the rows of `rows` that no track of the library has. `edited` is that of useEditedTracks,
+ * `page` is what `offer` of earlierEdits.js reads, without `rows`.
  */
-export function useEarlierEdits(page, rows) {
+export function useEarlierEdits(page, rows, edited) {
     const toast = useToast();
     const { library, trackId, path, free } = page;
     const pageRef = useRef(null);
@@ -49,5 +49,5 @@ export function useEarlierEdits(page, rows) {
     }, [library, trackId, path, free, rows]);
 
     const taken = useSyncExternalStore(earlierEdits.subscribe, () => earlierEdits.taken(library));
-    return useMemo(() => leftBehind(rows, taken), [rows, taken]);
+    return useMemo(() => leftBehind(rows, taken, edited), [rows, taken, edited]);
 }

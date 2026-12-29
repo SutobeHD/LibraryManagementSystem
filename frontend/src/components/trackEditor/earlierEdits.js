@@ -5,7 +5,7 @@ import { earlierEdit } from './editorModel.js';
 // its edits stay with the old one. Once per track and app start the user is asked whether
 // the new entry shall get them. Pure: dialog, backend and toasts are handed in.
 
-const NONE = new Set();
+const NONE = new Map();
 const cues = (n) => (n === 1 ? '1 cue' : `${n} cues`);
 
 /**
@@ -14,7 +14,7 @@ const cues = (n) => (n === 1 ? '1 cue' : `${n} cues`);
  */
 export function createEarlierEdits({ fetchCues, confirm, inTurn, tell }) {
     const asked = new Set();
-    // Library -> ids of the old entries whose cues were taken over; every Set is final.
+    // Library -> Map of old content id to the tracks that took its cues; every Map is final.
     const taken = new Map();
     const listeners = new Set();
 
@@ -65,17 +65,29 @@ export function createEarlierEdits({ fetchCues, confirm, inTurn, tell }) {
             return;
         }
         let result = null;
+        let changed = false;
         const done = now.change((list) => {
             result = takeOverCues(stored?.items, list, now.durationS);
+            changed = result.items !== list;
             return result;
         });
         if (!done) return;
-        if (!result.taken) {
-            tell.info('None of the earlier cues fits this track');
+        if (!changed) {
+            tell.info(
+                result.left
+                    ? 'None of the earlier cues fits this track'
+                    : 'The earlier edit had no cues, and this track has none either'
+            );
             return;
         }
-        taken.set(library, new Set(taken.get(library)).add(String(row.content_id)));
+        const old = String(row.content_id);
+        const known = taken.get(library) || NONE;
+        taken.set(library, new Map(known).set(old, [...(known.get(old) || []), trackId]));
         listeners.forEach((fn) => fn());
+        if (!result.taken) {
+            tell.info('The earlier edit had no cues: all cues removed');
+            return;
+        }
         tell.info(
             result.left
                 ? `${cues(result.taken)} taken over, ${result.left} left out: they do not fit this track`
@@ -85,7 +97,7 @@ export function createEarlierEdits({ fetchCues, confirm, inTurn, tell }) {
 
     return {
         offer,
-        /** Content ids taken over in `library`, the same Set until one is added. */
+        /** Old content id -> tracks that took its cues, the same Map until one is added. */
         taken: (library) => taken.get(library) || NONE,
         subscribe(fn) {
             listeners.add(fn);
