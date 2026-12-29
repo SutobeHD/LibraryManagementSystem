@@ -56,6 +56,7 @@ from typing import Any
 from .anlz_cue_patch import _walk_tags
 from .anlz_usb_export import TagKey, _read_source, tag_key
 from .usb_cues import EMPTY_CUE_TAGS, TrackCues, apply_cues, track_cues
+from .usb_history import rooted_key
 from .usb_one_library import _color_id, left_reasons
 
 logger = logging.getLogger(__name__)
@@ -502,10 +503,6 @@ def read_stick_rows(db_path: Path) -> list[StickRow]:
         gc.collect()
 
 
-def _fold(path: str) -> str:
-    return path.replace("\\", "/").lstrip("/").casefold()
-
-
 def match_rows(
     tracks: list[dict],
     rows: list[StickRow],
@@ -524,7 +521,7 @@ def match_rows(
     by_path: dict[str, list[StickRow]] = {}
     by_name: dict[str, list[StickRow]] = {}
     for row in rows:
-        by_path.setdefault(_fold(row.path), []).append(row)
+        by_path.setdefault(rooted_key(row.path), []).append(row)
         if row.file_name:
             by_name.setdefault(row.file_name.casefold(), []).append(row)
     taken: set[int] = set()
@@ -542,7 +539,7 @@ def match_rows(
             tid = str(t["id"])
             if tid in out or not paths.get(tid):
                 continue
-            hit = claim(by_path.get(_fold(paths[tid])))
+            hit = claim(by_path.get(rooted_key(paths[tid])))
             if hit is not None:
                 out[tid] = hit
     for t in tracks:
@@ -1034,9 +1031,9 @@ class MetadataSync:
         shared = [t for t in tracks if self.engine.track_names.is_shared(t["id"])]
         if not shared:
             return planned
-        at_path = Counter(_fold(r.path) for r in rows)
+        at_path = Counter(rooted_key(r.path) for r in rows)
         plain = {str(t["id"]): self._planned_path(t, shared=True) for t in shared}
-        return planned | {tid: p for tid, p in plain.items() if at_path[_fold(p)] > 1}
+        return planned | {tid: p for tid, p in plain.items() if at_path[rooted_key(p)] > 1}
 
     def _match(
         self,

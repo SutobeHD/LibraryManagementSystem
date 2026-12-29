@@ -10,6 +10,7 @@ import gc
 import os
 import struct
 import time
+import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -453,6 +454,22 @@ def test_the_stick_lists_are_found_by_path_when_the_ids_are_new(rig, tmp_path) -
     found = usb_cues.stick_cue_tags(root, [("x", path.upper()), ("y", "/Contents/none.mp3")])
     assert set(found) == {"x"}
     assert found["x"][".DAT"] == _lists(dat.read_bytes())
+
+
+@pytest.mark.parametrize("in_file", ["composed", "decomposed"])
+def test_the_stick_lists_are_found_under_the_other_spelling_of_a_path(tmp_path, in_file) -> None:
+    """Decomposed umlaut, backslashes, no leading slash: still the same file."""
+    composed = "/Contents/Künstler/Übermut/Übermut.mp3"
+    decomposed = unicodedata.normalize("NFD", composed).replace("/", "\\").lstrip("\\")
+    path, asked = composed, decomposed
+    if in_file == "decomposed":
+        path, asked = asked, path
+    src = _source_trio(tmp_path / "pc")
+    src_dat = src if src.suffix == ".DAT" else src / "ANLZ0000.DAT"
+    cues = _tags_of([_live(0, 1_234)])
+    ux.export_trio(src_dat, tmp_path / "stick" / "P000" / "00000001", path, cue_tags=cues)
+    found = usb_cues.stick_cue_tags(tmp_path / "stick", [("x", asked)])
+    assert found["x"][".DAT"] == cues[".DAT"]
 
 
 # ── cue conflicts: the library's edit time against the stick file ────────

@@ -2162,6 +2162,7 @@ Play history a player recorded on a stick, kept across a re-sync.
 
 - `StickDbUnreadable` — rbox cannot read the stick's exportLibrary.db: whether it held plays is unknown.
 - `path_key()` — Compare key for a stick path: one spelling per file on FAT32 / exFAT.
+- `rooted_key()` — `path_key` of a path below the stick's root, with or without the leading slash.
 - `HistoryEntry` — One play: list and content row it points at.
 - `StickHistory` — What the stick's exportLibrary.db held before the sync touched it.
 - `  StickHistory.lists()` — Lists with a play in them; folders and empty lists do not count.
@@ -9306,6 +9307,7 @@ The library's hot cues, loops and memory cues in the stick's ANLZ files.
 - `test_a_recorded_path_counts_only_while_it_is_this_tracks()`
 - `test_the_first_path_with_a_file_gives_the_stick_lists()`
 - `test_the_stick_lists_are_found_by_path_when_the_ids_are_new()`
+- `test_the_stick_lists_are_found_under_the_other_spelling_of_a_path()` — Decomposed umlaut, backslashes, no leading slash: still the same file.
 - `test_a_later_library_cue_edit_wins_the_conflict()`
 - `test_a_later_stick_cue_edit_stays_on_the_stick()`
 - `test_a_later_deletion_in_the_library_wins_too()`
@@ -9536,6 +9538,7 @@ Metadata sync rewrites the stick databases and copies no audio (PC test 2026-11-
 - `test_metadata_only_rewrites_rows_and_copies_no_audio()`
 - `test_engine_metadata_sync_needs_an_export()`
 - `test_engine_metadata_sync_runs_both_writers_without_copying()`
+- `test_a_row_is_found_under_the_other_spelling_of_its_path()`
 
 ### `tests/test_usb_metadata_sync_modes.py`
 

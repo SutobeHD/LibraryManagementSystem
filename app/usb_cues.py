@@ -36,6 +36,7 @@ from typing import Any
 from .anlz_cue_patch import _walk_tags
 from .anlz_usb_export import CUE_LIST_TAGS, TagKey, _read_source, replace_tags, tag_key
 from .anlz_writer import _build_pco2, _build_pcob, _build_pcp2_entry, _build_pcpt_entry
+from .usb_history import rooted_key
 
 logger = logging.getLogger(__name__)
 
@@ -238,10 +239,6 @@ def apply_cues(files: dict[str, bytes], tags: FileTags) -> dict[str, bytes]:
 EMPTY_CUE_TAGS = build_cue_tags([])
 
 
-def _ppth_key(path: str) -> str:
-    return path.replace("\\", "/").lstrip("/").casefold()
-
-
 def _read_ppth(dat: Path) -> str:
     """The audio path in a `.DAT` (its first tag), "" when there is none."""
     with dat.open("rb") as fh:
@@ -263,14 +260,14 @@ def stick_cue_tags(anlz_root: Path, wanted: Iterable[tuple[str, str]]) -> dict[s
     ids: dict[str, list[tuple[int, str]]] = {}
     for rank, (tid, path) in enumerate(wanted):
         if path:
-            ids.setdefault(_ppth_key(path), []).append((rank, tid))
+            ids.setdefault(rooted_key(path), []).append((rank, tid))
     best: dict[str, int] = {}
     out: dict[str, FileTags] = {}
     if not ids:
         return out
     for dat in sorted(anlz_root.glob("*/*/*.[Dd][Aa][Tt]")):
         try:
-            owners = ids.get(_ppth_key(_read_ppth(dat)), [])
+            owners = ids.get(rooted_key(_read_ppth(dat)), [])
         except OSError as exc:
             logger.warning("[USB-CUES] %s unreadable: %s", dat, exc)
             continue

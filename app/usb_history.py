@@ -114,6 +114,11 @@ def path_key(path: str) -> str:
     return "/".join(name.rstrip(" .") or name for name in folded.split("/"))
 
 
+def rooted_key(path: str) -> str:
+    """`path_key` of a path below the stick's root, with or without the leading slash."""
+    return path_key(path).lstrip("/")
+
+
 @dataclass(frozen=True)
 class HistoryEntry:
     """One play: list and content row it points at."""
