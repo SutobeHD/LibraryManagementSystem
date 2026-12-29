@@ -3593,6 +3593,34 @@ rowOverrides: an edit made in the table survives a batch rename / comment of the
 
 settingsEvents — app-wide notice that /api/settings was saved.
 
+### `frontend/src/utils/smartListModel.js`
+
+Rules of Rekordbox's intelligent playlists for the editor: which properties, operators and units exist, and the way from the JSON of `app/s…
+
+- `MATCH_ALL()` — Rules of Rekordbox's intelligent playlists for the editor: which properties, operators and units ex…
+- `MATCH_ANY()`
+- `OP()`
+- `OPERATOR_LABELS()` — Wording of the Rekordbox manual, p.
+- `SMART_PROPERTIES()` — `property` is Rekordbox's own name; some differ from the label ("Composer" = producer).
+- `UNITS()`
+- `COLOURS()`
+- `MAX_CONDITIONS()`
+- `MAX_VALUE_CHARS()`
+- `propertySpec()`
+- `isRelativeDate()`
+- `SmartListValueError` — A value the user has to correct.
+- `conditionFromJson()` — One condition of the API's JSON -> condition for the form.
+- `conditionToJson()` — Condition of the form -> JSON for the API.
+- `newCondition()` — Empty condition for `property`; without an operator the first one the property has.
+- `newRule()` — Rule of a new playlist.
+- `ruleFromJson()`
+- `ruleToJson()`
+- `validateRule()` — Everything the user has to correct before the rule can be saved: a list of `{ index, field, message…
+
+### `frontend/src/utils/smartListModel.test.js`
+
+What the backend knows and how it judges values, written by tests/test_smart_list_model.py.
+
 ### `frontend/src/utils/soundEvents.js`
 
 One sound at a time: a view that starts to play says so, the others pause.
@@ -8232,6 +8260,14 @@ Shutdown paths flush coalesced XML saves before os._exit / os.execv.
 - `test_calls_flush_and_logs_failure()`
 - `test_flush_exception_never_escapes()`
 - `test_graceful_shutdown_flushes_before_exit()`
+
+### `tests/test_smart_list_model.py`
+
+The rule table of the editor (frontend/src/utils/smartListModel.js) against the backend.
+
+- `build()` — Everything the editor has to agree with, from the module itself.
+- `test_editor_table_is_the_table_of_the_backend()`
+- `test_the_file_covers_the_whole_vocabulary()`
 
 ### `tests/test_smart_list_rules.py`
 
