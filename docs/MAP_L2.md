@@ -2015,6 +2015,8 @@ SoundCloud OAuth token store + silent refresh (persistent login, Option A).
 SoundCloud Downloader — Dedup-aware download pipeline with two acquisition paths.
 
 - `SoundCloudRateLimited` — SoundCloud still answered 429 after every backoff.
+- `StreamRefusal` — Why a track has no stream to download; the value is the text the user reads.
+- `StreamUnavailable` — No stream this account may download; ``str()`` is the text for the user.
 - `SoundCloudDownloader` — Queue-based manager for SoundCloud downloads.
 - `  SoundCloudDownloader.download_track()` — Queue a track for download.
 - `  SoundCloudDownloader.get_task_status()`
@@ -5604,6 +5606,9 @@ Tests for app/audio_tags.py — native tag write-back (mutates user files → HI
 - `test_one_lock_per_file_whatever_the_spelling()`
 - `test_write_tags_unsupported_and_missing()`
 - `test_flac_tag_roundtrip()`
+- `test_mp4_key_roundtrip()`
+- `test_mp4_key_replaces_another_spelling()`
+- `test_the_cover_is_labelled_as_what_it_is()`
 
 ### `tests/test_auth.py`
 
@@ -8511,6 +8516,31 @@ Security regression tests for app/soundcloud_downloader.
 - `  TestTranscodingChoice.test_a_403_on_signing_is_respected()` — SoundCloud refusing the account is final — no other candidate is tried.
 - `  TestTranscodingChoice.test_plain_hls_is_found_behind_encrypted_entries()`
 - `  TestTranscodingChoice.test_drm_only_track_is_refused_without_signing()`
+
+### `tests/test_soundcloud_downloader_sources.py`
+
+Where a SoundCloud download may come from, and what the user reads when it may not.
+
+- `web_id()`
+- `test_each_refusal_names_its_reason()`
+- `test_two_different_answers()`
+- `test_every_reason_has_its_own_text()`
+- `test_card_and_registry_carry_the_same_text()`
+- `ffmpeg()` — The ffmpeg command lines; the fake writes a plausible file.
+- `test_a_clean_playlist_goes_to_ffmpeg_unchanged()`
+- `test_a_playlist_that_leads_elsewhere_is_refused()`
+- `test_relative_uris_belong_to_the_playlists_own_host()`
+- `test_a_nested_playlist_is_followed_one_level()`
+- `test_a_bad_nested_playlist_stops_the_download()`
+- `test_too_many_nested_playlists_are_refused()`
+- `test_redirects_stay_on_allowed_hosts()`
+- `test_the_token_reaches_ffmpeg_only_if_all_hosts_are_soundclouds()`
+- `test_a_playlist_that_cannot_be_read_fails_cleanly()`
+- `test_ffmpeg_errors_are_logged_without_signed_urls()`
+- `test_the_big_cover_is_fetched()`
+- `test_a_missing_big_cover_falls_back_to_the_original()`
+- `test_a_bad_cover_is_no_cover()`
+- `test_the_avatar_stands_in_for_a_missing_cover()`
 
 ### `tests/test_soundcloud_downloader_tasks.py`
 

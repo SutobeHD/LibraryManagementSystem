@@ -29,6 +29,7 @@ control. Explicit gates:
     returns them — SC only does this for accounts with an active Go+
     subscription. We never probe for higher quality than the user has paid
     for.
+  - Encrypted (DRM) transcodings are never touched; the card says so.
   - No re-encoding of HLS segments: ffmpeg is invoked with `-c copy` which
     just repackages the existing AAC/MP3 bytes into a standard container.
 
@@ -67,9 +68,10 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Sequence
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests
 
@@ -127,6 +129,14 @@ _SC_FIRST_PARTY_HOST_SUFFIXES = (
 _FFMPEG_PROTOCOL_WHITELIST = "https,tls,tcp,crypto,httpproxy"
 # What an HLS fetch cannot do without; crypto/httpproxy stay optional.
 _HLS_REQUIRED_PROTOCOLS = ("https", "tls", "tcp")
+
+# Small files the app reads into memory (HLS playlists, covers): a cap each, redirects
+# followed by hand so that every hop passes the allowlist.
+_MAX_PLAYLIST_BYTES = 10 * 1024 * 1024
+_MAX_ARTWORK_BYTES = 10 * 1024 * 1024
+_MAX_REDIRECTS = 5
+_MAX_NESTED_PLAYLISTS = 16
+_MAX_HLS_LINE = 4095  # ffmpeg cuts a longer playlist line, so it would read another URL
 
 _PLAIN_STREAM_PROTOCOLS = ("progressive", "hls")
 _QUALITY_RANK = {"hq": 2, "sq": 1, "lq": 0}
@@ -296,6 +306,26 @@ def _is_allowed_cdn_url(url: str) -> bool:
     )
 
 
+_PRINTABLE_URL_RE = re.compile(r"[\x21-\x5b\x5d-\x7e]+")  # ASCII, no space, no backslash
+_URL_IN_TEXT_RE = re.compile(r"https?://[^\s'\"]+")
+
+
+def _is_fetchable_url(url: str) -> bool:
+    """``_is_allowed_cdn_url``, https only, and spelled so that every URL parser agrees.
+
+    A backslash or user info lets two parsers read two different hosts out of one URL
+    (``https://evil.example\\@sndcdn.com/``): checked here, fetched there.
+    """
+    if not _PRINTABLE_URL_RE.fullmatch(url) or not url.lower().startswith("https://"):
+        return False
+    return _is_allowed_cdn_url(url) and "@" not in urlparse(url).netloc
+
+
+def _hosts_only(text: str) -> str:
+    """``text`` with every URL cut down to its host: ffmpeg's errors quote signed URLs."""
+    return _URL_IN_TEXT_RE.sub(lambda m: f"<{_url_host(m.group(0))}>", text)
+
+
 # ── Network helpers ────────────────────────────────────────────────────────────
 
 # The downloader's own calls to api / api-v2 back off on HTTP 429: a playlist burst
@@ -336,6 +366,80 @@ def _api_get(url: str, **kwargs) -> requests.Response:
         time.sleep(wait)
         fallback *= 2
     raise SoundCloudRateLimited(f"HTTP 429 from {_url_host(url)}")
+
+
+class StreamRefusal(Enum):
+    """Why a track has no stream to download; the value is the text the user reads."""
+
+    DRM = (
+        "Download fehlgeschlagen: Der Track ist DRM-geschützt. SoundCloud liefert ihn nur "
+        "verschlüsselt aus, solche Streams lädt die App nicht."
+    )
+    PREVIEW = (
+        "Download fehlgeschlagen: Für dein Konto gibt es nur die 30-Sekunden-Vorschau "
+        "(Go+ ohne Abo)."
+    )
+    NO_ACCESS = (
+        "Download fehlgeschlagen: SoundCloud verweigert deinem Konto den Zugriff "
+        "(privat oder Paywall)."
+    )
+    UNAVAILABLE = (
+        "Download fehlgeschlagen: kein verfügbarer Stream. Der Track ist gelöscht, privat "
+        "oder gesperrt."
+    )
+    NETWORK = (
+        "Download fehlgeschlagen: SoundCloud war nicht erreichbar oder hat fehlerhaft "
+        "geantwortet. Bitte später erneut versuchen."
+    )
+
+
+class StreamUnavailable(RuntimeError):
+    """No stream this account may download; ``str()`` is the text for the user."""
+
+    def __init__(self, reason: StreamRefusal) -> None:
+        super().__init__(reason.value)
+        self.reason = reason
+
+
+class _FetchRefused(RuntimeError):
+    """A small fetch the guards or the server turned down. The text names hosts only."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _fetch_small(url: str, max_bytes: int, auth_token: str | None = None) -> tuple[bytes, str]:
+    """GET a playlist or cover into memory; returns (body, URL it really came from).
+
+    Every redirect hop has to pass ``_is_fetchable_url`` before it is requested, and the
+    token goes to first-party hosts only. Raises ``_FetchRefused`` or
+    ``requests.RequestException``.
+    """
+    for _hop in range(_MAX_REDIRECTS + 1):
+        if not _is_fetchable_url(url):
+            raise _FetchRefused(f"URL outside the CDN allowlist, host={_url_host(url)}")
+        headers = {"User-Agent": _UA}
+        if auth_token and _is_sc_first_party_url(url):
+            headers["Authorization"] = f"OAuth {auth_token}"
+        with requests.get(
+            url, headers=headers, stream=True, timeout=_API_TIMEOUT, allow_redirects=False
+        ) as resp:
+            location = resp.headers.get("Location")
+            if 300 <= resp.status_code < 400 and location:
+                url = urljoin(url, location)
+                continue
+            if resp.status_code != 200:
+                raise _FetchRefused(
+                    f"HTTP {resp.status_code} from {_url_host(url)}", resp.status_code
+                )
+            body = bytearray()
+            for chunk in resp.iter_content(chunk_size=65_536):
+                body += chunk
+                if len(body) > max_bytes:
+                    raise _FetchRefused(f"more than {max_bytes} bytes from {_url_host(url)}")
+            return bytes(body), url
+    raise _FetchRefused(f"more than {_MAX_REDIRECTS} redirects, last host={_url_host(url)}")
 
 
 def _resolve_official_download_url(
@@ -392,21 +496,18 @@ def _resolve_official_download_url(
                     sc_track_id,
                 )
                 return None
-            logger.info("[SC-DL] Resolved to: %s", final_url[:120])
+            logger.info("[SC-DL] Resolved to host=%s", _url_host(final_url))
             return final_url
 
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else "?"
-        logger.error(
-            "[SC-DL] HTTP %s resolving download URL for sc_id=%s: %s",
-            code,
-            sc_track_id,
-            exc,
-        )
+        logger.error("[SC-DL] HTTP %s resolving download URL for sc_id=%s", code, sc_track_id)
         return None
     except requests.RequestException as exc:
         logger.error(
-            "[SC-DL] Network error resolving download URL (sc_id=%s): %s", sc_track_id, exc
+            "[SC-DL] Network error resolving download URL (sc_id=%s): %s",
+            sc_track_id,
+            type(exc).__name__,
         )
         return None
     except SoundCloudRateLimited as exc:  # the stream path below has its own backoff
@@ -464,7 +565,7 @@ def _normalize_track_id(raw) -> str | None:
 def _resolve_stream_via_transcodings(
     sc_track_id: str,
     auth_token: str | None,
-) -> dict | None:
+) -> dict:
     """
     Resolve a signed CDN stream URL via the v2 `media.transcodings[]` array.
 
@@ -475,10 +576,9 @@ def _resolve_stream_via_transcodings(
     Returns a dict:
         {url: <signed CDN URL>, protocol: "progressive"|"hls",
          mime_type: str, quality: "sq"|"hq"}
-    Or None if:
-      - The track has no usable (non-snipped) transcoding for this account.
-      - SC denies access (401/403) — paywall or removed content.
-      - A network error occurs.
+    Raises StreamUnavailable with the reason: DRM only, preview only, no access
+    (401/403), nothing there, or a network error. A rate limit that outlasts the
+    backoff stays SoundCloudRateLimited.
     """
     from .soundcloud_api import get_sc_web_client_id
 
@@ -491,7 +591,7 @@ def _resolve_stream_via_transcodings(
         client_id = get_sc_web_client_id()
     except RuntimeError as exc:
         logger.error("[SC-DL] No client_id available for sc_id=%s: %s", sc_track_id, exc)
-        return None
+        raise StreamUnavailable(StreamRefusal.NETWORK) from exc
     params = {"client_id": client_id}
 
     # Step 1 — fetch v2 track metadata (includes media.transcodings[]) ────────
@@ -500,6 +600,7 @@ def _resolve_stream_via_transcodings(
     # does — client_id alone is enough for public tracks.
     track_data = None
     used_auth = bool(auth_token)
+    refusal = StreamRefusal.NO_ACCESS
     attempts = []
     if auth_token:
         attempts.append((auth_headers, "auth"))
@@ -520,6 +621,16 @@ def _resolve_stream_via_transcodings(
                     sc_track_id,
                 )
                 continue  # try next variant
+            if resp.status_code in (404, 410):
+                logger.info(
+                    "[SC-DL] v2 metadata HTTP %s on attempt=%s for sc_id=%s",
+                    resp.status_code,
+                    attempt_label,
+                    sc_track_id,
+                )
+                if refusal is not StreamRefusal.NETWORK:
+                    refusal = StreamRefusal.UNAVAILABLE
+                continue
             resp.raise_for_status()
             track_data = resp.json()
             used_auth = attempt_label == "auth"
@@ -529,8 +640,9 @@ def _resolve_stream_via_transcodings(
                 "[SC-DL] v2 metadata fetch error attempt=%s sc_id=%s: %s",
                 attempt_label,
                 sc_track_id,
-                exc,
+                type(exc).__name__,
             )
+            refusal = StreamRefusal.NETWORK
             continue
         except ValueError:
             logger.warning(
@@ -538,14 +650,12 @@ def _resolve_stream_via_transcodings(
                 attempt_label,
                 sc_track_id,
             )
+            refusal = StreamRefusal.NETWORK
             continue
 
     if track_data is None:
-        logger.warning(
-            "[SC-DL] No stream access for sc_id=%s (both auth and anon refused — paywall/removed)",
-            sc_track_id,
-        )
-        return None
+        logger.warning("[SC-DL] No track data for sc_id=%s (reason=%s)", sc_track_id, refusal.name)
+        raise StreamUnavailable(refusal)
 
     transcodings = (track_data.get("media") or {}).get("transcodings") or []
     track_auth = track_data.get("track_authorization")
@@ -555,7 +665,7 @@ def _resolve_stream_via_transcodings(
             "[SC-DL] sc_id=%s has no transcodings (private/removed/unavailable)",
             sc_track_id,
         )
-        return None
+        raise StreamUnavailable(StreamRefusal.UNAVAILABLE)
 
     # Legal gate: reject 30s-preview (`snipped`) transcodings — those are what
     # SC serves when the user has NO full access to the track. Downloading the
@@ -568,7 +678,7 @@ def _resolve_stream_via_transcodings(
             "user has no full streaming access. Skipping.",
             sc_track_id,
         )
-        return None
+        raise StreamUnavailable(StreamRefusal.PREVIEW)
 
     # Only plain streams: `cbc-/ctr-encrypted-hls` is DRM and stays untouched (legal
     # boundary). Ranked before choosing — picking first and checking after failed a
@@ -578,13 +688,17 @@ def _resolve_stream_via_transcodings(
         for t in full_transcodings
         if (t.get("format") or {}).get("protocol") in _PLAIN_STREAM_PROTOCOLS
     ]
+    protocols = sorted({str((t.get("format") or {}).get("protocol")) for t in full_transcodings})
+    encrypted = any("encrypted" in protocol for protocol in protocols)
+    # What is left to say when no plain stream can be had.
+    no_plain = StreamRefusal.DRM if encrypted else StreamRefusal.UNAVAILABLE
     if not playable:
         logger.warning(
             "[SC-DL] sc_id=%s offers no plain stream (protocols=%s) — DRM or unsupported",
             sc_track_id,
-            sorted({str((t.get("format") or {}).get("protocol")) for t in full_transcodings}),
+            protocols,
         )
-        return None
+        raise StreamUnavailable(no_plain)
 
     # Rank: hq (Go+) > sq > lq, then progressive > hls (simpler muxing), then a fixed
     # bitrate preset over adaptive `abr_*`. Without the lq step a list that starts
@@ -597,8 +711,8 @@ def _resolve_stream_via_transcodings(
         fixed = 0 if str(t.get("preset") or "").startswith("abr") else 1
         return (quality, proto, fixed)
 
-    def _sign(tc_url: str) -> tuple[dict | None, bool]:
-        """(signed body, denied). `denied`: every attempt got 401/403."""
+    def _sign(tc_url: str) -> tuple[dict | None, StreamRefusal]:
+        """(signed body, why not). NO_ACCESS only when every attempt got 401/403."""
         # `tc_url` comes out of a response body, so the token rides along only when
         # it points at SoundCloud itself.
         with_auth = used_auth
@@ -615,6 +729,7 @@ def _resolve_stream_via_transcodings(
         if with_auth:
             sign_attempts.append((base_headers, "anon-fallback"))
         denials = 0
+        failure = no_plain
         for s_headers, s_label in sign_attempts:
             try:
                 resp = _api_get(tc_url, headers=s_headers, params=sign_params, timeout=_API_TIMEOUT)
@@ -628,8 +743,10 @@ def _resolve_stream_via_transcodings(
                         sc_track_id,
                     )
                     denials += resp.status_code in (401, 403)
+                    if resp.status_code >= 500:
+                        failure = StreamRefusal.NETWORK
                     continue
-                return resp.json(), False
+                return resp.json(), failure
             except requests.RequestException as exc:
                 logger.warning(
                     "[SC-DL] Transcoding sign error %s sc_id=%s: %s",
@@ -637,13 +754,15 @@ def _resolve_stream_via_transcodings(
                     sc_track_id,
                     type(exc).__name__,
                 )
+                failure = StreamRefusal.NETWORK
             except ValueError:
                 logger.warning(
                     "[SC-DL] Transcoding sign non-JSON %s sc_id=%s",
                     s_label,
                     sc_track_id,
                 )
-        return None, denials == len(sign_attempts)
+                failure = StreamRefusal.NETWORK
+        return None, StreamRefusal.NO_ACCESS if denials == len(sign_attempts) else failure
 
     # Step 2 — resolve the signed CDN URL, best candidate first ───────────────────
     # A candidate whose signing fails hands over to the next: the adaptive `abr_sq`
@@ -651,25 +770,30 @@ def _resolve_stream_via_transcodings(
     # 401/403 is SoundCloud refusing this account — respected, no other candidate.
     signed = None
     best: dict = {}
+    refusal = no_plain
     for candidate in sorted(playable, key=_rank, reverse=True):
         tc_url = candidate.get("url")
         if not tc_url:
             continue
-        signed, denied = _sign(tc_url)
+        signed, failure = _sign(tc_url)
         if signed is not None and signed.get("url"):
             best = candidate
             break
         signed = None
-        if denied:
+        if failure is StreamRefusal.NO_ACCESS:
+            refusal = failure
             break
+        if failure is StreamRefusal.NETWORK:
+            refusal = failure
 
     if signed is None:
         logger.warning(
-            "[SC-DL] Transcoding sign denied for sc_id=%s (all %d candidates failed)",
+            "[SC-DL] No signed stream for sc_id=%s (%d candidates, reason=%s)",
             sc_track_id,
             len(playable),
+            refusal.name,
         )
-        return None
+        raise StreamUnavailable(refusal)
 
     fmt = best.get("format") or {}
     protocol = fmt.get("protocol")
@@ -690,6 +814,79 @@ def _resolve_stream_via_transcodings(
         "mime_type": mime,
         "quality": quality,
     }
+
+
+# Overlapping on purpose (lookahead): a quoted "URI=" cannot hide the real attribute
+# behind it. ffmpeg also takes an unquoted value and one without its closing quote.
+_HLS_URI_ATTR_RE = re.compile(r"""(?=URI=(?:"([^"]*)|([^,\s"]*)))""")
+_URI_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
+
+
+def _resolve_hls_uri(base: str, uri: str) -> str:
+    """Absolute https URL of a playlist entry on an allowed host, or ``_FetchRefused``."""
+    if not _PRINTABLE_URL_RE.fullmatch(uri):
+        raise _FetchRefused("playlist entry with unusual characters")
+    if _URI_SCHEME_RE.match(uri) and not uri.lower().startswith("https://"):
+        raise _FetchRefused(f"playlist entry with scheme {uri.split(':', 1)[0][:20]!r}")
+    url = urljoin(base, uri)
+    if not _is_fetchable_url(url):
+        raise _FetchRefused(f"playlist names a host outside the allowlist: {_url_host(url)}")
+    return url
+
+
+def _read_hls_playlist(url: str, auth_token: str | None) -> tuple[str, list[str], list[str]]:
+    """Fetch one m3u8: (URL it came from, nested playlist URLs, every other URL in it).
+
+    Read the way ffmpeg reads it — lines end at CR, LF or NUL, a URI may stand in any
+    tag — so nothing ffmpeg would fetch goes unchecked.
+    """
+    body, base = _fetch_small(url, _MAX_PLAYLIST_BYTES, auth_token)
+    lines = [
+        line.rstrip(" \t\v\f")
+        for line in re.split(r"[\r\n\0]", body.decode("utf-8", errors="replace"))
+    ]
+    if lines[0] != "#EXTM3U":
+        raise _FetchRefused(f"no HLS playlist from {_url_host(base)}")
+    playlists: list[str] = []
+    media: list[str] = []
+    variant_next = has_segments = False
+    for line in lines[1:]:
+        if len(line) > _MAX_HLS_LINE:
+            raise _FetchRefused("playlist line too long")
+        if line.startswith("#"):
+            variant_next = variant_next or line.startswith("#EXT-X-STREAM-INF:")
+            target = playlists if line.startswith("#EXT-X-MEDIA:") else media
+            for match in _HLS_URI_ATTR_RE.finditer(line):
+                uri = match.group(1) or match.group(2)
+                if uri:
+                    target.append(_resolve_hls_uri(base, uri))
+        elif line:
+            (playlists if variant_next else media).append(_resolve_hls_uri(base, line))
+            has_segments = has_segments or not variant_next
+            variant_next = False
+    if has_segments and "#EXT-X-ENDLIST" not in lines:
+        # ffmpeg would fetch an open-ended playlist again and again, unchecked.
+        raise _FetchRefused(f"open-ended HLS playlist from {_url_host(base)}")
+    return base, playlists, media
+
+
+def _check_hls_playlist(m3u8_url: str, auth_token: str | None) -> tuple[str, bool]:
+    """Check every host an HLS playlist sends ffmpeg to, nested playlists one level deep.
+
+    Returns the playlist URL after its redirects and whether every URL is SoundCloud's
+    own: ffmpeg sends one header set to all of them. Raises ``_FetchRefused`` (foreign
+    host, not a playlist, too large) or ``requests.RequestException``.
+    """
+    base, nested, urls = _read_hls_playlist(m3u8_url, auth_token)
+    nested = list(dict.fromkeys(nested))
+    if len(nested) > _MAX_NESTED_PLAYLISTS:
+        raise _FetchRefused(f"{len(nested)} nested playlists")
+    for nested_url in nested:
+        sub_base, deeper, sub_urls = _read_hls_playlist(nested_url, auth_token)
+        if deeper:
+            raise _FetchRefused("playlists nested more than one level deep")
+        urls += [nested_url, sub_base, *sub_urls]
+    return base, all(_is_sc_first_party_url(url) for url in (base, *urls))
 
 
 def _download_hls_to_temp(
@@ -737,6 +934,19 @@ def _download_hls_to_temp(
         )
         return None
 
+    # ffmpeg's protocol whitelist knows no hosts: read the playlist first and check every
+    # URL in it. ffmpeg then fetches the same signed playlist again from the checked URL.
+    try:
+        m3u8_url, all_first_party = _check_hls_playlist(m3u8_url, auth_token)
+    except _FetchRefused as exc:
+        logger.warning("[SC-DL] HLS playlist refused: %s", exc)
+        return None
+    except requests.RequestException as exc:
+        logger.error(
+            "[SC-DL] HLS playlist fetch failed host=%s: %s", _url_host(m3u8_url), type(exc).__name__
+        )
+        return None
+
     with tempfile.NamedTemporaryFile(prefix="rbpro_sc_", suffix=ext, delete=False) as tf:
         out_path = Path(tf.name)
 
@@ -755,17 +965,15 @@ def _download_hls_to_temp(
         "-user_agent",
         _UA,
     ]
-    # PRIVACY: only forward the OAuth token if the m3u8 endpoint is SC
-    # first-party. Most HLS playlists live on cf-hls-media.sndcdn.com, which
-    # IS first-party — but the rare AWS-backed playlist would otherwise have
-    # received the user's bearer token in every segment fetch.
+    # PRIVACY: ffmpeg sends one header set to the playlist and to every segment, so
+    # the OAuth token rides along only when all of those URLs are SC first-party.
     # NOTE: where the token IS sent, it does land in the OS process listing
     # (ffmpeg accepts headers only as CLI args). Acceptable trade-off — a
     # local attacker who can read process args can already read the OS
     # keyring on the same machine. The alternative (Python-side segment
     # download + offline mux) doubles complexity for ~zero defensive benefit
     # on a single-user desktop app.
-    if auth_token and _is_sc_first_party_url(m3u8_url):
+    if auth_token and all_first_party:
         cmd += ["-headers", f"Authorization: OAuth {auth_token}\r\n"]
     cmd += ["-i", m3u8_url, "-c", "copy"]
     # Hard cap on muxed output size — defence against a malicious playlist
@@ -789,7 +997,7 @@ def _download_hls_to_temp(
             logger.error(
                 "[SC-DL] ffmpeg failed (code %d): %s",
                 result.returncode,
-                (result.stderr or "")[:500],
+                _hosts_only(result.stderr or "")[:500],
             )
             out_path.unlink(missing_ok=True)
             return None
@@ -906,7 +1114,9 @@ def _stream_file_to_temp(
         return tmp_path
 
     except requests.RequestException as exc:
-        logger.error("[SC-DL] Streaming failed from %s: %s", download_url[:80], exc)
+        logger.error(
+            "[SC-DL] Streaming failed from host=%s: %s", _url_host(download_url), type(exc).__name__
+        )
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
         return None
@@ -956,7 +1166,7 @@ def _fetch_sc_metadata(
             logger.warning("[SC-DL] metadata for tags skipped: %s", exc)
             return None
         except (requests.RequestException, ValueError) as exc:
-            logger.debug("[SC-DL] metadata fetch failed (%s): %s", label, exc)
+            logger.debug("[SC-DL] metadata fetch failed (%s): %s", label, type(exc).__name__)
             continue
     return None
 
@@ -966,21 +1176,47 @@ def _fetch_artwork_bytes(artwork_url: str | None) -> bytes | None:
 
     SC's artwork_url returns 100x100 (-large.jpg) by convention. The same CDN
     serves -t500x500.jpg for the bigger version we want embedded in the file.
-    Returns the bytes or None on any error (404, network, timeout).
+    Returns JPEG or PNG bytes, or None on any problem (foreign host, 404, network,
+    too large, not an image): a missing cover never costs the download.
     """
     if not artwork_url:
         return None
     hi_res = artwork_url.replace("-large.", "-t500x500.")
     try:
-        resp = requests.get(hi_res, headers={"User-Agent": _UA}, timeout=_API_TIMEOUT)
-        if resp.status_code == 404 and hi_res != artwork_url:
-            # Fallback to original size
-            resp = requests.get(artwork_url, headers={"User-Agent": _UA}, timeout=_API_TIMEOUT)
-        resp.raise_for_status()
-        return resp.content
-    except requests.RequestException as exc:
-        logger.debug("[SC-DL] artwork fetch failed: %s", exc)
+        try:
+            data, _ = _fetch_small(hi_res, _MAX_ARTWORK_BYTES)
+        except _FetchRefused as exc:
+            if exc.status != 404 or hi_res == artwork_url:
+                raise
+            data, _ = _fetch_small(artwork_url, _MAX_ARTWORK_BYTES)  # the original size
+    except _FetchRefused as exc:
+        logger.warning("[SC-DL] artwork skipped: %s", exc)
         return None
+    except requests.RequestException as exc:
+        logger.warning(
+            "[SC-DL] artwork fetch failed host=%s: %s", _url_host(artwork_url), type(exc).__name__
+        )
+        return None
+    if not data.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")):
+        logger.warning("[SC-DL] artwork skipped: neither JPEG nor PNG")
+        return None
+    return data
+
+
+def _cover_url(sc_meta: dict, file_path: Path) -> str | None:
+    """The track's artwork, else the uploader's avatar, as SoundCloud itself shows it.
+
+    The avatar never replaces a cover the file already carries (an original upload), and
+    SoundCloud's placeholder picture is no cover.
+    """
+    if sc_meta.get("artwork_url"):
+        return sc_meta["artwork_url"]
+    avatar = (sc_meta.get("user") or {}).get("avatar_url")
+    if not avatar or "default_avatar" in avatar:
+        return None
+    from . import audio_tags
+
+    return None if audio_tags.read_artwork(file_path) else avatar
 
 
 def _recognize_download(sc_meta: dict) -> "Recognition | None":
@@ -1019,7 +1255,7 @@ def _apply_sc_metadata(
       created_at     → year (YYYY only)
       permalink_url  → ID3 COMM / Vorbis comment (origin URL)
       pub_meta.isrc  → ID3 TSRC / Vorbis isrc
-      artwork_url    → ID3 APIC / MP4 covr / FLAC Picture
+      artwork_url    → ID3 APIC / MP4 covr / FLAC Picture (else user.avatar_url)
       sc_playlist    → ID3 TALB / MP4 ©alb (when provided — useful for filing)
 
     Best-effort — never raises. Returns True on partial/full success.
@@ -1053,7 +1289,7 @@ def _apply_sc_metadata(
         # The library already stores it in the DB; file-level ISRC is optional.
         logger.debug("[SC-DL] ISRC available but not yet wired into audio_tags: %s", isrc)
 
-    artwork_bytes = _fetch_artwork_bytes(sc_meta.get("artwork_url"))
+    artwork_bytes = _fetch_artwork_bytes(_cover_url(sc_meta, file_path))
 
     try:
         # The file is this download's own output, seconds old: a backup copy would only
@@ -1766,19 +2002,15 @@ class SoundCloudDownloader:
                     )
 
             if source is None:
-                source = _resolve_stream_via_transcodings(sc_track_id, auth_token)
-
-            if source is None:
-                err = (
-                    "Download fehlgeschlagen: kein verfügbarer Stream. "
-                    "Entweder ist der Track privat/gelöscht, oder dein Konto "
-                    "hat keinen vollen Zugriff (Paywall/Go+ ohne Abo)."
-                )
-                self._update_task(task_id, status="Failed", error=err)
-                registry.mark_failed(sc_track_id, err)
-                if on_complete:
-                    on_complete(task_id, False, None)
-                return
+                try:
+                    source = _resolve_stream_via_transcodings(sc_track_id, auth_token)
+                except StreamUnavailable as exc:
+                    err = str(exc)
+                    self._update_task(task_id, status="Failed", error=err)
+                    registry.mark_failed(sc_track_id, err)
+                    if on_complete:
+                        on_complete(task_id, False, None)
+                    return
 
             # Step 2 — Download by protocol ────────────────────────────────────
             self._update_task(task_id, status="Downloading", progress=15)
