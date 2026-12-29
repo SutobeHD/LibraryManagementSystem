@@ -41,9 +41,13 @@ def _bpm_text(value: Any) -> str:
 
 
 def build_name(track: Mapping[str, Any], pattern: str) -> str:
-    """File stem for ``track``; "" when nothing usable is left."""
+    """File stem for ``track``; "" when nothing usable is left.
+
+    A slash in the artist joins two names, so it becomes a hyphen; anywhere else it is
+    dropped like every other character Windows refuses.
+    """
     name = (
-        pattern.replace("%Artist%", str(track.get("Artist") or ""))
+        pattern.replace("%Artist%", str(track.get("Artist") or "").replace("/", "-"))
         .replace("%Title%", str(track.get("Title") or ""))
         .replace("%BPM%", _bpm_text(track.get("BPM")))
         .replace("%Key%", str(track.get("Key") or ""))
