@@ -1,0 +1,6 @@
+- Track-Editor:
+  - Added: cues and loops can be renamed: double click a pad or a row of the cue list, press F2, or use the menu. Enter or a click elsewhere saves, Escape keeps the old name.
+  - Added: the start and end of a stored loop can be dragged on the waveform (they snap to the beat with Quantize on, Alt moves freely, Escape puts them back), and /2 and x2 also change the selected stored loop.
+  - Added: a right-click menu on pads and rows of the cue list: jump, rename, move to another pad (swaps the two when it is taken), move to the memory cues, active loop, and clear or delete.
+  - Added: Ctrl+mouse wheel over the waveform zooms around the pointer.
+  - Added: when a track was imported again and has a new entry in the library, the page offers to take over the cue edits of the earlier entry. A line below the track list names the tracks with edits that are no longer in the library.
