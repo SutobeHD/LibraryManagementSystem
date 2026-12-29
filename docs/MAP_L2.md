@@ -9459,7 +9459,7 @@ USB actions only touch the stick the user picked, never the one that got its old
 - `test_reset_does_not_trust_a_cached_scan()` — Sticks swapped within the 3 s the scan is cached.
 - `test_rescan_does_not_take_over_a_scan_that_was_already_running()`
 - `test_a_probe_that_times_out_counts_as_not_connected()`
-- `test_hanging_drives_do_not_hold_up_the_picked_stick()`
+- `test_hanging_drives_do_not_hold_up_the_picked_stick()` — The scan waits for all probes together, not per drive, and leaves the hung ones behind.
 - `test_a_clone_is_not_used_while_the_stored_drive_hangs()` — F holds the picked stick and hangs, E is an image of it and answers.
 - `test_a_profile_save_does_not_move_the_profile_to_a_clone()` — The UI posts the scanned drive with every playlist click: the clone's, here.
 - `test_a_profile_save_takes_the_new_letter_of_the_only_stick()`
