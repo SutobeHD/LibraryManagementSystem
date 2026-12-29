@@ -8261,6 +8261,7 @@ The evaluator in ``app/smart_list_rules.py``: views, months by calendar, same me
 - `test_xml_colours_are_those_the_save_writes()`
 - `test_a_value_nobody_can_read_matches_nothing()`
 - `test_values_that_can_be_read_although_rekordbox_writes_them_differently()`
+- `test_an_empty_rating_is_no_stars_for_every_operator()` — Rekordbox writes "no stars" as nothing at all ("rating is <empty>" in its own rows).
 - `test_all_any_and_what_nobody_can_interpret()`
 - `test_an_unreadable_rule_gives_an_empty_list()`
 - `test_parity_frozen_counts()`

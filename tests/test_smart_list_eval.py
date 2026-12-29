@@ -213,7 +213,8 @@ def test_xml_colours_are_those_the_save_writes():
     [
         *[("bpm", op, bad, "") for op in (sl.IS_NOT, sl.LESS) for bad in ("nan", "inf", "x")],
         *[("counter", op, "", "") for op in (sl.GREATER, sl.LESS)],
-        *[("rating", sl.IN_RANGE, *pair) for pair in (("", "5"), ("0", "inf"), ("nan", "5"))],
+        *[("rating", sl.IN_RANGE, *pair) for pair in (("0", "inf"), ("nan", "5"))],
+        *[("counter", sl.IN_RANGE, *pair) for pair in (("", "5"), ("0", ""))],
         *[
             ("stockDate", op, bad, "")
             for op in (sl.IS_NOT, sl.LESS, sl.GREATER)
@@ -237,6 +238,24 @@ def test_values_that_can_be_read_although_rekordbox_writes_them_differently():
     assert _matches(track, "counter", sl.LESS, "3.5")
     assert _matches(track, "stockDate", sl.IS, "2025-06-01 00:00:00")
     assert _matches(track, "stockDate", sl.LESS, "2025-06-02", "x")  # no range: not used
+
+
+@pytest.mark.parametrize(
+    ("operator", "left", "right", "found"),
+    [
+        (sl.IS, "", "", [0]),
+        (sl.IS_NOT, "", "", [1, 3, 5]),
+        (sl.GREATER, "", "", [1, 3, 5]),
+        (sl.LESS, "", "", []),
+        (sl.IN_RANGE, "", "3", [0, 1, 3]),
+        (sl.IN_RANGE, "3", "", []),
+    ],
+)
+def test_an_empty_rating_is_no_stars_for_every_operator(operator, left, right, found):
+    """Rekordbox writes "no stars" as nothing at all ("rating is <empty>" in its own rows)."""
+    tracks = [{"Rating": stars} for stars in (0, 1, 3, 5)]
+    hits = [t["Rating"] for t in tracks if _matches(t, "rating", operator, left, right)]
+    assert hits == found
 
 
 def test_all_any_and_what_nobody_can_interpret():

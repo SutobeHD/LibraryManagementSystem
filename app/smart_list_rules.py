@@ -716,9 +716,12 @@ def _number_test(cond: SmartCondition, read: Callable[[Track], Any]) -> TrackTes
     left, right = _number(cond.left), _number(cond.right)
     if compare is None or left is None or right is None:
         return _never
-    # Nothing stands for 0 only where Rekordbox writes it so; as a bound it is no number.
-    if cond.operator not in (IS, IS_NOT) and not (
-        cond.left and (cond.right or cond.operator != IN_RANGE)
+    # Nothing stands for 0 only where Rekordbox writes it so: with "is" / "is not", and for a
+    # rating, where it is "no stars". As any other bound it is no number.
+    if (
+        cond.operator not in (IS, IS_NOT)
+        and cond.property != "rating"
+        and not (cond.left and (cond.right or cond.operator != IN_RANGE))
     ):
         return _never
     factor = 100 if cond.property == "bpm" else 1  # rules store BPM x 100
