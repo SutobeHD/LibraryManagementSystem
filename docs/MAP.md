@@ -615,6 +615,7 @@
 | `tests/test_usb_same_name.py` | Tracks with the same artist, title and file name are separate files on the stick. |
 | `tests/test_usb_settings_seed.py` | Settings files on an initialized stick (PC test 2026-11-22). |
 | `tests/test_usb_stick_identity.py` | USB actions only touch the stick the user picked, never the one that got its old letter. |
+| `tests/test_usb_sync_all_scope.py` | Sync All writes the playlists ticked for each stick, never the whole library. |
 | `tests/test_usb_sync_result.py` | What a USB sync, Sync All and Initialize report at the end is what happened. |
 | `tests/test_usb_xml_values.py` | PIONEER/rekordbox.xml on the stick: stars, genre and colour as Rekordbox reads them. |
 | `tests/test_validate_real_world.py` | Unit tests for the pure helpers in scripts/validate_real_world.py. |

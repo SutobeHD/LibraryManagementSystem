@@ -2188,7 +2188,7 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbSyncEngine.check_stick()` — Raises StickSwappedError when the drive no longer holds the expected stick.
 - `  UsbSyncEngine.calculate_diff()` — What a sync would change on the stick.
 - `  UsbSyncEngine.sync_collection()`
-- `  UsbSyncEngine.sync_playlists()`
+- `  UsbSyncEngine.sync_playlists()` — Sync the tracks of `playlist_ids`.
 - `  UsbSyncEngine.settle_track_names()` — `TrackNames.settle` for LibrarySource track dicts, the whole library at once.
 - `  UsbSyncEngine.sync_metadata()` — Metadata-only sync, no audio copied: modes, direction and categories.
 - `UsbActions` — High-level USB operations.
@@ -9406,6 +9406,28 @@ USB actions only touch the stick the user picked, never the one that got its old
 - `test_unknown_device_is_still_404()`
 - `test_only_sync_and_preview_create_a_profile()`
 - `test_drive_roots_and_folders_are_told_apart()`
+
+### `tests/test_usb_sync_all_scope.py`
+
+Sync All writes the playlists ticked for each stick, never the whole library.
+
+- `source()`
+- `scan()` — The connected devices; no drive of this PC is probed.
+- `plug()`
+- `post()`
+- `test_each_stick_gets_only_its_ticked_playlists()`
+- `test_a_stick_without_a_playlist_to_sync_is_left_alone()`
+- `test_synced_left_out_and_failed_are_told_apart()`
+- `test_nothing_to_sync_on_any_stick_is_no_success()`
+- `test_ticks_saved_twice_as_a_number_or_deleted()`
+- `test_metadata_only_runs_without_ticks()`
+- `test_the_route_refuses_a_choice_without_tracks()`
+- `test_a_playlist_whose_tracks_left_the_library_holds_none()`
+- `test_sync_type_collection_still_writes_everything()`
+- `test_the_choice_of_the_route_is_kept_after_a_clean_sync()`
+- `test_a_sync_that_did_not_finish_keeps_last_sync()`
+- `test_edits_of_the_profile_during_a_sync_stay()`
+- `test_a_profile_deleted_during_a_sync_stays_deleted()`
 
 ### `tests/test_usb_sync_result.py`
 
