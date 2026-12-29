@@ -550,11 +550,6 @@ The app's own per-user data folder, in one place.
 - `  RekordboxXMLDB.create_smart_playlist()` — Smart playlist (Type=4).
 - `  RekordboxXMLDB.update_smart_playlist()`
 - `  RekordboxXMLDB.evaluate_smart_playlist()` — Apply smart-list criteria → list of matching tracks.
-- `  RekordboxXMLDB.list_mytags()`
-- `  RekordboxXMLDB.create_mytag()`
-- `  RekordboxXMLDB.delete_mytag()`
-- `  RekordboxXMLDB.get_track_mytags()`
-- `  RekordboxXMLDB.set_track_mytags()`
 - `  RekordboxXMLDB.delete_track()`
 - `  RekordboxXMLDB.save_xml()` — Write the library file now, pending debounce or not.
 - `  RekordboxXMLDB.start_empty()` — Become an empty library in ``path`` and write it; ``state`` = the file it replaces.
@@ -1024,7 +1019,7 @@ The only place in ``app/`` that imports librosa: call ``load_librosa()``.
 - `  LiveRekordboxDB.update_track_path()` — Point a row at its renamed file: ``FolderPath`` (full path) + ``FileNameL``.
 - `  LiveRekordboxDB.update_track_metadata()` — Write ``updates`` to one master.db row.
 - `  LiveRekordboxDB.update_tracks_metadata()` — Write ``updates`` to every row in ``track_ids``, all or nothing.
-- `  LiveRekordboxDB.list_mytags()` — Return all defined MyTag entries as [{id, name}, …].
+- `  LiveRekordboxDB.list_mytags()` — Return the MyTags as [{id, name, group}, …], without the groups themselves.
 - `  LiveRekordboxDB.get_track_mytags()` — Return MyTag IDs assigned to the given track.
 - `  LiveRekordboxDB.create_mytag()` — Create a new MyTag definition.
 - `  LiveRekordboxDB.delete_mytag()`
@@ -1182,13 +1177,13 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `stream_audio_file()` — Same response as ``/api/stream``, under the URL DawEngine uses.
 - `MyTagCreateReq`
 - `TrackMyTagsReq`
-- `list_mytags()`
+- `list_mytags()` — MyTags as [{id, name, group}], groups themselves left out.
 - `create_mytag()`
 - `delete_mytag()`
-- `get_track_mytags()`
+- `get_track_mytags()` — MyTags of one track as [{id, name}].
 - `set_track_mytags()`
-- `save_cues()`
-- `save_grid()`
+- `save_cues()` — Store the editor's cues of a library track in the app's own override file.
+- `save_grid()` — Store the editor's beat grid of a library track in the app's own override file.
 - `update_track()` — Edit one track.
 - `batch_up()` — Write the same fields to many tracks, all or nothing.
 - `system_heartbeat()` — Lightweight keep-alive ping.
@@ -5839,6 +5834,8 @@ Round-trip tests for the cue / beatgrid sidecar persistence.
 - `  TestEndpointsNoLongerFiveHundred.test_cue_save_route()`
 - `  TestEndpointsNoLongerFiveHundred.test_grid_save_route()`
 - `  TestEndpointsNoLongerFiveHundred.test_cue_save_still_requires_auth()`
+- `  TestEndpointsNoLongerFiveHundred.test_unknown_track_is_refused_and_nothing_written()` — 999999999 used to answer success and land in the override file.
+- `  TestEndpointsNoLongerFiveHundred.test_failed_write_is_not_a_200()` — The editor shows "saved" for every 200, whatever ``status`` says.
 
 ### `tests/test_data_dir.py`
 
@@ -6975,6 +6972,10 @@ Live MyTag writes: report failure, keep the cache equal to master.db, hold db_lo
 - `test_written_changes_update_every_cached_view_under_db_lock()`
 - `test_partial_failure_keeps_what_was_written()`
 - `test_route_reports_a_failed_write()`
+- `test_list_leaves_groups_out_and_names_the_group_of_each_tag()`
+- `test_format_swap_picker_counts_tags_without_groups()`
+- `test_a_group_cannot_be_assigned()`
+- `test_xml_library_refuses_mytag_writes_and_reads_empty()` — The Rekordbox XML has no field for MyTags: they were gone after a restart.
 
 ### `tests/test_live_playlist_b11.py`
 
@@ -7766,7 +7767,7 @@ Same library, seed and options: same rows in the same order.
 - `test_nothing_fits()`
 - `test_streaming_tracks_follow_the_hide_setting()`
 - `test_edits_count_at_once()`
-- `test_mytags_of_an_xml_library()`
+- `test_an_xml_library_has_no_mytags()`
 - `test_mytags_of_a_live_library()`
 - `test_log_one_line_per_answer()`
 - `test_log_can_be_switched_off()`

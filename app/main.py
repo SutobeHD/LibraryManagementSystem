@@ -3524,12 +3524,15 @@ async def stream_audio_file(path: str, request: Request):
     return await _audio_stream_response(path, request)
 
 
-# ── Pioneer "My Tag" (mode-agnostic — XML + Live both supported) ──────────────
-def _require_live_db():
-    """Backwards-compatible name. Now returns whichever active_db has MyTag support."""
-    if not db.active_db or not hasattr(db.active_db, "list_mytags"):
-        raise HTTPException(409, "MyTag is not available — library not loaded.")
+# ── Pioneer "My Tag" (live mode only: the Rekordbox XML has no field for it) ──
+def _require_live_db(refusal: str = "This only works in Rekordbox live mode."):
+    """The live library. 409 with ``refusal`` in XML mode, which has neither MyTags nor rbox rows."""
+    if not hasattr(db.active_db, "list_mytags"):
+        raise HTTPException(409, refusal)
     return db.active_db
+
+
+_MYTAG_LIVE_ONLY = "MyTags can only be saved in Rekordbox live mode."
 
 
 class MyTagCreateReq(BaseModel):
@@ -3541,8 +3544,10 @@ class TrackMyTagsReq(BaseModel):
 
 
 @app.get("/api/mytags")
-def list_mytags():
-    return _require_live_db().list_mytags()
+def list_mytags() -> list[dict[str, Any]]:
+    """MyTags as [{id, name, group}], groups themselves left out. [] in XML mode."""
+    source = db.active_db
+    return source.list_mytags() if hasattr(source, "list_mytags") else []
 
 
 @app.post("/api/mytags", dependencies=[Depends(require_session)])
@@ -3552,7 +3557,7 @@ def create_mytag(r: MyTagCreateReq):
         raise HTTPException(400, "Tag name is required.")
     _reject_while_rekordbox_runs("editing MyTags")
     try:
-        new_id = _require_live_db().create_mytag(name)
+        new_id = _require_live_db(_MYTAG_LIVE_ONLY).create_mytag(name)
         return {"status": "success", "id": new_id, "name": name}
     except HTTPException:
         raise
@@ -3564,7 +3569,7 @@ def create_mytag(r: MyTagCreateReq):
 def delete_mytag(tag_id: str):
     _reject_while_rekordbox_runs("editing MyTags")
     try:
-        _require_live_db().delete_mytag(tag_id)
+        _require_live_db(_MYTAG_LIVE_ONLY).delete_mytag(tag_id)
         return {"status": "success"}
     except HTTPException:
         raise
@@ -3573,30 +3578,48 @@ def delete_mytag(tag_id: str):
 
 
 @app.get("/api/track/{tid}/mytags")
-def get_track_mytags(tid: str):
-    return _require_live_db().get_track_mytags(tid)
+def get_track_mytags(tid: str) -> list[dict[str, Any]]:
+    """MyTags of one track as [{id, name}]. [] in XML mode."""
+    source = db.active_db
+    return source.get_track_mytags(tid) if hasattr(source, "get_track_mytags") else []
 
 
 @app.post("/api/track/{tid}/mytags", dependencies=[Depends(require_session)])
 def set_track_mytags(tid: str, r: TrackMyTagsReq):
     _reject_while_rekordbox_runs("editing MyTags")
     try:
-        result = _require_live_db().set_track_mytags(tid, r.tag_ids)
+        result = _require_live_db(_MYTAG_LIVE_ONLY).set_track_mytags(tid, r.tag_ids)
         return {"status": "success", **result}
     except HTTPException:
         raise
+    except ValueError as exc:  # a MyTag group instead of a tag
+        raise HTTPException(400, str(exc)) from exc
     except Exception as exc:
         raise HTTPException(500, f"Could not update MyTags: {exc}")
 
 
+def _require_library_track(track_id: str) -> None:
+    """404 for a track the open library does not have (hidden streaming tracks count)."""
+    if db.get_track_details(track_id) is None:
+        raise HTTPException(404, "Track not found")
+
+
 @app.post("/api/track/cues/save", dependencies=[Depends(require_session)])
-def save_cues(r: CueReq):
-    return {"status": "success" if db.save_track_cues(r.track_id, r.cues) else "error"}
+def save_cues(r: CueReq) -> dict[str, str]:
+    """Store the editor's cues of a library track in the app's own override file."""
+    _require_library_track(r.track_id)
+    if not db.save_track_cues(r.track_id, r.cues):
+        raise HTTPException(500, "Could not save the cues.")
+    return {"status": "success"}
 
 
 @app.post("/api/track/grid/save", dependencies=[Depends(require_session)])
-def save_grid(r: GridReq):
-    return {"status": "success" if db.save_track_beatgrid(r.track_id, r.beat_grid) else "error"}
+def save_grid(r: GridReq) -> dict[str, str]:
+    """Store the editor's beat grid of a library track in the app's own override file."""
+    _require_library_track(r.track_id)
+    if not db.save_track_beatgrid(r.track_id, r.beat_grid):
+        raise HTTPException(500, "Could not save the beat grid.")
+    return {"status": "success"}
 
 
 def _tag_file_paths(track_ids: list[str]) -> list[str]:

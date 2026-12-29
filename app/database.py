@@ -548,7 +548,7 @@ class RekordboxXMLDB:
         return not self.loaded and self._xml_path.exists()
 
     def _require_open(self) -> None:
-        """Refuse a track, playlist or MyTag that could never be saved (``_file_not_open``)."""
+        """Refuse a track or playlist that could never be saved (``_file_not_open``)."""
         if self._file_not_open():
             raise LibraryNotOpen(
                 f"The library file {self._xml_path.name} is not open (not loaded yet, or it "
@@ -1246,45 +1246,6 @@ class RekordboxXMLDB:
         if not node or node.get("Type") != "4":
             return []
         return evaluate(node.get("SmartList", {}), list(self.tracks.values()))
-
-    # ── MyTags (Pioneer parity for XML mode) ───────────────────────────────
-    def _ensure_mytags(self):
-        if not hasattr(self, "_mytags"):
-            self._mytags = {}  # tag_id → name
-            self._track_mytags = {}  # track_id → set(tag_ids)
-
-    def list_mytags(self):
-        self._ensure_mytags()
-        return [{"id": tid, "name": n} for tid, n in self._mytags.items()]
-
-    def create_mytag(self, name):
-        self._require_open()
-        self._ensure_mytags()
-        tid = f"mt_{int(time.time() * 1000)}"
-        self._mytags[tid] = name
-        self._mark_dirty()
-        return tid
-
-    def delete_mytag(self, tag_id):
-        self._require_open()
-        self._ensure_mytags()
-        self._mytags.pop(str(tag_id), None)
-        for tids in self._track_mytags.values():
-            tids.discard(str(tag_id))
-        self._mark_dirty()
-        return True
-
-    def get_track_mytags(self, tid):
-        self._ensure_mytags()
-        ids = list(self._track_mytags.get(str(tid), set()))
-        return [{"id": i, "name": self._mytags.get(i, "")} for i in ids]
-
-    def set_track_mytags(self, tid, tag_ids):
-        self._require_open()
-        self._ensure_mytags()
-        self._track_mytags[str(tid)] = set(str(x) for x in tag_ids)
-        self._mark_dirty()
-        return {"track_id": str(tid), "tag_ids": list(self._track_mytags[str(tid)])}
 
     def delete_track(self, tid):
         tid = str(tid)

@@ -210,7 +210,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     const [comment, setComment] = useState('');
     const [genre, setGenre] = useState('');
     // MyTag (live mode only — falls silently to no-op in xml mode)
-    const [allMyTags, setAllMyTags] = useState([]); // [{id, name}]
+    const [allMyTags, setAllMyTags] = useState([]); // [{id, name, group}]
     // null until the track's tags were read: unread tags are never written back.
     const [trackMyTagIds, setTrackMyTagIds] = useState(null);
     const [storedMyTagIds, setStoredMyTagIds] = useState(null);
@@ -918,12 +918,17 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
                                                 const active = !!trackMyTagIds?.includes(
                                                     String(t.id)
                                                 );
+                                                // Two groups can hold a tag of the same name.
+                                                const sameName = allMyTags.some(
+                                                    (o) => o.id !== t.id && o.name === t.name
+                                                );
                                                 return (
                                                     <button
                                                         key={t.id}
                                                         type="button"
                                                         onClick={() => toggleMyTag(t.id)}
                                                         disabled={!trackMyTagIds}
+                                                        title={t.group || undefined}
                                                         className={`px-2.5 py-1 rounded-md text-[10px] font-bold border transition-all ${
                                                             active
                                                                 ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
@@ -931,6 +936,11 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
                                                         }`}
                                                     >
                                                         {t.name}
+                                                        {sameName && t.group && (
+                                                            <span className="ml-1 font-normal opacity-70">
+                                                                {t.group}
+                                                            </span>
+                                                        )}
                                                     </button>
                                                 );
                                             })}
