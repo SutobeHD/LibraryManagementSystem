@@ -17,7 +17,8 @@ Source order (first image that decodes wins):
      resolved by `library_artwork.library_artwork_file`
   2. Embedded ID3 APIC (MP3) / FLAC Picture / MP4 covr atom
   3. Sidecar `cover.jpg` next to the audio file
-  4. None — caller falls back to no image_id reference
+  4. None — caller falls back to no image_id reference, or, for a track whose PC
+     file is out of reach, to the cover the last sync wrote (`KeptCover`)
 
 Returned image is always JPEG so the CDJ is happy regardless of the source
 format (PNG, BMP, etc. all converted via Pillow).
@@ -38,6 +39,7 @@ import logging
 import os
 import re
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -280,6 +282,63 @@ def write_artwork_pair(
 
     logger.debug("[artwork] no usable library/embedded/sidecar art for %s", audio_path)
     return None
+
+
+@dataclass(frozen=True)
+class KeptCover:
+    """The two JPEGs the last sync wrote for a track, and the digest of their source."""
+
+    small: bytes
+    medium: bytes
+    digest: str
+
+
+def read_kept_cover(
+    pioneer_dir: Path, image_id: int, image_path: str, manifest: dict[str, str]
+) -> KeptCover | None:
+    """The cover an image row of the old stick database points at, or None.
+
+    `image_path` (`/PIONEER/Artwork/<bucket>/a<N>.jpg`) comes from a removable drive:
+    only a file that resolves inside `PIONEER/Artwork` is read.
+    """
+    try:
+        root = (Path(pioneer_dir) / "Artwork").resolve()
+        small = (Path(pioneer_dir).parent / image_path.lstrip("/")).resolve()
+        medium = small.with_name(f"{small.stem}_m{small.suffix}").resolve()
+        if not (small.is_relative_to(root) and medium.is_relative_to(root)):
+            logger.warning("[artwork] cover %r is outside PIONEER/Artwork, ignored", image_path)
+            return None
+        small_bytes, medium_bytes = small.read_bytes(), medium.read_bytes()
+    except (OSError, ValueError, RuntimeError) as exc:  # missing, NUL, symlink loop
+        logger.debug("[artwork] cover %r of the last sync not readable: %s", image_path, exc)
+        return None
+    if not small_bytes or not medium_bytes:
+        return None
+    digest = manifest.get(str(int(image_id))) or source_digest(medium_bytes)
+    return KeptCover(small_bytes, medium_bytes, digest)
+
+
+def write_kept_cover(
+    cover: KeptCover, image_id: int, pioneer_dir: Path, manifest: dict[str, str]
+) -> tuple[Path, Path]:
+    """Write a cover of the last sync under the image id its track has now.
+
+    Keeps the source digest, so the next sync that reaches the source finds the
+    files up to date. Same skip rule as `write_artwork_pair`.
+    """
+    folder = Path(pioneer_dir) / "Artwork" / _bucket_for(image_id)
+    files = {
+        folder / f"{prefix}{image_id}{suffix}.jpg": data
+        for prefix in ("a", "b")
+        for suffix, data in (("", cover.small), ("_m", cover.medium))
+    }
+    key = str(int(image_id))
+    if manifest.get(key) != cover.digest or not all(p.exists() for p in files):
+        folder.mkdir(parents=True, exist_ok=True)
+        for path, data in files.items():
+            path.write_bytes(data)
+        manifest[key] = cover.digest
+    return folder / f"a{image_id}.jpg", folder / f"a{image_id}_m.jpg"
 
 
 def prune_artwork(pioneer_dir: Path, live_ids: set[int], manifest: dict[str, str]) -> int:

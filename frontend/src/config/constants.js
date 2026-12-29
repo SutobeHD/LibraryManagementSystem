@@ -62,6 +62,13 @@ export const IMPORT_TASK_POLL_INTERVAL_MS = 1000;
 export const IMPORT_CONVERT_DEFAULT_TARGET = 'aiff';
 export const IMPORT_CONVERT_DEFAULT_KBPS = 320;
 
+// AIFF type code repair (Format Converter): tracks of a trial run, and the axios timeout
+// of a start request. The server backs up the Rekordbox database before it answers.
+export const FILE_TYPE_REPAIR_TRIAL_COUNT = 3;
+export const FILE_TYPE_REPAIR_START_TIMEOUT_MS = 60_000;
+// Measured on a library copy with the app in use meanwhile: 2868 tracks took 699 s.
+export const FILE_TYPE_REPAIR_SECONDS_PER_TRACK = 0.244;
+
 // Axios timeout for sending a Rekordbox XML (/api/xml/import: upload + load;
 // /api/xml/clean/upload: upload only). A whole-library export (4960 tracks with beat grids, 265 MB)
 // took 36-38 s on the PC; the 10 s default reported a failure while the backend
@@ -233,8 +240,21 @@ export const METADATA_FIXER_REVIEW_GATE_TRACKS = 50;
 // stick takes minutes. `0` disables the client abort.
 export const USB_METADATA_SYNC_TIMEOUT_MS = 0;
 
+// Axios timeouts for calls that first scan every drive for the picked stick (up to 4 s,
+// twice when a scan is already running) and then work on it. Reading: sync preview and
+// CDJ/DJM settings. Writing (reset, settings save): `0`, no client abort, because the
+// backend goes on after one and the UI would report a failure for a finished delete.
+export const USB_STICK_READ_TIMEOUT_MS = 60_000;
+export const USB_STICK_WRITE_TIMEOUT_MS = 0;
+
 // Conflict rows the metadata sync result lists before "+ N more".
 export const METADATA_SYNC_CONFLICT_ROWS = 20;
+
+// Track-Editor page: zoom steps of the wave (px per second) and how often it asks
+// again while the backend still loads a track's cues or beatgrid.
+export const TRACK_EDITOR_ZOOM_STEPS = [10, 25, 50, 100, 200, 400, 800];
+export const TRACK_EDITOR_ZOOM_DEFAULT = 50;
+export const TRACK_EDITOR_POLL_MS = 3000;
 
 // XML library: poll of GET /api/library/notices (file replaced by another program,
 // save failed), how long such a toast stays, and the last notice shown in this window.

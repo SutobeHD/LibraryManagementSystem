@@ -38,7 +38,7 @@ test = "getestet"
 tested = "2026-11-29"
 desc = "Rechte des Hauptfensters: shell.open (Links), dialog, fs read/write/mkdir, Fenstersteuerung. Kein Prozess-Recht."
 paths = ["src-tauri/capabilities/main.json"]
-todo = ["fs-Schreib-Scope nach nativem Ordner-Dialog mit dem User prüfen (DAW-Export in gewählten Ordner, auch Unterordner) - ohne OS-Eingabe nicht testbar"]
+todo = ["fs-Schreib-Scope nach nativem Ordner-Dialog in der Desktop-App an einer Library-Kopie prüfen (macht Claude, 2026-12-26) (DAW-Export in gewählten Ordner, auch Unterordner) - ohne OS-Eingabe nicht testbar"]
 notes = "PC-Test 2026-11-28/29 (Release-EXE, ACL per IPC aus dem WebView geprüft): erlaubt und genutzt: shell.open (nur http/https/mailto/tel - file:// scheitert an der Scope-Regex), dialog.open, fs mkdir/write_file, Fenster minimize/toggle_maximize/close/start_dragging. Abgelehnt: window.set_title, set_always_on_top, shell.execute, shell.spawn, fs.write_text_file ('not allowed by ACL'); fs mkdir/exists/read außerhalb der App-Ordner ('forbidden path'). shell:allow-spawn (Sidecar-Scope) entfernt: die Sidecar wird aus Rust gestartet, das keine Capability braucht - die Release-EXE ohne den Eintrag startet sie, health 200; der Eintrag erlaubte nur dem WebView-JS eine zweite Sidecar. cargo test prüft jetzt, dass das Fenster kein Prozess-Recht hat. shell:allow-execute ist seit 1af45ae weg. Redundant, harmlos: dialog:allow-open/-save, fs:allow-read-file/-mkdir stecken schon in den Defaults; dialog.save/message ungenutzt. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): B1 (Capability-Scope binaries/rb-backend vs RB_Backend) in PR #80 gefixt - installierte App neu prüfen."
 
 # ── Auth & Security ───────────────────────────────────────────────────────
@@ -186,7 +186,7 @@ desc = "REKORDBOX_ROOT, FFMPEG_BIN, export/log/temp/music-Ordner; eigener Dateno
 paths = ["app/config.py", "app/data_dir.py", "tests/test_data_dir.py"]
 related = ["linux-dj-workflow"]
 todo = ["src-tauri/src/main.rs session_token_file_path kennt LMS_DATA_DIR nicht (nur Debug-Build mit fremd gestartetem Backend betroffen)", "Weder LMS_DATA_DIR noch APPDATA leiten um: ~/.cache/rb_editor_pro (Analyse-, Wellenform-, Popularity-Cache), ~/Music/LMS Import Originals, Schlüsselbund, cwd-Dateien (settings.json, usb_sync.log, usb_profiles.json, logs, music, app_data; volle Liste in docs/e2e-testing.md)", "Start-Aufräumen in app/main.py löscht alle rbpro_sc_* im gemeinsamen Temp-Ordner, auch die einer zweiten laufenden App; Testläufe setzen TMPDIR (Anleitung)"]
-notes = "2026-12-26: ein Helfer app/data_dir.py statt elf eigener platformdirs-Aufrufe; ohne LMS_DATA_DIR alle Pfade wie vorher, mit der Variable alle Ablagen im Zielordner (Tests je Aufrufer + Kindprozess mit app.main, Standardordner bleibt leer). Relativer Standardordner (USERPROFILE ohne AppData/Local, relatives HOME) = Fehler mit Hinweis auf LMS_DATA_DIR statt Token im Arbeitsordner; Kindprozesse der Tests bleiben im Sandkasten. Wert mit Leerzeichen am Ende oder Ordner ohne Schreibrecht = Fehler, der LMS_DATA_DIR nennt (44 Tests). Vite /dev-token liest dieselbe Variable. REKORDBOX_ROOT nur über %APPDATA%; relative ./exports hängen vom cwd ab. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
+notes = "2026-12-26: ein Helfer app/data_dir.py statt zwölf eigener platformdirs-Aufrufe; ohne LMS_DATA_DIR alle Pfade wie vorher, mit der Variable alle Ablagen im Zielordner (Tests je Aufrufer + Kindprozess mit app.main, Standardordner bleibt leer). Relativer Standardordner (USERPROFILE ohne AppData/Local, relatives HOME) = Fehler mit Hinweis auf LMS_DATA_DIR statt Token im Arbeitsordner; Kindprozesse der Tests bleiben im Sandkasten. Wert mit Leerzeichen am Ende oder Ordner ohne Schreibrecht = Fehler, der LMS_DATA_DIR nennt (44 Tests). Vite /dev-token liest dieselbe Variable. REKORDBOX_ROOT nur über %APPDATA%; relative ./exports hängen vom cwd ab. Kern-Loop-Test 2026-11-14 (Stand PR #60 a71bfa7, Library-Kopie): ok."
 
 [[feature]]
 id = "docker-deploy"
@@ -407,6 +407,7 @@ desc = "Bei Tag-Push: PyInstaller-Backend + Tauri-Bundle für Win/Mac/Linux; lok
 user_part = "Zertifikat für signierte Installer"
 paths = [".github/workflows/release.yml", "scripts/local-release.ps1"]
 depends_on = ["pyinstaller-backend-bundle"]
+todo = ["Zertifikat und Lizenzfragen erst, wenn die App weitergegeben wird (User 2026-12-01)"]
 notes = "Kein Code-Signing (SmartScreen-Warnung)."
 
 # ── Linux/macOS ───────────────────────────────────────────────────────────

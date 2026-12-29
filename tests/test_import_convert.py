@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import threading
 import wave
@@ -23,7 +24,15 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app import audio_tags, ffmpeg_resolver, import_tracker, main
+from app import (
+    audio_tags,
+    ffmpeg_resolver,
+    folder_watcher,
+    import_refusals,
+    import_tracker,
+    main,
+    smart_rename,
+)
 from app import import_convert as ic
 from app import library_format_swap as lfs
 from app.live_database import LiveRekordboxDB
@@ -32,6 +41,9 @@ from app.quality_audit import origins, store
 
 _REAL_CHECK_OUTPUT = lfs._check_output
 _REAL_CONVERT = ic.convert_and_import
+
+#: A library that has every file, for tests that only look at the record.
+_HAS_ALL = ic.LibraryLookup(path_of=lambda _tid: None, id_of=lambda _p: "1")
 
 
 def _sha(path: Path) -> str:
@@ -441,13 +453,13 @@ class TestConvertAndImport:
     def test_converted_before_needs_the_same_audio_and_target(
         self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
     ) -> None:
-        assert ic.converted_before(original, "aiff") is None
+        assert ic.converted_before(original, "aiff", _HAS_ALL) is None
         res = ic.convert_and_import(original, _job(tmp_path, backup=False), lambda p: "1")
-        assert ic.converted_before(original, "aiff") == res.path
-        assert ic.converted_before(original, "mp3") is None
-        assert ic.converted_before(original.with_suffix(".wav"), "aiff") is None
+        assert ic.converted_before(original, "aiff", _HAS_ALL) == res.path
+        assert ic.converted_before(original, "mp3", _HAS_ALL) is None
+        assert ic.converted_before(original.with_suffix(".wav"), "aiff", _HAS_ALL) is None
         original.write_bytes(b"another song" * 900)
-        assert ic.converted_before(original, "aiff") is None
+        assert ic.converted_before(original, "aiff", _HAS_ALL) is None
 
     def test_failed_import_with_a_row_is_still_recorded(
         self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
@@ -457,7 +469,7 @@ class TestConvertAndImport:
 
         with pytest.raises(ValueError, match="analysis"):
             ic.convert_and_import(original, _job(tmp_path), _fails, lambda _p: True)
-        assert ic.converted_before(original, "aiff") == original.with_suffix(".aiff")
+        assert ic.converted_before(original, "aiff", _HAS_ALL) == original.with_suffix(".aiff")
 
     def test_parallel_uploads_of_one_stem_get_two_files(
         self, tmp_path: Path, fake_encode: dict[str, Any], original: Path
@@ -824,6 +836,22 @@ class TestRoutes:
             ("Already in library as a.aiff", "7")
         ]
 
+    def test_dropping_the_original_again_finds_the_renamed_track(
+        self, route_env: SimpleNamespace, left_over: Path, auth_token: dict[str, str]
+    ) -> None:
+        _rename(route_env.library, "c1", "New name")
+        body = {"paths": [str(left_over)], "convert": {"target": "aiff", "backup_originals": False}}
+        r = _request("POST", "/api/library/import-paths", auth_token, json=body)
+        assert r.status_code == 200, r.text
+        _join("drop-import")
+        (task,) = import_tracker.get_all().values()
+        assert (task["status"], task["error"], task["local_track_id"]) == (
+            "Skipped",
+            "Already in library as New name.aiff",
+            "c1",
+        )
+        assert route_env.seen == []
+
     @pytest.mark.parametrize("backup", [True, False])
     def test_two_songs_with_one_stem_are_both_imported(
         self,
@@ -1060,3 +1088,187 @@ def test_real_encode_passes_the_preflight(
     if target == "mp3":
         assert int(info["bit_rate"]) == kbps * 1000
     assert res.backup is not None and _sha(res.backup) == sha and not src.exists()
+
+
+# ── a converted original that stays in a watched folder ──────────────────────
+
+
+def _watcher_start(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[tuple[str, str]]:
+    """The watcher as the app starts it, over ``folder``: name + status of its tasks."""
+    monkeypatch.setattr(folder_watcher, "_instance", None)
+    monkeypatch.setattr(import_tracker, "_TASKS", {})
+    main._start_folder_watcher()
+    watcher = folder_watcher.get_watcher()
+    assert watcher is not None
+    try:
+        watcher._initial_scan(folder)
+    finally:
+        folder_watcher.shutdown_watcher()
+    return sorted(
+        (Path(t["file_path"]).name, t["status"]) for t in import_tracker.get_all().values()
+    )
+
+
+def _folder_scan(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, auth_token: dict[str, str]
+) -> list[tuple[str, str]]:
+    monkeypatch.setattr(import_tracker, "_TASKS", {})
+    r = _request("POST", "/api/library/scan-folder", auth_token, json={"path": str(folder)})
+    assert r.status_code == 200, r.text
+    _join("scan-")
+    return sorted(
+        (Path(t["file_path"]).name, t["status"]) for t in import_tracker.get_all().values()
+    )
+
+
+@pytest.fixture(params=["watcher", "scan-folder"])
+def look_through(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, auth_token: dict[str, str]
+) -> Any:
+    """One pass over a folder by the watcher or by the folder scan."""
+    if request.param == "watcher":
+        return lambda folder: _watcher_start(monkeypatch, folder)
+    return lambda folder: _folder_scan(monkeypatch, folder, auth_token)
+
+
+@pytest.fixture
+def left_over(route_env: SimpleNamespace, original: Path) -> Path:
+    """``Song.flac`` was imported as ``Song.aiff``, backup off: both are in the folder."""
+    converted = original.with_suffix(".aiff")
+    converted.write_bytes(b"FORM" * 100)
+    route_env.library.tracks["c1"] = {"path": str(converted)}
+    ic._remember(original, converted, "aiff", "c1", None)
+    main._resolve_cached.cache_clear()
+    return original
+
+
+def _rename(library: SimpleNamespace, tid: str, stem: str) -> Path:
+    """Smart Rename on the stub library; returns the new file."""
+
+    def _update(track_id: str, path: str) -> bool:
+        library.tracks[track_id]["path"] = Path(path).as_posix()
+        return True
+
+    db = SimpleNamespace(get_track_details=library.tracks.get, update_track_path=_update)
+    done = smart_rename.rename_tracks(db, [tid], stem)
+    assert done["errors"] == [], done
+    main._resolve_cached.cache_clear()
+    return Path(done["success"][0]["path"])
+
+
+class TestLeftOverOriginal:
+    def test_is_never_imported_a_second_time(
+        self, route_env: SimpleNamespace, left_over: Path, look_through: Any
+    ) -> None:
+        for _start in range(2):
+            assert look_through(left_over.parent) == []
+        assert list(route_env.library.tracks) == ["c1"]
+
+    def test_other_audio_under_the_same_path_is_imported(
+        self, route_env: SimpleNamespace, left_over: Path, look_through: Any
+    ) -> None:
+        left_over.write_bytes(b"another song" * 900)
+        assert look_through(left_over.parent) == [("Song.flac", "Completed")]
+
+    def test_is_imported_when_the_converted_track_has_left_the_library(
+        self, route_env: SimpleNamespace, left_over: Path, look_through: Any
+    ) -> None:
+        del route_env.library.tracks["c1"]
+        left_over.with_suffix(".aiff").unlink()
+        assert look_through(left_over.parent) == [("Song.flac", "Completed")]
+
+    def test_stays_known_after_the_converted_track_was_renamed(
+        self, route_env: SimpleNamespace, left_over: Path, look_through: Any
+    ) -> None:
+        assert _rename(route_env.library, "c1", "New name").name == "New name.aiff"
+        for _start in range(2):
+            assert look_through(left_over.parent) == []
+        assert list(route_env.library.tracks) == ["c1"]
+
+    def test_stays_known_after_a_relocate_or_a_format_change(
+        self, route_env: SimpleNamespace, left_over: Path, look_through: Any
+    ) -> None:
+        """Both keep the row's ID; the old path may go to another track."""
+        moved = left_over.parent.parent / "elsewhere" / "Song.mp3"
+        moved.parent.mkdir()
+        left_over.with_suffix(".aiff").rename(moved)
+        route_env.library.tracks["c1"]["path"] = moved.as_posix()
+        assert look_through(left_over.parent) == []
+
+    def test_record_without_a_track_id_learns_it(
+        self, route_env: SimpleNamespace, left_over: Path, look_through: Any
+    ) -> None:
+        """Written before records had the ID; or the track was removed and imported again."""
+        for unknown in (None, "gone"):
+            path = route_env.library.tracks["c1"]["path"]
+            ic._remember(left_over, Path(path), "aiff", unknown, None)
+            assert look_through(left_over.parent) == []
+            _rename(route_env.library, "c1", f"After {unknown}")
+            assert look_through(left_over.parent) == []
+
+    def test_renamed_converted_track_that_was_removed_counts_no_more(
+        self, route_env: SimpleNamespace, left_over: Path, look_through: Any
+    ) -> None:
+        _rename(route_env.library, "c1", "New name").unlink()
+        del route_env.library.tracks["c1"]
+        assert look_through(left_over.parent) == [("Song.flac", "Completed")]
+
+    def test_only_a_recorded_source_is_read(
+        self,
+        route_env: SimpleNamespace,
+        left_over: Path,
+        look_through: Any,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        (left_over.parent / "new.flac").write_bytes(b"n" * 64)
+        digest_of: list[str] = []
+        real = origins.audio_digest
+
+        def _digest(path: str) -> str | None:
+            digest_of.append(Path(path).name)
+            return real(path)
+
+        monkeypatch.setattr(origins, "audio_digest", _digest)
+        assert look_through(left_over.parent) == [("new.flac", "Completed")]
+        assert digest_of == ["Song.flac"]
+
+    def test_unreadable_record_imports_as_before(
+        self,
+        route_env: SimpleNamespace,
+        left_over: Path,
+        look_through: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        def _broken(_key: str) -> Any:
+            raise sqlite3.DatabaseError("file is not a database")
+
+        monkeypatch.setattr(store, "get_conversions", _broken)
+        assert look_through(left_over.parent) == [("Song.flac", "Completed")]
+        assert "record_not_readable" in caplog.text
+
+
+def test_import_by_hand_of_a_remembered_file_still_shows_its_error(
+    tmp_path: Path,
+    route_env: SimpleNamespace,
+    auth_token: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bad = tmp_path / "drop" / "bad.mp3"
+    bad.parent.mkdir()
+    bad.write_text("no audio in here")
+
+    def _fails(_fp: Path, **_kw: Any) -> None:
+        raise RuntimeError("Audio analysis failed: not an audio file, or damaged (X)")
+
+    monkeypatch.setattr(main.ImportManager, "process_import", staticmethod(_fails))
+    monkeypatch.setattr(import_refusals, "_has_no_audio", lambda _p: True)
+    assert _watcher_start(monkeypatch, bad.parent) == [("bad.mp3", "Failed")]
+    assert _watcher_start(monkeypatch, bad.parent) == []
+
+    r = _request("POST", "/api/library/import-paths", auth_token, json={"paths": [str(bad)]})
+    assert r.status_code == 200, r.text
+    _join("drop-import")
+    (task,) = import_tracker.get_all().values()
+    assert task["status"] == "Failed" and "damaged" in task["error"]
+    assert _folder_scan(monkeypatch, bad.parent, auth_token) == [("bad.mp3", "Failed")]
