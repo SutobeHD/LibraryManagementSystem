@@ -1,7 +1,9 @@
 import React from 'react';
 import { Repeat } from 'lucide-react';
+import ActiveLoopBadge from './ActiveLoopBadge';
 import CueNameField from './CueNameField';
 import { HOT_CUE_SLOTS, slotLetter } from './cueModel';
+import { activeLoopHint } from './cueMenus';
 import { formatBeats, formatClock } from './editorModel';
 import { loopBeats } from './loopModel';
 import { useCueClicks } from './useCueClicks';
@@ -64,7 +66,7 @@ const CuePads = ({
                               type: 'button',
                               'aria-pressed': m.id === selectedId,
                               onContextMenu: (e) => onMenu(e, m),
-                              title: `${letter}  ${m.name || formatClock(m.start)}  (key ${slot + 1}, Shift clears, double click renames)`,
+                              title: `${letter}  ${[m.name || formatClock(m.start), activeLoopHint(m)].filter(Boolean).join('  ')}  (key ${slot + 1}, Shift clears, double click renames)`,
                               ...clicks(m.id, (e) => (e.shiftKey ? onClear(slot) : onJump(m))),
                           };
                     return (
@@ -83,7 +85,11 @@ const CuePads = ({
                             >
                                 {letter}
                             </span>
-                            {m.end !== null && (
+                            <ActiveLoopBadge
+                                marker={m}
+                                className="absolute top-[4px] right-[4px]"
+                            />
+                            {m.end !== null && !activeLoopHint(m) && (
                                 <Repeat
                                     size={11}
                                     className="absolute top-[6px] right-[6px]"

@@ -390,6 +390,7 @@
 | `frontend/src/components/shared/ContextMenu.jsx` | App-wide right-click menu. |
 | `frontend/src/components/shared/GlobalContextMenu.jsx` | Two jobs: |
 | `frontend/src/components/shared/WaveformMiniCanvas.jsx` | WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared across WaveformOverview (DAW mini-m… |
+| `frontend/src/components/trackEditor/ActiveLoopBadge.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/CueList.jsx` | Memory cues and memory loops, plus hot cues past H that have no pad. |
 | `frontend/src/components/trackEditor/CueNameField.jsx` | The name of a cue as a text field, in place of the name. |
 | `frontend/src/components/trackEditor/CuePads.jsx` | Hot cues A-H. |

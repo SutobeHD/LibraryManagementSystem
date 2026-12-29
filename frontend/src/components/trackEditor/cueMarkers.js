@@ -7,6 +7,8 @@ import { makeDraggable } from './markerDrag.js';
 // handles: a click jumps, a drag moves the cue.
 
 export const MEMORY_COLOR = 'rgb(255, 255, 255)';
+/** Text and icons on top of a cue colour. */
+export const MARKER_INK = '#0A0C10';
 const GRIP_PX = 6;
 const GRIP_ALPHA = 0.4;
 // A grip at the lowest zoom (10 px a second).
@@ -83,7 +85,7 @@ function buildFlag(marker) {
         display: 'flex',
         alignItems: 'center',
         background: marker.color,
-        color: '#0A0C10',
+        color: MARKER_INK,
         font: '600 11px Inter, system-ui, sans-serif',
         whiteSpace: 'nowrap',
         borderRadius: '0 2px 2px 0',

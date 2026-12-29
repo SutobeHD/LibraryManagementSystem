@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { buildMarkers } from './cueMarkers.js';
-import { cueMenuItems } from './cueMenus.js';
+import { activeLoopHint, cueMenuItems } from './cueMenus.js';
 
 const cue = (id, slot, in_ms, over) => ({ id, slot, in_ms, out_ms: null, name: '', ...over });
 const MARKERS = buildMarkers([
@@ -11,6 +11,9 @@ const MARKERS = buildMarkers([
     cue('memory', -1, 4000),
     cue('memoryLoop', -1, 5000, { out_ms: 6000 }),
     cue('locked', 2, 7000, { readonly: true }),
+    cue('lockedLoop', -1, 8000, { out_ms: 9000, readonly: true }),
+    cue('lockedActive', -1, 9000, { out_ms: 9500, readonly: true, active_loop: true }),
+    cue('noLoop', 9, 9900, { out_ms: 9900, readonly: true, active_loop: true }),
 ]);
 
 function menuOf(id, editable = true) {
@@ -70,4 +73,29 @@ test('cue menu: what the entries do', () => {
         ['setActive', 'hotLoop', false],
         ['remove', 'hotLoop'],
     ]);
+});
+
+test('cue menu: a read-only active loop is shown as active and cannot be changed', () => {
+    const { ids, find } = menuOf('lockedActive');
+    assert.deepEqual(ids, ['jump', 'active-loop']);
+    assert.deepEqual([find('active-loop').checked, find('active-loop').disabled], [true, true]);
+    assert.deepEqual(menuOf('lockedLoop').ids, ['jump']);
+    assert.deepEqual(menuOf('noLoop').ids, ['jump']);
+    // An own active loop still tells its state while the list is locked.
+    assert.equal(menuOf('hotLoop', false).find('active-loop').disabled, true);
+    assert.ok(!menuOf('hotLoop').find('active-loop').disabled);
+});
+
+test('active loop badge: only the active loop has one, a read-only one says why', () => {
+    const hints = Object.fromEntries(MARKERS.map((m) => [m.id, activeLoopHint(m)]));
+    assert.deepEqual(hints, {
+        hot: '',
+        hotLoop: 'Active loop',
+        memory: '',
+        memoryLoop: '',
+        locked: '',
+        lockedLoop: '',
+        lockedActive: 'Active loop (can only be changed in Rekordbox)',
+        noLoop: '',
+    });
 });

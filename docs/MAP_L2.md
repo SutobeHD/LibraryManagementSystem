@@ -3131,15 +3131,15 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a
 
 - `MEMORY_COLOR()` — Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a small triangl…
-- `buildMarkers()` — export function cueColor(cue) { if (Array.isArray(cue.rgb)) return css(cue.rgb); if (cue.slot < 0) …
-- `namesThatFit()` — Ids of the hot cues whose name fits before the next flag at `pxPerSec`.
+- `cueColor()` — export const MARKER_INK = '#0A0C10'; const GRIP_PX = 6; const GRIP_ALPHA = 0.4; // A grip at the lo…
+- `namesThatFit()` — export function buildMarkers(items) { return (items || []) .map((cue) => ({ id: String(cue.id), kin…
 - `drawMarkers()` — Draws the markers on the regions plugin of a wave that is `ready` (before that a region lands at 0).
 
 ### `frontend/src/components/trackEditor/cueMenus.js`
 
 The right-click menu of a cue, on its pad or its row of the list (shared/ContextMenu.jsx
 
-- `cueMenuItems()` — `marker` is one of `markers` (buildMarkers); `editable`: the list may be changed now.
+- `cueMenuItems()` — export function activeLoopHint(marker) { if (!marker.active_loop || marker.end === null) return '';…
 
 ### `frontend/src/components/trackEditor/cueMenus.test.js`
 
@@ -4149,6 +4149,10 @@ Two jobs:
 ### `frontend/src/components/shared/WaveformMiniCanvas.jsx`
 
 WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared across WaveformOverview (DAW mini-map), track row previews, and a…
+
+### `frontend/src/components/trackEditor/ActiveLoopBadge.jsx`
+
+*(no module docstring)*
 
 ### `frontend/src/components/trackEditor/CueList.jsx`
 

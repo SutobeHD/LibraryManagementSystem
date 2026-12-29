@@ -4,6 +4,12 @@ import { ArrowRightLeft, Flag, MousePointer2, Pencil, Repeat, Trash2 } from 'luc
 import { SEPARATOR } from '../shared/contextMenuModel.js';
 import { HOT_CUE_SLOTS, MEMORY_SLOT, slotLetter } from './cueModel.js';
 
+/** Says that `marker` is the active loop of the track, '' when it is not. */
+export function activeLoopHint(marker) {
+    if (!marker.active_loop || marker.end === null) return '';
+    return marker.readonly ? 'Active loop (can only be changed in Rekordbox)' : 'Active loop';
+}
+
 /**
  * `marker` is one of `markers` (buildMarkers); `editable`: the list may be changed now.
  * `actions`: jump(marker), rename(id), toSlot(id, slot), setActive(id, on), remove(id).
@@ -16,7 +22,15 @@ export function cueMenuItems(marker, { markers, editable, actions }) {
         icon: MousePointer2,
         onSelect: () => actions.jump(marker),
     };
-    if (!editable || marker.readonly) return [jump];
+    const activeLoop = marker.end !== null && {
+        id: 'active-loop',
+        label: 'Active loop',
+        icon: Repeat,
+        checked: marker.active_loop,
+        onSelect: () => actions.setActive(id, !marker.active_loop),
+    };
+    if (!editable || marker.readonly)
+        return activeLoopHint(marker) ? [jump, { ...activeLoop, disabled: true }] : [jump];
     const isHot = marker.kind === 'hot';
     const pads = Array.from({ length: HOT_CUE_SLOTS }, (_, pad) => {
         const other = markers.find((m) => m.slot === pad && m.id !== id);
@@ -44,13 +58,7 @@ export function cueMenuItems(marker, { markers, editable, actions }) {
             icon: Flag,
             onSelect: () => actions.toSlot(id, MEMORY_SLOT),
         },
-        marker.end !== null && {
-            id: 'active-loop',
-            label: 'Active loop',
-            icon: Repeat,
-            checked: marker.active_loop,
-            onSelect: () => actions.setActive(id, !marker.active_loop),
-        },
+        activeLoop,
         SEPARATOR,
         {
             id: 'remove',

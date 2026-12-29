@@ -1,5 +1,6 @@
 import React from 'react';
 import { Repeat, Trash2 } from 'lucide-react';
+import ActiveLoopBadge from './ActiveLoopBadge';
 import CueNameField from './CueNameField';
 import { HOT_CUE_SLOTS } from './cueModel';
 import { formatClock } from './editorModel';
@@ -78,6 +79,11 @@ const CueList = ({
                                     ) : (
                                         <span className="truncate text-ink-primary">{m.name}</span>
                                     )}
+                                    <ActiveLoopBadge
+                                        marker={m}
+                                        label="Active"
+                                        className="ml-auto"
+                                    />
                                 </Row>
                                 {selected && !m.readonly && (
                                     <button
