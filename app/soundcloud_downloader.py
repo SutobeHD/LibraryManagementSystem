@@ -1124,16 +1124,9 @@ def _download_target() -> str:
 
 def _is_alac(path: Path) -> bool:
     """True for an .m4a holding Apple Lossless; an HLS download is AAC."""
-    import mutagen
-    from mutagen.mp4 import MP4
+    from app.quality_audit.probe import mp4_audio_format
 
-    try:
-        info = MP4(str(path)).info
-    except (mutagen.MutagenError, OSError, ValueError) as exc:
-        logger.debug("[SC-DL] codec probe failed for %s: %s", path.name, exc)
-        return False
-    # getattr: mutagen types FileType.info as None, MP4 sets an MP4Info at load.
-    return str(getattr(info, "codec", "")).startswith("alac")
+    return mp4_audio_format(str(path)) == "alac"
 
 
 def _format_label(path: Path) -> str:
