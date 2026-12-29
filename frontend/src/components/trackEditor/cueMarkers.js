@@ -1,4 +1,5 @@
 import { HOT_CUE_COLORS } from '../../audio/dawState/helpers.js';
+import { slotLetter } from './cueModel.js';
 
 // Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a
 // small triangle at the bottom edge, a loop a shaded range.
@@ -14,8 +15,6 @@ const NAME_MAX_CHARS = 24;
 
 const css = ([r, g, b]) => `rgb(${r}, ${g}, ${b})`;
 const withAlpha = (color, a) => color.replace('rgb(', 'rgba(').replace(')', `, ${a})`);
-
-export const slotLetter = (slot) => String.fromCharCode(65 + slot);
 
 /** Colour of a cue; a hot cue without one gets the Studio's colour of its slot. */
 export function cueColor(cue) {

@@ -156,6 +156,7 @@
 | `frontend/src/api/qualityPages.test.js` | fetchRowPages: the quality view's "Show more" grew one request's `limit` past the route's PAGE_MAX = 2000 and… |
 | `frontend/src/api/scRefreshClassification.js` | scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means. |
 | `frontend/src/api/scRefreshClassification.test.js` | node --test frontend/src/api/scRefreshClassification.test.js Pure predicate — no DOM, no axios, no resolver n… |
+| `frontend/src/api/trackEdits.js` | Cue and loop edits of the Track-Editor page, kept by the app itself. |
 | `frontend/src/audio/AudioRegion.js` | AudioRegion - Core data structure for non-destructive audio editing Each region represents a reference to a p… |
 | `frontend/src/audio/DawEngine.js` | DawEngine — Web Audio API Playback Engine Manages AudioContext lifecycle, audio loading, and region-based pla… |
 | `frontend/src/audio/DawState.js` | DawState — Central state management for the DJ Edit DAW. |
@@ -224,9 +225,15 @@
 | `frontend/src/components/shared/seededWaveform.js` | seededWaveform — deterministic pseudo-waveform generator + painter. |
 | `frontend/src/components/shared/viewMenus.js` | Item builders for every right-click menu in the app (shared/ContextMenu.jsx renders |
 | `frontend/src/components/trackEditor/cueMarkers.js` | Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a |
+| `frontend/src/components/trackEditor/cueModel.js` | Edits of a track's cue list (`cues.items` of /api/track-edits), pure. |
+| `frontend/src/components/trackEditor/cueModel.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/editorKeys.js` | Key matching of the Track-Editor page. |
 | `frontend/src/components/trackEditor/editorModel.js` | Pure helpers of the Track-Editor page: times, list order, grid and status texts. |
+| `frontend/src/components/trackEditor/history.js` | Undo / redo of the cue lists, one line per `key` (library and track), kept while the app runs. |
+| `frontend/src/components/trackEditor/loopModel.js` | Loop and beat arithmetic of the Track-Editor page, pure. |
 | `frontend/src/components/trackEditor/openTrackEditor.js` | Window event that opens a track on the Track-Editor page. |
+| `frontend/src/components/trackEditor/saveQueue.js` | Saves the cue lists of the Track-Editor page (`/api/track-edits`), pure: client, storage |
+| `frontend/src/components/trackEditor/saveQueue.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/trackEditor.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/useTrackEditorKeys.js` | Keyboard of the Track-Editor page. |
 | `frontend/src/components/trackEditor/useTrackEdits.js` | Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the backend stil… |
@@ -254,6 +261,7 @@
 | `frontend/src/store/authStore.js` | Tiny module-level auth state shared across the frontend. |
 | `frontend/src/store/authStore.test.js` | Stale-token check of the 401 handler in api/api.js: a request sent before a backend restart swapped the sessi… |
 | `frontend/src/utils/AudioBandAnalyzer.js` | AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kic… |
+| `frontend/src/utils/closeFlush.js` | What has to be saved before the app closes. |
 | `frontend/src/utils/downloadFormat.js` | SoundCloud download format (setting `sc_download_format`, Settings > Export). |
 | `frontend/src/utils/downloadFormat.test.js` | node:test — `node --test frontend/src/utils/downloadFormat.test.js` |
 | `frontend/src/utils/duplicateMaster.js` | Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)"). |

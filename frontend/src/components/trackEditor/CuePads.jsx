@@ -1,6 +1,6 @@
 import React from 'react';
 import { Repeat } from 'lucide-react';
-import { slotLetter } from './cueMarkers';
+import { slotLetter } from './cueModel';
 import { formatClock } from './editorModel';
 
 const PAD_COUNT = 8;

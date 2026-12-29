@@ -248,6 +248,10 @@ export const METADATA_SYNC_CONFLICT_ROWS = 20;
 export const TRACK_EDITOR_ZOOM_STEPS = [10, 25, 50, 100, 200, 400, 800];
 export const TRACK_EDITOR_ZOOM_DEFAULT = 50;
 export const TRACK_EDITOR_POLL_MS = 3000;
+// Saving of its cue edits: pause before each automatic retry (the last one repeats), and
+// how long closing the app waits for edits that are not saved yet.
+export const TRACK_EDITOR_RETRY_MS = [2_000, 4_000, 8_000, 15_000, 30_000];
+export const TRACK_EDITOR_CLOSE_FLUSH_MS = 2_000;
 
 // XML library: poll of GET /api/library/notices (file replaced by another program,
 // save failed), how long such a toast stays, and the last notice shown in this window.
