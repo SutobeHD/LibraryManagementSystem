@@ -42,6 +42,7 @@ import {
     SERVICE_MARK,
     changedFields,
     changedMyTags,
+    DISCARD_QUESTION,
     createLeaveGuard,
     createSaveGate,
     emptyQueueText,
@@ -167,14 +168,7 @@ const SERVICE_MARK_TITLE = `Sets ${SERVICE_MARK.Rating} stars and the color ${SE
 const SAVE_TOAST = { id: 'ranking-save' };
 const SAVE_WARNING_TOAST = { ...SAVE_TOAST, icon: '⚠️', duration: 6000 };
 
-const askDiscard = () =>
-    confirmModal({
-        title: 'Discard changes?',
-        message: 'Your changes to this track are not saved.',
-        confirmLabel: 'Discard',
-        cancelLabel: 'Keep editing',
-        danger: true,
-    });
+const askDiscard = () => confirmModal(DISCARD_QUESTION);
 
 const RankingView = ({ libraryStatus, appMode, active = true }) => {
     const [tree, setTree] = useState([]);

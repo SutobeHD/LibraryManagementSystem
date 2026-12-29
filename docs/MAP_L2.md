@@ -2950,6 +2950,10 @@ node --import ./frontend/src/components/artistHub/useArtistCatalogue.test.resolv
 
 useArtistDetailActions — the click handlers of the artist detail view.
 
+### `frontend/src/components/confirmDefaultButton.test.js`
+
+Which button of the confirm dialog has the focus when it opens, so what a Space or Enter that was meant for the view behind it does.
+
 ### `frontend/src/components/daw/dawProjectFlow.test.js`
 
 Load, rename and save in the DAW: the real useDawProject + useTrackLoader + dawReducer + .rbep serialiser, wired as in DjEditDaw.
@@ -3682,7 +3686,7 @@ Ranking mode without the DOM: what the view shows for a queue, and what a save d
 - `rankingScreen()` — export const emptyQueueText = (sourceTotal, mode) => { if (sourceTotal === 0) return 'This source h…
 - `changedMyTags()` — export const queueProgress = (index, total) => { if (total <= 0) return { label: '0 tracks', percen…
 - `hasUnsavedEdits()` — True when the edit fields or My Tags differ from the loaded track.
-- `createLeaveGuard()` — Asks before a step that drops unsaved edits.
+- `createLeaveGuard()` — export const DISCARD_QUESTION = { title: 'Discard changes?', message: 'Your changes to this track a…
 - `createSaveGate()` — One save at a time, across source changes: a save outlives the queue it started in.
 - `saveRankedTrack()` — Writes one ranked track.
 - `spaceAction()` — What the Space key does in the Ranking view: 'save' (and next track), 'swallow' for the auto-repeat…
@@ -3821,6 +3825,16 @@ Sort helpers for TrackTable.
 ### `frontend/src/utils/trackSort.test.js`
 
 *(no module docstring)*
+
+### `frontend/src/utils/usbSettingsStick.js`
+
+The stick USB Settings opens with: the first connected one that is registered, because only its values can be read; else any connected one,…
+
+- `defaultStickId()` — The stick USB Settings opens with: the first connected one that is registered, because only its val…
+
+### `frontend/src/utils/usbSettingsStick.test.js`
+
+USB Settings: which stick is preselected, and what an unregistered one says.
 
 ### `frontend/src/utils/useShownPlayback.js`
 

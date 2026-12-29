@@ -32,6 +32,13 @@ test('Enter anywhere else confirms, Escape cancels, other keys do nothing', () =
     assert.equal(press(' ', confirm), null);
 });
 
+test('with Cancel as the default button, Enter outside the buttons cancels', () => {
+    const enter = (target) => dialogKeyAction({ key: 'Enter', target }, dialog, 'cancel');
+    assert.equal(enter(text), 'cancel');
+    assert.equal(enter(outside), 'cancel');
+    assert.equal(enter(confirm), null);
+});
+
 test('a held Enter never confirms and never clicks', () => {
     for (const el of [...items, text, outside]) assert.equal(press('Enter', el, true), 'block');
 });

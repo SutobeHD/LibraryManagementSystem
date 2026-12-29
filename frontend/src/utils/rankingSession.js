@@ -96,6 +96,16 @@ export const hasUnsavedEdits = (track, fields, storedMyTags, myTags) =>
     (Object.keys(changedFields(track, fields)).length > 0 ||
         changedMyTags(storedMyTags, myTags) !== null);
 
+/** Space means "save and next" in this view, so it must not land on "Discard". */
+export const DISCARD_QUESTION = {
+    title: 'Discard changes?',
+    message: 'Your changes to this track are not saved.',
+    confirmLabel: 'Discard',
+    cancelLabel: 'Keep editing',
+    danger: true,
+    defaultButton: 'cancel',
+};
+
 /**
  * Asks before a step that drops unsaved edits. `leave` runs `go` at once when nothing is
  * unsaved, else only after `confirm` answered yes; while the question is open, another

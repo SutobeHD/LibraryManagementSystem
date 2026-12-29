@@ -25,6 +25,9 @@ let nextSeq = 0;
  * With `options` ([{ id, label, sub }]) the dialog shows a radio list preselected
  * to `defaultOption` and resolves to the chosen id instead of true.
  *
+ * `defaultButton: 'cancel'` gives the focus and Enter to the cancel button, for a question
+ * that comes up where Space or Enter is already in use.
+ *
  * With `discardLabel` there is a third button between the two; it resolves to 'discard'.
  */
 export function confirmModal(opts = {}) {
@@ -36,6 +39,7 @@ export function confirmModal(opts = {}) {
             cancelLabel: opts.cancelLabel || 'Cancel',
             discardLabel: opts.discardLabel || null,
             danger: !!opts.danger,
+            defaultButton: opts.defaultButton === 'cancel' ? 'cancel' : 'confirm',
             options: Array.isArray(opts.options) && opts.options.length ? opts.options : null,
             defaultOption: opts.defaultOption ?? null,
             seq: ++nextSeq,
@@ -51,7 +55,7 @@ export function confirmModal(opts = {}) {
 }
 
 const ConfirmDialog = ({ request, onDone }) => {
-    const confirmBtnRef = useRef(null);
+    const defaultBtnRef = useRef(null);
     const dialogRef = useRef(null);
     const [choice, setChoice] = useState(
         request.options?.some((o) => o.id === request.defaultOption)
@@ -84,7 +88,7 @@ const ConfirmDialog = ({ request, onDone }) => {
                 }
                 return;
             }
-            const action = dialogKeyAction(e, dialogRef.current);
+            const action = dialogKeyAction(e, dialogRef.current, request.defaultButton);
             if (!action) return;
             e.stopPropagation();
             if (action === 'block') e.preventDefault();
@@ -93,12 +97,12 @@ const ConfirmDialog = ({ request, onDone }) => {
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [handleCancel, handleConfirm]);
+    }, [request, handleCancel, handleConfirm]);
 
-    // Autofocus the confirm button so Enter / Space work without tabbing. Only when the
+    // Autofocus the default button so Enter / Space work without tabbing. Only when the
     // dialog opens: a changed radio choice must keep the focus on the radio list.
     useEffect(() => {
-        const timer = setTimeout(() => confirmBtnRef.current?.focus(), 0);
+        const timer = setTimeout(() => defaultBtnRef.current?.focus(), 0);
         return () => clearTimeout(timer);
     }, []);
 
@@ -179,6 +183,7 @@ const ConfirmDialog = ({ request, onDone }) => {
                 )}
                 <div className="flex justify-end gap-3">
                     <button
+                        ref={request.defaultButton === 'cancel' ? defaultBtnRef : null}
                         onClick={handleCancel}
                         className="px-4 py-2 text-sm font-medium text-ink-secondary hover:text-white transition-colors"
                     >
@@ -192,7 +197,11 @@ const ConfirmDialog = ({ request, onDone }) => {
                             {request.discardLabel}
                         </button>
                     )}
-                    <button ref={confirmBtnRef} onClick={handleConfirm} className={confirmClasses}>
+                    <button
+                        ref={request.defaultButton === 'confirm' ? defaultBtnRef : null}
+                        onClick={handleConfirm}
+                        className={confirmClasses}
+                    >
                         <Check size={16} /> {request.confirmLabel}
                     </button>
                 </div>

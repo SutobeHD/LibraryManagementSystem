@@ -196,6 +196,7 @@
 | `frontend/src/components/artistHub/useArtistCatalogue.js` | Move one row into the bucket its new role renders in — the optimistic half of a pin. |
 | `frontend/src/components/artistHub/useArtistCatalogue.test.js` | node --import ./frontend/src/components/artistHub/useArtistCatalogue.test.resolver.mjs \ --test frontend/src/… |
 | `frontend/src/components/artistHub/useArtistDetailActions.js` | useArtistDetailActions — the click handlers of the artist detail view. |
+| `frontend/src/components/confirmDefaultButton.test.js` | Which button of the confirm dialog has the focus when it opens, so what a Space or Enter that was meant for t… |
 | `frontend/src/components/daw/dawProjectFlow.test.js` | Load, rename and save in the DAW: the real useDawProject + useTrackLoader + dawReducer + .rbep serialiser, wi… |
 | `frontend/src/components/daw/projectSave.js` | DAW Save: which file in the project folder a project goes to. |
 | `frontend/src/components/daw/projectSave.test.js` | DAW Save never replaces another project on a first save. |
@@ -319,6 +320,8 @@
 | `frontend/src/utils/trackSearch.test.js` | *(no module docstring)* |
 | `frontend/src/utils/trackSort.js` | Sort helpers for TrackTable. |
 | `frontend/src/utils/trackSort.test.js` | *(no module docstring)* |
+| `frontend/src/utils/usbSettingsStick.js` | The stick USB Settings opens with: the first connected one that is registered, because only its values can be… |
+| `frontend/src/utils/usbSettingsStick.test.js` | USB Settings: which stick is preselected, and what an unregistered one says. |
 | `frontend/src/utils/useShownPlayback.js` | The play state of a view that stays mounted while another tab is open (main.jsx KEEP_ALIVE_VIEWS). |
 | `frontend/src/utils/useShownPlayback.test.js` | node --test frontend/src/utils/useShownPlayback.test.js |
 | `frontend/src/utils/xmlCleaner.js` | Texts and picks of the XML Cleaner (backend: app/xml_cleaner). |
