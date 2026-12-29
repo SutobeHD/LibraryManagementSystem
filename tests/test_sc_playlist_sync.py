@@ -294,7 +294,7 @@ class TestDownloadPlaylistRoute:
         return stub
 
     @staticmethod
-    def _post(body: dict, headers: dict[str, str]) -> dict:
+    def _post(body: dict, headers: dict[str, str], status: int = 200) -> dict:
         async def _go() -> httpx.Response:
             transport = httpx.ASGITransport(app=main.app)
             async with httpx.AsyncClient(transport=transport, base_url="http://t") as ac:
@@ -303,7 +303,7 @@ class TestDownloadPlaylistRoute:
                 )
 
         r = asyncio.run(_go())
-        assert r.status_code == 200, r.text
+        assert r.status_code == status, r.text
         return r.json()
 
     def test_registry_hits_are_counted_apart(self, gate, auth_token) -> None:
@@ -311,6 +311,33 @@ class TestDownloadPlaylistRoute:
         assert (d["queued"], d["already_downloaded"], d["skipped"]) == (2, 1, 0)
         assert gate.calls == ["1", "2"]  # the hit still gets its task: it links into SC_<title>
         assert d["message"].startswith("Queued 1 downloads (1 already downloaded")
+
+    @pytest.mark.parametrize(("truncated", "cut_at"), [(True, 2), (False, 0)])
+    def test_capped_likes_are_told(
+        self, monkeypatch: pytest.MonkeyPatch, gate, auth_token, truncated: bool, cut_at: int
+    ) -> None:
+        likes = {"tracks": [{"id": 1, "title": "A"}, {"id": 2, "title": "B"}]}
+        monkeypatch.setattr(
+            main.SoundCloudPlaylistAPI,
+            "get_likes",
+            staticmethod(lambda _tok: {**likes, "truncated": truncated}),
+        )
+        d = self._post({"playlist_id": 0, "is_likes": True}, auth_token)
+        assert d["likes_cut_at"] == cut_at
+        assert ("Only the first 2 likes" in d["message"]) is truncated
+
+    def test_unreadable_likes_are_no_empty_playlist(
+        self, monkeypatch: pytest.MonkeyPatch, gate, auth_token
+    ) -> None:
+        monkeypatch.setattr(
+            main.SoundCloudPlaylistAPI,
+            "get_likes",
+            staticmethod(lambda _tok: {"tracks": [], "truncated": True}),
+        )
+        body = {"playlist_id": 0, "is_likes": True}
+        d = self._post(body, auth_token, status=502)
+        assert "unreadable answer" in d["detail"]
+        assert gate.calls == []
 
     def test_the_jobs_get_a_token_source_and_not_a_token(self, gate, auth_token) -> None:
         self._post({"playlist_id": 5}, auth_token)

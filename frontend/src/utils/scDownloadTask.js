@@ -11,3 +11,25 @@ export const isLoadingTask = (task) => LOADING_STATES.has(task?.status);
 
 /** URL field after a started download: empty, unless a newer URL was entered meanwhile. */
 export const urlAfterStart = (current, submitted) => (current === submitted ? '' : current);
+
+/** What the answer of POST /api/soundcloud/download-playlist says in the toast. */
+export const playlistDownloadText = (data) => {
+    const {
+        queued = 0,
+        skipped = 0,
+        force_reset: reset = 0,
+        already_downloaded: already = 0,
+        already_running: running = 0,
+        likes_cut_at: cutAt = 0,
+    } = data || {};
+    const loaded = already - running;
+    return [
+        `${queued - already} Downloads gestartet`,
+        skipped ? ` (${skipped} übersprungen)` : '',
+        loaded ? ` · ${loaded} bereits vorhanden` : '',
+        running ? ` · ${running} laufen bereits` : '',
+        reset ? ` · Registry-Reset: ${reset}` : '',
+        '.',
+        cutAt ? ` Nur die ersten ${cutAt} Likes, auf SoundCloud gibt es mehr.` : '',
+    ].join('');
+};

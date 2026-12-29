@@ -159,6 +159,7 @@ from .soundcloud_api import (
     SC_LIKES_PLAYLIST,
     AuthExpiredError,
     NotFoundError,
+    PlaylistFetchError,
     RateLimitError,
     SoundCloudPlaylistAPI,
     SoundCloudSyncEngine,
@@ -7282,15 +7283,17 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
 
     # Fetch full track list
     likes_note = ""
+    likes_cut_at = 0  # likes loaded when there are more, for the page's own text
     try:
         if r.is_likes:
             # Capped on purpose: one click must not start thousands of downloads.
             likes = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
             sc_tracks = likes.get("tracks", []) if likes else []
             if likes and likes.get("truncated"):
-                likes_note = (
-                    f" Only the first {len(sc_tracks)} likes, there are more on SoundCloud."
-                )
+                if not sc_tracks:
+                    raise PlaylistFetchError("SoundCloud sent an unreadable answer.")
+                likes_cut_at = len(sc_tracks)
+                likes_note = f" Only the first {likes_cut_at} likes, there are more on SoundCloud."
         else:
             sc_tracks = await asyncio.to_thread(
                 SoundCloudPlaylistAPI.get_full_playlist_tracks,
@@ -7374,6 +7377,7 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
         "already_running": running,
         "skipped": skipped,
         "force_reset": forced_reset,
+        "likes_cut_at": likes_cut_at,
         "task_ids": task_ids,
         "message": (
             f"Queued {len(task_ids) - already} downloads ({already} already downloaded, "
