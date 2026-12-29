@@ -10,9 +10,11 @@ import React, {
 import computeBeats from '../waveform/computeBeats';
 import useWaveSurfer from '../waveform/useWaveSurfer';
 import WaveformCanvas from '../waveform/WaveformCanvas';
+import { TRACK_EDITOR_ZOOM_STEPS } from '../../config/constants';
 import { log } from '../../utils/log';
 import { drawMarkers, namesThatFit } from './cueMarkers';
-import { engineOut, leavesLoop, nearestBeat } from './loopModel';
+import { engineOut, leavesLoop, loopEdgeAt, nearestBeat } from './loopModel';
+import { anchorScroll, wheelNotch, zoomStep } from './wheelZoom';
 
 const OVERVIEW_PX = 48;
 // Detail container border; the scrollbar is measured once it is there.
@@ -36,7 +38,8 @@ const latestRef = (ref, value) => {
  *
  * `loop` (loopModel.js) repeats while it is on; every jump out of it, also one made here,
  * switches it off and calls `onLoopOff`. `onJump(marker)` is a click on a cue's handle,
- * `onMove(marker, time)` the release of a drag.
+ * `onMove(marker, time)` the release of a drag, `onEdge(marker, 'in' | 'out', time)` that of
+ * a loop edge. `onZoomTo(zoom)` asks for another zoom: Ctrl+wheel, around the pointer.
  */
 const TrackWaveform = forwardRef(function TrackWaveform(
     {
@@ -58,6 +61,8 @@ const TrackWaveform = forwardRef(function TrackWaveform(
         onLoopOff,
         onJump,
         onMove,
+        onEdge,
+        onZoomTo,
         onRetry,
     },
     ref
@@ -81,6 +86,10 @@ const TrackWaveform = forwardRef(function TrackWaveform(
     const onPlayPauseRef = useRef(null);
     const followRef = useRef(follow);
     const zoomRef = useRef(zoom);
+    // The zoom asked for, ahead of `zoom` while the wheel turns on.
+    const wantedZoomRef = useRef(zoom);
+    // `{ time, x, zoom }`: where that time has to be once the wave is drawn at `zoom`.
+    const anchorRef = useRef(null);
     const callbacksRef = useRef({});
     const boxRef = useRef(null);
     const viewportRef = useRef(null);
@@ -120,7 +129,15 @@ const TrackWaveform = forwardRef(function TrackWaveform(
             if (now) wavesurfer.current?.setVolume(volume);
             onPlaying(now);
         });
-        latestRef(callbacksRef, { onReady, onFollowOff, onLoopOff, onJump, onMove });
+        latestRef(callbacksRef, {
+            onReady,
+            onFollowOff,
+            onLoopOff,
+            onJump,
+            onMove,
+            onEdge,
+            onZoomTo,
+        });
     });
 
     useEffect(() => {
@@ -311,9 +328,17 @@ const TrackWaveform = forwardRef(function TrackWaveform(
     }, [ready, volume]);
 
     useEffect(() => {
-        if (!ready || zoomRef.current === zoom) return;
+        latestRef(wantedZoomRef, zoom);
+        const ws = wavesurfer.current;
+        if (!ready || !ws || zoomRef.current === zoom) return;
         zoomRef.current = zoom;
-        wavesurfer.current?.zoom(zoom);
+        // Keeps the cursor where it is, so the scroll can only be set behind it.
+        ws.zoom(zoom);
+        const anchor = anchorRef.current;
+        latestRef(anchorRef, null);
+        if (anchor?.zoom !== zoom) return;
+        const { scrollWidth } = ws.getWrapper().parentElement;
+        ws.setScroll(anchorScroll(anchor, ws.getDuration(), scrollWidth));
     }, [ready, zoom]);
 
     // Only after `ready`: a region of an unloaded wave lands at 0.
@@ -335,6 +360,17 @@ const TrackWaveform = forwardRef(function TrackWaveform(
             onEnd: () => latestRef(draggingRef, false),
             onJump: (m) => callbacksRef.current.onJump?.(m),
             onMove: (m, time) => callbacksRef.current.onMove?.(m, time),
+            duration: ws.getDuration(),
+            snapEdge: (m, edge, time, free) =>
+                loopEdgeAt(
+                    beatsRef.current,
+                    edge === 'in'
+                        ? { edge, start: m.start, other: m.end }
+                        : { edge, start: m.end, other: m.start },
+                    time,
+                    { free: free || !isQuantizedRef.current, duration: ws.getDuration() }
+                ),
+            onEdge: (m, edge, time) => callbacksRef.current.onEdge?.(m, edge, time),
         });
         drawnRef.current = drawn;
         return () => {
@@ -371,9 +407,31 @@ const TrackWaveform = forwardRef(function TrackWaveform(
     // React's own wheel listener is passive and could not keep the page still.
     useEffect(() => {
         const box = boxRef.current;
+        let turned = 0;
+        const zoomAt = (ws, e) => {
+            const notch = wheelNotch(turned, e);
+            turned = notch.sum;
+            const next = zoomStep(TRACK_EDITOR_ZOOM_STEPS, wantedZoomRef.current, notch.dir);
+            if (!notch.dir || next === wantedZoomRef.current) return;
+            const scrollEl = ws.getWrapper().parentElement;
+            const x = e.clientX - scrollEl.getBoundingClientRect().left;
+            const time = ((scrollEl.scrollLeft + x) / scrollEl.scrollWidth) * ws.getDuration();
+            anchorRef.current = { time, x, zoom: next };
+            wantedZoomRef.current = next;
+            // Else it would centre the playhead again.
+            callbacksRef.current.onFollowOff?.();
+            callbacksRef.current.onZoomTo?.(next);
+        };
         const onWheel = (e) => {
             const ws = wavesurfer.current;
-            if (!ws?.getDecodedData() || e.ctrlKey) return;
+            // Else the whole page would be zoomed.
+            if (e.ctrlKey) e.preventDefault();
+            if (!ws?.getDecodedData()) return;
+            if (e.ctrlKey) {
+                const y = e.clientY - box.getBoundingClientRect().top;
+                if (y >= OVERVIEW_PX && !draggingRef.current) zoomAt(ws, e);
+                return;
+            }
             e.preventDefault();
             callbacksRef.current.onFollowOff?.();
             ws.setScroll(Math.max(0, ws.getScroll() + (e.deltaY || e.deltaX)));

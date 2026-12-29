@@ -3268,6 +3268,12 @@ Saves the cue lists of the Track-Editor page (`/api/track-edits`), pure: client,
 
 *(no module docstring)*
 
+### `frontend/src/components/trackEditor/useCueClicks.js`
+
+Click handlers of the pads and rows: `clicks(id, onClick)`, `id` null for an empty pad.
+
+- `useCueClicks()` — Click handlers of the pads and rows: `clicks(id, onClick)`, `id` null for an empty pad.
+
 ### `frontend/src/components/trackEditor/useCueEditing.js`
 
 What the user does to the cue list of the open track.
@@ -4130,6 +4136,10 @@ WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared acro
 ### `frontend/src/components/trackEditor/CueList.jsx`
 
 Memory cues and memory loops, plus hot cues past H that have no pad.
+
+### `frontend/src/components/trackEditor/CueNameField.jsx`
+
+The name of a cue as a text field, in place of the name.
 
 ### `frontend/src/components/trackEditor/CuePads.jsx`
 

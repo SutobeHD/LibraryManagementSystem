@@ -241,6 +241,7 @@
 | `frontend/src/components/trackEditor/saveQueue.js` | Saves the cue lists of the Track-Editor page (`/api/track-edits`), pure: client, storage |
 | `frontend/src/components/trackEditor/saveQueue.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/trackEditor.test.js` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/useCueClicks.js` | Click handlers of the pads and rows: `clicks(id, onClick)`, `id` null for an empty pad. |
 | `frontend/src/components/trackEditor/useCueEditing.js` | What the user does to the cue list of the open track. |
 | `frontend/src/components/trackEditor/useEditedTracks.js` | Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the same Map u… |
 | `frontend/src/components/trackEditor/useLostEdits.js` | Every dialog of the page goes through this: never one on top of another. |
@@ -387,6 +388,7 @@
 | `frontend/src/components/shared/GlobalContextMenu.jsx` | Two jobs: |
 | `frontend/src/components/shared/WaveformMiniCanvas.jsx` | WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared across WaveformOverview (DAW mini-m… |
 | `frontend/src/components/trackEditor/CueList.jsx` | Memory cues and memory loops, plus hot cues past H that have no pad. |
+| `frontend/src/components/trackEditor/CueNameField.jsx` | The name of a cue as a text field, in place of the name. |
 | `frontend/src/components/trackEditor/CuePads.jsx` | Hot cues A-H. |
 | `frontend/src/components/trackEditor/EditorHeader.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/EditorTrackList.jsx` | *(no module docstring)* |
