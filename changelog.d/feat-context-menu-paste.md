@@ -1,0 +1,4 @@
+- Context menus:
+  - Added: a right-click in the search field of the "Add to Playlist" flyout offers cut, copy and paste like every other field. The input menu lies above the track menu; Escape or a click elsewhere closes only the top one (`frontend/src/components/shared/menuStack.js`).
+  - Changed: in the Rekordbox theme context menus have 25 px rows, a #979797 border and a blue hover; the default theme is unchanged.
+  - Fixed: "Einfügen" says so when its field was closed while the clipboard was read (permission prompt), instead of losing the text silently.

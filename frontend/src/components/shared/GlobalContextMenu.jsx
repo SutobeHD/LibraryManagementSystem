@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import { Clipboard, Copy, Eraser, Scissors, TextSelect } from 'lucide-react';
 import { ContextMenu } from './ContextMenu';
 import { isTextInput } from './contextMenuModel';
+import { isInputInMenu, MENU_SELECTOR, readTextFor } from './menuStack';
 
 // Two jobs:
 //  1. Kill the WebView's own menu app-wide — "Reload", "Back", "Inspect",
@@ -138,7 +139,13 @@ const buildItems = (target) => {
                 disabled: el.readOnly,
                 onSelect: async () => {
                     try {
-                        const text = await navigator.clipboard.readText();
+                        const text = await readTextFor(el, () => navigator.clipboard.readText());
+                        if (text === null) {
+                            toast.error(
+                                'Eingabefeld wurde geschlossen — bitte noch einmal einfügen'
+                            );
+                            return;
+                        }
                         el.focus();
                         replaceSelection(el, text);
                     } catch (err) {
@@ -206,6 +213,15 @@ const GlobalContextMenu = () => {
     }, []);
 
     useEffect(() => {
+        // A field inside a menu gets the input menu on top of that menu. Capture phase,
+        // because the menu root stops the event on its way up.
+        const onInputInMenu = (e) => {
+            if (!isInputInMenu(e.target)) return;
+            const { target, clientX: x, clientY: y } = e;
+            setTimeout(() => {
+                if (target.isConnected) setMenu({ x, y, items: buildItems(target) });
+            }, 0);
+        };
         const onContextMenu = (e) => {
             const target = e.target;
             const x = e.clientX;
@@ -213,13 +229,17 @@ const GlobalContextMenu = () => {
             // Let the app's own menus win. They render on a state update, so
             // check after React has flushed this discrete event.
             setTimeout(() => {
-                if (document.querySelector('[data-context-menu="true"]')) return;
+                if (document.querySelector(MENU_SELECTOR)) return;
                 const items = buildItems(target);
                 if (items.length) setMenu({ x, y, items });
             }, 0);
         };
+        document.addEventListener('contextmenu', onInputInMenu, true);
         document.addEventListener('contextmenu', onContextMenu);
-        return () => document.removeEventListener('contextmenu', onContextMenu);
+        return () => {
+            document.removeEventListener('contextmenu', onInputInMenu, true);
+            document.removeEventListener('contextmenu', onContextMenu);
+        };
     }, []);
 
     if (!menu) return null;

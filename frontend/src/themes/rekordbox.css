@@ -318,3 +318,35 @@
     font-size: 15px;
     font-weight: 400;
 }
+
+/* ── Context menus (shared/ContextMenu.jsx, data hooks) ────── */
+:root[data-theme='rekordbox'] [data-context-menu='true'],
+:root[data-theme='rekordbox'] [data-context-menu='true'] [data-submenu] {
+    padding: 1px 0;
+    background-color: #1e1e1e;
+    border: 1px solid #979797;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 45%);
+}
+:root[data-theme='rekordbox'] [data-context-menu='true'] [data-menu-item] {
+    height: 25px;
+    padding-top: 0;
+    padding-bottom: 0;
+    color: #fff;
+    transition: none;
+}
+:root[data-theme='rekordbox'] [data-context-menu='true'] [data-menu-item]:disabled {
+    color: #616161;
+    opacity: 1;
+}
+:root[data-theme='rekordbox'] [data-context-menu='true'] [data-menu-item]:hover:enabled {
+    background-color: #1373eb;
+    color: #fff;
+}
+/* Icons, hints and check marks: the accent-blue mark would vanish on the blue row. */
+:root[data-theme='rekordbox'] [data-context-menu='true'] [data-menu-item]:hover:enabled * {
+    color: #fff;
+}
+:root[data-theme='rekordbox'] [data-context-menu='true'] [role='separator'] {
+    margin: 5px 16px 5px 4px;
+    background-color: #191919;
+}
