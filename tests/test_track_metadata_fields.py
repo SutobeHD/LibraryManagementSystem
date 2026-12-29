@@ -349,7 +349,8 @@ def test_xml_rating_color_and_bpm_survive_a_save(xml_db) -> None:
     assert fresh.tracks["1"]["Rating"] == 255
     assert fresh.tracks["1"]["ColorID"] == "2"
     assert fresh.tracks["1"]["BPM"] == 130.0
-    assert fresh.tracks["2"]["ColorID"] is None  # no ColorID attribute invented
+    second = ET.parse(_lib(xml_db)).find("COLLECTION/TRACK[@TrackID='2']")
+    assert second is not None and second.get("ColorID") is None  # no ColorID attribute invented
 
 
 def test_xml_ui_rating_is_stored_on_the_ui_scale(xml_db) -> None:
@@ -564,3 +565,126 @@ def test_track_route_writes_the_ranking_view_fields(live_main, conn, auth_token)
     assert r.status_code == 200, r.text
     assert (conn.item.rating, conn.item.color_id, conn.item.commnt) == (3, "4", "c")
     conn.update_content_genre.assert_called_once_with("1", "G")
+
+
+# ---------------------------------------------------------------------------
+# XML: a colour the file has only as ``Colour``, and the DROP mark of an analysis
+# ---------------------------------------------------------------------------
+
+
+def _coloured(db: RekordboxDB, attrs: str) -> dict[str, Any]:
+    """The first track of the library, loaded with these colour attributes."""
+    plain = _RB_XML.replace(' Colour="0xFF0000"', "")
+    text = plain.replace('<TRACK TrackID="1"', f'<TRACK TrackID="1" {attrs}', 1)
+    assert text != _RB_XML
+    path = _lib(db)
+    path.write_text(text, encoding="utf-8")
+    assert db.xml_db.load_xml(str(path))
+    return db.xml_db.tracks["1"]
+
+
+def _file_track(db: RekordboxDB) -> ET.Element:
+    track = ET.parse(_lib(db)).find("COLLECTION/TRACK[@TrackID='1']")
+    assert track is not None
+    return track
+
+
+@pytest.mark.parametrize(
+    ("attrs", "color_id"),
+    [
+        ('Colour="0xFF0000"', "2"),
+        ('Colour="0x25fde9"', "6"),
+        ('Colour="#660099"', "8"),
+        ('Colour="0x123456"', None),
+        ('Colour="red"', None),
+        ('Colour=""', None),
+        ('Colour="0xFF0000" ColorID="5"', "5"),
+        ('Colour="0xFF0000" ColorID="0"', "0"),
+    ],
+)
+def test_xml_colour_is_read_and_reading_it_changes_nothing(xml_db, attrs, color_id) -> None:
+    track = _coloured(xml_db, attrs)
+    before = dict(_file_track(xml_db).attrib)
+
+    assert track["ColorID"] == color_id
+    assert xml_db.update_tracks_metadata(["1"], {"Rating": 102})
+    assert _file_track(xml_db).attrib == {**before, "Rating": "102"}
+
+
+def test_xml_colour_sent_back_unchanged_stays_as_the_file_had_it(xml_db) -> None:
+    """An edit form sends the colour it shows; as a number, not as the text of the file."""
+    _coloured(xml_db, 'Colour="0xFF0000"')
+    assert xml_db.update_tracks_metadata(["1"], {"ColorID": 2})
+    assert _file_track(xml_db).get("ColorID") is None
+
+    assert xml_db.update_tracks_metadata(["1"], {"ColorID": 5})
+    now = _file_track(xml_db)
+    assert (now.get("ColorID"), now.get("Colour")) == ("5", "0x00FF00")
+
+
+@pytest.fixture
+def analyse(monkeypatch, tmp_path: Path, auth_token):
+    """Run the analyse route of track 1 with a made-up result."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(b"x")
+    found = {"drop": 0.0}
+
+    def result(path: str, depth: str) -> dict[str, Any]:
+        beats = [{"time": 0.5, "bpm": 120.0, "beat": 1}]
+        return {"bpm": 120.0, "beats": beats, "totalTime": 60.0, "dropTime": found["drop"]}
+
+    monkeypatch.setattr(main.BeatAnalyzer, "analyze", result)
+
+    def run(db: RekordboxDB, drop: float) -> None:
+        found["drop"] = drop
+        db.active_db.tracks["1"]["path"] = str(audio)
+        with ThreadPoolExecutor(1) as pool:
+            monkeypatch.setattr(main.AudioAnalyzer, "get_executor", lambda: pool)
+            r = _req("POST", "/api/track/1/analyze", {}, auth_token)
+        assert r.status_code == 200, r.text
+
+    return run
+
+
+_DROP = {"Name": "DROP", "Type": "0", "Num": "-1", "Red": "255", "Green": "0", "Blue": "0"}
+
+
+def _file_marks(db: RekordboxDB) -> list[dict[str, str]]:
+    return [dict(m.attrib) for m in _file_track(db).findall("POSITION_MARK")]
+
+
+def test_xml_every_analysis_moves_the_one_drop_mark(xml_main, analyse) -> None:
+    own = [
+        {"Name": "", "Type": "0", "Start": 0, "Num": -1},  # one of the old nameless marks
+        {"Name": "DROP", "Type": "0", "Start": 3.0, "Num": 2},  # a hot cue of the user
+    ]
+    xml_main.xml_db.tracks["1"]["positionMarks"] = own
+    analyse(xml_main, 30.5)
+    kept = _file_marks(xml_main)[:2]
+    assert [(m["Name"], m["Start"]) for m in kept] == [("", "0"), ("DROP", "3.0")]
+    assert _file_marks(xml_main) == [*kept, {**_DROP, "Start": "30.5"}]
+
+    analyse(xml_main, 31.5)
+    assert _file_marks(xml_main) == [*kept, {**_DROP, "Start": "31.5"}]
+
+    assert xml_main.xml_db.load_xml(str(_lib(xml_main)))
+    analyse(xml_main, 32.5)
+    assert _file_marks(xml_main) == [*kept, {**_DROP, "Start": "32.5"}]
+
+
+def test_xml_analysis_without_a_drop_sets_no_mark(xml_main, analyse) -> None:
+    """``dropTime`` 0.0 means none was found."""
+    marks = _file_marks(xml_main)
+    analyse(xml_main, 0.0)
+
+    assert _file_marks(xml_main) == marks
+
+
+def test_live_analysis_marks_as_before(live_main, analyse) -> None:
+    analyse(live_main, 30.5)
+    analyse(live_main, 31.5)
+    [mark] = live_main.active_db.tracks["1"]["positionMarks"]
+
+    assert mark == dict(name="DROP", type=0, start=30.5, num=-1, red=255, green=0, blue=0)
