@@ -22,7 +22,9 @@ and the playlists go so the sync can write them again (`clear_playlists`).
 A rename moves a track to another stick path, and with the new name in its tags
 the file's bytes, often its size, change too: nothing on the stick says any more
 that it is the same track. Each sync therefore leaves the stick path per library
-track id in `PIONEER/.lms-stick-tracks.json` (`save_stick_tracks`).
+track id in `PIONEER/.lms-stick-tracks.json` (`save_stick_tracks`). `tracks` in it are
+those of the last sync, `earlier` those of the syncs before whose file is still there:
+only for a track whose PC file is out of reach (`load_earlier_tracks`).
 
 rbox 0.1.7 quirks this module works around (measured on a template copy):
 - `delete_history_content` deletes the rows, then always raises "column index
@@ -694,13 +696,8 @@ def drop_entries(db: Any, history: StickHistory, kept: set[int]) -> dict[str, in
     return counts
 
 
-def load_stick_tracks(pioneer: Path, library: str) -> dict[str, str]:
-    """Stick path per library track id, as the last OneLibrary write left them.
-
-    Empty when the stick has no such file or it belongs to another library
-    (`library` is `usb_metadata_sync.library_key`): track ids only mean something
-    inside one library.
-    """
+def _read_stick_tracks(pioneer: Path, library: str) -> dict[str, Any]:
+    """The stick's track file, {} when it is missing, damaged or of another library."""
     path = Path(pioneer) / STICK_TRACKS_NAME
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -716,11 +713,73 @@ def load_stick_tracks(pioneer: Path, library: str) -> dict[str, str]:
         or not isinstance(data.get("tracks"), dict)
     ):
         return {}
-    return {str(tid): str(stick_path) for tid, stick_path in data["tracks"].items()}
+    return data
 
 
-def save_stick_tracks(pioneer: Path, library: str, tracks: dict[str, str]) -> None:
+def load_stick_tracks(pioneer: Path, library: str) -> dict[str, str]:
+    """Stick path per library track id, as the last OneLibrary write left them.
+
+    Empty when the stick has no such file or it belongs to another library
+    (`library` is `usb_metadata_sync.library_key`): track ids only mean something
+    inside one library.
+    """
+    tracks = _read_stick_tracks(pioneer, library).get("tracks", {})
+    return {str(tid): str(stick_path) for tid, stick_path in tracks.items()}
+
+
+def _earlier_of(data: dict[str, Any]) -> dict[str, str]:
+    """`earlier` of a track file without what `tracks` overrules and paths with `..`."""
+    earlier = data.get("earlier")
+    if not isinstance(earlier, dict):
+        return {}
+    tracks = data["tracks"]
+    owned = {path_key(str(stick_path)) for stick_path in tracks.values()}
+    return {
+        tid: stick_path
+        for tid, stick_path in earlier.items()
+        if tid not in tracks
+        and isinstance(stick_path, str)
+        and ".." not in stick_path.replace("\\", "/").split("/")
+        and path_key(stick_path) not in owned
+    }
+
+
+def load_earlier_tracks(pioneer: Path, library: str) -> dict[str, str]:
+    """Stick path per id of tracks that were on the stick before the last sync, not in it.
+
+    Only for a track whose PC file is out of reach: everything else goes by
+    `load_stick_tracks`. No id and no path of the last sync is in here. The caller
+    checks that the file is there and inside Contents/.
+    """
+    data = _read_stick_tracks(pioneer, library)
+    return _earlier_of(data) if data else {}
+
+
+def _still_there(pioneer: Path, tracks: dict[str, str]) -> dict[str, str]:
+    """The entries of `tracks` whose file exists inside the stick's Contents/."""
+    root = Path(pioneer).parent
+    there: dict[str, str] = {}
+    try:
+        contents = (root / "Contents").resolve()
+    except (OSError, RuntimeError) as exc:
+        logger.warning("[USB-history] Contents not readable: %s", exc)
+        return there
+    for tid, stick_path in tracks.items():
+        try:
+            found = (root / stick_path.lstrip("/")).resolve()
+            if found.is_relative_to(contents) and found.is_file():
+                there[tid] = stick_path
+        except (OSError, ValueError, RuntimeError) as exc:  # unreadable, NUL, symlink loop
+            logger.debug("[USB-history] path of track %s forgotten: %s", tid, exc)
+    return there
+
+
+def save_stick_tracks(pioneer: Path, library: str, tracks: dict[str, str] | None) -> None:
     """Record the stick path per library track id after a OneLibrary write.
+
+    Tracks the file knew before and this sync did not write go to `earlier` as long as
+    their file is on the stick and belongs to none of `tracks`. None: the paths of this
+    sync are not known, so nobody can tell whose the old files are, all are forgotten.
 
     Kept apart from the metadata-sync baseline: that one goes before every normal
     sync and comes back only after a clean one, while the paths are true as soon
@@ -729,7 +788,18 @@ def save_stick_tracks(pioneer: Path, library: str, tracks: dict[str, str]) -> No
     """
     path = Path(pioneer) / STICK_TRACKS_NAME
     tmp = path.with_name(path.name + ".tmp")
-    data = {"version": _STICK_TRACKS_VERSION, "library": library, "tracks": tracks}
+    earlier: dict[str, str] = {}
+    if tracks is not None and (before := _read_stick_tracks(pioneer, library)):
+        last = {str(tid): str(stick_path) for tid, stick_path in before["tracks"].items()}
+        # The rules of the reader, with the new `tracks` in charge.
+        known = {"tracks": tracks, "earlier": {**_earlier_of(before), **last}}
+        earlier = _still_there(pioneer, _earlier_of(known))
+    data = {
+        "version": _STICK_TRACKS_VERSION,
+        "library": library,
+        "tracks": tracks or {},
+        "earlier": earlier,
+    }
     try:
         tmp.write_text(json.dumps(data, ensure_ascii=False, sort_keys=True), encoding="utf-8")
         os.replace(tmp, path)

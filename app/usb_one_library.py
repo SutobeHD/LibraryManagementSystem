@@ -1566,9 +1566,17 @@ class OneLibraryUsbWriter:
         # Stage 1b — relocation. An artist rename (merge) changes only where a
         # track belongs, so move what is already on the stick before the copy
         # phase decides it is missing and rewrites gigabytes.
-        # Track index -> file of the last sync, for a PC file out of reach (template only).
+        # Track index -> file on the stick, for a PC file out of reach: the one of the last
+        # sync (template only), else the one of an earlier sync.
         offline: dict[int, Path] = {}
         if audio_copy:
+            earlier_paths = (
+                usb_history.load_earlier_tracks(self.pioneer, self._library_id)
+                if self._library_id
+                else {}
+            )
+            before: dict[int, Path] = {}  # like `offline`, only from `earlier_paths`
+            kept_rows: dict[int, Path] = {}  # files of the rows a kept stick DB goes on with
             raw: list[tuple[Path, Path]] = []
             online: list[int] = []  # track index per `raw` entry
             for i, t in enumerate(all_tracks[:slot_count]):
@@ -1578,19 +1586,28 @@ class OneLibraryUsbWriter:
                 if _exists_safe(p):
                     raw.append((p, self._raw_dest(t, p)))
                     online.append(i)
-                elif plan is None:
-                    known = self._known_stick_file(
-                        known_paths.get(str(t.get("id")), ""), t, p, source
-                    )
+                    continue
+                slot = placeholders[i]
+                if plan is not None and slot is not None and self._row_file_on_stick(slot, plan):
+                    kept_rows[i] = self._on_stick(slot.path)
+                    continue
+                tid = str(t.get("id"))
+                if plan is None and tid in known_paths:
+                    known = self._known_stick_file(known_paths[tid], t, p, source)
                     if known is not None:
                         offline[i] = known
+                elif tid in earlier_paths:
+                    known = self._known_stick_file(earlier_paths[tid], t, p, source)
+                    if known is not None:
+                        before[i] = known
+            offline.update(before)  # behind the last sync's: the first one keeps a file
             # One spelling per case-folded folder before anything moves or copies. A
             # folder that holds an offline track's file keeps the one it has.
             self._names.settle([*(d for _, d in raw), *offline.values()])
             planned: list[tuple[Path | None, Path]] = [(p, self._names.apply(d)) for p, d in raw]
             offline = self._own_files(
                 offline,
-                dict(zip(online, (d for _, d in planned), strict=True)),
+                {**dict(zip(online, (d for _, d in planned), strict=True)), **kept_rows},
                 [known_paths.get(str(t.get("id")), "") for t in all_tracks],
             )
             planned += [(None, d) for d in offline.values()]
@@ -1678,7 +1695,7 @@ class OneLibraryUsbWriter:
                     audio_on_stick = self._on_stick(slot.path)
                     no_pc_file += 1
                 elif i in offline and _exists_safe(offline[i]):
-                    # The same on a template rebuild, from the paths of the last sync.
+                    # The same without a row of its own, from the paths the stick remembers.
                     audio_on_stick = offline[i]
                     usb_rel_path = self._usb_rel(audio_on_stick)
                     no_pc_file += 1
@@ -1737,7 +1754,7 @@ class OneLibraryUsbWriter:
                 # FK stays valid in case the user-data overlay shifts image_id.
                 art_id: int | None = None
                 art_src = src_path if _exists_safe(src_path) else None
-                if art_src is None and plan is None:
+                if art_src is None and (plan is None or i in offline):
                     # A template slot's image id may have shown another track's cover
                     # last time: made anew, from the library or the file on the stick.
                     art_src = audio_on_stick
@@ -1884,7 +1901,7 @@ class OneLibraryUsbWriter:
                     logger.debug("[OneLibrary] couldn't remove stale PDB %s: %s", stale, exc)
             logger.info("[OneLibrary] PDB write disabled (write_pdb=False) — OneLibrary-only sync")
 
-        stick_tracks = self._stick_tracks(db, content_id_map) if self._library_id else {}
+        stick_tracks = self._stick_tracks(db, content_id_map) if self._library_id else None
 
         # Stage 6 — Force WAL flush by destroying the rbox handle. WHY:
         # rbox 0.1.7 holds the SQLite connection open for the lifetime of
@@ -2233,13 +2250,16 @@ class OneLibraryUsbWriter:
         ]
 
     @staticmethod
-    def _stick_tracks(db, content_id_map: dict[str, str]) -> dict[str, str]:
-        """Stick path per library track id, read back from the finished database."""
+    def _stick_tracks(db, content_id_map: dict[str, str]) -> dict[str, str] | None:
+        """Stick path per library track id, read back from the finished database.
+
+        None when it cannot be read: then no path is known, not even whose file is whose.
+        """
         try:
             paths = {int(c.id): c.path or "" for c in db.get_contents()}
         except Exception as exc:  # rbox OneLibraryError: nothing to remember this time
             logger.warning("[OneLibrary] track paths not read back: %s", str(exc))
-            return {}
+            return None
         return {
             str(tid): paths[int(cid)] for tid, cid in content_id_map.items() if paths.get(int(cid))
         }
