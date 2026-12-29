@@ -1063,10 +1063,13 @@ const App = () => {
             await api.post('/api/library/unload');
             setAppMode('choice');
             setLibraryStatus({ loaded: false, mode: 'live', tracks: 0, playlists: 0 });
+            // Left on purpose: useLibraryTrack alone waits for the next library.
+            setPlayerTrack(null);
+            setActiveTrack(null);
         } catch (e) {
             console.error(e);
         }
-    }, []);
+    }, [setActiveTrack, setPlayerTrack]);
 
     // Not the status itself: a new object per answer would restart the heartbeat below.
     const statusFinal = isStatusFinal(libraryStatus);

@@ -72,6 +72,43 @@ test('another XML file, an import and unload + open drop the track', async (t) =
     assert.equal(await show(LIVE), null);
 });
 
+/** The App's "Unload library" handler, run from the source: main.jsx cannot be imported. */
+const unloadHandler = (scope) => {
+    const main = readFileSync(new URL('../main.jsx', import.meta.url), 'utf8');
+    const [, code] = main.match(
+        /const handleUnloadLibrary = useCallback\(([^]*?\r?\n {4}\}), \[[^\]]*\]\);/
+    );
+    return new Function(...Object.keys(scope), `return ${code}`)(...Object.values(scope));
+};
+
+for (const [name, answers, kept] of [
+    ['drops the track at once', {}, null],
+    ['keeps it when the user says no', { confirmed: false }, TRACK],
+    ['keeps it when the backend refuses', { refused: true }, TRACK],
+]) {
+    test(`"Unload library" ${name}`, async (t) => {
+        const { confirmed = true, refused = false } = answers;
+        const player = await playing(t, LIVE);
+        const picked = await playing(t, LIVE);
+        const post = async () => {
+            if (refused) throw new Error('refused');
+        };
+        await unloadHandler({
+            api: { post },
+            confirmModal: async () => confirmed,
+            console: { error() {} },
+            setActiveTrack: picked.hook.current[1],
+            setAppMode() {},
+            setLibraryStatus: (status) =>
+                [player, picked].forEach((p) => p.hook.render({ status })),
+            setPlayerTrack: player.hook.current[1],
+        })();
+        await settle();
+        assert.equal(player.hook.current[0], kept, 'player');
+        assert.equal(picked.hook.current[0], kept, 'picked for the Studio');
+    });
+}
+
 test('the App keeps the player and the picked track this way', () => {
     const main = readFileSync(new URL('../main.jsx', import.meta.url), 'utf8');
     for (const name of ['activeTrack, setActiveTrack', 'playerTrack, setPlayerTrack'])
