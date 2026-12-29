@@ -3211,6 +3211,17 @@ Loop and beat arithmetic of the Track-Editor page, pure.
 - `leavesLoop()` — export function setLoopOut(loop, time) { if (loop.in === null) return { error: 'Set the loop start …
 - `pointAt()` — export const engineOut = (loop, duration) => duration ?
 
+### `frontend/src/components/trackEditor/lostEdits.js`
+
+Unsaved cue edits of tracks that have left the library: the backend refuses them for
+
+- `nameOf()` — Unsaved cue edits of tracks that have left the library: the backend refuses them for ever, and the …
+- `createLostEdits()` — export function createTurns() { let last = Promise.resolve(); return (ask) => { const turn = last.t…
+
+### `frontend/src/components/trackEditor/lostEdits.test.js`
+
+*(no module docstring)*
+
 ### `frontend/src/components/trackEditor/markerDrag.js`
 
 Dragging a cue on the wave with the pointer.
@@ -3250,6 +3261,12 @@ What the user does to the cue list of the open track.
 Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the same Map until one is added or removed.
 
 - `useEditedTracks()` — Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the …
+
+### `frontend/src/components/trackEditor/useLostEdits.js`
+
+Every dialog of the page goes through this: never one on top of another.
+
+- `useLostEdits()` — export const inTurn = createTurns(); // Outlives the page: what the user keeps is not asked about a…
 
 ### `frontend/src/components/trackEditor/useTrackEditorKeys.js`
 

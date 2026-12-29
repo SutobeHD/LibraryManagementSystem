@@ -232,6 +232,8 @@
 | `frontend/src/components/trackEditor/editorStore.js` | The one save queue and the one undo history of the app: they outlive a track change and |
 | `frontend/src/components/trackEditor/history.js` | Undo / redo of the cue lists, one line per `key` (library and track), kept while the app runs. |
 | `frontend/src/components/trackEditor/loopModel.js` | Loop and beat arithmetic of the Track-Editor page, pure. |
+| `frontend/src/components/trackEditor/lostEdits.js` | Unsaved cue edits of tracks that have left the library: the backend refuses them for |
+| `frontend/src/components/trackEditor/lostEdits.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/markerDrag.js` | Dragging a cue on the wave with the pointer. |
 | `frontend/src/components/trackEditor/openTrackEditor.js` | Window event that opens a track on the Track-Editor page. |
 | `frontend/src/components/trackEditor/saveQueue.js` | Saves the cue lists of the Track-Editor page (`/api/track-edits`), pure: client, storage |
@@ -239,6 +241,7 @@
 | `frontend/src/components/trackEditor/trackEditor.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/useCueEditing.js` | What the user does to the cue list of the open track. |
 | `frontend/src/components/trackEditor/useEditedTracks.js` | Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the same Map u… |
+| `frontend/src/components/trackEditor/useLostEdits.js` | Every dialog of the page goes through this: never one on top of another. |
 | `frontend/src/components/trackEditor/useTrackEditorKeys.js` | Keyboard of the Track-Editor page. |
 | `frontend/src/components/trackEditor/useTrackEdits.js` | Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the backend stil… |
 | `frontend/src/components/usb/usbViewPanels.test.js` | Which cards the USB view shows for a connected and for an absent stick: the real UsbView, rendered to HTML. |
