@@ -114,11 +114,12 @@ def create(live: LiveRekordboxDB, name: str, parent_id: str | None, rule: SmartR
         parent = _folder_id(live, parent_id)
         backups = _prepare_write(live)
         before = _child_ids(live, parent)
+        row = None
         try:
             row = live.db.create_playlist_node(name, ATTR_SMART, parent, None, None, text)
             _check_stored(live, str(row.id), name, parent, text)
         except Exception as exc:  # compiled extension: no contractual error type
-            raise _undo_create(live, parent, before, text, backups, exc) from exc
+            raise _undo_create(live, parent, before, row, text, backups, exc) from exc
         _refresh(live)
     logger.info(
         "op=smart_list_create id=%s parent=%s conditions=%d backend=rbox ms=%d",
@@ -316,6 +317,7 @@ def _swap(live: LiveRekordboxDB, old: Any, text: str, backups: list[str]) -> tup
     old_id, parent = str(old.id), _parent_of(old)
     before = _child_ids(live, parent)
     seq = max(1, min(int(old.seq or 1), len(before) + 1))
+    row = None
     try:
         row = live.db.create_playlist_node(old.name, ATTR_SMART, parent, seq, old.image_path, text)
         new_id = str(row.id)
@@ -323,7 +325,7 @@ def _swap(live: LiveRekordboxDB, old: Any, text: str, backups: list[str]) -> tup
         live.db.delete_playlist(old_id)
     except Exception as exc:  # compiled extension: no contractual error type
         if _exists(live, old_id) is not False:
-            raise _undo_create(live, parent, before, text, backups, exc) from exc
+            raise _undo_create(live, parent, before, row, text, backups, exc) from exc
         # rbox deleted the row and failed after it: the new list is the only one left.
         logger.error("op=smart_list_replace old=%s deleted with an error err=%s", old_id, exc)
     try:
@@ -356,13 +358,15 @@ def _undo_create(
     live: LiveRekordboxDB,
     parent: str,
     before: list[str],
+    created: Any,
     text: str,
     backups: list[str],
     cause: Exception,
 ) -> SmartListWriteFailed:
     """Remove what a failed create left and say what the library holds now.
 
-    The new row is looked up, not taken from the call: rbox can insert it and then fail.
+    ``created`` is None when the call itself failed. rbox can have inserted the row all the
+    same, so then it is looked up by its rule text.
     """
     logger.error("op=smart_list_write failed err=%s", cause)
     outcome: Outcome = "unchanged"
@@ -370,8 +374,10 @@ def _undo_create(
     new_id = None
     try:
         rows = live.db.get_playlist_children(parent)
+        added = [r for r in rows if str(r.id) not in before]
         new_id = next(
-            (str(r.id) for r in rows if str(r.id) not in before and r.smart_list == text), None
+            (str(r.id) for r in added if r.smart_list == text or (created and r.id == created.id)),
+            None,
         )
         if set(before) - {str(r.id) for r in rows}:
             # The old list may be gone: the new one must not go as well.
@@ -412,7 +418,7 @@ def _remap_profiles(old_id: str, new_id: str) -> int | None:
     """The list is replaced already: profiles that cannot be saved must not fail the call."""
     try:
         return UsbProfileManager.remap_playlist_id(old_id, new_id)
-    except (OSError, ValueError, TypeError) as exc:
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
         logger.error("op=smart_list_remap old=%s new=%s err=%s", old_id, new_id, exc)
         return None
 

@@ -306,13 +306,16 @@ def test_replace_rollback(live, op, when) -> None:
     assert "12" in {n["ID"] for n in live.playlists}
 
 
-def test_replace_reads_the_new_list_back_before_the_delete(live, monkeypatch) -> None:
+@pytest.mark.parametrize("field", [0, 5])
+def test_replace_reads_the_new_list_back_before_the_delete(live, monkeypatch, field) -> None:
     """A row that differs from what was sent counts as a failed write."""
     before = _state(live)
     real = live.db.create_playlist_node
-    monkeypatch.setattr(
-        live.db, "create_playlist_node", lambda *a: real("Anders", *a[1:]), raising=True
-    )
+
+    def altered(*args: object) -> object:
+        return real(*args[:field], "Anders", *args[field + 1 :])
+
+    monkeypatch.setattr(live.db, "create_playlist_node", altered)
     with pytest.raises(smart_list_store.SmartListWriteFailed) as err:
         smart_list_store.replace(live, "12", NEW_RULE)
     assert err.value.outcome == "unchanged"

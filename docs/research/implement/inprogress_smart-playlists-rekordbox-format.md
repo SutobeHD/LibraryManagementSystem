@@ -671,7 +671,7 @@ Order: 1 → 2 → 3 → 4 → 5; 6 after 2; 7 after 6; 8 after 2; 9 after 1; 10
 
 - [x] **Task 1 — Rule model + codec + converter** — new `app/smart_list_rules.py` (model incl. `automatic_update` kept as stored, `parse`, `serialize`, codecs, JSON, `from_app_criteria`), anonymised fixture + synthetic `AutomaticUpdate="1"` rows, `tests/test_smart_list_rules.py`; registry `smart-playlists-rekordbox-format` → `in_progress`. No behavior change. — covers Step 1, tests T1–T9
 - [x] **Task 2 — One evaluator** — evaluator + XML track view in the module; live loader gains 5 fields; `_get_smart_playlist_tracks` delegates, old helpers removed; parity JSON frozen first. — covers Step 2, tests T10–T14, T53, T55
-- [ ] **Task 3 — Store seam + guards + backup + profile remap** — new `app/smart_list_store.py`, `UsbProfileManager.remap_playlist_id`; not wired to routes. — covers Step 3, tests T15–T24
+- [x] **Task 3 — Store seam + guards + backup + profile remap** — new `app/smart_list_store.py`, `UsbProfileManager.remap_playlist_id`; not wired to routes. — covers Step 3, tests T15–T24
 - [ ] **Task 4 — Live create persists Attribute-4 rows** — live create / evaluate via seam, `SmartRules` on tree nodes, RAM overlay removed, create route converts `criteria`, update stays 409. DoD: owner check 8a PASS in the Step 8.0 sandbox before merge, `verify` result in the PR (FAIL → doc `rework_`). — covers Steps 4a, 8a, tests T25–T27, T50
 - [ ] **Task 5 — Smart-list routes on the Rekordbox model** — `rules` on create / update (replace or in place), `criteria` refused on update, preview route, status field, update guard, 404, caps, raw-row rule, `automatic_update` kept on update. DoD: owner check 8b PASS in the Step 8.0 sandbox before merge, `verify` result in the PR. — covers Steps 4b, 8b, tests T27–T34, T51, T54
 - [ ] **Task 6 — XML mode in Rekordbox grammar** — load old + new shapes, save Type 1 + snapshot + rules child, `.smartbak-` copy, evaluate on read. DoD: owner XML check (T52, first half) in the Step 8.0 sandbox. — covers Step 5, tests T35–T38, T52
@@ -777,6 +777,7 @@ Stage 4. One row per task PR. `research-implement` appends; user notes merge aft
 |---|---|---|---|---|---|---|---|---|
 | 1 | `feat/smart-list-rules` | #177 | pass | pending | pending | pending | pending | 2026-12-26 |
 | 2 | `feat/smart-list-evaluator` | #199 | pass | pending | pending | pending | pending | 2026-12-29 |
+| 3 | `feat/smart-list-store` | not open yet | pending | pending | pending | pending | pending | — |
 | 9 | `feat/smart-list-model-js` | not open yet | pending | pending | pending | pending | pending | — |
 | 12 | `feat/rb-sandbox-helper` | #185 | pass | pending | pending | pending | pending | 2026-12-29 |
 | … | `routine/<slug>-task-N` | #… | pass/fail | pass/fail | pass/fail | pass/fail | pass/fail | YYYY-MM-DD |
@@ -819,6 +820,16 @@ Stage 4 Code-Agent + Approach-Probe. Dated entries. What built / surprised / cha
 - Unedited condition goes back as stored (two spellings of "no stars", `raw`, vanished My Tag ids, `AutomaticUpdate`).
 - Limits as in the backend: 100 conditions, 1024 characters per value, 64 KiB per rule. Playlist id unknown in the editor → longest one assumed, editor stops at most 10 bytes earlier.
 - Open for Task 10: colour swatches (frontend holds several differing colour tables).
+
+### 2026-12-29 — Implementation (task 3)
+- Built: `app/smart_list_store.py` (`create`, `replace`, `edit_mode`), `UsbProfileManager.remap_playlist_id`, `tests/test_smart_list_store.py` (T15–T24 + more fault cases; 43 pass, against a stand-in for rbox). No caller, no route, no behavior change.
+- Measured (rbox 0.1.7, own copy of the library, 338 playlists, 38 smart; all tables + `masterPlaylists6.xml` dumped before / after with pyrekordbox): create = 1 new row + 1 new XML node; replace = new row + node in, old row + node out, 6 siblings of the folder get a new `rb_local_usn` / `updated_at` and keep their `Seq`; `djmdSongPlaylist` 0 changes; besides these only the counter in `agentRegistry`. All 38 smart lists replaced one after the other with their own rule: order in the folder, name, image, folder and rule 38/38 equal, median about 0.4 s, 1 backup set. Restore of the set: `master.db`, `-wal`, XML byte-identical.
+- Faults injected at each step of the real run (12 cases): up to the delete of the old list the rows, order and XML come back (siblings keep the new stamps). If the new list cannot be removed either, or the process dies between create and delete → both lists there. Process dies after the delete → new list there, but USB profiles still name the old id.
+- Deviation — order of the steps. Plan / T16: create appended → delete old → move to the old `Seq`. Real run: `move` could no longer be undone after the delete (contradicts T17), and in folders whose `Seq` has gaps the result was in the wrong order twice and refused once. Now: create with the old `Seq` (rbox shifts the rest) → read back → delete old. `move` only when the old `Seq` is above count + 1 and the place differs; its failure = saved at another place, said so.
+- Deviation — one more guard, `xml_unusable`: a `masterPlaylists6.xml` that rbox cannot write makes it end the whole process, after the row is already changed. So the file is opened for writing before every rbox write. Same crash on `move_playlist` with an unknown id → ids are looked up first; a parent that is no folder is refused (`bad_parent`).
+- Deviation — a delete that reports an error although the row is gone counts as done: the new list is the only one left and is never deleted then.
+- Backup sets lie beside `master.db` (plan, T20), because `backup_master_db` / `restore_master_db` know no other folder. The task note asked for `app_data_dir()`; that needs a change in `app/phrase_db_writer.py`.
+- Unproven: whether Rekordbox itself accepts such a list and `Id="0"` (owner check 8a), the in-place path (the own layer does not exist, only a stand-in), two writers in two processes.
 
 ### YYYY-MM-DD — Approach Probe (task N)
 - Sketches considered: A (…), B (…), C (…)
