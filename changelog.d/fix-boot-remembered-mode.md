@@ -1,0 +1,4 @@
+- App start:
+  - Fixed: With a remembered library mode the app no longer shows "Select Mode" while the backend starts. A start screen stays until the library opens; after 10 seconds it offers a button to the mode choice.
+  - Changed: The splash window shows one plain line, "Starting ...", instead of made-up progress messages.
+  - Fixed: Browser dev mode: a page opened before the backend runs no longer gets "Backend session expired" on its first actions.

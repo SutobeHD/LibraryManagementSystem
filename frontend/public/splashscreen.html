@@ -82,11 +82,6 @@
                 transform: translateX(350%);
             }
         }
-
-        .terminal-text {
-            color: #22d3ee;
-            opacity: 0.8;
-        }
     </style>
 </head>
 
@@ -99,32 +94,8 @@
             <div class="loader-bar"></div>
         </div>
 
-        <div class="status" id="status">Initializing Core Engine...</div>
+        <div class="status">Starting ...</div>
     </div>
-
-    <script>
-        const statuses = [
-            "Initializing Core Engine...",
-            "Loading Neural Beat Analyzer...",
-            "Connecting to Audio Backend...",
-            "Scanning Library Database...",
-            "Optimizing Waveform Cache...",
-            "Ready for Action."
-        ];
-
-        let i = 0;
-        const statusEl = document.getElementById('status');
-
-        function updateStatus() {
-            if (i < statuses.length) {
-                statusEl.innerHTML = `<span class="terminal-text">></span> ${statuses[i]}`;
-                i++;
-                setTimeout(updateStatus, 800 + Math.random() * 1000);
-            }
-        }
-
-        updateStatus();
-    </script>
 </body>
 
 </html>

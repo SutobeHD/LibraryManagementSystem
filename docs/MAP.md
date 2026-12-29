@@ -150,6 +150,7 @@
 |------|---------|
 | `frontend/src/api/api.js` | ─── EC2: Runtime detection of Tauri context ─────────────────────────────────── |
 | `frontend/src/api/backendRestart.js` | Restart the Python backend and move the UI over to the new process. |
+| `frontend/src/api/backendRestart.test.js` | waitForBackend and the session token: a page opened before the backend runs must send its first calls with th… |
 | `frontend/src/api/metadataFixer.js` | metadataFixer — HTTP surface of the metadata (artist/title) fixer. |
 | `frontend/src/api/quality.js` | Quality audit A-D — `/api/quality/*` (app/quality_audit/routes.py). |
 | `frontend/src/api/qualityPages.js` | Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX rows per request and answers 422… |
@@ -299,6 +300,7 @@
 | `frontend/src/components/ArtistHubView.jsx` | *(no module docstring)* |
 | `frontend/src/components/BackendExitedHint.jsx` | Toast body for a backend that ended without being asked to (hooks/useBackendLifecycle). |
 | `frontend/src/components/BatchEditBar.jsx` | *(no module docstring)* |
+| `frontend/src/components/BootScreen.jsx` | Start screen: covers the app until it is decided whether the remembered library mode opens or the user picks … |
 | `frontend/src/components/ConfirmModal.jsx` | Module-level subscriber registry so a single mounted <ConfirmModalRoot /> |
 | `frontend/src/components/DownloadManagerView.jsx` | Stage pipeline (in execution order) — covers BOTH SC-DL and local-import |
 | `frontend/src/components/DuplicateView.jsx` | *(no module docstring)* |

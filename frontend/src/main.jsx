@@ -86,6 +86,7 @@ const SoundCloudView = lazy(() => import('./components/SoundCloudView'));
 const SoundCloudSyncView = lazy(() => import('./components/SoundCloudSyncView'));
 const DownloadManagerView = lazy(() => import('./components/DownloadManagerView'));
 import ImportProgressBanner from './components/ImportProgressBanner';
+import BootScreen from './components/BootScreen';
 const PhraseGeneratorView = lazy(() => import('./components/PhraseGeneratorView'));
 const DuplicateView = lazy(() => import('./components/DuplicateView'));
 const UtilitiesView = lazy(() => import('./components/UtilitiesView'));
@@ -705,12 +706,14 @@ const XmlSubmodeView = ({ onPick, onBack }) => {
     );
 };
 
+// Only the content fades in: a fading root let the app shell shine through when
+// the start screen handed over (same for the loading overlay below).
 const SelectionView = ({ onSelect }) => (
-    <div className="fixed inset-0 z-[110] bg-mx-deepest flex flex-col items-center justify-center p-8 animate-fade-in">
+    <div className="fixed inset-0 z-[110] bg-mx-deepest flex flex-col items-center justify-center p-8">
         <DotGridBackdrop />
         <OverlayWindowBar />
 
-        <div className="relative z-10 flex flex-col items-center max-w-4xl w-full">
+        <div className="relative z-10 flex flex-col items-center max-w-4xl w-full animate-fade-in">
             {/* Bar-graph logo, large */}
             <div className="flex items-end gap-1 mb-10">
                 {[28, 36, 44, 32, 20].map((h, i) => (
@@ -803,6 +806,8 @@ const ViewPane = ({ active = true, children }) => (
 
 const App = () => {
     const [appMode, setAppMode] = useState('choice');
+    // True until the auto-init below has decided about the remembered mode.
+    const [bootPending, setBootPending] = useState(true);
     const [activeTab, setActiveTab] = useState('lib-playlists');
     // DOM node at the right of the Library WorkspaceNav row; MetadataView portals
     // its refresh + search into it so the content area needs no own toolbar row.
@@ -1128,13 +1133,14 @@ const App = () => {
         (async () => {
             try {
                 // Waits for the backend first (the desktop sidecar's token comes
-                // seconds before it listens). A mode the user picked meanwhile on
-                // the still clickable mode screen stands.
+                // seconds before it listens). A mode the user picked meanwhile, via
+                // the start screen's button, stands.
                 await openRememberedMode({
                     waitForBackend,
                     readSettings: async () => (await api.get('/api/settings')).data,
                     currentMode: () => appModeRef.current,
                     open: handleModeSelect,
+                    onDecided: () => setBootPending(false),
                 });
             } catch (e) {
                 console.error('Auto-init failed', e);
@@ -1204,17 +1210,25 @@ const App = () => {
 
     return (
         <div className="flex flex-col h-screen w-screen bg-mx-deepest text-ink-primary overflow-hidden font-sans">
-            {appMode === 'choice' && <SelectionView onSelect={handleModeSelect} />}
+            {appMode === 'choice' &&
+                (bootPending ? (
+                    <BootScreen onChooseMode={() => setBootPending(false)}>
+                        <DotGridBackdrop />
+                        <OverlayWindowBar />
+                    </BootScreen>
+                ) : (
+                    <SelectionView onSelect={handleModeSelect} />
+                ))}
             {appMode === 'xml-submode' && (
                 <XmlSubmodeView onPick={handleXmlSubmode} onBack={() => setAppMode('choice')} />
             )}
 
             {isInitialLoading && (
-                <div className="fixed inset-0 z-[120] bg-mx-deepest flex flex-col items-center justify-center p-8 animate-fade-in font-sans">
+                <div className="fixed inset-0 z-[120] bg-mx-deepest flex flex-col items-center justify-center p-8 font-sans">
                     <DotGridBackdrop />
                     <OverlayWindowBar />
 
-                    <div className="relative z-10 flex flex-col items-center max-w-md w-full">
+                    <div className="relative z-10 flex flex-col items-center max-w-md w-full animate-fade-in">
                         {/* Bar-graph logo, animated */}
                         <div className="flex items-end gap-1 mb-8">
                             {[20, 28, 36, 24, 16].map((h, i) => (

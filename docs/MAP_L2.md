@@ -2532,6 +2532,10 @@ Restart the Python backend and move the UI over to the new process.
 - `waitForBackend()` — Resolves to `true` once the backend answers `/api/system/health`, `false` after BACKEND_WAIT_TIMEOU…
 - `restartBackend()` — Restart the backend; resolves to `true` once the UI talks to the new process.
 
+### `frontend/src/api/backendRestart.test.js`
+
+waitForBackend and the session token: a page opened before the backend runs must send its first calls with the token of the backend that ca…
+
 ### `frontend/src/api/metadataFixer.js`
 
 metadataFixer — HTTP surface of the metadata (artist/title) fixer.
@@ -3243,6 +3247,7 @@ Frontend-wide constants.
 - `BACKEND_WAIT_POLL_MS()` — Waiting for the backend to answer (boot read of the remembered mode, restart without the desktop su…
 - `BACKEND_WAIT_TIMEOUT_MS()`
 - `BACKEND_HEALTH_TIMEOUT_MS()` — Axios timeout of one /api/system/health probe during that wait.
+- `BOOT_ESCAPE_DELAY_MS()` — How long the start screen waits before it offers "Choose a mode" as a way out.
 - `RENDER_API_TIMEOUT_MS()` — Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
 - `LIBRARY_NOTE_TOAST_MS()` — Toast time for "file saved, but not in the library: <reason>" - longer than the default because the…
 - `BLOB_URL_REVOKE_DELAY_MS()` — Delay before we revoke a generated blob: URL after triggering a download.
@@ -3678,6 +3683,10 @@ Toast body for a backend that ended without being asked to (hooks/useBackendLife
 ### `frontend/src/components/BatchEditBar.jsx`
 
 *(no module docstring)*
+
+### `frontend/src/components/BootScreen.jsx`
+
+Start screen: covers the app until it is decided whether the remembered library mode opens or the user picks one (utils/rememberedMode.js).
 
 ### `frontend/src/components/ConfirmModal.jsx`
 
