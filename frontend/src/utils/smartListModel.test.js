@@ -170,9 +170,10 @@ test('an edited condition is written anew, an unedited one as it was stored', ()
     const model = conditionFromJson(noStars);
     assert.deepEqual(conditionToJson({ ...model }), noStars);
     assert.deepEqual(conditionToJson({ ...model, value: 4 }), json('rating', OP.IS, '4', '0'));
-    assert.deepEqual(conditionToJson({ ...model, operator: OP.IS_NOT }), {
-        ...json('rating', OP.IS_NOT, ''),
-    });
+    assert.deepEqual(
+        conditionToJson({ ...model, operator: OP.IS_NOT }),
+        json('rating', OP.IS_NOT, '')
+    );
     const last = conditionFromJson(json('stockDate', OP.IN_LAST, '12', '', 'month'));
     assert.equal(conditionToJson({ ...last, unit: 'day' }).unit, 'day');
     const range = conditionFromJson(json('year', OP.IN_RANGE, '1990', '1999'));
