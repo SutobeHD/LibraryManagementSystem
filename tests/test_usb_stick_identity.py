@@ -9,6 +9,7 @@ they count as drive roots, and the scan never probes a real drive.
 from __future__ import annotations
 
 import asyncio
+import math
 import threading
 import time
 from concurrent.futures import Future
@@ -232,33 +233,47 @@ def _probes(monkeypatch, tmp_path: Path, probe, drives: list[str], timeout: floa
 
 
 def test_a_probe_that_times_out_counts_as_not_connected(tmp_path: Path, monkeypatch) -> None:
+    release = threading.Event()
+
     def hangs(_drive: str) -> dict:
-        time.sleep(0.3)
+        release.wait(60)
         return _dev("A", tmp_path)
 
     _probes(monkeypatch, tmp_path, hangs, ["Q:\\"], timeout=0.05)
     UsbProfileManager.save_profile({"device_id": "A", "drive": "Q:"})
 
-    with pytest.raises(StickNotConnectedError):
-        UsbProfileManager.resolve_connected("A")
+    try:
+        with pytest.raises(StickNotConnectedError):
+            UsbProfileManager.resolve_connected("A")
+    finally:
+        release.set()
 
 
 def test_hanging_drives_do_not_hold_up_the_picked_stick(tmp_path: Path, monkeypatch) -> None:
-    release, probed = threading.Event(), []
+    """The scan waits for all probes together, not per drive, and leaves the hung ones behind."""
+    release, probed, ended, waits = threading.Event(), [], [], []
     hanging = [f"hang{i}" for i in range(10)]
+    real_result = Future.result
+
+    def result(self: Future, timeout: float | None = None) -> object:
+        waits.append(math.inf if timeout is None else timeout)
+        return real_result(self, timeout)
 
     def probe(drive: str) -> dict:
         probed.append(drive)
         if drive in hanging:
-            release.wait(20)
+            release.wait(60)
+            ended.append(drive)
         return _dev(drive, tmp_path / drive)
 
-    _probes(monkeypatch, tmp_path, probe, [*hanging, "A"], timeout=0.5)
+    _probes(monkeypatch, tmp_path, probe, [*hanging, "A"], timeout=1.0)
+    monkeypatch.setattr(Future, "result", result)
     UsbProfileManager.save_profile({"device_id": "A", "drive": "Q:"})
     try:
-        start = time.monotonic()
         assert UsbProfileManager.resolve_connected("A")["drive"] == str(tmp_path / "A")
-        assert time.monotonic() - start < 3
+        assert ended == [], "the scan waited for a hanging drive"
+        # The time asked for, not the time that passed: one second for each of the ten is 10.
+        assert sum(waits) < 2.0
         # A drive whose probe still runs is not probed a second time.
         UsbDetector.rescan()
         assert sorted(probed) == sorted([*hanging, "A", "A"])

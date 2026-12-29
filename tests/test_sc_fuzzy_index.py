@@ -18,7 +18,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from app import external_track_match, soundcloud_api
+from app import soundcloud_api
 from app.soundcloud_api import SoundCloudSyncEngine, _LocalTrackIndex
 
 
@@ -371,7 +371,7 @@ def test_benchmark_20k_library_500_track_playlist(
             ratio_calls += 1
             return super().ratio()
 
-    monkeypatch.setattr(external_track_match, "SequenceMatcher", CountingMatcher)
+    monkeypatch.setattr("app.external_track_match.SequenceMatcher", CountingMatcher)
 
     # This thread's CPU time, not the clock: it stands still while the PC does other work.
     started = time.thread_time()
