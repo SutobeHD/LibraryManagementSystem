@@ -25,11 +25,9 @@ Marker convention in the route tables below:
 | GET | `/api/track/{tid}/beatgrid` | Beatgrid data for a track |
 | POST | `/api/track/{tid}` `[AUTH]` `[RB]` | Update track metadata fields. Body `TrackUpdateReq {Rating?, ColorID?, Comment?, Genre?}` with `extra="forbid"`: any other key → 422 (was dropped, 200). A value the backend refuses (`app.track_fields.TrackFieldError`, e.g. live `Rating` 9) → 400 naming it; unknown id → 404 `Unknown track id(s): …` (`UnknownTrackIds`, was 500); a failed write → 500 (live: row restored). → `{status, file_tags}`: best-effort write into the audio file via `_file_tag_writeback` (`write_tags_to_files`, default true; `written` / `failed` / `skipped` / `error`). Only fields a file tag stores (`audio_tags.tag_fields`): ColorID alone or a streaming track → `skipped`, file untouched. Existing pictures stay (no cover re-embed). Per file the tag write follows the library-write order (`audio_tags.FileWriteLocks`, taken before `db_lock` is released) |
 | DELETE | `/api/track/{tid}` `[AUTH]` `[RB]` | Delete a track |
-| POST | `/api/track/delete` `[AUTH]` `[RB]` | Delete track by body param |
 | POST | `/api/track/cues/save` `[AUTH]` | Save cue points for a track |
 | POST | `/api/track/grid/save` `[AUTH]` | Save beatgrid for a track |
 | PATCH | `/api/tracks/batch` `[AUTH]` `[RB]` | Batch update metadata on multiple tracks. Body `BatchReq {track_ids, updates}` → `{status: "success", file_tags: {track_id: written\|failed\|skipped\|error}}` (same write-back into the audio file as `POST /api/track/{tid}`, per track; was never written). All or nothing, checked before the first write: 400 (`detail` names the field / value, e.g. `live library cannot write field(s): BPM, Key`) when a key is outside `db.writable_track_fields()` or a value has the wrong type / range; 404 `Unknown track id(s): …` for every id the library lacks (was 500 with the valid rows already written, live). 500 when the write fails: live rbox error partway (`TrackWriteFailed`; rows already written restored from snapshots, `detail` names any it could not restore), XML save failed (memory rolled back). A refused batch touches no file |
-| POST | `/api/tracks/move` `[AUTH]` | Move tracks between playlists |
 | GET | `/api/artists` | All artists (normalized) |
 | GET | `/api/artist/{aid}/tracks` | Tracks by artist. Light unless `light=false` |
 | GET | `/api/artists/hub` | Artist Hub: favourite artists + Tier-1 backlog (`artists.db` sidecar, no network calls) |
@@ -172,7 +170,7 @@ Marker convention in the route tables below:
 ### Insights Endpoints
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/insights/low_quality` | Tracks below the bitrate threshold (setting `insights_bitrate_threshold`, 320). A file made from a lossy one counts with that original's bitrate: always for an MP3, for another codec only in tier C/D (AAC below 186 kbps); an AIFF from AAC 256 is not listed (`quality_audit.origins.limiting_kbps`) |
+| GET | `/api/insights/low_quality` | Tracks below the bitrate threshold (setting `insights_bitrate_threshold`, 320). A file made from a lossy one counts with that original's bitrate: always for an MP3, for another codec only in tier C/D (AAC below 186 kbps); an AIFF from AAC 256 is not listed (`quality_audit.origins.limiting_kbps`). An `.m4a`/`.mp4`/`.aac` counts with file size * 8 / length (embedded cover included), listed only in tier C/D (below 186 kbps) and below the threshold; from 500 kbps it is ALAC and stays out; the returned `Bitrate` is that rate, not the cached one |
 | GET | `/api/insights/no_artwork` | Tracks missing embedded artwork |
 | GET | `/api/insights/lost` | Tracks whose file paths no longer exist on disk |
 
@@ -291,7 +289,6 @@ All classes are instantiated on import; most methods are instance methods unless
 
 | Class | Key Methods | Purpose |
 |-------|------------|---------|
-| `XMLProcessor` | `clean_tag(text)`, `process(...)` | Unused leftover of the first XML cleaner; the live one is the package `app/xml_cleaner/` |
 | `SystemGuard` | `is_rekordbox_running() → bool` | Check if Rekordbox process is running before writes |
 | `AudioEngine` | `convert(src, dst, format)`, `render(params)`, `slice(path, positions)` | FFmpeg wrapper — format conversion, render exports, slice at beat positions |
 | `FileManager` | `copy(src, dst)`, `delete(path)`, `compress(path)` | File I/O operations (copy/delete/compress) |
@@ -676,7 +673,7 @@ Background scan job (`app/duplicate_scan.py`): cached fingerprints (`app/audio_f
 |--------|------|-------------|
 | POST | `/api/duplicates/scan` `[AUTH]` | Start a background scan (asyncio task → `duplicate_scan.run_scan`), returns `{job_id, total}` at once. One scan at a time: 409 while another runs, checked before the path check (no path is stat'ed) and again after it. Path check (resolve + is_file per path, `_valid_scan_paths`) runs in a worker thread: the UI sends every library path. The best copy of a group (`match_class: reference`) ranks a file made from a lossy one by that original, not as lossless (`_dup_lossy_origins`). 400 empty list / no existing file |
 | POST | `/api/duplicates/cancel` `[AUTH]` | Cancel a running scan by `job_id`: running ffmpeg decodes are killed, fingerprints finished so far stay cached (the next scan resumes). → `{cancelled, status}`; 404 unknown job |
-| GET | `/api/duplicates/latest` | Newest scan, running or finished, so the view re-attaches after a page change → `{job_id, ...job}` or `null` |
+| GET | `/api/duplicates/latest` | Newest scan, running or finished, so the view re-attaches after a page change → `{job_id, last_done_job_id, ...job}` or `null`. `last_done_job_id`: the last scan with a result while the newest has none (running, cancelled, error), else `null`; pruning never drops that job |
 | GET | `/api/duplicates/results` | Poll scan status/results |
 | POST | `/api/duplicates/merge` `[AUTH]` `[RB]` | Merge by path `{keep_path, remove_paths, merge_play_counts}`. XML: duplicates leave the library (`app/duplicate_merge.py`). Live: nothing is deleted - playlist entries + plays go to the kept track, the duplicate gets `[Duplicate]` in front of its comment (`app/duplicate_live_merge.py`: undo record + `master.db.dupmergebak-*` first, writes taken back on failure) → adds `{run_id, marked, entries_dropped, plays_added, duplicates[].stays}`; 409 for an already merged track or while Rekordbox runs |
 | POST | `/api/duplicates/merge/preview` `[AUTH]` | Live library: what that merge would move and what stays on the duplicates (My Tags, cues, rating, colour, history, smart playlists); writes nothing |
@@ -703,7 +700,7 @@ Per-track tag taxonomy (orthogonal to genres). Stored in `master.db.djmdMyTag` +
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/insights/low_quality` | Tracks below the bitrate threshold (setting `insights_bitrate_threshold`, 320). A file made from a lossy one counts with that original's bitrate: always for an MP3, for another codec only in tier C/D (AAC below 186 kbps); an AIFF from AAC 256 is not listed (`quality_audit.origins.limiting_kbps`) |
+| GET | `/api/insights/low_quality` | Tracks below the bitrate threshold (setting `insights_bitrate_threshold`, 320). A file made from a lossy one counts with that original's bitrate: always for an MP3, for another codec only in tier C/D (AAC below 186 kbps); an AIFF from AAC 256 is not listed (`quality_audit.origins.limiting_kbps`). An `.m4a`/`.mp4`/`.aac` counts with file size * 8 / length (embedded cover included), listed only in tier C/D (below 186 kbps) and below the threshold; from 500 kbps it is ALAC and stays out; the returned `Bitrate` is that rate, not the cached one |
 | GET | `/api/insights/no_artwork` | Tracks missing embedded artwork |
 | GET | `/api/insights/lost` | Tracks whose file paths no longer exist on disk |
 

@@ -1,0 +1,2 @@
+- Docs:
+  - Changed: the feature registry no longer lists points the code already solved (control characters in written XML, artist merge paths, light artist row, BitRate and SampleRate of imports, lossy origin of converted imports); half-solved points are cut down to what is still open.

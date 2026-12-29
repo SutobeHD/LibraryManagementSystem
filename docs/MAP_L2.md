@@ -1064,7 +1064,6 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `ExportRequest`
 - `BatchReq`
 - `TrackUpdateReq`
-- `MoveReq`
 - `RenameReq`
 - `ScReq`
 - `CueReq`
@@ -1072,7 +1071,6 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `SetReq`
 - `SmartPlReq` — `artist_threshold` is accepted for older clients and ignored — artist
 - `CleanTitlesReq`
-- `DeleteTrackReq`
 - `CreatePlReq`
 - `RenamePlReq`
 - `MovePlReq`
@@ -1192,8 +1190,6 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `system_heartbeat()` — Lightweight keep-alive ping.
 - `HealthResponse` — Liveness/readiness payload.
 - `system_health()` — Unauthenticated liveness probe.
-- `del_trk()`
-- `move_t()`
 - `ren_t()` — Bulk smart-rename audio files on disk using a token pattern.
 - `get_tree()`
 - `create_pl()` — Create a playlist (``type`` "1") or folder ("0").
@@ -1849,11 +1845,6 @@ Constant-time equality helper for tokens, secrets, HMAC outputs.
 
 *(no module docstring)*
 
-- `XMLProcessor`
-- `  XMLProcessor.clean_tag()`
-- `  XMLProcessor.create_node()`
-- `  XMLProcessor.get_or_create_path()`
-- `  XMLProcessor.process()`
 - `SystemGuard`
 - `  SystemGuard.is_rekordbox_running()`
 - `RenderedEdit` — What became of the library row of a rendered edit; the file itself is written.
@@ -3485,6 +3476,7 @@ Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
 - `mergeConfirmText()` — const mergedMembers = (group, keepPath, removePaths, maxRows) => { const members = (group?.duplicat…
 - `liveMergeConfirmText()` — const staysText = (s = {}) => [ s.my_tags?.length && `My Tags ${names(s.my_tags)}`, s.rating && `ra…
 - `playsByPath()` — export const mergeSummary = ({ entries_moved = 0, entries_dropped = 0, plays_added = 0 }) => [ `${c…
+- `scanEndNote()` — Note under a scan that ended without a result; `last` = the earlier scan on screen again.
 
 ### `frontend/src/utils/duplicateMaster.test.js`
 
@@ -5857,8 +5849,13 @@ Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md.
 scripts/ci_test_parts.py: the CI parts hold every test file exactly once.
 
 - `parts()`
+- `ci_parts()` — The matrix line of the job python-lint-test, the only place with the number of parts.
 - `test_every_file_is_in_exactly_one_part()`
 - `test_heavy_files_are_spread_and_a_stale_weight_loses_no_file()`
+- `test_every_file_in_the_table_exists()`
+- `test_the_ci_matrix_counts_from_one_without_a_gap()`
+- `test_the_slowest_ci_part_is_near_the_average_or_a_single_file()`
+- `test_a_part_prints_its_files_and_beside_them_the_expected_time()`
 - `test_a_lost_and_a_doubled_test_are_named()`
 - `test_check_fails_when_a_part_misses_a_file()`
 - `test_part_out_of_range_is_refused()`
@@ -6318,6 +6315,8 @@ Duplicate scan routes: start returns at once, one scan at a time, cancel, latest
 - `test_finished_scan_serves_the_librarys_current_play_counts()`
 - `test_latest_without_scans_is_null()`
 - `test_old_finished_jobs_are_pruned()`
+- `test_latest_names_the_last_result_when_the_newest_scan_has_none()`
+- `test_cancelled_scans_never_push_out_the_last_result()`
 - `test_scan_task_ending_without_status_does_not_block_next_scan()`
 
 ### `tests/test_export_waits_for_beatgrids.py`
@@ -6906,6 +6905,13 @@ Library-Health lists (/api/insights/low_quality|lost|no_artwork) answer light ro
 - `library()`
 - `test_health_list_is_light_and_complete()`
 - `test_health_routes_run_in_the_threadpool()`
+- `limits()` — The rates by origin, empty unless a test fills them.
+- `threshold()`
+- `test_low_quality_lists_weak_aac_with_its_real_rate()`
+- `test_low_quality_keeps_aac_256_out_whatever_its_row_says()`
+- `test_low_quality_leaves_aac_it_cannot_measure_to_the_row()`
+- `test_low_quality_aac_follows_the_users_threshold()`
+- `test_low_quality_origin_limit_still_lists_a_good_m4a()`
 
 ### `tests/test_library_measure_anlz.py`
 
@@ -7979,6 +7985,35 @@ Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes.
 - `test_rekordbox_property_names()`
 - `test_stock_date_in_the_last()`
 
+### `tests/test_release_files.py`
+
+Local release script and Release workflow: no stale backend, and texts that match the files.
+
+- `run_powershell()`
+- `call()`
+- `put()` — A file at ``T0 + age`` seconds.
+- `settle()` — Creating files gave the folders the current time: set them back to ``T0``.
+- `tree()` — Backend sources at T0, sidecar 100 s later, installers 200 s later.
+- `test_script_is_ascii()` — Windows PowerShell 5.1 reads a file without BOM as ANSI: a UTF-8 dash ended a string there.
+- `test_script_does_not_claim_a_signature()`
+- `test_workflow_offers_only_the_linux_files_it_builds()`
+- `test_workflow_calls_every_installer_unsigned()`
+- `test_fresh_sidecar_passes()`
+- `test_newer_source_is_refused_with_both_dates()`
+- `test_deleted_module_is_noticed()`
+- `test_bytecode_cache_does_not_count()` — Only the files in ``__pycache__`` are ignored.
+- `test_fresh_placeholder_is_refused()` — CI and dev checkouts put an empty file there so that Tauri compiles.
+- `test_missing_source_or_sidecar_is_no_pass()`
+- `test_newest_installer_is_taken_and_an_old_one_refused()`
+- `git()`
+- `release()` — Runs a copy of the script in ``tree``; returns exit code, output and the ``gh`` calls.
+- `snapshot()`
+- `test_dry_run_changes_nothing()`
+- `test_stale_sidecar_stops_before_anything_happens()`
+- `test_placeholder_sidecar_stops_before_anything_happens()`
+- `test_old_installer_is_not_published()`
+- `test_release_run_reaches_the_upload()` — git reports to stderr when the tag is new and on every push: that must not end the script.
+
 ### `tests/test_render_library_row.py`
 
 The library row a DAW render adds must point at the rendered file and carry its name.
@@ -8231,10 +8266,6 @@ Tests for `app/services.py`.
 - `  TestSystemGuard.test_handles_none_name()` — psutil sometimes returns `name=None` for kernel-level processes.
 - `  TestSystemGuard.test_handles_missing_name_key()` — If the info dict somehow lacks the 'name' key, skip the proc.
 - `  TestSystemGuard.test_returns_false_on_empty_iter()`
-- `TestCleanTag` — `clean_tag` strips REMOVE_STRINGS markers and collapses whitespace.
-- `  TestCleanTag.test_clean_tag_pairs()`
-- `  TestCleanTag.test_clean_tag_none_input()` — Passing None must return empty string (defensive — used in
-- `  TestCleanTag.test_repeated_removal()` — Both markers in one string are both stripped.
 - `TestSettingsAtomicSave` — The save path is atomic: tmp file + os.replace.
 - `  TestSettingsAtomicSave.test_save_writes_complete_json()`
 - `  TestSettingsAtomicSave.test_save_leaves_no_tmp_files()`
@@ -8251,6 +8282,15 @@ Tests for `app/services.py`.
 - `  TestLabelPlaylistsRerun.test_second_run_changes_nothing()`
 - `  TestLabelPlaylistsRerun.test_newly_labelled_track_is_added_and_nothing_removed()`
 - `  TestLabelPlaylistsRerun.test_failed_playlist_write_is_reported()`
+- `TestFfmpegTimeLimit` — A stuck ffmpeg ends with a typed error instead of blocking render or slice for ever.
+- `  TestFfmpegTimeLimit.ffmpeg()` — Fake ffmpeg: `-version` answers, cut number ``hang_at`` writes a part and hangs.
+- `  TestFfmpegTimeLimit.test_check_reports_a_stuck_ffmpeg_as_missing()`
+- `  TestFfmpegTimeLimit.test_render_raises_and_leaves_no_file()`
+- `  TestFfmpegTimeLimit.test_render_keeps_an_older_export_of_the_same_name()`
+- `  TestFfmpegTimeLimit.test_slice_raises_and_leaves_no_file()`
+- `  TestFfmpegTimeLimit.test_a_file_that_was_there_before_is_never_removed()`
+- `  TestFfmpegTimeLimit.test_every_call_has_a_limit_from_the_end_of_its_segment()`
+- `  TestFfmpegTimeLimit.test_limit_has_a_minimum_and_a_cap()`
 
 ### `tests/test_settings_caps.py`
 
@@ -8870,7 +8910,8 @@ Deleting a track (PC test 2026-11-22).
 - `recorder()`
 - `test_live_mode_refuses_with_409_and_deletes_nothing()`
 - `test_xml_mode_still_deletes()`
-- `test_post_track_delete_is_shadowed_by_the_edit_route()`
+- `test_post_track_delete_deletes_nothing()`
+- `test_tracks_move_is_gone()`
 - `test_running_rekordbox_still_wins_over_the_mode_check()`
 - `test_live_backend_delete_leaves_the_cache_alone()`
 
@@ -10046,6 +10087,7 @@ Split the pytest files into parts for the CI matrix, and prove nothing got lost.
 
 - `test_files()` — Every file pytest collects from ``tests/`` (``python_files`` in pyproject.toml).
 - `split()` — ``files`` in ``parts`` lists of about equal work, each file in exactly one.
+- `expected()` — Seconds of pytest that ``SECONDS`` predicts for ``files``.
 - `difference()` — One line per test that the parts run less or more often than the full suite.
 - `collect()` — Node ids pytest collects for ``targets``.
 - `check()` — 0 when the parts together collect exactly what ``pytest tests/`` collects.

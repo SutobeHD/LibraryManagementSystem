@@ -461,11 +461,6 @@ class TrackUpdateReq(BaseModel):
     Genre: str | None = None
 
 
-class MoveReq(BaseModel):
-    track_ids: list[str]
-    target_folder: str
-
-
 class RenameReq(BaseModel):
     track_ids: list[str]
     pattern: str
@@ -645,10 +640,6 @@ class SmartPlReq(BaseModel):
 class CleanTitlesReq(BaseModel):
     track_ids: list[str]
     dry_run: bool = False
-
-
-class DeleteTrackReq(BaseModel):
-    track_id: str
 
 
 class CreatePlReq(BaseModel):
@@ -1431,6 +1422,22 @@ def _health_list_response(tracks: list[dict[str, Any]]) -> Response:
     )
 
 
+def _aac_file_kbps(track: dict[str, Any]) -> int | None:
+    """Bitrate of an .m4a/.mp4/.aac row, by file size and length.
+
+    Rekordbox stores the PCM rate (1411/1536) for AAC. None: another format, no length,
+    or a file that cannot be read. An embedded cover counts too: a large one adds tens of
+    kbps, so AAC 160 can come out above 186.
+    """
+    from app.quality_audit import probe, scanner, tiers
+
+    path = track.get("path") or ""
+    if tiers.file_ext(path) not in tiers._AAC_EXTS:
+        return None
+    sig = probe.file_signature(path)
+    return scanner._size_kbps(sig[0], float(track.get("TotalTime") or 0)) if sig else None
+
+
 @app.get("/api/insights/low_quality")
 def get_low_quality_tracks() -> Response:
     """Tracks below the bitrate threshold (setting ``insights_bitrate_threshold``).
@@ -1438,8 +1445,11 @@ def get_low_quality_tracks() -> Response:
     A file converted from an MP3 counts with the MP3's bitrate, one from another lossy
     codec only if that original is tier C or D (AAC below 186 kbps): its row carries the
     real rate of the new file, 1411 for an AIFF made from an MP3 128.
+
+    An AAC file follows the same rule with its rate by size and length (``_aac_file_kbps``), and its
+    returned row shows that rate. ALAC in an .m4a (by size) is no low quality.
     """
-    from app.quality_audit import origins, store
+    from app.quality_audit import origins, store, tiers
 
     threshold = 320
     try:
@@ -1457,10 +1467,15 @@ def get_low_quality_tracks() -> Response:
     for t in source:
         try:
             br = t.get("Bitrate", t.get("BitRate", 0))
+            real = _aac_file_kbps(t)
+            if real:
+                weak = real < tiers.ALAC_MIN_KBPS and tiers.lossy_tier("aac", real) in ("C", "D")
+                br = real if weak else max(real, threshold)
             if limits:
                 br = min(int(br), limits.get(store.path_key(t.get("path") or ""), int(br)))
             if int(br) < threshold and int(br) > 0:
-                tracks.append(t)
+                # A copy: smart lists, the XML export and the format swap read the cached value.
+                tracks.append({**t, "Bitrate": real} if real else t)
         except (ValueError, TypeError) as e:
             logger.debug(f"Skipping track with invalid bitrate: {t.get('Name', '?')}: {e}")
 
@@ -3822,19 +3837,6 @@ def _reject_track_delete_in_live_mode(detail: str = _LIVE_DELETE_REFUSED) -> Non
     """
     if getattr(db, "mode", None) == "live":
         raise HTTPException(409, detail)
-
-
-@app.post("/api/track/delete", dependencies=[Depends(require_session)])
-def del_trk(r: DeleteTrackReq):
-    _reject_while_rekordbox_runs("deleting tracks")
-    _reject_track_delete_in_live_mode()
-    return {"status": "success" if db.delete_track(r.track_id) else "error"}
-
-
-@app.post("/api/tracks/move", dependencies=[Depends(require_session)])
-def move_t(r: MoveReq):
-    # This might need adjustment for XML mode if we edit XML
-    return {"moved": 0, "errors": ["Not supported in XML-only mode yet"]}
 
 
 @app.post("/api/tools/rename", dependencies=[Depends(require_session)])
@@ -9060,10 +9062,19 @@ def _dup_running_job() -> str | None:
     return None
 
 
+def _last_done_dup_job() -> str | None:
+    """The newest scan that has a result: what the view shows after a cancelled or failed one."""
+    done = [k for k, j in _dup_jobs.items() if j.get("status") == "done"]
+    return max(done, key=lambda k: _dup_jobs[k].get("start_time") or 0, default=None)
+
+
 def _prune_dup_jobs() -> None:
+    """Drop the oldest finished jobs, never the last result: cancelled scans must not push it out."""
+    last_done = _last_done_dup_job()
     finished = [k for k, j in _dup_jobs.items() if j.get("status") != "running"]
     for job_id in finished[: max(0, len(finished) - _DUP_JOBS_KEPT)]:
-        _dup_jobs.pop(job_id, None)
+        if job_id != last_done:
+            _dup_jobs.pop(job_id, None)
 
 
 async def _run_duplicate_scan(job_id: str, track_paths: list[str]) -> None:
@@ -9200,13 +9211,17 @@ async def duplicates_latest():
     """
     The newest duplicate scan (running or finished) so a view can re-attach.
 
-    Returns: {status, data: {job_id, ...job} | null}
+    last_done_job_id: the last scan with a result while the newest one has none
+    (running, cancelled, error); null when the newest is done or no result exists.
+
+    Returns: {status, data: {job_id, last_done_job_id, ...job} | null}
     """
     if not _dup_jobs:
         return {"status": "ok", "data": None}
     job_id, job = max(_dup_jobs.items(), key=lambda kv: kv[1].get("start_time") or 0)
+    last_done = None if job.get("status") == "done" else _last_done_dup_job()
     job = await asyncio.to_thread(_dup_job_with_current_plays, job)
-    return {"status": "ok", "data": {"job_id": job_id, **job}}
+    return {"status": "ok", "data": {"job_id": job_id, "last_done_job_id": last_done, **job}}
 
 
 @app.get("/api/duplicates/results")

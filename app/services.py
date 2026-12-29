@@ -9,7 +9,6 @@ import subprocess
 import threading
 import time
 import wave
-import xml.etree.ElementTree as ET
 from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
@@ -44,111 +43,13 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-
-class XMLProcessor:
-    REMOVE_STRINGS = ["(Original Mix)", "(Extended Mix)", "Original Mix"]
-    MIN_TRACKS_THRESHOLD = 5
-    MISSING_ARTIST_NAME = "!!SERVICE!!"
-    MISSING_ARTIST_COLOR_ID = "8"
-
-    @staticmethod
-    def clean_tag(text: str) -> str:
-        if not text:
-            return ""
-        cleaned = text.strip()
-        for bad_str in XMLProcessor.REMOVE_STRINGS:
-            if bad_str in cleaned:
-                cleaned = cleaned.replace(bad_str, "")
-        return " ".join(cleaned.split())
-
-    @staticmethod
-    def create_node(parent, name, type_id="0"):
-        node = ET.SubElement(parent, "NODE")
-        node.set("Name", name)
-        node.set("Type", type_id)
-        node.set("Count", "0")
-        if type_id == "1":
-            node.set("KeyType", "0")
-            node.set("Entries", "0")
-        return node
-
-    @staticmethod
-    def get_or_create_path(root_node, path_str):
-        current_node = root_node
-        parts = [p for p in path_str.replace("\\", "/").split("/") if p]
-        for part in parts:
-            found = None
-            for child in current_node.findall("NODE"):
-                if child.get("Name") == part and child.get("Type") == "0":
-                    found = child
-                    break
-            if found:
-                current_node = found
-            else:
-                current_node = XMLProcessor.create_node(current_node, part, "0")
-        return current_node
-
-    @staticmethod
-    def process(input_path, output_path, artist_folder, label_folder):
-        tree = ET.parse(input_path)
-        root = tree.getroot()
-        if root.tag != "DJ_PLAYLISTS":
-            raise ValueError("Invalid Rekordbox XML")
-
-        collection = root.find("COLLECTION")
-        playlists_root = root.find("PLAYLISTS")
-        if collection is None or playlists_root is None:
-            raise ValueError("Invalid XML Structure")
-
-        tracks = list(collection.findall("TRACK"))
-        artist_map = defaultdict(list)
-        label_map = defaultdict(list)
-
-        for track in tracks:
-            tid = track.get("TrackID")
-
-            # Cleaning
-            for attr in ["Name", "Artist", "Album", "Label"]:
-                track.set(attr, XMLProcessor.clean_tag(track.get(attr, "")))
-
-            # Service Check
-            artist_val = track.get("Artist", "").strip()
-            if not artist_val:
-                track.set("Artist", XMLProcessor.MISSING_ARTIST_NAME)
-                track.set("ColorID", XMLProcessor.MISSING_ARTIST_COLOR_ID)
-                artist_val = XMLProcessor.MISSING_ARTIST_NAME
-
-            if artist_val:
-                artist_map[artist_val].append(tid)
-            label_val = track.get("Label", "").strip()
-            if label_val:
-                label_map[label_val].append(tid)
-
-        # Playlist Gen
-        root_node = playlists_root.find("NODE")
-        if root_node is None:
-            root_node = XMLProcessor.create_node(playlists_root, "ROOT", "0")
-
-        # Artists
-        target_art = XMLProcessor.get_or_create_path(root_node, artist_folder)
-        for art, tids in artist_map.items():
-            if len(tids) >= XMLProcessor.MIN_TRACKS_THRESHOLD:
-                pl = XMLProcessor.create_node(target_art, art, "1")
-                pl.set("Entries", str(len(tids)))
-                for t in tids:
-                    ET.SubElement(pl, "TRACK").set("Key", t)
-
-        # Labels
-        target_lbl = XMLProcessor.get_or_create_path(root_node, label_folder)
-        for lbl, tids in label_map.items():
-            if len(tids) >= XMLProcessor.MIN_TRACKS_THRESHOLD:
-                pl = XMLProcessor.create_node(target_lbl, lbl, "1")
-                pl.set("Entries", str(len(tids)))
-                for t in tids:
-                    ET.SubElement(pl, "TRACK").set("Key", t)
-
-        tree.write(output_path, encoding="utf-8", xml_declaration=True)
-        return output_path
+#: Seconds `ffmpeg -version` may take before ffmpeg counts as missing.
+FFMPEG_CHECK_TIMEOUT_S = 10.0
+#: Time limit of one ffmpeg cut: minimum + factor * end position, never above the cap.
+#: Generous on purpose: it ends a stuck ffmpeg, a slow disk or a long set must not hit it.
+FFMPEG_CUT_TIMEOUT_MIN_S = 120.0
+FFMPEG_CUT_TIMEOUT_PER_AUDIO_S = 4.0
+FFMPEG_CUT_TIMEOUT_MAX_S = 3600.0
 
 
 class SystemGuard:
@@ -180,11 +81,54 @@ class AudioEngine:
     @staticmethod
     def check_ffmpeg() -> bool:
         try:
-            subprocess.run([FFMPEG_BIN, "-version"], capture_output=True, check=True)
+            subprocess.run(
+                [FFMPEG_BIN, "-version"],
+                capture_output=True,
+                check=True,
+                timeout=FFMPEG_CHECK_TIMEOUT_S,
+            )
             return True
+        except subprocess.TimeoutExpired:
+            logger.warning(
+                "FFmpeg at %s gave no answer within %.0fs, treated as missing",
+                FFMPEG_BIN,
+                FFMPEG_CHECK_TIMEOUT_S,
+            )
+            return False
         except (FileNotFoundError, OSError, subprocess.SubprocessError) as e:
             logger.error("FFmpeg not available at %s (%s)", FFMPEG_BIN, e)
             return False
+
+    @staticmethod
+    def _cut_timeout(end: float) -> float:
+        """Seconds ffmpeg may take for a cut that ends at ``end`` seconds of its source.
+
+        The end position counts, not the length: ffmpeg may have to decode up to there.
+        """
+        limit = FFMPEG_CUT_TIMEOUT_MIN_S + FFMPEG_CUT_TIMEOUT_PER_AUDIO_S * max(0.0, end)
+        return min(limit, FFMPEG_CUT_TIMEOUT_MAX_S)
+
+    @staticmethod
+    def _run_ffmpeg_cut(
+        cmd: list[str], output: Path, end: float
+    ) -> subprocess.CompletedProcess[str]:
+        """Run one ffmpeg cut that writes ``output``, with a time limit.
+
+        On expiry the unfinished ``output`` is removed, unless the file was there before,
+        and RuntimeError is raised. A non-zero exit code is left to the caller.
+        """
+        limit = AudioEngine._cut_timeout(end)
+        existed = output.exists()
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
+        except subprocess.TimeoutExpired as e:
+            logger.error("ffmpeg cut stopped after %.0fs: out=%s", limit, output)
+            if not existed:
+                try:
+                    output.unlink(missing_ok=True)
+                except OSError as cleanup_err:
+                    logger.warning("Could not remove unfinished %s: %s", output, cleanup_err)
+            raise RuntimeError(f"FFmpeg took too long and was stopped after {limit:.0f} s") from e
 
     @staticmethod
     def render_segment(
@@ -365,7 +309,7 @@ class AudioEngine:
                 logger.info(f"[Segment {i}] Output file: {temp}")
 
                 _ffmpeg_t0 = time.monotonic()
-                result = subprocess.run(cmd, capture_output=True, text=True)
+                result = AudioEngine._run_ffmpeg_cut(cmd, temp, end)
                 _ffmpeg_elapsed = time.monotonic() - _ffmpeg_t0
                 if result.returncode != 0:
                     logger.error(
@@ -610,7 +554,7 @@ class AudioEngine:
         try:
             logger.info("ffmpeg slice start: args=%s", " ".join(cmd))
             _t0 = time.monotonic()
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = AudioEngine._run_ffmpeg_cut(cmd, temp_path, end)
             _elapsed = time.monotonic() - _t0
             if result.returncode != 0:
                 logger.error(

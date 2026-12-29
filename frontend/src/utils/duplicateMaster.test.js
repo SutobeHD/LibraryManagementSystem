@@ -11,6 +11,7 @@ import {
     mergesOfGroup,
     mergeSummary,
     playsByPath,
+    scanEndNote,
 } from './duplicateMaster.js';
 
 test('autoMasterPath keeps the scan reference over a higher library bitrate', () => {
@@ -263,4 +264,18 @@ test('playsByPath maps every track of every group to its play count', () => {
     ];
     assert.deepEqual(playsByPath(groups), { 'C:/m/a.mp3': 3, 'C:/m/a.flac': 1, 'C:/m/b.mp3': 0 });
     assert.deepEqual(playsByPath(undefined), {});
+});
+
+test('scanEndNote names the earlier result that is on screen again', () => {
+    const last = { status: 'done', finished_time: 1766500000 };
+    const when = new Date(1766500000 * 1000).toLocaleString();
+    const cancelled = { status: 'cancelled', done: 40, total: 5075 };
+    const cached = 'Finished fingerprints are cached, so the next scan continues from there.';
+    assert.equal(
+        scanEndNote(cancelled, last),
+        `Scan cancelled after 40 of 5075 files, showing the result of ${when}. ${cached}`
+    );
+    assert.equal(scanEndNote(cancelled, null), `Scan cancelled after 40 of 5075 files. ${cached}`);
+    assert.equal(scanEndNote({ status: 'error' }, last), `Showing the result of ${when}.`);
+    assert.equal(scanEndNote({ status: 'error' }, null), null);
 });

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,17 @@ def parts():
     return module
 
 
-@pytest.mark.parametrize("count", [1, 2, 3, 7])
+def ci_parts() -> list[int]:
+    """The matrix line of the job python-lint-test, the only place with the number of parts."""
+    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    job = re.search(r"^  python-lint-test:\n((?:(?:    .*)?\n)+)", text, re.MULTILINE)
+    assert job is not None, "job python-lint-test not found in ci.yml"
+    lines = re.findall(r"^ +part: \[([\d, ]+)\]", job[1], re.MULTILINE)
+    assert len(lines) == 1, f"expected one line 'part: [1, 2, ...]' in the job, found {lines}"
+    return [int(n) for n in lines[0].split(",")]
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 4, 7])
 def test_every_file_is_in_exactly_one_part(parts, count) -> None:
     files = parts.test_files()
     assert "tests/test_ci_test_parts.py" in files
@@ -36,6 +47,35 @@ def test_heavy_files_are_spread_and_a_stale_weight_loses_no_file(parts, monkeypa
     monkeypatch.setattr(parts, "SECONDS", weights)
     files = [f"tests/test_{c}.py" for c in "abcd"]
     assert parts.split(files, 2) == [files[:1], files[1:]]
+
+
+def test_every_file_in_the_table_exists(parts) -> None:
+    gone = sorted(set(parts.SECONDS) - set(parts.test_files()))
+    assert not gone, f"renamed or deleted, fix SECONDS in scripts/ci_test_parts.py: {gone}"
+
+
+def test_the_ci_matrix_counts_from_one_without_a_gap() -> None:
+    numbers = ci_parts()  # a gap would leave a part of the files without a job
+    assert numbers == list(range(1, len(numbers) + 1))
+
+
+def test_the_slowest_ci_part_is_near_the_average_or_a_single_file(parts) -> None:
+    count = len(ci_parts())
+    split = parts.split(parts.test_files(), count)
+    loads = [parts.expected(part) for part in split]
+    slowest = loads.index(max(loads))
+    assert len(split[slowest]) == 1 or loads[slowest] <= 1.15 * sum(loads) / count, loads
+
+
+def test_a_part_prints_its_files_and_beside_them_the_expected_time(
+    parts, monkeypatch, capsys
+) -> None:
+    monkeypatch.setattr(parts, "SECONDS", {"tests/test_a.py": 50})
+    monkeypatch.setattr(parts, "test_files", lambda: ["tests/test_a.py", "tests/test_b.py"])
+    assert parts.main(["--part", "1", "--of", "2"]) == 0
+    out = capsys.readouterr()
+    assert out.out == "tests/test_a.py\n"  # the CI hands stdout to pytest
+    assert out.err == "part 1/2: about 50 s expected\n"
 
 
 def test_a_lost_and_a_doubled_test_are_named(parts) -> None:
