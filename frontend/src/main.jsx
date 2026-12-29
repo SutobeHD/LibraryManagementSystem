@@ -92,7 +92,7 @@ const QualityAuditView = lazy(() => import('./components/QualityAuditView'));
 import api from './api/api';
 import { flushBeforeClose } from './utils/closeFlush';
 import { waitForBackend } from './api/backendRestart';
-import { watchLibraryRestore } from './api/restoreLibrary';
+import { watchLibraryRestore, withPageCount } from './api/restoreLibrary';
 import { connectTaskPolling } from './hooks/useTaskPolling';
 import useBackendLifecycle from './hooks/useBackendLifecycle';
 import useLibraryNotices from './hooks/useLibraryNotices';
@@ -865,7 +865,8 @@ const App = () => {
             const res = await api.get('/api/library/status');
             // A restarted backend speaks of another library until it is put back.
             if (!mayShow() || isForeignMode(appModeRef.current, res.data)) return res.data;
-            setLibraryStatus((prev) => sameStatus(prev, nextLibraryStatus(prev, res.data)));
+            const status = withPageCount(res.data);
+            setLibraryStatus((prev) => sameStatus(prev, nextLibraryStatus(prev, status)));
             if (isStatusFinal(res.data)) {
                 setIsInitialLoading(false);
             }

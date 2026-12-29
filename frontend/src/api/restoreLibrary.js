@@ -17,6 +17,18 @@ const SLOW = { timeout: XML_IMPORT_TIMEOUT_MS }; // a big rekordbox.xml takes ha
 
 let running = 0;
 let started = 0;
+let shownReplaced = 0; // `replaced` as the page last saw it
+let replacedBefore = 0; // what earlier backend processes counted
+
+/**
+ * The status as the page gets it. `replaced` counts the imports of one backend process and
+ * starts again at 0 after a restart; the page would take that for another library and drop
+ * the track in the player. Here it goes on from the last number the page saw.
+ */
+export function withPageCount(status) {
+    shownReplaced = replacedBefore + (status.replaced ?? 0);
+    return { ...status, replaced: shownReplaced };
+}
 
 /**
  * Call before asking for the library status. The returned function says whether the answer
@@ -51,6 +63,7 @@ export async function restoreLibrary(api, { mode, path, wasOpen = true, onError 
     started += 1;
     try {
         const res = await api.get('/api/library/status');
+        replacedBefore = shownReplaced - (res.data?.replaced ?? 0);
         if (res.data?.mode !== mode) {
             // Without `load: false` the switch reads the default XML file first, for nothing.
             await postChecked(api, '/api/library/mode', { mode, load: !xmlPath });

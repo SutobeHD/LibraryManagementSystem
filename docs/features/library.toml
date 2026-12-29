@@ -181,7 +181,6 @@ depends_on = ["track-metadata-update", "mytag-management"]
 related = ["mobile-companion"]
 todo = [
   "'Mark as Service' setzt 5 Sterne + Rot; ob es das soll, ist Produktfrage. Seit 2026-12-23 sagt es der Tooltip",
-  "Nach einem XML-Import und einem Backend-Neustart startet Ranking neu und verwirft die ungespeicherte Eingabe des offenen Tracks, weil `replaced` (GET /api/library/status) wieder bei 0 beginnt",
   "Datei-Tags beim Ranking-Save im Live-Modus (write_tags_to_files, Standard an) nicht an echten Dateien geprüft: der Live-Beweis lief mit false; nur pytest mit Ersatz-DB",
   "Ansicht im Browser prüfen (Fehlerkasten, Skip, leer, fertig, Tooltip, seit 2026-12-28 Rückfrage bei Zurück/Exit): bisher nur Logik + Backend bewiesen",
   "Kommentar mit Leerzeichen am Anfang (186 von 5075): Tag an und wieder aus entfernt es, Rückfrage kommt trotzdem",

@@ -20,7 +20,7 @@ const RESTARTED = 'lms:backend-restarted';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
 const backend = { token: 'first', published: 'first', seen: [], answers: {} };
-let http, vite, api, authStore, restoreLibrary, watchLibraryRestore;
+let http, vite, api, authStore, restoreLibrary, watchLibraryRestore, withPageCount;
 
 const server = createServer((req, res) => {
     const chunks = [];
@@ -52,7 +52,7 @@ before(async () => {
         server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     });
     api = (await vite.ssrLoadModule('/src/api/api.js')).default;
-    ({ restoreLibrary, watchLibraryRestore } = await vite.ssrLoadModule(
+    ({ restoreLibrary, watchLibraryRestore, withPageCount } = await vite.ssrLoadModule(
         '/src/api/restoreLibrary.js'
     ));
     authStore = await vite.ssrLoadModule('/src/store/authStore.js');
@@ -255,6 +255,7 @@ test('the poll during a restore never shows the page another library', async () 
     const deps = {
         api: { get: async () => ({ data: backend }) },
         watchLibraryRestore,
+        withPageCount,
         setLibraryStatus,
         sameStatus,
         nextLibraryStatus,
@@ -297,6 +298,33 @@ test('the poll during a restore never shows the page another library', async () 
     backend = { ...mine, path: 'imported.xml' };
     await check();
     assert.equal(keys.at(-1), libraryKeyOf(backend));
+});
+
+test('an imported XML file is the same library after a restart, the next import is not', async () => {
+    const { libraryKeyOf } = await vite.ssrLoadModule('/src/components/trackEditor/editorModel.js');
+    const xml = { loaded: true, mode: 'xml', path: 'rekordbox.xml' };
+    const restart = async (raw) => {
+        const fake = {
+            get: async () => ({ data: { ...xml, replaced: raw } }),
+            post: async () => ({ data: { status: 'success' } }),
+        };
+        assert.equal(await restoreLibrary(fake, { mode: 'xml', path: xml.path }), true);
+    };
+    const key = (raw) => libraryKeyOf(withPageCount({ ...xml, replaced: raw }));
+
+    await restart(0);
+    const before = key(0);
+    const imported = key(1);
+    assert.notEqual(imported, before);
+    await restart(0);
+    assert.equal(key(0), imported);
+    await restart(0); // twice in a row, and a new token without a new process
+    await restart(0);
+    assert.equal(key(0), imported);
+    const again = key(1);
+    assert.ok(![before, imported].includes(again));
+    await restart(1);
+    assert.equal(key(1), again);
 });
 
 test('useBackendLifecycle hands the result of restoreLibrary to the recovery', () => {

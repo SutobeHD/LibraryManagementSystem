@@ -2667,6 +2667,7 @@ fetchRowPages: the quality view's "Show more" grew one request's `limit` past th
 
 restoreLibrary — put a restarted backend back into the UI's library mode and XML file.
 
+- `withPageCount()` — The status as the page gets it.
 - `watchLibraryRestore()` — Call before asking for the library status.
 - `restoreLibrary()` — @param {object} api axios instance @param {object} ui @param {string} ui.mode library mode of the U…
 
@@ -3956,7 +3957,7 @@ Boot auto-open of the remembered library mode.
 Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
 
 - `RENAME_TOKENS()` — Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
-- `buildRenameName()` — File stem for `track` under `pattern`; '' when nothing usable is left.
+- `buildRenameName()` — const lacksTag = (track, pattern) => ['Artist', 'Title'].some( (field) => pattern.includes(`%${fiel…
 - `renamePreviewRow()` — Preview row for `track` under `pattern`.
 
 ### `frontend/src/utils/renamePattern.test.js`
