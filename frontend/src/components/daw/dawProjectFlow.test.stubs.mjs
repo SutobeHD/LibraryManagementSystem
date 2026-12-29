@@ -118,6 +118,7 @@ export const promptModal = (request) =>
 export const confirmModal = (request) =>
     new Promise((resolve) => {
         questions.push({ ...request, answer: resolve });
+        request.signal?.addEventListener('abort', () => resolve(false));
     });
 
 // react-hot-toast

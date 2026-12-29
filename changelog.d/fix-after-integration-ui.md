@@ -4,6 +4,7 @@
   - Fixed: After a switch to another library (XML or Live, another XML file, an import) or
     "Unload library" the small player stops and closes, and Studio no longer opens the track
     you had picked before. Both belonged to the old library. Reading the same library again
-    changes nothing.
+    changes nothing. A question about unsaved changes that was open for such a track closes, and
+    your edits stay.
   - Fixed: A page you open while the library is still loading stays open. The app jumped to
     Playlists as soon as the library was ready.

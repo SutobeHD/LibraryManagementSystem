@@ -6,6 +6,7 @@ import { dialogKeyAction, tabTarget } from '../utils/dialogKeys';
 // Module-level subscriber registry so a single mounted <ConfirmModalRoot />
 // instance fields every confirmModal() call from anywhere in the app.
 let pushRequest = null;
+let dropRequest = null;
 const pendingQueue = [];
 let nextSeq = 0;
 
@@ -28,6 +29,8 @@ let nextSeq = 0;
  * `defaultButton: 'cancel'` gives the focus and Enter to the cancel button, for a question
  * that comes up where Space or Enter is already in use.
  *
+ * Aborting `signal` (AbortSignal) closes the dialog as if it was cancelled.
+ *
  * With `discardLabel` there is a third button between the two; it resolves to 'discard'.
  */
 export function confirmModal(opts = {}) {
@@ -45,6 +48,10 @@ export function confirmModal(opts = {}) {
             seq: ++nextSeq,
             resolve,
         };
+        opts.signal?.addEventListener('abort', () => {
+            resolve(false);
+            dropRequest?.(req);
+        });
         if (pushRequest) {
             pushRequest(req);
         } else {
@@ -220,12 +227,14 @@ export const ConfirmModalRoot = () => {
 
     useEffect(() => {
         pushRequest = (req) => setQueue((q) => [...q, req]);
+        dropRequest = (req) => setQueue((q) => q.filter((r) => r !== req));
         // Drain anything that was requested before the root mounted.
         if (pendingQueue.length) {
             setQueue((q) => [...q, ...pendingQueue.splice(0)]);
         }
         return () => {
             pushRequest = null;
+            dropRequest = null;
         };
     }, []);
 

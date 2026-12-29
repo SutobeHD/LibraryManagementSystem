@@ -822,7 +822,8 @@ const App = () => {
         tracks: 0,
         playlists: 0,
     });
-    const [activeTrack, setActiveTrack] = useLibraryTrack(libraryStatus);
+    const [activeTrack, setActiveTrack, dropActiveTrack, droppedPicks] =
+        useLibraryTrack(libraryStatus);
     const [playerTrack, setPlayerTrack] = useLibraryTrack(libraryStatus);
     const [isInitialLoading, setIsInitialLoading] = useState(false);
 
@@ -1065,11 +1066,11 @@ const App = () => {
             setLibraryStatus({ loaded: false, mode: 'live', tracks: 0, playlists: 0 });
             // Left on purpose: useLibraryTrack alone waits for the next library.
             setPlayerTrack(null);
-            setActiveTrack(null);
+            dropActiveTrack();
         } catch (e) {
             console.error(e);
         }
-    }, [setActiveTrack, setPlayerTrack]);
+    }, [dropActiveTrack, setPlayerTrack]);
 
     // Not the status itself: a new object per answer would restart the heartbeat below.
     const statusFinal = isStatusFinal(libraryStatus);
@@ -1385,6 +1386,7 @@ const App = () => {
                         <ViewPane key="eb-editor" active={activeView === 'editor'}>
                             <DjEditDaw
                                 track={activeTrack}
+                                droppedPicks={droppedPicks}
                                 active={activeView === 'editor'}
                                 onTrackTaken={handleTrackTaken}
                             />

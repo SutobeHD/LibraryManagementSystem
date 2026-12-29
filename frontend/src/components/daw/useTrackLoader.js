@@ -109,7 +109,8 @@ export default function useTrackLoader({
                         ? gridTempoMap
                         : buildTempoMap(bpm, 0, audioBuffer.duration * 1000);
 
-                if (!(await mayReplace(load, () => toast.dismiss(toastId)))) {
+                const onWait = () => toast.dismiss(toastId);
+                if (!(await mayReplace(load, { onWait, isTrack: true }))) {
                     toast.dismiss(toastId);
                     if (isActiveTrack) keepOpenTrack();
                     return;

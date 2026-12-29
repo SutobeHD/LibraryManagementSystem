@@ -25,14 +25,25 @@ export const trackId = (track) => track.TrackID || track.ID || track.id || '';
  *   question any more: discarded, or written by a save. Every edit makes a new project object.
  *   By identity, because `dirty` is still set in `stateRef` until React has rendered the save.
  * @param {() => Promise<boolean>} opts.save - True only when the project was written
+ * @param {number} opts.droppedPicks - Goes up when the library its picks came from is gone
  * @param {() => void} opts.onKeep - The open project stays, whatever was picked
  */
-export default function useUnsavedGuard({ stateRef, active, loads, settled, save, onKeep }) {
+export default function useUnsavedGuard({
+    stateRef,
+    active,
+    loads,
+    settled,
+    save,
+    droppedPicks,
+    onKeep,
+}) {
     const [asking, setAsking] = useState(false);
     const askingRef = useRef(false);
     const activeRef = useRef(active);
-    const waiting = useRef(null); // { load, resolve } of the newest load that needs an answer
+    const waiting = useRef(null); // { load, isTrack, resolve } of the newest load that needs an answer
     const refused = useRef(0); // loads up to this number must not replace the project any more
+    const droppedTracks = useRef(0); // the same for library tracks only, not for project files
+    const question = useRef(null); // AbortController of the open question
 
     const unsaved = useCallback(() => {
         const { sourceBuffer, project } = stateRef.current;
@@ -57,6 +68,7 @@ export default function useUnsavedGuard({ stateRef, active, loads, settled, save
         askingRef.current = true;
         setAsking(true);
         let go = false;
+        question.current = new AbortController();
         try {
             const answer =
                 !unsaved() ||
@@ -66,6 +78,7 @@ export default function useUnsavedGuard({ stateRef, active, loads, settled, save
                     confirmLabel: 'Save',
                     discardLabel: 'Discard',
                     cancelLabel: 'Cancel',
+                    signal: question.current.signal,
                 }));
             if (answer === 'discard') {
                 settled.current = stateRef.current.project;
@@ -91,6 +104,15 @@ export default function useUnsavedGuard({ stateRef, active, loads, settled, save
         if (active) ask();
     }, [active, ask]);
 
+    // The library is gone: its tracks do not open any more, waiting or still decoding. What is
+    // open stays. Runs before the effects that pick and load, so a new pick is not hit.
+    useEffect(() => {
+        droppedTracks.current = loads.current.requested;
+        if (!waiting.current?.isTrack) return;
+        answerWaiting(false);
+        question.current?.abort();
+    }, [droppedPicks, loads, answerWaiting]);
+
     /** The number of a new pick in `loads`. An earlier "Discard" does not count for it. */
     const startPick = useCallback(() => {
         settled.current = null;
@@ -101,16 +123,18 @@ export default function useUnsavedGuard({ stateRef, active, loads, settled, save
     /**
      * Whether `load` may replace what is open. Resolves false when the user keeps the project
      * or a newer load took over. `onWait` runs when the answer has to come from the user.
+     * `isTrack`: a library track, not a project file.
      */
     const mayReplace = useCallback(
-        async (load, onWait) => {
+        async (load, { onWait, isTrack = false } = {}) => {
             if (load < loads.current.shown || load <= refused.current) return false;
+            if (isTrack && load <= droppedTracks.current) return false;
             if (waiting.current && load < waiting.current.load) return false;
             answerWaiting(false);
             if (!unsaved()) return true;
             onWait?.();
             return new Promise((resolve) => {
-                waiting.current = { load, resolve };
+                waiting.current = { load, isTrack, resolve };
                 ask();
             });
         },
@@ -133,7 +157,7 @@ export default function useUnsavedGuard({ stateRef, active, loads, settled, save
                 keepOpen();
                 return false;
             }
-            return mayReplace(load);
+            return mayReplace(load, { isTrack: true });
         },
         [stateRef, startPick, unsaved, keepOpen, mayReplace]
     );

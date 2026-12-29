@@ -53,10 +53,11 @@ test('Settings: the mode that is open already keeps the track', async (t) => {
 });
 
 test('the same library read again keeps the track', async (t) => {
-    const { show } = await playing(t, XML);
+    const { hook, show } = await playing(t, XML);
     assert.equal(await show({ ...XML, loading: true, tracks: 2 }), TRACK);
     assert.equal(await show({ ...NONE, mode: 'xml' }), TRACK);
     assert.equal(await show({ ...XML, tracks: 9 }), TRACK);
+    assert.equal(hook.current[3], 0);
 });
 
 test('another XML file, an import and unload + open drop the track', async (t) => {
@@ -64,8 +65,9 @@ test('another XML file, an import and unload + open drop the track', async (t) =
         { ...XML, path: '/b.xml' },
         { ...XML, replaced: 1 },
     ]) {
-        const { show } = await playing(t, XML);
+        const { hook, show } = await playing(t, XML);
         assert.equal(await show(next), null);
+        assert.equal(hook.current[3], 1);
     }
     const { show } = await playing(t, XML);
     await show({ ...NONE, mode: 'live' });
@@ -97,7 +99,7 @@ for (const [name, answers, kept] of [
             api: { post },
             confirmModal: async () => confirmed,
             console: { error() {} },
-            setActiveTrack: picked.hook.current[1],
+            dropActiveTrack: picked.hook.current[2],
             setAppMode() {},
             setLibraryStatus: (status) =>
                 [player, picked].forEach((p) => p.hook.render({ status })),
@@ -106,11 +108,19 @@ for (const [name, answers, kept] of [
         await settle();
         assert.equal(player.hook.current[0], kept, 'player');
         assert.equal(picked.hook.current[0], kept, 'picked for the Studio');
+        assert.equal(picked.hook.current[3], kept ? 0 : 1, 'told the Studio');
     });
 }
 
 test('the App keeps the player and the picked track this way', () => {
     const main = readFileSync(new URL('../main.jsx', import.meta.url), 'utf8');
-    for (const name of ['activeTrack, setActiveTrack', 'playerTrack, setPlayerTrack'])
-        assert.ok(main.includes(`const [${name}] = useLibraryTrack(libraryStatus);`), name);
+    for (const name of [
+        'activeTrack, setActiveTrack, dropActiveTrack, droppedPicks',
+        'playerTrack, setPlayerTrack',
+    ])
+        assert.ok(
+            main.replace(/\s+/g, ' ').includes(`const [${name}] = useLibraryTrack(libraryStatus);`),
+            name
+        );
+    assert.match(main, /<DjEditDaw[^>]*\sdroppedPicks=\{droppedPicks\}/);
 });

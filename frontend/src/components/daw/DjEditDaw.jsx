@@ -57,7 +57,7 @@ function extendedReducer(state, action) {
 
 // ─── MAIN COMPONENT ────────────────────────────────────────────────────────────
 
-const DjEditDaw = ({ track: initialTrack, active = true, onTrackTaken }) => {
+const DjEditDaw = ({ track: initialTrack, active = true, droppedPicks = 0, onTrackTaken }) => {
     log.info('[DjEditDaw] Mounting with track:', initialTrack);
     const [state, dispatch] = useReducer(extendedReducer, null, () => createInitialState());
 
@@ -101,7 +101,7 @@ const DjEditDaw = ({ track: initialTrack, active = true, onTrackTaken }) => {
         mayReplace,
         keepOpenTrack,
         asking,
-    } = useDawProject({ state, dispatch, setActiveTrack, active });
+    } = useDawProject({ state, dispatch, setActiveTrack, active, droppedPicks });
 
     // A pick in another view. The same track with a new path (Smart Rename) is not a new
     // selection: loading it again would throw the unsaved edit away.
