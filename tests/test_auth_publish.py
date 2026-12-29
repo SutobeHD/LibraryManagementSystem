@@ -101,7 +101,7 @@ def _child(tmp_path: Path, code: str, old: str | None = None) -> _Child:
 
 @pytest.mark.parametrize("old", [None, OLD], ids=["no-file", "file-of-a-running-app"])
 @pytest.mark.parametrize("module", ["app.auth", "app.main"])
-def test_an_import_neither_prints_nor_writes(tmp_path: Path, module: str, old: str | None) -> None:
+def test_an_import_publishes_no_token(tmp_path: Path, module: str, old: str | None) -> None:
     child = _child(tmp_path, f"import {module}, app.auth; print(len(app.auth.SESSION_TOKEN))", old)
 
     assert child.code == 0, child.stderr

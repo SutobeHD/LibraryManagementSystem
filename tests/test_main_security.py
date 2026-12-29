@@ -30,6 +30,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -250,11 +251,10 @@ class TestFileRevealSandboxAccepts:
 
 
 # ---------------------------------------------------------------------------
-# /api/audio/render — every cut carries its own `src`
+# _validate_export_dir — the app's own data folder is no target
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("empty_library")
 class TestExportDirKeepsOutOfTheDataFolder:
     """``_validate_export_dir``: export copies and import backups stay out of the app's data."""
 
@@ -321,6 +321,12 @@ class TestExportDirKeepsOutOfTheDataFolder:
         assert import_convert.validate_backup_dir("", main._validate_export_dir) == ""
 
 
+# ---------------------------------------------------------------------------
+# /api/audio/render — every cut carries its own `src`
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("empty_library")
 class TestRenderCutSrcSandbox:
     """The route validated `source_path` and nothing else, but AudioEngine
     reads `c.get("src", source_path)` per cut (app/services.py:251 and :281)
@@ -333,6 +339,10 @@ class TestRenderCutSrcSandbox:
         f = root / name
         f.write_bytes(b"RIFF0000WAVEfmt ")
         return f
+
+    def test_no_library_of_the_host_is_asked(self) -> None:
+        """A path outside the roots is looked up in ``main.db``: the class needs the fixture."""
+        assert isinstance(main.db, SimpleNamespace)
 
     def test_cut_src_outside_roots_is_rejected(
         self, sandbox_root: Path, tmp_path: Path, auth_token: dict[str, str]

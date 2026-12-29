@@ -5677,7 +5677,7 @@ Tests for ``app/auth.py`` -- Bearer-token session authentication.
 
 Only a real start publishes the session token (``app.auth.publish_session_token``).
 
-- `test_an_import_neither_prints_nor_writes()`
+- `test_an_import_publishes_no_token()`
 - `test_a_start_prints_the_token_first_and_once()`
 - `test_a_frozen_child_of_the_sidecar_publishes_nothing()` — ``freeze_support`` runs the worker and exits inside such a process.
 - `token_file()` — Token file of a process that has not published yet.
@@ -7173,6 +7173,7 @@ Regression tests for ``POST /api/file/reveal`` sandbox.
 - `  TestExportDirKeepsOutOfTheDataFolder.test_the_backups_below_appdata_stay_refused()` — They do not follow ``LMS_DATA_DIR``.
 - `  TestExportDirKeepsOutOfTheDataFolder.test_the_default_backup_folder_is_accepted()`
 - `TestRenderCutSrcSandbox` — The route validated `source_path` and nothing else, but AudioEngine
+- `  TestRenderCutSrcSandbox.test_no_library_of_the_host_is_asked()` — A path outside the roots is looked up in ``main.db``: the class needs the fixture.
 - `  TestRenderCutSrcSandbox.test_cut_src_outside_roots_is_rejected()`
 - `  TestRenderCutSrcSandbox.test_cut_src_traversal_is_rejected()`
 - `  TestRenderCutSrcSandbox.test_cut_without_src_still_allowed()` — A cut with no `src` inherits source_path — must not be broken.
