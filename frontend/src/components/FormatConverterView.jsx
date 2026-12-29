@@ -36,6 +36,7 @@ import { useToast } from './ToastContext';
 import { confirmModal } from './ConfirmModal';
 import ExportCopiesPanel from './format-swap/ExportCopiesPanel';
 import { failureRows } from './format-swap/exportCopies';
+import FileTypeRepairCard from './format-swap/FileTypeRepairCard';
 import ScopeBucketPicker from './format-swap/ScopeBucketPicker';
 import { rollbackToast } from './format-swap/rollbackCopy';
 import { useContextMenu } from './shared/ContextMenu';
@@ -336,6 +337,8 @@ const FormatConverterView = () => {
                         for rollback — they stay on disk until you delete them manually.
                     </div>
                 </div>
+
+                <FileTypeRepairCard busy={batchStatus?.finished === false} />
 
                 {/* Scope + Target form */}
                 <div className="mx-card p-5 space-y-4">

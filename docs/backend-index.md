@@ -123,6 +123,10 @@ Marker convention in the route tables below:
 |--------|------|-------------|
 | GET | `/api/library/status` | Library load state, mode (XML/live), path |
 | GET | `/api/library/quality-stats` | Lossless/lossy track counts of the loaded library by file extension (`LOSSLESS_SOURCE_EXTS` / `LOSSY_SOURCE_EXTS`, `library_format_swap`); a lossless extension whose file was made from a lossy one counts as lossy (`quality_audit.scanner.library_origins`; its new records get their digest after the response, `origins.pin`). Counts only rows whose file exists on disk. Returns `{lossless, lossy, total, missing}`, `total = lossless + lossy`, `missing` = rows with a path but no file; streaming entries and unknown extensions (e.g. `.wma`) count as neither; `.m4a` = lossy (ALAC not detected). Zeros when no library is loaded. Called by `ImportView` |
+| GET | `/api/library/format-swap/file-type-repair` `[AUTH]` | AIFF rows with the old FileType 6 (`app/filetype_repair.py`): `{available, to_repair, already_right, samples, other_mismatches, other_samples, last_batch, job}`; XML mode `{available: false}` |
+| GET | `/api/library/format-swap/file-type-repair/job` `[AUTH]` | Progress of the running repair / undo or the result of the last one |
+| POST | `/api/library/format-swap/file-type-repair` `[AUTH]` `[RB]` | Start the repair 6 -> 12 as a background job, body `{limit?}` (>= 1). 409: Rekordbox open, XML library, nothing to repair, another run; 500 when snapshot or undo list fails, nothing written |
+| POST | `/api/library/format-swap/file-type-repair/{batch_id}/undo` `[AUTH]` `[RB]` | Start setting one batch back to 6, only rows still on 12. 404 unknown batch, 409 already undone |
 | POST | `/api/library/mode` `[AUTH]` | Switch between XML and live (SQLite) mode |
 | POST | `/api/library/load` `[AUTH]` | Load or reload the library under `db_lock`: master.db in live mode, else `path` or the open XML. A file that fails halfway leaves the open library as it was; an XML that does not load answers `status: "error"` with `reason` (`missing` / `unreadable`), `message` and `file` |
 | POST | `/api/library/unload` `[AUTH]` | Unload current library |
@@ -159,12 +163,33 @@ Marker convention in the route tables below:
 | POST | `/api/file/write` `[AUTH]` | Write raw XML content to a file (sandboxed) |
 | POST | `/api/file/reveal` `[AUTH]` | Open OS file-manager at the given sandboxed path |
 
+### Extended Finder Endpoints (`app/extended_finder/routes.py`)
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/extended/candidates` | Tracks with a longer version: own library first, then stored SoundCloud hits, each with source, length difference, reason, band (`track_id`, `band`, `include_dismissed`, `limit`, `offset`). Never goes online |
+| POST | `/api/extended/scan` `[AUTH]` | Background SoundCloud search for `track_ids` or all tracks that look short; max. 300 searches per run, cached; 409 while one runs |
+| GET | `/api/extended/jobs/{job_id}` | Progress of the last search, with a note when SoundCloud could not be asked |
+| POST | `/api/extended/stop` `[AUTH]` | End the running search |
+| POST | `/api/extended/dismiss` `[AUTH]` | Hide one hit (`undo: true` takes it back) |
+| POST | `/api/extended/accept` `[AUTH]` | Mark one hit as wanted; no download |
+
 ### Insights Endpoints
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/insights/low_quality` | Tracks below the bitrate threshold (setting `insights_bitrate_threshold`, 320). A file made from a lossy one counts with that original's bitrate: always for an MP3, for another codec only in tier C/D (AAC below 186 kbps); an AIFF from AAC 256 is not listed (`quality_audit.origins.limiting_kbps`) |
 | GET | `/api/insights/no_artwork` | Tracks missing embedded artwork |
 | GET | `/api/insights/lost` | Tracks whose file paths no longer exist on disk |
+
+### Upgrade Finder Endpoints (`app/quality_audit/upgrade_routes.py`)
+Better files for C/D tracks from a folder. Records decisions only: no audio file and no Rekordbox database changes.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/quality/upgrades/scan` `[AUTH]` | Start the background search. Body `{folder, track_ids?, workers?}`; folder absolute and inside `ALLOWED_AUDIO_ROOTS` (400 / 403 / 404), 409 while one runs, 503 without a library |
+| POST | `/api/quality/upgrades/stop` `[AUTH]` | Stop it; what was found stays |
+| GET | `/api/quality/upgrades/status` `[AUTH]` | State, phase, `done`/`total` and counters (`files`, `targets`, `pairs`, `upgrade`, `doubtful`, `not_better`, `other_length`, ...) |
+| GET | `/api/quality/upgrades` `[AUTH]` | Findings, worst tracks first. `verdict` = `upgrade` (default) / `doubtful` / `all`, `state` = `open` / `accepted` / `rejected`, `track_id`, `limit`, `offset`; per row `exists`, `changed`, `track_changed` |
+| POST | `/api/quality/upgrades/{id}/decision` `[AUTH]` | `{decision: accept / reject / reopen}`; accept answers 409 when the file is gone or changed |
 
 ### Tools Endpoints
 | Method | Path | Description |
