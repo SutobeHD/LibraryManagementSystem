@@ -470,7 +470,9 @@ class LocalTrackIndex:
 
     def __init__(self, local_tracks: Mapping[str, Mapping[str, Any]]) -> None:
         self._source = local_tracks
-        self._size = len(local_tracks)
+        # An import may add a row meanwhile; `covers` then says no, by the size read here.
+        rows = list(local_tracks.items())
+        self._size = len(rows)
         self._tids: list[str] = []
         self._combined: list[str] = []
         self._exact: dict[str, list[int]] = {}
@@ -479,7 +481,7 @@ class LocalTrackIndex:
         row_lengths: list[int] = []
         char_rows: dict[str, tuple[list[int], list[int]]] = {}
 
-        for tid, track in local_tracks.items():
+        for tid, track in rows:
             local_title = (track.get("Title") or "").lower()
             local_artist = (track.get("Artist") or "").lower()
             combined = f"{local_artist} - {local_title}"

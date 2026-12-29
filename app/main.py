@@ -1447,7 +1447,7 @@ def get_low_quality_tracks() -> Response:
         logger.warning(f"Could not load bitrate threshold from settings: {e}")
 
     tracks = []
-    source = db.tracks.values()
+    source = list(db.tracks.values())
     limits = origins.limiting_kbps()
 
     for t in source:

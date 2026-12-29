@@ -6646,6 +6646,10 @@ An import adds a library row while another thread walks ``db.tracks``.
 - `test_drop_whose_known_check_raises_ends_as_failed()` — f1 is the broken one: it says why, and the files around it are imported.
 - `growing_db()` — Three equal tracks in a library that grows with every field read.
 - `test_requests_survive_a_growing_library()`
+- `test_backend_reads_survive_a_growing_library()`
+- `test_metadata_refresh_survives_a_growing_library()` — ``POST /api/settings`` runs this after the settings were saved.
+- `test_missing_artwork_survives_a_growing_library()`
+- `test_playlist_match_index_survives_a_growing_library()` — The index holds the rows it started with and says that it is out of date.
 
 ### `tests/test_import_tracker.py`
 

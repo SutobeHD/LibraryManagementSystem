@@ -23,7 +23,10 @@ import httpx
 import pytest
 
 from app import database, import_tracker, main, rekordbox_bridge, services
+from app.analysis_db_writer import AnalysisDBWriter
+from app.external_track_match import LocalTrackIndex
 from app.library_source import LiveLibrarySource, XmlLibrarySource
+from app.live_database import LiveRekordboxDB
 
 ROWS = 20
 
@@ -200,7 +203,8 @@ def growing_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespa
     song = tmp_path / "outside" / "a.mp3"
     song.parent.mkdir()
     song.write_bytes(b"x")
-    fields = {"Title": "A", "Artist": "B", "Label": "L", "path": str(song.resolve()), "BPM": 0}
+    fields = {"Title": "A", "Artist": "B", "Label": "L", "Album": "C", "BPM": 0}
+    fields["path"] = str(song.resolve())
     tracks.update({f"t{i}": _GrowingRow(tracks, **fields) for i in range(3)})
     folders = [
         {"ID": "1", "Name": "Auto Playlists", "Type": "0", "ParentID": "ROOT"},
@@ -234,6 +238,7 @@ def _format_swap_scope(lib: SimpleNamespace) -> None:
 REQUESTS: dict[str, Callable[[SimpleNamespace], Any]] = {
     "audio path": lambda lib: main.validate_audio_path(str(lib.song)),
     "insights lost": lambda lib: main.get_lost_tracks(),
+    "insights low quality": lambda lib: main.get_low_quality_tracks(),
     "format swap scope": _format_swap_scope,
     "analyze status": lambda lib: main.get_analyze_capabilities(),
     "duplicates": lambda lib: services.LibraryTools.find_duplicates(),
@@ -248,3 +253,77 @@ REQUESTS: dict[str, Callable[[SimpleNamespace], Any]] = {
 def test_requests_survive_a_growing_library(request_name: str, growing_db: SimpleNamespace) -> None:
     REQUESTS[request_name](growing_db)
     assert len(growing_db.tracks) > 3  # the library did grow during the loop
+
+
+# --- the backends' own loops ----------------------------------------------------
+
+_SMART_LIST = (
+    '<NODE LogicalOperator="1"><CONDITION PropertyName="artist" Operator="1" ValueLeft="B"/></NODE>'
+)
+
+BACKEND_READS: dict[str, Callable[[Any], Any]] = {
+    "labels": lambda b: b.get_all_labels()[0]["track_count"],
+    "albums": lambda b: b.get_all_albums()[0]["track_count"],
+    "tracks by artist": lambda b: len(b.get_tracks_by_artist("art_0")),
+    "tracks by label": lambda b: len(b.get_tracks_by_label("lbl_0")),
+    "tracks by album": lambda b: len(b.get_tracks_by_album("alb_0")),
+}
+LIVE_READS: dict[str, Callable[[Any], Any]] = {
+    "smart playlist": lambda b: len(b._get_smart_playlist_tracks(_SMART_LIST)),
+    "unanalyzed ids": lambda b: len(b.get_unanalyzed_track_ids()),
+    "unanalyzed tracks": lambda b: len(AnalysisDBWriter(b).get_unanalyzed_tracks()),
+}
+
+
+def _backend(cls: type, lib: SimpleNamespace) -> Any:
+    """A backend of ``cls`` over the growing library, without a file behind it."""
+    backend = cls.__new__(cls)
+    backend.tracks = lib.tracks
+    backend.artists = [{"id": "art_0", "name": "B"}]
+    return backend
+
+
+@pytest.mark.parametrize(
+    ("cls", "read"),
+    [
+        *(
+            pytest.param(cls, read, id=f"{cls.__name__}-{name}")
+            for cls in (LiveRekordboxDB, database.RekordboxXMLDB)
+            for name, read in BACKEND_READS.items()
+        ),
+        *(pytest.param(LiveRekordboxDB, read, id=name) for name, read in LIVE_READS.items()),
+    ],
+)
+def test_backend_reads_survive_a_growing_library(
+    cls: type, read: Callable[[Any], Any], growing_db: SimpleNamespace
+) -> None:
+    assert read(_backend(cls, growing_db)) == 3
+    assert len(growing_db.tracks) > 3
+
+
+@pytest.mark.parametrize(
+    ("cls", "refresh"),
+    [(LiveRekordboxDB, "_finalize_ui_metadata"), (database.RekordboxXMLDB, "_extract_metadata")],
+)
+def test_metadata_refresh_survives_a_growing_library(
+    cls: type, refresh: str, growing_db: SimpleNamespace
+) -> None:
+    """``POST /api/settings`` runs this after the settings were saved."""
+    backend = _backend(cls, growing_db)
+    getattr(backend, refresh)()
+    assert [(a["name"], a["track_count"]) for a in backend.artists] == [("B", 3)]
+
+
+def test_missing_artwork_survives_a_growing_library(
+    growing_db: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(database.RekordboxDB, "tracks", growing_db.tracks)
+    facade = database.RekordboxDB.__new__(database.RekordboxDB)
+    assert len(facade.get_tracks_missing_artwork()) == 3
+
+
+def test_playlist_match_index_survives_a_growing_library(growing_db: SimpleNamespace) -> None:
+    """The index holds the rows it started with and says that it is out of date."""
+    index = LocalTrackIndex(growing_db.tracks)
+    assert index._tids == ["t0", "t1", "t2"]
+    assert not index.covers(growing_db.tracks)
