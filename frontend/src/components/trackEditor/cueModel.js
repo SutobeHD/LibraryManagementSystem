@@ -11,7 +11,7 @@ export const END_TOLERANCE_MS = 1000;
 
 export const slotLetter = (slot) => String.fromCharCode(65 + slot);
 
-const newCueId = () => `app-${crypto.randomUUID()}`;
+export const newCueId = () => `app-${crypto.randomUUID()}`;
 
 /** Last position a cue may have (ms), Infinity while the length is unknown. */
 export const lastPosition = (durationS) =>

@@ -3144,6 +3144,7 @@ Edits of a track's cue list (`cues.items` of /api/track-edits), pure.
 - `MAX_NAME()`
 - `END_TOLERANCE_MS()` — Rekordbox knows the length in whole seconds; a cue may sit this far behind it.
 - `slotLetter()`
+- `newCueId()`
 - `sameCues()` — export const lastPosition = (durationS) => durationS > 0 ?
 - `withReadonly()` — `items` with the read-only cues of `source`.
 - `addCue()` — New hot cue (`slot` 0-7) or memory cue (`slot` -1), with `out_ms` as a loop.
@@ -3163,7 +3164,9 @@ Key matching of the Track-Editor page.
 
 Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 
-- `openIndex()` — export function formatClock(seconds) { const ms = Math.max(0, Math.round((Number(seconds) || 0) * 1…
+- `formatBeats()` — export function formatClock(seconds) { const ms = Math.max(0, Math.round((Number(seconds) || 0) * 1…
+- `editorTrackId()`
+- `openIndex()` — Index of the open track `id` in the shown order, or -1.
 - `neighbourIndex()` — Index of the track `dir` (-1 / 1) steps from the open one in the shown order, or -1.
 - `openStep()` — What opening `next` changes while track `openId` is shown.
 - `libraryKeyOf()` — Key of the loaded library, '' without one.
@@ -3171,8 +3174,20 @@ Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 - `followLibrary()` — `{ last, now, serial }` after the library key became `key`.
 - `flattenPlaylists()` — export function refreshRows(rows, library) { const byId = new Map((library || []).map((t) => [edito…
 - `gridNotice()` — export function gridEntries(grid) { if (grid?.state !== 'ok') return []; return (grid.items || []).…
-- `sourceLabel()` — export function cueNotice(cues, none) { if (!cues || cues.state === 'loading') return 'Cues loading…
-- `needsPoll()` — export const isSettled = (state, attempt) => state.attempt === attempt && (state.status === 'error'…
+- `canEditCues()` — export function cueNotice(cues, none) { if (!cues || cues.state === 'loading') return 'Cues loading…
+- `withLocalCues()` — export const isDiscarding = (entry) => entry.op === 'discard' && (entry.status === 'waiting' || ent…
+- `isBaseChanged()` — Rekordbox changed the cues after they were edited here.
+- `editStatus()` — Line in the header: `{ text, tone, detail, action }`.
+- `editedTracks()` — Stored edits (`rows` of `GET /api/track-edits`) with what the save queue knows better: Map of track…
+- `isSettled()` — export function sourceLabel(edits, libraryMode) { if (!edits) return ''; const { cues, grid } = edi…
+
+### `frontend/src/components/trackEditor/editorStore.js`
+
+The one save queue and the one undo history of the app: they outlive a track change and
+
+- `editHistory()`
+- `historyKey()`
+- `saveQueue()`
 
 ### `frontend/src/components/trackEditor/history.js`
 
@@ -3193,6 +3208,13 @@ Loop and beat arithmetic of the Track-Editor page, pure.
 - `stepLength()` — export function loopBeats(beats, loop) { if (loop.in === null || loop.out === null || !hasTempo(bea…
 - `setLoopIn()` — export function resizeLoop(beats, loop, dir, duration) { const now = loopBeats(beats, loop); if (no…
 - `leavesLoop()` — export function setLoopOut(loop, time) { if (loop.in === null) return { error: 'Set the loop start …
+- `pointAt()` — export const engineOut = (loop, duration) => duration ?
+
+### `frontend/src/components/trackEditor/markerDrag.js`
+
+Dragging a cue on the wave with the pointer.
+
+- `makeDraggable()` — Lets `handle` (a flag or triangle) drag its cue at `start` (s).
 
 ### `frontend/src/components/trackEditor/openTrackEditor.js`
 
@@ -3214,6 +3236,18 @@ Saves the cue lists of the Track-Editor page (`/api/track-edits`), pure: client,
 ### `frontend/src/components/trackEditor/trackEditor.test.js`
 
 *(no module docstring)*
+
+### `frontend/src/components/trackEditor/useCueEditing.js`
+
+What the user does to the cue list of the open track.
+
+- `useCueEditing()` — What the user does to the cue list of the open track.
+
+### `frontend/src/components/trackEditor/useEditedTracks.js`
+
+Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the same Map until one is added or removed.
+
+- `useEditedTracks()` — Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the …
 
 ### `frontend/src/components/trackEditor/useTrackEditorKeys.js`
 
@@ -4051,15 +4085,19 @@ WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared acro
 
 ### `frontend/src/components/trackEditor/CueList.jsx`
 
-*(no module docstring)*
+Memory cues and memory loops, plus hot cues past H that have no pad.
 
 ### `frontend/src/components/trackEditor/CuePads.jsx`
+
+Hot cues A-H.
+
+### `frontend/src/components/trackEditor/EditorHeader.jsx`
 
 *(no module docstring)*
 
 ### `frontend/src/components/trackEditor/EditorTrackList.jsx`
 
-Track list of the page: the Collection, one playlist, or the list a track was opened from elsewhere (`opened`: `{ tracks, playlistId, seria…
+*(no module docstring)*
 
 - `COLLECTION()`
 - `OPENED()`

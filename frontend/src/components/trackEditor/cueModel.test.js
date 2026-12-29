@@ -12,11 +12,14 @@ import {
 } from './cueModel.js';
 import { createHistory } from './history.js';
 import {
+    NO_LOOP,
     beatLoop,
     engineOut,
     leavesLoop,
     loopBeats,
     nearestBeat,
+    newCuePosition,
+    pointAt,
     resizeLoop,
     setLoopIn,
     setLoopOut,
@@ -198,4 +201,31 @@ test('loops: a beat loop follows the grid, also over a tempo change', () => {
     assert.equal(resizeLoop(BEATS, { ...loop, on: false }, 1, 60).loop.on, false);
     assert.deepEqual([stepLength(16, 1), stepLength(32, 1), stepLength(0.5, -1)], [32, 32, 0.5]);
     assert.equal(stepLength(3, 1), 8);
+});
+
+test('new points: on a beat with quantize, also between two frames while playing', () => {
+    const beats = [0, 0.5, 1, 1.5].map((time) => ({ time }));
+    assert.equal(pointAt(beats, 0.71, true), 0.5);
+    assert.equal(pointAt(beats, 0.76, true), 1);
+    assert.equal(pointAt(beats, 0.71, false), 0.71);
+    assert.equal(pointAt([], 0.71, true), 0.71);
+});
+
+test('loops: a jump outside leaves it, a cue set with it on stores it', () => {
+    const loop = { in: 1, out: 3, on: true };
+    assert.deepEqual(
+        [0.9, 1, 2.999, 3, 9].map((t) => leavesLoop(loop, t)),
+        [true, false, false, true, true]
+    );
+    assert.equal(leavesLoop({ ...loop, on: false }, 9), false);
+    assert.equal(leavesLoop(NO_LOOP, 9), false);
+    assert.deepEqual(newCuePosition(loop, 2), { in_ms: 1000, out_ms: 3000 });
+    assert.deepEqual(newCuePosition({ ...loop, on: false }, 2.0004), {
+        in_ms: 2000,
+        out_ms: null,
+    });
+    assert.deepEqual(newCuePosition({ in: 1, out: null, on: false }, 2), {
+        in_ms: 2000,
+        out_ms: null,
+    });
 });

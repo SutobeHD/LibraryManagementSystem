@@ -107,3 +107,12 @@ export const leavesLoop = (loop, time) =>
 /** Out for the engine, which has to see the playhead pass it. */
 export const engineOut = (loop, duration) =>
     duration ? Math.min(loop.out, duration - END_MARGIN_S) : loop.out;
+
+/** Where a new point goes: with `quantize` onto the beat next to `time`. */
+export const pointAt = (beats, time, quantize) => (quantize ? nearestBeat(beats, time) : time);
+
+/** `{ in_ms, out_ms }` of a cue set now: the loop that is on, else the point at `time`. */
+export const newCuePosition = (loop, time) =>
+    loop.on && loop.out !== null
+        ? { in_ms: Math.round(loop.in * MS), out_ms: Math.round(loop.out * MS) }
+        : { in_ms: Math.round(time * MS), out_ms: null };

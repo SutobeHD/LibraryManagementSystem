@@ -9,12 +9,17 @@ import computeBeats from '../waveform/computeBeats.js';
 import { buildMarkers, cueColor, namesThatFit } from './cueMarkers.js';
 import { editorKeyAction, focusIsElsewhere, stepTime } from './editorKeys.js';
 import {
+    canEditCues,
     cueNotice,
+    editStatus,
+    editedTracks,
     flattenPlaylists,
     followLibrary,
+    formatBeats,
     formatClock,
     gridEntries,
     gridNotice,
+    isBaseChanged,
     isSettled,
     libraryKeyOf,
     libraryStep,
@@ -24,7 +29,9 @@ import {
     openStep,
     refreshRows,
     sourceLabel,
+    withLocalCues,
 } from './editorModel.js';
+import { makeDraggable } from './markerDrag.js';
 import { isEditorList, onOpenTrackEditor, openTrackEditor } from './openTrackEditor.js';
 
 const key = (over) => ({ key: '', code: '', ...over });
@@ -44,11 +51,15 @@ test('keys: letters by key, digits by code, modifiers are left alone', () => {
         dir: 1,
         unit: 'bar',
     });
-    assert.deepEqual(editorKeyAction(key({ key: '1', code: 'Digit1' })), { type: 'jump', slot: 0 });
-    assert.deepEqual(editorKeyAction(key({ key: '8', code: 'Digit8' })), { type: 'jump', slot: 7 });
+    assert.deepEqual(editorKeyAction(key({ key: '1', code: 'Digit1' })), { type: 'pad', slot: 0 });
+    assert.deepEqual(editorKeyAction(key({ key: '8', code: 'Digit8' })), { type: 'pad', slot: 7 });
     assert.equal(editorKeyAction(key({ key: '9', code: 'Digit9' })), null);
     // Shift+1 on a German keyboard types "!".
-    assert.equal(editorKeyAction(key({ key: '!', code: 'Digit1', shiftKey: true })), null);
+    assert.deepEqual(editorKeyAction(key({ key: '!', code: 'Digit1', shiftKey: true })), {
+        type: 'clear',
+        slot: 0,
+    });
+    assert.equal(editorKeyAction(key({ key: '1', code: 'Digit1', ctrlKey: true })), null);
     assert.deepEqual(editorKeyAction(key({ key: 'Q', code: 'KeyQ' })), { type: 'quantize' });
     assert.deepEqual(editorKeyAction(key({ key: 'PageUp' })), { type: 'track', dir: -1 });
     // "+" sits on BracketRight there, "-" on Slash.
@@ -59,6 +70,28 @@ test('keys: letters by key, digits by code, modifiers are left alone', () => {
     assert.deepEqual(editorKeyAction(key({ key: '-', code: 'Slash' })), { type: 'zoom', dir: -1 });
     assert.equal(editorKeyAction(key({ key: 'q', ctrlKey: true })), null);
     assert.equal(editorKeyAction(key({ key: 'z', code: 'KeyY' })), null);
+});
+
+test('keys: cues, loops, undo and redo; a held key does its thing once', () => {
+    const single = { m: 'memory', i: 'loopIn', O: 'loopOut', l: 'loop', Delete: 'remove' };
+    for (const [name, type] of Object.entries(single)) {
+        assert.deepEqual(editorKeyAction(key({ key: name })), { type });
+        assert.deepEqual(editorKeyAction(key({ key: name, repeat: true })), { type: 'none' });
+        assert.equal(editorKeyAction(key({ key: name, ctrlKey: true })), null);
+    }
+    assert.deepEqual(editorKeyAction(key({ key: '3', code: 'Digit3', repeat: true })), {
+        type: 'none',
+    });
+    // By letter: a German keyboard has Z where an English one has Y.
+    const ctrl = (over) => editorKeyAction(key({ ctrlKey: true, ...over }));
+    assert.deepEqual(ctrl({ key: 'z', code: 'KeyY' }), { type: 'undo' });
+    assert.deepEqual(ctrl({ key: 'y', code: 'KeyZ' }), { type: 'redo' });
+    assert.deepEqual(ctrl({ key: 'Z', shiftKey: true }), { type: 'redo' });
+    assert.deepEqual(ctrl({ key: 'z', repeat: true }), { type: 'undo' });
+    assert.deepEqual(editorKeyAction(key({ key: 'z', metaKey: true })), { type: 'undo' });
+    // AltGr arrives as Ctrl+Alt.
+    assert.equal(ctrl({ key: 'z', altKey: true }), null);
+    assert.equal(ctrl({ key: 'Y', shiftKey: true }), null);
 });
 
 test('keys: a text field, menu or dialog keeps them, the page and the nav do not', () => {
@@ -285,14 +318,189 @@ test('status texts', () => {
     assert.equal(formatClock(347.82), '05:47.820');
     assert.equal(formatClock(59.9999), '01:00.000');
     assert.equal(formatClock(undefined), '00:00.000');
+    assert.deepEqual([0.5, 1, 16].map(formatBeats), ['1/2 beat', '1 beat', '16 beats']);
     const edits = { cues: { state: 'ok', source: 'rekordbox', cue_source: 'mirror' } };
     assert.equal(sourceLabel(edits, 'live'), 'From Rekordbox');
     assert.equal(sourceLabel(edits, 'xml'), 'From Rekordbox XML');
-    assert.equal(sourceLabel({ cues: { source: 'app' } }, 'live'), 'Edited in this app');
+    assert.equal(
+        sourceLabel({ cues: { source: 'app' } }, 'live'),
+        'Saved in this app - not in Rekordbox or on USB yet'
+    );
     assert.equal(cueNotice({ state: 'error' }, 'No cues'), 'Cues could not be read');
     assert.equal(cueNotice({ state: 'ok' }, 'No cues'), 'No cues');
     assert.equal(needsPoll({ cues: { state: 'ok' }, grid: { state: 'loading' } }), true);
     assert.equal(needsPoll(edits), false);
+});
+
+const APP_CUES = {
+    state: 'ok',
+    source: 'app',
+    cue_source: 'mirror',
+    base_cue_source: 'mirror',
+    base_token: 't',
+    current_token: 't',
+    base_changed: false,
+    items: [{ id: 'a' }],
+};
+
+test('header: tells saving, saved, not saved and changed in Rekordbox apart', () => {
+    const edits = { cues: APP_CUES };
+    const text = (over) => {
+        const { text: line, tone, action } = editStatus({ edits, libraryMode: 'live', ...over });
+        return [line, tone, action];
+    };
+    const saved = ['Saved in this app - not in Rekordbox or on USB yet', 'app', ''];
+    assert.deepEqual(text({ entry: null }), saved);
+    assert.deepEqual(text({ entry: { dirty: false, status: 'idle' } }), saved);
+    for (const status of ['idle', 'waiting', 'saving'])
+        assert.deepEqual(text({ entry: { dirty: true, status } }), ['Saving...', '', '']);
+    for (const status of ['failed', 'stuck'])
+        assert.deepEqual(text({ entry: { dirty: true, status } }), ['Not saved', 'bad', 'retry']);
+    assert.deepEqual(text({ entry: { dirty: true, status: 'conflict' } }), [
+        'Not saved',
+        'bad',
+        'choose',
+    ]);
+    // Nothing is being sent while no library is open.
+    assert.deepEqual(text({ entry: { dirty: true, status: 'waiting' }, isOpen: false }), [
+        'Not saved',
+        'bad',
+        '',
+    ]);
+    assert.deepEqual(text({ edits: { cues: { ...APP_CUES, base_changed: true } } }), [
+        'Changed in Rekordbox since your edit',
+        'warn',
+        'choose',
+    ]);
+    assert.deepEqual(text({ edits: { cues: { ...APP_CUES, source: 'rekordbox' } } }), [
+        'From Rekordbox',
+        '',
+        '',
+    ]);
+    assert.equal(text({ edits: null })[0], '');
+});
+
+test('header: another cue source counts as changed only with another state', () => {
+    assert.equal(isBaseChanged(APP_CUES), false);
+    assert.equal(isBaseChanged({ ...APP_CUES, base_changed: true }), true);
+    const other = { ...APP_CUES, base_cue_source: 'db' };
+    assert.equal(isBaseChanged(other), false);
+    assert.equal(isBaseChanged({ ...other, current_token: 'u' }), true);
+    assert.equal(isBaseChanged({ ...other, current_token: null }), false);
+    assert.equal(isBaseChanged({ ...other, current_token: 'u', source: 'rekordbox' }), false);
+});
+
+test('an answer of GET shows the cues made here, once they were read', () => {
+    const mine = [{ id: 'b' }];
+    const edits = { track: 1, cues: { ...APP_CUES, source: 'rekordbox' }, grid: 2 };
+    assert.equal(withLocalCues(edits, null), edits);
+    const shown = withLocalCues(edits, { items: mine, part: edits.cues });
+    assert.equal(shown.cues.items, mine);
+    assert.equal(shown.grid, 2);
+    const none = { cues: { state: 'none', items: [] } };
+    assert.equal(withLocalCues(none, { items: mine, part: none.cues }).cues.state, 'ok');
+    assert.equal(withLocalCues(none, { items: [], part: none.cues }).cues.state, 'none');
+    for (const state of ['loading', 'error']) {
+        const unread = { cues: { state, items: [] } };
+        assert.equal(withLocalCues(unread, { items: mine, part: null }), unread);
+        assert.equal(canEditCues(unread.cues), false);
+    }
+});
+
+test('list: a dot for stored cue edits, the save queue knows the newest', () => {
+    const row = (content_id, name, rev) => ({ content_id, parts: [{ part: name, rev }] });
+    const rows = [row('1', 'cues', 3), row('2', 'grid', 1), row(4, 'cues', 5)];
+    assert.deepEqual(
+        [...editedTracks(rows, new Map())],
+        [
+            ['1', { rev: 3, unsaved: false }],
+            ['4', { rev: 5, unsaved: false }],
+        ]
+    );
+    const marks = new Map([
+        ['1', 'none'],
+        ['4', 'unsaved'],
+        ['9', 'edited'],
+    ]);
+    assert.deepEqual(
+        [...editedTracks(rows, marks)],
+        [
+            ['4', { rev: 5, unsaved: true }],
+            ['9', { rev: null, unsaved: false }],
+        ]
+    );
+});
+
+/** A handle at 10 s on a wave of 10 px a second, and what a drag of it reports. */
+async function dragged(run) {
+    const before = globalThis.window;
+    globalThis.window = new EventTarget();
+    try {
+        const seen = [];
+        const handle = new EventTarget();
+        handle.setPointerCapture = () => {};
+        const cancel = makeDraggable(handle, {
+            start: 10,
+            timeAt: (x) => x / 10,
+            snap: (time, free) => (free ? time : Math.round(time)),
+            show: (time) => seen.push(`show ${time}`),
+            onStart: () => seen.push('start'),
+            onEnd: () => seen.push('end'),
+            onDrop: (time) => seen.push(`drop ${time}`),
+            onClick: () => seen.push('click'),
+        });
+        const fire = (type, over) =>
+            handle.dispatchEvent(Object.assign(new Event(type), { button: 0, ...over }));
+        const press = (name) =>
+            window.dispatchEvent(
+                Object.assign(new Event('keydown', { cancelable: true }), { key: name })
+            );
+        run({ fire, press, cancel });
+        // The guard against the click after a drag goes with a timer.
+        await new Promise((done) => setTimeout(done, 1));
+        return seen;
+    } finally {
+        globalThis.window = before;
+    }
+}
+
+test('drag: snaps while it moves, reports the release only', async () => {
+    // Grabbed 0.2 s beside the cue: that distance stays.
+    const seen = await dragged(({ fire }) => {
+        fire('pointerdown', { clientX: 102 });
+        fire('pointermove', { clientX: 104 });
+        fire('pointermove', { clientX: 125 });
+        fire('pointermove', { clientX: 125, altKey: true });
+        fire('pointerup');
+    });
+    assert.deepEqual(seen, ['start', 'show 12', 'show 12.3', 'show 10', 'end', 'drop 12.3']);
+});
+
+test('drag: a press without a move is a click, Escape and a redraw put the cue back', async () => {
+    const click = await dragged(({ fire }) => {
+        fire('pointerdown', { clientX: 100 });
+        fire('pointermove', { clientX: 103 });
+        fire('pointerup');
+        fire('click');
+    });
+    assert.deepEqual(click, ['click']);
+    const back = ['start', 'show 20', 'show 10', 'end'];
+    for (const end of [({ press }) => press('Escape'), ({ cancel }) => cancel()]) {
+        const seen = await dragged((h) => {
+            h.fire('pointerdown', { clientX: 100 });
+            h.fire('pointermove', { clientX: 200 });
+            end(h);
+            h.fire('pointermove', { clientX: 300 });
+            h.fire('pointerup');
+        });
+        assert.deepEqual(seen, back);
+    }
+    const right = await dragged(({ fire }) => {
+        fire('pointerdown', { clientX: 100, button: 2 });
+        fire('pointermove', { clientX: 200, button: 2 });
+        fire('pointerup', { button: 2 });
+    });
+    assert.deepEqual(right, []);
 });
 
 test('window events: open a track with its list; other views pause', () => {

@@ -1,12 +1,14 @@
 import React from 'react';
 import { Repeat } from 'lucide-react';
-import { slotLetter } from './cueModel';
-import { formatClock } from './editorModel';
+import { HOT_CUE_SLOTS, slotLetter } from './cueModel';
+import { formatBeats, formatClock } from './editorModel';
+import { loopBeats } from './loopModel';
 
-const PAD_COUNT = 8;
-
-/** Hot cues A-H; a click jumps. */
-const CuePads = ({ markers, notice, onJump }) => {
+/**
+ * Hot cues A-H. A click jumps to the cue (`onJump`) or sets an empty pad (`onSet(slot)`),
+ * Shift+click clears it (`onClear(slot)`). `beats`: the grid, for the length of a loop.
+ */
+const CuePads = ({ markers, beats, notice, locked, selectedId, onJump, onSet, onClear }) => {
     const bySlot = new Map(markers.filter((m) => m.kind === 'hot').map((m) => [m.slot, m]));
     return (
         <section className="w-[300px] shrink-0 flex flex-col border-r border-line-subtle">
@@ -17,26 +19,33 @@ const CuePads = ({ markers, notice, onJump }) => {
                 )}
             </h2>
             <div className="flex-1 min-h-0 grid grid-cols-4 grid-rows-2 gap-[6px] px-[10px] pb-[10px]">
-                {Array.from({ length: PAD_COUNT }, (_, slot) => {
+                {Array.from({ length: HOT_CUE_SLOTS }, (_, slot) => {
                     const m = bySlot.get(slot);
                     const letter = slotLetter(slot);
                     if (!m) {
                         return (
-                            <div
+                            <button
                                 key={slot}
-                                className="rounded-mx-sm border border-dashed border-line-subtle p-[6px] text-[13px] font-semibold text-ink-placeholder"
+                                type="button"
+                                disabled={locked}
+                                onClick={() => onSet(slot)}
+                                title={`Set hot cue ${letter} at the playhead (key ${slot + 1})`}
+                                className="rounded-mx-sm border border-dashed border-line-subtle p-[6px] flex items-start text-[13px] leading-none font-semibold text-ink-placeholder enabled:hover:bg-mx-hover enabled:hover:text-ink-secondary transition-colors"
                             >
                                 {letter}
-                            </div>
+                            </button>
                         );
                     }
+                    const length =
+                        m.end === null ? null : loopBeats(beats, { in: m.start, out: m.end });
                     return (
                         <button
                             key={slot}
                             type="button"
-                            onClick={() => onJump(m)}
-                            title={`${letter}  ${m.name || formatClock(m.start)}  (key ${slot + 1})`}
-                            className="relative min-w-0 rounded-mx-sm p-[6px] flex flex-col text-left hover:brightness-125 transition-[filter]"
+                            aria-pressed={m.id === selectedId}
+                            onClick={(e) => (e.shiftKey ? onClear(slot) : onJump(m))}
+                            title={`${letter}  ${m.name || formatClock(m.start)}  (key ${slot + 1}, Shift clears)`}
+                            className="relative min-w-0 aria-pressed:ring-1 aria-pressed:ring-ink-secondary rounded-mx-sm p-[6px] flex flex-col text-left hover:brightness-125 transition-[filter]"
                             style={{
                                 borderLeft: `3px solid ${m.color}`,
                                 background: `color-mix(in srgb, ${m.color} 11%, var(--mx-card))`,
@@ -58,6 +67,11 @@ const CuePads = ({ markers, notice, onJump }) => {
                             <span className="mt-1 text-[11px] text-ink-primary truncate w-full">
                                 {m.name}
                             </span>
+                            {length !== null && (
+                                <span className="text-[10px] text-ink-muted truncate w-full">
+                                    {formatBeats(length)}
+                                </span>
+                            )}
                             <span className="mt-auto text-[10px] font-mono text-ink-secondary">
                                 {formatClock(m.start)}
                             </span>

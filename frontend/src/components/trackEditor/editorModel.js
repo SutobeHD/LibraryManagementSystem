@@ -1,6 +1,8 @@
 // Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 import { baseOf } from '../../utils/rowOverrides.js';
 
+const SAVED_HERE = 'Saved in this app - not in Rekordbox or on USB yet';
+
 /** Seconds -> "05:47.820" (minutes run past 59: "72:10.000"). */
 export function formatClock(seconds) {
     const ms = Math.max(0, Math.round((Number(seconds) || 0) * 1000));
@@ -9,6 +11,10 @@ export function formatClock(seconds) {
     const pad = (n, len) => String(n).padStart(len, '0');
     return `${pad(m, 2)}:${pad(s, 2)}.${pad(ms % 1000, 3)}`;
 }
+
+/** Length in beats -> "16 beats", "1/2 beat", "3.02 beats". */
+export const formatBeats = (beats) =>
+    `${beats === 0.5 ? '1/2' : beats} ${beats <= 1 ? 'beat' : 'beats'}`;
 
 export const editorTrackId = (t) => String(t?.id || t?.ID || '');
 
@@ -128,11 +134,82 @@ export function cueNotice(cues, none) {
     return none;
 }
 
+/** The cues were read, so a list made from them is complete. */
+export const canEditCues = (cues) => cues?.state === 'ok' || cues?.state === 'none';
+
+/** The edits of `entry` are on their way out: nothing to build on until they are gone. */
+export const isDiscarding = (entry) =>
+    entry.op === 'discard' && (entry.status === 'waiting' || entry.status === 'saving');
+
+/** The answer of GET with the cues of the save queue's `entry` in place of its own. */
+export function withLocalCues(edits, entry) {
+    if (!entry || !canEditCues(edits?.cues)) return edits;
+    const part = entry.part || edits.cues;
+    const state = entry.items.length ? 'ok' : part.state;
+    return { ...edits, cues: { ...part, state, items: entry.items } };
+}
+
+/**
+ * Rekordbox changed the cues after they were edited here. With another cue source than
+ * the edit's the server cannot tell; two different states then count as changed.
+ */
+export function isBaseChanged(cues) {
+    if (cues?.source !== 'app') return false;
+    if (cues.base_changed) return true;
+    return (
+        cues.base_cue_source !== cues.cue_source &&
+        !!cues.current_token &&
+        cues.base_token !== cues.current_token
+    );
+}
+
+/**
+ * Line in the header: `{ text, tone, detail, action }`. `tone` 'bad' for an edit that is
+ * not saved, 'warn' for one that needs a decision, 'app' for a saved one. `action` is
+ * 'retry', 'choose' (keep the edits or take the other state) or ''. `isOpen`: the
+ * library of `entry` is the open one.
+ */
+export function editStatus({ edits, entry, libraryMode, isOpen = true }) {
+    const line = (text, tone = '', action = '', detail = '') => ({ text, tone, action, detail });
+    if (entry?.dirty) {
+        if (entry.status === 'conflict') return line('Not saved', 'bad', 'choose', entry.message);
+        if (entry.status === 'failed' || entry.status === 'stuck')
+            return line('Not saved', 'bad', 'retry', entry.message);
+        return isOpen ? line('Saving...') : line('Not saved', 'bad', '', 'No library is loaded');
+    }
+    if (isBaseChanged(edits?.cues))
+        return line(
+            'Changed in Rekordbox since your edit',
+            'warn',
+            'choose',
+            'Click to keep your edits or to take the Rekordbox state'
+        );
+    const text = sourceLabel(edits, libraryMode);
+    return line(text, text === SAVED_HERE ? 'app' : '');
+}
+
+/**
+ * Stored edits (`rows` of `GET /api/track-edits`) with what the save queue knows better:
+ * Map of track id to `{ rev, unsaved }`.
+ */
+export function editedTracks(rows, marks) {
+    const edited = new Map();
+    for (const row of rows) {
+        const part = row.parts.find((p) => p.part === 'cues');
+        if (part) edited.set(String(row.content_id), { rev: part.rev, unsaved: false });
+    }
+    marks.forEach((mark, id) => {
+        if (mark === 'none') edited.delete(id);
+        else edited.set(id, { rev: edited.get(id)?.rev ?? null, unsaved: mark === 'unsaved' });
+    });
+    return edited;
+}
+
 /** Where the shown cues come from. */
 export function sourceLabel(edits, libraryMode) {
     if (!edits) return '';
     const { cues, grid } = edits;
-    if (cues?.source === 'app' || grid?.source === 'app') return 'Edited in this app';
+    if (cues?.source === 'app' || grid?.source === 'app') return SAVED_HERE;
     const xml =
         libraryMode === 'xml' || cues?.cue_source === 'xml' || cues?.base_cue_source === 'xml';
     return xml ? 'From Rekordbox XML' : 'From Rekordbox';

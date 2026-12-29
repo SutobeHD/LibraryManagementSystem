@@ -4,7 +4,7 @@ import api, { fetchLibraryTracks } from '../../api/api';
 import { onLibraryTracksChanged } from '../../utils/libraryEvents';
 import { SEARCH_SYNTAX_HINT, filterTracks } from '../../utils/trackSearch';
 import TrackTable from '../TrackTable';
-import { flattenPlaylists } from './editorModel';
+import { editorTrackId, flattenPlaylists } from './editorModel';
 import { EDITOR_LIST_PREFIX } from './openTrackEditor';
 
 export const COLLECTION = 'collection';
@@ -15,10 +15,24 @@ const MIN_WIDTH = 520;
 const NO_TRACKS = [];
 const INDENT = '\u00a0\u00a0';
 
+/** Behind the time: the track has cue edits that are only in this app. */
+const EditDot = ({ mark }) => {
+    if (!mark) return null;
+    const text = mark.unsaved ? 'Cue edits not saved yet' : 'Cues edited in this app';
+    return (
+        <span
+            role="img"
+            aria-label={text}
+            title={text}
+            className="block w-[6px] h-[6px] mx-auto rounded-full bg-info"
+        />
+    );
+};
+
 /**
  * Track list of the page: the Collection, one playlist, or the list a track was opened
  * from elsewhere (`opened`: `{ tracks, playlistId, serial }`). `libraryKey` is '' until a library
- * is loaded and changes with it.
+ * is loaded and changes with it. `edited` is the Map of useEditedTracks.
  */
 const EditorTrackList = ({
     libraryKey,
@@ -27,6 +41,7 @@ const EditorTrackList = ({
     opened,
     markedId,
     markedRow,
+    edited,
     onOpen,
     onOpenStudio,
     onSorted,
@@ -98,6 +113,18 @@ const EditorTrackList = ({
 
     const openedName = playlists.find((p) => p.id === String(opened?.playlistId))?.name;
 
+    const dotColumn = useMemo(
+        () => [
+            {
+                id: 'edited',
+                label: '',
+                width: '20px',
+                render: (t) => <EditDot mark={edited.get(editorTrackId(t))} />,
+            },
+        ],
+        [edited]
+    );
+
     // Not memoised itself, and the page re-renders on every play / pause.
     const table = useMemo(
         () => (
@@ -112,12 +139,23 @@ const EditorTrackList = ({
                 minWidth={MIN_WIDTH}
                 markedId={markedId}
                 markedRow={markedRow}
+                customColumns={dotColumn}
                 onEditTrack={onOpen}
                 onOpenStudio={onOpenStudio}
                 onSortedTracksChange={onSorted}
             />
         ),
-        [source, opened?.serial, shown, markedId, markedRow, onOpen, onOpenStudio, onSorted]
+        [
+            source,
+            opened?.serial,
+            shown,
+            markedId,
+            markedRow,
+            dotColumn,
+            onOpen,
+            onOpenStudio,
+            onSorted,
+        ]
     );
 
     return (

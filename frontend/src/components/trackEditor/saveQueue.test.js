@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { flushBeforeClose, registerCloseFlush } from '../../utils/closeFlush.js';
+import { addCue } from './cueModel.js';
+import { createHistory } from './history.js';
 import { createSaveQueue } from './saveQueue.js';
 
 const LIB = 'live|C:/a/master.db';
@@ -169,6 +171,28 @@ test('queue: back to the original is saved too, and the entry is Rekordbox again
     await s.answer(part(A, { rev: 2, source: 'rekordbox' }));
     assert.equal(s.entry().part.source, 'rekordbox');
     assert.deepEqual([...s.queue.marks(LIB)], [['1', 'none']]);
+});
+
+test('undo to the start sends the original list, redo the edit again', async () => {
+    const s = setup();
+    const history = createHistory();
+    s.queue.adopt(LIB, '1', part(A, { source: 'rekordbox' }));
+    const { items } = addCue(A, { id: 'app-1', slot: 2, in_ms: 5, out_ms: null }, 100);
+    history.push('1', s.entry().items);
+    s.queue.edit(LIB, '1', items);
+    await tick();
+    await s.answer(part(items, { rev: 1 }));
+    s.queue.edit(LIB, '1', history.undo('1', s.entry().items));
+    await tick();
+    assert.deepEqual(s.calls.at(-1).body.items, A);
+    await s.answer(part(A, { rev: 2, source: 'rekordbox' }));
+    assert.equal(s.entry().part.source, 'rekordbox');
+    assert.deepEqual(history.can('1'), { undo: false, redo: true });
+    s.queue.edit(LIB, '1', history.redo('1', s.entry().items));
+    await tick();
+    assert.deepEqual(s.calls.at(-1).body, { rev: 2, base_token: 't0', items });
+    // The history was not taken for the answer of someone else.
+    assert.deepEqual(s.events, []);
 });
 
 test('queue: 503, 401 and no answer try again after a pause, at once when the backend is back', async () => {

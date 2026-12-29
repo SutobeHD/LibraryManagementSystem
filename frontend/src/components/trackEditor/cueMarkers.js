@@ -1,8 +1,10 @@
 import { HOT_CUE_COLORS } from '../../audio/dawState/helpers.js';
 import { slotLetter } from './cueModel.js';
+import { makeDraggable } from './markerDrag.js';
 
 // Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a
-// small triangle at the bottom edge, a loop a shaded range.
+// small triangle at the bottom edge, a loop a shaded range. Flag and triangle are the
+// handles: a click jumps, a drag moves the cue.
 
 export const MEMORY_COLOR = 'rgb(255, 255, 255)';
 const LOOP_ALPHA = 0.17;
@@ -12,6 +14,7 @@ const LETTER_PX = 18;
 const NAME_PADDING_PX = 8;
 const NAME_CHAR_PX = 6.2;
 const NAME_MAX_CHARS = 24;
+const TRIANGLE_BOX_PX = 14;
 
 const css = ([r, g, b]) => `rgb(${r}, ${g}, ${b})`;
 const withAlpha = (color, a) => color.replace('rgb(', 'rgba(').replace(')', `, ${a})`);
@@ -36,6 +39,7 @@ export function buildMarkers(items) {
             start: cue.in_ms / 1000,
             end: cue.out_ms != null && cue.out_ms > cue.in_ms ? cue.out_ms / 1000 : null,
             color: cueColor(cue),
+            readonly: !!cue.readonly,
         }))
         .sort((a, b) => a.start - b.start || a.slot - b.slot);
 }
@@ -65,7 +69,7 @@ const div = (style, text = '') => {
     return el;
 };
 
-function buildFlag(marker, onJump) {
+function buildFlag(marker) {
     const flag = div({
         position: 'absolute',
         top: `${FLAG_HEIGHT}px`,
@@ -87,54 +91,92 @@ function buildFlag(marker, onJump) {
     const name = div({ paddingRight: `${NAME_PADDING_PX}px` }, shownName(marker));
     name.style.display = 'none';
     flag.append(letter, name);
-    // A click on the wave below would seek to the pointer instead of the cue.
-    flag.addEventListener('click', (e) => {
-        e.stopPropagation();
-        onJump(marker);
-    });
     return { flag, name };
 }
 
-const buildTriangle = (marker) =>
-    div({
+// The box around the triangle is what the pointer can grab.
+function buildTriangle(marker) {
+    const box = div({
         position: 'absolute',
         bottom: '0',
-        left: '-5px',
-        width: '0',
-        height: '0',
-        borderLeft: '5px solid transparent',
-        borderRight: '5px solid transparent',
-        borderBottom: `8px solid ${marker.color}`,
+        left: `-${TRIANGLE_BOX_PX / 2}px`,
+        width: `${TRIANGLE_BOX_PX}px`,
+        height: `${TRIANGLE_BOX_PX}px`,
+        display: 'flex',
+        alignItems: 'flex-end',
+        justifyContent: 'center',
+        cursor: 'pointer',
+        pointerEvents: 'auto',
+        zIndex: '5',
     });
+    box.title = marker.name || (marker.end === null ? 'Memory cue' : 'Memory loop');
+    box.append(
+        div({
+            width: '0',
+            height: '0',
+            borderLeft: '5px solid transparent',
+            borderRight: '5px solid transparent',
+            borderBottom: `8px solid ${marker.color}`,
+        })
+    );
+    return box;
+}
 
 /**
  * Draws the markers on the regions plugin of a wave that is `ready` (before that a
  * region lands at 0). Returns `{ showNames(fitIds), clear() }`.
+ *
+ * `onJump(marker)` is a click on a handle, `onMove(marker, time)` the release of a drag;
+ * `timeAt`, `snap`, `onStart` and `onEnd` are those of makeDraggable.
  */
-export function drawMarkers(regions, markers, onJump) {
+export function drawMarkers(regions, markers, { onJump, onMove, ...drag }) {
     const names = new Map();
     const drawn = [];
+    const cancels = [];
     const add = (options) => {
         const region = regions.addRegion({ drag: false, resize: false, ...options });
         // Clicks go through to the wave: a loop must not swallow a seek.
         if (region.element) region.element.style.pointerEvents = 'none';
         drawn.push(region);
-        return region.element;
+        return region;
     };
     for (const m of markers) {
-        if (m.end !== null) {
-            add({ start: m.start, end: m.end, color: withAlpha(m.color, LOOP_ALPHA) });
-        }
-        const el = add({ start: m.start, end: m.start, color: m.color });
+        const area =
+            m.end === null
+                ? null
+                : add({ start: m.start, end: m.end, color: withAlpha(m.color, LOOP_ALPHA) });
+        const line = add({ start: m.start, end: m.start, color: m.color });
+        const el = line.element;
         if (!el) continue;
+        let handle = null;
         if (m.kind === 'hot') {
-            const { flag, name } = buildFlag(m, onJump);
+            const { flag, name } = buildFlag(m);
             names.set(m.id, name);
-            el.append(flag);
+            handle = flag;
         } else {
             el.style.borderLeft = 'none';
-            el.append(buildTriangle(m));
+            handle = buildTriangle(m);
         }
+        el.append(handle);
+        if (m.readonly) {
+            handle.addEventListener('click', (e) => {
+                e.stopPropagation();
+                onJump(m);
+            });
+            continue;
+        }
+        cancels.push(
+            makeDraggable(handle, {
+                ...drag,
+                start: m.start,
+                show(time) {
+                    line.setOptions({ start: time, end: time });
+                    area?.setOptions({ start: time, end: time + m.end - m.start });
+                },
+                onDrop: (time) => onMove(m, time),
+                onClick: () => onJump(m),
+            })
+        );
     }
     return {
         showNames(fit) {
@@ -143,6 +185,7 @@ export function drawMarkers(regions, markers, onJump) {
             });
         },
         clear() {
+            cancels.forEach((cancel) => cancel());
             drawn.forEach((region) => region.remove());
         },
     };
