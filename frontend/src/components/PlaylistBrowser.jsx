@@ -20,6 +20,7 @@ import { labelPlaylistsSummary } from '../utils/labelPlaylists';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
 import { refreshTracks } from '../utils/trackRefresh';
 import { libraryErrorText } from '../utils/xmlLibrary';
+import { ORDER_LOCKED_HINT, planMove, storedPosition } from '../utils/playlistEntries';
 import { useToast } from './ToastContext';
 import {
     Folder,
@@ -592,17 +593,21 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         }
     };
 
-    const handleRemoveTrack = async (trackId) => {
+    // `row` is the clicked row of `tracks`: the playlist can hold the track more than once.
+    const handleRemoveTrack = async (trackId, row) => {
         if (!selectedPlaylist) return;
         try {
             await api.post('/api/playlists/remove-track', {
                 pid: selectedPlaylist.ID,
                 track_id: trackId,
+                index: storedPosition(tracks, row),
             });
             handleSelect(selectedPlaylist);
             toast.success('Track removed from playlist.');
         } catch (err) {
-            toast.error('Failed to remove track.');
+            console.error('[PlaylistBrowser] remove from playlist failed', err);
+            toast.error(libraryErrorText(err, 'Failed to remove track.'));
+            if (err.response?.status === 409) handleSelect(selectedPlaylist);
         }
     };
 
@@ -780,21 +785,32 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
 
     const currentViewTracks = showCollection ? filteredCollectionTracks : filteredPlaylistTracks;
     const isIntelligentSelected = selectedPlaylist?.Type === '4';
-    const canEditPlaylist = !!selectedPlaylist && !isIntelligentSelected;
+    // A folder lists the union of its playlists: its rows are no entries of its own.
+    const canEditPlaylist =
+        !!selectedPlaylist && !isIntelligentSelected && selectedPlaylist.Type !== '0';
     const canDeleteTracks = libraryStatus?.mode !== 'live';
     const tablePlaylistId = showCollection ? 'COLLECTION' : selectedPlaylist?.ID;
 
-    const handleReorderTrack = (trackId, newIndex) => {
+    const handleReorderTrack = (trackId, newIndex, fromIndex, visibleRows) => {
+        const move = planMove(tracks, visibleRows, fromIndex, newIndex);
+        if (!move) {
+            toast.info(ORDER_LOCKED_HINT);
+            return;
+        }
         api.post('/api/playlists/reorder', {
             pid: selectedPlaylist.ID,
             track_id: trackId,
-            target_index: newIndex,
+            ...move,
         })
             .then(() => {
                 toast.success('Track reordered');
                 handleSelect(selectedPlaylist);
             })
-            .catch(() => toast.error('Reorder failed'));
+            .catch((err) => {
+                console.error('[PlaylistBrowser] reorder failed', err);
+                toast.error(libraryErrorText(err, 'Reorder failed'));
+                if (err.response?.status === 409) handleSelect(selectedPlaylist);
+            });
     };
 
     // Latest handlers behind stable wrappers, so the memoised table below keeps

@@ -28,7 +28,7 @@ from .library_files import (
     keep_dated_copy,
     write_clean_xml,
 )
-from .live_database import LiveRekordboxDB
+from .live_database import LiveRekordboxDB, PlaylistEntryChanged, playlist_entry_place
 from .track_fields import (
     UnknownTrackIds,
     normalise_track_updates,
@@ -1101,33 +1101,44 @@ class RekordboxXMLDB:
         tree.sort(key=lambda x: x.get("Seq", 0))
         return tree
 
-    def remove_track_from_playlist(self, pid, tid):
+    @staticmethod
+    def _playlist_entry_index(tracks: list[dict[str, Any]], tid: str, index: int | None) -> int:
+        """Index of the entry an edit means: the first of ``tid`` (-1: none) or ``index``.
+
+        Raises ``PlaylistEntryChanged`` when ``index`` does not hold that track.
+        """
+        ids = (str(t.get("id") or t.get("TrackID")) for t in tracks)
+        if index is None:
+            return next((i for i, known in enumerate(ids) if known == tid), -1)
+        if not 0 <= index < len(tracks) or list(ids)[index] != tid:
+            raise PlaylistEntryChanged(f"position {index} does not hold track {tid}")
+        return index
+
+    def remove_track_from_playlist(self, pid, tid, index: int | None = None):
         """Remove track tid from playlist pid (does not delete from collection).
 
-        One entry per call, the first: a playlist can hold a track twice. Same as live mode.
+        One entry per call: a playlist can hold a track twice. The first, or the one at
+        0-based ``index``. Same as live mode.
         """
         pid = str(pid)
         tid = str(tid)
-        if pid not in self.playlists_tracks:
+        tracks = self.playlists_tracks.get(pid, [])
+        idx = self._playlist_entry_index(tracks, tid, index)
+        if idx < 0:
             return False
-        tracks = self.playlists_tracks[pid]
-        for i, t in enumerate(tracks):
-            if str(t.get("id") or t.get("TrackID")) == tid:
-                del tracks[i]
-                self._mark_dirty()
-                return True
-        return False
+        del tracks[idx]
+        self._mark_dirty()
+        return True
 
-    def reorder_playlist_track(self, pid, tid, new_index):
-        """Move track tid within playlist pid to position new_index (0-based)."""
+    def reorder_playlist_track(self, pid, tid, new_index, from_index: int | None = None):
+        """Move track tid within playlist pid to position new_index (0-based).
+
+        The first entry of the track moves, or the one at ``from_index``.
+        """
         pid = str(pid)
         tid = str(tid)
-        if pid not in self.playlists_tracks:
-            return False
-        tracks = self.playlists_tracks[pid]
-        idx = next(
-            (i for i, t in enumerate(tracks) if str(t.get("id") or t.get("TrackID")) == tid), -1
-        )
+        tracks = self.playlists_tracks.get(pid, [])
+        idx = self._playlist_entry_index(tracks, tid, from_index)
         if idx < 0:
             return False
         track = tracks.pop(idx)
@@ -1807,9 +1818,25 @@ class RekordboxDB:
             return self.active_db.delete_playlist(pid)
         return False
 
-    def reorder_playlist_track(self, pid: str, tid: str, new_index: int) -> bool:
+    def _backend_entry_place(self, pid: str, index: int, target: int = 0) -> tuple[int, int]:
+        """Positions in ``get_playlist_tracks`` as the backend counts them.
+
+        They differ while streaming tracks are hidden: the backend lists those too.
+        """
+        rows = self.active_db.get_playlist_tracks(pid)
+        listed = {id(t) for t in self._filter_tracks(rows)}
+        shown = [i for i, t in enumerate(rows) if id(t) in listed]
+        return playlist_entry_place(shown, index, target)
+
+    def reorder_playlist_track(
+        self, pid: str, tid: str, new_index: int, from_index: int | None = None
+    ) -> bool:
+        """Move one entry: the first of the track, or the one listed at ``from_index``."""
         if hasattr(self.active_db, "reorder_playlist_track"):
-            return self.active_db.reorder_playlist_track(pid, tid, new_index)
+            if from_index is None:
+                return self.active_db.reorder_playlist_track(pid, tid, new_index)
+            from_index, new_index = self._backend_entry_place(pid, from_index, new_index)
+            return self.active_db.reorder_playlist_track(pid, tid, new_index, from_index=from_index)
         return False
 
     def create_folder(self, name: str, parent_id: str = "ROOT") -> dict[str, Any] | None:
@@ -1896,9 +1923,13 @@ class RekordboxDB:
             return self.active_db.add_track_to_playlist(pid, tid)
         return False
 
-    def remove_track_from_playlist(self, pid: str, tid: str) -> bool:
+    def remove_track_from_playlist(self, pid: str, tid: str, index: int | None = None) -> bool:
+        """Remove one entry: the first of the track, or the one listed at ``index``."""
         if hasattr(self.active_db, "remove_track_from_playlist"):
-            return self.active_db.remove_track_from_playlist(pid, tid)
+            if index is None:
+                return self.active_db.remove_track_from_playlist(pid, tid)
+            place, _ = self._backend_entry_place(pid, index)
+            return self.active_db.remove_track_from_playlist(pid, tid, index=place)
         return False
 
     def get_playlist_children(self, parent_id: str = "ROOT") -> list[dict[str, Any]]:
