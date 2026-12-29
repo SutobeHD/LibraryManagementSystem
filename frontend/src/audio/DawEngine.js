@@ -7,6 +7,7 @@
  */
 
 import { convertFileSrc } from '@tauri-apps/api/core';
+import { apiBaseUrl } from '../api/baseUrl';
 import { log } from '../utils/log';
 
 // ─── ENGINE STATE ──────────────────────────────────────────────────────────────
@@ -29,6 +30,9 @@ const END_CHECK_MS = 50;
 
 // Formats the webview cannot decode from the raw file; /api/audio/stream converts them.
 const BACKEND_ONLY_AUDIO_RE = /\.aiff?$/i;
+
+const backendStreamUrl = (filepath) =>
+    `${apiBaseUrl()}/api/audio/stream?path=${encodeURIComponent(filepath)}`;
 
 // ─── AUDIO CONTEXT LIFECYCLE ───────────────────────────────────────────────────
 
@@ -161,7 +165,7 @@ export async function loadAudio(filepath) {
     }
 
     if (useBackend) {
-        url = `http://localhost:8000/api/audio/stream?path=${encodeURIComponent(filepath)}`;
+        url = backendStreamUrl(filepath);
     }
 
     log.debug('[DawEngine] Loading audio:', filepath);
@@ -175,7 +179,7 @@ export async function loadAudio(filepath) {
             console.warn(
                 `[DawEngine] Asset URL fetch failed (${response.status}), retrying with backend...`
             );
-            const backendUrl = `http://localhost:8000/api/audio/stream?path=${encodeURIComponent(filepath)}`;
+            const backendUrl = backendStreamUrl(filepath);
             log.debug('[DawEngine] Retrying with:', backendUrl);
             response = await fetch(backendUrl);
         }
@@ -204,7 +208,7 @@ export async function loadAudio(filepath) {
         if (!useBackend) {
             console.warn('[DawEngine] Network error with asset URL, retrying with backend:', err);
             try {
-                const backendUrl = `http://localhost:8000/api/audio/stream?path=${encodeURIComponent(filepath)}`;
+                const backendUrl = backendStreamUrl(filepath);
                 log.debug('[DawEngine] Retrying with:', backendUrl);
                 const response = await fetch(backendUrl);
                 if (!response.ok) throw new Error(`Backend fetch failed: ${response.status}`);

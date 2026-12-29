@@ -14,17 +14,16 @@ import {
     setBootstrapPromise,
     setSessionToken,
 } from '../store/authStore';
+import { apiBaseUrl } from './baseUrl';
 import { SC_EXPIRED, SESSION_DEAD, classifyRefreshError } from './scRefreshClassification';
 import { createSessionRecovery, isSessionRejection } from './sessionRecovery';
 import { adoptToken, readCurrentToken } from './sessionToken';
 
 // ─── EC2: Runtime detection of Tauri context ───────────────────────────────────
 // Tauri injects window.__TAURI_INTERNALS__ before the page loads.
-// In browser-preview/dev-server mode we use an empty baseURL and rely on Vite's proxy.
 const isTauri = !!(window.__TAURI_INTERNALS__ || window.__TAURI_METADATA__ || window.__TAURI__);
 
-// EC1/EC2: No trailing slash on baseURL; all route paths start with '/'
-const API_BASE_URL = isTauri ? import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000' : ''; // empty string → browser uses Vite proxy (see vite.config.js)
+const API_BASE_URL = apiBaseUrl();
 
 // ─── Axios Instance ────────────────────────────────────────────────────────────
 const api = axios.create({

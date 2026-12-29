@@ -423,3 +423,30 @@ for (const [action, type, ready] of [
         assert.equal(DawEngine.isPlaying(), false);
     });
 }
+
+test('the backend is asked at the address of the app, not at a fixed port', async () => {
+    const before = answer;
+    const asked = [];
+    answer = (url) => {
+        asked.push(url);
+        return url.startsWith('asset:') ? Promise.reject(new Error('blocked')) : before(url);
+    };
+    const tauri = window.__TAURI_INTERNALS__;
+    try {
+        await DawEngine.loadAudio('C:/a b.aiff');
+        await DawEngine.loadAudio('C:/c.mp3');
+        delete window.__TAURI_INTERNALS__; // a browser: the dev server passes /api on
+        await DawEngine.loadAudio('C:/d.mp3');
+    } finally {
+        window.__TAURI_INTERNALS__ = tauri;
+        answer = before;
+        DawEngine.clearCache();
+    }
+    const stream = '/api/audio/stream?path=C%3A%2F';
+    assert.deepEqual(asked, [
+        `http://127.0.0.1:8000${stream}a%20b.aiff`,
+        'asset://C:/c.mp3',
+        `http://127.0.0.1:8000${stream}c.mp3`,
+        `${stream}d.mp3`,
+    ]);
+});
