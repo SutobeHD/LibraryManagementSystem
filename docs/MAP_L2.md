@@ -2132,6 +2132,7 @@ Hot cues, loops and memory cues for the USB stick's ANLZ files.
 Play history a player recorded on a stick, kept across a re-sync.
 
 - `StickDbUnreadable` — rbox cannot read the stick's exportLibrary.db: whether it held plays is unknown.
+- `StickDbNotOpened` — rbox could not even open the file.
 - `path_key()` — Compare key for a stick path: one spelling per file on FAT32 / exFAT.
 - `HistoryEntry` — One play: list and content row it points at.
 - `StickHistory` — What the stick's exportLibrary.db held before the sync touched it.
@@ -2364,6 +2365,7 @@ Plays of export.pdb a sync would erase, kept on the stick until they are counted
 - `SavedSession` — One list of export.pdb, plays in order.
 - `  SavedSession.keys()`
 - `SavedPlays` — Content of the file.
+- `StickBefore` — What `keep_uncounted_plays` learned about the stick before the sync.
 - `load_saved_plays()` — The kept sessions, None when there is no file.
 - `keep_uncounted_plays()` — Keep the sessions of export.pdb that no count has seen; yields warnings only.
 - `close_rebuilt()` — Close the kept sessions if the sync replaced or removed export.pdb.
@@ -9428,6 +9430,8 @@ A sync empties the history of export.pdb; plays not counted by then stay countab
 - `test_sync_says_which_device_library_file_was_not_written()` — The writers of usb_pdb only log a failure: the sync ended as a success.
 - `test_sync_says_when_the_device_library_step_breaks()`
 - `test_real_sync_warns_first_when_the_plays_cannot_be_kept()`
+- `test_sync_route_names_what_happened_to_the_plays()` — A folder in the place of one of our files: the answer of both syncs says so.
+- `test_damaged_one_library_is_opened_once()` — rbox waits 30 s each time before it says that it cannot open the file.
 - `test_refused_sync_of_a_rekordbox_stick_changes_none_of_its_files()`
 
 ### `tests/test_usb_settings_seed.py`

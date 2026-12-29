@@ -12,6 +12,7 @@ import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -71,7 +72,7 @@ def _around(stick: Path, write: Callable[[], None]) -> list[str]:
         try:
             events.append(next(steps))
         except StopIteration as end:
-            before = end.value
+            before = end.value.pdb
             break
     write()
     usb_saved_plays.close_rebuilt(stick, before)
@@ -626,6 +627,101 @@ def test_real_sync_warns_first_when_the_plays_cannot_be_kept(env, monkeypatch):
     assert events[-1]["stage"] == "complete"
     assert "could not be kept" in events[stages.index("warning")]["message"]
     assert stages.index("warning") < stages.index("pdb")
+
+
+def _route_sync(env: dict, monkeypatch, headers: dict[str, str], sync_type: str) -> dict:
+    """The answer of POST /api/usb/sync for the folder stick of `env`."""
+    from app import main
+    from app.usb_manager import UsbDetector, UsbProfileManager
+    from tests.test_usb_sync_result import _post
+
+    profile = {
+        "device_id": "CLUB",
+        "drive": str(env["stick"]),
+        "label": "CLUB",
+        "filesystem": "FAT32",
+        "sync_playlists": ["p"],
+    }
+    UsbProfileManager._save_all({"profiles": {"CLUB": profile}})
+    monkeypatch.setattr(UsbDetector, "_scan_uncached", classmethod(lambda _cls: []))
+    monkeypatch.setattr(UsbDetector, "_scan_cache", None)
+    active = SimpleNamespace(db_path=str(env["tmp"] / "library.xml"))
+    monkeypatch.setattr(type(main.db), "active_db", active)
+    body = {"device_id": "CLUB", "sync_type": sync_type, "playlist_ids": ["p"]}
+    response = _post(headers, "/api/usb/sync", body)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.mark.parametrize("sync_type", ["playlists", "metadata"])
+@pytest.mark.parametrize(
+    "folder, said, kept",
+    [
+        (".lms-saved-plays.json.tmp", "3 play(s) in 1 list(s) a player recorded", 0),
+        (".lms-saved-plays.json", "The plays earlier syncs kept on the stick could not be read", 3),
+    ],
+    ids=["not written", "not read"],
+)
+def test_sync_route_names_what_happened_to_the_plays(
+    env, monkeypatch, auth_token, sync_type, folder, said, kept
+):
+    """A folder in the place of one of our files: the answer of both syncs says so."""
+    stick = env["stick"]
+    _engine(env, "playlists")
+    ids = _pdb_titles(stick)
+    _play(stick, ("HISTORY 001", [ids["Intro"], ids["Outro"], ids["Intro"]]))
+    (stick / "PIONEER" / folder).mkdir()
+    out = _route_sync(env, monkeypatch, auth_token, sync_type)
+    assert out["status"] == "success", out
+    (warning,) = out["result"]["warnings"]
+    assert warning.startswith(said)
+    assert ("could not be kept" in warning) == (not kept)
+    assert _saved(stick) == ([("HISTORY 001", kept)] if kept else [])
+
+
+@pytest.mark.parametrize(
+    "sync_type, opened",
+    [
+        ("playlists", 1),
+        ("metadata", 2),  # its own comparison of library and stick comes first
+    ],
+)
+@pytest.mark.parametrize("ours", [True, False])
+def test_damaged_one_library_is_opened_once(env, monkeypatch, auth_token, sync_type, opened, ours):
+    """rbox waits 30 s each time before it says that it cannot open the file."""
+    import rbox
+
+    stick = env["stick"]
+    _engine(env, "playlists")
+    _play(stick, ("HISTORY 001", [_pdb_titles(stick)["Intro"]]))
+    if not ours:
+        (stick / "PIONEER" / usb_history.STICK_TRACKS_NAME).unlink()
+    one = _pdb(stick).with_name("exportLibrary.db")
+    damaged = one.read_bytes()[:9000]
+    one.write_bytes(damaged)
+    real = rbox.OneLibrary
+    opens: list[str] = []
+
+    def without_the_wait(path: str):
+        if Path(path).read_bytes() == damaged:
+            opens.append(path)
+            raise RuntimeError("Connection pool error: timed out waiting for connection")
+        return real(path)
+
+    monkeypatch.setattr(rbox, "OneLibrary", without_the_wait)
+    out = _route_sync(env, monkeypatch, auth_token, sync_type)
+    assert out["status"] == "success", out
+    assert len(opens) == opened
+    assert _saved(stick) == [("HISTORY 001", 1)]
+    # Whose library it was, its copy and what the user is told do not depend on that.
+    said = " ".join(out["result"]["warnings"])
+    assert "exportLibrary.db on the stick could not be read" in said
+    backups = list((stick / "PIONEER").glob(f"{usb_history.BACKUP_PREFIX}*"))
+    assert len(backups) == (0 if ours else 1)
+    assert ("held a Rekordbox library" in said) == (not ours)
+    if not ours:
+        (copy,) = backups[0].rglob("exportLibrary.db")
+        assert copy.read_bytes() == damaged
 
 
 def test_refused_sync_of_a_rekordbox_stick_changes_none_of_its_files(env, monkeypatch):

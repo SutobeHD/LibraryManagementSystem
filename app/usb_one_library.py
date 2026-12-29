@@ -1206,6 +1206,8 @@ class OneLibraryUsbWriter:
         # Metadata sync: source track id -> {suffix: {tag key: bytes}} the stick keeps
         # from its previous ANLZ files (categories not synced, see usb_metadata_sync).
         self.anlz_keep: dict[str, dict[str, dict[Any, bytes]]] = {}
+        # Why rbox could not open exportLibrary.db just before this sync ("" = not known).
+        self.stick_not_opened = ""
         # Same shape: cue lists the stick keeps because the library's could not be loaded.
         self._stick_cues: dict[str, usb_cues.FileTags] = {}
         # True once `sync()` knows whose library the stick holds and has copied a foreign
@@ -1383,7 +1385,9 @@ class OneLibraryUsbWriter:
             }
         try:
             origin = usb_history.foreign_library(
-                self.pioneer, {int(row.master_content_id or 0) for row in template_rows}
+                self.pioneer,
+                {int(row.master_content_id or 0) for row in template_rows},
+                self.stick_not_opened,
             )
             if origin.foreign:
                 yield {

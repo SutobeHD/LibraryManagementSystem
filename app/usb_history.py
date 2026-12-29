@@ -93,6 +93,10 @@ class StickDbUnreadable(RuntimeError):
     """rbox cannot read the stick's exportLibrary.db: whether it held plays is unknown."""
 
 
+class StickDbNotOpened(StickDbUnreadable):
+    """rbox could not even open the file. It waits 30 s before it says so."""
+
+
 def _rbox_failure(exc: BaseException) -> bool:
     """rbox raises OneLibraryError, and pyo3's PanicException (a BaseException) on a panic.
 
@@ -455,7 +459,9 @@ def _origin_rows(db_path: Path) -> list[tuple[int, int, str]]:
     raise StickDbUnreadable(reason)
 
 
-def foreign_library(pioneer: Path, own_master_ids: Collection[int]) -> StickOrigin:
+def foreign_library(
+    pioneer: Path, own_master_ids: Collection[int], not_opened: str = ""
+) -> StickOrigin:
     """Whether Rekordbox or another program wrote the library on the stick.
 
     Told by exportLibrary.db: a row whose `master_content_id` is not one of the
@@ -465,7 +471,9 @@ def foreign_library(pioneer: Path, own_master_ids: Collection[int]) -> StickOrig
     one our writer gives. A track whose analysis never reached the stick keeps the
     template's path; without the path memory such a stick is copied once for nothing.
     A stick without that file, or with one rbox cannot read, counts as foreign unless
-    the path memory is there. Changes nothing on the stick. OSError when it cannot be read.
+    the path memory is there. `not_opened` is the reason when rbox already failed to open
+    the file in this sync (`StickDbNotOpened`): it is not opened again.
+    Changes nothing on the stick. OSError when it cannot be read.
     """
     db_path = Path(pioneer) / "rekordbox" / "exportLibrary.db"
     pdb_path = db_path.with_name("export.pdb")
@@ -473,6 +481,8 @@ def foreign_library(pioneer: Path, own_master_ids: Collection[int]) -> StickOrig
     if not db_path.is_file() or not db_path.stat().st_size:
         return StickOrigin(not ours and pdb_path.is_file() and pdb_path.stat().st_size > 0)
     try:
+        if not_opened:
+            raise StickDbNotOpened(not_opened)
         rows = _origin_rows(db_path)
     except StickDbUnreadable as exc:
         logger.info("[USB-history] stick DB not readable, origin by our own files: %s", exc)

@@ -2024,7 +2024,8 @@ class UsbSyncEngine:
             from .usb_one_library import OneLibraryUsbWriter
 
             # The writer empties the history of export.pdb.
-            pdb_before = yield from keep_uncounted_plays(profile["drive"])
+            before = yield from keep_uncounted_plays(profile["drive"])
+            pdb_before = before.pdb
 
             # Any: OverlaySource is a duck-typed LibrarySource (delegates via __getattr__).
             source: Any = from_db(global_db)
@@ -2041,6 +2042,7 @@ class UsbSyncEngine:
             )
             writer.anlz_keep = self.anlz_keep
             writer.check_stick = self.check_stick
+            writer.stick_not_opened = before.not_opened
             # `usb_write_legacy_pdb` (default True) controls whether the
             # legacy export.pdb / exportExt.pdb files are written alongside
             # the modern OneLibrary DB. The PDB writer was previously

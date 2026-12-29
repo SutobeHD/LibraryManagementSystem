@@ -28,9 +28,15 @@ import threading
 from collections.abc import Generator, Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
-from .usb_history import STICK_TRACKS_NAME, StickDbUnreadable, load_stick_tracks, path_key
+from .usb_history import (
+    STICK_TRACKS_NAME,
+    StickDbNotOpened,
+    StickDbUnreadable,
+    load_stick_tracks,
+    path_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +92,15 @@ class SavedPlays:
     """Content of the file."""
 
     sessions: list[SavedSession] = field(default_factory=list)
+
+
+class StickBefore(NamedTuple):
+    """What `keep_uncounted_plays` learned about the stick before the sync."""
+
+    #: state of export.pdb for `close_rebuilt`, None = not known
+    pdb: str | None
+    #: why rbox could not open exportLibrary.db, "" = it could, or nobody tried
+    not_opened: str = ""
 
 
 def _pdb_mark(usb_root: Path) -> str | None:
@@ -198,8 +213,10 @@ def _track_ids(pioneer: Path) -> tuple[str, dict[str, str]]:
     return library, {key: tid for key, tid in ids.items() if key not in shared}
 
 
-def _uncounted_sessions(usb_root: Path) -> tuple[list[SavedSession], list[SavedSession]]:
-    """Sessions of export.pdb: `(only there and not counted yet, the others)`.
+def _uncounted_sessions(usb_root: Path) -> tuple[list[SavedSession], list[SavedSession], str]:
+    """Sessions of export.pdb: `(only there and not counted yet, the others, not opened)`.
+
+    The last is `StickBefore.not_opened`.
 
     Raises StickDbUnreadable when export.pdb cannot be read.
     """
@@ -209,22 +226,24 @@ def _uncounted_sessions(usb_root: Path) -> tuple[list[SavedSession], list[SavedS
     pdb = folder / history.DEVICE_LIBRARY
     try:
         if not pdb.stat().st_size:
-            return [], []
+            return [], [], ""
     except FileNotFoundError:
-        return [], []
+        return [], [], ""
     except OSError as exc:
         raise StickDbUnreadable(str(exc)) from exc
     sessions, rows = history._read_device_library(pdb)
     if not sessions:
-        return [], []
+        return [], [], ""
 
     counted = history.counted_sessions(usb_root, sessions)
     in_one: list[history.PlaySession] = []
+    not_opened = ""
     if not all(counted) and (folder / history.ONE_LIBRARY).is_file():
         try:
             in_one = history._read_one_library(folder / history.ONE_LIBRARY)[0]
         except StickDbUnreadable as exc:
             logger.info("[Saved-plays] exportLibrary.db not compared: %s", exc)
+            not_opened = str(exc) if isinstance(exc, StickDbNotOpened) else ""
     files = {path_key(r.path): r for r in rows}
     library, ids = _track_ids(usb_root / "PIONEER")
     keep: list[SavedSession] = []
@@ -240,7 +259,7 @@ def _uncounted_sessions(usb_root: Path) -> tuple[list[SavedSession], list[SavedS
         ]
         saved = SavedSession(session.name, plays, library, part=twin is not None)
         (rest if done else keep).append(saved)
-    return keep, rest
+    return keep, rest, not_opened
 
 
 def _pop_open(sessions: list[SavedSession], now: SavedSession) -> None:
@@ -255,25 +274,26 @@ def _pop_open(sessions: list[SavedSession], now: SavedSession) -> None:
         sessions[:] = [s for s in sessions if s is not longest]
 
 
-def keep_uncounted_plays(drive: str | Path) -> Generator[dict, None, str | None]:
+def keep_uncounted_plays(drive: str | Path) -> Generator[dict, None, StickBefore]:
     """Keep the sessions of export.pdb that no count has seen; yields warnings only.
 
     To be called before a sync changes a database on the stick. No file that was there
     before changes except this module's own. Returns the state of export.pdb, for
-    `close_rebuilt` after the sync.
+    `close_rebuilt` after the sync, and whether exportLibrary.db could not be opened, for
+    the writer: rbox waits 30 s each time.
     """
     from .usb_play_history import stick_root
 
     usb_root = stick_root(str(drive))
     mark = _pdb_mark(usb_root)
     try:
-        keep, rest = _uncounted_sessions(usb_root)
+        keep, rest, not_opened = _uncounted_sessions(usb_root)
     except StickDbUnreadable as exc:
         yield _warning(
             "export.pdb on the stick could not be read: plays a player recorded in it "
             f"are not kept ({exc})"
         )
-        return mark
+        return StickBefore(mark)
     path = usb_root / "PIONEER" / SAVED_PLAYS_NAME
     warnings: list[str] = []
     with _file_lock:
@@ -312,7 +332,7 @@ def keep_uncounted_plays(drive: str | Path) -> Generator[dict, None, str | None]
             )
     for message in warnings:
         yield _warning(message)
-    return mark
+    return StickBefore(mark, not_opened)
 
 
 def _close(saved: SavedPlays) -> bool:
@@ -329,7 +349,7 @@ def _close(saved: SavedPlays) -> bool:
 def close_rebuilt(drive: str | Path, before: str | None) -> None:
     """Close the kept sessions if the sync replaced or removed export.pdb.
 
-    `before` is what `keep_uncounted_plays` returned. A file with a session in it never
+    `before` is `StickBefore.pdb` of `keep_uncounted_plays`. A file with a session in it never
     equals the rebuilt one, which has none. Never raises: it runs however the sync ended.
     """
     from .usb_play_history import stick_root

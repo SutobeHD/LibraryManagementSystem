@@ -45,7 +45,7 @@ from .playcount_sync import (
     resolve_playcounts,
     save_usb_sync_meta,
 )
-from .usb_history import StickDbUnreadable, path_key
+from .usb_history import StickDbNotOpened, StickDbUnreadable, path_key
 from .usb_metadata_sync import MetadataSync, StickRow, SyncOptions, read_stick_rows
 from .usb_pdb import PDB_PAGE_HEADER_LEN, T_HIST_E, T_HIST_PL, T_TRACKS
 from .usb_saved_plays import (
@@ -141,18 +141,24 @@ def session_date(name: str) -> str | None:
 
 
 def _read_one_library(db_path: Path) -> tuple[list[PlaySession], list[StickRow]]:
-    """Sessions and track rows, read from a copy. Raises StickDbUnreadable."""
+    """Sessions and track rows, read from a copy.
+
+    Raises StickDbUnreadable, as StickDbNotOpened when rbox cannot open the file at all.
+    """
     if usb_history.rbox is None:
         raise StickDbUnreadable("rbox is not installed")
     with tempfile.TemporaryDirectory(prefix="lms-history-", ignore_cleanup_errors=True) as tmp:
         copy = Path(tmp) / db_path.name
         db: Any = None
+        opening = False
         try:
             shutil.copyfile(db_path, copy)
             wal = db_path.with_name(db_path.name + "-wal")
             if wal.is_file():
                 shutil.copyfile(wal, copy.with_name(wal.name))
+            opening = True
             db = usb_history.rbox.OneLibrary(str(copy))
+            opening = False
             sessions: list[PlaySession] = []
             for hid in usb_history._history_ids(db):
                 plays = [
@@ -168,11 +174,11 @@ def _read_one_library(db_path: Path) -> tuple[list[PlaySession], list[StickRow]]
         except BaseException as exc:
             if not usb_history._rbox_failure(exc):
                 raise
-            reason = str(exc)
+            reason = str(exc) or type(exc).__name__
         finally:
             db = None
             gc.collect()  # an open handle keeps the copy locked on Windows
-    raise StickDbUnreadable(reason)
+    raise StickDbNotOpened(reason) if opening else StickDbUnreadable(reason)
 
 
 def _list_name(db: Any, history_id: int) -> str:
