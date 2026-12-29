@@ -601,6 +601,7 @@
 | `tests/test_system_health.py` | Contract tests for ``GET /api/system/health`` -- unauth'd liveness probe. |
 | `tests/test_system_restart.py` | ``POST /api/system/restart``: re-exec only a dev backend nobody supervises. |
 | `tests/test_tag_backups.py` | Tag writes keep an exact copy first, rewrite atomically and respect the size cap. |
+| `tests/test_thread_connection_path.py` | A cached per-thread SQLite connection belongs to the file it was opened on. |
 | `tests/test_track_batch_tags.py` | PATCH /api/tracks/batch writes the audio-file tags like the single-track edit. |
 | `tests/test_track_batch_writes.py` | Track edits are all or nothing and name an unknown id (PC test 2026-11-22). |
 | `tests/test_track_delete_routes.py` | Deleting a track (PC test 2026-11-22). |
