@@ -7,7 +7,12 @@ import {
     addCue,
     moveCue,
     removeCue,
+    renameCue,
+    resizeCue,
     sameCues,
+    setActiveLoop,
+    setCueSlot,
+    takeOverCues,
     withReadonly,
 } from './cueModel.js';
 import { createHistory } from './history.js';
@@ -17,6 +22,7 @@ import {
     engineOut,
     leavesLoop,
     loopBeats,
+    loopEdgeAt,
     nearestBeat,
     newCuePosition,
     pointAt,
@@ -228,4 +234,167 @@ test('loops: a jump outside leaves it, a cue set with it on stores it', () => {
         in_ms: 2000,
         out_ms: null,
     });
+});
+
+test('names: cut, cleaned and saved only when they are new', () => {
+    const named = (name, id = '11', items = LIST) => {
+        const res = renameCue(items, id, name, TRACK_S);
+        return res.error || byId(res.items, id).name;
+    };
+    assert.equal(named('Übergang ß'), 'Übergang ß');
+    assert.equal(named('x'.repeat(300)), 'x'.repeat(MAX_NAME));
+    assert.equal(named('a\u0000b\tc\u0085'), 'abc');
+    // The cut goes through the middle of an emoji: its first half must not stay.
+    assert.equal(named(`${'x'.repeat(MAX_NAME - 1)}\u{1F3A7}`), 'x'.repeat(MAX_NAME - 1));
+    assert.equal(named('\u{1F3A7} drop'), '\u{1F3A7} drop');
+    assert.equal(named(''), '');
+    assert.equal(renameCue(LIST, '11', 'Intro', TRACK_S).items, LIST);
+    assert.equal(renameCue(LIST, '11', 'In\ntro', TRACK_S).items, LIST);
+    const { items } = renameCue(LIST, '11', 'New', TRACK_S);
+    assert.deepEqual(byId(items, '11'), { ...LIST[0], name: 'New' });
+    assert.equal(byId(items, '14'), LIST[3]);
+    assert.match(named('x', '13'), /only be changed in Rekordbox/);
+    assert.match(named('x', '99'), /gone/);
+});
+
+test('names: an unclean one of Rekordbox does not block another edit', () => {
+    const odd = [cue('1', 0, 1000, { name: 'a\u0007b' })];
+    assert.equal(moveCue(odd, '1', 2000, TRACK_S).items[0].name, 'ab');
+});
+
+test('slots: to a free pad, among the memory cues and back', () => {
+    const toC = setCueSlot(LIST, '11', 2, TRACK_S).items;
+    assert.deepEqual(byId(toC, '11'), { ...LIST[0], slot: 2 });
+    const memory = setCueSlot(LIST, '11', -1, TRACK_S).items;
+    assert.deepEqual(byId(memory, '11'), { ...LIST[0], slot: -1 });
+    assert.deepEqual(setCueSlot(memory, '11', 0, TRACK_S).items, LIST);
+    assert.equal(setCueSlot(LIST, '11', 0, TRACK_S).items, LIST);
+});
+
+test('slots: a full pad swaps, also with a memory cue, and Undo brings both back', () => {
+    const slots = (items) => items.map((c) => [c.id, c.slot]);
+    const swapped = setCueSlot(LIST, '11', 1, TRACK_S).items;
+    assert.deepEqual(slots(swapped), [
+        ['11', 1],
+        ['12', -1],
+        ['13', 9],
+        ['14', 0],
+    ]);
+    assert.deepEqual(byId(swapped, '14'), { ...LIST[3], slot: 0 });
+    const fromMemory = setCueSlot(LIST, '12', 0, TRACK_S).items;
+    assert.equal(byId(fromMemory, '12').slot, 0);
+    assert.deepEqual(byId(fromMemory, '11'), { ...LIST[0], slot: -1 });
+    assert.deepEqual(setCueSlot(swapped, '14', 1, TRACK_S).items, LIST);
+    const history = createHistory();
+    history.push('t', LIST);
+    assert.equal(history.undo('t', swapped), LIST);
+});
+
+test('slots: what is refused', () => {
+    const put = (items, id, slot) => setCueSlot(items, id, slot, TRACK_S).error;
+    assert.match(put(LIST, '11', 8), /no such pad/);
+    assert.match(put(LIST, '11', -2), /no such pad/);
+    assert.match(put(LIST, '13', 2), /only be changed in Rekordbox/);
+    const locked = [cue('1', 0, 1000), cue('2', 1, 2000, { readonly: true })];
+    assert.match(put(locked, '1', 1), /only be changed in Rekordbox/);
+    const twins = [cue('1', 0, 1000), cue('2', -1, 1000), cue('3', -1, 2000)];
+    assert.match(put(twins, '1', -1), /already a memory cue/);
+    // By swap: the hot cue would land on top of the other memory cue.
+    assert.match(put(twins, '3', 0), /already a memory cue/);
+    assert.equal(put(twins, '2', 0), undefined);
+});
+
+test('active loop: one per track, read-only ones are left alone', () => {
+    const list = [
+        ...LIST,
+        cue('15', -1, 20_000, { out_ms: 21_000 }),
+        cue('16', 9, 30_000, { out_ms: 31_000, active_loop: true, readonly: true }),
+    ];
+    const active = (items) => items.filter((c) => c.active_loop).map((c) => c.id);
+    const { items } = setActiveLoop(list, '15', true, TRACK_S);
+    assert.deepEqual(active(items), ['15', '16']);
+    assert.equal(byId(items, '16'), list[5]);
+    assert.deepEqual(active(setActiveLoop(items, '15', false, TRACK_S).items), ['16']);
+    assert.equal(setActiveLoop(items, '15', true, TRACK_S).items, items);
+    assert.match(setActiveLoop(list, '11', true, TRACK_S).error, /Only a loop/);
+    assert.match(setActiveLoop(list, '16', false, TRACK_S).error, /only be changed/);
+});
+
+test('loop edges: one moves, the other stays, they never cross', () => {
+    const edges = (edge, ms, id = '14') => {
+        const { items, error } = resizeCue(LIST, id, edge, ms, TRACK_S);
+        const c = items && byId(items, id);
+        return error || [c.in_ms, c.out_ms];
+    };
+    assert.deepEqual(edges('in', 8500.4), [8500, 10_000]);
+    assert.deepEqual(edges('out', 12_000), [8000, 12_000]);
+    assert.deepEqual(edges('in', 11_000), [9999, 10_000]);
+    assert.deepEqual(edges('out', 1), [8000, 8001]);
+    assert.deepEqual(edges('in', -5), [0, 10_000]);
+    assert.deepEqual(edges('out', 99_000), [8000, 61_000]);
+    assert.equal(resizeCue(LIST, '14', 'out', 10_000.2, TRACK_S).items, LIST);
+    assert.match(edges('in', NaN), /not on the track/);
+    assert.match(edges('in', 1, '11'), /not a loop/);
+    assert.match(edges('in', 1, '13'), /only be changed/);
+});
+
+test('loop edges: the pointer gets the next beat on its side of the other edge', () => {
+    const out = { edge: 'out', start: 2.1, other: 1.1 };
+    const into = { edge: 'in', start: 1.1, other: 2.1 };
+    const at = (loop, time, over) =>
+        loopEdgeAt(BEATS, loop, time, { free: false, duration: 60, ...over });
+    assert.equal(at(out, 1.7), 1.6);
+    assert.equal(at(out, 0.2), 1.6, 'never on or before the In');
+    assert.equal(at(into, 1.7), 1.6);
+    assert.equal(at(into, 9), 1.6);
+    assert.equal(at(out, 1.7, { free: true }), 1.7);
+    assert.equal(at(out, 0.2, { free: true }), 1.101);
+    assert.equal(at(into, 9, { free: true }), 2.099);
+    assert.equal(at(into, -1, { free: true }), 0);
+    assert.equal(at(out, 99, { free: true }), 60);
+    assert.equal(loopEdgeAt([], out, 1.7, { free: false, duration: 60 }), 1.7);
+    // No beat left in front of the first one: the edge stays.
+    assert.equal(at({ edge: 'in', start: 0.05, other: 0.1 }, 0.02), 0.05);
+});
+
+test('loops: halve and double never go the other way on a very long or short loop', () => {
+    const long = { in: 0.1, out: 40.1, on: false };
+    const same = resizeLoop(BEATS, long, 1, 600);
+    assert.equal(same.loop, long);
+    assert.ok(same.length > 32);
+    assert.ok(resizeLoop(BEATS, long, -1, 600).loop.out < 40.1);
+    const short = { in: 0.1, out: 0.2, on: false };
+    assert.equal(resizeLoop(BEATS, short, -1, 600).loop, short);
+    const beat = { in: 0.1, out: 0.6, on: false };
+    assert.equal(resizeLoop(BEATS, beat, 1, 600).loop.out, 1.1);
+});
+
+test('take over: new ids, no raw, the read-only cues of this entry stay', () => {
+    const theirs = [
+        cue('a', 0, 2000, { name: 'x'.repeat(300), raw: RAW, rgb: [9, 9, 9] }),
+        cue('b', 0, 3000),
+        cue('c', -1, 90_000),
+        cue('d', 9, 4000, { readonly: true }),
+        cue('e', -1, 5000, { out_ms: 6000, active_loop: true }),
+    ];
+    const { items, taken, left } = takeOverCues(theirs, LIST, TRACK_S);
+    assert.deepEqual([taken, left], [2, 2]);
+    assert.deepEqual(
+        items.map((c) => [c.slot, c.in_ms, c.out_ms, c.active_loop, c.readonly]),
+        [
+            [0, 2000, null, false, false],
+            [-1, 5000, 6000, true, false],
+            [9, 7000, null, false, true],
+        ]
+    );
+    assert.equal(items[2], LIST[2]);
+    assert.match(items[0].id, /^app-/);
+    assert.notEqual(items[0].id, items[1].id);
+    assert.deepEqual([items[0].raw, items[0].rgb], [{}, [9, 9, 9]]);
+    assert.equal(items[0].name.length, MAX_NAME);
+    const none = takeOverCues([theirs[2]], LIST, TRACK_S);
+    assert.deepEqual([none.items === LIST, none.taken, none.left], [true, 0, 1]);
+    const full = Array.from({ length: MAX_CUES + 5 }, (_, i) => cue(`m${i}`, -1, i * 10));
+    const capped = takeOverCues(full, LIST, TRACK_S);
+    assert.deepEqual([capped.items.length, capped.left], [MAX_CUES, 6]);
 });

@@ -2048,6 +2048,7 @@ track_edits.model — one shape for cues and beat grids, whatever library they c
 - `GridPut`
 - `list_edits()` — All live edits of the open library, also of tracks that have left it.
 - `get_edits()` — Track, cues and grid: the saved edit where there is one, else the library's state.
+- `get_stored_edit()` — The stored edit of one part alone, also of a track that has left the library.
 - `put_cues()` — Save the whole cue list of a track; answers the new state of the part.
 - `put_grid()` — Save the whole beat grid of a track; answers the new state of the part.
 - `discard_edit()` — Discard one part.
@@ -2582,7 +2583,7 @@ node --test frontend/src/api/scRefreshClassification.test.js Pure predicate — 
 Cue and loop edits of the Track-Editor page, kept by the app itself.
 
 - `fetchTrackEdits()` — export const editLibraryOf = (status) => status?.loaded ?
-- `cueEditClient()` — export const fetchEditedTracks = async (config) => (await api.get('/api/track-edits', config)).data;
+- `fetchEditedTracks()` — export const fetchStoredCues = async (trackId, config) => (await api.get(`${urlOf(trackId)}/cues`, …
 
 ### `frontend/src/audio/AudioRegion.js`
 
@@ -3134,6 +3135,16 @@ Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory 
 - `namesThatFit()` — Ids of the hot cues whose name fits before the next flag at `pxPerSec`.
 - `drawMarkers()` — Draws the markers on the regions plugin of a wave that is `ready` (before that a region lands at 0).
 
+### `frontend/src/components/trackEditor/cueMenus.js`
+
+The right-click menu of a cue, on its pad or its row of the list (shared/ContextMenu.jsx
+
+- `cueMenuItems()` — `marker` is one of `markers` (buildMarkers); `editable`: the list may be changed now.
+
+### `frontend/src/components/trackEditor/cueMenus.test.js`
+
+*(no module docstring)*
+
 ### `frontend/src/components/trackEditor/cueModel.js`
 
 Edits of a track's cue list (`cues.items` of /api/track-edits), pure.
@@ -3148,6 +3159,10 @@ Edits of a track's cue list (`cues.items` of /api/track-edits), pure.
 - `sameCues()` — export const lastPosition = (durationS) => durationS > 0 ?
 - `withReadonly()` — `items` with the read-only cues of `source`.
 - `addCue()` — New hot cue (`slot` 0-7) or memory cue (`slot` -1), with `out_ms` as a loop.
+- `resizeCue()` — export function moveCue(items, id, in_ms, durationS) { const { cue, error } = ownCue(items, id); if…
+- `setCueSlot()` — export function renameCue(items, id, name, durationS) { const { cue, error } = ownCue(items, id); i…
+- `takeOverCues()` — export function setActiveLoop(items, id, on, durationS) { const { cue, error } = ownCue(items, id);…
+- `removeCue()`
 
 ### `frontend/src/components/trackEditor/cueModel.test.js`
 
@@ -3179,6 +3194,8 @@ Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 - `isBaseChanged()` — Rekordbox changed the cues after they were edited here.
 - `editStatus()` — Line in the header: `{ text, tone, detail, action }`.
 - `editedTracks()` — Stored edits (`rows` of `GET /api/track-edits`) with what the save queue knows better: Map of track…
+- `earlierEdit()` — The stored cue edit of an earlier library entry of the file at `path`, or null: its track has left …
+- `leftBehind()` — Edits whose track is no longer in the library, without those taken over: by content id in `taken`, …
 - `isSettled()` — export function sourceLabel(edits, libraryMode) { if (!edits) return ''; const { cues, grid } = edi…
 - `failedRead()` — State of the page after a GET for `trackId` failed; `last` is the one before.
 
@@ -3207,9 +3224,10 @@ Loop and beat arithmetic of the Track-Editor page, pure.
 - `timeAtBeat()` — export function beatPosition(beats, time) { const i = intervalAt(beats, beatBefore(beats, time)); r…
 - `beatLoop()` — export const hasTempo = (beats) => (beats?.length ??
 - `stepLength()` — export function loopBeats(beats, loop) { if (loop.in === null || loop.out === null || !hasTempo(bea…
-- `setLoopIn()` — export function resizeLoop(beats, loop, dir, duration) { const now = loopBeats(beats, loop); if (no…
-- `leavesLoop()` — export function setLoopOut(loop, time) { if (loop.in === null) return { error: 'Set the loop start …
-- `pointAt()` — export const engineOut = (loop, duration) => duration ?
+- `loopEdgeAt()` — export function resizeLoop(beats, loop, dir, duration) { const now = loopBeats(beats, loop); if (no…
+- `setLoopOut()` — export function setLoopIn(loop, time) { const at = wholeMs(time); return loop.out !== null && loop.…
+- `engineOut()` — export const leavesLoop = (loop, time) => loop.on && loop.out !== null && (time < loop.in - 1 / MS …
+- `newCuePosition()` — export const pointAt = (beats, time, quantize) => (quantize ?
 
 ### `frontend/src/components/trackEditor/lostEdits.js`
 
@@ -3279,6 +3297,13 @@ Keyboard of the Track-Editor page.
 Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the backend still loads them.
 
 - `useTrackEdits()` — Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the ba…
+
+### `frontend/src/components/trackEditor/wheelZoom.js`
+
+Ctrl+wheel on the main wave, pure.
+
+- `wheelNotch()` — One wheel event: `sum` is what earlier small ones have left.
+- `anchorScroll()` — export const zoomStep = (steps, zoom, dir) => steps[steps.indexOf(zoom) + dir] ??
 
 ### `frontend/src/components/usb/usbViewPanels.test.js`
 
@@ -8777,6 +8802,7 @@ Track-Editor store: the one cue / grid shape, saving, conflicts, failures, auth.
 - `test_later_save_keeps_or_replaces_the_base()`
 - `test_discard_then_save_keeps_rev_rising()`
 - `test_list_names_edits_and_orphans()`
+- `test_stored_edit_is_readable_without_its_track()`
 - `test_bad_cues_are_refused()`
 - `test_not_a_number_is_refused()`
 - `test_limits_at_the_edge_pass()`

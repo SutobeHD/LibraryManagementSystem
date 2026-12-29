@@ -1,4 +1,5 @@
 // Pure helpers of the Track-Editor page: times, list order, grid and status texts.
+import { samePath } from '../../utils/duplicateMaster.js';
 import { baseOf } from '../../utils/rowOverrides.js';
 import { PASSING } from './saveQueue.js';
 
@@ -196,7 +197,7 @@ export function editStatus({ edits, entry, libraryMode, isOpen = true }) {
 export function editedTracks(rows, marks) {
     const edited = new Map();
     for (const row of rows) {
-        const part = row.parts.find((p) => p.part === 'cues');
+        const part = cuesPartOf(row);
         if (part) edited.set(String(row.content_id), { rev: part.rev, unsaved: false });
     }
     marks.forEach((mark, id) => {
@@ -204,6 +205,36 @@ export function editedTracks(rows, marks) {
         else edited.set(id, { rev: edited.get(id)?.rev ?? null, unsaved: mark === 'unsaved' });
     });
     return edited;
+}
+
+// A drive, a root or a server share; a streaming track has a URI, a lost row maybe nothing.
+const FULL_PATH = /^(?:[a-z]:)?[\\/]/i;
+const cuesPartOf = (row) => row.parts.find((p) => p.part === 'cues');
+
+/**
+ * The stored cue edit of an earlier library entry of the file at `path`, or null: its
+ * track has left the library (a new import, a new id). Of several the newest.
+ */
+export function earlierEdit(rows, path) {
+    if (!FULL_PATH.test(path || '')) return null;
+    const timeOf = (row) => cuesPartOf(row).updated_at || '';
+    return rows
+        .filter((row) => !row.in_library && cuesPartOf(row) && samePath(row.path, path))
+        .reduce((best, row) => (!best || timeOf(row) > timeOf(best) ? row : best), null);
+}
+
+/**
+ * Edits whose track is no longer in the library, without those taken over: by content id
+ * in `taken`, or because a track of the library with the same file has edits of its own.
+ */
+export function leftBehind(rows, taken) {
+    const present = rows.filter((row) => row.in_library);
+    return rows.filter(
+        (row) =>
+            !row.in_library &&
+            !taken.has(String(row.content_id)) &&
+            !(row.path && present.some((p) => samePath(p.path, row.path)))
+    );
 }
 
 /** Where the shown cues come from. */

@@ -40,6 +40,7 @@ export function buildMarkers(items) {
             end: cue.out_ms != null && cue.out_ms > cue.in_ms ? cue.out_ms / 1000 : null,
             color: cueColor(cue),
             readonly: !!cue.readonly,
+            active_loop: !!cue.active_loop,
         }))
         .sort((a, b) => a.start - b.start || a.slot - b.slot);
 }
