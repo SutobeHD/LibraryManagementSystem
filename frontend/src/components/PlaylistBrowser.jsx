@@ -593,9 +593,13 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         }
     };
 
+    // Rows whose removal is on its way: a double click must not take out an equal next row.
+    const removingRows = useRef(new WeakSet());
+
     // `row` is the clicked row of `tracks`: the playlist can hold the track more than once.
     const handleRemoveTrack = async (trackId, row) => {
-        if (!selectedPlaylist) return;
+        if (!selectedPlaylist || removingRows.current.has(row)) return;
+        removingRows.current.add(row);
         try {
             await api.post('/api/playlists/remove-track', {
                 pid: selectedPlaylist.ID,
@@ -605,6 +609,7 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
             handleSelect(selectedPlaylist);
             toast.success('Track removed from playlist.');
         } catch (err) {
+            removingRows.current.delete(row);
             console.error('[PlaylistBrowser] remove from playlist failed', err);
             toast.error(libraryErrorText(err, 'Failed to remove track.'));
             if (err.response?.status === 409) handleSelect(selectedPlaylist);
