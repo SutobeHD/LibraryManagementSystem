@@ -61,7 +61,7 @@ import shutil
 import tempfile
 import time
 import unicodedata
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
@@ -753,6 +753,23 @@ def load_earlier_tracks(pioneer: Path, library: str) -> dict[str, str]:
     """
     data = _read_stick_tracks(pioneer, library)
     return _earlier_of(data) if data else {}
+
+
+def files_left_out(
+    pioneer: Path, library: str, everyone: Iterable[Any], synced: Iterable[Any]
+) -> list[str]:
+    """Remembered stick paths of the library's tracks that are not part of this sync.
+
+    `everyone`: the ids of the whole library, `synced` those of this sync. The relocation
+    pass must not give such a file to a twin with the same bytes and name. A track that
+    was deleted from the library needs its file no more.
+    """
+    data = _read_stick_tracks(pioneer, library) if library else {}
+    if not data:
+        return []
+    known = {**_earlier_of(data), **data["tracks"]}
+    left_out = {str(tid) for tid in everyone} - {str(tid) for tid in synced}
+    return [str(known[tid]) for tid in left_out & known.keys()]
 
 
 def _still_there(pioneer: Path, tracks: dict[str, str]) -> dict[str, str]:

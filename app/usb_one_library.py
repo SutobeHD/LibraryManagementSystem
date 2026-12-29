@@ -1057,6 +1057,7 @@ def relocate_audio_files(
     *,
     contents_dir: str | Path | None = None,
     names: FolderNames | None = None,
+    left_out: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Move audio already on the stick to its new destination instead of re-copying it.
 
@@ -1075,6 +1076,9 @@ def relocate_audio_files(
     `names` is the sync's `FolderNames`. A file it holds for a backup is neither moved
     nor deleted; the track gets that path instead, so ask `names.apply()` again after
     this pass.
+
+    `left_out`: stick paths of tracks that are not in this plan but still count on their
+    file (`usb_history.files_left_out`). Such a file is neither moved nor deleted.
 
     Report keys: `relocated`, `copied` (copy-and-verify fallback), `skipped`,
     `collisions`, `errors`, `bytes_moved`, `bytes_copied`, `duplicates_removed`,
@@ -1109,6 +1113,13 @@ def relocate_audio_files(
         names = FolderNames(contents)
     planned_dests = Counter(usb_history.path_key(str(d)) for _, d in entries)
     recorded = _recorded_files(root)
+    # A path this plan writes to itself is guarded by `planned_dests`.
+    others = {usb_history.path_key(str(root / p.lstrip("/"))) for p in left_out}
+    if others := others - planned_dests.keys():
+        index = {
+            name: [p for p in paths if usb_history.path_key(str(p)) not in others]
+            for name, paths in index.items()
+        }
     touched: set[Path] = set()
     for src, dest in entries:
         try:
@@ -1612,7 +1623,16 @@ class OneLibraryUsbWriter:
             )
             planned += [(None, d) for d in offline.values()]
             reloc = relocate_audio_files(
-                self.usb_root, planned, contents_dir=self.music_dir, names=self._names
+                self.usb_root,
+                planned,
+                contents_dir=self.music_dir,
+                names=self._names,
+                left_out=usb_history.files_left_out(
+                    self.pioneer,
+                    self._library_id,
+                    (t.get("id") for t in library),
+                    (t.get("id") for t in all_tracks),
+                ),
             )
             if any(reloc[k] for k in ("relocated", "copied", "collisions", "errors")):
                 yield {

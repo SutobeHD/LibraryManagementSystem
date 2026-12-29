@@ -702,6 +702,33 @@ class TestLegacySyncWiring:
         assert new_dest.read_bytes() == BLOCK
         assert not old_dest.exists()
 
+    @pytest.mark.parametrize("everyone", [True, False], ids=["in library", "deleted"])
+    def test_file_of_a_track_outside_the_sync_stays(
+        self, tmp_path: Path, stick: Path, everyone: bool
+    ) -> None:
+        """Track 1 is not in this sync, track 2 has the same bytes and file name."""
+        from app import usb_history
+        from app.usb_manager import UsbSyncEngine
+
+        engine = UsbSyncEngine(
+            local_db_path=str(tmp_path / "fake_local.db"),
+            usb_drive=str(stick),
+            filesystem="NTFS",
+        )
+        local = _write(tmp_path / "music" / "track.aiff", BLOCK)
+        kept = _write(engine._get_safe_dest_path("One", "T", "track.aiff"), BLOCK)
+        (stick / "PIONEER").mkdir(exist_ok=True)
+        rel = "/" + kept.relative_to(stick).as_posix()
+        for tracks in ({"1": rel}, {}):  # `tracks`, then `earlier`
+            usb_history.save_stick_tracks(stick / "PIONEER", engine.track_names.library_id, tracks)
+        twin = {"id": "2", "path": str(local), "artist": "Two", "title": "T"}
+        library = [{"id": "1"}, twin] if everyone else [twin]
+
+        events = list(engine._relocate_before_copy([twin], library))
+
+        assert kept.exists() is everyone
+        assert bool(events) is not everyone
+
     def test_relocate_before_copy_is_silent_when_nothing_moves(
         self, tmp_path: Path, stick: Path
     ) -> None:

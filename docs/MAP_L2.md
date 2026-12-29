@@ -2182,6 +2182,7 @@ Play history a player recorded on a stick, kept across a re-sync.
 - `drop_entries()` — Delete the plays of tracks that leave the stick; return the counts.
 - `load_stick_tracks()` — Stick path per library track id, as the last OneLibrary write left them.
 - `load_earlier_tracks()` — Stick path per id of tracks that were on the stick before the last sync, not in it.
+- `files_left_out()` — Remembered stick paths of the library's tracks that are not part of this sync.
 - `save_stick_tracks()` — Record the stick path per library track id after a OneLibrary write.
 
 ### `app/usb_manager.py`
@@ -9625,6 +9626,12 @@ A track whose PC file is out of reach keeps the file the last sync put on the st
 - `test_earlier_paths_that_do_not_count_give_an_empty_one()`
 - `test_earlier_paths_need_the_same_library_and_the_key()` — For "lib" the file is as an older version writes it: without `earlier`.
 - `test_earlier_file_another_track_of_this_sync_uses_is_not_used_twice()` — Two earlier entries name one file, and a reachable track asks for a third one's.
+- `test_earlier_tracks_keep_path_and_embedded_cover_on_a_kept_stick_db()` — A played track keeps the stick's own database; the cover is in the file on the stick.
+- `test_earlier_path_of_a_kept_row_is_not_used_twice()` — The track file does not know the row's track, whose PC file is out of reach too.
+- `test_paths_that_cannot_be_read_back_forget_the_earlier_files()`
+- `test_twin_does_not_take_the_file_of_a_track_outside_the_sync()`
+- `test_renamed_track_that_comes_back_moves_its_own_file_not_the_twins()`
+- `test_file_of_a_track_deleted_from_the_library_moves_to_its_new_entry()` — Imported again under another artist: moved as before, not a second copy.
 - `test_file_missing_on_the_stick_too_gives_an_empty_path()`
 - `test_paths_recorded_for_another_library_are_not_used()`
 - `test_recorded_paths_outside_contents_are_ignored()`
@@ -9740,6 +9747,7 @@ Tests for the USB relocation pass (`app/usb_one_library.py`).
 - `  TestPlannedDest.test_fallback_uses_the_pioneer_layout()`
 - `TestLegacySyncWiring`
 - `  TestLegacySyncWiring.test_relocate_before_copy_reports_a_move()`
+- `  TestLegacySyncWiring.test_file_of_a_track_outside_the_sync_stays()` — Track 1 is not in this sync, track 2 has the same bytes and file name.
 - `  TestLegacySyncWiring.test_relocate_before_copy_is_silent_when_nothing_moves()`
 - `  TestLegacySyncWiring.test_streaming_pseudo_path_rule()`
 - `  TestLegacySyncWiring.test_streaming_pseudo_paths_are_ignored()`

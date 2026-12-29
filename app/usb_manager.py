@@ -2262,9 +2262,11 @@ class UsbSyncEngine:
         return dest
 
     def _relocate_planned(
-        self, planned: list[tuple[Path | None, Path]]
+        self, planned: list[tuple[Path | None, Path]], left_out: list[str]
     ) -> Generator[dict, None, None]:
         """Run the relocation pass over `(local source, USB destination)` pairs.
+
+        `left_out`: stick paths of tracks outside this sync (`_files_left_out`).
 
         Yields one progress event only when something actually happened — the
         counts come from the pass itself, never from an assumption.
@@ -2285,6 +2287,7 @@ class UsbSyncEngine:
             planned,
             contents_dir=self.usb_root / "Contents",
             names=self.folder_names,
+            left_out=left_out,
         )
         if any(report[k] for k in ("relocated", "copied", "collisions", "errors")):
             yield {
@@ -2298,8 +2301,19 @@ class UsbSyncEngine:
                 "report": report,
             }
 
-    def _relocate_before_copy(self, tracks: list[dict]) -> Generator[dict, None, None]:
-        """Relocation pass for the LibrarySource track dicts (XML-mode legacy sync)."""
+    def _files_left_out(self, everyone: Iterable[Any], synced: Iterable[Any]) -> list[str]:
+        """Files on the stick that belong to library tracks which are not in this sync."""
+        from .usb_history import files_left_out
+
+        return files_left_out(self.usb_pioneer, self.track_names.library_id, everyone, synced)
+
+    def _relocate_before_copy(
+        self, tracks: list[dict], library: list[dict] | None = None
+    ) -> Generator[dict, None, None]:
+        """Relocation pass for the LibrarySource track dicts (XML-mode legacy sync).
+
+        `library`: all tracks of the library, when `tracks` is only a part of them.
+        """
         planned: list[tuple[Path | None, Path]] = []
         for t in tracks:
             raw = t.get("path") or ""
@@ -2319,7 +2333,10 @@ class UsbSyncEngine:
                     ),
                 )
             )
-        yield from self._relocate_planned(planned)
+        left_out = self._files_left_out(
+            (t.get("id") for t in library or tracks), (t.get("id") for t in tracks)
+        )
+        yield from self._relocate_planned(planned, left_out)
 
     def _copy_into_stick(self, src: Path, dest: Path) -> bool:
         """Copy one audio file to the stick; False when an equal-size copy was already there.
@@ -2537,7 +2554,10 @@ class UsbSyncEngine:
                         ),
                     )
                 )
-            yield from self._relocate_planned(relocation_plan)
+            left_out = self._files_left_out(
+                (t.id for t in contents), (t.id for t in tracks_to_export)
+            )
+            yield from self._relocate_planned(relocation_plan, left_out)
 
             skipped_streaming = 0
             skipped_missing = 0
@@ -2803,7 +2823,7 @@ class UsbSyncEngine:
         # An artist merge changes only the destination path of an already
         # exported track. Move those first, so the copy loop below sees them
         # in place instead of re-copying gigabytes of unchanged audio.
-        yield from self._relocate_before_copy(tracks_to_export)
+        yield from self._relocate_before_copy(tracks_to_export, all_tracks)
 
         root = ET.Element("DJ_PLAYLISTS", Version="1.0.0")
         collection = ET.SubElement(root, "COLLECTION", Entries=str(len(tracks_to_export)))
