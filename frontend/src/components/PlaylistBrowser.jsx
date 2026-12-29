@@ -18,6 +18,7 @@ import { log } from '../utils/log';
 import { SEARCH_SYNTAX_HINT, filterTracks } from '../utils/trackSearch';
 import { labelPlaylistsSummary } from '../utils/labelPlaylists';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
+import { duplicatePlaylist } from '../utils/playlistCopy';
 import { refreshTracks } from '../utils/trackRefresh';
 import { libraryErrorText } from '../utils/xmlLibrary';
 import { useToast } from './ToastContext';
@@ -519,39 +520,11 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
     };
 
     const handleDuplicate = async (node) => {
-        try {
-            const newName = `${node.Name} (Kopie)`;
-            if (node.Type === '4') {
-                await api.post('/api/playlists/smart/create', {
-                    name: newName,
-                    parent_id: node.ParentID || 'ROOT',
-                    criteria: node.SmartList || {},
-                });
-            } else {
-                // Normal playlist or folder: create + copy tracks
-                const res = await api.post('/api/playlists/create', {
-                    name: newName,
-                    parent_id: node.ParentID || 'ROOT',
-                    type: node.Type === '0' ? '0' : '1',
-                });
-                const newId = res.data?.id;
-                if (newId && node.Type === '1') {
-                    const tracks = await api.get(`/api/playlist/${node.ID}/tracks`);
-                    for (const t of tracks.data || []) {
-                        const tid = t.id || t.ID;
-                        if (tid)
-                            await api.post('/api/playlists/add-track', {
-                                pid: newId,
-                                track_id: String(tid),
-                            });
-                    }
-                }
-            }
-            loadTree();
-            toast.success(`"${node.Name}" dupliziert`);
-        } catch (e) {
-            toast.error('Duplizieren fehlgeschlagen');
-        }
+        const result = await duplicatePlaylist(node, api, { onStart: toast.info });
+        if (!result) return; // another copy still runs
+        if (result.error) console.error('[PlaylistBrowser] duplicate failed', result.error);
+        if (result.reload) loadTree();
+        toast.addToast(result.text, result.type, result.duration);
     };
 
     const handleDelete = async (node) => {
