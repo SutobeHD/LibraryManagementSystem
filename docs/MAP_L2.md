@@ -1063,7 +1063,6 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `ExportRequest`
 - `BatchReq`
 - `TrackUpdateReq`
-- `MoveReq`
 - `RenameReq`
 - `ScReq`
 - `CueReq`
@@ -1071,7 +1070,6 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `SetReq`
 - `SmartPlReq` — `artist_threshold` is accepted for older clients and ignored — artist
 - `CleanTitlesReq`
-- `DeleteTrackReq`
 - `CreatePlReq`
 - `RenamePlReq`
 - `MovePlReq`
@@ -1191,8 +1189,6 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `system_heartbeat()` — Lightweight keep-alive ping.
 - `HealthResponse` — Liveness/readiness payload.
 - `system_health()` — Unauthenticated liveness probe.
-- `del_trk()`
-- `move_t()`
 - `ren_t()` — Bulk smart-rename audio files on disk using a token pattern.
 - `get_tree()`
 - `create_pl()` — Create a playlist (``type`` "1") or folder ("0").
@@ -1837,11 +1833,6 @@ Constant-time equality helper for tokens, secrets, HMAC outputs.
 
 *(no module docstring)*
 
-- `XMLProcessor`
-- `  XMLProcessor.clean_tag()`
-- `  XMLProcessor.create_node()`
-- `  XMLProcessor.get_or_create_path()`
-- `  XMLProcessor.process()`
 - `SystemGuard`
 - `  SystemGuard.is_rekordbox_running()`
 - `RenderedEdit` — What became of the library row of a rendered edit; the file itself is written.
@@ -8055,10 +8046,6 @@ Tests for `app/services.py`.
 - `  TestSystemGuard.test_handles_none_name()` — psutil sometimes returns `name=None` for kernel-level processes.
 - `  TestSystemGuard.test_handles_missing_name_key()` — If the info dict somehow lacks the 'name' key, skip the proc.
 - `  TestSystemGuard.test_returns_false_on_empty_iter()`
-- `TestCleanTag` — `clean_tag` strips REMOVE_STRINGS markers and collapses whitespace.
-- `  TestCleanTag.test_clean_tag_pairs()`
-- `  TestCleanTag.test_clean_tag_none_input()` — Passing None must return empty string (defensive — used in
-- `  TestCleanTag.test_repeated_removal()` — Both markers in one string are both stripped.
 - `TestSettingsAtomicSave` — The save path is atomic: tmp file + os.replace.
 - `  TestSettingsAtomicSave.test_save_writes_complete_json()`
 - `  TestSettingsAtomicSave.test_save_leaves_no_tmp_files()`
@@ -8075,6 +8062,15 @@ Tests for `app/services.py`.
 - `  TestLabelPlaylistsRerun.test_second_run_changes_nothing()`
 - `  TestLabelPlaylistsRerun.test_newly_labelled_track_is_added_and_nothing_removed()`
 - `  TestLabelPlaylistsRerun.test_failed_playlist_write_is_reported()`
+- `TestFfmpegTimeLimit` — A stuck ffmpeg ends with a typed error instead of blocking render or slice for ever.
+- `  TestFfmpegTimeLimit.ffmpeg()` — Fake ffmpeg: `-version` answers, cut number ``hang_at`` writes a part and hangs.
+- `  TestFfmpegTimeLimit.test_check_reports_a_stuck_ffmpeg_as_missing()`
+- `  TestFfmpegTimeLimit.test_render_raises_and_leaves_no_file()`
+- `  TestFfmpegTimeLimit.test_render_keeps_an_older_export_of_the_same_name()`
+- `  TestFfmpegTimeLimit.test_slice_raises_and_leaves_no_file()`
+- `  TestFfmpegTimeLimit.test_a_file_that_was_there_before_is_never_removed()`
+- `  TestFfmpegTimeLimit.test_every_call_has_a_limit_from_the_end_of_its_segment()`
+- `  TestFfmpegTimeLimit.test_limit_has_a_minimum_and_a_cap()`
 
 ### `tests/test_settings_caps.py`
 
@@ -8667,7 +8663,8 @@ Deleting a track (PC test 2026-11-22).
 - `recorder()`
 - `test_live_mode_refuses_with_409_and_deletes_nothing()`
 - `test_xml_mode_still_deletes()`
-- `test_post_track_delete_is_shadowed_by_the_edit_route()`
+- `test_post_track_delete_deletes_nothing()`
+- `test_tracks_move_is_gone()`
 - `test_running_rekordbox_still_wins_over_the_mode_check()`
 - `test_live_backend_delete_leaves_the_cache_alone()`
 

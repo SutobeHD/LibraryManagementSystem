@@ -65,15 +65,24 @@ def test_xml_mode_still_deletes(monkeypatch, recorder, auth_token: dict[str, str
     assert recorder.deleted == ["42"]
 
 
-def test_post_track_delete_is_shadowed_by_the_edit_route(
+def test_post_track_delete_deletes_nothing(
     monkeypatch, recorder, auth_token: dict[str, str]
 ) -> None:
-    # POST /api/track/{tid} is registered first, so "delete" is taken as a track id
-    # and the body is rejected by the edit model. Nothing is deleted either way.
+    # There is no POST delete: "delete" is a track id for POST /api/track/{tid},
+    # whose edit model rejects the body. DELETE /api/track/{tid} is the only way.
     monkeypatch.setattr(main.db, "mode", "xml")
     r = _request("POST", "/api/track/delete", auth_token, {"track_id": "42"})
     assert r.status_code == 422
     assert recorder.deleted == []
+    assert "/api/track/delete" not in {getattr(route, "path", None) for route in app.routes}
+
+
+def test_tracks_move_is_gone(auth_token: dict[str, str]) -> None:
+    # It always answered {"moved": 0} without doing anything.
+    r = _request(
+        "POST", "/api/tracks/move", auth_token, {"track_ids": ["42"], "target_folder": "x"}
+    )
+    assert r.status_code in (404, 405)
 
 
 def test_running_rekordbox_still_wins_over_the_mode_check(
