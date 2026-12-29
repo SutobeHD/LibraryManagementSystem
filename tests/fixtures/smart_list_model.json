@@ -24,7 +24,7 @@
     ["8", "Purple"]
   ],
   "limits": [
-    {"conditions": 100, "value_chars": 1024}
+    {"conditions": 100, "value_chars": 1024, "rule_bytes": 65536}
   ],
   "properties": [
     {"property": "name", "label": "Track Title", "kind": "text", "operators": [1, 2, 8, 9, 10, 11]},
@@ -279,6 +279,24 @@
     {"property": "rating", "operator": 1, "unit": "", "left": "", "right": "", "raw": false},
     {"property": "rating", "operator": 4, "unit": "", "left": "0", "right": "0", "raw": false}
   ],
+  "text_sizes": [
+    ["", 155],
+    ["a", 156],
+    ["&", 160],
+    ["<", 159],
+    [">", 159],
+    ["\"", 161],
+    ["'", 156],
+    ["&amp;", 164],
+    ["\u007f", 156],
+    ["\u00fc", 157],
+    ["\u65e5\u672c", 161],
+    ["\ud83d\ude00", 159]
+  ],
+  "full_rules": [
+    {"lengths": [1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 634, 0, 0, 0, 0, 0], "accepted": true},
+    {"lengths": [1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 634, 0, 0, 0, 0, 1], "accepted": false}
+  ],
   "rules": [
     {"logical": 1, "automatic_update": "0", "conditions": [{"property": "stockDate", "operator": 6, "unit": "month", "left": "12", "right": "", "raw": false}]},
     {"logical": 1, "automatic_update": "0", "conditions": [{"property": "artist", "operator": 1, "unit": "", "left": "text-1", "right": "", "raw": false}]},
@@ -329,5 +347,56 @@
     {"logical": 2, "automatic_update": "0", "conditions": [{"property": "album", "operator": 2, "unit": "", "left": "text-10", "right": "", "raw": false}, {"property": "albumArtist", "operator": 2, "unit": "", "left": "text-10", "right": "", "raw": false}, {"property": "producer", "operator": 2, "unit": "", "left": "text-10", "right": "", "raw": false}, {"property": "mixName", "operator": 2, "unit": "", "left": "text-10", "right": "", "raw": false}, {"property": "remixedBy", "operator": 2, "unit": "", "left": "text-10", "right": "", "raw": false}, {"property": "key", "operator": 2, "unit": "", "left": "text-10", "right": "", "raw": false}, {"property": "originalArtist", "operator": 2, "unit": "", "left": "text-10", "right": "", "raw": false}, {"property": "fileName", "operator": 2, "unit": "", "left": "text-10", "right": "", "raw": false}, {"property": "year", "operator": 5, "unit": "", "left": "1990", "right": "1999", "raw": false}, {"property": "counter", "operator": 4, "unit": "", "left": "3", "right": "", "raw": false}]},
     {"logical": 1, "automatic_update": "0", "conditions": [{"property": "futureThing", "operator": 3, "unit": "unit", "left": "1", "right": "2", "raw": true}, {"property": "genre", "operator": 1, "unit": "", "left": "text-11", "right": "", "raw": false}]},
     {"logical": 1, "automatic_update": "0", "conditions": [{"property": "myTag", "operator": 1, "unit": "", "left": "20417356", "right": "", "raw": true}, {"property": "genre", "operator": "12", "unit": "", "left": "text-12", "right": "", "raw": true}]}
+  ],
+  "rule_sizes": [
+    167,
+    163,
+    163,
+    163,
+    163,
+    163,
+    156,
+    162,
+    162,
+    162,
+    162,
+    163,
+    160,
+    160,
+    166,
+    166,
+    253,
+    253,
+    257,
+    257,
+    258,
+    259,
+    257,
+    258,
+    257,
+    255,
+    249,
+    251,
+    255,
+    255,
+    255,
+    255,
+    255,
+    350,
+    350,
+    350,
+    350,
+    441,
+    717,
+    257,
+    248,
+    171,
+    175,
+    179,
+    174,
+    380,
+    1021,
+    261,
+    258
   ]
 }

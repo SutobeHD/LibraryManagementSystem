@@ -7,6 +7,7 @@ import {
     MATCH_ALL,
     MATCH_ANY,
     MAX_CONDITIONS,
+    MAX_RULE_BYTES,
     MAX_VALUE_CHARS,
     OP,
     OPERATOR_LABELS,
@@ -19,6 +20,7 @@ import {
     newCondition,
     newRule,
     propertySpec,
+    ruleBytes,
     ruleFromJson,
     ruleToJson,
     validateRule,
@@ -68,15 +70,33 @@ test('properties, operators, units and colours are those of the backend', () => 
     );
     assert.deepEqual({ ALL: MATCH_ALL, ANY: MATCH_ANY }, BACKEND.logical[0]);
     assert.deepEqual(
-        { conditions: MAX_CONDITIONS, value_chars: MAX_VALUE_CHARS },
+        { conditions: MAX_CONDITIONS, value_chars: MAX_VALUE_CHARS, rule_bytes: MAX_RULE_BYTES },
         BACKEND.limits[0]
     );
 });
 
-test('every operator has a label of its own', () => {
-    const labels = Object.values(OP).map((operator) => OPERATOR_LABELS[operator]);
-    assert.ok(labels.every(Boolean));
-    assert.equal(new Set(labels).size, labels.length);
+test('operators and units show the text that belongs to their code', () => {
+    // The backend has no such texts; the codes are written out so that a swap shows.
+    assert.deepEqual(
+        { ...OPERATOR_LABELS },
+        {
+            1: 'is',
+            2: 'is not',
+            3: 'is greater than',
+            4: 'is less than',
+            5: 'is in the range',
+            6: 'is in the last',
+            7: 'is not in the last',
+            8: 'contains',
+            9: 'does not contain',
+            10: 'starts with',
+            11: 'ends with',
+        }
+    );
+    assert.deepEqual(UNITS, [
+        { id: 'day', label: 'days' },
+        { id: 'month', label: 'months' },
+    ]);
     assert.equal(propertySpec('producer').label, 'Composer');
     assert.equal(propertySpec('constructor'), null);
 });
@@ -230,6 +250,31 @@ test('validateRule names the condition and the field to correct', () => {
         wrong.map(({ field }) => field),
         ['logical', 'automatic_update']
     );
+});
+
+test('the size of a whole rule is measured and capped like in the backend', () => {
+    assert.equal(BACKEND.rule_sizes.length, BACKEND.rules.length);
+    BACKEND.rules.forEach((rule, index) => {
+        assert.equal(ruleBytes(rule), BACKEND.rule_sizes[index], `rule ${index}`);
+    });
+    for (const [text, bytes] of BACKEND.text_sizes) {
+        const rule = { ...newRule(), conditions: [json('name', OP.CONTAINS, text)] };
+        assert.equal(ruleBytes(rule), bytes, text);
+    }
+    assert.deepEqual(
+        BACKEND.full_rules.map(({ accepted }) => accepted),
+        [true, false]
+    );
+    for (const { lengths, accepted } of BACKEND.full_rules) {
+        const conditions = lengths.map((length) => ({
+            ...newCondition('name', OP.CONTAINS),
+            value: 'x'.repeat(length),
+        }));
+        assert.deepEqual(
+            validateRule({ ...newRule(), conditions }).map(({ index, field }) => [index, field]),
+            accepted ? [] : [[null, 'conditions']]
+        );
+    }
 });
 
 test('an empty form is not valid by accident', () => {

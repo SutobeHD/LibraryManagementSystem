@@ -112,6 +112,7 @@ export const COLOURS = Object.freeze(
 
 export const MAX_CONDITIONS = 100;
 export const MAX_VALUE_CHARS = 1024;
+export const MAX_RULE_BYTES = 64 * 1024;
 
 const SPEC_BY_PROPERTY = new Map(SMART_PROPERTIES.map((spec) => [spec.property, spec]));
 
@@ -395,11 +396,41 @@ export const ruleToJson = (rule) => ({
     conditions: rule.conditions.map(conditionToJson),
 });
 
+const LONGEST_LIST_ID = -INT32_LIMIT;
+const ESCAPED = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+
+/**
+ * UTF-8 bytes of the text Rekordbox stores for a rule (JSON form), which the backend caps.
+ * Only for measuring: the backend writes the real text. The id of the playlist is part of
+ * it and not known here, so the longest one counts (at most 10 bytes too many).
+ */
+export const ruleBytes = ({ logical, automatic_update: automaticUpdate, conditions }) => {
+    const attr = (name, value) =>
+        `${name}="${String(value).replace(/[&<>"]/g, (char) => ESCAPED[char])}"`;
+    const inner = conditions.map(({ property, operator, unit, left, right }) => {
+        const attrs = [
+            attr('PropertyName', property),
+            attr('Operator', operator),
+            attr('ValueUnit', unit),
+            attr('ValueLeft', left),
+            attr('ValueRight', right),
+        ];
+        return `<CONDITION ${attrs.join(' ')}/>`;
+    });
+    const node = [
+        attr('Id', LONGEST_LIST_ID),
+        attr('LogicalOperator', logical),
+        attr('AutomaticUpdate', automaticUpdate),
+    ];
+    const text = `<NODE ${node.join(' ')}>${inner.join('')}</NODE>`;
+    return new TextEncoder().encode(text).length;
+};
+
 /**
  * Everything the user has to correct before the rule can be saved: a list of
  * `{ index, field, message }`, empty when the rule is fine. `index` is the position of the
- * condition, `null` for the rule as a whole. The backend also caps the size of all
- * conditions together (64 KiB) and answers with an error of its own.
+ * condition, `null` for the rule as a whole. The size of all conditions together is only
+ * checked once nothing else is wrong.
  */
 export const validateRule = ({ logical, automatic_update: automaticUpdate, conditions }) => {
     const errors = [];
@@ -422,5 +453,12 @@ export const validateRule = ({ logical, automatic_update: automaticUpdate, condi
             add(index, error.field, error.message);
         }
     });
+    if (
+        errors.length === 0 &&
+        ruleBytes(ruleToJson({ logical, automatic_update: automaticUpdate, conditions })) >
+            MAX_RULE_BYTES
+    ) {
+        add(null, 'conditions', 'All conditions together are too long. Shorten or remove some.');
+    }
     return errors;
 };

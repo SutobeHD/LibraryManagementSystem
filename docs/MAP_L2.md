@@ -3606,6 +3606,7 @@ Rules of Rekordbox's intelligent playlists for the editor: which properties, ope
 - `COLOURS()`
 - `MAX_CONDITIONS()`
 - `MAX_VALUE_CHARS()`
+- `MAX_RULE_BYTES()`
 - `propertySpec()`
 - `isRelativeDate()`
 - `SmartListValueError` — A value the user has to correct.
@@ -3615,6 +3616,7 @@ Rules of Rekordbox's intelligent playlists for the editor: which properties, ope
 - `newRule()` — Rule of a new playlist.
 - `ruleFromJson()`
 - `ruleToJson()`
+- `ruleBytes()` — UTF-8 bytes of the text Rekordbox stores for a rule (JSON form), which the backend caps.
 - `validateRule()` — Everything the user has to correct before the rule can be saved: a list of `{ index, field, message…
 
 ### `frontend/src/utils/smartListModel.test.js`
@@ -8268,6 +8270,7 @@ The rule table of the editor (frontend/src/utils/smartListModel.js) against the 
 - `build()` — Everything the editor has to agree with, from the module itself.
 - `test_editor_table_is_the_table_of_the_backend()`
 - `test_the_file_covers_the_whole_vocabulary()`
+- `test_the_full_rules_sit_on_the_limit()`
 
 ### `tests/test_smart_list_rules.py`
 

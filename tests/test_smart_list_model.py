@@ -61,6 +61,8 @@ BPM_INPUTS = (
 )
 # fmt: on
 TIME_INPUTS = ((2, 0), (0, 59), (0, 60), (125, 5), (0, 0), (16666666, 39), (16666666, 40))
+TEXT_SIZES = ("", "a", "&", "<", ">", '"', "'", "&amp;", "\x7f", "ü", "日本", "\U0001f600")
+LONGEST_LIST_ID = -(2**31)
 TAG_INPUTS = ("3882759978", "-412207318", "20417356", "4294967295", "4294967296", "0", "", "x")
 
 
@@ -95,6 +97,39 @@ def _readable(prop: str, op: int, unit: str, left: str, right: str) -> bool:
     except sl.SmartListValueError:
         return False
     return not rule.conditions[0].raw
+
+
+def _size(rule: sl.SmartRule) -> int:
+    """Bytes of the stored text with the longest playlist id, which the editor assumes."""
+    return len(sl.serialize(rule, LONGEST_LIST_ID).encode("utf-8"))
+
+
+def _text_rule(*texts: str) -> sl.SmartRule:
+    return sl.SmartRule(
+        conditions=tuple(sl.make_condition("name", sl.CONTAINS, text) for text in texts)
+    )
+
+
+def _full_rules() -> list[dict[str, Any]]:
+    """Text lengths of the largest rule the backend saves, and of one a byte larger."""
+    count = sl.MAX_XML_BYTES // sl.MAX_VALUE_CHARS
+    rest = sl.MAX_XML_BYTES - _size(_text_rule(*[""] * count))
+    longest = [min(sl.MAX_VALUE_CHARS, rest - i * sl.MAX_VALUE_CHARS) for i in range(count)]
+    # Overhead takes the room of the last texts: those come out negative and stay empty.
+    lengths = [max(length, 0) for length in longest]
+    larger = [*lengths[:-1], lengths[-1] + 1]
+    return [
+        {"lengths": case, "accepted": _is_saved(_text_rule(*("x" * length for length in case)))}
+        for case in (lengths, larger)
+    ]
+
+
+def _is_saved(rule: sl.SmartRule) -> bool:
+    try:
+        sl.serialize(rule, LONGEST_LIST_ID)
+    except sl.SmartListValueError:
+        return False
+    return True
 
 
 def _split(cases: list[Any], good: Callable[[Any], bool]) -> dict[str, list[Any]]:
@@ -146,6 +181,7 @@ def build() -> dict[str, list[Any]]:
         for right in ("", "0", "5", "2026-01-01")
     ]
     rows = json.loads(RULES.read_text(encoding="utf-8"))["rows"]
+    rules = [sl.parse(row["xml"]) for row in rows]
     return {
         "about": [
             "Written by tests/test_smart_list_model.py from app/smart_list_rules.py; do not edit.",
@@ -155,7 +191,13 @@ def build() -> dict[str, list[Any]]:
         "operators": [{name: getattr(sl, name) for name in OPERATOR_NAMES}],
         "units": list(sl.UNITS),
         "colours": [[str(number), name] for number, name in sl.COLOURS.items()],
-        "limits": [{"conditions": sl.MAX_CONDITIONS, "value_chars": sl.MAX_VALUE_CHARS}],
+        "limits": [
+            {
+                "conditions": sl.MAX_CONDITIONS,
+                "value_chars": sl.MAX_VALUE_CHARS,
+                "rule_bytes": sl.MAX_XML_BYTES,
+            }
+        ],
         "properties": [
             {
                 "property": name,
@@ -205,7 +247,10 @@ def build() -> dict[str, list[Any]]:
         ],
         "tag_inputs": [[text, _value_or_none(sl.encode_tag, text)] for text in TAG_INPUTS],
         "new_conditions": _new_conditions(),
-        "rules": [sl.to_json(sl.parse(row["xml"])) for row in rows],
+        "text_sizes": [[text, _size(_text_rule(text))] for text in TEXT_SIZES],
+        "full_rules": _full_rules(),
+        "rules": [sl.to_json(rule) for rule in rules],
+        "rule_sizes": [_size(rule) for rule in rules],
     }
 
 
@@ -233,6 +278,12 @@ def test_the_file_covers_the_whole_vocabulary() -> None:
     used = {op for operators in sl.OPERATORS_BY_KIND.values() for op in operators}
     assert set(codes.values()) == used
     assert {sl.PROPERTIES[prop].kind for prop, _ in READINGS} == set(sl.OPERATORS_BY_KIND)
+
+
+def test_the_full_rules_sit_on_the_limit() -> None:
+    fits, too_large = _full_rules()
+    assert (fits["accepted"], too_large["accepted"]) == (True, False)
+    assert _size(_text_rule(*("x" * length for length in fits["lengths"]))) == sl.MAX_XML_BYTES
 
 
 if __name__ == "__main__":
