@@ -109,14 +109,32 @@ test('lost edit: thrown away it is gone, also after a restart', async () => {
         s.dialogs[0].message,
         '"Lost Song" is no longer in this library. Its cue edit was never saved.'
     );
-    assert.deepEqual([s.dialogs[0].confirmLabel, s.dialogs[0].cancelLabel], ['Throw away', 'Keep']);
-    await s.press(true);
+    await s.press('discard');
     assert.equal(storage.length, 0);
     assert.equal(s.queue.get(LIB, '9'), null);
     assert.deepEqual([s.sent, s.replaced, s.troubles], [['put 9'], ['9'], []]);
 
     const again = await start(storage, { 9: GONE });
     assert.deepEqual([again.sent, again.dialogs], [[], []]);
+});
+
+test('lost edit: Enter, Space, Escape and the X keep it, only its own button throws it away', async () => {
+    const storage = memoryStorage();
+    plant(storage, '9');
+    // confirmModal answers true for its focused button and for Enter, false for Escape and
+    // the X; Enter leaves a focused button alone only with a discardLabel.
+    for (const answer of [true, false]) {
+        const s = await start(storage, { 9: GONE });
+        const { confirmLabel, discardLabel, cancelLabel, danger } = s.dialogs[0];
+        assert.deepEqual(
+            [confirmLabel, discardLabel, cancelLabel, danger],
+            ['Keep', 'Throw away', 'Decide later', undefined]
+        );
+        await s.press(answer);
+        assert.equal(storage.length, 1);
+        assert.equal(s.queue.get(LIB, '9').lost, true);
+        assert.equal(s.dialogs.length, 1);
+    }
 });
 
 test('lost edit: kept it is not sent or asked about again before the next start', async () => {
@@ -196,7 +214,7 @@ test('lost edit: two tracks are asked about one after the other', async () => {
     await s.press(false);
     assert.equal(s.dialogs.length, 2);
     assert.match(s.dialogs[1].message, /^"track 9" is/);
-    await s.press(true);
+    await s.press('discard');
     assert.equal(s.dialogs.length, 2);
     assert.deepEqual([...storage.data.keys()], [`${PREFIX}${LIB}|8`]);
 });
@@ -223,13 +241,40 @@ test('lost edit: waits for another dialog and for the page', async () => {
     assert.equal(s.dialogs.length, 2);
 });
 
+test('lost edit: not asked when edited or the page left while another dialog was open', async () => {
+    const changes = {
+        edited: (s) => {
+            s.state.answers = { 9: [503, 'library is loading'] };
+            s.queue.edit(LIB, '9', []);
+        },
+        left: (s) => s.lostEdits.show(''),
+    };
+    for (const [name, change] of Object.entries(changes)) {
+        const storage = memoryStorage();
+        plant(storage, '9');
+        const s = await start(storage, {}, { library: OTHER });
+        s.state.answers = { 9: GONE };
+        s.state.open = LIB;
+        s.inTurn(() => s.confirm({ title: 'Other' }));
+        s.queue.setLibrary(LIB);
+        s.lostEdits.show(LIB);
+        await tick();
+        assert.equal(s.queue.get(LIB, '9').lost, true, name);
+        change(s);
+        await tick();
+        await s.press(true);
+        assert.equal(s.dialogs.length, 1, name);
+        assert.equal(storage.length, 1, name);
+    }
+});
+
 test('lost edit: nothing is removed when library or edit changed behind the question', async () => {
     const storage = memoryStorage();
     plant(storage, '9');
     const s = await start(storage, { 9: GONE });
     s.queue.setLibrary(OTHER);
     s.lostEdits.show(OTHER);
-    await s.press(true);
+    await s.press('discard');
     assert.equal(storage.length, 1);
     assert.equal(s.queue.get(LIB, '9').lost, true);
     assert.equal(s.dialogs.length, 1);
@@ -238,7 +283,7 @@ test('lost edit: nothing is removed when library or edit changed behind the ques
     edited.state.answers = { 9: [503, 'library is loading'] };
     edited.queue.edit(LIB, '9', [], 'New Name');
     await tick();
-    await edited.press(true);
+    await edited.press('discard');
     const kept = JSON.parse(storage.getItem(`${PREFIX}${LIB}|9`));
     assert.deepEqual([kept.items, kept.title], [[], 'New Name']);
     assert.equal(edited.dialogs.length, 1);
@@ -249,8 +294,8 @@ test('lost edit: a second window has thrown it away already', async () => {
     plant(storage, '9');
     const one = await start(storage, { 9: GONE });
     const two = await start(storage, { 9: GONE });
-    await one.press(true);
-    await two.press(true);
+    await one.press('discard');
+    await two.press('discard');
     assert.equal(storage.length, 0);
     assert.deepEqual(two.troubles, []);
 });

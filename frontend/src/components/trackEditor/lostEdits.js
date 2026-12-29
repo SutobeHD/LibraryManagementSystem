@@ -36,14 +36,16 @@ export function createLostEdits({ queue, confirm, inTurn }) {
                         ? confirm({
                               title: 'Throw away this cue edit?',
                               message: `"${nameOf(entry)}" is no longer in this library. Its cue edit was never saved.`,
-                              confirmLabel: 'Throw away',
-                              cancelLabel: 'Keep',
-                              danger: true,
+                              // Nobody asked for this dialog and the edit has no way back:
+                              // an Enter or Space meant for the page has to keep it.
+                              confirmLabel: 'Keep',
+                              discardLabel: 'Throw away',
+                              cancelLabel: 'Decide later',
                           })
                         : null
                 );
-                if (answer) queue.drop(entry);
-                else if (answer === false) kept.add(keyOf(entry));
+                if (answer === 'discard') queue.drop(entry);
+                else if (answer !== null) kept.add(keyOf(entry));
             }
         } finally {
             asking = false;
