@@ -2700,8 +2700,9 @@ AudioRegion - Core data structure for non-destructive audio editing Each region 
 
 DawEngine — Web Audio API Playback Engine Manages AudioContext lifecycle, audio loading, and region-based playback.
 
+- `IDLE_SUSPEND_MS()` — An open output stream keeps the audio device busy; close it after this long without playback.
 - `getAudioContext()` — ─── AUDIO CONTEXT LIFECYCLE ─────────────────────────────────────────────────── Get or create the A…
-- `resumeContext()` — Resume the AudioContext.
+- `resumeContext()` — Start waking the AudioContext.
 - `dispose()` — Dispose of the AudioContext and clear resources.
 - `loadAudio()` — Load and decode an audio file into an AudioBuffer.
 - `clearCache()` — Clear the audio buffer cache.
@@ -2711,6 +2712,10 @@ DawEngine — Web Audio API Playback Engine Manages AudioContext lifecycle, audi
 - `isPlaying()` — Check if currently playing.
 - `renderTimeline()` — ─── OFFLINE RENDERING (EXPORT) ──────────────────────────────────────────────── Render the timeline…
 - `audioBufferToWav()` — Convert an AudioBuffer to a 16-bit PCM WAV ArrayBuffer.
+
+### `frontend/src/audio/DawEngine.test.js`
+
+DawEngine with a fake AudioContext and a clock the test moves by hand.
 
 ### `frontend/src/audio/DawState.js`
 
@@ -3006,6 +3011,16 @@ useArtistDetailActions — the click handlers of the artist detail view.
 ### `frontend/src/components/confirmDefaultButton.test.js`
 
 Which button of the confirm dialog has the focus when it opens, so what a Space or Enter that was meant for the view behind it does.
+
+### `frontend/src/components/daw/clipboardGuards.js`
+
+Would a paste or duplicate change the timeline at all?
+
+- `canDuplicate()` — Would a paste or duplicate change the timeline at all?
+
+### `frontend/src/components/daw/clipboardGuards.test.js`
+
+Run from the project root: node --test frontend/src/components/daw/clipboardGuards.test.js
 
 ### `frontend/src/components/daw/dawProjectFlow.test.js`
 
