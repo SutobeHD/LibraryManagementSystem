@@ -24,6 +24,7 @@ import { Save, RotateCcw, Sliders, HardDrive, Info, Loader2, AlertTriangle } fro
 import api from '../api/api';
 import { useToast } from './ToastContext';
 import { confirmModal } from './ConfirmModal';
+import { defaultStickId, stickReadError } from '../utils/usbSettingsStick';
 import { USB_STICK_READ_TIMEOUT_MS, USB_STICK_WRITE_TIMEOUT_MS } from '../config/constants';
 
 // Logical tabs — each spans one or more Pioneer .DAT files. "Player" merges
@@ -96,9 +97,7 @@ export default function UsbSettingsView() {
                 const usbOnly = detected.filter((d) => (d.type || '').toLowerCase() !== 'fixed');
                 setDevices(usbOnly);
                 setProfiles(stored);
-                // Default selection: first connected device that has a profile
-                const fallback = usbOnly[0]?.device_id || stored[0]?.device_id || '';
-                setSelectedDeviceId(fallback);
+                setSelectedDeviceId(defaultStickId(usbOnly, stored));
                 log('info', 'loaded', { devices: usbOnly.length, profiles: stored.length });
             } catch (exc) {
                 log('error', 'initial load failed', exc);
@@ -134,7 +133,7 @@ export default function UsbSettingsView() {
             } catch (exc) {
                 log('error', 'values load failed', exc);
                 if (cancelled) return;
-                setReadError(exc.response?.data?.detail || 'Failed to read settings from stick');
+                setReadError(stickReadError(exc));
             } finally {
                 if (!cancelled) setLoading(false);
             }
