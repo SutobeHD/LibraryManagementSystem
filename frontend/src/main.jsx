@@ -893,12 +893,13 @@ const App = () => {
         }
         setAppMode(mode);
         setIsInitialLoading(true);
+        // 'library' is a workspace id, NOT a view tab — the content area matches
+        // tabs via startsWith('lib-'), so 'library' rendered nothing (blank screen
+        // on launch in Rekordbox Live mode). Open the Playlists view directly, and
+        // before the wait: a page the user picks while the library loads stays.
+        setActiveTab('lib-playlists');
         try {
             await api.post('/api/library/mode', { mode });
-            // 'library' is a workspace id, NOT a view tab — the content area matches
-            // tabs via startsWith('lib-'), so 'library' rendered nothing (blank screen
-            // on launch in Rekordbox Live mode). Open the Playlists view directly.
-            setActiveTab('lib-playlists');
         } catch (e) {
             console.error('Mode select failed', e);
             // Nothing else clears this flag on the failure path: the only other
@@ -928,7 +929,6 @@ const App = () => {
             const showLibrary = async () => {
                 setAppMode('xml');
                 setIsInitialLoading(true);
-                setActiveTab('lib-playlists');
                 await checkLibraryStatus();
             };
             const backToChoice = (title, err) => {
@@ -951,6 +951,7 @@ const App = () => {
                             duration: LIBRARY_NOTICE_TOAST_MS,
                         });
                     }
+                    setActiveTab('lib-playlists');
                     await showLibrary();
                 } catch (e) {
                     console.error('Create empty library failed', e);
@@ -963,6 +964,7 @@ const App = () => {
                 // Internal standalone XML: created only when the backend says it is missing
                 setAppMode('xml');
                 setIsInitialLoading(true);
+                setActiveTab('lib-playlists'); // before the wait, as in handleModeSelect
                 try {
                     await openStandaloneLibrary({
                         load: (path) =>
@@ -1008,6 +1010,7 @@ const App = () => {
                 if (!target) return;
                 setAppMode('xml');
                 setIsInitialLoading(true);
+                setActiveTab('lib-playlists'); // before the wait, as in handleModeSelect
                 try {
                     const res = await api.post(
                         '/api/library/load',
@@ -1018,7 +1021,6 @@ const App = () => {
                         backToChoice('Failed to load XML', res);
                         return;
                     }
-                    setActiveTab('lib-playlists');
                     await checkLibraryStatus();
                 } catch (e) {
                     console.error('Defined-path load failed', e);

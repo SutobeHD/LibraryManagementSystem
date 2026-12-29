@@ -3763,6 +3763,10 @@ One sound at a time: a view that starts to play says so, the others pause.
 - `SOUND_STARTED_EVENT()` — One sound at a time: a view that starts to play says so, the others pause.
 - `announceSoundStart()`
 
+### `frontend/src/utils/startView.test.js`
+
+Opening a library shows Playlists, but a page the user picks while it loads stays.
+
 ### `frontend/src/utils/syncResults.js`
 
 What the SoundCloud sync result panel shows.

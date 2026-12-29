@@ -311,6 +311,7 @@
 | `frontend/src/utils/scDownloadTask.test.js` | node --test frontend/src/utils/scDownloadTask.test.js |
 | `frontend/src/utils/settingsEvents.js` | settingsEvents — app-wide notice that /api/settings was saved. |
 | `frontend/src/utils/soundEvents.js` | One sound at a time: a view that starts to play says so, the others pause. |
+| `frontend/src/utils/startView.test.js` | Opening a library shows Playlists, but a page the user picks while it loads stays. |
 | `frontend/src/utils/syncResults.js` | What the SoundCloud sync result panel shows. |
 | `frontend/src/utils/syncResults.test.js` | node:test — `node --test frontend/src/utils/syncResults.test.js` |
 | `frontend/src/utils/theme.js` | theme — UI skin selection (per device, localStorage). |
