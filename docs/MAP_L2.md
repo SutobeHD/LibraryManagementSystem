@@ -8452,6 +8452,12 @@ The writer of smart playlists (app/smart_list_store.py), against a stand-in for 
 - `test_replace_remaps_usb_profiles()`
 - `test_remap_without_a_match_does_not_write()`
 - `test_replace_reports_profiles_that_could_not_be_saved()`
+- `test_replace_reports_profiles_that_could_not_be_read()` — An unreadable file is not "no profile names the list" (0).
+- `HalfWritten` — An open file whose ``write`` breaks off half way: the disk is full.
+- `  HalfWritten.write()`
+- `test_profile_save_that_breaks_off_keeps_the_old_file()`
+- `test_profile_file_held_during_the_swap()` — Windows refuses the swap while a scanner holds the file: tried again, then an error.
+- `test_failed_check_also_says_when_the_profiles_are_stale()`
 - `own_layer()` — The own database layer: same handle plus one call that changes a rule.
 - `test_own_backend_updates_in_place()`
 - `test_edit_mode_without_the_own_layer()`

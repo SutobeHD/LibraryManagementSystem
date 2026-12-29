@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
+from typing import IO
 
 import pytest
 
@@ -516,6 +518,111 @@ def test_replace_reports_profiles_that_could_not_be_saved(live, monkeypatch) -> 
     monkeypatch.setattr(UsbProfileManager, "remap_playlist_id", denied)
     result = smart_list_store.replace(live, "12", NEW_RULE)
     assert result.profiles_remapped is None and "900" in live.db.rows
+
+
+@pytest.mark.parametrize("error", ["held", "torn"])
+def test_replace_reports_profiles_that_could_not_be_read(live, monkeypatch, error) -> None:
+    """An unreadable file is not "no profile names the list" (0)."""
+    file = usb_manager.PROFILES_FILE
+    UsbProfileManager._save_all({"profiles": {"a": {"sync_playlists": ["12"]}}})
+    if error == "torn":
+        file.write_text(file.read_text(encoding="utf-8")[:20], encoding="utf-8")
+    else:
+        read_text = Path.read_text
+
+        def held(self: Path, *args: object, **kwargs: object) -> str:
+            if self == file:
+                raise PermissionError(13, "Permission denied")
+            return read_text(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", held)
+    before = file.read_bytes()
+    result = smart_list_store.replace(live, "12", NEW_RULE)
+    assert result.replaced and result.profiles_remapped is None
+    assert file.read_bytes() == before
+
+
+def _four_profiles() -> bytes:
+    UsbProfileManager._save_all(
+        {"profiles": {f"stick{n}": {"sync_playlists": [str(n)]} for n in range(11, 15)}}
+    )
+    return usb_manager.PROFILES_FILE.read_bytes()
+
+
+def _profile_files() -> list[str]:
+    return [p.name for p in usb_manager.PROFILES_FILE.parent.glob("usb_profiles*")]
+
+
+class HalfWritten:
+    """An open file whose ``write`` breaks off half way: the disk is full."""
+
+    def __init__(self, handle: IO[str]) -> None:
+        self._handle = handle
+
+    def write(self, text: str) -> int:
+        self._handle.write(text[: len(text) // 2])
+        raise OSError(28, "No space left on device")
+
+    def __enter__(self) -> HalfWritten:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._handle.close()
+
+
+def test_profile_save_that_breaks_off_keeps_the_old_file(live, monkeypatch) -> None:
+    before = _four_profiles()
+    real_open = Path.open
+
+    def full(self: Path, mode: str = "r", *args: object, **kwargs: object) -> object:
+        handle = real_open(self, mode, *args, **kwargs)
+        profiles = self.name.startswith("usb_profiles")
+        return HalfWritten(handle) if profiles and "w" in mode else handle
+
+    monkeypatch.setattr(Path, "open", full)
+    assert smart_list_store.replace(live, "12", NEW_RULE).profiles_remapped is None
+    assert usb_manager.PROFILES_FILE.read_bytes() == before
+    assert _profile_files() == ["usb_profiles.json"]
+
+
+@pytest.mark.parametrize(("refused", "remapped"), [(2, 1), (99, None)])
+def test_profile_file_held_during_the_swap(live, monkeypatch, refused, remapped) -> None:
+    """Windows refuses the swap while a scanner holds the file: tried again, then an error."""
+    before = _four_profiles()
+    tries: list[Path] = []
+    real_replace = os.replace
+
+    def replace(src: Path, dst: Path) -> None:
+        tries.append(src)
+        if len(tries) <= refused:
+            raise PermissionError(13, "Access is denied")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(usb_manager.os, "replace", replace)
+    monkeypatch.setattr(usb_manager, "_PROFILES_REPLACE_BACKOFF_S", 0)
+    assert smart_list_store.replace(live, "12", NEW_RULE).profiles_remapped == remapped
+    stored = UsbProfileManager._load_all()["profiles"]
+    assert len(stored) == 4
+    assert stored["stick12"]["sync_playlists"] == ["900" if remapped else "12"]
+    assert (usb_manager.PROFILES_FILE.read_bytes() == before) is (remapped is None)
+    assert _profile_files() == ["usb_profiles.json"]
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_failed_check_also_says_when_the_profiles_are_stale(live, monkeypatch, saved) -> None:
+    def denied(old_id: str, new_id: str) -> int:
+        raise PermissionError(13, "Permission denied")
+
+    UsbProfileManager._save_all({"profiles": {"a": {"sync_playlists": ["12"]}}})
+    if not saved:
+        monkeypatch.setattr(UsbProfileManager, "remap_playlist_id", denied)
+    monkeypatch.setattr(smart_list_store, "_swap", lambda *_args: ("900", "it is misplaced"))
+    with pytest.raises(smart_list_store.SmartListWriteFailed) as err:
+        smart_list_store.replace(live, "12", NEW_RULE)
+    assert (err.value.outcome, err.value.new_id) == ("replaced", "900")
+    assert err.value.profiles_remapped == (1 if saved else None)
+    assert ("still asks for the old id 12" in str(err.value)) is not saved
+    assert "it is misplaced" in str(err.value)
 
 
 # T23

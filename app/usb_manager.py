@@ -749,22 +749,59 @@ class UsbDetector:
 
 PROFILES_FILE = Path("usb_profiles.json")
 
+# os.replace attempts. On Windows a virus scanner or a reader can hold the file for a moment.
+_PROFILES_REPLACE_ATTEMPTS = 5
+_PROFILES_REPLACE_BACKOFF_S = 0.05
+
 
 class UsbProfileManager:
     """Manages per-device sync profiles stored on disk."""
 
+    # Two saves at once would share the temp file.
+    _save_lock = threading.Lock()
+
+    @classmethod
+    def _read_all(cls) -> dict:
+        """The stored profiles; empty without a file. OSError / ValueError when unreadable."""
+        try:
+            text = PROFILES_FILE.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {"profiles": {}, "settings": {"auto_sync_on_startup": False}}
+        return json.loads(text)
+
     @classmethod
     def _load_all(cls) -> dict:
+        """Like `_read_all`, but a file that cannot be read counts as empty."""
         try:
-            if PROFILES_FILE.exists():
-                return json.loads(PROFILES_FILE.read_text(encoding="utf-8"))
+            return cls._read_all()
         except Exception as e:
             logger.error(f"Failed to load USB profiles: {e}")
         return {"profiles": {}, "settings": {"auto_sync_on_startup": False}}
 
     @classmethod
-    def _save_all(cls, data: dict):
-        PROFILES_FILE.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
+    def _save_all(cls, data: dict) -> None:
+        """Write a temp file and swap it in: a write that breaks off keeps the old profiles."""
+        payload = json.dumps(data, indent=2, default=str)
+        tmp = PROFILES_FILE.with_name(PROFILES_FILE.name + ".tmp")
+        with cls._save_lock:
+            try:
+                with tmp.open("w", encoding="utf-8") as fh:
+                    fh.write(payload)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                for attempt in range(1, _PROFILES_REPLACE_ATTEMPTS + 1):
+                    try:
+                        os.replace(tmp, PROFILES_FILE)
+                        break
+                    except PermissionError:
+                        if attempt == _PROFILES_REPLACE_ATTEMPTS:
+                            raise
+                        time.sleep(_PROFILES_REPLACE_BACKOFF_S * attempt)
+            except OSError as exc:
+                logger.error("[Profiles] save failed, the old file stays: %s", exc)
+                with suppress(OSError):
+                    tmp.unlink(missing_ok=True)
+                raise
 
     @classmethod
     def get_profiles(cls) -> list[dict]:
@@ -898,9 +935,10 @@ class UsbProfileManager:
 
         For a smart list that got a new id on an edit: the old one would silently be
         missing on the next sync. Order and all other ids stay. Returns the number of
-        profiles changed; without one the file is not written.
+        profiles changed; without one the file is not written. Raises OSError / ValueError
+        when the file cannot be read or saved: 0 would say that no profile names the list.
         """
-        data = cls._load_all()
+        data = cls._read_all()
         changed = 0
         for profile in data.get("profiles", {}).values():
             ids = profile.get("sync_playlists") or []

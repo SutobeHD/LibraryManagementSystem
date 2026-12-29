@@ -1,0 +1,2 @@
+- USB:
+  - Fixed: A save of the USB profiles that breaks off (disk full, crash) no longer loses all profiles; the old ones stay.

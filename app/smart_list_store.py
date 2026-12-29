@@ -71,22 +71,30 @@ class SmartListWriteFailed(RuntimeError):
 
     ``new_id`` is set when a new list is still there, ``backups`` is the set from before the
     first smart list write of this session (older than this write if it was not the first).
+    ``profiles_remapped`` as in ``ReplaceResult``; it says something for ``replaced`` only.
     """
 
     def __init__(
-        self, message: str, outcome: Outcome, backups: list[str], new_id: str | None = None
+        self,
+        message: str,
+        outcome: Outcome,
+        backups: list[str],
+        new_id: str | None = None,
+        profiles_remapped: int | None = 0,
     ) -> None:
         super().__init__(message)
         self.outcome = outcome
         self.backups = backups
         self.new_id = new_id
+        self.profiles_remapped = profiles_remapped
 
 
 @dataclass(frozen=True)
 class ReplaceResult:
     """``replaced`` False: changed in place, both ids are the same.
 
-    ``profiles_remapped`` None: the USB profiles could not be saved, they name the old id.
+    ``profiles_remapped`` None: the USB profiles could not be read or saved. They are as they
+    were, so one that syncs this list still names the old id.
     """
 
     new_id: str
@@ -159,12 +167,19 @@ def replace(live: LiveRekordboxDB, pid: str, rule: SmartRule) -> ReplaceResult:
     )
     if problem:
         logger.error("op=smart_list_replace new=%s incomplete: %s", new_id, problem)
+        stale = (
+            "The USB profiles could not be updated: a stick that syncs this list still asks "
+            f"for the old id {pid}. "
+            if remapped is None
+            else ""
+        )
         raise SmartListWriteFailed(
-            f"The list is saved with its new rule (id {new_id}), but {problem}. "
+            f"The list is saved with its new rule (id {new_id}), but {problem}. {stale}"
             + _backup_hint(backups),
             "replaced",
             backups,
             new_id,
+            remapped,
         )
     return ReplaceResult(new_id, pid, True, remapped)
 
