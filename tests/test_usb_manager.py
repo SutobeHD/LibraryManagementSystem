@@ -7,15 +7,23 @@ the per-drive lock-file context manager. No real USB needed; every
 test scopes its filesystem state to `tmp_path` and monkeypatches the
 module-level `PROFILES_FILE` Path.
 """
+
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import psutil
 import pytest
 
 from app import usb_manager
 from app.usb_manager import (
+    StickLockedError,
     UsbProfileManager,
     UsbSyncEngine,
     locked_sync,
@@ -24,6 +32,7 @@ from app.usb_manager import (
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
 
 @pytest.fixture
 def isolated_profiles(tmp_path: Path, monkeypatch):
@@ -52,6 +61,7 @@ def sync_engine(tmp_path: Path):
 # UsbProfileManager roundtrip
 # ---------------------------------------------------------------------------
 
+
 class TestProfileRoundtrip:
     """save_profile / get_profile must persist and read back the same dict."""
 
@@ -77,12 +87,8 @@ class TestProfileRoundtrip:
 
     def test_save_profile_updates_existing(self, isolated_profiles) -> None:
         """A second save for the same device_id should MERGE, not replace."""
-        UsbProfileManager.save_profile(
-            {"device_id": "x", "drive": "E:\\", "label": "L1"}
-        )
-        UsbProfileManager.save_profile(
-            {"device_id": "x", "label": "L1-renamed"}
-        )
+        UsbProfileManager.save_profile({"device_id": "x", "drive": "E:\\", "label": "L1"})
+        UsbProfileManager.save_profile({"device_id": "x", "label": "L1-renamed"})
         loaded = UsbProfileManager.get_profile("x")
         # The previously-stored "drive" should still be there (merge).
         assert loaded["drive"] == "E:\\"
@@ -93,9 +99,7 @@ class TestProfileRoundtrip:
         # Default when file missing:
         assert UsbProfileManager.get_settings() == {"auto_sync_on_startup": False}
 
-        UsbProfileManager.save_settings(
-            {"auto_sync_on_startup": True, "feature_flag": "exp"}
-        )
+        UsbProfileManager.save_settings({"auto_sync_on_startup": True, "feature_flag": "exp"})
         out = UsbProfileManager.get_settings()
         assert out["auto_sync_on_startup"] is True
         assert out["feature_flag"] == "exp"
@@ -105,6 +109,7 @@ class TestProfileRoundtrip:
         UsbProfileManager.save_profile({"device_id": "fs_test", "drive": "F:\\"})
         assert isolated_profiles.exists()
         import json
+
         data = json.loads(isolated_profiles.read_text(encoding="utf-8"))
         assert "fs_test" in data["profiles"]
 
@@ -112,6 +117,7 @@ class TestProfileRoundtrip:
 # ---------------------------------------------------------------------------
 # _xml_safe
 # ---------------------------------------------------------------------------
+
 
 class TestXmlSafe:
     """ASCII control chars below 0x20 (except \\t \\n \\r) are illegal in
@@ -136,6 +142,11 @@ class TestXmlSafe:
     def test_preserves_legal_chars(self, preserved: str) -> None:
         assert UsbSyncEngine._xml_safe(preserved) == preserved
 
+    def test_strips_noncharacters_and_lone_surrogates(self) -> None:
+        raw = "a\ufffeb\uffffc\ud800d\udfffe"
+        assert UsbSyncEngine._xml_safe(raw) == "abcde"
+        assert UsbSyncEngine._xml_safe("\ufffd \U0001f3a7 \ue000") == "\ufffd \U0001f3a7 \ue000"
+
     def test_empty_input(self) -> None:
         assert UsbSyncEngine._xml_safe("") == ""
 
@@ -145,12 +156,13 @@ class TestXmlSafe:
 
     def test_del_char_stripped(self) -> None:
         """ASCII 0x7F (DEL) is in the disallowed range."""
-        assert UsbSyncEngine._xml_safe("front\x7Fback") == "frontback"
+        assert UsbSyncEngine._xml_safe("front\x7fback") == "frontback"
 
 
 # ---------------------------------------------------------------------------
 # _clean_filename — Windows reserved + trailing dots
 # ---------------------------------------------------------------------------
+
 
 class TestCleanFilename:
     """Reserved Windows device names and trailing dots/spaces must be neutralised."""
@@ -158,18 +170,27 @@ class TestCleanFilename:
     @pytest.mark.parametrize(
         "reserved",
         [
-            "CON", "PRN", "AUX", "NUL",
-            "COM1", "COM2", "COM9",
-            "LPT1", "LPT5", "LPT9",
+            "CON",
+            "PRN",
+            "AUX",
+            "NUL",
+            "COM1",
+            "COM2",
+            "COM9",
+            "LPT1",
+            "LPT5",
+            "LPT9",
             # Case insensitivity — the check is on .upper():
-            "con", "Prn", "lpt3",
+            "con",
+            "Prn",
+            "lpt3",
         ],
     )
     def test_reserved_names_prefixed(self, sync_engine, reserved: str) -> None:
         out = sync_engine._clean_filename(reserved)
-        assert out.upper() != reserved.upper(), (
-            f"reserved name {reserved!r} returned unchanged — Windows will refuse it"
-        )
+        assert (
+            out.upper() != reserved.upper()
+        ), f"reserved name {reserved!r} returned unchanged — Windows will refuse it"
         # The convention is an underscore prefix:
         assert out.startswith("_")
 
@@ -189,15 +210,15 @@ class TestCleanFilename:
     @pytest.mark.parametrize(
         "raw, banned",
         [
-            ('foo/bar', '/'),
-            ('foo\\bar', '\\'),
-            ('foo:bar', ':'),
-            ('foo*bar', '*'),
-            ('foo?bar', '?'),
+            ("foo/bar", "/"),
+            ("foo\\bar", "\\"),
+            ("foo:bar", ":"),
+            ("foo*bar", "*"),
+            ("foo?bar", "?"),
             ('foo"bar', '"'),
-            ('foo<bar', '<'),
-            ('foo>bar', '>'),
-            ('foo|bar', '|'),
+            ("foo<bar", "<"),
+            ("foo>bar", ">"),
+            ("foo|bar", "|"),
         ],
     )
     def test_illegal_path_chars_replaced(self, sync_engine, raw, banned) -> None:
@@ -211,8 +232,41 @@ class TestCleanFilename:
 
 
 # ---------------------------------------------------------------------------
+# Artist and title folders: the cut at 40 characters
+# ---------------------------------------------------------------------------
+
+
+class TestFolderNameCut:
+    """Windows cannot create a folder whose name ends in ` .` or `..` (WinError 3)."""
+
+    @pytest.mark.parametrize(
+        ("name", "folder"),
+        [
+            ("a" * 39 + ".bcd", "a" * 39),
+            ("a" * 38 + "..bcd", "a" * 38),
+            ("a" * 37 + ". .bcd", "a" * 37),
+            ("." * 50, "Unknown"),
+            ("", "Unknown"),
+            # fine before, same path as before
+            ("a" * 40 + ".bcd", "a" * 40),
+            ("a" * 39 + " bcd", "a" * 39),
+            ("Mr. Dot vs. St. Dot", "Mr. Dot vs. St. Dot"),
+            ("\u00a0.foo", ".foo"),
+        ],
+    )
+    def test_artist_and_title_folder(self, sync_engine, tmp_path, name, folder) -> None:
+        dest = sync_engine._raw_dest_path(name, name, "t.mp3")
+        assert dest.parent.name == folder
+        assert dest.parent.parent.name == folder
+        dest.parent.mkdir(parents=True)
+        dest.write_bytes(b"x")
+        assert [p.name for p in dest.parent.parent.iterdir()] == [folder]
+
+
+# ---------------------------------------------------------------------------
 # locked_sync context manager
 # ---------------------------------------------------------------------------
+
 
 class TestLockedSync:
     """Creates `.rbep_sync_lock`; refuses re-entry; releases on exit."""
@@ -232,9 +286,12 @@ class TestLockedSync:
     def test_concurrent_acquire_raises(self, tmp_path: Path) -> None:
         """A second `locked_sync` over the same root while the first
         is still active must raise — that's the whole point."""
-        with locked_sync(tmp_path), pytest.raises(Exception, match="locked"):
-            with locked_sync(tmp_path):
-                pass
+        with (
+            locked_sync(tmp_path),
+            pytest.raises(Exception, match="locked"),
+            locked_sync(tmp_path),
+        ):
+            pass
 
     def test_lock_released_after_exception(self, tmp_path: Path) -> None:
         """Even if the body raises, the lock file must be cleaned up."""
@@ -249,6 +306,7 @@ class TestLockedSync:
         cleanup. We forge an old mtime and verify re-acquire succeeds."""
         import os
         import time
+
         lock = tmp_path / ".rbep_sync_lock"
         lock.touch()
         # Backdate by 15 minutes:
@@ -260,9 +318,236 @@ class TestLockedSync:
         assert not lock.exists()
 
 
+def _dead_pid() -> int:
+    done = subprocess.run(
+        [sys.executable, "-c", "import os; print(os.getpid())"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    return int(done.stdout)
+
+
+class TestLockOwner:
+    """The lock names its owner: only a sync that may still run keeps the stick closed."""
+
+    @pytest.fixture
+    def lock(self, tmp_path: Path) -> Path:
+        return tmp_path / ".rbep_sync_lock"
+
+    @staticmethod
+    def _write(lock: Path, **changes: object) -> None:
+        """A lock file as this process writes it, with single values changed."""
+        with locked_sync(lock.parent):
+            text = lock.read_text(encoding="utf-8")
+        lock.write_text(json.dumps({**json.loads(text), **changes}), encoding="utf-8")
+
+    @staticmethod
+    def _age(lock: Path, seconds: int) -> None:
+        then = time.time() - seconds
+        os.utime(lock, (then, then))
+
+    def _refused(self, lock: Path, match: str) -> None:
+        before = lock.read_bytes()
+        with pytest.raises(StickLockedError, match="locked") as err, locked_sync(lock.parent):
+            pass
+        assert match in str(err.value)
+        assert lock.read_bytes() == before  # the other sync's lock is untouched
+
+    def _taken_over(self, lock: Path) -> None:
+        with locked_sync(lock.parent):
+            assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == os.getpid()
+        assert not lock.exists()
+
+    def test_lock_holds_no_computer_name(self, tmp_path: Path, lock: Path, monkeypatch) -> None:
+        monkeypatch.setattr(usb_manager.socket, "gethostname", lambda: "Studio-PC")
+        with locked_sync(tmp_path):
+            text = lock.read_text(encoding="utf-8")
+        assert set(json.loads(text)) == {"computer", "pid", "started", "time"}
+        assert "studio" not in text.lower()
+
+    def test_fresh_lock_of_a_dead_process_is_taken_over(self, lock: Path, caplog) -> None:
+        self._write(lock, pid=_dead_pid())
+        self._taken_over(lock)
+        assert "taken over" in caplog.text
+
+    def test_reused_pid_is_told_apart_by_the_start_time(self, lock: Path) -> None:
+        parent = psutil.Process(os.getppid())
+        self._write(lock, pid=parent.pid, started=parent.create_time() - 3600)
+        self._taken_over(lock)
+
+    def test_lock_of_a_running_process_holds_at_any_age(self, lock: Path) -> None:
+        parent = psutil.Process(os.getppid())
+        self._write(lock, pid=parent.pid, started=parent.create_time())
+        self._age(lock, 3600)
+        self._refused(lock, "another running copy of this app")
+
+    def test_own_pid_without_a_running_sync_is_a_leftover(self, lock: Path) -> None:
+        self._write(lock)
+        self._taken_over(lock)
+
+    def test_unreadable_process_counts_as_alive(self, lock: Path, monkeypatch) -> None:
+        self._write(lock, pid=4)
+
+        def denied(pid: int):
+            raise psutil.AccessDenied(pid)
+
+        monkeypatch.setattr(usb_manager.psutil, "Process", denied)
+        self._refused(lock, "10 min")
+
+    @pytest.mark.parametrize(
+        "text",
+        ["", "not json", "[]", '{"pid": 1}', "\x00\x00"],
+    )
+    def test_lock_without_an_owner_waits_ten_minutes(self, lock: Path, text: str) -> None:
+        lock.write_text(text, encoding="utf-8")
+        self._refused(lock, "10 min")
+        self._age(lock, 601)
+        self._taken_over(lock)
+
+    def test_lock_of_another_computer_waits_ten_minutes(self, lock: Path) -> None:
+        self._write(lock, computer="0123456789ab", pid=_dead_pid())
+        self._refused(lock, ".rbep_sync_lock")
+        self._age(lock, 601)
+        self._taken_over(lock)
+
+    @pytest.mark.parametrize("pid", [0, -1, True, "7", None])
+    def test_nonsense_pid_is_an_unknown_owner(self, lock: Path, pid: object) -> None:
+        self._write(lock, pid=pid)
+        self._refused(lock, "10 min")
+
+    def test_other_stick_runs_at_the_same_time(self, tmp_path: Path) -> None:
+        one, two = tmp_path / "one", tmp_path / "two"
+        one.mkdir()
+        two.mkdir()
+        with locked_sync(one), locked_sync(two):
+            assert (one / ".rbep_sync_lock").exists() and (two / ".rbep_sync_lock").exists()
+
+    def test_same_stick_is_refused_even_without_its_lock_file(self, lock: Path) -> None:
+        with locked_sync(lock.parent):
+            lock.unlink()
+            with (
+                pytest.raises(StickLockedError, match="already running"),
+                locked_sync(lock.parent / "."),
+            ):
+                pass
+
+    def test_pulled_stick_is_no_error_of_its_own(self, tmp_path: Path) -> None:
+        stick, gone = tmp_path / "stick", tmp_path / "gone"
+        stick.mkdir()
+        with locked_sync(stick):
+            stick.rename(gone)
+        gone.rename(stick)  # plugged in again, with the lock of the sync that was cut off
+        assert (stick / ".rbep_sync_lock").exists()
+        with locked_sync(stick):
+            pass
+
+    def test_absent_stick_raises_and_is_not_marked_running(self, tmp_path: Path) -> None:
+        for _ in range(2):
+            with pytest.raises(OSError), locked_sync(tmp_path / "absent"):
+                pass
+
+    def test_a_lock_that_is_not_ours_stays(self, tmp_path: Path, lock: Path) -> None:
+        with locked_sync(tmp_path):
+            lock.write_text("other stick", encoding="utf-8")
+        assert lock.read_text(encoding="utf-8") == "other stick"
+
+
+# ---------------------------------------------------------------------------
+# UsbActions.reset
+# ---------------------------------------------------------------------------
+
+
+class TestReset:
+    @pytest.fixture
+    def stick(self, tmp_path: Path, isolated_profiles) -> Path:
+        root = tmp_path / "stick"
+        for name in (
+            "PIONEER/rekordbox/exportLibrary.db",
+            "PIONEER/rekordbox/export.pdb",
+            "PIONEER/USBANLZ/P000/0001/ANLZ0000.DAT",
+            "PIONEER/Artwork/00001/a1.jpg",
+            "PIONEER/rekordbox.xml",
+            "PIONEER/.lms-stick-tracks.json",
+            "PIONEER/.lms-metadata-sync.json",
+            "PIONEER/.lms-backup-1/export.pdb",
+            "PIONEER/.lms-backup-2/exportLibrary.db",
+            "Contents/A/T/t.mp3",
+        ):
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+        return root
+
+    @staticmethod
+    def _reset(root: Path) -> dict:
+        return usb_manager.UsbActions.reset(
+            {"device_id": "s", "drive": str(root), "last_sync": "x", "track_count": 5}
+        )
+
+    @staticmethod
+    def _files(root: Path) -> set[str]:
+        return {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+
+    def test_keeps_backups_and_music_only(self, stick: Path) -> None:
+        assert self._reset(stick)["status"] == "success"
+
+        old_db = [n for n in self._files(stick) if n.startswith("exportLibrary_reset_backup_")]
+        assert len(old_db) == 1
+        assert self._files(stick) - set(old_db) == {
+            "PIONEER/.lms-backup-1/export.pdb",
+            "PIONEER/.lms-backup-2/exportLibrary.db",
+            "Contents/A/T/t.mp3",
+        }
+        kept = stick / "PIONEER/.lms-backup-2/exportLibrary.db"
+        assert kept.read_bytes() == b"PIONEER/.lms-backup-2/exportLibrary.db"
+        folders = {p.name for p in (stick / "PIONEER").iterdir()}
+        assert folders == {"rekordbox", "USBANLZ", "Artwork", ".lms-backup-1", ".lms-backup-2"}
+        profile = UsbProfileManager.get_profile("s")
+        assert profile is not None
+        assert (profile["last_sync"], profile["track_count"]) == (None, 0)
+
+    def test_without_backups_and_without_a_database(self, tmp_path, isolated_profiles) -> None:
+        (tmp_path / "PIONEER").mkdir()
+        assert self._reset(tmp_path)["status"] == "success"
+        assert self._reset(tmp_path)["status"] == "success"  # and once more
+        assert not list(tmp_path.glob("exportLibrary_reset_backup_*"))
+
+    def test_without_pioneer_is_an_error(self, tmp_path, isolated_profiles) -> None:
+        assert self._reset(tmp_path) == {
+            "status": "error",
+            "message": "No PIONEER folder found",
+        }
+
+    def test_refused_while_a_sync_runs(self, stick: Path) -> None:
+        before = self._files(stick)
+        with locked_sync(stick):
+            result = self._reset(stick)
+        assert result["status"] == "error"
+        assert "locked" in result["message"] and "Nothing was deleted" in result["message"]
+        assert self._files(stick) == before
+        assert self._reset(stick)["status"] == "success"
+
+    def test_a_file_that_cannot_be_deleted_is_no_success(self, stick: Path, monkeypatch) -> None:
+        def refuse(path, *_a, **_k):
+            raise PermissionError(13, "Permission denied", str(path))
+
+        with monkeypatch.context() as m:
+            m.setattr(usb_manager.shutil, "rmtree", refuse)
+            result = self._reset(stick)
+        assert result["status"] == "error"
+        assert "Reset not finished: PIONEER/" in result["message"]
+        assert "Permission denied" in result["message"]
+        assert UsbProfileManager.get_profile("s") is None  # profile still says "synced"
+        assert (stick / "PIONEER/.lms-backup-1/export.pdb").exists()
+        assert not (stick / ".rbep_sync_lock").exists()
+
+
 # ---------------------------------------------------------------------------
 # Drive-letter validation (command-injection guard)
 # ---------------------------------------------------------------------------
+
 
 class TestDriveLetterValidation:
     """`UsbActions.eject` / `.format_drive` splice the drive into a PowerShell
@@ -300,9 +585,7 @@ class TestDriveLetterValidation:
     def test_eject_refuses_injection_without_spawning_powershell(self, monkeypatch) -> None:
         """The guard must reject *before* subprocess.run is reached."""
         calls = []
-        monkeypatch.setattr(
-            usb_manager.subprocess, "run", lambda *a, **k: calls.append(a) or None
-        )
+        monkeypatch.setattr(usb_manager.subprocess, "run", lambda *a, **k: calls.append(a) or None)
         result = usb_manager.UsbActions.eject("E'); Start-Process calc; #")
         assert result["status"] == "error"
         assert calls == []
@@ -361,9 +644,7 @@ class TestFormatDriveGate:
         reason = usb_manager.refuse_reason_for_format("Q")
         assert reason is not None and fragment in reason
 
-    @pytest.mark.parametrize(
-        "drive_type", [usb_manager.DRIVE_REMOVABLE, usb_manager.DRIVE_FIXED]
-    )
+    @pytest.mark.parametrize("drive_type", [usb_manager.DRIVE_REMOVABLE, usb_manager.DRIVE_FIXED])
     def test_allows_removable_and_fixed(self, win, drive_type) -> None:
         """FIXED must stay allowed — excluding it would break real USB sticks."""
         win(drive_type)
@@ -393,9 +674,7 @@ class TestFormatDriveGate:
 
     def test_format_drive_refuses_without_spawning_a_subprocess(self, monkeypatch) -> None:
         calls = []
-        monkeypatch.setattr(
-            usb_manager.subprocess, "run", lambda *a, **k: calls.append(a) or None
-        )
+        monkeypatch.setattr(usb_manager.subprocess, "run", lambda *a, **k: calls.append(a) or None)
         monkeypatch.setattr(
             usb_manager, "refuse_reason_for_format", lambda d: "Refusing: test stub."
         )

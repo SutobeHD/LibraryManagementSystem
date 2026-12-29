@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import usb_manager, usb_one_library
+from app.library_source import XmlLibrarySource
 from app.usb_manager import UsbSyncEngine
 
 rbox = pytest.importorskip("rbox")
@@ -183,42 +184,8 @@ def test_clean_sync_still_ends_on_complete(tmp_path, monkeypatch):
 # --- the diff compares the selection with the stick --------------------------
 
 
-class _LocalDb:
-    def __init__(self, n: int, members: dict[str, list[int]]):
-        self._contents = [
-            SimpleNamespace(
-                id=str(1000 + i),
-                title=f"Track {i:04d}",
-                artist_id=f"a{i % 7}",
-                album_id="",
-                genre_id="",
-                bpm=round((120.0 + i % 20) * 100),
-                rating=0,
-                color_id=0,
-                key_id="",
-                length=30,
-                folder_path="",
-                file_name_l="",
-            )
-            for i in range(n)
-        ]
-        self._artists = [SimpleNamespace(id=f"a{i}", name=f"Artist {i}") for i in range(7)]
-        self._playlists = [
-            SimpleNamespace(id=pid, name=pid.title(), parent_id="ROOT") for pid in members
-        ]
-        self._members = members
-
-    def get_contents(self):
-        return list(self._contents)
-
-    def get_artists(self):
-        return list(self._artists)
-
-    def get_playlists(self):
-        return list(self._playlists)
-
-    def get_playlist_contents(self, pid):
-        return [self._contents[i] for i in self._members[pid]]
+def _use(monkeypatch, source) -> None:
+    monkeypatch.setattr("app.library_source.from_db", lambda _db: source)
 
 
 def test_diff_after_a_playlist_sync_is_empty_for_that_selection(tmp_path, monkeypatch):
@@ -227,9 +194,7 @@ def test_diff_after_a_playlist_sync_is_empty_for_that_selection(tmp_path, monkey
     stick.mkdir()
     _sync(stick, source, playlist_filter=["third"])
     engine = _engine(tmp_path, stick)
-    monkeypatch.setattr(
-        engine, "_open_local_db", lambda: _LocalDb(6, {"third": [0, 3], "all": list(range(6))})
-    )
+    _use(monkeypatch, source)
 
     same = engine.calculate_diff(["third"])
     gc.collect()
@@ -254,14 +219,68 @@ def test_an_edited_track_is_one_update_after_a_sync(tmp_path, monkeypatch):
     stick.mkdir()
     _sync(stick, source, playlist_filter=["third"])
     engine = _engine(tmp_path, stick)
-    local = _LocalDb(6, {"third": [0, 3]})
-    local._contents[3].bpm += 100  # edited in the library after the sync
-    monkeypatch.setattr(engine, "_open_local_db", lambda: local)
+    source.tracks[3]["bpm"] += 1  # edited in the library after the sync
+    _use(monkeypatch, source)
 
     diff = engine.calculate_diff(["third"])
     gc.collect()
     assert diff["tracks"] == {"to_add": 0, "to_remove": 0, "to_update": 1, "unchanged": 1}
     assert (diff["total_local"], diff["total_usb"]) == (2, 2)
+
+
+@pytest.mark.parametrize("selection", [None, ["set"]])
+def test_preview_of_an_xml_library_counts_what_the_sync_writes(tmp_path, monkeypatch, selection):
+    """An XML library has no master.db: the preview read 0 tracks. A titleless track that is
+    on the stick stayed "add" forever."""
+    files = {t["id"]: t["path"] for t in _library(tmp_path, 6).tracks}
+    ids = list(files)
+    tracks = {
+        tid: {
+            "Title": "" if i in (1, 3) else f"Track {i}",
+            "Artist": f"Artist {i % 2}",
+            "BPM": 127.96,
+            "TotalTime": 30.7,
+            "path": files[tid],
+        }
+        for i, tid in enumerate(ids)
+    }
+    db = SimpleNamespace(
+        tracks=tracks,
+        playlists=[
+            {"ID": "folder", "Name": "Folder", "ParentID": "ROOT", "Type": "0"},
+            {"ID": "set", "Name": "Set", "ParentID": "folder", "Type": "1"},
+            {"ID": "imp", "Name": "Import", "ParentID": "ROOT", "Type": "1"},
+            {"ID": "lost", "Name": "Lost", "ParentID": "gone", "Type": "1"},
+        ],
+        playlists_tracks={"set": [{"id": ids[i]} for i in (0, 1, 2)], "imp": [{"id": ids[5]}]},
+    )
+    source = XmlLibrarySource(db)
+    _use(monkeypatch, source)
+    stick = tmp_path / "stick"
+    stick.mkdir()
+    engine = _engine(tmp_path, stick)
+    n = 3 if selection else 6
+
+    before = engine.calculate_diff(selection)
+    assert before["tracks"] == {"to_add": n, "to_remove": 0, "to_update": 0, "unchanged": 0}
+    assert (before["playlists"]["to_add"], before["total_local"]) == (2, n)
+
+    assert _sync(stick, source, playlist_filter=selection)[-1]["stage"] == "complete"
+    one = _read_onelibrary(stick)
+    assert (len(one["rows"]), set(one["playlists"])) == (n, {"Folder", "Set"})
+
+    after = engine.calculate_diff(selection)
+    gc.collect()
+    assert after["tracks"] == {"to_add": 0, "to_remove": 0, "to_update": 0, "unchanged": n}
+    assert after["playlists"]["to_add"] == 0
+    assert after["total_usb"] == n
+
+
+def test_a_broken_character_in_a_title_does_not_end_the_preview(tmp_path, monkeypatch):
+    source = _library(tmp_path, 2)
+    source.tracks[0]["title"] = "half \ud83d emoji"
+    _use(monkeypatch, source)
+    assert _engine(tmp_path, tmp_path / "stick").calculate_diff()["tracks"]["to_add"] == 2
 
 
 # --- copy counter --------------------------------------------------------------
