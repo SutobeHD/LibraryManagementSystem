@@ -905,6 +905,34 @@ test('the browser lists the open library only, also when the old answer comes la
     browser.unmount();
 });
 
+test('the browser lists an exported track at once, a late older answer changes nothing', async () => {
+    const titles = () => browser.current.tracks.map(({ Title }) => Title);
+    Object.assign(library, { name: 'before', rows: [trackRow('Old')] });
+    const first = hold('library before');
+    const browser = renderHook(({ key }) => useBrowserTracks(key), { key: 'mine' });
+    await settle();
+    Object.assign(library, { name: 'after', rows: [trackRow('Old'), trackRow('Old (Edit)')] });
+    announceLibraryTracksChanged();
+    await settle();
+    assert.deepEqual(titles(), ['Old', 'Old (Edit)']);
+    first();
+    await settle();
+    assert.deepEqual(titles(), ['Old', 'Old (Edit)']);
+
+    // The rows stay while they are read again; named changes need no reading.
+    const slow = hold('library after');
+    announceLibraryTracksChanged();
+    await settle();
+    assert.deepEqual(titles(), ['Old', 'Old (Edit)']);
+    assert.equal(browser.current.isLoading, false);
+    slow();
+    await settle();
+    announceLibraryTracksChanged([{ id: audioOf('Old'), path: audioOf('New') }]);
+    await settle();
+    assert.equal(browser.current.tracks[0].path, audioOf('New'));
+    browser.unmount();
+});
+
 test('unload before the first track has opened leaves the Studio empty and usable', async () => {
     const daw = await openEditor();
     const decoded = hold(`audio ${audioOf('Bbb')}`);
