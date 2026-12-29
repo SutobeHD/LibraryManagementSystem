@@ -81,9 +81,16 @@ const WAIT = { intervalMs: BACKEND_WAIT_POLL_MS, timeoutMs: BACKEND_WAIT_TIMEOUT
  * Resolves to `true` once the backend answers `/api/system/health`, `false` after
  * BACKEND_WAIT_TIMEOUT_MS. The desktop sidecar prints its session token seconds
  * before it listens, so a token alone does not mean requests get through.
+ *
+ * Also takes over the token of the backend that answered: in browser dev the page
+ * reads /dev-token at module load, and a page opened before the backend runs got
+ * the token file of the previous run (or none).
  */
 export async function waitForBackend() {
-    return Boolean(await pollUntil(answersHealth, WAIT));
+    if (!(await pollUntil(answersHealth, WAIT))) return false;
+    const token = await readCurrentToken();
+    if (token && token !== getSessionToken()) switchToToken(token);
+    return true;
 }
 
 // Desktop app: resolves with the new token once the new sidecar serves.
@@ -107,10 +114,15 @@ async function restartViaRoute() {
     return token;
 }
 
-function adoptToken(token) {
+// Requests carry `token` from now on; the "session expired" latch and its toast go.
+function switchToToken(token) {
     setSessionToken(token);
     setBootstrapFailed(false);
     toast.dismiss('auth-bootstrap-failed');
+}
+
+function adoptToken(token) {
+    switchToToken(token);
     toast.dismiss(BACKEND_EXITED_TOAST_ID);
     window.dispatchEvent(new CustomEvent(BACKEND_RESTARTED_EVENT));
 }

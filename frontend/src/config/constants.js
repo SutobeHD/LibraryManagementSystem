@@ -20,6 +20,9 @@ export const BACKEND_WAIT_POLL_MS = 500;
 export const BACKEND_WAIT_TIMEOUT_MS = 90_000;
 // Axios timeout of one /api/system/health probe during that wait.
 export const BACKEND_HEALTH_TIMEOUT_MS = 2000;
+// How long the start screen waits before it offers "Choose a mode" as a way out.
+// A normal desktop start has the backend up in 6.7-9.2 s.
+export const BOOT_ESCAPE_DELAY_MS = 10_000;
 
 // Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
 // Large stems / MP3 encodes take real time; 3 minutes is the upper bound
@@ -67,6 +70,13 @@ export const IMPORT_CONVERT_DEFAULT_KBPS = 320;
 // took 36-38 s on the PC; the 10 s default reported a failure while the backend
 // went on and loaded the file.
 export const XML_IMPORT_TIMEOUT_MS = 300_000;
+
+// Track list and playlist tree of the open library (utils/loadRetry.js). While the backend
+// reads beat grids after a start (up to 145 s with 5075 tracks) the 10 s default ran out and
+// the views stayed empty; three tries of 30 s bridge about 95 s before a view reports it.
+export const LIBRARY_LIST_TIMEOUT_MS = 30_000;
+export const LIBRARY_LIST_ATTEMPTS = 3;
+export const LIBRARY_LIST_RETRY_DELAY_MS = 3000;
 
 // XML Cleaner: poll cadence of the scan / write job (a 265 MB library reads in
 // 6 s), polls that may fail in a row before the view gives up, wait after a

@@ -525,6 +525,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxXMLDB.xml_path()` — Library file path.
 - `  RekordboxXMLDB.xml_path()`
 - `  RekordboxXMLDB.pending_save()` — True while a mutation is in memory but not yet in the library file.
+- `  RekordboxXMLDB.import_refusal()` — Why this library cannot take the file ``path`` now, None when it can: its own
 - `  RekordboxXMLDB.flush()` — Write pending changes now.
 - `  RekordboxXMLDB.load_xml()` — Replace the library in memory with the file at ``path``.
 - `  RekordboxXMLDB.get_playlist_tracks()`
@@ -549,11 +550,6 @@ The app's own per-user data folder, in one place.
 - `  RekordboxXMLDB.create_smart_playlist()` — Smart playlist (Type=4).
 - `  RekordboxXMLDB.update_smart_playlist()`
 - `  RekordboxXMLDB.evaluate_smart_playlist()` — Apply smart-list criteria → list of matching tracks.
-- `  RekordboxXMLDB.list_mytags()`
-- `  RekordboxXMLDB.create_mytag()`
-- `  RekordboxXMLDB.delete_mytag()`
-- `  RekordboxXMLDB.get_track_mytags()`
-- `  RekordboxXMLDB.set_track_mytags()`
 - `  RekordboxXMLDB.delete_track()`
 - `  RekordboxXMLDB.save_xml()` — Write the library file now, pending debounce or not.
 - `  RekordboxXMLDB.start_empty()` — Become an empty library in ``path`` and write it; ``state`` = the file it replaces.
@@ -566,6 +562,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxDB.xml_path()`
 - `  RekordboxDB.active_db()`
 - `  RekordboxDB.set_mode()`
+- `  RekordboxDB.loading()` — A load is filling ``tracks``: the count is not final, even while ``loaded`` is True.
 - `  RekordboxDB.load_library()`
 - `  RekordboxDB.unload_library()`
 - `  RekordboxDB.create_new_library()` — Start an empty XML library in ``path``; returns the dated copy of the file it replaced.
@@ -864,6 +861,7 @@ FolderWatcher — auto-import audio files from user-configured folders.
 - `  FolderWatcher.add()`
 - `  FolderWatcher.remove()`
 - `  FolderWatcher.status()`
+- `  FolderWatcher.library_opened()` — Import the files that were found while no library was open.
 - `get_watcher()`
 - `init_watcher()`
 - `shutdown_watcher()`
@@ -1024,7 +1022,7 @@ The only place in ``app/`` that imports librosa: call ``load_librosa()``.
 - `  LiveRekordboxDB.update_track_path()` — Point a row at its renamed file: ``FolderPath`` (full path) + ``FileNameL``.
 - `  LiveRekordboxDB.update_track_metadata()` — Write ``updates`` to one master.db row.
 - `  LiveRekordboxDB.update_tracks_metadata()` — Write ``updates`` to every row in ``track_ids``, all or nothing.
-- `  LiveRekordboxDB.list_mytags()` — Return all defined MyTag entries as [{id, name}, …].
+- `  LiveRekordboxDB.list_mytags()` — Return the MyTags as [{id, name, group}, …], without the groups themselves.
 - `  LiveRekordboxDB.get_track_mytags()` — Return MyTag IDs assigned to the given track.
 - `  LiveRekordboxDB.create_mytag()` — Create a new MyTag definition.
 - `  LiveRekordboxDB.delete_mytag()`
@@ -1182,13 +1180,13 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `stream_audio_file()` — Same response as ``/api/stream``, under the URL DawEngine uses.
 - `MyTagCreateReq`
 - `TrackMyTagsReq`
-- `list_mytags()`
+- `list_mytags()` — MyTags as [{id, name, group}], groups themselves left out.
 - `create_mytag()`
 - `delete_mytag()`
-- `get_track_mytags()`
+- `get_track_mytags()` — MyTags of one track as [{id, name}].
 - `set_track_mytags()`
-- `save_cues()`
-- `save_grid()`
+- `save_cues()` — Store the editor's cues of a library track in the app's own override file.
+- `save_grid()` — Store the editor's beat grid of a library track in the app's own override file.
 - `update_track()` — Edit one track.
 - `batch_up()` — Write the same fields to many tracks, all or nothing.
 - `system_heartbeat()` — Lightweight keep-alive ping.
@@ -1233,9 +1231,9 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `format_swap_picker_colors()` — Pioneer Colors with track counts.
 - `format_swap_picker_mytags()` — MyTag list with track counts.
 - `format_swap_picker_subset_counts()` — Cheap pre-dry-run count + total source MB for a library subset.
-- `get_lib_status()`
+- `get_lib_status()` — State of the open library.
 - `get_library_quality_stats()` — Lossless/lossy track counts of the loaded library, by file extension.
-- `set_lib_mode()`
+- `set_lib_mode()` — Switch between master.db and the XML library and load it (XML: ``rekordbox.xml``).
 - `sync_lib()` — Persist the in-memory library.
 - `LoadLibReq`
 - `get_library_notices()` — What saves of the XML library did unasked (file changed outside, save failed).
@@ -2577,6 +2575,10 @@ Restart the Python backend and move the UI over to the new process.
 - `waitForBackend()` — Resolves to `true` once the backend answers `/api/system/health`, `false` after BACKEND_WAIT_TIMEOU…
 - `restartBackend()` — Restart the backend; resolves to `true` once the UI talks to the new process.
 
+### `frontend/src/api/backendRestart.test.js`
+
+waitForBackend and the session token: a page opened before the backend runs must send its first calls with the token of the backend that ca…
+
 ### `frontend/src/api/metadataFixer.js`
 
 metadataFixer — HTTP surface of the metadata (artist/title) fixer.
@@ -3288,6 +3290,7 @@ Frontend-wide constants.
 - `BACKEND_WAIT_POLL_MS()` — Waiting for the backend to answer (boot read of the remembered mode, restart without the desktop su…
 - `BACKEND_WAIT_TIMEOUT_MS()`
 - `BACKEND_HEALTH_TIMEOUT_MS()` — Axios timeout of one /api/system/health probe during that wait.
+- `BOOT_ESCAPE_DELAY_MS()` — How long the start screen waits before it offers "Choose a mode" as a way out.
 - `RENDER_API_TIMEOUT_MS()` — Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
 - `LIBRARY_NOTE_TOAST_MS()` — Toast time for "file saved, but not in the library: <reason>" - longer than the default because the…
 - `BLOB_URL_REVOKE_DELAY_MS()` — Delay before we revoke a generated blob: URL after triggering a download.
@@ -3297,6 +3300,9 @@ Frontend-wide constants.
 - `IMPORT_CONVERT_DEFAULT_TARGET()` — Import panel "Convert on import" defaults: AIFF (CDJ-native lossless, the download default too) and…
 - `IMPORT_CONVERT_DEFAULT_KBPS()`
 - `XML_IMPORT_TIMEOUT_MS()` — Axios timeout for sending a Rekordbox XML (/api/xml/import: upload + load; /api/xml/clean/upload: u…
+- `LIBRARY_LIST_TIMEOUT_MS()` — Track list and playlist tree of the open library (utils/loadRetry.js).
+- `LIBRARY_LIST_ATTEMPTS()`
+- `LIBRARY_LIST_RETRY_DELAY_MS()`
 - `XML_CLEAN_POLL_MS()` — XML Cleaner: poll cadence of the scan / write job (a 265 MB library reads in 6 s), polls that may f…
 - `XML_CLEAN_MAX_POLL_FAILURES()`
 - `XML_CLEAN_PREVIEW_DELAY_MS()`
@@ -3446,6 +3452,17 @@ Stale-token check of the 401 handler in api/api.js: a request sent before a back
 
 AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kick / Punch) - Mid: 400 Hz - 200…
 
+### `frontend/src/utils/dialogKeys.js`
+
+What a keydown means while a confirm dialog is open.
+
+- `dialogKeyAction()` — What a keydown means while a confirm dialog is open.
+- `tabTarget()` — Where Tab has to go so that the focus stays in the dialog.
+
+### `frontend/src/utils/dialogKeys.test.js`
+
+*(no module docstring)*
+
 ### `frontend/src/utils/downloadFormat.js`
 
 SoundCloud download format (setting `sc_download_format`, Settings > Export).
@@ -3501,10 +3518,32 @@ Window event for library rows a Utilities tool or an import (useAnnounceImports)
 - `announceLibraryTracksChanged()` — Tells every listener that library rows changed or were added.
 - `onLibraryTracksChanged()` — Calls `handler(changes)` on every announcement; `changes` is an empty list when the announcer did n…
 - `reloadOnLibraryTracksChanged()` — Re-reads the one item a view has open (the Artist Hub's artist page) on every announcement, and not…
+- `LIBRARY_SWITCHED_EVENT()`
+- `announceLibrarySwitched()` — Tells the App that another library is open now, or none: Settings > Library switched the mode ('xml…
 
 ### `frontend/src/utils/libraryEvents.test.js`
 
 The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: renamed rows kept the old path,…
+
+### `frontend/src/utils/libraryStatus.js`
+
+What the App shows for an answer of GET /api/library/status.
+
+- `nextLibraryStatus()` — What the App shows for an answer of GET /api/library/status.
+
+### `frontend/src/utils/libraryStatus.test.js`
+
+The top-bar track count ends at the backend's final number, not at a partial one.
+
+### `frontend/src/utils/loadRetry.js`
+
+Loads a list again when the backend did not answer in time.
+
+- `loadWithRetry()` — const canRetry = (err) => { if (err?.code === 'ERR_CANCELED') return false; const status = err?.res…
+
+### `frontend/src/utils/loadRetry.test.js`
+
+Library lists are asked for again when the backend was too busy to answer.
 
 ### `frontend/src/utils/log.js`
 
@@ -3542,6 +3581,8 @@ Ranking mode without the DOM: what the view shows for a queue, and what a save d
 - `followRow()` — The value of one edit field after a batch turned the open row `before` into `after`: an edit that i…
 - `rankingScreen()` — export const emptyQueueText = (sourceTotal, mode) => { if (sourceTotal === 0) return 'This source h…
 - `changedMyTags()` — export const queueProgress = (index, total) => { if (total <= 0) return { label: '0 tracks', percen…
+- `hasUnsavedEdits()` — True when the edit fields or My Tags differ from the loaded track.
+- `createLeaveGuard()` — Asks before a step that drops unsaved edits.
 - `createSaveGate()` — One save at a time, across source changes: a save outlives the queue it started in.
 - `saveRankedTrack()` — Writes one ranked track.
 - `spaceAction()` — What the Space key does in the Ranking view: 'save' (and next track), 'swallow' for the auto-repeat…
@@ -3703,7 +3744,8 @@ Texts and picks of the XML Cleaner (backend: app/xml_cleaner).
 
 Opening and creating XML libraries (standalone mode) without losing one.
 
-- `openStandaloneLibrary()` — Opening and creating XML libraries (standalone mode) without losing one.
+- `switchToXmlMode()` — Opening and creating XML libraries (standalone mode) without losing one.
+- `openStandaloneLibrary()` — Open the app's own library file, creating it only when the backend reports it missing.
 - `createEmptyLibrary()` — Start an empty library.
 
 ### `frontend/src/utils/xmlLibrary.test.js`
@@ -3723,6 +3765,10 @@ Toast body for a backend that ended without being asked to (hooks/useBackendLife
 ### `frontend/src/components/BatchEditBar.jsx`
 
 *(no module docstring)*
+
+### `frontend/src/components/BootScreen.jsx`
+
+Start screen: covers the app until it is decided whether the remembered library mode opens or the user picks one (utils/rememberedMode.js).
 
 ### `frontend/src/components/ConfirmModal.jsx`
 
@@ -5886,6 +5932,8 @@ Round-trip tests for the cue / beatgrid sidecar persistence.
 - `  TestEndpointsNoLongerFiveHundred.test_cue_save_route()`
 - `  TestEndpointsNoLongerFiveHundred.test_grid_save_route()`
 - `  TestEndpointsNoLongerFiveHundred.test_cue_save_still_requires_auth()`
+- `  TestEndpointsNoLongerFiveHundred.test_unknown_track_is_refused_and_nothing_written()` — 999999999 used to answer success and land in the override file.
+- `  TestEndpointsNoLongerFiveHundred.test_failed_write_is_not_a_200()` — The editor shows "saved" for every 200, whatever ``status`` says.
 
 ### `tests/test_data_dir.py`
 
@@ -7038,6 +7086,10 @@ Live MyTag writes: report failure, keep the cache equal to master.db, hold db_lo
 - `test_written_changes_update_every_cached_view_under_db_lock()`
 - `test_partial_failure_keeps_what_was_written()`
 - `test_route_reports_a_failed_write()`
+- `test_list_leaves_groups_out_and_names_the_group_of_each_tag()`
+- `test_format_swap_picker_counts_tags_without_groups()`
+- `test_a_group_cannot_be_assigned()`
+- `test_xml_library_refuses_mytag_writes_and_reads_empty()` — The Rekordbox XML has no field for MyTags: they were gone after a restart.
 
 ### `tests/test_live_playlist_b11.py`
 
@@ -7222,6 +7274,10 @@ metadata-fixer apply/revert tests (T5 — app/metadata_fixer/applier.py).
 - `test_a_restore_that_did_not_land_stays_pending()`
 - `test_abort_stops_before_the_next_write()`
 - `test_revert_without_tag_writes_counts_the_files_left()`
+- `xml_library()` — The real library facade in XML mode on a small file.
+- `test_xml_row_is_journalled_with_its_id_and_reverted()`
+- `test_xml_row_without_an_artist_attribute_can_be_reverted()`
+- `test_the_image_id_of_a_live_row_is_its_own()`
 
 ### `tests/test_metadata_fixer_detector.py`
 
@@ -7288,6 +7344,7 @@ Metadata-fixer routes (T2 scan + CSV, T6 apply / revert / runs / jobs — app/ma
 - `test_second_job_while_one_runs_is_409()`
 - `test_artist_merge_runs_are_neither_listed_nor_reverted()`
 - `test_unknown_job_is_404()`
+- `test_xml_rows_with_only_a_lower_case_id_are_scanned_fixed_and_reverted()`
 
 ### `tests/test_metadata_fixer_schema.py`
 
@@ -7678,6 +7735,13 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_spectrogram_png()`
 - `test_spectrogram_labels_do_not_overlap()` — Cutoff 21.1 kHz sits 12 px above the 20.5 kHz line (PC check 2026-12-02).
 
+### `tests/test_quality_audit_xml_rows.py`
+
+Quality-audit routes find library rows that carry ``id`` (XML mode) as well as ``ID``.
+
+- `test_track_lookup_in_a_row_list_reads_both_id_keys()`
+- `test_track_lookup_in_a_dict_finds_an_xml_row()`
+
 ### `tests/test_quality_origins.py`
 
 Lossy origins: a converted lossy file is never rated lossless (app/quality_audit/origins.py).
@@ -7817,7 +7881,7 @@ Same library, seed and options: same rows in the same order.
 - `test_nothing_fits()`
 - `test_streaming_tracks_follow_the_hide_setting()`
 - `test_edits_count_at_once()`
-- `test_mytags_of_an_xml_library()`
+- `test_an_xml_library_has_no_mytags()`
 - `test_mytags_of_a_live_library()`
 - `test_log_one_line_per_answer()`
 - `test_log_can_be_switched_off()`
@@ -9841,6 +9905,32 @@ Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``).
 - `test_unload_leaves_no_playlist_an_edit_could_change()`
 - `test_imports_without_a_library_file_start_one()`
 - `test_labels_and_albums_follow_the_open_library()`
+
+### `tests/test_xml_library_open.py`
+
+Opening an XML library: a mode switch that loads nothing, and songs that wait for a library.
+
+- `home()` — The backend's folder with a ``rekordbox.xml`` of two tracks in it.
+- `db()` — XML mode, nothing loaded yet.
+- `test_switch_without_load_reads_no_file()`
+- `test_switch_loads_by_default()`
+- `test_switch_says_when_the_file_was_not_loaded()`
+- `test_status_says_that_a_reload_still_fills_the_library()` — ``loaded`` is still True then: the top bar took the partial count for the final one.
+- `test_status_does_not_say_loading_after_a_load_that_raised()`
+- `test_status_between_switch_and_load_is_not_the_other_library()`
+- `test_switch_without_load_keeps_the_open_library_and_its_edit()` — The library in memory stays bound to its own file; the edit lands there.
+- `test_nothing_is_written_after_a_switch_without_load()`
+- `no_analysis()`
+- `test_import_is_refused_before_the_analysis()`
+- `test_refusal_ends_with_the_open_library()`
+- `test_import_routes_say_it_at_once()`
+- `watched()`
+- `app()`
+- `test_song_found_without_a_library_is_imported_once_it_is_open()`
+- `test_known_gone_and_unwatched_files_are_not_imported()`
+- `test_other_failures_are_not_tried_again()`
+- `test_library_that_opens_during_the_refusal_is_not_missed()` — Refused, then a library opens just before the file is put on the waiting list.
+- `test_waiting_list_is_bounded_and_ends_with_stop()`
 
 ### `tests/test_xml_library_roundtrip.py`
 

@@ -48,6 +48,9 @@ class LiveRekordboxDB:
     # Read-only default, `_load_cues` sets a fresh dict.
     cue_times: Mapping[str, float] = MappingProxyType({})
     grid_failed_ids: frozenset[str] = frozenset()
+    # MyTag groups (SubGenre, ...) are rows of the same table as the tags inside them.
+    mytag_group_ids: frozenset[str] = frozenset()
+    mytag_groups: Mapping[str, str] = MappingProxyType({})  # tag id -> name of its group
     CUE_SOURCE_DJMD = "djmdCue"
     CUE_SOURCE_MIRROR = "mirror"
     CUE_SOURCE_FAILED = "failed"
@@ -230,14 +233,24 @@ class LiveRekordboxDB:
         self.tag_id_to_name = {}
         self.track_to_tags = defaultdict(list)
         self.track_to_tag_ids = defaultdict(list)
+        self.mytag_group_ids = frozenset()
+        self.mytag_groups = {}
         try:
             raw_tags = self.db.get_my_tags()
+            # attribute 1 = MyTagType.Folder: a group, never on a track itself.
+            group_names = {
+                str(t.id): t.name for t in raw_tags if int(getattr(t, "attribute", 0) or 0) == 1
+            }
+            self.mytag_group_ids = frozenset(group_names)
             for t in raw_tags:
                 tid = str(t.id) if hasattr(t, "id") else None
                 name = getattr(t, "name", "Unknown")
                 if not tid:
                     continue
                 self.tag_id_to_name[tid] = name
+                parent = str(getattr(t, "parent_id", ""))
+                if parent in group_names:
+                    self.mytag_groups[tid] = group_names[parent]
 
                 # Fetch contents for this specific tag
                 try:
@@ -1625,8 +1638,16 @@ class LiveRekordboxDB:
     # Reads use the snapshot loaded by `_load_mytags()` (no extra DB hit).
 
     def list_mytags(self) -> list[dict[str, Any]]:
-        """Return all defined MyTag entries as [{id, name}, …]."""
-        return [{"id": tid, "name": name} for tid, name in self.tag_id_to_name.items()]
+        """Return the MyTags as [{id, name, group}, …], without the groups themselves.
+
+        ``group`` is the name of the group a tag sits in, None without one: two groups
+        can hold a tag of the same name.
+        """
+        return [
+            {"id": tid, "name": name, "group": self.mytag_groups.get(tid)}
+            for tid, name in self.tag_id_to_name.items()
+            if tid not in self.mytag_group_ids
+        ]
 
     def get_track_mytags(self, tid: str) -> list[dict[str, Any]]:
         """Return MyTag IDs assigned to the given track."""
@@ -1718,6 +1739,7 @@ class LiveRekordboxDB:
         Raises when any change was not written; the cache then holds exactly what
         was. (It used to answer success with an ``errors`` list and drop the tags it
         had failed to remove from the cache, so the view no longer matched master.db.)
+        ``ValueError``, with nothing written, when a new id is a MyTag group.
         """
         from .database import db_lock
 
@@ -1729,6 +1751,10 @@ class LiveRekordboxDB:
         with db_lock():
             before = list(self.track_to_tag_ids.get(tid, []))
             current = set(before)
+            groups = sorted((wanted - current) & self.mytag_group_ids)
+            if groups:
+                names = ", ".join(self.tag_id_to_name.get(g, g) for g in groups)
+                raise ValueError(f"{names} is a MyTag group. Only the tags in it can be assigned.")
             for tag_id in sorted(wanted - current):
                 err = self._tag_song_call(self._MYTAG_ADD, tag_id, tid)
                 if err is None:

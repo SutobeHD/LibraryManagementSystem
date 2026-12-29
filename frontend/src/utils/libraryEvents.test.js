@@ -7,8 +7,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+    LIBRARY_SWITCHED_EVENT,
     LIBRARY_TRACKS_CHANGED_EVENT,
+    announceLibrarySwitched,
     announceLibraryTracksChanged,
+    onLibrarySwitched,
     onLibraryTracksChanged,
     reloadOnLibraryTracksChanged,
 } from './libraryEvents.js';
@@ -73,4 +76,18 @@ test('nothing is re-read while no item is open', () => {
     stopUndefined();
 
     assert.deepEqual(reloaded, []);
+});
+
+test('a library switch is heard with its mode, and not as changed tracks', () => {
+    const heard = [];
+    const stopSwitch = onLibrarySwitched((mode) => heard.push(mode));
+    const stopTracks = onLibraryTracksChanged(() => heard.push('tracks'));
+    announceLibrarySwitched('xml');
+    announceLibrarySwitched('live');
+    stopSwitch();
+    announceLibrarySwitched('xml');
+    stopTracks();
+
+    assert.deepEqual(heard, ['xml', 'live']);
+    assert.equal(LIBRARY_SWITCHED_EVENT, 'lms:library-switched');
 });

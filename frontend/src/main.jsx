@@ -86,6 +86,7 @@ const SoundCloudView = lazy(() => import('./components/SoundCloudView'));
 const SoundCloudSyncView = lazy(() => import('./components/SoundCloudSyncView'));
 const DownloadManagerView = lazy(() => import('./components/DownloadManagerView'));
 import ImportProgressBanner from './components/ImportProgressBanner';
+import BootScreen from './components/BootScreen';
 const PhraseGeneratorView = lazy(() => import('./components/PhraseGeneratorView'));
 const DuplicateView = lazy(() => import('./components/DuplicateView'));
 const UtilitiesView = lazy(() => import('./components/UtilitiesView'));
@@ -100,9 +101,15 @@ import useLibraryNotices from './hooks/useLibraryNotices';
 import { openRememberedMode } from './utils/rememberedMode';
 import { followLibrary, libraryKeyOf } from './components/trackEditor/editorModel';
 import { onOpenTrackEditor } from './components/trackEditor/openTrackEditor';
-import { onLibraryTracksChanged } from './utils/libraryEvents';
+import { onLibrarySwitched, onLibraryTracksChanged } from './utils/libraryEvents';
+import { isStatusFinal, nextLibraryStatus } from './utils/libraryStatus';
 import { refreshTrack } from './utils/trackRefresh';
-import { createEmptyLibrary, libraryErrorText, openStandaloneLibrary } from './utils/xmlLibrary';
+import {
+    createEmptyLibrary,
+    libraryErrorText,
+    openStandaloneLibrary,
+    switchToXmlMode,
+} from './utils/xmlLibrary';
 
 // Error Boundary Configuration
 class ErrorBoundary extends Component {
@@ -699,12 +706,14 @@ const XmlSubmodeView = ({ onPick, onBack }) => {
     );
 };
 
+// Only the content fades in: a fading root let the app shell shine through when
+// the start screen handed over (same for the loading overlay below).
 const SelectionView = ({ onSelect }) => (
-    <div className="fixed inset-0 z-[110] bg-mx-deepest flex flex-col items-center justify-center p-8 animate-fade-in">
+    <div className="fixed inset-0 z-[110] bg-mx-deepest flex flex-col items-center justify-center p-8">
         <DotGridBackdrop />
         <OverlayWindowBar />
 
-        <div className="relative z-10 flex flex-col items-center max-w-4xl w-full">
+        <div className="relative z-10 flex flex-col items-center max-w-4xl w-full animate-fade-in">
             {/* Bar-graph logo, large */}
             <div className="flex items-end gap-1 mb-10">
                 {[28, 36, 44, 32, 20].map((h, i) => (
@@ -797,6 +806,8 @@ const ViewPane = ({ active = true, children }) => (
 
 const App = () => {
     const [appMode, setAppMode] = useState('choice');
+    // True until the auto-init below has decided about the remembered mode.
+    const [bootPending, setBootPending] = useState(true);
     const [activeTab, setActiveTab] = useState('lib-playlists');
     // DOM node at the right of the Library WorkspaceNav row; MetadataView portals
     // its refresh + search into it so the content area needs no own toolbar row.
@@ -844,8 +855,8 @@ const App = () => {
     const checkLibraryStatus = useCallback(async () => {
         try {
             const res = await api.get('/api/library/status');
-            setLibraryStatus(res.data);
-            if (res.data.loaded) {
+            setLibraryStatus((prev) => nextLibraryStatus(prev, res.data));
+            if (isStatusFinal(res.data)) {
                 setIsInitialLoading(false);
             }
         } catch (e) {
@@ -856,6 +867,22 @@ const App = () => {
     // Reload the library after a backend restart; "backend died" hint.
     useBackendLifecycle({ appMode, libraryStatus, setLibraryStatus, checkLibraryStatus });
     useLibraryNotices(appMode === 'xml');
+
+    // Settings > Library switched the mode: show what is open now, which may be nothing (XML
+    // file broken or missing). The kept views start afresh: their rows, open playlist and
+    // ranking queue belong to the other library, and its track ids mean other tracks here.
+    useEffect(
+        () =>
+            onLibrarySwitched((mode) => {
+                setAppMode(mode);
+                // Nothing remembered as shown: the library that opens next does not count as
+                // one more switch, which would mount the views a second time.
+                setShownLibrary(({ serial }) => ({ last: '', now: '', serial: serial + 1 }));
+                setLibraryStatus({ loaded: false, mode, tracks: 0, playlists: 0 });
+                checkLibraryStatus();
+            }),
+        [checkLibraryStatus]
+    );
 
     const handleModeSelect = useCallback(async (mode) => {
         if (mode === 'xml') {
@@ -884,9 +911,14 @@ const App = () => {
     const handleXmlSubmode = useCallback(
         async (submode) => {
             try {
-                await api.post('/api/library/mode', { mode: 'xml' });
+                await switchToXmlMode((body) =>
+                    api.post('/api/library/mode', body, { timeout: XML_IMPORT_TIMEOUT_MS })
+                );
             } catch (e) {
                 console.error('Failed to switch to xml mode', e);
+                toast.error(`XML mode not opened: ${libraryErrorText(e, 'unknown error')}`, {
+                    duration: LIBRARY_NOTICE_TOAST_MS,
+                });
                 return;
             }
 
@@ -976,7 +1008,11 @@ const App = () => {
                 setAppMode('xml');
                 setIsInitialLoading(true);
                 try {
-                    const res = await api.post('/api/library/load', { path: target });
+                    const res = await api.post(
+                        '/api/library/load',
+                        { path: target },
+                        { timeout: XML_IMPORT_TIMEOUT_MS }
+                    );
                     if (res.data.status !== 'success') {
                         backToChoice('Failed to load XML', res);
                         return;
@@ -985,9 +1021,7 @@ const App = () => {
                     await checkLibraryStatus();
                 } catch (e) {
                     console.error('Defined-path load failed', e);
-                    toast.error('Failed to load XML at that path.');
-                    setIsInitialLoading(false);
-                    setAppMode('xml-submode');
+                    backToChoice('Failed to load XML', e);
                 }
             }
         },
@@ -995,15 +1029,21 @@ const App = () => {
     );
 
     const handleLoadLibrary = useCallback(async () => {
+        const id = toast.loading('Loading library…');
         try {
-            const res = await api.post('/api/library/load');
+            const res = await api.post('/api/library/load', null, {
+                timeout: XML_IMPORT_TIMEOUT_MS,
+            });
             if (res.data.status === 'success') {
+                toast.success('Library loaded', { id });
                 checkLibraryStatus();
             } else {
-                toast.error('Failed to load library: ' + res.data.message);
+                toast.error(`Library not loaded: ${libraryErrorText(res, 'unknown error')}`, {
+                    id,
+                });
             }
         } catch (e) {
-            toast.error('Error loading library');
+            toast.error(`Library not loaded: ${libraryErrorText(e, 'unknown error')}`, { id });
         }
     }, [checkLibraryStatus]);
 
@@ -1025,6 +1065,8 @@ const App = () => {
         }
     }, []);
 
+    // Not the status itself: a new object per answer would restart the heartbeat below.
+    const statusFinal = isStatusFinal(libraryStatus);
     useEffect(() => {
         // SPEED: Heartbeat at 5s instead of 2s — sufficient for keepalive.
         // Phase-1 auth-hardening: heartbeat is now a pure alive-only ping
@@ -1040,7 +1082,7 @@ const App = () => {
         }, HEARTBEAT_INTERVAL_MS);
 
         const checkInterval = setInterval(() => {
-            if ((appMode === 'xml' || appMode === 'live') && !libraryStatus.loaded) {
+            if ((appMode === 'xml' || appMode === 'live') && !statusFinal) {
                 checkLibraryStatus();
             }
         }, LIBRARY_STATUS_INTERVAL_MS);
@@ -1049,7 +1091,7 @@ const App = () => {
             clearInterval(hbInterval);
             clearInterval(checkInterval);
         };
-    }, [libraryStatus.loaded, appMode, checkLibraryStatus]);
+    }, [statusFinal, appMode, checkLibraryStatus]);
 
     // Reveal the Tauri window. Runs ONCE — it used to live in the effect
     // above, whose deps (appMode, libraryStatus.loaded) change during boot,
@@ -1091,13 +1133,14 @@ const App = () => {
         (async () => {
             try {
                 // Waits for the backend first (the desktop sidecar's token comes
-                // seconds before it listens). A mode the user picked meanwhile on
-                // the still clickable mode screen stands.
+                // seconds before it listens). A mode the user picked meanwhile, via
+                // the start screen's button, stands.
                 await openRememberedMode({
                     waitForBackend,
                     readSettings: async () => (await api.get('/api/settings')).data,
                     currentMode: () => appModeRef.current,
                     open: handleModeSelect,
+                    onDecided: () => setBootPending(false),
                 });
             } catch (e) {
                 console.error('Auto-init failed', e);
@@ -1167,17 +1210,25 @@ const App = () => {
 
     return (
         <div className="flex flex-col h-screen w-screen bg-mx-deepest text-ink-primary overflow-hidden font-sans">
-            {appMode === 'choice' && <SelectionView onSelect={handleModeSelect} />}
+            {appMode === 'choice' &&
+                (bootPending ? (
+                    <BootScreen onChooseMode={() => setBootPending(false)}>
+                        <DotGridBackdrop />
+                        <OverlayWindowBar />
+                    </BootScreen>
+                ) : (
+                    <SelectionView onSelect={handleModeSelect} />
+                ))}
             {appMode === 'xml-submode' && (
                 <XmlSubmodeView onPick={handleXmlSubmode} onBack={() => setAppMode('choice')} />
             )}
 
             {isInitialLoading && (
-                <div className="fixed inset-0 z-[120] bg-mx-deepest flex flex-col items-center justify-center p-8 animate-fade-in font-sans">
+                <div className="fixed inset-0 z-[120] bg-mx-deepest flex flex-col items-center justify-center p-8 font-sans">
                     <DotGridBackdrop />
                     <OverlayWindowBar />
 
-                    <div className="relative z-10 flex flex-col items-center max-w-md w-full">
+                    <div className="relative z-10 flex flex-col items-center max-w-md w-full animate-fade-in">
                         {/* Bar-graph logo, animated */}
                         <div className="flex items-end gap-1 mb-8">
                             {[20, 28, 36, 24, 16].map((h, i) => (

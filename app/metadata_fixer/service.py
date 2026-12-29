@@ -94,7 +94,7 @@ def scan_report(
 
     rows: list[dict[str, str]] = []
     for track in tracks:
-        tid = str(track.get("ID") or "")
+        tid = str(track.get("ID") or track.get("id") or "")  # XML rows carry "id"
         if tid:
             rows.append({"id": tid, **_fields(track)})
 
