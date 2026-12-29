@@ -4,6 +4,8 @@
 - Likes beyond 500 were left out of sync, sync-all and the match preview without a word.
 - A failed fetch (429, network) was read as an empty playlist: sync said "No live tracks
   found", and a merge took it for "nothing to lose" and deleted the originals.
+- A merge with ``delete_originals`` checked only what SoundCloud returned: a track that
+  stood only in the local list went with it. An unreadable list of playlists was "none".
 - A playlist that 404s (deleted, private) was read as an expired login and ended sync-all.
 
 SoundCloud is faked at ``requests.get``, so the real client, engine and routes run.
@@ -30,6 +32,8 @@ from app.soundcloud_api import (
 
 API = "https://api.soundcloud.com"
 MERGE_BODY = {"playlist_ids": [1, 2], "merged_name": "both", "delete_originals": True}
+PLAYLISTS_PATH = "/users/soundcloud:users:7/playlists"
+UNREADABLE = "SoundCloud sent an unreadable answer."
 LIKES_PATH = "/users/soundcloud:users:7/likes/tracks"
 
 
@@ -60,18 +64,32 @@ class _FakeSoundCloud:
 
     def __init__(self) -> None:
         self.playlists: dict[int, Any] = {}
+        self.titles: dict[int, str] = {}  # "pl<id>" where none is set
+        self.listing: list[Any] | None = None  # raw page bodies of the list of playlists
         self.likes: list[dict[str, Any]] = []
         self.likes_status = 200
         self.likes_pages: list[Any] | None = None  # raw page bodies instead of `likes`
         self.calls: list[str] = []
+
+    def row(self, i: int) -> dict[str, Any]:
+        return {"id": i, "title": self.titles.get(i, f"pl{i}"), "tracks": []}
+
+    def cut_after(self, *ids: int) -> None:
+        """The list of playlists: these on the first page, the second one is unreadable."""
+        more = f"{API}{PLAYLISTS_PATH}?cursor=1"
+        first = {"collection": [self.row(i) for i in ids], "next_href": more}
+        self.listing = [first, {"collection": None}]
 
     def get(self, url: str, params: dict | None = None, **_kw: Any) -> _Response:
         parts = urlsplit(url)
         self.calls.append(parts.path)
         if parts.path == "/me":
             return _Response({"id": 7, "username": "dj"})
-        if parts.path == "/users/soundcloud:users:7/playlists":
-            return _Response([{"id": i, "title": f"pl{i}", "tracks": []} for i in self.playlists])
+        if parts.path == PLAYLISTS_PATH:
+            if self.listing is not None:
+                page = int(parse_qs(parts.query).get("cursor", ["0"])[0])
+                return _Response(self.listing[page])
+            return _Response([self.row(i) for i in self.playlists])
         if parts.path == LIKES_PATH:
             if self.likes_status != 200:
                 return _Response({}, self.likes_status)
@@ -96,13 +114,16 @@ class _FakeDb:
         self.tracks = {
             "10": {"Title": "Known One", "Artist": "Artist 1", "TotalTime": 300},
             "20": {"Title": "Known Two", "Artist": "Artist 2", "TotalTime": 300},
+            "30": {"Title": "Only Here", "Artist": "Artist 3", "TotalTime": 300},
         }
         self.playlists: list[dict[str, Any]] = []
         self.members: dict[str, list[str]] = {}
+        self._next_id = 99
         self.active_db = self
 
     def create_playlist(self, name: str, parent_id: str = "ROOT") -> dict[str, Any]:
-        node = {"ID": str(100 + len(self.playlists)), "Name": name, "ParentID": parent_id}
+        self._next_id += 1
+        node = {"ID": str(self._next_id), "Name": name, "ParentID": parent_id}
         self.playlists.append(node)
         self.members[node["ID"]] = []
         return node
@@ -120,6 +141,23 @@ class _FakeDb:
 
     def by_name(self) -> dict[str, list[str]]:
         return {p["Name"]: self.members[p["ID"]] for p in self.playlists}
+
+    def pid(self, name: str) -> str:
+        return next(p["ID"] for p in self.playlists if p["Name"] == name)
+
+
+class _HidingFacade:
+    """``RekordboxDB`` with "hide streaming": it filters, ``active_db`` does not."""
+
+    def __init__(self, backend: _FakeDb, hidden: str) -> None:
+        self.active_db = backend
+        self._hidden = hidden
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.active_db, name)
+
+    def get_playlist_tracks(self, pid: str) -> list[dict[str, Any]]:
+        return [t for t in self.active_db.get_playlist_tracks(pid) if t["ID"] != self._hidden]
 
 
 @pytest.fixture
@@ -150,6 +188,19 @@ def post(auth_token: dict[str, str]) -> Callable[..., httpx.Response]:
         return asyncio.run(_go())
 
     return _post
+
+
+@pytest.fixture
+def get(auth_token: dict[str, str]) -> Callable[..., httpx.Response]:
+    def _get(url: str) -> httpx.Response:
+        async def _go() -> httpx.Response:
+            transport = httpx.ASGITransport(app=main.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://t") as ac:
+                return await ac.get(f"/api/soundcloud/{url}", headers=auth_token)
+
+        return asyncio.run(_go())
+
+    return _get
 
 
 class TestMissingList:
@@ -398,3 +449,182 @@ class TestMerge:
     def test_good_merge_still_deletes_the_originals(self, sc, db, post) -> None:
         assert post("merge", MERGE_BODY).status_code == 200
         assert db.by_name() == {"SC_both": ["10", "20"]}
+
+    # ── tracks that exist only in the local list ────────────────────────────
+    def test_a_track_only_in_the_local_list_moves_along(self, sc, db, post) -> None:
+        """Lost before: "30" is not on SoundCloud, so nothing missed it."""
+        db.add_track_to_playlist(db.pid("SC_pl1"), "30")
+        d = post("merge", MERGE_BODY).json()
+        assert db.by_name() == {"SC_both": ["10", "20", "30"]}
+        assert d["deleted_playlists"] == ["SC_pl1", "SC_pl2"]
+        assert (d["tracks_added"], d["skipped_deletion_reason"]) == (3, None)
+
+    def test_an_empty_soundcloud_playlist_loses_nothing(self, sc, db, post) -> None:
+        sc.playlists[1] = []
+        post("merge", MERGE_BODY)
+        assert db.by_name() == {"SC_both": ["20", "10"]}
+
+    def test_a_track_twice_in_the_original_goes_in_once(self, sc, db, post) -> None:
+        for _ in range(2):
+            db.add_track_to_playlist(db.pid("SC_pl2"), "30")
+        post("merge", MERGE_BODY)
+        assert db.by_name() == {"SC_both": ["10", "20", "30"]}
+
+    def test_without_delete_originals_only_the_matches_are_added(self, sc, db, post) -> None:
+        db.add_track_to_playlist(db.pid("SC_pl1"), "30")
+        d = post("merge", {**MERGE_BODY, "delete_originals": False}).json()
+        assert db.by_name() == {"SC_pl1": ["10", "30"], "SC_pl2": ["20"], "SC_both": ["10", "20"]}
+        assert (d["deleted_playlists"], d["skipped_deletion_reason"]) == ([], None)
+
+    def test_a_never_synced_playlist_is_no_error(self, sc, db, post) -> None:
+        db.delete_playlist(db.pid("SC_pl2"))
+        d = post("merge", MERGE_BODY).json()
+        assert db.by_name() == {"SC_both": ["10", "20"]}
+        assert (d["deleted_playlists"], d["skipped_deletion_reason"]) == (["SC_pl1"], None)
+
+    @pytest.mark.parametrize("refused", ["20", "30"])
+    def test_a_track_that_cannot_be_added_keeps_all(
+        self, sc, db, post, monkeypatch, refused: str
+    ) -> None:
+        """ "20" is a match of SoundCloud, "30" stands only in the local list."""
+        db.add_track_to_playlist(db.pid("SC_pl2"), "30")
+        add = db.add_track_to_playlist
+        monkeypatch.setattr(
+            db, "add_track_to_playlist", lambda pid, tid: tid != refused and add(pid, tid)
+        )
+        d = post("merge", MERGE_BODY).json()
+        assert d["deleted_playlists"] == []
+        assert "originals kept" in d["skipped_deletion_reason"]
+        assert db.by_name()["SC_pl1"] == ["10"]
+        assert db.by_name()["SC_pl2"] == ["20", "30"]
+
+    def test_an_add_that_only_claims_success_keeps_all(self, sc, db, post, monkeypatch) -> None:
+        db.add_track_to_playlist(db.pid("SC_pl2"), "30")
+        add = db.add_track_to_playlist
+        monkeypatch.setattr(
+            db, "add_track_to_playlist", lambda pid, tid: tid == "30" or add(pid, tid)
+        )
+        d = post("merge", MERGE_BODY).json()
+        assert "SC_pl2" in d["skipped_deletion_reason"]
+        assert db.by_name()["SC_pl1"] == ["10"]
+        assert db.by_name()["SC_pl2"] == ["20", "30"]
+
+    def test_a_hidden_track_of_the_original_is_not_overlooked(
+        self, sc, db, post, monkeypatch
+    ) -> None:
+        """The facade leaves hidden streaming tracks out; the library itself has them."""
+        db.add_track_to_playlist(db.pid("SC_pl1"), "30")
+        facade = _HidingFacade(db, hidden="30")
+        monkeypatch.setattr(main, "db", facade)
+        post("merge", MERGE_BODY)
+        assert db.by_name() == {"SC_both": ["10", "20", "30"]}
+
+    # ── which list is an original at all ────────────────────────────────────
+    def test_two_local_lists_of_one_name_are_kept_and_named(self, sc, db, post) -> None:
+        db.add_track_to_playlist(db.create_playlist("SC_pl1")["ID"], "30")
+        d = post("merge", MERGE_BODY).json()
+        assert d["deleted_playlists"] == []
+        assert "'SC_pl1'" in d["skipped_deletion_reason"]
+        assert sorted(p["Name"] for p in db.playlists) == ["SC_both", "SC_pl1", "SC_pl1", "SC_pl2"]
+
+    def test_the_merged_list_is_never_its_own_original(self, sc, db, post) -> None:
+        sc.titles[1] = "both"
+        db.add_track_to_playlist(db.create_playlist("SC_both")["ID"], "30")
+        d = post("merge", MERGE_BODY).json()
+        assert d["deleted_playlists"] == ["SC_pl2"]
+        assert db.by_name() == {"SC_pl1": ["10"], "SC_both": ["30", "10", "20"]}
+
+    def test_two_sources_of_one_title_delete_their_list_once(self, sc, db, post) -> None:
+        sc.titles[2] = "pl1"
+        d = post("merge", MERGE_BODY).json()
+        assert (d["deleted_playlists"], d["skipped_deletion_reason"]) == (["SC_pl1"], None)
+        assert db.by_name() == {"SC_pl2": ["20"], "SC_both": ["10", "20"]}
+
+    @pytest.mark.parametrize("node_type", ["0", "4"])
+    def test_a_folder_or_smart_list_is_no_original(self, sc, db, post, node_type: str) -> None:
+        db.playlists[0]["Type"] = node_type
+        d = post("merge", MERGE_BODY).json()
+        assert d["deleted_playlists"] == ["SC_pl2"]
+        assert "SC_pl1" in db.by_name()
+
+    def test_a_folder_as_target_keeps_all(self, sc, db, post) -> None:
+        db.create_playlist("SC_both")["Type"] = "0"
+        d = post("merge", MERGE_BODY).json()
+        assert d["deleted_playlists"] == []
+        assert "'SC_both'" in d["skipped_deletion_reason"]
+
+    def test_a_failed_delete_is_reported(self, sc, db, post, monkeypatch) -> None:
+        monkeypatch.setattr(db, "delete_playlist", lambda _pid: False)
+        d = post("merge", MERGE_BODY).json()
+        assert d["deleted_playlists"] == []
+        assert "'SC_pl1', 'SC_pl2'" in d["skipped_deletion_reason"]
+
+    # ── ids SoundCloud does not return ──────────────────────────────────────
+    def test_a_missing_id_is_named_and_its_list_stays(self, sc, db, post) -> None:
+        del sc.playlists[2]
+        d = post("merge", MERGE_BODY).json()
+        assert d["missing_playlist_ids"] == [2]
+        assert db.by_name() == {"SC_pl2": ["20"], "SC_both": ["10"]}
+
+    @pytest.mark.parametrize("ids", [[8, 9], []])
+    def test_no_id_found_creates_nothing(self, sc, db, post, ids: list[int]) -> None:
+        before = db.by_name()
+        r = post("merge", {**MERGE_BODY, "playlist_ids": ids})
+        assert r.status_code == 404
+        assert db.by_name() == before
+
+    def test_ids_as_text_are_the_same_ids(self, sc, db, post) -> None:
+        sc.listing = [[{**sc.row(i), "id": str(i)} for i in (1, 2)]]
+        assert post("merge", MERGE_BODY).json()["missing_playlist_ids"] == []
+
+    def test_unreadable_list_is_an_error(self, sc, db, post) -> None:
+        before = db.by_name()
+        sc.listing = [{"collection": None}]
+        r = post("merge", MERGE_BODY)
+        assert (r.status_code, r.json()["detail"]) == (502, UNREADABLE)
+        assert db.by_name() == before
+
+    def test_cut_list_merges_what_it_has(self, sc, db, post) -> None:
+        sc.cut_after(1)
+        d = post("merge", MERGE_BODY).json()
+        assert (d["missing_playlist_ids"], d["deleted_playlists"]) == ([2], ["SC_pl1"])
+
+    def test_rekordbox_running_reads_and_writes_nothing(self, sc, db, post, monkeypatch) -> None:
+        monkeypatch.setattr(main, "_is_rekordbox_running", lambda: True)
+        before = db.by_name()
+        assert post("merge", MERGE_BODY).status_code == 409
+        assert (sc.calls, db.by_name()) == ([], before)
+
+    def test_expired_login_stays_a_401(self, sc, db, post, monkeypatch) -> None:
+        monkeypatch.setattr(soundcloud_api.requests, "get", lambda *_a, **_kw: _Response({}, 401))
+        r = post("merge", MERGE_BODY)
+        assert (r.status_code, r.json()["detail"]) == (401, "auth_expired")
+
+
+class TestListOfPlaylists:
+    """GET /playlists and sync-all: unreadable is an error, cut short says so."""
+
+    def test_unreadable_is_an_error_and_not_none(self, sc, db, get, post) -> None:
+        sc.listing = [{"collection": None}]
+        for r in (get("playlists"), post("sync-all")):
+            assert (r.status_code, r.json()["detail"]) == (502, UNREADABLE)
+        assert db.playlists == []
+
+    def test_cut_list_carries_the_flag(self, sc, db, get, post) -> None:
+        sc.playlists = {1: [_sc_track(1, "Known One")], 2: []}
+        sc.cut_after(1)
+        d = get("playlists").json()
+        assert [p["id"] for p in d["playlists"]] == [1]
+        assert d["playlists_truncated"] is True
+        assert "message" not in d
+        d = post("sync-all").json()
+        assert d["playlists_truncated"] is True
+        assert "not complete" in d["message"]
+        assert db.by_name() == {"SC_pl1": ["10"]}
+
+    def test_an_account_without_playlists_stays_a_200(self, sc, db, get, post) -> None:
+        d = get("playlists").json()
+        assert (d["playlists"], d["playlists_truncated"]) == ([], False)
+        d = post("sync-all").json()
+        assert d["playlists_truncated"] is False
+        assert "not complete" not in d["message"]

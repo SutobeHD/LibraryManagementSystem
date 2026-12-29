@@ -7690,6 +7690,8 @@ async def get_soundcloud_playlists(request: Request):
             "status": "success",
             "user": profile,
             "playlists": playlists,
+            # True: SoundCloud has more playlists than these.
+            "playlists_truncated": getattr(playlists, "truncated", False),
             "likes": likes,
         }
 
@@ -7703,7 +7705,7 @@ async def get_soundcloud_playlists(request: Request):
 
     except Exception as e:
         logger.error(f"[SC] Failed to fetch playlists: {e}", exc_info=True)
-        raise HTTPException(500, safe_error_message(e))
+        raise _sc_http_error(e) from e
 
 
 @app.get("/api/soundcloud/me")
@@ -7862,6 +7864,7 @@ async def sync_all_soundcloud(request: Request):
         try:
             engine = SoundCloudSyncEngine(db)
             all_playlists = await asyncio.to_thread(SoundCloudPlaylistAPI.get_playlists, auth_token)
+            truncated = getattr(all_playlists, "truncated", False)
             all_playlists.append(SC_LIKES_PLAYLIST)
 
             results = await asyncio.to_thread(engine.sync_all, all_playlists, auth_token)
@@ -7870,7 +7873,9 @@ async def sync_all_soundcloud(request: Request):
             return {
                 "status": "success",
                 "message": f"Synced all {len(results)} playlists: {total_added} tracks added"
-                + (f", {failed} with errors" if failed else ""),
+                + (f", {failed} with errors" if failed else "")
+                + (". The list of playlists from SoundCloud was not complete" if truncated else ""),
+                "playlists_truncated": truncated,
                 "results": results,
             }
         except AuthExpiredError as e:
@@ -7887,13 +7892,179 @@ class ScMergeReq(BaseModel):
     delete_originals: bool = False  # Originals deleted ONLY after full verification
 
 
+def _sc_playlist_track_ids(pid: str) -> list[str]:
+    """Every track id in a local playlist, read fresh. Raises when it cannot be read.
+
+    Not ``db.get_playlist_tracks`` / ``db.get_playlist_track_ids``: they leave out hidden
+    streaming tracks or answer a failed read with an empty list, and the merge would take
+    both for "nothing to lose".
+    """
+    backend = db.active_db
+    rbox_db = getattr(backend, "db", None)
+    if rbox_db is not None:
+        return [str(s.content_id) for s in rbox_db.get_playlist_songs(str(pid)) if s.content_id]
+    tracks = backend.get_playlist_tracks(str(pid))
+    return [str(t.get("ID") or t.get("id") or t.get("TrackID")) for t in tracks]
+
+
+def _sc_merge_originals(sources: list[dict], merged_pid: str) -> tuple[dict[str, str], str | None]:
+    """The local lists behind ``sources`` as {id: name}, and why none may be deleted.
+
+    A source that was never synced has none. The merged list is never its own original,
+    folders and smart lists are never one.
+    """
+    originals: dict[str, str] = {}
+    for name in dict.fromkeys(f"SC_{pl['title']}" for pl in sources):
+        pids = [
+            str(p["ID"])
+            for p in db.playlists
+            if p.get("Name") == name and str(p.get("Type", "1")) not in ("0", "4")
+        ]
+        if len(pids) > 1:
+            return {}, f"There are {len(pids)} local playlists named '{name}' — originals kept."
+        if pids and pids[0] != merged_pid:
+            originals[pids[0]] = name
+    return originals, None
+
+
+def _sc_carry_over(
+    originals: dict[str, str], merged_pid: str, matched_ids: set[str]
+) -> tuple[int, str | None]:
+    """Append what only the originals hold, then prove on a fresh read that nothing is missing.
+
+    Returns the number of added tracks and why no original may be deleted (None: all may).
+    """
+    added = 0
+    try:
+        own_ids = {pid: _sc_playlist_track_ids(pid) for pid in originals}
+        present = set(_sc_playlist_track_ids(merged_pid))
+        for pid, name in originals.items():
+            for tid in own_ids[pid]:
+                if tid in present:
+                    continue
+                if not db.add_track_to_playlist(merged_pid, tid):
+                    return added, f"Track {tid} of '{name}' could not be added — originals kept."
+                present.add(tid)
+                added += 1
+        after = set(_sc_playlist_track_ids(merged_pid))
+    except Exception as e:
+        logger.error("op=sc_merge_verify playlist=%s outcome=failed err=%s", merged_pid, e)
+        return added, f"Re-read of the playlists failed: {safe_error_message(e)} — originals kept."
+
+    for pid, name in originals.items():
+        if missing := set(own_ids[pid]) - after:
+            return added, (
+                f"Verification FAILED for '{name}': "
+                f"{len(missing)} track(s) absent from merged playlist — originals kept."
+            )
+    if missing := matched_ids - after:
+        return added, (
+            f"{len(missing)} matched track(s) absent from merged playlist — originals kept."
+        )
+    return added, None
+
+
+def _merge_sc_sources(r: ScMergeReq, sources: list[dict], sc_tracks_of: dict) -> dict[str, Any]:
+    """The library side of a merge. Blocking; a sync or an import waits until it is done."""
+    engine = SoundCloudSyncEngine(db)
+    local_tracks = db.tracks if hasattr(db, "tracks") else {}
+    matches: list[str] = []
+    for pl in sources:
+        for sc_track in sc_tracks_of[pl["id"]]:
+            matched = engine._fuzzy_match_track(
+                sc_track.get("title", ""),
+                sc_track.get("artist", ""),
+                local_tracks,
+                sc_track.get("duration"),
+            )
+            if matched:
+                matches.append(matched)
+
+    merged_name = f"SC_{r.merged_name}"
+    with db_lock():
+        # ── 1. Resolve or create merged target playlist ────────────────────────
+        target = next((pl for pl in db.playlists if pl.get("Name") == merged_name), None)
+        if target is None:
+            if not hasattr(db, "create_playlist"):
+                raise HTTPException(500, "Database does not support create_playlist")
+            target = db.create_playlist(merged_name)
+        if not target:
+            raise HTTPException(500, "Could not create merged playlist")
+        merged_pid = str(target["ID"]) if isinstance(target, dict) else str(target)
+        logger.info(
+            f"[SC] Merging into '{merged_name}' (pid={merged_pid}), delete_originals={r.delete_originals}"
+        )
+
+        # The originals are fixed by id before anything is added.
+        originals: dict[str, str] = {}
+        skipped_deletion_reason = None
+        if r.delete_originals:
+            originals, skipped_deletion_reason = _sc_merge_originals(sources, merged_pid)
+            if isinstance(target, dict) and str(target.get("Type", "1")) in ("0", "4"):
+                skipped_deletion_reason = (
+                    f"'{merged_name}' is not a plain playlist — originals kept."
+                )
+
+        # ── 2. Add the matched tracks ──────────────────────────────────────────
+        existing_ids: set[str] = set()
+        try:
+            existing = db.get_playlist_tracks(merged_pid)
+            existing_ids = {str(t.get("ID", t.get("id", ""))) for t in existing}
+        except Exception as e:
+            logger.warning("op=sc_merge_existing_tracks playlist=%s err=%s", merged_pid, e)
+        added = 0
+        for matched in matches:
+            if matched in existing_ids:
+                continue
+            if db.add_track_to_playlist(merged_pid, matched):
+                existing_ids.add(matched)
+                added += 1
+            else:
+                logger.warning(f"[SC] add_track_to_playlist failed: tid={matched}")
+
+        # ── 3. Carry over what only the originals hold, verify, then delete ────
+        deleted_playlists: list[str] = []
+        if originals and skipped_deletion_reason is None:
+            carried, skipped_deletion_reason = _sc_carry_over(originals, merged_pid, set(matches))
+            added += carried
+            if skipped_deletion_reason is None:
+                kept = []
+                for pid, name in originals.items():
+                    if db.delete_playlist(pid):
+                        deleted_playlists.append(name)
+                        logger.info(f"[SC] Deleted original: {name}")
+                    else:
+                        kept.append(name)
+                if kept:
+                    skipped_deletion_reason = "Could not delete " + ", ".join(
+                        f"'{n}'" for n in kept
+                    )
+        if skipped_deletion_reason:
+            logger.error(f"[SC] {skipped_deletion_reason}")
+
+    return {
+        "status": "success",
+        "message": (
+            f"Merged {len(sources)} playlist(s) into '{merged_name}': {added} tracks added"
+            + (f". Deleted: {deleted_playlists}" if deleted_playlists else "")
+            + (f". ⚠️ {skipped_deletion_reason}" if skipped_deletion_reason else "")
+        ),
+        "playlist_name": merged_name,
+        "tracks_added": added,
+        "deleted_playlists": deleted_playlists,
+        "skipped_deletion_reason": skipped_deletion_reason,
+    }
+
+
 @app.post("/api/soundcloud/merge", dependencies=[Depends(require_session)])
 async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
     """
     Merge multiple SoundCloud playlists into one local playlist.
 
-    Safety: if delete_originals=True, originals are only deleted AFTER
-    we confirm all matched tracks exist in the merged playlist (zero-loss).
+    Safety: with delete_originals=True a local SC_<title> list goes only once every track
+    of it, also one that is no longer on SoundCloud, is in the merged playlist. One failed
+    check keeps all of them. Ids SoundCloud did not return come back as
+    `missing_playlist_ids`; their local lists stay.
     """
     if _sync_lock.locked():
         raise HTTPException(409, "A sync operation is already in progress. Please wait.")
@@ -7907,134 +8078,37 @@ async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
     if not db.active_db:
         raise HTTPException(400, "No active library loaded")
 
-    try:
-        engine = SoundCloudSyncEngine(db)
-
-        # ── 0. Read every source first: a failed fetch ends the merge here, before
-        #       the library is touched, so it can neither half-fill the target nor
-        #       pass a playlist as "nothing to lose" to the deletion below.
-        all_playlists = await asyncio.to_thread(SoundCloudPlaylistAPI.get_playlists, auth_token)
-        selected_pls = [pl for pl in all_playlists if pl["id"] in r.playlist_ids]
-        sc_tracks_of: dict = {}
-        for pl in selected_pls:
-            sc_tracks_of[pl["id"]] = await asyncio.to_thread(
-                SoundCloudPlaylistAPI.get_full_playlist_tracks,
-                pl["id"],
-                auth_token,
-            )
-
-        # ── 1. Resolve or create merged target playlist ────────────────────────
-        merged_name = f"SC_{r.merged_name}"
-        merged_pid = None
-        for pl in db.playlists:
-            if pl.get("Name") == merged_name:
-                merged_pid = str(pl.get("ID"))
-                break
-
-        if not merged_pid:
-            if hasattr(db, "create_playlist"):
-                node = db.create_playlist(merged_name)
-                merged_pid = str(node["ID"]) if isinstance(node, dict) else str(node)
-            else:
-                raise HTTPException(500, "Database does not support create_playlist")
-
-        if not merged_pid:
-            raise HTTPException(500, "Could not create merged playlist")
-
-        logger.info(
-            f"[SC] Merging into '{merged_name}' (pid={merged_pid}), delete_originals={r.delete_originals}"
-        )
-
-        # ── 2. Cache existing tracks in merged playlist ────────────────────────
-        existing_ids: set = set()
+    async with _sync_lock:
         try:
-            existing = db.get_playlist_tracks(merged_pid)
-            existing_ids = {str(t.get("ID", t.get("id", ""))) for t in existing}
-        except Exception:
-            pass
-
-        local_tracks = db.tracks if hasattr(db, "tracks") else {}
-
-        source_track_sets: dict = {}  # sc_playlist_id → set of local track IDs matched
-        added = 0
-
-        # ── 3. Match & add tracks ──────────────────────────────────────────────
-        for pl in selected_pls:
-            matched_for_pl: set = set()
-            for sc_track in sc_tracks_of[pl["id"]]:
-                matched = engine._fuzzy_match_track(
-                    sc_track.get("title", ""),
-                    sc_track.get("artist", ""),
-                    local_tracks,
-                    sc_track.get("duration"),
+            # Read every source first: a failed fetch ends the merge here, before the
+            # library is touched, so it cannot half-fill the target.
+            all_playlists = await asyncio.to_thread(SoundCloudPlaylistAPI.get_playlists, auth_token)
+            wanted = {str(i) for i in r.playlist_ids}
+            sources = [pl for pl in all_playlists if str(pl["id"]) in wanted]
+            if not sources:
+                raise HTTPException(
+                    404,
+                    "None of the selected playlists was found on SoundCloud. Nothing was merged.",
                 )
-                if matched:
-                    matched_for_pl.add(matched)
-                    if matched not in existing_ids:
-                        if db.add_track_to_playlist(merged_pid, matched):
-                            existing_ids.add(matched)
-                            added += 1
-                        else:
-                            logger.warning(f"[SC] add_track_to_playlist failed: tid={matched}")
-            source_track_sets[pl["id"]] = matched_for_pl
-
-        # ── 4. Verified deletion ───────────────────────────────────────────────
-        deleted_playlists: list = []
-        skipped_deletion_reason = None
-
-        if r.delete_originals:
-            try:
-                merged_tracks_after = db.get_playlist_tracks(merged_pid)
-                merged_ids_after = {str(t.get("ID", t.get("id", ""))) for t in merged_tracks_after}
-            except Exception as ve:
-                skipped_deletion_reason = f"Re-read of merged playlist failed: {ve}"
-                merged_ids_after = set()
-
-            # A failed re-read leaves nothing to verify against: keep every original.
-            all_ok = skipped_deletion_reason is None
-            for pl in selected_pls if all_ok else []:
-                required = source_track_sets.get(pl["id"], set())
-                missing = required - merged_ids_after
-                if missing:
-                    all_ok = False
-                    skipped_deletion_reason = (
-                        f"Verification FAILED for '{pl['title']}': "
-                        f"{len(missing)} track(s) absent from merged playlist — originals kept."
-                    )
-                    logger.error(f"[SC] {skipped_deletion_reason}")
-                    break
-
-            if all_ok:
-                for pl in selected_pls:
-                    sc_pl_name = f"SC_{pl['title']}"
-                    local_pl = next((p for p in db.playlists if p.get("Name") == sc_pl_name), None)
-                    if local_pl:
-                        if db.delete_playlist(str(local_pl["ID"])):
-                            deleted_playlists.append(sc_pl_name)
-                            logger.info(f"[SC] Deleted original: {sc_pl_name}")
-                        else:
-                            logger.warning(f"[SC] Could not delete: {sc_pl_name}")
-
-        return {
-            "status": "success",
-            "message": (
-                f"Merged {len(selected_pls)} playlist(s) into '{merged_name}': {added} tracks added"
-                + (f". Deleted: {deleted_playlists}" if deleted_playlists else "")
-                + (f". ⚠️ {skipped_deletion_reason}" if skipped_deletion_reason else "")
-            ),
-            "playlist_name": merged_name,
-            "tracks_added": added,
-            "deleted_playlists": deleted_playlists,
-            "skipped_deletion_reason": skipped_deletion_reason,
-        }
-    except HTTPException:
-        raise
-    except AuthExpiredError as e:
-        logger.warning(f"[SC] Auth expired during merge: {e}")
-        raise HTTPException(401, detail="auth_expired") from e
-    except Exception as e:
-        logger.error(f"[SC] Merge failed: {e}", exc_info=True)
-        raise _sc_http_error(e)
+            found = {str(pl["id"]) for pl in sources}
+            sc_tracks_of: dict = {}
+            for pl in sources:
+                sc_tracks_of[pl["id"]] = await asyncio.to_thread(
+                    SoundCloudPlaylistAPI.get_full_playlist_tracks,
+                    pl["id"],
+                    auth_token,
+                )
+            result = await asyncio.to_thread(_merge_sc_sources, r, sources, sc_tracks_of)
+            missing = [i for i in dict.fromkeys(r.playlist_ids) if str(i) not in found]
+            return {**result, "missing_playlist_ids": missing}
+        except HTTPException:
+            raise
+        except AuthExpiredError as e:
+            logger.warning(f"[SC] Auth expired during merge: {e}")
+            raise HTTPException(401, detail="auth_expired") from e
+        except Exception as e:
+            logger.error(f"[SC] Merge failed: {e}", exc_info=True)
+            raise _sc_http_error(e) from e
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
