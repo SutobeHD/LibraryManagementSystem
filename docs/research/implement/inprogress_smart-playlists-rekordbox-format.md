@@ -3,7 +3,7 @@ slug: smart-playlists-rekordbox-format
 title: Smart playlists stored exactly like Rekordbox — SmartList in master.db, static on the USB stick
 owner: tb
 created: 2026-12-02
-last_updated: 2026-12-26
+last_updated: 2026-12-29
 tags: []
 related: []
 supersedes: []
@@ -35,6 +35,7 @@ superseded_by: []
 - 2026-12-26 — `implement/accepted_` — approved by user (answer "/approve" to `smart-playlists-wie-rekordbox` on the overview page)
 - 2026-12-26 — `implement/inprogress_` — build started: Task 1 on `feat/smart-list-rules`
 - 2026-12-26 — `implement/inprogress_` — Task 1 merged (PR #177); Task 2 on `feat/smart-list-evaluator`
+- 2026-12-29 — `implement/inprogress_` — Task 12 (owner sandbox helper) merged (PR #185)
 
 ## Original Idea (verbatim — never edit)
 
@@ -678,7 +679,7 @@ Order: 1 → 2 → 3 → 4 → 5; 6 after 2; 7 after 6; 8 after 2; 9 after 1; 10
 - [ ] **Task 9 — Frontend rule model** — `frontend/src/utils/smartListModel.js` + node:test; no UI change. — covers Step 7 (model), test T47
 - [ ] **Task 10 — Smart-list editor on the Rekordbox model** — editor rewrite (incl. the "Update automatically" box), PlaylistBrowser edit / duplicate / re-select, USB tooltip; e2e evidence in the PR. — covers Step 7 (UI), tests T48, T49
 - [ ] **Task 11 — Cleanup + docs** — remove `app/smart_playlist_engine.py` + `tests/test_smart_playlist_engine.py` (cases moved), registry (`smart-playlists` todos closed, this feature → `shipped` / `partial`), `docs/architecture.md`, maps, indexes, `CHANGELOG.md`. — covers Step 9, test T56
-- [ ] **Task 12 — Owner sandbox helper** — new `scripts/rb_sandbox.py` (`offline-check`, `backup`, `probe`, `restore`, `verify`; fixed locations, no path arguments (stamp only); refuses online / Rekordbox running / real path as sandbox; never deletes a backup) + `tests/test_rb_sandbox.py`; registry paths. No app code. Needed before the first owner check (Task 4 DoD). — covers Step 8.0, tests T57–T59
+- [x] **Task 12 — Owner sandbox helper** — new `scripts/rb_sandbox.py` (`offline-check`, `backup`, `probe`, `restore`, `verify`; fixed locations, no path arguments (stamp only); refuses online / Rekordbox running / real path as sandbox; never deletes a backup) + `tests/test_rb_sandbox.py`; registry paths. No app code. Needed before the first owner check (Task 4 DoD). — covers Step 8.0, tests T57–T59
 
 ## Review
 
@@ -774,7 +775,8 @@ Stage 4. One row per task PR. `research-implement` appends; user notes merge aft
 | Task | Branch | PR | CI | Std Rev | Sec Rev | Test Cov | Doc Sync | Merged |
 |---|---|---|---|---|---|---|---|---|
 | 1 | `feat/smart-list-rules` | #177 | pass | pending | pending | pending | pending | 2026-12-26 |
-| 2 | `feat/smart-list-evaluator` | #PRNUM | pending | pending | pending | pending | pending | — |
+| 2 | `feat/smart-list-evaluator` | not open yet | pending | pending | pending | pending | pending | — |
+| 12 | `feat/rb-sandbox-helper` | #185 | pass | pending | pending | pending | pending | 2026-12-29 |
 | … | `routine/<slug>-task-N` | #… | pass/fail | pass/fail | pass/fail | pass/fail | pass/fail | YYYY-MM-DD |
 
 ## Implementation Log
@@ -800,6 +802,12 @@ Stage 4 Code-Agent + Approach-Probe. Dated entries. What built / surprised / cha
 - Plan vs code: `app/duplicate_live_merge.py` used the removed helpers too (which lists a duplicate leaves) → moved to the same evaluator through `LiveRekordboxDB.smart_list_test`.
 - Deviation — refused rules: `parse` is stricter than the old reader (missing attributes, > 100 conditions, …); such a list is empty + one log line. None in the copy (38/38 readable).
 - Side effect: every live track row carries five more keys, all rows as JSON 3.46 → 3.99 MB on the copy.
+
+### 2026-12-26 — Implementation (task 12)
+- Built: `scripts/rb_sandbox.py`, `tests/test_rb_sandbox.py`, guide `docs/rekordbox-sandbox.md`. T57 + T58 green, T59 open (owner): never run with the real Rekordbox or on the real folders.
+- Difference to Step 8.0: Rekordbox's settings (`rekordbox6/rekordbox3.settings` `masterDbDirectory`, `rekordboxAgent/storage/options.json` `db-path`) hold absolute paths, a plain copy would lead back to the real `master.db`. `probe` rewrites them inside the copy and refuses to start if they still point elsewhere; `backup` refuses a library at another place.
+- Difference to Step 8.0: `restore` does not mirror in place, it swaps complete folders and keeps the replaced one → room for one more copy needed.
+- Addition to Step 8.0 point 3: the app also needs `LMS_DATA_DIR` = `<copy>\Local\MusicLibraryManager`; its data folder ignores `LOCALAPPDATA`, the Tauri window looks for the session token there.
 
 ### YYYY-MM-DD — Approach Probe (task N)
 - Sketches considered: A (…), B (…), C (…)
