@@ -4373,7 +4373,7 @@ Regression tests for the analysis pipeline.
 - `test_pssi_phrase_id_helper_defaults_to_intro()`
 - `test_pqt2_compact_format()`
 - `test_e2e_full_analysis_synth()`
-- `test_e2e_quick_analysis_faster()`
+- `test_e2e_quick_analysis_does_less_work()` — The quick pass runs beats and key once each and none of the full-only stages.
 - `test_e2e_cache_hit()`
 - `test_cue_toggles_via_kwargs()` — Per-call override disables hot cues + memory cues.
 - `test_cue_toggles_via_settings()` — Setting RB_ANALYSIS_AUTO_HOT_CUES=0 disables hot cues globally.
@@ -5955,7 +5955,7 @@ Perf contracts of `app/database.py`: cached settings read + coalesced XML saves.
 - `  TestXmlBytes.test_output_matches_pre_change_implementation()`
 - `  TestXmlBytes.test_coalesced_equals_save_after_every_mutation()`
 - `TestCoalescedSave`
-- `  TestCoalescedSave.test_hundred_mutations_write_at_most_twice()`
+- `  TestCoalescedSave.test_hundred_mutations_are_one_write()`
 - `  TestCoalescedSave.test_explicit_save_writes_immediately()`
 - `  TestCoalescedSave.test_reading_xml_path_flushes()`
 - `  TestCoalescedSave.test_facade_xml_path_flushes()`
@@ -6158,7 +6158,7 @@ Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location i
 
 - `test_grouping_equals_legacy_on_mixed_input()`
 - `test_grouping_equals_legacy_on_5k_digests()`
-- `test_digest_grouping_is_linear_on_5k_paths()`
+- `test_digest_grouping_is_linear()`
 - `test_worker_count_bounds()`
 - `test_run_duplicate_scan_end_to_end_real_decode()` — Real ffmpeg decode on the scan's thread pool, grouping + enrichment.
 - `test_scan_rates_a_converted_file_by_what_it_was_made_from()` — The library's lossy origins reach the pick of a group's best copy.
@@ -9553,7 +9553,7 @@ USB actions only touch the stick the user picked, never the one that got its old
 - `test_reset_does_not_trust_a_cached_scan()` — Sticks swapped within the 3 s the scan is cached.
 - `test_rescan_does_not_take_over_a_scan_that_was_already_running()`
 - `test_a_probe_that_times_out_counts_as_not_connected()`
-- `test_hanging_drives_do_not_hold_up_the_picked_stick()`
+- `test_hanging_drives_do_not_hold_up_the_picked_stick()` — The scan waits for all probes together, not per drive, and leaves the hung ones behind.
 - `test_a_clone_is_not_used_while_the_stored_drive_hangs()` — F holds the picked stick and hangs, E is an image of it and answers.
 - `test_a_profile_save_does_not_move_the_profile_to_a_clone()` — The UI posts the scanned drive with every playlist click: the clone's, here.
 - `test_a_profile_save_takes_the_new_letter_of_the_only_stick()`
