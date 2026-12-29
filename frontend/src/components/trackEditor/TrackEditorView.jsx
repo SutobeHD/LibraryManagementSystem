@@ -56,8 +56,9 @@ import { isEditorList } from './openTrackEditor';
 import TrackWaveform from './TrackWaveform';
 import TransportBar from './TransportBar';
 import { useCueEditing } from './useCueEditing';
-import { useLostEdits } from './useLostEdits';
+import { useEarlierEdits } from './useEarlierEdits';
 import { useEditedTracks } from './useEditedTracks';
+import { useLostEdits } from './useLostEdits';
 import { useTrackEditorKeys } from './useTrackEditorKeys';
 import { useTrackEdits } from './useTrackEdits';
 
@@ -213,7 +214,7 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
     const grid = useMemo(() => gridEntries(gridPart), [gridPart]);
 
     useLostEdits(library, active);
-    const edited = useEditedTracks(library, libraryKey);
+    const { edited, rows: storedRows } = useEditedTracks(library, libraryKey);
     const editing = useCueEditing({
         trackId,
         title: info?.title || track?.Title,
@@ -224,6 +225,17 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
         damagedRev: status === 'error' && !entry?.part ? (edited.get(trackId)?.rev ?? null) : null,
         reload,
     });
+    const leftRows = useEarlierEdits(
+        {
+            library,
+            trackId,
+            path: info?.path,
+            durationS: info?.duration_s,
+            free: active && editable && !entry.dirty && entry.part?.source !== 'app',
+            change: editing.change,
+        },
+        storedRows
+    );
     const selectedId = selection.track === trackId ? selection.id : '';
     const select = (id) => setSelection({ track: trackId, id });
     const canChange = (id) => editable && !!items?.some((c) => c.id === id && !c.readonly);
@@ -587,6 +599,8 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                     markedId={trackId}
                     markedRow={openRow}
                     edited={edited}
+                    leftRows={leftRows}
+                    active={active}
                     onOpen={openFromList}
                     onOpenStudio={onOpenStudio}
                     onSorted={setSorted}

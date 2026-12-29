@@ -3168,6 +3168,16 @@ Edits of a track's cue list (`cues.items` of /api/track-edits), pure.
 
 *(no module docstring)*
 
+### `frontend/src/components/trackEditor/earlierEdits.js`
+
+Cue edits of an earlier library entry: after a new import the same file has a new id, and
+
+- `createEarlierEdits()` — `fetchCues(contentId)` answers `{ items }`, `confirm` works like confirmModal, `inTurn` comes from …
+
+### `frontend/src/components/trackEditor/earlierEdits.test.js`
+
+*(no module docstring)*
+
 ### `frontend/src/components/trackEditor/editorKeys.js`
 
 Key matching of the Track-Editor page.
@@ -3280,11 +3290,17 @@ What the user does to the cue list of the open track.
 
 - `useCueEditing()` — What the user does to the cue list of the open track.
 
+### `frontend/src/components/trackEditor/useEarlierEdits.js`
+
+The toasts of the mounted page.
+
+- `useEarlierEdits()` — Offers the open track the cue edits of an earlier library entry of its file, and returns the rows o…
+
 ### `frontend/src/components/trackEditor/useEditedTracks.js`
 
-Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the same Map until one is added or removed.
+`edited`: tracks of the open library with a cue edit in this app, a Map of track id to `{ rev, unsaved }`, the same Map until one is added …
 
-- `useEditedTracks()` — Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the …
+- `useEditedTracks()` — `edited`: tracks of the open library with a cue edit in this app, a Map of track id to `{ rev, unsa…
 
 ### `frontend/src/components/trackEditor/useLostEdits.js`
 
@@ -4155,6 +4171,10 @@ Hot cues A-H.
 
 - `COLLECTION()`
 - `OPENED()`
+
+### `frontend/src/components/trackEditor/LeftTracks.jsx`
+
+*(no module docstring)*
 
 ### `frontend/src/components/trackEditor/TrackEditorView.jsx`
 
