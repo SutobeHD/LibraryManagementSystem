@@ -116,6 +116,8 @@ APPDATA="$C" LMS_DATA_DIR="$C/MusicLibraryManager" TMPDIR="$C/temp" python -m ap
 
 A relative or empty value, a file, or a folder that cannot be created or written to stops the start (also a trailing space, which cmd adds with `set LMS_DATA_DIR=C:\x && ...`); so does a default folder that is not absolute, with an error that names `LMS_DATA_DIR`. Set the variable in the shell, not in `.env`: that file is read after the token has been written.
 
+Only a start writes `.session-token`: a script that imports `app.auth` or `app.main` leaves the file alone, an own start script gets it through the lifespan of the app.
+
 **None of the three moves these:**
 - Files in the working directory: `settings.json`, `metadata_mappings.json`, `usb_profiles.json`, `app_data.json`, `usb_sync.log`, `logs/`, `exports/`, `temp_uploads/`, `music/` (with `download_registry.db`), `app_data/track_vectors.db`, `PRJ/`, `rekordbox.xml`. Start from a worktree, not from the checkout the real app runs in.
 - `~/.cache/rb_editor_pro/` (analysis, waveform and popularity caches). Set `USERPROFILE` (Linux/macOS: `HOME`) too if it must stay untouched.

@@ -37,6 +37,8 @@ from app.metadata_fixer import schema as fixer_schema
 from app.quality_audit import store as quality_store
 from app.track_edits import schema as edits_schema
 
+# What every start of the backend does first (stdout then carries the token: never echo it).
+_PUBLISH = "from app.auth import publish_session_token; publish_session_token()"
 ROOT = Path(__file__).resolve().parent.parent
 APP = "MusicLibraryManager"
 
@@ -164,7 +166,7 @@ def test_a_bad_value_is_an_error(host: Path, monkeypatch: pytest.MonkeyPatch, ba
 def test_a_trailing_space_is_an_error_that_names_the_variable(tmp_path: Path) -> None:
     """cmd: ``set LMS_DATA_DIR=C:\\x && python ...``. mkdir strips the space, open does not."""
     value = f"{tmp_path / 'data'} "
-    proc, cwd = _run_plain_child(tmp_path, "import app.auth", {**os.environ, "LMS_DATA_DIR": value})
+    proc, cwd = _run_plain_child(tmp_path, _PUBLISH, {**os.environ, "LMS_DATA_DIR": value})
 
     assert proc.returncode != 0
     assert "DataDirError: LMS_DATA_DIR=" in proc.stderr
@@ -244,7 +246,7 @@ fake = sys.argv[1]
 platformdirs.user_data_dir = lambda app, **_: str(Path(fake) / "Local" / app)
 platformdirs.user_cache_dir = lambda app, **_: str(Path(fake) / "Caches" / app)
 import app.main
-from app import auth_db, library_artwork, recommender, track_vector_store
+from app import auth, auth_db, library_artwork, recommender, track_vector_store
 from app.artist_store import schema as artists
 from app.extended_finder import store as extended
 from app.metadata_fixer import schema as fixer
@@ -252,6 +254,7 @@ from app.quality_audit import store as quality
 from app.track_edits import schema as edits
 for module in (auth_db, artists, fixer, quality, edits):
     module._connect()
+auth.publish_session_token()
 extended.decisions()
 recommender.log_event("1", "local", "default", [], 0.0)
 with track_vector_store._connect():
@@ -291,7 +294,6 @@ def test_a_backend_with_the_variable_leaves_the_default_folder_alone(tmp_path: P
     target = tmp_path / "data"
     proc, fake = _run_child(tmp_path, str(target))
 
-    # stdout carries the token banner: never echo it.
     lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("@@RESULT@@")]
     assert proc.returncode == 0 and lines, proc.stderr[-2000:]
     assert Path(json.loads(lines[-1][len("@@RESULT@@") :])) == target / "covers"
@@ -342,7 +344,7 @@ def _run_plain_child(
 
 @pytest.mark.parametrize(
     "code",
-    ["import app.auth", "from app.data_dir import app_cache_dir; app_cache_dir()"],
+    [_PUBLISH, "from app.data_dir import app_cache_dir; app_cache_dir()"],
     ids=["data", "cache"],
 )
 def test_a_child_without_a_user_folder_stops(tmp_path: Path, code: str) -> None:
@@ -362,13 +364,12 @@ def test_a_child_without_a_user_folder_stops(tmp_path: Path, code: str) -> None:
 @pytest.mark.parametrize("inherited", [True, False], ids=["variable", "home-only"])
 def test_a_child_of_a_test_stays_in_the_sandbox(tmp_path: Path, inherited: bool) -> None:
     """What conftest sets is enough for a child, also for one that drops the variable."""
-    code = "import app.auth; print('@@RESULT@@' + str(app.auth._token_file_path()))"
+    code = f"{_PUBLISH}; import app.auth; print('@@RESULT@@' + str(app.auth._token_file_path()))"
     env = dict(os.environ)
     if not inherited:
         del env["LMS_DATA_DIR"]
     proc, cwd = _run_plain_child(tmp_path, code, env)
 
-    # stdout carries the token banner: never echo it.
     lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("@@RESULT@@")]
     assert proc.returncode == 0 and lines, proc.stderr[-2000:]
     token_file = Path(lines[-1][len("@@RESULT@@") :])

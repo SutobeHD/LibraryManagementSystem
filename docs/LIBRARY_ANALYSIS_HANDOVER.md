@@ -187,7 +187,7 @@ Spike exists: module + CLI (`--input --db --limit --out --summary-only`), 23 tes
 - After unmask, `bank` ≠ 0 (230-255) and `u1` ≠ 0 in 2573 of 2584 masked files; 0 in every plain file. Entries are plausible → either real extra data in RB 7 or the mask does not cover header bytes 0x14-0x1F correctly. Deep Symmetry notes the same "unexpected" bank values. Don't rely on `bank`/`u1` from masked files.
 - High-mood variants (Intro 1/2, Up 1-3, Chorus 1/2 via k1-k3) not mapped — source adoc 404; `kind_variants` kept raw in the JSONL.
 - Label mapping unverified against the Rekordbox UI (P3 criterion).
-- The pre-existing `tests/conftest.py` import prints `LMS_TOKEN=…` into captured stdout — not from this work, but it violates the never-log rule; worth a separate fix.
+- The pre-existing `tests/conftest.py` import prints `LMS_TOKEN=…` into captured stdout — not from this work, but it violates the never-log rule; worth a separate fix. (Fixed 2026-12-29: an import of `app.auth` no longer prints, only a real start does.)
 
 ### 3.5 Stage E — audio (new runner, hours)
 

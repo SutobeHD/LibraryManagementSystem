@@ -7,9 +7,15 @@ out-of-band: the sidecar prints ``LMS_TOKEN=<value>`` as its very first
 stdout line at boot, and the Rust supervisor (``src-tauri/src/main.rs``)
 captures + scrubs that line before the rest of the log stream is
 forwarded to ``log::info!``. The same token is also written to
-``%APPDATA%/MusicLibraryManager/.session-token`` (cross-platform via
-``platformdirs``) so the browser-dev path (``vite.config.js``
-dev-middleware) can read it without touching the sidecar's stdout.
+``.session-token`` in the app's data folder (``app/data_dir.py``) so the
+browser-dev path (``vite.config.js`` dev-middleware) can read it without
+touching the sidecar's stdout.
+
+Importing this module only creates the token in memory. Line and file come
+from :func:`publish_session_token`, which the real starts call
+(``backend_entry.py``, ``python -m app.main``, the lifespan of
+``app/main.py``). A script or test that imports a route module therefore
+leaves the token file of the running app alone.
 
 **This module MUST NOT log the token value at any level, ever.** Not
 INFO, not DEBUG, not redacted — the moment the token enters the
@@ -80,16 +86,28 @@ def _generate_session_token() -> str:
     return secrets.token_urlsafe(32)
 
 
-if _mp.current_process().name == "MainProcess":
-    SESSION_TOKEN: str = _generate_session_token()
+def _is_main_process() -> bool:
+    return _mp.current_process().name == "MainProcess"
+
+
+# Worker processes have no token and accept none.
+SESSION_TOKEN: str = _generate_session_token() if _is_main_process() else ""
+_published = False
+
+
+def publish_session_token() -> None:
+    """Print the boot banner, then write the token file. For a real backend start only.
+
+    Does nothing in a worker process and after the first success. A folder or file that
+    cannot be written raises (``DataDirError`` / ``OSError``) and has to stop the start.
+    """
+    global _published
+    if _published or not _is_main_process():
+        return
     _emit_boot_banner(SESSION_TOKEN)
-    try:
-        _written_to = _write_token_file(SESSION_TOKEN)
-        logger.info("auth: session-token file written at %s", _written_to)
-    except OSError:
-        raise
-else:
-    SESSION_TOKEN = ""
+    written_to = _write_token_file(SESSION_TOKEN)
+    _published = True
+    logger.info("auth: session-token file written at %s", written_to)
 
 
 def _extract_bearer(authorization: str | None) -> str | None:

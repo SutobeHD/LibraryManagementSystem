@@ -480,6 +480,7 @@ audio_tags — write metadata back to the source audio file.
 
 Bearer-token authentication for the FastAPI sidecar.
 
+- `publish_session_token()` — Print the boot banner, then write the token file.
 - `require_session()` — Authenticate one HTTP request against an accepted bearer token.
 
 ### `app/auth_db.py`
@@ -5671,6 +5672,19 @@ Tests for ``app/auth.py`` -- Bearer-token session authentication.
 - `  TestCaseM2_RealAppCorsAllowlist.test_credentials_stay_disabled()`
 - `TestCaseN_UngatedAcceptsAuthHeader`
 - `  TestCaseN_UngatedAcceptsAuthHeader.test_heartbeat_with_bearer_header_still_2xx()`
+
+### `tests/test_auth_publish.py`
+
+Only a real start publishes the session token (``app.auth.publish_session_token``).
+
+- `test_an_import_neither_prints_nor_writes()`
+- `test_a_start_prints_the_token_first_and_once()`
+- `test_a_frozen_child_of_the_sidecar_publishes_nothing()` — ``freeze_support`` runs the worker and exits inside such a process.
+- `token_file()` — Token file of a process that has not published yet.
+- `test_the_lifespan_publishes_when_nobody_did()`
+- `test_the_lifespan_writes_nothing_after_a_publish()`
+- `test_a_worker_process_publishes_nothing()`
+- `test_a_file_that_cannot_be_written_stops_the_start()`
 
 ### `tests/test_backend_spec_datas.py`
 

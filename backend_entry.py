@@ -15,6 +15,11 @@ def main():
     # try to re-spawn the bundle and tunnel themselves into a fork bomb.
     multiprocessing.freeze_support()
 
+    # Before app.main: the desktop shell takes the token from the first stdout line.
+    from app.auth import publish_session_token
+
+    publish_session_token()
+
     import uvicorn
 
     from app.logging_utils import uvicorn_log_config

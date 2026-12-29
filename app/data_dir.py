@@ -4,8 +4,9 @@
 ``LOCALAPPDATA`` alone do not: on Windows ``platformdirs`` asks the system for the
 folder and ignores both. A value that cannot be used is an error, never a silent
 fall back to the real folder; so is a default that is not absolute, which would put the
-token and the databases into the working directory. ``app/auth.py`` resolves the folder
-while it is imported, so the backend does not start in either case.
+token and the databases into the working directory. ``publish_session_token`` in
+``app/auth.py`` resolves the folder at every start, so the backend does not start in
+either case.
 
 What the variable does not move: ``docs/e2e-testing.md``, "Backend on a copy of the
 library".

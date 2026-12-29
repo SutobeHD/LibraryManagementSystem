@@ -1,0 +1,2 @@
+- Platform:
+  - Fixed: a script or test that imports the backend no longer replaces the session token of the app that is running (every change then answered 401 until a restart). Only a real start prints the token and writes `.session-token` (`app/auth.py: publish_session_token`).

@@ -327,10 +327,11 @@ Source of truth: `app/auth.py`. Draftplan: `docs/research/implement/draftplan_se
 
 ```
 [Python sidecar boot]
-  app/auth.py at import time:
-    SESSION_TOKEN = secrets.token_urlsafe(32)
+  app/auth.py at import time: SESSION_TOKEN = secrets.token_urlsafe(32), in memory only
+  publish_session_token(), once per real start (backend_entry.py, python -m app.main,
+  else the lifespan of app/main.py):
     sys.stdout.write("LMS_TOKEN=<value>\n")           ← first stdout line
-    %APPDATA%/MusicLibraryManager/.session-token      ← persisted (user-data dir)
+    app_data_dir()/.session-token                     ← persisted (user-data dir)
         │
         ├── Tauri prod (shell.sidecar(SIDECAR_NAME = "RB_Backend"))
         │     src-tauri/src/main.rs:472 CommandEvent::Stdout

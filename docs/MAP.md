@@ -464,6 +464,7 @@
 | `tests/test_audio_fingerprint.py` | Sub-band hash fingerprint: invariances, offset search, blobs, ffmpeg decode. |
 | `tests/test_audio_tags.py` | Tests for app/audio_tags.py — native tag write-back (mutates user files → HIGH risk). |
 | `tests/test_auth.py` | Tests for ``app/auth.py`` -- Bearer-token session authentication. |
+| `tests/test_auth_publish.py` | Only a real start publishes the session token (``app.auth.publish_session_token``). |
 | `tests/test_backend_spec_datas.py` | Every data file the backend opens next to its own code must be bundled by backend.spec. |
 | `tests/test_batch_comment_route.py` | POST /api/tools/batch-comment. |
 | `tests/test_batch_worker.py` | Tests for app/batch_worker.py — the comment transform and the batch loop. |

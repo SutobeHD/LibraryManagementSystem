@@ -41,8 +41,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app.analysis_cache import get_waveform_cache
-from app.auth import require_session
+from app.auth import publish_session_token, require_session
 from app.rate_limit import rate_limit
+
+if __name__ == "__main__":
+    # `python -m app.main`: the token line goes out before anything below can print.
+    publish_session_token()
 
 # EC9: Load .env file so SOUNDCLOUD_CLIENT_ID etc. are available as env-vars.
 # python-dotenv is a soft dependency; if missing we fall back to os.environ silently.
@@ -216,6 +220,8 @@ async def _lifespan(app: FastAPI):
     bodies live further down the module (`_on_startup` / `_on_shutdown`),
     which is fine because this only calls them at runtime.
     """
+    # Safety net for `uvicorn app.main:app`: no request is accepted before this ran.
+    publish_session_token()
     await _on_startup()
     try:
         yield

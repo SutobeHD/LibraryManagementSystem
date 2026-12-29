@@ -24,9 +24,9 @@ suite that already speaks Bearer.
 Host isolation: before anything from ``app`` is imported, the per-user
 directories (``APPDATA``, ``LOCALAPPDATA``, ``HOME``/``USERPROFILE``, the
 XDG base dirs, ``LMS_DATA_DIR``) are pointed at a throwaway sandbox and the keyring is
-forced onto the ``fail`` backend. Without that, importing ``app.auth``
-overwrites the real ``MusicLibraryManager/.session-token`` (a running dev
-sidecar then answers 401 until restarted), ``auth.db`` opens in the real
+forced onto the ``fail`` backend. Without that, a test that starts the
+backend overwrites the real ``MusicLibraryManager/.session-token`` (a running
+dev sidecar then answers 401 until restarted), ``auth.db`` opens in the real
 user-data dir, and ``app.database.db`` binds to the host's real Rekordbox
 ``master.db``. ``LMS_TEST_SANDBOX=<dir>`` pins the sandbox root (same
 layout as the external sandbox plugin); unset, a temp dir is created per
@@ -107,11 +107,9 @@ os.environ.setdefault(
     "NUMBA_CACHE_DIR", str(Path(__file__).resolve().parent.parent / ".pytest_cache" / "numba")
 )
 
-# Importing this module at top-level triggers the boot-time token
-# generation in ``app/auth.py`` (banner-emit + file-write side
-# effects) — inside the sandbox set up above. The suite as a whole
-# must boot the real auth module exactly once so the FastAPI app graph
-# imports cleanly when individual tests pull in ``app.main``.
+# Importing this module creates the boot-time token in memory, nothing else: line and
+# file come from ``publish_session_token`` at a real start. Imported here, after the
+# sandbox above, so that the fixture below patches the module ``app.main`` will use.
 from app import auth as _auth  # noqa: E402
 
 # Known constant the autouse fixture pins ``SESSION_TOKEN`` to. Length

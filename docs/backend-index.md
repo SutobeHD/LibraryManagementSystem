@@ -733,11 +733,12 @@ Phase-1 Bearer-token gate for every mutation route. Token rotates only on sideca
 
 | Symbol | Returns | Description |
 |--------|---------|-------------|
-| `SESSION_TOKEN` | `str` | Boot-time token (`secrets.token_urlsafe(32)`). Empty in worker subprocesses (rate-limit pool, anlz worker) — only the main process generates + emits the banner. |
+| `SESSION_TOKEN` | `str` | Boot-time token (`secrets.token_urlsafe(32)`). Empty in worker subprocesses (rate-limit pool, anlz worker). An import only creates it in memory. |
+| `publish_session_token()` | `None` | Banner, then token file; main process only, once per process. Called by the real starts: `backend_entry.py` (before `app.main` is imported), `python -m app.main`, and the lifespan of `app/main.py` for `uvicorn app.main:app` and own start scripts. A file that cannot be written raises and stops the start. |
 | `require_session(authorization)` | `None` | FastAPI dependency. Parses `Authorization: Bearer <token>`, compares against `SESSION_TOKEN` via `safe_compare`. Raises `HTTPException(401, "Unauthorized")` on any failure (missing header, wrong scheme, length mismatch, value mismatch). **Never logs the token at any level.** |
 | `_token_file_path()` | `Path` | `.session-token` in `app_data_dir()` (`app/data_dir.py`). Browser-dev path reads from this; Tauri reads from stdout instead. |
 | `_write_token_file(token)` | `Path` | Persist token to user-data dir; best-effort `chmod 0o600` on POSIX. |
-| `_emit_boot_banner(token)` | `None` | Write `LMS_TOKEN=<value>\n` to stdout once at import time. Tauri Rust supervisor's stdout reader matches the prefix, stores the value in a `Mutex<String>`, and drops the line from the forwarded log stream. |
+| `_emit_boot_banner(token)` | `None` | Write `LMS_TOKEN=<value>\n` to stdout, called by `publish_session_token()`. Tauri Rust supervisor's stdout reader matches the prefix, stores the value in a `Mutex<String>`, and drops the line from the forwarded log stream. |
 
 Wire-protocol: every mutation route declares `dependencies=[Depends(require_session)]`. The frontend's axios interceptor (`frontend/src/api/api.js`) blocks on a bootstrap promise that fetches the token via Tauri IPC (`get_session_token`) or the Vite dev-middleware (`GET /dev-token`), then attaches `Authorization: Bearer <token>` to every request.
 
