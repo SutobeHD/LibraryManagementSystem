@@ -1963,6 +1963,8 @@ SoundCloud API client — playlists, likes, per-artist catalogue, and track sear
 - `AuthExpiredError` — Raised when the SoundCloud OAuth token is invalid or has expired.
 - `RateLimitError` — Raised when the API rate limit is exceeded and retries are exhausted.
 - `NotFoundError` — Raised when a SoundCloud resource is really gone (404), not an auth problem.
+- `PlaylistFetchError` — A playlist's tracks could not be read.
+- `playlist_fetch_error()` — The typed, user-readable form of a failed SoundCloud fetch.
 - `CallBudget` — Hard cap on HTTP calls for one user-initiated run.
 - `  CallBudget.remaining()`
 - `  CallBudget.exhausted()`
@@ -3329,6 +3331,9 @@ Frontend-wide constants.
 - `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
 - `LIBRARY_NOTICE_TOAST_MS()`
 - `LIBRARY_NOTICE_SEEN_KEY()`
+- `SYNC_MISSING_MAX_ROWS()` — Missing tracks one SoundCloud sync result row lists before "+N weitere".
+- `MATCH_INSPECTOR_MAX_ROWS()` — Matches the match inspector renders before "+N weitere"; its filter searches all of them.
+- `SC_SYNC_TIMEOUT_MS()` — Axios timeout for SoundCloud sync, sync-all, merge and the match preview.
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -3595,6 +3600,17 @@ One sound at a time: a view that starts to play says so, the others pause.
 - `SOUND_STARTED_EVENT()` — One sound at a time: a view that starts to play says so, the others pause.
 - `announceSoundStart()`
 
+### `frontend/src/utils/syncResults.js`
+
+What the SoundCloud sync result panel shows.
+
+- `trackCountLabel()` — export function soundcloudLink(raw) { const href = safeExternalUrl(raw); if (!href) return null; co…
+- `syncResultRow()` — export function capRows(list, maxRows) { return { shown: list.slice(0, maxRows), hiddenCount: Math.…
+
+### `frontend/src/utils/syncResults.test.js`
+
+node:test — `node --test frontend/src/utils/syncResults.test.js`
+
 ### `frontend/src/utils/theme.js`
 
 theme — UI skin selection (per device, localStorage).
@@ -3807,6 +3823,10 @@ Listen to progress events from Rust
 ### `frontend/src/components/SoundCloudView.jsx`
 
 PRIVACY: do not hold the actual OAuth token in React state — the real
+
+### `frontend/src/components/SyncResultsPanel.jsx`
+
+Result of a SoundCloud sync: one row per playlist.
 
 ### `frontend/src/components/ToastContext.jsx`
 
@@ -7998,6 +8018,45 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `  TestDownloadPlaylistRoute.test_the_jobs_get_a_token_source_and_not_a_token()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
 - `  TestDownloadPlaylistRoute.test_rows_the_gate_works_on_are_no_registry_hits()` — Never imported: the gate retries the import (file there) or downloads anew
+
+### `tests/test_sc_sync_missing.py`
+
+SoundCloud sync: which tracks are missing, all likes, and the true reason of a failed fetch.
+
+- `sc()`
+- `db()`
+- `post()`
+- `TestMissingList`
+- `  TestMissingList.test_names_every_missing_track_in_sc_order()`
+- `  TestMissingList.test_is_there_when_nothing_matches()`
+- `TestLikes`
+- `  TestLikes.many_likes()`
+- `  TestLikes.test_view_keeps_its_cap_and_says_so()`
+- `  TestLikes.test_exactly_at_the_cap_is_not_truncated()`
+- `  TestLikes.test_sync_loads_all_of_them()`
+- `  TestLikes.test_preview_loads_all_of_them()`
+- `  TestLikes.test_preview_names_the_page_limit()`
+- `  TestLikes.test_the_page_limit_is_named()`
+- `  TestLikes.test_shared_likes_entry_stays_unchanged()`
+- `  TestLikes.test_download_keeps_the_cap_and_says_so()`
+- `TestFailedFetch`
+- `  TestFailedFetch.test_client_raises_the_true_reason()`
+- `  TestFailedFetch.test_an_empty_playlist_is_no_failure()`
+- `  TestFailedFetch.test_expired_login_stays_one()`
+- `  TestFailedFetch.test_one_failing_playlist_does_not_end_sync_all()`
+- `  TestFailedFetch.test_failing_likes_do_not_end_sync_all()`
+- `  TestFailedFetch.test_expired_login_is_401()`
+- `  TestFailedFetch.test_preview_and_download_name_the_reason()`
+- `TestUnreadableAnswer`
+- `  TestUnreadableAnswer.test_likes_are_not_called_empty()`
+- `  TestUnreadableAnswer.test_a_later_likes_page_cuts_the_list_with_a_note()`
+- `  TestUnreadableAnswer.test_no_likes_at_all_stay_a_readable_empty_list()`
+- `  TestUnreadableAnswer.test_a_playlist_that_is_not_json_does_not_end_sync_all()`
+- `TestMerge`
+- `  TestMerge.originals()`
+- `  TestMerge.test_failed_fetch_changes_nothing()`
+- `  TestMerge.test_failed_reread_keeps_the_originals()` — No match in either source: an empty "required" set used to pass the check.
+- `  TestMerge.test_good_merge_still_deletes_the_originals()`
 
 ### `tests/test_security_compare.py`
 

@@ -285,6 +285,8 @@
 | `frontend/src/utils/scDownloadTask.test.js` | node --test frontend/src/utils/scDownloadTask.test.js |
 | `frontend/src/utils/settingsEvents.js` | settingsEvents — app-wide notice that /api/settings was saved. |
 | `frontend/src/utils/soundEvents.js` | One sound at a time: a view that starts to play says so, the others pause. |
+| `frontend/src/utils/syncResults.js` | What the SoundCloud sync result panel shows. |
+| `frontend/src/utils/syncResults.test.js` | node:test — `node --test frontend/src/utils/syncResults.test.js` |
 | `frontend/src/utils/theme.js` | theme — UI skin selection (per device, localStorage). |
 | `frontend/src/utils/trackRefresh.js` | Brings track rows a view already holds up to date after a batch changed them (utils/libraryEvents.js), withou… |
 | `frontend/src/utils/trackRefresh.test.js` | trackRefresh: rows a view holds take the new path / comment after a batch, keep their order, and a refreshed … |
@@ -325,6 +327,7 @@
 | `frontend/src/components/SoundCloudProgressModal.jsx` | Listen to progress events from Rust |
 | `frontend/src/components/SoundCloudSyncView.jsx` | *(no module docstring)* |
 | `frontend/src/components/SoundCloudView.jsx` | PRIVACY: do not hold the actual OAuth token in React state — the real |
+| `frontend/src/components/SyncResultsPanel.jsx` | Result of a SoundCloud sync: one row per playlist. |
 | `frontend/src/components/ToastContext.jsx` | A counter, not Date.now(): two toasts of the same millisecond shared an id, so the |
 | `frontend/src/components/ToolsView.jsx` | ToolsView — Smart Rename and Batch Comment, one tool per Utilities tab (`util-rename` / `util-comments`; Util… |
 | `frontend/src/components/TrackTable.jsx` | TrackTable — the virtualized track list of the Library and every view that lists tracks: |
@@ -563,6 +566,7 @@
 | `tests/test_sc_lazy_numpy.py` | ``import app.soundcloud_api`` must not import numpy. |
 | `tests/test_sc_playlist_queue.py` | A playlist download: limited parallel work, no second import, SoundCloud's order. |
 | `tests/test_sc_playlist_sync.py` | SoundCloud playlist sync: findings of the PC test on the real library (2026-11-29). |
+| `tests/test_sc_sync_missing.py` | SoundCloud sync: which tracks are missing, all likes, and the true reason of a failed fetch. |
 | `tests/test_security_compare.py` | Tests for ``app/security_compare.py::safe_compare``. |
 | `tests/test_security_hotfixes.py` | Regression tests for the 5 security hotfixes in commit e3a5ae8. |
 | `tests/test_services.py` | Tests for `app/services.py`. |

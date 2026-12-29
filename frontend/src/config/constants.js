@@ -254,3 +254,16 @@ export const TRACK_EDITOR_POLL_MS = 3000;
 export const LIBRARY_NOTICES_INTERVAL_MS = 5000;
 export const LIBRARY_NOTICE_TOAST_MS = 30_000;
 export const LIBRARY_NOTICE_SEEN_KEY = 'lms.libraryNoticeSeen';
+
+// Missing tracks one SoundCloud sync result row lists before "+N weitere". The list
+// scrolls; the likes alone can miss thousands, and these rows are plain DOM.
+export const SYNC_MISSING_MAX_ROWS = 200;
+
+// Matches the match inspector renders before "+N weitere"; its filter searches all of them.
+export const MATCH_INSPECTOR_MAX_ROWS = 200;
+
+// Axios timeout for SoundCloud sync, sync-all, merge and the match preview. They page
+// through every playlist and all likes, and wait out rate limits. `0` disables the
+// client-side abort: with the 10 s default the UI reported a failure from about 2000
+// likes on while the backend went on and wrote the playlists.
+export const SC_SYNC_TIMEOUT_MS = 0;
