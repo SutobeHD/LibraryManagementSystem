@@ -74,9 +74,9 @@ status = "shipped"
 test = "getestet"
 tested = "2026-11-22"
 desc = "Promise-basierter Ersatz für window.confirm/prompt, Rename-Dialog."
-paths = ["frontend/src/components/ConfirmModal.jsx", "frontend/src/components/PromptModal.jsx", "frontend/src/components/RenameModal.jsx", "frontend/src/utils/dialogKeys.js", "frontend/src/utils/dialogKeys.test.js"]
+paths = ["frontend/src/components/ConfirmModal.jsx", "frontend/src/components/confirmDefaultButton.test.js", "frontend/src/components/PromptModal.jsx", "frontend/src/components/RenameModal.jsx", "frontend/src/utils/dialogKeys.js", "frontend/src/utils/dialogKeys.test.js"]
 todo = ["Fokus geht nach dem Schließen nicht zum auslösenden Knopf zurück", "PromptModal und RenameModal halten Tab nicht im Dialog"]
-notes = "2026-12-28 (fix/ranking-ask-before-drop): Confirm-Dialog: Enter auf Cancel/X bricht ab (bestätigte vorher immer), gehaltenes Enter tut nichts, Tab bleibt im Dialog; Wechsel in der Radio-Liste lässt den Fokus dort (sprang vorher auf Bestätigen); 4 node-Tests der Tastenlogik (dialogKeys.js), Dialog selbst ohne Komponententest. PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): Prompt/Rename/Confirm-Modals für Playlist anlegen, umbenennen, löschen und Track löschen; nie ein Browser-Dialog."
+notes = "2026-12-29: defaultButton 'cancel' gibt Fokus und Enter dem Abbrechen-Knopf, genutzt von 'Discard changes?' im Ranking (Leertaste verwarf dort die Änderung, im UI-Check gesehen); 2 node-Tests mit dem echten Dialog, UI danach nicht geöffnet. 2026-12-28 (fix/ranking-ask-before-drop): Confirm-Dialog: Enter auf Cancel/X bricht ab (bestätigte vorher immer), gehaltenes Enter tut nichts, Tab bleibt im Dialog; Wechsel in der Radio-Liste lässt den Fokus dort (sprang vorher auf Bestätigen); 4 node-Tests der Tastenlogik (dialogKeys.js), Dialog selbst damals ohne Komponententest. PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): Prompt/Rename/Confirm-Modals für Playlist anlegen, umbenennen, löschen und Track löschen; nie ein Browser-Dialog."
 
 # ── Kontextmenüs ──────────────────────────────────────────────────────────
 

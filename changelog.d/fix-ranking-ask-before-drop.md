@@ -1,2 +1,2 @@
 - Ranking:
-  - Fixed: "Previous track" and "Exit Full Screen" no longer drop a rating, color, comment, genre or My Tags you changed but did not save. Ranking now asks "Discard changes?" first; "Keep editing" leaves everything as it is. Without changes there is no question.
+  - Fixed: "Previous track" and "Exit Full Screen" no longer drop a rating, color, comment, genre or My Tags you changed but did not save. Ranking now asks "Discard changes?" first; "Keep editing" leaves everything as it is, and Space or Enter choose it. Without changes there is no question.
