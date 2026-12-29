@@ -8441,11 +8441,14 @@ The writer of smart playlists (app/smart_list_store.py), against a stand-in for 
 - `test_replace_says_when_the_new_list_could_not_be_removed()`
 - `test_replace_delete_that_reports_an_error_but_happened()` — The old row is gone: the new list is the only one left and must stay.
 - `test_replace_never_deletes_the_new_list_when_the_old_one_is_gone()` — The database stops answering for one list right after the delete.
+- `test_replace_failed_create_while_the_old_list_disappears()` — There is no new list to go on with, so the answer is an error the caller knows.
 - `test_replace_failed_move_keeps_the_saved_list()`
 - `test_rekordbox_started_mid_request()` — Refused at the first check, and at the one after the backup.
 - `test_missing_playlist_xml_refused()`
 - `test_backup_once_per_session()`
 - `test_backup_is_made_again_when_the_set_was_deleted()`
+- `test_old_backups_that_cannot_be_removed_do_not_stop_the_write()`
+- `test_read_error_before_the_write_is_a_refusal()`
 - `test_backup_failure_writes_nothing()`
 - `test_replace_refuses_non_smart_and_unknown()`
 - `test_rule_that_cannot_be_written_is_refused()`
@@ -8462,6 +8465,7 @@ The writer of smart playlists (app/smart_list_store.py), against a stand-in for 
 - `test_own_backend_updates_in_place()`
 - `test_edit_mode_without_the_own_layer()`
 - `test_own_backend_failure_keeps_the_old_rule()`
+- `test_own_backend_read_error_is_a_refusal()`
 - `test_logs_ids_and_counts_only()`
 
 ### `tests/test_smart_playlist_engine.py`

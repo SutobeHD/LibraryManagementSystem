@@ -360,6 +360,16 @@ def test_replace_never_deletes_the_new_list_when_the_old_one_is_gone(live, monke
     assert "900" in live.db.rows and "900" in str(err.value)
 
 
+def test_replace_failed_create_while_the_old_list_disappears(live) -> None:
+    """There is no new list to go on with, so the answer is an error the caller knows."""
+    live.db.hook = lambda op, pid: live.db.rows.pop("12", None)
+    live.db.fail["create_playlist_node"] = "before"
+    with pytest.raises(smart_list_store.SmartListWriteFailed) as err:
+        smart_list_store.replace(live, "12", NEW_RULE)
+    assert err.value.outcome == "unknown" and err.value.new_id is None
+    assert live.db.written == ["create_playlist_node"]
+
+
 def test_replace_failed_move_keeps_the_saved_list(live) -> None:
     for pid, number in zip(("11", "12", "13", "20"), (6, 9, 10, 11), strict=True):
         live.db.rows[pid].seq = number
@@ -451,6 +461,38 @@ def test_backup_is_made_again_when_the_set_was_deleted(live) -> None:
         (live.db_path.parent / name).unlink()
     smart_list_store.create(live, "Neu 2", None, RULE)
     assert len(_backup_names(live)) == 2
+
+
+def test_old_backups_that_cannot_be_removed_do_not_stop_the_write(live, monkeypatch) -> None:
+    tried = []
+
+    def held(*_args: object, **_kwargs: object) -> None:
+        tried.append(1)
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(phrase_db_writer, "prune_backup_sets", held)
+    assert smart_list_store.replace(live, "12", NEW_RULE).new_id == "900"
+    first = _backup_names(live)
+    smart_list_store.create(live, "Neu", None, RULE)
+    assert len(first) == 2 and _backup_names(live) == first and tried == [1]
+
+
+@pytest.mark.parametrize("read", ["get_playlist_by_id", "get_playlist_children"])
+@pytest.mark.parametrize("write", ["create", "replace"])
+def test_read_error_before_the_write_is_a_refusal(live, monkeypatch, write, read) -> None:
+    def locked(*_args: object) -> object:
+        raise RuntimeError("database is locked")
+
+    before = _files(live)
+    monkeypatch.setattr(live.db, read, locked)
+    with pytest.raises(smart_list_store.SmartListWriteRefused) as err:
+        if write == "create":
+            smart_list_store.create(live, "Neu", "20", RULE)
+        else:
+            smart_list_store.replace(live, "12", NEW_RULE)
+    assert err.value.reason == "library_unreadable" and "nothing was changed" in str(err.value)
+    after = _files(live)
+    assert live.db.written == [] and {name: after[name] for name in before} == before
 
 
 def test_backup_failure_writes_nothing(live, monkeypatch) -> None:
@@ -667,6 +709,17 @@ def test_own_backend_failure_keeps_the_old_rule(live, own_layer) -> None:
         smart_list_store.replace(live, "12", NEW_RULE)
     assert err.value.outcome == "unchanged"
     assert _state(live) == before
+
+
+def test_own_backend_read_error_is_a_refusal(live, own_layer, monkeypatch) -> None:
+    def locked(pid: str) -> object:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(own_layer, "get_playlist_by_id", locked)
+    with pytest.raises(smart_list_store.SmartListWriteRefused) as err:
+        smart_list_store.replace(live, "12", NEW_RULE)
+    assert err.value.reason == "library_unreadable"
+    assert own_layer.calls == [] and _backup_names(live) == []
 
 
 # T24

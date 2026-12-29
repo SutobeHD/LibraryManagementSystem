@@ -30,6 +30,8 @@ from __future__ import annotations
 import logging
 import time
 import xml.etree.ElementTree as ET
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -119,9 +121,11 @@ def create(live: LiveRekordboxDB, name: str, parent_id: str | None, rule: SmartR
     text = _rule_text(rule, 0)
     with db_lock():
         _check_library(live)
-        parent = _folder_id(live, parent_id)
+        with _reading():
+            parent = _folder_id(live, parent_id)
         backups = _prepare_write(live)
-        before = _child_ids(live, parent)
+        with _reading():
+            before = _child_ids(live, parent)
         row = None
         try:
             row = live.db.create_playlist_node(name, ATTR_SMART, parent, None, None, text)
@@ -151,7 +155,8 @@ def replace(live: LiveRekordboxDB, pid: str, rule: SmartRule) -> ReplaceResult:
             return _update_in_place(live, pid, rule, started)
         text = _rule_text(rule, 0)
         _check_library(live)
-        old = _smart_row(live, pid)
+        with _reading():
+            old = _smart_row(live, pid)
         backups = _prepare_write(live)
         new_id, problem = _swap(live, old, text, backups)
         remapped = _remap_profiles(pid, new_id)
@@ -248,13 +253,33 @@ def _backup_once(live: LiveRekordboxDB) -> list[str]:
         ) from exc
     if not created:
         raise _refuse("backup_failed", "There is no master.db to back up, nothing was changed.")
-    snapshots.prune_backup_sets(path, marker=BACKUP_MARKER, keep=BACKUP_KEEP)
     _session_backups[path] = created
+    try:
+        snapshots.prune_backup_sets(path, marker=BACKUP_MARKER, keep=BACKUP_KEEP)
+    except OSError as exc:  # the new set is complete: old ones that stay are no reason to stop
+        logger.warning(
+            "op=smart_list_backup prune failed err=%s", exc.strerror or type(exc).__name__
+        )
     logger.info("op=smart_list_backup files=%d ms=%d", len(created), _ms(started))
     return created
 
 
 # --------------------------------------------------------------- reading rows
+
+
+@contextmanager
+def _reading() -> Iterator[None]:
+    """For reads before the first write: when one fails, nothing was changed yet."""
+    try:
+        yield
+    except SmartListWriteRefused:
+        raise
+    except Exception as exc:  # compiled extension: no contractual error type
+        logger.error("op=smart_list_read err=%s", exc)
+        raise _refuse(
+            "library_unreadable",
+            f"The library could not be read ({type(exc).__name__}), nothing was changed.",
+        ) from exc
 
 
 def _attribute(row: Any) -> int:
@@ -329,9 +354,10 @@ def _swap(live: LiveRekordboxDB, old: Any, text: str, backups: list[str]) -> tup
     can swap neighbours in folders whose numbers have gaps, and moving it after the delete
     is a step that could no longer be undone. rbox takes no number above count + 1.
     """
-    old_id, parent = str(old.id), _parent_of(old)
-    before = _child_ids(live, parent)
-    seq = max(1, min(int(old.seq or 1), len(before) + 1))
+    with _reading():
+        old_id, parent = str(old.id), _parent_of(old)
+        before = _child_ids(live, parent)
+        seq = max(1, min(int(old.seq or 1), len(before) + 1))
     row = None
     try:
         row = live.db.create_playlist_node(old.name, ATTR_SMART, parent, seq, old.image_path, text)
@@ -339,7 +365,7 @@ def _swap(live: LiveRekordboxDB, old: Any, text: str, backups: list[str]) -> tup
         _check_stored(live, new_id, old.name, parent, text)
         live.db.delete_playlist(old_id)
     except Exception as exc:  # compiled extension: no contractual error type
-        if _exists(live, old_id) is not False:
+        if row is None or _exists(live, old_id) is not False:
             raise _undo_create(live, parent, before, row, text, backups, exc) from exc
         # rbox deleted the row and failed after it: the new list is the only one left.
         logger.error("op=smart_list_replace old=%s deleted with an error err=%s", old_id, exc)
@@ -468,7 +494,8 @@ def _update_in_place(
     """Change the rule text of row ``pid``. Runs under the caller's ``db_lock()``."""
     text = _rule_text(rule, pid)
     _check_library(live)
-    stored = _smart_row(live, pid).smart_list
+    with _reading():
+        stored = _smart_row(live, pid).smart_list
     backups = _prepare_write(live)
     try:
         live.db.update_smart_list(pid, text)
