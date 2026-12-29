@@ -7878,10 +7878,12 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_tool_failure_codes_are_not_file_problems()`
 - `test_ffprobe_that_cannot_start_reports_a_tool_error()`
 - `stalled()`
+- `waits()`
 - `test_ffprobe_timeout_returns_when_a_child_of_ffprobe_keeps_its_pipes()` — The ffprobe timeout holds although a child of the killed ffprobe keeps the pipes.
 - `test_find_lossy_original_skips_backups_deleted_since_the_listing()`
 - `test_measure_file_raises_tool_failure()` — PC run 2026-12-07: ffprobe that never started -> 56 files stored as undecodable (D).
 - `test_clear_caches_drops_listings_right_after_boot()` — CI 2026-12-23: a runner booted under LISTING_TTL_S ago kept the listing it should drop.
+- `test_decode_times_out_when_its_budget_is_used_up()` — Not before DECODE_TIMEOUT_S and not later, on a clock that only the test moves.
 - `test_decode_that_writes_nothing_times_out_and_stops()` — An ffmpeg that writes nothing is killed at the decode timeout and on stop.
 - `test_decode_returns_when_a_child_of_the_decoder_keeps_its_pipes()` — Stop and timeout return at once although a child of the killed decoder holds the pipes.
 - `test_a_decoder_left_running_by_a_stop_gets_a_closed_pipe_and_ends()` — The real decoder behind a killed wrapper fails its next write after a stop and exits.

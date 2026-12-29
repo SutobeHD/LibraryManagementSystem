@@ -8,9 +8,12 @@ Only the last two tests need ffmpeg and skip without it.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import itertools
 import json
+import math
 import os
+import queue
 import re
 import shutil
 import sqlite3
@@ -717,8 +720,62 @@ def stalled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Stalle
     tool.release()
 
 
+class _Waits:
+    """The time limits the probe asks for on the test's thread, in order.
+
+    ``ended == 0`` only proves "returned within HOLD_S". A limit that is ignored, or a
+    literal delay of a few seconds, shows here on a PC of any speed.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.log: list[tuple[str, float]] = []
+        self._thread = threading.get_ident()
+        self._inside = False
+        for owner, name in (
+            (subprocess.Popen, "communicate"),
+            (subprocess.Popen, "wait"),
+            (subprocess.Popen, "kill"),
+            (threading.Thread, "join"),
+            (queue.Queue, "get"),
+        ):
+            monkeypatch.setattr(owner, name, self._recording(name, getattr(owner, name)))
+
+    def _recording(self, name: str, real: Callable[..., Any]) -> Callable[..., Any]:
+        signature = inspect.signature(real)
+
+        def call(*args: Any, **kw: Any) -> Any:
+            # What subprocess itself waits for inside communicate() is not the probe's.
+            if self._inside or threading.get_ident() != self._thread:
+                return real(*args, **kw)
+            limit = signature.bind(*args, **kw).arguments.get("timeout")
+            self.log.append((name, math.inf if limit is None else limit))
+            self._inside = True
+            try:
+                return real(*args, **kw)
+            finally:
+                self._inside = False
+
+        return call
+
+    def _kill_at(self) -> int:
+        return [name for name, _ in self.log].index("kill")
+
+    def before_kill(self) -> list[tuple[str, float]]:
+        return self.log[: self._kill_at()]
+
+    def for_pipes_after_kill(self) -> list[float]:
+        """Without ``wait``: that is for the exit of the killed process, not for its pipes."""
+        after = self.log[self._kill_at() :]
+        return [limit for name, limit in after if name not in ("kill", "wait")]
+
+
+@pytest.fixture
+def waits(monkeypatch: pytest.MonkeyPatch) -> _Waits:
+    return _Waits(monkeypatch)
+
+
 def test_ffprobe_timeout_returns_when_a_child_of_ffprobe_keeps_its_pipes(
-    stalled: _StalledTool, monkeypatch: pytest.MonkeyPatch
+    waits: _Waits, stalled: _StalledTool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The ffprobe timeout holds although a child of the killed ffprobe keeps the pipes.
 
@@ -732,6 +789,8 @@ def test_ffprobe_timeout_returns_when_a_child_of_ffprobe_keeps_its_pipes(
     info = probe.ffprobe("wrapped.flac")
     assert stalled.started == 1 and stalled.ended == 0  # the child still holds the pipes
     assert info.error == "ffprobe-timeout"
+    assert waits.before_kill() == [("communicate", probe.FFPROBE_TIMEOUT_S)]
+    assert sum(waits.for_pipes_after_kill()) <= probe.POLL_S
 
 
 def test_find_lossy_original_skips_backups_deleted_since_the_listing(tmp_path: Path) -> None:
@@ -791,12 +850,46 @@ def _decode_until(by: str, monkeypatch: pytest.MonkeyPatch) -> probe.DecodeResul
         return probe.decode_profile("stalled.flac", SR, 2)
     monkeypatch.setattr(probe, "DECODE_TIMEOUT_S", 10 * HOLD_S)
     looks = itertools.count()
-    return probe.decode_profile("stalled.flac", SR, 2, should_stop=lambda: next(looks) > 0)
+    d = probe.decode_profile("stalled.flac", SR, 2, should_stop=lambda: next(looks) > 0)
+    assert next(looks) == 2  # the first look that said stop ended it
+    return d
+
+
+def _assert_decode_waits(waits: _Waits) -> None:
+    """Stop flag and deadline looked at every POLL_S; one POLL_S per pipe after the kill."""
+    assert all(name == "get" and limit <= probe.POLL_S for name, limit in waits.before_kill())
+    after = waits.for_pipes_after_kill()
+    assert len(after) <= 2 and all(limit <= probe.POLL_S for limit in after)
+
+
+def test_decode_times_out_when_its_budget_is_used_up(
+    waits: _Waits, stalled: _StalledTool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not before DECODE_TIMEOUT_S and not later, on a clock that only the test moves."""
+    stalled.install(behind_wrapper=False)
+    now = [1000.0]
+    monkeypatch.setattr(probe, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    # Clock at each look at the stop flag, which comes right before the look at the clock.
+    at_look = [now[0], *(now[0] + probe.DECODE_TIMEOUT_S + d for d in (-0.1, 0.1))]
+    looks: list[float] = []
+
+    def should_stop() -> bool:
+        if len(looks) == len(at_look):
+            return True  # the budget is used up and the decode still runs
+        now[0] = at_look[len(looks)]
+        looks.append(now[0])
+        return False
+
+    d = probe.decode_profile("stalled.flac", SR, 2, should_stop=should_stop)
+    assert d.timed_out and not d.stopped
+    assert looks == at_look  # it went on just before the end of the budget
+    assert stalled.started == 1 and stalled.ended == 0
+    _assert_decode_waits(waits)
 
 
 @pytest.mark.parametrize("by", ["timeout", "stop"])
 def test_decode_that_writes_nothing_times_out_and_stops(
-    by: str, stalled: _StalledTool, monkeypatch: pytest.MonkeyPatch
+    by: str, waits: _Waits, stalled: _StalledTool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An ffmpeg that writes nothing is killed at the decode timeout and on stop.
 
@@ -810,11 +903,12 @@ def test_decode_that_writes_nothing_times_out_and_stops(
     assert d.returncode not in (None, 0)
     assert (d.timed_out, d.stopped) == (by == "timeout", by == "stop")
     assert d.decoded_s == 0.0
+    _assert_decode_waits(waits)
 
 
 @pytest.mark.parametrize("by", ["timeout", "stop"])
 def test_decode_returns_when_a_child_of_the_decoder_keeps_its_pipes(
-    by: str, stalled: _StalledTool, monkeypatch: pytest.MonkeyPatch
+    by: str, waits: _Waits, stalled: _StalledTool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Stop and timeout return at once although a child of the killed decoder holds the pipes.
 
@@ -826,6 +920,7 @@ def test_decode_returns_when_a_child_of_the_decoder_keeps_its_pipes(
     d = _decode_until(by, monkeypatch)
     assert stalled.started == 1 and stalled.ended == 0  # the child still holds the pipes
     assert (d.timed_out, d.stopped) == (by == "timeout", by == "stop")
+    _assert_decode_waits(waits)
 
 
 def test_a_decoder_left_running_by_a_stop_gets_a_closed_pipe_and_ends(
