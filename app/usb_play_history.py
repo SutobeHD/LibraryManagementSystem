@@ -317,7 +317,10 @@ def read_stick_plays(usb_root: Path) -> StickPlays:
 
 def _matches(record: list, play: PlayedFile) -> bool:
     """`record` is `[path key, track id, counted]`; a rename changes only the path."""
-    return record[0] == play.key or bool(play.track_id and record[1] == play.track_id)
+    if record[0] == play.key or bool(play.track_id and record[1] == play.track_id):
+        return True
+    # Written before `path_key` dropped the dots at the end of a folder name.
+    return path_key(str(record[0])) == play.key
 
 
 def _align(session: PlaySession, record: dict, on_stick: set[str]) -> list[bool] | None:
