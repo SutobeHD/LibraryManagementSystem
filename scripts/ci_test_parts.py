@@ -23,33 +23,43 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Seconds on the GitHub runner of the files that take 5 s or more, from CI run 52360700164
-# (main 0af659d1, 5795 tests, 1268 s). Method: `gh run view <run> --log` has a timestamp
+# Seconds on the GitHub runner of the files that take 5 s or more, from CI run 52585221993
+# (b98030ef, 6837 tests, 1890 s). Method: `gh run view <run> --log` has a timestamp
 # per line; the time from one test line to the next, summed per file. Runners differ: in
-# run 52346404842 test_usb_same_name.py took 463 s and test_usb_metadata_sync_modes.py 157 s.
+# run 52596237356 test_usb_cues.py took 416 s and test_usb_metadata_sync_modes.py 241 s.
+# test_usb_cues.py was missing here, so its part ran into the 15 minutes of the job.
 SECONDS: dict[str, int] = {
-    "tests/test_usb_same_name.py": 317,
-    "tests/test_usb_metadata_sync_modes.py": 210,
-    "tests/test_usb_foreign_backup.py": 183,
-    "tests/test_usb_offline_source.py": 129,
-    "tests/test_usb_history.py": 107,
-    "tests/test_analysis.py": 48,
-    "tests/test_usb_play_history.py": 31,
-    "tests/test_usb_artwork_resync.py": 29,
-    "tests/test_track_vectors.py": 24,
-    "tests/test_anlz_reference_parse.py": 20,
-    "tests/test_usb_resync.py": 16,
-    "tests/test_duplicate_scan.py": 14,
-    "tests/test_onelibrary_track_limit.py": 13,
-    "tests/test_sc_fuzzy_index.py": 12,
-    "tests/test_usb_case_folders.py": 12,
+    "tests/test_usb_same_name.py": 385,
+    "tests/test_usb_cues.py": 340,
+    "tests/test_usb_foreign_backup.py": 208,
+    "tests/test_usb_metadata_sync_modes.py": 195,
+    "tests/test_usb_offline_source.py": 146,
+    "tests/test_usb_history.py": 119,
+    "tests/test_usb_identity_everywhere.py": 88,
+    "tests/test_analysis.py": 57,
+    "tests/test_track_vectors.py": 33,
+    "tests/test_usb_artwork_resync.py": 32,
+    "tests/test_usb_play_history.py": 30,
+    "tests/test_release_files.py": 20,
+    "tests/test_anlz_reference_parse.py": 18,
+    "tests/test_duplicate_scan.py": 17,
+    "tests/test_usb_resync.py": 17,
+    "tests/test_usb_case_folders.py": 14,
+    "tests/test_sc_fuzzy_index.py": 11,
+    "tests/test_onelibrary_track_limit.py": 11,
+    "tests/test_library_measure_audio.py": 9,
     "tests/test_onelibrary_template_refs.py": 9,
-    "tests/test_usb_metadata_sync.py": 8,
+    "tests/test_bpm_regression_grid.py": 9,
+    "tests/test_usb_metadata_sync.py": 9,
     "tests/test_quality_audit.py": 7,
-    "tests/test_analysis_engine_depth.py": 7,
-    "tests/test_bpm_regression_grid.py": 6,
-    "tests/test_data_dir.py": 5,
-    "tests/test_download_registry.py": 5,
+    "tests/test_rb_sandbox.py": 7,
+    "tests/test_sc_playlist_queue.py": 7,
+    "tests/test_external_track_match.py": 7,
+    "tests/test_data_dir.py": 6,
+    "tests/test_master_db_lock_guard.py": 5,
+    "tests/test_smart_list_perf.py": 5,
+    "tests/test_filetype_repair.py": 5,
+    "tests/test_usb_export_fields.py": 5,
 }
 _OTHER_SECONDS = 0.3
 _COLLECT_TIMEOUT_S = 600
