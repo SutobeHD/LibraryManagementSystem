@@ -33,11 +33,13 @@ const INPUT = 'input-glass w-full text-[13px]';
 const PREVIEW_TONE = {
     rename: 'text-amber2',
     keep: 'text-ink-muted',
+    no_tag: 'text-bad',
     empty: 'text-bad',
     too_long: 'text-bad',
     stream: 'text-ink-muted',
 };
 const PREVIEW_NOTE = {
+    no_tag: '(no artist or title, skipped)',
     empty: '(empty name, skipped)',
     too_long: '(name too long, skipped)',
     stream: '(streaming, no file, skipped)',
@@ -186,7 +188,7 @@ const SmartRename = () => {
         [tracks, pattern]
     );
     const byStatus = useMemo(() => {
-        const groups = { rename: [], too_long: [], empty: [], stream: [], keep: [] };
+        const groups = { rename: [], too_long: [], no_tag: [], empty: [], stream: [], keep: [] };
         preview.forEach((row) => groups[row.status].push(row));
         return groups;
     }, [preview]);
@@ -195,6 +197,7 @@ const SmartRename = () => {
         [
             byStatus.keep.length && `${byStatus.keep.length} keep their name`,
             byStatus.too_long.length && `${byStatus.too_long.length} name too long`,
+            byStatus.no_tag.length && `${byStatus.no_tag.length} without artist or title`,
             byStatus.empty.length && `${byStatus.empty.length} empty name`,
             byStatus.stream.length && `${byStatus.stream.length} streaming (no file)`,
         ]
@@ -203,6 +206,7 @@ const SmartRename = () => {
     const shown = [
         ...changing,
         ...byStatus.too_long,
+        ...byStatus.no_tag,
         ...byStatus.empty,
         ...byStatus.stream,
         ...byStatus.keep,

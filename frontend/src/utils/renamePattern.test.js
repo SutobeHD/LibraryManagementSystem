@@ -66,13 +66,11 @@ test('preview row: a name that would not change is kept, a case change is a rena
 });
 
 test('preview row: empty names and streaming rows are skipped, not renamed', () => {
-    const empty = { id: 2, Artist: '', Title: '', path: 'C:/m/x.mp3' };
-    assert.deepEqual(renamePreviewRow(empty, '%Title%'), {
-        id: '2',
-        from: 'x.mp3',
-        to: '',
-        status: 'empty',
-    });
+    const empty = { id: 2, Artist: '', Title: 'B', path: 'C:/m/x.mp3' };
+    const skipped = { id: '2', from: 'x.mp3', to: '' };
+    // Not "empty name": the user can add the missing artist.
+    assert.deepEqual(renamePreviewRow(empty, PATTERN), { ...skipped, status: 'no_tag' });
+    assert.deepEqual(renamePreviewRow(empty, '%Key%'), { ...skipped, status: 'empty' });
     for (const path of ['soundcloud:tracks:408977091', 'Spotify:track:1', '']) {
         const row = renamePreviewRow({ id: 3, Artist: 'A', Title: 'B', path }, PATTERN);
         assert.equal(row.status, 'stream', path);
