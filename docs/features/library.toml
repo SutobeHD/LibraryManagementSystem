@@ -295,14 +295,13 @@ id = "library-health-filters"
 group = "Qualität & Duplikate"
 name = "Library-Health-Filter"
 status = "shipped"
-test = "getestet"
-tested = "2026-11-29"
+test = "testen"
 desc = "Utilities-Tabs: Low Quality (Bitrate), Lost, No Cover."
 paths = ["frontend/src/components/UtilitiesView.jsx", "tests/test_library_health_routes.py"]
 routes = ["/api/insights"]
 related = ["quality-tiers-audit"]
-todo = ["Low Quality sieht keine AAC-.m4a: master.db führt bei allen 861 .m4a der Library-Kopie die PCM-Rate 1536/1411 als BitRate (echt aus Größe/Länge Median 269 kbps, 774 unter 300) -> nie gelistet; Bitrate aus Größe/Länge oder ffprobe nehmen (gefunden 2026-12-09 beim duplicate-finder)"]
-notes = "PC-Test 2026-11-28 (fix/library-tools-pc-test, Library-Kopie live, 5042 Tracks): Low Quality 139 / Lost 4403 / No Cover 241 = unabhängige rbox-Zählung, ID-Mengen gleich (Schwellen 320 kbps / 0 Plays). Fix: Listen schickten volle Track-Dicts samt Beatgrid, im Event-Loop serialisiert - Lost nach dem Grid-Laden 130 MB, 18,8 s, Loop 18,8 s blockiert; jetzt leichte Zeilen im Threadpool: 2,9 MB / 54 ms / Loop-Lag 26 ms (Low Quality 6 ms, No Cover 5 ms). UI 2026-11-29 (5072 Zeilen inkl. Testkopien): Tabs zeigen 139 / 4429 / 271 = frische rbox-Zählung, Lost-Request 69 ms / 2,9 MB. 'Lost' heißt PlayCount <= Schwelle, nicht fehlende Datei."
+todo = ["Low Quality, AAC: Größe/Länge zählt das eingebettete Cover mit. Library-Kopie: 36 von 861 .m4a bei 162-185 kbps, dann nur 196 und 205, dann nichts bis 250 - vermutlich alles AAC 160 plus Cover (aus FileSize geschlossen, Dateien nicht gelesen): 2 fehlen in der Liste, gelistete zeigen bis ~25 kbps zu viel. Cover-Größe abziehen oder Stream-Bitrate aus ffprobe nehmen"]
+notes = "AAC (2026-12-28, Kopie der Library, 5075 Tracks): master.db führt alle 861 .m4a mit der PCM-Rate 1536/1411, daher war nie eine gelistet. Jetzt zählt bei .m4a/.mp4/.aac die Rate aus Dateigröße * 8 / Länge: gelistet bei Stufe C/D (unter 186 kbps) und unter der Schwelle, die Zeile zeigt diese Rate. AAC 256 und ALAC (ab 500 kbps) bleiben draußen, die Herkunfts-Grenze gilt weiter. Liste 140 -> 179, davon 39 .m4a mit 99-185 kbps (Größen aus FileSize der master.db, ohne Zugriff auf die Dateien; quality_audit.db leer), Route 0,17 s. Datei fehlt oder Länge 0: Wert der Zeile wie bisher; Cover in der Datei hebt die Rate um bis zu einige zehn kbps (siehe todo); UI dazu noch nicht geprüft. PC-Test 2026-11-28 (fix/library-tools-pc-test, Library-Kopie live, 5042 Tracks): Low Quality 139 / Lost 4403 / No Cover 241 = unabhängige rbox-Zählung, ID-Mengen gleich (Schwellen 320 kbps / 0 Plays). Fix: Listen schickten volle Track-Dicts samt Beatgrid, im Event-Loop serialisiert - Lost nach dem Grid-Laden 130 MB, 18,8 s, Loop 18,8 s blockiert; jetzt leichte Zeilen im Threadpool: 2,9 MB / 54 ms / Loop-Lag 26 ms (Low Quality 6 ms, No Cover 5 ms). UI 2026-11-29 (5072 Zeilen inkl. Testkopien): Tabs zeigen 139 / 4429 / 271 = frische rbox-Zählung, Lost-Request 69 ms / 2,9 MB. 'Lost' heißt PlayCount <= Schwelle, nicht fehlende Datei."
 
 [[feature]]
 id = "insights-dashboard"

@@ -6774,6 +6774,13 @@ Library-Health lists (/api/insights/low_quality|lost|no_artwork) answer light ro
 - `library()`
 - `test_health_list_is_light_and_complete()`
 - `test_health_routes_run_in_the_threadpool()`
+- `limits()` — The rates by origin, empty unless a test fills them.
+- `threshold()`
+- `test_low_quality_lists_weak_aac_with_its_real_rate()`
+- `test_low_quality_keeps_aac_256_out_whatever_its_row_says()`
+- `test_low_quality_leaves_aac_it_cannot_measure_to_the_row()`
+- `test_low_quality_aac_follows_the_users_threshold()`
+- `test_low_quality_origin_limit_still_lists_a_good_m4a()`
 
 ### `tests/test_library_measure_anlz.py`
 
