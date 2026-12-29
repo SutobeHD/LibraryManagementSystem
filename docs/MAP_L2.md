@@ -2625,6 +2625,12 @@ Restart the Python backend and move the UI over to the new process.
 
 waitForBackend and the session token: a page opened before the backend runs must send its first calls with the token of the backend that ca…
 
+### `frontend/src/api/baseUrl.js`
+
+Address of the backend: absolute in the Tauri window, '' in a browser (the dev server passes /api on, see vite.config.js).
+
+- `apiBaseUrl()` — Address of the backend: absolute in the Tauri window, '' in a browser (the dev server passes /api o…
+
 ### `frontend/src/api/metadataFixer.js`
 
 metadataFixer — HTTP surface of the metadata (artist/title) fixer.
@@ -3847,7 +3853,8 @@ The Library view and the Artist Hub re-read their lists after Smart Rename / Bat
 
 What the App shows for an answer of GET /api/library/status.
 
-- `nextLibraryStatus()` — What the App shows for an answer of GET /api/library/status.
+- `isForeignMode()` — What the App shows for an answer of GET /api/library/status.
+- `nextLibraryStatus()` — The next status after `answer`.
 
 ### `frontend/src/utils/libraryStatus.test.js`
 

@@ -101,7 +101,7 @@ import { followLibrary, libraryKeyOf } from './components/trackEditor/editorMode
 import { onOpenTrackEditor } from './components/trackEditor/openTrackEditor';
 import { onLibrarySwitched, onLibraryTracksChanged } from './utils/libraryEvents';
 import useLibraryTrack from './utils/useLibraryTrack';
-import { isStatusFinal, nextLibraryStatus } from './utils/libraryStatus';
+import { isForeignMode, isStatusFinal, nextLibraryStatus } from './utils/libraryStatus';
 import { refreshTrack } from './utils/trackRefresh';
 import {
     createEmptyLibrary,
@@ -853,12 +853,18 @@ const App = () => {
         }
     }, [activeTab]);
 
+    // The mode on screen when an awaited answer arrives.
+    const appModeRef = useRef(appMode);
+    useEffect(() => {
+        appModeRef.current = appMode;
+    }, [appMode]);
+
     const checkLibraryStatus = useCallback(async () => {
         const mayShow = watchLibraryRestore();
         try {
             const res = await api.get('/api/library/status');
-            // While a restarted backend is put back, it may still speak of another library.
-            if (!mayShow()) return res.data;
+            // A restarted backend speaks of another library until it is put back.
+            if (!mayShow() || isForeignMode(appModeRef.current, res.data)) return res.data;
             setLibraryStatus((prev) => sameStatus(prev, nextLibraryStatus(prev, res.data)));
             if (isStatusFinal(res.data)) {
                 setIsInitialLoading(false);
@@ -903,10 +909,27 @@ const App = () => {
         // on launch in Rekordbox Live mode). Open the Playlists view directly, and
         // before the wait: a page the user picks while the library loads stays.
         setActiveTab('lib-playlists');
+        // The backend stays in its mode, so there is nothing to show for the picked one.
+        const backToChoice = (cause) => {
+            toast.error(
+                `Library not opened: ${libraryErrorText(cause, 'the backend did not switch')}`,
+                {
+                    duration: LIBRARY_NOTICE_TOAST_MS,
+                }
+            );
+            setIsInitialLoading(false);
+            setAppMode('choice');
+        };
         try {
-            await api.post('/api/library/mode', { mode });
+            const res = await api.post('/api/library/mode', { mode });
+            if (res.data.status !== 'success') backToChoice(res);
         } catch (e) {
             console.error('Mode select failed', e);
+            if (e.response) {
+                backToChoice(e);
+                return;
+            }
+            // No answer in time: a big library may still be loading, the poll goes on.
             // Nothing else clears this flag on the failure path: the only other
             // clearer is checkLibraryStatus, and its poll is gated on
             // !libraryStatus.loaded. Leaving it set pinned the full-screen overlay
@@ -1112,11 +1135,6 @@ const App = () => {
     // overlay's escape hatch was gated on the same flag. Result: a full-screen
     // overlay over everything, no way out, reproducing on every restart.
     const autoInitDone = useRef(false);
-    // The mode on screen once the auto-init has waited for the backend.
-    const appModeRef = useRef(appMode);
-    useEffect(() => {
-        appModeRef.current = appMode;
-    }, [appMode]);
     useEffect(() => {
         if (autoInitDone.current) return;
         autoInitDone.current = true;

@@ -43,8 +43,10 @@ export default function useBackendLifecycle({
         // Resolves to false when the backend is not back in the UI's library mode.
         const reloadLibrary = async () => {
             const mode = appModeRef.current;
-            const path = statusRef.current?.path;
-            const wasOpen = Boolean(statusRef.current?.loaded);
+            // A path of the other mode is not a file to open in this one.
+            const shown = statusRef.current?.mode === mode ? statusRef.current : null;
+            const path = shown?.path;
+            const wasOpen = Boolean(shown?.loaded);
             setLibraryStatus((prev) => ({ ...prev, loaded: false }));
             let cause = '';
             const onError = (text) => (cause = text);

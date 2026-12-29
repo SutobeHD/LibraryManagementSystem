@@ -70,3 +70,21 @@ for (const [handler, arg] of OPENINGS.slice(0, 3)) {
         assert.equal(state.tab, 'lib-artists');
     });
 }
+
+test('a refused mode goes back to the start screen, a slow one stays', async () => {
+    const refused = app({ tab: START, answer: () => ({ status: 'error', mode: 'xml' }) });
+    await refused.run('handleModeSelect', 'live');
+    assert.deepEqual([refused.state.mode, refused.state.loading], ['choice', false]);
+
+    for (const [response, mode] of [
+        [{ status: 500, data: {} }, 'choice'],
+        [undefined, 'live'], // timeout: the library may still be loading
+    ]) {
+        const answer = () => {
+            throw Object.assign(new Error('failed'), { response });
+        };
+        const { state, run } = app({ tab: START, answer });
+        await run('handleModeSelect', 'live');
+        assert.deepEqual([state.mode, state.loading], [mode, false]);
+    }
+});

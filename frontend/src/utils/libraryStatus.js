@@ -10,6 +10,14 @@
 export const isStatusFinal = (status) => Boolean(status?.loaded && !status.loading);
 
 /**
+ * The answer speaks of another library mode than the page is in: a backend that was restarted
+ * boots in its own mode, and the page may ask before a refused request starts the recovery.
+ * A switch made in the app sets the page's mode first, so its answers pass.
+ */
+export const isForeignMode = (appMode, answer) =>
+    (appMode === 'xml' || appMode === 'live') && answer?.mode !== appMode;
+
+/**
  * The next status after `answer`. While the library is being read, one that is on screen
  * keeps its last complete numbers; otherwise it does not count as loaded yet, so the views
  * do not ask for half a library.

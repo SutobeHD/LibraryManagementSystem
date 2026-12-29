@@ -158,6 +158,7 @@
 | `frontend/src/api/apiSessionRestart.test.js` | node --test frontend/src/api/apiSessionRestart.test.js The real axios instance of api.js against a small HTTP… |
 | `frontend/src/api/backendRestart.js` | Restart the Python backend and move the UI over to the new process. |
 | `frontend/src/api/backendRestart.test.js` | waitForBackend and the session token: a page opened before the backend runs must send its first calls with th… |
+| `frontend/src/api/baseUrl.js` | Address of the backend: absolute in the Tauri window, '' in a browser (the dev server passes /api on, see vit… |
 | `frontend/src/api/metadataFixer.js` | metadataFixer — HTTP surface of the metadata (artist/title) fixer. |
 | `frontend/src/api/quality.js` | Quality audit A-D — `/api/quality/*` (app/quality_audit/routes.py). |
 | `frontend/src/api/qualityPages.js` | Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX rows per request and answers 422… |

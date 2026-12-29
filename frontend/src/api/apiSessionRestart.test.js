@@ -233,7 +233,9 @@ test('the poll during a restore never shows the page another library', async () 
     const load = (path) => vite.ssrLoadModule(path);
     const { libraryKeyOf } = await load('/src/components/trackEditor/editorModel.js');
     const { sameStatus } = await load('/src/utils/libraryStatusPoll.js');
-    const { isStatusFinal, nextLibraryStatus } = await load('/src/utils/libraryStatus.js');
+    const { isForeignMode, isStatusFinal, nextLibraryStatus } = await load(
+        '/src/utils/libraryStatus.js'
+    );
     const main = readFileSync(new URL('../main.jsx', import.meta.url), 'utf8');
     const [, code] = main.match(
         /\n {4}const checkLibraryStatus = useCallback\((async \(\) => \{[^]*?\n {4}\}), \[\]\);/
@@ -243,6 +245,8 @@ test('the poll during a restore never shows the page another library', async () 
     const booted = { ...mine, mode: 'live', path: 'master.db' }; // what a fresh backend opens
     let backend = booted;
     let page = mine;
+    let overlay = true;
+    const appModeRef = { current: 'xml' };
     const keys = [];
     const setLibraryStatus = (next) => {
         page = next(page);
@@ -254,8 +258,10 @@ test('the poll during a restore never shows the page another library', async () 
         setLibraryStatus,
         sameStatus,
         nextLibraryStatus,
+        isForeignMode,
         isStatusFinal,
-        setIsInitialLoading: () => {},
+        appModeRef,
+        setIsInitialLoading: (value) => (overlay = value),
     };
     const check = new Function(...Object.keys(deps), `return ${code}`)(...Object.values(deps));
 
@@ -273,9 +279,24 @@ test('the poll during a restore never shows the page another library', async () 
     await check();
     assert.deepEqual(keys, ['', libraryKeyOf(mine)]);
 
-    backend = booted; // without a restore another library is news, as before
+    // Restarted from outside, asked before the first refused request: open or still loading.
+    for (const shown of [mine, { ...mine, loaded: false, loading: true }]) {
+        page = shown;
+        overlay = true;
+        keys.length = 0;
+        backend = booted;
+        await check();
+        assert.equal(page, shown);
+        assert.deepEqual([keys, overlay], [[], true]);
+    }
+    // A switch made in the app sets its mode first; another file of the same mode is news.
+    appModeRef.current = 'live';
     await check();
     assert.equal(keys.at(-1), libraryKeyOf(booted));
+    appModeRef.current = 'xml';
+    backend = { ...mine, path: 'imported.xml' };
+    await check();
+    assert.equal(keys.at(-1), libraryKeyOf(backend));
 });
 
 test('useBackendLifecycle hands the result of restoreLibrary to the recovery', () => {
@@ -286,6 +307,11 @@ test('useBackendLifecycle hands the result of restoreLibrary to the recovery', (
     assert.match(
         source,
         /const restored = await restoreLibrary\(api, \{ mode, path, wasOpen, onError \}\);/
+    );
+    // A path the status holds for the other mode must not be opened in this one.
+    assert.match(
+        source,
+        /const shown = statusRef\.current\?\.mode === mode \? statusRef\.current : null;/
     );
     assert.match(source, /if \(!restored\) \{\s*toast\.error\(/);
     assert.match(source, /return restored;/);
