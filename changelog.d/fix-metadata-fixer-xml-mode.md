@@ -1,0 +1,3 @@
+- Metadata fixer:
+  - Fixed: With a rekordbox.xml open instead of the live database the scan always reported 0 tracks. It now finds the problems there too, and fixes can be applied and reverted.
+  - Fixed: A fix on a track without an Artist entry in the XML file could not be reverted.
