@@ -1,0 +1,66 @@
+"""A cached per-thread SQLite connection belongs to the file it was opened on.
+
+Worker threads can outlive the event loop that started them (anyio >= 4.17 shares one pool
+between loops). The stores keep one connection per thread, so such a thread went on using the
+previous database file after the path had changed.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+from app import auth_db
+from app.artist_store import schema as artist_schema
+from app.metadata_fixer import schema as fixer_schema
+from app.track_edits import schema as edits_schema
+
+STORES = [auth_db, artist_schema, fixer_schema, edits_schema]
+
+
+def _file_of(conn: sqlite3.Connection) -> Path:
+    return Path(conn.execute("PRAGMA database_list").fetchone()[2])
+
+
+@pytest.fixture()
+def worker() -> Iterator[ThreadPoolExecutor]:
+    """One thread that lives for the whole test, like a pooled request worker."""
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        yield pool
+
+
+@pytest.mark.parametrize("store", STORES, ids=lambda module: module.__name__)
+def test_a_surviving_thread_follows_the_database_path(
+    store: ModuleType, worker: ThreadPoolExecutor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = tmp_path / "first" / "store.db", tmp_path / "second" / "store.db"
+
+    monkeypatch.setattr(store, "_db_path", lambda: first)
+    before = worker.submit(store._connect).result()
+    assert _file_of(before) == first
+
+    monkeypatch.setattr(store, "_db_path", lambda: second)
+    after = worker.submit(store._connect).result()
+    try:
+        assert _file_of(after) == second
+        with pytest.raises(sqlite3.ProgrammingError):
+            before.execute("SELECT 1")
+    finally:
+        after.close()
+
+
+@pytest.mark.parametrize("store", STORES, ids=lambda module: module.__name__)
+def test_an_unchanged_path_keeps_the_connection(
+    store: ModuleType, worker: ThreadPoolExecutor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(store, "_db_path", lambda: tmp_path / "store.db")
+    first = worker.submit(store._connect).result()
+    try:
+        assert worker.submit(store._connect).result() is first
+    finally:
+        first.close()
