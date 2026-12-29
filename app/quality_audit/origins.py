@@ -82,18 +82,6 @@ def worst(*origins: Origin | None) -> Origin | None:
 # ── audio identity ───────────────────────────────────────────────────────────
 
 
-def _chunk(f: BinaryIO, size: int, order: str, wanted: bytes) -> tuple[int, int] | None:
-    """(start, length) of the chunk ``wanted`` in an AIFF (">") or WAV ("<") file."""
-    pos = 12
-    while pos + 8 <= size:
-        f.seek(pos)
-        name, length = struct.unpack(f"{order}4sI", f.read(8))
-        if name == wanted:
-            return pos + 8, min(length, size - pos - 8)
-        pos += 8 + length + (length & 1)
-    return None
-
-
 def _flac_frames(f: BinaryIO, size: int, start: int) -> tuple[int, int] | None:
     pos = start + 4
     while pos + 4 <= size:
@@ -155,9 +143,9 @@ def _audio_span(f: BinaryIO, size: int) -> tuple[int, int]:
     magic = f.read(12)
     span: tuple[int, int] | None = None
     if magic[:4] == b"FORM":
-        span = _chunk(f, size, ">", b"SSND")
+        span = probe.find_chunk(f, size, ">", b"SSND")
     elif magic[:4] == b"RIFF":
-        span = _chunk(f, size, "<", b"data")
+        span = probe.find_chunk(f, size, "<", b"data")
     elif magic[4:8] == b"ftyp":
         span = _mdat(f, size)
     if span is None:
@@ -246,9 +234,23 @@ def _unproven(sig: Signature, row: Row) -> bool:
 def of_file(path: str) -> Origin | None:
     """The lossy origin a copy of ``path``'s audio inherits; None when it has none.
 
-    The file itself when it is lossy, and what it was converted from: its record, else a
-    ``.backup-<ts>`` original beside it. The worst step counts, however many followed it.
+    The worst step counts, however many followed it.
     """
+    return worst(*_steps(path))
+
+
+def lowest_kbps(path: str) -> int | None:
+    """The lowest bitrate among ``path``'s lossy steps: more is wasted on a new encode.
+
+    Not the worst step's: an MP3 224 (tier C) made from an AAC 192 (tier B) holds 192.
+    None when no step has a known bitrate.
+    """
+    return min((o.kbps for o in _steps(path) if o is not None and o.kbps), default=None)
+
+
+def _steps(path: str) -> tuple[Origin | None, ...]:
+    """The file itself when it is lossy, and what it was converted from: its record, else a
+    ``.backup-<ts>`` original beside it."""
     info = probe.ffprobe(path)
     name, ext = Path(path).name, Path(path).suffix.lower()
     own: Origin | None = None
@@ -265,8 +267,8 @@ def of_file(path: str) -> Origin | None:
         row = None
     if row is not None and sig is not None:
         same = _same_audio(path, sig, row, audio_digest)
-        return own if same is False else worst(own, _origin(row))
-    return own or _beside(path, probe.DirListingCache())
+        return (own,) if same is False else (own, _origin(row))
+    return (own or _beside(path, probe.DirListingCache()),)
 
 
 def record(path: str, track_id: str | None, origin: Origin | None) -> None:

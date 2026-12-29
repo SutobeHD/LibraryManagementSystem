@@ -9,9 +9,12 @@ they count as drive roots, and the scan never probes a real drive.
 from __future__ import annotations
 
 import asyncio
+import math
 import threading
 import time
-from concurrent.futures import Future
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -28,6 +31,9 @@ from app.usb_manager import (
     UsbProfileManager,
     _is_folder_path,
 )
+
+#: Ends a red run. A correct one never waits this long, and no assertion measures it.
+WAIT_S = 60
 
 
 class _Engine:
@@ -215,10 +221,10 @@ def test_rescan_does_not_take_over_a_scan_that_was_already_running(monkeypatch) 
     monkeypatch.setattr(UsbDetector, "_scan_cache", None)
     running = threading.Thread(target=UsbDetector.scan)
     running.start()
-    assert started.wait(5)
+    assert started.wait(WAIT_S)
 
     assert UsbDetector.rescan() == [{"device_id": "scan2"}]
-    running.join(5)
+    running.join(WAIT_S)
 
 
 def _probes(monkeypatch, tmp_path: Path, probe, drives: list[str], timeout: float) -> None:
@@ -231,41 +237,89 @@ def _probes(monkeypatch, tmp_path: Path, probe, drives: list[str], timeout: floa
     monkeypatch.setattr(UsbDetector, "_hung_probes", {})
 
 
+def _unhurried_scan(monkeypatch, hanging: list[str], release: threading.Event) -> list[float]:
+    """Let only the ``hanging`` drives run into the probe timeout, however slow this PC is.
+
+    The scan gets a clock that moves only while it waits for a hanging drive: that wait asks
+    for its timeout, the clock jumps by it, the drive has timed out. An answering drive takes
+    no time on this clock. Returns every timeout asked for, ``inf`` for a wait without one.
+    """
+    now, waits = [0.0], []
+
+    class Pool(ThreadPoolExecutor):
+        def submit(self, fn: Callable, drive: str, *args: object) -> Future:
+            began = threading.Event()
+
+            def run() -> object:
+                began.set()
+                return fn(drive, *args)
+
+            future = super().submit(run)
+            real_result = future.result
+
+            def result(timeout: float | None = None) -> object:
+                waits.append(math.inf if timeout is None else timeout)
+                if drive not in hanging or release.is_set():
+                    return real_result(WAIT_S)
+                assert began.wait(WAIT_S)  # not begun, the scan would cancel it: not hung
+                now[0] += waits[-1]
+                raise FutureTimeout
+
+            future.result = result
+            return future
+
+    clock = SimpleNamespace(**{**vars(time), "monotonic": lambda: now[0]})
+    monkeypatch.setattr(usb_manager, "time", clock)
+    monkeypatch.setattr(usb_manager, "ThreadPoolExecutor", Pool)
+    return waits
+
+
 def test_a_probe_that_times_out_counts_as_not_connected(tmp_path: Path, monkeypatch) -> None:
+    release = threading.Event()
+
     def hangs(_drive: str) -> dict:
-        time.sleep(0.3)
+        release.wait(WAIT_S)
         return _dev("A", tmp_path)
 
     _probes(monkeypatch, tmp_path, hangs, ["Q:\\"], timeout=0.05)
     UsbProfileManager.save_profile({"device_id": "A", "drive": "Q:"})
 
-    with pytest.raises(StickNotConnectedError):
-        UsbProfileManager.resolve_connected("A")
+    try:
+        with pytest.raises(StickNotConnectedError):
+            UsbProfileManager.resolve_connected("A")
+    finally:
+        release.set()
 
 
 def test_hanging_drives_do_not_hold_up_the_picked_stick(tmp_path: Path, monkeypatch) -> None:
-    release, probed = threading.Event(), []
+    """The scan waits for all probes together, not per drive, and leaves the hung ones behind."""
+    release, probed, ended = threading.Event(), [], []
     hanging = [f"hang{i}" for i in range(10)]
 
     def probe(drive: str) -> dict:
         probed.append(drive)
         if drive in hanging:
-            release.wait(20)
+            release.wait(WAIT_S)
+            ended.append(drive)
+        else:
+            time.sleep(0.2)  # a busy PC: slower than the timeout, and still an answer
         return _dev(drive, tmp_path / drive)
 
-    _probes(monkeypatch, tmp_path, probe, [*hanging, "A"], timeout=0.5)
+    _probes(monkeypatch, tmp_path, probe, [*hanging, "A"], timeout=0.05)
+    waits = _unhurried_scan(monkeypatch, hanging, release)
     UsbProfileManager.save_profile({"device_id": "A", "drive": "Q:"})
     try:
-        start = time.monotonic()
         assert UsbProfileManager.resolve_connected("A")["drive"] == str(tmp_path / "A")
-        assert time.monotonic() - start < 3
+        assert ended == [], "the scan waited for a hanging drive"
+        # The time asked for, not the time that passed: a timeout for each of the ten is 0.5.
+        assert sum(waits) == pytest.approx(0.05)
         # A drive whose probe still runs is not probed a second time.
         UsbDetector.rescan()
         assert sorted(probed) == sorted([*hanging, "A", "A"])
     finally:
         release.set()
     for hung in list(UsbDetector._hung_probes.values()):
-        hung.result(5)
+        hung.result()
     assert len(UsbDetector.rescan()) == 11
 
 
@@ -347,10 +401,13 @@ def test_a_hanging_stored_drive_blocks_only_while_it_is_there(tmp_path: Path, mo
 
     def probe(drive: str) -> dict:
         if drive == "F:\\":
-            release.wait(20)
+            release.wait(WAIT_S)
+        else:
+            time.sleep(0.2)  # a busy PC: slower than the timeout, and still an answer
         return {**_dev("A", tmp_path), "drive": drive.rstrip("\\")}
 
-    _probes(monkeypatch, tmp_path, probe, drives, timeout=0.3)
+    _probes(monkeypatch, tmp_path, probe, drives, timeout=0.05)
+    _unhurried_scan(monkeypatch, ["F:\\"], release)
     UsbProfileManager.save_profile({"device_id": "A", "drive": "F:"})
     try:
         for _ in range(2):  # the second scan skips F, its probe still runs

@@ -38,6 +38,7 @@ import ExportCopiesPanel from './format-swap/ExportCopiesPanel';
 import { failureRows } from './format-swap/exportCopies';
 import FileTypeRepairCard from './format-swap/FileTypeRepairCard';
 import ScopeBucketPicker from './format-swap/ScopeBucketPicker';
+import { batchLabel, canRollBack, snapshotTotal } from './format-swap/batchList';
 import { rollbackToast } from './format-swap/rollbackCopy';
 import { useContextMenu } from './shared/ContextMenu';
 import { MENU_ACTIONS } from './shared/menuActions';
@@ -268,7 +269,7 @@ const FormatConverterView = () => {
             if (kind === 'success') {
                 toast.success(message);
             } else {
-                toast.addToast(message, 'error', TOAST_DURATION_LONG_MS);
+                toast.addToast(message, kind, TOAST_DURATION_LONG_MS);
             }
             await fetchManifests();
             setRollbackTarget('');
@@ -589,9 +590,12 @@ const FormatConverterView = () => {
                             >
                                 <option value="">Pick a manifest…</option>
                                 {manifests.map((m) => (
-                                    <option key={m.filename} value={m.filename}>
-                                        {m.timestamp} · {m.target} · {m.tracks} tracks ·{' '}
-                                        {m.scope_kind}
+                                    <option
+                                        key={m.filename}
+                                        value={m.filename}
+                                        disabled={!canRollBack(m)}
+                                    >
+                                        {batchLabel(m)}
                                     </option>
                                 ))}
                             </select>
@@ -618,7 +622,7 @@ const FormatConverterView = () => {
                                 <code className="font-mono">
                                     %APPDATA%/MusicLibraryManager/format-swap-backups/
                                 </code>
-                                .
+                                . {snapshotTotal(manifests)}
                             </p>
                         </>
                     )}
