@@ -726,6 +726,17 @@ class Plan:
     # since it was rebuilt from the library).
     stick_time: float = 0.0
     cues_unknown: int = 0  # matched tracks whose library cues could not be loaded
+    cues_kept: int = 0  # those of them with at least one cue on the stick
+
+    @property
+    def cue_warnings(self) -> list[str]:
+        """For a sync of the cues, or one that rewrites the ANLZ files all the same."""
+        concerned = self.rewrite_reasons or set(CUE_CATEGORIES) & set(
+            self.options.active_categories()
+        )
+        if not (self.cues_unknown and concerned):
+            return []
+        return [failed_load_warning(self.cues_unknown, self.cues_kept)]
 
     def count(self, direction: str) -> dict[str, int]:
         out: dict[str, int] = {}
@@ -1141,7 +1152,7 @@ class MetadataSync:
 
         no_cues = {c: _no_cue_digests(c) for c in CUE_CATEGORIES}
         plans: list[TrackPlan] = []
-        not_on_stick = would_add = no_pc_anlz = cues_unknown = 0
+        not_on_stick = would_add = no_pc_anlz = cues_unknown = cues_kept = 0
         stick_root = Path(self.engine.usb_root)
         for t in tracks:
             tid = str(t["id"])
@@ -1157,11 +1168,18 @@ class MetadataSync:
             pc_anlz = stick_anlz = None
             cues = track_cues(t)
             if need_anlz:
-                cues_unknown += not cues.known
                 pc_anlz = load_anlz(pc_anlz_candidates(t, self.source), entry.get("pc_anlz"), cues)
-                if pc_anlz is not None and row.anlz_dat:
-                    stick_anlz = load_anlz(
+                on_stick = None
+                if row.anlz_dat and (pc_anlz is not None or not cues.known):
+                    on_stick = load_anlz(
                         [stick_root / row.anlz_dat.lstrip("/")], entry.get("stick_anlz")
+                    )
+                if pc_anlz is not None:
+                    stick_anlz = on_stick
+                if not cues.known:
+                    cues_unknown += 1
+                    cues_kept += on_stick is not None and any(
+                        on_stick.digests[c] not in no_cues[c] for c in CUE_CATEGORIES
                     )
             pc_values = _track_row_values(t)
             stick_values = dict(row.values)
@@ -1255,6 +1273,7 @@ class MetadataSync:
             base_legacy=dict(baseline.get("legacy") or {}),
             stick_time=stick_time,
             cues_unknown=cues_unknown,
+            cues_kept=cues_kept,
         )
         plan.rewrite_reasons = self._rewrite_reasons(plan, baseline, base_tracks)
         return plan
@@ -1689,8 +1708,7 @@ class MetadataSync:
             yield _error(str(exc))
             return
 
-        if plan.cues_unknown:  # a rewrite replaces it by the warnings of the writers
-            self.writer_warnings = [failed_load_warning(plan.cues_unknown, plan.cues_unknown)]
+        self.writer_warnings = plan.cue_warnings  # a rewrite replaces it by the writers' own
         summary = plan.summary()
         logger.info(
             "op=mdsync_plan mode=%s main=%s cats=%s matched=%d to_stick=%s to_pc=%s keep=%s "

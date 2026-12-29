@@ -317,8 +317,8 @@ def rig(tmp_path: Path, monkeypatch):
     def sync() -> dict:
         return list(engine.sync_playlists(profile, ["all"], ["library_one"]))[-1]
 
-    def meta(mode="smart") -> dict:
-        opts = modes.SyncOptions.parse(mode, "pc")
+    def meta(mode="smart", categories=None, dry_run=False) -> dict:
+        opts = modes.SyncOptions.parse(mode, "pc", categories, dry_run)
         return list(engine.sync_metadata(profile, ["library_one"], opts))[-1]
 
     def on_stick(track: dict) -> list[tuple]:
@@ -436,6 +436,54 @@ def test_a_track_new_on_the_stick_has_no_cues_there_to_keep(rig, tmp_path) -> No
         part.unlink()
     _fail(rig.tracks[:2])
     assert rig.sync()["warnings"] == [usb_cues.failed_load_warning(2, 0)]
+
+
+def test_empty_cue_lists_on_the_stick_are_no_cues_to_keep(rig) -> None:
+    """The usual track has none: only those with a cue there count as kept."""
+    _fail(rig.tracks)
+    none = [usb_cues.failed_load_warning(3, 0)]
+    assert rig.meta(dry_run=True)["warnings"] == none
+    done = rig.meta()
+    assert done["message"].startswith("Nothing to write"), done
+    assert done["warnings"] == none
+    assert rig.sync()["warnings"] == none
+
+
+@pytest.mark.parametrize("how", ["sync", "smart"])
+def test_only_tracks_with_a_cue_on_the_stick_count_as_kept(rig, how) -> None:
+    rig.tracks[0].update(cues=[_live(-1, 9_000)], cues_failed=False)
+    rig.sync()
+    _fail(rig.tracks)
+    rig.tracks[1]["genre"] = "Changed"  # the stick is written
+    one = [usb_cues.failed_load_warning(3, 1)]
+    assert rig.meta(dry_run=True)["warnings"] == one
+    assert (rig.sync() if how == "sync" else rig.meta())["warnings"] == one
+
+
+def test_the_preview_and_the_sync_agree_when_the_anlz_files_are_gone(rig, tmp_path) -> None:
+    _set_cues(rig)
+    rig.sync()
+    for part in sorted((tmp_path / "stick" / "PIONEER" / "USBANLZ").rglob("ANLZ0000.*")):
+        part.unlink()
+    _fail(rig.tracks[:2])
+    none = [usb_cues.failed_load_warning(2, 0)]
+    assert rig.meta(dry_run=True)["warnings"] == none
+    # A sync of the ratings alone writes nothing here and has nothing to say about cues.
+    ratings = rig.meta(categories=["ratings"])
+    assert ratings["message"].startswith("Nothing to write"), ratings
+    assert ratings["warnings"] == []
+    assert rig.sync()["warnings"] == none
+
+
+def test_a_ratings_sync_speaks_of_cues_only_when_it_rewrites_the_files(rig) -> None:
+    _set_cues(rig)
+    rig.sync()
+    _fail(rig.tracks)
+    assert rig.meta(categories=["ratings"])["warnings"] == []
+    rig.tracks[0]["rating"] = 4
+    kept = [usb_cues.failed_load_warning(3, 3)]
+    assert rig.meta(categories=["ratings"], dry_run=True)["warnings"] == kept
+    assert rig.meta(categories=["ratings"])["warnings"] == kept
 
 
 @pytest.mark.parametrize("sync_mode", ["full", "playlists_only", "metadata_only"])

@@ -1841,7 +1841,7 @@ class OneLibraryUsbWriter:
                 if t.get("cues_failed") and i in populated and i not in left
             ]
         ):
-            kept = sum(tid in self._stick_cues for tid in failed)
+            kept = sum(usb_cues.has_cues(self._stick_cues.get(tid, {})) for tid in failed)
             yield {
                 "stage": "warning",
                 "message": usb_cues.failed_load_warning(len(failed), kept),

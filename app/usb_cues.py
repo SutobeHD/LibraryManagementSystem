@@ -239,10 +239,19 @@ def apply_cues(files: dict[str, bytes], tags: FileTags) -> dict[str, bytes]:
 EMPTY_CUE_TAGS = build_cue_tags([])
 
 
+def has_cues(tags: FileTags) -> bool:
+    """Does any of these cue lists hold an entry? Lists without one are only a header."""
+    return any(
+        len(raw) > int.from_bytes(raw[4:8], "big")
+        for lists in tags.values()
+        for raw in lists.values()
+    )
+
+
 def failed_load_warning(failed: int, kept: int) -> str:
     """The sync result's line for `failed` tracks with `known=False`.
 
-    `kept`: those with cue lists on the stick already; the others are new there.
+    `kept`: those with at least one cue on the stick; empty lists there do not count.
     """
     text = f"Cues of {failed} track(s) could not be loaded from the library"
     if kept:

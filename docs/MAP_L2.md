@@ -2154,6 +2154,7 @@ Hot cues, loops and memory cues for the USB stick's ANLZ files.
 - `build_cue_tags()` — The cue lists of both files for `anlz_writer` cue dicts; empty lists for no cues.
 - `track_cues()` — The cues of a normalised source track (`app/library_source.py`).
 - `apply_cues()` — `files` (suffix -> bytes) with their cue lists replaced by `tags`.
+- `has_cues()` — Does any of these cue lists hold an entry?
 - `failed_load_warning()` — The sync result's line for `failed` tracks with `known=False`.
 - `stick_cue_tags()` — Track id -> the cue lists its ANLZ on the stick holds now.
 
@@ -2273,6 +2274,7 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `  TrackPlan.stick_target()` — What the stick holds after a rewrite.
 - `  TrackPlan.kept_anlz()` — ANLZ categories whose stick tags a rewrite keeps (not synced, or stick-side change).
 - `Plan`
+- `  Plan.cue_warnings()` — For a sync of the cues, or one that rewrites the ANLZ files all the same.
 - `  Plan.count()`
 - `  Plan.conflicts()`
 - `  Plan.alike()` — Values both sides now hold that differ from the baseline.
@@ -9307,6 +9309,10 @@ The library's hot cues, loops and memory cues in the stick's ANLZ files.
 - `test_a_failed_cue_load_is_told_with_its_numbers()`
 - `test_a_metadata_sync_that_writes_nothing_tells_it_too()`
 - `test_a_track_new_on_the_stick_has_no_cues_there_to_keep()`
+- `test_empty_cue_lists_on_the_stick_are_no_cues_to_keep()` — The usual track has none: only those with a cue there count as kept.
+- `test_only_tracks_with_a_cue_on_the_stick_count_as_kept()`
+- `test_the_preview_and_the_sync_agree_when_the_anlz_files_are_gone()`
+- `test_a_ratings_sync_speaks_of_cues_only_when_it_rewrites_the_files()`
 - `test_sync_all_tells_it_for_each_stick()`
 - `test_a_renamed_track_keeps_its_stick_cues_when_the_load_fails()` — The rename moves the audio; the ANLZ on the stick still name the old path.
 - `test_a_recorded_path_counts_only_while_it_is_this_tracks()`
