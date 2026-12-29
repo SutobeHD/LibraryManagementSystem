@@ -27,6 +27,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import decision_answers as da  # noqa: E402
 import dev_dashboard as dd  # noqa: E402
 import feature_map as fm  # noqa: E402
 
@@ -349,8 +350,10 @@ def test_repo_decisions_file_is_valid_and_open_first() -> None:
     state = dd.decisions_state(reg)
     assert state["errors"] == []
     assert all(d["status"] == "offen" for d in state["open"])
+    assert all(d["status"] == "zurueckgestellt" for d in state["later"])
     assert all(d["status"] == "beantwortet" and d["antwort"] for d in state["answered"])
-    for d in state["open"] + state["answered"]:
+    assert state["unasked"] == [] and all(len(d["optionen"]) >= 2 for d in state["open"])
+    for d in state["open"] + state["later"] + state["answered"]:
         if d["feature"]:
             assert d["feature_name"] == reg.features[d["feature"]].name
 
@@ -1045,6 +1048,12 @@ def live(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Live]:
     path = tmp_path / "_decisions.toml"
     path.write_bytes(DECISIONS.encode())
     monkeypatch.setattr(fm, "DECISIONS_FILE", path)
+    monkeypatch.setattr(fm, "REPO", tmp_path)
+    monkeypatch.setattr(fm, "RESEARCH_DIR", tmp_path / "research")
+    monkeypatch.setattr(fm, "FEATURE_DIR", tmp_path)
+    monkeypatch.setattr(fm, "META_FILE", tmp_path / "_meta.toml")
+    monkeypatch.setattr(fm, "ROADMAP_FILE", tmp_path / "_roadmap.toml")
+    monkeypatch.setattr(fm, "tracked_files", list)
     monkeypatch.setattr(dd, "head_text", lambda _path, _runner: DECISIONS)
     board = _stub_board()
     board.sources["registry"] = dd.Source("registry", 60, board._registry)
@@ -1082,6 +1091,123 @@ def test_answer_is_written_shown_as_pending_and_can_be_taken_back(live: Live) ->
     assert live.post({"id": "many", "undo": True})[0] == 200
     assert live.path.read_bytes() == DECISIONS.encode()
     assert live.decisions()["changed"] is False
+
+
+def test_later_sets_a_question_aside_until_it_is_answered_or_taken_back(live: Live) -> None:
+    def ids(key: str) -> list[str]:
+        return [d["id"] for d in live.decisions()[key]]
+
+    def kpis() -> tuple[int, int, int]:
+        k = json.loads(_get(live.port, "/api/state")[1])["kpis"]
+        return k["decisions_open"], k["decisions_later"], k["decisions_pending"]
+
+    assert kpis() == (2, 0, 0)
+    assert live.post({"id": "one", "later": True})[0] == 200
+    assert (ids("open"), ids("later"), ids("answered")) == (["many"], ["one"], [])
+    assert kpis() == (1, 1, 1)  # no longer waiting for the user, but not committed either
+    aside = live.decisions()["later"][0]
+    assert aside["aside"] is False  # it was open before the click, its answer is shown there
+    assert aside["undo"] is True and aside["optionen"] == ["A: so", "B: anders"]
+    assert live.post({"id": "one", "later": True})[0] == 409
+
+    assert live.post({"id": "one", "undo": True})[0] == 200
+    assert live.path.read_bytes() == DECISIONS.encode()
+
+    assert live.post({"id": "one", "later": True})[0] == 200
+    assert live.post({"id": "one", "optionen": ["B: anders"]})[0] == 200
+    assert (ids("later"), ids("answered"), kpis()) == ([], ["one"], (1, 0, 1))
+
+
+def test_a_question_without_options_gets_some_that_the_server_takes(live: Live) -> None:
+    live.path.write_text(
+        DECISIONS.replace('optionen = ["A: so", "B: anders"]', 'optionen = []\nempfehlung = "Ja."'),
+        encoding="utf-8",
+    )
+    options = next(d for d in live.decisions()["open"] if d["id"] == "one")["optionen"]
+    assert options == ["Ja, wie empfohlen", "Nein"]
+    assert live.post({"id": "one", "optionen": ["Ja"]})[0] == 409
+    code, res = live.post({"id": "one", "optionen": [options[0]], "text": "gern"})
+    assert (code, res["antwort"]) == (200, "Ja, wie empfohlen - Anmerkung: gern")
+
+
+def _plan(root: Path, slug: str, summary: str = "- **Goal:** x", mockup: bool = False) -> None:
+    doc = root / "research" / "implement" / f"approvalgate_{slug}.md"
+    doc.parent.mkdir(parents=True, exist_ok=True)
+    doc.write_text(
+        f"# Plan\n\n## Lifecycle\n- 2026-12-01 — `implement/approvalgate_` — up\n\n"
+        f"## Approval Summary\n> marker\n\n{summary}\n\n## Steps\nSTEPS\n",
+        encoding="utf-8",
+    )
+    if mockup:
+        page = root / "research" / "mockups" / f"{slug}.html"
+        page.parent.mkdir(exist_ok=True)
+        page.write_text("x", encoding="utf-8")
+
+
+GATE_QUESTION = """
+[[decision]]
+id = "plan-a"
+frage = "Plan freigeben?"
+optionen = ["Freigeben", "Nicht bauen"]
+gate = "plan-a"
+status = "offen"
+datum = "2026-12-02"
+"""
+
+
+def test_a_plan_at_the_gate_counts_once(live: Live) -> None:
+    def waiting() -> tuple[int, int]:
+        k = json.loads(_get(live.port, "/api/state")[1])["kpis"]
+        return k["decisions_open"], k["gates_unasked"]
+
+    root = live.path.parent
+    _plan(root, "plan-a", mockup=True)
+    _plan(root, "plan-b")
+    live.path.write_text(DECISIONS + GATE_QUESTION, encoding="utf-8")
+    assert waiting() == (3, 1)  # plan-a is its question, plan-b has none yet
+    d = live.decisions()
+    assert [x["id"] for x in d["open"]] == ["plan-a", "one", "many"]
+    rel = "blob/main/research/implement/approvalgate_plan-a.md"
+    assert d["open"][0]["plan_url"] == f"https://github.com/SutobeHD/LibraryManagementSystem/{rel}"
+    assert d["open"][0]["mockup_url"].endswith(
+        ".github.io/LibraryManagementSystem/research/mockups/plan-a.html"
+    )
+    assert d["open"][0]["summary"] == "- **Goal:** x"
+    german = GATE_QUESTION + 'zusammenfassung = """\n- **Was es macht:** y\n"""\n'
+    live.path.write_text(DECISIONS + german, encoding="utf-8")
+    german_state = dd.decisions_state(_registry(), live.path)  # past the cache of the source
+    assert german_state["open"][0]["summary"] == "- **Was es macht:** y"
+    live.path.write_text(DECISIONS + GATE_QUESTION, encoding="utf-8")
+    assert [(g["slug"], g["mockup_url"]) for g in d["unasked"]] == [("plan-b", "")]
+    assert live.post({"id": "plan-a", "later": True})[0] == 200
+    assert waiting() == (2, 1)
+    assert live.post({"id": "plan-a", "optionen": ["Freigeben"]})[0] == 200
+    assert waiting() == (2, 1)  # answered: covered until the plan has moved on
+
+
+def test_question_errors_reach_the_page(live: Live) -> None:
+    _plan(live.path.parent, "plan-b")
+    text = DECISIONS.replace('optionen = ["A: so", "B: anders"]', 'optionen = ["A: so"]')
+    live.path.write_text(text, encoding="utf-8")
+    reg = fm.load_registry()
+    state = dd.registry_state(reg)
+    shown = "\n".join(state["errors"])
+    assert "one: 1 different optionen" in shown and "plan 'plan-b' is in approvalgate_" in shown
+    assert state["error_count"] == len(reg.errors) + 2
+
+
+def test_approval_summary_is_one_section_and_capped() -> None:
+    assert dd.approval_summary("# x\n## Goal\ny\n") == ""
+    assert dd.approval_summary("## Approval Summary") == ""
+    text = "## Approval Summary (TL;DR)\n> no\n- a\n  - b\n### c\n## Next\n- d\n"
+    assert dd.approval_summary(text) == "- a\n  - b\n### c"
+    for ref in ("`## Mockup`.", "see `## Mockup`.", "see `## Mockup` below."):
+        text = f"## Approval Summary\n- **Risk:** low\n- **Mockup:** {ref}\n\n## Mockup\nx\n"
+        assert dd.approval_summary(text) == "- **Risk:** low"
+    own = "- **Mockup:** five screens, see `## Mockup`."
+    assert dd.approval_summary(f"## Approval Summary\n{own}\n") == own  # says something itself
+    long = dd.approval_summary("## Approval Summary\n" + "- zeile\n" * 2000)
+    assert len(long) < dd.SUMMARY_MAX + 50 and long.endswith("- zeile\n\n… (gekürzt)")
 
 
 @pytest.mark.parametrize(
@@ -1209,8 +1335,101 @@ vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(jsFile, "utf8"), ctx);
 const html = {};
 for (const [id, e] of Object.entries(els)) if (e.innerHTML) html[id] = e.innerHTML;
+html["wartet-sub"] = el("wartet-sub").textContent;
 console.log(JSON.stringify(html));
 """
+
+
+def _render(tmp_path: Path, state: dict) -> dict[str, str]:
+    """element id -> innerHTML after the page drew `state`."""
+    js, state_file, harness = (tmp_path / n for n in ("page.js", "state.json", "render.js"))
+    js.write_text(dd._JS.replace("__POLL_MS__", str(dd.POLL_SECONDS * 1000)), encoding="utf-8")
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    harness.write_text(_RENDER_HARNESS, encoding="utf-8")
+    res = subprocess.run(
+        ["node", str(harness), str(js), str(state_file)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+@pytest.mark.parametrize("token", [{}, {"answer_token": "t"}], ids=["snapshot", "live"])
+def test_gate_question_shows_plan_links_and_escaped_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, token: dict
+) -> None:
+    import pipeline_status as ps
+
+    monkeypatch.setattr(fm, "REPO", tmp_path)
+    monkeypatch.setattr(fm, "RESEARCH_DIR", tmp_path / "research")
+    summary = (
+        "- **Goal:** <script>alert(1)</script>\n\n- **Use `a**b` now:** x\n  1. first `<b>`\n"
+        "  - [l](javascript:alert(2))\n\nText <img src=x onerror=alert(3)>"
+    )
+    _plan(tmp_path, "plan-a", summary, mockup=True)
+    _plan(tmp_path, "plan-b")
+    path = tmp_path / "_decisions.toml"
+    aside = GATE_QUESTION.replace("plan-a", "aside").replace('gate = "aside"\n', "")
+    aside = aside.replace('"offen"', '"zurueckgestellt"')
+    # Rejected, reworked and approved, the last two on one day: the last in the file counts.
+    _plan(tmp_path, "plan-c")
+    answered = "".join(
+        GATE_QUESTION.replace('id = "plan-a"', f'id = "c{i}"')
+        .replace('gate = "plan-a"', 'gate = "plan-c"')
+        .replace('"offen"', f'"beantwortet"\nantwort = "{antwort}"')
+        .replace("2026-12-02", f"2026-12-{day}")
+        for i, (day, antwort) in enumerate(
+            (("02", "Überarbeiten: a"), ("05", "Überarbeiten: b"), ("05", "Freigeben"))
+        )
+    )
+    path.write_text(DECISIONS + GATE_QUESTION + aside + answered, encoding="utf-8")
+    board = _stub_board()
+    registry = dd.registry_state(_registry())
+    registry["decisions"] = dd.decisions_state(_registry(), path, DECISIONS)
+    gates = [
+        ps.Doc("implement", "approvalgate", slug, tmp_path / f"{slug}.md", date(2026, 12, 1))
+        for slug in ("plan-a", "plan-b", "plan-c")
+    ]
+    canned = {"registry": registry, "pipeline": dd.pipeline_state(gates, {})}
+    for name, v in canned.items():
+        board.sources[name] = dd.Source(name, 10, lambda v=v: v)
+    html = _render(tmp_path, {**board.state(), **token})
+
+    waiting = html["wartet-body"]
+    assert "<script" not in waiting and "<img" not in waiting and "javascript" in waiting
+    assert (
+        "<ul><li><b>Goal:</b> &lt;script&gt;alert(1)&lt;/script&gt;</li>"
+        "<li><b>Use <code>a**b</code> now:</b> x<ul><li>1. first <code>&lt;b&gt;</code></li>"
+        "<li>[l](javascript:alert(2))</li></ul></li></ul>"
+        "<p>Text &lt;img src=x onerror=alert(3)&gt;</p>"
+    ) in waiting
+    assert "marker" not in waiting and "STEPS" not in waiting
+    assert waiting.count(">Ganzer Plan</a>") == 2 and waiting.count(">Entwurf ansehen</a>") == 1
+    assert 'href="https://sutobehd.github.io/LibraryManagementSystem/research/mockups/' in waiting
+    assert "Die Frage zum Anklicken fehlt noch" in waiting
+    assert "Zurückgestellt (1)" in waiting
+    assert waiting.index('id="frage-many"') < waiting.index("Zurückgestellt (1)")
+    assert waiting.index("Zurückgestellt (1)") < waiting.index('id="frage-aside"')
+    assert "<details open" not in waiting
+    # Two open questions, one plan question, one plan without a question.
+    assert '<span class="kpi-v">4</span>' in html["kpis"]
+    assert 'href="#frage-plan-a">Zur Frage</a>' in html["pipeline-body"]
+    assert "Die Frage dazu fehlt noch" in html["pipeline-body"]
+    assert "Deine Antwort: <b>Freigeben</b>" in html["pipeline-body"]
+    assert "/approve" not in html["pipeline-body"]
+    assert ("Ein Klick" in html["wartet-sub"]) is bool(token)
+    assert ("nur auf der laufenden Seite" in html["wartet-sub"]) is not bool(token)
+    if token:
+        assert waiting.count('data-act="later"') == 3  # not on the one already set aside
+        assert waiting.count('data-act="pick"') == 6
+    else:
+        assert "<button" not in waiting and "<textarea" not in waiting
+        assert "<li>Freigeben</li>" in waiting
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
@@ -1333,27 +1552,54 @@ datum = "2026-12-01"
     state = {**board.state(), **token}
     assert any(p.get("agent_reviews") for p in state["prs"]), "the review must reach its PR"
 
-    js = tmp_path / "page.js"
-    js.write_text(dd._JS.replace("__POLL_MS__", str(dd.POLL_SECONDS * 1000)), encoding="utf-8")
-    state_file = tmp_path / "state.json"
-    state_file.write_text(json.dumps(state), encoding="utf-8")
-    harness = tmp_path / "render.js"
-    harness.write_text(_RENDER_HARNESS, encoding="utf-8")
-    res = subprocess.run(
-        ["node", str(harness), str(js), str(state_file)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=60,
-        check=False,
-    )
-    assert res.returncode == 0, res.stderr
-    html = "\n".join(json.loads(res.stdout.strip().splitlines()[-1]).values())
+    html = "\n".join(_render(tmp_path, state).values())
     assert "<img" not in html
     raw = [n for n in used if f"alert({n})>" in html]
     unseen = [n for n in used if f"alert({n})&gt;&quot;" not in html]
     assert ('data-act="' in html) is bool(token)  # a snapshot has nothing to click
     assert raw == [] and unseen == []  # every payload rendered, every one escaped
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+@pytest.mark.parametrize("token", [{}, {"answer_token": "t"}], ids=["snapshot", "live"])
+def test_a_stored_answer_stays_where_its_question_was(tmp_path: Path, token: dict) -> None:
+    def question(did: str, status: str) -> str:
+        return (
+            f'\n[[decision]]\nid = "{did}"\nfrage = "F {did}?"\noptionen = ["Ja", "Nein"]\n'
+            f'status = "{status}"\ndatum = "2026-12-02"\n'
+        )
+
+    ids = {"a": "offen", "b": "offen", "c": "offen", "d": "offen"}
+    ids |= {"e": "zurueckgestellt", "f": "zurueckgestellt"}
+    head = "".join(question(k, v) for k, v in ids.items())
+    now = da.set_answer(head, "b", "Nein <b>", "2026-12-03")
+    now = da.set_answer(da.set_later(now, "c", "2026-12-03"), "e", "Ja", "2026-12-03")
+    path = tmp_path / "_decisions.toml"
+    path.write_text(now, encoding="utf-8")
+    board = _stub_board()
+    registry = dd.registry_state(_registry())
+    registry["decisions"] = dd.decisions_state(_registry(), path, head)
+    board.sources["registry"] = dd.Source("registry", 10, lambda: registry)
+    html = _render(tmp_path, {**board.state(), **token})["wartet-body"]
+
+    box, _, rest = html.partition('<div class="decs">')
+    shown = re.findall(r'<article class="(dec[^"]*)"[^>]* data-dec="(\w)"', rest)
+    # b and c left a row between a and d; c has its card in the group, e was answered in there.
+    assert shown == [
+        ("dec", "a"),
+        ("dec saved", "b"),
+        ("dec saved", "c"),
+        ("dec", "d"),
+        ("dec", "c"),
+        ("dec saved", "e"),
+        ("dec", "f"),
+    ]
+    assert rest.index("Zurückgestellt (2)") > rest.index('id="frage-d"')
+    assert all(html.count(f'id="frage-{k}"') == 1 for k in ids)
+    assert "Gespeichert: <b>Nein &lt;b&gt;</b>" in rest
+    assert "3 Antworten gespeichert." in box and "_decisions.toml" not in box
+    assert rest.count(">Zurücknehmen</button>") == (3 if token else 0)
+    assert ("kannst du sie zurücknehmen" in box) is bool(token)
 
 
 # Renders the live state, fires clicks on fake cards and prints what the page sent and showed.
@@ -1372,13 +1618,18 @@ const el = (id) => els[id] || (els[id] = {
   setAttribute() {}, getAttribute: () => null, replaceChildren() {},
 });
 el("initial-state").textContent = "null";
+const focused = [], scrolled = [];
 const node = (cls) => ({ dataset: {}, value: "", textContent: "", attrs: {}, disabled: false,
   classList: { contains: (c) => c === cls }, setAttribute(k, v) { this.attrs[k] = v; } });
 function card(id, buttons) {
   const c = { dataset: { dec: id }, own: node("own"), err: node("dec-err"), buttons: {} };
   c.querySelector = (s) => (s === ".own" ? c.own : c.err);
   c.querySelectorAll = () => Object.values(c.buttons);
-  c.own.closest = () => c;
+  c.own.closest = (s) => (s === ".pend" ? null : c);
+  // Not connected: the redraw has replaced the card that was clicked.
+  Object.assign(c, { isConnected: false, tops: [], closest: () => null, contains: () => false,
+    getBoundingClientRect: () => ({ top: c.tops.shift() || 0 }), setAttribute() {},
+    focus() { focused.push(id); } });
   for (const [act, value] of buttons) {
     const b = node("btn");
     Object.assign(b.dataset, { act, value });
@@ -1387,9 +1638,17 @@ function card(id, buttons) {
   }
   return c;
 }
-const one = card("one", [["pick", "A: so"], ["save", ""]]);
+const one = card("one", [["pick", "A: so"], ["later", ""], ["undo", ""], ["save", ""]]);
 const many = card("many", [["toggle", "A"], ["toggle", "B"], ["toggle", "C"], ["save", ""]]);
-el("wartet-body").querySelectorAll = (s) => (s === "[data-dec]" ? [one, many] : []);
+// "many" was set aside and is not committed: it is also an entry of the "gespeichert" block.
+const entry = card("many", [["undo", ""]]);
+entry.closest = (s) => (s === ".pend" ? {} : null);
+entry.querySelector = (s) => (s === ".own" ? null : entry.err);
+const anchor = (href) => ({ tagName: "A", dataset: {}, classList: { contains: () => false },
+  closest: (s) => (s === "[data-dec]" ? one : {}), getAttribute: () => href, focus() { focused.push(href); } });
+const links = [anchor("/mockup"), anchor("/plan")];
+el("wartet-body").querySelectorAll = (s) =>
+  (s === "[data-dec]" ? [entry, one, many] : s.split(", ").includes("a") ? links : []);
 const document = {
   hidden: false, getElementById: el, addEventListener() {}, createElement: () => el("_new"),
   body: { classList: { add() {}, remove() {} } },
@@ -1399,7 +1658,7 @@ let polls = 0, refuse = false;
 const timers = [];
 const ctx = {
   document, console, AbortController, AbortSignal,
-  window: { innerWidth: 1280, innerHeight: 900, addEventListener() {} },
+  window: { innerWidth: 1280, innerHeight: 900, addEventListener() {}, scrollBy: (o) => scrolled.push(o.top) },
   setTimeout: (fn) => { timers.push(fn); return timers.length; }, setInterval: () => 0,
   clearTimeout() {}, clearInterval() {},
   fetch: async (url, opt) => {
@@ -1424,7 +1683,8 @@ const click = async (c, key) => { on["wartet-body:click"]({ target: c.buttons[ke
   on["wartet-body:input"]({ target: many.own });
   refuse = true;
   await click(many, "save");
-  const failed = { err: many.err.textContent, text: many.own.value, disabled: many.buttons.save.disabled };
+  const failed = { err: many.err.textContent, text: many.own.value, disabled: many.buttons.save.disabled,
+    entry: [entry.err.textContent, entry.buttons.undo.disabled] };
   refuse = false;
   await click(many, "save");
   await click(one, "A: so");
@@ -1438,7 +1698,38 @@ const click = async (c, key) => { on["wartet-body:click"]({ target: c.buttons[ke
   state.decisions.open.find((d) => d.id === "many").optionen[2] = "C neu";
   await click(one, "A: so");
   await click(many, "save");
-  console.log(JSON.stringify({ html, sent, pressed, failed, polled: polls - before }));
+  one.own.value = "erst nächste Woche";
+  on["wartet-body:input"]({ target: one.own });
+  await click(one, "later");
+  const kept = { text: one.own.value, disabled: one.buttons.later.disabled };
+  one.own.value = "";  // the undo redraws the card, the draft fills it again
+  await click(one, "undo");
+  const undone = { text: one.own.value, disabled: one.buttons.undo.disabled };
+  // The box above grew by 40 px: the page follows, and the focus lands on what the click left.
+  focused.length = scrolled.length = 0;
+  state.decisions.open.find((d) => d.id === "many").frage = "Zwei neu?";
+  many.tops = [300, 340];
+  await click(many, "save");
+  const landed = { focused: [...focused], scrolled: [...scrolled] };
+  focused.length = 0;
+  document.activeElement = links[1];
+  state.decisions.open.find((d) => d.id === "one").frage = "Neu?";  // the reload redraws
+  await click(one, "A: so");
+  const run = { sent: [...sent], focused: [...focused], polled: polls - before };
+  // An answer that is taken back brings back the note and the ticks stored with it.
+  await click(many, "A");
+  many.own.value = "zwei";
+  on["wartet-body:input"]({ target: many.own });
+  await click(many, "save");
+  one.own.value = many.own.value = "";
+  many.buttons.A.attrs["aria-pressed"] = "false";
+  await click(entry, "undo");
+  await click(one, "undo");
+  const back = { one: one.own.value, many: many.own.value, tick: many.buttons.A.attrs["aria-pressed"],
+    disabled: [one.buttons.undo.disabled, many.buttons.save.disabled] };
+  await click(one, "save");
+  const again = sent[sent.length - 1].body;
+  console.log(JSON.stringify({ html, ...run, pressed, failed, kept, undone, landed, back, again }));
 })();
 """
 
@@ -1473,12 +1764,29 @@ def test_clicks_on_the_page_send_the_answer(tmp_path: Path) -> None:
         "err": "Nicht gespeichert: nein",
         "text": "bald",
         "disabled": False,
+        "entry": ["Nicht gespeichert: nein", False],
     }
     bodies = [s["body"] for s in out["sent"]]
     multi = {"id": "many", "optionen": ["C", "A"], "text": "bald"}
     single = {"id": "one", "optionen": ["A: so"], "text": ""}
     reworded = {"id": "many", "optionen": ["A"], "text": ""}
-    assert bodies == [multi, multi, single, single, reworded]
+    later = {"id": "one", "later": True}
+    noted = {**single, "text": "erst nächste Woche"}
+    undo = {"id": "one", "undo": True}
+    empty = {"id": "many", "optionen": [], "text": ""}
+    assert bodies == [multi, multi, single, single, reworded, later, undo, empty, noted]
+    assert out["landed"] == {"focused": ["many"], "scrolled": [40]}
+    assert out["kept"] == out["undone"] == {"text": "erst nächste Woche", "disabled": False}
+    assert out["focused"] == ["/plan"]  # a focused link has the focus again after the redraw
+    note = "erst nächste Woche"
+    assert out["back"] == {"one": note, "many": "zwei", "tick": "true", "disabled": [False, False]}
+    assert out["again"] == {
+        "id": "one",
+        "optionen": [],
+        "text": note,
+    }  # not the option picked before
     assert all(s["method"] == "POST" for s in out["sent"])
     assert all(s["headers"]["X-Dashboard-Token"] == "tok" for s in out["sent"])
-    assert out["polled"] == 4  # the page reloads after each stored answer
+    assert out["html"].count('data-act="later"') == 2
+    assert out["html"].count("Auswahl speichern</button>") == 1
+    assert out["polled"] == 8  # the page reloads after each stored answer

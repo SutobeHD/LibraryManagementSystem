@@ -27,15 +27,17 @@ The Approval Gate is the **single** user sign-off of the multi-agent research pi
 
 6. **Bump `last_updated`** in frontmatter to today.
 
-7. **Commit + push:**
+7. **Close the question** in `docs/features/_decisions.toml`: the open or set-aside entry with `gate = "<slug>"` → `status = "beantwortet"`, `antwort` = what the user said (e.g. "Freigeben", plus the comment), `datum` = today. Already answered by click → leave it. Then `python scripts/feature_map.py --check`.
+
+8. **Commit + push** (same commit):
    ```bash
-   git add <old-path> <new-path> docs/research/_INDEX.md
+   git add <old-path> <new-path> docs/research/_INDEX.md docs/features/_decisions.toml
    git commit -m "docs(research): approve <slug> → accepted_"
    git push
    ```
    (The new-path is staged because `git mv` then content edits leave it modified.)
 
-8. **Report (2 lines):** transition done (`approvalgate_` → `accepted_`); `research-implement` picks it up at next cron (03:00 + 15:00 Berlin) and opens PRs you test + merge.
+9. **Report (2 lines):** transition done (`approvalgate_` → `accepted_`); `research-implement` picks it up at next cron (03:00 + 15:00 Berlin) and opens PRs you test + merge.
 
 ## Don'ts
 

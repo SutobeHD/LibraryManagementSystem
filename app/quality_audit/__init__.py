@@ -15,6 +15,8 @@ Modules:
   * ``scanner``  — resumable background scan, report + plan assembly.
   * ``spectrogram`` — on-demand PNG of one track.
   * ``routes``   — the ``/api/quality/*`` FastAPI router.
+  * ``upgrades`` — search a folder for better files of the C/D tracks (``upgrade_store``,
+    ``upgrade_routes``: ``/api/quality/upgrades/*``).
 
 Read-only on audio files and on Rekordbox data.
 """

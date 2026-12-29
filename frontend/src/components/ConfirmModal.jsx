@@ -23,6 +23,8 @@ let nextSeq = 0;
  *
  * With `options` ([{ id, label, sub }]) the dialog shows a radio list preselected
  * to `defaultOption` and resolves to the chosen id instead of true.
+ *
+ * With `discardLabel` there is a third button between the two; it resolves to 'discard'.
  */
 export function confirmModal(opts = {}) {
     return new Promise((resolve) => {
@@ -31,6 +33,7 @@ export function confirmModal(opts = {}) {
             message: opts.message || '',
             confirmLabel: opts.confirmLabel || 'Confirm',
             cancelLabel: opts.cancelLabel || 'Cancel',
+            discardLabel: opts.discardLabel || null,
             danger: !!opts.danger,
             options: Array.isArray(opts.options) && opts.options.length ? opts.options : null,
             defaultOption: opts.defaultOption ?? null,
@@ -48,6 +51,7 @@ export function confirmModal(opts = {}) {
 
 const ConfirmDialog = ({ request, onDone }) => {
     const confirmBtnRef = useRef(null);
+    const dialogRef = useRef(null);
     const [choice, setChoice] = useState(
         request.options?.some((o) => o.id === request.defaultOption)
             ? request.defaultOption
@@ -64,12 +68,26 @@ const ConfirmDialog = ({ request, onDone }) => {
         onDone();
     }, [request, onDone]);
 
+    const handleDiscard = useCallback(() => {
+        request.resolve('discard');
+        onDone();
+    }, [request, onDone]);
+
     useEffect(() => {
         const onKey = (e) => {
             if (e.key === 'Escape') {
                 e.stopPropagation();
                 handleCancel();
             } else if (e.key === 'Enter') {
+                // Tabbed to Discard, Cancel or the X: Enter presses that button, not Save.
+                if (
+                    request.discardLabel &&
+                    e.target !== confirmBtnRef.current &&
+                    dialogRef.current?.contains(e.target) &&
+                    e.target.closest('button')
+                ) {
+                    return;
+                }
                 e.stopPropagation();
                 handleConfirm();
             }
@@ -78,7 +96,7 @@ const ConfirmDialog = ({ request, onDone }) => {
         // Autofocus the confirm button so Enter / Space work without tabbing.
         setTimeout(() => confirmBtnRef.current?.focus(), 0);
         return () => window.removeEventListener('keydown', onKey);
-    }, [handleCancel, handleConfirm]);
+    }, [request, handleCancel, handleConfirm]);
 
     const danger = request.danger;
     const confirmClasses = danger
@@ -92,7 +110,10 @@ const ConfirmDialog = ({ request, onDone }) => {
                 if (e.target === e.currentTarget) handleCancel();
             }}
         >
-            <div className="bg-mx-shell border border-white/10 rounded-xl p-6 w-[28rem] max-w-[90vw] shadow-2xl scale-100 animate-in fade-in zoom-in duration-200">
+            <div
+                ref={dialogRef}
+                className="bg-mx-shell border border-white/10 rounded-xl p-6 w-[28rem] max-w-[90vw] shadow-2xl scale-100 animate-in fade-in zoom-in duration-200"
+            >
                 <div className="flex justify-between items-center mb-4">
                     <div className="flex items-center gap-2">
                         {danger && <AlertTriangle size={18} className="text-red-400" />}
@@ -159,6 +180,14 @@ const ConfirmDialog = ({ request, onDone }) => {
                     >
                         {request.cancelLabel}
                     </button>
+                    {request.discardLabel && (
+                        <button
+                            onClick={handleDiscard}
+                            className="px-4 py-2 text-sm font-medium text-red-400 border border-red-500/40 hover:bg-red-500/10 rounded-lg transition-colors"
+                        >
+                            {request.discardLabel}
+                        </button>
+                    )}
                     <button ref={confirmBtnRef} onClick={handleConfirm} className={confirmClasses}>
                         <Check size={16} /> {request.confirmLabel}
                     </button>
