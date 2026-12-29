@@ -37,8 +37,11 @@ CASES: list[tuple[dict[str, Any], str, str]] = [
     (
         {"Artist": None, "Title": None, "BPM": None, "Key": None},
         "%Artist% - %Title% %Key% %BPM%",
-        "-   0",
+        "",
     ),
+    ({"Artist": "", "Title": "Arkade Free DL"}, "%Artist% - %Title%", ""),
+    ({"Artist": "A", "Title": " "}, "%Artist% - %Title%", ""),
+    ({"Artist": "", "Title": "x"}, "%Title% [%Key%]", "x []"),
     ({"Title": "Tab\there\x07bell", "BPM": "127.49"}, "%Title% %BPM%", "Tabherebell 127"),
     ({"Title": "x", "BPM": 127.5, "Key": "8A"}, "%Title% (%Key%) %BPM%", "x (8A) 128"),
     (

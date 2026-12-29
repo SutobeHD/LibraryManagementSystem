@@ -18,11 +18,10 @@ const CASES = [
     [{ Artist: '', Title: '' }, '%Title%', ''],
     [{ Title: 'Trailing. ' }, '%Title%', 'Trailing'],
     [{ Artist: 'CON' }, '%Artist%', '_CON'],
-    [
-        { Artist: null, Title: null, BPM: null, Key: null },
-        '%Artist% - %Title% %Key% %BPM%',
-        '-   0',
-    ],
+    [{ Artist: null, Title: null, BPM: null, Key: null }, '%Artist% - %Title% %Key% %BPM%', ''],
+    [{ Artist: '', Title: 'Arkade Free DL' }, '%Artist% - %Title%', ''],
+    [{ Artist: 'A', Title: ' ' }, '%Artist% - %Title%', ''],
+    [{ Artist: '', Title: 'x' }, '%Title% [%Key%]', 'x []'],
     [{ Title: 'Tab\there\x07bell', BPM: '127.49' }, '%Title% %BPM%', 'Tabherebell 127'],
     [{ Title: 'x', BPM: 127.5, Key: '8A' }, '%Title% (%Key%) %BPM%', 'x (8A) 128'],
     [

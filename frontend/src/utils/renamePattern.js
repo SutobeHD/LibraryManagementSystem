@@ -19,9 +19,17 @@ const bpmText = (value) => {
 
 /**
  * File stem for `track` under `pattern`; '' when nothing usable is left. A slash in the
- * artist joins two names, so it becomes a hyphen; anywhere else it is dropped.
+ * artist joins two names, so it becomes a hyphen; anywhere else it is dropped. Also ''
+ * when the pattern asks for an artist or title the track does not have: the old file name
+ * may be the only place that holds it.
  */
 export const buildRenameName = (track, pattern) => {
+    const isMissing = (field) =>
+        pattern.includes(`%${field}%`) &&
+        !String(track[field] || '')
+            .replace(ILLEGAL, '')
+            .trim();
+    if (isMissing('Artist') || isMissing('Title')) return '';
     const artist = String(track.Artist || '').replaceAll('/', '-');
     // Functions as replacement: in a replacement text `$$` and `$&` have a meaning.
     let name = pattern
@@ -56,7 +64,7 @@ const suffixOf = (name) => {
 
 /**
  * Preview row for `track` under `pattern`. `status`: `rename` (the file becomes `to`),
- * `keep` (already named so), `empty` (the pattern leaves no name), `too_long` (the
+ * `keep` (already named so), `empty` (no artist or title for the pattern, or no name left), `too_long` (the
  * backend refuses the new name or path as too long) or `stream` (streaming row or no
  * path: no file to rename). Only `rename` rows go to the backend: it skips unchanged
  * names and answers the others with errors. The browser cannot see whether a file
