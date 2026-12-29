@@ -25,10 +25,11 @@ export const BACKEND_HEALTH_TIMEOUT_MS = 2000;
 // A normal desktop start has the backend up in 6.7-9.2 s.
 export const BOOT_ESCAPE_DELAY_MS = 10_000;
 
-// Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
-// Large stems / MP3 encodes take real time; 3 minutes is the upper bound
-// before we declare the render hung.
-export const RENDER_API_TIMEOUT_MS = 180000;
+// Server-side audio render (/api/audio/render): the request itself has no timeout, see
+// utils/renderRequest.js. After this long the dialog says that it is still working.
+export const RENDER_SLOW_NOTICE_MS = 30_000;
+// Axios timeout for fetching the finished file from /exports.
+export const RENDER_DOWNLOAD_TIMEOUT_MS = 180_000;
 
 // Toast time for "file saved, but not in the library: <reason>" - longer than the
 // default because the reason has to be read.

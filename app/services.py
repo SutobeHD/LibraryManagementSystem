@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -20,6 +21,7 @@ import psutil
 from mutagen.flac import FLAC
 from mutagen.id3 import APIC, ID3
 
+from . import timeline_render
 from .analysis_cache import DEFAULT_DEPTH, DEPTH_RANK
 from .analysis_pool import STALE_FILE_AGE_S
 from .config import EXPORT_DIR, FFMPEG_BIN, REKORDBOX_ROOT
@@ -82,6 +84,8 @@ class RenderedEdit(NamedTuple):
     track_id: str | None
     #: Sentence for the user when the row is missing or incomplete, else None.
     library_note: str | None
+    #: Real name in EXPORT_DIR; differs from the wanted one when that was taken.
+    filename: str | None = None
 
 
 class AudioEngine:
@@ -146,8 +150,12 @@ class AudioEngine:
         fade_out=False,
         *,
         row_refusal: Callable[[], str | None],
+        plan: timeline_render.TimelinePlan | None = None,
     ) -> RenderedEdit:
         """Render ``cuts`` into ``EXPORT_DIR/output_filename`` and add it to the library.
+
+        A name that is taken becomes "name (2)", see ``RenderedEdit.filename``. With a
+        ``plan`` the edit is mixed from it and ``cuts`` is not read.
 
         ``row_refusal`` is asked right before the row is written (a render takes minutes,
         Rekordbox can start meanwhile): a reason keeps the file and writes no row. A row
@@ -160,6 +168,8 @@ class AudioEngine:
         if not os.path.exists(source_path):
             raise FileNotFoundError(f"File not found: {source_path}")
         temp_files = []
+        # Everything unfinished lives here and goes with the folder, also after an error
+        work = Path(tempfile.mkdtemp(prefix="temp_", dir=EXPORT_DIR))
         try:
             # ── Build timeline plan: (src_path, src_start, src_end) tuples ────
             # cuts may contain three types:
@@ -201,7 +211,11 @@ class AudioEngine:
             has_modes = any(c.get("type") in ("insert", "delete", "cut") for c in cuts)
             timeline = []  # ordered (src, t_start, t_end)
 
-            if has_modes:
+            if plan is not None:
+                temp_files.append(
+                    timeline_render.mix_to_wav(plan, work, fade_in=fade_in, fade_out=fade_out)
+                )
+            elif has_modes:
                 # 1. Start from full track
                 base_segments = [(source_path, 0.0, float(src_dur))]
                 # 2. Apply deletes (type == 'delete' or 'cut')
@@ -273,9 +287,7 @@ class AudioEngine:
                     )
                     cut_src = source_path
 
-                # Use unique filename with microsecond precision
-                unique_id = f"{int(time.time() * 1000)}_{i}"
-                temp = EXPORT_DIR / f"temp_{unique_id}.wav"
+                temp = work / f"segment_{i}.wav"
 
                 filters = []
                 if fade_in and i == 0:
@@ -334,16 +346,12 @@ class AudioEngine:
             if not temp_files:
                 raise ValueError("No valid segments to render")
 
-            # Final output file path
-            final_path = EXPORT_DIR / output_filename
+            # Written here first, moved to its free name once complete
             output_ext = Path(output_filename).suffix.lower()
+            final_path = work / f"out{output_ext}"
 
             # Always concatenate as WAV first
-            wav_path = (
-                EXPORT_DIR / (Path(output_filename).stem + "_concat.wav")
-                if output_ext != ".wav"
-                else final_path
-            )
+            wav_path = work / "concat.wav" if output_ext != ".wav" else final_path
 
             # Use Python's wave module to concatenate the standardized WAV files
             with wave.open(str(wav_path), "wb") as outfile:
@@ -391,6 +399,10 @@ class AudioEngine:
             else:
                 logger.info(f"Exported WAV: {final_path}")
 
+            final_path = timeline_render.publish(
+                final_path, EXPORT_DIR / output_filename, AudioEngine._library_has_file
+            )
+
             # Library row (optional: the export stays a success without it)
             try:
                 orig_track = None
@@ -400,12 +412,14 @@ class AudioEngine:
                         break
 
                 kind_map = {".wav": "WAV File", ".mp3": "MP3 File", ".flac": "FLAC File"}
-                total_duration = sum([c["end"] - c["start"] for c in cuts])
+                total_duration = (
+                    plan.length_s if plan else sum([c["end"] - c["start"] for c in cuts])
+                )
 
-                edit_name = output_filename.rsplit(".", 1)[0]
+                edit_name = final_path.stem
                 track_data = {
                     # XML mode takes this id, live mode gets its own from master.db
-                    "TrackID": f"R_{int(time.time())}",
+                    "TrackID": f"R_{uuid.uuid4().hex[:12]}",
                     "Name": edit_name,
                     # Live mode reads "Title" (master.db rows were created untitled)
                     "Title": edit_name,
@@ -428,21 +442,35 @@ class AudioEngine:
                     else "0",
                 }
 
-                return AudioEngine._add_rendered_row(track_data, row_refusal)
+                row = AudioEngine._add_rendered_row(track_data, row_refusal)
+                return row._replace(filename=final_path.name)
             except Exception as db_err:  # rbox raises its own error types
                 logger.warning("op=render_row file=%s failed: %s", final_path.name, db_err)
-                return RenderedEdit(None, f"Not added to the library: {db_err}")
+                return RenderedEdit(None, f"Not added to the library: {db_err}", final_path.name)
         except Exception as e:
             logger.error(f"Render failed: {e}")
             raise RuntimeError(f"Render failed: {e}")
         finally:
-            # STABILITY: Always clean up temp files, even on error
-            for tf in temp_files:
-                try:
-                    if os.path.exists(str(tf)):
-                        os.remove(str(tf))
-                except OSError as cleanup_err:
-                    logger.warning(f"Could not remove temp file {tf}: {cleanup_err}")
+            shutil.rmtree(work, ignore_errors=True)
+            if work.exists():
+                logger.warning("op=render could not remove %s", work)
+
+    @staticmethod
+    def _library_has_file(path: Path) -> bool:
+        """Whether a track points at ``path``. Its file may be gone: a new one under that
+        name would play with the length and the cues of the old edit."""
+        full = path.resolve()
+        try:
+            with db_lock():
+                if db.mode == "live":
+                    return db.active_db.db.get_content_by_path(full.as_posix()) is not None
+                wanted = os.path.normcase(full)
+                return any(
+                    os.path.normcase(str(t.get("path") or "")) == wanted for t in db.tracks.values()
+                )
+        except Exception as e:  # rbox raises its own error types; the row check follows anyway
+            logger.warning("op=render_name file=%s lookup failed: %s", path.name, e)
+            return False
 
     @staticmethod
     def _add_rendered_row(

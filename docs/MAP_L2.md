@@ -2048,6 +2048,18 @@ Build a clean exportLibrary_template.db from any Rekordbox-exported USB stick.
 - `build_template()` — Build a clean OneLibrary template from the given Rekordbox stick.
 - `main()`
 
+### `app/timeline_render.py`
+
+Mix a Studio edit the way the browser's WAV export does, and name exports safely.
+
+- `RenderCut` — One entry of ``cuts``.
+- `VolumeStep` — From ``start_sec`` on, the whole edit plays at ``vol`` (until the next step).
+- `Region`
+- `TimelinePlan`
+- `build_plan()` — Checked timeline of a request, or None when it uses no timeline field at all.
+- `mix_to_wav()` — Render ``plan`` to a 16-bit WAV inside ``work``; the caller deletes ``work``.
+- `publish()` — Move ``tmp`` to ``wanted`` or the next free "name (2)"; never replaces a file.
+
 ### `app/track_edits/__init__.py`
 
 track_edits — the Track-Editor's own store for edited cues, loops and beat grids.
@@ -3517,7 +3529,8 @@ Frontend-wide constants.
 - `BACKEND_WAIT_TIMEOUT_MS()`
 - `BACKEND_HEALTH_TIMEOUT_MS()` — Axios timeout of one /api/system/health probe during that wait.
 - `BOOT_ESCAPE_DELAY_MS()` — How long the start screen waits before it offers "Choose a mode" as a way out.
-- `RENDER_API_TIMEOUT_MS()` — Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
+- `RENDER_SLOW_NOTICE_MS()` — Server-side audio render (/api/audio/render): the request itself has no timeout, see utils/renderRe…
+- `RENDER_DOWNLOAD_TIMEOUT_MS()` — Axios timeout for fetching the finished file from /exports.
 - `LIBRARY_NOTE_TOAST_MS()` — Toast time for "file saved, but not in the library: <reason>" - longer than the default because the…
 - `BLOB_URL_REVOKE_DELAY_MS()` — Delay before we revoke a generated blob: URL after triggering a download.
 - `TOAST_DURATION_LONG_MS()` — Duration for long-form error toasts that the user needs time to read (full failure paths in DAW / e…
@@ -3893,6 +3906,28 @@ What POST /api/audio/render answered, in words for the user.
 ### `frontend/src/utils/renderOutcome.test.js`
 
 *(no module docstring)*
+
+### `frontend/src/utils/renderPayload.js`
+
+What the export dialog sends to POST /api/audio/render, and the name it saves under.
+
+- `timelineCuts()` — What the export dialog sends to POST /api/audio/render, and the name it saves under.
+- `numberedName()` — export const volumeSteps = (volumeData) => (Array.isArray(volumeData) ?
+- `saveUnderFreeName()` — Saves under `firstName`, or the next free "name (2)" of `baseName`; returns the name used.
+
+### `frontend/src/utils/renderPayload.test.js`
+
+*(no module docstring)*
+
+### `frontend/src/utils/renderRequest.js`
+
+POST /api/audio/render, the one way both export dialogs start it.
+
+- `requestRender()` — Render an edit and wait for the backend's answer, however long it takes.
+
+### `frontend/src/utils/renderRequest.test.js`
+
+Behaves like the axios client: 30 ms default timeout, 0 = none.
 
 ### `frontend/src/utils/rowOverrides.js`
 
@@ -8377,7 +8412,7 @@ The library row a DAW render adds must point at the rendered file and carry its 
 - `test_failed_row_write_answers_no_id()`
 - `test_row_created_but_not_filled_is_reported_as_incomplete()`
 - `test_refused_analysis_columns_are_reported()` — The live writer only logs this failure and still returns the id.
-- `test_second_export_to_the_same_file_adds_no_second_row()`
+- `test_second_export_makes_a_second_file_and_a_second_row()`
 - `test_unsaved_xml_library_takes_the_row_back()`
 - `test_xml_mode_never_scans_for_rekordbox()`
 
@@ -9223,6 +9258,32 @@ Tag writes keep an exact copy first, rewrite atomically and respect the size cap
 - `test_tags_land_audio_and_cover_stay_and_restore_is_byte_exact()`
 - `test_restore_refuses_a_damaged_copy()`
 - `test_restore_without_a_copy_is_a_no_op()`
+
+### `tests/test_timeline_render.py`
+
+MP3/FLAC exports of the Studio follow the timeline, and no export replaces a file.
+
+- `exports()`
+- `source()` — Six seconds at a quarter of full scale: noise left, a 441 Hz sine right.
+- `test_a_gap_is_silence_of_its_exact_length()`
+- `test_region_gain_and_volume_steps_set_the_level()`
+- `test_fades_are_linear_at_any_length()`
+- `test_fades_follow_the_edit_not_its_regions()`
+- `test_speed_changes_the_length_and_the_pitch()`
+- `test_overlapping_regions_are_summed_and_clipped()`
+- `test_a_region_past_the_end_of_the_source_is_silent_there()`
+- `test_regions_on_uneven_times_leave_no_seam()` — Beat positions are no whole frames; touching regions play as one piece.
+- `test_flac_and_mp3_carry_the_same_edit_as_wav()`
+- `test_plain_cuts_are_joined_as_before()`
+- `test_delete_and_insert_cuts_work_as_before()`
+- `test_bad_values_are_refused_with_a_reason()`
+- `test_values_that_are_no_finite_numbers_are_refused()`
+- `test_an_existing_file_is_never_replaced()`
+- `test_download_url_leads_to_the_real_file()`
+- `test_a_name_whose_track_is_still_in_the_library_is_not_reused()` — The user deleted the file, the row (length, cues) stayed.
+- `test_exports_that_end_together_get_their_own_names()`
+- `test_a_failed_render_leaves_nothing_behind()`
+- `test_a_failed_move_gives_the_name_back()`
 
 ### `tests/test_track_batch_tags.py`
 
