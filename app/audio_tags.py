@@ -150,6 +150,14 @@ def _rating_to_popm(stars: int) -> int:
     return {0: 0, 1: 1, 2: 64, 3: 128, 4: 196, 5: 255}[s]
 
 
+_MP4_KEY_ATOM = "----:com.apple.iTunes:initialkey"
+
+
+def _artwork_mime(artwork: bytes) -> str:
+    """MIME type for the cover frame, from the image's own first bytes."""
+    return "image/png" if artwork.startswith(b"\x89PNG\r\n\x1a\n") else "image/jpeg"
+
+
 def _write_mp3(path: Path, fields: dict[str, Any], artwork: bytes | None, suffix: str) -> bool:
     from mutagen.id3 import (
         APIC,
@@ -203,7 +211,9 @@ def _write_mp3(path: Path, fields: dict[str, Any], artwork: bytes | None, suffix
             )
         if artwork:
             tags.delall("APIC")
-            tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=artwork))
+            tags.add(
+                APIC(encoding=3, mime=_artwork_mime(artwork), type=3, desc="Cover", data=artwork)
+            )
 
         tags.save(str(path), v2_version=4)
         return True
@@ -239,7 +249,7 @@ def _write_flac(path: Path, fields: dict[str, Any], artwork: bytes | None, suffi
         if artwork:
             pic = Picture()
             pic.type = 3
-            pic.mime = "image/jpeg"
+            pic.mime = _artwork_mime(artwork)
             pic.desc = "Cover"
             pic.data = artwork
             f.clear_pictures()
@@ -270,6 +280,14 @@ def _write_mp4(path: Path, fields: dict[str, Any], artwork: bytes | None, suffix
         if "bpm" in fields:
             with contextlib.suppress(TypeError, ValueError):
                 m["tmpo"] = [round(float(fields["bpm"]))]
+        if "key" in fields:
+            # Freeform names are case-sensitive in mutagen: drop every spelling, or a
+            # reader could still find the old key beside the new one.
+            for name in [k for k in (m.tags or {}) if k.lower() == _MP4_KEY_ATOM.lower()]:
+                del m[name]
+            key = str(fields["key"]).strip()
+            if key:
+                m[_MP4_KEY_ATOM] = [key.encode("utf-8")]
         if "rating" in fields:
             # MP4 uses 0-100 in iTunes "rate" atom (custom freeform).
             try:
@@ -278,7 +296,9 @@ def _write_mp4(path: Path, fields: dict[str, Any], artwork: bytes | None, suffix
             except (TypeError, ValueError):
                 pass
         if artwork:
-            m["covr"] = [MP4Cover(artwork, imageformat=MP4Cover.FORMAT_JPEG)]
+            png = _artwork_mime(artwork) == "image/png"
+            imageformat = MP4Cover.FORMAT_PNG if png else MP4Cover.FORMAT_JPEG
+            m["covr"] = [MP4Cover(artwork, imageformat=imageformat)]
         m.save()
         return True
     except Exception as exc:
@@ -379,7 +399,9 @@ def _write_aiff_wav(path: Path, fields: dict[str, Any], artwork: bytes | None, s
             )
         if artwork:
             tags.delall("APIC")
-            tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=artwork))
+            tags.add(
+                APIC(encoding=3, mime=_artwork_mime(artwork), type=3, desc="Cover", data=artwork)
+            )
         c.save()
         return True
     except Exception as exc:
@@ -542,7 +564,7 @@ _READ_KEYS = {
     "key": [
         "TKEY",
         "initialkey",
-        "----:com.apple.iTunes:initialkey",
+        _MP4_KEY_ATOM,
         "Key",
         "INITIALKEY",
         "WM/InitialKey",

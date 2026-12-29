@@ -648,6 +648,7 @@ Download Registry — SQLite-based deduplication & analysis history log.
 - `set_names()` — Store the names a download carries now, after the user applied or undid a suggestion.
 - `mark_failed()` — Mark a download as permanently failed.
 - `delete_entry()` — Remove a registry entry (e.g.
+- `delete_finished()` — ``delete_entry`` for a forced re-download: a row in flight stays.
 - `get_history()` — Paginated history log, newest-first.
 - `get_stats()` — Aggregate statistics for the history dashboard widget.
 - `compute_sha256()` — Stream-hash a file with SHA-256.
@@ -826,6 +827,8 @@ external_track_match — shared title/version parsing + fuzzy-match + fingerprin
 - `normalize_title()` — Lowercase, accent-fold, strip non-word punctuation.
 - `extract_title_stem()` — Strip tail variant groups + optional feat.
 - `parse_version_tag()` — Parse the tail version descriptor of ``title`` → :class:`VersionTag` or ``None``.
+- `TitleCore` — A title without upload decoration.
+- `title_core()` — Reduce ``title`` to the name that identifies the recording.
 - `fuzzy_match_with_score()` — Best fuzzy match over ``candidates`` → ``(best_id_or_None, rounded_score)``.
 - `LocalTrackIndex` — Snapshot of a local library, built once per sync / preview, for track matching.
 - `  LocalTrackIndex.n_rows()`
@@ -1827,6 +1830,17 @@ Rules-based "next track" ranking over the local library (feature ``recommender-r
 - `analysis_to_xml_track()` — Convert an AnalysisEngine result into a Rekordbox XML <TRACK> element.
 - `create_rekordbox_xml()` — Wrap track elements in the root DJ_PLAYLISTS Rekordbox XML structure and save.
 
+### `app/sc_library_link.py`
+
+Strict "is this SoundCloud track already in the library?" check for playlist downloads.
+
+- `LibraryHit` — One library track, with what the download task and the registry row show of it.
+- `  LibraryHit.lossless()`
+- `  LibraryHit.good_enough()`
+- `LibraryIndex` — The library by (title, artist).
+- `  LibraryIndex.from_db()` — Of the loaded library; empty (every lookup a miss) when none is loaded.
+- `  LibraryIndex.find()` — The library track to use instead of a download, or None: download.
+
 ### `app/security_compare.py`
 
 Constant-time equality helper for tokens, secrets, HMAC outputs.
@@ -1887,6 +1901,13 @@ Legacy ``app_data.json`` store — READ-ONLY, kept only for a one-shot import.
 - `SidecarStorage`
 - `  SidecarStorage.get_artist_link()` — Legacy read.
 
+### `app/slot_queue.py`
+
+A FIFO job queue with a fixed number of worker threads.
+
+- `SlotQueue` — Runs submitted jobs, at most ``limit`` at a time, in the order they came.
+- `  SlotQueue.submit()` — Queue a job and return at once.
+
 ### `app/smart_list_rules.py`
 
 Rules of Rekordbox's intelligent playlists: model, codec and converter.
@@ -1942,6 +1963,8 @@ SoundCloud API client — playlists, likes, per-artist catalogue, and track sear
 - `AuthExpiredError` — Raised when the SoundCloud OAuth token is invalid or has expired.
 - `RateLimitError` — Raised when the API rate limit is exceeded and retries are exhausted.
 - `NotFoundError` — Raised when a SoundCloud resource is really gone (404), not an auth problem.
+- `PlaylistFetchError` — A playlist's tracks could not be read.
+- `playlist_fetch_error()` — The typed, user-readable form of a failed SoundCloud fetch.
 - `CallBudget` — Hard cap on HTTP calls for one user-initiated run.
 - `  CallBudget.remaining()`
 - `  CallBudget.exhausted()`
@@ -1985,6 +2008,7 @@ SoundCloud OAuth token store + silent refresh (persistent login, Option A).
 - `clear_tokens()` — Logout: remove the blob and the legacy key.
 - `token_status()` — Auth state without token material — safe to return from an HTTP route.
 - `get_access_token()` — A token good for ≥ `min_ttl_s` more seconds, refreshing if needed.
+- `token_for_job()` — `get_access_token` for a job that waited in a queue: a token that works, or an error.
 - `refresh()` — Single-flight refresh.
 - `with_fresh_token()` — Call `fn(token)`; on `AuthExpiredError` refresh once and retry once.
 
@@ -1993,6 +2017,8 @@ SoundCloud OAuth token store + silent refresh (persistent login, Option A).
 SoundCloud Downloader — Dedup-aware download pipeline with two acquisition paths.
 
 - `SoundCloudRateLimited` — SoundCloud still answered 429 after every backoff.
+- `StreamRefusal` — Why a track has no stream to download; the value is the text the user reads.
+- `StreamUnavailable` — No stream this account may download; ``str()`` is the text for the user.
 - `SoundCloudDownloader` — Queue-based manager for SoundCloud downloads.
 - `  SoundCloudDownloader.download_track()` — Queue a track for download.
 - `  SoundCloudDownloader.get_task_status()`
@@ -3323,6 +3349,9 @@ Frontend-wide constants.
 - `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
 - `LIBRARY_NOTICE_TOAST_MS()`
 - `LIBRARY_NOTICE_SEEN_KEY()`
+- `SYNC_MISSING_MAX_ROWS()` — Missing tracks one SoundCloud sync result row lists before "+N weitere".
+- `MATCH_INSPECTOR_MAX_ROWS()` — Matches the match inspector renders before "+N weitere"; its filter searches all of them.
+- `SC_SYNC_TIMEOUT_MS()` — Axios timeout for SoundCloud sync, sync-all, merge and the match preview.
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -3567,6 +3596,17 @@ Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id 
 
 rowOverrides: an edit made in the table survives a batch rename / comment of the same row, a reload of the list still drops it.
 
+### `frontend/src/utils/scDownloadTask.js`
+
+The single-track download of the SoundCloud view: which task it is, and when it is loaded.
+
+- `startedTaskId()` — // Until the file is here.
+- `urlAfterStart()` — export const isLoadingTask = (task) => LOADING_STATES.has(task?.status);
+
+### `frontend/src/utils/scDownloadTask.test.js`
+
+node --test frontend/src/utils/scDownloadTask.test.js
+
 ### `frontend/src/utils/settingsEvents.js`
 
 settingsEvents — app-wide notice that /api/settings was saved.
@@ -3577,6 +3617,17 @@ One sound at a time: a view that starts to play says so, the others pause.
 
 - `SOUND_STARTED_EVENT()` — One sound at a time: a view that starts to play says so, the others pause.
 - `announceSoundStart()`
+
+### `frontend/src/utils/syncResults.js`
+
+What the SoundCloud sync result panel shows.
+
+- `trackCountLabel()` — export function soundcloudLink(raw) { const href = safeExternalUrl(raw); if (!href) return null; co…
+- `syncResultRow()` — export function capRows(list, maxRows) { return { shown: list.slice(0, maxRows), hiddenCount: Math.…
+
+### `frontend/src/utils/syncResults.test.js`
+
+node:test — `node --test frontend/src/utils/syncResults.test.js`
 
 ### `frontend/src/utils/theme.js`
 
@@ -3790,6 +3841,10 @@ Listen to progress events from Rust
 ### `frontend/src/components/SoundCloudView.jsx`
 
 PRIVACY: do not hold the actual OAuth token in React state — the real
+
+### `frontend/src/components/SyncResultsPanel.jsx`
+
+Result of a SoundCloud sync: one row per playlist.
 
 ### `frontend/src/components/ToastContext.jsx`
 
@@ -5589,6 +5644,9 @@ Tests for app/audio_tags.py — native tag write-back (mutates user files → HI
 - `test_one_lock_per_file_whatever_the_spelling()`
 - `test_write_tags_unsupported_and_missing()`
 - `test_flac_tag_roundtrip()`
+- `test_mp4_key_roundtrip()`
+- `test_mp4_key_replaces_another_spelling()`
+- `test_the_cover_is_labelled_as_what_it_is()`
 
 ### `tests/test_auth.py`
 
@@ -6314,6 +6372,7 @@ external_track_match unit tests (external-track-match-unified-module T-1, T-3..T
 - `test_parse_version_tag_bootleg_synonyms_map_to_bootleg()`
 - `test_parse_version_tag_captures_year_modifier()`
 - `test_parse_version_tag_compound_extended_remix()`
+- `test_parse_version_tag_named_mix_keeps_its_own_label()`
 - `test_parse_version_tag_trailing_dash()`
 - `test_parse_version_tag_all_labels_canonical()`
 - `test_fuzzy_match_exact_normalised_title_short_circuits()`
@@ -6323,6 +6382,19 @@ external_track_match unit tests (external-track-match-unified-module T-1, T-3..T
 - `test_fuzzy_match_unknown_length_never_vetoes()`
 - `test_fuzzy_match_with_score_equivalence_to_sc_baseline()` — T13: 50 queries recorded from the SC sync engine BEFORE T-10 moved its matcher here.
 - `test_local_track_index_equals_brute_force_with_lengths()` — Small vocabulary: many same-title tracks, equal ratios and veto hits at once.
+- `test_decorated_upload_hits_the_plain_local_track()`
+- `test_decorated_local_title_hits_too()`
+- `test_other_version_never_shares_the_core()`
+- `test_core_needs_both_lengths_and_a_small_gap()`
+- `test_generic_core_needs_the_agreeing_artist()`
+- `test_two_core_candidates()`
+- `test_same_uploader_with_another_short_title_is_a_miss()`
+- `test_shared_suffix_does_not_make_two_titles_alike()`
+- `test_slip_in_the_version_word_still_matches()`
+- `test_title_core_drops_only_the_decoration()`
+- `test_title_core_keeps_a_name_that_looks_like_a_code()`
+- `test_dash_part_that_only_counts_keeps_the_name_in_front()`
+- `test_index_equals_brute_force_on_decorated_titles()`
 - `test_soundcloud_engine_uses_the_module_index()` — T-10: the SC engine keeps no matcher of its own.
 - `test_titles_corpus_header_matches_module()`
 - `test_titles_corpus_rows_are_well_formed()`
@@ -7916,6 +7988,28 @@ SoundCloud sync matcher: the indexed matcher answers exactly like the old brute 
 - `test_import_soundcloud_api_does_not_load_numpy()`
 - `test_index_still_matches_after_lazy_import()`
 
+### `tests/test_sc_playlist_queue.py`
+
+A playlist download: limited parallel work, no second import, SoundCloud's order.
+
+- `db()`
+- `downloader()`
+- `pipeline()` — Network, analysis and import faked with random run times; the queues are real.
+- `test_thirty_tracks_never_pass_the_limits_and_a_crash_frees_its_slot()`
+- `test_a_single_track_goes_before_the_waiting_playlist()`
+- `test_a_second_click_starts_nothing_twice_and_adds_nothing()`
+- `test_a_waiting_track_gets_its_token_when_it_starts()` — A token lives about an hour; the last tracks of a long list wait longer.
+- `test_without_a_token_nothing_is_downloaded()` — Going on without it took the lossy stream for an offered original.
+- `test_a_track_in_flight_for_one_list_lands_in_the_other_one_too()`
+- `test_force_leaves_a_row_in_flight()`
+- `test_force_drops_a_finished_row()`
+- `test_only_a_certain_match_in_good_quality_counts()`
+- `test_a_library_track_is_linked_and_not_downloaded()`
+- `test_linking_never_holds_up_the_request()` — 60 links in the request took about 10 s, the UI's request timeout.
+- `test_a_failed_link_is_not_shown_as_linked()`
+- `test_the_users_own_entries_and_moves_keep_their_order()`
+- `test_an_import_retry_card_names_the_format_of_the_file()`
+
 ### `tests/test_sc_playlist_sync.py`
 
 SoundCloud playlist sync: findings of the PC test on the real library (2026-11-29).
@@ -7941,8 +8035,48 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `  TestDownloadPlaylistRoute.playlist()`
 - `  TestDownloadPlaylistRoute.gate()`
 - `  TestDownloadPlaylistRoute.test_registry_hits_are_counted_apart()`
+- `  TestDownloadPlaylistRoute.test_the_jobs_get_a_token_source_and_not_a_token()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
 - `  TestDownloadPlaylistRoute.test_rows_the_gate_works_on_are_no_registry_hits()` — Never imported: the gate retries the import (file there) or downloads anew
+
+### `tests/test_sc_sync_missing.py`
+
+SoundCloud sync: which tracks are missing, all likes, and the true reason of a failed fetch.
+
+- `sc()`
+- `db()`
+- `post()`
+- `TestMissingList`
+- `  TestMissingList.test_names_every_missing_track_in_sc_order()`
+- `  TestMissingList.test_is_there_when_nothing_matches()`
+- `TestLikes`
+- `  TestLikes.many_likes()`
+- `  TestLikes.test_view_keeps_its_cap_and_says_so()`
+- `  TestLikes.test_exactly_at_the_cap_is_not_truncated()`
+- `  TestLikes.test_sync_loads_all_of_them()`
+- `  TestLikes.test_preview_loads_all_of_them()`
+- `  TestLikes.test_preview_names_the_page_limit()`
+- `  TestLikes.test_the_page_limit_is_named()`
+- `  TestLikes.test_shared_likes_entry_stays_unchanged()`
+- `  TestLikes.test_download_keeps_the_cap_and_says_so()`
+- `TestFailedFetch`
+- `  TestFailedFetch.test_client_raises_the_true_reason()`
+- `  TestFailedFetch.test_an_empty_playlist_is_no_failure()`
+- `  TestFailedFetch.test_expired_login_stays_one()`
+- `  TestFailedFetch.test_one_failing_playlist_does_not_end_sync_all()`
+- `  TestFailedFetch.test_failing_likes_do_not_end_sync_all()`
+- `  TestFailedFetch.test_expired_login_is_401()`
+- `  TestFailedFetch.test_preview_and_download_name_the_reason()`
+- `TestUnreadableAnswer`
+- `  TestUnreadableAnswer.test_likes_are_not_called_empty()`
+- `  TestUnreadableAnswer.test_a_later_likes_page_cuts_the_list_with_a_note()`
+- `  TestUnreadableAnswer.test_no_likes_at_all_stay_a_readable_empty_list()`
+- `  TestUnreadableAnswer.test_a_playlist_that_is_not_json_does_not_end_sync_all()`
+- `TestMerge`
+- `  TestMerge.originals()`
+- `  TestMerge.test_failed_fetch_changes_nothing()`
+- `  TestMerge.test_failed_reread_keeps_the_originals()` — No match in either source: an empty "required" set used to pass the check.
+- `  TestMerge.test_good_merge_still_deletes_the_originals()`
 
 ### `tests/test_security_compare.py`
 
@@ -8324,6 +8458,8 @@ Tests for `app/soundcloud_auth.py` — token store + silent refresh.
 - `test_corrupt_blob_falls_back_to_legacy()`
 - `test_blob_without_access_token_is_treated_as_absent()`
 - `test_blob_without_refresh_token_is_served_unrefreshed_after_expiry()`
+- `test_token_for_job_refuses_what_a_download_cannot_use()`
+- `test_token_for_job_renews_an_expired_token()`
 - `test_token_status_reports_expiry_without_material()`
 - `test_with_fresh_token_retries_once_after_server_401()`
 - `test_with_fresh_token_does_not_loop_on_second_401()`
@@ -8459,6 +8595,31 @@ Security regression tests for app/soundcloud_downloader.
 - `  TestTranscodingChoice.test_a_403_on_signing_is_respected()` — SoundCloud refusing the account is final — no other candidate is tried.
 - `  TestTranscodingChoice.test_plain_hls_is_found_behind_encrypted_entries()`
 - `  TestTranscodingChoice.test_drm_only_track_is_refused_without_signing()`
+
+### `tests/test_soundcloud_downloader_sources.py`
+
+Where a SoundCloud download may come from, and what the user reads when it may not.
+
+- `web_id()`
+- `test_each_refusal_names_its_reason()`
+- `test_two_different_answers()`
+- `test_every_reason_has_its_own_text()`
+- `test_card_and_registry_carry_the_same_text()`
+- `ffmpeg()` — The ffmpeg command lines; the fake writes a plausible file.
+- `test_a_clean_playlist_goes_to_ffmpeg_unchanged()`
+- `test_a_playlist_that_leads_elsewhere_is_refused()`
+- `test_relative_uris_belong_to_the_playlists_own_host()`
+- `test_a_nested_playlist_is_followed_one_level()`
+- `test_a_bad_nested_playlist_stops_the_download()`
+- `test_too_many_nested_playlists_are_refused()`
+- `test_redirects_stay_on_allowed_hosts()`
+- `test_the_token_reaches_ffmpeg_only_if_all_hosts_are_soundclouds()`
+- `test_a_playlist_that_cannot_be_read_fails_cleanly()`
+- `test_ffmpeg_errors_are_logged_without_signed_urls()`
+- `test_the_big_cover_is_fetched()`
+- `test_a_missing_big_cover_falls_back_to_the_original()`
+- `test_a_bad_cover_is_no_cover()`
+- `test_the_avatar_stands_in_for_a_missing_cover()`
 
 ### `tests/test_soundcloud_downloader_tasks.py`
 

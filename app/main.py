@@ -145,6 +145,7 @@ from .rbep_parser import list_projects as rbep_list_projects
 from .rbep_parser import parse_project as rbep_parse_project
 from .rbep_parser import save_project as rbep_save_project
 from .rekordbox_bridge import BeatgridsLoadingError, PlaylistNotFoundError, RekordboxBridge
+from .sc_library_link import LibraryIndex
 from .services import (
     AudioEngine,
     BeatAnalyzer,
@@ -154,11 +155,13 @@ from .services import (
     SettingsManager,
 )
 from .soundcloud_api import (
+    SC_LIKES_PLAYLIST,
     AuthExpiredError,
     NotFoundError,
     RateLimitError,
     SoundCloudPlaylistAPI,
     SoundCloudSyncEngine,
+    playlist_fetch_error,
 )
 from .soundcloud_downloader import sc_downloader
 from .track_fields import (
@@ -3050,7 +3053,6 @@ def _artist_download_job_record(total: int, collection_id: str) -> dict[str, Any
 async def _run_artist_download(
     job_id: str,
     tracks: list[dict[str, Any]],
-    auth_token: str,
     artist_name: str,
 ) -> None:
     """Download the selected tracks one at a time through the existing SC downloader.
@@ -3113,7 +3115,7 @@ async def _run_artist_download(
                     artist=str(track.get("uploader_name") or artist_name),
                     duration_ms=int(track.get("duration_ms") or 0),
                     downloadable=bool(track.get("downloadable")),
-                    auth_token=auth_token,
+                    get_token=sc_auth.token_for_job,
                     on_complete=_on_complete,
                 )
                 signalled = await loop.run_in_executor(
@@ -3231,7 +3233,7 @@ async def artist_download_missing(
         ARTIST_DOWNLOAD_MAX_TRACKS,
         r.auto_queue,
     )
-    background_tasks.add_task(_run_artist_download, job_id, selected, token, artist_name)
+    background_tasks.add_task(_run_artist_download, job_id, selected, artist_name)
     return {
         "status": "ok",
         "data": {
@@ -7171,10 +7173,18 @@ async def soundcloud_download(data: ScDownloadRequest, request: Request):
         artist=artist,
         duration_ms=data.duration_ms,
         downloadable=downloadable,
-        auth_token=auth_token,
+        get_token=sc_auth.token_for_job if auth_token else None,
         sc_playlist_title=data.sc_playlist_title,
     )
     return {"status": "ok", "data": {"task_id": task_id}}
+
+
+def _sc_http_error(e: Exception) -> HTTPException:
+    """The answer of a SoundCloud route that failed: its true reason, 500 if not SC's fault."""
+    fetch = playlist_fetch_error(e)
+    if fetch is not None:
+        return HTTPException(fetch.status_code, str(fetch))
+    return HTTPException(500, safe_error_message(e))
 
 
 class ScDownloadPlaylistReq(BaseModel):
@@ -7198,10 +7208,16 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
         raise HTTPException(403, f"No write permission: {sc_dir}")
 
     # Fetch full track list
+    likes_note = ""
     try:
         if r.is_likes:
+            # Capped on purpose: one click must not start thousands of downloads.
             likes = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
             sc_tracks = likes.get("tracks", []) if likes else []
+            if likes and likes.get("truncated"):
+                likes_note = (
+                    f" Only the first {len(sc_tracks)} likes, there are more on SoundCloud."
+                )
         else:
             sc_tracks = await asyncio.to_thread(
                 SoundCloudPlaylistAPI.get_full_playlist_tracks,
@@ -7212,7 +7228,11 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
         raise HTTPException(401, "auth_expired")
     except Exception as e:
         logger.error(f"[SC-DL-PL] Failed to fetch tracks: {e}")
-        raise HTTPException(502, f"Could not fetch playlist tracks: {e}")
+        err = playlist_fetch_error(e)
+        raise HTTPException(
+            err.status_code if err else 502,
+            f"Could not fetch playlist tracks: {err or safe_error_message(e)}",
+        )
 
     if not sc_tracks:
         return {
@@ -7232,6 +7252,10 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
     # row that never reached the library, or downloads it anew when its file is gone.
     # Counted as hits, these made the UI offer a force run beside the work started.
     already = 0
+    running = 0  # of these: still being downloaded or imported by an earlier click
+    sc_order = [str(t["id"]) for t in sc_tracks if t.get("id")]
+    # A forced run downloads what the library has, too.
+    library = None if r.force else await asyncio.to_thread(LibraryIndex.from_db, db)
     for t in sc_tracks:
         sc_id = t.get("id")
         title = t.get("title", "")
@@ -7240,10 +7264,11 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
             skipped += 1
             continue
 
-        # Force re-download: wipe registry row so the gate doesn't skip us
+        # Force re-download: wipe the registry row so the gate doesn't skip us, unless
+        # the track is being downloaded or imported right now
         if r.force:
             try:
-                if download_registry.delete_entry(str(sc_id)):
+                if download_registry.delete_finished(str(sc_id)):
                     forced_reset += 1
             except Exception as e:
                 logger.debug(f"[SC-DL-PL] registry delete failed for {sc_id}: {e}")
@@ -7256,11 +7281,15 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
                 artist=artist,
                 duration_ms=t.get("duration", 0),
                 downloadable=t.get("downloadable", False),
-                auth_token=auth_token,
+                get_token=sc_auth.token_for_job,
                 sc_playlist_title=r.playlist_title,
+                sc_order=sc_order,
+                library=library,
             )
             task_ids.append(tid)
-            already += bool((sc_downloader.get_task_status(tid) or {}).get("duplicate"))
+            task = sc_downloader.get_task_status(tid) or {}
+            already += bool(task.get("duplicate"))
+            running += bool(task.get("already_running"))
         except Exception as e:
             logger.warning(f"[SC-DL-PL] Skipped '{title}': {e}")
             skipped += 1
@@ -7269,12 +7298,13 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
         "status": "success",
         "queued": len(task_ids),
         "already_downloaded": already,
+        "already_running": running,
         "skipped": skipped,
         "force_reset": forced_reset,
         "task_ids": task_ids,
         "message": (
             f"Queued {len(task_ids) - already} downloads ({already} already downloaded, "
-            f"{skipped} skipped, {forced_reset} reset)."
+            f"{skipped} skipped, {forced_reset} reset).{likes_note}"
         ),
     }
 
@@ -7790,8 +7820,7 @@ async def sync_soundcloud_playlists(r: ScSyncReq, request: Request):
             to_sync = [pl for pl in all_playlists if pl["id"] in r.playlist_ids]
 
             if r.include_likes:
-                likes = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
-                to_sync.append(likes)
+                to_sync.append(SC_LIKES_PLAYLIST)
 
             # Off the event loop: one SC fetch per playlist stalled every other request
             # (2.4 s for two playlists in the PC test, minutes for sync-all).
@@ -7800,10 +7829,12 @@ async def sync_soundcloud_playlists(r: ScSyncReq, request: Request):
             total_added = sum(res.get("added", 0) for res in results)
             total_matched = sum(res.get("matched", 0) for res in results)
             total_unmatched = sum(res.get("unmatched", 0) for res in results)
+            failed = sum(1 for res in results if res.get("errors"))
 
             return {
                 "status": "success",
-                "message": f"Synced {len(results)} playlists: {total_added} tracks added, {total_matched} matched, {total_unmatched} not in library",
+                "message": f"Synced {len(results)} playlists: {total_added} tracks added, {total_matched} matched, {total_unmatched} not in library"
+                + (f", {failed} with errors" if failed else ""),
                 "results": results,
             }
         except AuthExpiredError as e:
@@ -7811,7 +7842,7 @@ async def sync_soundcloud_playlists(r: ScSyncReq, request: Request):
             raise HTTPException(401, detail="auth_expired")
         except Exception as e:
             logger.error(f"[SC] Sync failed: {e}")
-            raise HTTPException(500, safe_error_message(e))
+            raise _sc_http_error(e)
 
 
 class ScPreviewReq(BaseModel):
@@ -7836,7 +7867,7 @@ async def preview_soundcloud_matches(r: ScPreviewReq, request: Request):
         engine = SoundCloudSyncEngine(db)
 
         if r.is_likes:
-            playlist_data = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
+            playlist_data = SC_LIKES_PLAYLIST
         else:
             all_pls = await asyncio.to_thread(SoundCloudPlaylistAPI.get_playlists, auth_token)
             playlist_data = next((pl for pl in all_pls if pl["id"] == r.playlist_id), None)
@@ -7851,6 +7882,7 @@ async def preview_soundcloud_matches(r: ScPreviewReq, request: Request):
         return {
             "playlist_title": playlist_data.get("title", ""),
             "total": len(matches),
+            "truncated": matches.truncated,
             "matched": matched,
             "unmatched": unmatched,
             "dead": dead,
@@ -7862,7 +7894,7 @@ async def preview_soundcloud_matches(r: ScPreviewReq, request: Request):
         raise HTTPException(401, detail="auth_expired")
     except Exception as e:
         logger.error(f"[SC] preview-matches failed: {e}", exc_info=True)
-        raise HTTPException(500, safe_error_message(e))
+        raise _sc_http_error(e)
 
 
 @app.post("/api/soundcloud/sync-all", dependencies=[Depends(require_session)])
@@ -7884,14 +7916,15 @@ async def sync_all_soundcloud(request: Request):
         try:
             engine = SoundCloudSyncEngine(db)
             all_playlists = await asyncio.to_thread(SoundCloudPlaylistAPI.get_playlists, auth_token)
-            likes = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
-            all_playlists.append(likes)
+            all_playlists.append(SC_LIKES_PLAYLIST)
 
             results = await asyncio.to_thread(engine.sync_all, all_playlists, auth_token)
             total_added = sum(res.get("added", 0) for res in results)
+            failed = sum(1 for res in results if res.get("errors"))
             return {
                 "status": "success",
-                "message": f"Synced all {len(results)} playlists: {total_added} tracks added",
+                "message": f"Synced all {len(results)} playlists: {total_added} tracks added"
+                + (f", {failed} with errors" if failed else ""),
                 "results": results,
             }
         except AuthExpiredError as e:
@@ -7899,7 +7932,7 @@ async def sync_all_soundcloud(request: Request):
             raise HTTPException(401, detail="auth_expired")
         except Exception as e:
             logger.error(f"[SC] Sync-all failed: {e}")
-            raise HTTPException(500, safe_error_message(e))
+            raise _sc_http_error(e)
 
 
 class ScMergeReq(BaseModel):
@@ -7930,6 +7963,19 @@ async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
 
     try:
         engine = SoundCloudSyncEngine(db)
+
+        # ── 0. Read every source first: a failed fetch ends the merge here, before
+        #       the library is touched, so it can neither half-fill the target nor
+        #       pass a playlist as "nothing to lose" to the deletion below.
+        all_playlists = await asyncio.to_thread(SoundCloudPlaylistAPI.get_playlists, auth_token)
+        selected_pls = [pl for pl in all_playlists if pl["id"] in r.playlist_ids]
+        sc_tracks_of: dict = {}
+        for pl in selected_pls:
+            sc_tracks_of[pl["id"]] = await asyncio.to_thread(
+                SoundCloudPlaylistAPI.get_full_playlist_tracks,
+                pl["id"],
+                auth_token,
+            )
 
         # ── 1. Resolve or create merged target playlist ────────────────────────
         merged_name = f"SC_{r.merged_name}"
@@ -7962,21 +8008,14 @@ async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
             pass
 
         local_tracks = db.tracks if hasattr(db, "tracks") else {}
-        all_playlists = await asyncio.to_thread(SoundCloudPlaylistAPI.get_playlists, auth_token)
-        selected_pls = [pl for pl in all_playlists if pl["id"] in r.playlist_ids]
 
         source_track_sets: dict = {}  # sc_playlist_id → set of local track IDs matched
         added = 0
 
         # ── 3. Match & add tracks ──────────────────────────────────────────────
         for pl in selected_pls:
-            sc_tracks = await asyncio.to_thread(
-                SoundCloudPlaylistAPI.get_full_playlist_tracks,
-                pl["id"],
-                auth_token,
-            )
             matched_for_pl: set = set()
-            for sc_track in sc_tracks:
+            for sc_track in sc_tracks_of[pl["id"]]:
                 matched = engine._fuzzy_match_track(
                     sc_track.get("title", ""),
                     sc_track.get("artist", ""),
@@ -8005,8 +8044,9 @@ async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
                 skipped_deletion_reason = f"Re-read of merged playlist failed: {ve}"
                 merged_ids_after = set()
 
-            all_ok = True
-            for pl in selected_pls:
+            # A failed re-read leaves nothing to verify against: keep every original.
+            all_ok = skipped_deletion_reason is None
+            for pl in selected_pls if all_ok else []:
                 required = source_track_sets.get(pl["id"], set())
                 missing = required - merged_ids_after
                 if missing:
@@ -8043,9 +8083,12 @@ async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
         }
     except HTTPException:
         raise
+    except AuthExpiredError as e:
+        logger.warning(f"[SC] Auth expired during merge: {e}")
+        raise HTTPException(401, detail="auth_expired") from e
     except Exception as e:
         logger.error(f"[SC] Merge failed: {e}", exc_info=True)
-        raise HTTPException(500, safe_error_message(e))
+        raise _sc_http_error(e)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

@@ -284,6 +284,8 @@ class TestHlsCommand:
             return _Done()
 
         monkeypatch.setattr(dl.subprocess, "run", fake_run)
+        playlist = b"#EXTM3U\n#EXTINF:9,\nseg-1.ts\n#EXT-X-ENDLIST\n"
+        monkeypatch.setattr(dl.requests, "get", lambda *a, **kw: _Resp(chunks=[playlist]))
         assert dl._download_hls_to_temp(m3u8, _TOKEN, 'audio/mp4; codecs="mp4a.40.2"')
         return seen[0]
 
@@ -337,7 +339,7 @@ class TestTranscodingResolve:
 
         monkeypatch.setattr(dl.requests, "get", get)
         out = dl._resolve_stream_via_transcodings("1", None)
-        assert out is not None and out["protocol"] == "hls"
+        assert isinstance(out, dict) and out["protocol"] == "hls"
         assert {p["client_id"] for p in seen} == {"web-player-id"}
 
         monkeypatch.setattr(
@@ -386,7 +388,7 @@ class TestTranscodingChoice:
 
     def _pick(
         self, monkeypatch, transcodings: list[dict], sign_status: dict[str, int] | None = None
-    ) -> tuple[dict | None, list[str]]:
+    ) -> tuple[dict | dl.StreamRefusal, list[str]]:
         monkeypatch.setattr(soundcloud_api, "_scrape_web_client_id", lambda: "web-player-id")
         signed: list[str] = []
 
@@ -401,30 +403,33 @@ class TestTranscodingChoice:
             )
 
         monkeypatch.setattr(dl.requests, "get", get)
-        return dl._resolve_stream_via_transcodings("1", None), signed
+        try:
+            return dl._resolve_stream_via_transcodings("1", None), signed
+        except dl.StreamUnavailable as exc:
+            return exc.reason, signed
 
     def test_snipped_only_track_is_refused_unsigned(self, monkeypatch) -> None:
         preview = {**_tc("progressive", "sq", "mp3_1_0"), "snipped": True}
-        assert self._pick(monkeypatch, [preview]) == (None, [])
+        assert self._pick(monkeypatch, [preview]) == (dl.StreamRefusal.PREVIEW, [])
 
     def test_full_stream_beats_a_better_ranked_preview(self, monkeypatch) -> None:
         preview = {**_tc("progressive", "hq", "aac_256k"), "snipped": True}
         out, signed = self._pick(monkeypatch, [preview, _tc("hls", "lq", "aac_96k")])
-        assert out is not None and out["quality"] == "lq"
+        assert isinstance(out, dict) and out["quality"] == "lq"
         assert [url.split("/")[-2] for url in signed] == ["aac_96k"]
 
     def test_sq_beats_an_lq_entry_listed_first(self, monkeypatch) -> None:
         out, signed = self._pick(
             monkeypatch, [_tc("hls", "lq", "aac_96k"), _tc("hls", "sq", "abr_sq")]
         )
-        assert out is not None and out["quality"] == "sq"
+        assert isinstance(out, dict) and out["quality"] == "sq"
         assert signed == ["https://api-v2.soundcloud.com/media/x/abr_sq/hls"]
 
     def test_fixed_preset_beats_adaptive_at_equal_quality(self, monkeypatch) -> None:
         out, signed = self._pick(
             monkeypatch, [_tc("hls", "sq", "abr_sq"), _tc("hls", "sq", "aac_160k")]
         )
-        assert out is not None
+        assert isinstance(out, dict)
         assert signed == ["https://api-v2.soundcloud.com/media/x/aac_160k/hls"]
 
     def test_a_candidate_that_404s_on_signing_hands_over(self, monkeypatch) -> None:
@@ -434,7 +439,7 @@ class TestTranscodingChoice:
             [_tc("hls", "lq", "aac_96k"), _tc("hls", "sq", "abr_sq")],
             sign_status={"abr_sq": 404},
         )
-        assert out is not None and out["quality"] == "lq"
+        assert isinstance(out, dict) and out["quality"] == "lq"
         assert signed == [
             "https://api-v2.soundcloud.com/media/x/abr_sq/hls",
             "https://api-v2.soundcloud.com/media/x/aac_96k/hls",
@@ -447,7 +452,7 @@ class TestTranscodingChoice:
             [_tc("hls", "lq", "aac_96k"), _tc("hls", "sq", "aac_160k")],
             sign_status={"aac_160k": 403},
         )
-        assert out is None
+        assert out is dl.StreamRefusal.NO_ACCESS
         assert signed == ["https://api-v2.soundcloud.com/media/x/aac_160k/hls"]
 
     def test_plain_hls_is_found_behind_encrypted_entries(self, monkeypatch) -> None:
@@ -455,7 +460,7 @@ class TestTranscodingChoice:
             monkeypatch,
             [_tc("cbc-encrypted-hls", "sq", "aac_160k"), _tc("hls", "sq", "aac_160k")],
         )
-        assert out is not None and out["protocol"] == "hls"
+        assert isinstance(out, dict) and out["protocol"] == "hls"
         assert signed == ["https://api-v2.soundcloud.com/media/x/aac_160k/hls"]
 
     def test_drm_only_track_is_refused_without_signing(self, monkeypatch) -> None:
@@ -466,5 +471,5 @@ class TestTranscodingChoice:
                 _tc("ctr-encrypted-hls", "sq", "aac_160k"),
             ],
         )
-        assert out is None
+        assert out is dl.StreamRefusal.DRM
         assert signed == []

@@ -339,6 +339,22 @@ def get_access_token(*, min_ttl_s: int = DEFAULT_MIN_TTL_S) -> str | None:
         raise
 
 
+def token_for_job() -> str:
+    """`get_access_token` for a job that waited in a queue: a token that works, or an error.
+
+    `get_access_token` answers None after a logout and serves a token past its expiry
+    when it cannot be renewed. A download would go on with less than the account may
+    have (the stream instead of the original), so both are an `AuthExpiredError` here.
+    """
+    token = get_access_token()
+    if token is None:
+        raise AuthExpiredError("SoundCloud is not connected.")
+    tokens = load_tokens()
+    if tokens is not None and tokens.access_token == token and _remaining_ttl(tokens) <= 0:
+        raise AuthExpiredError("The SoundCloud token expired and cannot be renewed.")
+    return token
+
+
 def refresh(
     *,
     min_ttl_s: int = DEFAULT_MIN_TTL_S,

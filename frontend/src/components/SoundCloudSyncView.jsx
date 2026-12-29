@@ -29,8 +29,11 @@ import { useTaskPolling, SC_TASKS_ENDPOINT } from '../hooks/useTaskPolling';
 import toast from 'react-hot-toast';
 import { listen } from '@tauri-apps/api/event';
 import MatchInspectorModal from './MatchInspectorModal';
+import SyncResultsPanel from './SyncResultsPanel';
+import { SC_SYNC_TIMEOUT_MS } from '../config/constants';
 import { confirmModal } from './ConfirmModal';
 import { log } from '../utils/log';
+import { trackCountLabel } from '../utils/syncResults';
 
 // A 409 is the sync lock or the Rekordbox-running guard; only the lock means "busy".
 const conflictMessage = (detail, busyText) =>
@@ -161,7 +164,7 @@ const PlaylistCard = ({
 
                         <div className="flex items-center gap-3 text-[10px] text-ink-muted">
                             <span className="flex items-center gap-1">
-                                <Music size={10} /> {playlist.track_count} tracks
+                                <Music size={10} /> {trackCountLabel(playlist)} tracks
                             </span>
                             <span className="flex items-center gap-1">
                                 <Clock size={10} /> {formatTotalDuration(playlist.duration)}
@@ -441,17 +444,19 @@ const SoundCloudSyncView = () => {
             if (specificPlaylists) {
                 const ids = specificPlaylists.map((p) => p.id).filter((id) => id !== 'likes');
                 const includeLikes = specificPlaylists.some((p) => p.is_likes);
-                res = await api.post('/api/soundcloud/sync', {
-                    playlist_ids: ids,
-                    include_likes: includeLikes,
-                });
+                res = await api.post(
+                    '/api/soundcloud/sync',
+                    { playlist_ids: ids, include_likes: includeLikes },
+                    { timeout: SC_SYNC_TIMEOUT_MS }
+                );
             } else {
                 const ids = [...selectedIds].filter((id) => id !== 'likes');
                 const includeLikes = selectedIds.has('likes');
-                res = await api.post('/api/soundcloud/sync', {
-                    playlist_ids: ids,
-                    include_likes: includeLikes,
-                });
+                res = await api.post(
+                    '/api/soundcloud/sync',
+                    { playlist_ids: ids, include_likes: includeLikes },
+                    { timeout: SC_SYNC_TIMEOUT_MS }
+                );
             }
             setSyncResults(res.data.results);
             toast.success(res.data.message || 'Sync erfolgreich!');
@@ -491,13 +496,15 @@ const SoundCloudSyncView = () => {
                 skipped = 0,
                 force_reset = 0,
                 already_downloaded: already = 0,
+                already_running: running = 0,
             } = res.data || {};
             // Registry hits get a task too (it links the file into SC_<title>), so
-            // "queued" alone never told "all downloaded already" apart.
-            if (queued > 0 && already === queued && !force) {
+            // "queued" alone never told "all downloaded already" apart. While some of them
+            // still load, a second click is no wish to load all again.
+            if (queued > 0 && already === queued && !running && !force) {
                 const ok = await confirmModal({
                     title: 'Erneut downloaden?',
-                    message: `Alle ${already} Tracks bereits in Registry. Erneut downloaden (Registry zurücksetzen)?`,
+                    message: `Alle ${already} Tracks sind schon geladen oder in der Library. Erneut downloaden (Registry zurücksetzen)?`,
                     confirmLabel: 'Ja',
                     cancelLabel: 'Nein',
                 });
@@ -507,7 +514,10 @@ const SoundCloudSyncView = () => {
                 }
             }
             const extra = force_reset ? ` · Registry-Reset: ${force_reset}` : '';
-            const done = already ? ` · ${already} bereits geladen` : '';
+            const loaded = already - running;
+            const done =
+                (loaded ? ` · ${loaded} bereits vorhanden` : '') +
+                (running ? ` · ${running} laufen bereits` : '');
             toast.success(
                 `${queued - already} Downloads gestartet${skipped ? ` (${skipped} übersprungen)` : ''}${done}${extra}.`
             );
@@ -531,7 +541,9 @@ const SoundCloudSyncView = () => {
         setSyncing(true);
         setSyncResults(null);
         try {
-            const res = await api.post('/api/soundcloud/sync-all');
+            const res = await api.post('/api/soundcloud/sync-all', null, {
+                timeout: SC_SYNC_TIMEOUT_MS,
+            });
             setSyncResults(res.data.results);
             toast.success(res.data.message || 'Alle Playlisten synchronisiert!');
         } catch (e) {
@@ -565,11 +577,15 @@ const SoundCloudSyncView = () => {
         setSyncing(true);
         try {
             const ids = [...selectedIds].filter((id) => id !== 'likes');
-            const res = await api.post('/api/soundcloud/merge', {
-                playlist_ids: ids,
-                merged_name: mergeName,
-                delete_originals: deleteOriginals,
-            });
+            const res = await api.post(
+                '/api/soundcloud/merge',
+                {
+                    playlist_ids: ids,
+                    merged_name: mergeName,
+                    delete_originals: deleteOriginals,
+                },
+                { timeout: SC_SYNC_TIMEOUT_MS }
+            );
             toast.success(res.data.message || 'Playlisten zusammengeführt!');
             if (res.data.skipped_deletion_reason) {
                 toast.error(res.data.skipped_deletion_reason, { duration: 8000 });
@@ -613,7 +629,7 @@ const SoundCloudSyncView = () => {
                                 SoundCloud Manager
                             </h1>
                             <p className="text-ink-muted text-sm">
-                                {playlists.length} Playlisten · {likes?.track_count || 0} Likes
+                                {playlists.length} Playlisten · {trackCountLabel(likes)} Likes
                             </p>
                         </div>
                     </div>
@@ -823,40 +839,10 @@ const SoundCloudSyncView = () => {
                     <>
                         {/* Sync Results */}
                         {syncResults && (
-                            <div className="mb-6 glass-panel rounded-2xl p-4 border border-ok/20 bg-ok/5">
-                                <h3 className="text-sm font-bold text-ok mb-3 flex items-center gap-2">
-                                    <Check size={16} /> Sync Ergebnisse
-                                </h3>
-                                <div className="space-y-2">
-                                    {syncResults.map((r, i) => (
-                                        <div
-                                            key={i}
-                                            className="flex items-center justify-between text-xs py-1.5 border-b border-white/5 last:border-0"
-                                        >
-                                            <span className="text-ink-primary font-medium truncate mr-4">
-                                                {r.playlist_title}
-                                            </span>
-                                            <div className="flex items-center gap-3 shrink-0">
-                                                <span className="text-ok">
-                                                    +{r.added} hinzugefügt
-                                                </span>
-                                                <span className="text-amber2">
-                                                    {r.matched} erkannt
-                                                </span>
-                                                <span className="text-ink-placeholder">
-                                                    {r.unmatched} nicht gefunden
-                                                </span>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                                <button
-                                    onClick={() => setSyncResults(null)}
-                                    className="mt-3 text-[10px] text-ink-muted hover:text-ink-primary transition-colors"
-                                >
-                                    Ergebnisse schließen
-                                </button>
-                            </div>
+                            <SyncResultsPanel
+                                results={syncResults}
+                                onClose={() => setSyncResults(null)}
+                            />
                         )}
 
                         {/* Playlist Grid */}
