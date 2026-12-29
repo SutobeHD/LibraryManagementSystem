@@ -70,6 +70,13 @@ export const IMPORT_TASK_LOST_AFTER_POLLS = 5;
 export const IMPORT_CONVERT_DEFAULT_TARGET = 'aiff';
 export const IMPORT_CONVERT_DEFAULT_KBPS = 320;
 
+// AIFF type code repair (Format Converter): tracks of a trial run, and the axios timeout
+// of a start request. The server backs up the Rekordbox database before it answers.
+export const FILE_TYPE_REPAIR_TRIAL_COUNT = 3;
+export const FILE_TYPE_REPAIR_START_TIMEOUT_MS = 60_000;
+// Measured on a library copy with the app in use meanwhile: 2868 tracks took 699 s.
+export const FILE_TYPE_REPAIR_SECONDS_PER_TRACK = 0.244;
+
 // Axios timeout for sending a Rekordbox XML (/api/xml/import: upload + load;
 // /api/xml/clean/upload: upload only). A whole-library export (4960 tracks with beat grids, 265 MB)
 // took 36-38 s on the PC; the 10 s default reported a failure while the backend
