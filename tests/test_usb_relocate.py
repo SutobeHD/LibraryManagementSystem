@@ -1285,9 +1285,9 @@ class TestLegacyStickFileName:
         (usb / "PIONEER").mkdir(parents=True)
         engine = usb_manager.UsbSyncEngine(str(tmp_path / "master.db"), str(usb))
 
-        def run(content: SimpleNamespace) -> list[dict]:
+        def run(content: SimpleNamespace, playlists: list[str] | None = None) -> list[dict]:
             state["db"] = _FakeMasterDb([content])
-            return list(engine._sync_library_legacy({"drive": str(usb)}, None))
+            return list(engine._sync_library_legacy({"drive": str(usb)}, playlists))
 
         return engine, run
 
@@ -1316,6 +1316,29 @@ class TestLegacyStickFileName:
             urllib.parse.unquote(t.get("Location", "")).rsplit("/", 1)[-1]
             for t in root.iter("TRACK")
         ]
+
+    def test_file_of_a_track_outside_the_playlist_stays(
+        self, tmp_path: Path, legacy, monkeypatch
+    ) -> None:
+        """Track 1 is not in the playlist, track 2 has the same bytes and file name."""
+        from app import usb_history
+
+        engine, run = legacy
+        kept = _write(engine.usb_root / "Contents" / "A" / "One" / "x.flac", BLOCK)
+        usb_history.save_stick_tracks(
+            engine.usb_pioneer, engine.track_names.library_id, {"1": "/Contents/A/One/x.flac"}
+        )
+        other = self._content(tmp_path / "drive off" / "x.flac", "x.flac")
+        other.title = "One"
+        twin = self._content(_write(tmp_path / "music" / "x.flac", BLOCK), "x.flac")
+        twin.id = "2"
+        monkeypatch.setattr(_FakeMasterDb, "get_contents", lambda _db: [other, twin])
+        monkeypatch.setattr(_FakeMasterDb, "get_playlist_contents", lambda _db, _id: [twin])
+
+        run(twin, ["p"])
+
+        assert kept.is_file()
+        assert (engine.usb_root / "Contents" / "A" / "T" / "x.flac").read_bytes() == BLOCK
 
     def test_a_case_only_lag_does_not_rename_the_stick_file(
         self, tmp_path: Path, legacy, no_copies
