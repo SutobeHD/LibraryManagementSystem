@@ -120,7 +120,7 @@ desc = "App-Smartlisten genau wie Rekordbox speichern (djmdPlaylist Attribute 4 
 paths = ["app/smart_list_rules.py", "tests/test_smart_list_rules.py", "tests/fixtures/rekordbox_smart_lists.json", "tests/smart_list_fixture.py", "tests/fixtures/smart_list_parity_counts.json", "tests/test_smart_list_eval.py", "tests/test_smart_list_perf.py", "scripts/rb_sandbox.py", "tests/test_rb_sandbox.py", "docs/rekordbox-sandbox.md"]
 related = ["rbox-upgrade", "live-master-db", "playlist-tree-crud", "sc-collection-sync", "usb-onelibrary-track-limit"]
 todo = [
-  "Offen aus dem Plan: Task 3-11 (Schreibweg, Editor, Exporte); XML-Modus wertet noch mit smart_playlist_engine aus (Sicht xml_view fertig, angeschlossen wird sie in Task 6)",
+  "Offen aus dem Plan: Task 3-11 (Schreibweg, Editor, Exporte); XML-Modus wertet noch mit smart_playlist_engine aus (Sicht xml_view fertig, angeschlossen wird sie in Task 6; Rekordbox-Attribut Mix liest sie noch nicht)",
   "Sandbox-Helfer (Task 12) noch nie mit dem echten Rekordbox gelaufen: erster probe-Lauf durch den Nutzer (Step 8.0, T59), nötig vor Task 4",
   "Nicht belegt: Schreibweise von Umlaut, & und Anführungszeichen in echten Regeln, absolutes Datum, leere Regel, ob Rekordbox Id=0 annimmt (User-Check 8a)",
 ]

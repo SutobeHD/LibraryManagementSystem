@@ -625,21 +625,47 @@ LIVE_VIEW: TrackView = {
 }
 
 
+# ``Colour`` of a TRACK in Rekordbox's own XML -> djmdColor id; the save writes the same ones.
+_XML_COLOURS = {
+    "0xff007f": 1,
+    "0xff0000": 2,
+    "0xffa500": 3,
+    "0xffff00": 4,
+    "0x00ff00": 5,
+    "0x25fde9": 6,
+    "0x0000ff": 7,
+    "0x660099": 8,
+}
+
+
 def xml_view(tag_ids: Mapping[str, Collection[str]]) -> TrackView:
     """The track dicts of the XML mode; ``tag_ids`` = track id -> ids of its My Tags.
 
-    rekordbox.xml counts a star as 51 (0-255). The numbers may still be strings there.
-    What the XML does not have (album artist, original artist, two dates) reads as empty.
+    rekordbox.xml counts a star as 51 (0-255), the app's own editor stores 1-5 there. The
+    numbers may still be strings. What the XML does not have (album artist, original
+    artist, two dates) reads as empty, and so does Rekordbox's ``Mix``: only the app's own
+    ``Subtitle`` is read as the mix name.
     """
 
     def stars(track: Track) -> Any:
         rating = _number(track.get("Rating"))
-        return track.get("Rating") if rating is None else round(rating / 51)
+        if rating is None:
+            return track.get("Rating")
+        return round(rating if rating <= 5 else rating / 51)  # as xml_generator.xml_rating
+
+    def colour(track: Track) -> Any:
+        # Rekordbox writes only ``Colour``. The loader keeps it beside the dict; a colour set
+        # or cleared in the app is in ColorID and wins.
+        if track.get("ColorID") is not None:
+            return track["ColorID"]
+        text = getattr(track, "file_attrs", {}).get("Colour")
+        return text and _XML_COLOURS.get(text.lower(), text)
 
     return {
         **LIVE_VIEW,
         "mixName": _field("Subtitle"),
         "rating": stars,
+        "grouping": colour,
         "myTag": lambda track: tag_ids.get(str(track.get("id"))),
     }
 
@@ -648,9 +674,11 @@ def _number(value: Any, factor: int = 1) -> float | None:
     """A number of a track or a rule; nothing counts as 0 ("rating is <empty>" = no stars)."""
     try:
         number = float(value or 0)
-        return number if factor == 1 else round(number * factor)
     except (TypeError, ValueError, OverflowError):
         return None
+    if not math.isfinite(number):  # "nan" is not equal to anything, "inf" above everything
+        return None
+    return number if factor == 1 else round(number * factor)
 
 
 _TEXT_TESTS: dict[int, Callable[[str, str], bool]] = {
@@ -688,6 +716,11 @@ def _number_test(cond: SmartCondition, read: Callable[[Track], Any]) -> TrackTes
     left, right = _number(cond.left), _number(cond.right)
     if compare is None or left is None or right is None:
         return _never
+    # Nothing stands for 0 only where Rekordbox writes it so; as a bound it is no number.
+    if cond.operator not in (IS, IS_NOT) and not (
+        cond.left and (cond.right or cond.operator != IN_RANGE)
+    ):
+        return _never
     factor = 100 if cond.property == "bpm" else 1  # rules store BPM x 100
 
     def test(track: Track) -> bool:
@@ -698,6 +731,8 @@ def _number_test(cond: SmartCondition, read: Callable[[Track], Any]) -> TrackTes
 
 
 def _tag_test(cond: SmartCondition, read: Callable[[Track], Any]) -> TrackTest:
+    if not cond.left:
+        return _never
     try:
         tag = str(to_unsigned32(cond.left))
     except SmartListValueError:
@@ -719,7 +754,7 @@ def _first_day(cond: SmartCondition, today: date) -> str | None:
     """The day "in the last ..." starts on. ``week`` / ``year``: read, never written."""
     unit = cond.unit.lower()
     try:
-        count = int(cond.left)
+        count = _whole(cond.left)
         if unit == "month":  # by calendar, as rbox and pyrekordbox do (OQ9)
             return _months_before(today, count).isoformat()
         return (
@@ -740,6 +775,11 @@ def _date_test(cond: SmartCondition, read: Callable[[Track], Any], today: date) 
         left = first
     elif operator in _ORDER_TESTS:
         compare = _ORDER_TESTS[operator]
+        try:
+            for bound in (left, right) if operator == IN_RANGE else (left,):
+                decode_date(bound)
+        except SmartListValueError:
+            return _never
     else:
         return _never
 
@@ -769,7 +809,8 @@ def _condition_test(cond: SmartCondition, view: TrackView, today: date) -> Track
 def track_test(
     rule: SmartRule, view: TrackView = LIVE_VIEW, today: date | None = None
 ) -> TrackTest:
-    """The rule as a test for one track. A condition nobody can interpret matches none.
+    """The rule as a test for one track. A condition nobody can interpret matches none:
+    unknown property, operator or unit, or a value that is no number / date / tag.
 
     ``raw`` conditions are read as far as they make sense (``ValueUnit="week"``). A rule
     without conditions matches every track; what Rekordbox shows for it is UNPROVEN.

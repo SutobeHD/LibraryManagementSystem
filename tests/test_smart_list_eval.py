@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app import database
 from app import smart_list_rules as sl
 from app.live_database import LiveRekordboxDB
 from tests import smart_list_fixture as made_up
@@ -165,6 +166,77 @@ def test_xml_view():
     assert matches("myTag", sl.NOT_CONTAINS, "mt_other")
     assert _matches({"id": "12"}, "myTag", sl.NOT_CONTAINS, "mt_12ab", view=view)
     assert not matches("albumArtist", sl.IS, "x")  # not in the XML
+
+
+@pytest.mark.parametrize("stars", range(1, 6))
+def test_xml_view_reads_a_rating_set_in_the_app(stars):
+    view = sl.xml_view({})
+    for stored in (stars, str(stars), stars * 51):  # editor, saved file, Rekordbox
+        track = {"Rating": stored}
+        assert _matches(track, "rating", sl.IS, str(stars), view=view), stored
+        assert not _matches(track, "rating", sl.IS, "", view=view), stored
+
+
+def test_xml_view_reads_the_colour_rekordbox_writes(tmp_path):
+    path = tmp_path / "library.xml"
+    path.write_text(
+        '<DJ_PLAYLISTS Version="1.0.0"><COLLECTION Entries="5">'
+        '<TRACK TrackID="1" Name="a" Colour="0xFF0000"/><TRACK TrackID="2" Name="b"/>'
+        '<TRACK TrackID="3" Name="c" Colour="0x0000FF" ColorID="3"/>'
+        '<TRACK TrackID="4" Name="d" Colour="0xff0000"/>'
+        '<TRACK TrackID="5" Name="e" Colour="0x123456"/>'
+        '</COLLECTION><PLAYLISTS><NODE Type="0" Name="ROOT" Count="0"/></PLAYLISTS>'
+        "</DJ_PLAYLISTS>",
+        encoding="utf-8",
+    )
+    db = database.RekordboxXMLDB()
+    assert db.load_xml(str(path))
+
+    def found(operator, colour):
+        rule = sl.SmartRule(sl.ALL, "0", (sl.SmartCondition("grouping", operator, "", colour),))
+        return [t["id"] for t in sl.evaluate(rule, db.tracks.values(), sl.xml_view({}))]
+
+    assert found(sl.IS, "2") == ["1", "4"]
+    assert found(sl.IS, "3") == ["3"]  # the app's own attribute wins
+    assert found(sl.IS_NOT, "2") == ["2", "3"]  # 5: a colour nobody knows is in neither
+    db.tracks["1"]["ColorID"] = 0  # cleared in the app, the file still has the old one
+    assert found(sl.IS, "2") == ["4"]
+
+
+def test_xml_colours_are_those_the_save_writes():
+    written = {colour.lower(): int(number) for number, colour in database._COLOURS.items()}
+    assert written == sl._XML_COLOURS
+
+
+@pytest.mark.parametrize(
+    ("name", "operator", "left", "right"),
+    [
+        *[("bpm", op, bad, "") for op in (sl.IS_NOT, sl.LESS) for bad in ("nan", "inf", "x")],
+        *[("counter", op, "", "") for op in (sl.GREATER, sl.LESS)],
+        *[("rating", sl.IN_RANGE, *pair) for pair in (("", "5"), ("0", "inf"), ("nan", "5"))],
+        *[
+            ("stockDate", op, bad, "")
+            for op in (sl.IS_NOT, sl.LESS, sl.GREATER)
+            for bad in ("31.12.2025", "2025-02-30", "")
+        ],
+        ("stockDate", sl.IN_RANGE, "", "2026-12-31"),
+        ("stockDate", sl.IN_RANGE, "2020-01-01", "later"),
+        ("stockDate", sl.NOT_IN_LAST, "-5", ""),
+        ("myTag", sl.NOT_CONTAINS, "", ""),
+    ],
+)
+def test_a_value_nobody_can_read_matches_nothing(name, operator, left, right):
+    track = {"BPM": 128.0, "PlayCount": 3, "Rating": 3, "StockDate": "2025-06-01", "TagIDs": ["1"]}
+    unit = "day" if operator == sl.NOT_IN_LAST else ""
+    assert not _matches(track, name, operator, left, right, unit, today=date(2026, 3, 31))
+
+
+def test_values_that_can_be_read_although_rekordbox_writes_them_differently():
+    track = {"BPM": 0.0, "PlayCount": 3, "StockDate": "2025-06-01 10:00"}
+    assert _matches(track, "bpm", sl.IS, "")  # nothing = 0, as "no stars"
+    assert _matches(track, "counter", sl.LESS, "3.5")
+    assert _matches(track, "stockDate", sl.IS, "2025-06-01 00:00:00")
+    assert _matches(track, "stockDate", sl.LESS, "2025-06-02", "x")  # no range: not used
 
 
 def test_all_any_and_what_nobody_can_interpret():

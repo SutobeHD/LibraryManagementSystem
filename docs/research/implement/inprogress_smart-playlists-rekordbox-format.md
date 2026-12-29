@@ -802,6 +802,8 @@ Stage 4 Code-Agent + Approach-Probe. Dated entries. What built / surprised / cha
 - Plan vs code: `app/duplicate_live_merge.py` used the removed helpers too (which lists a duplicate leaves) → moved to the same evaluator through `LiveRekordboxDB.smart_list_test`.
 - Deviation — refused rules: `parse` is stricter than the old reader (missing attributes, > 100 conditions, …); such a list is empty + one log line. None in the copy (38/38 readable).
 - Side effect: every live track row carries five more keys, all rows as JSON 3.46 → 3.99 MB on the copy.
+- Review 2026-12-29, fixed: `xml_view` reads ratings 1–5 (stored by the app's own editor in XML mode) as stars, and the colour from Rekordbox's own `Colour="0x…"` when there is no `ColorID`; an unreadable value of a known property (`nan`, `31.12.2025`, empty range bound, negative day count) matches no track, before it could match the whole library; an album edit also updates `AlbumArtist` of the loaded track. Library copy again 38/38 lists equal to `main`.
+- Open for Task 6: Rekordbox's XML attribute `Mix` is not read, `xml_view` takes the mix name from the app's own `Subtitle`.
 
 ### 2026-12-26 — Implementation (task 12)
 - Built: `scripts/rb_sandbox.py`, `tests/test_rb_sandbox.py`, guide `docs/rekordbox-sandbox.md`. T57 + T58 green, T59 open (owner): never run with the real Rekordbox or on the real folders.

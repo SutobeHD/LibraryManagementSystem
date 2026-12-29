@@ -1348,6 +1348,9 @@ class LiveRekordboxDB:
                 self.db.update_content_album(str(tid), updates["Album"])
                 if tid in self.tracks:
                     self.tracks[tid]["Album"] = updates["Album"]
+                    # The artist belongs to the album row; one rbox just created has none.
+                    album_id = getattr(self.db.get_content_by_id(tid), "album_id", None)
+                    self.tracks[tid]["AlbumArtist"] = self.album_artist_map.get(album_id, "")
 
             logger.info(f"Update sequence complete for {tid}")
             return True
@@ -1395,7 +1398,8 @@ class LiveRekordboxDB:
                 snapshots[tid] = {col: getattr(item, col, None) for col in columns}
                 cached = self.tracks.get(tid)
                 if cached is not None:
-                    cached_before[tid] = {k: cached.get(k, _MISSING) for k in updates}
+                    keys = [*updates, "AlbumArtist"]  # it follows the album
+                    cached_before[tid] = {k: cached.get(k, _MISSING) for k in keys}
             if unknown:
                 logger.warning("op=update_tracks_metadata unknown ids=%s", unknown[:10])
                 raise UnknownTrackIds(unknown)
