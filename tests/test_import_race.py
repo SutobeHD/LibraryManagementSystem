@@ -308,7 +308,7 @@ def test_backend_reads_survive_a_growing_library(
 def test_metadata_refresh_survives_a_growing_library(
     cls: type, refresh: str, growing_db: SimpleNamespace
 ) -> None:
-    """``POST /api/settings`` runs this after the settings were saved."""
+    """Hardening only: ``refresh_metadata`` and ``add_track`` already share one lock."""
     backend = _backend(cls, growing_db)
     getattr(backend, refresh)()
     assert [(a["name"], a["track_count"]) for a in backend.artists] == [("B", 3)]
