@@ -117,13 +117,12 @@ from .artist_store import schema as artist_schema
 from .artist_store import sync as artist_sync
 from .audio_analyzer import LIBROSA_AVAILABLE, AudioAnalyzer, fingerprint_pcm_md5
 from .config import EXPORT_DIR, LOG_DIR, MUSIC_DIR, TEMP_DIR
-from .database import _STREAMING_PREFIXES, LibraryNotOpen, db, db_lock
+from .database import _STREAMING_PREFIXES, LibraryNotOpen, PlaylistEntryChanged, db, db_lock
 from .duplicate_merge import merge_tracks
 from .duplicate_merge import track_id as merge_track_id
 from .genre_atlas import get_atlas, library_spelling
 from .library_artwork import COVERS_DIR, ArtworkPathError, resolve_artwork_path
 from .library_files import LibraryFileExists, notices_after
-from .live_database import PlaylistEntryChanged
 from .metadata_fixer import schema as fixer_log
 from .metadata_fixer import service as fixer_service
 from .phrase_generator import (
