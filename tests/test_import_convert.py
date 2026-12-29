@@ -37,7 +37,7 @@ from app import import_convert as ic
 from app import library_format_swap as lfs
 from app.live_database import LiveRekordboxDB
 from app.main import app
-from app.quality_audit import origins, store
+from app.quality_audit import origins, probe, store
 
 _REAL_CHECK_OUTPUT = lfs._check_output
 _REAL_CONVERT = ic.convert_and_import
@@ -269,7 +269,11 @@ class TestNeedsConversion:
 
 @pytest.fixture
 def fake_encode(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """Encode = write ``ENCODED`` bytes; probes answer 44.1 kHz / 900 kbps / 16 bit."""
+    """Encode = write ``ENCODED`` bytes; probes answer 44.1 kHz / 900 kbps / 16 bit.
+
+    The origin probe answers what ffprobe says about these bytes: no audio. A real start
+    of ffprobe per song may take 30 s each, three of them outlast the wait in ``_join``.
+    """
     state: dict[str, Any] = {"calls": [], "fail_encode": None, "fail_check": None}
 
     def _encode(src: Path, dst: Path, rate: int, target: str, ffmpeg_bin=None, max_kbps=None):
@@ -287,6 +291,8 @@ def fake_encode(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(lfs, "_probe_sample_rate", lambda _p: 44100)
     monkeypatch.setattr(lfs, "_probe_bitrate_bps", lambda _p: 900_000)
     monkeypatch.setattr(lfs, "_probe_bit_depth", lambda _p: 16)
+    no_audio = probe.ProbeInfo(None, None, None, None, None, None, None, error="no audio")
+    monkeypatch.setattr(probe, "ffprobe", lambda _p: no_audio)
     return state
 
 
@@ -725,6 +731,7 @@ def _join(name_prefix: str) -> None:
     for t in threading.enumerate():
         if t.name.startswith(name_prefix) and t is not threading.current_thread():
             t.join(timeout=60)
+            assert not t.is_alive(), f"{t.name} still runs after 60 s"
 
 
 @pytest.fixture
