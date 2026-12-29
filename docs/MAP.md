@@ -124,6 +124,7 @@
 | `app/track_vector_builder.py` | Sound vector of one track: 46 raw numbers in four named slices (recommender-similar-tracks). |
 | `app/track_vector_store.py` | Own SQLite store of the sound vectors (``track_vectors.db``), never Rekordbox's ``master.db``. |
 | `app/usb_artwork.py` | USB artwork extraction + bucketed write to PIONEER/Artwork/. |
+| `app/usb_cues.py` | Hot cues, loops and memory cues for the USB stick's ANLZ files. |
 | `app/usb_history.py` | Play history a player recorded on a stick, kept across a re-sync. |
 | `app/usb_manager.py` | USB Device Manager for Rekordbox Editor Pro. |
 | `app/usb_metadata_sync.py` | USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice. |
@@ -585,7 +586,6 @@
 | `tests/test_system_health.py` | Contract tests for ``GET /api/system/health`` -- unauth'd liveness probe. |
 | `tests/test_system_restart.py` | ``POST /api/system/restart``: re-exec only a dev backend nobody supervises. |
 | `tests/test_tag_backups.py` | Tag writes keep an exact copy first, rewrite atomically and respect the size cap. |
-| `tests/test_tmp_real_lock.py` | *(no module docstring)* |
 | `tests/test_track_batch_tags.py` | PATCH /api/tracks/batch writes the audio-file tags like the single-track edit. |
 | `tests/test_track_batch_writes.py` | Track edits are all or nothing and name an unknown id (PC test 2026-11-22). |
 | `tests/test_track_delete_routes.py` | Deleting a track (PC test 2026-11-22). |
@@ -596,10 +596,12 @@
 | `tests/test_usb_artwork_resync.py` | Cover files follow their slot across re-syncs (PC test 2026-11-22). |
 | `tests/test_usb_case_folders.py` | Folders that differ only in case get one spelling per stick (PC test 2026-11-22). |
 | `tests/test_usb_copy_atomic.py` | USB audio copies must not leave a truncated file that never self-heals. |
+| `tests/test_usb_cues.py` | The library's hot cues, loops and memory cues in the stick's ANLZ files. |
 | `tests/test_usb_device_scan.py` | GET /api/usb/devices without a stick took 4.2-4.9 s per call (PC test 2026-11-22). |
 | `tests/test_usb_export_fields.py` | Per-track fields of a stick export (PC test 2026-11-22). |
 | `tests/test_usb_foreign_backup.py` | A library Rekordbox exported is copied on the stick before the first sync replaces it. |
 | `tests/test_usb_history.py` | Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer). |
+| `tests/test_usb_identity_everywhere.py` | Sync All, eject, play history, play counts and contents keep to the picked stick. |
 | `tests/test_usb_lookup_batching.py` | Batched master.db lookups in the USB scan / diff / legacy-export paths. |
 | `tests/test_usb_manager.py` | Tests for `app/usb_manager.py`. |
 | `tests/test_usb_metadata_sync.py` | Metadata sync rewrites the stick databases and copies no audio (PC test 2026-11-28). |
@@ -615,6 +617,8 @@
 | `tests/test_usb_saved_plays.py` | A sync empties the history of export.pdb; plays not counted by then stay countable. |
 | `tests/test_usb_settings_seed.py` | Settings files on an initialized stick (PC test 2026-11-22). |
 | `tests/test_usb_stick_identity.py` | USB actions only touch the stick the user picked, never the one that got its old letter. |
+| `tests/test_usb_sync_result.py` | What a USB sync, Sync All and Initialize report at the end is what happened. |
+| `tests/test_usb_xml_values.py` | PIONEER/rekordbox.xml on the stick: stars, genre and colour as Rekordbox reads them. |
 | `tests/test_validate_real_world.py` | Unit tests for the pure helpers in scripts/validate_real_world.py. |
 | `tests/test_variant_detector.py` | variant_schema + variant_detector tests (analysis-remix-detector T-2, T-3). |
 | `tests/test_variant_schema.py` | Tests for app/variant_schema.py — variants.db DDL + migration runner. |

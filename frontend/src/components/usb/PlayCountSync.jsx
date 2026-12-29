@@ -7,6 +7,7 @@
  * table with per-track strategy dropdowns. Two-step commit: "Review" → "Write Sync".
  *
  * Props:
+ *   deviceId    — id of the stick; the server refuses when another one is on usbRoot
  *   usbRoot     — root path of the mounted USB drive (e.g. "E:\")
  *   usbXmlPath  — path to the Rekordbox XML on the USB, used when it has no history
  */
@@ -138,7 +139,7 @@ const HistoryPlays = ({ data, busy, onApply }) => {
     );
 };
 
-const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
+const PlayCountSync = ({ deviceId, usbRoot, usbXmlPath }) => {
     const [open, setOpen] = useState(false);
     const [loading, setLoading] = useState(false);
     const [diffData, setDiffData] = useState(null); // {auto, conflicts, last_sync_ts}
@@ -163,7 +164,7 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
         log('info', 'fetchDiff', { usbRoot, usbXmlPath });
         try {
             const res = await api.get('/api/usb/playcount/diff', {
-                params: { usb_root: usbRoot, usb_xml_path: usbXmlPath },
+                params: { usb_root: usbRoot, usb_xml_path: usbXmlPath, device_id: deviceId },
             });
             if (res.data?.status !== 'ok') throw new Error(res.data?.message || 'Unknown error');
             const data = res.data.data;
@@ -201,6 +202,7 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
         try {
             const res = await api.post('/api/usb/playcount/resolve', {
                 usb_root: usbRoot,
+                device_id: deviceId,
                 history: true,
             });
             const done = res.data.data;
@@ -266,6 +268,7 @@ const PlayCountSync = ({ usbRoot, usbXmlPath }) => {
                 resolutions,
                 usb_root: usbRoot,
                 usb_xml_path: usbXmlPath,
+                device_id: deviceId,
             });
             if (res.data?.status !== 'ok') throw new Error(res.data?.message || 'Commit failed');
             setCommitResult(res.data.data);

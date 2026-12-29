@@ -236,17 +236,17 @@ Better files for C/D tracks from a folder. Records decisions only: no audio file
 | POST | `/api/usb/profiles` `[AUTH]` | Save/update a sync profile |
 | DELETE | `/api/usb/profiles/{device_id}` `[AUTH]` | Delete a sync profile |
 | POST | `/api/usb/profiles/prune` `[AUTH]` | Drop sync profiles for devices no longer present |
-| GET | `/api/usb/{device_id}/contents` | List tracks/playlists on USB device |
+| GET | `/api/usb/{device_id}/contents` | List tracks/playlists on USB device. Empty when it is not connected; 409 when two connected sticks have this id |
 | GET | `/api/usb/diff/{device_id}` | Calculate diff: what would change in a sync |
 | POST | `/api/usb/sync` `[AUTH]` | Run USB sync for specific playlists (long-running, no timeout — can take minutes for large libraries). `sync_type=metadata` (`app/usb_metadata_sync.py`): no audio copied, tracks of the profile's `sync_playlists` whose file is on the stick (`not_on_stick` counted). Optional `metadata_mode` `smart`\|`manual` (default manual), `metadata_main` `pc`\|`usb` (default pc), `metadata_categories` (`ratings`, `color`, `tags`, `hot_cues`, `memory_cues`, `beat_grids`; `play_counts` accepted + ignored; default all), `dry_run`. Defaults = PC -> stick, every category. Plan per track + category vs baseline `PIONEER/.lms-metadata-sync.json`; nothing differs -> nothing written. USB is Main / smart may write `Rating` / `ColorID` / `Comment` into `master.db` (live only, `.mdsyncbak-` snapshot, `db_lock`). `result.plan` = counts `to_stick` / `to_pc` / `kept_on_stick`, `conflicts` + `conflict_details`; `result.written`. 400 unknown option, 409 Rekordbox running and the plan writes `master.db` (nothing written) |
-| POST | `/api/usb/sync/all` `[AUTH]` | Sync entire local library to USB |
-| POST | `/api/usb/eject` `[AUTH]` | Eject a USB device |
+| POST | `/api/usb/sync/all` `[AUTH]` | Sync every connected stick with a profile. Each one is looked up by its id right before its turn; absent or two with one id → `error` event `"<label>: <text>"`, the others go on |
+| POST | `/api/usb/eject` `[AUTH]` | Eject a USB device. With `device_id`: only that stick, 409 when it is absent, there twice, or not on the confirmed `drive` |
 | POST | `/api/usb/reset` `[AUTH]` | Reset USB library to factory state |
 | POST | `/api/usb/initialize` `[AUTH]` | Initialize a drive as a Rekordbox USB |
 | POST | `/api/usb/rename` `[AUTH]` | Rename a USB device profile |
 | GET | `/api/usb/settings` | Get USB sync global settings |
 | POST | `/api/usb/settings` `[AUTH]` | Update USB sync global settings |
-| POST | `/api/usb/history` `[AUTH]` | Sessions a player recorded on the stick, tracks in play order: `{sessions: [{name, date, sources, tracks: [{seq, path, title}]}], warnings}` (`app/usb_play_history.py`). Reads only; 404 without exportLibrary.db and export.pdb |
+| POST | `/api/usb/history` `[AUTH]` | Sessions a player recorded on the stick, tracks in play order: `{sessions: [{name, date, sources, tracks: [{seq, path, title}]}], warnings}` (`app/usb_play_history.py`). Reads only; 404 without exportLibrary.db and export.pdb; optional `device_id`: 409 when `drive` is another stick |
 | GET | `/api/usb/mysettings/schema` | Hardware-settings field schema (dropdowns/enums) |
 | GET | `/api/usb/mysettings/{device_id}` | Read CDJ/DJM settings from a USB device |
 | POST | `/api/usb/mysettings` `[AUTH]` | Write CDJ/DJM settings to a USB device: patches a valid file byte by byte; 422 for an unknown file/key/value (nothing written), 500 when a file fails |
@@ -572,6 +572,7 @@ SC web player itself.
 - Filename safety: `_clean_filename()` strips trailing dots/spaces and rejects Windows reserved names (CON/PRN/AUX/NUL/COM1-9/LPT1-9). Without this, Windows silently drops trailing dots at mkdir time and later writes to the requested path fail with ENOENT.
 - Copy-error classification: only real disconnects — `winerror` in `(21, 31, 1167, 3)` OR `self.usb_root.exists()` returning False — abort the batch. Plain ENOENT on a single bad path is logged and skipped so one bad track doesn't kill a 3000-track sync.
 - Uses file lock (`.rbep_sync_lock`) to prevent concurrent syncs
+- Stick guard: callers set `expected_stick` (the profile); `check_stick()` reads the volume serial before each writing stage, before each track of the OneLibrary writer (`writer.check_stick`, set by the engine; also when the open database fails for every track) and every 5 copies of the XML writer, and ends the sync with an `error` event when another stick, or none, is on the drive. Not for folder sticks or engines without `expected_stick`
 - All sync methods are generators: yield `{ stage, message, progress }` events; `stage="complete"` or `stage="error"` on finish
 
 ---
@@ -633,8 +634,8 @@ New module for three-way play-count diffing between PC and USB.
 **API endpoints added to `app/main.py`**:
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/usb/playcount/diff` | Plays since the last sync from the stick's history (`source: "history"`: `auto` rows with `pc_count`, `new_plays`, `resolved_count`; `history` = sessions, `unmatched`; `can_apply`, `warnings`); without a session the three-way diff with the stick XML (`source: "xml"`), else `"none"` |
-| POST | `/api/usb/playcount/resolve` `[AUTH]` `[RB]` | `history: true` → reads the stick's history again and adds the new plays to master.db (`new_plays` in the result; 409 without a live library). Otherwise commit resolved play counts: live mode → the live library's master.db (`_live_master_db_path`) under `db_lock()`, then the USB XML. XML library → USB XML only, `pc_db_skipped: true`. Writes `dj_play_count` via `update_content` (no last-played column in master.db) and updates the library cache. Returns `{committed (master.db tracks), usb_updated (USB XML tracks), pc_db_skipped, pc_counts, errors}` |
+| GET | `/api/usb/playcount/diff` | Plays since the last sync from the stick's history (`source: "history"`: `auto` rows with `pc_count`, `new_plays`, `resolved_count`; `history` = sessions, `unmatched`; `can_apply`, `warnings`); without a session the three-way diff with the stick XML (`source: "xml"`), else `"none"`. Optional `device_id`: 409 when `usb_root` is another stick; 400 when `usb_xml_path` is not under `usb_root` |
+| POST | `/api/usb/playcount/resolve` `[AUTH]` `[RB]` | `history: true` → reads the stick's history again and adds the new plays to master.db (`new_plays` in the result; 409 without a live library). Otherwise commit resolved play counts: live mode → the live library's master.db (`_live_master_db_path`) under `db_lock()`, then the USB XML. XML library → USB XML only, `pc_db_skipped: true`. Writes `dj_play_count` via `update_content` (no last-played column in master.db) and updates the library cache. Returns `{committed (master.db tracks), usb_updated (USB XML tracks), pc_db_skipped, pc_counts, errors}` Same `device_id` and `usb_xml_path` checks as the diff, before anything is read or written |
 
 ---
 
