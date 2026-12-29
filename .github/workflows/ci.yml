@@ -17,7 +17,7 @@ jobs:
   python-lint-test:
     # The test files are split over the parts by scripts/ci_test_parts.py; linters and
     # the other checks run once, in part 1. The number of parts is written only in the
-    # matrix line below.
+    # matrix line below; tests/test_ci_test_parts.py reads it from there.
     name: Python ${{ matrix.part }}/${{ strategy.job-total }} — ruff + mypy + pytest
     runs-on: ubuntu-latest
     timeout-minutes: 15
