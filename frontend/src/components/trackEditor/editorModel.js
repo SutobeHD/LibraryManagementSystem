@@ -1,5 +1,6 @@
 // Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 import { baseOf } from '../../utils/rowOverrides.js';
+import { PASSING } from './saveQueue.js';
 
 const SAVED_HERE = 'Saved in this app - not in Rekordbox or on USB yet';
 
@@ -219,6 +220,24 @@ export function sourceLabel(edits, libraryMode) {
 export const isSettled = (state, attempt) =>
     state.attempt === attempt &&
     (state.status === 'error' || (state.status === 'ready' && !needsPoll(state.edits)));
+
+/**
+ * State of the page after a GET for `trackId` failed; `last` is the one before. A track
+ * that is on screen stays there, with its cues, while the backend is away: only an answer
+ * about the track itself takes it down. A dev proxy without a backend answers a bare 500.
+ */
+export function failedRead(last, trackId, attempt, err) {
+    const status = err.response?.status ?? 0;
+    const detail = err.response?.data?.detail;
+    const hasReason = typeof detail === 'string';
+    const away = !status || PASSING.has(status) || (status >= 500 && !hasReason);
+    if (away && last.id === trackId && last.edits) return last;
+    const state = { id: trackId, attempt, edits: null };
+    if (status === 503 && detail !== 'no library is loaded')
+        return { ...state, status: 'loading', message: 'Library is loading...' };
+    const reason = hasReason ? detail : err.message;
+    return { ...state, status: 'error', message: `Track could not be read: ${reason}` };
+}
 
 /** Still loading somewhere in the backend: ask again. */
 export const needsPoll = (edits) =>

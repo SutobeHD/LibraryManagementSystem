@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { fetchTrackEdits } from '../../api/trackEdits';
 import { TRACK_EDITOR_POLL_MS } from '../../config/constants';
-import { canEditCues, isDiscarding, isSettled, needsPoll, withLocalCues } from './editorModel.js';
+import {
+    canEditCues,
+    failedRead,
+    isDiscarding,
+    isSettled,
+    needsPoll,
+    withLocalCues,
+} from './editorModel.js';
 import { saveQueue } from './editorStore';
 
 const IDLE = { id: null, status: 'loading', edits: null, message: '' };
@@ -11,7 +18,8 @@ const IDLE = { id: null, status: 'loading', edits: null, message: '' };
  * 3 s while the backend still loads them. `status` is 'loading' | 'ready' | 'error';
  * a library that is only starting up (503) stays 'loading' and says so in `message`.
  * `reload` starts over; `refresh` asks again and shows the old answer until the new one
- * is there, so a playing track plays on.
+ * is there, so a playing track plays on. A backend that is gone does not take the shown
+ * track away either: it is asked again until it answers.
  *
  * `edits.cues` shows what the user made here, saved or not: `entry` is the save queue's
  * record of the track in `library` (editLibraryOf; '' while none is open), or null. An
@@ -44,11 +52,13 @@ export function useTrackEdits(trackId, active, library) {
         if (!trackId || !active || settled) return undefined;
         const controller = new AbortController();
         let timer = null;
+        let failed = false;
         const ask = async () => {
             try {
                 const answer = await fetchTrackEdits(trackId, { signal: controller.signal });
                 if (library && canEditCues(answer.cues))
                     saveQueue.adopt(library, trackId, answer.cues);
+                failed = false;
                 setState({
                     id: trackId,
                     attempt,
@@ -59,31 +69,12 @@ export function useTrackEdits(trackId, active, library) {
                 if (needsPoll(answer)) timer = setTimeout(ask, TRACK_EDITOR_POLL_MS);
             } catch (err) {
                 if (controller.signal.aborted) return;
-                const detail = err.response?.data?.detail;
-                if (err.response?.status === 503 && detail !== 'no library is loaded') {
-                    setState((last) =>
-                        last.id === trackId && last.edits
-                            ? last
-                            : {
-                                  id: trackId,
-                                  attempt,
-                                  status: 'loading',
-                                  edits: null,
-                                  message: 'Library is loading...',
-                              }
-                    );
-                    timer = setTimeout(ask, TRACK_EDITOR_POLL_MS);
-                    return;
-                }
-                console.error('[TrackEditor] cues and beatgrid not loaded', err);
-                const reason = typeof detail === 'string' ? detail : err.message;
-                setState({
-                    id: trackId,
-                    attempt,
-                    status: 'error',
-                    edits: null,
-                    message: `Track could not be read: ${reason}`,
-                });
+                if (!failed && err.response?.status !== 503)
+                    console.error('[TrackEditor] cues and beatgrid not loaded', err);
+                failed = true;
+                setState((last) => failedRead(last, trackId, attempt, err));
+                // An error is settled, which stops this timer.
+                timer = setTimeout(ask, TRACK_EDITOR_POLL_MS);
             }
         };
         ask();

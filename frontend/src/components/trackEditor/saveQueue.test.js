@@ -90,7 +90,14 @@ function setup({ storage = new Storage(), library = LIB, open = LIB } = {}) {
     const server = { open };
     const clock = fakeClock();
     const queue = createSaveQueue({
-        client: { put: ask('put'), discard: ask('discard'), library: async () => server.open },
+        client: {
+            put: ask('put'),
+            discard: ask('discard'),
+            library: async () => {
+                if (server.open instanceof Error) throw server.open;
+                return server.open;
+            },
+        },
         storage,
         clock,
         retryMs: [2000, 4000],
@@ -407,6 +414,55 @@ test('queue: after a restart the kept edit is sent, and only to its own library'
     assert.equal(again.calls[1].body.rev, 1);
     await again.answer(part(C, { rev: 2 }));
     assert.equal(storage.length, 0);
+});
+
+test('queue: also the first save and a discard wait while another library is open', async () => {
+    const s = await editing({ open: OTHER });
+    assert.equal(s.calls.length, 0);
+    assert.deepEqual([s.entry().status, s.entry().dirty], ['failed', true]);
+    assert.equal(s.entry().items, B);
+    assert.equal(s.storage.length, 1);
+    s.server.open = LIB;
+    s.clock.advance(2000);
+    await tick();
+    assert.deepEqual(s.calls[0].body, { rev: 0, base_token: 't0', items: B });
+    await s.answer(part(B, { rev: 1 }));
+    assert.equal(s.storage.length, 0);
+
+    s.server.open = OTHER;
+    s.queue.discard(LIB, '1');
+    await tick();
+    assert.equal(s.calls.length, 1);
+    assert.equal(s.storage.length, 1);
+    s.server.open = LIB;
+    s.queue.retry(LIB, '1');
+    await tick();
+    assert.deepEqual([s.calls[1].name, s.calls[1].body], ['discard', 1]);
+    assert.deepEqual(s.events, []);
+});
+
+test('queue: a library that cannot be asked holds the edit back and tries again', async () => {
+    const s = await editing({ open: httpError(500) });
+    assert.equal(s.calls.length, 0);
+    assert.equal(s.entry().status, 'failed');
+    assert.equal(s.storage.length, 1);
+    s.server.open = LIB;
+    s.clock.advance(2000);
+    await tick();
+    assert.equal(s.calls.length, 1);
+});
+
+test('queue: an edit of a track that left the library stays until it is discarded', async () => {
+    const s = await editing();
+    await s.fail(httpError(404, 'track not found'));
+    assert.equal(s.entry().status, 'stuck');
+    assert.equal(s.storage.length, 1);
+    s.queue.discard(LIB, '1');
+    await tick();
+    await s.fail(httpError(404, 'track not found'));
+    assert.equal(s.entry(), null);
+    assert.equal(s.storage.length, 0);
+    assert.deepEqual(s.events, ['stuck 1', 'replaced 1']);
 });
 
 test('queue: switching the library holds an edit back until its library is open again', async () => {

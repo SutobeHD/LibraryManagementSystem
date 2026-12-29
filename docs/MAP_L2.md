@@ -3180,6 +3180,7 @@ Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 - `editStatus()` — Line in the header: `{ text, tone, detail, action }`.
 - `editedTracks()` — Stored edits (`rows` of `GET /api/track-edits`) with what the save queue knows better: Map of track…
 - `isSettled()` — export function sourceLabel(edits, libraryMode) { if (!edits) return ''; const { cues, grid } = edi…
+- `failedRead()` — State of the page after a GET for `trackId` failed; `last` is the one before.
 
 ### `frontend/src/components/trackEditor/editorStore.js`
 
@@ -3227,6 +3228,7 @@ Window event that opens a track on the Track-Editor page.
 
 Saves the cue lists of the Track-Editor page (`/api/track-edits`), pure: client, storage
 
+- `PASSING()` — No answer at all, or one that says nothing about the edit: a dead session or a backend that is star…
 - `createSaveQueue()`
 
 ### `frontend/src/components/trackEditor/saveQueue.test.js`

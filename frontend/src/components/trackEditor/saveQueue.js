@@ -4,6 +4,8 @@
 // An unsaved list lies in `storage` before its request goes out and leaves it only after
 // the answer, so a crash, a reload or a backend that is gone loses nothing. Of several
 // edits the newest list wins; an answer only ever touches the entry it was asked for.
+// Nothing goes out before the backend has named the library it holds: the page learns late
+// of a switch, and a list saved in the wrong library would look saved and be lost.
 //
 // `entry.status`: 'idle' nothing to save | 'waiting' | 'saving' | 'failed' tries again by
 // itself | 'stuck' the server refuses it | 'conflict' only the user can decide.
@@ -18,7 +20,7 @@ const keyOf = (library, trackId) => `${library}|${trackId}`;
 
 // No answer at all, or one that says nothing about the edit: a dead session or a backend
 // that is starting up.
-const PASSING = new Set([401, 408, 429, 502, 503, 504]);
+export const PASSING = new Set([401, 408, 429, 502, 503, 504]);
 
 function readError(err) {
     const status = err?.response?.status ?? 0;
@@ -98,8 +100,6 @@ export function createSaveQueue({
                     sent: Array.isArray(kept.sent) ? kept.sent : [],
                     dirty: true,
                     status: 'waiting',
-                    // Another run of the app: see which library is open before sending.
-                    attempts: 1,
                     order: ++order,
                 });
             } catch (err) {
@@ -193,22 +193,32 @@ export function createSaveQueue({
         timer = null;
     }
 
+    /** Why nothing may go out for `e` right now, '' when its library is the open one. */
+    async function whyNotNow(e) {
+        try {
+            const open = await client.library();
+            return open === e.library ? '' : 'The library of this edit is not open';
+        } catch (err) {
+            return readError(err).message;
+        }
+    }
+
     async function send(e) {
         busy = true;
-        const { version, op, attempts } = e;
+        const { version, op } = e;
         const own = op === 'discard' ? 'discard' : e.items;
-        let now = patch(e, {
-            // A retry by itself keeps the text of the last failure on screen.
-            status: e.status === 'failed' ? 'failed' : 'saving',
-            sent: [...e.sent.filter((s) => s !== own), own].slice(-MAX_SENT),
-        });
-        persist(now);
+        persist(
+            patch(e, {
+                // A retry by itself keeps the text of the last failure on screen.
+                status: e.status === 'failed' ? 'failed' : 'saving',
+                sent: [...e.sent.filter((s) => s !== own), own].slice(-MAX_SENT),
+            })
+        );
         emit();
         try {
-            // After a failure the backend may hold another library than the one shown.
-            if (attempts > 0 && (await client.library()) !== e.library) {
-                now = get(e.library, e.trackId);
-                pause(now, 'The library of this edit is not open');
+            const reason = await whyNotNow(e);
+            if (reason) {
+                pause(get(e.library, e.trackId), reason);
                 return;
             }
             const part =
@@ -280,6 +290,13 @@ export function createSaveQueue({
             wait(e);
             return;
         }
+        if (status === 404 && e.op === 'discard') {
+            // The track has left the library, and its edit with it: nothing left to undo.
+            persist({ ...e, dirty: false });
+            entries.delete(keyOf(e.library, e.trackId));
+            onReplaced(e.library, e.trackId);
+            return;
+        }
         log(`cue edit of track ${e.trackId} refused (${status}): ${message}`);
         onTrouble(patch(e, { status: 'stuck', message }));
     }
@@ -319,6 +336,12 @@ export function createSaveQueue({
      */
     async function takeReadonlyCues(e) {
         persist(patch(e, { rebase: false, sent: [...e.sent, 'discard'] }));
+        const later = (reason) => pause(patch(get(e.library, e.trackId), { rebase: true }), reason);
+        const reason = await whyNotNow(e);
+        if (reason) {
+            later(reason);
+            return;
+        }
         try {
             const part = await client.discard(e.trackId, e.rev);
             const now = get(e.library, e.trackId);
@@ -332,7 +355,7 @@ export function createSaveQueue({
                 })
             );
         } catch (err) {
-            pause(patch(get(e.library, e.trackId), { rebase: true }), readError(err).message);
+            later(readError(err).message);
         }
     }
 

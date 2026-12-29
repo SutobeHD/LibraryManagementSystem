@@ -12,6 +12,7 @@ import {
     canEditCues,
     cueNotice,
     editStatus,
+    failedRead,
     editedTracks,
     flattenPlaylists,
     followLibrary,
@@ -529,4 +530,25 @@ test('window events: open a track with its list; other views pause', () => {
     } finally {
         globalThis.window = before;
     }
+});
+
+test('page: a backend that goes away leaves the loaded track and its cues on screen', () => {
+    const answered = (status, detail) =>
+        Object.assign(new Error(`status ${status}`), { response: { status, data: { detail } } });
+    const loaded = { id: '1', attempt: 0, status: 'ready', edits: { cues: {} }, message: '' };
+    const none = { id: null, attempt: 0, status: 'loading', edits: null, message: '' };
+    // No answer, the bare 500 of the dev proxy, starting up, an old session.
+    const away = [new Error('Network Error'), answered(500), answered(503, 'x'), answered(401)];
+    for (const err of away) assert.equal(failedRead(loaded, '1', 1, err), loaded);
+
+    const gone = failedRead(loaded, '1', 1, answered(404, 'track not found'));
+    assert.deepEqual(
+        [gone.status, gone.edits, gone.attempt, gone.message],
+        ['error', null, 1, 'Track could not be read: track not found']
+    );
+    assert.equal(failedRead(loaded, '1', 1, answered(500, 'edit damaged')).status, 'error');
+    // Nothing of this track on screen yet.
+    assert.equal(failedRead(loaded, '2', 1, answered(500)).status, 'error');
+    assert.equal(failedRead(none, '1', 0, answered(503, 'library is loading')).status, 'loading');
+    assert.equal(failedRead(none, '1', 0, answered(503, 'no library is loaded')).status, 'error');
 });
