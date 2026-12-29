@@ -1025,6 +1025,7 @@ The only place in ``app/`` that imports librosa: call ``load_librosa()``.
 - `  LiveRekordboxDB.get_tracks_by_album()`
 - `  LiveRekordboxDB.get_playlist_tree()`
 - `  LiveRekordboxDB.get_playlist_tracks()`
+- `  LiveRekordboxDB.smart_list_test()` — A stored rule as a test for one of ``tracks``; None when it cannot be read.
 - `  LiveRekordboxDB.get_track_details()`
 - `  LiveRekordboxDB.import_refusal()` — Why a file cannot become a row of the Rekordbox library, None when it can.
 - `  LiveRekordboxDB.add_track()`
@@ -1908,7 +1909,7 @@ Legacy ``app_data.json`` store — READ-ONLY, kept only for a one-shot import.
 
 ### `app/smart_list_rules.py`
 
-Rules of Rekordbox's intelligent playlists: model, codec and converter.
+Rules of Rekordbox's intelligent playlists: model, codec, evaluator and converter.
 
 - `SmartListError` — A rule that cannot be read, written or converted without loss.
 - `SmartListParseError` — Stored rule XML that is hostile, damaged or holds more than the model can keep.
@@ -1934,6 +1935,9 @@ Rules of Rekordbox's intelligent playlists: model, codec and converter.
 - `serialize()` — The rule as Rekordbox writes it, without an XML declaration.
 - `to_json()` — The rule as plain JSON data; values stay in Rekordbox's encoding.
 - `from_json()` — Validate client data into a rule.
+- `xml_view()` — The track dicts of the XML mode; ``tag_ids`` = track id -> ids of its My Tags.
+- `track_test()` — The rule as a test for one track.
+- `evaluate()` — The tracks the rule matches, in their order; the dicts themselves, no copies.
 - `from_app_criteria()` — Convert a rule of the app's old editor (``Field`` ids) to Rekordbox's format.
 
 ### `app/smart_playlist_engine.py`
@@ -4310,6 +4314,12 @@ Pytest fixtures shared across the suite.
 - `empty_library()` — Swap ``app.main.db`` for a library that knows no tracks.
 - `pytest_configure()` — Register the ``no_auth`` marker so ``--strict-markers`` is happy.
 
+### `tests/smart_list_fixture.py`
+
+A made-up library for the rules in ``fixtures/rekordbox_smart_lists.json``.
+
+- `tracks()` — ``count`` tracks with the keys of ``LiveRekordboxDB.tracks``; always the same ones.
+
 ### `tests/test_analysis.py`
 
 Regression tests for the analysis pipeline.
@@ -6156,6 +6166,7 @@ Duplicate merges of an XML library, and the routes that stay refused in live mod
 - `test_live_merge_moves_entries_and_plays_and_marks_the_duplicates()`
 - `test_live_merge_leaves_the_play_count_alone_when_asked_to()`
 - `test_live_merge_names_what_stays_on_the_duplicate()`
+- `test_live_merge_does_not_name_a_smart_list_the_kept_track_is_in_too()`
 - `test_undo_restores_every_playlist_the_play_count_and_the_comments()`
 - `test_undo_record_and_snapshot_exist_before_the_first_write()`
 - `test_no_backup_no_merge()`
@@ -8233,6 +8244,36 @@ Shutdown paths flush coalesced XML saves before os._exit / os.execv.
 - `test_flush_exception_never_escapes()`
 - `test_graceful_shutdown_flushes_before_exit()`
 
+### `tests/test_smart_list_eval.py`
+
+The evaluator in ``app/smart_list_rules.py``: views, months by calendar, same members as before.
+
+- `test_new_properties()`
+- `test_every_property_can_be_read_in_both_modes()`
+- `test_file_name_is_the_last_part_of_the_path()`
+- `test_calendar_months()`
+- `test_other_units()`
+- `test_a_span_nobody_can_read_matches_nothing()`
+- `test_a_track_without_a_date_is_in_no_date_list()`
+- `test_xml_view()`
+- `test_xml_view_reads_a_rating_set_in_the_app()`
+- `test_xml_view_reads_the_colour_rekordbox_writes()`
+- `test_xml_colours_are_those_the_save_writes()`
+- `test_a_value_nobody_can_read_matches_nothing()`
+- `test_values_that_can_be_read_although_rekordbox_writes_them_differently()`
+- `test_an_empty_rating_is_no_stars_for_every_operator()` — Rekordbox writes "no stars" as nothing at all ("rating is <empty>" in its own rows).
+- `test_all_any_and_what_nobody_can_interpret()`
+- `test_an_unreadable_rule_gives_an_empty_list()`
+- `test_parity_frozen_counts()`
+- `made_up_tracks()`
+
+### `tests/test_smart_list_perf.py`
+
+Time budgets of the smart-list evaluator (plan: "Performance Budget").
+
+- `test_eval_budget()`
+- `test_tree_rules_overhead()`
+
 ### `tests/test_smart_list_rules.py`
 
 Rule model + codec of Rekordbox's intelligent playlists (app/smart_list_rules.py).
@@ -8770,6 +8811,7 @@ Track edits are all or nothing and name an unknown id (PC test 2026-11-22).
 - `test_failed_restore_is_named_in_the_error()`
 - `test_live_backend_raises_track_write_failed()`
 - `test_track_route_rbox_failure_restores_the_row()`
+- `test_album_edit_brings_the_artist_of_the_new_album()`
 - `test_restore_drops_a_cache_field_the_track_did_not_have()`
 
 ### `tests/test_track_delete_routes.py`

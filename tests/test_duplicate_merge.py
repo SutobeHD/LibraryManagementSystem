@@ -240,7 +240,8 @@ class _FakeMasterDb:
         }
         self._ids = iter(range(100, 1000))
         self.songs = {p: [(str(next(self._ids)), c) for c in o] for p, o in orders.items()}
-        self.lists = {"10": 0, "11": 0, "12": 0, "13": 0, "20": 1, "30": 4}
+        self.lists = {"10": 0, "11": 0, "12": 0, "13": 0, "20": 1, "30": 4, "31": 4}
+        self.stars = {"30": "4", "31": "3"}  # intelligent lists: "rating is"
         self.history = ["2", "2", "8"]
         self.writes = 0
         self.before_write: Any = None
@@ -277,10 +278,13 @@ class _FakeMasterDb:
 
     def get_playlists(self) -> list[SimpleNamespace]:
         rule = '<NODE LogicalOperator="1"><CONDITION PropertyName="rating" Operator="1" '
-        rule += 'ValueUnit="" ValueLeft="4" ValueRight=""/></NODE>'
+        rule += 'ValueUnit="" ValueLeft="{}" ValueRight=""/></NODE>'
         return [
             SimpleNamespace(
-                id=p, name=f"List {p}", attribute=a, smart_list=rule if a == 4 else None
+                id=p,
+                name=f"List {p}",
+                attribute=a,
+                smart_list=rule.format(self.stars[p]) if a == 4 else None,
             )
             for p, a in self.lists.items()
         ]
@@ -449,6 +453,18 @@ def test_live_merge_names_what_stays_on_the_duplicate(live: _LiveLibrary) -> Non
 
     result = live_merge.merge(live, "1", ["2", "3"])
     assert {k: result[k] for k in preview} == preview
+
+
+def test_live_merge_does_not_name_a_smart_list_the_kept_track_is_in_too(
+    live: _LiveLibrary,
+) -> None:
+    tracks = live.live_db.tracks
+    tracks["2"]["Rating"] = 4
+    tracks["3"]["Rating"] = 3
+    for kept, expected in ((0, [["List 30"], ["List 31"]]), (4, [[], ["List 31"]])):
+        tracks["1"]["Rating"] = kept
+        preview = live_merge.preview(live, "1", ["2", "3"])
+        assert [d["stays"]["smart_playlists"] for d in preview["duplicates"]] == expected
 
 
 def test_undo_restores_every_playlist_the_play_count_and_the_comments(live: _LiveLibrary) -> None:
