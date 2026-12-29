@@ -3084,7 +3084,7 @@ node:test: `node --test frontend/src/components/format-swap/fileTypeRepair.test.
 
 The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback).
 
-- `rollbackToast()` — @param {object} data rollback summary from the backend @returns {{ kind: 'success' | 'error', messa…
+- `rollbackToast()` — @param {object} data rollback summary from the backend @returns {{ kind: 'success' | 'info' | 'erro…
 
 ### `frontend/src/components/format-swap/rollbackCopy.test.js`
 
@@ -6852,9 +6852,12 @@ Tests for app.library_format_swap.
 - `  TestBatchState.test_converted_file_that_could_not_be_deleted_keeps_it_open()`
 - `  TestBatchState.test_refused_row_write_keeps_it_open()`
 - `  TestBatchState.test_refused_row_write_with_an_edited_file_stays_open_and_can_be_finished()`
+- `  TestBatchState.test_file_edited_while_its_row_waits_is_kept_and_the_row_goes_back()` — The row still names the converted file after a refused row write, so the next
 - `  TestBatchState.test_edited_file_that_could_not_be_deleted_goes_on_the_next_rollback()`
 - `  TestBatchState.test_unmarked_batch_beside_a_file_of_another_size_goes_by_the_row()` — A rollback before the marks: finished with a new file at the converted name, or
 - `  TestBatchState.test_unmarked_batch_whose_track_was_converted_again_is_rolled_back()`
+- `  TestBatchState.test_leftover_stays_open_when_its_original_was_converted_again()`
+- `  TestBatchState.test_leftover_of_a_later_batch_is_not_the_first_ones()`
 - `  TestBatchState.test_the_route_asks_the_loaded_library()`
 - `  TestBatchState.test_partly_rolled_back_and_a_track_the_batch_undid()`
 - `  TestBatchState.test_damaged_entries_do_not_break_the_list()`

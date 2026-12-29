@@ -1076,14 +1076,33 @@ def _source_key(track: Any) -> tuple[str, str, int] | None:
         return None
 
 
-def _entry_state(track: Any, target_ext: str, later: AbstractSet[Any], live_db: Any) -> str:
+def _target_ext(manifest: dict[str, Any]) -> str:
+    """Extension the batch converted to; "" for a target this version does not know."""
+    return str(TARGET_CONFIG.get(str(manifest.get("target")), {}).get("ext") or "")
+
+
+def _note_taken(manifest: dict[str, Any], taken: dict[Any, set[str]]) -> None:
+    """Add what this batch converted to ``taken``: ``_source_key`` -> its converted paths."""
+    ext = _target_ext(manifest)
+    for track in manifest.get("tracks") or []:
+        key = _source_key(track)
+        if key is None:
+            continue
+        converted = _converted_path(track, Path(track["original"]["folder_path"]), ext)
+        taken.setdefault(key, set()).add(os.path.normcase(str(converted)))
+
+
+def _entry_state(
+    track: Any, target_ext: str, later: Mapping[Any, AbstractSet[str]], live_db: Any
+) -> str:
     """What became of one manifest entry: ``open``, ``rolled_back``, ``missing`` or ``void``.
 
     The rollback's own mark counts first. Rollbacks before 2026-12-26 left none, so the
     rest tells: the ``.backup-<ts>`` is gone and the original is back under its name, or
-    was again when a later batch took the same file (``later``: their ``_source_key``).
-    A file of another size at the converted name is a new one, or the converted one edited
-    since while a rollback stopped before the row: only the row knows.
+    was again when a later batch took the same file (``later``: ``_source_key`` -> what
+    those batches made of it). A file at the converted name is then theirs, or what a
+    rollback could not delete; one of another size is a new one, or the converted one
+    edited since while a rollback stopped before the row: only the row knows.
     ``missing`` = neither is there (originals deleted, drive not connected), a rollback
     has nothing to put back. ``void`` = the batch itself undid the track (row not written).
     """
@@ -1096,27 +1115,32 @@ def _entry_state(track: Any, target_ext: str, later: AbstractSet[Any], live_db: 
         return "missing"
     if _is_there(backup):
         return "open"
-    if _source_key(track) in later:
-        return "rolled_back"
-    if not _is_there(original):
+    retaken = later.get(_source_key(track))
+    if retaken is None and not _is_there(original):
         return "missing"
     converted = _converted_path(track, original, target_ext)
     if converted is None or converted == original or not _is_there(converted):
         return "rolled_back" if track.get("new") else "void"
+    if retaken is not None and os.path.normcase(str(converted)) in retaken:
+        return "rolled_back"  # that batch's file: none converts onto an existing one
     try:
         size = orig.get("audio_size")
-        if size is not None and original.stat().st_size != size:
+        if size is not None and _is_there(original) and original.stat().st_size != size:
             return "missing"  # another file took the original's name
         if not _not_the_batch_file(converted, _target_size(track)):
-            return "open"  # beside its original: a rollback could not finish
+            return "open"  # a rollback could not delete it
     except OSError:
         return "open"
+    if retaken is not None:
+        return "rolled_back"  # the row was on the original again when that batch took it
     return "open" if _row_may_be_on(live_db, track, converted) else "rolled_back"
 
 
-def _batch_state(manifest: dict[str, Any], later: AbstractSet[Any], live_db: Any) -> dict[str, Any]:
+def _batch_state(
+    manifest: dict[str, Any], later: Mapping[Any, AbstractSet[str]], live_db: Any
+) -> dict[str, Any]:
     """``status`` of a batch (open / partly_rolled_back / rolled_back) and its counts."""
-    ext = str(TARGET_CONFIG.get(str(manifest.get("target")), {}).get("ext") or "")
+    ext = _target_ext(manifest)
     states = Counter(_entry_state(t, ext, later, live_db) for t in manifest.get("tracks") or [])
     left = states["open"] + states["missing"]
     if not left:
@@ -2165,6 +2189,8 @@ class FormatSwapEngine:
         ``skipped``. A second run only finishes what an earlier one left (a
         failed row write, a converted file it could not delete); a file that
         took the converted name since is not the batch's and stays (skipped).
+        A converted file edited while the row waited for that second run stays
+        too, listed in ``kept``: the row goes back, the edited file is not deleted.
         ``tracks_done`` counts the entries handled: Rekordbox starting
         mid-rollback stops it (``aborted``), the rest stay untouched.
         A finished track gets ``rolled_back_at`` in the manifest (``list_manifests``).
@@ -2204,11 +2230,12 @@ class FormatSwapEngine:
             "audio_restored": 0,
             "target_deleted": 0,
             "skipped": [],
+            "kept": [],
             "aborted": False,
             # master.db snapshot of the batch: manual emergency backup (README.txt)
             "emergency_backup_dir": str(mp.parent),
         }
-        target_ext = str(TARGET_CONFIG.get(str(manifest.get("target")), {}).get("ext") or "")
+        target_ext = _target_ext(manifest)
         with _engine_lock:
             rbox_db = self.live_db.db
             for track in tracks:
@@ -2220,6 +2247,9 @@ class FormatSwapEngine:
                     tid = track.get("id") if isinstance(track, dict) else None
                     summary["skipped"].append({"id": str(tid), "reason": done["skip"]})
                     logger.warning("rollback: track %s left as it is: %s", tid, done["skip"])
+                if done["kept"]:
+                    summary["kept"].append({"id": str(track["id"]), "reason": done["kept"]})
+                    logger.warning("rollback: track %s is back: %s", track["id"], done["kept"])
                 if done["abort"]:
                     summary["aborted"] = True
                     break
@@ -2250,8 +2280,9 @@ class FormatSwapEngine:
             "audio_restored": 0,
             "target_deleted": 0,
             "skip": None,
+            "kept": None,
             "abort": False,
-            "finished": False,  # original back, converted file gone
+            "finished": False,  # original back, converted file gone or kept
         }
         try:
             cid = str(track["id"])
@@ -2266,6 +2297,7 @@ class FormatSwapEngine:
         target_size = _target_size(track)
 
         on_original = False
+        keep: str | None = None
         try:
             with db_lock():
                 row: Any = rbox_db.get_content_by_id(cid)
@@ -2296,9 +2328,9 @@ class FormatSwapEngine:
                         done["skip"] = f"{original.name} is another file now"
                         return done
                     if converted is not None and leftover:
-                        foreign = _not_the_batch_file(converted, target_size)
-                        if foreign:
-                            done["skip"] = foreign
+                        keep = _not_the_batch_file(converted, target_size)
+                        if keep and not (on_converted and track.get("row_pending")):
+                            done["skip"] = keep
                             return done
                 if on_converted:
                     # Provisional entries of older manifests carry no type/size.
@@ -2318,6 +2350,7 @@ class FormatSwapEngine:
                         if col in orig:
                             setattr(row, col, orig[col])
                     rbox_db.update_content(row)
+                    track.pop("row_pending", None)
                     done["rows_restored"] = 1
                     on_original = True
         except OSError as e:
@@ -2330,13 +2363,16 @@ class FormatSwapEngine:
             done["skip"] = f"row not reset: {e}"
             if done["audio_restored"] and converted is not None:
                 _note_leftover(track, converted)
+                track["row_pending"] = True  # the next run may reset it past an edit
             done["abort"] = "Rekordbox is running" in str(e)
             return done
 
         # Here the row is on the original again (or gone) and the original is back.
         if on_original:
             self._sync_cached_row(cid, str(orig["folder_path"]), orig)
-        if converted is not None and converted != original and converted.exists():
+        if keep:
+            done["kept"] = keep
+        elif converted is not None and converted != original and converted.exists():
             try:
                 converted.unlink()
                 done["target_deleted"] = 1
@@ -2345,7 +2381,9 @@ class FormatSwapEngine:
                 logger.warning("rollback: converted file %s not deleted: %s", converted, e)
                 _note_leftover(track, converted)
         self._restore_origin(original, cid, track.get("origin"))
-        done["finished"] = converted is None or converted == original or not converted.exists()
+        done["finished"] = (
+            bool(keep) or converted is None or converted == original or not converted.exists()
+        )
         return done
 
     @staticmethod
@@ -2374,7 +2412,7 @@ class FormatSwapEngine:
         if not base.exists():
             return []
         out: list[dict[str, Any]] = []
-        later: set[Any] = set()  # what the batches seen so far, all newer, converted
+        later: dict[Any, set[str]] = {}  # what the batches seen so far, all newer, converted
         for sub in sorted(base.iterdir(), reverse=True):
             if not sub.is_dir():
                 continue
@@ -2398,5 +2436,5 @@ class FormatSwapEngine:
                         "snapshot_bytes": _snapshot_bytes(sub),
                     }
                 )
-                later.update(filter(None, map(_source_key, m.get("tracks") or [])))
+                _note_taken(m, later)
         return out

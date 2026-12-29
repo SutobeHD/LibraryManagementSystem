@@ -9,4 +9,6 @@
     rolled back, and how big its database snapshot is. A batch that is fully rolled back can
     no longer be picked.
   - Fixed: A rollback that stopped halfway (Rekordbox started, database locked, file in use)
-    could not be finished when the converted file had been edited after the conversion.
+    could not be finished when the converted file had been edited after the conversion. An
+    edit made while the rollback waited no longer blocks it either: the track goes back to
+    its original, the edited file stays on disk and is named in the message.

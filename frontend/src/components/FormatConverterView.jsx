@@ -269,7 +269,7 @@ const FormatConverterView = () => {
             if (kind === 'success') {
                 toast.success(message);
             } else {
-                toast.addToast(message, 'error', TOAST_DURATION_LONG_MS);
+                toast.addToast(message, kind, TOAST_DURATION_LONG_MS);
             }
             await fetchManifests();
             setRollbackTarget('');
