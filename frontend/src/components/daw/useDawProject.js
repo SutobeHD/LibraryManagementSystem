@@ -122,10 +122,11 @@ export default function useDawProject({
     }, [save]);
 
     // A load was refused: its track must not stay the active one, or picking it again does
-    // nothing.
+    // nothing. With nothing open there is none: the blank trackMeta would hide the empty state.
     const keepOpenTrack = useCallback(() => {
-        skipNextAutoLoad.current = stateRef.current.trackMeta;
-        setActiveTrack(stateRef.current.trackMeta);
+        const open = stateRef.current.sourceBuffer ? stateRef.current.trackMeta : null;
+        skipNextAutoLoad.current = open;
+        setActiveTrack(open);
     }, [setActiveTrack]);
 
     const { asking, startPick, mayReplace, mayLoadTrack } = useUnsavedGuard({

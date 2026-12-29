@@ -77,7 +77,7 @@ const useDaw = () => {
         keepOpenTrack,
         hasInitialized,
     });
-    return { state, dispatch, setActive, setRow, dropRow, ...project };
+    return { state, activeTrack, dispatch, setActive, setRow, dropRow, ...project };
 };
 
 const audioOf = (title) => `C:/Music/${title}.flac`;
@@ -106,6 +106,10 @@ const openEditor = async () => {
     return {
         get state() {
             return hook.current.state;
+        },
+        // DawLayout shows the timeline with one, "No Project Loaded" without
+        get activeTrack() {
+            return hook.current.activeTrack;
         },
         dispatch: (type, payload) => hook.current.dispatch({ type, payload }),
         // Double click in the DAW browser
@@ -910,9 +914,32 @@ test('unload before the first track has opened leaves the Studio empty and usabl
     decoded();
     await settle();
     assert.equal(daw.state.sourceBuffer, null);
+    assert.equal(daw.activeTrack, null);
     noLoadingToast();
     await daw.clickRow(trackRow('Ccc'));
     assert.equal(openFile(daw), audioOf('Ccc'));
+});
+
+test('unload with nothing open in the Studio: the empty state stays, the next pick opens', async () => {
+    const daw = await openEditor();
+    assert.equal(daw.activeTrack, null);
+    await daw.unload();
+    assert.equal(daw.activeTrack, null);
+    await daw.clickRow(trackRow('Bbb'));
+    assert.equal(openFile(daw), audioOf('Bbb'));
+    await daw.unload(); // an open track stays the active one
+    assert.equal(daw.activeTrack, daw.state.trackMeta);
+});
+
+test('a first load that fails leaves the empty state, the same row can be picked again', async () => {
+    const daw = await openEditor();
+    const row = trackRow('Bbb');
+    engine.missing.add(audioOf('Bbb'));
+    await daw.clickRow(row);
+    assert.equal(daw.activeTrack, null);
+    engine.missing.clear();
+    await daw.clickRow(row);
+    assert.equal(openFile(daw), audioOf('Bbb'));
 });
 
 test('unload while Save, the answer for a pick, writes: saved, nothing is loaded', async () => {
