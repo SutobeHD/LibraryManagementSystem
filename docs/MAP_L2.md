@@ -8822,6 +8822,14 @@ Tag writes keep an exact copy first, rewrite atomically and respect the size cap
 - `test_restore_refuses_a_damaged_copy()`
 - `test_restore_without_a_copy_is_a_no_op()`
 
+### `tests/test_thread_connection_path.py`
+
+A cached per-thread SQLite connection belongs to the file it was opened on.
+
+- `worker()` — One thread that lives for the whole test, like a pooled request worker.
+- `test_a_surviving_thread_follows_the_database_path()`
+- `test_an_unchanged_path_keeps_the_connection()`
+
 ### `tests/test_track_batch_tags.py`
 
 PATCH /api/tracks/batch writes the audio-file tags like the single-track edit.
