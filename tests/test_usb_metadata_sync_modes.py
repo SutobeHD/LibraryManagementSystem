@@ -16,6 +16,7 @@ import shutil
 import sys
 import tempfile
 import weakref
+import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1026,7 +1027,6 @@ def test_live_rekordbox_xml_takes_the_kept_bpm_in_its_own_unit(tmp_path, monkeyp
     """Live rekordbox.xml reads master.db itself: the kept BPM comes from the overlay and
     must print as plain BPM like every other track (rbox `bpm` = BPM x100)."""
     import types
-    import xml.etree.ElementTree as ET
 
     from tests.test_usb_lookup_batching import FakeMasterDb
 
@@ -1064,6 +1064,249 @@ def test_live_rekordbox_xml_takes_the_kept_bpm_in_its_own_unit(tmp_path, monkeyp
         for t in ET.parse(usb / "PIONEER" / "rekordbox.xml").iter("TRACK")
     }
     assert got == {"1": ("130.50", "204"), "2": ("128.00", "51")}
+
+
+# ── rekordbox.xml written by an older version ────────────────────────────
+
+BOTH = ["library_one", "library_legacy"]
+
+
+class _XmlMasterDb:
+    """master.db as the rekordbox.xml writer reads it: the rows of the rig's library."""
+
+    def __init__(self, source: _LiveSource) -> None:
+        self._source = source
+
+    def get_contents(self) -> list:
+        return [
+            SimpleNamespace(
+                id=t["id"],
+                title=t["title"],
+                artist_id=t["artist"],
+                album_id=t["album"],
+                genre_id=t["genre"],
+                key_id=t["key"],
+                length=t["duration_ms"] // 1000,
+                bpm=round(t["bpm"] * 100),
+                rating=t.get("rating") or 0,
+                color_id=t.get("color_id"),
+                commnt=t.get("comment") or "",
+                folder_path=t["path"],
+                file_name_l=Path(t["path"]).name,
+            )
+            for t in self._source.tracks
+        ]
+
+    def get_playlist_contents(self, pid: str) -> list:
+        ids = next(p["track_ids"] for p in self._source.playlists if p["id"] == pid)
+        return [c for c in self.get_contents() if c.id in ids]
+
+    def get_playlist_by_id(self, pid: str) -> SimpleNamespace:
+        return next(SimpleNamespace(**p) for p in self._source.playlists if p["id"] == pid)
+
+    def _names(self, key: str) -> list:
+        return [
+            SimpleNamespace(id=n, name=n) for n in sorted({t[key] for t in self._source.tracks})
+        ]
+
+    def get_artists(self) -> list:
+        return self._names("artist")
+
+    def get_albums(self) -> list:
+        return self._names("album")
+
+    def get_genres(self) -> list:
+        return self._names("genre")
+
+    def get_keys(self) -> list:
+        return self._names("key")
+
+
+def _xml(stick: Path) -> dict[str, tuple[str | None, str | None, str | None]]:
+    """TrackID -> (Rating, Genre, Colour) of the stick's rekordbox.xml."""
+    root = ET.parse(stick / "PIONEER" / "rekordbox.xml").getroot()
+    return {
+        str(t.get("TrackID")): (t.get("Rating"), t.get("Genre"), t.get("Colour"))
+        for t in root.iterfind("COLLECTION/TRACK")
+    }
+
+
+def _set_baseline(stick: Path, **fields) -> None:
+    """Change the stick's baseline; None drops a field."""
+    data = {**_baseline(stick), **fields}
+    (stick / "PIONEER" / mds.BASELINE_NAME).write_text(
+        json.dumps({k: v for k, v in data.items() if v is not None}), encoding="utf-8"
+    )
+
+
+@pytest.fixture
+def old_stick(rig, monkeypatch):
+    """The rig after a normal sync with both library types by the app before
+    fix/usb-xml-values: Rating 0-5, no Genre, no Colour, no format in the baseline."""
+    monkeypatch.setattr(rbox, "MasterDb", lambda _path: _XmlMasterDb(rig.source))
+    monkeypatch.setattr(usb_manager.time, "sleep", lambda _s: None)
+    rig.source.tracks[0].update(rating=4, color_id="5")
+    rig.source.tracks[1].update(rating=1)
+    last = list(rig.engine.sync_playlists(rig.profile, ["all"], BOTH))[-1]
+    assert last["stage"] == "complete", last
+    assert _baseline(rig.stick)["xml_format"] == mds.XML_FORMAT  # a normal sync records it
+    path = rig.stick / "PIONEER" / "rekordbox.xml"
+    tree = ET.parse(path)
+    for t in tree.getroot().iterfind("COLLECTION/TRACK"):
+        t.set("Rating", str(int(t.get("Rating", "0")) // 51))
+        t.attrib.pop("Genre", None)
+        t.attrib.pop("Colour", None)
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+    legacy = {**_baseline(rig.stick)["legacy"], mds.LEGACY_XML: mds._file_sig(path)}
+    _set_baseline(rig.stick, legacy=legacy, xml_format=None)
+    assert _xml(rig.stick)["1000"] == ("4", None, None)
+
+    def run(mode="manual", main="pc", types=BOTH, dry_run=False) -> dict:
+        opts = SyncOptions.parse(mode, main, None, dry_run)
+        return list(rig.engine.sync_metadata(rig.profile, types, opts))[-1]
+
+    rig.sync = run
+    return rig
+
+
+OLD_XML = "rekordbox.xml written by an older version of this app"
+
+
+@pytest.mark.parametrize("mode", ["manual", "smart"])
+def test_an_old_rekordbox_xml_is_renewed_once(old_stick, mode) -> None:
+    rig, t = old_stick, old_stick.source.tracks
+    before = _files(rig.stick)
+    preview = rig.sync(mode, dry_run=True)
+    assert preview["plan"]["rewrite_reasons"] == [OLD_XML]
+    assert _files(rig.stick) == before
+
+    done = rig.sync(mode)
+
+    assert done["stage"] == "complete", done
+    assert done["plan"]["rewrite_reasons"] == [OLD_XML]
+    assert done["plan"]["conflicts"] == 0 and rig.lib.writes == []
+    got = _xml(rig.stick)
+    assert got["1000"] == ("204", "Techno", "0x00FF00")
+    assert got["1001"] == ("51", "Techno", None)
+    after = _files(rig.stick)
+    assert {k: v for k, v in after.items() if k.startswith("Contents")} == {
+        k: v for k, v in before.items() if k.startswith("Contents")
+    }
+
+    assert rig.sync(mode)["message"].startswith("Nothing to write")
+    assert _files(rig.stick) == after
+
+    # The agreed values survived: a change on either side is still told apart.
+    rig.lib.edit(t[2]["id"], rating=3)
+    _edit_stick(rig.stick, "Track 0003", dj_comment="cdj note")
+    done = rig.sync("smart")
+    assert (done["plan"]["to_stick"], done["plan"]["to_pc"]) == ({"ratings": 1}, {"tags": 1})
+    assert done["plan"]["conflicts"] == 0 and OLD_XML not in done["plan"]["rewrite_reasons"]
+    assert rig.lib.writes == [(t[3]["id"], {"Comment": "cdj note"})]
+    assert _rows(rig.stick)["Track 0002"]["rating"] == 3
+    assert _xml(rig.stick)["1002"][0] == "153"
+
+
+def test_changes_are_told_apart_in_the_run_that_renews_the_file(old_stick) -> None:
+    rig, t = old_stick, old_stick.source.tracks
+    rig.lib.edit(t[2]["id"], rating=3)
+    _edit_stick(rig.stick, "Track 0003", dj_comment="cdj note")
+    rig.lib.edit(t[4]["id"], when=FUTURE, rating=5)  # both sides: the newer one wins
+    _edit_stick(rig.stick, "Track 0004", rating=2)
+
+    done = rig.sync("smart")
+
+    plan = done["plan"]
+    assert (plan["to_stick"], plan["to_pc"]) == ({"ratings": 2}, {"tags": 1}), plan
+    assert plan["conflicts"] == 1 and OLD_XML in plan["rewrite_reasons"]
+    assert rig.lib.writes == [(t[3]["id"], {"Comment": "cdj note"})]
+    assert {k: v[0] for k, v in _xml(rig.stick).items() if k in ("1002", "1004")} == {
+        "1002": "153",
+        "1004": "255",
+    }
+    assert rig.sync("smart")["message"].startswith("Nothing to write")
+
+
+def test_runs_that_do_not_write_the_file_leave_its_format_old(old_stick) -> None:
+    rig = old_stick
+    before = _files(rig.stick)
+    # USB is Main writes no stick file, and without the XML type there is no file to renew.
+    assert rig.sync(main="usb")["message"].startswith("Nothing to write")
+    assert rig.sync(types=["library_one"])["message"].startswith("Nothing to write")
+    assert _files(rig.stick) == before  # not even the baseline
+
+    rig.lib.edit("1001", rating=2)
+    done = rig.sync(types=["library_one"])
+    assert done["written"]["stick_files"] and OLD_XML not in done["plan"]["rewrite_reasons"]
+    assert "xml_format" not in _baseline(rig.stick)
+    assert _xml(rig.stick)["1001"] == ("1", None, None)
+
+    assert OLD_XML in rig.sync()["plan"]["rewrite_reasons"]
+    assert _xml(rig.stick)["1001"] == ("102", "Techno", None)
+    assert rig.sync()["message"].startswith("Nothing to write")
+
+
+def test_a_failed_or_cancelled_rewrite_is_tried_again(old_stick, monkeypatch) -> None:
+    rig = old_stick
+    old = _baseline(rig.stick)
+
+    def refuse(_path):
+        raise RuntimeError("master.db is locked")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(rbox, "MasterDb", refuse)
+        assert rig.sync()["stage"] == "error"
+    assert _baseline(rig.stick) == old
+
+    run = rig.engine.sync_metadata(rig.profile, BOTH, SyncOptions())
+    next(e for e in run if str(e.get("message", "")).startswith("Legacy: "))
+    run.close()
+    assert _baseline(rig.stick) == old
+
+    assert OLD_XML in rig.sync()["plan"]["rewrite_reasons"]
+    assert _baseline(rig.stick)["xml_format"] == mds.XML_FORMAT
+
+
+def test_the_format_of_a_newer_app_is_no_reason_and_stays(old_stick) -> None:
+    rig, newer = old_stick, mds.XML_FORMAT + 1
+    _set_baseline(rig.stick, xml_format=newer)
+    before = _files(rig.stick)
+    assert rig.sync()["message"].startswith("Nothing to write")
+    assert _files(rig.stick) == before
+
+    rig.lib.edit("1002", rating=3)
+    done = rig.sync()
+    assert done["written"]["stick_files"] and OLD_XML not in done["plan"]["rewrite_reasons"]
+    assert _baseline(rig.stick)["xml_format"] == newer
+
+
+def test_a_missing_file_and_a_foreign_baseline_follow_their_own_rule(old_stick) -> None:
+    rig = old_stick
+    (rig.stick / "PIONEER" / "rekordbox.xml").unlink()
+    done = rig.sync()
+    assert done["plan"]["rewrite_reasons"] == [OLD_XML, "rekordbox.xml missing on the stick"]
+    assert _xml(rig.stick)["1000"] == ("204", "Techno", "0x00FF00")
+    assert rig.sync()["message"].startswith("Nothing to write")
+
+    _set_baseline(rig.stick, library="another library", xml_format=None)
+    done = rig.sync()
+    assert done["plan"]["rewrite_reasons"] == ["no baseline (other_library)"]
+    assert _baseline(rig.stick)["xml_format"] == mds.XML_FORMAT
+    assert rig.sync()["message"].startswith("Nothing to write")
+
+
+def test_a_stick_with_only_rekordbox_xml_gets_the_format(old_stick) -> None:
+    rig = old_stick
+    _db(rig.stick).unlink()
+    assert rig.sync()["stage"] == "complete"
+    assert _xml(rig.stick)["1000"] == ("204", "Techno", "0x00FF00")
+    assert _baseline(rig.stick)["xml_format"] == mds.XML_FORMAT
+    assert rig.sync()["message"].startswith("Nothing to write")
+
+
+@pytest.mark.parametrize("value", [None, "1", 1.0, True, [1]])
+def test_an_unreadable_format_counts_as_old(value) -> None:
+    assert mds._xml_format({"xml_format": value}) == 0
 
 
 # ── route ────────────────────────────────────────────────────────────────
