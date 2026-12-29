@@ -178,6 +178,19 @@ test('inside a folder intelligent lists are skipped and named', async () => {
     );
 });
 
+test('tracks stored on a folder itself, in none of its lists, are counted in the text', async () => {
+    // Live mode answers a folder with the tracks of its lists plus its own rows.
+    const api = fakeApi({ lists: { f: ['1', '2', '8', '9'], a: ['1', '2'] } });
+    const r = await copy(folder('f', 'F', [list('a', 'A')]), api);
+    assert.equal(r.type, 'info');
+    assert.equal(
+        r.text,
+        '"F" nicht vollständig dupliziert. ' +
+            'Direkt im Ordner statt in einer Liste, nicht kopiert: 2 Tracks'
+    );
+    assert.equal(api.posts.length, 2);
+});
+
 test('many skipped lists: the first names, then a count', async () => {
     const children = Array.from({ length: PLAYLIST_COPY_MAX_NAMES + 3 }, (_, i) =>
         rbSmart(`s${i}`, `S${i}`)

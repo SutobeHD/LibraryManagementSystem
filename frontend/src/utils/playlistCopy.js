@@ -72,6 +72,7 @@ const create = async (api, url, body) => {
 
 const copyTracks = async (node, name, parentId, { api, sleep, run }) => {
     const wanted = await readTrackIds(api, node.ID, sleep);
+    wanted.forEach((id) => run.seen.add(id));
     const newId = await create(api, '/api/playlists/create', {
         name,
         parent_id: parentId,
@@ -155,9 +156,12 @@ export async function duplicatePlaylist(node, api, { onStart, sleep } = {}) {
     const copyName = `${node.Name} (Kopie)`;
     const inFolder = isFolder(node) ? listsIn(node) : [];
     const skipped = inFolder.filter(isRekordboxSmartList).map((n) => n.Name);
-    const run = { current: copyName, created: false, lists: 0, differs: [] };
+    const run = { current: copyName, created: false, lists: 0, differs: [], seen: new Set() };
+    let inFolderView = [];
     let error = null;
     try {
+        // Live mode shows the lists of a folder together with rows stored on the folder itself.
+        if (isFolder(node)) inFolderView = await readTrackIds(api, node.ID, sleep);
         await copyNode(node, copyName, node.ParentID || 'ROOT', { api, sleep, run });
     } catch (err) {
         error = err;
@@ -177,6 +181,10 @@ export async function duplicatePlaylist(node, api, { onStart, sleep } = {}) {
     }
     if (skipped.length) {
         notes.push(`Intelligente Listen von Rekordbox nicht kopiert: ${nameList(skipped)}`);
+    }
+    const loose = inFolderView.filter((id) => !run.seen.has(id)).length;
+    if (loose && !error) {
+        notes.push(`Direkt im Ordner statt in einer Liste, nicht kopiert: ${loose} Tracks`);
     }
     if (error) {
         const total = inFolder.length - skipped.length;
