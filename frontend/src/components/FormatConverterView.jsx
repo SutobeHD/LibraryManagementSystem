@@ -29,6 +29,7 @@ import {
     Undo2,
     FileText,
 } from 'lucide-react';
+import { announceRollback } from '../api/announceRows';
 import api from '../api/api';
 import { TOAST_DURATION_LONG_MS } from '../config/constants';
 import { useTaskPolling } from '../hooks/useTaskPolling';
@@ -264,6 +265,7 @@ const FormatConverterView = () => {
             const res = await api.post('/api/library/format-swap/rollback', {
                 manifest_filename: rollbackTarget,
             });
+            announceRollback();
             const { kind, message } = rollbackToast(res.data);
             if (kind === 'success') {
                 toast.success(message);
@@ -274,6 +276,7 @@ const FormatConverterView = () => {
             setRollbackTarget('');
         } catch (err) {
             console.error('[FormatConverter] rollback failed', err);
+            announceRollback(err);
             toast.error(`Rollback failed: ${err.response?.data?.detail || err.message}`);
         } finally {
             setRollbackLoading(false);
