@@ -8,6 +8,7 @@ previous database file after the path had changed.
 from __future__ import annotations
 
 import sqlite3
+import threading
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -133,3 +134,27 @@ def test_an_open_store_follows_lms_data_dir_without_touching_the_folder(
         assert _file_of(conn).parent == tmp_path / "second"
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize("store", [auth_db, artist_schema], ids=lambda module: module.__name__)
+def test_threads_that_open_a_new_file_together_all_get_it(
+    store: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SQLite does not wait for the lock of the first switch to WAL: one thread at a time."""
+    threads, rounds = 6, 10
+    start = threading.Barrier(threads, timeout=30)
+
+    def _open() -> None:
+        start.wait()
+        store._connect()
+
+    with ThreadPoolExecutor(max_workers=threads) as pool:
+        for n in range(rounds):
+            monkeypatch.setattr(store, "_db_path", lambda n=n: tmp_path / f"{n}.db")
+            opened = [pool.submit(_open) for _ in range(threads)]
+            assert [str(f.exception()) for f in opened if f.exception()] == []
+        closed = [
+            pool.submit(lambda: (start.wait(), store._local.conn.close())) for _ in range(threads)
+        ]
+        for f in closed:
+            f.result()
