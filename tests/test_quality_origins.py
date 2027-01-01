@@ -474,18 +474,15 @@ def test_record_without_origin_drops_an_old_one_and_never_raises(
     monkeypatch.setattr(store, "get_origin", locked)
     monkeypatch.setattr(store, "all_origins", locked)
     origins.record(str(f), "7", MP3_320)
-    assert origins.limiting_kbps() == {}
+    assert scanner.library_origins([{"ID": "7", "path": str(f)}]) == {}
 
 
-def test_limiting_kbps_lists_mp3_and_other_low_origins(qstore: Path, tmp_path: Path) -> None:
-    lossy = {
+def test_limiting_kbps_lists_mp3_and_other_low_origins() -> None:
+    known = {
         "mp3_320": Origin("mp3", 320),
         "aac_128": Origin("aac", 128),  # C
         "opus_64": Origin("opus", 64),  # D
         "aac_256": Origin("aac", 256),  # B: no low quality
         "unknown": Origin("aac", None),
     }
-    for seed, (name, origin) in enumerate(lossy.items()):
-        origins.record(str(_aiff(tmp_path / f"{name}.aiff", seed=seed)), None, origin)
-    listed = {Path(k).stem: kbps for k, kbps in origins.limiting_kbps().items()}
-    assert listed == {"mp3_320": 320, "aac_128": 128, "opus_64": 64}
+    assert origins.limiting_kbps(known) == {"mp3_320": 320, "aac_128": 128, "opus_64": 64}

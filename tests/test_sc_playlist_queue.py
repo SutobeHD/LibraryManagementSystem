@@ -18,7 +18,7 @@ import pytest
 
 from app import database, download_registry, soundcloud_api, soundcloud_auth
 from app import soundcloud_downloader as dl
-from app.quality_audit import origins, store
+from app.quality_audit import origins, scanner, store
 from app.sc_library_link import LibraryIndex
 from app.slot_queue import SlotQueue
 
@@ -309,6 +309,26 @@ def _library(tmp_path: Path, **over: Any) -> LibraryIndex:
 _SC = {"title": "night drive", "artist": "LENA K", "duration_ms": 201_500}
 
 
+def _again(index: LibraryIndex) -> LibraryIndex:
+    """The same library at the next playlist request."""
+    scanner.clear_caches()
+    fresh = LibraryIndex({})
+    fresh._by_key = index._by_key
+    return fresh
+
+
+def _pcm(path: Path, seed: int = 0, tag: bytes = b"") -> Path:
+    """An AIFF with its own audio per ``seed``; ``tag`` is a text chunk in front of it."""
+    audio = random.Random(seed).randbytes(200_000)
+    chunks = b"".join(
+        name + struct.pack(">I", len(data)) + data
+        for name, data in ((b"COMM", bytes(18)), (b"NAME", tag), (b"SSND", bytes(8) + audio))
+        if data
+    )
+    path.write_bytes(b"FORM" + struct.pack(">I", len(chunks) + 4) + b"AIFF" + chunks)
+    return path
+
+
 @pytest.mark.parametrize(
     ("over", "asked", "hit"),
     [
@@ -380,16 +400,56 @@ def test_an_mp3_inside_a_wav_counts_with_its_real_rate(tmp_path, tag, kbps, hit)
 def origin_store(tmp_path, monkeypatch):
     monkeypatch.setenv(store.ENV_DB_PATH, str(tmp_path / "quality.db"))
     store.close()
+    scanner.clear_caches()
     yield
     store.close()
+
+
+def test_an_mp3_of_256_kbps_inside_a_wav_survives_the_whole_second_of_its_row(tmp_path) -> None:
+    """200.6 s stored as 201: size / length says 255."""
+    index = _library(tmp_path, name="a.wav", Bitrate=1411, TotalTime=201.0)
+    (tmp_path / "a.wav").write_bytes(_wav_bytes(0x55, 256, 200.6))
+    assert index.find(**_SC) is not None
+    (tmp_path / "a.wav").write_bytes(_wav_bytes(0x55, 224, 200.6))
+    assert _again(index).find(**_SC) is None
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"",
+        b"garbage" * 1_000_000,
+        b"RIFF\x00\x00\x00\x00WAVE",
+        _wav_bytes(0x01, 1411, 0),  # a header and no audio
+        _wav_bytes(0x01, 1411, 2.0),  # 2 of 200 s
+        None,
+    ],
+    ids=["empty", "garbage", "no-format", "no-audio", "cut-off", "gone"],
+)
+def test_a_wav_that_holds_no_audio_is_a_miss(tmp_path, content) -> None:
+    index = _library(tmp_path, name="a.wav", Bitrate=1411)
+    if content is None:
+        (tmp_path / "a.wav").unlink()
+    else:
+        (tmp_path / "a.wav").write_bytes(content)
+    assert index.find(**_SC) is None
 
 
 @pytest.mark.parametrize(
     ("name", "origin", "rate"),
     [
         ("a.aiff", ("mp3", 128), None),
+        ("a.aiff", ("mp3", 224), None),
+        ("a.aiff", ("mp3", 255), 255),  # 256, estimated from size and whole seconds
         ("a.aiff", ("mp3", 320), 320),
-        ("a.aiff", ("aac", 256), 1411),  # no gain in the stream: as good as it gets
+        ("a.aiff", ("mp3", None), None),
+        ("a.aiff", ("aac", 192), None),  # tier B, but below the stream
+        ("a.aiff", ("aac", 230), None),
+        ("a.aiff", ("aac", 248), 248),
+        ("a.aiff", ("aac", None), None),
+        ("a.aiff", ("opus", 128), None),
+        ("a.aiff", ("aac", 256), 256),  # no gain in the stream: as good as it gets
+        ("a.m4a", ("mp3", 245), None),  # the MP3 decides by the limit for MP3
         ("a.aiff", None, 1411),
         ("a.m4a", ("mp3", 128), None),  # Apple Lossless made from an MP3
         ("a.mp3", ("mp3", 128), None),  # encoded up to 320
@@ -407,6 +467,67 @@ def test_a_file_made_from_a_lossy_one_counts_with_the_rate_of_its_original(
         origins.record(str(file), "77", origins.Origin(*origin, "old.mp3"))
     found = index.find(**_SC)
     assert (found.bitrate if found else None) == rate
+
+
+def _aiff_library(path: Path, tid: str = "77") -> LibraryIndex:
+    row = {"Title": "Night Drive", "Artist": "Lena K", "TotalTime": 200.0, "Bitrate": 1411}
+    return LibraryIndex({tid: {**row, "path": str(path)}})
+
+
+def test_a_purchased_file_in_the_place_of_a_converted_one_counts(tmp_path, origin_store) -> None:
+    file = _pcm(tmp_path / "a.aiff", seed=1)
+    origins.record(str(file), "77", origins.Origin("mp3", 128, "a.mp3"))
+    assert _aiff_library(file).find(**_SC) is None
+    _pcm(file, seed=2)
+    scanner.clear_caches()
+    assert _aiff_library(file).find(**_SC) is not None
+
+
+def test_a_converted_file_stays_one_after_a_tag_write_or_a_rename(tmp_path, origin_store) -> None:
+    file = _pcm(tmp_path / "a.aiff", seed=1)
+    origins.record(str(file), "77", origins.Origin("mp3", 128, "a.mp3"))
+    _pcm(file, seed=1, tag=b"a longer title")
+    scanner.clear_caches()
+    assert _aiff_library(file).find(**_SC) is None
+    new = file.rename(tmp_path / "b.aiff")
+    assert _aiff_library(new).find(**_SC) is None
+
+
+def test_an_original_beside_the_file_counts_without_a_record(tmp_path, origin_store) -> None:
+    """Converted before the app kept records: only the ``.backup-`` file tells."""
+    file = _pcm(tmp_path / "a.aiff")
+    with (tmp_path / "a.mp3.backup-20260501-100000").open("wb") as f:
+        f.truncate(128 * 125 * 200)
+    assert _aiff_library(file).find(**_SC) is None
+
+
+def test_a_prepared_index_answers_without_reading_the_store_again(
+    tmp_path, origin_store, monkeypatch
+) -> None:
+    """``find`` runs on the event loop, ``prepare`` in a thread before it."""
+    file = _pcm(tmp_path / "a.aiff")
+    origins.record(str(file), "77", origins.Origin("mp3", 320, "a.mp3"))
+    index = _aiff_library(file)
+    reads, read = [], store.all_origins
+    monkeypatch.setattr(store, "all_origins", lambda: reads.append(1) or read())
+    other = {"title": "Other", "artist": "Nobody", "duration_ms": 1000}
+    wanted = {"title": _SC["title"], "artist": _SC["artist"], "duration": _SC["duration_ms"]}
+    index.prepare([{"id": 1}, wanted, {**wanted, "duration": None}, wanted])
+    assert len(reads) == 1
+    found = index.find(**_SC)
+    assert found is not None and found.bitrate == 320 and not found.lossless
+    assert index.find(**other) is None
+    assert len(reads) == 1
+
+
+def test_files_that_cannot_be_checked_are_downloaded(tmp_path, origin_store, monkeypatch) -> None:
+    def broken(*_a: Any) -> None:
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(scanner, "library_origins", broken)
+    index = _aiff_library(_pcm(tmp_path / "a.aiff"))
+    index.prepare([{"title": "Night Drive", "artist": "Lena K", "duration": 200_000}])
+    assert index.find(**_SC) is None
 
 
 def test_a_better_copy_wins_over_a_lossless_file_made_from_an_mp3(tmp_path, origin_store) -> None:

@@ -201,6 +201,37 @@ def _wav_is_lossy(f: BinaryIO) -> bool | None:
     return int.from_bytes(tag, "little") not in _WAV_LOSSLESS if len(tag) == 2 else None
 
 
+@dataclass(frozen=True)
+class WavAudio:
+    """What a ``.wav`` really holds."""
+
+    lossy: bool
+    audio_bytes: int
+    byte_rate: int  # of the format chunk; 0 for an MP3 that is only named ``.wav``
+
+
+def wav_audio(path: str) -> WavAudio | None:
+    """Kind and amount of the audio in a ``.wav``; None when it holds none that can be read."""
+    try:
+        with open(path, "rb") as f:
+            lossy = _wav_is_lossy(f)
+            if lossy is None:
+                return None
+            size = os.fstat(f.fileno()).st_size
+            f.seek(0)
+            if f.read(4) not in (b"RIFF", b"RF64"):
+                return WavAudio(True, size, 0)
+            fmt, data = (find_chunk(f, size, "<", name) for name in (b"fmt ", b"data"))
+            if fmt is None or data is None or not data[1]:
+                return None
+            f.seek(fmt[0] + 8)
+            byte_rate = int.from_bytes(f.read(4), "little")
+    except (OSError, ValueError, struct.error) as e:
+        logger.debug("quality: wav not readable (%s)", type(e).__name__)
+        return None
+    return WavAudio(lossy, data[1], byte_rate) if byte_rate or lossy else None
+
+
 def _ogg_is_lossy(f: BinaryIO) -> bool | None:
     """By the first packet of the first page: FLAC names itself, the rest is lossy."""
     head = f.read(27)

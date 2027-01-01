@@ -3,8 +3,8 @@
 Not the sync matcher (``SoundCloudSyncEngine``, fuzzy from 0.65): a wrong hit here means
 the user never gets the track. So only an equal title AND an equal artist AND two known
 lengths within ``LENGTH_TOLERANCE_S`` count, and only a local file that a SoundCloud stream
-cannot beat (lossless, or at least ``MIN_GOOD_KBPS``). Everything in doubt is a miss, and
-the caller downloads as before.
+cannot beat (lossless, or at least ``MIN_GOOD_KBPS``), by what the file holds and by what it
+was made from. Everything in doubt is a miss, and the caller downloads as before.
 """
 
 from __future__ import annotations
@@ -15,7 +15,10 @@ import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from app.quality_audit.origins import Origin
 
 logger = logging.getLogger(__name__)
 
@@ -23,12 +26,15 @@ logger = logging.getLogger(__name__)
 LENGTH_TOLERANCE_S = 2.0
 #: The best stream SoundCloud serves is 256 kbps AAC (Go+); at this rate it is no gain.
 MIN_GOOD_KBPS = 256
+#: The same for an MP3 rate estimated from size and length: Rekordbox keeps whole seconds, so
+#: an MP3 256 comes out at 255. The next lower rate, 224, and a VBR V0 (~245) stay below.
+MIN_GOOD_ESTIMATED_KBPS = 251
 #: The same for AAC, whose rate is taken from size and length: a file made at 256 kbps comes
 #: out a little lower or higher (248 and up in a real library, AAC 160 with a cover at 205).
 MIN_GOOD_AAC_KBPS = 240
 #: Files whose row holds the PCM rate (1411/1536) whatever the file really has.
 AAC_EXTS = frozenset({".m4a", ".mp4", ".aac"})
-#: ``.m4a`` is not here: AAC or ALAC. ALAC passes on its real rate (``_with_real_rate``).
+#: ``.m4a`` is not here: AAC or ALAC. ALAC passes on its real rate (``_checked``).
 LOSSLESS_EXTS = frozenset({".wav", ".aif", ".aiff", ".flac"})
 
 #: Typographic single/double quotes and en/em dash -> their ASCII form.
@@ -52,35 +58,42 @@ class LibraryHit:
     def lossless(self) -> bool:
         return not self.lossy_audio and self.path.suffix.lower() in LOSSLESS_EXTS
 
-    @property
-    def good_enough(self) -> bool:
-        if self.path.suffix.lower() in AAC_EXTS:
-            return self.bitrate >= MIN_GOOD_AAC_KBPS
-        return self.lossless or self.bitrate >= MIN_GOOD_KBPS
 
-
-def _with_real_rate(hit: LibraryHit, limits: Mapping[str, int]) -> LibraryHit:
-    """``hit`` with the rate its audio really has; 0, so not good enough, when unreadable.
+def _checked(hit: LibraryHit, origin: Origin | None) -> LibraryHit | None:
+    """``hit`` with the rate its audio really has, or None when a stream may beat it.
 
     The row holds the PCM rate for AAC, for an MP3 inside a WAV and for a file converted
-    from a lossy one. ``limits``: ``origins.limiting_kbps()``, the rate of those originals.
+    from a lossy one. ``origin``: that lossy original; one of unknown rate is a miss. A WAV
+    that cannot be read, holds no audio or ends before its row's length is a miss as well.
     """
-    from app.quality_audit import probe, scanner, store  # only when a title matches
+    from app.quality_audit import probe, scanner  # only when a title matches
 
-    path = str(hit.path)
-    if hit.path.suffix.lower() in AAC_EXTS:
-        rate = scanner.aac_file_kbps({"path": path, "TotalTime": hit.length_s})
-        hit = replace(hit, bitrate=rate or 0)
-    elif hit.lossless and probe.is_lossy_file(path):
-        sig = probe.file_signature(path)
-        rate = round(sig[0] * 8 / hit.length_s / 1000) if sig else 0
-        hit = replace(hit, bitrate=rate, lossy_audio=True)
-    limit = limits.get(store.path_key(path))
-    if limit is None:
+    path, ext = str(hit.path), hit.path.suffix.lower()
+    if ext in AAC_EXTS:
+        rate = scanner.aac_file_kbps({"path": path, "TotalTime": hit.length_s}) or 0
+        if rate < MIN_GOOD_AAC_KBPS:
+            return None
+        hit = replace(hit, bitrate=rate)
+    elif ext == ".wav":
+        wav = probe.wav_audio(path)
+        if wav is None:
+            return None
+        if wav.lossy:
+            rate = round(wav.audio_bytes * 8 / hit.length_s / 1000)
+            if rate < MIN_GOOD_ESTIMATED_KBPS:
+                return None
+            hit = replace(hit, bitrate=rate, lossy_audio=True)
+        elif wav.audio_bytes < wav.byte_rate * (hit.length_s - LENGTH_TOLERANCE_S):
+            return None
+    elif not hit.lossless and hit.bitrate < MIN_GOOD_KBPS:
+        return None
+    if origin is None:
         return hit
-    # A lossless row may hold no rate at all; a lossy one without a rate stays unknown.
-    rate = min(hit.bitrate or limit, limit) if hit.lossless else min(hit.bitrate, limit)
-    return replace(hit, bitrate=rate, lossy_audio=True)
+    rate = origin.kbps or 0
+    if rate < (MIN_GOOD_ESTIMATED_KBPS if origin.codec == "mp3" else MIN_GOOD_AAC_KBPS):
+        return None
+    # A lossless row may hold no rate at all.
+    return replace(hit, bitrate=min(hit.bitrate or rate, rate), lossy_audio=True)
 
 
 def _norm(text: object) -> str:
@@ -109,11 +122,16 @@ def _number(value: object) -> float:
 
 
 class LibraryIndex:
-    """The library by (title, artist). Built once per playlist request, then only read."""
+    """The library by (title, artist). Built once per playlist request, then only read.
+
+    ``prepare`` opens the files that come into question, all at once in a thread; ``find``
+    then answers on the event loop.
+    """
 
     def __init__(self, tracks: Mapping[str, Any] | Iterable[Any]) -> None:
         self._by_key: dict[tuple[str, str], list[LibraryHit]] = {}
-        self._limits: dict[str, int] | None = None
+        #: Track id -> the hit by what its file holds, None when that is not good enough.
+        self._judged: dict[str, LibraryHit | None] = {}
         items = tracks.items() if isinstance(tracks, Mapping) else ()
         for tid, track in list(items):
             if not isinstance(track, Mapping):
@@ -143,28 +161,55 @@ class LibraryIndex:
             logger.warning("[SC-DL] library lookup not available: %s", exc)
             return cls({})
 
-    def _origin_limits(self) -> dict[str, int]:
-        """Read with the first title that matches, then kept: one read per playlist."""
-        if self._limits is None:
-            from app.quality_audit import origins
-
-            self._limits = origins.limiting_kbps()
-        return self._limits
-
-    def find(self, *, title: str, artist: str, duration_ms: int | None) -> LibraryHit | None:
-        """The library track to use instead of a download, or None: download."""
+    def _near(self, title: object, artist: object, duration_ms: object) -> list[LibraryHit]:
         length = _number(duration_ms) / 1000
         key = _key(title, artist)
         if key is None or length <= 0:
-            return None
-        near = [
+            return []
+        return [
             h for h in self._by_key.get(key, ()) if abs(h.length_s - length) <= LENGTH_TOLERANCE_S
         ]
-        if not near:
-            return None
-        hits = [
-            h for h in (_with_real_rate(h, self._origin_limits()) for h in near) if h.good_enough
-        ]
+
+    def _judge(self, hits: Iterable[LibraryHit]) -> bool:
+        """Look into the files of ``hits`` not seen yet; whether there were any.
+
+        The origins are brought up to date first (``origins.sync``): a record goes by the
+        audio, so neither a purchased file in the place of a converted one nor a converted
+        file with new tags or a new name counts as the other.
+        """
+        new = {h.track_id: h for h in hits if h.track_id not in self._judged}
+        if not new:
+            return False
+        from app.quality_audit import scanner, store
+
+        self._judged.update(dict.fromkeys(new))
+        try:
+            known = scanner.library_origins(
+                [
+                    {"ID": h.track_id, "path": str(h.path), "TotalTime": h.length_s}
+                    for h in new.values()
+                ]
+            )
+            for tid, h in new.items():
+                self._judged[tid] = _checked(h, known.get(store.path_key(str(h.path))))
+        except Exception as exc:  # as in from_db: what was not looked at is downloaded
+            logger.warning("[SC-DL] library files not checked: %s", exc)
+        return True
+
+    def prepare(self, sc_tracks: Iterable[Mapping[str, Any]]) -> bool:
+        """Judge the files ``find`` will ask for; whether there were any. Opens files: no event
+        loop. ``sc_tracks`` are SoundCloud's own (``title``, ``artist``, ``duration`` in ms)."""
+        return self._judge(
+            h
+            for t in sc_tracks
+            for h in self._near(t.get("title"), t.get("artist"), t.get("duration"))
+        )
+
+    def find(self, *, title: str, artist: str, duration_ms: int | None) -> LibraryHit | None:
+        """The library track to use instead of a download, or None: download."""
+        near = self._near(title, artist, duration_ms)
+        self._judge(near)
+        hits = [h for h in (self._judged[n.track_id] for n in near) if h is not None]
         # Duplicates in the library: the best file, then the first id.
         hits.sort(key=lambda h: (not h.lossless, -h.bitrate, h.track_id))
         # A row whose file is gone would put a dead track into the playlist.

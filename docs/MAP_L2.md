@@ -1580,6 +1580,8 @@ File-side inputs of the quality audit: ffprobe facts, the lossy original, the PC
 - `is_lossless_codec()`
 - `mp4_audio_format()` — Sample entry of an MP4's first audio track ("mp4a", "alac"); None when unreadable.
 - `find_chunk()` — (start, length) of the chunk ``wanted`` in an AIFF (">") or WAV ("<") file.
+- `WavAudio` — What a ``.wav`` really holds.
+- `wav_audio()` — Kind and amount of the audio in a ``.wav``; None when it holds none that can be read.
 - `is_lossy_file()` — Whether ``path`` holds lossy audio; None for an extension that is no known audio.
 - `ProbeInfo` — ffprobe facts of the first audio stream (None = unknown).
 - `  ProbeInfo.to_dict()`
@@ -1867,9 +1869,9 @@ Strict "is this SoundCloud track already in the library?" check for playlist dow
 
 - `LibraryHit` — One library track, with what the download task and the registry row show of it.
 - `  LibraryHit.lossless()`
-- `  LibraryHit.good_enough()`
 - `LibraryIndex` — The library by (title, artist).
 - `  LibraryIndex.from_db()` — Of the loaded library; empty (every lookup a miss) when none is loaded.
+- `  LibraryIndex.prepare()` — Judge the files ``find`` will ask for; whether there were any.
 - `  LibraryIndex.find()` — The library track to use instead of a download, or None: download.
 
 ### `app/security_compare.py`
@@ -7447,6 +7449,7 @@ Library-Health lists (/api/insights/low_quality|lost|no_artwork) answer light ro
 - `test_low_quality_leaves_aac_it_cannot_measure_to_the_row()`
 - `test_low_quality_aac_follows_the_users_threshold()`
 - `test_low_quality_origin_limit_still_lists_a_good_m4a()`
+- `test_low_quality_goes_by_the_file_that_is_there_now()` — A purchased file in the place of a converted one is none, a renamed one still is.
 
 ### `tests/test_library_measure_anlz.py`
 
@@ -8731,7 +8734,14 @@ A playlist download: limited parallel work, no second import, SoundCloud's order
 - `test_an_aac_file_counts_with_its_real_rate()` — Rekordbox stores 1411 for every .m4a, also for one of 96 kbps.
 - `test_an_mp3_inside_a_wav_counts_with_its_real_rate()` — The row says 1411 and the extension lossless; the format tag says MP3.
 - `origin_store()`
+- `test_an_mp3_of_256_kbps_inside_a_wav_survives_the_whole_second_of_its_row()` — 200.6 s stored as 201: size / length says 255.
+- `test_a_wav_that_holds_no_audio_is_a_miss()`
 - `test_a_file_made_from_a_lossy_one_counts_with_the_rate_of_its_original()`
+- `test_a_purchased_file_in_the_place_of_a_converted_one_counts()`
+- `test_a_converted_file_stays_one_after_a_tag_write_or_a_rename()`
+- `test_an_original_beside_the_file_counts_without_a_record()` — Converted before the app kept records: only the ``.backup-`` file tells.
+- `test_a_prepared_index_answers_without_reading_the_store_again()` — ``find`` runs on the event loop, ``prepare`` in a thread before it.
+- `test_files_that_cannot_be_checked_are_downloaded()`
 - `test_a_better_copy_wins_over_a_lossless_file_made_from_an_mp3()`
 - `test_a_library_track_is_linked_and_not_downloaded()`
 - `test_linking_never_holds_up_the_request()` — 60 links in the request took about 10 s, the UI's request timeout.
@@ -8769,6 +8779,7 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `  TestDownloadPlaylistRoute.test_the_jobs_get_a_token_source_and_not_a_token()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
 - `  TestDownloadPlaylistRoute.test_rows_the_gate_works_on_are_no_registry_hits()` — Never imported: the gate retries the import (file there) or downloads anew
+- `  TestDownloadPlaylistRoute.test_library_files_are_looked_at_off_the_event_loop()`
 
 ### `tests/test_sc_sync_missing.py`
 

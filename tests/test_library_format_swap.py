@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi import BackgroundTasks
 
 from app import ffmpeg_resolver as resolver_mod
 from app import library_format_swap as lfs
@@ -2308,7 +2309,7 @@ class TestLossyOrigin:
             tid: {"ID": tid, "path": f.as_posix(), "Bitrate": 1411} for tid, f in files.items()
         }
         monkeypatch.setattr(main, "db", SimpleNamespace(tracks=tracks))
-        listed = json.loads(main.get_low_quality_tracks().body)
+        listed = json.loads(main.get_low_quality_tracks(BackgroundTasks()).body)
         assert [t["ID"] for t in listed] == ["1", "4"]
 
 

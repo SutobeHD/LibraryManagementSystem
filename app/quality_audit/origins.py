@@ -22,7 +22,7 @@ import sqlite3
 import struct
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -462,24 +462,17 @@ def pin() -> int:
     return pinned
 
 
-def limiting_kbps() -> dict[str, int]:
-    """``{path key: kbps}`` of the lossy originals that limit a bitrate list. Never raises.
+def limiting_kbps(known: Mapping[str, Origin]) -> dict[str, int]:
+    """``{path key: kbps}`` of the lossy originals that limit a bitrate list.
 
     For lists that go by the library row's bitrate: the row carries the real rate of the
     new file (1411 for an AIFF), which says nothing about an MP3 128 inside it. An MP3
     always counts. Another codec only in tier C or D: AAC 256 is no low quality, though
-    below a threshold meant for MP3 (320).
+    below a threshold meant for MP3 (320). ``known``: what ``scanner.library_origins`` found
+    for the files as they are now.
     """
-    try:
-        rows = store.all_origins()
-    except (sqlite3.Error, OSError) as e:
-        logger.warning("origins: store not readable err=%s", e)
-        return {}
-    out: dict[str, int] = {}
-    for key, row in rows.items():
-        origin = _origin(row)
-        if origin is None or not origin.kbps:
-            continue
-        if origin.codec == "mp3" or origin.tier in ("C", "D"):
-            out[key] = int(origin.kbps)
-    return out
+    return {
+        key: int(origin.kbps)
+        for key, origin in known.items()
+        if origin.kbps and (origin.codec == "mp3" or origin.tier in ("C", "D"))
+    }
