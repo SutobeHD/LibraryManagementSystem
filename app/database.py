@@ -10,7 +10,7 @@ import time
 import weakref
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Container, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import date
 from functools import lru_cache, wraps
@@ -278,6 +278,17 @@ class _FileList(_FileItem):
     by_location: bool
     #: ``SmartList`` element of the file.
     file_rule: ET.Element | None
+
+
+def _free_id(taken: Container[str], prefix: str = "") -> str:
+    """``prefix`` + the current millisecond, counted up until it is not in ``taken``.
+
+    The clock on Windows moves in steps of about 15 ms, so calls in one step read the same time.
+    """
+    number = int(time.time() * 1000)
+    while f"{prefix}{number}" in taken:
+        number += 1
+    return f"{prefix}{number}"
 
 
 def _unknown_attrs(item: dict[str, Any], known: frozenset[str]) -> dict[str, str]:
@@ -1292,7 +1303,7 @@ class RekordboxXMLDB:
 
     def add_track(self, track_data):
         self._require_open()
-        tid = track_data.get("TrackID") or str(int(time.time() * 1000))
+        tid = track_data.get("TrackID") or _free_id(self.tracks)
         track_data["id"] = tid
         if not track_data.get("StockDate"):
             track_data["StockDate"] = track_data.get("DateAdded") or date.today().isoformat()
@@ -1302,12 +1313,17 @@ class RekordboxXMLDB:
         logger.info(f"Added track {tid} to XML library.")
         return tid
 
+    def _free_playlist_id(self) -> str:
+        """Id for a new list or folder; the caller holds ``_db_write_lock``."""
+        taken = {str(p.get("ID")) for p in self.playlists}
+        return _free_id(taken | self.playlists_tracks.keys(), "pl_")
+
     def create_playlist(self, name, parent_id="ROOT", is_folder=False):
         """Create a new playlist node in the XML library.
         Type "1" = playlist (holds tracks), Type "0" = folder (holds children).
         """
         self._require_open()
-        pid = f"pl_{int(time.time() * 1000)}"
+        pid = self._free_playlist_id()
         node = {
             "ID": pid,
             "Name": name,
@@ -1504,7 +1520,7 @@ class RekordboxXMLDB:
                   "conditions": [{"Field": "8", "Operator": "0", "ValueLeft": "120", "ValueRight": "130", "ValueUnit": "0"}]}
         """
         self._require_open()
-        pid = f"pl_{int(time.time() * 1000)}"
+        pid = self._free_playlist_id()
         node = {
             "ID": pid,
             "Name": name,
