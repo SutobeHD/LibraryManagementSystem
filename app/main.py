@@ -8146,6 +8146,15 @@ def _sc_playlist_track_ids(pid: str) -> list[str]:
     return [str(t.get("ID") or t.get("id") or t.get("TrackID")) for t in tracks]
 
 
+def _sc_entries_without_track(pid: str) -> int:
+    """Entries of a local playlist that name no track of the library. Only XML lists hold any.
+
+    No track, so a merge cannot carry them over; deleting their list would lose them.
+    """
+    count = getattr(db.active_db, "entries_without_track", None)
+    return count(pid) if count else 0
+
+
 def _sc_merge_originals(sources: list[dict], merged_pid: str) -> tuple[dict[str, str], str | None]:
     """The local lists behind ``sources`` as {id: name}, and why none may be deleted.
 
@@ -8186,6 +8195,7 @@ def _sc_carry_over(
                 present.add(tid)
                 added += 1
         after = set(_sc_playlist_track_ids(merged_pid))
+        left_behind = {pid: _sc_entries_without_track(pid) for pid in originals}
     except Exception as e:
         logger.error("op=sc_merge_verify playlist=%s outcome=failed err=%s", merged_pid, e)
         return added, f"Re-read of the playlists failed: {safe_error_message(e)} — originals kept."
@@ -8195,6 +8205,11 @@ def _sc_carry_over(
             return added, (
                 f"Verification FAILED for '{name}': "
                 f"{len(missing)} track(s) absent from merged playlist — originals kept."
+            )
+        if n := left_behind[pid]:
+            return added, (
+                f"'{name}' has {n} {'entry' if n == 1 else 'entries'} whose track is not in the "
+                "library and cannot be merged — originals kept."
             )
     if missing := matched_ids - after:
         return added, (
@@ -8301,8 +8316,9 @@ async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
     Merge multiple SoundCloud playlists into one local playlist.
 
     Safety: with delete_originals=True a local SC_<title> list goes only once every track
-    of it, also one that is no longer on SoundCloud, is in the merged playlist. One failed
-    check keeps all of them. Ids SoundCloud did not return come back as
+    of it, also one that is no longer on SoundCloud, is in the merged playlist. An entry
+    whose track is not in the library (XML mode) cannot be merged. One failed check keeps
+    all of them. Ids SoundCloud did not return come back as
     `missing_playlist_ids`; their local lists stay.
     """
     if _sync_lock.locked():

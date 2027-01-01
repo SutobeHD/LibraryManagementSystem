@@ -542,6 +542,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxXMLDB.flush()` — Write pending changes now.
 - `  RekordboxXMLDB.load_xml()` — Replace the library in memory with the file at ``path``.
 - `  RekordboxXMLDB.get_playlist_tracks()`
+- `  RekordboxXMLDB.entries_without_track()` — Entries of the file's list that name no track of the collection; not shown, but saved.
 - `  RekordboxXMLDB.get_track_details()`
 - `  RekordboxXMLDB.get_all_labels()`
 - `  RekordboxXMLDB.get_all_albums()`
@@ -9008,6 +9009,11 @@ SoundCloud sync: which tracks are missing, all likes, and the true reason of a f
 - `  TestMerge.test_cut_list_merges_what_it_has()`
 - `  TestMerge.test_rekordbox_running_reads_and_writes_nothing()`
 - `  TestMerge.test_expired_login_stays_a_401()`
+- `TestMergeInXmlMode` — Real ``RekordboxDB`` on an XML file.
+- `  TestMergeInXmlMode.open_library()`
+- `  TestMergeInXmlMode.test_an_entry_without_a_track_keeps_the_originals()`
+- `  TestMergeInXmlMode.test_a_list_of_only_such_entries_is_not_empty()`
+- `  TestMergeInXmlMode.test_lists_with_all_tracks_still_go()`
 - `TestListOfPlaylists` — GET /playlists and sync-all: unreadable is an error, cut short says so.
 - `  TestListOfPlaylists.test_unreadable_is_an_error_and_not_none()`
 - `  TestListOfPlaylists.test_cut_list_carries_the_flag()`

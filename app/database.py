@@ -1149,6 +1149,12 @@ class RekordboxXMLDB:
     def get_playlist_tracks(self, pid):
         return self.playlists_tracks.get(str(pid), [])
 
+    def entries_without_track(self, pid: str) -> int:
+        """Entries of the file's list that name no track of the collection; not shown, but saved."""
+        node = self.find_playlist(pid)
+        entries = node.file_entries if isinstance(node, _FileList) else ()
+        return sum(entry.tid is None for entry in entries)
+
     def get_track_details(self, tid):
         return self.tracks.get(str(tid))
 

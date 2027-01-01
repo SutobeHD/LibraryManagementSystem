@@ -6,6 +6,7 @@
   found", and a merge took it for "nothing to lose" and deleted the originals.
 - A merge with ``delete_originals`` checked only what SoundCloud returned: a track that
   stood only in the local list went with it. An unreadable list of playlists was "none".
+  In XML mode a playlist entry whose track is not in the library went with it too.
 - A playlist that 404s (deleted, private) was read as an expired login and ended sync-all.
 
 SoundCloud is faked at ``requests.get``, so the real client, engine and routes run.
@@ -14,15 +15,18 @@ SoundCloud is faked at ``requests.get``, so the real client, engine and routes r
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any, ClassVar
 from urllib.parse import parse_qs, urlsplit
+from xml.etree import ElementTree as ET
 
 import httpx
 import pytest
 import requests
 
 from app import main, soundcloud_api
+from app.database import RekordboxDB, RekordboxXMLDB
 from app.soundcloud_api import (
     AuthExpiredError,
     PlaylistFetchError,
@@ -599,6 +603,84 @@ class TestMerge:
         monkeypatch.setattr(soundcloud_api.requests, "get", lambda *_a, **_kw: _Response({}, 401))
         r = post("merge", MERGE_BODY)
         assert (r.status_code, r.json()["detail"]) == (401, "auth_expired")
+
+
+class TestMergeInXmlMode:
+    """Real ``RekordboxDB`` on an XML file. Entry "99" of SC_pl1 names no track of the library."""
+
+    LOCATIONS: ClassVar = {n: f"file://localhost/C:/t/{n}.wav" for n in ("10", "20", "99")}
+
+    @pytest.fixture(params=["0", "1"], ids=["by-id", "by-path"])
+    def open_library(
+        self, request, sc, db, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> Iterator[Callable[..., RekordboxDB]]:
+        sc.playlists = {1: [_sc_track(1, "Known One")], 2: [_sc_track(2, "Known Two")]}
+        opened: list[RekordboxXMLDB] = []
+
+        def _open(first: list[str], second: list[str]) -> RekordboxDB:
+            key_of = self.LOCATIONS if request.param == "1" else {n: n for n in self.LOCATIONS}
+            tracks = "".join(
+                f'<TRACK TrackID="{tid}" Name="{title}" Artist="Artist {n}" TotalTime="300" '
+                f'Location="{self.LOCATIONS[tid]}"/>'
+                for n, (tid, title) in enumerate((("10", "Known One"), ("20", "Known Two")), 1)
+            )
+            lists = "".join(
+                f'<NODE Name="{name}" Type="1" KeyType="{request.param}" Entries="{len(ids)}">'
+                + "".join(f'<TRACK Key="{key_of[i]}"/>' for i in ids)
+                + "</NODE>"
+                for name, ids in (("SC_pl1", first), ("SC_pl2", second))
+            )
+            path = tmp_path / "lib.xml"
+            path.write_text(
+                f'<DJ_PLAYLISTS Version="1.0.0"><COLLECTION Entries="2">{tracks}</COLLECTION>'
+                f'<PLAYLISTS><NODE Type="0" Name="ROOT" Count="2">{lists}</NODE></PLAYLISTS>'
+                "</DJ_PLAYLISTS>",
+                encoding="utf-8",
+            )
+            library = RekordboxDB()
+            library.mode = "xml"
+            assert library.xml_db.load_xml(str(path))
+            opened.append(library.xml_db)
+            monkeypatch.setattr(main, "db", library)
+            return library
+
+        yield _open
+        for xml in opened:  # leave nothing for the exit flush
+            xml._discard_pending()
+
+    @staticmethod
+    def _saved(library: RekordboxDB) -> dict[str, list[str]]:
+        """{playlist: numbers its entries name} as the file holds them after a save."""
+        assert library.xml_db.save_xml()
+        root = ET.parse(library.xml_db.xml_path).getroot()
+        return {
+            str(node.get("Name")): [Path(t.get("Key", "")).stem for t in node.findall("TRACK")]
+            for node in root.iterfind(".//PLAYLISTS//NODE[@Type='1']")
+        }
+
+    def test_an_entry_without_a_track_keeps_the_originals(self, open_library, post) -> None:
+        library = open_library(["10", "99"], ["20"])
+        d = post("merge", MERGE_BODY).json()
+        assert self._saved(library) == {
+            "SC_pl1": ["10", "99"],
+            "SC_pl2": ["20"],
+            "SC_both": ["10", "20"],
+        }
+        assert d["deleted_playlists"] == []
+        assert "'SC_pl1' has 1 entry" in d["skipped_deletion_reason"]
+        assert d["skipped_deletion_reason"] in d["message"]
+
+    def test_a_list_of_only_such_entries_is_not_empty(self, open_library, post) -> None:
+        library = open_library(["99"], ["20"])
+        assert post("merge", MERGE_BODY).json()["deleted_playlists"] == []
+        assert self._saved(library)["SC_pl1"] == ["99"]
+
+    def test_lists_with_all_tracks_still_go(self, open_library, post) -> None:
+        library = open_library(["10"], ["20", "10"])
+        d = post("merge", MERGE_BODY).json()
+        assert self._saved(library) == {"SC_both": ["10", "20"]}
+        assert d["deleted_playlists"] == ["SC_pl1", "SC_pl2"]
+        assert d["skipped_deletion_reason"] is None
 
 
 class TestListOfPlaylists:
