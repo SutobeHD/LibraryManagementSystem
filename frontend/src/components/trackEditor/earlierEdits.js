@@ -44,6 +44,8 @@ export function createEarlierEdits({ fetchCues, confirm, inTurn, tell }) {
                           'They replace the cues shown now; Undo brings those back.',
                       confirmLabel: 'Take over',
                       cancelLabel: 'Not now',
+                      // It opens by itself: a Space for play/pause must not take them over.
+                      defaultButton: 'cancel',
                   })
                 : null
         );

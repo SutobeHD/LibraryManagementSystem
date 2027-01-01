@@ -2497,7 +2497,11 @@ class SoundCloudDownloader:
             if add_fn:
                 if not add_fn(pid, local_track_id):
                     logger.warning("[SC-DL] Track %s not added to pid=%s", local_track_id, pid)
-                    return False
+                    # A merge or the user may have deleted the list since the look-up:
+                    # then this finds or makes another one.
+                    pid = engine.find_or_create_playlist(sc_playlist_title)
+                    if not pid or not add_fn(pid, local_track_id):
+                        return False
                 logger.info(
                     "[SC-DL] Auto-sorted track %s into 'SC_%s' (pid=%s)",
                     local_track_id,

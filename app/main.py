@@ -3530,7 +3530,7 @@ async def analyze_track(tid: str, req: AnalyzeTrackReq = AnalyzeTrackReq()):
                 )
                 track["positionMarks"] = marks
 
-        db.save()
+        await asyncio.to_thread(db.save)
         return result
     except Exception as e:
         logger.error(f"Analysis error: {e}")
@@ -3911,7 +3911,11 @@ def delete_pl(r: DeletePlReq):
 @app.post("/api/playlists/add-track", dependencies=[Depends(require_session)])
 def add_trk_pl(r: TrackPlReq):
     _reject_while_rekordbox_runs("changing playlists")
-    return {"status": "success" if db.add_track_to_playlist(r.pid, r.track_id) else "error"}
+    if db.add_track_to_playlist(r.pid, r.track_id):
+        return {"status": "success"}
+    if not any(str(p.get("ID")) == r.pid for p in db.playlists):
+        raise HTTPException(status_code=404, detail="This playlist is no longer in the library.")
+    raise HTTPException(status_code=500, detail="The track could not be added to the playlist.")
 
 
 def _playlist_edit_refused(pid: str, track_id: str, failed: str) -> HTTPException:
@@ -8218,9 +8222,73 @@ def _sc_carry_over(
     return added, None
 
 
+# How long a merge holds the write lock in one go, and the gap after it. An add takes about
+# 0.3 s in live mode, and a playlist edit that waits gives up after 10 s (api.js) although
+# it is still written, so the user repeats it.
+_SC_MERGE_HOLD_S = 1.0
+_SC_MERGE_GAP_S = 0.05
+
+
+def _sc_merge_target(merged_name: str) -> dict[str, Any]:
+    """The plain playlist to merge into, created when there is none. Caller holds db_lock."""
+    named = [pl for pl in db.playlists if pl.get("Name") == merged_name]
+    for pl in named:
+        if str(pl.get("Type", "1")) not in ("0", "4"):
+            return pl
+    if named:
+        raise HTTPException(409, f"'{merged_name}' is a folder or smart list, choose another name")
+    if not hasattr(db, "create_playlist"):
+        raise HTTPException(500, "Database does not support create_playlist")
+    target = db.create_playlist(merged_name)
+    if not target:
+        raise HTTPException(500, "Could not create merged playlist")
+    return target
+
+
+def _sc_check_merge_goes_on(library: tuple, merged_pid: str, added: int) -> None:
+    """Between two holds of db_lock others may write: 409 when the merge lost its ground."""
+    if db.library_mark() != library:
+        lost = "The library was changed during the merge"
+    elif not any(str(p["ID"]) == merged_pid for p in db.playlists):
+        lost = "The merged playlist was deleted during the merge"
+    else:
+        return
+    raise HTTPException(
+        409, f"{lost}. It stopped after {added} added track(s), no original was deleted."
+    )
+
+
+def _sc_add_in_groups(library: tuple, merged_pid: str, track_ids: list[str]) -> int:
+    """Add what the merged list lacks, letting other writers in between. Returns the count."""
+    pending = list(dict.fromkeys(track_ids))
+    ours: set[str] = set()
+    while pending:
+        with db_lock():
+            _sc_check_merge_goes_on(library, merged_pid, len(ours))
+            # Live mode adds a track that is already there a second time.
+            present = set(ours)
+            try:
+                present.update(_sc_playlist_track_ids(merged_pid))
+            except Exception as e:
+                logger.warning("op=sc_merge_existing_tracks playlist=%s err=%s", merged_pid, e)
+            until = time.monotonic() + _SC_MERGE_HOLD_S
+            while pending:
+                tid = pending.pop(0)
+                if tid not in present:
+                    if db.add_track_to_playlist(merged_pid, tid):
+                        ours.add(tid)
+                    else:
+                        logger.warning(f"[SC] add_track_to_playlist failed: tid={tid}")
+                if time.monotonic() >= until:
+                    break
+        time.sleep(_SC_MERGE_GAP_S)
+    return len(ours)
+
+
 def _merge_sc_sources(r: ScMergeReq, sources: list[dict], sc_tracks_of: dict) -> dict[str, Any]:
-    """The library side of a merge. Blocking; a sync or an import waits until it is done."""
+    """The library side of a merge. Blocking; other writers get in between groups of adds."""
     engine = SoundCloudSyncEngine(db)
+    library = db.library_mark()  # before the tracks are read: the matches are ids of this one
     local_tracks = db.tracks if hasattr(db, "tracks") else {}
     matches: list[str] = []
     for pl in sources:
@@ -8236,15 +8304,12 @@ def _merge_sc_sources(r: ScMergeReq, sources: list[dict], sc_tracks_of: dict) ->
 
     merged_name = f"SC_{r.merged_name}"
     with db_lock():
+        if db.library_mark() != library:
+            raise HTTPException(
+                409, "The library was changed during the merge, nothing was merged."
+            )
         # ── 1. Resolve or create merged target playlist ────────────────────────
-        target = next((pl for pl in db.playlists if pl.get("Name") == merged_name), None)
-        if target is None:
-            if not hasattr(db, "create_playlist"):
-                raise HTTPException(500, "Database does not support create_playlist")
-            target = db.create_playlist(merged_name)
-        if not target:
-            raise HTTPException(500, "Could not create merged playlist")
-        merged_pid = str(target["ID"]) if isinstance(target, dict) else str(target)
+        merged_pid = str(_sc_merge_target(merged_name)["ID"])
         logger.info(
             f"[SC] Merging into '{merged_name}' (pid={merged_pid}), delete_originals={r.delete_originals}"
         )
@@ -8254,31 +8319,21 @@ def _merge_sc_sources(r: ScMergeReq, sources: list[dict], sc_tracks_of: dict) ->
         skipped_deletion_reason = None
         if r.delete_originals:
             originals, skipped_deletion_reason = _sc_merge_originals(sources, merged_pid)
-            if isinstance(target, dict) and str(target.get("Type", "1")) in ("0", "4"):
-                skipped_deletion_reason = (
-                    f"'{merged_name}' is not a plain playlist — originals kept."
-                )
-
-        # ── 2. Add the matched tracks ──────────────────────────────────────────
-        existing_ids: set[str] = set()
+        only_local: list[str] = []
         try:
-            existing = db.get_playlist_tracks(merged_pid)
-            existing_ids = {str(t.get("ID", t.get("id", ""))) for t in existing}
-        except Exception as e:
-            logger.warning("op=sc_merge_existing_tracks playlist=%s err=%s", merged_pid, e)
-        added = 0
-        for matched in matches:
-            if matched in existing_ids:
-                continue
-            if db.add_track_to_playlist(merged_pid, matched):
-                existing_ids.add(matched)
-                added += 1
-            else:
-                logger.warning(f"[SC] add_track_to_playlist failed: tid={matched}")
+            for pid in originals:
+                only_local += _sc_playlist_track_ids(pid)
+        except Exception as e:  # step 3 reads them again and then keeps the originals
+            logger.warning("op=sc_merge_read_originals playlist=%s err=%s", merged_pid, e)
 
-        # ── 3. Carry over what only the originals hold, verify, then delete ────
-        deleted_playlists: list[str] = []
-        if originals and skipped_deletion_reason is None:
+    # ── 2. Add the matched tracks, then what only the originals hold ───────────
+    added = _sc_add_in_groups(library, merged_pid, matches + only_local)
+
+    # ── 3. In one hold: carry over the rest, verify, then delete ───────────────
+    deleted_playlists: list[str] = []
+    if originals:
+        with db_lock():
+            _sc_check_merge_goes_on(library, merged_pid, added)
             carried, skipped_deletion_reason = _sc_carry_over(originals, merged_pid, set(matches))
             added += carried
             if skipped_deletion_reason is None:
@@ -8293,8 +8348,8 @@ def _merge_sc_sources(r: ScMergeReq, sources: list[dict], sc_tracks_of: dict) ->
                     skipped_deletion_reason = "Could not delete " + ", ".join(
                         f"'{n}'" for n in kept
                     )
-        if skipped_deletion_reason:
-            logger.error(f"[SC] {skipped_deletion_reason}")
+    if skipped_deletion_reason:
+        logger.error(f"[SC] {skipped_deletion_reason}")
 
     return {
         "status": "success",

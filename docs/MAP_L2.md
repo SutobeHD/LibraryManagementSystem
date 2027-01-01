@@ -578,6 +578,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxDB.active_db()`
 - `  RekordboxDB.set_mode()`
 - `  RekordboxDB.loading()` — A load is filling ``tracks``: the count is not final, even while ``loaded`` is True.
+- `  RekordboxDB.library_mark()` — Equal to an earlier mark only while the library open back then still is.
 - `  RekordboxDB.load_library()`
 - `  RekordboxDB.unload_library()`
 - `  RekordboxDB.create_new_library()` — Start an empty XML library in ``path``; returns the dated copy of the file it replaced.
@@ -5175,6 +5176,7 @@ The `analysis_depth` setting ("rekordbox" | "high") and how the analyze routes r
 - `test_audio_analyze_rejects_an_unknown_depth()`
 - `beat_analyze_stub()`
 - `test_track_analyze_passes_the_body_depth()`
+- `test_track_analyze_saves_off_the_event_loop()` — The save waits for the write lock; on the loop every other request waited with it.
 - `test_track_analyze_without_a_body_uses_the_stored_depth()`
 - `test_track_analyze_rejects_an_unknown_depth()`
 
@@ -9003,6 +9005,7 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `TestDownloadAutoSort`
 - `  TestDownloadAutoSort.test_relinking_a_downloaded_track_does_not_stack_it()`
 - `  TestDownloadAutoSort.test_parallel_threads_create_the_playlist_once()`
+- `  TestDownloadAutoSort.test_a_list_deleted_after_the_look_up_is_made_again()` — XML mode: a merge deletes the original between the look-up and the add.
 - `TestSyncRoutes`
 - `  TestSyncRoutes.test_engine_runs_off_the_event_loop()`
 - `TestDownloadPlaylistRoute`
@@ -9066,7 +9069,10 @@ SoundCloud sync: which tracks are missing, all likes, and the true reason of a f
 - `  TestMerge.test_the_merged_list_is_never_its_own_original()`
 - `  TestMerge.test_two_sources_of_one_title_delete_their_list_once()`
 - `  TestMerge.test_a_folder_or_smart_list_is_no_original()`
-- `  TestMerge.test_a_folder_as_target_keeps_all()`
+- `  TestMerge.test_a_folder_or_smart_list_is_no_target()` — XML mode counted the tracks as added and the save left them out.
+- `  TestMerge.test_a_plain_list_beside_a_folder_of_that_name_is_the_target()`
+- `  TestMerge.test_a_waiting_edit_gets_its_turn_between_the_adds()` — It waited for the whole merge, ran into its timeout and was made twice.
+- `  TestMerge.test_a_change_between_the_adds_stops_it()`
 - `  TestMerge.test_a_failed_delete_is_reported()`
 - `  TestMerge.test_a_missing_id_is_named_and_its_list_stays()`
 - `  TestMerge.test_no_id_found_creates_nothing()`
@@ -9080,6 +9086,7 @@ SoundCloud sync: which tracks are missing, all likes, and the true reason of a f
 - `  TestMergeInXmlMode.test_an_entry_without_a_track_keeps_the_originals()`
 - `  TestMergeInXmlMode.test_a_list_of_only_such_entries_is_not_empty()`
 - `  TestMergeInXmlMode.test_lists_with_all_tracks_still_go()`
+- `  TestMergeInXmlMode.test_another_library_during_the_matching_is_not_touched()` — The matches are ids of the old library; the new one has other tracks under them.
 - `TestListOfPlaylists` — GET /playlists and sync-all: unreadable is an error, cut short says so.
 - `  TestListOfPlaylists.test_unreadable_is_an_error_and_not_none()`
 - `  TestListOfPlaylists.test_cut_list_carries_the_flag()`
@@ -10370,6 +10377,9 @@ Tests for `app/usb_manager.py`.
 - `  TestLockedSync.test_releases_lock_on_exit()`
 - `  TestLockedSync.test_concurrent_acquire_raises()` — A second `locked_sync` over the same root while the first
 - `  TestLockedSync.test_lock_released_after_exception()` — Even if the body raises, the lock file must be cleaned up.
+- `  TestLockedSync.test_full_stick_still_gets_a_lock_and_loses_it()` — The folder entry fits on a full stick, its content does not.
+- `  TestLockedSync.test_half_written_lock_is_emptied_and_released()`
+- `  TestLockedSync.test_refused_sync_writes_nothing()` — The folders and the player settings belong to the sync: a sync or reset that
 - `  TestLockedSync.test_stale_lock_is_replaced()` — A lock file older than 10 minutes is treated as stale and replaced
 - `TestLockOwner` — The lock names its owner: only a sync that may still run keeps the stick closed.
 - `  TestLockOwner.lock()`
@@ -10389,6 +10399,7 @@ Tests for `app/usb_manager.py`.
 - `  TestLockOwner.test_a_lock_that_is_not_ours_stays()`
 - `TestReset`
 - `  TestReset.stick()`
+- `  TestReset.test_a_folder_that_came_back_is_no_failure()` — Another program can put a folder back while the reset deletes the rest.
 - `  TestReset.test_keeps_backups_and_music_only()`
 - `  TestReset.test_without_backups_and_without_a_database()`
 - `  TestReset.test_without_pioneer_is_an_error()`
@@ -11172,6 +11183,8 @@ The XML library file is never lost: forbidden characters, crashes, other program
 - `test_no_save_when_the_foreign_version_cannot_be_copied()`
 - `test_failed_swap_after_the_copy_does_not_copy_again()`
 - `test_failed_load_does_not_forget_the_file_state()`
+- `test_add_to_a_deleted_playlist_is_an_error()` — It answered 200, the page said "Track added to playlist!" and the entry was lost.
+- `test_the_library_mark_tells_every_change_of_library()`
 
 ### `tests/test_xml_upload.py`
 

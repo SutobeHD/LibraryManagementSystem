@@ -207,6 +207,34 @@ class TestDownloadAutoSort:
         assert db.create_calls == 1
         assert sorted(db.members[db.playlists[0]["ID"]]) == ["aesir", "elirith"]
 
+    def test_a_list_deleted_after_the_look_up_is_made_again(self, monkeypatch, tmp_path) -> None:
+        """XML mode: a merge deletes the original between the look-up and the add. The
+        track was filed under the old id, called added, and gone with the next save."""
+        library = database.RekordboxDB()
+        library.mode = "xml"
+        xml = library.xml_db
+        xml.xml_path = tmp_path / "lib.xml"
+        xml.tracks = {"1": {"id": "1", "TrackID": "1", "Title": "T"}}
+        monkeypatch.setattr(xml, "_mark_dirty", lambda: None)
+        monkeypatch.setattr(database, "db", library)
+        old = library.create_playlist("SC_set")["ID"]
+        look_up = library.get_playlist_tracks
+
+        def _deleted_meanwhile(pid: str) -> list[dict[str, Any]]:
+            found = look_up(pid)
+            if pid == old:
+                library.delete_playlist(old)
+                time.sleep(0.03)  # XML ids are made of the clock
+            return found
+
+        monkeypatch.setattr(library, "get_playlist_tracks", _deleted_meanwhile)
+        assert SoundCloudDownloader()._auto_add_to_playlist("1", "set") is True
+        (node,) = [p for p in library.playlists if p["Name"] == "SC_set"]
+        assert node["ID"] != old
+        assert [t["id"] for t in xml.playlists_tracks[node["ID"]]] == ["1"]
+        assert library.add_track_to_playlist(old, "1") is False
+        assert old not in xml.playlists_tracks
+
 
 class TestSyncRoutes:
     @pytest.mark.parametrize(

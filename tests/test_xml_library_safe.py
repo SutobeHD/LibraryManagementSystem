@@ -355,3 +355,34 @@ def test_failed_load_does_not_forget_the_file_state(db: RekordboxDB, lib: Path) 
     db.add_track({"TrackID": "21", "Title": "mine", "path": "C:/m/21.mp3"})
     assert db.save()
     assert _others(lib) == []
+
+
+def test_add_to_a_deleted_playlist_is_an_error(
+    db: RekordboxDB, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It answered 200, the page said "Track added to playlist!" and the entry was lost."""
+    monkeypatch.setattr(main, "_is_rekordbox_running", lambda: False)
+    tid = next(iter(db.tracks))
+    pid = db.create_playlist("Set")["ID"]
+    body = {"pid": pid, "track_id": tid}
+    assert _call("POST", "/api/playlists/add-track", auth, json=body).status_code == 200
+    db.delete_playlist(pid)
+    r = _call("POST", "/api/playlists/add-track", auth, json=body)
+    assert (r.status_code, "no longer in the library" in r.json()["detail"]) == (404, True)
+    body = {"pid": db.create_playlist("Set 2")["ID"], "track_id": "no such track"}
+    assert _call("POST", "/api/playlists/add-track", auth, json=body).status_code == 500
+
+
+def test_the_library_mark_tells_every_change_of_library(db: RekordboxDB, lib: Path) -> None:
+    marks = [db.library_mark()]
+    db.create_playlist("Set")
+    assert db.library_mark() == marks[0]
+    assert not db.load_library(str(lib.with_name("none.xml")))
+    assert db.library_mark() == marks[0]  # a failed load leaves the library open
+    assert db.load_library(str(lib))
+    marks.append(db.library_mark())
+    db.unload_library()
+    marks.append(db.library_mark())
+    db.create_new_library(str(lib), replace=True)
+    marks.append(db.library_mark())
+    assert len(set(marks)) == 4

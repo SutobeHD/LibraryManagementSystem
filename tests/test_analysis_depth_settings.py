@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -269,6 +270,20 @@ def test_track_analyze_passes_the_body_depth(
     assert r.status_code == 200, r.text
     assert r.json()["bpm"] == 120.0
     assert beat_analyze_stub == ["high"]
+
+
+def test_track_analyze_saves_off_the_event_loop(
+    cfg: Path,
+    beat_analyze_stub: list[str],
+    auth_token: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The save waits for the write lock; on the loop every other request waited with it."""
+    saved_in: list[int] = []
+    monkeypatch.setattr(main.db, "save", lambda: saved_in.append(threading.get_ident()))
+    assert _post("/api/track/1/analyze", auth_token, {}).status_code == 200
+    assert len(saved_in) == 1
+    assert saved_in[0] != threading.get_ident()  # `_post` runs the loop in this thread
 
 
 def test_track_analyze_without_a_body_uses_the_stored_depth(

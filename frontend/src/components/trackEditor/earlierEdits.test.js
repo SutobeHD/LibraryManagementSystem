@@ -46,8 +46,9 @@ function setup({ answers = [true], theirs = [cue('x', 0, 5000, { name: 'Drop' })
             if (fail) throw new Error('away');
             return { items: theirs };
         },
-        confirm: async () => {
+        confirm: async (options) => {
             log.asked += 1;
+            log.options = options;
             return answers.shift();
         },
         inTurn,
@@ -75,6 +76,12 @@ test('earlier edits: Take over puts them in with one change', async () => {
     page.free = false; // it has edits now
     await offer();
     assert.equal(log.asked, 1);
+});
+
+test('earlier edits: the focus is on Not now, the question comes unasked', async () => {
+    const { log, offer } = setup({ answers: [false] });
+    await offer();
+    assert.equal(log.options.defaultButton, 'cancel');
 });
 
 test('earlier edits: offered again after Undo or Discard, until Not now', async () => {

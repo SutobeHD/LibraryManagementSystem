@@ -15,6 +15,8 @@ SoundCloud is faked at ``requests.get``, so the real client, engine and routes r
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, ClassVar
@@ -39,6 +41,7 @@ MERGE_BODY = {"playlist_ids": [1, 2], "merged_name": "both", "delete_originals":
 PLAYLISTS_PATH = "/users/soundcloud:users:7/playlists"
 UNREADABLE = "SoundCloud sent an unreadable answer."
 LIKES_PATH = "/users/soundcloud:users:7/likes/tracks"
+_REAL_SLEEP = time.sleep  # the `sc` fixture takes it away
 
 
 def _sc_track(n: int, title: str | None = None) -> dict[str, Any]:
@@ -123,7 +126,11 @@ class _FakeDb:
         self.playlists: list[dict[str, Any]] = []
         self.members: dict[str, list[str]] = {}
         self._next_id = 99
+        self.loads = 0
         self.active_db = self
+
+    def library_mark(self) -> tuple[str, int]:
+        return self.mode, self.loads
 
     def create_playlist(self, name: str, parent_id: str = "ROOT") -> dict[str, Any]:
         self._next_id += 1
@@ -551,11 +558,70 @@ class TestMerge:
         assert d["deleted_playlists"] == ["SC_pl2"]
         assert "SC_pl1" in db.by_name()
 
-    def test_a_folder_as_target_keeps_all(self, sc, db, post) -> None:
+    @pytest.mark.parametrize("node_type", ["0", "4"])
+    @pytest.mark.parametrize("delete_originals", [True, False])
+    def test_a_folder_or_smart_list_is_no_target(
+        self, sc, db, post, node_type: str, delete_originals: bool
+    ) -> None:
+        """XML mode counted the tracks as added and the save left them out."""
+        db.create_playlist("SC_both")["Type"] = node_type
+        before = db.by_name()
+        r = post("merge", {**MERGE_BODY, "delete_originals": delete_originals})
+        assert r.status_code == 409
+        assert "'SC_both' is a folder or smart list" in r.json()["detail"]
+        assert db.by_name() == before
+
+    def test_a_plain_list_beside_a_folder_of_that_name_is_the_target(self, sc, db, post) -> None:
         db.create_playlist("SC_both")["Type"] = "0"
+        plain = db.create_playlist("SC_both")["ID"]
+        assert post("merge", MERGE_BODY).json()["tracks_added"] == 2
+        assert db.members[plain] == ["10", "20"]
+
+    # ── other writers while it runs ─────────────────────────────────────────
+    def test_a_waiting_edit_gets_its_turn_between_the_adds(self, sc, db, post, monkeypatch) -> None:
+        """It waited for the whole merge, ran into its timeout and was made twice."""
+        monkeypatch.setattr(main, "_SC_MERGE_HOLD_S", 0.0, raising=False)
+        monkeypatch.setattr(main.time, "sleep", _REAL_SLEEP)
+        db.add_track_to_playlist(db.pid("SC_pl2"), "30")
+        add = db.add_track_to_playlist
+        seen: list[int] = []
+        waiting = threading.Event()
+
+        def _edit() -> None:
+            waiting.set()
+            with main.db_lock():
+                seen.append(len(db.members[db.pid("SC_both")]))
+
+        other = threading.Thread(target=_edit)
+
+        def _add(pid: str, tid: str) -> bool:
+            if not waiting.is_set():
+                other.start()
+                assert waiting.wait(5)
+                _REAL_SLEEP(0.05)  # from the event to the wait for the lock
+            return add(pid, tid)
+
+        monkeypatch.setattr(db, "add_track_to_playlist", _add)
         d = post("merge", MERGE_BODY).json()
-        assert d["deleted_playlists"] == []
-        assert "'SC_both'" in d["skipped_deletion_reason"]
+        other.join(5)
+        assert seen == [1]
+        assert (d["tracks_added"], db.by_name()) == (3, {"SC_both": ["10", "20", "30"]})
+
+    @pytest.mark.parametrize("change", ["library", "target"])
+    def test_a_change_between_the_adds_stops_it(self, sc, db, post, monkeypatch, change) -> None:
+        monkeypatch.setattr(main, "_SC_MERGE_HOLD_S", 0.0, raising=False)
+
+        def _between(_s: float) -> None:
+            if change == "library":
+                db.loads += 1
+            elif "SC_both" in db.by_name():
+                db.delete_playlist(db.pid("SC_both"))
+
+        monkeypatch.setattr(main.time, "sleep", _between)
+        r = post("merge", MERGE_BODY)
+        assert r.status_code == 409
+        assert "stopped after 1 added" in r.json()["detail"]
+        assert {"SC_pl1": ["10"], "SC_pl2": ["20"]}.items() <= db.by_name().items()
 
     def test_a_failed_delete_is_reported(self, sc, db, post, monkeypatch) -> None:
         monkeypatch.setattr(db, "delete_playlist", lambda _pid: False)
@@ -681,6 +747,30 @@ class TestMergeInXmlMode:
         assert self._saved(library) == {"SC_both": ["10", "20"]}
         assert d["deleted_playlists"] == ["SC_pl1", "SC_pl2"]
         assert d["skipped_deletion_reason"] is None
+
+    def test_another_library_during_the_matching_is_not_touched(
+        self, open_library, post, tmp_path, monkeypatch
+    ) -> None:
+        """The matches are ids of the old library; the new one has other tracks under them."""
+        library = open_library(["10"], ["20"])
+        other = tmp_path / "other.xml"
+        other.write_text(
+            (tmp_path / "lib.xml").read_text(encoding="utf-8").replace("Known", "Foreign"),
+            encoding="utf-8",
+        )
+        match = SoundCloudSyncEngine._fuzzy_match_track
+
+        def _load_then_match(engine, *args: Any) -> str | None:
+            found = match(engine, *args)
+            if Path(library.xml_db.xml_path) != other:
+                assert library.load_library(str(other))
+            return found
+
+        monkeypatch.setattr(SoundCloudSyncEngine, "_fuzzy_match_track", _load_then_match)
+        r = post("merge", MERGE_BODY)
+        assert r.status_code == 409
+        assert "nothing was merged" in r.json()["detail"]
+        assert self._saved(library) == {"SC_pl1": ["10"], "SC_pl2": ["20"]}
 
 
 class TestListOfPlaylists:

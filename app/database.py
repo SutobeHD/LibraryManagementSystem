@@ -1340,6 +1340,10 @@ class RekordboxXMLDB:
         if not track:
             logger.warning(f"add_track_to_playlist: track {tid} not in library")
             return False
+        if self.find_playlist(pid) is None:
+            # Filed under an id no list has, the entry would be lost with the next save.
+            logger.warning("add_track_to_playlist: no playlist %s (deleted?)", pid)
+            return False
         existing_ids = {
             str(t.get("id") or t.get("TrackID")) for t in self.playlists_tracks.get(pid, [])
         }
@@ -1744,6 +1748,8 @@ class RekordboxDB:
     # How often an import or "new library" put another library in place. Both write the same
     # file (rekordbox.xml), so mode and path alone do not tell the old library from the new.
     replaced_count: int = 0
+    # How often a library was loaded or closed; see `library_mark`.
+    _libraries_opened: int = 0
     # Loads running now; see `loading`. The lock is shared by all instances, held for a count.
     _loads_running: int = 0
     _loads_lock = threading.Lock()
@@ -1916,11 +1922,23 @@ class RekordboxDB:
         """
         return self._loads_running > 0
 
+    def library_mark(self) -> tuple[str, int, int]:
+        """Equal to an earlier mark only while the library open back then still is.
+
+        For work that reads ids first and writes them later: another library can hold
+        other tracks under the same ids. A load counts when it is done, so a mark taken
+        while one runs is outdated too.
+        """
+        return self.mode, self.replaced_count, self._libraries_opened
+
     def load_library(self, path: str | None = None) -> bool:
         with self._loads_lock:
             self._loads_running += 1
         try:
-            return self._load_active(path)
+            success = self._load_active(path)
+            if success:
+                self._libraries_opened += 1
+            return success
         finally:
             with self._loads_lock:
                 self._loads_running -= 1
@@ -1957,6 +1975,7 @@ class RekordboxDB:
             self.live_db.tracks = {}
             self.live_db.loaded = False
         self.loaded = False
+        self._libraries_opened += 1
         return True
 
     def create_new_library(self, path: str | None = None, replace: bool = False) -> Path | None:

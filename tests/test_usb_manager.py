@@ -10,6 +10,8 @@ module-level `PROFILES_FILE` Path.
 
 from __future__ import annotations
 
+import errno
+import io
 import json
 import os
 import subprocess
@@ -300,6 +302,61 @@ class TestLockedSync:
             raise ValueError("simulated failure")
         assert not lock.exists()
 
+    def test_full_stick_still_gets_a_lock_and_loses_it(self, tmp_path: Path, monkeypatch) -> None:
+        """The folder entry fits on a full stick, its content does not. The sync has to
+        get in, and no lock may stay behind that closes the stick for 10 minutes."""
+
+        class _FullRaw(io.FileIO):
+            def write(self, data) -> int:
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+        def full_open(file, mode="r", **kw):
+            raw = _FullRaw(file, mode.replace("t", "").replace("b", ""))
+            return io.TextIOWrapper(io.BufferedWriter(raw), encoding=kw.get("encoding"))
+
+        def full_write(fd: int, data: bytes) -> int:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(usb_manager, "open", full_open, raising=False)
+        monkeypatch.setattr(usb_manager.os, "write", full_write)
+        entered = False
+        with locked_sync(tmp_path):
+            entered = True
+            assert (tmp_path / ".rbep_sync_lock").exists()
+        assert entered
+        assert not (tmp_path / ".rbep_sync_lock").exists()
+
+    def test_half_written_lock_is_emptied_and_released(self, tmp_path: Path, monkeypatch) -> None:
+        real_write = os.write
+        monkeypatch.setattr(usb_manager.os, "write", lambda fd, data: real_write(fd, data[:5]))
+        with locked_sync(tmp_path):
+            assert (tmp_path / ".rbep_sync_lock").read_bytes() == b""
+        assert not (tmp_path / ".rbep_sync_lock").exists()
+
+    @pytest.mark.parametrize("kind", ["collection", "playlists"])
+    def test_refused_sync_writes_nothing(
+        self, tmp_path: Path, isolated_profiles, monkeypatch, kind: str
+    ) -> None:
+        """The folders and the player settings belong to the sync: a sync or reset that
+        holds the stick must not find new ones from a sync that was refused."""
+        stick = tmp_path / "stick"
+        stick.mkdir()
+        engine = UsbSyncEngine(str(tmp_path / "none.db"), str(stick))
+        monkeypatch.setattr(engine, "check_stick", lambda: None)
+        monkeypatch.setattr(engine, "_holds_tracks", lambda ids: True)
+        profile = {"device_id": "s", "drive": str(stick)}
+        with locked_sync(stick):
+            before = {p.name for p in stick.rglob("*")}
+            events = list(
+                engine.sync_collection(profile)
+                if kind == "collection"
+                else engine.sync_playlists(profile, ["p"])
+            )
+            after = {p.name for p in stick.rglob("*")}
+        assert events[-1]["stage"] == "error"
+        assert "locked" in events[-1]["message"]
+        assert after == before
+
     def test_stale_lock_is_replaced(self, tmp_path: Path, monkeypatch) -> None:
         """A lock file older than 10 minutes is treated as stale and replaced
         rather than refused — the previous sync evidently crashed without
@@ -489,6 +546,19 @@ class TestReset:
     @staticmethod
     def _files(root: Path) -> set[str]:
         return {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+
+    def test_a_folder_that_came_back_is_no_failure(self, stick: Path, monkeypatch) -> None:
+        """Another program can put a folder back while the reset deletes the rest."""
+        real = usb_manager.shutil.rmtree
+
+        def rmtree(path, *args, **kw):
+            real(path, *args, **kw)
+            if Path(path).name == "rekordbox":
+                Path(path).mkdir()
+
+        monkeypatch.setattr(usb_manager.shutil, "rmtree", rmtree)
+        result = self._reset(stick)
+        assert result["status"] == "success", result
 
     def test_keeps_backups_and_music_only(self, stick: Path) -> None:
         assert self._reset(stick)["status"] == "success"

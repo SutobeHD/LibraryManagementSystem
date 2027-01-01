@@ -458,14 +458,20 @@ def _write_lock(lock_file: Path) -> str:
             "time": datetime.now().isoformat(timespec="microseconds"),
         }
     )
-    with open(lock_file, "x", encoding="utf-8") as handle:
-        try:
-            handle.write(text)
-            handle.flush()
-        except OSError as exc:
-            # A full stick still takes an empty file, which locks by its age alone.
-            logger.warning("usb_manager: lock file without an owner (%s)", exc)
-            return ""
+    data = text.encode("utf-8")
+    # No buffered file: it would write the same text again on close and raise there.
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+    fd = os.open(lock_file, flags, 0o666)
+    try:
+        if os.write(fd, data) != len(data):
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+    except OSError as exc:
+        # A full stick still takes an empty file, which locks by its age alone.
+        logger.warning("usb_manager: lock file without an owner (%s)", exc)
+        os.ftruncate(fd, 0)
+        return ""
+    finally:
+        os.close(fd)
     return text
 
 
@@ -2073,9 +2079,9 @@ class UsbSyncEngine:
 
         try:
             self.check_stick()
-            self._ensure_usb_structure()
             with locked_sync(Path(profile["drive"])):
                 self.check_stick()
+                self._ensure_usb_structure()
                 before = self._reset_metadata_baseline() if self.copy_new_audio else None
                 if "library_one" in library_types:
                     yield {
@@ -2285,13 +2291,13 @@ class UsbSyncEngine:
 
         try:
             self.check_stick()
-            self._ensure_usb_structure()
             # The metadata baseline below reads the choice from here. Not saved yet.
             stored_choice = profile.get("sync_playlists") or []
             profile["sync_playlists"] = playlist_ids
 
             with locked_sync(Path(profile["drive"])):
                 self.check_stick()
+                self._ensure_usb_structure()
                 before = self._reset_metadata_baseline() if self.copy_new_audio else None
                 if "library_one" in library_types:
                     yield {
@@ -3471,7 +3477,7 @@ class UsbActions:
 
                 # Recreate structure
                 for name in ("rekordbox", "USBANLZ", "Artwork"):
-                    (pioneer_path / name).mkdir(parents=True)
+                    (pioneer_path / name).mkdir(parents=True, exist_ok=True)
 
                 # Reset profile
                 profile["last_sync"] = None
