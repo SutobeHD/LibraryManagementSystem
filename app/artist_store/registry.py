@@ -61,11 +61,12 @@ def _store_index(kind: str) -> _StoreIndex:
     collections: dict[str, dict[str, Any]] = {}
     by_alias: dict[str, str] = {}
     by_fold: dict[str, str] = {}
+    aliases = schema.aliases_by_collection(kind)
     for collection in schema.list_collections(kind):
         cid = str(collection["id"])
         collections[cid] = collection
-        for alias_row in schema.list_aliases(cid):
-            alias = str(alias_row["alias"]).strip()
+        for raw in aliases.get(cid, ()):
+            alias = raw.strip()
             if not alias:
                 continue
             by_alias.setdefault(alias, cid)
