@@ -11,7 +11,6 @@
     survive saving and loading. Locations are written percent-encoded like Rekordbox
     writes them; files saved by older versions still load.
   - Fixed: playlists that name their tracks by path (`KeyType="1"`) are no longer
-    empty, and a track that is in a playlist twice stays there twice. Removing or
-    moving such a track takes its first entry.
+    empty, and a track that is in a playlist twice stays there twice.
   - Fixed: when tracks of an XML file share one TrackID, all are kept. The later ones
     get a new number and a notice says how many.
