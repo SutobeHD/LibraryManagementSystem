@@ -228,6 +228,7 @@
 | `frontend/src/components/daw/usePlayheadClock.js` | usePlayheadClock — owns the live playhead store for one DAW instance. |
 | `frontend/src/components/daw/useTrackLoader.js` | useTrackLoader — Effect hook that hydrates DAW state when activeTrack changes. |
 | `frontend/src/components/daw/useUnsavedGuard.js` | useUnsavedGuard — asks before unsaved edits are replaced by another track or project. |
+| `frontend/src/components/dialogFocusReturn.test.js` | Keyboard and focus of the three dialogs: Tab stays inside, Enter and Escape work from every element, and afte… |
 | `frontend/src/components/downloads/recognitionCopy.js` | Copy for the download recognizer (artist hub T-31): who a downloaded track is by, whether the library knows t… |
 | `frontend/src/components/downloads/recognitionCopy.test.js` | node:test — `node --test frontend/src/components/downloads/recognitionCopy.test.js` |
 | `frontend/src/components/editor/index.js` | Editor Components Index Exports all non-destructive editor components |
@@ -302,6 +303,7 @@
 | `frontend/src/utils/analysisOutcome.js` | What POST /api/track/{id}/analyze-full answered, for the track row and the toast. |
 | `frontend/src/utils/analysisOutcome.test.js` | A library in classic notation keeps it. |
 | `frontend/src/utils/closeFlush.js` | What has to be saved before the app closes. |
+| `frontend/src/utils/dialogFocus.js` | Open dialogs, bottom to top: [{ opener }]. |
 | `frontend/src/utils/dialogKeys.js` | What a keydown means while a confirm dialog is open. |
 | `frontend/src/utils/dialogKeys.test.js` | *(no module docstring)* |
 | `frontend/src/utils/downloadFormat.js` | SoundCloud download format (setting `sc_download_format`, Settings > Export). |
