@@ -1590,6 +1590,12 @@ class RekordboxDB:
         return self.xml_db.xml_path
 
     @property
+    def library_path(self) -> Path:
+        """File of the library in use. Unlike ``xml_path`` it saves nothing first, so a
+        job can ask before every write without a save per write."""
+        return self.live_db_path if self.mode == "live" else self.xml_db._xml_path
+
+    @property
     def active_db(self):
         if self.mode == "live":
             if not self.live_db:

@@ -1609,6 +1609,7 @@ def metadata_fixer_apply(r: FixerApplyReq):
     if _artist_job_lock.locked():
         raise HTTPException(409, "An artist-hub job is running; apply once it has finished")
 
+    opened = fixer_service.open_library(db)
     plan = fixer_service.plan_fixes(db, [item.model_dump() for item in r.items])
     if not plan.fixes:
         reasons = sorted({s["reason"] for s in plan.skipped})
@@ -1618,7 +1619,12 @@ def metadata_fixer_apply(r: FixerApplyReq):
 
     def _work(progress: Callable[[int, int], None]) -> dict[str, Any]:
         return fixer_service.run_apply(
-            db, plan, write_tags=write_tags, should_abort=should_abort, progress=progress
+            db,
+            plan,
+            opened=opened,
+            write_tags=write_tags,
+            should_abort=should_abort,
+            progress=progress,
         )
 
     job_id = fixer_service.JOBS.start("apply", len(plan.fixes), _work)
@@ -1641,6 +1647,7 @@ def metadata_fixer_revert(r: FixerRevertReq):
     """Replay one fixer run in reverse. Returns a job id.
 
     Only fixer runs: replaying an artist-merge run here would restore the wrong field.
+    Only in the library the run was made in: another one can hold the same track ids.
     A field edited after the run is left as it is (counted as a conflict).
     """
     if not db.loaded:
@@ -1653,6 +1660,11 @@ def metadata_fixer_revert(r: FixerRevertReq):
         raise HTTPException(404, f"Unknown metadata-fixer run: {r.run_id}")
     if not fixer_service.is_fixer_run(run):
         raise HTTPException(400, f"Run {r.run_id} is not a metadata-fixer run")
+    opened = fixer_service.open_library(db)
+    if fixer_service.made_in_another_library(run, opened):
+        raise HTTPException(
+            409, "These names were fixed in another library. Open that library, then revert."
+        )
     _reject_while_rekordbox_runs("reverting track names")
     if _artist_job_lock.locked():
         raise HTTPException(409, "An artist-hub job is running; revert once it has finished")
@@ -1662,7 +1674,12 @@ def metadata_fixer_revert(r: FixerRevertReq):
 
     def _work(progress: Callable[[int, int], None]) -> dict[str, Any]:
         return fixer_service.run_revert(
-            db, r.run_id, write_tags=write_tags, should_abort=should_abort, progress=progress
+            db,
+            r.run_id,
+            opened=opened,
+            write_tags=write_tags,
+            should_abort=should_abort,
+            progress=progress,
         )
 
     job_id = fixer_service.JOBS.start("revert", pending, _work)

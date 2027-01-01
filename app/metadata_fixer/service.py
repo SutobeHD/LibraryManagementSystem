@@ -9,6 +9,9 @@
   one field stack instead of the second overwriting the first.
 * :func:`run_apply` / :func:`run_revert` — one journalled run each, run by
   :data:`JOBS` off the request thread (T6).
+  A run notes the library it was made in and is only reverted there
+  (:func:`made_in_another_library`); a job stops writing once another library is
+  opened (:class:`LibraryChanged`).
 * :func:`list_runs` — the fixer's own runs; the undo log is shared with the artist
   merge, so runs are told apart by their ``note`` kind.
 
@@ -32,6 +35,7 @@ from typing import Any
 
 from app.logging_utils import safe_error_message_str
 from app.metadata_fixer import applier, detector, schema
+from app.usb_metadata_sync import library_key
 
 logger = logging.getLogger("METADATA_FIXER")
 
@@ -309,16 +313,79 @@ def list_runs() -> list[dict[str, Any]]:
     return out
 
 
+@dataclass(frozen=True)
+class OpenLibrary:
+    """The library in use at one moment.
+
+    ``replaced``: how often an import or a new library took the place of the open one.
+    Both write the same file, so only this tells old from new; it counts from the start
+    of the app and is not part of ``key``, which is what a run notes.
+    """
+
+    key: str
+    replaced: int
+
+
+def open_library(db: Any) -> OpenLibrary:
+    return OpenLibrary(f"{db.mode}:{library_key(db.library_path)}", db.replaced_count)
+
+
+def made_in_another_library(run: Mapping[str, Any], opened: OpenLibrary) -> bool:
+    """True when ``run`` notes another library. A run from before the note had it: False."""
+    noted = (run_note(run) or {}).get("library")
+    return noted is not None and noted != opened.key
+
+
+class LibraryChanged(RuntimeError):
+    """Another library was opened while a job wrote to the one it was started for."""
+
+
+class _BoundLibrary:
+    """``db`` for as long as ``opened`` is the library in use; afterwards it finds no
+    track and writes nothing.
+
+    The applier asks for every method inside the ``db_lock()`` hold that also does the
+    write, and opening a library needs that lock. It refuses instead of raising: the
+    applier then still puts back the file tags of the tracks it has already reverted.
+    """
+
+    def __init__(self, db: Any, opened: OpenLibrary) -> None:
+        self._db = db
+        self._opened = opened
+        self.refused = False
+
+    def library_changed(self) -> bool:
+        self.refused = self.refused or open_library(self._db) != self._opened
+        return self.refused
+
+    def __getattr__(self, name: str) -> Any:
+        found = getattr(self._db, name)
+        return _nothing if self.library_changed() else found
+
+    def abort_when_changed(self, should_abort: applier.AbortFn | None) -> applier.AbortFn:
+        return lambda: self.library_changed() or (should_abort is not None and should_abort())
+
+
+def _nothing(*_args: Any, **_kwargs: Any) -> None:
+    return None
+
+
 def run_apply(
     db: Any,
     plan: Plan,
     *,
+    opened: OpenLibrary,
     write_tags: bool,
     should_abort: applier.AbortFn | None = None,
     progress: ProgressFn | None = None,
 ) -> dict[str, Any]:
-    """Apply ``plan`` as one journalled run. Returns the job result."""
+    """Apply ``plan`` as one journalled run. Returns the job result.
+
+    ``opened``: the library ``plan`` was made for. :class:`LibraryChanged` when another
+    one was opened before the last write; what was written until then is journalled.
+    """
     schema.init_db()
+    bound = _BoundLibrary(db, opened)
     stats = applier.RunStats()
     note = json.dumps(
         {
@@ -326,18 +393,19 @@ def run_apply(
             "tracks": plan.tracks_to_change,
             "fixes": len(plan.fixes),
             "write_tags": bool(write_tags),
+            "library": opened.key,
         }
     )
     started = time.monotonic()
     run_id, applied = applier.apply_fixes(
-        db,
+        bound,
         plan.fixes,
         rule_ids=plan.rule_ids,
         write_tags=write_tags,
         note=note,
         on_progress=progress,
         stats=stats,
-        should_abort=should_abort,
+        should_abort=bound.abort_when_changed(should_abort),
     )
     elapsed = time.monotonic() - started
     changed = {str(m["content_id"]) for m in schema.get_mutations(run_id)}
@@ -355,6 +423,12 @@ def run_apply(
         stats.aborted,
         elapsed,
     )
+    if bound.refused:
+        schema.set_run_status(run_id, schema.RUN_FAILED)
+        raise LibraryChanged(
+            f"Another library was opened. {applied} of {len(plan.fixes)} fixes were written to "
+            "the first one, nothing to the new one."
+        )
     return {
         "run_id": run_id,
         "planned": len(plan.fixes),
@@ -375,21 +449,27 @@ def run_revert(
     db: Any,
     run_id: str,
     *,
+    opened: OpenLibrary,
     write_tags: bool,
     should_abort: applier.AbortFn | None = None,
     progress: ProgressFn | None = None,
 ) -> dict[str, Any]:
-    """Revert one fixer run. Returns the job result."""
+    """Revert one fixer run. Returns the job result.
+
+    ``opened``: the library the run was checked against. :class:`LibraryChanged` when
+    another one was opened before the last write; the rest of the run stays revertable.
+    """
     schema.init_db()
+    bound = _BoundLibrary(db, opened)
     stats = applier.RunStats()
     started = time.monotonic()
     reverted = applier.revert_run(
-        db,
+        bound,
         run_id,
         write_tags=write_tags,
         on_progress=progress,
         stats=stats,
-        should_abort=should_abort,
+        should_abort=bound.abort_when_changed(should_abort),
     )
     elapsed = time.monotonic() - started
     run = schema.get_run(run_id) or {}
@@ -406,6 +486,11 @@ def run_revert(
         stats.files_failed,
         elapsed,
     )
+    if bound.refused:
+        raise LibraryChanged(
+            f"Another library was opened. {reverted} changes were reverted in the first one, "
+            f"{left} are left. Open it again, then revert."
+        )
     return {
         "run_id": run_id,
         "reverted": reverted,

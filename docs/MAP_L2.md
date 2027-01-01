@@ -572,6 +572,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxDB.artists()`
 - `  RekordboxDB.genres()`
 - `  RekordboxDB.xml_path()`
+- `  RekordboxDB.library_path()` — File of the library in use.
 - `  RekordboxDB.active_db()`
 - `  RekordboxDB.set_mode()`
 - `  RekordboxDB.loading()` — A load is filling ``tracks``: the count is not final, even while ``loaded`` is True.
@@ -1451,6 +1452,10 @@ metadata_fixer.service — the route-facing half of the metadata fixer (T2 + T6)
 - `run_note()` — The run's parsed note, or None when it is not JSON.
 - `is_fixer_run()` — A fixer run: kind ``metadata_fixer``, or an empty note (runs journalled before kinds).
 - `list_runs()` — The fixer's runs, newest first, with per-run change counts.
+- `OpenLibrary` — The library in use at one moment.
+- `open_library()`
+- `made_in_another_library()` — True when ``run`` notes another library.
+- `LibraryChanged` — Another library was opened while a job wrote to the one it was started for.
 - `run_apply()` — Apply ``plan`` as one journalled run.
 - `pending_count()`
 - `run_revert()` — Revert one fixer run.
@@ -7935,6 +7940,14 @@ Metadata-fixer routes (T2 scan + CSV, T6 apply / revert / runs / jobs — app/ma
 - `test_second_job_while_one_runs_is_409()`
 - `test_artist_merge_runs_are_neither_listed_nor_reverted()`
 - `test_unknown_job_is_404()`
+- `test_a_run_is_only_reverted_in_the_library_it_was_made_in()`
+- `test_the_same_file_written_another_way_is_the_same_library()`
+- `test_a_run_from_before_the_library_was_noted_can_still_be_reverted()`
+- `test_apply_writes_nothing_when_another_library_opens_first()`
+- `test_revert_writes_nothing_when_another_library_opens_first()`
+- `test_revert_of_a_raw_row_never_reaches_another_library()` — master.db rows are put back column by column, past ``update_tracks_metadata``.
+- `test_apply_stops_when_another_library_opens_halfway()`
+- `test_revert_stops_when_another_library_opens_halfway()` — The file of the track already put back gets its tags back too; the rest waits.
 - `test_xml_rows_with_only_a_lower_case_id_are_scanned_fixed_and_reverted()`
 
 ### `tests/test_metadata_fixer_schema.py`

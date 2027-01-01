@@ -10,7 +10,9 @@ file asserts the HTTP contract on top of them:
   revert route replays;
 * the "I reviewed N tracks" gate: more than 50 tracks need ``reviewed`` == N;
 * 409 while Rekordbox runs, while another fixer job runs, and for a selection that
-  changed since the scan; artist-merge runs are neither listed nor revertable here.
+  changed since the scan; artist-merge runs are neither listed nor revertable here;
+* a run is only reverted in the library it was made in, also when another one is opened
+  while the job runs.
 
 ``main.db`` is a fake library, tag writes are stubbed, the undo log is a throwaway file.
 """
@@ -20,7 +22,10 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -41,6 +46,9 @@ class _Library:
     def __init__(self, rows: dict[str, tuple[str, str]]) -> None:
         self.loaded = True
         self.mode = "live"
+        self.library_path = Path("master.db")
+        self.replaced_count = 0
+        self.after_write: Callable[[], None] = lambda: None
         self.tracks = {
             tid: {"ID": tid, "Title": title, "Artist": artist, "path": None}
             for tid, (title, artist) in rows.items()
@@ -57,7 +65,12 @@ class _Library:
         for tid in ids:
             self.writes.append((tid, dict(updates)))
             self.tracks[tid].update(updates)
+        self.after_write()
         return True
+
+    def open(self, mode: str, path: str, tracks: dict[str, dict[str, Any]]) -> None:
+        """Another library (or this one again) is opened: same ids, its own rows."""
+        self.mode, self.library_path, self.tracks = mode, Path(path), tracks
 
 
 ROWS = {
@@ -413,6 +426,220 @@ def test_artist_merge_runs_are_neither_listed_nor_reverted(library) -> None:
 
 def test_unknown_job_is_404() -> None:
     assert _request("GET", "/api/metadata-fixer/jobs/missing").status_code == 404
+
+
+# ------------------------------------------------------------------ the right library
+
+
+def _apply(library: _Library, *ids: str) -> dict[str, Any]:
+    res = _request("POST", "/api/metadata-fixer/apply", json={"items": _items(_scan(), *ids)})
+    assert res.status_code == 200, res.text
+    return _wait(res.json()["data"]["job_id"])
+
+
+def _revert(run_id: str) -> httpx.Response:
+    return _request("POST", "/api/metadata-fixer/revert", json={"run_id": run_id})
+
+
+def _fixed_rows(*ids: str) -> dict[str, dict[str, Any]]:
+    """Rows of another library whose tracks hold exactly what the fixer wrote."""
+    titles = {"1": "Intro", "2": "One More Time"}
+    return {t: {"ID": t, "Title": titles[t], "Artist": ROWS[t][1], "path": None} for t in ids}
+
+
+@pytest.mark.parametrize(
+    ("made_in", "other"),
+    [
+        (("xml", "a.xml"), ("xml", "b.xml")),
+        (("live", "master.db"), ("xml", "a.xml")),
+        (("xml", "a.xml"), ("live", "master.db")),
+    ],
+)
+def test_a_run_is_only_reverted_in_the_library_it_was_made_in(library, made_in, other) -> None:
+    own = library.tracks
+    library.open(*made_in, own)
+    run_id = _apply(library, "1", "2")["result"]["run_id"]
+    library.open(*other, _fixed_rows("1", "2"))
+    library.writes.clear()
+
+    res = _revert(run_id)
+    assert res.status_code == 409, res.text
+    detail = res.json()["detail"]
+    assert "another library" in detail
+    # the page turns every 409 that names Rekordbox into "Rekordbox is open"
+    assert "rekordbox" not in detail.lower()
+    assert made_in[1] not in detail
+    assert library.writes == []
+    assert library.tracks == _fixed_rows("1", "2")
+    (run,) = _request("GET", "/api/metadata-fixer/runs").json()["runs"]
+    assert (run["status"], run["pending"]) == (fixer_log.RUN_COMPLETED, 2)
+
+    library.open(*made_in, own)
+    res = _revert(run_id)
+    assert res.status_code == 200, res.text
+    assert _wait(res.json()["data"]["job_id"])["result"]["left"] == 0
+    assert own["1"]["Title"] == "01 - Intro"
+    assert own["2"]["Title"] == "Daft Punk - One More Time"
+
+
+def test_the_same_file_written_another_way_is_the_same_library(library, tmp_path) -> None:
+    library.open("xml", str(tmp_path / "a.xml"), library.tracks)
+    run_id = _apply(library, "1")["result"]["run_id"]
+    library.open("xml", str(tmp_path / "sub" / ".." / "a.xml"), library.tracks)
+    assert _revert(run_id).status_code == 200
+
+
+@pytest.mark.parametrize("note", ["", '{"kind": "metadata_fixer", "tracks": 1}'])
+def test_a_run_from_before_the_library_was_noted_can_still_be_reverted(library, note) -> None:
+    fixer_log.init_db()
+    run_id = fixer_log.create_run([4], note=note)
+    fixer_log.record_mutation(
+        run_id,
+        "1",
+        4,
+        "Title",
+        before_value="01 - Intro",
+        after_value="Intro",
+        before_json={"ID": "1", "Title": "01 - Intro"},
+    )
+    fixer_log.set_run_status(run_id, fixer_log.RUN_COMPLETED)
+    library.tracks["1"]["Title"] = "Intro"
+    res = _revert(run_id)
+    assert res.status_code == 200, res.text
+    assert _wait(res.json()["data"]["job_id"])["result"]["reverted"] == 1
+    assert library.tracks["1"]["Title"] == "01 - Intro"
+
+
+def _hold_job(monkeypatch, name: str) -> threading.Event:
+    """Let the job ``name`` start only once the returned event is set."""
+    release = threading.Event()
+    real = getattr(service, name)
+
+    def held(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        assert release.wait(5)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(service, name, held)
+    return release
+
+
+@pytest.mark.parametrize("replaced", [False, True], ids=["other file", "same file replaced"])
+def test_apply_writes_nothing_when_another_library_opens_first(
+    library, monkeypatch, replaced
+) -> None:
+    release = _hold_job(monkeypatch, "run_apply")
+    items = _items(_scan(), "1", "2")
+    res = _request("POST", "/api/metadata-fixer/apply", json={"items": items})
+    other = {t: {"ID": t, "Title": ROWS[t][0], "Artist": ROWS[t][1]} for t in ("1", "2")}
+    if replaced:  # an import: same mode, same file, other content
+        library.tracks = other
+        library.replaced_count += 1
+    else:
+        library.open("xml", "b.xml", other)
+    release.set()
+    job = _wait(res.json()["data"]["job_id"])
+    assert job["status"] == "error"
+    assert "another library" in job["error"].lower()
+    assert library.writes == []
+
+
+def test_revert_writes_nothing_when_another_library_opens_first(library, monkeypatch) -> None:
+    own = library.tracks
+    run_id = _apply(library, "1", "2")["result"]["run_id"]
+    release = _hold_job(monkeypatch, "run_revert")
+    res = _revert(run_id)
+    library.open("xml", "b.xml", _fixed_rows("1", "2"))
+    library.writes.clear()
+    release.set()
+    job = _wait(res.json()["data"]["job_id"])
+    assert job["status"] == "error"
+    assert "another library" in job["error"].lower()
+    assert library.writes == []
+
+    library.open("live", "master.db", own)
+    res = _revert(run_id)
+    assert _wait(res.json()["data"]["job_id"])["result"]["reverted"] == 2
+
+
+def test_revert_of_a_raw_row_never_reaches_another_library(library, monkeypatch) -> None:
+    """master.db rows are put back column by column, past ``update_tracks_metadata``."""
+    raw_writes: list[str] = []
+
+    def row(tid: str) -> Any:
+        title = library.tracks[tid]["Title"]
+        return SimpleNamespace(id=tid, title=title, to_dict=lambda: {"title": title})
+
+    def put(item: Any) -> bool:
+        raw_writes.append(item.id)
+        library.tracks[item.id]["Title"] = item.title
+        return True
+
+    library.get_content_by_id, library.update_content = row, put
+    own = library.tracks
+    run_id = _apply(library, "1", "2")["result"]["run_id"]
+    release = _hold_job(monkeypatch, "run_revert")
+    res = _revert(run_id)
+    other = _fixed_rows("1", "2")
+    library.open("xml", "b.xml", other)
+    release.set()
+    job = _wait(res.json()["data"]["job_id"])
+    assert (job["status"], raw_writes) == ("error", [])
+    assert other == _fixed_rows("1", "2")
+
+    library.open("live", "master.db", own)
+    job = _wait(_revert(run_id).json()["data"]["job_id"])
+    assert job["result"]["reverted"] == 2
+    assert raw_writes == ["2", "1"]
+    assert own["1"]["Title"] == "01 - Intro"
+
+
+def test_apply_stops_when_another_library_opens_halfway(library) -> None:
+    own = library.tracks
+    other = {t: {"ID": t, "Title": ROWS[t][0], "Artist": ROWS[t][1]} for t in ("1", "2")}
+    library.after_write = lambda: library.open("xml", "b.xml", other)
+    job = _apply(library, "1", "2")
+    assert job["status"] == "error"
+    assert len(library.writes) == 1
+    assert {t: r["Title"] for t, r in other.items()} == {t: ROWS[t][0] for t in other}
+
+    # the one change that was made is journalled for the first library and undone there
+    library.after_write = lambda: None
+    (run,) = _request("GET", "/api/metadata-fixer/runs").json()["runs"]
+    assert (run["status"], run["pending"]) == (fixer_log.RUN_FAILED, 1)
+    assert _revert(run["run_id"]).status_code == 409
+    library.open("live", "master.db", own)
+    assert _wait(_revert(run["run_id"]).json()["data"]["job_id"])["result"]["left"] == 0
+    assert {t: r["Title"] for t, r in own.items()} == {t: v[0] for t, v in ROWS.items()}
+
+
+def test_revert_stops_when_another_library_opens_halfway(library, monkeypatch) -> None:
+    """The file of the track already put back gets its tags back too; the rest waits."""
+    own = library.tracks
+    for tid in ("1", "2"):
+        own[tid]["path"] = f"{tid}.mp3"
+    monkeypatch.setattr(main, "_fixer_write_tags", lambda: True)
+    tags: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(applier, "_write_tags", lambda p, u: tags.append((p, dict(u))) or True)
+    monkeypatch.setattr(applier, "_file_sha1", lambda p: f"sha-{p}-{len(tags)}")
+    monkeypatch.setattr(applier, "_restore_exact", lambda p, sha1: False)
+    run_id = _apply(library, "1", "2")["result"]["run_id"]
+    tags.clear()
+    library.writes.clear()
+
+    other = _fixed_rows("1", "2")
+    library.after_write = lambda: library.open("xml", "b.xml", other)
+    job = _wait(_revert(run_id).json()["data"]["job_id"])
+    assert job["status"] == "error"
+    assert len(library.writes) == 1  # newest change first: track 2
+    assert other == _fixed_rows("1", "2")
+    assert tags == [("2.mp3", {"Title": "Daft Punk - One More Time"})]
+    (run,) = _request("GET", "/api/metadata-fixer/runs").json()["runs"]
+    assert (run["status"], run["pending"]) == (fixer_log.RUN_REVERT_PARTIAL, 1)
+
+    library.after_write = lambda: None
+    library.open("live", "master.db", own)
+    assert _wait(_revert(run_id).json()["data"]["job_id"])["result"]["left"] == 0
+    assert own["1"]["Title"] == "01 - Intro"
 
 
 # ----------------------------------------------------------------------- XML mode
