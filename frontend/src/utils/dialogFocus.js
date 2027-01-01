@@ -14,12 +14,13 @@ const focused = () => {
 
 /**
  * Enter still held from the dialog would press the button that just got the focus back,
- * so its repeats do nothing until the key is released.
+ * and reach its own key handler, so its repeats go nowhere until the key is released.
  */
 const ignoreHeldEnter = () => {
     const onKey = (e) => {
         if (e.type === 'keydown' && e.key === 'Enter' && e.repeat) {
             e.preventDefault();
+            e.stopPropagation();
             return;
         }
         window.removeEventListener('keydown', onKey, true);

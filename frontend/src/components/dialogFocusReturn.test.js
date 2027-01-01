@@ -75,7 +75,9 @@ const dispatch = (type, key, extra = {}) => {
         preventDefault() {
             this.defaultPrevented = true;
         },
-        stopPropagation() {},
+        stopPropagation() {
+            this.stopped = true;
+        },
         ...extra,
     };
     const onWindow = (capture) =>
@@ -83,8 +85,10 @@ const dispatch = (type, key, extra = {}) => {
             .filter((l) => l.type === type && l.capture === capture)
             .forEach((l) => l.fn(event));
     onWindow(true);
-    if (type === 'keydown') for (let n = target; n; n = n.parent) n.props.onKeyDown?.(event);
-    onWindow(false);
+    for (let n = target; n && type === 'keydown' && !event.stopped; n = n.parent) {
+        n.props.onKeyDown?.(event);
+    }
+    if (!event.stopped) onWindow(false);
     return event;
 };
 
@@ -345,7 +349,9 @@ for (const [name, open] of Object.entries(OPEN)) {
         assert.equal(clicks, 0);
     });
 
-    test(`${name}: an Enter still held after closing does not click the opener`, async () => {
+    test(`${name}: an Enter still held after closing does not reach the opener`, async () => {
+        const keys = [];
+        opener.props.onKeyDown = (e) => keys.push(e.key);
         const dialog = await open();
         focusOn(dialog.save);
         await press('Enter');
@@ -354,9 +360,11 @@ for (const [name, open] of Object.entries(OPEN)) {
         await press('Enter', { repeat: true });
         await press('Enter', { repeat: true });
         assert.equal(clicks, 0);
+        assert.deepEqual(keys, []);
         release('Enter');
         await press('Enter');
         assert.equal(clicks, 1);
+        assert.deepEqual(keys, ['Enter']);
     });
 
     test(`${name}: Tab and Shift+Tab stay in the dialog at both ends`, async () => {
