@@ -54,6 +54,7 @@ export function createScAccount({ fetchUser, signIn, onSignedIn, onSignInFailed 
         load,
         /** sc:auth-changed: somebody signed in, so "signed out" is no longer true. */
         changed: () => {
+            wasSignedIn = true; // also when /me does not answer now
             if (isSignedOut()) set({ status: SC_CHECKING });
             return load();
         },

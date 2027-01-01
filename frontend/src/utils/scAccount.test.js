@@ -64,6 +64,17 @@ test('a busy SoundCloud does not bring an expired login back, a new login ends i
     assert.deepEqual(shown(account.getState()), ['unavailable', null]);
 });
 
+test('a login counts as known also when the account could not be read', async () => {
+    const { account, deps } = setup();
+    account.expired();
+    assert.equal(account.getState().status, 'signed-out');
+    deps.me = fail;
+    await account.changed();
+    assert.deepEqual(shown(account.getState()), ['unavailable', null]);
+    account.expired();
+    assert.deepEqual(shown(account.getState()), ['login-expired', null]);
+});
+
 test('only the newest load counts, and listeners hear each change', async () => {
     const { account, deps } = setup();
     let heard = 0;
