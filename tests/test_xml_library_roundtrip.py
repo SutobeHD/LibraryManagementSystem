@@ -364,6 +364,7 @@ _WINDOWS_PATHS = [
 _POSIX_PATHS = [
     ("/home/me/50%41 x.mp3", "file://localhost/home/me/50%2541%20x.mp3"),
     ("/home/me/a\\b.mp3", "file://localhost/home/me/a%5Cb.mp3"),
+    ("soundcloud:tracks/9", "file://localhost/soundcloud:tracks/9"),
     ("C:/M/a b.mp3", "file://localhost/C:/M/a%20b.mp3"),
 ]
 
@@ -397,6 +398,8 @@ def test_a_path_survives_save_and_load(
         ("linux", "file:///home/me/a.mp3", "/home/me/a.mp3"),
         ("linux", "/home/me/a.mp3", "/home/me/a.mp3"),
         ("linux", "file://localhost/C:/M/a.mp3", "C:/M/a.mp3"),
+        ("linux", "file://localhost/tidal:12345", "tidal:12345"),
+        ("windows", "file://localhost/soundcloud:tracks/9", "soundcloud:tracks\\9"),
     ],
 )
 def test_locations_of_older_versions_and_rekordbox_load(

@@ -1066,9 +1066,14 @@ class RekordboxXMLDB:
 
             if os.name == "nt" and re.match(r"/+[A-Za-z][\w+.-]*:", decoded):
                 decoded = decoded.lstrip("/")  # a drive or "soundcloud:"
-            elif os.name != "nt" and not decoded.startswith("/") and ":" not in decoded[0:3]:
+            elif (
+                os.name != "nt"
+                and not decoded.startswith(("/", *_STREAMING_PREFIXES))
+                and ":" not in decoded[0:3]
+            ):
                 # Writers (xml_generator.location_for_path, Rekordbox) drop the root
-                # slash after "localhost/"; on POSIX the path must get it back.
+                # slash after "localhost/"; on POSIX the path must get it back. A
+                # streaming address ("soundcloud:tracks/9") never had one.
                 decoded = "/" + decoded
             return os.path.normpath(decoded)
         except Exception as e:
