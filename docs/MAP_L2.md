@@ -8729,6 +8729,10 @@ A playlist download: limited parallel work, no second import, SoundCloud's order
 - `test_force_drops_a_finished_row()`
 - `test_only_a_certain_match_in_good_quality_counts()`
 - `test_an_aac_file_counts_with_its_real_rate()` — Rekordbox stores 1411 for every .m4a, also for one of 96 kbps.
+- `test_an_mp3_inside_a_wav_counts_with_its_real_rate()` — The row says 1411 and the extension lossless; the format tag says MP3.
+- `origin_store()`
+- `test_a_file_made_from_a_lossy_one_counts_with_the_rate_of_its_original()`
+- `test_a_better_copy_wins_over_a_lossless_file_made_from_an_mp3()`
 - `test_a_library_track_is_linked_and_not_downloaded()`
 - `test_linking_never_holds_up_the_request()` — 60 links in the request took about 10 s, the UI's request timeout.
 - `test_a_failed_link_is_not_shown_as_linked()`
