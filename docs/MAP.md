@@ -263,6 +263,7 @@
 | `frontend/src/components/shared/menuStack.test.js` | Which open context menu closes on which event. |
 | `frontend/src/components/shared/seededWaveform.js` | seededWaveform — deterministic pseudo-waveform generator + painter. |
 | `frontend/src/components/shared/viewMenus.js` | Item builders for every right-click menu in the app (shared/ContextMenu.jsx renders |
+| `frontend/src/components/soundCloudLoginViews.test.js` | node --test frontend/src/components/soundCloudLoginViews.test.js A login, also one through the account chip, … |
 | `frontend/src/components/trackEditor/cueMarkers.js` | Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a |
 | `frontend/src/components/trackEditor/cueModel.js` | Edits of a track's cue list (`cues.items` of /api/track-edits), pure. |
 | `frontend/src/components/trackEditor/cueModel.test.js` | *(no module docstring)* |

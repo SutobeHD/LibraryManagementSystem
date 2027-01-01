@@ -150,3 +150,17 @@ test('the chip: signed in, busy, expired, and never "expired" without an earlier
         }
     }
 });
+
+test('a login that ends after the chip is gone is not "expired" when the chip returns', async () => {
+    const { createScAccount } = await vite.ssrLoadModule('/src/utils/scAccount.js');
+    const account = createScAccount({
+        fetchUser: async () => (await api.get(ME)).data.user,
+        signIn: signInAsTheButtonsDo,
+        onSignedIn: () => {}, // nobody listens to sc:auth-changed
+    });
+    account.expired();
+    await account.logIn();
+    answers = { [ME]: { status: 429, data: {} } };
+    await account.load(); // the chip is back
+    assert.equal(account.getState().status, 'unavailable');
+});

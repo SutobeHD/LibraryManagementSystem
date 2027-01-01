@@ -3410,6 +3410,10 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 - `xmlImportMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
 - `xmlCleanMenuItems()` — XML Cleaner, page or one finding.
 
+### `frontend/src/components/soundCloudLoginViews.test.js`
+
+node --test frontend/src/components/soundCloudLoginViews.test.js A login, also one through the account chip, reaches the open SoundCloud vi…
+
 ### `frontend/src/components/trackEditor/cueMarkers.js`
 
 Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a

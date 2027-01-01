@@ -16,7 +16,7 @@ export const SC_UNAVAILABLE = 'unavailable'; // busy or not reachable, `user` st
  * @param {object} deps
  * @param {() => Promise<object|undefined>} deps.fetchUser - the account, rejects on an error
  * @param {() => Promise<void>} deps.signIn - the login window, then the tokens to the backend
- * @param {() => void} deps.onSignedIn - has to lead to `changed()`
+ * @param {() => void} deps.onSignedIn - has to lead to `changed()` while the chip is there
  * @param {(err: unknown) => void} deps.onSignInFailed
  */
 export function createScAccount({ fetchUser, signIn, onSignedIn, onSignInFailed }) {
@@ -31,6 +31,12 @@ export function createScAccount({ fetchUser, signIn, onSignedIn, onSignInFailed 
         listeners.forEach((listener) => listener());
     };
     const isSignedOut = () => state.status === SC_SIGNED_OUT || state.status === SC_LOGIN_EXPIRED;
+
+    /** Somebody signed in, so "signed out" is no longer true, also when /me does not answer now. */
+    const markSignedIn = () => {
+        wasSignedIn = true;
+        if (isSignedOut()) set({ status: SC_CHECKING });
+    };
 
     const load = async () => {
         const id = ++lastLoad;
@@ -52,10 +58,9 @@ export function createScAccount({ fetchUser, signIn, onSignedIn, onSignInFailed 
             return () => listeners.delete(listener);
         },
         load,
-        /** sc:auth-changed: somebody signed in, so "signed out" is no longer true. */
+        /** sc:auth-changed */
         changed: () => {
-            wasSignedIn = true; // also when /me does not answer now
-            if (isSignedOut()) set({ status: SC_CHECKING });
+            markSignedIn();
             return load();
         },
         /** sc:auth-expired: the stored login is gone. */
@@ -74,6 +79,7 @@ export function createScAccount({ fetchUser, signIn, onSignedIn, onSignInFailed 
             } finally {
                 set({ loggingIn: false });
             }
+            markSignedIn(); // the chip may be gone by now, then nobody calls `changed()`
             onSignedIn();
         },
     };
