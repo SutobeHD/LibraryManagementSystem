@@ -600,7 +600,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxDB.rename_playlist()`
 - `  RekordboxDB.move_playlist()`
 - `  RekordboxDB.delete_playlist()`
-- `  RekordboxDB.reorder_playlist_track()`
+- `  RekordboxDB.reorder_playlist_track()` — Move one entry: the first of the track, or the one listed at ``from_index``.
 - `  RekordboxDB.create_folder()`
 - `  RekordboxDB.create_smart_playlist()`
 - `  RekordboxDB.update_smart_playlist()`
@@ -608,7 +608,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxDB.get_tracks_missing_artwork()` — Returns a list of tracks where Artwork is empty or None.
 - `  RekordboxDB.create_playlist()`
 - `  RekordboxDB.add_track_to_playlist()`
-- `  RekordboxDB.remove_track_from_playlist()`
+- `  RekordboxDB.remove_track_from_playlist()` — Remove one entry: the first of the track, or the one listed at ``index``.
 - `  RekordboxDB.get_playlist_children()` — Direct children of a playlist folder, read from the backend not the cache.
 - `  RekordboxDB.get_playlist_by_id()` — One playlist/folder node by id, or None when it no longer exists.
 - `  RekordboxDB.get_playlist_track_ids()` — Track ids currently in a playlist, read from the backend not the cache.
@@ -1027,6 +1027,8 @@ The only place in ``app/`` that imports librosa: call ``load_librosa()``.
 
 *(no module docstring)*
 
+- `PlaylistEntryChanged` — The playlist position a caller named does not hold the track it named.
+- `playlist_entry_place()` — Translate positions among the listed playlist entries into places of the full list.
 - `LiveRekordboxDB`
 - `  LiveRekordboxDB.db()` — Thread-safe access to the database connection.
 - `  LiveRekordboxDB.load()` — Loads the library from the live master.db.
@@ -1062,7 +1064,7 @@ The only place in ``app/`` that imports librosa: call ``load_librosa()``.
 - `  LiveRekordboxDB.delete_playlist()`
 - `  LiveRekordboxDB.create_playlist()`
 - `  LiveRekordboxDB.add_track_to_playlist()`
-- `  LiveRekordboxDB.remove_track_from_playlist()`
+- `  LiveRekordboxDB.remove_track_from_playlist()` — Remove one entry of a track: the first, or the one listed at 0-based ``index``.
 - `  LiveRekordboxDB.get_playlist_children()` — Direct children of a playlist folder, straight from the DB.
 - `  LiveRekordboxDB.get_playlist_by_id()` — One playlist/folder node by id, straight from the DB — None when it is gone.
 - `  LiveRekordboxDB.get_playlist_track_ids()` — Content ids currently linked to a playlist, read fresh (not from the cache).
@@ -1116,8 +1118,8 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `PlRenameReq`
 - `PlDeleteReq`
 - `PlMoveReq`
-- `PlReorderReq`
-- `PlRemoveTrackReq`
+- `PlReorderReq` — ``from_index`` / ``target_index``: 0-based, in the order GET /api/playlist/{pid}/tracks returns.
+- `PlRemoveTrackReq` — ``index``: 0-based position in GET /api/playlist/{pid}/tracks; None = the first entry.
 - `ProjectReq`
 - `DBModeReq`
 - `ArtistFavouriteReq`
@@ -3926,6 +3928,18 @@ Mini-player decisions without the DOM (components/Player.jsx).
 ### `frontend/src/utils/playerState.test.js`
 
 playerState: which play / pause events of the <audio> element set the button, and what the mini-player takes up again after the editor or t…
+
+### `frontend/src/utils/playlistEntries.js`
+
+Which stored playlist entry a table row stands for.
+
+- `ORDER_LOCKED_HINT()`
+- `positionAfterRemovals()` — export const storedPosition = (stored, row) => stored.indexOf(baseOf(row));
+- `planMove()` — Body fields of POST /api/playlists/reorder for a drop of visible row `from` on row `to`, null while…
+
+### `frontend/src/utils/playlistEntries.test.js`
+
+playlistEntries: the visible row of a sorted or searched playlist -> its stored entry.
 
 ### `frontend/src/utils/pollUntil.js`
 
@@ -8224,6 +8238,31 @@ Tests for app/playcount_sync.py — USB <-> PC play-count sync engine.
 - `test_neither_side_newer_after_a_sync_is_a_conflict_not_usb()`
 - `test_pc_write_sets_dj_play_count_through_update_content()`
 - `test_diff_route_matches_live_cache_rows_by_id()`
+
+### `tests/test_playlist_entry_actions.py`
+
+Remove and move act on one entry of a playlist that holds a track several times.
+
+- `test_live_removes_the_named_entry_of_three()`
+- `test_live_removes_the_only_entry()`
+- `test_live_moves_the_named_entry()`
+- `test_live_counts_without_entries_whose_track_is_gone()` — The list the caller sees leaves "gone" out; positions count what is listed.
+- `test_live_other_track_at_the_position_changes_nothing()`
+- `test_live_refusal_refreshes_a_stale_list()` — The caller reloads after a refusal; the list it gets then must be the current one.
+- `test_live_folder_and_intelligent_list_have_no_entries()`
+- `test_live_without_a_position_takes_the_first()`
+- `test_entry_place_with_hidden_entries_between()`
+- `test_xml_removes_the_named_entry_of_three()`
+- `test_xml_moves_the_named_entry()`
+- `test_xml_other_track_at_the_position_changes_nothing()`
+- `test_xml_without_a_position_takes_the_first()`
+- `post()`
+- `facade()` — XML library behind the routes; "Set" = 1, 9 (streaming), 2, 1, 3.
+- `test_routes_act_on_the_named_entry()`
+- `test_routes_count_what_the_list_shows_while_streaming_is_hidden()`
+- `test_routes_refuse_a_changed_playlist()`
+- `test_routes_without_a_position()`
+- `test_route_says_500_when_the_write_failed()`
 
 ### `tests/test_playlist_tracks_light.py`
 

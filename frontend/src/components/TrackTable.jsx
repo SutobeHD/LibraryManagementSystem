@@ -296,7 +296,15 @@ const TrackTable = ({
     // memoised rows never re-render because a parent passed a fresh inline callback.
     const latest = useRef({});
     useLayoutEffect(() => {
-        latest.current = { onSelectTrack, onEditTrack, onPlay, onReorder, onRemove, playlistId };
+        latest.current = {
+            onSelectTrack,
+            onEditTrack,
+            onPlay,
+            onReorder,
+            onRemove,
+            playlistId,
+            visibleRows: sortedTracks,
+        };
     });
 
     const rowActions = useMemo(() => {
@@ -349,18 +357,18 @@ const TrackTable = ({
                 );
                 e.dataTransfer.effectAllowed = 'move';
             },
-            drop(e, track, index) {
+            drop(e, index) {
                 e.preventDefault();
-                const { onReorder: reorder, playlistId: pid } = latest.current;
+                const { onReorder: reorder, playlistId: pid, visibleRows } = latest.current;
                 try {
                     const data = JSON.parse(e.dataTransfer.getData('application/json'));
                     if (
                         reorder &&
                         data.type === 'track' &&
                         data.playlistId === pid &&
-                        data.trackId !== track.id
+                        data.index !== index
                     ) {
-                        reorder(data.trackId, index);
+                        reorder(data.trackId, index, data.index, visibleRows);
                     }
                 } catch (err) {
                     // Drop payload wasn't our JSON shape (e.g. native OS drag) — ignore.
@@ -368,7 +376,8 @@ const TrackTable = ({
                 }
             },
             remove(track) {
-                latest.current.onRemove?.(track.id);
+                // The list row itself: a playlist can hold the track more than once.
+                latest.current.onRemove?.(track.id, baseOf(track));
             },
             rate(track, star) {
                 // Toggle: clicking the current rating clears it
@@ -398,7 +407,7 @@ const TrackTable = ({
             contextActions,
             playlists: availablePlaylists,
             addToPlaylist: onAddToPlaylist,
-            remove: onRemove,
+            remove: onRemove ? () => rowActions.remove(track) : undefined,
             delete: onDelete ? (t) => confirmRemoveFromCollection(t, onDelete) : undefined,
         });
 
@@ -586,7 +595,7 @@ const TrackRow = memo(function TrackRow({
             draggable={canReorder}
             onDragStart={(e) => actions.dragStart(e, t, index)}
             onDragOver={allowDrop}
-            onDrop={(e) => actions.drop(e, t, index)}
+            onDrop={(e) => actions.drop(e, index)}
         >
             {visible.has('index') && (
                 <td className="tt-num p-1 font-mono text-ink-muted text-right pr-2 text-[11px]">

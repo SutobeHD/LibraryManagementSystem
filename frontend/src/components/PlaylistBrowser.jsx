@@ -20,6 +20,12 @@ import { labelPlaylistsSummary } from '../utils/labelPlaylists';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
 import { refreshTracks } from '../utils/trackRefresh';
 import { libraryErrorText } from '../utils/xmlLibrary';
+import {
+    ORDER_LOCKED_HINT,
+    planMove,
+    positionAfterRemovals,
+    storedPosition,
+} from '../utils/playlistEntries';
 import { useToast } from './ToastContext';
 import {
     Folder,
@@ -592,17 +598,38 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         }
     };
 
-    const handleRemoveTrack = async (trackId) => {
-        if (!selectedPlaylist) return;
+    // Rows whose removal is on its way: a double click must not take out an equal next row.
+    const removingRows = useRef(new WeakSet());
+    // Removals run one after the other; `gone` = positions already taken out of `list`.
+    const removals = useRef({ list: null, gone: [], last: Promise.resolve() });
+
+    // `row` is the clicked row of `tracks`: the playlist can hold the track more than once.
+    const handleRemoveTrack = (trackId, row) => {
+        if (!selectedPlaylist || removingRows.current.has(row)) return;
+        removingRows.current.add(row);
+        if (removals.current.list !== tracks) {
+            removals.current = { list: tracks, gone: [], last: removals.current.last };
+        }
+        const { gone, last } = removals.current;
+        removals.current.last = last.then(() => removeRow(trackId, row, gone));
+    };
+
+    const removeRow = async (trackId, row, gone) => {
+        const position = storedPosition(tracks, row);
         try {
             await api.post('/api/playlists/remove-track', {
                 pid: selectedPlaylist.ID,
                 track_id: trackId,
+                index: positionAfterRemovals(position, gone),
             });
+            gone.push(position);
             handleSelect(selectedPlaylist);
             toast.success('Track removed from playlist.');
         } catch (err) {
-            toast.error('Failed to remove track.');
+            removingRows.current.delete(row);
+            console.error('[PlaylistBrowser] remove from playlist failed', err);
+            toast.error(libraryErrorText(err, 'Failed to remove track.'));
+            if (err.response?.status === 409) handleSelect(selectedPlaylist);
         }
     };
 
@@ -780,21 +807,33 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
 
     const currentViewTracks = showCollection ? filteredCollectionTracks : filteredPlaylistTracks;
     const isIntelligentSelected = selectedPlaylist?.Type === '4';
-    const canEditPlaylist = !!selectedPlaylist && !isIntelligentSelected;
+    // A folder lists its own tracks and those of its playlists as one list without doubles:
+    // a row is no position there.
+    const canEditPlaylist =
+        !!selectedPlaylist && !isIntelligentSelected && selectedPlaylist.Type !== '0';
     const canDeleteTracks = libraryStatus?.mode !== 'live';
     const tablePlaylistId = showCollection ? 'COLLECTION' : selectedPlaylist?.ID;
 
-    const handleReorderTrack = (trackId, newIndex) => {
+    const handleReorderTrack = (trackId, newIndex, fromIndex, visibleRows) => {
+        const move = planMove(tracks, visibleRows, fromIndex, newIndex);
+        if (!move) {
+            toast.info(ORDER_LOCKED_HINT);
+            return;
+        }
         api.post('/api/playlists/reorder', {
             pid: selectedPlaylist.ID,
             track_id: trackId,
-            target_index: newIndex,
+            ...move,
         })
             .then(() => {
                 toast.success('Track reordered');
                 handleSelect(selectedPlaylist);
             })
-            .catch(() => toast.error('Reorder failed'));
+            .catch((err) => {
+                console.error('[PlaylistBrowser] reorder failed', err);
+                toast.error(libraryErrorText(err, 'Reorder failed'));
+                if (err.response?.status === 409) handleSelect(selectedPlaylist);
+            });
     };
 
     // Latest handlers behind stable wrappers, so the memoised table below keeps

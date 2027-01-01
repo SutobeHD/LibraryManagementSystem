@@ -118,7 +118,14 @@ from .artist_store import schema as artist_schema
 from .artist_store import sync as artist_sync
 from .audio_analyzer import LIBROSA_AVAILABLE, AudioAnalyzer, fingerprint_pcm_md5
 from .config import EXPORT_DIR, LOG_DIR, MUSIC_DIR, TEMP_DIR
-from .database import _STREAMING_PREFIXES, LibraryNotOpen, db, db_lock, place_drop_mark
+from .database import (
+    _STREAMING_PREFIXES,
+    LibraryNotOpen,
+    PlaylistEntryChanged,
+    db,
+    db_lock,
+    place_drop_mark,
+)
 from .duplicate_merge import merge_tracks
 from .duplicate_merge import track_id as merge_track_id
 from .genre_atlas import get_atlas, library_spelling
@@ -742,14 +749,20 @@ class PlMoveReq(BaseModel):
 
 
 class PlReorderReq(BaseModel):
+    """``from_index`` / ``target_index``: 0-based, in the order GET /api/playlist/{pid}/tracks returns."""
+
     pid: str
     track_id: str
     target_index: int
+    from_index: int | None = None
 
 
 class PlRemoveTrackReq(BaseModel):
+    """``index``: 0-based position in GET /api/playlist/{pid}/tracks; None = the first entry."""
+
     pid: str
     track_id: str
+    index: int | None = None
 
 
 class ProjectReq(BaseModel):
@@ -3901,15 +3914,28 @@ def add_trk_pl(r: TrackPlReq):
     return {"status": "success" if db.add_track_to_playlist(r.pid, r.track_id) else "error"}
 
 
+def _playlist_edit_refused(pid: str, track_id: str, failed: str) -> HTTPException:
+    """Why a playlist edit changed nothing: the track is not in there (404) or the write failed."""
+    if track_id in db.get_playlist_track_ids(pid):
+        return HTTPException(status_code=500, detail=failed)
+    return HTTPException(status_code=404, detail="This track is not in the playlist.")
+
+
 @app.post("/api/playlists/remove-track", dependencies=[Depends(require_session)])
 def remove_track_pl(r: PlRemoveTrackReq):
     _reject_while_rekordbox_runs("changing playlists")
     try:
-        db.remove_track_from_playlist(r.pid, r.track_id)
-        return {"status": "success"}
+        if db.remove_track_from_playlist(r.pid, r.track_id, index=r.index):
+            return {"status": "success"}
+        raise _playlist_edit_refused(r.pid, r.track_id, "Failed to remove the track")
+    except HTTPException:
+        raise
+    except PlaylistEntryChanged as e:
+        logger.warning("Remove from playlist %s refused: %s", r.pid, e)
+        raise HTTPException(409, "The playlist has changed. Reload it and try again.") from e
     except Exception as e:
         logger.error(f"Failed to remove track {r.track_id} from PL {r.pid}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=safe_error_message(e))
 
 
 @app.delete("/api/track/{tid}", dependencies=[Depends(require_session)])
@@ -3926,12 +3952,14 @@ def delete_track(tid: str):
 def reorder_pl_track(r: PlReorderReq):
     _reject_while_rekordbox_runs("changing playlists")
     try:
-        if db.reorder_playlist_track(r.pid, r.track_id, r.target_index):
+        if db.reorder_playlist_track(r.pid, r.track_id, r.target_index, from_index=r.from_index):
             return {"status": "success"}
-        else:
-            raise HTTPException(500, "Failed to reorder")
+        raise _playlist_edit_refused(r.pid, r.track_id, "Failed to reorder")
     except HTTPException:
         raise
+    except PlaylistEntryChanged as e:
+        logger.warning("Reorder in playlist %s refused: %s", r.pid, e)
+        raise HTTPException(409, "The playlist has changed. Reload it and try again.") from e
     except Exception as e:
         logger.error(f"Reorder error: {e}")
         raise HTTPException(500, safe_error_message(e))
