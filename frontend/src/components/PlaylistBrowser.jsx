@@ -16,6 +16,7 @@ import api, {
 import { loadListWithRetry } from '../utils/loadRetry';
 import { log } from '../utils/log';
 import { SEARCH_SYNTAX_HINT, filterTracks } from '../utils/trackSearch';
+import { rememberPlaylist } from '../utils/lastPlaylist';
 import { labelPlaylistsSummary } from '../utils/labelPlaylists';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
 import { duplicatePlaylist } from '../utils/playlistCopy';
@@ -363,6 +364,10 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
             stop();
         };
     }, [selectedPlaylist, loadAllTracks]);
+
+    // Smart Rename starts with the playlist shown here; the Collection, a deleted playlist
+    // and a newly mounted view (another library) leave none.
+    useEffect(() => rememberPlaylist(selectedPlaylist?.ID), [selectedPlaylist]);
 
     const handleSelectCollection = () => {
         setSelectedPlaylist(null);
