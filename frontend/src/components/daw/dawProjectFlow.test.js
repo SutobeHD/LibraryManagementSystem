@@ -29,6 +29,7 @@ import useLibraryTrack from '../../utils/useLibraryTrack.js';
 import { renamedProject } from './projectSave.js';
 import useBrowserTracks from './useBrowserTracks.js';
 import useDawProject from './useDawProject.js';
+import useOpenTrackRefresh from './useOpenTrackRefresh.js';
 import useTrackLoader from './useTrackLoader.js';
 import { useTimelineEvents } from './timeline/useTimelineEvents.js';
 import {
@@ -67,6 +68,7 @@ const useDaw = () => {
             project.pickTrack(row).then(() => setRow((picked) => (picked === row ? null : picked)));
         }
     }, [row]);
+    useOpenTrackRefresh({ trackMeta: state.trackMeta, dispatch, activeTrack, setActiveTrack });
     const hasInitialized = useRef(false);
     useTrackLoader({
         activeTrack,
@@ -786,6 +788,45 @@ test('a hidden pick that is renamed before the answer loads from its new path', 
     await answer('discard');
     assert.equal(openFile(daw), audioOf('Renamed'));
     assert.equal(questions.length, 1);
+});
+
+test('a name fix or rename of the open track shows at once, the unsaved edit stays', async () => {
+    const daw = await openEdited();
+    const { trackMeta, regions, project, memoryCues } = daw.state;
+    assert.equal(project.dirty, true);
+    announceLibraryTracksChanged([
+        { id: 'other', Title: 'Not this', Artist: 'Nor this' },
+        { id: trackMeta.id, Title: 'Fixed', Artist: null, path: audioOf('Fixed') },
+    ]);
+    await settle();
+    assert.deepEqual(daw.state.trackMeta, {
+        ...trackMeta,
+        title: 'Fixed',
+        artist: '',
+        filepath: audioOf('Fixed'),
+    });
+    assert.equal(daw.state.regions, regions);
+    assert.equal(daw.state.memoryCues, memoryCues);
+    assert.equal(daw.state.project, project);
+
+    // Values it has already, and a change without names.
+    const shown = daw.state;
+    announceLibraryTracksChanged([{ id: trackMeta.id, Title: 'Fixed', Bitrate: 320 }]);
+    await settle();
+    assert.equal(daw.state, shown);
+});
+
+test('a track whose names are fixed while it decodes opens with the new ones', async () => {
+    const daw = await openEditor();
+    const decoded = hold(`audio ${audioOf('Aaa')}`);
+    await daw.loadTrack('Aaa');
+    await decoding('Aaa');
+    announceLibraryTracksChanged([{ id: audioOf('Aaa'), Title: 'Fixed', Artist: 'New' }]);
+    decoded();
+    await settle();
+    assert.equal(daw.state.trackMeta.title, 'Fixed');
+    assert.equal(daw.state.trackMeta.artist, 'New');
+    assert.equal(openFile(daw), audioOf('Aaa'));
 });
 
 test('a hidden pick is dropped when the open track is picked after it', async () => {

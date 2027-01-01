@@ -5,6 +5,7 @@ import React, {
     useEffect,
     useCallback,
     useRef,
+    useSyncExternalStore,
     Suspense,
     lazy,
 } from 'react';
@@ -64,6 +65,13 @@ import { AssignArtistModalRoot } from './components/artistHub/AssignArtistModal'
 import GlobalContextMenu from './components/shared/GlobalContextMenu';
 import { sameStatus, startStatusPoll } from './utils/libraryStatusPoll';
 import { log } from './utils/log';
+import {
+    createScAccount,
+    SC_CHECKING,
+    SC_LOGIN_EXPIRED,
+    SC_SIGNED_OUT,
+    SC_UNAVAILABLE,
+} from './utils/scAccount';
 import { LIBRARY_NOTICE_TOAST_MS, XML_IMPORT_TIMEOUT_MS } from './config/constants';
 
 // SPEED: Lazy-load heavy views — only the active view is loaded into the bundle
@@ -89,7 +97,7 @@ const UtilitiesView = lazy(() => import('./components/UtilitiesView'));
 const InsightsView = lazy(() => import('./components/InsightsView'));
 const QualityAuditView = lazy(() => import('./components/QualityAuditView'));
 
-import api from './api/api';
+import api, { scAuthTokenBody, scLogin } from './api/api';
 import { flushBeforeClose } from './utils/closeFlush';
 import { waitForBackend } from './api/backendRestart';
 import { watchLibraryRestore, withPageCount } from './api/restoreLibrary';
@@ -531,46 +539,65 @@ const WorkspaceNav = ({ items, activeTab, setActiveTab, rightSlot }) => (
     </div>
 );
 
+// One per page, not per chip: the chip unmounts with the SoundCloud workspace, and
+// "Login expired" needs to know whether somebody was signed in before.
+const scAccount = createScAccount({
+    fetchUser: async () => (await api.get('/api/soundcloud/me')).data?.user,
+    signIn: async () => {
+        const tokens = await scLogin();
+        await api.post('/api/soundcloud/auth-token', scAuthTokenBody(tokens));
+    },
+    onSignedIn: () => {
+        window.dispatchEvent(new CustomEvent('sc:auth-changed'));
+        toast.success('SoundCloud login successful');
+    },
+    onSignInFailed: (err) => toast.error(`SoundCloud login failed: ${err?.message ?? err}`),
+});
+
+const SC_CHIP_TEXT = {
+    [SC_CHECKING]: 'Checking SoundCloud…',
+    [SC_SIGNED_OUT]: 'Not connected',
+    [SC_LOGIN_EXPIRED]: 'Login expired',
+    [SC_UNAVAILABLE]: 'SoundCloud unavailable',
+};
+
 /**
  * ScAccountChip — compact "logged in as" indicator for the SoundCloud
  * workspace, pinned to the right of the WorkspaceNav row so it shows across
  * the SoundCloud / Library / Downloads views. Pulls the account once from the
  * keyring-backed /api/soundcloud/me proxy and re-pulls on the shared
- * sc:auth-changed / sc:auth-expired window events — no polling.
+ * sc:auth-changed window event — no polling. The states: utils/scAccount.js.
  */
 const ScAccountChip = () => {
-    const [user, setUser] = useState(null);
+    const { status, user, loggingIn } = useSyncExternalStore(
+        scAccount.subscribe,
+        scAccount.getState
+    );
 
     useEffect(() => {
-        let alive = true;
-        const load = () => {
-            api.get('/api/soundcloud/me')
-                .then((res) => {
-                    if (alive) setUser(res.data?.user ?? null);
-                })
-                .catch(() => {
-                    if (alive) setUser(null);
-                });
-        };
-        load();
-        const onChanged = () => load();
-        const onExpired = () => {
-            if (alive) setUser(null);
-        };
-        window.addEventListener('sc:auth-changed', onChanged);
-        window.addEventListener('sc:auth-expired', onExpired);
+        window.addEventListener('sc:auth-changed', scAccount.changed);
+        window.addEventListener('sc:auth-expired', scAccount.expired);
+        scAccount.load();
         return () => {
-            alive = false;
-            window.removeEventListener('sc:auth-changed', onChanged);
-            window.removeEventListener('sc:auth-expired', onExpired);
+            window.removeEventListener('sc:auth-changed', scAccount.changed);
+            window.removeEventListener('sc:auth-expired', scAccount.expired);
         };
     }, []);
 
     if (!user) {
         return (
-            <span className="flex items-center gap-1.5 px-2 text-[10px] text-ink-muted">
+            <span className="flex items-center gap-1.5 px-2 text-[10px] text-ink-muted whitespace-nowrap">
                 <Cloud size={12} className="opacity-60" />
-                Not connected
+                {SC_CHIP_TEXT[status]}
+                {(status === SC_SIGNED_OUT || status === SC_LOGIN_EXPIRED) && (
+                    <button
+                        onClick={scAccount.logIn}
+                        disabled={loggingIn}
+                        className="px-1.5 py-0.5 rounded-sm font-semibold text-amber2 hover:bg-mx-hover disabled:opacity-50 transition-colors"
+                    >
+                        {loggingIn ? 'Logging in…' : 'Log in'}
+                    </button>
+                )}
             </span>
         );
     }
@@ -580,7 +607,11 @@ const ScAccountChip = () => {
             href={user.permalink_url || 'https://soundcloud.com'}
             target="_blank"
             rel="noreferrer"
-            title={`Logged in as ${user.username}`}
+            title={
+                status === SC_UNAVAILABLE
+                    ? `Last known login: ${user.username}. SoundCloud is busy or not reachable.`
+                    : `Logged in as ${user.username}`
+            }
             className="flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/20 transition-colors"
         >
             {user.avatar_url ? (

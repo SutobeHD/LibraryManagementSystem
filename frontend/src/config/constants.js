@@ -171,6 +171,11 @@ export const RENAME_PREVIEW_ROWS = 50;
 // writing. `0` disables the client abort.
 export const LIBRARY_TOOL_TIMEOUT_MS = 0;
 
+// Axios timeout for POST /api/library/format-swap/rollback. The route answers when the last
+// track of the batch is back; with the 10 s default a large batch was reported as failed, and
+// the other views read their rows, while the backend went on. `0` disables the client abort.
+export const FORMAT_SWAP_ROLLBACK_TIMEOUT_MS = 0;
+
 // Axios timeout for GET /api/artists/discover. One `/related` call per linked
 // favourite, spaced by the client's own sleep, so the 10 s default would abort a
 // legitimate run. `0` disables the client abort — the backend's CallBudget is the cap.

@@ -155,16 +155,21 @@
 
 | File | Purpose |
 |------|---------|
+| `frontend/src/api/announceRows.js` | announcedWrites.js with the app's axios calls and the window event. |
+| `frontend/src/api/announcedWrites.js` | Library writes that other views have to hear about (utils/libraryEvents.js): a Name Fixer job, its revert and… |
+| `frontend/src/api/announcedWrites.test.js` | node --test frontend/src/api/announcedWrites.test.js After a Name Fixer job, its revert and a converter rollb… |
 | `frontend/src/api/api.js` | ─── EC2: Runtime detection of Tauri context ─────────────────────────────────── |
 | `frontend/src/api/apiSessionRestart.test.js` | node --test frontend/src/api/apiSessionRestart.test.js The real axios instance of api.js against a small HTTP… |
 | `frontend/src/api/backendRestart.js` | Restart the Python backend and move the UI over to the new process. |
 | `frontend/src/api/backendRestart.test.js` | waitForBackend and the session token: a page opened before the backend runs must send its first calls with th… |
 | `frontend/src/api/baseUrl.js` | Address of the backend: absolute in the Tauri window, '' in a browser (the dev server passes /api on, see vit… |
 | `frontend/src/api/metadataFixer.js` | metadataFixer — HTTP surface of the metadata (artist/title) fixer. |
+| `frontend/src/api/metadataFixer.test.js` | node --test frontend/src/api/metadataFixer.test.js applyFixes, revertRun and announceRollback as the app wire… |
 | `frontend/src/api/quality.js` | Quality audit A-D — `/api/quality/*` (app/quality_audit/routes.py). |
 | `frontend/src/api/qualityPages.js` | Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX rows per request and answers 422… |
 | `frontend/src/api/qualityPages.test.js` | fetchRowPages: the quality view's "Show more" grew one request's `limit` past the route's PAGE_MAX = 2000 and… |
 | `frontend/src/api/restoreLibrary.js` | restoreLibrary — put a restarted backend back into the UI's library mode and XML file. |
+| `frontend/src/api/scLoginOnClick.test.js` | node --test frontend/src/api/scLoginOnClick.test.js The real api.js as the desktop app runs it (fake Tauri IP… |
 | `frontend/src/api/scRefreshClassification.js` | scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means. |
 | `frontend/src/api/scRefreshClassification.test.js` | node --test frontend/src/api/scRefreshClassification.test.js Pure predicate — no DOM, no axios, no resolver n… |
 | `frontend/src/api/sessionRecovery.js` | sessionRecovery — carry on after the backend was restarted from outside the UI. |
@@ -226,9 +231,11 @@
 | `frontend/src/components/daw/useDawKeyhandlers.js` | useDawKeyhandlers — Pure key-event handlers for the DJ Edit DAW. |
 | `frontend/src/components/daw/useDawProject.js` | useDawProject — Project persistence hook for the DJ Edit DAW Owns: • File input ref used by the hidden <input… |
 | `frontend/src/components/daw/useDawShortcuts.js` | useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW. |
+| `frontend/src/components/daw/useOpenTrackRefresh.js` | What the loader takes from a library row -> the editor's name for it (useTrackLoader.js). |
 | `frontend/src/components/daw/usePlayheadClock.js` | usePlayheadClock — owns the live playhead store for one DAW instance. |
 | `frontend/src/components/daw/useTrackLoader.js` | useTrackLoader — Effect hook that hydrates DAW state when activeTrack changes. |
 | `frontend/src/components/daw/useUnsavedGuard.js` | useUnsavedGuard — asks before unsaved edits are replaced by another track or project. |
+| `frontend/src/components/dialogFocusReturn.test.js` | Keyboard and focus of the three dialogs: Tab stays inside, Enter and Escape work from every element, and afte… |
 | `frontend/src/components/downloads/recognitionCopy.js` | Copy for the download recognizer (artist hub T-31): who a downloaded track is by, whether the library knows t… |
 | `frontend/src/components/downloads/recognitionCopy.test.js` | node:test — `node --test frontend/src/components/downloads/recognitionCopy.test.js` |
 | `frontend/src/components/editor/index.js` | Editor Components Index Exports all non-destructive editor components |
@@ -257,6 +264,7 @@
 | `frontend/src/components/shared/menuStack.test.js` | Which open context menu closes on which event. |
 | `frontend/src/components/shared/seededWaveform.js` | seededWaveform — deterministic pseudo-waveform generator + painter. |
 | `frontend/src/components/shared/viewMenus.js` | Item builders for every right-click menu in the app (shared/ContextMenu.jsx renders |
+| `frontend/src/components/soundCloudLoginViews.test.js` | node --test frontend/src/components/soundCloudLoginViews.test.js A login, also one through the account chip, … |
 | `frontend/src/components/trackEditor/cueMarkers.js` | Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a |
 | `frontend/src/components/trackEditor/cueMenus.js` | The right-click menu of a cue, on its pad or its row of the list (shared/ContextMenu.jsx |
 | `frontend/src/components/trackEditor/cueMenus.test.js` | *(no module docstring)* |
@@ -315,6 +323,7 @@
 | `frontend/src/utils/analysisOutcome.js` | What POST /api/track/{id}/analyze-full answered, for the track row and the toast. |
 | `frontend/src/utils/analysisOutcome.test.js` | A library in classic notation keeps it. |
 | `frontend/src/utils/closeFlush.js` | What has to be saved before the app closes. |
+| `frontend/src/utils/dialogFocus.js` | Open dialogs, bottom to top: [{ opener }]. |
 | `frontend/src/utils/dialogKeys.js` | What a keydown means while a confirm dialog is open. |
 | `frontend/src/utils/dialogKeys.test.js` | *(no module docstring)* |
 | `frontend/src/utils/downloadFormat.js` | SoundCloud download format (setting `sc_download_format`, Settings > Export). |
@@ -358,6 +367,8 @@
 | `frontend/src/utils/renderRequest.test.js` | Behaves like the axios client: 30 ms default timeout, 0 = none. |
 | `frontend/src/utils/rowOverrides.js` | Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id -> {base, fields, merged} map… |
 | `frontend/src/utils/rowOverrides.test.js` | rowOverrides: an edit made in the table survives a batch rename / comment of the same row, a reload of the li… |
+| `frontend/src/utils/scAccount.js` | The state behind the SoundCloud account chip (main.jsx), apart from React and axios. |
+| `frontend/src/utils/scAccount.test.js` | node --test frontend/src/utils/scAccount.test.js The chip against the real api.js: frontend/src/api/scLoginOn… |
 | `frontend/src/utils/scDownloadTask.js` | The single-track download of the SoundCloud view: which task it is, and when it is loaded. |
 | `frontend/src/utils/scDownloadTask.test.js` | node --test frontend/src/utils/scDownloadTask.test.js |
 | `frontend/src/utils/settingsEvents.js` | settingsEvents — app-wide notice that /api/settings was saved. |
@@ -667,6 +678,7 @@
 | `tests/test_sc_playlist_queue.py` | A playlist download: limited parallel work, no second import, SoundCloud's order. |
 | `tests/test_sc_playlist_sync.py` | SoundCloud playlist sync: findings of the PC test on the real library (2026-11-29). |
 | `tests/test_sc_sync_missing.py` | SoundCloud sync: which tracks are missing, all likes, and the true reason of a failed fetch. |
+| `tests/test_sc_task_list_limit.py` | The list of SoundCloud download tasks stays bounded and is safe to read without the lock. |
 | `tests/test_security_compare.py` | Tests for ``app/security_compare.py::safe_compare``. |
 | `tests/test_security_hotfixes.py` | Regression tests for the 5 security hotfixes in commit e3a5ae8. |
 | `tests/test_services.py` | Tests for `app/services.py`. |

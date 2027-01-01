@@ -45,6 +45,7 @@ _LAST_SEEN_THROTTLE_S = 60
 
 _local = threading.local()
 _write_lock = threading.Lock()
+_init_lock = threading.Lock()
 
 
 def _db_path() -> Path:
@@ -61,7 +62,7 @@ def _hash_token(token: str) -> str:
 
 
 def _connect() -> sqlite3.Connection:
-    """Per-thread connection. WAL + NORMAL so reads don't block on the writer.
+    """Per-thread connection, tables included. WAL + NORMAL so reads don't block on the writer.
 
     A cached connection counts only for the file it was opened on: worker threads can
     outlive the event loop that started them (anyio >= 4.17), so one may still hold the
@@ -77,8 +78,15 @@ def _connect() -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
+    try:
+        # SQLite does not wait for the lock of the first switch to WAL.
+        with _init_lock:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript(_SCHEMA)
+        conn.execute("PRAGMA synchronous=NORMAL")
+    except BaseException:
+        conn.close()
+        raise
     _local.conn = conn
     _local.path = path
     return conn
@@ -98,13 +106,11 @@ CREATE INDEX IF NOT EXISTS idx_paired_token_hash ON paired_devices(token_hash);
 
 
 def init_db() -> None:
-    """Idempotent schema create. Safe to call repeatedly; main-process only."""
+    """Eager schema create (``_connect`` does it). Idempotent; main-process only."""
     if _mp.current_process().name != "MainProcess":
         return
     with _write_lock:
-        conn = _connect()
-        conn.executescript(_SCHEMA)
-        conn.commit()
+        _connect()
 
 
 def create_device(token: str, display_name: str) -> str:

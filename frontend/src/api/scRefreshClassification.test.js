@@ -3,7 +3,7 @@
  *
  * Pure predicate — no DOM, no axios, no resolver needed (the import carries its
  * extension). The load-bearing cases are the ones that decide which remedy the user
- * is shown: only the `auth_expired` marker may open the OAuth window, a bare 401 from
+ * is shown: only the `auth_expired` marker counts as signed out, a bare 401 from
  * `require_session` means our own bearer died, and anything without that 401 leaves
  * the stored SoundCloud login alone and must read as retryable.
  */

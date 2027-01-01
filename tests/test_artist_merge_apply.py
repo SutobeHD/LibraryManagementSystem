@@ -217,7 +217,7 @@ def _fresh_log(tmp_path, monkeypatch):
     """Undo log in a throwaway file; the artists.db sidecar must stay untouched."""
     monkeypatch.setattr(fixer_log, "_db_path", lambda: tmp_path / "metadata_fixer_log.db")
     monkeypatch.setattr(artist_schema, "_db_path", lambda: tmp_path / "artists.db")
-    monkeypatch.setattr(artist_schema, "_initialised", False)
+    monkeypatch.setattr(artist_schema, "_ready", set())
     _close_log_conn()
     fixer_log.init_db()
     yield
