@@ -673,6 +673,7 @@ class _StalledTool:
 
     def __init__(self, folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.folder = folder
+        self.procs: list[subprocess.Popen[bytes]] = []
         self._monkeypatch = monkeypatch
         # A wait for the pipes that is bounded by KILL_WAIT_S has to show up in ``ended``.
         monkeypatch.setattr(probe, "KILL_WAIT_S", 10 * HOLD_S)
@@ -704,8 +705,10 @@ class _StalledTool:
         def start_and_wait(cmd: list[str], **kw: Any) -> subprocess.Popen[bytes]:
             before = self.started
             proc = start(cmd, **kw)
+            self.procs.append(proc)
             # No budget may run out before the tool that has to outlast it is running.
-            assert _wait_for(lambda: self.started > before)
+            assert _wait_for(lambda: self.started > before or proc.poll() is not None)
+            assert self.started > before, f"stand-in tool died at its start, rc={proc.returncode}"
             return proc
 
         self._monkeypatch.setattr(probe.subprocess, "Popen", start_and_wait)
@@ -981,6 +984,7 @@ def test_stop_ends_a_scan_whose_decoders_write_nothing(
     sc.stop()
     assert sc.wait(WAIT_S)
     assert stalled.started == 2 and stalled.ended == 0  # stopped, not waited for
+    assert all(p.returncode not in (None, 0) for p in stalled.procs)  # killed, none left running
     st = sc.status()
     assert st["state"] == "stopped" and st["done"] == 0
     assert store.count_measurements() == 0
