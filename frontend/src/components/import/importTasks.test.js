@@ -9,7 +9,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { rowFromTask, runningTaskIds } from './importTasks.js';
+import { IMPORT_TASK_LOST_AFTER_POLLS } from '../../config/constants.js';
+import {
+    countMissing,
+    LOST_TASK_TEXT,
+    lostRow,
+    rowFromTask,
+    runningTaskIds,
+} from './importTasks.js';
 
 const row = { id: 'r1', taskId: 't1', status: 'uploading', progress: 30, error: null };
 
@@ -76,4 +83,66 @@ test('the view decides about polling outside the state updater', () => {
     const asked = loop.indexOf('runningTaskIds(tracked, tasks)');
     assert.ok(asked > 0, 'pollImportTasks asks runningTaskIds');
     assert.ok(asked < loop.indexOf('setFiles('), 'and does so before it updates the rows');
+});
+
+// The poll loop of ImportView without React: `answers(n)` is the n-th answer, null = the
+// request failed. Returns how many requests it took and what was given up.
+const drive = (ids, answers, maxPolls = 600) => {
+    let running = new Set(ids);
+    let counts = new Map();
+    const givenUp = new Set();
+    let polls = 0;
+    while (running.size && polls < maxPolls) {
+        polls += 1;
+        const tasks = answers(polls);
+        if (!tasks) continue;
+        running = runningTaskIds(running, tasks);
+        const step = countMissing(running, tasks, counts);
+        counts = step.counts;
+        step.lost.forEach((id) => {
+            running.delete(id);
+            givenUp.add(id);
+        });
+    }
+    return { polls, left: running.size, givenUp };
+};
+
+test('a task the backend no longer knows is given up after 5 answers', () => {
+    assert.equal(IMPORT_TASK_LOST_AFTER_POLLS, 5);
+    const out = drive(['a', 'b', 'c'], () => ({})); // backend restarted
+    assert.deepEqual([out.polls, out.left, out.givenUp.size], [5, 0, 3]);
+});
+
+test('a task that is listed again starts the count anew', () => {
+    const seenAt = 4;
+    const out = drive(['a'], (n) => (n === seenAt ? { a: { status: 'ANLZ' } } : {}));
+    assert.equal(out.polls, seenAt + 5);
+});
+
+test('a failed request does not count', () => {
+    const out = drive(['a'], (n) => (n <= 20 ? null : {}));
+    assert.equal(out.polls, 25);
+    const mixed = drive(['a'], (n) => (n % 2 ? null : {}));
+    assert.equal(mixed.polls, 10);
+});
+
+test('600 files come to an end although the tracker keeps 500', () => {
+    const ids = Array.from({ length: 600 }, (_, i) => `t${i}`);
+    const kept = Object.fromEntries(ids.slice(100).map((id) => [id, { status: 'Completed' }]));
+    const out = drive(ids, () => kept);
+    assert.deepEqual([out.polls, out.left, out.givenUp.size], [5, 0, 100]);
+    assert.ok(out.givenUp.has('t0') && !out.givenUp.has('t100'));
+});
+
+test('a known running task is never given up', () => {
+    const out = drive(['a'], () => ({ a: { status: 'Analyzing' } }), 50);
+    assert.deepEqual([out.polls, out.left], [50, 1]);
+});
+
+test('a given-up row is neither done nor failed and says where to look', () => {
+    const out = lostRow(row);
+    assert.ok(!['success', 'error', 'uploading', 'pending'].includes(out.status));
+    assert.equal(out.error, LOST_TASK_TEXT);
+    const view = readFileSync(new URL('../ImportView.jsx', import.meta.url), 'utf8');
+    assert.ok(view.includes(`f.status === '${out.status}'`), 'the view draws that status');
 });

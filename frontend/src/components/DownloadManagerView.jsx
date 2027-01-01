@@ -1,5 +1,10 @@
 import React, { useState, useMemo } from 'react';
-import { useTaskPolling, IMPORT_TASKS_ENDPOINT, SC_TASKS_ENDPOINT } from '../hooks/useTaskPolling';
+import {
+    IMPORT_TASKS_ENDPOINT,
+    isAnyTaskRunning,
+    SC_TASKS_ENDPOINT,
+    useTaskPolling,
+} from '../hooks/useTaskPolling';
 import RecognitionPanel from './downloads/RecognitionPanel';
 import { formatBadge } from '../utils/downloadFormat';
 import { useContextMenu } from './shared/ContextMenu';
@@ -56,6 +61,8 @@ const STATUS_LABELS = {
     Downloading: 'Download',
     Resolving: 'Resolve',
     Starting: 'Queued',
+    Queued: 'Wartet',
+    Waiting: 'Wartet auf Analyse',
     Completed: 'Fertig',
     Failed: 'Fehler',
     Error: 'Fehler',
@@ -67,9 +74,14 @@ const STATUS_LABELS = {
 // recognizer runs here), hash. Without them the timeline fell back to "Queued".
 const FILE_STEPS = new Set(['Processing', 'Converting', 'Tagging', 'Hashing']);
 
+// In a queue, nothing runs yet: "Queued" for a download slot, "Waiting" (file is there)
+// for the analysis slot.
+const WAITING_STATES = new Set(['Queued', 'Waiting']);
+
 const stageIndex = (status) => {
     const i = STAGES.findIndex((s) => s.key === status);
     if (i >= 0) return i;
+    if (status === 'Waiting') return STAGES.findIndex((s) => s.key === 'Downloaded');
     if (FILE_STEPS.has(status)) return STAGES.findIndex((s) => s.key === 'Downloading');
     // Skip-states map onto the playlist-link stage so the timeline still reads
     // "this got into a playlist" without a noisy 0-fallback.
@@ -184,6 +196,8 @@ const TaskCard = ({ task, onContextMenu }) => {
                         <AlertTriangle size={18} className="text-bad" />
                     ) : isDone ? (
                         <CheckCircle size={18} className="text-ok" />
+                    ) : WAITING_STATES.has(task.status) ? (
+                        <Clock size={18} className="text-ink-muted" />
                     ) : (
                         <Loader2 size={18} className="text-amber2 animate-spin" />
                     )}
@@ -335,6 +349,8 @@ const DownloadManagerView = () => {
     const scTasks = (autoRefresh ? scPoll.data : pausedSnapshot.sc) || NO_TASKS;
     const importTasks = (autoRefresh ? importPoll.data : pausedSnapshot.imp) || NO_TASKS;
 
+    const liveSpins = autoRefresh && (isAnyTaskRunning(scTasks) || isAnyTaskRunning(importTasks));
+
     const toggleAutoRefresh = () =>
         setPausedSnapshot((prev) =>
             prev === null ? { sc: scPoll.data || {}, imp: importPoll.data || {} } : null
@@ -437,7 +453,7 @@ const DownloadManagerView = () => {
                         >
                             <Loader2
                                 size={11}
-                                className={autoRefresh ? 'inline animate-spin mr-1' : 'inline mr-1'}
+                                className={liveSpins ? 'inline animate-spin mr-1' : 'inline mr-1'}
                             />
                             {autoRefresh ? 'Live' : 'Pausiert'}
                         </button>

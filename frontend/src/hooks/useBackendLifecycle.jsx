@@ -9,6 +9,7 @@ import {
     isTauriWindow,
     restartBackend,
 } from '../api/backendRestart';
+import { restoreLibrary } from '../api/restoreLibrary';
 import BackendExitedHint from '../components/BackendExitedHint';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
 
@@ -39,26 +40,24 @@ export default function useBackendLifecycle({
     }, [appMode, libraryStatus]);
 
     useEffect(() => {
-        const onRestarted = async () => {
-            const before = statusRef.current;
+        // Resolves to false when the backend is not back in the UI's library mode.
+        const reloadLibrary = async () => {
             const mode = appModeRef.current;
+            // A path of the other mode is not a file to open in this one.
+            const shown = statusRef.current?.mode === mode ? statusRef.current : null;
+            const path = shown?.path;
+            const wasOpen = Boolean(shown?.loaded);
             setLibraryStatus((prev) => ({ ...prev, loaded: false }));
-            if (mode === 'live' || mode === 'xml') {
-                try {
-                    const res = await api.get('/api/library/status');
-                    if (res.data?.mode !== mode) {
-                        await api.post('/api/library/mode', { mode });
-                    }
-                    if (mode === 'xml' && before?.path) {
-                        await api.post('/api/library/load', { path: before.path });
-                    }
-                } catch (err) {
-                    console.error('[useBackendLifecycle] library reload after restart failed', err);
-                    toast.error('Backend restarted, but the library did not reload.');
-                }
+            let cause = '';
+            const onError = (text) => (cause = text);
+            const restored = await restoreLibrary(api, { mode, path, wasOpen, onError });
+            if (!restored) {
+                toast.error(`Backend restarted, but the library did not reload: ${cause}`);
             }
             checkLibraryStatus();
+            return restored;
         };
+        const onRestarted = (event) => event.detail.waitFor(reloadLibrary());
         window.addEventListener(BACKEND_RESTARTED_EVENT, onRestarted);
         return () => window.removeEventListener(BACKEND_RESTARTED_EVENT, onRestarted);
     }, [setLibraryStatus, checkLibraryStatus]);

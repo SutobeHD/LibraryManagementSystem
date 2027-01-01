@@ -10,6 +10,7 @@
  *        then written to disk via tauri-plugin-fs (or downloaded in browser mode)
  * - MP3 / FLAC: rendered server-side via /api/audio/render, then either
  *        copied to the chosen folder via the backend or downloaded
+ * - An existing file is never replaced: "Edit.wav" becomes "Edit (2).wav"
  * - Progress bar with success/error states
  */
 
@@ -18,9 +19,12 @@ import { X, FolderOpen, Music, CheckCircle2, AlertCircle, Download, Loader2 } fr
 import * as DawEngine from '../../audio/DawEngine';
 import { timelineLength } from '../../audio/dawState/helpers';
 import api from '../../api/api';
+import { announceLibraryTracksChanged } from '../../utils/libraryEvents';
 import { log } from '../../utils/log';
 import { libraryOutcome, renderErrorText } from '../../utils/renderOutcome';
-import { RENDER_API_TIMEOUT_MS, BLOB_URL_REVOKE_DELAY_MS } from '../../config/constants';
+import { saveUnderFreeName, timelineCuts, volumeSteps } from '../../utils/renderPayload';
+import { requestRender } from '../../utils/renderRequest';
+import { RENDER_DOWNLOAD_TIMEOUT_MS, BLOB_URL_REVOKE_DELAY_MS } from '../../config/constants';
 
 // ─── TAURI HELPERS (graceful fallback for browser/dev) ──────────────────────────
 
@@ -72,7 +76,7 @@ async function createFolderIfNotExists(path) {
 
 /**
  * Write binary file via Tauri 2 plugin-fs.
- * Tauri 2 API: writeFile(path, Uint8Array) — replaces Tauri 1's writeBinaryFile.
+ * `createNew` makes it fail when the file exists, see `saveUnderFreeName`.
  * Returns the result; throws on actual failure (not "missing plugin").
  */
 async function writeBinaryFile(path, uint8) {
@@ -80,16 +84,7 @@ async function writeBinaryFile(path, uint8) {
         const fs = await import('@tauri-apps/plugin-fs');
         log.debug('[ExportModal] Writing', uint8.length, 'bytes to:', path);
 
-        // Tauri 2 unified API
-        if (typeof fs.writeFile === 'function') {
-            await fs.writeFile(path, uint8);
-        }
-        // Tauri 1 fallback (just in case)
-        else if (typeof fs.writeBinaryFile === 'function') {
-            await fs.writeBinaryFile(path, uint8);
-        } else {
-            throw new Error('No fs write function found in plugin-fs');
-        }
+        await fs.writeFile(path, uint8, { createNew: true });
 
         log.debug('[ExportModal] Write successful');
         return true;
@@ -110,9 +105,9 @@ function joinPath(dir, file) {
 // ─── CONSTANTS ───────────────────────────────────────────────────────────────────
 
 const FORMATS = [
-    { id: 'wav', label: 'WAV', sub: '32-bit float · Lossless' },
+    { id: 'wav', label: 'WAV', sub: '16-bit · Lossless' },
     { id: 'mp3', label: 'MP3 320', sub: '320 kbps · Small' },
-    { id: 'flac', label: 'FLAC', sub: '24-bit · Lossless+' },
+    { id: 'flac', label: 'FLAC', sub: '16-bit · Lossless' },
 ];
 
 // ─── COMPONENT ───────────────────────────────────────────────────────────────────
@@ -124,6 +119,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
     const [normalize, setNormalize] = useState(false);
     const [phase, setPhase] = useState('idle'); // idle | exporting | done | error
     const [progress, setProgress] = useState(0);
+    const [slow, setSlow] = useState(false); // MP3/FLAC: the backend is still at it
     const [errorMsg, setErrorMsg] = useState('');
     const [savedPath, setSavedPath] = useState('');
     const [libraryResult, setLibraryResult] = useState(null); // MP3/FLAC only: { ok, text, rowText }
@@ -159,6 +155,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
     const handleExport = useCallback(async () => {
         setPhase('exporting');
         setProgress(0);
+        setSlow(false);
         setErrorMsg('');
         setSavedPath('');
         setLibraryResult(null);
@@ -173,6 +170,16 @@ const ExportModal = React.memo(({ state, onClose }) => {
                 .replace(/\.(wav|mp3|flac)$/i, '');
             const outName = `${cleanName}.${format}`;
             const fullPath = outputDir ? joinPath(outputDir, outName) : outName;
+            // Writes into the chosen folder; `firstName` = the name the backend gave the file
+            const saveToFolder = async (bytes, firstName = outName) => {
+                await createFolderIfNotExists(fullPath);
+                const name = await saveUnderFreeName(
+                    (n) => writeBinaryFile(joinPath(outputDir, n), bytes),
+                    outName,
+                    firstName
+                );
+                setSavedPath(joinPath(outputDir, name));
+            };
 
             // ── WAV: browser-side rendering, then write to disk ──
             if (format === 'wav') {
@@ -192,9 +199,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
                 if (outputDir) {
                     // Try Tauri write — falls back to download only if Tauri unavailable
                     try {
-                        await createFolderIfNotExists(fullPath);
-                        await writeBinaryFile(fullPath, u8);
-                        setSavedPath(fullPath);
+                        await saveToFolder(u8);
                     } catch (writeErr) {
                         console.error(
                             '[ExportModal] Tauri write failed, falling back to download:',
@@ -231,15 +236,11 @@ const ExportModal = React.memo(({ state, onClose }) => {
             }
 
             setProgress(10);
-            const cuts = state.regions.map((r) => ({
-                start: r.sourceStart,
-                end: r.sourceEnd ?? r.sourceStart + (r.sourceDuration || r.duration || 0),
-            }));
-
             const payload = {
                 source_path: sourcePath,
                 filename: sourcePath,
-                cuts,
+                cuts: timelineCuts(state.regions),
+                volume: volumeSteps(state.volumeData),
                 output_name: outName,
                 fade_in: false,
                 fade_out: false,
@@ -247,15 +248,15 @@ const ExportModal = React.memo(({ state, onClose }) => {
             };
 
             setProgress(30);
-            const resp = await api.post('/api/audio/render', payload, {
-                timeout: RENDER_API_TIMEOUT_MS,
-            });
+            const resp = await requestRender(api, payload, { onSlow: () => setSlow(true) });
+            setSlow(false);
             setProgress(75);
             setLibraryResult(libraryOutcome(resp.data));
+            // The Library view stays mounted and keeps its list until it is told
+            if (resp.data?.track_id) announceLibraryTracksChanged();
 
-            const dl =
-                resp.data?.download_url ||
-                (resp.data?.filename ? `/exports/${resp.data.filename}` : null);
+            const dl = resp.data?.download_url;
+            const realName = resp.data?.filename || outName; // "Edit (2).mp3" if taken
             if (!dl) {
                 throw new Error(
                     resp.data?.error || resp.data?.message || 'Backend render returned no output'
@@ -271,33 +272,32 @@ const ExportModal = React.memo(({ state, onClose }) => {
             }
 
             // Otherwise: pull the file from /exports and either write to disk (Tauri) or download (browser)
-            const absUrl = dl.startsWith('http') ? dl : `http://localhost:8000${dl}`;
-            const dlResp = await fetch(absUrl);
-            if (!dlResp.ok) throw new Error(`Download failed: ${dlResp.status}`);
-            const blob = await dlResp.blob();
+            const dlResp = await api.get(dl, {
+                responseType: 'blob',
+                timeout: RENDER_DOWNLOAD_TIMEOUT_MS,
+            });
+            const blob = dlResp.data;
             const buf = await blob.arrayBuffer();
             const u8 = new Uint8Array(buf);
 
             if (outputDir) {
                 try {
-                    await createFolderIfNotExists(fullPath);
-                    await writeBinaryFile(fullPath, u8);
-                    setSavedPath(fullPath);
+                    await saveToFolder(u8, realName);
                 } catch (writeErr) {
                     console.error(
                         '[ExportModal] Tauri write failed, falling back to download:',
                         writeErr
                     );
                     if (!isTauri) {
-                        triggerDownload(blob, outName);
-                        setSavedPath(`Downloads / ${outName}`);
+                        triggerDownload(blob, realName);
+                        setSavedPath(`Downloads / ${realName}`);
                     } else {
                         throw writeErr;
                     }
                 }
             } else {
-                triggerDownload(blob, outName);
-                setSavedPath(`Downloads / ${outName}`);
+                triggerDownload(blob, realName);
+                setSavedPath(`Downloads / ${realName}`);
             }
 
             setProgress(100);
@@ -521,6 +521,12 @@ const ExportModal = React.memo(({ state, onClose }) => {
                                         style={{ width: `${progress}%` }}
                                     />
                                 </div>
+                                {slow && (
+                                    <div className="text-[10px] text-ink-muted mt-1.5">
+                                        Still working: the file and its library entry are being
+                                        written. Closing this window does not stop the export.
+                                    </div>
+                                )}
                             </div>
                         )}
                     </div>

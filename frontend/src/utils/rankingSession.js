@@ -88,6 +88,49 @@ export const changedMyTags = (stored, current) => {
 };
 
 /**
+ * True when the edit fields or My Tags differ from the loaded track. My Tags that are not
+ * read yet do not count.
+ */
+export const hasUnsavedEdits = (track, fields, storedMyTags, myTags) =>
+    !!track &&
+    (Object.keys(changedFields(track, fields)).length > 0 ||
+        changedMyTags(storedMyTags, myTags) !== null);
+
+/** Space means "save and next" in this view, so it must not land on "Discard". */
+export const DISCARD_QUESTION = {
+    title: 'Discard changes?',
+    message: 'Your changes to this track are not saved.',
+    confirmLabel: 'Discard',
+    cancelLabel: 'Keep editing',
+    danger: true,
+    defaultButton: 'cancel',
+};
+
+/**
+ * Asks before a step that drops unsaved edits. `leave` runs `go` at once when nothing is
+ * unsaved, else only after `confirm` answered yes; while the question is open, another
+ * `leave` does nothing.
+ */
+export const createLeaveGuard = (confirm) => {
+    let asking = false;
+    return {
+        asking: () => asking,
+        leave: async (unsaved, go) => {
+            if (asking) return;
+            if (unsaved) {
+                asking = true;
+                try {
+                    if (!(await confirm())) return;
+                } finally {
+                    asking = false;
+                }
+            }
+            go();
+        },
+    };
+};
+
+/**
  * One save at a time, across source changes: a save outlives the queue it started in.
  * `idle()` resolves once no save is running, so a queue fetched after it is not older
  * than the save.

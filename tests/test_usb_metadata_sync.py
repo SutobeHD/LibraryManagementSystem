@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import struct
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -155,3 +156,13 @@ def test_engine_metadata_sync_runs_both_writers_without_copying(tmp_path, monkey
     assert events[-1]["stage"] == "complete"
     assert "exportLibrary.db, export.pdb and rekordbox.xml" in events[-1]["message"]
     assert events[-1]["not_on_stick"] == 1
+
+
+def test_a_row_is_found_under_the_other_spelling_of_its_path() -> None:
+    from app.usb_metadata_sync import StickRow, match_rows
+
+    composed = "/Contents/Künstler/Übermut/ü.mp3"
+    decomposed = unicodedata.normalize("NFD", composed).replace("/", "\\")
+    row = StickRow(7, composed, "ü.mp3", "Übermut", {}, "")
+    tracks = [{"id": "1", "title": "Other", "path": "D:/x/other.mp3"}]
+    assert match_rows(tracks, [row], {"1": decomposed}, {}) == {"1": row}

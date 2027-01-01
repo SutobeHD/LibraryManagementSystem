@@ -66,6 +66,12 @@ test('badge: converted, kept as served, failed, not yet known', () => {
         formatBadge({ format_source: 'AAC', format_target: 'alac', format_result: 'ALAC' }).failed,
         false
     );
+    // An import retry knows only the file, so it claims nothing about SoundCloud.
+    assert.deepEqual(formatBadge({ format_result: 'AIFF' }), {
+        text: 'AIFF',
+        title: 'Dateiformat: AIFF',
+        failed: false,
+    });
     assert.equal(formatBadge({ status: 'Downloading' }), null);
     assert.equal(formatBadge(undefined), null);
 });

@@ -3,15 +3,16 @@
 //
 // All durations are milliseconds unless the name says otherwise.
 
-// Heartbeat ping cadence — every 5 s the frontend POSTs /api/system/heartbeat
-// so the backend knows the UI is alive and so we can pick up a freshly-issued
-// session token. Used by both `main.jsx` (boot loop) and the folder-watcher
-// status refresh in `SettingsView.jsx`.
+// How often Settings > Library re-reads the folder-watcher status. The name is
+// from the UI's old heartbeat ping (POST /api/system/heartbeat): nothing read
+// it, so the UI no longer sends it.
 export const HEARTBEAT_INTERVAL_MS = 5000;
 
-// Polling cadence for the library load-status check during boot. Faster than
-// the heartbeat because we want the splash to clear the moment the DB lands.
+// Polling cadence for the library load-status check while a load runs: the
+// overlay should clear the moment the DB lands. Without a load (it failed, or
+// XML mode waits for a file) the slow one is enough. See utils/libraryStatusPoll.js.
 export const LIBRARY_STATUS_INTERVAL_MS = 1000;
+export const LIBRARY_STATUS_IDLE_INTERVAL_MS = 5000;
 
 // Waiting for the backend to answer (boot read of the remembered mode, restart
 // without the desktop supervisor): how often we ask, and for how long. Same
@@ -20,11 +21,15 @@ export const BACKEND_WAIT_POLL_MS = 500;
 export const BACKEND_WAIT_TIMEOUT_MS = 90_000;
 // Axios timeout of one /api/system/health probe during that wait.
 export const BACKEND_HEALTH_TIMEOUT_MS = 2000;
+// How long the start screen waits before it offers "Choose a mode" as a way out.
+// A normal desktop start has the backend up in 6.7-9.2 s.
+export const BOOT_ESCAPE_DELAY_MS = 10_000;
 
-// Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
-// Large stems / MP3 encodes take real time; 3 minutes is the upper bound
-// before we declare the render hung.
-export const RENDER_API_TIMEOUT_MS = 180000;
+// Server-side audio render (/api/audio/render): the request itself has no timeout, see
+// utils/renderRequest.js. After this long the dialog says that it is still working.
+export const RENDER_SLOW_NOTICE_MS = 30_000;
+// Axios timeout for fetching the finished file from /exports.
+export const RENDER_DOWNLOAD_TIMEOUT_MS = 180_000;
 
 // Toast time for "file saved, but not in the library: <reason>" - longer than the
 // default because the reason has to be read.
@@ -55,6 +60,9 @@ export const AUDIO_IMPORT_TIMEOUT_MS = 0;
 // still being analysed in the background. 1 s feels live without spamming
 // the backend; the import_tracker snapshot is cheap (in-memory dict copy).
 export const IMPORT_TASK_POLL_INTERVAL_MS = 1000;
+// So many answers in a row without a task, and its row stops waiting: the
+// tracker forgets everything at a restart and keeps only the last 500 tasks.
+export const IMPORT_TASK_LOST_AFTER_POLLS = 5;
 
 // Import panel "Convert on import" defaults: AIFF (CDJ-native lossless, the
 // download default too) and 320 kbps for lossy targets (MP3 ceiling; a lossy
@@ -74,6 +82,13 @@ export const FILE_TYPE_REPAIR_SECONDS_PER_TRACK = 0.244;
 // took 36-38 s on the PC; the 10 s default reported a failure while the backend
 // went on and loaded the file.
 export const XML_IMPORT_TIMEOUT_MS = 300_000;
+
+// Track list and playlist tree of the open library (utils/loadRetry.js). While the backend
+// reads beat grids after a start (up to 145 s with 5075 tracks) the 10 s default ran out and
+// the views stayed empty; three tries of 30 s bridge about 95 s before a view reports it.
+export const LIBRARY_LIST_TIMEOUT_MS = 30_000;
+export const LIBRARY_LIST_ATTEMPTS = 3;
+export const LIBRARY_LIST_RETRY_DELAY_MS = 3000;
 
 // XML Cleaner: poll cadence of the scan / write job (a 265 MB library reads in
 // 6 s), polls that may fail in a row before the view gives up, wait after a
@@ -247,6 +262,10 @@ export const USB_METADATA_SYNC_TIMEOUT_MS = 0;
 export const USB_STICK_READ_TIMEOUT_MS = 60_000;
 export const USB_STICK_WRITE_TIMEOUT_MS = 0;
 
+// How long the toast of a USB sync stays that failed or ended with warnings (lost play
+// history, skipped tracks): the text is too long for the default 3 s.
+export const USB_SYNC_NOTICE_TOAST_MS = 12_000;
+
 // Conflict rows the metadata sync result lists before "+ N more".
 export const METADATA_SYNC_CONFLICT_ROWS = 20;
 
@@ -255,9 +274,26 @@ export const METADATA_SYNC_CONFLICT_ROWS = 20;
 export const TRACK_EDITOR_ZOOM_STEPS = [10, 25, 50, 100, 200, 400, 800];
 export const TRACK_EDITOR_ZOOM_DEFAULT = 50;
 export const TRACK_EDITOR_POLL_MS = 3000;
+// Saving of its cue edits: pause before each automatic retry (the last one repeats), and
+// how long closing the app waits for edits that are not saved yet.
+export const TRACK_EDITOR_RETRY_MS = [2_000, 4_000, 8_000, 15_000, 30_000];
+export const TRACK_EDITOR_CLOSE_FLUSH_MS = 2_000;
 
 // XML library: poll of GET /api/library/notices (file replaced by another program,
 // save failed), how long such a toast stays, and the last notice shown in this window.
 export const LIBRARY_NOTICES_INTERVAL_MS = 5000;
 export const LIBRARY_NOTICE_TOAST_MS = 30_000;
 export const LIBRARY_NOTICE_SEEN_KEY = 'lms.libraryNoticeSeen';
+
+// Missing tracks one SoundCloud sync result row lists before "+N weitere". The list
+// scrolls; the likes alone can miss thousands, and these rows are plain DOM.
+export const SYNC_MISSING_MAX_ROWS = 200;
+
+// Matches the match inspector renders before "+N weitere"; its filter searches all of them.
+export const MATCH_INSPECTOR_MAX_ROWS = 200;
+
+// Axios timeout for SoundCloud sync, sync-all, merge and the match preview. They page
+// through every playlist and all likes, and wait out rate limits. `0` disables the
+// client-side abort: with the 10 s default the UI reported a failure from about 2000
+// likes on while the backend went on and wrote the playlists.
+export const SC_SYNC_TIMEOUT_MS = 0;

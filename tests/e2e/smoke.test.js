@@ -76,8 +76,15 @@ describe("Music Library Manager — smoke", function () {
         // Splash screen flashes — give the main window time to appear.
         await driver.wait(until.elementLocated(By.css("body")), 15_000);
 
-        // The boot screen has the text "Select Mode" (see App.jsx mode picker).
+        // "Select Mode" follows the start screen once the backend answered. While it
+        // does not, the start screen offers "Choose a mode" after 10 s. Needs the
+        // setting remember_lib_mode=false: a remembered mode opens the library instead.
         const found = await driver.wait(async () => {
+            const [escape] = await driver.findElements(
+                By.xpath("//button[normalize-space()='Choose a mode']"),
+            );
+            // The start screen may leave between the lookup and the click.
+            if (escape) await escape.click().catch(() => {});
             const body = await driver.findElement(By.css("body"));
             const text = await body.getText();
             return text.includes("Select Mode") ? text : null;

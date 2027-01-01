@@ -4,21 +4,33 @@
 const ZOOM_KEYS = { '+': 1, '=': 1, '-': -1 };
 const PAGE_KEYS = { PageUp: -1, PageDown: 1 };
 const ARROWS = { ArrowLeft: -1, ArrowRight: 1 };
+const LETTER_KEYS = { q: 'quantize', m: 'memory', i: 'loopIn', o: 'loopOut', l: 'loop' };
+// Held down, these two go on.
+const HISTORY_KEYS = { z: 'undo', y: 'redo' };
 
 /**
  * keydown event -> action, or null for a key the page leaves alone.
  * `{ type: 'none' }` is a held key that must not act again (but not scroll either).
  */
 export function editorKeyAction(e) {
+    const letter = String(e.key).toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && letter in HISTORY_KEYS) {
+        if (e.shiftKey) return letter === 'z' ? { type: 'redo' } : null;
+        return { type: HISTORY_KEYS[letter] };
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return null;
     if (e.code === 'Space') return { type: e.repeat ? 'none' : 'toggle' };
     if (e.key in ARROWS)
         return { type: 'step', dir: ARROWS[e.key], unit: e.shiftKey ? 'bar' : 'beat' };
     if (e.key in PAGE_KEYS) return { type: e.repeat ? 'none' : 'track', dir: PAGE_KEYS[e.key] };
     const digit = /^Digit([1-8])$/.exec(e.code || '');
-    if (digit && !e.shiftKey) return { type: 'jump', slot: Number(digit[1]) - 1 };
+    if (digit) {
+        if (e.repeat) return { type: 'none' };
+        return { type: e.shiftKey ? 'clear' : 'pad', slot: Number(digit[1]) - 1 };
+    }
     if (e.key in ZOOM_KEYS) return { type: 'zoom', dir: ZOOM_KEYS[e.key] };
-    if (String(e.key).toLowerCase() === 'q') return { type: e.repeat ? 'none' : 'quantize' };
+    if (e.key === 'Delete') return { type: e.repeat ? 'none' : 'remove' };
+    if (letter in LETTER_KEYS) return { type: e.repeat ? 'none' : LETTER_KEYS[letter] };
     return null;
 }
 

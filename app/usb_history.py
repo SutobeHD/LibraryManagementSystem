@@ -107,9 +107,16 @@ def path_key(path: str) -> str:
     """Compare key for a stick path: one spelling per file on FAT32 / exFAT.
 
     Both file systems ignore case, and a name read back from the stick may be
-    in another Unicode normal form than the one the library hands out.
+    in another Unicode normal form than the one the library hands out. Windows
+    drops dots and spaces at the end of a name: `N.W.A./` and `N.W.A/` are one folder.
     """
-    return unicodedata.normalize("NFC", (path or "").replace("\\", "/")).casefold()
+    folded = unicodedata.normalize("NFC", (path or "").replace("\\", "/")).casefold()
+    return "/".join(name.rstrip(" .") or name for name in folded.split("/"))
+
+
+def rooted_key(path: str) -> str:
+    """`path_key` of a path below the stick's root, with or without the leading slash."""
+    return path_key(path).lstrip("/")
 
 
 @dataclass(frozen=True)
@@ -290,6 +297,28 @@ def _title_and_stem(key: str) -> tuple[str, str]:
     """Title folder and file stem of a `/Contents/<artist>/<title>/<file>` key."""
     path = PurePosixPath(key)
     return path.parent.name, path.stem
+
+
+def recorded_paths(known: list[str], planned: list[str], *, stable_ids: bool) -> list[str]:
+    """`known[i]` where it is the place of track i on the stick, else "".
+
+    `known` holds the paths the last sync recorded per track id, `planned` where the
+    tracks go now. Without stable ids (an XML file written by another tool) an id may name
+    another song: there the rule of `plan_slots` counts, one of title folder and file name
+    is the same and no track belongs to that path now.
+    """
+    if stable_ids:
+        return list(known)
+    claimed = {path_key(path) for path in planned}
+    out: list[str] = []
+    for old, new in zip(known, planned, strict=True):
+        key, key_new = path_key(old), path_key(new)
+        same = key == key_new
+        if not same and key and key_new and key not in claimed:
+            before, now = _title_and_stem(key), _title_and_stem(key_new)
+            same = before[0] == now[0] or before[1] == now[1]
+        out.append(old if same else "")
+    return out
 
 
 def plan_slots(

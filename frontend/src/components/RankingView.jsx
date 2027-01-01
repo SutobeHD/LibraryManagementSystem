@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
 import api from '../api/api';
+import { loadListWithRetry } from '../utils/loadRetry';
 import { log } from '../utils/log';
 import {
     Star,
@@ -20,6 +21,7 @@ import {
     Volume2,
 } from 'lucide-react';
 import WaveformEditor from './WaveformEditor';
+import { confirmModal } from './ConfirmModal';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
 import { isSameSelection, refreshTrack, refreshTracks } from '../utils/trackRefresh';
 import { useContextMenu } from './shared/ContextMenu';
@@ -40,10 +42,13 @@ import {
     SERVICE_MARK,
     changedFields,
     changedMyTags,
+    DISCARD_QUESTION,
+    createLeaveGuard,
     createSaveGate,
     emptyQueueText,
     followRow,
     formOf,
+    hasUnsavedEdits,
     queueProgress,
     rankingQueue,
     rankingScreen,
@@ -51,6 +56,14 @@ import {
     spaceAction,
 } from '../utils/rankingSession';
 import { onOtherSoundStart } from '../utils/soundEvents';
+import useShownPlayback from '../utils/useShownPlayback';
+
+const SOURCE_ENDPOINTS = {
+    playlist: '/api/playlists/tree',
+    artist: '/api/artists',
+    label: '/api/labels',
+    album: '/api/albums',
+};
 
 const TagSection = ({ title, children }) => (
     <div>
@@ -155,6 +168,8 @@ const SERVICE_MARK_TITLE = `Sets ${SERVICE_MARK.Rating} stars and the color ${SE
 const SAVE_TOAST = { id: 'ranking-save' };
 const SAVE_WARNING_TOAST = { ...SAVE_TOAST, icon: '⚠️', duration: 6000 };
 
+const askDiscard = () => confirmModal(DISCARD_QUESTION);
+
 const RankingView = ({ libraryStatus, appMode, active = true }) => {
     const [tree, setTree] = useState([]);
     const [selectedPlaylist, setSelectedPlaylist] = useState(null);
@@ -174,11 +189,12 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     // Counts source changes and exits: an answer from an earlier run changes nothing.
     const runRef = React.useRef(0);
     const [saveGate] = useState(createSaveGate);
+    const [leaveGuard] = useState(() => createLeaveGuard(askDiscard));
     const shownTrackRef = React.useRef(null);
     // Track ID -> fields sent in a save that failed; Skip and Previous keep them.
     const unsureFieldsRef = React.useRef(new Map());
     const [genres, setGenres] = useState([]);
-    const [isPlaying, setIsPlaying] = useState(true); // Auto-play default
+    const [isPlaying, setIsPlaying] = useShownPlayback(active); // Auto-play default
     const isMountedRef = React.useRef(true);
     const wavesurferRef = React.useRef(null);
     const menu = useContextMenu();
@@ -191,6 +207,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         const audioElements = document.querySelectorAll('audio');
         audioElements.forEach((a) => a.pause());
         // No explicit stop on unmount: WaveformEditor's own unmount stops + destroys its WaveSurfer.
+        // Leaving the tab keeps the view mounted: useShownPlayback pauses it.
         return () => {
             isMountedRef.current = false;
         };
@@ -202,7 +219,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     const [comment, setComment] = useState('');
     const [genre, setGenre] = useState('');
     // MyTag (live mode only — falls silently to no-op in xml mode)
-    const [allMyTags, setAllMyTags] = useState([]); // [{id, name}]
+    const [allMyTags, setAllMyTags] = useState([]); // [{id, name, group}]
     // null until the track's tags were read: unread tags are never written back.
     const [trackMyTagIds, setTrackMyTagIds] = useState(null);
     const [storedMyTagIds, setStoredMyTagIds] = useState(null);
@@ -220,6 +237,8 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     useHotkeys(
         'space',
         (e) => {
+            // In the "Discard changes?" dialog space belongs to its buttons.
+            if (leaveGuard.asking()) return;
             const action = spaceAction({ active, hasTrack: !!currentTrack, repeat: e.repeat });
             if (action === 'ignore') return;
             e.preventDefault();
@@ -231,55 +250,58 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     );
 
     // The Track-Editor started: one sound at a time.
-    useEffect(() => onOtherSoundStart('ranking', () => setIsPlaying(false)), []);
+    useEffect(() => onOtherSoundStart('ranking', () => setIsPlaying(false)), [setIsPlaying]);
 
     useEffect(() => {
-        if (!libraryStatus?.loaded) return;
-        api.get('/api/genres')
-            .then((res) => setGenres(res.data))
+        if (!libraryStatus?.loaded) return undefined;
+        let cancelled = false;
+        loadListWithRetry((config) => api.get('/api/genres', config), {
+            isCurrent: () => !cancelled,
+        })
+            .then((rows) => {
+                if (rows !== null) setGenres(rows);
+            })
             .catch((err) => console.error('[RankingView] Failed to load genres:', err));
+        return () => {
+            cancelled = true;
+        };
     }, [libraryStatus?.loaded]);
 
     // Source State
     const [sourceMode, setSourceMode] = useState('playlist'); // 'playlist', 'artist', 'label', 'album'
     const [sourceItems, setSourceItems] = useState([]);
+    // Playlist tree or source items: 'idle' (no library yet) | 'loading' | 'ready' | 'failed'
+    const [listState, setListState] = useState('idle');
+    const [listTry, setListTry] = useState(0);
     const [searchTerm, setSearchTerm] = useState('');
     // Typing re-filters a list of thousands of cards — let the input stay responsive.
     const deferredSearchTerm = useDeferredValue(searchTerm);
 
-    // One fetch per (source tab, library load) — the tree is not fetched again on mount.
+    // One load per (source tab, library load, "Try again") — the tree is not fetched again on
+    // mount.
     useEffect(() => {
         if (!libraryStatus?.loaded) return;
         setSearchTerm('');
         let cancelled = false;
-        if (sourceMode === 'playlist') {
-            api.get('/api/playlists/tree')
-                .then((res) => {
-                    if (cancelled) return;
-                    setTree(res.data);
-                    log.debug('[RankingView] Loaded tree:', res.data);
-                    if (res.data.length === 0)
-                        console.warn('[RankingView] Warning: Tree is empty!');
-                })
-                .catch((err) => console.error('[RankingView] Failed to load tree:', err));
-        } else {
-            setSourceItems([]);
-            const endpoint =
-                sourceMode === 'artist'
-                    ? '/api/artists'
-                    : sourceMode === 'label'
-                      ? '/api/labels'
-                      : '/api/albums';
-            api.get(endpoint)
-                .then((res) => {
-                    if (!cancelled) setSourceItems(res.data);
-                })
-                .catch((err) => console.error(`[RankingView] Failed to load ${endpoint}:`, err));
-        }
+        const endpoint = SOURCE_ENDPOINTS[sourceMode];
+        const show = sourceMode === 'playlist' ? setTree : setSourceItems;
+        if (sourceMode !== 'playlist') setSourceItems([]);
+        setListState('loading');
+        loadListWithRetry((config) => api.get(endpoint, config), { isCurrent: () => !cancelled })
+            .then((rows) => {
+                if (rows === null) return;
+                show(rows);
+                setListState('ready');
+                log.debug(`[RankingView] Loaded ${endpoint}:`, rows);
+            })
+            .catch((err) => {
+                console.error(`[RankingView] Failed to load ${endpoint}:`, err);
+                setListState('failed');
+            });
         return () => {
             cancelled = true;
         };
-    }, [sourceMode, libraryStatus?.loaded]);
+    }, [sourceMode, libraryStatus?.loaded, listTry]);
 
     const filteredItems = useMemo(() => {
         if (sourceMode === 'playlist') return [];
@@ -398,19 +420,32 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         return runRef.current;
     };
 
+    const editedFields = { Rating: rating, ColorID: colorId, Comment: comment, Genre: genre };
+    const isUnsaved = () =>
+        hasUnsavedEdits(currentTrack, editedFields, storedMyTagIds, trackMyTagIds);
+
+    const previousTrack = () => {
+        if (currentIndex === 0) return;
+        // Read at the end: a batch can change the rows while the question is open.
+        leaveGuard.leave(isUnsaved(), () => showTrack(queueRef.current, currentIndex - 1));
+    };
+
     const exitRanking = () => {
-        startRun();
-        setSelectedPlaylist(null);
+        // A running save already has the edits and goes on after the exit.
+        leaveGuard.leave(!saveGate.busy() && isUnsaved(), () => {
+            startRun();
+            setSelectedPlaylist(null);
+        });
     };
 
     const saveAndNext = async () => {
-        if (!currentTrack || saveGate.busy()) return;
+        if (!currentTrack || saveGate.busy() || leaveGuard.asking()) return;
         setIsSaving(true);
         setSaveError(null);
         const run = runRef.current;
         const fields = changedFields(
             currentTrack,
-            { Rating: rating, ColorID: colorId, Comment: comment, Genre: genre },
+            editedFields,
             unsureFieldsRef.current.get(currentTrack.ID)
         );
         const myTagIds = myTagSupported ? changedMyTags(storedMyTagIds, trackMyTagIds) : null;
@@ -446,7 +481,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
     };
 
     const skipTrack = () => {
-        if (!saveGate.busy()) showTrack(queue, currentIndex + 1);
+        if (!saveGate.busy() && !leaveGuard.asking()) showTrack(queue, currentIndex + 1);
     };
 
     const handleSelectSource = async (item) => {
@@ -505,6 +540,8 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
         );
 
     if (!selectedPlaylist) {
+        // Nothing to show yet: say why instead of "No playlists found".
+        const listMissing = (sourceMode === 'playlist' ? tree : sourceItems).length === 0;
         const SOURCE_TABS = [
             { id: 'playlist', label: 'Playlists', Icon: ListMusic },
             { id: 'artist', label: 'Artists', Icon: User },
@@ -549,7 +586,19 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
 
                 {/* Content — full width. Click an item to start power ranking. */}
                 <div className="flex-1 overflow-y-auto">
-                    {sourceMode === 'playlist' ? (
+                    {listMissing && listState === 'loading' ? (
+                        <div className="text-center text-ink-muted text-sm py-16">Loading…</div>
+                    ) : listMissing && listState === 'failed' ? (
+                        <div className="text-center text-ink-muted text-sm py-16">
+                            The list could not be loaded. The backend may still be busy.{' '}
+                            <button
+                                onClick={() => setListTry((n) => n + 1)}
+                                className="text-amber2 hover:underline"
+                            >
+                                Try again
+                            </button>
+                        </div>
+                    ) : sourceMode === 'playlist' ? (
                         <div className="py-2">
                             {tree.length === 0 ? (
                                 <div className="text-center text-ink-muted text-sm py-16">
@@ -672,6 +721,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
                                 isPlayingExternal={isPlaying}
                                 onPlayPause={setIsPlaying}
                                 volume={volume}
+                                active={active}
                             />
                         </div>
 
@@ -679,9 +729,7 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
                         <div className="flex items-center justify-between gap-4 mb-10 px-1">
                             <div className="flex items-center gap-4">
                                 <button
-                                    onClick={() => {
-                                        if (currentIndex > 0) showTrack(queue, currentIndex - 1);
-                                    }}
+                                    onClick={previousTrack}
                                     disabled={isSaving}
                                     className="text-ink-muted hover:text-ink-primary p-2 transition-colors"
                                     title="Previous track"
@@ -893,12 +941,17 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
                                                 const active = !!trackMyTagIds?.includes(
                                                     String(t.id)
                                                 );
+                                                // Two groups can hold a tag of the same name.
+                                                const sameName = allMyTags.some(
+                                                    (o) => o.id !== t.id && o.name === t.name
+                                                );
                                                 return (
                                                     <button
                                                         key={t.id}
                                                         type="button"
                                                         onClick={() => toggleMyTag(t.id)}
                                                         disabled={!trackMyTagIds}
+                                                        title={t.group || undefined}
                                                         className={`px-2.5 py-1 rounded-md text-[10px] font-bold border transition-all ${
                                                             active
                                                                 ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
@@ -906,6 +959,11 @@ const RankingView = ({ libraryStatus, appMode, active = true }) => {
                                                         }`}
                                                     >
                                                         {t.name}
+                                                        {sameName && t.group && (
+                                                            <span className="ml-1 font-normal opacity-70">
+                                                                {t.group}
+                                                            </span>
+                                                        )}
                                                     </button>
                                                 );
                                             })}

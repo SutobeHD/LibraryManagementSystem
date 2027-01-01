@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../api/api';
 import toast from 'react-hot-toast';
+import { isPhraseJobLost, PHRASE_JOB_LOST_TEXT } from './phraseBatchPoll';
 
 const POLL_MS = 1500;
 const TERMINAL = ['done', 'error', 'cancelled'];
@@ -22,6 +23,7 @@ export default function usePhraseBatch() {
     const [error, setError] = useState(null);
     const pollRef = useRef(null);
     const jobIdRef = useRef(null);
+    const mountedRef = useRef(true);
 
     const stopPoll = useCallback(() => {
         if (pollRef.current) {
@@ -61,6 +63,9 @@ export default function usePhraseBatch() {
                 return;
             }
 
+            // Left the view while the start request ran: its cleanup is over, nothing
+            // would ever clear an interval made now. The batch itself goes on.
+            if (!mountedRef.current) return;
             pollRef.current = setInterval(async () => {
                 try {
                     const res = await api.get('/api/phrase/batch/status', {
@@ -80,17 +85,27 @@ export default function usePhraseBatch() {
                             toast(`Cancelled — ${data.succeeded} written`);
                         } else {
                             toast.success(
-                                `Done: ${data.succeeded} written · ${data.skipped} skipped · ${data.failed} failed`,
+                                `Done: ${data.succeeded} written · ${data.skipped} skipped · ${data.failed} failed`
                             );
                         }
                     }
                 } catch (e) {
+                    if (isPhraseJobLost(e)) {
+                        if (!pollRef.current) return; // an overlapping poll has ended it
+                        stopPoll();
+                        log('warn', 'job lost, polling stopped', { jobId });
+                        setProgress((prev) => ({ ...prev, status: 'error' }));
+                        setError(PHRASE_JOB_LOST_TEXT);
+                        setRunning(false);
+                        toast.error('Batch status lost');
+                        return;
+                    }
                     // Transient poll failure (network blip) — keep polling.
                     log('warn', 'poll error (continuing)', e);
                 }
             }, POLL_MS);
         },
-        [stopPoll],
+        [stopPoll]
     );
 
     const cancel = useCallback(async () => {
@@ -113,7 +128,13 @@ export default function usePhraseBatch() {
         jobIdRef.current = null;
     }, [stopPoll]);
 
-    useEffect(() => () => stopPoll(), [stopPoll]);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            stopPoll();
+        };
+    }, [stopPoll]);
 
     return { progress, running, error, start, cancel, reset };
 }

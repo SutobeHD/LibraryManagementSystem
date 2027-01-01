@@ -45,6 +45,7 @@ const WaveformEditorInner = forwardRef(
             isPlayingExternal = null,
             onPlayPause = null,
             volume = 1,
+            active = true, // false = the view around it is hidden (kept mounted)
         },
         ref
     ) => {
@@ -384,6 +385,7 @@ const WaveformEditorInner = forwardRef(
             waveHighRef,
             visualMode,
             zoom,
+            active,
             bandsUnavailable,
             bandPeaks: bufferReady && trackBands?.status === 'ready' ? trackBands.peaks : null,
         });

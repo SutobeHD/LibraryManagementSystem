@@ -14,15 +14,16 @@ import {
     setBootstrapPromise,
     setSessionToken,
 } from '../store/authStore';
+import { apiBaseUrl } from './baseUrl';
 import { SC_EXPIRED, SESSION_DEAD, classifyRefreshError } from './scRefreshClassification';
+import { createSessionRecovery, isSessionRejection } from './sessionRecovery';
+import { adoptToken, readCurrentToken } from './sessionToken';
 
 // ─── EC2: Runtime detection of Tauri context ───────────────────────────────────
 // Tauri injects window.__TAURI_INTERNALS__ before the page loads.
-// In browser-preview/dev-server mode we use an empty baseURL and rely on Vite's proxy.
 const isTauri = !!(window.__TAURI_INTERNALS__ || window.__TAURI_METADATA__ || window.__TAURI__);
 
-// EC1/EC2: No trailing slash on baseURL; all route paths start with '/'
-const API_BASE_URL = isTauri ? import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000' : ''; // empty string → browser uses Vite proxy (see vite.config.js)
+const API_BASE_URL = apiBaseUrl();
 
 // ─── Axios Instance ────────────────────────────────────────────────────────────
 const api = axios.create({
@@ -327,6 +328,12 @@ api.interceptors.request.use(
     (error) => Promise.reject(error)
 );
 
+const recoverSession = createSessionRecovery({
+    readToken: readCurrentToken,
+    getToken: getSessionToken,
+    adopt: adoptToken,
+});
+
 // ─── RESPONSE INTERCEPTOR ─────────────────────────────────────────────────────
 api.interceptors.response.use(
     // ── Happy path ──────────────────────────────────────────────────────────
@@ -347,6 +354,21 @@ api.interceptors.response.use(
 
         const { status } = error.response;
 
+        // Our own bearer was refused: the backend was restarted from outside this page.
+        // Take its new token and resend once. Also for _skipAuthRetry requests (the SC
+        // refresh itself), and before the latch below, so a later restart lifts it.
+        if (isSessionRejection(error) && !originalRequest._sessionRetried) {
+            originalRequest._sessionRetried = true;
+            let resend;
+            try {
+                resend = await recoverSession(originalRequest.headers?.Authorization);
+            } catch (recoverErr) {
+                console.error('[API] Not resent after the backend restart:', recoverErr);
+                return Promise.reject(error);
+            }
+            if (resend) return api(originalRequest);
+        }
+
         // EC7/EC15: 401 Unauthorized → attempt silent token refresh once.
         // _skipAuthRetry marks the refresh/login calls themselves: retrying those
         // here would recurse.
@@ -358,9 +380,9 @@ api.interceptors.response.use(
                 return api(originalRequest);
             }
 
-            // A dead SESSION_TOKEN is terminal for this page: the token is fetched
-            // once at module load and only a backend restart fetches another one, so
-            // every later 401 would buy the same failed refresh POST plus a log line.
+            // A SESSION_TOKEN that is still refused here is dead: the running backend
+            // has no newer one (recoverSession above asked), so every later 401 would
+            // buy the same failed refresh POST plus a log line.
             // MAX_REFRESH_FAILS does not cover this — it only counts failed
             // re-consents — so the flag set below is the latch. Escape is the app
             // restart the toast asks for, or a backend restart (it resets the latch).

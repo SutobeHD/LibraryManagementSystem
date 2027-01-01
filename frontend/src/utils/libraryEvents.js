@@ -41,3 +41,20 @@ export const reloadOnLibraryTracksChanged = (item, reload) =>
     onLibraryTracksChanged(() => {
         if (item) reload(item);
     });
+
+export const LIBRARY_SWITCHED_EVENT = 'lms:library-switched';
+
+/**
+ * Tells the App that another library is open now, or none: Settings > Library switched the
+ * mode ('xml' or 'live'). Every list, header and queue on screen belongs to the old one.
+ */
+export const announceLibrarySwitched = (mode) => {
+    window.dispatchEvent(new CustomEvent(LIBRARY_SWITCHED_EVENT, { detail: { mode } }));
+};
+
+/** Calls `handler(mode)` on every switch. Returns the function that stops it. */
+export const onLibrarySwitched = (handler) => {
+    const listener = (event) => handler(event.detail.mode);
+    window.addEventListener(LIBRARY_SWITCHED_EVENT, listener);
+    return () => window.removeEventListener(LIBRARY_SWITCHED_EVENT, listener);
+};

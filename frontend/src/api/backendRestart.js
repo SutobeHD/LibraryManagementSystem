@@ -12,7 +12,16 @@
 import toast from 'react-hot-toast';
 
 import api from './api';
-import { getSessionToken, setBootstrapFailed, setSessionToken } from '../store/authStore';
+import {
+    BACKEND_EXITED_TOAST_ID,
+    BACKEND_RESTARTED_EVENT,
+    adoptToken,
+    invokeTauri,
+    isTauriWindow,
+    readCurrentToken,
+    switchToToken,
+} from './sessionToken';
+import { getSessionToken, setSessionToken } from '../store/authStore';
 import {
     BACKEND_HEALTH_TIMEOUT_MS,
     BACKEND_WAIT_POLL_MS,
@@ -21,12 +30,10 @@ import {
 } from '../config/constants';
 import { pollUntil } from '../utils/pollUntil';
 
-// DOM event on window after the UI switched to a restarted backend.
-export const BACKEND_RESTARTED_EVENT = 'lms:backend-restarted';
+export { BACKEND_EXITED_TOAST_ID, BACKEND_RESTARTED_EVENT, isTauriWindow };
+
 // Tauri event: the sidecar ended without being asked to (src-tauri/src/main.rs).
 export const BACKEND_EXITED_EVENT = 'backend-exited';
-// Toast id of the "backend stopped" hint; a successful restart closes it.
-export const BACKEND_EXITED_TOAST_ID = 'backend-exited';
 
 const RESTART_TOAST_ID = 'backend-restart';
 const NOT_STARTED_BY_APP = 'backend-not-started-by-app';
@@ -44,27 +51,6 @@ const SUPERVISOR_ERRORS = {
     'backend-start-timeout': `The new backend did not answer within ${WAIT_SECONDS} s.`,
 };
 
-export function isTauriWindow() {
-    return !!(window.__TAURI_INTERNALS__ || window.__TAURI_METADATA__ || window.__TAURI__);
-}
-
-async function invokeTauri(command) {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return invoke(command);
-}
-
-// The token of the backend that runs now, or '' while there is none yet.
-async function readCurrentToken() {
-    try {
-        if (isTauriWindow()) return String((await invokeTauri('get_session_token')) || '');
-        const resp = await fetch('/dev-token', { credentials: 'omit' });
-        return resp.ok ? (await resp.text()).trim() : '';
-    } catch {
-        // token-not-ready / backend still starting: the caller asks again.
-        return '';
-    }
-}
-
 async function answersHealth() {
     try {
         const res = await api.get('/api/system/health', { timeout: BACKEND_HEALTH_TIMEOUT_MS });
@@ -81,9 +67,16 @@ const WAIT = { intervalMs: BACKEND_WAIT_POLL_MS, timeoutMs: BACKEND_WAIT_TIMEOUT
  * Resolves to `true` once the backend answers `/api/system/health`, `false` after
  * BACKEND_WAIT_TIMEOUT_MS. The desktop sidecar prints its session token seconds
  * before it listens, so a token alone does not mean requests get through.
+ *
+ * Also takes over the token of the backend that answered: in browser dev the page
+ * reads /dev-token at module load, and a page opened before the backend runs got
+ * the token file of the previous run (or none).
  */
 export async function waitForBackend() {
-    return Boolean(await pollUntil(answersHealth, WAIT));
+    if (!(await pollUntil(answersHealth, WAIT))) return false;
+    const token = await readCurrentToken();
+    if (token && token !== getSessionToken()) switchToToken(token);
+    return true;
 }
 
 // Desktop app: resolves with the new token once the new sidecar serves.
@@ -107,14 +100,6 @@ async function restartViaRoute() {
     return token;
 }
 
-function adoptToken(token) {
-    setSessionToken(token);
-    setBootstrapFailed(false);
-    toast.dismiss('auth-bootstrap-failed');
-    toast.dismiss(BACKEND_EXITED_TOAST_ID);
-    window.dispatchEvent(new CustomEvent(BACKEND_RESTARTED_EVENT));
-}
-
 function describeError(err) {
     const detail = err?.response?.data?.detail; // 409 from the route
     if (typeof detail === 'string' && detail) return detail;
@@ -136,7 +121,8 @@ async function runRestart() {
         } else {
             token = await restartViaRoute();
         }
-        adoptToken(token);
+        // Not awaited: the library reload shows its own toast when it fails.
+        adoptToken(token).catch((err) => console.error('[backendRestart]', err));
         toast.success('Backend restarted.', { id: RESTART_TOAST_ID });
         return true;
     } catch (err) {

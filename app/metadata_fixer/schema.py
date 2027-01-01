@@ -77,11 +77,19 @@ def db_exists() -> bool:
 
 
 def _connect() -> sqlite3.Connection:
-    """Per-thread connection. WAL + NORMAL so reads don't block on the writer."""
+    """Per-thread connection. WAL + NORMAL so reads don't block on the writer.
+
+    A cached connection counts only for the file it was opened on: worker threads can
+    outlive the event loop that started them (anyio >= 4.17), so one may still hold the
+    connection to a database that is no longer the current one.
+    """
+    path = _db_path()
     conn: sqlite3.Connection | None = getattr(_local, "conn", None)
     if conn is not None:
-        return conn
-    path = _db_path()
+        if getattr(_local, "path", None) == path:
+            return conn
+        conn.close()
+        _local.conn = None
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), check_same_thread=False)
     conn.row_factory = sqlite3.Row
@@ -89,6 +97,7 @@ def _connect() -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA foreign_keys=ON")
     _local.conn = conn
+    _local.path = path
     return conn
 
 
