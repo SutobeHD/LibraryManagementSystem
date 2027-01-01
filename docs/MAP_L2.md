@@ -528,6 +528,7 @@ The app's own per-user data folder, in one place.
 
 *(no module docstring)*
 
+- `place_drop_mark()` — Set the one DROP memory cue an analysis gives an XML track, or move it to ``start``.
 - `db_lock()` — Acquire `_db_write_lock` for the duration of the `with` block.
 - `serialise_mutators()` — Run every public mutator of ``cls`` (told by its name) under `_db_write_lock`.
 - `flush_pending_saves()` — Write every XML library with unsaved changes.
@@ -6494,6 +6495,19 @@ Perf contracts of `app/database.py`: cached settings read + coalesced XML saves.
 - `  TestCoalescedSave.test_steady_mutations_are_saved_by_the_max_delay()`
 - `  TestCoalescedSave.test_failed_write_stays_dirty_until_a_later_flush()`
 - `  TestCoalescedSave.test_mutation_during_write_keeps_library_dirty()`
+- `foreign()`
+- `TestForeignParts`
+- `  TestForeignParts.test_a_save_without_a_change_keeps_the_whole_tree()`
+- `  TestForeignParts.test_one_new_rating_changes_only_that_rating()`
+- `  TestForeignParts.test_the_app_shows_only_entries_with_a_track()`
+- `  TestForeignParts.test_an_entry_without_a_track_follows_the_nearest_one_still_there()`
+- `  TestForeignParts.test_an_entry_without_a_track_moves_with_the_one_before_it()`
+- `  TestForeignParts.test_a_list_by_path_names_every_track_by_path()`
+- `  TestForeignParts.test_entries_leave_with_their_playlist_and_stay_with_a_renamed_one()`
+- `  TestForeignParts.test_a_deleted_track_does_not_come_back()`
+- `  TestForeignParts.test_an_edited_rule_keeps_what_the_editor_does_not_know()`
+- `  TestForeignParts.test_another_library_gets_none_of_it()`
+- `  TestForeignParts.test_new_beats_and_cues_leave_the_unknown_children_in_order()`
 
 ### `tests/test_db_lock_concurrency.py`
 
@@ -9716,6 +9730,12 @@ Track-metadata writes refuse fields and values the backend cannot store (issue K
 - `test_track_route_rejects_an_unknown_body_key()`
 - `test_track_route_400_on_an_out_of_range_value()`
 - `test_track_route_writes_the_ranking_view_fields()`
+- `test_xml_colour_is_read_and_reading_it_changes_nothing()`
+- `test_xml_colour_sent_back_unchanged_stays_as_the_file_had_it()` — An edit form sends the colour it shows; as a number, not as the text of the file.
+- `analyse()` — Run the analyse route of track 1 with a made-up result.
+- `test_xml_every_analysis_moves_the_one_drop_mark()`
+- `test_xml_analysis_without_a_drop_sets_no_mark()` — ``dropTime`` 0.0 means none was found.
+- `test_live_analysis_marks_as_before()`
 
 ### `tests/test_track_vectors.py`
 

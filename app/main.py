@@ -118,7 +118,7 @@ from .artist_store import schema as artist_schema
 from .artist_store import sync as artist_sync
 from .audio_analyzer import LIBROSA_AVAILABLE, AudioAnalyzer, fingerprint_pcm_md5
 from .config import EXPORT_DIR, LOG_DIR, MUSIC_DIR, TEMP_DIR
-from .database import _STREAMING_PREFIXES, LibraryNotOpen, db, db_lock
+from .database import _STREAMING_PREFIXES, LibraryNotOpen, db, db_lock, place_drop_mark
 from .duplicate_merge import merge_tracks
 from .duplicate_merge import track_id as merge_track_id
 from .genre_atlas import get_atlas, library_spelling
@@ -3499,20 +3499,23 @@ async def analyze_track(tid: str, req: AnalyzeTrackReq = AnalyzeTrackReq()):
         track["dropTime"] = result["dropTime"]
 
         # Add a "DROP" position mark if not already present
-        marks = track.get("positionMarks", [])
-        if not any(m.get("name") == "DROP" for m in marks):
-            marks.append(
-                {
-                    "name": "DROP",
-                    "type": 0,
-                    "start": result["dropTime"],
-                    "num": -1,
-                    "red": 255,
-                    "green": 0,
-                    "blue": 0,
-                }
-            )
-            track["positionMarks"] = marks
+        if db.mode == "xml":
+            place_drop_mark(track, result["dropTime"])
+        else:
+            marks = track.get("positionMarks", [])
+            if not any(m.get("name") == "DROP" for m in marks):
+                marks.append(
+                    {
+                        "name": "DROP",
+                        "type": 0,
+                        "start": result["dropTime"],
+                        "num": -1,
+                        "red": 255,
+                        "green": 0,
+                        "blue": 0,
+                    }
+                )
+                track["positionMarks"] = marks
 
         db.save()
         return result
