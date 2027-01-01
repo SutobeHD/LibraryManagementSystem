@@ -3206,6 +3206,10 @@ useUnsavedGuard — asks before unsaved edits are replaced by another track or p
 - `trackId()`
 - `useUnsavedGuard()` — @param {Object} opts @param {{ current: Object }} opts.stateRef - Latest DAW state @param {boolean}…
 
+### `frontend/src/components/dialogFocusReturn.test.js`
+
+Keyboard and focus of the three dialogs: Tab stays inside, Enter and Escape work from every element, and after closing the focus is back on…
+
 ### `frontend/src/components/downloads/recognitionCopy.js`
 
 Copy for the download recognizer (artist hub T-31): who a downloaded track is by, whether the library knows them, and which names the file …
@@ -3822,6 +3826,12 @@ A library in classic notation keeps it.
 What has to be saved before the app closes.
 
 - `flushBeforeClose()` — export function registerCloseFlush(flush) { flushes.add(flush); return () => flushes.delete(flush);…
+
+### `frontend/src/utils/dialogFocus.js`
+
+Open dialogs, bottom to top: [{ opener }].
+
+- `useDialogFocus()` — const openDialog = () => { const dialog = { opener: returning ?
 
 ### `frontend/src/utils/dialogKeys.js`
 
