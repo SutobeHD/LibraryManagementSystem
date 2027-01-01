@@ -746,6 +746,10 @@ class RekordboxXMLDB:
     #: Path -> track, built for the first playlist that names tracks by path; load only.
     _by_path: dict[str, dict[str, Any]] | None = None
 
+    #: Number in the id given out last. It only rises, also over a load: an id the UI still
+    #: holds must not name something newer.
+    _last_id = 0
+
     #: Why the last ``load_xml`` failed: ("missing" | "unreadable", cause). None = it did not.
     load_failure: tuple[str, str] | None = None
 
@@ -1301,9 +1305,19 @@ class RekordboxXMLDB:
             return []
         return [t for t in self.tracks.values() if t.get("Album") == album_name]
 
+    def _new_id(self, find: Callable[[str], Any], prefix: str = "") -> str:
+        """An id for a new track or playlist node that ``find`` does not know.
+
+        The time in ms alone repeats: Windows moves the clock in steps of 15.6 ms.
+        """
+        self._last_id = max(int(time.time() * 1000), self._last_id + 1)
+        while find(f"{prefix}{self._last_id}") is not None:
+            self._last_id += 1
+        return f"{prefix}{self._last_id}"
+
     def add_track(self, track_data):
         self._require_open()
-        tid = track_data.get("TrackID") or str(int(time.time() * 1000))
+        tid = track_data.get("TrackID") or self._new_id(self.tracks.get)
         track_data["id"] = tid
         if not track_data.get("StockDate"):
             track_data["StockDate"] = track_data.get("DateAdded") or date.today().isoformat()
@@ -1318,7 +1332,7 @@ class RekordboxXMLDB:
         Type "1" = playlist (holds tracks), Type "0" = folder (holds children).
         """
         self._require_open()
-        pid = f"pl_{int(time.time() * 1000)}"
+        pid = self._new_id(self.find_playlist, "pl_")
         node = {
             "ID": pid,
             "Name": name,
@@ -1519,7 +1533,7 @@ class RekordboxXMLDB:
                   "conditions": [{"Field": "8", "Operator": "0", "ValueLeft": "120", "ValueRight": "130", "ValueUnit": "0"}]}
         """
         self._require_open()
-        pid = f"pl_{int(time.time() * 1000)}"
+        pid = self._new_id(self.find_playlist, "pl_")
         node = {
             "ID": pid,
             "Name": name,

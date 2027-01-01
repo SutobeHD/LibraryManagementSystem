@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ntpath
 import posixpath
+import time
 import xml.etree.ElementTree as ET
 from datetime import date
 from pathlib import Path
@@ -507,3 +508,70 @@ def test_tracks_that_share_an_id_are_all_kept(
     _saved(db)
     _open(path)
     assert len(notices) == 1, "the saved file has no doubled id"
+
+
+# ── ids made from the clock ─────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def stopped_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Everything happens in one step of the clock (15.6 ms on Windows)."""
+    clock = SimpleNamespace(time=lambda: 1_800_000_000.0, monotonic=time.monotonic)
+    monkeypatch.setattr(dbmod, "time", clock)
+
+
+def test_each_label_list_is_saved_with_its_own_tracks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped_clock: None
+) -> None:
+    """The folder and all lists had one id and one track list; each new list emptied it."""
+    want = {f"L{n}": [str(10 * n + i) for i in range(5)] for n in range(1, 5)}
+    tracks = "".join(_track(tid, Label=label) for label, tids in want.items() for tid in tids)
+    db = RekordboxDB()
+    db.mode = "xml"
+    db.xml_db = _open(_library(tmp_path, tracks))
+    monkeypatch.setattr(services, "db", db)
+
+    report = services.LibraryTools.generate_smart_playlists(label_threshold=5)
+
+    assert (report["ok"], report["labels_created"]) == (True, 4)
+    nodes = {p["Name"]: p for p in db.xml_db.playlists}
+    assert len({p["ID"] for p in nodes.values()}) == len(nodes) == 6
+    assert {nodes[label]["ParentID"] for label in want} == {nodes["By Label"]["ID"]}
+    root = _saved(db.xml_db)
+    assert {label: _keys(root, label) for label in want} == want
+    assert db.xml_db.delete_playlist(nodes["Auto Playlists"]["ID"])
+    assert db.xml_db.playlists == []
+
+
+def test_the_id_of_a_deleted_list_is_not_given_out_again(
+    tmp_path: Path, stopped_clock: None
+) -> None:
+    """A page that still shows the deleted list would edit the new one."""
+    db = _open(_library(tmp_path, ""))
+    gone = db.create_playlist("gone")["ID"]
+    assert db.delete_playlist(gone)
+
+    made = [db.create_smart_playlist("smart", {}), db.create_folder("F"), db.create_playlist("P")]
+
+    assert len({gone, *(node["ID"] for node in made)}) == 4
+
+
+def test_new_tracks_of_one_import_are_all_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped_clock: None
+) -> None:
+    """They had one id, so each replaced the one before it."""
+    db = RekordboxDB()
+    db.mode = "xml"
+    taken = "1800000000001"  # given out by the app earlier, in the file since
+    db.xml_db = _open(_library(tmp_path, _track(taken, "file://localhost/C:/M/old.mp3")))
+    monkeypatch.setattr(rekordbox_bridge, "db", db)
+    (tmp_path / "other").mkdir()
+    names = ["a", "b", "c"]
+    new = "".join(_track(n, f"file://localhost/C:/M/{n}.mp3") for n in names)
+
+    result = rekordbox_bridge.RekordboxBridge.import_library(str(_library(tmp_path / "other", new)))
+
+    assert (result["added"], result["errors"]) == (3, [])
+    saved = {t["Name"]: t["TrackID"] for t in _attrs(_saved(db.xml_db))}
+    assert set(saved) == {f"T{taken}", "Ta", "Tb", "Tc"}
+    assert len(set(saved.values())) == 4

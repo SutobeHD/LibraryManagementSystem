@@ -9073,6 +9073,7 @@ SoundCloud sync: which tracks are missing, all likes, and the true reason of a f
 - `  TestMerge.test_a_plain_list_beside_a_folder_of_that_name_is_the_target()`
 - `  TestMerge.test_a_waiting_edit_gets_its_turn_between_the_adds()` — It waited for the whole merge, ran into its timeout and was made twice.
 - `  TestMerge.test_a_change_between_the_adds_stops_it()`
+- `  TestMerge.test_a_library_opened_after_the_last_add_keeps_its_lists()` — All adds fit in one group; only the check before the delete can see it.
 - `  TestMerge.test_a_failed_delete_is_reported()`
 - `  TestMerge.test_a_missing_id_is_named_and_its_list_stays()`
 - `  TestMerge.test_no_id_found_creates_nothing()`
@@ -11159,6 +11160,10 @@ Saving an XML library loses nothing (``RekordboxXMLDB.load_xml`` / ``_write_xml`
 - `test_a_playlist_that_names_its_tracks_by_path_is_filled()`
 - `test_repeated_entries_stay_and_edits_take_one()`
 - `test_tracks_that_share_an_id_are_all_kept()`
+- `stopped_clock()` — Everything happens in one step of the clock (15.6 ms on Windows).
+- `test_each_label_list_is_saved_with_its_own_tracks()` — The folder and all lists had one id and one track list; each new list emptied it.
+- `test_the_id_of_a_deleted_list_is_not_given_out_again()` — A page that still shows the deleted list would edit the new one.
+- `test_new_tracks_of_one_import_are_all_kept()` — They had one id, so each replaced the one before it.
 
 ### `tests/test_xml_library_safe.py`
 

@@ -623,6 +623,21 @@ class TestMerge:
         assert "stopped after 1 added" in r.json()["detail"]
         assert {"SC_pl1": ["10"], "SC_pl2": ["20"]}.items() <= db.by_name().items()
 
+    def test_a_library_opened_after_the_last_add_keeps_its_lists(
+        self, sc, db, post, monkeypatch
+    ) -> None:
+        """All adds fit in one group; only the check before the delete can see it."""
+
+        def _after_the_adds(_s: float) -> None:
+            assert db.by_name()["SC_both"] == ["10", "20"]
+            db.loads += 1
+
+        monkeypatch.setattr(main.time, "sleep", _after_the_adds)
+        r = post("merge", MERGE_BODY)
+        assert r.status_code == 409
+        assert "stopped after 2 added" in r.json()["detail"]
+        assert {"SC_pl1": ["10"], "SC_pl2": ["20"]}.items() <= db.by_name().items()
+
     def test_a_failed_delete_is_reported(self, sc, db, post, monkeypatch) -> None:
         monkeypatch.setattr(db, "delete_playlist", lambda _pid: False)
         d = post("merge", MERGE_BODY).json()
