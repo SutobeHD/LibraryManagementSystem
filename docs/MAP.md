@@ -274,6 +274,8 @@
 | `frontend/src/components/trackEditor/lostEdits.js` | Unsaved edits of tracks that have left the library: the backend refuses them for |
 | `frontend/src/components/trackEditor/lostEdits.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/markerDrag.js` | Dragging a cue on the wave with the pointer. |
+| `frontend/src/components/trackEditor/metronome.js` | Metronome of the Track-Editor: a click on every beat of the shown grid, on the clock that plays the track. |
+| `frontend/src/components/trackEditor/metronome.test.js` | The WebAudioPlayer of wavesurfer, as far as the metronome knows it, with a clock that the |
 | `frontend/src/components/trackEditor/openTrackEditor.js` | Window event that opens a track on the Track-Editor page. |
 | `frontend/src/components/trackEditor/saveQueue.js` | Saves one part (cue lists, beatgrids) of the Track-Editor page (`/api/track-edits`), pure: |
 | `frontend/src/components/trackEditor/saveQueue.test.js` | *(no module docstring)* |

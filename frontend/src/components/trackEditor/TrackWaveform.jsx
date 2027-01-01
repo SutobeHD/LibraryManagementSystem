@@ -15,6 +15,7 @@ import { TRACK_EDITOR_ZOOM_STEPS } from '../../config/constants';
 import { log } from '../../utils/log';
 import { drawMarkers, namesThatFit } from './cueMarkers';
 import { engineOut, leavesLoop, loopEdgeAt, nearestBeat } from './loopModel';
+import { createMetronome } from './metronome';
 import { anchorScroll, wheelNotch, zoomStep } from './wheelZoom';
 
 const OVERVIEW_PX = 48;
@@ -38,6 +39,7 @@ const latestRef = (ref, value) => {
  * track: a switch destroys the player, its buffer and its AudioContext.
  *
  * `tempoAt(seconds)` is the BPM of the grid there, `bpm` the one of a track without.
+ * `metronome` clicks on the beats while it plays.
  * `loop` (loopModel.js) repeats while it is on; every jump out of it, also one made here,
  * switches it off and calls `onLoopOff`. `onJump(marker)` is a click on a cue's handle,
  * `onMove(marker, time)` the release of a drag, `onEdge(marker, 'in' | 'out', time)` that of
@@ -55,6 +57,7 @@ const TrackWaveform = forwardRef(function TrackWaveform(
         volume,
         follow,
         quantize,
+        metronome,
         autoplay,
         playhead,
         notice,
@@ -99,6 +102,7 @@ const TrackWaveform = forwardRef(function TrackWaveform(
     const drawnRef = useRef(null);
     const loopRef = useRef(loop);
     const draggingRef = useRef(false);
+    const metronomeRef = useRef(null);
     // Before every jump: the engine would else pull it back into the loop.
     const leaveLoop = useCallback((time) => {
         if (!isLoopingRef.current || !leavesLoop(loopRef.current, time)) return;
@@ -335,6 +339,24 @@ const TrackWaveform = forwardRef(function TrackWaveform(
     useEffect(() => {
         if (ready) wavesurfer.current?.setVolume(volume);
     }, [ready, volume]);
+
+    useEffect(() => {
+        if (!ready || !metronome) return undefined;
+        const clicks = createMetronome({
+            player: wavesurfer.current.getMediaElement(),
+            getBeats: () => beatsRef.current,
+            getEnd: () => (isLoopingRef.current ? (loopOutRef.current ?? Infinity) : Infinity),
+        });
+        metronomeRef.current = clicks;
+        return () => {
+            metronomeRef.current = null;
+            clicks.stop();
+        };
+    }, [ready, metronome]);
+
+    useEffect(() => {
+        metronomeRef.current?.update();
+    }, [beats, loop]);
 
     useEffect(() => {
         latestRef(wantedZoomRef, zoom);

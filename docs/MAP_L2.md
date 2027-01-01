@@ -3535,6 +3535,16 @@ Dragging a cue on the wave with the pointer.
 
 - `makeDraggable()` — Lets `handle` (a flag or triangle) drag its cue at `start` (s).
 
+### `frontend/src/components/trackEditor/metronome.js`
+
+Metronome of the Track-Editor: a click on every beat of the shown grid, on the clock that plays the track.
+
+- `createMetronome()` — `player` is the WebAudioPlayer of wavesurfer: the clicks go through its gain node and so have the v…
+
+### `frontend/src/components/trackEditor/metronome.test.js`
+
+The WebAudioPlayer of wavesurfer, as far as the metronome knows it, with a clock that the
+
 ### `frontend/src/components/trackEditor/openTrackEditor.js`
 
 Window event that opens a track on the Track-Editor page.
@@ -4703,6 +4713,7 @@ Detail container border; the scrollbar is measured once it is there.
 Subscribes on its own: the page does not re-render with the playhead.
 
 - `Separator()`
+- `Toggle()`
 
 ### `frontend/src/components/usb/MetadataSyncPanel.jsx`
 

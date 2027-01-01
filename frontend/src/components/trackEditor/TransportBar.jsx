@@ -21,7 +21,7 @@ const Clock = ({ playhead, duration }) => {
     );
 };
 
-const Toggle = ({ on, onClick, title, children }) => (
+export const Toggle = ({ on, onClick, title, children }) => (
     <button
         type="button"
         aria-pressed={on}

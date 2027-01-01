@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { SEVERAL_TEMPOS, formatBpm, parseBpm } from './gridModel.js';
-import { Action, Separator } from './TransportBar';
+import { Action, Separator, Toggle } from './TransportBar';
 
 const SHIFTS_MS = [-10, -1, 1, 10];
 const HOLD_DELAY_MS = 400;
@@ -63,7 +63,7 @@ const ShiftButton = ({ ms, disabled, onShift, onRelease }) => {
  * Row for the beatgrid. `beats` is the shown grid, [] without one; `tempoAt(seconds)` its
  * BPM there, `trackBpm` that of the library for a new grid. `locked` while nothing can be
  * edited. `onShift(ms)` are the steps of a held button, `onRelease` ends them;
- * `onBpm(bpmX100)` and `onNewGrid(bpmX100)` get null for a text that is no number.
+ * `metronome` clicks along while the track plays. `onBpm(bpmX100)` and `onNewGrid(bpmX100)` get null for a text that is no number.
  */
 const GridBar = ({
     beats,
@@ -73,6 +73,7 @@ const GridBar = ({
     playhead,
     locked,
     canDiscard,
+    metronome,
     onShift,
     onRelease,
     onBpm,
@@ -80,6 +81,7 @@ const GridBar = ({
     onNewGrid,
     onToPlayhead,
     onFirstBeat,
+    onMetronome,
     onDiscard,
 }) => {
     // What is typed, null while the field shows the grid.
@@ -183,6 +185,14 @@ const GridBar = ({
             >
                 This beat is 1
             </Action>
+            <Separator />
+            <Toggle
+                on={metronome}
+                onClick={onMetronome}
+                title="A click on every beat while the track plays, the first of a bar higher"
+            >
+                Metronome
+            </Toggle>
             <span className="flex-1" />
             <Action
                 title="Back to the beatgrid of Rekordbox; cues and loops stay"

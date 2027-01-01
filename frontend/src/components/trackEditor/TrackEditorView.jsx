@@ -129,6 +129,7 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
     const [quantize, setQuantize] = useState(true);
     const [follow, setFollow] = useState(true);
     const [gridOpen, setGridOpen] = useState(false);
+    const [metronome, setMetronome] = useState(false);
     const [volume, setVolume] = useState(readVolume);
     // The cue Delete removes, and the loop: each belongs to one track or wave.
     const [selection, setSelection] = useState(NO_CUE);
@@ -553,6 +554,8 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                 volume={volume}
                 follow={follow}
                 quantize={quantize}
+                // Its switch is in the grid bar.
+                metronome={metronome && gridOpen}
                 autoplay={autoplay && active}
                 playhead={playhead}
                 notice={gridNotice(edits.grid)}
@@ -610,6 +613,7 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                             playhead={playhead}
                             locked={gridLocked}
                             canDiscard={editing.canDiscardGrid}
+                            metronome={metronome}
                             onShift={shiftBy}
                             onRelease={gridHold.release}
                             onBpm={(bpm) => editGrid((b, ms, end) => setGridBpm(b, bpm, ms, end))}
@@ -617,6 +621,7 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                             onNewGrid={(bpm) => editGrid((_, ms, end) => newGrid(bpm, ms, end))}
                             onToPlayhead={() => editGrid(gridToPosition)}
                             onFirstBeat={() => editGrid(firstBeatAt)}
+                            onMetronome={() => setMetronome((on) => !on)}
                             onDiscard={editing.discardGrid}
                         />
                     )}
