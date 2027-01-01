@@ -2238,7 +2238,8 @@ USB Device Manager for Rekordbox Editor Pro.
 - `DuplicateStickIdError` — Two connected volumes share a serial (one is an image of the other): no way to pick.
 - `StickSwappedError` — During a sync the drive stopped being the stick the sync was started for.
 - `refuse_reason_for_format()` — Why ``drive`` must not be formatted, or None if it may be.
-- `locked_sync()` — Req 24: Prevent concurrent access via explicit lock file.
+- `StickLockedError` — A sync or reset holds the stick, or one did a moment ago and did not finish.
+- `locked_sync()` — One writer per stick (Req 24), in this process and across processes.
 - `UsbDetector` — Scans Windows drives for Rekordbox-formatted USB devices.
 - `  UsbDetector.read_device_id()` — Id of what is mounted on this drive root right now, None when nothing answers.
 - `  UsbDetector.is_rekordbox_usb()` — Check if a drive has a PIONEER/rekordbox structure.
@@ -2270,7 +2271,7 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbActions.eject()` — Safely eject a USB drive on Windows with timeout/verification (Req 23).
 - `  UsbActions.set_label()` — Sets the volume label for a drive.
 - `  UsbActions.format_drive()` — Wipe and re-format a USB drive, then re-create the Pioneer skeleton.
-- `  UsbActions.reset()` — Wipe PIONEER folder on USB and rebuild structure.
+- `  UsbActions.reset()` — Delete the Rekordbox data in PIONEER and rebuild the empty structure.
 - `  UsbActions.update_all()` — Sync all connected USB devices according to their profiles.
 
 ### `app/usb_metadata_sync.py`
@@ -10028,9 +10029,7 @@ Batched master.db lookups in the USB scan / diff / legacy-export paths.
 - `  TestNameLookup.test_bulk_failure_falls_back_to_memoised_by_id()`
 - `  TestNameLookup.test_by_id_failure_in_fallback_is_empty_and_memoised()`
 - `TestCalculateDiffBatching`
-- `  TestCalculateDiffBatching.test_one_open_and_constant_getter_calls()`
-- `  TestCalculateDiffBatching.test_local_tracks_carry_real_artist_names()`
-- `  TestCalculateDiffBatching.test_open_failure_returns_empty_without_second_open()`
+- `  TestCalculateDiffBatching.test_one_pass_over_tracks_and_playlists()`
 - `TestMatchUpdates`
 - `  TestMatchUpdates.test_randomised_fixture_matches_the_rule()`
 - `  TestMatchUpdates.test_first_usb_match_in_stick_order_wins()`
@@ -10068,6 +10067,7 @@ Tests for `app/usb_manager.py`.
 - `TestXmlSafe` — ASCII control chars below 0x20 (except \t \n \r) are illegal in
 - `  TestXmlSafe.test_strips_control_chars()`
 - `  TestXmlSafe.test_preserves_legal_chars()`
+- `  TestXmlSafe.test_strips_noncharacters_and_lone_surrogates()`
 - `  TestXmlSafe.test_empty_input()`
 - `  TestXmlSafe.test_none_input()` — None must coerce to empty (defensive — Rekordbox attrs can be missing).
 - `  TestXmlSafe.test_del_char_stripped()` — ASCII 0x7F (DEL) is in the disallowed range.
@@ -10078,12 +10078,37 @@ Tests for `app/usb_manager.py`.
 - `  TestCleanFilename.test_leading_dot_stripped()`
 - `  TestCleanFilename.test_illegal_path_chars_replaced()`
 - `  TestCleanFilename.test_empty_returns_unknown()` — Empty / falsy input must fall back to a non-empty default.
+- `TestFolderNameCut` — Windows cannot create a folder whose name ends in ` .` or `..` (WinError 3).
+- `  TestFolderNameCut.test_artist_and_title_folder()`
 - `TestLockedSync` — Creates `.rbep_sync_lock`; refuses re-entry; releases on exit.
 - `  TestLockedSync.test_creates_lock_on_enter()`
 - `  TestLockedSync.test_releases_lock_on_exit()`
 - `  TestLockedSync.test_concurrent_acquire_raises()` — A second `locked_sync` over the same root while the first
 - `  TestLockedSync.test_lock_released_after_exception()` — Even if the body raises, the lock file must be cleaned up.
 - `  TestLockedSync.test_stale_lock_is_replaced()` — A lock file older than 10 minutes is treated as stale and replaced
+- `TestLockOwner` — The lock names its owner: only a sync that may still run keeps the stick closed.
+- `  TestLockOwner.lock()`
+- `  TestLockOwner.test_lock_holds_no_computer_name()`
+- `  TestLockOwner.test_fresh_lock_of_a_dead_process_is_taken_over()`
+- `  TestLockOwner.test_reused_pid_is_told_apart_by_the_start_time()`
+- `  TestLockOwner.test_lock_of_a_running_process_holds_at_any_age()`
+- `  TestLockOwner.test_own_pid_without_a_running_sync_is_a_leftover()`
+- `  TestLockOwner.test_unreadable_process_counts_as_alive()`
+- `  TestLockOwner.test_lock_without_an_owner_waits_ten_minutes()`
+- `  TestLockOwner.test_lock_of_another_computer_waits_ten_minutes()`
+- `  TestLockOwner.test_nonsense_pid_is_an_unknown_owner()`
+- `  TestLockOwner.test_other_stick_runs_at_the_same_time()`
+- `  TestLockOwner.test_same_stick_is_refused_even_without_its_lock_file()`
+- `  TestLockOwner.test_pulled_stick_is_no_error_of_its_own()`
+- `  TestLockOwner.test_absent_stick_raises_and_is_not_marked_running()`
+- `  TestLockOwner.test_a_lock_that_is_not_ours_stays()`
+- `TestReset`
+- `  TestReset.stick()`
+- `  TestReset.test_keeps_backups_and_music_only()`
+- `  TestReset.test_without_backups_and_without_a_database()`
+- `  TestReset.test_without_pioneer_is_an_error()`
+- `  TestReset.test_refused_while_a_sync_runs()`
+- `  TestReset.test_a_file_that_cannot_be_deleted_is_no_success()`
 - `TestDriveLetterValidation` — `UsbActions.eject` / `.format_drive` splice the drive into a PowerShell
 - `  TestDriveLetterValidation.test_accepts_real_drive_letters()`
 - `  TestDriveLetterValidation.test_rejects_injection_payloads()`
@@ -10360,6 +10385,8 @@ Re-syncing a stick that already holds an export (PC test 2026-11-22).
 - `test_clean_sync_still_ends_on_complete()`
 - `test_diff_after_a_playlist_sync_is_empty_for_that_selection()`
 - `test_an_edited_track_is_one_update_after_a_sync()`
+- `test_preview_of_an_xml_library_counts_what_the_sync_writes()` — An XML library has no master.db: the preview read 0 tracks.
+- `test_a_broken_character_in_a_title_does_not_end_the_preview()`
 - `test_files_already_on_the_stick_are_not_counted_as_copied()`
 - `test_diff_counts_the_folders_above_the_selection()`
 
@@ -10397,6 +10424,7 @@ Tracks with the same artist, title and file name are separate files on the stick
 - `test_a_suffix_never_lands_on_a_third_track()` — A PC file that is itself called `song (2).mp3` keeps its name.
 - `test_the_suffix_survives_the_name_limit()`
 - `test_a_folder_name_cut_at_a_dot()` — Such a track syncs once, stays put, and an artist rename brings its file along.
+- `test_a_stick_with_the_dot_folder_of_an_older_sync()` — Folders used to keep the dot: the file is taken over, not copied again.
 - `test_folders_that_differ_only_in_the_last_dot()` — One folder on the stick, so the two tracks need two file names.
 
 ### `tests/test_usb_saved_plays.py`
@@ -10541,6 +10569,7 @@ PIONEER/rekordbox.xml on the stick: stars, genre and colour as Rekordbox reads t
 - `test_colour_table_is_the_one_of_the_xml_library()`
 - `test_xml_library_rating_becomes_stars()`
 - `test_xml_library_writer_rating_and_colour()`
+- `test_broken_characters_do_not_break_rekordbox_xml()`
 
 ### `tests/test_validate_real_world.py`
 

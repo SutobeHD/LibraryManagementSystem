@@ -248,3 +248,25 @@ def test_xml_library_writer_rating_and_colour(tmp_path, monkeypatch, engine) -> 
         "8A",
         "House",
     )
+
+
+# ── characters XML 1.0 cannot hold ───────────────────────────────────────
+
+
+@pytest.mark.parametrize("mode", ["live", "xml"])
+def test_broken_characters_do_not_break_rekordbox_xml(
+    tmp_path, monkeypatch, engine, live, mode
+) -> None:
+    title = "A\ufffeB\uffffC\ud83dD \U0001f3a7 \ufffd"
+    if mode == "live":
+        live([_row(tmp_path, "1", title=title), _row(tmp_path, "2")])
+    else:
+        source = _xml_source({"1": {"Title": title}, "2": {"Title": "T2"}})
+        for tid, track in source.db.tracks.items():
+            track["path"] = str(tmp_path / f"t{tid}.mp3")
+        monkeypatch.setattr(library_source, "from_db", lambda _db: source)
+        engine.local_path = tmp_path / "library.xml"
+
+    got = _sync(engine)  # parses the file
+
+    assert {k: t.get("Name") for k, t in got.items()} == {"1": "ABCD \U0001f3a7 \ufffd", "2": "T2"}

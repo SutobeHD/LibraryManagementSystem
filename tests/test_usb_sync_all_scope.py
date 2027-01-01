@@ -170,7 +170,7 @@ def test_synced_left_out_and_failed_are_told_apart(plug, post) -> None:
     out = post("/api/usb/sync/all")
 
     assert out["status"] == "error"
-    assert out["result"]["message"].startswith("1 of 3 devices failed: C: Sync is currently locked")
+    assert out["result"]["message"].startswith("1 of 3 devices failed: C: This stick is locked")
     assert len(out["result"]["errors"]) == 1
     assert out["result"]["warnings"] == [f"B: {NONE}"]
     assert _on_stick(a) == _titles("1")
