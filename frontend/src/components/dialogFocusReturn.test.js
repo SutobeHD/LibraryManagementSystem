@@ -198,7 +198,11 @@ const mount = (element) => {
     };
 };
 
-const settle = () => wait(5);
+// In rounds, not for a fixed time: a render slower than that time queues its focus timer
+// behind the end of the wait. Timers of the same length fire in the order they were set.
+const settle = async () => {
+    for (let round = 0; round < 5; round++) await wait(0);
+};
 
 // --- The page: three buttons, then whatever dialog is open --------------------------------
 
