@@ -455,3 +455,32 @@ class TestWriteLocking:
         assert errors == []
         assert store.get_sync_mode(artist) == "auto"
         assert {row["canonical_name"] for row in store.list_favourites()} == {"Helena Hauff"}
+
+
+# --------------------------------------------------------------------------- first open
+
+
+def test_parallel_first_requests_open_a_new_store(tmp_path, monkeypatch) -> None:
+    """The Artists page sends several requests at once; the file does not exist yet."""
+    errors: list[Exception] = []
+
+    def first_read(start: threading.Barrier) -> None:
+        start.wait()
+        try:
+            schema.list_favourites()
+        except sqlite3.Error as exc:
+            errors.append(exc)
+        finally:
+            _close_thread_conn()
+
+    for round_no in range(15):
+        db_file = tmp_path / f"artists_{round_no}.db"
+        monkeypatch.setattr(schema, "_db_path", lambda path=db_file: path)
+        monkeypatch.setattr(schema, "_initialised", False)
+        start = threading.Barrier(4)
+        threads = [threading.Thread(target=first_read, args=(start,)) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    assert errors == []

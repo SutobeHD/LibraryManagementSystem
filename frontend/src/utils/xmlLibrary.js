@@ -9,9 +9,21 @@
 /** Backend message of a failed answer or request, with the file unless it is named already. */
 export function libraryErrorText(source, fallback) {
     const data = source?.response?.data ?? source?.data ?? null;
-    const text = data?.message || source?.message || fallback;
+    const text = data?.message || data?.detail || source?.message || fallback;
     const file = data?.file;
     return file && !text.includes(file) ? `${text} (${file})` : text;
+}
+
+/**
+ * Put the backend into XML mode without loading a file: the caller opens or creates one
+ * next, and loading a big `rekordbox.xml` first takes half a minute for nothing.
+ * Throws when the backend did not switch.
+ */
+export async function switchToXmlMode(setMode) {
+    const res = await setMode({ mode: 'xml', load: false });
+    if (res.data?.status !== 'success') {
+        throw new Error(libraryErrorText(res, 'The backend did not switch to XML mode.'));
+    }
 }
 
 /**

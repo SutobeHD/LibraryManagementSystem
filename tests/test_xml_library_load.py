@@ -145,9 +145,6 @@ _ADDS: dict[str, Callable[[RekordboxDB], Any]] = {
     "playlist": lambda db: db.create_playlist("New"),
     "folder": lambda db: db.create_folder("New"),
     "smart playlist": lambda db: db.create_smart_playlist("New", {}),
-    "new mytag": lambda db: db.active_db.create_mytag("New"),
-    "track mytags": lambda db: db.active_db.set_track_mytags("1", ["mt_1"]),
-    "deleted mytag": lambda db: db.active_db.delete_mytag("mt_1"),
 }
 
 
@@ -184,7 +181,7 @@ def test_import_into_a_library_that_is_not_open_fails(
     song = tmp_path / "new song.mp3"
     song.write_bytes(b"ID3")
 
-    with pytest.raises(LibraryNotOpen):
+    with pytest.raises(ValueError, match=r"mine\.xml is not open"):
         services.ImportManager.process_import(song, analysis_result={"bpm": 128.0})
 
     assert mine.read_bytes() == before

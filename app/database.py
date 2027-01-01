@@ -548,12 +548,21 @@ class RekordboxXMLDB:
         return not self.loaded and self._xml_path.exists()
 
     def _require_open(self) -> None:
-        """Refuse a track, playlist or MyTag that could never be saved (``_file_not_open``)."""
+        """Refuse a track or playlist that could never be saved (``_file_not_open``)."""
         if self._file_not_open():
             raise LibraryNotOpen(
                 f"The library file {self._xml_path.name} is not open (not loaded yet, or it "
                 "could not be read). Nothing was changed."
             )
+
+    def import_refusal(self, path: str | Path) -> str | None:
+        """Why this library cannot take the file ``path`` now, None when it can: its own
+        file is not open. Asked before the analysis, which would be for nothing."""
+        try:
+            self._require_open()
+        except LibraryNotOpen as e:
+            return str(e)
+        return None
 
     def _mark_dirty(self) -> None:
         """Record a mutation and make sure the debounce flusher is running."""
@@ -1238,45 +1247,6 @@ class RekordboxXMLDB:
             return []
         return evaluate(node.get("SmartList", {}), list(self.tracks.values()))
 
-    # ── MyTags (Pioneer parity for XML mode) ───────────────────────────────
-    def _ensure_mytags(self):
-        if not hasattr(self, "_mytags"):
-            self._mytags = {}  # tag_id → name
-            self._track_mytags = {}  # track_id → set(tag_ids)
-
-    def list_mytags(self):
-        self._ensure_mytags()
-        return [{"id": tid, "name": n} for tid, n in self._mytags.items()]
-
-    def create_mytag(self, name):
-        self._require_open()
-        self._ensure_mytags()
-        tid = f"mt_{int(time.time() * 1000)}"
-        self._mytags[tid] = name
-        self._mark_dirty()
-        return tid
-
-    def delete_mytag(self, tag_id):
-        self._require_open()
-        self._ensure_mytags()
-        self._mytags.pop(str(tag_id), None)
-        for tids in self._track_mytags.values():
-            tids.discard(str(tag_id))
-        self._mark_dirty()
-        return True
-
-    def get_track_mytags(self, tid):
-        self._ensure_mytags()
-        ids = list(self._track_mytags.get(str(tid), set()))
-        return [{"id": i, "name": self._mytags.get(i, "")} for i in ids]
-
-    def set_track_mytags(self, tid, tag_ids):
-        self._require_open()
-        self._ensure_mytags()
-        self._track_mytags[str(tid)] = set(str(x) for x in tag_ids)
-        self._mark_dirty()
-        return {"track_id": str(tid), "tag_ids": list(self._track_mytags[str(tid)])}
-
     def delete_track(self, tid):
         tid = str(tid)
         if tid in self.tracks:
@@ -1477,6 +1447,9 @@ class RekordboxDB:
     # How often an import or "new library" put another library in place. Both write the same
     # file (rekordbox.xml), so mode and path alone do not tell the old library from the new.
     replaced_count: int = 0
+    # Loads running now; see `loading`. The lock is shared by all instances, held for a count.
+    _loads_running: int = 0
+    _loads_lock = threading.Lock()
 
     def __init__(self):
         # Discover Live DB path
@@ -1638,7 +1611,24 @@ class RekordboxDB:
         logger.info(f"Switched to mode: {self.mode}")
         return True
 
+    @property
+    def loading(self) -> bool:
+        """A load is filling ``tracks``: the count is not final, even while ``loaded`` is True.
+
+        ``loaded`` stays True during a reload, from the load before it.
+        """
+        return self._loads_running > 0
+
     def load_library(self, path: str | None = None) -> bool:
+        with self._loads_lock:
+            self._loads_running += 1
+        try:
+            return self._load_active(path)
+        finally:
+            with self._loads_lock:
+                self._loads_running -= 1
+
+    def _load_active(self, path: str | None) -> bool:
         if self.mode == "live":
             success = self.active_db.load()
             self.loaded = success

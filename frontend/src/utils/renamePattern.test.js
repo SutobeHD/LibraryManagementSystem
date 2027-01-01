@@ -13,18 +13,29 @@ const CASES = [
     [
         { Artist: 'AC/DC', Title: 'Bad <>:"/\\|?* chars', BPM: 140 },
         '%Artist% - %Title% [%BPM%]',
-        'ACDC - Bad  chars [140]',
+        'AC-DC - Bad  chars [140]',
     ],
     [{ Artist: '', Title: '' }, '%Title%', ''],
     [{ Title: 'Trailing. ' }, '%Title%', 'Trailing'],
     [{ Artist: 'CON' }, '%Artist%', '_CON'],
-    [
-        { Artist: null, Title: null, BPM: null, Key: null },
-        '%Artist% - %Title% %Key% %BPM%',
-        '-   0',
-    ],
+    [{ Artist: null, Title: null, BPM: null, Key: null }, '%Artist% - %Title% %Key% %BPM%', ''],
+    [{ Artist: '', Title: 'Arkade Free DL' }, '%Artist% - %Title%', ''],
+    [{ Artist: 'A', Title: ' ' }, '%Artist% - %Title%', ''],
+    [{ Artist: '', Title: 'x' }, '%Title% [%Key%]', 'x []'],
     [{ Title: 'Tab\there\x07bell', BPM: '127.49' }, '%Title% %BPM%', 'Tabherebell 127'],
     [{ Title: 'x', BPM: 127.5, Key: '8A' }, '%Title% (%Key%) %BPM%', 'x (8A) 128'],
+    [
+        { Artist: 'Volker Rosin/Noiseflow', Title: 'Slash Test' },
+        '%Title% - %Artist%',
+        'Slash Test - Volker Rosin-Noiseflow',
+    ],
+    [{ Artist: 'A / B', Title: 'x' }, '%Artist% - %Title%', 'A - B - x'],
+    [
+        { Artist: 'A', Title: 'Left/Right', Key: '8A/9A' },
+        '%Artist%/%Title% %Key%',
+        'ALeftRight 8A9A',
+    ],
+    [{ Artist: 'A$$AP', Title: '$& $1' }, '%Artist% - %Title%', 'A$$AP - $& $1'],
 ];
 
 test('preview names match the backend rename', () => {
@@ -55,13 +66,11 @@ test('preview row: a name that would not change is kept, a case change is a rena
 });
 
 test('preview row: empty names and streaming rows are skipped, not renamed', () => {
-    const empty = { id: 2, Artist: '', Title: '', path: 'C:/m/x.mp3' };
-    assert.deepEqual(renamePreviewRow(empty, '%Title%'), {
-        id: '2',
-        from: 'x.mp3',
-        to: '',
-        status: 'empty',
-    });
+    const empty = { id: 2, Artist: '', Title: 'B', path: 'C:/m/x.mp3' };
+    const skipped = { id: '2', from: 'x.mp3', to: '' };
+    // Not "empty name": the user can add the missing artist.
+    assert.deepEqual(renamePreviewRow(empty, PATTERN), { ...skipped, status: 'no_tag' });
+    assert.deepEqual(renamePreviewRow(empty, '%Key%'), { ...skipped, status: 'empty' });
     for (const path of ['soundcloud:tracks:408977091', 'Spotify:track:1', '']) {
         const row = renamePreviewRow({ id: 3, Artist: 'A', Title: 'B', path }, PATTERN);
         assert.equal(row.status, 'stream', path);

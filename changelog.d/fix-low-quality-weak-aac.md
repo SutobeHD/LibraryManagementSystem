@@ -1,0 +1,2 @@
+- Library:
+  - Fixed: Utilities -> Low Quality also lists AAC files (.m4a, .mp4, .aac) below 186 kbps and shows their bitrate by file size and length. Rekordbox stores 1411 or 1536 kbps for every AAC file, so none was ever listed.

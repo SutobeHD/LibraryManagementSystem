@@ -25,14 +25,14 @@ Optional:     madmom (better beats), essentia (better key)
 import contextlib
 import logging
 import os
-import threading
 import warnings
-from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures import Future
 from typing import Any, NamedTuple
 
 import numpy as np
 
 from .analysis_cache import DEFAULT_DEPTH, validate_depth
+from .analysis_pool import BEATS_TEMP_PREFIX, AnalysisPool, shared_pool
 from .analysis_settings import get_settings
 
 warnings.filterwarnings("ignore", category=UserWarning)
@@ -998,11 +998,14 @@ def detect_beats_madmom(
         import soundfile as sf
 
         # madmom needs a file path -- write temp WAV
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+        with tempfile.NamedTemporaryFile(
+            prefix=BEATS_TEMP_PREFIX, suffix=".wav", delete=False
+        ) as tmp:
             tmp_path = tmp.name
-            sf.write(tmp_path, y, sr)
 
         try:
+            sf.write(tmp_path, y, sr)
+
             # RNN Beat Processor -> Dynamic Bayesian Network
             proc = madmom.features.beats.RNNBeatProcessor()(tmp_path)
 
@@ -2627,26 +2630,22 @@ class AnalysisEngine:
         # result contains: bpm, key, beats[], waveform data, phrases, lufs, etc.
     """
 
-    _executor: ProcessPoolExecutor | None = None
+    _executor: AnalysisPool | None = None
     _tasks: dict[str, Future] = {}
-    _executor_lock = threading.Lock()
 
     @classmethod
-    def get_executor(cls):
-        # A dead worker breaks a ProcessPoolExecutor for good (``_broken`` is set before
-        # its futures fail): replace it, the jobs it held already carry the error.
-        with cls._executor_lock:
-            if cls._executor is None or getattr(cls._executor, "_broken", False):
-                cores = max(1, (os.cpu_count() or 2) - 1)
-                cls._executor = ProcessPoolExecutor(max_workers=cores)
-            return cls._executor
+    def get_executor(cls) -> AnalysisPool:
+        """The pool shared with ``AudioAnalyzer``; it replaces a broken inner pool itself."""
+        pool = cls._executor
+        if pool is None:
+            pool = cls._executor = shared_pool()
+        return pool
 
     @classmethod
-    def shutdown(cls):
-        with cls._executor_lock:
-            if cls._executor:
-                cls._executor.shutdown(wait=False)
-                cls._executor = None
+    def shutdown(cls) -> None:
+        if cls._executor is not None:
+            cls._executor.shutdown(wait=False)
+            cls._executor = None
 
     @classmethod
     def submit(

@@ -211,6 +211,22 @@ export const playsByPath = (groups) =>
         (groups || []).flatMap((g) => (g.duplicates || []).map((t) => [t.path, t.play_count ?? 0]))
     );
 
+/**
+ * Note under a scan that ended without a result; `last` = the earlier scan on screen again.
+ * Null when there is nothing to add to the error text.
+ */
+export const scanEndNote = ({ status, done, total }, last) => {
+    const when = last?.finished_time
+        ? `the result of ${new Date(last.finished_time * 1000).toLocaleString()}`
+        : 'the last result';
+    if (status !== 'cancelled') return last ? `Showing ${when}.` : null;
+    return (
+        `Scan cancelled after ${done ?? 0} of ${total ?? 0} files` +
+        `${last ? `, showing ${when}` : ''}. ` +
+        'Finished fingerprints are cached, so the next scan continues from there.'
+    );
+};
+
 /** The merges (GET /api/duplicates/merges) that folded a track of this group into another. */
 export const mergesOfGroup = (group, merges) => {
     const paths = new Set((group?.duplicates || []).map((t) => pathKey(t.path)));

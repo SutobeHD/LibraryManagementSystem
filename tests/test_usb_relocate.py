@@ -23,6 +23,7 @@ Everything runs in `tmp_path`. No real USB volume is touched.
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -534,6 +535,114 @@ class TestCaseSensitiveVolumeLookup:
         monkeypatch.setattr(uol, "_dir_entries", lambda p: listings.get(str(p), []))
 
         assert uol._existing_ci(root, root / "Boys Noize" / "T" / "track.aiff") is None
+
+
+class TestFolderEndingInADot:
+    """`N.W.A./` is stored and listed as `N.W.A` by Windows, but opens under both names.
+
+    A lookup by listing alone took such a path for free, and the move replaced the file
+    that was there. Linux keeps the dot, so only the listing is faked there.
+    """
+
+    @pytest.fixture(params=["windows", "faked listing"])
+    def dots_dropped(self, request, monkeypatch) -> None:
+        if request.param == "windows":
+            if sys.platform != "win32":
+                pytest.skip("only Windows drops the last dot of a folder name")
+            return
+        real = uol._dir_entries
+        monkeypatch.setattr(uol, "_dir_entries", lambda p: [n.rstrip(" .") for n in real(p)])
+        walk = os.walk
+
+        def listed(top):
+            for base, dirs, files in walk(top):
+                rel = Path(base).relative_to(top).parts
+                yield str(Path(top, *(part.rstrip(" .") for part in rel))), dirs, files
+
+        monkeypatch.setattr(os, "walk", listed)
+
+    def test_the_file_at_the_destination_is_not_overwritten(
+        self, tmp_path: Path, stick: Path, dots_dropped
+    ) -> None:
+        contents = stick / "Contents"
+        local = _write(tmp_path / "pc" / "track.aiff", BLOCK)
+        dest = _write(contents / "N.W.A." / "T" / "track.aiff", OTHER)
+        old = _write(contents / "NWA" / "T" / "track.aiff", BLOCK)
+
+        report = _relocate(stick, [(local, dest)])
+
+        assert dest.read_bytes() == OTHER
+        assert not old.exists()
+        assert (dest.parent / "track (1).aiff").read_bytes() == BLOCK
+        assert (report["collisions"], report["relocated"], report["errors"]) == (1, 0, 0)
+
+    @pytest.mark.parametrize("name", ["N.W.A.", "Fred again."])
+    def test_a_file_in_place_is_left_alone(
+        self, tmp_path: Path, stick: Path, no_copies, dots_dropped, name: str
+    ) -> None:
+        local = _write(tmp_path / "pc" / "track.aiff", BLOCK)
+        dest = _write(stick / "Contents" / name / "Ph.D." / "track.aiff", BLOCK)
+
+        for _ in range(2):
+            report = _relocate(stick, [(local, dest)])
+            assert (report["relocated"], report["skipped"], report["errors"]) == (0, 1, 0)
+            assert report["details"] == []
+            assert dest.read_bytes() == BLOCK
+
+    def test_a_file_another_track_plans_is_not_taken(
+        self, tmp_path: Path, stick: Path, no_copies, dots_dropped
+    ) -> None:
+        """Two PC copies of one recording: the second has its file, the first has none."""
+        contents = stick / "Contents"
+        first = _write(tmp_path / "pc" / "1" / "track.aiff", BLOCK)
+        second = _write(tmp_path / "pc" / "2" / "track.aiff", BLOCK)
+        theirs = _write(contents / "N.W.A." / "T" / "track.aiff", BLOCK)
+        dest = contents / "Other" / "T" / "track.aiff"
+
+        report = _relocate(stick, [(first, dest), (second, theirs)])
+
+        assert theirs.read_bytes() == BLOCK
+        assert not dest.exists()
+        assert report["relocated"] == 0
+
+    def test_a_rename_still_moves_the_file(
+        self, tmp_path: Path, stick: Path, no_copies, dots_dropped
+    ) -> None:
+        local = _write(tmp_path / "pc" / "track.aiff", BLOCK)
+        old = _write(stick / "Contents" / "NWA" / "T" / "track.aiff", BLOCK)
+        dest = stick / "Contents" / "N.W.A." / "T" / "track.aiff"
+
+        assert _relocate(stick, [(local, dest)])["relocated"] == 1
+        assert dest.read_bytes() == BLOCK
+        assert not old.exists()
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="needs a volume that ignores case")
+    def test_other_case_and_a_dot(self, tmp_path: Path, stick: Path, no_copies) -> None:
+        contents = stick / "Contents"
+        local = _write(tmp_path / "pc" / "track.aiff", BLOCK)
+        _write(contents / "n.w.a" / "T" / "track.aiff", BLOCK)
+        dest = contents / "N.W.A." / "T" / "track.aiff"
+
+        assert _relocate(stick, [(local, dest)])["relocated"] == 1
+        assert os.listdir(contents) == ["N.W.A"]
+        assert dest.read_bytes() == BLOCK
+        assert _relocate(stick, [(local, dest)])["relocated"] == 0
+
+    def test_an_unreadable_listing_never_costs_the_file(
+        self, tmp_path: Path, stick: Path, no_copies, monkeypatch
+    ) -> None:
+        """Whatever hides a file from the listing: a move does not replace one that opens."""
+        contents = stick / "Contents"
+        local = _write(tmp_path / "pc" / "track.aiff", BLOCK)
+        dest = _write(contents / "Artist" / "T" / "track.aiff", OTHER)
+        old = _write(contents / "Old" / "T" / "track.aiff", BLOCK)
+        monkeypatch.setattr(uol, "_dir_entries", lambda _p: [])
+
+        report = _relocate(stick, [(local, dest)])
+
+        assert (dest.read_bytes(), old.read_bytes()) == (OTHER, BLOCK)
+        assert report["relocated"] == 0
+        assert report["details"][0]["action"] == "destination_not_listed"
 
 
 class TestPlannedDest:

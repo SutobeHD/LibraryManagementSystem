@@ -46,7 +46,8 @@ def _track(tid: str) -> dict[str, Any]:
     src = db.tracks
     t = src.get(str(tid)) if isinstance(src, dict) else None
     if t is None and not isinstance(src, dict):
-        t = next((x for x in src or [] if str(x.get("ID")) == str(tid)), None)
+        rows = src or []
+        t = next((x for x in rows if str(x.get("ID") or x.get("id") or "") == str(tid)), None)
     if t is None:
         raise HTTPException(status_code=404, detail="track not found")
     return t

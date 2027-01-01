@@ -4,6 +4,5 @@
     sticks, live mode): every step ended as expected and a repeated run of the
     same sync reported "Nothing to write"; after "USB is Main" the next Smart
     or "PC is Main" run first rebuilds `export.pdb` and `rekordbox.xml`. Still
-    open: writing stick values into the library with Rekordbox really closed, a
-    real USB stick in a player, and XML mode, where every rated track gets five
-    stars on the stick (older bug, found in the review).
+    open: writing stick values into the library with Rekordbox really closed, and
+    a real USB stick in a player.

@@ -21,6 +21,7 @@ import toast from 'react-hot-toast';
 // Engine imports
 import { createInitialState, dawReducer, snapToGrid } from '../../audio/DawState';
 import { gridAnchorSec } from '../../audio/beatGrid';
+import { autoCueMarkers } from '../../audio/trackCues';
 import * as DawEngine from '../../audio/DawEngine';
 
 // UI imports
@@ -56,7 +57,13 @@ function extendedReducer(state, action) {
 
 // ─── MAIN COMPONENT ────────────────────────────────────────────────────────────
 
-const DjEditDaw = ({ track: initialTrack, active = true, onTrackTaken }) => {
+const DjEditDaw = ({
+    track: initialTrack,
+    active = true,
+    libraryKey = '',
+    droppedPicks = 0,
+    onTrackTaken,
+}) => {
     log.info('[DjEditDaw] Mounting with track:', initialTrack);
     const [state, dispatch] = useReducer(extendedReducer, null, () => createInitialState());
 
@@ -100,7 +107,7 @@ const DjEditDaw = ({ track: initialTrack, active = true, onTrackTaken }) => {
         mayReplace,
         keepOpenTrack,
         asking,
-    } = useDawProject({ state, dispatch, setActiveTrack, active });
+    } = useDawProject({ state, dispatch, setActiveTrack, active, droppedPicks });
 
     // A pick in another view. The same track with a new path (Smart Rename) is not a new
     // selection: loading it again would throw the unsaved edit away.
@@ -192,34 +199,31 @@ const DjEditDaw = ({ track: initialTrack, active = true, onTrackTaken }) => {
 
     // ── AUTO CUE ──
     const handleAutoCue = useCallback(() => {
-        if (!state.project.bpm || state.totalDuration <= 0) {
-            toast.error('BPM or track duration not set.');
+        if (!state.sourceBuffer) {
+            toast.error('Load a track first');
             return;
         }
-
-        const bpm = state.project.bpm || 128;
-        const beatSec = 60 / bpm;
-        const barSec = beatSec * 4;
-        const intervalSec = barSec * 16; // 16 bars
-
-        let count = 0;
-        let time = intervalSec; // Start at first 16-bar mark
-
-        while (time < state.totalDuration) {
-            dispatch({
-                type: 'ADD_MEMORY_CUE',
-                payload: { time, label: `16 Bar ${count + 1}` },
-            });
-            time += intervalSec;
-            count++;
+        const { total, missing } = autoCueMarkers(state);
+        if (total === 0) {
+            toast.error('No downbeat found for 16-bar markers');
+            return;
         }
-
-        if (count > 0) {
-            toast.success(`Added ${count} memory cues at 16-bar intervals`);
-        } else {
-            toast.error('No space for 16-bar markers');
+        if (missing.length === 0) {
+            toast('The 16-bar markers are already set');
+            return;
         }
-    }, [state.project.bpm, state.totalDuration]);
+        dispatch({ type: 'PUSH_UNDO', payload: 'Auto-Cue' });
+        for (const cue of missing) dispatch({ type: 'ADD_MEMORY_CUE', payload: cue });
+        toast.success(`Added ${missing.length} memory cues at 16-bar intervals`);
+    }, [
+        state.sourceBuffer,
+        state.tempoMap,
+        state.bpm,
+        state.gridOffsetSec,
+        state.regions,
+        state.totalDuration,
+        state.memoryCues,
+    ]);
 
     // ── TRANSPORT CONTROLS ──
     const handlePlay = useCallback(async () => {
@@ -425,6 +429,7 @@ const DjEditDaw = ({ track: initialTrack, active = true, onTrackTaken }) => {
                 }
                 timeline={
                     <DawTimeline
+                        active={active}
                         state={state}
                         dispatch={dispatch}
                         onRegionClick={handleRegionClick}
@@ -450,6 +455,7 @@ const DjEditDaw = ({ track: initialTrack, active = true, onTrackTaken }) => {
                         snapDivision={state.snapDivision}
                         loopEnabled={state.loopEnabled}
                         hotCues={state.hotCues}
+                        memoryCues={state.memoryCues}
                         loops={state.loops}
                         activeLoopIndex={state.activeLoopIndex}
                         canUndo={state.undoStack.length > 0}
@@ -468,8 +474,10 @@ const DjEditDaw = ({ track: initialTrack, active = true, onTrackTaken }) => {
                 }
                 browser={
                     <DawBrowser
+                        libraryKey={libraryKey}
                         onLoadTrack={handleLoadTrack}
                         onOpenProject={handleOpenProject}
+                        projectFile={state.project.filepath}
                         isCollapsed={isLibraryCollapsed}
                         onToggleCollapse={toggleLibrary}
                     />

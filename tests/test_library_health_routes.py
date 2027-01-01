@@ -88,3 +88,101 @@ def test_health_list_is_light_and_complete(
 )
 def test_health_routes_run_in_the_threadpool(route: str) -> None:
     assert not inspect.iscoroutinefunction(getattr(main, route))
+
+
+# ── AAC: master.db says 1411/1536 (the PCM rate) for every .m4a ──────────────
+
+
+def _aac_row(tid: str, file: Path, kbps: int | None, length_s: float = 2.0) -> dict[str, Any]:
+    """A row with Rekordbox's PCM rate; its file gets the size of ``kbps`` over 2 s."""
+    if kbps is not None:
+        file.write_bytes(bytes(kbps * 1000 * 2 // 8))
+    return {**_track(tid, 1536, 0, ""), "path": file.as_posix(), "TotalTime": length_s}
+
+
+def _listed(monkeypatch: pytest.MonkeyPatch, *rows: dict[str, Any]) -> dict[str, int]:
+    monkeypatch.setattr(main, "db", SimpleNamespace(tracks={r["ID"]: r for r in rows}))
+    r = _get("/api/insights/low_quality")
+    assert r.status_code == 200, r.text
+    return {t["ID"]: t["Bitrate"] for t in r.json()}
+
+
+@pytest.fixture
+def limits(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+    """The rates by origin, empty unless a test fills them."""
+    from app.quality_audit import origins
+
+    out: dict[str, int] = {}
+    monkeypatch.setattr(origins, "limiting_kbps", lambda: out)
+    return out
+
+
+@pytest.fixture
+def threshold(monkeypatch: pytest.MonkeyPatch, limits: dict[str, int]) -> dict[str, int]:
+    from app.services import SettingsManager
+
+    settings = {"insights_bitrate_threshold": 320}
+    monkeypatch.setattr(SettingsManager, "load", lambda: settings)
+    return settings
+
+
+def test_low_quality_lists_weak_aac_with_its_real_rate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, threshold: dict[str, int]
+) -> None:
+    rows = [
+        _aac_row("d", tmp_path / "d.m4a", 96),
+        _aac_row("c", tmp_path / "c.M4A", 128),
+        _aac_row("mp4", tmp_path / "c.mp4", 128),
+        _aac_row("adts", tmp_path / "c.aac", 128),
+        _aac_row("edge", tmp_path / "edge.m4a", 185),
+        _aac_row("b", tmp_path / "b.m4a", 186),
+        _aac_row("aac256", tmp_path / "aac256.m4a", 256),
+        _aac_row("alac", tmp_path / "alac.m4a", 900),
+    ]
+
+    assert _listed(monkeypatch, *rows) == {"d": 96, "c": 128, "mp4": 128, "adts": 128, "edge": 185}
+    # Smart lists, the XML export and the format swap read the cached value.
+    assert all(r["Bitrate"] == 1536 and len(r["beatGrid"]) == len(GRID) for r in rows)
+
+
+def test_low_quality_keeps_aac_256_out_whatever_its_row_says(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, threshold: dict[str, int]
+) -> None:
+    row = _aac_row("1", tmp_path / "a.m4a", 256) | {"Bitrate": 256}
+    assert _listed(monkeypatch, row) == {}
+
+
+def test_low_quality_leaves_aac_it_cannot_measure_to_the_row(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, threshold: dict[str, int]
+) -> None:
+    rows = [
+        _aac_row("gone", tmp_path / "gone.m4a", None),
+        _aac_row("length_0", tmp_path / "n.m4a", 128, length_s=0),
+        _aac_row("no_length", tmp_path / "n.m4a", 128),
+        _aac_row("empty", tmp_path / "e.m4a", 0),
+        _aac_row("gone_128", tmp_path / "gone2.m4a", None) | {"Bitrate": 128},
+    ]
+    del rows[2]["TotalTime"]
+    assert _listed(monkeypatch, *rows) == {"gone_128": 128}
+
+
+def test_low_quality_aac_follows_the_users_threshold(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, threshold: dict[str, int]
+) -> None:
+    rows = [_aac_row("96", tmp_path / "a.m4a", 96), _aac_row("128", tmp_path / "b.m4a", 128)]
+    threshold["insights_bitrate_threshold"] = 100
+    assert _listed(monkeypatch, *rows) == {"96": 96}
+
+
+def test_low_quality_origin_limit_still_lists_a_good_m4a(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    threshold: dict[str, int],
+    limits: dict[str, int],
+) -> None:
+    from app.quality_audit import store
+
+    rows = [_aac_row("alac", tmp_path / "a.m4a", 900), _aac_row("aac", tmp_path / "b.m4a", 256)]
+    limits.update({store.path_key(r["path"]): 128 for r in rows})
+    # The rows show what the files have, not the PCM rate.
+    assert _listed(monkeypatch, *rows) == {"alac": 900, "aac": 256}

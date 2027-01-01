@@ -24,7 +24,7 @@ import {
 import { useContextMenu } from './shared/ContextMenu';
 import { MENU_ACTIONS } from './shared/menuActions';
 import { importFileMenuItems, importViewMenuItems } from './shared/viewMenus';
-import { rowFromTask, runningTaskIds } from './import/importTasks';
+import { countMissing, lostRow, rowFromTask, runningTaskIds } from './import/importTasks';
 
 const AUDIO_EXTENSIONS = [
     '.wav',
@@ -164,6 +164,8 @@ const ImportView = ({ active = true, onSelectTrack, onImportComplete }) => {
     // we stop polling. Kept in a ref so the interval callback always sees
     // the latest value without re-creating the interval.
     const activeTaskIdsRef = useRef(new Set());
+    // id -> answers in a row without that task (importTasks.js countMissing).
+    const missingCountsRef = useRef(new Map());
 
     // Cleanup on unmount — never leak an interval if the user navigates away
     // mid-import.
@@ -417,6 +419,7 @@ const ImportView = ({ active = true, onSelectTrack, onImportComplete }) => {
             pollIntervalRef.current = null;
         }
         activeTaskIdsRef.current.clear();
+        missingCountsRef.current = new Map();
     }, []);
 
     const pollImportTasks = useCallback(async () => {
@@ -430,10 +433,16 @@ const ImportView = ({ active = true, onSelectTrack, onImportComplete }) => {
             const tracked = activeTaskIdsRef.current;
             if (!tracked.size) return; // an overlapping poll has closed the loop already
             const running = runningTaskIds(tracked, tasks);
+            const { counts, lost } = countMissing(running, tasks, missingCountsRef.current);
+            missingCountsRef.current = counts;
+            lost.forEach((id) => running.delete(id));
             setFiles((prev) =>
-                prev.map((row) =>
-                    tracked.has(row.taskId) ? rowFromTask(row, tasks[row.taskId]) : row
-                )
+                prev.map((row) => {
+                    if (!tracked.has(row.taskId)) return row;
+                    return lost.has(row.taskId)
+                        ? lostRow(row)
+                        : rowFromTask(row, tasks[row.taskId]);
+                })
             );
             activeTaskIdsRef.current = running;
             if (!running.size) {
@@ -737,6 +746,17 @@ const ImportView = ({ active = true, onSelectTrack, onImportComplete }) => {
                                                     <AlertCircle size={14} className="text-bad" />
                                                 </div>
                                             )}
+                                            {f.status === 'lost' && (
+                                                <div className="flex items-center gap-2">
+                                                    <span className="text-[9px] font-semibold text-ink-secondary">
+                                                        {f.error}
+                                                    </span>
+                                                    <AlertCircle
+                                                        size={14}
+                                                        className="text-ink-muted"
+                                                    />
+                                                </div>
+                                            )}
                                             {f.status === 'pending' && !importing && (
                                                 <button
                                                     onClick={() => removeFile(f.id)}
@@ -791,8 +811,8 @@ const ImportView = ({ active = true, onSelectTrack, onImportComplete }) => {
                         </span>
                     </div>
                     <p className="text-[9px] text-ink-muted mt-2">
-                        WAV, FLAC, AIFF = Lossless · MP3, AAC, M4A, OGG and files this app converted
-                        from them = Lossy
+                        WAV, FLAC, AIFF, ALAC = Lossless · MP3, AAC, OGG and files this app
+                        converted from them = Lossy
                     </p>
                     {qualityStats.missing > 0 && (
                         <p className="text-[9px] text-ink-muted mt-1">

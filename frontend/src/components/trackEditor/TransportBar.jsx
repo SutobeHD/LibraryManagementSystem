@@ -1,6 +1,7 @@
 import React, { useSyncExternalStore } from 'react';
 import { Minus, Pause, Play, Plus, SkipBack, SkipForward, Volume2 } from 'lucide-react';
-import { formatClock } from './editorModel';
+import { formatBeats, formatClock } from './editorModel';
+import { BEAT_LOOP_LENGTHS } from './loopModel';
 
 const BUTTON =
     'h-[26px] px-[9px] rounded-mx-sm border text-[11px] flex items-center justify-center gap-1 disabled:opacity-35 disabled:pointer-events-none transition-colors';
@@ -32,6 +33,84 @@ const Toggle = ({ on, onClick, title, children }) => (
     </button>
 );
 
+const Action = ({ onClick, title, disabled, children }) => (
+    <button
+        type="button"
+        title={title}
+        disabled={disabled}
+        onClick={onClick}
+        className={`${BUTTON} ${PLAIN} whitespace-nowrap`}
+    >
+        {children}
+    </button>
+);
+
+/**
+ * In, Out and Loop, and the loop of a fixed number of beats. `loop` as in loopModel.js;
+ * `hasBeats` is false without a beatgrid, which the beat loop needs.
+ */
+const LoopControls = ({
+    loop,
+    ready,
+    hasBeats,
+    beatLength,
+    onLoopIn,
+    onLoopOut,
+    onLoop,
+    onBeatLength,
+    onBeatLoop,
+    onResize,
+}) => {
+    const off = !ready || !hasBeats;
+    const why = hasBeats ? '' : ' - needs a beatgrid';
+    return (
+        <>
+            <Action title="Loop start at the playhead (I)" disabled={!ready} onClick={onLoopIn}>
+                In
+            </Action>
+            <Action title="Loop end at the playhead (O)" disabled={!ready} onClick={onLoopOut}>
+                Out
+            </Action>
+            <Toggle on={loop.on} onClick={onLoop} title="Repeat between In and Out (L)">
+                Loop
+            </Toggle>
+            <Separator />
+            <span className="text-[11px] text-ink-muted whitespace-nowrap">Beat loop</span>
+            <Action title={`Half the length${why}`} disabled={off} onClick={() => onResize(-1)}>
+                /2
+            </Action>
+            <select
+                value={beatLength}
+                disabled={off}
+                aria-label="Beat loop length"
+                title={`Length of the beat loop${why}`}
+                onChange={(e) => {
+                    onBeatLength(Number(e.target.value));
+                    // Gives the keys back to the page.
+                    e.currentTarget.blur();
+                }}
+                className="w-[80px] h-[26px] px-1 bg-mx-input border border-line rounded-mx-sm text-[11px] text-ink-primary focus:outline-none focus:border-amber2 disabled:opacity-35"
+            >
+                {BEAT_LOOP_LENGTHS.map((n) => (
+                    <option key={n} value={n}>
+                        {formatBeats(n)}
+                    </option>
+                ))}
+            </select>
+            <Action title={`Twice the length${why}`} disabled={off} onClick={() => onResize(1)}>
+                x2
+            </Action>
+            <Action
+                title={`Loop this many beats from the playhead${why}`}
+                disabled={off}
+                onClick={onBeatLoop}
+            >
+                Set
+            </Action>
+        </>
+    );
+};
+
 const TransportBar = ({
     playhead,
     duration,
@@ -52,8 +131,11 @@ const TransportBar = ({
     onQuantize,
     onFollow,
     onZoom,
+    locked,
+    onMemory,
+    ...loopProps
 }) => (
-    <div className="h-9 shrink-0 px-[10px] flex items-center gap-2 bg-mx-shell border-y border-line-subtle">
+    <div className="min-h-9 py-1 shrink-0 px-[10px] flex flex-wrap items-center gap-x-2 gap-y-1 bg-mx-shell border-y border-line-subtle">
         <button
             type="button"
             title="Previous track (Page Up)"
@@ -107,7 +189,7 @@ const TransportBar = ({
         <Toggle
             on={quantize}
             onClick={onQuantize}
-            title="Clicks on the main waveform land on the nearest beat (Q)"
+            title="Clicks on the main waveform, new cues, loop points and moved cues land on the nearest beat (Q)"
         >
             Quantize
         </Toggle>
@@ -136,6 +218,17 @@ const TransportBar = ({
         >
             <Plus size={12} />
         </button>
+        <Separator />
+        <LoopControls ready={ready} {...loopProps} />
+        <Separator />
+        <Action
+            title="Memory cue at the playhead; the loop while one is on (M)"
+            disabled={!ready || locked}
+            onClick={onMemory}
+        >
+            <Plus size={12} />
+            Memory cue
+        </Action>
     </div>
 );
 

@@ -9,8 +9,8 @@
 # Platforms covered:
 #   - Windows (x64)        → .msi + .exe installer
 #   - macOS (Apple Silicon)→ .dmg (untested by maintainer, builds best-effort)
-#   - Linux (x64)          → .AppImage (universal, runs on Ubuntu + Arch + Fedora)
-#                          → .deb (Debian/Ubuntu)
+#   - Linux (x64)          → .deb (Debian/Ubuntu) + .rpm (Fedora/openSUSE), no AppImage
+# No installer is code-signed.
 #
 # Cost: ~45 minutes CI per release (free tier covers ~40 releases/month)
 
@@ -231,16 +231,16 @@ jobs:
             Multi-platform automated build via GitHub Actions.
 
             ### Downloads
-            - **Windows**: `.msi` installer
+            - **Windows**: `.msi` or `.exe` installer (unsigned)
             - **macOS**: `.dmg` (Apple Silicon, unsigned — Gatekeeper warning expected)
-            - **Linux**: `.AppImage` (universal, works on Ubuntu + Arch + Fedora) or `.deb` (Debian/Ubuntu)
+            - **Linux**: `.deb` (Debian/Ubuntu) or `.rpm` (Fedora/openSUSE), both unsigned
 
             ### First-time install
             - **Windows**: SmartScreen warning is expected (no code-signing cert yet) — click "More info" → "Run anyway"
             - **macOS**: Gatekeeper will block — right-click → Open → confirm. (Or: `xattr -d com.apple.quarantine /path/to/app`)
-            - **Linux**: `chmod +x *.AppImage && ./Music\ Library\ Manager.AppImage`
+            - **Linux**: `sudo apt install ./<file>.deb` or `sudo dnf install ./<file>.rpm`
 
-            See [SECURITY.md](https://github.com/SutobeHD/LibraryManagementSystem/blob/main/docs/SECURITY.md) for verification details.
+            See [SECURITY.md](https://github.com/SutobeHD/LibraryManagementSystem/blob/main/docs/SECURITY.md) for the security notes.
           releaseDraft: true
           prerelease: ${{ contains(github.ref_name, 'alpha') || contains(github.ref_name, 'Alpha') || contains(github.ref_name, 'beta') || contains(github.ref_name, 'Beta') || contains(github.ref_name, 'rc') }}
           args: ${{ matrix.args }}
@@ -264,4 +264,3 @@ jobs:
           gh release edit "${{ github.ref_name }}" \
             --repo "${{ github.repository }}" \
             --draft=false
-

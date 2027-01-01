@@ -15,13 +15,18 @@ import importlib.util
 import logging
 import os
 import threading
-from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures import Future
+from functools import partial
 from types import ModuleType
 from typing import Any, ClassVar
 
 from .analysis_cache import DEFAULT_DEPTH
+from .analysis_pool import AnalysisPool, shared_pool
 
 logger = logging.getLogger(__name__)
+
+#: Finished analyses kept for ``AudioAnalyzer.get_status``; a full result is large.
+_FINISHED_TASKS_KEPT = 50
 
 
 def _module_installed(name: str) -> bool:
@@ -99,33 +104,37 @@ class AudioAnalyzer:
     bypasses the cache — explicit opt-in only.
     """
 
-    _executor: ClassVar[ProcessPoolExecutor | None] = None
+    _executor: ClassVar[AnalysisPool | None] = None
     _tasks: ClassVar[dict[str, Future]] = {}
-    _executor_lock = threading.Lock()
+    _tasks_lock = threading.Lock()
 
     @classmethod
-    def get_executor(cls):
-        # Double-checked locking: FastAPI serves requests on a threadpool, so an
-        # unguarded check-then-create could spawn two pools (one leaking its
-        # worker processes). cpu_count() is read once — a second call could
-        # return None and make `None - 1` raise.
-        # A dead worker breaks a ProcessPoolExecutor for good (``_broken`` is set before
-        # its futures fail): replace it, the jobs it held already carry the error.
-        if cls._executor is None or getattr(cls._executor, "_broken", False):
-            with cls._executor_lock:
-                if cls._executor is None or getattr(cls._executor, "_broken", False):
-                    n = os.cpu_count()
-                    cores = max(1, n - 1) if n else 2
-                    cls._executor = ProcessPoolExecutor(max_workers=cores)
-        return cls._executor
+    def get_executor(cls) -> AnalysisPool:
+        """The pool shared with ``AnalysisEngine``; it replaces a broken inner pool itself."""
+        pool = cls._executor
+        if pool is None:
+            pool = cls._executor = shared_pool()
+        return pool
 
     @classmethod
-    def shutdown(cls):
-        with cls._executor_lock:
-            if cls._executor:
-                cls._executor.shutdown(wait=False)
-                cls._executor = None
+    def shutdown(cls) -> None:
+        if cls._executor is not None:
+            cls._executor.shutdown(wait=False)
+            cls._executor = None
+        with cls._tasks_lock:
             cls._tasks.clear()
+
+    @classmethod
+    def _task_finished(cls, task_id: str, future: Future) -> None:
+        """Keep the newest finished tasks only (in order of finishing); running ones stay."""
+        with cls._tasks_lock:
+            if cls._tasks.get(task_id) is not future:
+                return
+            del cls._tasks[task_id]
+            cls._tasks[task_id] = future
+            finished = [tid for tid, task in cls._tasks.items() if task.done()]
+            for tid in finished[:-_FINISHED_TASKS_KEPT]:
+                del cls._tasks[tid]
 
     @classmethod
     def analyze_track(
@@ -144,13 +153,16 @@ class AudioAnalyzer:
         else:
             future = executor.submit(cls._run_legacy_analysis, file_path)
 
-        cls._tasks[task_id] = future
+        with cls._tasks_lock:
+            cls._tasks[task_id] = future
+        future.add_done_callback(partial(cls._task_finished, task_id))
         return {"task_id": task_id, "status": "processing"}
 
     @classmethod
     def get_status(cls, task_id: str) -> dict[str, Any]:
         """Check the status of an ongoing analysis job."""
-        future = cls._tasks.get(task_id)
+        with cls._tasks_lock:
+            future = cls._tasks.get(task_id)
         if not future:
             return {"status": "not_found"}
 

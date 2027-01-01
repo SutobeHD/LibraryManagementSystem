@@ -4,12 +4,14 @@ import datetime
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
+import uuid
 import wave
-import xml.etree.ElementTree as ET
 from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
@@ -19,7 +21,9 @@ import psutil
 from mutagen.flac import FLAC
 from mutagen.id3 import APIC, ID3
 
+from . import timeline_render
 from .analysis_cache import DEFAULT_DEPTH, DEPTH_RANK
+from .analysis_pool import STALE_FILE_AGE_S
 from .config import EXPORT_DIR, FFMPEG_BIN, REKORDBOX_ROOT
 from .database import db, db_lock
 from .library_format_swap import file_type_for
@@ -44,111 +48,17 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+#: Seconds `ffmpeg -version` may take before ffmpeg counts as missing.
+FFMPEG_CHECK_TIMEOUT_S = 10.0
+#: Time limit of one ffmpeg cut: minimum + factor * end position, never above the cap.
+#: Generous on purpose: it ends a stuck ffmpeg, a slow disk or a long set must not hit it.
+FFMPEG_CUT_TIMEOUT_MIN_S = 120.0
+FFMPEG_CUT_TIMEOUT_PER_AUDIO_S = 4.0
+FFMPEG_CUT_TIMEOUT_MAX_S = 3600.0
 
-class XMLProcessor:
-    REMOVE_STRINGS = ["(Original Mix)", "(Extended Mix)", "Original Mix"]
-    MIN_TRACKS_THRESHOLD = 5
-    MISSING_ARTIST_NAME = "!!SERVICE!!"
-    MISSING_ARTIST_COLOR_ID = "8"
-
-    @staticmethod
-    def clean_tag(text: str) -> str:
-        if not text:
-            return ""
-        cleaned = text.strip()
-        for bad_str in XMLProcessor.REMOVE_STRINGS:
-            if bad_str in cleaned:
-                cleaned = cleaned.replace(bad_str, "")
-        return " ".join(cleaned.split())
-
-    @staticmethod
-    def create_node(parent, name, type_id="0"):
-        node = ET.SubElement(parent, "NODE")
-        node.set("Name", name)
-        node.set("Type", type_id)
-        node.set("Count", "0")
-        if type_id == "1":
-            node.set("KeyType", "0")
-            node.set("Entries", "0")
-        return node
-
-    @staticmethod
-    def get_or_create_path(root_node, path_str):
-        current_node = root_node
-        parts = [p for p in path_str.replace("\\", "/").split("/") if p]
-        for part in parts:
-            found = None
-            for child in current_node.findall("NODE"):
-                if child.get("Name") == part and child.get("Type") == "0":
-                    found = child
-                    break
-            if found:
-                current_node = found
-            else:
-                current_node = XMLProcessor.create_node(current_node, part, "0")
-        return current_node
-
-    @staticmethod
-    def process(input_path, output_path, artist_folder, label_folder):
-        tree = ET.parse(input_path)
-        root = tree.getroot()
-        if root.tag != "DJ_PLAYLISTS":
-            raise ValueError("Invalid Rekordbox XML")
-
-        collection = root.find("COLLECTION")
-        playlists_root = root.find("PLAYLISTS")
-        if collection is None or playlists_root is None:
-            raise ValueError("Invalid XML Structure")
-
-        tracks = list(collection.findall("TRACK"))
-        artist_map = defaultdict(list)
-        label_map = defaultdict(list)
-
-        for track in tracks:
-            tid = track.get("TrackID")
-
-            # Cleaning
-            for attr in ["Name", "Artist", "Album", "Label"]:
-                track.set(attr, XMLProcessor.clean_tag(track.get(attr, "")))
-
-            # Service Check
-            artist_val = track.get("Artist", "").strip()
-            if not artist_val:
-                track.set("Artist", XMLProcessor.MISSING_ARTIST_NAME)
-                track.set("ColorID", XMLProcessor.MISSING_ARTIST_COLOR_ID)
-                artist_val = XMLProcessor.MISSING_ARTIST_NAME
-
-            if artist_val:
-                artist_map[artist_val].append(tid)
-            label_val = track.get("Label", "").strip()
-            if label_val:
-                label_map[label_val].append(tid)
-
-        # Playlist Gen
-        root_node = playlists_root.find("NODE")
-        if root_node is None:
-            root_node = XMLProcessor.create_node(playlists_root, "ROOT", "0")
-
-        # Artists
-        target_art = XMLProcessor.get_or_create_path(root_node, artist_folder)
-        for art, tids in artist_map.items():
-            if len(tids) >= XMLProcessor.MIN_TRACKS_THRESHOLD:
-                pl = XMLProcessor.create_node(target_art, art, "1")
-                pl.set("Entries", str(len(tids)))
-                for t in tids:
-                    ET.SubElement(pl, "TRACK").set("Key", t)
-
-        # Labels
-        target_lbl = XMLProcessor.get_or_create_path(root_node, label_folder)
-        for lbl, tids in label_map.items():
-            if len(tids) >= XMLProcessor.MIN_TRACKS_THRESHOLD:
-                pl = XMLProcessor.create_node(target_lbl, lbl, "1")
-                pl.set("Entries", str(len(tids)))
-                for t in tids:
-                    ET.SubElement(pl, "TRACK").set("Key", t)
-
-        tree.write(output_path, encoding="utf-8", xml_declaration=True)
-        return output_path
+#: A preview slice in ``exports/``: ``slice_<epoch ms>[_<hex>].wav``. 13 digits and not
+#: just any number, so a file the user named ``slice_2.wav`` is never one of ours.
+_SLICE_FILE_NAME = re.compile(r"slice_\d{13}(?:_[0-9a-f]+)?\.wav")
 
 
 class SystemGuard:
@@ -174,17 +84,62 @@ class RenderedEdit(NamedTuple):
     track_id: str | None
     #: Sentence for the user when the row is missing or incomplete, else None.
     library_note: str | None
+    #: Real name in EXPORT_DIR; differs from the wanted one when that was taken.
+    filename: str | None = None
 
 
 class AudioEngine:
     @staticmethod
     def check_ffmpeg() -> bool:
         try:
-            subprocess.run([FFMPEG_BIN, "-version"], capture_output=True, check=True)
+            subprocess.run(
+                [FFMPEG_BIN, "-version"],
+                capture_output=True,
+                check=True,
+                timeout=FFMPEG_CHECK_TIMEOUT_S,
+            )
             return True
+        except subprocess.TimeoutExpired:
+            logger.warning(
+                "FFmpeg at %s gave no answer within %.0fs, treated as missing",
+                FFMPEG_BIN,
+                FFMPEG_CHECK_TIMEOUT_S,
+            )
+            return False
         except (FileNotFoundError, OSError, subprocess.SubprocessError) as e:
             logger.error("FFmpeg not available at %s (%s)", FFMPEG_BIN, e)
             return False
+
+    @staticmethod
+    def _cut_timeout(end: float) -> float:
+        """Seconds ffmpeg may take for a cut that ends at ``end`` seconds of its source.
+
+        The end position counts, not the length: ffmpeg may have to decode up to there.
+        """
+        limit = FFMPEG_CUT_TIMEOUT_MIN_S + FFMPEG_CUT_TIMEOUT_PER_AUDIO_S * max(0.0, end)
+        return min(limit, FFMPEG_CUT_TIMEOUT_MAX_S)
+
+    @staticmethod
+    def _run_ffmpeg_cut(
+        cmd: list[str], output: Path, end: float
+    ) -> subprocess.CompletedProcess[str]:
+        """Run one ffmpeg cut that writes ``output``, with a time limit.
+
+        On expiry the unfinished ``output`` is removed, unless the file was there before,
+        and RuntimeError is raised. A non-zero exit code is left to the caller.
+        """
+        limit = AudioEngine._cut_timeout(end)
+        existed = output.exists()
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
+        except subprocess.TimeoutExpired as e:
+            logger.error("ffmpeg cut stopped after %.0fs: out=%s", limit, output)
+            if not existed:
+                try:
+                    output.unlink(missing_ok=True)
+                except OSError as cleanup_err:
+                    logger.warning("Could not remove unfinished %s: %s", output, cleanup_err)
+            raise RuntimeError(f"FFmpeg took too long and was stopped after {limit:.0f} s") from e
 
     @staticmethod
     def render_segment(
@@ -195,8 +150,12 @@ class AudioEngine:
         fade_out=False,
         *,
         row_refusal: Callable[[], str | None],
+        plan: timeline_render.TimelinePlan | None = None,
     ) -> RenderedEdit:
         """Render ``cuts`` into ``EXPORT_DIR/output_filename`` and add it to the library.
+
+        A name that is taken becomes "name (2)", see ``RenderedEdit.filename``. With a
+        ``plan`` the edit is mixed from it and ``cuts`` is not read.
 
         ``row_refusal`` is asked right before the row is written (a render takes minutes,
         Rekordbox can start meanwhile): a reason keeps the file and writes no row. A row
@@ -209,6 +168,8 @@ class AudioEngine:
         if not os.path.exists(source_path):
             raise FileNotFoundError(f"File not found: {source_path}")
         temp_files = []
+        # Everything unfinished lives here and goes with the folder, also after an error
+        work = Path(tempfile.mkdtemp(prefix="temp_", dir=EXPORT_DIR))
         try:
             # ── Build timeline plan: (src_path, src_start, src_end) tuples ────
             # cuts may contain three types:
@@ -250,7 +211,11 @@ class AudioEngine:
             has_modes = any(c.get("type") in ("insert", "delete", "cut") for c in cuts)
             timeline = []  # ordered (src, t_start, t_end)
 
-            if has_modes:
+            if plan is not None:
+                temp_files.append(
+                    timeline_render.mix_to_wav(plan, work, fade_in=fade_in, fade_out=fade_out)
+                )
+            elif has_modes:
                 # 1. Start from full track
                 base_segments = [(source_path, 0.0, float(src_dur))]
                 # 2. Apply deletes (type == 'delete' or 'cut')
@@ -322,9 +287,7 @@ class AudioEngine:
                     )
                     cut_src = source_path
 
-                # Use unique filename with microsecond precision
-                unique_id = f"{int(time.time() * 1000)}_{i}"
-                temp = EXPORT_DIR / f"temp_{unique_id}.wav"
+                temp = work / f"segment_{i}.wav"
 
                 filters = []
                 if fade_in and i == 0:
@@ -365,7 +328,7 @@ class AudioEngine:
                 logger.info(f"[Segment {i}] Output file: {temp}")
 
                 _ffmpeg_t0 = time.monotonic()
-                result = subprocess.run(cmd, capture_output=True, text=True)
+                result = AudioEngine._run_ffmpeg_cut(cmd, temp, end)
                 _ffmpeg_elapsed = time.monotonic() - _ffmpeg_t0
                 if result.returncode != 0:
                     logger.error(
@@ -383,16 +346,12 @@ class AudioEngine:
             if not temp_files:
                 raise ValueError("No valid segments to render")
 
-            # Final output file path
-            final_path = EXPORT_DIR / output_filename
+            # Written here first, moved to its free name once complete
             output_ext = Path(output_filename).suffix.lower()
+            final_path = work / f"out{output_ext}"
 
             # Always concatenate as WAV first
-            wav_path = (
-                EXPORT_DIR / (Path(output_filename).stem + "_concat.wav")
-                if output_ext != ".wav"
-                else final_path
-            )
+            wav_path = work / "concat.wav" if output_ext != ".wav" else final_path
 
             # Use Python's wave module to concatenate the standardized WAV files
             with wave.open(str(wav_path), "wb") as outfile:
@@ -440,6 +399,10 @@ class AudioEngine:
             else:
                 logger.info(f"Exported WAV: {final_path}")
 
+            final_path = timeline_render.publish(
+                final_path, EXPORT_DIR / output_filename, AudioEngine._library_has_file
+            )
+
             # Library row (optional: the export stays a success without it)
             try:
                 orig_track = None
@@ -449,12 +412,14 @@ class AudioEngine:
                         break
 
                 kind_map = {".wav": "WAV File", ".mp3": "MP3 File", ".flac": "FLAC File"}
-                total_duration = sum([c["end"] - c["start"] for c in cuts])
+                total_duration = (
+                    plan.length_s if plan else sum([c["end"] - c["start"] for c in cuts])
+                )
 
-                edit_name = output_filename.rsplit(".", 1)[0]
+                edit_name = final_path.stem
                 track_data = {
                     # XML mode takes this id, live mode gets its own from master.db
-                    "TrackID": f"R_{int(time.time())}",
+                    "TrackID": f"R_{uuid.uuid4().hex[:12]}",
                     "Name": edit_name,
                     # Live mode reads "Title" (master.db rows were created untitled)
                     "Title": edit_name,
@@ -477,21 +442,35 @@ class AudioEngine:
                     else "0",
                 }
 
-                return AudioEngine._add_rendered_row(track_data, row_refusal)
+                row = AudioEngine._add_rendered_row(track_data, row_refusal)
+                return row._replace(filename=final_path.name)
             except Exception as db_err:  # rbox raises its own error types
                 logger.warning("op=render_row file=%s failed: %s", final_path.name, db_err)
-                return RenderedEdit(None, f"Not added to the library: {db_err}")
+                return RenderedEdit(None, f"Not added to the library: {db_err}", final_path.name)
         except Exception as e:
             logger.error(f"Render failed: {e}")
             raise RuntimeError(f"Render failed: {e}")
         finally:
-            # STABILITY: Always clean up temp files, even on error
-            for tf in temp_files:
-                try:
-                    if os.path.exists(str(tf)):
-                        os.remove(str(tf))
-                except OSError as cleanup_err:
-                    logger.warning(f"Could not remove temp file {tf}: {cleanup_err}")
+            shutil.rmtree(work, ignore_errors=True)
+            if work.exists():
+                logger.warning("op=render could not remove %s", work)
+
+    @staticmethod
+    def _library_has_file(path: Path) -> bool:
+        """Whether a track points at ``path``. Its file may be gone: a new one under that
+        name would play with the length and the cues of the old edit."""
+        full = path.resolve()
+        try:
+            with db_lock():
+                if db.mode == "live":
+                    return db.active_db.db.get_content_by_path(full.as_posix()) is not None
+                wanted = os.path.normcase(full)
+                return any(
+                    os.path.normcase(str(t.get("path") or "")) == wanted for t in db.tracks.values()
+                )
+        except Exception as e:  # rbox raises its own error types; the row check follows anyway
+            logger.warning("op=render_name file=%s lookup failed: %s", path.name, e)
+            return False
 
     @staticmethod
     def _add_rendered_row(
@@ -574,6 +553,25 @@ class AudioEngine:
         )
 
     @staticmethod
+    def purge_stale_slices() -> int:
+        """Remove preview slices older than an hour from ``exports/``.
+
+        The folder also holds the user's own exports: only the names ``slice_audio``
+        gives out (``slice_<epoch ms>[_<hex>].wav``) match, directly in the folder.
+        """
+        removed = 0
+        oldest_kept = time.time() - STALE_FILE_AGE_S
+        with contextlib.suppress(OSError):
+            for path in EXPORT_DIR.iterdir():
+                if not _SLICE_FILE_NAME.fullmatch(path.name):
+                    continue
+                with contextlib.suppress(OSError):
+                    if path.is_file() and path.stat().st_mtime < oldest_kept:
+                        path.unlink()
+                        removed += 1
+        return removed
+
+    @staticmethod
     def slice_audio(source_path: str, start: float, end: float):
         if not AudioEngine.check_ffmpeg():
             raise RuntimeError("FFmpeg not found")
@@ -585,7 +583,9 @@ class AudioEngine:
         if duration <= 0:
             raise ValueError("Invalid duration")
 
-        unique_id = f"slice_{int(time.time() * 1000)}"
+        # The page fetches a slice once, right after this call, and plays it from memory.
+        AudioEngine.purge_stale_slices()
+        unique_id = f"slice_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
         temp_path = EXPORT_DIR / f"{unique_id}.wav"
 
         # Standardize to WAV PCM for frontend compatibility
@@ -610,7 +610,7 @@ class AudioEngine:
         try:
             logger.info("ffmpeg slice start: args=%s", " ".join(cmd))
             _t0 = time.monotonic()
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = AudioEngine._run_ffmpeg_cut(cmd, temp_path, end)
             _elapsed = time.monotonic() - _t0
             if result.returncode != 0:
                 logger.error(
@@ -628,6 +628,8 @@ class AudioEngine:
             return str(temp_path)
         except Exception as e:
             logger.error(f"Slice error: {e}")
+            with contextlib.suppress(OSError):
+                temp_path.unlink(missing_ok=True)
             raise e
 
     @staticmethod

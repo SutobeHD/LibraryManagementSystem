@@ -99,7 +99,8 @@ logger = logging.getLogger("METADATA_FIXER_APPLIER")
 RESTORE_COLUMNS: dict[str, str] = {"Title": "title", "Artist": "artist_id"}
 
 #: Cached-track keys journalled next to the raw row. The cache also carries the beat
-#: grid and cues — neither needed for a revert nor small.
+#: grid and cues — neither needed for a revert nor small. The id is journalled as "ID"
+#: in both library modes (:func:`_pre_image`).
 _TRACK_KEYS = ("ID", "Title", "Artist", "path")
 
 #: Library paths that are no local file (streaming rows) never get a tag write.
@@ -254,13 +255,23 @@ def _content_snapshot(db: _DB, content_id: str) -> dict[str, Any] | None:
 
 
 def _pre_image(db: _DB, content_id: str, fields: Iterable[str]) -> dict[str, Any]:
-    """Copy of the row before the write (``fields`` included). Caller holds ``db_lock()``."""
+    """Copy of the row before the write (``fields`` included). Caller holds ``db_lock()``.
+
+    An XML-mode row carries its id as ``id`` and None for an attribute the file lacks.
+    The image holds ``ID`` in both modes, and "" for such a ``fields`` value: the library
+    refuses None, so an undo would fail. After it the file has the attribute, empty.
+    """
     cached = db.get_track_details(content_id) or {}
+    fields = tuple(fields)
     keys = dict.fromkeys((*_TRACK_KEYS, *fields))
     image: dict[str, Any] = {k: _json_safe(cached.get(k)) for k in keys if k in cached}
+    if not image.get("ID") and cached.get("id"):
+        image["ID"] = _json_safe(cached["id"])
     raw = _content_snapshot(db, content_id)
     if raw is not None:
         image["djmd_content"] = raw
+    else:
+        image.update({f: "" for f in fields if f in cached and cached[f] is None})
     return image
 
 

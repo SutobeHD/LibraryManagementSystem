@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import ReactDOM from 'react-dom';
 import { X, Check, AlertTriangle } from 'lucide-react';
+import { dialogKeyAction, tabTarget } from '../utils/dialogKeys';
 
 // Module-level subscriber registry so a single mounted <ConfirmModalRoot />
 // instance fields every confirmModal() call from anywhere in the app.
 let pushRequest = null;
+let dropRequest = null;
 const pendingQueue = [];
 let nextSeq = 0;
 
@@ -24,6 +26,11 @@ let nextSeq = 0;
  * With `options` ([{ id, label, sub }]) the dialog shows a radio list preselected
  * to `defaultOption` and resolves to the chosen id instead of true.
  *
+ * `defaultButton: 'cancel'` gives the focus and Enter to the cancel button, for a question
+ * that comes up where Space or Enter is already in use.
+ *
+ * Aborting `signal` (AbortSignal) closes the dialog as if it was cancelled.
+ *
  * With `discardLabel` there is a third button between the two; it resolves to 'discard'.
  */
 export function confirmModal(opts = {}) {
@@ -35,11 +42,16 @@ export function confirmModal(opts = {}) {
             cancelLabel: opts.cancelLabel || 'Cancel',
             discardLabel: opts.discardLabel || null,
             danger: !!opts.danger,
+            defaultButton: opts.defaultButton === 'cancel' ? 'cancel' : 'confirm',
             options: Array.isArray(opts.options) && opts.options.length ? opts.options : null,
             defaultOption: opts.defaultOption ?? null,
             seq: ++nextSeq,
             resolve,
         };
+        opts.signal?.addEventListener('abort', () => {
+            resolve(false);
+            dropRequest?.(req);
+        });
         if (pushRequest) {
             pushRequest(req);
         } else {
@@ -50,7 +62,7 @@ export function confirmModal(opts = {}) {
 }
 
 const ConfirmDialog = ({ request, onDone }) => {
-    const confirmBtnRef = useRef(null);
+    const defaultBtnRef = useRef(null);
     const dialogRef = useRef(null);
     const [choice, setChoice] = useState(
         request.options?.some((o) => o.id === request.defaultOption)
@@ -75,28 +87,31 @@ const ConfirmDialog = ({ request, onDone }) => {
 
     useEffect(() => {
         const onKey = (e) => {
-            if (e.key === 'Escape') {
-                e.stopPropagation();
-                handleCancel();
-            } else if (e.key === 'Enter') {
-                // Tabbed to Discard, Cancel or the X: Enter presses that button, not Save.
-                if (
-                    request.discardLabel &&
-                    e.target !== confirmBtnRef.current &&
-                    dialogRef.current?.contains(e.target) &&
-                    e.target.closest('button')
-                ) {
-                    return;
+            if (e.key === 'Tab') {
+                const next = tabTarget(dialogRef.current, document.activeElement, e.shiftKey);
+                if (next) {
+                    e.preventDefault();
+                    next.focus();
                 }
-                e.stopPropagation();
-                handleConfirm();
+                return;
             }
+            const action = dialogKeyAction(e, dialogRef.current, request.defaultButton);
+            if (!action) return;
+            e.stopPropagation();
+            if (action === 'block') e.preventDefault();
+            else if (action === 'cancel') handleCancel();
+            else handleConfirm();
         };
         window.addEventListener('keydown', onKey);
-        // Autofocus the confirm button so Enter / Space work without tabbing.
-        setTimeout(() => confirmBtnRef.current?.focus(), 0);
         return () => window.removeEventListener('keydown', onKey);
     }, [request, handleCancel, handleConfirm]);
+
+    // Autofocus the default button so Enter / Space work without tabbing. Only when the
+    // dialog opens: a changed radio choice must keep the focus on the radio list.
+    useEffect(() => {
+        const timer = setTimeout(() => defaultBtnRef.current?.focus(), 0);
+        return () => clearTimeout(timer);
+    }, []);
 
     const danger = request.danger;
     const confirmClasses = danger
@@ -175,6 +190,7 @@ const ConfirmDialog = ({ request, onDone }) => {
                 )}
                 <div className="flex justify-end gap-3">
                     <button
+                        ref={request.defaultButton === 'cancel' ? defaultBtnRef : null}
                         onClick={handleCancel}
                         className="px-4 py-2 text-sm font-medium text-ink-secondary hover:text-white transition-colors"
                     >
@@ -188,7 +204,11 @@ const ConfirmDialog = ({ request, onDone }) => {
                             {request.discardLabel}
                         </button>
                     )}
-                    <button ref={confirmBtnRef} onClick={handleConfirm} className={confirmClasses}>
+                    <button
+                        ref={request.defaultButton === 'confirm' ? defaultBtnRef : null}
+                        onClick={handleConfirm}
+                        className={confirmClasses}
+                    >
                         <Check size={16} /> {request.confirmLabel}
                     </button>
                 </div>
@@ -207,12 +227,14 @@ export const ConfirmModalRoot = () => {
 
     useEffect(() => {
         pushRequest = (req) => setQueue((q) => [...q, req]);
+        dropRequest = (req) => setQueue((q) => q.filter((r) => r !== req));
         // Drain anything that was requested before the root mounted.
         if (pendingQueue.length) {
             setQueue((q) => [...q, ...pendingQueue.splice(0)]);
         }
         return () => {
             pushRequest = null;
+            dropRequest = null;
         };
     }, []);
 

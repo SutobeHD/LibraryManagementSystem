@@ -25,11 +25,9 @@ Marker convention in the route tables below:
 | GET | `/api/track/{tid}/beatgrid` | Beatgrid data for a track |
 | POST | `/api/track/{tid}` `[AUTH]` `[RB]` | Update track metadata fields. Body `TrackUpdateReq {Rating?, ColorID?, Comment?, Genre?}` with `extra="forbid"`: any other key → 422 (was dropped, 200). A value the backend refuses (`app.track_fields.TrackFieldError`, e.g. live `Rating` 9) → 400 naming it; unknown id → 404 `Unknown track id(s): …` (`UnknownTrackIds`, was 500); a failed write → 500 (live: row restored). → `{status, file_tags}`: best-effort write into the audio file via `_file_tag_writeback` (`write_tags_to_files`, default true; `written` / `failed` / `skipped` / `error`). Only fields a file tag stores (`audio_tags.tag_fields`): ColorID alone or a streaming track → `skipped`, file untouched. Existing pictures stay (no cover re-embed). Per file the tag write follows the library-write order (`audio_tags.FileWriteLocks`, taken before `db_lock` is released) |
 | DELETE | `/api/track/{tid}` `[AUTH]` `[RB]` | Delete a track |
-| POST | `/api/track/delete` `[AUTH]` `[RB]` | Delete track by body param |
 | POST | `/api/track/cues/save` `[AUTH]` | Save cue points for a track |
 | POST | `/api/track/grid/save` `[AUTH]` | Save beatgrid for a track |
 | PATCH | `/api/tracks/batch` `[AUTH]` `[RB]` | Batch update metadata on multiple tracks. Body `BatchReq {track_ids, updates}` → `{status: "success", file_tags: {track_id: written\|failed\|skipped\|error}}` (same write-back into the audio file as `POST /api/track/{tid}`, per track; was never written). All or nothing, checked before the first write: 400 (`detail` names the field / value, e.g. `live library cannot write field(s): BPM, Key`) when a key is outside `db.writable_track_fields()` or a value has the wrong type / range; 404 `Unknown track id(s): …` for every id the library lacks (was 500 with the valid rows already written, live). 500 when the write fails: live rbox error partway (`TrackWriteFailed`; rows already written restored from snapshots, `detail` names any it could not restore), XML save failed (memory rolled back). A refused batch touches no file |
-| POST | `/api/tracks/move` `[AUTH]` | Move tracks between playlists |
 | GET | `/api/artists` | All artists (normalized) |
 | GET | `/api/artist/{aid}/tracks` | Tracks by artist. Light unless `light=false` |
 | GET | `/api/artists/hub` | Artist Hub: favourite artists + Tier-1 backlog (`artists.db` sidecar, no network calls) |
@@ -121,8 +119,8 @@ Marker convention in the route tables below:
 ### Library Management Endpoints
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/library/status` | Library load state, mode (XML/live), path |
-| GET | `/api/library/quality-stats` | Lossless/lossy track counts of the loaded library by file extension (`LOSSLESS_SOURCE_EXTS` / `LOSSY_SOURCE_EXTS`, `library_format_swap`); a lossless extension whose file was made from a lossy one counts as lossy (`quality_audit.scanner.library_origins`; its new records get their digest after the response, `origins.pin`). Counts only rows whose file exists on disk. Returns `{lossless, lossy, total, missing}`, `total = lossless + lossy`, `missing` = rows with a path but no file; streaming entries and unknown extensions (e.g. `.wma`) count as neither; `.m4a` = lossy (ALAC not detected). Zeros when no library is loaded. Called by `ImportView` |
+| GET | `/api/library/status` | Library load state, mode (XML/live), path; `loading` = a (re)load runs, `tracks` is a partial count |
+| GET | `/api/library/quality-stats` | Lossless/lossy track counts of the loaded library (`quality_audit.probe.is_lossy_file` for the extensions in `library_format_swap.LIBRARY_AUDIO_EXTS`; `.m4a` / `.mp4` / `.wav` / `.ogg` by the codec inside, unreadable = lossy, `.wav` = lossless); a lossless file that was made from a lossy one counts as lossy (`quality_audit.scanner.library_origins`; its new records get their digest after the response, `origins.pin`). Counts only rows whose file exists on disk. Returns `{lossless, lossy, total, missing}`, `total = lossless + lossy`, `missing` = rows with a path but no file; streaming entries and unknown extensions (e.g. `.wma`) count as neither. Zeros when no library is loaded. Called by `ImportView` |
 | GET | `/api/library/format-swap/file-type-repair` `[AUTH]` | AIFF rows with the old FileType 6 (`app/filetype_repair.py`): `{available, to_repair, already_right, samples, other_mismatches, other_samples, last_batch, job}`; XML mode `{available: false}` |
 | GET | `/api/library/format-swap/file-type-repair/job` `[AUTH]` | Progress of the running repair / undo or the result of the last one |
 | POST | `/api/library/format-swap/file-type-repair` `[AUTH]` `[RB]` | Start the repair 6 -> 12 as a background job, body `{limit?}` (>= 1). 409: Rekordbox open, XML library, nothing to repair, another run; 500 when snapshot or undo list fails, nothing written |
@@ -176,7 +174,7 @@ Marker convention in the route tables below:
 ### Insights Endpoints
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/insights/low_quality` | Tracks below the bitrate threshold (setting `insights_bitrate_threshold`, 320). A file made from a lossy one counts with that original's bitrate: always for an MP3, for another codec only in tier C/D (AAC below 186 kbps); an AIFF from AAC 256 is not listed (`quality_audit.origins.limiting_kbps`) |
+| GET | `/api/insights/low_quality` | Tracks below the bitrate threshold (setting `insights_bitrate_threshold`, 320). A file made from a lossy one counts with that original's bitrate: always for an MP3, for another codec only in tier C/D (AAC below 186 kbps); an AIFF from AAC 256 is not listed (`quality_audit.origins.limiting_kbps`). An `.m4a`/`.mp4`/`.aac` counts with file size * 8 / length (embedded cover included), listed only in tier C/D (below 186 kbps) and below the threshold; from 500 kbps it is ALAC and stays out; the returned `Bitrate` is that rate, not the cached one |
 | GET | `/api/insights/no_artwork` | Tracks missing embedded artwork |
 | GET | `/api/insights/lost` | Tracks whose file paths no longer exist on disk |
 
@@ -240,17 +238,17 @@ Better files for C/D tracks from a folder. Records decisions only: no audio file
 | POST | `/api/usb/profiles` `[AUTH]` | Save/update a sync profile |
 | DELETE | `/api/usb/profiles/{device_id}` `[AUTH]` | Delete a sync profile |
 | POST | `/api/usb/profiles/prune` `[AUTH]` | Drop sync profiles for devices no longer present |
-| GET | `/api/usb/{device_id}/contents` | List tracks/playlists on USB device |
+| GET | `/api/usb/{device_id}/contents` | List tracks/playlists on USB device. Empty when it is not connected; 409 when two connected sticks have this id |
 | GET | `/api/usb/diff/{device_id}` | Calculate diff: what would change in a sync |
 | POST | `/api/usb/sync` `[AUTH]` | Run USB sync for specific playlists (long-running, no timeout — can take minutes for large libraries). `sync_type=metadata` (`app/usb_metadata_sync.py`): no audio copied, tracks of the profile's `sync_playlists` whose file is on the stick (`not_on_stick` counted). Optional `metadata_mode` `smart`\|`manual` (default manual), `metadata_main` `pc`\|`usb` (default pc), `metadata_categories` (`ratings`, `color`, `tags`, `hot_cues`, `memory_cues`, `beat_grids`; `play_counts` accepted + ignored; default all), `dry_run`. Defaults = PC -> stick, every category. Plan per track + category vs baseline `PIONEER/.lms-metadata-sync.json`; nothing differs -> nothing written. USB is Main / smart may write `Rating` / `ColorID` / `Comment` into `master.db` (live only, `.mdsyncbak-` snapshot, `db_lock`). `result.plan` = counts `to_stick` / `to_pc` / `kept_on_stick`, `conflicts` + `conflict_details`; `result.written`. 400 unknown option, 409 Rekordbox running and the plan writes `master.db` (nothing written) |
-| POST | `/api/usb/sync/all` `[AUTH]` | Sync entire local library to USB |
-| POST | `/api/usb/eject` `[AUTH]` | Eject a USB device |
+| POST | `/api/usb/sync/all` `[AUTH]` | Sync every connected stick with a profile. Each one is looked up by its id right before its turn; absent or two with one id → `error` event `"<label>: <text>"`, the others go on |
+| POST | `/api/usb/eject` `[AUTH]` | Eject a USB device. With `device_id`: only that stick, 409 when it is absent, there twice, or not on the confirmed `drive` |
 | POST | `/api/usb/reset` `[AUTH]` | Reset USB library to factory state |
 | POST | `/api/usb/initialize` `[AUTH]` | Initialize a drive as a Rekordbox USB |
 | POST | `/api/usb/rename` `[AUTH]` | Rename a USB device profile |
 | GET | `/api/usb/settings` | Get USB sync global settings |
 | POST | `/api/usb/settings` `[AUTH]` | Update USB sync global settings |
-| POST | `/api/usb/history` `[AUTH]` | Sessions a player recorded on the stick, tracks in play order: `{sessions: [{name, date, sources, tracks: [{seq, path, title}]}], warnings}` (`app/usb_play_history.py`). Reads only; 404 without exportLibrary.db and export.pdb |
+| POST | `/api/usb/history` `[AUTH]` | Sessions a player recorded on the stick, tracks in play order: `{sessions: [{name, date, sources, tracks: [{seq, path, title}]}], warnings}` (`app/usb_play_history.py`). Reads only; 404 without exportLibrary.db and export.pdb; optional `device_id`: 409 when `drive` is another stick |
 | GET | `/api/usb/mysettings/schema` | Hardware-settings field schema (dropdowns/enums) |
 | GET | `/api/usb/mysettings/{device_id}` | Read CDJ/DJM settings from a USB device |
 | POST | `/api/usb/mysettings` `[AUTH]` | Write CDJ/DJM settings to a USB device: patches a valid file byte by byte; 422 for an unknown file/key/value (nothing written), 500 when a file fails |
@@ -263,7 +261,7 @@ Better files for C/D tracks from a folder. Records decisions only: no audio file
 | GET | `/api/settings` | Load user settings (JSON) |
 | POST | `/api/settings` `[AUTH]` | Save user settings. Strict types + size caps via `SetReq._enforce_caps` (8 KB/value, 64 dict-keys, 64-char key, 256 list-items, 1024-char path, 256 KB total). Cap violation → 422 + WARNING log `[settings] POST rejected: keys=N bytes=N offending=K reason=R` (value never logged). `sc_download_format`: `aiff` (default) | `alac` | `flac` | `wav` | `mp3` | `original` | `auto` (old name of `original`); anything else → 422. Artist-Hub key: `artist_background_sync` (bool, default `false`) — the single opt-in for the idle catalogue refresh, read back by `artist_store.sync.background_sync_enabled()`. |
 | GET | `/api/system/health` | Unauth'd liveness probe: `{"status":"ok","library_loaded":bool}`. No auth by design — polled before a token exists (`.claude/launch.json` readiness, `/dev-full`, `e2e-tester`). Always 200 while the process serves; readiness rides in `library_loaded`. Not rate-limited (loopback is whitelisted in `make_key`, and a bucket would 429 the boot poll). `response_model` pins the field set so nothing can leak. |
-| POST | `/api/system/heartbeat` | Keep-alive ping (called on startup). **Intentional Phase-1 exception** — the only unauth'd mutation endpoint. No body, no token leak (the old `SHUTDOWN_TOKEN` scheme was deleted in commit `7dfdef5`). |
+| POST | `/api/system/heartbeat` | Keep-alive ping; the UI no longer calls it. **Intentional Phase-1 exception** — the only unauth'd mutation endpoint. No body, no token leak (the old `SHUTDOWN_TOKEN` scheme was deleted in commit `7dfdef5`). |
 | POST | `/api/system/shutdown` `[AUTH]` `[RL]` | Graceful server shutdown. Rate-limited: 5 req/min steady, burst 10, `key_mode="both"` (per-IP + per-bearer). |
 | POST | `/api/system/restart` `[AUTH]` `[RL]` | Restart the backend process. Rate-limited: 5 req/min steady, burst 10, `key_mode="both"`. |
 | POST | `/api/system/select_db` `[AUTH]` | Open file dialog to select Rekordbox DB |
@@ -295,7 +293,6 @@ All classes are instantiated on import; most methods are instance methods unless
 
 | Class | Key Methods | Purpose |
 |-------|------------|---------|
-| `XMLProcessor` | `clean_tag(text)`, `process(...)` | Unused leftover of the first XML cleaner; the live one is the package `app/xml_cleaner/` |
 | `SystemGuard` | `is_rekordbox_running() → bool` | Check if Rekordbox process is running before writes |
 | `AudioEngine` | `convert(src, dst, format)`, `render(params)`, `slice(path, positions)` | FFmpeg wrapper — format conversion, render exports, slice at beat positions |
 | `FileManager` | `copy(src, dst)`, `delete(path)`, `compress(path)` | File I/O operations (copy/delete/compress) |
@@ -576,6 +573,7 @@ SC web player itself.
 - Filename safety: `_clean_filename()` strips trailing dots/spaces and rejects Windows reserved names (CON/PRN/AUX/NUL/COM1-9/LPT1-9). Without this, Windows silently drops trailing dots at mkdir time and later writes to the requested path fail with ENOENT.
 - Copy-error classification: only real disconnects — `winerror` in `(21, 31, 1167, 3)` OR `self.usb_root.exists()` returning False — abort the batch. Plain ENOENT on a single bad path is logged and skipped so one bad track doesn't kill a 3000-track sync.
 - Uses file lock (`.rbep_sync_lock`) to prevent concurrent syncs
+- Stick guard: callers set `expected_stick` (the profile); `check_stick()` reads the volume serial before each writing stage, before each track of the OneLibrary writer (`writer.check_stick`, set by the engine; also when the open database fails for every track) and every 5 copies of the XML writer, and ends the sync with an `error` event when another stick, or none, is on the drive. Not for folder sticks or engines without `expected_stick`
 - All sync methods are generators: yield `{ stage, message, progress }` events; `stage="complete"` or `stage="error"` on finish
 
 ---
@@ -637,8 +635,8 @@ New module for three-way play-count diffing between PC and USB.
 **API endpoints added to `app/main.py`**:
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/usb/playcount/diff` | Plays since the last sync from the stick's history (`source: "history"`: `auto` rows with `pc_count`, `new_plays`, `resolved_count`; `history` = sessions, `unmatched`; `can_apply`, `warnings`); without a session the three-way diff with the stick XML (`source: "xml"`), else `"none"` |
-| POST | `/api/usb/playcount/resolve` `[AUTH]` `[RB]` | `history: true` → reads the stick's history again and adds the new plays to master.db (`new_plays` in the result; 409 without a live library). Otherwise commit resolved play counts: live mode → the live library's master.db (`_live_master_db_path`) under `db_lock()`, then the USB XML. XML library → USB XML only, `pc_db_skipped: true`. Writes `dj_play_count` via `update_content` (no last-played column in master.db) and updates the library cache. Returns `{committed (master.db tracks), usb_updated (USB XML tracks), pc_db_skipped, pc_counts, errors}` |
+| GET | `/api/usb/playcount/diff` | Plays since the last sync from the stick's history (`source: "history"`: `auto` rows with `pc_count`, `new_plays`, `resolved_count`; `history` = sessions, `unmatched`; `can_apply`, `warnings`); without a session the three-way diff with the stick XML (`source: "xml"`), else `"none"`. Optional `device_id`: 409 when `usb_root` is another stick; 400 when `usb_xml_path` is not under `usb_root` |
+| POST | `/api/usb/playcount/resolve` `[AUTH]` `[RB]` | `history: true` → reads the stick's history again and adds the new plays to master.db (`new_plays` in the result; 409 without a live library). Otherwise commit resolved play counts: live mode → the live library's master.db (`_live_master_db_path`) under `db_lock()`, then the USB XML. XML library → USB XML only, `pc_db_skipped: true`. Writes `dj_play_count` via `update_content` (no last-played column in master.db) and updates the library cache. Returns `{committed (master.db tracks), usb_updated (USB XML tracks), pc_db_skipped, pc_counts, errors}` Same `device_id` and `usb_xml_path` checks as the diff, before anything is read or written |
 
 ---
 
@@ -679,7 +677,7 @@ Background scan job (`app/duplicate_scan.py`): cached fingerprints (`app/audio_f
 |--------|------|-------------|
 | POST | `/api/duplicates/scan` `[AUTH]` | Start a background scan (asyncio task → `duplicate_scan.run_scan`), returns `{job_id, total}` at once. One scan at a time: 409 while another runs, checked before the path check (no path is stat'ed) and again after it. Path check (resolve + is_file per path, `_valid_scan_paths`) runs in a worker thread: the UI sends every library path. The best copy of a group (`match_class: reference`) ranks a file made from a lossy one by that original, not as lossless (`_dup_lossy_origins`). 400 empty list / no existing file |
 | POST | `/api/duplicates/cancel` `[AUTH]` | Cancel a running scan by `job_id`: running ffmpeg decodes are killed, fingerprints finished so far stay cached (the next scan resumes). → `{cancelled, status}`; 404 unknown job |
-| GET | `/api/duplicates/latest` | Newest scan, running or finished, so the view re-attaches after a page change → `{job_id, ...job}` or `null` |
+| GET | `/api/duplicates/latest` | Newest scan, running or finished, so the view re-attaches after a page change → `{job_id, last_done_job_id, ...job}` or `null`. `last_done_job_id`: the last scan with a result while the newest has none (running, cancelled, error), else `null`; pruning never drops that job |
 | GET | `/api/duplicates/results` | Poll scan status/results |
 | POST | `/api/duplicates/merge` `[AUTH]` `[RB]` | Merge by path `{keep_path, remove_paths, merge_play_counts}`. XML: duplicates leave the library (`app/duplicate_merge.py`). Live: nothing is deleted - playlist entries + plays go to the kept track, the duplicate gets `[Duplicate]` in front of its comment (`app/duplicate_live_merge.py`: undo record + `master.db.dupmergebak-*` first, writes taken back on failure) → adds `{run_id, marked, entries_dropped, plays_added, duplicates[].stays}`; 409 for an already merged track or while Rekordbox runs |
 | POST | `/api/duplicates/merge/preview` `[AUTH]` | Live library: what that merge would move and what stays on the duplicates (My Tags, cues, rating, colour, history, smart playlists); writes nothing |
@@ -706,7 +704,7 @@ Per-track tag taxonomy (orthogonal to genres). Stored in `master.db.djmdMyTag` +
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/insights/low_quality` | Tracks below the bitrate threshold (setting `insights_bitrate_threshold`, 320). A file made from a lossy one counts with that original's bitrate: always for an MP3, for another codec only in tier C/D (AAC below 186 kbps); an AIFF from AAC 256 is not listed (`quality_audit.origins.limiting_kbps`) |
+| GET | `/api/insights/low_quality` | Tracks below the bitrate threshold (setting `insights_bitrate_threshold`, 320). A file made from a lossy one counts with that original's bitrate: always for an MP3, for another codec only in tier C/D (AAC below 186 kbps); an AIFF from AAC 256 is not listed (`quality_audit.origins.limiting_kbps`). An `.m4a`/`.mp4`/`.aac` counts with file size * 8 / length (embedded cover included), listed only in tier C/D (below 186 kbps) and below the threshold; from 500 kbps it is ALAC and stays out; the returned `Bitrate` is that rate, not the cached one |
 | GET | `/api/insights/no_artwork` | Tracks missing embedded artwork |
 | GET | `/api/insights/lost` | Tracks whose file paths no longer exist on disk |
 

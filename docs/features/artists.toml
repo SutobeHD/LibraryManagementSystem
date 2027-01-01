@@ -28,7 +28,7 @@ status = "shipped"
 test = "getestet"
 tested = "2026-11-07"
 desc = "Sidecar-DB mit Migrationen: Collections, Aliases, SC-Binding, Sync-State, Katalog-Cache."
-paths = ["app/artist_store/schema.py", "tests/test_artist_store_schema.py"]
+paths = ["app/artist_store/schema.py", "tests/test_artist_store_schema.py", "tests/test_thread_connection_path.py"]
 
 [[feature]]
 id = "artist-favourites"

@@ -273,6 +273,13 @@ def stick_root(drive: str) -> Path:
     return Path(drive + "\\") if re.fullmatch(r"[A-Za-z]:", drive) else Path(drive)
 
 
+def is_root_of(drive: str | None, usb_root: Path) -> bool:
+    """`drive` (``E:``, ``E:/`` or a folder) and `usb_root` are the same place."""
+    if not drive:
+        return False
+    return path_key(str(stick_root(drive))).rstrip("/") == path_key(str(usb_root)).rstrip("/")
+
+
 def read_stick_plays(usb_root: Path) -> StickPlays:
     """Every session on the stick. A session both databases hold is there once."""
     found = StickPlays()
@@ -310,7 +317,10 @@ def read_stick_plays(usb_root: Path) -> StickPlays:
 
 def _matches(record: list, play: PlayedFile) -> bool:
     """`record` is `[path key, track id, counted]`; a rename changes only the path."""
-    return record[0] == play.key or bool(play.track_id and record[1] == play.track_id)
+    if record[0] == play.key or bool(play.track_id and record[1] == play.track_id):
+        return True
+    # Written before `path_key` dropped the dots at the end of a folder name.
+    return path_key(str(record[0])) == play.key
 
 
 def _align(session: PlaySession, record: dict, on_stick: set[str]) -> list[bool] | None:
@@ -433,19 +443,20 @@ def library_tracks(library: Any) -> list[dict]:
 
 
 def _matcher(usb_root: Path, library: Any) -> MetadataSync:
-    """The metadata sync of this stick: it owns the rule which stick file is which track."""
-    from .usb_manager import UsbProfileManager, UsbSyncEngine
+    """The metadata sync of this stick: it owns the rule which stick file is which track.
 
-    profiles = UsbProfileManager._load_all().get("profiles", {}).values()
-    root = path_key(str(usb_root)).rstrip("/")
-    profile = next(
-        (
-            p
-            for p in profiles
-            if p.get("drive") and path_key(str(stick_root(p["drive"]))).rstrip("/") == root
-        ),
-        {},
-    )
+    The profile is that of the stick mounted on `usb_root` now. A stored drive letter only
+    says where a stick was last, so several profiles can hold the same one; it counts for
+    a folder used as a stick, which no scan finds. No match: an empty profile.
+    """
+    from .usb_manager import UsbDetector, UsbProfileManager, UsbSyncEngine, _is_folder_path
+
+    profiles = UsbProfileManager._load_all().get("profiles", {})
+    if _is_folder_path(str(usb_root)):
+        profile = next((p for p in profiles.values() if is_root_of(p.get("drive"), usb_root)), {})
+    else:
+        mounted = next((d for d in UsbDetector.scan() if is_root_of(d["drive"], usb_root)), {})
+        profile = profiles.get(mounted.get("device_id"), {})
     active = getattr(library, "active_db", None)
     db_path = getattr(active, "db_path", None) or getattr(active, "xml_path", None)
     engine = UsbSyncEngine(str(db_path), str(usb_root), profile.get("filesystem", ""))

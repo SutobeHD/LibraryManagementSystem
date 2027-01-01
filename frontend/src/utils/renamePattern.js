@@ -17,15 +17,31 @@ const bpmText = (value) => {
     return String(Number.isFinite(bpm) ? Math.floor(bpm + 0.5) : 0);
 };
 
+/** The pattern asks for an artist or title the track does not have. */
+const lacksTag = (track, pattern) =>
+    ['Artist', 'Title'].some(
+        (field) =>
+            pattern.includes(`%${field}%`) &&
+            !String(track[field] || '')
+                .replace(ILLEGAL, '')
+                .trim()
+    );
+
 /**
- * File stem for `track` under `pattern`; '' when nothing usable is left.
+ * File stem for `track` under `pattern`; '' when nothing usable is left. A slash in the
+ * artist joins two names, so it becomes a hyphen; anywhere else it is dropped. Also ''
+ * when the pattern asks for an artist or title the track does not have: the old file name
+ * may be the only place that holds it.
  */
 export const buildRenameName = (track, pattern) => {
+    if (lacksTag(track, pattern)) return '';
+    const artist = String(track.Artist || '').replaceAll('/', '-');
+    // Functions as replacement: in a replacement text `$$` and `$&` have a meaning.
     let name = pattern
-        .replaceAll('%Artist%', String(track.Artist || ''))
-        .replaceAll('%Title%', String(track.Title || ''))
-        .replaceAll('%BPM%', bpmText(track.BPM))
-        .replaceAll('%Key%', String(track.Key || ''));
+        .replaceAll('%Artist%', () => artist)
+        .replaceAll('%Title%', () => String(track.Title || ''))
+        .replaceAll('%BPM%', () => bpmText(track.BPM))
+        .replaceAll('%Key%', () => String(track.Key || ''));
     // Windows drops trailing dots and spaces from a name on its own.
     name = name
         .replace(ILLEGAL, '')
@@ -53,9 +69,9 @@ const suffixOf = (name) => {
 
 /**
  * Preview row for `track` under `pattern`. `status`: `rename` (the file becomes `to`),
- * `keep` (already named so), `empty` (the pattern leaves no name), `too_long` (the
- * backend refuses the new name or path as too long) or `stream` (streaming row or no
- * path: no file to rename). Only `rename` rows go to the backend: it skips unchanged
+ * `keep` (already named so), `no_tag` (no artist or title for the pattern), `empty` (no
+ * name left), `too_long` (the backend refuses the new name or path as too long) or
+ * `stream` (streaming row or no path: no file to rename). Only `rename` rows go to the backend: it skips unchanged
  * names and answers the others with errors. The browser cannot see whether a file
  * still exists, so a row whose file is missing counts as `rename` and comes back as
  * "file not found"; a collision suffix (`_1`) is not counted in the length either.
@@ -65,6 +81,7 @@ export const renamePreviewRow = (track, pattern) => {
     const path = String(track.path || track.FolderPath || '');
     const from = path.split(/[\\/]/).pop() || `(track ${id})`;
     if (!path || STREAMING.test(path)) return { id, from, to: '', status: 'stream' };
+    if (lacksTag(track, pattern)) return { id, from, to: '', status: 'no_tag' };
     const stem = buildRenameName(track, pattern);
     if (!stem) return { id, from, to: '', status: 'empty' };
     const to = `${stem}${suffixOf(from)}`;

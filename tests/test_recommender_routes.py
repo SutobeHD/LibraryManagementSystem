@@ -164,11 +164,9 @@ def test_edits_count_at_once(lib: RekordboxDB) -> None:
     assert "4" in result_ids(get(track_id="1", limit=2))
 
 
-def test_mytags_of_an_xml_library(lib: RekordboxDB) -> None:
-    lib.xml_db._mytags = {"m1": "dark"}
-    lib.xml_db._track_mytags = {"1": {"m1"}, "3": {"m1"}}
-    rows = {r["track_id"]: r["reasons"] for r in get(track_id="1").json()["results"]}
-    assert "tags: dark" in rows["3"]
+def test_an_xml_library_has_no_mytags(lib: RekordboxDB) -> None:
+    rows = get(track_id="1").json()["results"]
+    assert rows and not [x for r in rows for x in r["reasons"] if x.startswith("tags:")]
 
 
 def test_mytags_of_a_live_library(lib: RekordboxDB) -> None:

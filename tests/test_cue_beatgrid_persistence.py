@@ -190,6 +190,11 @@ class TestEndpointsNoLongerFiveHundred:
             "_beatgrid_sidecar_path",
             lambda self: tmp_path / "beatgrid_overrides.json",
         )
+        # On the object, not the class: once another file did setattr(db, name, ...),
+        # monkeypatch leaves the bound method there, and that hides a class patch.
+        monkeypatch.setitem(
+            vars(db_mod.db), "get_track_details", lambda tid: {"T1": {"id": "T1"}}.get(tid)
+        )
 
         def _go(url, payload, headers=None):
             async def _run():
@@ -218,3 +223,38 @@ class TestEndpointsNoLongerFiveHundred:
     def test_cue_save_still_requires_auth(self, request_json):
         r = request_json("/api/track/cues/save", {"track_id": "T1", "cues": []})
         assert r.status_code in (401, 403), r.text
+
+    @pytest.mark.parametrize(
+        ("url", "field", "sidecar"),
+        [
+            ("/api/track/cues/save", "cues", "cue_overrides.json"),
+            ("/api/track/grid/save", "beat_grid", "beatgrid_overrides.json"),
+        ],
+    )
+    def test_unknown_track_is_refused_and_nothing_written(
+        self, request_json, auth_token, tmp_path, url, field, sidecar
+    ):
+        """999999999 used to answer success and land in the override file."""
+        r = request_json(url, {"track_id": "999999999", field: []}, auth_token)
+        assert r.status_code == 404, r.text
+        assert not (tmp_path / sidecar).exists()
+
+        assert request_json(url, {"track_id": "T1", field: []}, auth_token).status_code == 200
+        before = (tmp_path / sidecar).read_bytes()
+        r = request_json(url, {"track_id": "999999999", field: []}, auth_token)
+        assert r.status_code == 404, r.text
+        assert (tmp_path / sidecar).read_bytes() == before
+
+    @pytest.mark.parametrize(
+        ("url", "field"), [("/api/track/cues/save", "cues"), ("/api/track/grid/save", "beat_grid")]
+    )
+    def test_failed_write_is_not_a_200(
+        self, request_json, auth_token, tmp_path, monkeypatch, url, field
+    ):
+        """The editor shows "saved" for every 200, whatever ``status`` says."""
+        blocked = tmp_path / "file"
+        blocked.write_text("x", encoding="utf-8")
+        for name in ("_cue_sidecar_path", "_beatgrid_sidecar_path"):
+            monkeypatch.setattr(RekordboxDB, name, lambda self: blocked / "overrides.json")
+        r = request_json(url, {"track_id": "T1", field: []}, auth_token)
+        assert r.status_code == 500, r.text

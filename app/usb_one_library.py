@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import usb_artwork, usb_history
+from . import usb_artwork, usb_cues, usb_history
 
 
 def _copy_file_atomic(src: Path, dst: Path) -> None:
@@ -228,12 +228,22 @@ def _match_segment(parent: Path, wanted: str) -> tuple[str | None, list[str]]:
     `Path.exists()` cannot answer this: on Windows/exFAT it returns True for
     `Boys Noize` while the directory on disk is really `boys noize` — which is
     precisely the difference this pass exists to see.
+
+    Windows stores and lists `N.W.A.` as `N.W.A`, yet opens it under both names. Such
+    an entry counts as `wanted`; the names returned keep the dots the caller asked for.
     """
     names = _dir_entries(parent)
     if wanted in names:
         return wanted, []
     folded = wanted.casefold()
-    return None, [n for n in names if n.casefold() == folded]
+    variants = [n for n in names if n.casefold() == folded]
+    stored = wanted.rstrip(" .")
+    if variants or stored == wanted or not _exists_safe(parent / wanted):
+        return None, variants
+    if stored in names:
+        return wanted, []
+    dots = wanted[len(stored) :]
+    return None, [n + dots for n in names if n.casefold() == stored.casefold()]
 
 
 def _existing_ci(root: Path, target: Path) -> Path | None:
@@ -476,7 +486,7 @@ def _pick_candidate(
     first three is skipped over — not treated as a veto on the whole relocation, which
     would strand the genuine old copy and re-copy the track.
 
-    `planned_dests` counts case-folded destinations. A candidate that folds onto this
+    `planned_dests` counts destinations by `usb_history.path_key`. A candidate that folds onto this
     track's OWN destination is the case variant being merged (`boys noize/T/x` for
     `Boys Noize/T/x` on a case-sensitive volume) and stays eligible — unless a second
     track plans the same folded path, which leaves nothing safe to pick.
@@ -490,10 +500,17 @@ def _pick_candidate(
     Returns `(chosen, rejected)`; `rejected` names a same-name, same-size file whose
     bytes differed, for the report, and is only set when nothing was chosen.
     """
-    own = str(dest).casefold()
+    own = usb_history.path_key(str(dest))
+    there = _exists_safe(dest)
+
+    def _is_dest(p: Path) -> bool:
+        # The index holds `N.W.A/T/x` for `N.W.A./T/x`: one file, not a second copy.
+        return p == dest or (
+            there and [n.rstrip(" .") for n in p.parts] == [n.rstrip(" .") for n in dest.parts]
+        )
 
     def _claimed_by_another(p: Path) -> bool:
-        folded = str(p).casefold()
+        folded = usb_history.path_key(str(p))
         if folded != own and own in recorded and folded in recorded:
             return True
         return planned_dests.get(folded, 0) > (1 if folded == own else 0)
@@ -501,7 +518,7 @@ def _pick_candidate(
     cands = [
         p
         for p in index.get(dest.name.casefold(), [])
-        if p != dest and not _claimed_by_another(p) and _size_of(p) == expected
+        if not _is_dest(p) and not _claimed_by_another(p) and _size_of(p) == expected
     ]
     if not cands:
         return None, None
@@ -538,7 +555,7 @@ def _relocate_one(
     # `Path.__eq__` is case-insensitive on Windows, so every identity check below
     # compares strings — telling `boys noize` from `Boys Noize` is the whole job.
     actual = _existing_ci(contents, dest)
-    planned_once = planned_dests.get(str(dest).casefold(), 0) == 1
+    planned_once = planned_dests.get(usb_history.path_key(str(dest)), 0) == 1
     if actual is not None and str(actual) != str(dest):
         if names.is_held(actual):
             report["skipped"] += 1
@@ -623,6 +640,12 @@ def _relocate_one(
         touched.add(origin_dir)
         report["copied"] += 1
         _reloc_detail(report, "collision_renamed", alt, source=str(cand), occupied=str(occupied))
+        return
+
+    if _exists_safe(dest):
+        # The listing does not show it (unreadable folder), but moving would replace it.
+        report["skipped"] += 1
+        _reloc_detail(report, "destination_not_listed", dest, source=str(cand))
         return
 
     if _same_volume(cand, dest.parent):
@@ -987,8 +1010,6 @@ class TrackNames:
         if not waiting:
             return None
         there = _existing_ci(self.contents, raw)
-        if there is None and _exists_safe(raw):
-            there = raw  # `Artist./`: Windows lists the folder without the last dot
         if waiting[0].rank == 3 or there is None:
             return waiting[0]
         content = _content_fingerprint(there)
@@ -1015,7 +1036,7 @@ class TrackNames:
 
 
 def _recorded_files(root: Path) -> frozenset[str]:
-    """Case-folded files the last OneLibrary write recorded, one per track, any library."""
+    """`path_key`s of the files the last OneLibrary write recorded, one per track."""
     path = root / "PIONEER" / usb_history.STICK_TRACKS_NAME
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -1027,7 +1048,7 @@ def _recorded_files(root: Path) -> frozenset[str]:
     tracks = data.get("tracks") if isinstance(data, dict) else None
     if not isinstance(tracks, dict):
         return frozenset()
-    return frozenset(str(root / str(p).lstrip("/")).casefold() for p in tracks.values())
+    return frozenset(usb_history.path_key(str(root / str(p).lstrip("/"))) for p in tracks.values())
 
 
 def relocate_audio_files(
@@ -1086,7 +1107,7 @@ def relocate_audio_files(
 
     if names is None:
         names = FolderNames(contents)
-    planned_dests = Counter(str(d).casefold() for _, d in entries)
+    planned_dests = Counter(usb_history.path_key(str(d)) for _, d in entries)
     recorded = _recorded_files(root)
     touched: set[Path] = set()
     for src, dest in entries:
@@ -1173,9 +1194,14 @@ class OneLibraryUsbWriter:
         # Metadata sync: source track id -> {suffix: {tag key: bytes}} the stick keeps
         # from its previous ANLZ files (categories not synced, see usb_metadata_sync).
         self.anlz_keep: dict[str, dict[str, dict[Any, bytes]]] = {}
+        # Same shape: cue lists the stick keeps because the library's could not be loaded.
+        self._stick_cues: dict[str, usb_cues.FileTags] = {}
         # True once `sync()` knows whose library the stick holds and has copied a foreign
         # one. Until then nothing may replace it or move its audio (UsbSyncEngine asks).
         self.library_safe = False
+        # Raises when the drive holds another stick by now (`UsbSyncEngine.check_stick`).
+        # Asked before each track and before what the steps after them write or delete.
+        self.check_stick: Callable[[], None] = lambda: None
 
     def ensure_structure(self):
         for d in (self.rb_dir, self.anlz_root, self.artwork_dir, self.music_dir):
@@ -1380,7 +1406,8 @@ class OneLibraryUsbWriter:
         plan: usb_history.SlotPlan | None = None
         history_counts: dict[str, int] | None = None
         not_kept = ""
-        # Read before anything on the stick changes; used on a template rebuild only.
+        # Read before anything on the stick changes; used on a template rebuild, and for the
+        # cues of tracks whose library cues cannot be loaded.
         known_paths = (
             usb_history.load_stick_tracks(self.pioneer, self._library_id)
             if self._library_id
@@ -1588,7 +1615,18 @@ class OneLibraryUsbWriter:
         # Tracks not written: index -> LEFT_*. On a kept stick DB their rows stay
         # (`_keep_left_rows`); on a fresh one the slot goes in Stage 3.
         left: dict[int, str] = {}
+        if copy_anlz:
+            self._stick_cues = self._cues_of_failed_loads(
+                all_tracks,
+                placeholders,
+                plan,
+                known_paths,
+                stable_ids=getattr(source, "mode", "") != "xml",
+            )
         for i, t in enumerate(all_tracks):
+            # Outside the `try` below, which takes any error for a failed track. After a
+            # pull the open database can fail for each track, and no event is sent then.
+            self.check_stick()
             # None: a kept stick DB could not add the new row this track needed.
             if i >= slot_count or placeholders[i] is None:
                 skipped_overflow += 1
@@ -1788,11 +1826,27 @@ class OneLibraryUsbWriter:
         # Cover files of slots that are gone, or whose track has no cover now,
         # would otherwise stay on the stick (and an image id could show them).
         self._clear_image_paths(db, art_live)
+        self.check_stick()
         try:
             usb_artwork.prune_artwork(self.pioneer, art_live, art_manifest)
             usb_artwork.save_manifest(self.pioneer, art_manifest)
         except OSError as exc:
             logger.warning("[OneLibrary] artwork cleanup skipped: %s", exc)
+
+        # Tracks left out are not counted: they are in `rows_left` / `not_on_stick`.
+        if copy_anlz and (
+            failed := [
+                str(t.get("id"))
+                for i, t in enumerate(all_tracks)
+                if t.get("cues_failed") and i in populated and i not in left
+            ]
+        ):
+            kept = sum(usb_cues.has_cues(self._stick_cues.get(tid, {})) for tid in failed)
+            yield {
+                "stage": "warning",
+                "message": usb_cues.failed_load_warning(len(failed), kept),
+                "progress": 79,
+            }
 
         # Stage 4 — playlist tree (create_playlist works, no template needed)
         yield {"stage": "playlists", "message": "Writing playlist tree…", "progress": 80}
@@ -1834,6 +1888,7 @@ class OneLibraryUsbWriter:
             # Make sure no stale PDB from a prior sync stays on the stick —
             # otherwise Rekordbox keeps reading the old (broken) PDB and
             # our skip would have no effect.
+            self.check_stick()
             for stale in (
                 self.rb_dir / "export.pdb",
                 self.rb_dir / "exportExt.pdb",
@@ -1861,6 +1916,7 @@ class OneLibraryUsbWriter:
         # of the helpers that had `db`. Helpers therefore log `str(exc)`.
         # Verified: helper-based del leaves -wal=387312 B; inline del
         # leaves -wal=0 B.
+        self.check_stick()
         try:
             del db
             gc.collect()
@@ -2915,6 +2971,53 @@ class OneLibraryUsbWriter:
         """
         return usb_history.anlz_bucket(content_id)
 
+    def _cues_of_failed_loads(
+        self,
+        tracks: list[dict],
+        slots: list,
+        plan: usb_history.SlotPlan | None,
+        known_paths: dict[str, str],
+        *,
+        stable_ids: bool,
+    ) -> dict[str, usb_cues.FileTags]:
+        """The stick's own cue lists of tracks whose library cues could not be loaded.
+
+        Read before the first ANLZ is written: folders follow the row ids, so another
+        track may take one over during the sync. The files on the stick still name the
+        old place of a renamed track (`known_paths`: track id -> path of the last sync),
+        so that place goes before the new one.
+        """
+        if not any(track.get("cues_failed") for track in tracks):
+            return {}
+        planned = [
+            self._usb_rel(self._planned_dest(t, Path(t["path"]))) if t.get("path") else ""
+            for t in tracks
+        ]
+        recorded = usb_history.recorded_paths(
+            [known_paths.get(str(t.get("id")), "") for t in tracks],
+            planned,
+            stable_ids=stable_ids,
+        )
+        wanted: list[tuple[str, str]] = []
+        failed = 0
+        for i, track in enumerate(tracks):
+            if not track.get("cues_failed"):
+                continue
+            failed += 1
+            tid = str(track.get("id"))
+            row = slots[i] if i < len(slots) else None
+            if plan is not None and row is not None and int(row.id) in plan.kept:
+                wanted.append((tid, row.path or ""))
+            wanted += [(tid, recorded[i]), (tid, planned[i])]
+        found = usb_cues.stick_cue_tags(self.anlz_root, wanted)
+        logger.warning(
+            "[USB-CUES] cues of %d track(s) could not be loaded or confirmed by the library: "
+            "%d keep the cue lists on the stick",
+            failed,
+            len(found),
+        )
+        return found
+
     def _generate_or_copy_anlz_for(
         self,
         track: dict,
@@ -2926,7 +3029,7 @@ class OneLibraryUsbWriter:
 
         Sources, first one that validates wins:
           1. Rekordbox's own analysis: the `.DAT` at the AnalysisDataPath master.db
-             records (live mode) — the user's grids and cues, no DSP;
+             records (live mode) — the user's grids, no DSP;
           2. LMS-generated ANLZ from the ANLZ cache (`anlz_sidecar`), or a
              pre-0.1 sidecar next to the audio (read only);
           3. a fresh analysis written to the ANLZ cache — only reached when 1 and
@@ -2936,6 +3039,8 @@ class OneLibraryUsbWriter:
         Each goes through `anlz_usb_export.export_trio`: PPTH becomes
         `usb_audio_path`, PSSI is masked, only `.DAT`/`.EXT`/`.2EX` are written
         (never `.bak-*` backups) and other ANLZ files in the bucket are removed.
+        The cue lists come from the library track (`usb_cues`); a track without cues
+        there keeps the source's (automatic cues of this app's own analysis).
 
         Returns the `analysis_data_file_path` value — the `.DAT`, from which
         players derive `.EXT`/`.2EX` — or None when no source produced one.
@@ -2945,10 +3050,16 @@ class OneLibraryUsbWriter:
 
         bucket, inner = self._anlz_bucket(int(content_id))
         target_dir = self.anlz_root / bucket / inner
-        keep = self.anlz_keep.get(str(track.get("id")))
+        tid = str(track.get("id"))
+        cues = usb_cues.track_cues(track)
+        cue_tags = cues.tags if cues.known else self._stick_cues.get(tid)
         for src_dat in self._anlz_sources(track, source):
             written = anlz_usb_export.export_trio(
-                src_dat, target_dir, usb_audio_path, keep_tags=keep
+                src_dat,
+                target_dir,
+                usb_audio_path,
+                keep_tags=self.anlz_keep.get(tid),
+                cue_tags=cue_tags,
             )
             if written:
                 return f"/PIONEER/USBANLZ/{bucket}/{inner}/{written[0]}"

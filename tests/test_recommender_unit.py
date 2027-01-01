@@ -330,10 +330,10 @@ def test_features_from_library_rows() -> None:
         "3": {"Title": "S", "BPM": "x", "Key": "?", "path": "soundcloud:tracks:1"},
         "4": {"BPM": float("nan")},
     }
-    one, two, three, four = build_features(rows, {"2": ["9"]}, {"1": 0.5})
+    one, two, three, four = build_features(rows, {"1": 0.5})
     assert (one.bpm, one.camelot, one.genre) == (128.0, "8A", "Techno")
     assert (one.mytag_ids, one.brightness, one.streaming) == (frozenset({"7", "8"}), 0.5, False)
     assert (two.title, two.bpm, two.camelot, two.genre) == ("", None, None, "")
-    assert (two.mytag_ids, two.brightness) == (frozenset({"9"}), None)
+    assert (two.mytag_ids, two.brightness) == (frozenset(), None)
     assert (three.bpm, three.camelot, three.streaming) == (None, None, True)
     assert four.bpm is None

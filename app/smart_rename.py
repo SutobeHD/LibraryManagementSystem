@@ -41,9 +41,20 @@ def _bpm_text(value: Any) -> str:
 
 
 def build_name(track: Mapping[str, Any], pattern: str) -> str:
-    """File stem for ``track``; "" when nothing usable is left."""
+    """File stem for ``track``; "" when nothing usable is left.
+
+    Also "" when the pattern asks for an artist or title the track does not have: the old
+    file name may be the only place that holds it.
+
+    A slash in the artist joins two names, so it becomes a hyphen; anywhere else it is
+    dropped like every other character Windows refuses.
+    """
+    for field in ("Artist", "Title"):
+        value = _ILLEGAL.sub("", str(track.get(field) or ""))
+        if f"%{field}%" in pattern and not value.strip():
+            return ""
     name = (
-        pattern.replace("%Artist%", str(track.get("Artist") or ""))
+        pattern.replace("%Artist%", str(track.get("Artist") or "").replace("/", "-"))
         .replace("%Title%", str(track.get("Title") or ""))
         .replace("%BPM%", _bpm_text(track.get("BPM")))
         .replace("%Key%", str(track.get("Key") or ""))
@@ -101,7 +112,9 @@ def rename_tracks(db: Any, track_ids: Iterable[str], pattern: str) -> dict[str, 
             continue
         stem = build_name(track, pattern)
         if not stem:
-            results["errors"].append(f"{tid}: the pattern gives an empty file name")
+            results["errors"].append(
+                f"{tid}: no artist or title for the pattern, or an empty file name"
+            )
             continue
         src = Path(str(track.get("path") or ""))
         if not src.is_file():

@@ -224,6 +224,75 @@ def test_old_finished_jobs_are_pruned(clean_jobs: dict[str, dict[str, Any]]) -> 
     assert "j0" not in clean_jobs
 
 
+def _job(status: str, start: int) -> dict[str, Any]:
+    return {"status": status, "start_time": start, "finished_time": start + 0.5, "groups": []}
+
+
+@pytest.mark.parametrize(
+    ("statuses", "last_done"),
+    [
+        (["done", "cancelled"], "j0"),
+        (["done", "error"], "j0"),
+        (["done", "running"], "j0"),
+        (["done", "done", "cancelled", "error"], "j1"),
+        (["cancelled"], None),
+        (["cancelled", "done"], None),  # the newest is the result itself
+    ],
+)
+def test_latest_names_the_last_result_when_the_newest_scan_has_none(
+    statuses: list[str],
+    last_done: str | None,
+    clean_jobs: dict[str, dict[str, Any]],
+    auth_token: dict[str, str],
+) -> None:
+    clean_jobs.update({f"j{i}": _job(s, i + 1) for i, s in enumerate(statuses)})
+
+    async def scenario() -> Any:
+        async with _client(auth_token) as c:
+            return (await c.get("/api/duplicates/latest")).json()["data"]
+
+    newest = len(statuses) - 1
+    assert asyncio.run(scenario()) == {
+        "job_id": f"j{newest}",
+        "last_done_job_id": last_done,
+        **_job(statuses[-1], newest + 1),
+    }
+
+
+def test_cancelled_scans_never_push_out_the_last_result(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clean_jobs: dict[str, dict[str, Any]],
+    auth_token: dict[str, str],
+) -> None:
+    async def cancelled(job_id: str, paths: list[str]) -> None:
+        clean_jobs[job_id].update(status="cancelled", finished_time=1.0)
+
+    monkeypatch.setattr(main, "_run_duplicate_scan", cancelled)
+    clean_jobs["older"] = _job("done", 1)
+    clean_jobs["result"] = {**_job("done", 2), "groups": [{"master": "m", "duplicates": []}]}
+    paths = _paths(tmp_path, 1)
+
+    async def scenario() -> tuple[Any, Any]:
+        async with _client(auth_token) as c:
+            for _ in range(main._DUP_JOBS_KEPT + 3):
+                started = await c.post("/api/duplicates/scan", json={"track_paths": paths})
+                assert started.status_code == 200
+                await asyncio.gather(*main._dup_tasks)
+            latest = (await c.get("/api/duplicates/latest")).json()["data"]
+            shown = await c.get(
+                "/api/duplicates/results", params={"job_id": latest["last_done_job_id"]}
+            )
+            return latest, shown.json()["data"]
+
+    latest, shown = asyncio.run(scenario())
+    assert latest["status"] == "cancelled"
+    assert latest["last_done_job_id"] == "result"
+    assert shown == clean_jobs["result"]
+    assert "older" not in clean_jobs
+    assert len(clean_jobs) <= main._DUP_JOBS_KEPT + 2
+
+
 def test_scan_task_ending_without_status_does_not_block_next_scan(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
