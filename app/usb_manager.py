@@ -2021,11 +2021,18 @@ class UsbSyncEngine:
         self.rows_left = {}
         self.library_at_risk = False
         writer: Any = None
+        from .usb_saved_plays import close_rebuilt, keep_uncounted_plays
+
+        pdb_before: str | None = None
         try:
             from .database import db as global_db
             from .library_source import from_db
             from .usb_metadata_sync import library_key
             from .usb_one_library import OneLibraryUsbWriter
+
+            # The writer empties the history of export.pdb.
+            before = yield from keep_uncounted_plays(profile["drive"])
+            pdb_before = before.pdb
 
             # Any: OverlaySource is a duck-typed LibrarySource (delegates via __getattr__).
             source: Any = from_db(global_db)
@@ -2042,6 +2049,7 @@ class UsbSyncEngine:
             )
             writer.anlz_keep = self.anlz_keep
             writer.check_stick = self.check_stick
+            writer.stick_not_opened = before.not_opened
             # `usb_write_legacy_pdb` (default True) controls whether the
             # legacy export.pdb / exportExt.pdb files are written alongside
             # the modern OneLibrary DB. The PDB writer was previously
@@ -2072,6 +2080,8 @@ class UsbSyncEngine:
             logger.error(f"OneLibrary sync failed: {e}", exc_info=True)
             yield {"stage": "error", "message": f"OneLibrary: {e}", "progress": -1}
         finally:
+            if pdb_before is not None:
+                close_rebuilt(profile["drive"], pdb_before)
             safe = writer is not None and writer.library_safe
             self.library_at_risk = not safe and self._stick_has_library()
 

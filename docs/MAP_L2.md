@@ -2202,6 +2202,7 @@ Hot cues, loops and memory cues for the USB stick's ANLZ files.
 Play history a player recorded on a stick, kept across a re-sync.
 
 - `StickDbUnreadable` — rbox cannot read the stick's exportLibrary.db: whether it held plays is unknown.
+- `StickDbNotOpened` — rbox could not even open the file.
 - `path_key()` — Compare key for a stick path: one spelling per file on FAT32 / exFAT.
 - `rooted_key()` — `path_key` of a path below the stick's root, with or without the leading slash.
 - `HistoryEntry` — One play: list and content row it points at.
@@ -2417,13 +2418,31 @@ What players recorded on a stick: played tracks per session, and which of them a
 - `stick_root()` — `E:` means the root of the drive, not the current folder on it.
 - `is_root_of()` — `drive` (``E:``, ``E:/`` or a folder) and `usb_root` are the same place.
 - `read_stick_plays()` — Every session on the stick.
+- `counted_sessions()` — Per session of export.pdb whether some library has counted all it could match.
 - `library_tracks()` — The library's tracks the way the play-count diff compares them.
 - `NewPlays` — The stick's plays against the library: what a sync would add.
 - `  NewPlays.as_diff()` — The `history` part of the diff; `auto` carries the tracks.
 - `  NewPlays.record()` — The sync file's content once the new plays of the tracks in `written` count.
 - `  NewPlays.last_sync_ts()`
+- `  NewPlays.forget_saved()` — Drop the kept sessions that are counted now.
 - `new_plays()` — Compare the stick's sessions with the library and with what was counted before.
 - `add_new_plays()` — Add the stick's new plays to master.db and remember them on the stick.
+
+### `app/usb_saved_plays.py`
+
+Plays of export.pdb a sync would erase, kept on the stick until they are counted.
+
+- `SavedPlaysUnreadable` — The file is there, but its content is not what this module writes.
+- `SavedPlay` — One play with what `usb_metadata_sync.match_rows` needs to find its track.
+- `  SavedPlay.key()`
+- `SavedSession` — One list of export.pdb, plays in order.
+- `  SavedSession.keys()`
+- `SavedPlays` — Content of the file.
+- `StickBefore` — What `keep_uncounted_plays` learned about the stick before the sync.
+- `load_saved_plays()` — The kept sessions, None when there is no file.
+- `keep_uncounted_plays()` — Keep the sessions of export.pdb that no count has seen; yields warnings only.
+- `close_rebuilt()` — Close the kept sessions if the sync replaced or removed export.pdb.
+- `forget_counted()` — Drop the kept sessions `(name, path keys of the plays)`, one per entry.
 
 ### `app/variant_detector.py`
 
@@ -10354,6 +10373,50 @@ Tracks with the same artist, title and file name are separate files on the stick
 - `test_the_suffix_survives_the_name_limit()`
 - `test_a_folder_name_cut_at_a_dot()` — Such a track syncs once, stays put, and an artist rename brings its file along.
 - `test_folders_that_differ_only_in_the_last_dot()` — One folder on the stick, so the two tracks need two file names.
+
+### `tests/test_usb_saved_plays.py`
+
+A sync empties the history of export.pdb; plays not counted by then stay countable.
+
+- `test_plays_of_a_stick_synced_before_counting()`
+- `test_several_syncs_with_plays_in_between()`
+- `test_new_list_under_the_same_name_is_a_session_of_its_own()`
+- `test_nothing_is_written_without_uncounted_plays()`
+- `test_failed_sync_leaves_one_session_that_may_grow()`
+- `test_write_that_did_not_replace_the_pdb()`
+- `test_neither_kept_nor_replaced()` — Full stick: the file still holds the list as an earlier sync saw it.
+- `test_pdb_that_was_not_readable_before_the_sync_closes_nothing()`
+- `test_sync_that_was_cut_off_is_closed_by_the_next()` — Stick pulled right after export.pdb was replaced: `close_rebuilt` never ran.
+- `test_pdb_that_is_no_longer_written()`
+- `test_counted_before_the_sync_is_not_kept()`
+- `test_tail_played_after_a_count_is_kept()`
+- `test_counted_after_a_failed_sync_goes_with_the_next()` — Counted, but the file could not be updated: the record alone keeps it from counting.
+- `test_file_write_protected_after_the_count()`
+- `test_count_that_is_not_remembered_keeps_the_sessions()`
+- `test_session_stays_until_every_known_track_is_counted()`
+- `test_sessions_of_another_library_stay()`
+- `test_track_that_left_and_track_the_sync_renamed()`
+- `test_track_that_left_without_a_known_id()` — Stick of another program: the ids are not known, path and title have to do.
+- `test_ids_of_one_library_mean_nothing_in_another()`
+- `test_session_of_both_databases_is_not_kept()`
+- `test_session_longer_in_the_pdb_counts_once()`
+- `test_list_of_the_other_player_type_under_the_same_name()`
+- `test_unreadable_one_library_costs_no_plays()`
+- `test_damaged_file_is_a_warning()`
+- `test_valid_file_of_the_damaged_cases_is_read()`
+- `test_unreadable_file_does_not_lose_what_is_counted()`
+- `test_full_stick_is_said_before_the_pdb_goes()`
+- `test_too_many_plays_for_the_file()`
+- `test_unreadable_pdb_is_said()`
+- `test_diff_route_after_a_sync()`
+- `test_real_sync_keeps_the_plays()`
+- `test_real_sync_that_cannot_replace_the_pdb()` — export.pdb open in another program: its list goes on and stays one session.
+- `test_sync_says_which_device_library_file_was_not_written()` — The writers of usb_pdb only log a failure: the sync ended as a success.
+- `test_sync_says_when_the_device_library_step_breaks()`
+- `test_real_sync_warns_first_when_the_plays_cannot_be_kept()`
+- `test_sync_route_names_what_happened_to_the_plays()` — A folder in the place of one of our files: the answer of both syncs says so.
+- `test_damaged_one_library_is_opened_once()` — rbox waits 30 s each time before it says that it cannot open the file.
+- `test_refused_sync_of_a_rekordbox_stick_changes_none_of_its_files()`
 
 ### `tests/test_usb_settings_seed.py`
 

@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import api from '../../api/api';
 import { confirmModal } from '../ConfirmModal';
+import { USB_STICK_READ_TIMEOUT_MS, USB_STICK_WRITE_TIMEOUT_MS } from '../../config/constants';
 
 // FastAPI's string `detail` ("Rekordbox is running. ...") beats axios' "status code 409";
 // a 422 detail is a list of objects and would not render.
@@ -165,6 +166,7 @@ const PlayCountSync = ({ deviceId, usbRoot, usbXmlPath }) => {
         try {
             const res = await api.get('/api/usb/playcount/diff', {
                 params: { usb_root: usbRoot, usb_xml_path: usbXmlPath, device_id: deviceId },
+                timeout: USB_STICK_READ_TIMEOUT_MS,
             });
             if (res.data?.status !== 'ok') throw new Error(res.data?.message || 'Unknown error');
             const data = res.data.data;
@@ -200,11 +202,11 @@ const PlayCountSync = ({ deviceId, usbRoot, usbXmlPath }) => {
         setCommitting(true);
         setError(null);
         try {
-            const res = await api.post('/api/usb/playcount/resolve', {
-                usb_root: usbRoot,
-                device_id: deviceId,
-                history: true,
-            });
+            const res = await api.post(
+                '/api/usb/playcount/resolve',
+                { usb_root: usbRoot, device_id: deviceId, history: true },
+                { timeout: USB_STICK_WRITE_TIMEOUT_MS }
+            );
             const done = res.data.data;
             await fetchDiff();
             setCommitResult(done);
@@ -264,12 +266,16 @@ const PlayCountSync = ({ deviceId, usbRoot, usbXmlPath }) => {
                         usb_last_played: fromPc ? 0 : a.resolved_last_played,
                     });
                 });
-            const res = await api.post('/api/usb/playcount/resolve', {
-                resolutions,
-                usb_root: usbRoot,
-                usb_xml_path: usbXmlPath,
-                device_id: deviceId,
-            });
+            const res = await api.post(
+                '/api/usb/playcount/resolve',
+                {
+                    resolutions,
+                    usb_root: usbRoot,
+                    usb_xml_path: usbXmlPath,
+                    device_id: deviceId,
+                },
+                { timeout: USB_STICK_WRITE_TIMEOUT_MS }
+            );
             if (res.data?.status !== 'ok') throw new Error(res.data?.message || 'Commit failed');
             setCommitResult(res.data.data);
             setConfirmStep(0);
@@ -332,10 +338,10 @@ const PlayCountSync = ({ deviceId, usbRoot, usbXmlPath }) => {
                     </div>
 
                     <p className="text-[10px] text-ink-muted">
-                        Reads the sessions a player recorded on the stick. Count them before the
-                        next USB sync: it rewrites the stick&apos;s Device Library and empties that
-                        history. Skip this if Rekordbox already imported the history of this stick,
-                        or those plays count twice.
+                        Reads the sessions a player recorded on the stick. A USB sync empties the
+                        history list some players show, but plays you have not counted yet stay on
+                        the stick and can still be counted. Skip this if Rekordbox already imported
+                        the history of this stick, or those plays count twice.
                     </p>
 
                     {/* Error */}
