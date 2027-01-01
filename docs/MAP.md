@@ -327,6 +327,8 @@
 | `frontend/src/utils/openExternal.test.js` | node:test — `node --test frontend/src/utils/openExternal.test.js` |
 | `frontend/src/utils/playerState.js` | Mini-player decisions without the DOM (components/Player.jsx). |
 | `frontend/src/utils/playerState.test.js` | playerState: which play / pause events of the <audio> element set the button, and what the mini-player takes … |
+| `frontend/src/utils/playlistCopy.js` | "Duplizieren" in the playlist tree: a copy with the same content, or a text that says what is missing. |
+| `frontend/src/utils/playlistCopy.test.js` | Backend stand-in with the answers of app/main.py. |
 | `frontend/src/utils/playlistEntries.js` | Which stored playlist entry a table row stands for. |
 | `frontend/src/utils/playlistEntries.test.js` | playlistEntries: the visible row of a sorted or searched playlist -> its stored entry. |
 | `frontend/src/utils/pollUntil.js` | Ask `check` again until it gives a truthy result or `timeoutMs` has passed. |
@@ -622,6 +624,7 @@
 | `tests/test_phrase_db_writer.py` | Unit tests for app/phrase_db_writer.py (djmdCue memory-cue writer). |
 | `tests/test_playable_audio.py` | AIFF served as a virtual WAV (app/playable_audio.py + both stream routes). |
 | `tests/test_playcount_sync.py` | Tests for app/playcount_sync.py — USB <-> PC play-count sync engine. |
+| `tests/test_playlist_create_with_tracks.py` | ``POST /api/playlists/create`` with ``track_ids``: what "Duplizieren" relies on. |
 | `tests/test_playlist_entry_actions.py` | Remove and move act on one entry of a playlist that holds a track several times. |
 | `tests/test_playlist_tracks_light.py` | Track-list routes answer light rows by default (app/main.py ``_track_list_response``). |
 | `tests/test_popularity_engine.py` | PopularityStore tests (underground-mainstream-classifier T1-T3). |

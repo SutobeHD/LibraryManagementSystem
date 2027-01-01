@@ -3929,6 +3929,18 @@ Mini-player decisions without the DOM (components/Player.jsx).
 
 playerState: which play / pause events of the <audio> element set the button, and what the mini-player takes up again after the editor or t…
 
+### `frontend/src/utils/playlistCopy.js`
+
+"Duplizieren" in the playlist tree: a copy with the same content, or a text that says what is missing.
+
+- `PLAYLIST_COPY_TOAST_MS()` — export const PLAYLIST_COPY_TIMEOUT_MS = 20 * 60_000;
+- `PLAYLIST_COPY_GAP_MS()` — export const PLAYLIST_COPY_MAX_NAMES = 10; /** Pause before each create call.
+- `duplicatePlaylist()` — Copies a playlist, an app smart list or a folder with everything in it next to the original, as "<n…
+
+### `frontend/src/utils/playlistCopy.test.js`
+
+Backend stand-in with the answers of app/main.py.
+
 ### `frontend/src/utils/playlistEntries.js`
 
 Which stored playlist entry a table row stands for.
@@ -8238,6 +8250,19 @@ Tests for app/playcount_sync.py — USB <-> PC play-count sync engine.
 - `test_neither_side_newer_after_a_sync_is_a_conflict_not_usb()`
 - `test_pc_write_sets_dj_play_count_through_update_content()`
 - `test_diff_route_matches_live_cache_rows_by_id()`
+
+### `tests/test_playlist_create_with_tracks.py`
+
+``POST /api/playlists/create`` with ``track_ids``: what "Duplizieren" relies on.
+
+- `live()`
+- `xml()`
+- `test_live_keeps_order_and_doubles()`
+- `test_live_refused_track_is_missing_in_the_read_back()`
+- `test_live_list_inside_a_new_folder()`
+- `test_xml_keeps_order()`
+- `test_xml_double_shows_as_a_shorter_list()`
+- `test_xml_folder_copy_gets_distinct_ids()` — XML ids are ``pl_<ms>``; Python's clock on Windows moves in steps of 15.6 ms.
 
 ### `tests/test_playlist_entry_actions.py`
 
