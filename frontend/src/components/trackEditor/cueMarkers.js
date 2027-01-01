@@ -7,6 +7,12 @@ import { makeDraggable } from './markerDrag.js';
 // handles: a click jumps, a drag moves the cue.
 
 export const MEMORY_COLOR = 'rgb(255, 255, 255)';
+/** Text and icons on top of a cue colour. */
+export const MARKER_INK = '#0A0C10';
+const GRIP_PX = 6;
+const GRIP_ALPHA = 0.4;
+// A grip at the lowest zoom (10 px a second).
+const GRIP_ROOM_S = 0.6;
 const LOOP_ALPHA = 0.17;
 const FLAG_HEIGHT = 17;
 // Flag width: letter block, then the name at ~6.2 px per character (11 px font).
@@ -40,6 +46,7 @@ export function buildMarkers(items) {
             end: cue.out_ms != null && cue.out_ms > cue.in_ms ? cue.out_ms / 1000 : null,
             color: cueColor(cue),
             readonly: !!cue.readonly,
+            active_loop: !!cue.active_loop,
         }))
         .sort((a, b) => a.start - b.start || a.slot - b.slot);
 }
@@ -78,7 +85,7 @@ function buildFlag(marker) {
         display: 'flex',
         alignItems: 'center',
         background: marker.color,
-        color: '#0A0C10',
+        color: MARKER_INK,
         font: '600 11px Inter, system-ui, sans-serif',
         whiteSpace: 'nowrap',
         borderRadius: '0 2px 2px 0',
@@ -122,14 +129,44 @@ function buildTriangle(marker) {
     return box;
 }
 
+// What the pointer can grab at either end of a loop, beside it: a short loop is only a few
+// px wide. Close to the ends of the track there is no room outside, then it lies inside.
+function buildGrip(marker, edge) {
+    const isIn = edge === 'in';
+    const grip = div({
+        position: 'absolute',
+        top: '0',
+        width: `${GRIP_PX}px`,
+        height: '100%',
+        background: withAlpha(marker.color, GRIP_ALPHA),
+        cursor: 'ew-resize',
+        pointerEvents: 'auto',
+        // Below the flags and triangles.
+        zIndex: '4',
+    });
+    grip.title = `Loop ${isIn ? 'start' : 'end'} - drag to change (Alt: off the grid)`;
+    const place = (start, end, duration) => {
+        const inside = isIn ? start < GRIP_ROOM_S : end > duration - GRIP_ROOM_S;
+        grip.style[isIn ? 'left' : 'right'] = inside ? '0' : 'auto';
+        grip.style[isIn ? 'right' : 'left'] = inside ? 'auto' : '100%';
+    };
+    return { grip, place };
+}
+
 /**
  * Draws the markers on the regions plugin of a wave that is `ready` (before that a
  * region lands at 0). Returns `{ showNames(fitIds), clear() }`.
  *
  * `onJump(marker)` is a click on a handle, `onMove(marker, time)` the release of a drag;
- * `timeAt`, `snap`, `onStart` and `onEnd` are those of makeDraggable.
+ * `timeAt`, `snap`, `onStart` and `onEnd` are those of makeDraggable. The edges of a loop
+ * have their own handles: `snapEdge(marker, edge, time, free)` and `onEdge(marker, edge,
+ * time)`, `edge` being 'in' or 'out'; `duration` is the length of the wave.
  */
-export function drawMarkers(regions, markers, { onJump, onMove, ...drag }) {
+export function drawMarkers(
+    regions,
+    markers,
+    { onJump, onMove, onEdge, snapEdge, duration, ...drag }
+) {
     const names = new Map();
     const drawn = [];
     const cancels = [];
@@ -177,6 +214,28 @@ export function drawMarkers(regions, markers, { onJump, onMove, ...drag }) {
                 onClick: () => onJump(m),
             })
         );
+        if (!area?.element) continue;
+        for (const edge of ['in', 'out']) {
+            const { grip, place } = buildGrip(m, edge);
+            place(m.start, m.end, duration);
+            area.element.append(grip);
+            cancels.push(
+                makeDraggable(grip, {
+                    ...drag,
+                    start: edge === 'in' ? m.start : m.end,
+                    snap: (time, free) => snapEdge(m, edge, time, free),
+                    show(time) {
+                        const start = edge === 'in' ? time : m.start;
+                        const end = edge === 'in' ? m.end : time;
+                        area.setOptions({ start, end });
+                        if (edge === 'in') line.setOptions({ start, end: start });
+                        place(start, end, duration);
+                    },
+                    onDrop: (time) => onEdge(m, edge, time),
+                    onClick: () => onJump(m),
+                })
+            );
+        }
     }
     return {
         showNames(fit) {

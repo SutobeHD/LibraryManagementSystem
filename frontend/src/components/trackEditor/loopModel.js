@@ -80,8 +80,31 @@ export function resizeLoop(beats, loop, dir, duration) {
     const now = loopBeats(beats, loop);
     if (now === null) return { error: 'Beat loops need a beatgrid' };
     const length = Math.min(32, Math.max(0.5, dir > 0 ? now * 2 : now / 2));
+    // Past the longest or the shortest one already: "twice" must not make it shorter.
+    if (dir > 0 ? length <= now : length >= now) return { loop, length: now };
     const { loop: next, error } = beatLoop(beats, loop.in, length, duration);
     return error ? { error } : { loop: { ...next, on: loop.on }, length };
+}
+
+const msBetween = (from, to) => Math.round(to * MS) - Math.round(from * MS);
+
+/**
+ * Where the dragged edge of a stored loop goes for the pointer at `time`: with a grid the
+ * nearest beat on its side of the `other` edge, with `free` or without a grid any time at
+ * least 1 ms away from it. `start` is where the edge was: it stays there when nothing fits.
+ */
+export function loopEdgeAt(beats, { edge, start, other }, time, { free, duration }) {
+    const isOut = edge === 'out';
+    const fits = (t) =>
+        t >= 0 && t <= duration && (isOut ? msBetween(other, t) : msBetween(t, other)) >= 1;
+    if (!free && beats?.length) {
+        const allowed = beats.filter((b) => fits(b.time));
+        return allowed.length ? nearestBeat(allowed, time) : start;
+    }
+    const at = isOut
+        ? Math.min(Math.max(time, other + 1 / MS), duration)
+        : Math.max(Math.min(time, other - 1 / MS), 0);
+    return fits(at) ? at : start;
 }
 
 /** In at `time`. An Out that is not after it is dropped, and the loop switched off. */

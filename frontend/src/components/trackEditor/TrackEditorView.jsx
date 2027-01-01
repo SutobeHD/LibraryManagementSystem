@@ -5,11 +5,23 @@ import { createPlayheadStore } from '../../audio/dawState/playheadStore';
 import { TRACK_EDITOR_ZOOM_DEFAULT, TRACK_EDITOR_ZOOM_STEPS } from '../../config/constants';
 import { onLibraryTracksChanged } from '../../utils/libraryEvents';
 import { announceSoundStart } from '../../utils/soundEvents';
+import { useContextMenu } from '../shared/ContextMenu';
 import { useToast } from '../ToastContext';
 import CueList from './CueList';
 import CuePads from './CuePads';
 import { buildMarkers } from './cueMarkers';
-import { MEMORY_SLOT, addCue, moveCue, newCueId, removeCue } from './cueModel';
+import { cueMenuItems } from './cueMenus';
+import {
+    MEMORY_SLOT,
+    addCue,
+    moveCue,
+    newCueId,
+    removeCue,
+    renameCue,
+    resizeCue,
+    setActiveLoop,
+    setCueSlot,
+} from './cueModel';
 import EditorHeader from './EditorHeader';
 import { stepTime } from './editorKeys';
 import {
@@ -17,6 +29,7 @@ import {
     cueNotice,
     editStatus,
     editorTrackId,
+    formatClock,
     gridEntries,
     gridNotice,
     libraryKeyOf,
@@ -43,11 +56,13 @@ import { isEditorList } from './openTrackEditor';
 import TrackWaveform from './TrackWaveform';
 import TransportBar from './TransportBar';
 import { useCueEditing } from './useCueEditing';
-import { useLostEdits } from './useLostEdits';
+import { useEarlierEdits } from './useEarlierEdits';
 import { useEditedTracks } from './useEditedTracks';
+import { useLostEdits } from './useLostEdits';
 import { useTrackEditorKeys } from './useTrackEditorKeys';
 import { useTrackEdits } from './useTrackEdits';
 
+const NO_CUE = { track: '', id: '' };
 const VOLUME_KEY = 'rb_volume';
 const readVolume = () => {
     const saved = parseFloat(localStorage.getItem(VOLUME_KEY));
@@ -72,7 +87,7 @@ const WaveMessage = ({ text, onRetry }) => (
 
 /**
  * Track-Editor page: one library track with its Rekordbox cues, loops and beatgrid,
- * and the track list below. Cues and loops can be set, moved and removed; every change is
+ * and the track list below. Cues and loops can be set, moved, named and removed; every change is
  * saved in this app by itself (editorStore.js), never in Rekordbox or on a stick.
  *
  * `request` is the last `{ track, tracks, playlistId }` of openTrackEditor; the page
@@ -99,7 +114,9 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
     const [follow, setFollow] = useState(true);
     const [volume, setVolume] = useState(readVolume);
     // The cue Delete removes, and the loop: each belongs to one track or wave.
-    const [selection, setSelection] = useState({ track: '', id: '' });
+    const [selection, setSelection] = useState(NO_CUE);
+    // The cue whose name is a text field right now.
+    const [renamed, setRenamed] = useState(NO_CUE);
     const [loopState, setLoopState] = useState({ key: '', loop: NO_LOOP });
     const [beatLength, setBeatLength] = useState(BEAT_LOOP_DEFAULT);
     const toast = useToast();
@@ -197,7 +214,7 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
     const grid = useMemo(() => gridEntries(gridPart), [gridPart]);
 
     useLostEdits(library, active);
-    const edited = useEditedTracks(library, libraryKey);
+    const { edited, rows: storedRows } = useEditedTracks(library, libraryKey);
     const editing = useCueEditing({
         trackId,
         title: info?.title || track?.Title,
@@ -208,8 +225,23 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
         damagedRev: status === 'error' && !entry?.part ? (edited.get(trackId)?.rev ?? null) : null,
         reload,
     });
+    const leftRows = useEarlierEdits(
+        {
+            library,
+            trackId,
+            path: info?.path,
+            durationS: info?.duration_s,
+            free: active && editable && !entry.dirty && entry.part?.source !== 'app',
+            change: editing.change,
+        },
+        storedRows,
+        edited
+    );
     const selectedId = selection.track === trackId ? selection.id : '';
     const select = (id) => setSelection({ track: trackId, id });
+    const canChange = (id) => editable && !!items?.some((c) => c.id === id && !c.readonly);
+    if (renamed.id && (renamed.track !== trackId || !canChange(renamed.id))) setRenamed(NO_CUE);
+    const cueMenu = useContextMenu();
     const loop = loopState.key === waveKey ? loopState.loop : NO_LOOP;
     const setLoop = (next) => setLoopState({ key: waveKey, loop: next });
 
@@ -281,6 +313,47 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
         editing.change((list) => moveCue(list, marker.id, time * 1000, info.duration_s));
     };
 
+    const moveEdge = (marker, edge, time) => {
+        select(marker.id);
+        editing.change((list) => resizeCue(list, marker.id, edge, time * 1000, info.duration_s));
+    };
+    const rename = (id) => {
+        if (!canChange(id)) return;
+        cueMenu.close();
+        select(id);
+        setRenamed({ track: trackId, id });
+    };
+    const renaming = renamed.id && {
+        id: renamed.id,
+        // As stored: the markers carry a trimmed one.
+        name: items?.find((c) => c.id === renamed.id)?.name || '',
+        onSave: (name) => {
+            setRenamed(NO_CUE);
+            editing.change((list) => renameCue(list, renamed.id, name, info.duration_s));
+        },
+        onCancel: () => setRenamed(NO_CUE),
+    };
+    const openCueMenu = (e, m) => {
+        const header = [m.letter, m.name || formatClock(m.start)].filter(Boolean).join('  ');
+        if (cueMenu.open(e, m.id, header)) select(m.id);
+    };
+    const cueMenuOf = (id) => {
+        const marker = markers.find((m) => m.id === id);
+        if (!marker) return null;
+        const put = (edit) => editing.change((list) => edit(list, info.duration_s));
+        return cueMenuItems(marker, {
+            markers,
+            editable,
+            actions: {
+                jump,
+                rename,
+                remove,
+                toSlot: (cueId, slot) => put((list, s) => setCueSlot(list, cueId, slot, s)),
+                setActive: (cueId, on) => put((list, s) => setActiveLoop(list, cueId, on, s)),
+            },
+        });
+    };
+
     const applyLoop = ({ loop: next, error }) => {
         if (error) toast.error(error);
         else setLoop(next);
@@ -303,7 +376,20 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
         const wave = waveRef.current;
         applyLoop(beatLoop(wave.getBeats(), pointNow(), beatLength, wave.getDuration()));
     };
+    const changeStoredLength = (marker, dir) => {
+        const wave = waveRef.current;
+        const stored = { in: marker.start, out: marker.end, on: false };
+        const { loop: next, error } = resizeLoop(wave.getBeats(), stored, dir, wave.getDuration());
+        if (error) toast.error(error);
+        else if (next !== stored) moveEdge(marker, 'out', next.out);
+    };
+    // The loop that plays, else the selected stored one, else the one of the page.
     const changeLength = (dir) => {
+        const marker = markers.find((m) => m.id === selectedId && m.end !== null);
+        if (!loop.on && marker && canChange(marker.id)) {
+            changeStoredLength(marker, dir);
+            return;
+        }
         if (loop.out === null) {
             setBeatLength((n) => stepLength(n, dir));
             return;
@@ -354,6 +440,9 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                 break;
             case 'remove':
                 if (markers.some((m) => m.id === selectedId)) remove(selectedId);
+                break;
+            case 'rename':
+                rename(selectedId);
                 break;
             case 'undo':
                 editing.undo();
@@ -410,6 +499,8 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                 }
                 onJump={jump}
                 onMove={move}
+                onEdge={moveEdge}
+                onZoomTo={setZoom}
                 onRetry={startOver}
             />
         );
@@ -483,6 +574,9 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                         onJump={jump}
                         onSet={setCue}
                         onClear={clearSlot}
+                        renaming={renaming}
+                        onRename={rename}
+                        onMenu={openCueMenu}
                     />
                 )}
                 {track && (
@@ -493,6 +587,9 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                         selectedId={selectedId}
                         onJump={jump}
                         onRemove={remove}
+                        renaming={renaming}
+                        onRename={rename}
+                        onMenu={openCueMenu}
                     />
                 )}
                 <EditorTrackList
@@ -503,11 +600,14 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                     markedId={trackId}
                     markedRow={openRow}
                     edited={edited}
+                    leftRows={leftRows}
+                    active={active}
                     onOpen={openFromList}
                     onOpenStudio={onOpenStudio}
                     onSorted={setSorted}
                 />
             </div>
+            {cueMenu.render(cueMenuOf)}
         </div>
     );
 };

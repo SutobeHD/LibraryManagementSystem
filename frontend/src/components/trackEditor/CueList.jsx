@@ -1,13 +1,28 @@
 import React from 'react';
 import { Repeat, Trash2 } from 'lucide-react';
+import ActiveLoopBadge from './ActiveLoopBadge';
+import CueNameField from './CueNameField';
 import { HOT_CUE_SLOTS } from './cueModel';
 import { formatClock } from './editorModel';
+import { useCueClicks } from './useCueClicks';
 
 /**
  * Memory cues and memory loops, plus hot cues past H that have no pad. A click jumps and
- * selects; the bin of the selected row removes it (`onRemove(id)`).
+ * selects; the bin of the selected row removes it (`onRemove(id)`). `renaming`,
+ * `onRename` and `onMenu` as in CuePads.
  */
-const CueList = ({ markers, notice, locked, selectedId, onJump, onRemove }) => {
+const CueList = ({
+    markers,
+    notice,
+    locked,
+    selectedId,
+    renaming,
+    onJump,
+    onRemove,
+    onRename,
+    onMenu,
+}) => {
+    const clicks = useCueClicks(onRename);
     const rows = markers.filter((m) => m.kind === 'memory' || m.slot >= HOT_CUE_SLOTS);
     return (
         <section className="w-[260px] shrink-0 flex flex-col border-r border-line-subtle">
@@ -20,15 +35,24 @@ const CueList = ({ markers, notice, locked, selectedId, onJump, onRemove }) => {
                 <div className="flex-1 min-h-0 overflow-y-auto">
                     {rows.map((m) => {
                         const selected = m.id === selectedId;
+                        const isRenamed = m.id === renaming?.id;
+                        // A field inside of a button would press it with Space.
+                        const Row = isRenamed ? 'div' : 'button';
+                        const actions = isRenamed
+                            ? {}
+                            : {
+                                  type: 'button',
+                                  'aria-pressed': selected,
+                                  ...clicks(m.id, () => onJump(m)),
+                              };
                         return (
                             <div
                                 key={m.id}
+                                onContextMenu={isRenamed ? undefined : (e) => onMenu(e, m)}
                                 className={`h-6 flex items-center border-b border-line-subtle ${selected ? 'bg-mx-selected' : 'hover:bg-mx-hover'}`}
                             >
-                                <button
-                                    type="button"
-                                    aria-pressed={selected}
-                                    onClick={() => onJump(m)}
+                                <Row
+                                    {...actions}
                                     className="flex-1 min-w-0 h-full pl-[10px] pr-1 flex items-center gap-2 text-left text-[11px]"
                                 >
                                     <span className="w-3 shrink-0 flex justify-center font-semibold">
@@ -50,8 +74,17 @@ const CueList = ({ markers, notice, locked, selectedId, onJump, onRemove }) => {
                                             {(m.end - m.start).toFixed(2)} s
                                         </span>
                                     )}
-                                    <span className="truncate text-ink-primary">{m.name}</span>
-                                </button>
+                                    {isRenamed ? (
+                                        <CueNameField {...renaming} />
+                                    ) : (
+                                        <span className="truncate text-ink-primary">{m.name}</span>
+                                    )}
+                                    <ActiveLoopBadge
+                                        marker={m}
+                                        label="Active"
+                                        className="ml-auto"
+                                    />
+                                </Row>
                                 {selected && !m.readonly && (
                                     <button
                                         type="button"

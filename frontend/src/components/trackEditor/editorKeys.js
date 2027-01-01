@@ -30,6 +30,7 @@ export function editorKeyAction(e) {
     }
     if (e.key in ZOOM_KEYS) return { type: 'zoom', dir: ZOOM_KEYS[e.key] };
     if (e.key === 'Delete') return { type: e.repeat ? 'none' : 'remove' };
+    if (e.key === 'F2') return { type: e.repeat ? 'none' : 'rename' };
     if (letter in LETTER_KEYS) return { type: e.repeat ? 'none' : LETTER_KEYS[letter] };
     return null;
 }

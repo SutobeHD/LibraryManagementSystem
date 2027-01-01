@@ -13,7 +13,14 @@ export const editLibraryOf = (status) =>
 export const fetchTrackEdits = async (trackId, config) =>
     (await api.get(urlOf(trackId), config)).data;
 
-/** All stored edits of the open library: `{ content_id, parts: [{ part, rev }] }`. */
+/** The stored cue edit alone, also of a track that has left the library: `{ items, rev, path }`. */
+export const fetchStoredCues = async (trackId, config) =>
+    (await api.get(`${urlOf(trackId)}/cues`, config)).data;
+
+/**
+ * All stored edits of the open library:
+ * `{ content_id, parts: [{ part, rev, updated_at }], title, artist, path, in_library }`.
+ */
 export const fetchEditedTracks = async (config) => (await api.get('/api/track-edits', config)).data;
 
 /** What the save queue needs; every call but `library` answers the new cues part. */

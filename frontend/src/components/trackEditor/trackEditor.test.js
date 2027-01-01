@@ -11,6 +11,7 @@ import { editorKeyAction, focusIsElsewhere, stepTime } from './editorKeys.js';
 import {
     canEditCues,
     cueNotice,
+    earlierEdit,
     editStatus,
     failedRead,
     editedTracks,
@@ -22,6 +23,7 @@ import {
     gridNotice,
     isBaseChanged,
     isSettled,
+    leftBehind,
     libraryKeyOf,
     libraryStep,
     needsPoll,
@@ -33,6 +35,7 @@ import {
     withLocalCues,
 } from './editorModel.js';
 import { makeDraggable } from './markerDrag.js';
+import { anchorScroll, wheelNotch, zoomStep } from './wheelZoom.js';
 import { isEditorList, onOpenTrackEditor, openTrackEditor } from './openTrackEditor.js';
 
 const key = (over) => ({ key: '', code: '', ...over });
@@ -74,7 +77,14 @@ test('keys: letters by key, digits by code, modifiers are left alone', () => {
 });
 
 test('keys: cues, loops, undo and redo; a held key does its thing once', () => {
-    const single = { m: 'memory', i: 'loopIn', O: 'loopOut', l: 'loop', Delete: 'remove' };
+    const single = {
+        m: 'memory',
+        i: 'loopIn',
+        O: 'loopOut',
+        l: 'loop',
+        Delete: 'remove',
+        F2: 'rename',
+    };
     for (const [name, type] of Object.entries(single)) {
         assert.deepEqual(editorKeyAction(key({ key: name })), { type });
         assert.deepEqual(editorKeyAction(key({ key: name, repeat: true })), { type: 'none' });
@@ -551,4 +561,76 @@ test('page: a backend that goes away leaves the loaded track and its cues on scr
     assert.equal(failedRead(loaded, '2', 1, answered(500)).status, 'error');
     assert.equal(failedRead(none, '1', 0, answered(503, 'library is loading')).status, 'loading');
     assert.equal(failedRead(none, '1', 0, answered(503, 'no library is loaded')).status, 'error');
+});
+
+test('Ctrl+wheel: a notch is one step, small touchpad moves add up', () => {
+    const run = (...deltas) => {
+        let sum = 0;
+        return deltas.map((deltaY) => {
+            const res = wheelNotch(sum, { deltaY });
+            sum = res.sum;
+            return res.dir;
+        });
+    };
+    assert.deepEqual(run(-100, -100, 100), [1, 1, -1]);
+    assert.deepEqual(run(-12, -12, -12, -12), [0, 0, 1, 0]);
+    assert.deepEqual(run(-20, 20, 20), [0, 0, -1], 'another direction starts again');
+    assert.equal(wheelNotch(0, { deltaY: 3, deltaMode: 1 }).dir, -1);
+    assert.equal(wheelNotch(0, { deltaY: 0, deltaMode: 1 }).dir, 0);
+    const steps = [10, 25, 50];
+    assert.deepEqual(
+        [zoomStep(steps, 25, 1), zoomStep(steps, 50, 1), zoomStep(steps, 10, -1)],
+        [50, 50, 10]
+    );
+});
+
+test('Ctrl+wheel: the time under the pointer stays there', () => {
+    // 100 s at 50 px/s.
+    assert.equal(anchorScroll({ time: 40, x: 300 }, 100, 5000), 1700);
+    assert.equal(anchorScroll({ time: 1, x: 300 }, 100, 5000), 0);
+    assert.equal(anchorScroll({ time: 100, x: 800 }, 100, 5000), 4200);
+    // A short track fills the view: it is wider than its zoom says.
+    assert.equal(anchorScroll({ time: 2, x: 400 }, 4, 800), 0);
+    assert.equal(anchorScroll({ time: 0, x: 0 }, 0, 800), 0);
+});
+
+const stored = (content_id, path, over) => ({
+    content_id,
+    parts: [{ part: 'cues', rev: 1, updated_at: over?.at || '2026-01-01T00:00:00Z' }],
+    path,
+    in_library: false,
+    ...over,
+});
+
+test('earlier entry: same file under another id, the newest edit of several', () => {
+    const rows = [
+        stored('1', 'C:\\Tracks\\a.mp3'),
+        stored('2', 'c:/tracks/A.mp3', { at: '2026-03-01T00:00:00Z' }),
+        stored('3', 'C:/tracks/a.mp3', { at: '2026-09-01T00:00:00Z', in_library: true }),
+        stored('4', 'C:/tracks/b.mp3', { parts: [{ part: 'grid', rev: 1 }] }),
+        stored('5', ''),
+        stored('6', 'soundcloud:tracks:1'),
+    ];
+    assert.equal(earlierEdit(rows, 'C:/Tracks/a.mp3')?.content_id, '2');
+    assert.equal(earlierEdit(rows.slice(0, 1), 'C:/Tracks/a.mp3')?.content_id, '1');
+    for (const path of ['C:/tracks/b.mp3', '', undefined, 'soundcloud:tracks:1', 'C:/x.mp3'])
+        assert.equal(earlierEdit(rows, path), null);
+});
+
+test('footer: edits without a track, not those taken over', () => {
+    const rows = [
+        stored('1', 'C:/a.mp3'),
+        stored('2', 'C:/b.mp3'),
+        stored('3', 'c:/B.mp3', { in_library: true }),
+        stored('4', ''),
+        stored(5, 'C:/c.mp3'),
+    ];
+    const ids = (taken, edited) =>
+        leftBehind(rows, new Map(taken), new Map(edited.map((id) => [id, {}]))).map(
+            (r) => r.content_id
+        );
+    assert.deepEqual(ids([], ['3']), ['1', '4', 5]);
+    assert.deepEqual(ids([['5', ['7', '8']]], ['3', '8']), ['1', '4']);
+    // Undone or discarded since: the old edit has no track again.
+    assert.deepEqual(ids([['5', ['7', '8']]], []), ['1', '2', '4', 5]);
 });

@@ -376,6 +376,31 @@ def get_edits(tid: str) -> dict[str, Any]:
     }
 
 
+@router.get("/{tid}/{part}")
+def get_stored_edit(tid: str, part: PartName) -> dict[str, Any]:
+    """The stored edit of one part alone, also of a track that has left the library.
+
+    The page offers it for the same file under a new id; 404 without a live edit.
+    """
+    with _library() as lib:
+        pass
+    with _store_errors():
+        row = schema.get_row(lib, tid, part)
+    edit = _edit(row)
+    if row is None or edit is None:
+        raise HTTPException(status_code=404, detail=f"no saved {part} edit for track {tid}")
+    return {
+        "content_id": row.content_id,
+        "part": row.part,
+        "rev": row.rev,
+        "updated_at": row.updated_at,
+        "title": row.title,
+        "artist": row.artist,
+        "path": row.path,
+        "items": edit.items,
+    }
+
+
 @router.put("/{tid}/cues", dependencies=[Depends(require_session)])
 def put_cues(tid: str, req: CuesPut) -> dict[str, Any]:
     """Save the whole cue list of a track; answers the new state of the part."""

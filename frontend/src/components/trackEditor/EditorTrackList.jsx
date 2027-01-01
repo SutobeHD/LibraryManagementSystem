@@ -5,6 +5,7 @@ import { onLibraryTracksChanged } from '../../utils/libraryEvents';
 import { SEARCH_SYNTAX_HINT, filterTracks } from '../../utils/trackSearch';
 import TrackTable from '../TrackTable';
 import { editorTrackId, flattenPlaylists } from './editorModel';
+import LeftTracks from './LeftTracks';
 import { EDITOR_LIST_PREFIX } from './openTrackEditor';
 
 export const COLLECTION = 'collection';
@@ -32,7 +33,8 @@ const EditDot = ({ mark }) => {
 /**
  * Track list of the page: the Collection, one playlist, or the list a track was opened
  * from elsewhere (`opened`: `{ tracks, playlistId, serial }`). `libraryKey` is '' until a library
- * is loaded and changes with it. `edited` is the Map of useEditedTracks.
+ * is loaded and changes with it. `edited` is the Map of useEditedTracks, `leftRows` are its
+ * rows without a track. `active` is false while the page is hidden.
  */
 const EditorTrackList = ({
     libraryKey,
@@ -42,6 +44,8 @@ const EditorTrackList = ({
     markedId,
     markedRow,
     edited,
+    leftRows,
+    active,
     onOpen,
     onOpenStudio,
     onSorted,
@@ -216,6 +220,7 @@ const EditorTrackList = ({
                     </p>
                 )}
             </div>
+            <LeftTracks rows={leftRows} active={active} />
         </section>
     );
 };
