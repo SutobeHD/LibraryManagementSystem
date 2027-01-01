@@ -1560,6 +1560,29 @@ MAX_PARALLEL_ANALYSES = 1
 LINK_SETTLE_S = 1.0
 LINK_GAP_S = 0.05
 
+# The task list goes out whole with every poll: all running tasks stay, of the finished
+# ones only the newest (app/import_tracker.py keeps as many).
+MAX_FINISHED_TASKS = 500
+# Same set as TERMINAL_TASK_STATES in frontend/src/hooks/useTaskPolling.js.
+TERMINAL_TASK_STATES = frozenset(
+    {
+        "Completed",
+        "Failed",
+        "Error",
+        "Analysis Failed",
+        "Import Failed",
+        "Skipped",
+        "Linked",
+        "Duplicate",
+    }
+)
+
+
+def _ended_at(task: dict) -> float:
+    """When a finished task ended: the time of its last stage."""
+    history = task.get("stage_history") or [{}]
+    return float(history[-1].get("ts") or task.get("start_time") or 0.0)
+
 
 class SoundCloudDownloader:
     """
@@ -1576,6 +1599,8 @@ class SoundCloudDownloader:
     """
 
     def __init__(self) -> None:
+        # Read without the lock (GET /api/soundcloud/tasks): this dict never changes size and
+        # a task in it never changes; writers put new dicts in place under the lock.
         self.tasks: dict[str, dict] = {}
         self._lock = threading.Lock()
         self._downloads = SlotQueue("sc-dl", MAX_PARALLEL_DOWNLOADS)
@@ -2535,24 +2560,43 @@ class SoundCloudDownloader:
 
     def _set_task(self, task_id: str, data: dict) -> None:
         with self._lock:
-            self.tasks[task_id] = data
+            self.tasks = {**self.tasks, task_id: data}
+            if data.get("status") in TERMINAL_TASK_STATES:
+                self._drop_old_finished(task_id)
 
     def _update_task(self, task_id: str, **kwargs) -> None:
         with self._lock:
-            if task_id in self.tasks:
-                # Capture stage transitions in history for UI timeline
-                if "status" in kwargs:
-                    new_stage = kwargs["status"]
-                    cur = self.tasks[task_id]
-                    last = cur.get("stage_history", [])[-1:] or [{}]
-                    if last[0].get("stage") != new_stage:
-                        cur.setdefault("stage_history", []).append(
-                            {
-                                "stage": new_stage,
-                                "ts": time.time(),
-                            }
-                        )
-                self.tasks[task_id].update(kwargs)
+            cur = self.tasks.get(task_id)
+            if cur is None:
+                return
+            task = {**cur, **kwargs}
+            # Capture stage transitions in history for UI timeline
+            if "status" in kwargs:
+                new_stage = kwargs["status"]
+                history = cur.get("stage_history", [])
+                if not history or history[-1].get("stage") != new_stage:
+                    task["stage_history"] = [*history, {"stage": new_stage, "ts": time.time()}]
+            self.tasks[task_id] = task
+            if kwargs.get("status") in TERMINAL_TASK_STATES:
+                self._drop_old_finished(task_id)
+
+    def _drop_old_finished(self, just_ended: str) -> None:
+        """Keep the newest ``MAX_FINISHED_TASKS`` finished tasks. The caller holds the lock.
+
+        ``just_ended`` always stays, also when the clock was set back: the page has to see
+        every task once as finished.
+        """
+        finished = [
+            task_id
+            for task_id, task in self.tasks.items()
+            if task_id != just_ended and task.get("status") in TERMINAL_TASK_STATES
+        ]
+        excess = len(finished) + 1 - MAX_FINISHED_TASKS
+        if excess <= 0:
+            return
+        finished.sort(key=lambda task_id: _ended_at(self.tasks[task_id]))
+        dropped = set(finished[:excess])
+        self.tasks = {k: v for k, v in self.tasks.items() if k not in dropped}
 
     def get_task_status(self, task_id: str) -> dict | None:
         with self._lock:
@@ -2563,23 +2607,23 @@ class SoundCloudDownloader:
 
         Called after the user applied a recognizer suggestion or undid one (artist hub
         T-31); ``recognition.applied`` tells the Download Manager which names won. The
-        recognition dict is replaced, not mutated: ``GET /api/soundcloud/tasks`` serialises
-        these dicts outside the lock. Returns the number of tasks touched.
+        task and its recognition dict are replaced, not mutated: ``GET /api/soundcloud/tasks``
+        serialises these dicts outside the lock. Returns the number of tasks touched.
         """
         sc_id = str(sc_track_id)
         touched = 0
         with self._lock:
-            for task in self.tasks.values():
-                if str(task.get("sc_track_id")) != sc_id:
+            for task_id, cur in list(self.tasks.items()):
+                if str(cur.get("sc_track_id")) != sc_id:
                     continue
-                task["artist"] = artist
-                task["title"] = title
-                recognition = task.get("recognition")
+                task = {**cur, "artist": artist, "title": title}
+                recognition = cur.get("recognition")
                 if isinstance(recognition, dict):
                     task["recognition"] = {
                         **recognition,
                         "applied": {"artist": artist, "title": title},
                     }
+                self.tasks[task_id] = task
                 touched += 1
         return touched
 

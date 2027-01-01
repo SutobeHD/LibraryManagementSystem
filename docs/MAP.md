@@ -644,6 +644,7 @@
 | `tests/test_sc_playlist_queue.py` | A playlist download: limited parallel work, no second import, SoundCloud's order. |
 | `tests/test_sc_playlist_sync.py` | SoundCloud playlist sync: findings of the PC test on the real library (2026-11-29). |
 | `tests/test_sc_sync_missing.py` | SoundCloud sync: which tracks are missing, all likes, and the true reason of a failed fetch. |
+| `tests/test_sc_task_list_limit.py` | The list of SoundCloud download tasks stays bounded and is safe to read without the lock. |
 | `tests/test_security_compare.py` | Tests for ``app/security_compare.py::safe_compare``. |
 | `tests/test_security_hotfixes.py` | Regression tests for the 5 security hotfixes in commit e3a5ae8. |
 | `tests/test_services.py` | Tests for `app/services.py`. |
