@@ -45,7 +45,9 @@ export const createRowAnnouncer =
  * `(start, { changed, onProgress, isCancelled }) => Promise<{ start, result }>`: starts a
  * backend job and polls it to its end. `start()` resolves to the route's answer with the
  * `job_id`; `changed()` runs once after the end, also after an error, because a part may be
- * written by then, and never when `start` was refused.
+ * written by then, and never when `start` was refused (4xx). A start without an answer
+ * (timeout, 5xx) may have begun the job: it is announced at once, but without a `job_id`
+ * nobody can wait for its end, so rows written later stay old.
  *
  * A caller that is gone (`isCancelled`) gets no more progress and `result: null`, but the
  * job is still watched: it goes on writing, and the other views are still there.
@@ -76,7 +78,13 @@ export const createJobRunner = ({ readJob, sleep, maxFailures }) => {
 
     return async (startJob, { changed, onProgress, isCancelled }) => {
         const isGone = () => Boolean(isCancelled?.());
-        const start = await startJob();
+        let start;
+        try {
+            start = await startJob();
+        } catch (e) {
+            if (!isRefused(e)) await changed();
+            throw e;
+        }
         let result;
         try {
             result = await watch(start.job_id, (job) => {

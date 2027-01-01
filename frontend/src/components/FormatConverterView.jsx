@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import { announceRollback } from '../api/announceRows';
 import api from '../api/api';
-import { TOAST_DURATION_LONG_MS } from '../config/constants';
+import { FORMAT_SWAP_ROLLBACK_TIMEOUT_MS, TOAST_DURATION_LONG_MS } from '../config/constants';
 import { useTaskPolling } from '../hooks/useTaskPolling';
 import { useToast } from './ToastContext';
 import { confirmModal } from './ConfirmModal';
@@ -263,9 +263,11 @@ const FormatConverterView = () => {
         if (!ok) return;
         setRollbackLoading(true);
         try {
-            const res = await api.post('/api/library/format-swap/rollback', {
-                manifest_filename: rollbackTarget,
-            });
+            const res = await api.post(
+                '/api/library/format-swap/rollback',
+                { manifest_filename: rollbackTarget },
+                { timeout: FORMAT_SWAP_ROLLBACK_TIMEOUT_MS }
+            );
             announceRollback();
             const { kind, message } = rollbackToast(res.data);
             if (kind === 'success') {

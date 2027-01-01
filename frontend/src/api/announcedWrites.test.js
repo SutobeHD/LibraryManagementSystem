@@ -135,6 +135,14 @@ test('a refused start announces nothing', async () => {
     assert.deepEqual([s.announced, s.reads, s.polls], [[], 0, 0]);
 });
 
+test('a start without an answer may have begun the job: announced once, still fails', async () => {
+    for (const start of [new Error('timeout of 10000ms exceeded'), answered(500)]) {
+        const s = fixer([], { start });
+        await assert.rejects(s.run(['1']), start);
+        assert.deepEqual([s.announced.length, s.polls], [1, 0]);
+    }
+});
+
 test('rows that cannot be read: announced without them, the job result stays', async () => {
     for (const tracks of [answered(500), { detail: 'no list' }]) {
         const s = fixer([DONE], { tracks });
@@ -185,5 +193,7 @@ test('the converter announces after the rollback request and after its error', (
     const rollback = view.slice(view.indexOf('const runRollback'), view.indexOf('const isExport'));
     const [request, failure] = rollback.split('} catch (err) {');
     assert.match(request, /format-swap\/rollback'[\s\S]*announceRollback\(\);/);
+    // The announcement follows the real end, not the 10 s default of the axios client.
+    assert.match(request, /timeout: FORMAT_SWAP_ROLLBACK_TIMEOUT_MS/);
     assert.match(failure, /announceRollback\(err\);/);
 });

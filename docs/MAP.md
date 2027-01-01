@@ -229,6 +229,7 @@
 | `frontend/src/components/daw/useDawKeyhandlers.js` | useDawKeyhandlers — Pure key-event handlers for the DJ Edit DAW. |
 | `frontend/src/components/daw/useDawProject.js` | useDawProject — Project persistence hook for the DJ Edit DAW Owns: • File input ref used by the hidden <input… |
 | `frontend/src/components/daw/useDawShortcuts.js` | useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW. |
+| `frontend/src/components/daw/useOpenTrackRefresh.js` | What the loader takes from a library row -> the editor's name for it (useTrackLoader.js). |
 | `frontend/src/components/daw/usePlayheadClock.js` | usePlayheadClock — owns the live playhead store for one DAW instance. |
 | `frontend/src/components/daw/useTrackLoader.js` | useTrackLoader — Effect hook that hydrates DAW state when activeTrack changes. |
 | `frontend/src/components/daw/useUnsavedGuard.js` | useUnsavedGuard — asks before unsaved edits are replaced by another track or project. |

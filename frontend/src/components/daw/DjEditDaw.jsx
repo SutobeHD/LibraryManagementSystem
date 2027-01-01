@@ -36,12 +36,11 @@ import useDawProject from './useDawProject';
 import useDawKeyhandlers from './useDawKeyhandlers';
 import useDawShortcuts from './useDawShortcuts';
 import useTrackLoader from './useTrackLoader';
+import useOpenTrackRefresh from './useOpenTrackRefresh';
 import { usePlayheadClock } from './usePlayheadClock';
 import useLoadedRow from '../../hooks/useLoadedRow';
-import { onLibraryTracksChanged } from '../../utils/libraryEvents';
 import { log } from '../../utils/log';
 import { onOtherSoundStart } from '../../utils/soundEvents';
-import { refreshTrack } from '../../utils/trackRefresh';
 
 const DawScrollbar = lazy(() => import('./DawScrollbar'));
 
@@ -118,26 +117,8 @@ const DjEditDaw = ({
         if (pickedTrack) pickTrack(pickedTrack).then(() => onTrackTaken?.(pickedTrack));
     }, [pickedTrack]);
 
-    // Smart Rename moved the open file: export and save need its new path.
-    useEffect(
-        () =>
-            onLibraryTracksChanged((changes) => {
-                const { filepath } = refreshTrack(state.trackMeta, changes);
-                if (filepath !== state.trackMeta.filepath) {
-                    dispatch({ type: 'SET_TRACK_META', payload: { filepath } });
-                }
-                // Picked, but its audio is still loading: from the new path.
-                const id = activeTrack?.TrackID || activeTrack?.ID || activeTrack?.id;
-                const moved = refreshTrack(activeTrack, changes);
-                if (
-                    moved?.path !== activeTrack?.path &&
-                    String(id) !== String(state.trackMeta.id)
-                ) {
-                    setActiveTrack(moved);
-                }
-            }),
-        [state.trackMeta, activeTrack]
-    );
+    // Another view's tool changed the open track's file or names.
+    useOpenTrackRefresh({ trackMeta: state.trackMeta, dispatch, activeTrack, setActiveTrack });
 
     // ── LIFECYCLE CLEANUP ──
     useEffect(() => {

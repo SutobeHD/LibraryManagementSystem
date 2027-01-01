@@ -3175,6 +3175,12 @@ useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW.
 
 - `useDawShortcuts()`
 
+### `frontend/src/components/daw/useOpenTrackRefresh.js`
+
+What the loader takes from a library row -> the editor's name for it (useTrackLoader.js).
+
+- `useOpenTrackRefresh()` — Keeps the open track's file and names up to date when a tool of another view changed them (Smart Re…
+
 ### `frontend/src/components/daw/usePlayheadClock.js`
 
 usePlayheadClock — owns the live playhead store for one DAW instance.
@@ -3665,6 +3671,7 @@ Frontend-wide constants.
 - `CLEAN_TITLES_PREVIEW_ROWS()` — Before/after pairs the "Clean" confirm dialog lists before it writes any title.
 - `RENAME_PREVIEW_ROWS()` — Rows the Smart Rename preview and its result list show before "… and N more".
 - `LIBRARY_TOOL_TIMEOUT_MS()` — Axios timeout for POST /api/tools/rename and /api/tools/batch-comment.
+- `FORMAT_SWAP_ROLLBACK_TIMEOUT_MS()` — Axios timeout for POST /api/library/format-swap/rollback.
 - `ARTIST_DISCOVER_TIMEOUT_MS()` — Axios timeout for GET /api/artists/discover.
 - `ARTIST_SYNC_RUN_TIMEOUT_MS()` — Axios timeout for POST /api/artists/sync/run.
 - `ARTIST_SYNC_STATUS_POLL_MS()` — Poll cadence for GET /api/artists/sync/status while the Artists tab is open.

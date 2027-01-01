@@ -14,7 +14,7 @@
  * - Progress bar with success/error states
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { X, FolderOpen, Music, CheckCircle2, AlertCircle, Download, Loader2 } from 'lucide-react';
 import * as DawEngine from '../../audio/DawEngine';
 import { timelineLength } from '../../audio/dawState/helpers';
@@ -128,10 +128,17 @@ const ExportModal = React.memo(({ state, onClose }) => {
     const trackTitle = state.trackMeta?.title || state.project?.name || 'Untitled';
     const trackArtist = state.trackMeta?.artist || 'Unknown';
 
-    // ── Init: load default folder from settings, derive a clean filename ──
+    // ── Derive a clean filename; a new title while the dialog is open keeps a typed one ──
+    const derivedName = useRef('');
     useEffect(() => {
         const safeName = (trackTitle || 'export').replace(/[<>:"/\\|?*]/g, '_').trim() || 'export';
-        setFilename(safeName);
+        const previous = derivedName.current;
+        derivedName.current = safeName;
+        setFilename((shown) => (shown === previous ? safeName : shown));
+    }, [trackTitle]);
+
+    // ── Init: load default folder from settings ──
+    useEffect(() => {
         api.get('/api/settings')
             .then((res) => {
                 const dir = res?.data?.default_export_dir;
@@ -140,7 +147,7 @@ const ExportModal = React.memo(({ state, onClose }) => {
             .catch(() => {
                 /* settings not critical — user can pick a folder */
             });
-    }, [trackTitle]);
+    }, []);
 
     // ── Browse for output folder ──
     const handleBrowse = useCallback(async () => {
