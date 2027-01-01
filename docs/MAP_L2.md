@@ -3917,6 +3917,17 @@ Toast for a `POST /api/library/smart-playlists` answer (`app/services.py` `_gene
 
 Answer shapes of POST /api/library/smart-playlists (app/services.py).
 
+### `frontend/src/utils/lastPlaylist.js`
+
+The playlist the Library view shows, so Smart Rename can start with it instead of the whole library.
+
+- `lastPlaylistId()` — export const rememberPlaylist = (id) => { lastId = id ?
+- `startScope()` — Scope of a tool that starts with the playlist that was open last.
+
+### `frontend/src/utils/lastPlaylist.test.js`
+
+Smart Rename starts with the playlist that was open last, not with the whole library.
+
 ### `frontend/src/utils/libraryEvents.js`
 
 Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views.
