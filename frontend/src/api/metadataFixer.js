@@ -12,9 +12,12 @@
  *   GET  /api/metadata-fixer/jobs/{id}   → { status, data: job }
  *
  * Apply and revert are the only writers. Both run as background jobs; `runJob` posts
- * and polls to the end so a component awaits one promise.
+ * and polls to the end so a component awaits one promise. After the end it announces the
+ * new names to the other views (announcedWrites.js), also when the page was left meanwhile.
  */
 
+import { createJobRunner } from './announcedWrites';
+import { announceRows } from './announceRows';
 import api from './api';
 import {
     METADATA_FIXER_MAX_POLL_FAILURES,
@@ -22,7 +25,8 @@ import {
 } from '../config/constants';
 
 const HTTP_CONFLICT = 409;
-const HTTP_NOT_FOUND = 404;
+// The row fields a fix or its revert changes.
+const NAME_FIELDS = ['Title', 'Artist'];
 
 const detailOf = (error) => {
     const detail = error?.response?.data?.detail;
@@ -56,46 +60,36 @@ export const fetchScanCsv = async () => {
     return res.data;
 };
 
-const pollJob = async (jobId, { onProgress, isCancelled } = {}) => {
-    let failures = 0;
-    for (;;) {
-        await sleep(METADATA_FIXER_POLL_INTERVAL_MS);
-        if (isCancelled?.()) return null;
-        let job;
-        try {
-            const res = await api.get(`/api/metadata-fixer/jobs/${encodeURIComponent(jobId)}`);
-            job = res.data?.data;
-            failures = 0;
-        } catch (e) {
-            if (e?.response?.status === HTTP_NOT_FOUND) {
-                throw new Error('The backend lost this job (was it restarted?).', { cause: e });
-            }
-            failures += 1;
-            if (failures >= METADATA_FIXER_MAX_POLL_FAILURES) throw e;
-            continue;
-        }
-        if (!job) continue;
-        onProgress?.(job);
-        if (job.status === 'done') return job.result ?? {};
-        if (job.status === 'error') throw new Error(job.error || 'The job failed.');
-    }
-};
+const runJob = createJobRunner({
+    readJob: async (jobId) => {
+        const res = await api.get(`/api/metadata-fixer/jobs/${encodeURIComponent(jobId)}`);
+        return res.data?.data;
+    },
+    sleep: () => sleep(METADATA_FIXER_POLL_INTERVAL_MS),
+    maxFailures: METADATA_FIXER_MAX_POLL_FAILURES,
+});
+
+const startJob = (path, body) => async () => (await api.post(path, body)).data?.data ?? {};
 
 /**
  * Write the ticked findings. `items` = [{track_id, rule_id, before}] straight from the
  * scan; `reviewed` = the track count the user confirmed (required above the gate).
- * Resolves to `{start, result}` — `start` is the route's answer, `result` the job's.
+ * Resolves to `{start, result}` — `start` is the route's answer, `result` the job's, or
+ * null when `opts.isCancelled()` says the page is gone.
  */
-export const applyFixes = async (items, reviewed, opts) => {
-    const res = await api.post('/api/metadata-fixer/apply', { items, reviewed });
-    const start = res.data?.data ?? {};
-    const result = await pollJob(start.job_id, opts);
-    return { start, result };
-};
+export const applyFixes = (items, reviewed, opts) =>
+    runJob(startJob('/api/metadata-fixer/apply', { items, reviewed }), {
+        ...opts,
+        changed: () =>
+            announceRows(
+                NAME_FIELDS,
+                items.map((item) => item.track_id)
+            ),
+    });
 
-export const revertRun = async (runId, opts) => {
-    const res = await api.post('/api/metadata-fixer/revert', { run_id: runId });
-    const start = res.data?.data ?? {};
-    const result = await pollJob(start.job_id, opts);
-    return { start, result };
-};
+/** Take one run back. Its result names no tracks, so every row is announced. */
+export const revertRun = (runId, opts) =>
+    runJob(startJob('/api/metadata-fixer/revert', { run_id: runId }), {
+        ...opts,
+        changed: () => announceRows(NAME_FIELDS),
+    });
