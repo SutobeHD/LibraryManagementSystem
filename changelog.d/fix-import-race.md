@@ -1,4 +1,4 @@
 - Import:
   - Fixed: A file is no longer left out because another import (watched folder, SoundCloud download, drop) adds a track at the same moment.
   - Fixed: A dropped file whose library check fails ends as "Failed" with the reason instead of staying "Queued".
-  - Fixed: Label, album and artist track lists, intelligent playlists and the SoundCloud playlist match no longer fail when an import adds a track at the same moment.
+  - Fixed: Label, album and artist track lists, artist pages, intelligent playlists and the SoundCloud playlist match no longer fail when an import adds a track at the same moment.

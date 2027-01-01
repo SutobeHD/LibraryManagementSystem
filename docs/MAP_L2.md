@@ -7217,6 +7217,8 @@ An import adds a library row while another thread walks ``db.tracks``.
 - `test_metadata_refresh_survives_a_growing_library()` — Hardening only: ``refresh_metadata`` and ``add_track`` already share one lock.
 - `test_missing_artwork_survives_a_growing_library()`
 - `test_playlist_match_index_survives_a_growing_library()` — The index holds the rows it started with and says that it is out of date.
+- `test_artist_catalogue_survives_a_growing_library()`
+- `test_artist_attribution_survives_a_growing_library()`
 
 ### `tests/test_import_tracker.py`
 

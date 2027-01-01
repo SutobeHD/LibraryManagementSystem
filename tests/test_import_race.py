@@ -24,6 +24,7 @@ import pytest
 
 from app import database, import_tracker, main, rekordbox_bridge, services
 from app.analysis_db_writer import AnalysisDBWriter
+from app.artist_store import attribution, catalogue
 from app.external_track_match import LocalTrackIndex
 from app.library_source import LiveLibrarySource, XmlLibrarySource
 from app.live_database import LiveRekordboxDB
@@ -328,3 +329,30 @@ def test_playlist_match_index_survives_a_growing_library(growing_db: SimpleNames
     index = LocalTrackIndex(growing_db.tracks)
     assert index._tids == ["t0", "t1", "t2"]
     assert not index.covers(growing_db.tracks)
+
+
+class _GrowingId(str):
+    """A track id: whoever turns it into text finds one more row in the library."""
+
+    tracks: dict[str, Any]
+
+    def __str__(self) -> str:
+        self.tracks[f"other-{len(self.tracks)}"] = {}
+        return str.__str__(self)
+
+
+def test_artist_catalogue_survives_a_growing_library() -> None:
+    tracks: dict[str, Any] = {}
+    for i in range(3):
+        tid = _GrowingId(f"t{i}")
+        tid.tracks = tracks
+        tracks[tid] = {"Title": "A"}
+    assert len(list(catalogue._iter_local(tracks))) == 3
+    assert len(tracks) > 3
+
+
+def test_artist_attribution_survives_a_growing_library(growing_db: SimpleNamespace) -> None:
+    for i, row in enumerate(list(growing_db.tracks.values())):
+        row["id"] = f"t{i}"
+    assert sorted(attribution._library_tracks(growing_db)) == ["t0", "t1", "t2"]
+    assert len(growing_db.tracks) > 3

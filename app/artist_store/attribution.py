@@ -114,7 +114,7 @@ def _library_tracks(db: Any) -> dict[str, dict[str, Any]]:
     raw = getattr(db, "tracks", None) or {}
     values = raw.values() if isinstance(raw, Mapping) else raw
     out: dict[str, dict[str, Any]] = {}
-    for track in values:
+    for track in list(values):  # an import adds rows meanwhile
         tid = track_id(track)
         if tid:
             out[tid] = track
