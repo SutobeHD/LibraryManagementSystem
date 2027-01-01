@@ -8857,6 +8857,24 @@ SoundCloud sync: which tracks are missing, all likes, and the true reason of a f
 - `  TestMerge.test_failed_reread_keeps_the_originals()` — No match in either source: an empty "required" set used to pass the check.
 - `  TestMerge.test_good_merge_still_deletes_the_originals()`
 
+### `tests/test_sc_task_list_limit.py`
+
+The list of SoundCloud download tasks stays bounded and is safe to read without the lock.
+
+- `Clock` — Stands in for ``time`` in the downloader: one second per look.
+- `  Clock.time()`
+- `clock()`
+- `test_600_finished_and_3_running_leave_the_newest_500_and_the_running()`
+- `test_newest_goes_by_the_end_not_by_the_start()`
+- `test_running_tasks_are_never_dropped()`
+- `test_a_task_that_just_ended_stays_when_the_clock_was_set_back()`
+- `test_an_update_of_a_dropped_task_does_not_bring_it_back()`
+- `test_every_end_state_counts_as_finished()`
+- `test_end_states_are_those_of_the_page()`
+- `test_a_snapshot_does_not_change_afterwards()`
+- `test_the_same_stage_twice_is_one_history_entry()`
+- `test_the_list_can_be_serialised_while_a_worker_changes_it()` — As the route does it: no lock.
+
 ### `tests/test_security_compare.py`
 
 Tests for ``app/security_compare.py::safe_compare``.
