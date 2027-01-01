@@ -6073,6 +6073,7 @@ Artist-Hub registry tests (T-4 — app/artist_store/registry.py).
 - `test_browse_lists_a_favourite_the_library_no_longer_contains()` — Raising artist_view_threshold after favouriting must not orphan the star.
 - `test_browse_writes_nothing()`
 - `test_the_store_index_asks_once_for_all_aliases()` — Every query resolves the data folder; one per collection cost a big store seconds.
+- `test_a_collection_created_between_the_two_reads_is_never_listed_without_aliases()`
 
 ### `tests/test_artist_store_schema.py`
 

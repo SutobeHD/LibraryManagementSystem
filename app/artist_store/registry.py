@@ -61,8 +61,11 @@ def _store_index(kind: str) -> _StoreIndex:
     collections: dict[str, dict[str, Any]] = {}
     by_alias: dict[str, str] = {}
     by_fold: dict[str, str] = {}
+    # Collections first: one created between the two reads is then missing as a whole,
+    # never listed without its aliases.
+    stored = schema.list_collections(kind)
     aliases = schema.aliases_by_collection(kind)
-    for collection in schema.list_collections(kind):
+    for collection in stored:
         cid = str(collection["id"])
         collections[cid] = collection
         for raw in aliases.get(cid, ()):

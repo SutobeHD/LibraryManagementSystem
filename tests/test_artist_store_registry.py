@@ -687,3 +687,32 @@ def test_the_store_index_asks_once_for_all_aliases(store) -> None:
         (row["alias"], cid) for cid in index.collections for row in store.list_aliases(cid)
     ]
     assert len(index.by_alias) == 80
+
+
+def test_a_collection_created_between_the_two_reads_is_never_listed_without_aliases(
+    store, monkeypatch
+) -> None:
+    store.create_collection("Boys Noize")
+    real_list, real_aliases = store.list_collections, store.aliases_by_collection
+    reads: list[str] = []
+
+    def between(name, read):
+        def run(*args, **kwargs):
+            result = read(*args, **kwargs)
+            reads.append(name)
+            if len(reads) == 1:
+                late = store.create_collection("Late Artist")
+                store.add_alias(late, "L. Artist")
+            return result
+
+        return run
+
+    monkeypatch.setattr(store, "list_collections", between("collections", real_list))
+    monkeypatch.setattr(store, "aliases_by_collection", between("aliases", real_aliases))
+
+    index = registry._store_index("artist")
+
+    assert sorted(reads) == ["aliases", "collections"]
+    for cid in index.collections:
+        for row in store.list_aliases(cid):
+            assert index.by_alias.get(row["alias"]) == cid, row["alias"]
