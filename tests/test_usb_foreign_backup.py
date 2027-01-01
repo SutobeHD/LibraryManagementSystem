@@ -444,7 +444,7 @@ def _both_formats(env: dict, scope: str) -> list[dict]:
     profile = {"device_id": "d", "drive": str(env["stick"])}
     if scope == "collection":
         return list(engine.sync_collection(profile))
-    return list(engine.sync_playlists(profile, []))
+    return list(engine.sync_playlists(profile, ["p"]))
 
 
 @pytest.mark.parametrize("scope", ["collection", "playlists"])

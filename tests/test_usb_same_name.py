@@ -464,7 +464,7 @@ def test_the_suffix_survives_the_name_limit(tmp_path: Path, name: str) -> None:
     assert os.path.normcase(dest.parent) == os.path.normcase(folder)
 
 
-# 40 characters are the cut of a folder name; a dot in last place survives it.
+# 40 characters are the cut of a folder name; a dot in last place goes with it.
 CUT = "Orchestra of the Extraordinary Gentlemen"[:39]
 
 
@@ -473,7 +473,7 @@ def test_a_folder_name_cut_at_a_dot(lab: Lab) -> None:
     lab.add(LOW, "v1/xpress.mp3", b"\xff\xfb" + b"A" * 90, artist=CUT + ". Live")
     assert lab.sync() == 1
     rows = lab.check()
-    assert rows[LOW].parent.parent.name == CUT + "."
+    assert rows[LOW].parent.parent.name == CUT
     assert lab.sync() == 0
     assert lab.check() == rows
     lab.tracks[0]["artist"] = "Other"
@@ -483,6 +483,21 @@ def test_a_folder_name_cut_at_a_dot(lab: Lab) -> None:
     assert lab.sync() == 0
     assert lab.check() == rows
     assert len(lab.audio()) == 1
+
+
+def test_a_stick_with_the_dot_folder_of_an_older_sync(lab: Lab) -> None:
+    """Folders used to keep the dot: the file is taken over, not copied again."""
+    lab.add(LOW, "v1/xpress.mp3", b"\xff\xfb" + b"A" * 90, artist=CUT + ". Live")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            UsbSyncEngine, "_folder_name", lambda self, n: self._clean_filename(n)[:40].strip()
+        )
+        assert lab.sync() == 1
+    assert lab.row_files()[LOW].parent.parent.name == CUT + "."
+    for _ in range(2):
+        assert lab.sync() == 0
+        assert lab.check()[LOW].parent.parent.name == CUT
+        assert len(lab.audio()) == 1
 
 
 def test_folders_that_differ_only_in_the_last_dot(lab: Lab) -> None:

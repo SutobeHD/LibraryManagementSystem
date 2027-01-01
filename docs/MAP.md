@@ -137,6 +137,7 @@
 | `app/usb_one_library.py` | USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/exportLibrary.db |
 | `app/usb_pdb.py` | USB export.pdb writer — legacy CDJ DeviceLibrary format. |
 | `app/usb_play_history.py` | What players recorded on a stick: played tracks per session, and which of them are new. |
+| `app/usb_saved_plays.py` | Plays of export.pdb a sync would erase, kept on the stick until they are counted. |
 | `app/variant_detector.py` | variant_detector — title-only variant classifier + clusterer (M1). |
 | `app/variant_schema.py` | variant_schema — DDL + idempotent migration runner for the variants sidecar. |
 | `app/xml_cleaner/__init__.py` | XML Cleaner: defect report of a Rekordbox library XML and a clean copy of it. |
@@ -707,8 +708,10 @@
 | `tests/test_usb_relocate.py` | Tests for the USB relocation pass (`app/usb_one_library.py`). |
 | `tests/test_usb_resync.py` | Re-syncing a stick that already holds an export (PC test 2026-11-22). |
 | `tests/test_usb_same_name.py` | Tracks with the same artist, title and file name are separate files on the stick. |
+| `tests/test_usb_saved_plays.py` | A sync empties the history of export.pdb; plays not counted by then stay countable. |
 | `tests/test_usb_settings_seed.py` | Settings files on an initialized stick (PC test 2026-11-22). |
 | `tests/test_usb_stick_identity.py` | USB actions only touch the stick the user picked, never the one that got its old letter. |
+| `tests/test_usb_sync_all_scope.py` | Sync All writes the playlists ticked for each stick, never the whole library. |
 | `tests/test_usb_sync_result.py` | What a USB sync, Sync All and Initialize report at the end is what happened. |
 | `tests/test_usb_xml_values.py` | PIONEER/rekordbox.xml on the stick: stars, genre and colour as Rekordbox reads them. |
 | `tests/test_validate_real_world.py` | Unit tests for the pure helpers in scripts/validate_real_world.py. |

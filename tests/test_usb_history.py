@@ -190,6 +190,111 @@ def test_stick_tracks_belong_to_one_library(tmp_path):
         assert usb_history.load_stick_tracks(tmp_path, "lib") == {}
 
 
+def _stick_file(stick: Path, path: str) -> str:
+    """An audio file at stick path `path`; returns `path`."""
+    file = stick / path.lstrip("/")
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(b"x")
+    return path
+
+
+def _track_file(stick: Path) -> dict:
+    return json.loads(
+        (stick / "PIONEER" / usb_history.STICK_TRACKS_NAME).read_text(encoding="utf-8")
+    )
+
+
+def test_tracks_of_earlier_syncs_are_remembered_while_their_file_is_there(tmp_path):
+    pioneer = tmp_path / "PIONEER"
+    pioneer.mkdir()
+    a, b, c, d = (_stick_file(tmp_path, f"/Contents/{n}/T/t.mp3") for n in "ABCD")
+
+    usb_history.save_stick_tracks(pioneer, "lib", {"1": a, "2": b})
+    assert usb_history.load_earlier_tracks(pioneer, "lib") == {}
+    usb_history.save_stick_tracks(pioneer, "lib", {"3": c})
+    assert usb_history.load_stick_tracks(pioneer, "lib") == {"3": c}
+    assert usb_history.load_earlier_tracks(pioneer, "lib") == {"1": a, "2": b}
+
+    # One sync further: the entries of both keys go on. Track 2's file is deleted.
+    (tmp_path / b.lstrip("/")).unlink()
+    usb_history.save_stick_tracks(pioneer, "lib", {"4": d})
+    assert usb_history.load_earlier_tracks(pioneer, "lib") == {"1": a, "3": c}
+
+    # Track 1 is back at another path, track 5 has the file of track 3 (other spelling).
+    usb_history.save_stick_tracks(pioneer, "lib", {"1": b, "5": c.upper()})
+    assert usb_history.load_earlier_tracks(pioneer, "lib") == {"4": d}
+
+    assert _track_file(tmp_path)["version"] == 1  # an older app still reads `tracks`
+    assert usb_history.load_earlier_tracks(pioneer, "other") == {}
+    usb_history.save_stick_tracks(pioneer, "other", {"9": a})
+    assert _track_file(tmp_path)["earlier"] == {}
+
+
+def test_paths_not_read_back_leave_nothing_to_remember(tmp_path):
+    """Whose file is whose is not known then: the old paths could name another track's."""
+    (tmp_path / "PIONEER").mkdir()
+    a = _stick_file(tmp_path, "/Contents/A/T/t.mp3")
+    usb_history.save_stick_tracks(tmp_path / "PIONEER", "lib", {"1": a})
+    usb_history.save_stick_tracks(tmp_path / "PIONEER", "lib", None)
+    assert _track_file(tmp_path)["tracks"] == _track_file(tmp_path)["earlier"] == {}
+
+
+@pytest.mark.parametrize("key", ["tracks", "earlier"])
+def test_only_files_inside_contents_are_remembered(tmp_path, key):
+    pioneer = tmp_path / "stick" / "PIONEER"
+    good = _stick_file(tmp_path / "stick", "/Contents/A/T/t.mp3")
+    _stick_file(tmp_path, "/outside.mp3")
+    _stick_file(tmp_path / "stick", "/PIONEER/inside.mp3")
+    old = dict(
+        enumerate(
+            [
+                good,
+                "/Contents/../../outside.mp3",
+                "/Contents/A/../A/T/t.mp3",
+                "\\Contents\\..\\PIONEER\\inside.mp3",
+                "/PIONEER/inside.mp3",
+                str(tmp_path / "outside.mp3"),
+                "/Contents/a\0b.mp3",
+                "/Contents",
+                "",
+            ]
+        )
+    )
+    data = {"version": 1, "library": "lib", "tracks": {}, key: old}
+    (pioneer / usb_history.STICK_TRACKS_NAME).write_text(json.dumps(data), encoding="utf-8")
+    usb_history.save_stick_tracks(pioneer, "lib", {})
+    assert _track_file(tmp_path / "stick")["earlier"] == {"0": good}
+
+
+@pytest.mark.parametrize("earlier", [None, [], "x", 5, {"1": None, "2": 7, "3": ["/Contents"]}])
+def test_broken_earlier_counts_as_none(tmp_path, earlier):
+    """`None`: a file of an older version has no such key."""
+    pioneer = tmp_path / "PIONEER"
+    pioneer.mkdir()
+    a = _stick_file(tmp_path, "/Contents/A/T/t.mp3")
+    data = {"version": 1, "library": "lib", "tracks": {"8": a}, "earlier": earlier}
+    if earlier is None:
+        del data["earlier"]
+    (pioneer / usb_history.STICK_TRACKS_NAME).write_text(json.dumps(data), encoding="utf-8")
+    assert usb_history.load_stick_tracks(pioneer, "lib") == {"8": a}
+    assert usb_history.load_earlier_tracks(pioneer, "lib") == {}
+    usb_history.save_stick_tracks(pioneer, "lib", {})
+    assert _track_file(tmp_path)["earlier"] == {"8": a}
+
+
+def test_last_sync_overrules_earlier_ones_in_a_changed_file(tmp_path):
+    (tmp_path / "PIONEER").mkdir()
+    a, b, c = (_stick_file(tmp_path, f"/Contents/{n}/T/t.mp3") for n in "ABC")
+    data = {
+        "version": 1,
+        "library": "lib",
+        "tracks": {"1": a, "2": b},
+        "earlier": {"1": c, "3": b.upper(), "4": c},
+    }
+    (tmp_path / "PIONEER" / usb_history.STICK_TRACKS_NAME).write_text(json.dumps(data))
+    assert usb_history.load_earlier_tracks(tmp_path / "PIONEER", "lib") == {"4": c}
+
+
 def test_set_aside_keeps_every_old_database_with_its_wal(tmp_path):
     db = tmp_path / "exportLibrary.db"
     names = []
@@ -599,6 +704,28 @@ def test_unreachable_pc_files_keep_what_the_stick_has(
     before["ids"]["New Title"] = before["ids"].pop("Track 0001")
     assert _state(stick) == before
     assert len(before["covers"]) == 4
+
+
+def test_track_of_an_earlier_sync_gets_its_file_on_a_kept_stick_db(
+    onelib, tmp_path, synced, monkeypatch
+):
+    """The stick DB stays because of the plays of another track; this one left it before."""
+    source, stick = synced(4, mode="live", covers=True)
+    before = _state(stick)
+    _final(_sync(stick, _without(onelib, source, "Track 0003")))
+
+    (tmp_path / "music").rename(tmp_path / "drive off")
+    _played(monkeypatch, {"Track 0001": 2})
+    final = _final(_sync(stick, source))
+    after = _state(stick)
+
+    assert final["history"] == {"lists": 1, "kept": 2, "dropped": 0, "lost": 0}
+    assert "4 tracks, 4 of them with the file already on the stick" in final["message"]
+    paths = {r["title"]: r["path"] for r in after["rows"].values()}
+    assert paths == {r["title"]: r["path"] for r in before["rows"].values()}
+    # Its cover lay beside the PC file; it must not show the one of another row.
+    assert after["rows"][after["ids"]["Track 0003"]]["cover"] == ""
+    assert len(after["covers"]) == 3
 
 
 def test_plays_only_of_tracks_that_left_rebuild_from_template(onelib, synced, monkeypatch):

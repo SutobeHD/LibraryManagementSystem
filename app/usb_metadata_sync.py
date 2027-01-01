@@ -28,7 +28,8 @@ The row BPM belongs to the beat grid: it goes and stays with it.
 Nothing differs -> nothing is written: not master.db, not the stick, not the
 baseline. Whether the stick files are behind is judged by everything the writers
 emit, not only by the six categories: a digest of each track's other fields and its
-PC analysis files, and export.pdb / rekordbox.xml as the last write left them. Stick
+PC analysis files, export.pdb / rekordbox.xml as the last write left them, and the
+format this app wrote rekordbox.xml in (`XML_FORMAT`: an older one is renewed once). Stick
 -> PC writes need live mode and a closed Rekordbox, take a master.db snapshot set
 first (`.mdsyncbak-`, newest 5 kept) and run inside one `db_lock()`; a write that
 fails sets the rows written so far back.
@@ -101,6 +102,12 @@ _ANLZ_STAT = (".DAT", ".EXT", ".2EX")
 BASELINE_NAME = ".lms-metadata-sync.json"
 # 2: beat-grid value carries the row BPM; writer digests and stick file states.
 BASELINE_VERSION = 2
+# What the rekordbox.xml writers (usb_manager) emit; kept in the baseline as `xml_format`,
+# missing = older. Raise it when their values change: every stick that gets a rekordbox.xml
+# and has a lower number is then rewritten once.
+# `BASELINE_VERSION` cannot say that, another one drops the values agreed so far.
+# 1: Rating 51 per star, genre name, Colour.
+XML_FORMAT = 1
 BACKUP_MARKER = ".mdsyncbak-"
 BACKUP_KEEP = 5
 CONFLICT_DETAIL_CAP = 200
@@ -592,6 +599,12 @@ def load_baseline(path: Path, library: str) -> tuple[dict[str, Any], str]:
 
 def _baseline_body(data: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in data.items() if k != "saved_at"}
+
+
+def _xml_format(baseline: dict[str, Any]) -> int:
+    """Highest `XML_FORMAT` recorded for the stick's rekordbox.xml; 0 = before it was kept."""
+    value = baseline.get("xml_format")
+    return value if type(value) is int else 0
 
 
 def save_baseline(path: Path, data: dict[str, Any]) -> bool:
@@ -1284,7 +1297,8 @@ class MetadataSync:
 
         Judged by everything the writers emit: the six categories (decisions), each
         track's other fields + PC analysis files (`writer_digest`, `rb_local_usn`),
-        the playlists, and the legacy files as the last write left them.
+        the playlists, the legacy files as the last write left them, and the format
+        rekordbox.xml was written in.
         """
         if not plan.options.writes_stick:
             return []
@@ -1296,6 +1310,8 @@ class MetadataSync:
         if not baseline:
             reasons.append(f"no baseline ({plan.baseline_state})")
             return reasons
+        if LEGACY_XML in plan.legacy_expected and _xml_format(baseline) < XML_FORMAT:
+            reasons.append("rekordbox.xml written by an older version of this app")
         changed = sum(
             1
             for tp in plan.tracks
@@ -1557,7 +1573,11 @@ class MetadataSync:
             }
         else:
             legacy = dict(plan.base_legacy)
-        data = {
+        # Read again: the plan does not carry it. A normal sync removed the file before.
+        xml_format = _xml_format(load_baseline(self.baseline_path, self.library_id)[0])
+        if wrote and LEGACY_XML in legacy:
+            xml_format = max(xml_format, XML_FORMAT)
+        data: dict[str, Any] = {
             "version": BASELINE_VERSION,
             "library": self.library_id,
             "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -1576,6 +1596,8 @@ class MetadataSync:
                 "edited_at": 0.0 if seeded else plan.stick_time,
             },
         }
+        if xml_format:  # an old baseline stays as it is, else a run without changes writes it
+            data["xml_format"] = xml_format
         return data, missed, kept_drift
 
     def seed(self, before: WriteStart) -> bool:

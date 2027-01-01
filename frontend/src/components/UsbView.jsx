@@ -321,7 +321,10 @@ const UsbView = () => {
         if (
             !(await confirmModal({
                 title: 'Reset USB?',
-                message: 'This will DELETE all Rekordbox data on this USB. Continue?',
+                message:
+                    'This deletes all Rekordbox data on this USB (library, playlists, cues, analysis, ' +
+                    'covers), also plays that are not counted yet. ' +
+                    'Your music files and the library backups of earlier syncs stay. Continue?',
                 confirmLabel: 'Delete data',
                 danger: true,
             }))

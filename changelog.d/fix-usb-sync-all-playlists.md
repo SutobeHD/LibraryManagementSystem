@@ -1,0 +1,5 @@
+- Playlists and the USB stick:
+  - Fixed: "Update All" wrote the whole library to every stick. It now writes the playlists ticked for each stick, like "Sync Now".
+  - Fixed: a stick without ticked playlists, or whose playlists hold no tracks any more, is left alone and named in the result; before, an empty choice wrote the whole library.
+  - Fixed: the date of the last sync changes only after a sync that finished without an error.
+  - Changed: the Sync card always shows how many playlists are ticked; for some USB types it said "Full Collection" although only the ticked playlists were written.

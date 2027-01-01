@@ -8,9 +8,11 @@ import errno
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import shutil
+import socket
 import string
 import subprocess
 import sys
@@ -27,7 +29,10 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, ClassVar
 
+import psutil
+
 if TYPE_CHECKING:
+    from .library_source import LibrarySource
     from .usb_metadata_sync import WriteStart
 
 if sys.platform == "win32":
@@ -340,28 +345,171 @@ def _is_excluded_playlist(name: str) -> bool:
     return (name or "").strip().lower() in EXCLUDED_USB_PLAYLISTS
 
 
-@contextmanager
-def locked_sync(usb_root: Path):
-    """Req 24: Prevent concurrent access via explicit lock file."""
-    lock_file = usb_root / ".rbep_sync_lock"
-    if lock_file.exists():
-        if time.time() - lock_file.stat().st_mtime > 600:  # 10 mins stale
-            try:
-                lock_file.unlink()
-            except OSError as e:
-                logger.debug("usb_manager: stale lock_file cleanup failed (%s)", e)
-        else:
-            raise Exception(
-                "Sync is currently locked by another process or aborted recently. Wait or delete .rbep_sync_lock on the USB."
-            )
+#: The file in the root of a stick that keeps a second writer out.
+_LOCK_NAME = ".rbep_sync_lock"
+#: After this long a lock nobody can vouch for no longer counts.
+_LOCK_STALE_S = 600
+#: Two readings of one process start may differ by this much (Linux derives it from the clock).
+_LOCK_START_SLACK_S = 2.0
+#: Sticks this process is writing to right now (`_stick_key`).
+_running_sticks: set[str] = set()
+# Reentrant: the garbage collector may close an abandoned sync generator at any point.
+_running_guard = threading.RLock()
+
+
+class StickLockedError(Exception):
+    """A sync or reset holds the stick, or one did a moment ago and did not finish."""
+
+
+def _stick_key(root: Path) -> str:
+    """One name per stick folder, whatever spelling, link or `subst` drive leads there."""
+    return os.path.normcase(os.path.realpath(root))
+
+
+def _computer_key() -> str:
+    """Tells computers apart in the lock file without writing the computer's name on a stick."""
+    return hashlib.sha256(socket.gethostname().encode("utf-8", "replace")).hexdigest()[:12]
+
+
+def _process_start(pid: int) -> float | None:
+    """Start time of a running process, None when it cannot be read. NoSuchProcess: it is gone."""
     try:
-        lock_file.touch()
-        yield
-    finally:
+        return float(psutil.Process(pid).create_time())
+    except psutil.NoSuchProcess:
+        raise
+    except (psutil.Error, OSError, ValueError, OverflowError) as exc:
+        logger.debug("usb_manager: start time of process %s not readable (%s)", pid, exc)
+        return None
+
+
+def _lock_owner_state(text: str) -> str:
+    """`dead`, `alive` or `unknown` for the process that wrote this lock.
+
+    The caller has made sure that this process runs no sync on the stick, so a lock of
+    our own pid is a leftover: of a stick pulled earlier, or of a process before us that
+    had the same pid.
+    """
+    try:
+        lock = json.loads(text)
+    except ValueError:
+        return "unknown"
+    if not isinstance(lock, dict) or lock.get("computer") != _computer_key():
+        return "unknown"
+    pid, started = lock.get("pid"), lock.get("started")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return "unknown"
+    if pid == os.getpid():
+        return "dead"
+    try:
+        now_there = _process_start(pid)
+    except psutil.NoSuchProcess:
+        return "dead"
+    if now_there is None or not isinstance(started, (int, float)):
+        return "unknown"
+    return "alive" if abs(now_there - started) <= _LOCK_START_SLACK_S else "dead"
+
+
+def _clear_left_lock(lock_file: Path) -> None:
+    """Remove a lock whose sync is over. StickLockedError while it may still be running."""
+    try:
+        age = time.time() - lock_file.stat().st_mtime
+        text = lock_file.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise StickLockedError(
+            f"This stick is locked and its lock file cannot be read ({exc.strerror or exc}). "
+            f"Delete the file {_LOCK_NAME} on the stick and try again."
+        ) from exc
+    owner = _lock_owner_state(text)
+    if owner == "alive":
+        raise StickLockedError(
+            "This stick is locked: another running copy of this app is writing to it. "
+            "Wait until it has finished, or close it, then try again."
+        )
+    if owner == "unknown" and age <= _LOCK_STALE_S:
+        minutes = max(1, math.ceil(min(_LOCK_STALE_S, _LOCK_STALE_S - age) / 60))
+        raise StickLockedError(
+            "This stick is locked by a sync that is still running elsewhere or was cut off. "
+            f"Try again in {minutes} min. If no other sync is running, delete the file "
+            f"{_LOCK_NAME} on the stick to go on at once."
+        )
+    logger.warning("usb_manager: lock of a sync that is over taken over (owner %s)", owner)
+    try:
+        lock_file.unlink(missing_ok=True)
+    except OSError as exc:
+        raise StickLockedError(
+            f"This stick is locked by a sync that was cut off, and its lock file cannot be "
+            f"removed ({exc.strerror or exc}). Delete the file {_LOCK_NAME} on the stick."
+        ) from exc
+
+
+def _write_lock(lock_file: Path) -> str:
+    """Create the lock file, never over an existing one. Returns what it holds."""
+    try:
+        started = _process_start(os.getpid())
+    except psutil.NoSuchProcess:
+        started = None
+    text = json.dumps(
+        {
+            "computer": _computer_key(),
+            "pid": os.getpid(),
+            "started": started,
+            "time": datetime.now().isoformat(timespec="microseconds"),
+        }
+    )
+    with open(lock_file, "x", encoding="utf-8") as handle:
         try:
-            lock_file.unlink()
-        except OSError as e:
-            logger.debug("usb_manager: lock_file release failed (%s)", e)
+            handle.write(text)
+            handle.flush()
+        except OSError as exc:
+            # A full stick still takes an empty file, which locks by its age alone.
+            logger.warning("usb_manager: lock file without an owner (%s)", exc)
+            return ""
+    return text
+
+
+@contextmanager
+def locked_sync(usb_root: Path) -> Generator[None, None, None]:
+    """One writer per stick (Req 24), in this process and across processes.
+
+    The lock file names its owner. A lock whose process is gone (crash, pulled stick) is
+    taken over at once; one nobody can vouch for (another computer, empty, unreadable)
+    keeps the stick closed for `_LOCK_STALE_S`. StickLockedError when it is taken.
+    """
+    letter = _drive_letter(str(usb_root))
+    root = Path(f"{letter}:\\") if letter else Path(usb_root)
+    lock_file = root / _LOCK_NAME
+    key = _stick_key(root)
+    with _running_guard:
+        if key in _running_sticks:
+            raise StickLockedError(
+                "This stick is locked: a sync or reset is already running on it. "
+                "Wait until it has finished, then try again."
+            )
+        _running_sticks.add(key)
+    try:
+        _clear_left_lock(lock_file)
+        try:
+            mark = _write_lock(lock_file)
+        except FileExistsError as exc:
+            raise StickLockedError(
+                "This stick is locked: another sync has just started on it. "
+                "Wait until it has finished, then try again."
+            ) from exc
+        try:
+            yield
+        finally:
+            # A pulled stick is no error of its own, and a stick swapped in on the same
+            # letter may carry a lock that is not ours.
+            try:
+                if lock_file.read_text(encoding="utf-8", errors="replace") == mark:
+                    lock_file.unlink()
+            except OSError as exc:
+                logger.debug("usb_manager: lock_file release failed (%s)", exc)
+    finally:
+        with _running_guard:
+            _running_sticks.discard(key)
 
 
 # --- USB Detection ---
@@ -1477,6 +1625,11 @@ _LIBRARY_UNCHECKED = (
 )
 
 
+#: `code` of the events that refuse a playlist choice. Sync All reads it: such a stick is
+#: left out, not failed.
+_NO_CHOICE = "no_playlists_to_sync"
+
+
 class _SyncReport:
     """What the writers of one sync said, for its one last event.
 
@@ -1554,6 +1707,12 @@ class _SyncReport:
             "warnings": self.warnings,
             **more,
         }
+
+
+def _is_contents_path(stick_path: str | None) -> bool:
+    """`/Contents/<...>/<file>` as a stick database names an audio file on the stick."""
+    parts = [p for p in (stick_path or "").replace("\\", "/").split("/") if p]
+    return len(parts) > 1 and parts[0].casefold() == "contents"
 
 
 def _diff_name_key(track: dict) -> tuple[str, str]:
@@ -1756,8 +1915,8 @@ class UsbSyncEngine:
 
         Read through rbox (the file is SQLCipher) and released before returning, so a
         sync that follows can replace the file. Placeholder rows of the template count
-        as empty slots, not tracks. Playlists are keyed by name: the writer gives them
-        new ids on the stick.
+        as empty slots, not tracks, and so does a row with neither a title nor a file in
+        Contents. Playlists are keyed by name: the writer gives them new ids on the stick.
         """
         tracks: dict[str, dict] = {}
         playlists: dict[str, dict] = {}
@@ -1771,7 +1930,9 @@ class UsbSyncEngine:
             artist_name_of = {a.id: a.name for a in onedb.get_artists() if a.name}
             for c in onedb.get_contents():
                 title = c.title or ""
-                if not title or title.startswith("__placeholder_"):
+                if title.startswith("__placeholder_"):
+                    continue
+                if not title and not _is_contents_path(getattr(c, "path", None)):
                     continue
                 tid = str(c.id)
                 r: dict[str, Any] = {
@@ -1805,111 +1966,72 @@ class UsbSyncEngine:
             f"{row.get('Title') or ''}|{row.get('ArtistName') or ''}"
             f"|{row.get('Duration') or 0}|{row.get('BPM') or 0}"
         )
-        return hashlib.md5(key.encode()).hexdigest()
+        # surrogatepass: a broken character in one title must not end the whole preview.
+        return hashlib.md5(key.encode("utf-8", "surrogatepass")).hexdigest()
 
-    def _open_local_db(self) -> Any | None:
-        """Open the local master.db once; `None` (logged) when it can't be opened.
-
-        Every open re-derives the SQLCipher key (~0.2 s measured on the rbox
-        OneLibrary template), so callers open once per batch and pass the
-        handle down. rbox handles are pyo3 `unsendable`: touching one from a
-        thread other than the opener aborts the process — never hand it to an
-        executor or another thread.
-        """
-        import rbox
-
-        try:
-            return rbox.MasterDb(str(self.local_path))
-        except Exception as e:
-            logger.error(f"Failed to open local master.db via rbox: {e}")
-            return None
-
-    def _read_local_tracks(self, db: Any | None = None) -> dict[str, dict]:
-        """Read tracks directly from the local rbox MasterDb.
-
-        `db`: an already-open handle (see `_open_local_db`); opened here if omitted.
-        """
+    def _library_tracks(self, source: "LibrarySource") -> dict[str, dict]:
+        """The library's tracks with the values the OneLibrary writer puts on the stick."""
         tracks: dict[str, dict] = {}
-        if db is None:
-            db = self._open_local_db()
-            if db is None:
-                return tracks
-        try:
-            # rbox has no `get_artist()` — the old per-row call raised
-            # AttributeError every time, so ArtistName was always "".
-            artist_name_of = _NameLookup(db, "get_artists", "get_artist_by_id")
-            for c in db.get_contents():
-                tid = str(c.id)
-                artist_id = getattr(c, "artist_id", None)
-                a_name = artist_name_of(artist_id)
-
-                r = {
-                    "ID": tid,
-                    "Title": getattr(c, "title", ""),
-                    "ArtistID": str(artist_id or ""),
-                    "AlbumID": str(getattr(c, "album_id", "")),
-                    "GenreID": str(getattr(c, "genre_id", "")),
-                    "BPM": getattr(c, "bpm", 0),
-                    "Rating": getattr(c, "rating", 0),
-                    "ColorID": getattr(c, "color_id", 0),
-                    "Key": getattr(c, "key_id", ""),
-                    "Duration": getattr(c, "length", 0),
-                    "FolderPath": getattr(c, "folder_path", ""),
-                    "FileNameL": getattr(c, "file_name_l", ""),
-                    "ArtistName": a_name,
-                }
-                r["_hash"] = self._track_hash(r)
-                tracks[tid] = r
-        except Exception as e:
-            logger.error(f"Failed to read local tracks via rbox: {e}")
+        for t in source.iter_tracks():
+            r: dict[str, Any] = {
+                "ID": str(t["id"]),
+                "Title": t.get("title") or "",
+                "ArtistName": t.get("artist") or "",
+                "Duration": int((t.get("duration_ms") or 0) / 1000),
+                "BPM": round((t.get("bpm") or 0) * 100),
+            }
+            r["_hash"] = self._track_hash(r)
+            tracks[r["ID"]] = r
         return tracks
 
-    def _read_local_playlists(self, db: Any | None = None) -> dict[str, dict]:
+    @staticmethod
+    def _library_playlists(source: "LibrarySource") -> dict[str, dict]:
+        """The playlists and folders the writer would put on the stick: no "Import", and
+        nothing whose folders do not lead up to the root."""
+        below: dict[str, list[dict]] = {}
+        for p in source.iter_playlists():
+            if not _is_excluded_playlist(p.get("name", "")):
+                below.setdefault(str(p.get("parent_id")), []).append(p)
         playlists: dict[str, dict] = {}
-        if db is None:
-            db = self._open_local_db()
-            if db is None:
-                return playlists
-        try:
-            for p in db.get_playlists():
-                pid = str(p.id)
-                playlists[pid] = {
-                    "ID": pid,
-                    "Name": getattr(p, "name", ""),
-                    "Type": str(getattr(p, "is_folder", 0) or 0),
-                    "ParentID": str(getattr(p, "parent_id", "")),
-                }
-        except Exception as e:
-            logger.error(f"Failed to read local playlists: {e}")
+        level = deque(["ROOT"])
+        while level:
+            parent = level.popleft()
+            for p in below.pop(parent, []):
+                pid = str(p["id"])
+                playlists[pid] = {"ID": pid, "Name": p.get("name") or "", "ParentID": parent}
+                level.append(pid)
         return playlists
 
     @staticmethod
-    def _playlist_member_ids(db: Any, playlist_ids: list[str]) -> set[str]:
-        """Content ids directly in the given playlists — the set a playlist sync writes."""
+    def _playlist_member_ids(source: "LibrarySource", playlist_ids: list[str]) -> set[str]:
+        """Track ids in the given playlists — the set a playlist sync writes."""
         members: set[str] = set()
         for pid in playlist_ids:
             try:
-                members.update(str(c.id) for c in db.get_playlist_contents(str(pid)))
-            except Exception as e:
+                members.update(str(tid) for tid in source.get_playlist_track_ids(pid))
+            except Exception as e:  # as in the writer: one bad playlist, not the whole sync
                 logger.warning("usb_manager: playlist %s unreadable for the diff: %s", pid, e)
         return members
 
     def calculate_diff(self, playlist_ids: list[str] | None = None) -> dict:
         """What a sync would change on the stick.
 
+        Reads the library through the same `LibrarySource` as the writer, so the numbers
+        hold for a live and for an XML library.
         With `playlist_ids` the local side is what a playlist sync writes: the tracks
         of those playlists and the playlists themselves. After a sync the stick's
         database holds just these, so stick tracks outside that set count as removals.
         """
-        # One master.db open for all local readers.
-        local_db = self._open_local_db()
-        local_tracks = self._read_local_tracks(local_db) if local_db is not None else {}
-        local_pl = self._read_local_playlists(local_db) if local_db is not None else {}
-        if playlist_ids and local_db is not None:
-            members = self._playlist_member_ids(local_db, playlist_ids)
+        from .database import db as global_db
+        from .library_source import from_db
+
+        source = from_db(global_db)
+        local_tracks = self._library_tracks(source)
+        local_pl = self._library_playlists(source)
+        if playlist_ids:
+            members = self._playlist_member_ids(source, playlist_ids)
             local_tracks = {tid: t for tid, t in local_tracks.items() if tid in members}
             local_pl = _with_ancestor_folders(local_pl, {str(p) for p in playlist_ids})
-        del local_db
         usb_tracks, usb_pl = self._usb_library()
 
         # Every track counts once: add + update + unchanged is the local total,
@@ -1989,7 +2111,9 @@ class UsbSyncEngine:
                     self.check_stick()
                     self._seed_metadata_baseline(profile, library_types, before)
 
-            yield report.last_event("Nothing synced — enable library_one or library_legacy")
+            last = report.last_event("Nothing synced — enable library_one or library_legacy")
+            self._note_last_sync(profile, report)
+            yield last
 
         except Exception as e:
             logger.error(f"Collection sync failed: {e}")
@@ -2014,11 +2138,18 @@ class UsbSyncEngine:
         self.rows_left = {}
         self.library_at_risk = False
         writer: Any = None
+        from .usb_saved_plays import close_rebuilt, keep_uncounted_plays
+
+        pdb_before: str | None = None
         try:
             from .database import db as global_db
             from .library_source import from_db
             from .usb_metadata_sync import library_key
             from .usb_one_library import OneLibraryUsbWriter
+
+            # The writer empties the history of export.pdb.
+            before = yield from keep_uncounted_plays(profile["drive"])
+            pdb_before = before.pdb
 
             # Any: OverlaySource is a duck-typed LibrarySource (delegates via __getattr__).
             source: Any = from_db(global_db)
@@ -2035,6 +2166,7 @@ class UsbSyncEngine:
             )
             writer.anlz_keep = self.anlz_keep
             writer.check_stick = self.check_stick
+            writer.stick_not_opened = before.not_opened
             # `usb_write_legacy_pdb` (default True) controls whether the
             # legacy export.pdb / exportExt.pdb files are written alongside
             # the modern OneLibrary DB. The PDB writer was previously
@@ -2065,6 +2197,8 @@ class UsbSyncEngine:
             logger.error(f"OneLibrary sync failed: {e}", exc_info=True)
             yield {"stage": "error", "message": f"OneLibrary: {e}", "progress": -1}
         finally:
+            if pdb_before is not None:
+                close_rebuilt(profile["drive"], pdb_before)
             safe = writer is not None and writer.library_safe
             self.library_at_risk = not safe and self._stick_has_library()
 
@@ -2081,12 +2215,53 @@ class UsbSyncEngine:
                 return True
         return False
 
+    @staticmethod
+    def _holds_tracks(playlist_ids: list[str]) -> bool:
+        """One of the playlists has a track of the library, asked where the OneLibrary
+        writer asks (`playlist_filter`): master.db alone knows no intelligent lists."""
+        from .database import db as global_db
+        from .library_source import from_db
+
+        source = from_db(global_db)
+        wanted: set[str] = set()
+        for pid in playlist_ids:
+            try:
+                wanted.update(str(tid) for tid in source.get_playlist_track_ids(pid))
+            except Exception as exc:  # as in the writer: one bad list does not stop the rest
+                logger.warning("usb_manager: playlist %s not readable: %s", pid, exc)
+        return bool(wanted) and any(str(t.get("id")) in wanted for t in source.iter_tracks())
+
+    @staticmethod
+    def _note_last_sync(
+        profile: dict, report: _SyncReport, chosen_before: list[str] | None = None
+    ) -> None:
+        """Save when the stick was synced; a sync that failed or wrote nothing is none.
+
+        Only what changed: a sync takes minutes, the user may have edited the profile (or
+        deleted it) meanwhile. The choice of a caller that did not save it (the route) is
+        saved too, as long as the stored one is still `chosen_before`.
+        """
+        if report.errors or not report._summary:
+            return
+        profile["last_sync"] = datetime.now().isoformat()
+        stored = UsbProfileManager.get_profile(profile["device_id"])
+        if stored is None:
+            return
+        changes = {"device_id": profile["device_id"], "last_sync": profile["last_sync"]}
+        if chosen_before is not None and (stored.get("sync_playlists") or []) == chosen_before:
+            changes["sync_playlists"] = profile["sync_playlists"]
+        UsbProfileManager.save_profile(changes)
+
     def sync_playlists(
         self,
         profile: dict,
         playlist_ids: list[str],
         library_types: list[str] | None = None,
     ) -> Generator[dict, None, None]:
+        """Sync the tracks of `playlist_ids`. A choice without a track is refused before
+        anything is written: further down an empty list means the whole library."""
+        # An id saved as a number, or twice.
+        playlist_ids = list(dict.fromkeys(str(pid) for pid in playlist_ids or []))
         if library_types is None:
             library_types = ["library_one", "library_legacy"]
         if profile.get("sync_mirrored"):
@@ -2097,14 +2272,23 @@ class UsbSyncEngine:
         if _stick_root(self.usb_drive) is None:
             yield self._not_connected_event(profile)
             return
+        if not playlist_ids or not self._holds_tracks(playlist_ids):
+            text = (
+                "The selected playlists hold no tracks any more"
+                if playlist_ids
+                else "No playlists selected"
+            )
+            logger.warning("usb_manager: %s not synced: %s", profile.get("drive"), text)
+            yield {"stage": "error", "message": text, "progress": -1, "code": _NO_CHOICE}
+            return
         report = _SyncReport()
 
         try:
             self.check_stick()
             self._ensure_usb_structure()
-            profile["last_sync"] = datetime.now().isoformat()
+            # The metadata baseline below reads the choice from here. Not saved yet.
+            stored_choice = profile.get("sync_playlists") or []
             profile["sync_playlists"] = playlist_ids
-            UsbProfileManager.save_profile(profile)
 
             with locked_sync(Path(profile["drive"])):
                 self.check_stick()
@@ -2143,9 +2327,11 @@ class UsbSyncEngine:
                     self.check_stick()
                     self._seed_metadata_baseline(profile, library_types, before)
 
-            yield report.last_event(
+            last = report.last_event(
                 "Playlist Sync finished (No compatible libraries — enable Legacy XML)"
             )
+            self._note_last_sync(profile, report, stored_choice)
+            yield last
 
         except Exception as e:
             logger.error(f"Playlist sync failed: {e}")
@@ -2185,6 +2371,15 @@ class UsbSyncEngine:
         if cleaned.upper() in reserved:
             cleaned = f"_{cleaned}"
         return cleaned or "Unknown"
+
+    def _folder_name(self, name: str) -> str:
+        """An artist or title folder: `_clean_filename`, at most 40 characters.
+
+        The cut can land behind a dot, and Windows cannot create `foo . .` (WinError 3),
+        so the end is stripped once more.
+        """
+        cut = self._clean_filename(name)[:40].strip()
+        return re.sub(r"[\s.]+\Z", "", cut) or self._clean_filename("")
 
     def _get_safe_dest_path(
         self, artist: str, title: str, filename: str, track_id: Any = None
@@ -2240,8 +2435,8 @@ class UsbSyncEngine:
         Rekordbox treat tracks as missing on insert.
         """
         contents_dir = self.usb_root / "Contents"
-        artist_clean = self._clean_filename(artist)[:40].strip() or "UnknownArtist"
-        title_clean = self._clean_filename(title)[:40].strip() or "UnknownTitle"
+        artist_clean = self._folder_name(artist)
+        title_clean = self._folder_name(title)
         file_clean = self._clean_filename(filename)
 
         dest = contents_dir / artist_clean / title_clean / file_clean
@@ -2262,9 +2457,11 @@ class UsbSyncEngine:
         return dest
 
     def _relocate_planned(
-        self, planned: list[tuple[Path | None, Path]]
+        self, planned: list[tuple[Path | None, Path]], left_out: list[str]
     ) -> Generator[dict, None, None]:
         """Run the relocation pass over `(local source, USB destination)` pairs.
+
+        `left_out`: stick paths of tracks outside this sync (`TrackNames.files_left_out`).
 
         Yields one progress event only when something actually happened — the
         counts come from the pass itself, never from an assumption.
@@ -2285,6 +2482,7 @@ class UsbSyncEngine:
             planned,
             contents_dir=self.usb_root / "Contents",
             names=self.folder_names,
+            left_out=left_out,
         )
         if any(report[k] for k in ("relocated", "copied", "collisions", "errors")):
             yield {
@@ -2298,8 +2496,13 @@ class UsbSyncEngine:
                 "report": report,
             }
 
-    def _relocate_before_copy(self, tracks: list[dict]) -> Generator[dict, None, None]:
-        """Relocation pass for the LibrarySource track dicts (XML-mode legacy sync)."""
+    def _relocate_before_copy(
+        self, tracks: list[dict], library: list[dict] | None = None
+    ) -> Generator[dict, None, None]:
+        """Relocation pass for the LibrarySource track dicts (XML-mode legacy sync).
+
+        `library`: all tracks of the library, when `tracks` is only a part of them.
+        """
         planned: list[tuple[Path | None, Path]] = []
         for t in tracks:
             raw = t.get("path") or ""
@@ -2319,7 +2522,10 @@ class UsbSyncEngine:
                     ),
                 )
             )
-        yield from self._relocate_planned(planned)
+        left_out = self.track_names.files_left_out(
+            (t.get("id") for t in library or tracks), (t.get("id") for t in tracks)
+        )
+        yield from self._relocate_planned(planned, left_out)
 
     def _copy_into_stick(self, src: Path, dest: Path) -> bool:
         """Copy one audio file to the stick; False when an equal-size copy was already there.
@@ -2402,12 +2608,12 @@ class UsbSyncEngine:
         Track names from Rekordbox can contain ASCII control characters (e.g.
         \\x13 = DC3) which cause xml.etree.ElementTree to write values that it
         then refuses to parse — producing a RecordBox XML that Rekordbox itself
-        cannot read.
+        cannot read. U+FFFE, U+FFFF and lone surrogates do the same.
         """
-        import re
-
         # Remove everything below 0x20 except tab (0x09), LF (0x0A), CR (0x0D)
-        return re.sub(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]", "", str(value or ""))
+        return re.sub(
+            r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\ud800-\udfff\ufffe\uffff]", "", str(value or "")
+        )
 
     def _sync_library_legacy(
         self, profile: dict, playlist_ids: list[str] | None = None
@@ -2537,7 +2743,10 @@ class UsbSyncEngine:
                         ),
                     )
                 )
-            yield from self._relocate_planned(relocation_plan)
+            left_out = self.track_names.files_left_out(
+                (t.id for t in contents), (t.id for t in tracks_to_export)
+            )
+            yield from self._relocate_planned(relocation_plan, left_out)
 
             skipped_streaming = 0
             skipped_missing = 0
@@ -2803,7 +3012,7 @@ class UsbSyncEngine:
         # An artist merge changes only the destination path of an already
         # exported track. Move those first, so the copy loop below sees them
         # in place instead of re-copying gigabytes of unchanged audio.
-        yield from self._relocate_before_copy(tracks_to_export)
+        yield from self._relocate_before_copy(tracks_to_export, all_tracks)
 
         root = ET.Element("DJ_PLAYLISTS", Version="1.0.0")
         collection = ET.SubElement(root, "COLLECTION", Entries=str(len(tracks_to_export)))
@@ -3221,34 +3430,59 @@ class UsbActions:
 
     @staticmethod
     def reset(profile: dict) -> dict:
-        """Wipe PIONEER folder on USB and rebuild structure."""
-        drive = profile.get("drive", "")
-        pioneer_path = Path(drive) / "PIONEER"
+        """Delete the Rekordbox data in PIONEER and rebuild the empty structure.
 
-        if not pioneer_path.exists():
+        Stays: the library backups of earlier syncs (`PIONEER/.lms-backup-*`) and all
+        audio. Refused while a sync runs on the stick.
+        """
+        from .usb_history import BACKUP_PREFIX
+
+        root = _stick_root(profile.get("drive", ""))
+        pioneer_path = root / "PIONEER" if root else None
+        if root is None or pioneer_path is None or not pioneer_path.exists():
             return {"status": "error", "message": "No PIONEER folder found"}
 
         try:
-            # Backup the existing DB just in case
-            db_path = pioneer_path / "rekordbox" / "exportLibrary.db"
-            if db_path.exists():
-                backup = Path(drive) / f"exportLibrary_reset_backup_{int(time.time())}.db"
-                shutil.copy2(db_path, backup)
+            with locked_sync(root):
+                # Backup the existing DB just in case
+                db_path = pioneer_path / "rekordbox" / "exportLibrary.db"
+                if db_path.exists():
+                    backup = root / f"exportLibrary_reset_backup_{int(time.time())}.db"
+                    shutil.copy2(db_path, backup)
 
-            shutil.rmtree(pioneer_path)
+                for entry in sorted(pioneer_path.iterdir()):
+                    if entry.name.startswith(BACKUP_PREFIX):
+                        continue
+                    try:
+                        if entry.is_dir() and not entry.is_symlink():
+                            shutil.rmtree(entry)
+                        else:
+                            entry.unlink()
+                    except OSError as exc:
+                        logger.error("usb_manager: reset stopped at %s: %s", entry, exc)
+                        return {
+                            "status": "error",
+                            "message": (
+                                f"Reset not finished: PIONEER/{entry.name} could not be deleted "
+                                f"({exc.strerror or exc}). Some Rekordbox data may already be "
+                                f"gone. Close programs that use the stick, then reset again."
+                            ),
+                        }
 
-            # Recreate structure
-            (pioneer_path / "rekordbox").mkdir(parents=True)
-            (pioneer_path / "USBANLZ").mkdir(parents=True)
-            (pioneer_path / "Artwork").mkdir(parents=True)
+                # Recreate structure
+                for name in ("rekordbox", "USBANLZ", "Artwork"):
+                    (pioneer_path / name).mkdir(parents=True)
 
-            # Reset profile
-            profile["last_sync"] = None
-            profile["track_count"] = 0
-            UsbProfileManager.save_profile(profile)
+                # Reset profile
+                profile["last_sync"] = None
+                profile["track_count"] = 0
+                UsbProfileManager.save_profile(profile)
 
             return {"status": "success", "message": "USB reset complete. Run sync to repopulate."}
+        except StickLockedError as e:
+            return {"status": "error", "message": f"{e} Nothing was deleted."}
         except Exception as e:
+            logger.error("usb_manager: reset failed: %s", e)
             return {"status": "error", "message": str(e)}
 
     @staticmethod
@@ -3302,14 +3536,21 @@ class UsbActions:
             )
 
             try:
-                if sync_mode == "full":
-                    # Assuming sync_collection exists and needs library_types
-                    for event in engine.sync_collection(profile, library_types):
-                        scaled = base_progress + int(event.get("progress", 0) / total)
-                        yield {**event, "progress": min(scaled, 99), "device": name}
-                elif sync_mode == "playlists_only":
-                    pl_ids = profile.get("sync_playlists", [])
+                # "full" is the default every profile was saved with, nobody chose it: like
+                # "Sync Now", only the ticked playlists are written.
+                if sync_mode in ("full", "playlists_only"):
+                    pl_ids = profile.get("sync_playlists") or []
                     for event in engine.sync_playlists(profile, pl_ids, library_types):
+                        if event.get("code") == _NO_CHOICE:
+                            reason = event["message"]
+                            yield {
+                                "stage": "skipped",
+                                "message": f"{name}: {reason}",
+                                "progress": base_progress,
+                                "device": name,
+                                "warnings": [reason[0].lower() + reason[1:]],
+                            }
+                            continue
                         scaled = base_progress + int(event.get("progress", 0) / total)
                         yield {**event, "progress": min(scaled, 99), "device": name}
                 elif sync_mode == "metadata_only":
@@ -3338,7 +3579,8 @@ class UsbActions:
 
         The last event is an error when any stick failed: an event of stage "error", an
         exception, or a stick for which nothing ran (unknown sync mode). `warnings` holds
-        those of all sticks, each with its label.
+        those of all sticks, each with its label. A stick without a playlist to sync is
+        left out and named there; it is an error only when that goes for every stick.
         """
         runs: list[dict[str, Any]] = []
         warnings: list[str] = []
@@ -3355,6 +3597,8 @@ class UsbActions:
                 if stage == "error":
                     # The last one: a sync ends on an event that names all its errors.
                     runs[-1]["reason"] = UsbActions._failure(event)
+                elif stage == "skipped":
+                    runs[-1]["skipped"] = True
             elif stage == "error":  # refused before its sync started
                 runs.append({"device": device, "reason": UsbActions._failure(event), "ran": True})
             for text in event.get("warnings") or []:
@@ -3370,12 +3614,26 @@ class UsbActions:
 
     @staticmethod
     def _sync_all_result(event: dict, runs: list[dict[str, Any]], warnings: list[str]) -> dict:
-        """`event` (all synced), or the error that names the sticks that failed and why."""
+        """`event` (all synced, or how many of them), or the error that names the sticks
+        that failed and why. Also an error: no stick had a playlist to sync."""
         failed = [
             run["reason"] or f"{run['started']} nothing was synced"
             for run in runs
             if run["reason"] or not run["ran"]
         ]
+        skipped = sum(1 for run in runs if run.get("skipped"))
+        if not failed and skipped == len(runs):
+            return {
+                "stage": "error",
+                "message": f"Nothing was synced — {'; '.join(warnings)}",
+                "progress": -1,
+                "devices": event["devices"],
+                "errors": warnings,
+                "warnings": [],  # they are the message
+            }
+        if not failed and skipped:
+            text = f"{event['devices'] - skipped} of {event['devices']} devices synced"
+            return {**event, "message": text, "warnings": warnings}
         if not failed:
             return {**event, "warnings": warnings}
         return {

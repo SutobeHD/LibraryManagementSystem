@@ -5,7 +5,7 @@ album names, open master.db once per reader, and match the diff with a scan of
 every USB track per missing local track. These tests pin the batched shape
 with a counting fake `rbox` module (5k tracks, no real master.db):
 
-* one `MasterDb` open per diff / per legacy export,
+* one pass over the library source per diff, one `MasterDb` open per legacy export,
 * one bulk `get_artists()` / `get_albums()` call per batch, zero `*_by_id`,
 * the diff counts every track once: add + update + unchanged is the local total,
   remove + update + unchanged the stick's.
@@ -191,46 +191,42 @@ class TestNameLookup:
 
 
 # ---------------------------------------------------------------------------
-# calculate_diff — one open, bulk artist names
+# calculate_diff — one pass over the library source
 # ---------------------------------------------------------------------------
 
 
+def _source(monkeypatch, tracks: list[dict], playlists: list[dict] | None = None) -> Counter[str]:
+    """What `library_source.from_db` hands to the diff, with call counts."""
+    calls: Counter[str] = Counter()
+
+    def _tracks():
+        calls["iter_tracks"] += 1
+        return iter(tracks)
+
+    def _playlists():
+        calls["iter_playlists"] += 1
+        return iter(playlists or [])
+
+    def _from_db(_db):
+        calls["from_db"] += 1
+        return SimpleNamespace(iter_tracks=_tracks, iter_playlists=_playlists)
+
+    monkeypatch.setattr("app.library_source.from_db", _from_db)
+    return calls
+
+
 class TestCalculateDiffBatching:
-    def test_one_open_and_constant_getter_calls(self, tmp_path: Path, fake_rbox) -> None:
-        contents, artists, albums = _library()
-        db = FakeMasterDb(contents, artists, albums, playlists=[SimpleNamespace(id="p1", name="A")])
-        fake_rbox["db"] = db
+    def test_one_pass_over_tracks_and_playlists(self, tmp_path: Path, monkeypatch) -> None:
+        tracks = [{"id": str(i), "title": f"Track {i}"} for i in range(N_TRACKS)]
+        calls = _source(monkeypatch, tracks, [{"id": "p1", "name": "A", "parent_id": "ROOT"}])
         engine = UsbSyncEngine(str(tmp_path / "master.db"), str(tmp_path / "usb"))
 
         diff = engine.calculate_diff()
 
-        assert fake_rbox["opens"] == 1  # was 2 (tracks reader + playlists reader)
-        assert db.calls["get_artists"] == 1
-        assert db.calls["get_artist_by_id"] == 0
-        assert db.calls["get_contents"] == 1
-        assert db.calls["get_playlists"] == 1
+        assert calls == {"from_db": 1, "iter_tracks": 1, "iter_playlists": 1}
         assert diff["total_local"] == N_TRACKS
         assert diff["tracks"]["to_add"] == N_TRACKS  # empty stick
         assert diff["playlists"]["local_total"] == 1
-
-    def test_local_tracks_carry_real_artist_names(self, tmp_path: Path, fake_rbox) -> None:
-        contents, artists, albums = _library(n=14)
-        fake_rbox["db"] = FakeMasterDb(contents, artists, albums)
-        engine = UsbSyncEngine(str(tmp_path / "master.db"), str(tmp_path / "usb"))
-        tracks = engine._read_local_tracks()
-        assert tracks["1"]["ArtistName"] == "Artist 2"
-        assert tracks["7"]["ArtistName"] == ""
-        assert tracks["7"]["ArtistID"] == ""
-
-    def test_open_failure_returns_empty_without_second_open(
-        self, tmp_path: Path, fake_rbox
-    ) -> None:
-        fake_rbox["db"] = None
-        engine = UsbSyncEngine(str(tmp_path / "master.db"), str(tmp_path / "usb"))
-        diff = engine.calculate_diff()
-        assert fake_rbox["opens"] == 1
-        assert diff["total_local"] == 0
-        assert diff["playlists"]["local_total"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -635,15 +631,31 @@ def _stick(engine: UsbSyncEngine, fake_rbox: dict, rows, playlists=()) -> None:
     fake_rbox["usb"] = FakeStickDb(rows, playlists)
 
 
+def _source_track(tid: str, title, artist, length: int | None, bpm: int) -> dict:
+    """One library track as a `LibrarySource` yields it; `bpm` x100 like the stick rows."""
+    duration_ms = None if length is None else length * 1000
+    bpm_real = None if bpm is None else bpm / 100
+    return {
+        "id": tid,
+        "title": title,
+        "artist": artist,
+        "duration_ms": duration_ms,
+        "bpm": bpm_real,
+    }
+
+
 class TestCalculateDiffEndToEnd:
-    def test_same_artist_on_both_sides_is_unchanged(self, tmp_path: Path, fake_rbox) -> None:
-        artists = [SimpleNamespace(id="1", name="Artist A"), SimpleNamespace(id="2", name="B")]
-        contents = [
-            SimpleNamespace(id="1", title="Drift", artist_id="1", length=300, bpm=12800),
-            SimpleNamespace(id="2", title="Bloom", artist_id="2", length=200, bpm=12000),
-            SimpleNamespace(id="3", title="New One", artist_id="1", length=100, bpm=12500),
-        ]
-        fake_rbox["db"] = FakeMasterDb(contents, artists, [])
+    def test_same_artist_on_both_sides_is_unchanged(
+        self, tmp_path: Path, fake_rbox, monkeypatch
+    ) -> None:
+        _source(
+            monkeypatch,
+            [
+                _source_track("1", "Drift", "Artist A", 300, 12800),
+                _source_track("2", "Bloom", "B", 200, 12000),
+                _source_track("3", "New One", "Artist A", 100, 12500),
+            ],
+        )
         engine = UsbSyncEngine(str(tmp_path / "master.db"), str(tmp_path / "usb"))
         _stick(
             engine,
@@ -714,7 +726,7 @@ class TestCalculateDiffEndToEnd:
                 id="no-length-in-the-library",
             ),
             pytest.param(
-                # The stick reader skips rows without a title (empty template slots).
+                # A row without title and file is an empty slot; with a file: test_usb_resync.py.
                 [("", "", 300, 12800), (None, None, 200, 12000), ("Drift", "", 100, 1)],
                 [("", None, 300, 12800), ("Drift", None, 100, 1)],
                 (2, 0, 0, 1),
@@ -723,14 +735,9 @@ class TestCalculateDiffEndToEnd:
         ],
     )
     def test_every_track_counts_once(
-        self, tmp_path: Path, fake_rbox, local, stick, expected
+        self, tmp_path: Path, fake_rbox, monkeypatch, local, stick, expected
     ) -> None:
-        names = sorted({artist for _, artist, _, _ in local if artist})
-        contents = [
-            SimpleNamespace(id=str(i), title=title, artist_id=artist, length=length, bpm=bpm)
-            for i, (title, artist, length, bpm) in enumerate(local, 1)
-        ]
-        fake_rbox["db"] = FakeMasterDb(contents, [SimpleNamespace(id=n, name=n) for n in names], [])
+        _source(monkeypatch, [_source_track(str(i), *row) for i, row in enumerate(local, 1)])
         engine = UsbSyncEngine(str(tmp_path / "master.db"), str(tmp_path / "usb"))
         if stick:
             _stick(engine, fake_rbox, [(str(100 + i), *row) for i, row in enumerate(stick)])

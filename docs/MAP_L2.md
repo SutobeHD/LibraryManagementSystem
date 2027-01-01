@@ -2202,6 +2202,7 @@ Hot cues, loops and memory cues for the USB stick's ANLZ files.
 Play history a player recorded on a stick, kept across a re-sync.
 
 - `StickDbUnreadable` — rbox cannot read the stick's exportLibrary.db: whether it held plays is unknown.
+- `StickDbNotOpened` — rbox could not even open the file.
 - `path_key()` — Compare key for a stick path: one spelling per file on FAT32 / exFAT.
 - `rooted_key()` — `path_key` of a path below the stick's root, with or without the leading slash.
 - `HistoryEntry` — One play: list and content row it points at.
@@ -2223,6 +2224,8 @@ Play history a player recorded on a stick, kept across a re-sync.
 - `clear_playlists()` — Delete every playlist of the stick DB so the sync can write them anew.
 - `drop_entries()` — Delete the plays of tracks that leave the stick; return the counts.
 - `load_stick_tracks()` — Stick path per library track id, as the last OneLibrary write left them.
+- `load_earlier_tracks()` — Stick path per id of tracks that were on the stick before the last sync, not in it.
+- `files_left_out()` — Remembered stick paths of the library's tracks that are not part of this sync.
 - `save_stick_tracks()` — Record the stick path per library track id after a OneLibrary write.
 
 ### `app/usb_manager.py`
@@ -2235,7 +2238,8 @@ USB Device Manager for Rekordbox Editor Pro.
 - `DuplicateStickIdError` — Two connected volumes share a serial (one is an image of the other): no way to pick.
 - `StickSwappedError` — During a sync the drive stopped being the stick the sync was started for.
 - `refuse_reason_for_format()` — Why ``drive`` must not be formatted, or None if it may be.
-- `locked_sync()` — Req 24: Prevent concurrent access via explicit lock file.
+- `StickLockedError` — A sync or reset holds the stick, or one did a moment ago and did not finish.
+- `locked_sync()` — One writer per stick (Req 24), in this process and across processes.
 - `UsbDetector` — Scans Windows drives for Rekordbox-formatted USB devices.
 - `  UsbDetector.read_device_id()` — Id of what is mounted on this drive root right now, None when nothing answers.
 - `  UsbDetector.is_rekordbox_usb()` — Check if a drive has a PIONEER/rekordbox structure.
@@ -2260,14 +2264,14 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbSyncEngine.check_stick()` — Raises StickSwappedError when the drive no longer holds the expected stick.
 - `  UsbSyncEngine.calculate_diff()` — What a sync would change on the stick.
 - `  UsbSyncEngine.sync_collection()`
-- `  UsbSyncEngine.sync_playlists()`
+- `  UsbSyncEngine.sync_playlists()` — Sync the tracks of `playlist_ids`.
 - `  UsbSyncEngine.settle_track_names()` — `TrackNames.settle` for LibrarySource track dicts, the whole library at once.
 - `  UsbSyncEngine.sync_metadata()` — Metadata-only sync, no audio copied: modes, direction and categories.
 - `UsbActions` — High-level USB operations.
 - `  UsbActions.eject()` — Safely eject a USB drive on Windows with timeout/verification (Req 23).
 - `  UsbActions.set_label()` — Sets the volume label for a drive.
 - `  UsbActions.format_drive()` — Wipe and re-format a USB drive, then re-create the Pioneer skeleton.
-- `  UsbActions.reset()` — Wipe PIONEER folder on USB and rebuild structure.
+- `  UsbActions.reset()` — Delete the Rekordbox data in PIONEER and rebuild the empty structure.
 - `  UsbActions.update_all()` — Sync all connected USB devices according to their profiles.
 
 ### `app/usb_metadata_sync.py`
@@ -2361,6 +2365,7 @@ USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/export
 - `TrackNames` — Which track keeps the plain file name when several ask for one stick path.
 - `  TrackNames.dest()` — The path of this track, `raw` when it shares it with nobody.
 - `  TrackNames.is_shared()` — True when the file name alone does not tell this track from another one.
+- `  TrackNames.files_left_out()` — Stick paths of library tracks outside this sync, for `relocate_audio_files`.
 - `  TrackNames.settle()` — Decide for `(track id, PC file, asked path)` of every library track.
 - `  TrackNames.stay()` — For a sync that copies no audio: a track without a file of its own keeps the
 - `relocate_audio_files()` — Move audio already on the stick to its new destination instead of re-copying it.
@@ -2417,13 +2422,31 @@ What players recorded on a stick: played tracks per session, and which of them a
 - `stick_root()` — `E:` means the root of the drive, not the current folder on it.
 - `is_root_of()` — `drive` (``E:``, ``E:/`` or a folder) and `usb_root` are the same place.
 - `read_stick_plays()` — Every session on the stick.
+- `counted_sessions()` — Per session of export.pdb whether some library has counted all it could match.
 - `library_tracks()` — The library's tracks the way the play-count diff compares them.
 - `NewPlays` — The stick's plays against the library: what a sync would add.
 - `  NewPlays.as_diff()` — The `history` part of the diff; `auto` carries the tracks.
 - `  NewPlays.record()` — The sync file's content once the new plays of the tracks in `written` count.
 - `  NewPlays.last_sync_ts()`
+- `  NewPlays.forget_saved()` — Drop the kept sessions that are counted now.
 - `new_plays()` — Compare the stick's sessions with the library and with what was counted before.
 - `add_new_plays()` — Add the stick's new plays to master.db and remember them on the stick.
+
+### `app/usb_saved_plays.py`
+
+Plays of export.pdb a sync would erase, kept on the stick until they are counted.
+
+- `SavedPlaysUnreadable` — The file is there, but its content is not what this module writes.
+- `SavedPlay` — One play with what `usb_metadata_sync.match_rows` needs to find its track.
+- `  SavedPlay.key()`
+- `SavedSession` — One list of export.pdb, plays in order.
+- `  SavedSession.keys()`
+- `SavedPlays` — Content of the file.
+- `StickBefore` — What `keep_uncounted_plays` learned about the stick before the sync.
+- `load_saved_plays()` — The kept sessions, None when there is no file.
+- `keep_uncounted_plays()` — Keep the sessions of export.pdb that no count has seen; yields warnings only.
+- `close_rebuilt()` — Close the kept sessions if the sync replaced or removed export.pdb.
+- `forget_counted()` — Drop the kept sessions `(name, path keys of the plays)`, one per entry.
 
 ### `app/variant_detector.py`
 
@@ -9930,6 +9953,11 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `test_plays_of_leaving_tracks_are_dropped_and_counted()`
 - `test_lists_are_found_by_id_when_one_row_breaks_the_list_call()`
 - `test_stick_tracks_belong_to_one_library()`
+- `test_tracks_of_earlier_syncs_are_remembered_while_their_file_is_there()`
+- `test_paths_not_read_back_leave_nothing_to_remember()` — Whose file is whose is not known then: the old paths could name another track's.
+- `test_only_files_inside_contents_are_remembered()`
+- `test_broken_earlier_counts_as_none()` — `None`: a file of an older version has no such key.
+- `test_last_sync_overrules_earlier_ones_in_a_changed_file()`
 - `test_set_aside_keeps_every_old_database_with_its_wal()`
 - `onelib()`
 - `no_analysis()`
@@ -9943,6 +9971,7 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `test_album_of_a_renamed_artist_names_the_new_one()`
 - `test_failed_write_keeps_the_row_and_its_plays()` — A played track whose new file cannot be copied (full stick) has not left the stick.
 - `test_unreachable_pc_files_keep_what_the_stick_has()` — Music drive switched off: the files, covers and plays on the stick stay, and the
+- `test_track_of_an_earlier_sync_gets_its_file_on_a_kept_stick_db()` — The stick DB stays because of the plays of another track; this one left it before.
 - `test_plays_only_of_tracks_that_left_rebuild_from_template()`
 - `test_cover_of_a_track_that_left_is_not_named_any_more()`
 - `test_playlists_not_cleared_rebuilds_and_warns()`
@@ -10004,9 +10033,7 @@ Batched master.db lookups in the USB scan / diff / legacy-export paths.
 - `  TestNameLookup.test_bulk_failure_falls_back_to_memoised_by_id()`
 - `  TestNameLookup.test_by_id_failure_in_fallback_is_empty_and_memoised()`
 - `TestCalculateDiffBatching`
-- `  TestCalculateDiffBatching.test_one_open_and_constant_getter_calls()`
-- `  TestCalculateDiffBatching.test_local_tracks_carry_real_artist_names()`
-- `  TestCalculateDiffBatching.test_open_failure_returns_empty_without_second_open()`
+- `  TestCalculateDiffBatching.test_one_pass_over_tracks_and_playlists()`
 - `TestMatchUpdates`
 - `  TestMatchUpdates.test_randomised_fixture_matches_the_rule()`
 - `  TestMatchUpdates.test_first_usb_match_in_stick_order_wins()`
@@ -10044,6 +10071,7 @@ Tests for `app/usb_manager.py`.
 - `TestXmlSafe` — ASCII control chars below 0x20 (except \t \n \r) are illegal in
 - `  TestXmlSafe.test_strips_control_chars()`
 - `  TestXmlSafe.test_preserves_legal_chars()`
+- `  TestXmlSafe.test_strips_noncharacters_and_lone_surrogates()`
 - `  TestXmlSafe.test_empty_input()`
 - `  TestXmlSafe.test_none_input()` — None must coerce to empty (defensive — Rekordbox attrs can be missing).
 - `  TestXmlSafe.test_del_char_stripped()` — ASCII 0x7F (DEL) is in the disallowed range.
@@ -10054,12 +10082,37 @@ Tests for `app/usb_manager.py`.
 - `  TestCleanFilename.test_leading_dot_stripped()`
 - `  TestCleanFilename.test_illegal_path_chars_replaced()`
 - `  TestCleanFilename.test_empty_returns_unknown()` — Empty / falsy input must fall back to a non-empty default.
+- `TestFolderNameCut` — Windows cannot create a folder whose name ends in ` .` or `..` (WinError 3).
+- `  TestFolderNameCut.test_artist_and_title_folder()`
 - `TestLockedSync` — Creates `.rbep_sync_lock`; refuses re-entry; releases on exit.
 - `  TestLockedSync.test_creates_lock_on_enter()`
 - `  TestLockedSync.test_releases_lock_on_exit()`
 - `  TestLockedSync.test_concurrent_acquire_raises()` — A second `locked_sync` over the same root while the first
 - `  TestLockedSync.test_lock_released_after_exception()` — Even if the body raises, the lock file must be cleaned up.
 - `  TestLockedSync.test_stale_lock_is_replaced()` — A lock file older than 10 minutes is treated as stale and replaced
+- `TestLockOwner` — The lock names its owner: only a sync that may still run keeps the stick closed.
+- `  TestLockOwner.lock()`
+- `  TestLockOwner.test_lock_holds_no_computer_name()`
+- `  TestLockOwner.test_fresh_lock_of_a_dead_process_is_taken_over()`
+- `  TestLockOwner.test_reused_pid_is_told_apart_by_the_start_time()`
+- `  TestLockOwner.test_lock_of_a_running_process_holds_at_any_age()`
+- `  TestLockOwner.test_own_pid_without_a_running_sync_is_a_leftover()`
+- `  TestLockOwner.test_unreadable_process_counts_as_alive()`
+- `  TestLockOwner.test_lock_without_an_owner_waits_ten_minutes()`
+- `  TestLockOwner.test_lock_of_another_computer_waits_ten_minutes()`
+- `  TestLockOwner.test_nonsense_pid_is_an_unknown_owner()`
+- `  TestLockOwner.test_other_stick_runs_at_the_same_time()`
+- `  TestLockOwner.test_same_stick_is_refused_even_without_its_lock_file()`
+- `  TestLockOwner.test_pulled_stick_is_no_error_of_its_own()`
+- `  TestLockOwner.test_absent_stick_raises_and_is_not_marked_running()`
+- `  TestLockOwner.test_a_lock_that_is_not_ours_stays()`
+- `TestReset`
+- `  TestReset.stick()`
+- `  TestReset.test_keeps_backups_and_music_only()`
+- `  TestReset.test_without_backups_and_without_a_database()`
+- `  TestReset.test_without_pioneer_is_an_error()`
+- `  TestReset.test_refused_while_a_sync_runs()`
+- `  TestReset.test_a_file_that_cannot_be_deleted_is_no_success()`
 - `TestDriveLetterValidation` — `UsbActions.eject` / `.format_drive` splice the drive into a PowerShell
 - `  TestDriveLetterValidation.test_accepts_real_drive_letters()`
 - `  TestDriveLetterValidation.test_rejects_injection_payloads()`
@@ -10116,6 +10169,15 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_bpm_travels_with_the_beat_grid()` — Panel: Beat Grids = 'Beat grid and BPM data', unticked ones keep the stick's values.
 - `test_a_library_edit_while_the_writers_run_is_no_stick_value()` — Review of PR #141, second round.
 - `test_live_rekordbox_xml_takes_the_kept_bpm_in_its_own_unit()` — Live rekordbox.xml reads master.db itself: the kept BPM comes from the overlay and
+- `old_stick()` — The rig after a normal sync with both library types by the app before
+- `test_an_old_rekordbox_xml_is_renewed_once()`
+- `test_changes_are_told_apart_in_the_run_that_renews_the_file()`
+- `test_runs_that_do_not_write_the_file_leave_its_format_old()`
+- `test_a_failed_or_cancelled_rewrite_is_tried_again()`
+- `test_the_format_of_a_newer_app_is_no_reason_and_stays()`
+- `test_a_missing_file_and_a_foreign_baseline_follow_their_own_rule()`
+- `test_a_stick_with_only_rekordbox_xml_gets_the_format()`
+- `test_an_unreadable_format_counts_as_old()`
 - `route()` — `/api/usb/sync` with the profile, the library and the engine's run stubbed.
 - `test_route_passes_the_panel_options_and_keeps_the_old_default()`
 - `test_route_refuses_unknown_options_before_any_run()`
@@ -10163,6 +10225,19 @@ A track whose PC file is out of reach keeps the file the last sync put on the st
 - `test_offline_tracks_keep_path_cover_and_file_fields_over_two_syncs()`
 - `test_offline_track_renamed_in_the_library_keeps_its_old_file()`
 - `test_folder_of_an_offline_file_is_not_restyled()`
+- `test_playlist_of_an_earlier_sync_plays_without_the_pc_files()`
+- `test_reachable_track_does_not_ask_for_its_earlier_path()`
+- `test_earlier_paths_that_do_not_count_give_an_empty_one()`
+- `test_earlier_paths_need_the_same_library_and_the_key()` — For "lib" the file is as an older version writes it: without `earlier`.
+- `test_earlier_file_another_track_of_this_sync_uses_is_not_used_twice()` — Two earlier entries name one file, and a reachable track asks for a third one's.
+- `test_earlier_tracks_keep_path_and_embedded_cover_on_a_kept_stick_db()` — A played track keeps the stick's own database; the cover is in the file on the stick.
+- `test_earlier_path_of_a_kept_row_is_not_used_twice()` — The track file does not know the row's track, whose PC file is out of reach too.
+- `test_paths_that_cannot_be_read_back_forget_the_earlier_files()`
+- `test_twin_does_not_take_the_file_of_a_track_outside_the_sync()`
+- `test_renamed_track_that_comes_back_moves_its_own_file_not_the_twins()`
+- `test_twin_does_not_take_the_file_after_an_xml_library_got_new_ids()`
+- `test_renamed_track_with_a_new_id_moves_its_own_file_not_the_twins()`
+- `test_file_of_a_track_deleted_from_the_library_moves_to_its_new_entry()` — Imported again under another artist: moved as before, not a second copy.
 - `test_file_missing_on_the_stick_too_gives_an_empty_path()`
 - `test_paths_recorded_for_another_library_are_not_used()`
 - `test_recorded_paths_outside_contents_are_ignored()`
@@ -10278,6 +10353,8 @@ Tests for the USB relocation pass (`app/usb_one_library.py`).
 - `  TestPlannedDest.test_fallback_uses_the_pioneer_layout()`
 - `TestLegacySyncWiring`
 - `  TestLegacySyncWiring.test_relocate_before_copy_reports_a_move()`
+- `  TestLegacySyncWiring.test_file_of_a_track_outside_the_sync_stays()` — Track 1 is not in this sync, track 2 has the same bytes and file name.
+- `  TestLegacySyncWiring.test_file_of_a_track_outside_the_sync_stays_with_new_xml_ids()` — The XML library has other ids than the track file on the stick.
 - `  TestLegacySyncWiring.test_relocate_before_copy_is_silent_when_nothing_moves()`
 - `  TestLegacySyncWiring.test_streaming_pseudo_path_rule()`
 - `  TestLegacySyncWiring.test_streaming_pseudo_paths_are_ignored()`
@@ -10302,6 +10379,7 @@ Tests for the USB relocation pass (`app/usb_one_library.py`).
 - `  TestSlotPruning.test_a_failed_slot_does_not_delete_a_populated_row()`
 - `TestLegacyStickFileName` — The legacy rekordbox.xml pass names the stick file like the OneLibrary pass.
 - `  TestLegacyStickFileName.legacy()`
+- `  TestLegacyStickFileName.test_file_of_a_track_outside_the_playlist_stays()` — Track 1 is not in the playlist, track 2 has the same bytes and file name.
 - `  TestLegacyStickFileName.test_a_case_only_lag_does_not_rename_the_stick_file()`
 - `  TestLegacyStickFileName.test_a_stale_name_does_not_put_a_second_copy_on_the_stick()`
 - `  TestLegacyStickFileName.test_file_name_l_is_only_the_fallback()`
@@ -10320,6 +10398,8 @@ Re-syncing a stick that already holds an export (PC test 2026-11-22).
 - `test_clean_sync_still_ends_on_complete()`
 - `test_diff_after_a_playlist_sync_is_empty_for_that_selection()`
 - `test_an_edited_track_is_one_update_after_a_sync()`
+- `test_preview_of_an_xml_library_counts_what_the_sync_writes()` — An XML library has no master.db: the preview read 0 tracks.
+- `test_a_broken_character_in_a_title_does_not_end_the_preview()`
 - `test_files_already_on_the_stick_are_not_counted_as_copied()`
 - `test_diff_counts_the_folders_above_the_selection()`
 
@@ -10357,7 +10437,52 @@ Tracks with the same artist, title and file name are separate files on the stick
 - `test_a_suffix_never_lands_on_a_third_track()` — A PC file that is itself called `song (2).mp3` keeps its name.
 - `test_the_suffix_survives_the_name_limit()`
 - `test_a_folder_name_cut_at_a_dot()` — Such a track syncs once, stays put, and an artist rename brings its file along.
+- `test_a_stick_with_the_dot_folder_of_an_older_sync()` — Folders used to keep the dot: the file is taken over, not copied again.
 - `test_folders_that_differ_only_in_the_last_dot()` — One folder on the stick, so the two tracks need two file names.
+
+### `tests/test_usb_saved_plays.py`
+
+A sync empties the history of export.pdb; plays not counted by then stay countable.
+
+- `test_plays_of_a_stick_synced_before_counting()`
+- `test_several_syncs_with_plays_in_between()`
+- `test_new_list_under_the_same_name_is_a_session_of_its_own()`
+- `test_nothing_is_written_without_uncounted_plays()`
+- `test_failed_sync_leaves_one_session_that_may_grow()`
+- `test_write_that_did_not_replace_the_pdb()`
+- `test_neither_kept_nor_replaced()` — Full stick: the file still holds the list as an earlier sync saw it.
+- `test_pdb_that_was_not_readable_before_the_sync_closes_nothing()`
+- `test_sync_that_was_cut_off_is_closed_by_the_next()` — Stick pulled right after export.pdb was replaced: `close_rebuilt` never ran.
+- `test_pdb_that_is_no_longer_written()`
+- `test_counted_before_the_sync_is_not_kept()`
+- `test_tail_played_after_a_count_is_kept()`
+- `test_counted_after_a_failed_sync_goes_with_the_next()` — Counted, but the file could not be updated: the record alone keeps it from counting.
+- `test_file_write_protected_after_the_count()`
+- `test_count_that_is_not_remembered_keeps_the_sessions()`
+- `test_session_stays_until_every_known_track_is_counted()`
+- `test_sessions_of_another_library_stay()`
+- `test_track_that_left_and_track_the_sync_renamed()`
+- `test_track_that_left_without_a_known_id()` — Stick of another program: the ids are not known, path and title have to do.
+- `test_ids_of_one_library_mean_nothing_in_another()`
+- `test_session_of_both_databases_is_not_kept()`
+- `test_session_longer_in_the_pdb_counts_once()`
+- `test_list_of_the_other_player_type_under_the_same_name()`
+- `test_unreadable_one_library_costs_no_plays()`
+- `test_damaged_file_is_a_warning()`
+- `test_valid_file_of_the_damaged_cases_is_read()`
+- `test_unreadable_file_does_not_lose_what_is_counted()`
+- `test_full_stick_is_said_before_the_pdb_goes()`
+- `test_too_many_plays_for_the_file()`
+- `test_unreadable_pdb_is_said()`
+- `test_diff_route_after_a_sync()`
+- `test_real_sync_keeps_the_plays()`
+- `test_real_sync_that_cannot_replace_the_pdb()` — export.pdb open in another program: its list goes on and stays one session.
+- `test_sync_says_which_device_library_file_was_not_written()` — The writers of usb_pdb only log a failure: the sync ended as a success.
+- `test_sync_says_when_the_device_library_step_breaks()`
+- `test_real_sync_warns_first_when_the_plays_cannot_be_kept()`
+- `test_sync_route_names_what_happened_to_the_plays()` — A folder in the place of one of our files: the answer of both syncs says so.
+- `test_damaged_one_library_is_opened_once()` — rbox waits 30 s each time before it says that it cannot open the file.
+- `test_refused_sync_of_a_rekordbox_stick_changes_none_of_its_files()`
 
 ### `tests/test_usb_settings_seed.py`
 
@@ -10394,6 +10519,28 @@ USB actions only touch the stick the user picked, never the one that got its old
 - `test_unknown_device_is_still_404()`
 - `test_only_sync_and_preview_create_a_profile()`
 - `test_drive_roots_and_folders_are_told_apart()`
+
+### `tests/test_usb_sync_all_scope.py`
+
+Sync All writes the playlists ticked for each stick, never the whole library.
+
+- `source()`
+- `scan()` — The connected devices; no drive of this PC is probed.
+- `plug()`
+- `post()`
+- `test_each_stick_gets_only_its_ticked_playlists()`
+- `test_a_stick_without_a_playlist_to_sync_is_left_alone()`
+- `test_synced_left_out_and_failed_are_told_apart()`
+- `test_nothing_to_sync_on_any_stick_is_no_success()`
+- `test_ticks_saved_twice_as_a_number_or_deleted()`
+- `test_metadata_only_runs_without_ticks()`
+- `test_the_route_refuses_a_choice_without_tracks()`
+- `test_a_playlist_whose_tracks_left_the_library_holds_none()`
+- `test_sync_type_collection_still_writes_everything()`
+- `test_the_choice_of_the_route_is_kept_after_a_clean_sync()`
+- `test_a_sync_that_did_not_finish_keeps_last_sync()`
+- `test_edits_of_the_profile_during_a_sync_stay()`
+- `test_a_profile_deleted_during_a_sync_stays_deleted()`
 
 ### `tests/test_usb_sync_result.py`
 
@@ -10435,6 +10582,7 @@ PIONEER/rekordbox.xml on the stick: stars, genre and colour as Rekordbox reads t
 - `test_colour_table_is_the_one_of_the_xml_library()`
 - `test_xml_library_rating_becomes_stars()`
 - `test_xml_library_writer_rating_and_colour()`
+- `test_broken_characters_do_not_break_rekordbox_xml()`
 
 ### `tests/test_validate_real_world.py`
 
