@@ -10862,6 +10862,8 @@ A new list or track of an XML library never gets an id that is in use.
 - `test_a_handed_in_track_id_is_kept_and_not_given_again()`
 - `test_an_id_from_a_saved_library_is_not_given_again()`
 - `test_an_xml_import_adds_every_track()` — ``import_library`` adds track after track, many in one clock step.
+- `test_many_new_lists_of_one_clock_step_get_consecutive_ids()`
+- `test_a_clock_set_back_does_not_give_an_id_twice()`
 
 ### `tests/test_xml_library_open.py`
 

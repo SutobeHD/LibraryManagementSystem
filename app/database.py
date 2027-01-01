@@ -280,20 +280,6 @@ class _FileList(_FileItem):
     file_rule: ET.Element | None
 
 
-def _free_id(taken: Container[str], prefix: str = "") -> str:
-    """``prefix`` + the current millisecond, counted up until it is not in ``taken``.
-
-    The clock on Windows moves in steps of about 15 ms, so calls in one step read the same time.
-    The step doubles because an import adds tracks faster than the clock runs: counting by
-    one, 20,000 tracks took 11 s.
-    """
-    number, step = int(time.time() * 1000), 1
-    while f"{prefix}{number}" in taken:
-        number += step
-        step *= 2
-    return f"{prefix}{number}"
-
-
 def _unknown_attrs(item: dict[str, Any], known: frozenset[str]) -> dict[str, str]:
     """The attributes of ``item``'s element in the file that the app does not know."""
     if not isinstance(item, _FileItem):
@@ -774,6 +760,7 @@ class RekordboxXMLDB:
         self.artists = []
         self.genres = []
         self.loaded = False
+        self._last_new_id = 0  # the number _free_id gave last
         # Coalesced save state. _flush_cv guards the fields below; lock order is
         # _db_write_lock -> _flush_cv, never the reverse.
         self.flush_delay_s = _SAVE_DEBOUNCE_S
@@ -1306,7 +1293,7 @@ class RekordboxXMLDB:
 
     def add_track(self, track_data):
         self._require_open()
-        tid = track_data.get("TrackID") or _free_id(self.tracks)
+        tid = track_data.get("TrackID") or self._free_id(self.tracks)
         track_data["id"] = tid
         if not track_data.get("StockDate"):
             track_data["StockDate"] = track_data.get("DateAdded") or date.today().isoformat()
@@ -1316,10 +1303,24 @@ class RekordboxXMLDB:
         logger.info(f"Added track {tid} to XML library.")
         return tid
 
+    def _free_id(self, taken: Container[str], prefix: str = "") -> str:
+        """``prefix`` + a number that is not in ``taken``; the caller holds ``_db_write_lock``.
+
+        The number is the current millisecond, or the last one given + 1 when that is higher:
+        the clock on Windows moves in steps of about 15 ms, and an import adds tracks faster
+        than that. Counting on from the last number keeps the ids at 13 digits and never walks
+        over the ids given before.
+        """
+        number = max(self._last_new_id + 1, int(time.time() * 1000))
+        while f"{prefix}{number}" in taken:
+            number += 1
+        self._last_new_id = number
+        return f"{prefix}{number}"
+
     def _free_playlist_id(self) -> str:
         """Id for a new list or folder; the caller holds ``_db_write_lock``."""
         taken = {str(p.get("ID")) for p in self.playlists}
-        return _free_id(taken | self.playlists_tracks.keys(), "pl_")
+        return self._free_id(taken | self.playlists_tracks.keys(), "pl_")
 
     def create_playlist(self, name, parent_id="ROOT", is_folder=False):
         """Create a new playlist node in the XML library.

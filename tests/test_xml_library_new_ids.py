@@ -75,7 +75,7 @@ def test_new_lists_and_tracks_of_one_clock_step_stay_apart(
         assert db.add_track_to_playlist(pid, tid)
 
     assert folder == f"pl_{_NOW_MS}"
-    assert one == str(_NOW_MS)
+    assert one == str(_NOW_MS + 4)  # lists and tracks share one counter
     assert len({folder, first, second, smart}) == 4
     assert all(pid.startswith("pl_") for pid in (first, second, smart))
     assert len({one, two, three}) == 3
@@ -147,3 +147,21 @@ def test_an_xml_import_adds_every_track(
 
     assert (result["added"], result["errors"]) == (300, [])
     assert sorted(t["Title"] for t in db.tracks.values()) == sorted(names)
+    # No gaps: the ids stay far below 2**53, where a JavaScript number stops being exact.
+    assert sorted(int(tid) for tid in db.tracks) == list(range(_NOW_MS, _NOW_MS + 300))
+
+
+def test_many_new_lists_of_one_clock_step_get_consecutive_ids(db: RekordboxXMLDB) -> None:
+    ids = [db.create_playlist(f"L{i}")["ID"] for i in range(100)]
+
+    assert ids == [f"pl_{_NOW_MS + i}" for i in range(100)]
+
+
+def test_a_clock_set_back_does_not_give_an_id_twice(
+    db: RekordboxXMLDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = db.create_playlist("First")["ID"]
+    assert db.delete_playlist(first)
+    monkeypatch.setattr(dbmod.time, "time", lambda: _NOW_S - 3600)
+
+    assert db.create_playlist("Second")["ID"] == f"pl_{_NOW_MS + 1}"
