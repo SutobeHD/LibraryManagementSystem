@@ -8,6 +8,7 @@
     a certain match: same title and artist, lengths within 2 seconds, the local
     file lossless or at least 256 kbps, and no original offered by SoundCloud. An
     `.m4a` counts with its real rate, not with the 1411 kbps Rekordbox stores for it.
+    So does a `.wav` with an MP3 inside, and a file the app knows was made from an MP3.
   - Fixed: `SC_<title>` now keeps the SoundCloud order, whatever order the
     downloads finish in. Tracks you added yourself keep their order.
   - Fixed: "Erneut downloaden?" no longer starts a second download next to one

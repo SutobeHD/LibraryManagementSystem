@@ -8,6 +8,7 @@ and a forced second click started a second download beside the running one.
 from __future__ import annotations
 
 import random
+import struct
 import threading
 import time
 from pathlib import Path
@@ -17,6 +18,7 @@ import pytest
 
 from app import database, download_registry, soundcloud_api, soundcloud_auth
 from app import soundcloud_downloader as dl
+from app.quality_audit import origins, store
 from app.sc_library_link import LibraryIndex
 from app.slot_queue import SlotQueue
 
@@ -351,6 +353,75 @@ def test_an_aac_file_counts_with_its_real_rate(tmp_path, name, kbps, hit) -> Non
         file.write_bytes(bytes(kbps * 1000 * 2 // 8))
     found = index.find(**{**_SC, "duration_ms": 2_000})
     assert (found.bitrate if found else None) == (kbps if hit else None)
+
+
+def _wav_bytes(tag: int, kbps: int, seconds: float) -> bytes:
+    fmt = struct.pack("<4sIHHIIHH", b"fmt ", 16, tag, 2, 44100, kbps * 125, 1, 0)
+    data = bytes(int(kbps * 125 * seconds))
+    body = b"WAVE" + fmt + struct.pack("<4sI", b"data", len(data)) + data
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+@pytest.mark.parametrize(
+    ("tag", "kbps", "hit"), [(0x55, 128, False), (0x55, 320, True), (0x01, 1411, True)]
+)
+def test_an_mp3_inside_a_wav_counts_with_its_real_rate(tmp_path, tag, kbps, hit) -> None:
+    """The row says 1411 and the extension lossless; the format tag says MP3."""
+    index = _library(tmp_path, name="a.wav", Bitrate=1411, TotalTime=2.0)
+    (tmp_path / "a.wav").write_bytes(_wav_bytes(tag, kbps, 2.0))
+    found = index.find(**{**_SC, "duration_ms": 2_000})
+    assert (found is not None) is hit
+    if found is not None:
+        assert found.lossless is (tag == 0x01)
+        assert found.bitrate == kbps
+
+
+@pytest.fixture
+def origin_store(tmp_path, monkeypatch):
+    monkeypatch.setenv(store.ENV_DB_PATH, str(tmp_path / "quality.db"))
+    store.close()
+    yield
+    store.close()
+
+
+@pytest.mark.parametrize(
+    ("name", "origin", "rate"),
+    [
+        ("a.aiff", ("mp3", 128), None),
+        ("a.aiff", ("mp3", 320), 320),
+        ("a.aiff", ("aac", 256), 1411),  # no gain in the stream: as good as it gets
+        ("a.aiff", None, 1411),
+        ("a.m4a", ("mp3", 128), None),  # Apple Lossless made from an MP3
+        ("a.mp3", ("mp3", 128), None),  # encoded up to 320
+    ],
+)
+def test_a_file_made_from_a_lossy_one_counts_with_the_rate_of_its_original(
+    tmp_path, origin_store, name, origin, rate
+) -> None:
+    index = _library(tmp_path, name=name, Bitrate=320 if name == "a.mp3" else 1411)
+    file = tmp_path / name
+    if name == "a.m4a":
+        with file.open("wb") as f:
+            f.truncate(900 * 125 * 200)
+    if origin is not None:
+        origins.record(str(file), "77", origins.Origin(*origin, "old.mp3"))
+    found = index.find(**_SC)
+    assert (found.bitrate if found else None) == rate
+
+
+def test_a_better_copy_wins_over_a_lossless_file_made_from_an_mp3(tmp_path, origin_store) -> None:
+    row = {"Title": "Night Drive", "Artist": "Lena K", "TotalTime": 200.0, "Bitrate": 1411}
+    for name in ("a.aiff", "b.flac"):
+        (tmp_path / name).write_bytes(b"x")
+    origins.record(str(tmp_path / "a.aiff"), "1", origins.Origin("mp3", 320, "a.mp3"))
+    index = LibraryIndex(
+        {
+            "1": {**row, "path": str(tmp_path / "a.aiff")},
+            "2": {**row, "path": str(tmp_path / "b.flac"), "Bitrate": 0},
+        }
+    )
+    found = index.find(**_SC)
+    assert found is not None and found.track_id == "2"
 
 
 def test_a_library_track_is_linked_and_not_downloaded(downloader, db, pipeline, tmp_path) -> None:

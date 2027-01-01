@@ -45,10 +45,12 @@ class LibraryHit:
     bitrate: int
     bpm: float | None
     key: str | None
+    #: Lossy audio behind a lossless extension: an MP3 in a WAV, an AIFF made from an MP3.
+    lossy_audio: bool = False
 
     @property
     def lossless(self) -> bool:
-        return self.path.suffix.lower() in LOSSLESS_EXTS
+        return not self.lossy_audio and self.path.suffix.lower() in LOSSLESS_EXTS
 
     @property
     def good_enough(self) -> bool:
@@ -57,14 +59,28 @@ class LibraryHit:
         return self.lossless or self.bitrate >= MIN_GOOD_KBPS
 
 
-def _with_real_rate(hit: LibraryHit) -> LibraryHit:
-    """An AAC hit with the rate of its file; 0, so not good enough, when it cannot be read."""
-    if hit.path.suffix.lower() not in AAC_EXTS:
-        return hit
-    from app.quality_audit.scanner import aac_file_kbps  # only when a title matches
+def _with_real_rate(hit: LibraryHit, limits: Mapping[str, int]) -> LibraryHit:
+    """``hit`` with the rate its audio really has; 0, so not good enough, when unreadable.
 
-    rate = aac_file_kbps({"path": str(hit.path), "TotalTime": hit.length_s})
-    return replace(hit, bitrate=rate or 0)
+    The row holds the PCM rate for AAC, for an MP3 inside a WAV and for a file converted
+    from a lossy one. ``limits``: ``origins.limiting_kbps()``, the rate of those originals.
+    """
+    from app.quality_audit import probe, scanner, store  # only when a title matches
+
+    path = str(hit.path)
+    if hit.path.suffix.lower() in AAC_EXTS:
+        rate = scanner.aac_file_kbps({"path": path, "TotalTime": hit.length_s})
+        hit = replace(hit, bitrate=rate or 0)
+    elif hit.lossless and probe.is_lossy_file(path):
+        sig = probe.file_signature(path)
+        rate = round(sig[0] * 8 / hit.length_s / 1000) if sig else 0
+        hit = replace(hit, bitrate=rate, lossy_audio=True)
+    limit = limits.get(store.path_key(path))
+    if limit is None:
+        return hit
+    # A lossless row may hold no rate at all; a lossy one without a rate stays unknown.
+    rate = min(hit.bitrate or limit, limit) if hit.lossless else min(hit.bitrate, limit)
+    return replace(hit, bitrate=rate, lossy_audio=True)
 
 
 def _norm(text: object) -> str:
@@ -97,6 +113,7 @@ class LibraryIndex:
 
     def __init__(self, tracks: Mapping[str, Any] | Iterable[Any]) -> None:
         self._by_key: dict[tuple[str, str], list[LibraryHit]] = {}
+        self._limits: dict[str, int] | None = None
         items = tracks.items() if isinstance(tracks, Mapping) else ()
         for tid, track in list(items):
             if not isinstance(track, Mapping):
@@ -126,18 +143,28 @@ class LibraryIndex:
             logger.warning("[SC-DL] library lookup not available: %s", exc)
             return cls({})
 
+    def _origin_limits(self) -> dict[str, int]:
+        """Read with the first title that matches, then kept: one read per playlist."""
+        if self._limits is None:
+            from app.quality_audit import origins
+
+            self._limits = origins.limiting_kbps()
+        return self._limits
+
     def find(self, *, title: str, artist: str, duration_ms: int | None) -> LibraryHit | None:
         """The library track to use instead of a download, or None: download."""
         length = _number(duration_ms) / 1000
         key = _key(title, artist)
         if key is None or length <= 0:
             return None
-        near = (
-            _with_real_rate(h)
-            for h in self._by_key.get(key, ())
-            if abs(h.length_s - length) <= LENGTH_TOLERANCE_S
-        )
-        hits = [h for h in near if h.good_enough]
+        near = [
+            h for h in self._by_key.get(key, ()) if abs(h.length_s - length) <= LENGTH_TOLERANCE_S
+        ]
+        if not near:
+            return None
+        hits = [
+            h for h in (_with_real_rate(h, self._origin_limits()) for h in near) if h.good_enough
+        ]
         # Duplicates in the library: the best file, then the first id.
         hits.sort(key=lambda h: (not h.lossless, -h.bitrate, h.track_id))
         # A row whose file is gone would put a dead track into the playlist.
